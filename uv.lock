@@ -1821,7 +1821,7 @@ requires-dist = [
     { name = "qdrant-edge-py", marker = "extra == 'qdrant-edge'", specifier = ">=0.6.0" },
     { name = "tiktoken", marker = "extra == 'embeddings'", specifier = ">=0.8.0,<0.13" },
     { name = "tomli", marker = "python_full_version < '3.11'", specifier = "~=2.0.2" },
-    { name = "valkey-glide", marker = "extra == 'valkey'", specifier = ">=2.0.0,<3" },
+    { name = "valkey-glide", marker = "extra == 'valkey'", specifier = ">=2.5.2,<3" },
     { name = "voyageai", marker = "extra == 'voyageai'", specifier = "~=0.3.5" },
     { name = "weasyprint", marker = "extra == 'pdf'", specifier = "~=70.0" },
 ]
