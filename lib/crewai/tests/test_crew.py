@@ -12,6 +12,8 @@ import sys
 from typing import Any, cast
 from unittest.mock import ANY, MagicMock, call, patch
 
+import asyncio
+
 from crewai.agent import Agent
 from crewai.agents import CacheHandler
 from crewai.agents.agent_builder.base_agent import BaseAgent
