@@ -446,10 +446,12 @@ class TestLLMIntegration:
 
     def test_groq_missing_api_key_names_env_var(self):
         """Groq requires a key; the error names GROQ_API_KEY."""
-        with patch.dict(os.environ, {}, clear=True), pytest.raises(
-            ValueError, match="GROQ_API_KEY"
-        ):
-            OpenAICompatibleCompletion(model="llama-3.1-8b-instant", provider="groq")
+        with patch.dict(os.environ, {}, clear=True):
+            llm = OpenAICompatibleCompletion(
+                model="llama-3.1-8b-instant", provider="groq"
+            )
+            with pytest.raises(MissingAPIKeyError, match="GROQ_API_KEY"):
+                llm.call("Say hi")
 
     def test_llm_passes_kwargs_to_completion(self):
         """Test LLM passes kwargs to OpenAICompatibleCompletion."""
