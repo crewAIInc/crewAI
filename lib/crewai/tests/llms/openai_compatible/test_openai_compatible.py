@@ -447,11 +447,31 @@ class TestLLMIntegration:
 
     def test_together_missing_api_key_names_env_var(self):
         """Together requires a key; the error names TOGETHER_API_KEY."""
-        with patch.dict(os.environ, {}, clear=True), pytest.raises(
-            ValueError, match="TOGETHER_API_KEY"
-        ):
-            OpenAICompatibleCompletion(
+        with patch.dict(os.environ, {}, clear=True):
+            llm = OpenAICompatibleCompletion(
                 model="meta-llama/Llama-3.1-8B-Instruct", provider="together"
+            )
+            with pytest.raises(MissingAPIKeyError, match="TOGETHER_API_KEY"):
+                llm.call("Say hi")
+
+    def test_together_context_window_comes_from_the_catalog(self):
+        """together/<org>/<id> resolves under together_ai/ in the catalog."""
+        from crewai.llms.context_window import (
+            CONTEXT_WINDOW_USAGE_RATIO,
+            LLM_CONTEXT_WINDOW_SIZES,
+        )
+
+        model = "meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo"
+        with patch.dict(os.environ, {"TOGETHER_API_KEY": "test-key"}):
+            llm = LLM(model=f"together/{model}")
+            expected = LLM_CONTEXT_WINDOW_SIZES[f"together_ai/{model}"]
+            assert llm.get_context_window_size() == int(
+                expected * CONTEXT_WINDOW_USAGE_RATIO
+            )
+
+            configured = LLM(model=f"together/{model}", context_window_size=4096)
+            assert configured.get_context_window_size() == int(
+                4096 * CONTEXT_WINDOW_USAGE_RATIO
             )
 
     def test_llm_passes_kwargs_to_completion(self):
