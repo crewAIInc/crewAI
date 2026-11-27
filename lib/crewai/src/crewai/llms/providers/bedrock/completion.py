@@ -2156,9 +2156,14 @@ class BedrockCompletion(BaseLLM):
                     "description": description,
                 }
 
-                if parameters and isinstance(parameters, dict):
-                    input_schema: ToolInputSchema = {"json": parameters}
-                    tool_spec["inputSchema"] = input_schema
+                # Converse requires ``inputSchema``; a tool without arguments
+                # still needs an empty object schema.
+                input_schema: ToolInputSchema = {
+                    "json": parameters
+                    if parameters and isinstance(parameters, dict)
+                    else {"type": "object", "properties": {}}
+                }
+                tool_spec["inputSchema"] = input_schema
 
                 converse_tool: ConverseToolTypeDef = {"toolSpec": tool_spec}
 
