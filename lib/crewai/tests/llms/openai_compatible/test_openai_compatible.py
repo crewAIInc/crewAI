@@ -440,15 +440,35 @@ class TestLLMIntegration:
             assert llm.model == "accounts/fireworks/models/llama-v3p1-8b-instruct"
             assert llm.base_url == "https://api.fireworks.ai/inference/v1"
 
+    def test_fireworks_context_window_comes_from_the_catalog(self):
+        """accounts/fireworks/models/<id> resolves under fireworks_ai/ in the catalog."""
+        from crewai.llms.context_window import (
+            CONTEXT_WINDOW_USAGE_RATIO,
+            LLM_CONTEXT_WINDOW_SIZES,
+        )
+
+        model = "accounts/fireworks/models/llama-v3p1-8b-instruct"
+        with patch.dict(os.environ, {"FIREWORKS_API_KEY": "test-key"}):
+            llm = LLM(model=f"fireworks_ai/{model}")
+            expected = LLM_CONTEXT_WINDOW_SIZES[f"fireworks_ai/{model}"]
+            assert llm.get_context_window_size() == int(
+                expected * CONTEXT_WINDOW_USAGE_RATIO
+            )
+
+            configured = LLM(model=f"fireworks_ai/{model}", context_window_size=4096)
+            assert configured.get_context_window_size() == int(
+                4096 * CONTEXT_WINDOW_USAGE_RATIO
+            )
+
     def test_fireworks_missing_api_key_names_env_var(self):
         """Fireworks requires a key; the error names FIREWORKS_API_KEY."""
-        with patch.dict(os.environ, {}, clear=True), pytest.raises(
-            ValueError, match="FIREWORKS_API_KEY"
-        ):
-            OpenAICompatibleCompletion(
+        with patch.dict(os.environ, {}, clear=True):
+            llm = OpenAICompatibleCompletion(
                 model="accounts/fireworks/models/llama-v3p1-8b-instruct",
                 provider="fireworks_ai",
             )
+            with pytest.raises(MissingAPIKeyError, match="FIREWORKS_API_KEY"):
+                llm.call("Say hi")
 
     def test_llm_passes_kwargs_to_completion(self):
         """Test LLM passes kwargs to OpenAICompatibleCompletion."""

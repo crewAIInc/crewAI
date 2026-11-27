@@ -140,6 +140,11 @@ def _normalize_ollama_base_url(base_url: str) -> str:
     return urlunsplit((parts.scheme, netloc, path, parts.query, parts.fragment))
 
 
+# LiteLLM catalog prefix for providers whose catalog name differs from the
+# provider name used here.
+_CATALOG_PROVIDER_PREFIXES: dict[str, str] = {}
+
+
 class OpenAICompatibleCompletion(OpenAICompletion):
     """OpenAI-compatible completion implementation.
 
@@ -279,6 +284,25 @@ class OpenAICompatibleCompletion(OpenAICompletion):
             merged.update(headers)
 
         return merged if merged else None
+
+    def get_context_window_size(self) -> int:
+        """Look the model up under its provider in the LiteLLM catalog first.
+
+        The inherited lookup only searches OpenAI's map and bare model names,
+        so path-style ids such as Fireworks' ``accounts/fireworks/models/<id>``
+        never match and fall back to the default window.
+        """
+        if self.context_window_size is None:
+            from crewai.llms.context_window import (
+                CONTEXT_WINDOW_USAGE_RATIO,
+                LLM_CONTEXT_WINDOW_SIZES,
+            )
+
+            prefix = _CATALOG_PROVIDER_PREFIXES.get(self.provider, self.provider)
+            size = LLM_CONTEXT_WINDOW_SIZES.get(f"{prefix}/{self.model}")
+            if size is not None:
+                return int(size * CONTEXT_WINDOW_USAGE_RATIO)
+        return super().get_context_window_size()
 
     def supports_function_calling(self) -> bool:
         """Check if the provider supports function calling.
