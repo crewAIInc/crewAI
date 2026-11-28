@@ -78,7 +78,7 @@ market_research_tool = InvokeCrewAIAutomationTool(
     crew_bearer_token="your_bearer_token_here",
     crew_name="Market Research Automation",
     crew_description="Conducts comprehensive market research analysis",
-    inputs={
+    crew_inputs={
         "year": Field(..., description="Year to use for the market research"),
     }
 )
