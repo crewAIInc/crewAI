@@ -399,6 +399,7 @@ def _build_conversational_definition(
             getattr(config, "defer_trace_finalization", True)
         ),
         trace_scope=getattr(config, "trace_scope", None),
+        external_editable_state=list(getattr(config, "external_editable_state", ())),
         builtin_routes=[str(route) for route in builtin_routes],
         internal_routes=[str(route) for route in internal_routes],
     )
