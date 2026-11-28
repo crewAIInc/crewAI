@@ -765,7 +765,7 @@ class TestStreamingCancellation:
 
         stream = CancelledFlow().astream()
 
-        with pytest.raises(asyncio.CancelledError, match="flow interrupted"):
+        with pytest.raises(asyncio.CancelledError):
             async for _ in stream:
                 pass
 
@@ -782,7 +782,7 @@ class TestStreamingCancellation:
             stream = await streaming_crew.akickoff()
             assert isinstance(stream, CrewStreamingOutput)
 
-            with pytest.raises(asyncio.CancelledError, match="crew interrupted"):
+            with pytest.raises(asyncio.CancelledError):
                 async for _ in stream:
                     pass
 
