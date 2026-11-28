@@ -95,6 +95,7 @@ from crewai.flow.flow_context import (
     current_flow_id,
     current_flow_name,
     current_flow_request_id,
+    current_flow_usage_scopes,
 )
 from crewai.flow.flow_definition import (
     FlowDefinition,
@@ -947,12 +948,12 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             )
         return methods
 
-    def _attach_usage_aggregation_listener(self) -> None:
-        """Wire an ``LLMCallCompletedEvent`` listener for the duration of one
-        ``kickoff_async`` call.
-        """
+    def _attach_usage_aggregation_listener(
+        self,
+    ) -> contextvars.Token[tuple[str, ...]] | None:
+        """Register a listener scoped to this invocation and its descendants."""
         if self._usage_aggregation_handler is not None:
-            return
+            return None
 
         # Capture the accumulator object in the closure so a stale handler
         # still queued in the bus thread pool from a prior kickoff writes
@@ -960,10 +961,14 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         # fresh one.
         accumulator = self._aggregated_usage_metrics
         match_id = self._flow_match_id
+        scope_id = uuid4().hex
         lock = self._usage_metrics_lock
 
         def _accumulate(source: Any, event: LLMCallCompletedEvent) -> None:
-            if current_flow_id.get() != match_id:
+            if (
+                current_flow_id.get() != match_id
+                or scope_id not in current_flow_usage_scopes.get()
+            ):
                 return
             metrics = _usage_dict_to_metrics(event.usage)
             if metrics is None:
@@ -973,28 +978,34 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
 
         crewai_event_bus.on(LLMCallCompletedEvent)(_accumulate)
         self._usage_aggregation_handler = _accumulate
+        return current_flow_usage_scopes.set(
+            (*current_flow_usage_scopes.get(), scope_id)
+        )
 
-    def _detach_usage_aggregation_listener(self) -> None:
-        handler = self._usage_aggregation_handler
-        if handler is None:
+    def _detach_usage_aggregation_listener(
+        self, token: contextvars.Token[tuple[str, ...]] | None
+    ) -> None:
+        if token is None:
             return
-        crewai_event_bus.off(LLMCallCompletedEvent, handler)
-        self._usage_aggregation_handler = None
+        try:
+            # Account for completed calls still queued on the event bus.
+            crewai_event_bus.flush()
+        finally:
+            if self._usage_aggregation_handler is not None:
+                crewai_event_bus.off(
+                    LLMCallCompletedEvent, self._usage_aggregation_handler
+                )
+                self._usage_aggregation_handler = None
+            current_flow_usage_scopes.reset(token)
 
     @property
     def usage_metrics(self) -> UsageMetrics:
         """Aggregated LLM token usage for the most recent kickoff (or
         resume) of this flow instance.
 
-        Aggregation is correlated by the ``current_flow_id`` contextvar
-        captured at kickoff time. Nested kickoffs (a parent flow calling
-        a child flow's ``kickoff``) intentionally roll the child's
-        tokens up into the parent because the contextvar is inherited.
-        Sibling kickoffs that run in parallel under the same parent
-        contextvar share the same correlation id and may therefore
-        over-count each other; if you need strict per-flow isolation
-        in that pattern, run the children in separate tasks that
-        explicitly set their own ``current_flow_id`` before kickoff.
+        Nested kickoffs roll their usage up into the parent flow. Each
+        child also tracks its own usage, even when sibling flows run in
+        parallel under the same trace.
 
         LLM calls that complete without exposing token usage (e.g.
         structured-output / Instructor paths) are not counted in
@@ -1442,7 +1453,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         flow_id_token = None
         if self._flow_match_id is not None:
             flow_id_token = current_flow_id.set(self._flow_match_id)
-        self._attach_usage_aggregation_listener()
+        usage_token = self._attach_usage_aggregation_listener()
         # Per-invocation pairing state: a resumed execution's EXECUTION_START
         # fired in the original kickoff, so a failure here still owes the
         # paired EXECUTION_END (unless the body already dispatched it).
@@ -1467,11 +1478,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             await self._emit_flow_failed(e)
             raise
         finally:
-            # Match kickoff_async: drain pending handlers so the resumed
-            # phase's LLM events all hit `_aggregated_usage_metrics`
-            # before the listener is detached.
-            crewai_event_bus.flush()
-            self._detach_usage_aggregation_listener()
+            self._detach_usage_aggregation_listener(usage_token)
             if flow_id_token is not None:
                 current_flow_id.reset(flow_id_token)
             self._end_trace_execution(execution_token)
@@ -2288,11 +2295,10 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         # Reentrant kickoffs on the same Flow share the outer call's
         # listener and accumulator; only the outermost call wires usage
         # aggregation.
-        owns_usage_aggregation = self._usage_aggregation_handler is None
-        if owns_usage_aggregation:
+        if self._usage_aggregation_handler is None:
             self._flow_match_id = current_flow_id.get()
             self._aggregated_usage_metrics = UsageMetrics()
-            self._attach_usage_aggregation_listener()
+        usage_token = self._attach_usage_aggregation_listener()
 
         # Pairing state is local (per invocation) so reentrant kickoffs on the
         # same instance (see usage aggregation above) each track their own
@@ -2615,14 +2621,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             # Safety net for the exception path; the success path already
             # drained before emitting FlowFinishedEvent.
             self._drain_memory_writes()
-            # Drain pending LLMCallCompletedEvent handlers before
-            # detaching so `flow.usage_metrics` reflects every call
-            # emitted during this kickoff — mirrors `Crew.kickoff()`,
-            # which flushes before reporting `token_usage`. Resume paths
-            # re-attach a fresh listener via `resume_async`.
-            if owns_usage_aggregation:
-                crewai_event_bus.flush()
-                self._detach_usage_aggregation_listener()
+            self._detach_usage_aggregation_listener(usage_token)
             if request_id_token is not None:
                 current_flow_request_id.reset(request_id_token)
             if flow_defer_trace_finalization_token is not None:
