@@ -757,6 +757,39 @@ class TestStreamingCancellation:
     """Tests for streaming cancellation and resource cleanup."""
 
     @pytest.mark.asyncio
+    async def test_flow_stream_propagates_producer_cancellation(self) -> None:
+        class CancelledFlow(Flow[dict[str, Any]]):
+            @start()
+            async def cancel_run(self) -> None:
+                raise asyncio.CancelledError("flow interrupted")
+
+        stream = CancelledFlow().astream()
+
+        with pytest.raises(asyncio.CancelledError, match="flow interrupted"):
+            async for _ in stream:
+                pass
+
+        assert stream.is_completed
+        assert stream.is_cancelled
+
+    @pytest.mark.asyncio
+    async def test_crew_stream_propagates_producer_cancellation(
+        self, streaming_crew: Crew
+    ) -> None:
+        with patch.object(
+            Agent, "aexecute_task", side_effect=asyncio.CancelledError("crew interrupted")
+        ):
+            stream = await streaming_crew.akickoff()
+            assert isinstance(stream, CrewStreamingOutput)
+
+            with pytest.raises(asyncio.CancelledError, match="crew interrupted"):
+                async for _ in stream:
+                    pass
+
+        assert stream.is_completed
+        assert stream.is_cancelled
+
+    @pytest.mark.asyncio
     async def test_aclose_cancels_async_streaming(self) -> None:
         """Test that aclose() stops iteration and marks as cancelled."""
         chunks_yielded: list[str] = []
