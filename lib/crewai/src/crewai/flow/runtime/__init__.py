@@ -838,9 +838,17 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         definition = (
             __context.get("flow_definition") if isinstance(__context, dict) else None
         )
-        self._flow_post_init(definition)
+        from_checkpoint = (
+            __context.get("from_checkpoint") if isinstance(__context, dict) else False
+        )
+        self._flow_post_init(definition, from_checkpoint=from_checkpoint)
 
-    def _flow_post_init(self, definition: FlowDefinition | None = None) -> None:
+    def _flow_post_init(
+        self,
+        definition: FlowDefinition | None = None,
+        *,
+        from_checkpoint: bool = False,
+    ) -> None:
         """Heavy initialization: state creation, events, memory, method registration."""
         if getattr(self, "_flow_post_init_done", False):
             return
@@ -875,7 +883,10 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         trace_listener = TraceCollectionListener()
         trace_listener.setup_listeners(crewai_event_bus)
 
-        if not self.suppress_flow_events:
+        # Skip FlowCreatedEvent when restoring from a checkpoint: the event
+        # would trigger a checkpoint write against the not-yet-restored
+        # entity and clobber the restored completed-methods list (#9839).
+        if not from_checkpoint and not self.suppress_flow_events:
             crewai_event_bus.emit(
                 self,
                 FlowCreatedEvent(
