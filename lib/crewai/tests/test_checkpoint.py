@@ -1202,6 +1202,9 @@ class TestSharedCheckpointRetention:
         return []
 
     def _wait_for_stable(self, kind: str, location: str) -> list[str]:
+        from crewai.events.event_bus import crewai_event_bus
+
+        crewai_event_bus.flush(timeout=10.0)
         last, stable = -1, 0
         for _ in range(50):
             refs = self._get_stored_checkpoints(kind, location)
@@ -1360,5 +1363,57 @@ class TestSharedCheckpointRetention:
         remaining = self._wait_for_stable(kind, loc)
         for ref in a_refs:
             assert ref in remaining, f"Crew A's checkpoint {ref} was pruned by Crews B/C"
+
+    @pytest.mark.parametrize(
+        "bad_id",
+        [
+            "../escape",
+            "../../etc/passwd",
+            "sub/id",
+            "sub\\id",
+            ".",
+            "..",
+            "",
+            "bad\x00id",
+        ],
+    )
+    def test_checkpoint_id_rejects_path_traversal(
+        self, bad_id: str, tmp_path: Path
+    ) -> None:
+        json_prov = JsonProvider()
+        sqlite_prov = SqliteProvider()
+        with pytest.raises(ValueError, match="not a valid filename segment"):
+            json_prov.checkpoint("{}", str(tmp_path / "cp"), parent_id=bad_id)
+        with pytest.raises(ValueError, match="not a valid filename segment"):
+            sqlite_prov.checkpoint("{}", str(tmp_path / "cp.db"), parent_id=bad_id)
+        with pytest.raises(ValueError, match="not a valid filename segment"):
+            sqlite_prov.extract_id(f"{tmp_path / 'cp.db'}#{bad_id}")
+
+    def test_sqlite_restore_rejects_crafted_traversal_checkpoint_id(
+        self, tmp_path: Path
+    ) -> None:
+        db_path = str(tmp_path / "crafted.db")
+        sqlite_prov = SqliteProvider()
+        valid_ref = sqlite_prov.checkpoint(
+            json.dumps({"entity_type": "flow", "state": {}}), db_path
+        )
+        valid_payload = sqlite_prov.from_checkpoint(valid_ref)
+        crafted_id = "../../escaped"
+        with closing(sqlite3.connect(db_path)) as conn, conn:
+            conn.execute(
+                "INSERT INTO checkpoints (id, created_at, parent_id, branch, data) "
+                "VALUES (?, '20260101T000000', NULL, 'main', jsonb(?))",
+                (crafted_id, valid_payload),
+            )
+            conn.commit()
+
+        crafted_cfg = CheckpointConfig(
+            location=str(tmp_path / "out"),
+            provider=sqlite_prov,
+            restore_from=f"{db_path}#{crafted_id}",
+        )
+        with pytest.raises(ValueError, match="not a valid filename segment"):
+            _SharedTestFlow.from_checkpoint(crafted_cfg)
+
 
 

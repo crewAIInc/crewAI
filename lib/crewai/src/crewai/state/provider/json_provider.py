@@ -13,7 +13,7 @@ import uuid
 import aiofiles
 import aiofiles.os
 
-from crewai.state.provider.core import BaseProvider
+from crewai.state.provider.core import BaseProvider, _validate_checkpoint_id
 
 
 logger = logging.getLogger(__name__)
@@ -130,7 +130,8 @@ class JsonProvider(BaseProvider):
         """
         stem = Path(location).stem
         idx = stem.find("_p-")
-        return stem[:idx] if idx != -1 else stem
+        raw_id = stem[:idx] if idx != -1 else stem
+        return _validate_checkpoint_id(raw_id)
 
     def from_checkpoint(self, location: str) -> str:
         """Read a JSON checkpoint file.
@@ -174,6 +175,8 @@ def _build_path(
     _safe_branch(directory, branch)
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
     short_uuid = uuid.uuid4().hex[:8]
-    parent_suffix = parent_id or "none"
+    parent_suffix = (
+        _validate_checkpoint_id(parent_id) if parent_id is not None else "none"
+    )
     filename = f"{ts}_{short_uuid}_p-{parent_suffix}.json"
     return Path(directory) / branch / filename

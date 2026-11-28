@@ -11,7 +11,7 @@ import uuid
 
 import aiosqlite
 
-from crewai.state.provider.core import BaseProvider
+from crewai.state.provider.core import BaseProvider, _validate_checkpoint_id
 
 
 _CREATE_TABLE = """
@@ -75,6 +75,8 @@ class SqliteProvider(BaseProvider):
         Returns:
             A location string in the format ``"db_path#checkpoint_id"``.
         """
+        if parent_id is not None:
+            _validate_checkpoint_id(parent_id)
         checkpoint_id, ts = _make_id()
         Path(location).parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(location)) as conn, conn:
@@ -103,6 +105,8 @@ class SqliteProvider(BaseProvider):
         Returns:
             A location string in the format ``"db_path#checkpoint_id"``.
         """
+        if parent_id is not None:
+            _validate_checkpoint_id(parent_id)
         checkpoint_id, ts = _make_id()
         Path(location).parent.mkdir(parents=True, exist_ok=True)
         async with aiosqlite.connect(location) as db:
@@ -148,7 +152,9 @@ class SqliteProvider(BaseProvider):
 
     def extract_id(self, location: str) -> str:
         """Extract the checkpoint ID from a ``db_path#id`` string."""
-        return location.rsplit("#", 1)[1]
+        if "#" not in location:
+            raise ValueError(f"Invalid SQLite checkpoint location: {location!r}")
+        return _validate_checkpoint_id(location.rsplit("#", 1)[1])
 
     def from_checkpoint(self, location: str) -> str:
         """Read a checkpoint from the SQLite database.
@@ -160,9 +166,12 @@ class SqliteProvider(BaseProvider):
             The raw JSON string.
 
         Raises:
-            ValueError: If the checkpoint ID is not found.
+            ValueError: If the checkpoint ID is invalid or not found.
         """
+        if "#" not in location:
+            raise ValueError(f"Invalid SQLite checkpoint location: {location!r}")
         db_path, checkpoint_id = location.rsplit("#", 1)
+        _validate_checkpoint_id(checkpoint_id)
         with closing(sqlite3.connect(db_path)) as conn, conn:
             row = conn.execute(_SELECT, (checkpoint_id,)).fetchone()
             if row is None:
@@ -180,9 +189,12 @@ class SqliteProvider(BaseProvider):
             The raw JSON string.
 
         Raises:
-            ValueError: If the checkpoint ID is not found.
+            ValueError: If the checkpoint ID is invalid or not found.
         """
+        if "#" not in location:
+            raise ValueError(f"Invalid SQLite checkpoint location: {location!r}")
         db_path, checkpoint_id = location.rsplit("#", 1)
+        _validate_checkpoint_id(checkpoint_id)
         async with aiosqlite.connect(db_path) as db:
             cursor = await db.execute(_SELECT, (checkpoint_id,))
             row = await cursor.fetchone()
