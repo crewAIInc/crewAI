@@ -15,6 +15,7 @@ from crewai.memory.types import (
     ScopeInfo,
 )
 from crewai.memory.unified_memory import Memory
+from crewai.memory.utils import join_scope_paths
 
 
 def _ensure_memory_kind(value: Any) -> Any:
@@ -308,7 +309,7 @@ class MemorySlice(BaseModel):
         for sc in self.scopes:
             matches = self._require_memory().recall(
                 query,
-                scope=sc,
+                scope=join_scope_paths(sc, scope),
                 categories=cats,
                 limit=limit * _RECALL_OVERSAMPLE_FACTOR,
                 depth=depth,
