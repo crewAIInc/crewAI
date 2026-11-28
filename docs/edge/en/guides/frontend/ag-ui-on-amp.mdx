@@ -1,0 +1,219 @@
+---
+title: AG-UI on CrewAI AMP
+description: Connect CopilotKit or any AG-UI client to a CrewAI AMP deployment, with no agent server or CopilotKit runtime to run.
+icon: cloud
+mode: "wide"
+---
+
+## Overview
+
+Every CrewAI AMP deployment with chat (conversational Flows and managed agents) serves [AG-UI](https://docs.ag-ui.com) 1.0 at `<deployment URL>/agui`. You don't run the agent server or the CopilotKit runtime from the [Frontend overview](/edge/en/guides/frontend/overview): your frontend talks to the deployment.
+
+The deployment page in AMP shows the exact address. On a self-hosted (Factory) installation, deployments have no public address of their own, so AMP relays AG-UI for them; the address it shows is `https://<your AMP host>/crewai_plus/api/v1/crew/<deployment uuid>/agui`, and everything on this page works the same through it. Each AMP web process relays a limited number of AG-UI streams at once; when it's full, a new message gets a 429 to retry shortly.
+
+`POST /agui` runs a turn and streams AG-UI events, for any AG-UI client. CopilotKit uses its own endpoints, which aren't part of AG-UI: `GET /agui/info`, and `run`, `connect` (the conversation and latest state after a reload) and `stop/{threadId}` under `/agui/agent/default/`. They were tested with CopilotKit 1.90. The routes answer 404 on a deployment without chat.
+
+## Connect CopilotKit
+
+Point `runtimeUrl` at the deployment's `/agui`:
+
+```tsx
+"use client";
+import { CopilotChat, CopilotKitProvider } from "@copilotkit/react-core/v2";
+import "@copilotkit/react-core/v2/styles.css";
+
+export function Chat({ threadId, token }: { threadId: string; token: string }) {
+  return (
+    <CopilotKitProvider
+      runtimeUrl="https://<deployment>/agui"
+      headers={{ Authorization: `Bearer ${token}` }}
+    >
+      <CopilotChat threadId={threadId} />
+    </CopilotKitProvider>
+  );
+}
+```
+
+The agent id is `default`, CopilotKit's own default, so leave `agentId` out. Keep a `threadId` per conversation. Without one, CopilotKit starts a new thread on every page load and the history isn't restored. In the browser, `token` is an AMP user token; a customer-facing app goes through its own server instead, as in the example proxy below.
+
+## Any AG-UI client
+
+Post a `RunAgentInput` to `/agui` and read the server-sent events:
+
+```bash
+curl -N https://<deployment>/agui \
+  -H "Authorization: Bearer $AMP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: text/event-stream" \
+  -d '{"threadId": "8f0c1a52-1d7e-4f5e-9b51-3c2f6f0d9e11", "runId": "run-1", "messages": [{"id": "m1", "role": "user", "content": "Hello"}]}'
+```
+
+The newest user message is the turn's message; on a new thread, the earlier messages seed the conversation. `threadId` and `runId` take letters, digits, `_`, `.`, `:` and `-`, up to 128 characters. A request refused before the run starts gets an HTTP status: 409 while the thread is answering, 429 at a plan limit.
+
+## Authentication
+
+Every request needs `Authorization: Bearer <token>`.
+
+- **Customer-facing apps:** use the deployment's Bearer Token and keep it on your server. The browser calls your server, and your server forwards to AMP.
+- **Internal tools:** the browser can call `/agui` directly with each user's AMP user token, as long as AMP identifies the user from it (otherwise `/agui` answers 403). Each user then sees only their own threads. No server sets the state on this path, so don't pass identity through it.
+
+### Example proxy (Next.js)
+
+This route forwards CopilotKit's requests to the deployment, adds the token, ties each thread to the signed-in user, and sets identity fields in the state from your app's own session on every request. Declare those fields on your state and list them in `external_editable_state` so the turn applies them. On an agent with a state, also list them in `agent_hidden_state` (or in `agent_readonly_state` if the agent needs to see them): otherwise the agent can change them during the turn, before your tools read them with `current_state()`.
+
+```python
+from pydantic import BaseModel
+
+from crewai import Agent
+
+
+class DeskState(BaseModel):
+    user_id: str | None = None
+    groups: list[str] = []
+
+
+agent = Agent(
+    role="Desk assistant",
+    goal="Help the signed-in user",
+    backstory="You are concise.",
+    conversational=True,
+    state=DeskState,
+    external_editable_state=["user_id", "groups"],  # set by your server
+    agent_hidden_state=["user_id", "groups"],  # the agent can't see or change them
+)
+```
+
+The route:
+
+```ts
+// app/api/agui/[[...path]]/route.ts
+import { createHmac } from "node:crypto";
+import type { NextRequest } from "next/server";
+import { getSession } from "@/lib/session"; // your app's own auth
+
+const AMP_URL = process.env.AMP_DEPLOYMENT_URL!; // https://<deployment>
+const AMP_TOKEN = process.env.AMP_DEPLOYMENT_TOKEN!; // never sent to the browser
+const THREAD_KEY = process.env.AGUI_THREAD_KEY!; // a long random secret, server-only
+
+// The thread id AMP sees is derived from the signed-in user, so one user
+// can't reach another user's thread by sending its id.
+function ampThreadId(userId: string, threadId: string) {
+  return createHmac("sha256", THREAD_KEY)
+    .update(JSON.stringify([userId, threadId]))
+    .digest("hex");
+}
+
+// Replaces `from` with `to` in a stream, a line at a time, so a match split
+// across chunks is still found.
+function replaceInStream(from: string, to: string) {
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  let rest = "";
+  return new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, out) {
+      const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
+      rest = lines.pop()!;
+      if (lines.length) {
+        out.enqueue(encoder.encode(lines.join("\n").replaceAll(from, to) + "\n"));
+      }
+    },
+    flush(out) {
+      out.enqueue(encoder.encode((rest + decoder.decode()).replaceAll(from, to)));
+    },
+  });
+}
+
+async function forward(
+  req: NextRequest,
+  { params }: { params: Promise<{ path?: string[] }> },
+) {
+  const session = await getSession(req);
+  if (!session) return new Response("Unauthorized", { status: 401 });
+
+  let route = ((await params).path ?? []).join("/");
+  const stop = route.match(/^agent\/default\/stop\/([\w.:-]+)$/);
+  if (stop) {
+    route = `agent/default/stop/${ampThreadId(session.userId, stop[1])}`;
+  } else if (!/^(info|agent\/default\/(run|connect))?$/.test(route)) {
+    return new Response("Not found", { status: 404 });
+  }
+
+  let body = req.method === "POST" ? await req.text() : undefined;
+  let restoreThreadId: TransformStream<Uint8Array, Uint8Array> | undefined;
+  if (body && !stop) {
+    let input;
+    try {
+      input = JSON.parse(body);
+    } catch {
+      return new Response("Invalid JSON", { status: 400 });
+    }
+    if (typeof input?.threadId !== "string") {
+      return new Response("threadId is required", { status: 400 });
+    }
+    const threadId = ampThreadId(session.userId, input.threadId);
+    // AMP's events carry the thread id it saw; give the browser its own back.
+    restoreThreadId = replaceInStream(
+      JSON.stringify(threadId),
+      JSON.stringify(input.threadId),
+    );
+    input.threadId = threadId;
+    // Identity fields come from your session, never from the browser.
+    input.state = { ...input.state, user_id: session.userId, groups: session.groups };
+    body = JSON.stringify(input);
+  }
+
+  const upstream = await fetch(`${AMP_URL}/agui${route && `/${route}`}`, {
+    method: req.method,
+    headers: {
+      Authorization: `Bearer ${AMP_TOKEN}`,
+      "Content-Type": "application/json",
+      Accept: req.headers.get("accept") ?? "text/event-stream",
+    },
+    body,
+    signal: req.signal,
+  });
+  const stream =
+    restoreThreadId && upstream.body
+      ? upstream.body.pipeThrough(restoreThreadId)
+      : upstream.body;
+  return new Response(stream, {
+    status: upstream.status,
+    headers: {
+      "Content-Type": upstream.headers.get("content-type") ?? "application/json",
+      "Cache-Control": "no-cache, no-transform", // keep the stream unbuffered
+      "X-Accel-Buffering": "no",
+    },
+  });
+}
+
+export const GET = forward;
+export const POST = forward;
+```
+
+Then point CopilotKit at your route and drop the header: `<CopilotKitProvider runtimeUrl="/api/agui">`. A field in `external_editable_state` that your server doesn't set is whatever the browser sends. Keep `AGUI_THREAD_KEY` stable: changing it starts every user on new threads. The events AMP streams carry the thread id AMP saw; the route puts the browser's own id back, because CopilotKit matches approvals to a thread by the id in the events.
+
+## What works
+
+- **Streamed text, tool calls and steps.** Backend tool calls arrive with their results, and each Flow method is a step.
+- **Images and documents** in the newest user message, by URL or inline.
+- **Stop.** CopilotKit's Stop button stops the running turn.
+- **History after a reload**, text only.
+- **Approvals in chat** for steps with `@human_feedback(..., answer_in_chat=True)` (see [Human Feedback in Flows](/edge/en/learn/human-feedback-in-flows)). The run ends with an AG-UI interrupt: the prompt as its `message`, the output under review in `metadata.output`, and the `emit` options as the `responseSchema` enum. A run with `resume: [{"interruptId": "<id>", "status": "resolved", "payload": "approved"}]` answers it and streams the rest of the turn; `payload` is a string, one of the `emit` options or free text; `cancelled` leaves the review open in AMP. The first answer wins, from the chat or from AMP. Steps without `answer_in_chat` reply that the message is waiting for review in CrewAI AMP. Use AMP approvals (`@human_feedback` with `answer_in_chat`, shown with CopilotKit's `useInterrupt`) for anything a person decides; a CopilotKit `useHumanInTheLoop` frontend tool holds the agent and times out after 5 minutes.
+- **Shared state.** After each turn, a `STATE_SNAPSHOT` carries the state fields you declared, never the conversation's own fields. The client's `state` sets only the fields listed in `external_editable_state` (see [Letting callers set state](/edge/en/guides/flows/conversational-flows#letting-callers-set-state)). Agents deployed from code declare their state with `Agent(state=...)` (see [Agent state](/edge/en/guides/agents/standalone-agent-projects#agent-state)); the agent gets its state each turn as delimited data just before the user's message, not in its instructions.
+- **Managed agents only:** frontend tools (such as CopilotKit's `useFrontendTool`) run in the browser, and the agent gets their real result in the same turn. A turn's frontend tools share 5 minutes of waiting in total; after that the agent is told the app returned nothing. A frontend tool named like one of the agent's own tools (or `update_state`/`patch_state` on an agent with state) is left out. The `context` entries the app sends reach the agent for that turn only, as delimited data just before the user's message (with its state, if it has one), not in its instructions, and aren't stored.
+
+## Limits
+
+- **One message at a time per thread.** CopilotKit queues a message sent mid-answer; other clients get 409 and retry after the turn ends.
+- **A reload mid-answer** shows the whole answer when it's done, not token by token.
+- **While an approval is pending**, the thread refuses new messages (409) until it's answered, in the chat or in AMP. An answer given in AMP shows in the chat on the next reload. After an hour, a pending approval can be answered only in AMP.
+- **After Stop**, the thread can refuse new messages (409) for up to 15 minutes.
+- **A Flow keeps its state between turns only with `@persist`**, and state resets if the deployment's pod is replaced.
+- **Frontend tools and app context** work only for managed agents, and only on the AG-UI routes; `/chat` takes neither.
+- **Tool schemas with `$ref`** are refused (422).
+- **A message with only an image** is refused (400); add text.
+- **State is not for secrets.** It is saved and appears in traces, and callers see every declared field, including fields hidden from the agent.
+- **State is limited to 500,000 characters** (as JSON). A larger state sent by the caller is refused with 422; a larger state at the end of a turn ends the run with an error instead of a snapshot, and the reply is still saved.
+- **Identity must be set by your server** on every request it forwards. On a new thread, the client's earlier user and assistant messages seed the conversation (system messages are ignored), and app context reaches a managed agent as data: don't rely on either for identity or permissions.
+- **State the agent can change and app context are untrusted input.** A user can talk the agent into writing anything into fields it can change, and the browser decides what context it sends. Check them in your tools instead of trusting them.
+- **With the deployment token, AMP can't tell your users apart:** a thread belongs to whoever knows its id. The example proxy derives the id AMP sees from the signed-in user; a server of your own must do the same, or check that the thread belongs to the user.

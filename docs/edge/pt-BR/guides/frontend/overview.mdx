@@ -41,7 +41,7 @@ React app  ──►  CopilotKit runtime (/api/copilotkit)  ──►  CrewAI se
 ```
 
 <Note>
-Este guia cobre o caminho **self-hosted**: você mesmo executa o servidor do agente CrewAI com `ag-ui-crewai`, e ele funciona localmente sem nenhum serviço gerenciado. O CopilotKit também oferece um caminho **gerenciado** (CopilotKit Cloud / Enterprise Intelligence) com threads hospedadas e um inspetor — consulte o [quickstart de CrewAI do CopilotKit](https://docs.copilotkit.ai/crewai-crews/quickstart) se preferir isso. O código do frontend nesta seção é o mesmo de qualquer forma; apenas como o agente é hospedado e registrado é que muda.
+Este guia cobre o caminho **self-hosted**: você mesmo executa o servidor do agente CrewAI com `ag-ui-crewai`, e ele funciona localmente sem nenhum serviço gerenciado. Se você faz deploy no CrewAI AMP, não precisa do servidor do agente nem de um runtime do CopilotKit: todo deployment com chat serve AG-UI em `<deployment URL>/agui`. Veja [AG-UI no CrewAI AMP](/edge/pt-BR/guides/frontend/ag-ui-on-amp). No AMP, o agente precisa ser um Flow conversacional ou um agente gerenciado, e o id dele é `default`, então omita `agentId`.
 </Note>
 
 <Note>
