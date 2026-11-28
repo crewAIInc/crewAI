@@ -41,7 +41,7 @@ React app  ──►  CopilotKit runtime (/api/copilotkit)  ──►  CrewAI se
 ```
 
 <Note>
-이 가이드는 **셀프 호스팅** 경로를 다룹니다. `ag-ui-crewai`로 CrewAI 에이전트 서버를 직접 실행하며, 관리형 서비스 없이 로컬에서 동작합니다. CopilotKit은 호스팅된 스레드와 인스펙터를 갖춘 **관리형** 경로(CopilotKit Cloud / Enterprise Intelligence)도 제공합니다. 그 방식을 원한다면 [CopilotKit CrewAI 퀵스타트](https://docs.copilotkit.ai/crewai-crews/quickstart)를 참조하세요. 이 섹션의 프론트엔드 코드는 어느 쪽이든 동일합니다. 에이전트를 호스팅하고 등록하는 방식만 다릅니다.
+이 가이드는 **셀프 호스팅** 경로를 다룹니다. `ag-ui-crewai`로 CrewAI 에이전트 서버를 직접 실행하며, 관리형 서비스 없이 로컬에서 동작합니다. CrewAI AMP에 배포한다면 에이전트 서버도 CopilotKit 런타임도 필요 없습니다. 채팅이 있는 모든 배포는 `<deployment URL>/agui`에서 AG-UI를 제공합니다. [CrewAI AMP의 AG-UI](/edge/ko/guides/frontend/ag-ui-on-amp)를 참조하세요. AMP에서는 에이전트가 대화형 Flow 또는 관리형 에이전트여야 하며, 에이전트 id는 `default`이므로 `agentId`는 생략하세요.
 </Note>
 
 <Note>
