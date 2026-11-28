@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from crewai.agents.cache.cache_handler import CacheHandler
 from crewai.tools.cache_tools.cache_tools import CacheTools
 from crewai.tools.tool_calling import InstructorToolCalling, ToolCalling
+from crewai.utilities.string_utils import sanitize_tool_name
 
 
 class ToolsHandler(BaseModel):
@@ -46,7 +47,7 @@ class ToolsHandler(BaseModel):
                     input_str = str(calling.arguments)
 
             self.cache.add(
-                tool=calling.tool_name,
+                tool=sanitize_tool_name(calling.tool_name),
                 input=input_str,
                 output=output,
             )
