@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 from typing import TYPE_CHECKING, Any
 
 import click
@@ -1466,6 +1467,7 @@ def traces_enable() -> None:
             "trace_consent": True,
             "first_execution_done": True,
             "trace_consent_asked": True,
+            "trace_consent_asked_at": time.time(),
         }
     )
 
@@ -1493,6 +1495,7 @@ def traces_disable() -> None:
             "trace_consent": False,
             "first_execution_done": True,
             "trace_consent_asked": True,
+            "trace_consent_asked_at": time.time(),
         }
     )
 

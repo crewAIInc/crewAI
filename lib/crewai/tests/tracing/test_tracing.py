@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import os
 from threading import Thread
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 from uuid import uuid4
@@ -521,6 +522,7 @@ class TestTraceListenerSetup:
                 "first_execution_done": True,
                 "trace_consent": False,
                 "trace_consent_asked": True,
+                "trace_consent_asked_at": pytest.approx(time.time(), abs=3600),
             }
         )
 
@@ -548,6 +550,7 @@ class TestTraceListenerSetup:
                 "first_execution_done": True,
                 "trace_consent": True,
                 "trace_consent_asked": True,
+                "trace_consent_asked_at": pytest.approx(time.time(), abs=3600),
             }
         )
 

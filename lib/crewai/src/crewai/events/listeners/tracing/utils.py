@@ -474,6 +474,7 @@ def _record_trace_answer(*, user_consented: bool) -> None:
                 "machine_id": _get_machine_id(),
                 "trace_consent": user_consented,
                 "trace_consent_asked": True,
+                "trace_consent_asked_at": datetime.now().timestamp(),
             }
         )
         p = _user_data_file()

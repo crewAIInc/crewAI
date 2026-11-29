@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from threading import Barrier, Lock, Thread
+import time
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -729,6 +730,7 @@ def test_first_time_preference_records_the_answer_as_asked(
             "first_execution_done": True,
             "trace_consent": approved,
             "trace_consent_asked": True,
+            "trace_consent_asked_at": pytest.approx(time.time(), abs=3600),
         }
     )
     assert len(collector.grants) == int(approved)
@@ -783,6 +785,7 @@ def test_first_time_execution_uses_local_session_even_with_saved_credentials(
             "first_execution_done": True,
             "trace_consent": approved,
             "trace_consent_asked": True,
+            "trace_consent_asked_at": pytest.approx(time.time(), abs=3600),
         }
     )
     assert len(collector.grants) == int(approved)

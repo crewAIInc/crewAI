@@ -1,5 +1,6 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
+import time
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
@@ -303,6 +304,7 @@ def test_first_time_uses_local_session_even_with_saved_login(
             "first_execution_done": True,
             "trace_consent": approved,
             "trace_consent_asked": True,
+            "trace_consent_asked_at": pytest.approx(time.time(), abs=3600),
         }
     )
     legacy.assert_not_called()

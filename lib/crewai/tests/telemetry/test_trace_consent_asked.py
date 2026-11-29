@@ -30,7 +30,7 @@ from crewai.telemetry.tracing.grants import (
 )
 from click.testing import CliRunner
 from crewai.telemetry.telemetry import Telemetry
-from crewai_cli.cli import traces_enable
+from crewai_cli.cli import traces_disable, traces_enable
 from crewai_core import user_data
 from crewai_core.plus_api import PlusAPI
 import httpx
@@ -53,6 +53,10 @@ ASKED_YES = {
 # did not end in a yes, including runs where nobody could be asked.
 LEGACY_NO = {"first_execution_done": True, "trace_consent": False}
 LEGACY_YES = {"first_execution_done": True, "trace_consent": True}
+# An answer is saved with the time it was given (`trace_consent_asked_at`).
+RECENTLY = pytest.approx(datetime.now().timestamp(), abs=3600)
+ANSWERED_NO = {**ASKED_NO, "trace_consent_asked_at": RECENTLY}
+ANSWERED_YES = {**ASKED_YES, "trace_consent_asked_at": RECENTLY}
 
 
 @pytest.fixture(autouse=True)
@@ -183,7 +187,7 @@ def test_after_unasked_runs_the_first_terminal_run_asks(
 
     terminal_answer.assert_called_once_with(sharing=True)
     assert grants == []
-    assert user_data._load_user_data() == ASKED_NO
+    assert user_data._load_user_data() == ANSWERED_NO
 
 
 @pytest.mark.parametrize(
@@ -258,7 +262,7 @@ def test_an_answer_at_the_terminal_is_recorded_as_asked(
 
     terminal_answer.assert_called_once_with(sharing=True)
     assert len(grants) == int(approved)
-    assert user_data._load_user_data() == (ASKED_YES if approved else ASKED_NO)
+    assert user_data._load_user_data() == (ANSWERED_YES if approved else ANSWERED_NO)
     assert user_data.has_user_declined_tracing() is (not approved)
     assert utils.is_first_execution() is False
 
@@ -281,7 +285,7 @@ def test_a_question_left_to_time_out_is_not_now(monkeypatch, grants) -> None:
         typing.set()
 
     assert grants == []
-    assert user_data._load_user_data() == ASKED_NO
+    assert user_data._load_user_data() == ANSWERED_NO
     assert user_data.has_user_declined_tracing() is True
     assert utils.is_first_execution() is False
 
@@ -298,7 +302,9 @@ def test_a_no_at_the_terminal_is_final(monkeypatch, grants, terminal_answer) -> 
     assert user_data._load_user_data() == ASKED_NO
 
 
-@pytest.mark.parametrize(("answer", "recorded"), [(False, ASKED_NO), (True, ASKED_YES)])
+@pytest.mark.parametrize(
+    ("answer", "recorded"), [(False, ANSWERED_NO), (True, ANSWERED_YES)]
+)
 def test_a_host_answer_is_recorded_as_asked(grants, answer, recorded) -> None:
     with trace_consent(lambda: answer):
         _first_run_traced()
@@ -687,7 +693,7 @@ def test_a_coding_agent_at_a_terminal_gets_the_question_not_the_hint(
 
     terminal_answer.assert_called_once_with(sharing=True)
     assert AGENT_HINT not in capsys.readouterr().err
-    assert user_data._load_user_data() == ASKED_NO
+    assert user_data._load_user_data() == ANSWERED_NO
 
 
 def test_a_run_without_a_coding_agent_is_not_told(capsys, usage) -> None:
@@ -743,6 +749,24 @@ def test_enabling_traces_after_the_hint_records_an_asked_yes(
     assert (data["trace_consent"], data["trace_consent_asked"]) == (True, True)
     assert utils.should_enable_tracing() is True
     assert utils.is_first_execution() is False
+
+
+@pytest.mark.parametrize(
+    ("command", "consented"), [(traces_enable, True), (traces_disable, False)]
+)
+def test_the_traces_commands_save_when_the_answer_was_given(
+    monkeypatch, tmp_path, command, consented
+) -> None:
+    """Both commands are an answer, saved with its time so a later version can
+    ask again after a while."""
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(command)
+
+    assert result.exit_code == 0, result.output
+    assert user_data._load_user_data() == {
+        **(ANSWERED_YES if consented else ANSWERED_NO)
+    }
 
 
 # -- a recorded yes uploads with nobody at the screen --------------------------

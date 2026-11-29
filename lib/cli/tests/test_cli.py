@@ -2,6 +2,7 @@ import io
 from pathlib import Path
 import subprocess
 import sys
+import time
 from unittest import mock
 
 import click
@@ -1093,6 +1094,7 @@ def test_traces_enable_is_a_final_answer(runner, tmp_path, monkeypatch):
         "trace_consent": True,
         "first_execution_done": True,
         "trace_consent_asked": True,
+        "trace_consent_asked_at": pytest.approx(time.time(), abs=3600),
     }
     assert "Enabled (user consented)" in runner.invoke(traces_status).output
 

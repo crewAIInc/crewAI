@@ -9,6 +9,7 @@ from contextvars import ContextVar
 import logging
 import os
 from threading import Lock
+import time
 
 from crewai_core.eval_handshake import run_awaited_by_evaluation
 from crewai_core.user_data import _recorded_trace_yes, update_user_data
@@ -154,6 +155,7 @@ class EphemeralSpanBuffer(SpanExporter):
                         "first_execution_done": True,
                         "trace_consent": approved is True,
                         "trace_consent_asked": True,
+                        "trace_consent_asked_at": time.time(),
                     }
                 )
             if approved is not True:
