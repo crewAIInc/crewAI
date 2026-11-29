@@ -167,18 +167,27 @@ def coding_agent(amp: FakeAMP, monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def usage(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """The `tracing:*` and `placeholder:*` usage counts recorded, in order."""
+    """The `tracing:*` and `placeholder:*` usage counts recorded, in order.
+
+    Both Telemetry classes are singletons, so the instance is patched too: a
+    test that monkeypatched `feature_usage_span` on the instance (as
+    test_flow_telemetry does) leaves the original bound method stored on it
+    after undo, which would shadow a class-level patch here."""
     from crewai.telemetry.telemetry import Telemetry
     from crewai_core.telemetry import Telemetry as CoreTelemetry
 
     features: list[str] = []
 
-    def count(self: object, feature: str, attributes: object = None) -> None:
+    def record(feature: str, attributes: object = None) -> None:
         if feature.startswith(("tracing:", "placeholder:")):
             features.append(feature)
 
-    monkeypatch.setattr(Telemetry, "feature_usage_span", count)
-    monkeypatch.setattr(CoreTelemetry, "feature_usage_span", count)
+    for telemetry in (Telemetry, CoreTelemetry):
+        monkeypatch.setattr(
+            telemetry, "feature_usage_span", lambda self, *args: record(*args)
+        )
+        if telemetry._instance is not None:
+            monkeypatch.setattr(telemetry._instance, "feature_usage_span", record)
     return features
 
 
