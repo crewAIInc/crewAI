@@ -39,7 +39,11 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 import pytest
 
 
-pytestmark = pytest.mark.block_network(allowed_hosts=[r"^127\.0\.0\.1$"])
+pytestmark = [
+    pytest.mark.block_network(allowed_hosts=[r"^127\.0\.0\.1$"]),
+    # Runs here have no login: their traces go to the temporary account.
+    pytest.mark.usefixtures("temporary_account"),
+]
 
 
 @pytest.fixture(autouse=True)
@@ -61,7 +65,12 @@ def tracing_environment(monkeypatch):
 @pytest.fixture
 def collector(monkeypatch):
     state = SimpleNamespace(
-        grants=[], batches=[], grant_status=200, export_status=200, grant_override={}
+        grants=[],
+        batches=[],
+        sign_in_links=[],
+        grant_status=200,
+        export_status=200,
+        grant_override={},
     )
     lock = Lock()
 
@@ -90,6 +99,13 @@ def collector(monkeypatch):
                 if not payload.get("include_trace_url"):
                     response.pop("trace_url", None)
                 encoded = json.dumps(response).encode()
+            elif self.path.endswith("/sign_in_links"):
+                with lock:
+                    state.sign_in_links.append((authorization, json.loads(body)))
+                status = 201
+                encoded = json.dumps(
+                    {"url": f"{state.url}/trace_sign_in?code=one-time"}
+                ).encode()
             else:
                 state.batches.append(
                     (authorization, ExportTraceServiceRequest.FromString(body))
@@ -213,11 +229,20 @@ def test_the_viewer_link_is_shown_the_id_is_not_and_a_successful_export_is_recor
     assert "Execution trace ID:" not in output and "Traces exported" not in output
     # The viewer link IS shown, once, for whoever wants to look at the run: only for
     # a run that was exported whole, and not where tracing messages are suppressed.
+    # With no login the run went to the temporary account, which no browser is
+    # signed in to: the link shown is a one-time sign-in to it.
     shown = recorded and suppression is None
+    link = url if authenticated else f"{collector.url}/trace_sign_in?code=one-time"
     assert ("View traces:" in output) == shown
     assert ("Execution Traces" in output and "╭" in output) == shown
-    assert ("Ephemeral Execution Traces" in output) == (shown and not authenticated)
-    assert (url in output.replace("\n", "")) == shown
+    assert "Ephemeral Execution Traces" not in output
+    assert (link in output.replace("\n", "")) == shown
+    # The run app prints nothing but opens the recorded link, so it is minted
+    # there too.
+    opened_in_app = recorded and suppression == "tui"
+    assert len(collector.sign_in_links) == int(
+        (shown or opened_in_app) and not authenticated
+    )
     assert len(collector.batches) == int(authenticated or approved)
     # A run whose spans reached Wharf is recorded for `crewai eval`, silently,
     # in the TUI and under message suppression too; a failed export is not.
@@ -225,13 +250,13 @@ def test_the_viewer_link_is_shown_the_id_is_not_and_a_successful_export_is_recor
     if recorded:
         assert written is not None
         assert written["execution_id"] == seen["uuid"]
-        assert written["tier"] == ("authenticated" if authenticated else "ephemeral")
+        assert written["tier"] == "authenticated"
         assert written["started_at"] and written["finished_at"] and written["recorded_at"]
         assert written["amp_base_url"] == collector.url
         # The link is recorded even where it is never printed: under a TUI the
         # console line is silenced, and the run app's View Traces button has
-        # nowhere else to read it from.
-        assert written["trace_url"] == url
+        # nowhere else to read it from — for a temporary account, its sign-in.
+        assert written["trace_url"] == (link if opened_in_app else url)
     else:
         assert written is None
 
@@ -262,7 +287,8 @@ def test_without_a_terminal_the_link_is_one_whole_line_on_stderr(
 
     copy_context().run(run)
     captured = capsys.readouterr()
-    assert captured.err.splitlines().count(f"View traces: {url}") == 1
+    link = url if authenticated else f"{collector.url}/trace_sign_in?code=one-time"
+    assert captured.err.splitlines().count(f"View traces: {link}") == 1
     assert "Anyone with the link" not in captured.err
     assert "View traces:" not in captured.out and "╭" not in captured.out
 
@@ -628,7 +654,7 @@ def test_consent_waits_for_finished_spans_and_gates_every_request(
     assert len(collector.grants) == int(approved)
     assert len(collector.batches) == int(approved)
     if approved:
-        assert collector.grants[0][0] is None
+        assert collector.grants[0][0] == "Bearer pat_test"
         assert collector.batches[0][0] == "Bearer grant-1"
         assert {span.name for span in spans(collector.batches[0][1])} == {
             "unfinished event",
@@ -737,6 +763,7 @@ def test_first_time_preference_records_the_answer_as_asked(
 
 
 @pytest.mark.parametrize("approved", [False, True])
+@pytest.mark.usefixtures("own_login_store")
 def test_first_time_execution_uses_local_session_even_with_saved_credentials(
     collector, monkeypatch, approved
 ):
@@ -777,7 +804,6 @@ def test_first_time_execution_uses_local_session_even_with_saved_credentials(
             finished = True
         finally:
             end_execution(token)
-    credential.assert_not_called()
     assert get_trace_session() is None and get_execution_uuid() is None
     assert session._closed
     save.assert_called_once_with(
@@ -788,7 +814,11 @@ def test_first_time_execution_uses_local_session_even_with_saved_credentials(
             "trace_consent_asked_at": pytest.approx(time.time(), abs=3600),
         }
     )
-    assert len(collector.grants) == int(approved)
+    # Uploaded with the login, to its own account: neither anonymously nor to
+    # a temporary account.
+    assert [authorization for authorization, _, _ in collector.grants] == [
+        "Bearer saved-login"
+    ] * int(approved)
 
 
 # `OTEL_SDK_DISABLED` is not among them: it is the telemetry opt-out
@@ -914,7 +944,15 @@ def sent_features(monkeypatch):
     ("authenticated", "approved", "grant_status", "export_status", "expected"),
     [
         (True, True, 200, 200, ["tracing:authenticated_sent"]),
-        (False, True, 200, 200, ["tracing:ephemeral_sent"]),
+        # No login: the temporary account's upload, counted apart from a
+        # login's, after the sign-in link it shows.
+        (
+            False,
+            True,
+            200,
+            200,
+            ["tracing:sign_in_link_shown", "tracing:placeholder_sent"],
+        ),
         (False, False, 200, 200, []),
         (True, True, 200, 401, []),
         (False, True, 200, 401, ["tracing:export_failed"]),
@@ -1029,9 +1067,11 @@ def test_a_flow_kickoff_counts_its_trace(
 
     assert copy_context().run(run) == "hello"
     assert collector.batches
-    assert sent_features == [
-        "tracing:authenticated_sent" if authenticated else "tracing:ephemeral_sent"
-    ]
+    assert sent_features == (
+        ["tracing:authenticated_sent"]
+        if authenticated
+        else ["tracing:sign_in_link_shown", "tracing:placeholder_sent"]
+    )
 
 
 @pytest.mark.parametrize(

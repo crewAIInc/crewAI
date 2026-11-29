@@ -150,7 +150,7 @@ result = flow.kickoff()
 
 ### Passo 5: Visualize os Rastreamentos no Painel CrewAI AMP
 
-Os rastreamentos são enviados somente após uma exportação autenticada bem-sucedida ou um upload anônimo explicitamente aprovado e concluído com sucesso. Uma execução cujo buffer local foi descartado não tem rastreamento enviado.
+Os rastreamentos são enviados somente após uma exportação autenticada bem-sucedida ou um upload explicitamente aprovado e concluído com sucesso. Uma execução cujo buffer local foi descartado não tem rastreamento enviado.
 Para rastreamentos associados à sua conta, abra a [aba Traces no painel CrewAI AMP](https://app.crewai.com/crewai_plus/trace_batches) para visualizar interações dos agentes, uso de ferramentas e chamadas de LLM.
 ![CrewAI Tracing Interface](/images/view-traces.png)
 
@@ -217,6 +217,12 @@ terminal, o link é impresso inteiro em uma linha no stderr:
 ```text
 View traces: <link>
 ```
+
+Sem login, o rastreamento vai para uma conta temporária do CrewAI desta máquina,
+criada para um agente de código ou uma pessoa em um terminal, mas nunca em CI, e
+o link faz seu login nela uma vez. Quando nenhuma conta temporária pode ser
+criada ou usada, nada é enviado. Uma execução iniciada pelo `crewai eval` é
+enviada anonimamente.
 
 Esse sim é lido apenas da pasta de dados da sua própria conta. Um `.env` que
 aponta `HOME`, `XDG_DATA_HOME` ou `CREWAI_STORAGE_DIR` para outro lugar não o
@@ -296,5 +302,5 @@ Se os rastreamentos não estiverem aparecendo no painel:
 
 1. Confirme que `tracing=True` está definido em seu Crew/Flow
 2. Verifique se `CREWAI_TRACING_ENABLED=true` se estiver usando variáveis de ambiente
-3. Para exportação autenticada, verifique seu login da CLI, `CREWAI_USER_PAT` ou credencial de integração da plataforma. Para compartilhamento anônimo, aprove explicitamente a solicitação de consentimento; não é necessário fazer login
+3. Para exportação autenticada, verifique seu login da CLI, `CREWAI_USER_PAT` ou credencial de integração da plataforma. Sem login, aprove explicitamente a solicitação de consentimento; o rastreamento então precisa de uma conta temporária, que o CI nunca recebe
 4. Verifique se seu crew/flow foi executado e se a exportação do rastreamento foi bem-sucedida. Recusar o consentimento, deixar o prazo expirar ou executar sem uma solicitação interativa de consentimento descarta o buffer local sem enviá-lo, a menos que você tenha executado `crewai traces enable` ou dito sim antes

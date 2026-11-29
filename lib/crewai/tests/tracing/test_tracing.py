@@ -31,6 +31,10 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 import pytest
 
 
+# Runs here have no login: their traces go to the temporary account.
+pytestmark = pytest.mark.usefixtures("temporary_account")
+
+
 class _TraceTestLLM(BaseLLM):
     def __init__(self):
         super().__init__(model="local-test")
@@ -453,7 +457,8 @@ class TestTraceListenerSetup:
 
         with trace_consent(consent):
             _traced_crew().kickoff()
-        assert [tier for tier, _ in trace_transport.grants] == ["ephemeral"]
+        # No login: the upload goes to the temporary account.
+        assert [tier for tier, _ in trace_transport.grants] == ["authenticated"]
         assert trace_transport.exporter.get_finished_spans()
 
     def test_trace_listener_with_authenticated_user(self, trace_transport, monkeypatch):
@@ -526,6 +531,7 @@ class TestTraceListenerSetup:
             }
         )
 
+    @pytest.mark.usefixtures("own_login_store")
     def test_first_time_user_trace_collection_user_accepts(
         self, trace_transport, monkeypatch
     ):
@@ -543,7 +549,8 @@ class TestTraceListenerSetup:
         with trace_consent(consent):
             _traced_crew().kickoff()
         consent.assert_called_once()
-        assert [tier for tier, _ in trace_transport.grants] == ["ephemeral"]
+        # The fixture's saved login: the upload goes to its own account.
+        assert [tier for tier, _ in trace_transport.grants] == ["authenticated"]
         assert trace_transport.exporter.get_finished_spans()
         persisted.assert_called_once_with(
             {
@@ -554,6 +561,7 @@ class TestTraceListenerSetup:
             }
         )
 
+    @pytest.mark.usefixtures("own_login_store")
     def test_first_time_user_trace_consolidation_logic(
         self, trace_transport, monkeypatch
     ):
@@ -575,7 +583,7 @@ class TestTraceListenerSetup:
 
         with trace_consent(consent):
             _traced_crew().kickoff()
-        assert [tier for tier, _ in trace_transport.grants] == ["ephemeral"]
+        assert [tier for tier, _ in trace_transport.grants] == ["authenticated"]
         spans = trace_transport.exporter.get_finished_spans()
         assert [span.name for span in spans].count("execute crew") == 1
         assert len({span.context.trace_id for span in spans}) == 1

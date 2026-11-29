@@ -11,8 +11,20 @@ import os
 from threading import Lock
 import time
 
+from crewai_core.auth.placeholder import (
+    Placeholder,
+    PlaceholderRefusedError,
+    announce_created,
+    create_placeholder,
+    forget_placeholder,
+    may_create_placeholder,
+    saved_placeholder,
+)
 from crewai_core.eval_handshake import run_awaited_by_evaluation
+from crewai_core.plus_api import PlusAPI
+from crewai_core.token_manager import secure_storage_is_own
 from crewai_core.user_data import _recorded_trace_yes, update_user_data
+import httpx
 from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export import (
@@ -22,12 +34,17 @@ from opentelemetry.sdk.trace.export import (
 )
 
 from crewai.events.listeners.tracing.utils import (
+    is_tui_mode,
     prompt_user_for_trace_viewing,
+    should_suppress_tracing_messages,
     tracing_asked_for,
 )
 from crewai.telemetry.telemetry import Telemetry
+from crewai.telemetry.tracing import grants
 from crewai.telemetry.tracing.grants import (
     GrantSpanExporter,
+    PlaceholderGrantClient,
+    TraceGrant,
     TraceGrantClient,
     TraceGrantError,
 )
@@ -161,8 +178,19 @@ class EphemeralSpanBuffer(SpanExporter):
             if approved is not True:
                 logger.info("Ephemeral trace discarded without uploading")
                 return
-            client = TraceGrantClient(None)
-            grant = client.create(execution_uuid)
+            evaluated = run_awaited_by_evaluation()
+            credential = None if evaluated else _own_tracing_credential()
+            if evaluated or credential is not None:
+                # `crewai eval` grades the run it started off its anonymous
+                # trace; a logged-in first run, buffered here too, goes to its
+                # own account.
+                client = TraceGrantClient(credential)
+                grant = client.create(execution_uuid)
+            else:
+                granted = _placeholder_grant(execution_uuid)
+                if granted is None:
+                    return
+                client, grant = granted
             exporter = GrantSpanExporter(client, grant)
             try:
                 if exporter.export(buffered) != SpanExportResult.SUCCESS:
@@ -195,6 +223,61 @@ class EphemeralSpanBuffer(SpanExporter):
             self._closed = True
             self._spans.clear()
             self._size = 0
+
+
+def _own_tracing_credential() -> str | None:
+    """The credential tracing sends, except a saved login from a store that is
+    not this account's: ``TokenManager`` finds it under ``HOME``, which a
+    project's ``.env`` can set, so that login may be somebody else's. The run
+    then counts as having no login."""
+    resolved = grants.resolve_tracing_credential()
+    if resolved is None:
+        return None
+    source, token = resolved
+    return None if source == "login" and not secure_storage_is_own() else token
+
+
+def _placeholder_grant(
+    execution_uuid: str,
+) -> tuple[TraceGrantClient, TraceGrant] | None:
+    """A grant under this machine's temporary account, for a run with no login.
+
+    The saved account, else one created now where one may be; AMP refusing a
+    saved one (401) discards it for one new one. None, and nothing uploaded,
+    when there is no account to use: no anonymous upload replaces it.
+    """
+    base_url = PlusAPI().base_url
+    placeholder = saved_placeholder(base_url)
+    for replaceable in (placeholder is not None, False):
+        placeholder = placeholder or _new_placeholder(base_url)
+        if placeholder is None:
+            return None
+        client = PlaceholderGrantClient(placeholder, base_url)
+        try:
+            return client, client.create(execution_uuid)
+        except TraceGrantError as error:
+            if error.status_code != 401 or not replaceable:
+                logger.info("Trace not uploaded: %s", error)
+                Telemetry().feature_usage_span(f"tracing:grant_failed:{error.reason}")
+                return None
+            Telemetry().feature_usage_span("placeholder:rejected")
+            forget_placeholder()
+            placeholder = None
+    return None
+
+
+def _new_placeholder(base_url: str) -> Placeholder | None:
+    if not may_create_placeholder():
+        logger.info("Trace not uploaded: no login, and no account may be created")
+        return None
+    try:
+        placeholder = create_placeholder(base_url, source="trace")
+    except (httpx.HTTPError, PlaceholderRefusedError) as error:
+        logger.info("Trace not uploaded: no account was created (%s)", error)
+        return None
+    if not (should_suppress_tracing_messages() or is_tui_mode()):
+        announce_created(placeholder, stderr=True)
+    return placeholder
 
 
 @contextmanager

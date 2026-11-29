@@ -29,6 +29,10 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 import pytest
 
 
+# Runs here have no login: their traces go to the temporary account.
+pytestmark = pytest.mark.usefixtures("temporary_account")
+
+
 @pytest.fixture(autouse=True)
 def tracing_environment(monkeypatch):
     monkeypatch.delenv("OTEL_SDK_DISABLED", raising=False)
