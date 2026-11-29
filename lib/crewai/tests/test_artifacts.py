@@ -135,6 +135,22 @@ def test_tool_refuses_files_outside_workdir(store):
     assert not (store.root / "exec-1" / "secret").exists()
 
 
+@pytest.mark.parametrize("file_path", [".env", ".git/config", "link.txt"])
+def test_tool_refuses_hidden_files(store, tmp_path, file_path):
+    (tmp_path / ".env").write_text("OPENAI_API_KEY=sk-secret")
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "config").write_text("[remote]")
+    # A visible name that points at a hidden file is refused too.
+    (tmp_path / "link.txt").symlink_to(tmp_path / ".env")
+
+    result = SaveArtifactTool().run(
+        identifier="secret", title="x", kind="text", file_path=file_path
+    )
+
+    assert result.startswith("Error saving artifact")
+    assert not (store.root / "exec-1" / "secret").exists()
+
+
 def test_rejects_bad_identifier():
     with pytest.raises(ValueError):
         Artifact(identifier="Bad Id", title="x", kind="text")
@@ -251,6 +267,35 @@ def _capture_events(run):
         run()
         crewai_event_bus.flush()
     return events
+
+
+def test_event_names_the_flow_method_that_saved_it(store):
+    from crewai.events.event_context import event_scope
+    from crewai.flow import listen
+
+    class ReportFlow(Flow):
+        @start()
+        def research(self):
+            return "notes"
+
+        @listen(research)
+        def write_report(self):
+            # An agent inside the method opens its own scope; the artifact still
+            # belongs to the method.
+            with event_scope("agent-1", "agent_execution_started"):
+                save_artifact(
+                    Artifact(identifier="report", title="Report", kind="html"),
+                    content="<h1>Q3</h1>",
+                )
+
+    events = _capture_events(lambda: ReportFlow(tracing=False).kickoff())
+    events += _capture_events(
+        lambda: save_artifact(
+            Artifact(identifier="loose", title="Loose", kind="text"), content="x"
+        )
+    )
+
+    assert [e.method_name for e in events] == ["write_report", None]
 
 
 def test_task_artifact_event_names_task_and_agent(store):
