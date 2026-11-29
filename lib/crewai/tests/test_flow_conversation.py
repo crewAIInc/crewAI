@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sys
+from types import SimpleNamespace
 from typing import Any, ClassVar, Literal
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -115,6 +116,25 @@ class TestIntentPerTurn:
         flow._state = ChatState(last_intent="ORDER", messages=[])
         prepare_conversational_turn(flow, user_message="hello")
         assert flow.state.last_intent is None
+
+
+class TestCoerceUserMessageText:
+    def test_multimodal_content_is_collapsed_to_text(self) -> None:
+        flow = SimpleNamespace(_state={})
+        prepare_conversational_turn(
+            flow,
+            user_message={
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "describe"},
+                    {"type": "text", "text": "this image"},
+                    {"type": "image", "image": "base64data"},
+                ],
+            },
+        )
+        assert flow._conversation_messages == [
+            {"role": "user", "content": "describe this image"}
+        ]
 
 
 class TestClassifyIntent:
