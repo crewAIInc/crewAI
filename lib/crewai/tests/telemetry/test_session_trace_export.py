@@ -877,7 +877,11 @@ def test_failed_sharing_discards_without_logging_payloads(
     assert buffer._closed and not buffer._spans
     assert "local private input" not in caplog.text
     assert "grant-1" not in caplog.text
-    assert len(collector.grants) == 1
+    # A refused grant under the temporary account falls back to the anonymous
+    # one, which this collector refuses too.
+    assert [authorization for authorization, *_ in collector.grants] == (
+        ["Bearer pat_test", None] if phase == "grant" else ["Bearer pat_test"]
+    )
     assert len(collector.batches) == int(phase == "export")
 
 

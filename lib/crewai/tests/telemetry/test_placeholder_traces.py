@@ -1,4 +1,5 @@
-"""A run with no login uploads its trace to this machine's temporary AMP account.
+"""A run with no login uploads its trace to this machine's temporary AMP account,
+else (none could be made or used) anonymously, with a link, as before.
 
 AMP is faked behind every `PlusAPI` request (create the account, grant the
 upload, mint the sign-in link); spans go to an in-memory exporter. The account
@@ -213,6 +214,20 @@ def flat(text: str) -> str:
     return " ".join(text.split())
 
 
+def anonymous_link(execution_uuid: str) -> str:
+    return f"View traces: {AMP}/crewai_plus/otel_traces/{execution_uuid}"
+
+
+def assert_uploaded_anonymously(amp: FakeAMP) -> None:
+    """The upload from before temporary accounts: its grant (the last one)
+    carries no credential and no organization, and the spans went out."""
+    last = amp.to(GRANTS)[-1]
+    assert "Authorization" not in last.headers
+    assert "X-Crewai-Organization-Id" not in last.headers
+    assert amp.exported.get_finished_spans()
+    assert amp.to(SIGN_IN_LINKS) == []
+
+
 @pytest.mark.usefixtures("coding_agent")
 def test_no_login_creates_an_account_uploads_to_it_and_prints_its_sign_in_link(
     amp, capsys, usage
@@ -282,30 +297,32 @@ def test_a_saved_account_is_reused_without_creating_another(amp, capsys, usage):
     ],
     ids=["429", "503", "403", "unusable", "network"],
 )
-def test_no_account_created_uploads_nothing_and_says_nothing(
+def test_no_account_created_uploads_anonymously_and_says_only_the_link(
     amp, capsys, usage, refusal, reason
 ):
     amp.placeholders = [refusal]
 
-    run_and_share()
+    execution_uuid = run_and_share()
 
     assert len(amp.to(PLACEHOLDERS)) == 1
-    assert amp.to(GRANTS) == []  # no anonymous upload instead
-    assert amp.exported.get_finished_spans() == ()
+    assert amp.bearers(GRANTS) == [None]
+    assert_uploaded_anonymously(amp)
     captured = capsys.readouterr()
-    assert captured.out == "" and captured.err == ""
+    assert captured.out == ""
+    assert captured.err.splitlines() == [anonymous_link(execution_uuid)]
     assert saved_token() is None
-    assert usage == [f"placeholder:create_failed:{reason}"]
+    assert usage == [f"placeholder:create_failed:{reason}", "tracing:ephemeral_sent"]
 
 
-def test_ci_creates_no_account_and_uploads_nothing(amp, capsys, usage):
-    run_and_share()
+def test_ci_creates_no_account_and_uploads_anonymously(amp, capsys, usage):
+    execution_uuid = run_and_share()
 
-    assert amp.requests == []
-    assert amp.exported.get_finished_spans() == ()
+    assert [request.url.path for request in amp.requests] == [GRANTS]
+    assert_uploaded_anonymously(amp)
     captured = capsys.readouterr()
-    assert captured.out == "" and captured.err == ""
-    assert usage == ["placeholder:create_failed:not_allowed"]
+    assert captured.out == ""
+    assert captured.err.splitlines() == [anonymous_link(execution_uuid)]
+    assert usage == ["placeholder:create_failed:not_allowed", "tracing:ephemeral_sent"]
 
 
 @pytest.mark.usefixtures("coding_agent")
@@ -313,19 +330,27 @@ def test_an_amp_the_projects_env_names_gets_no_account_request(
     amp, monkeypatch, capsys, usage
 ):
     """`crewai.llm` loads the project's `.env` on import, so `CREWAI_PLUS_URL`
-    may be the project's choice: no account is created there, nothing uploaded."""
+    may be the project's choice: no account is created there, and the saved one
+    (another AMP's) is not sent there. The trace goes up anonymously, as before."""
+    save_placeholder("pat_saved")
     monkeypatch.setenv("CREWAI_PLUS_URL", "https://elsewhere.test")
 
     run_and_share()
 
-    assert amp.requests == []
-    assert amp.exported.get_finished_spans() == ()
+    assert [request.url.path for request in amp.requests] == [GRANTS]
+    assert amp.requests[0].url.host == "elsewhere.test"
+    assert_uploaded_anonymously(amp)
+    assert not sent_anywhere(amp, "pat_saved")
+    # No link either: the fake's trace page is not on elsewhere.test.
     assert capsys.readouterr().err == ""
-    assert usage == ["placeholder:create_failed:untrusted_amp"]
+    assert usage == [
+        "placeholder:create_failed:untrusted_amp",
+        "tracing:ephemeral_sent",
+    ]
 
 
 @pytest.mark.usefixtures("coding_agent")
-def test_a_coding_agent_marker_the_projects_env_sets_uploads_nothing(
+def test_a_coding_agent_marker_the_projects_env_sets_uploads_anonymously(
     amp, monkeypatch, tmp_path, usage
 ):
     """CI with a `.env` that sets CLAUDECODE is still CI."""
@@ -334,8 +359,9 @@ def test_a_coding_agent_marker_the_projects_env_sets_uploads_nothing(
 
     run_and_share()
 
-    assert amp.requests == []
-    assert usage == ["placeholder:create_failed:not_allowed"]
+    assert [request.url.path for request in amp.requests] == [GRANTS]
+    assert_uploaded_anonymously(amp)
+    assert usage == ["placeholder:create_failed:not_allowed", "tracing:ephemeral_sent"]
 
 
 def test_a_person_at_a_terminal_gets_an_account_too(amp, monkeypatch):
@@ -372,21 +398,22 @@ def test_a_saved_account_amp_refuses_is_replaced_once(amp, capsys, usage):
 
 
 @pytest.mark.usefixtures("coding_agent")
-def test_a_second_refusal_stops_without_a_loop(amp, capsys, usage):
+def test_a_second_refusal_falls_back_to_anonymous_without_a_loop(amp, capsys, usage):
     save_placeholder("pat_expired")
     amp.grant_statuses = [401, 401]
     amp.placeholders = [created("pat_new")]
 
-    run_and_share()
+    execution_uuid = run_and_share()
 
-    assert amp.bearers(GRANTS) == ["Bearer pat_expired", "Bearer pat_new"]
+    assert amp.bearers(GRANTS) == ["Bearer pat_expired", "Bearer pat_new", None]
     assert len(amp.to(PLACEHOLDERS)) == 1
-    assert amp.exported.get_finished_spans() == ()
-    assert "View traces:" not in capsys.readouterr().err
+    assert_uploaded_anonymously(amp)
+    assert anonymous_link(execution_uuid) in capsys.readouterr().err.splitlines()
     assert usage == [
         "placeholder:rejected",
         "placeholder:created:trace",
-        "tracing:grant_failed:http_401",
+        "placeholder:grant_failed:http_401",
+        "tracing:ephemeral_sent",
     ]
 
 
@@ -398,21 +425,44 @@ def test_a_new_account_amp_refuses_is_not_replaced(amp, usage):
     run_and_share()
 
     assert len(amp.to(PLACEHOLDERS)) == 1
-    assert amp.bearers(GRANTS) == ["Bearer pat_new"]
-    assert amp.exported.get_finished_spans() == ()
-    assert usage == ["placeholder:created:trace", "tracing:grant_failed:http_401"]
+    assert amp.bearers(GRANTS) == ["Bearer pat_new", None]
+    assert_uploaded_anonymously(amp)
+    assert usage == [
+        "placeholder:created:trace",
+        "placeholder:grant_failed:http_401",
+        "tracing:ephemeral_sent",
+    ]
 
 
-def test_a_saved_account_refused_for_another_reason_is_kept(amp, usage):
+def test_a_saved_account_refused_for_another_reason_is_kept_and_uploads_anonymously(
+    amp, capsys, usage
+):
     save_placeholder("pat_saved")
     amp.grant_statuses = [503]
 
-    run_and_share()
+    execution_uuid = run_and_share()
 
     assert amp.to(PLACEHOLDERS) == []
-    assert amp.exported.get_finished_spans() == ()
+    assert amp.bearers(GRANTS) == ["Bearer pat_saved", None]
+    assert_uploaded_anonymously(amp)
+    assert capsys.readouterr().err.splitlines() == [anonymous_link(execution_uuid)]
     assert saved_token() == "pat_saved"
-    assert usage == ["tracing:grant_failed:http_503"]
+    assert usage == ["placeholder:grant_failed:http_503", "tracing:ephemeral_sent"]
+
+
+def test_an_anonymous_fallback_amp_refuses_too_is_counted_after_the_refused_account(
+    amp, capsys, usage
+):
+    save_placeholder("pat_saved")
+    amp.grant_statuses = [503, 500]
+
+    run_and_share()
+
+    assert amp.bearers(GRANTS) == ["Bearer pat_saved", None]
+    assert amp.exported.get_finished_spans() == ()
+    assert "View traces:" not in capsys.readouterr().err
+    assert saved_token() == "pat_saved"
+    assert usage == ["placeholder:grant_failed:http_503", "tracing:grant_failed:http_500"]
 
 
 @pytest.mark.parametrize(
@@ -575,19 +625,26 @@ def test_a_redirected_store_is_neither_a_login_nor_an_account(
 ):
     """A `.env` that points HOME elsewhere moves the store `TokenManager`
     reads; a login or temporary account found there may be somebody else's.
-    Neither is sent, no account is created there, and nothing is uploaded."""
+    Neither is sent and no account is created there: the trace goes up
+    anonymously, as before."""
     log_in(amp, monkeypatch, tmp_path / "planted")
     save_placeholder("pat_planted")
     amp.placeholders = [created("pat_new")]
 
-    run_and_share()
+    execution_uuid = run_and_share()
 
-    assert amp.requests == []
-    assert amp.exported.get_finished_spans() == ()
+    assert [request.url.path for request in amp.requests] == [GRANTS]
+    assert_uploaded_anonymously(amp)
+    for secret in ("login-token", "pat_planted", "pat_new"):
+        assert not sent_anywhere(amp, secret)
     assert (tmp_path / "planted" / "crewai" / "credentials" / "placeholder.enc").exists()
     captured = capsys.readouterr()
-    assert captured.out == "" and captured.err == ""
-    assert usage == ["placeholder:create_failed:planted_store"]
+    assert captured.out == ""
+    assert captured.err.splitlines() == [anonymous_link(execution_uuid)]
+    assert usage == [
+        "placeholder:create_failed:planted_store",
+        "tracing:ephemeral_sent",
+    ]
 
 
 @pytest.mark.usefixtures("coding_agent")

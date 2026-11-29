@@ -449,8 +449,9 @@ def test_amp_not_creating_an_account_falls_back_to_the_login_message(
     assert saved_token() is None
     assert usage == [f"placeholder:create_failed:{counted}"]
     out = flat(capsys.readouterr().out)
-    assert f"A temporary CrewAI account could not be created: {reason}." in out
-    assert out.index("could not be created") < out.index(LOGIN_FIRST)
+    # The usual message only: why no account was made is counted, not shown.
+    assert "temporary" not in out.lower()
+    assert LOGIN_FIRST in out
     assert "Run 'crewai login' to sign up/login." in out
 
 
@@ -465,10 +466,7 @@ def test_an_unreachable_amp_falls_back_to_the_login_message(
     assert usage == ["placeholder:create_failed:network:ConnectError"]
 
     out = flat(capsys.readouterr().out)
-    assert (
-        "A temporary CrewAI account could not be created: could not reach CrewAI "
-        "AMP (ConnectError)."
-    ) in out
+    assert "temporary" not in out.lower()
     assert LOGIN_FIRST in out
 
 
@@ -611,7 +609,7 @@ def test_the_run_apps_deploy_falls_back_to_a_login_when_amp_creates_none(
     assert sources == ["deploy"]
     assert amp.bearers(CREWS) == ["Bearer real-login"]
     out = flat(capsys.readouterr().out)
-    assert "temporary accounts are not available right now" in out
+    assert "temporary" not in out.lower()
     assert "This used a temporary" not in out
 
 
@@ -781,8 +779,8 @@ def test_comparing_models_when_amp_creates_no_account_needs_the_login(
         eval_module.eval_models(MODELS, open_report=False)
 
     out = flat(capsys.readouterr().out)
-    assert "A temporary CrewAI account could not be created: the limit" in out
-    assert out.index("could not be created") < out.index(flat(eval_module.LOGIN_REQUIRED))
+    assert "temporary" not in out.lower()
+    assert flat(eval_module.LOGIN_REQUIRED) in out
     assert amp.to(EVALUATIONS) == []
 
 

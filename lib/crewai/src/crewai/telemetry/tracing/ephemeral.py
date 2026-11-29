@@ -187,9 +187,12 @@ class EphemeralSpanBuffer(SpanExporter):
                 client = TraceGrantClient(credential)
                 grant = client.create(execution_uuid)
             else:
+                # No login: the machine's temporary account, else (none could be
+                # made or used) the anonymous trace with a link, as before.
                 granted = _placeholder_grant(execution_uuid)
                 if granted is None:
-                    return
+                    client = TraceGrantClient(None)
+                    granted = client, client.create(execution_uuid)
                 client, grant = granted
             exporter = GrantSpanExporter(client, grant)
             try:
@@ -243,8 +246,8 @@ def _placeholder_grant(
     """A grant under this machine's temporary account, for a run with no login.
 
     The saved account, else one created now where one may be; AMP refusing a
-    saved one (401) discards it for one new one. None, and nothing uploaded,
-    when there is no account to use: no anonymous upload replaces it.
+    saved one (401) discards it for one new one. None when there is no account
+    to use, and the caller uploads anonymously instead.
     """
     base_url = PlusAPI().base_url
     placeholder = saved_placeholder(base_url)
@@ -257,8 +260,10 @@ def _placeholder_grant(
             return client, client.create(execution_uuid)
         except TraceGrantError as error:
             if error.status_code != 401 or not replaceable:
-                logger.info("Trace not uploaded: %s", error)
-                Telemetry().feature_usage_span(f"tracing:grant_failed:{error.reason}")
+                logger.info("No grant under the temporary account: %s", error)
+                Telemetry().feature_usage_span(
+                    f"placeholder:grant_failed:{error.reason}"
+                )
                 return None
             Telemetry().feature_usage_span("placeholder:rejected")
             forget_placeholder()
@@ -268,12 +273,12 @@ def _placeholder_grant(
 
 def _new_placeholder(base_url: str) -> Placeholder | None:
     if not may_create_placeholder(base_url):
-        logger.info("Trace not uploaded: no login, and no account may be created")
+        logger.info("No temporary account may be created here")
         return None
     try:
         placeholder = create_placeholder(base_url, source="trace")
     except (httpx.HTTPError, PlaceholderRefusedError) as error:
-        logger.info("Trace not uploaded: no account was created (%s)", error)
+        logger.info("No temporary account was created (%s)", error)
         return None
     if not (should_suppress_tracing_messages() or is_tui_mode()):
         announce_created(placeholder, stderr=True)

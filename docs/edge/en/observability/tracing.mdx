@@ -218,8 +218,8 @@ View traces: <link>
 
 With no login, the trace goes to a temporary CrewAI account for this machine,
 created for a coding agent or a person at a terminal but never in CI, and the
-link signs you in to it once. When no temporary account can be created or used,
-nothing is uploaded. A run that `crewai eval` starts is uploaded anonymously.
+link signs you in to it once. When none can be created or used, as in CI, and
+for a run that `crewai eval` starts, the trace is uploaded anonymously.
 
 This yes is read only from your account's own data folder. A `.env` that
 points `HOME`, `XDG_DATA_HOME` or `CREWAI_STORAGE_DIR` somewhere else does not
@@ -298,5 +298,5 @@ If traces aren't showing up in the dashboard:
 
 1. Confirm `tracing=True` is set in your Crew/Flow
 2. Check that `CREWAI_TRACING_ENABLED=true` if using environment variables
-3. For authenticated export, verify your CLI login, `CREWAI_USER_PAT`, or platform integration credential. Without a login, explicitly approve the consent prompt; the trace then needs a temporary account, which CI never gets
+3. For authenticated export, verify your CLI login, `CREWAI_USER_PAT`, or platform integration credential. For anonymous sharing, explicitly approve the consent prompt; login is not required
 4. Verify your crew/flow executed and the trace export succeeded. Declining consent, timing out, or running without an interactive consent prompt discards the local buffer without uploading it, unless you ran `crewai traces enable` or answered yes before
