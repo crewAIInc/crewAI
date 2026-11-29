@@ -624,3 +624,24 @@ def test_ace_catalog_uses_shared_picker_limits_and_filters_protocols(monkeypatch
     discovered = mc.get_provider_models("acedatacloud", [])
     assert len(discovered) == mc.MAX_MODELS
     assert all(model.startswith("chat-") for model, _label in discovered)
+
+
+def test_ace_model_cache_is_scoped_to_normalized_base_url(monkeypatch):
+    monkeypatch.setenv("ACEDATACLOUD_API_KEY", "shared-key")
+    first_url = "https://first.example/v1"
+    second_url = "https://second.example/v1"
+    visited = []
+
+    def endpoint_models(base_url, api_key):
+        assert api_key == "shared-key"
+        visited.append(base_url)
+        return [mc._entry("model-first" if base_url == first_url else "model-second", "Model")]
+
+    monkeypatch.setattr(mc, "_fetch_openai_compatible", endpoint_models)
+    monkeypatch.setenv("ACEDATACLOUD_BASE_URL", first_url)
+    assert mc.get_provider_models("acedatacloud", []) == [("model-first", "Model")]
+    monkeypatch.setenv("ACEDATACLOUD_BASE_URL", second_url)
+    assert mc.get_provider_models("acedatacloud", []) == [("model-second", "Model")]
+    monkeypatch.setenv("ACEDATACLOUD_BASE_URL", f"{second_url}/")
+    assert mc.get_provider_models("acedatacloud", []) == [("model-second", "Model")]
+    assert visited == [first_url, second_url]

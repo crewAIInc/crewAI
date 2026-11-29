@@ -60,6 +60,8 @@ _NEGATIVE_TTL = 300
 #: How long the shared LiteLLM feed cache stays fresh.
 _LITELLM_TTL = 24 * 3600
 
+_ACEDATACLOUD_DEFAULT_BASE_URL = "https://api.acedata.cloud/v1"
+
 #: Env vars that may hold each provider's API key, in priority order. A
 #: provider with an empty tuple (e.g. local Ollama) needs no key. Gemini accepts
 #: either name, matching crewai's own Gemini provider.
@@ -217,11 +219,15 @@ def _fetch_groq(api_key: str | None) -> list[dict[str, Any]]:
     return _fetch_openai_compatible("https://api.groq.com/openai/v1", api_key)
 
 
-def _fetch_acedatacloud(api_key: str | None) -> list[dict[str, Any]]:
-    base = os.environ.get(
-        "ACEDATACLOUD_BASE_URL", "https://api.acedata.cloud/v1"
+def _acedatacloud_base_url() -> str:
+    return os.environ.get(
+        "ACEDATACLOUD_BASE_URL", _ACEDATACLOUD_DEFAULT_BASE_URL
     ).rstrip("/")
-    if base != "https://api.acedata.cloud/v1":
+
+
+def _fetch_acedatacloud(api_key: str | None) -> list[dict[str, Any]]:
+    base = _acedatacloud_base_url()
+    if base != _ACEDATACLOUD_DEFAULT_BASE_URL:
         return _fetch_openai_compatible(base, api_key) if api_key else []
     catalog = _http_get_json(
         "https://platform.acedata.cloud/api/v1/models/", params={"type": "chat"}
@@ -644,13 +650,18 @@ def _cache_key(provider_key: str) -> str:
     key itself), so switching to a different key for the same provider misses
     the previous account's cached entry and refetches. Absent key -> ``#nokey``,
     which also keeps a negatively-cached no-key fallback from shadowing a run
-    after a key is added.
+    after a key is added. Ace Data Cloud can use a custom model endpoint, so
+    also scope its entries to the effective base URL.
     """
+    namespace = provider_key
+    if provider_key == "acedatacloud":
+        endpoint = hashlib.sha256(_acedatacloud_base_url().encode("utf-8"))
+        namespace = f"{provider_key}#{endpoint.hexdigest()[:12]}"
     api_key = _provider_api_key(provider_key)
     if not api_key:
-        return f"{provider_key}#nokey"
+        return f"{namespace}#nokey"
     digest = hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:12]
-    return f"{provider_key}#{digest}"
+    return f"{namespace}#{digest}"
 
 
 def _read_catalog_cache(provider_key: str) -> list[tuple[str, str]] | None:
