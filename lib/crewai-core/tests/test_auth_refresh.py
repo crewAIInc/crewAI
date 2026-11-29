@@ -22,6 +22,7 @@ from crewai_core.auth.providers.keycloak import KeycloakProvider
 from crewai_core.auth.providers.okta import OktaProvider
 from crewai_core.auth.providers.workos import WorkosProvider
 from crewai_core.auth.token import AuthError, get_auth_token
+from crewai_core.telemetry import Telemetry
 from crewai_core.token_manager import TokenManager
 import httpx
 import portalocker.exceptions
@@ -976,3 +977,272 @@ class TestProviderScopes:
             "email",
             "api://crewai/read",
         ]
+
+
+@pytest.fixture
+def usage(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The usage counts the login sends, in order, instead of exporting them."""
+    sent: list[str] = []
+
+    def feature_usage_span(
+        self: Telemetry, feature: str, attributes: dict[str, str] | None = None
+    ) -> None:
+        assert attributes is None, (feature, attributes)
+        sent.append(feature)
+
+    monkeypatch.setattr(Telemetry, "feature_usage_span", feature_usage_span)
+    return sent
+
+
+class TestLoginOutcomeCounts:
+    """Each renewal attempt and each end of the saved login is counted with its reason."""
+
+    def test_a_renewal_counts_as_renewed(
+        self, endpoint: FakeTokenEndpoint, usage: list[str]
+    ) -> None:
+        _save_login()
+        endpoint.reply(200, {"access_token": "new-access", "refresh_token": "r-2"})
+
+        assert get_auth_token() == "new-access"
+        assert usage == ["login:renewed"]
+
+    def test_a_valid_access_token_counts_nothing(self, usage: list[str]) -> None:
+        _save_login(expires_at=_in(3600))
+
+        assert get_auth_token() == "old-access"
+        assert usage == []
+
+    def test_a_rejected_refresh_token_counts_as_rejected(
+        self, endpoint: FakeTokenEndpoint, usage: list[str]
+    ) -> None:
+        _save_login()
+        endpoint.reply(400, {"error": "invalid_grant"})
+
+        with pytest.raises(AuthError, match="make sure you are logged in"):
+            get_auth_token()
+        assert usage == ["login:rejected:invalid_grant"]
+
+    @pytest.mark.parametrize(
+        ("reply", "counted"),
+        [
+            (
+                httpx.Response(400, json={"error": "invalid_client"}),
+                "login:renew_failed:http_400_invalid_client",
+            ),
+            (
+                httpx.Response(400, json={"error": "invalid_request"}),
+                "login:renew_failed:http_400_invalid_request",
+            ),
+            (
+                httpx.Response(400, json={"error": "unauthorized_client"}),
+                "login:renew_failed:http_400_unauthorized_client",
+            ),
+            (
+                httpx.Response(400, json={"error": "unsupported_grant_type"}),
+                "login:renew_failed:http_400_unsupported_grant_type",
+            ),
+            (
+                httpx.Response(400, json={"error": "invalid_scope"}),
+                "login:renew_failed:http_400_invalid_scope",
+            ),
+            (
+                httpx.Response(401, json={"error": "invalid_client"}),
+                "login:renew_failed:http_401_invalid_client",
+            ),
+            (
+                httpx.Response(400, text="<html>Bad Request</html>"),
+                "login:renew_failed:http_400",
+            ),
+            (
+                httpx.Response(400, json={"error": "refresh-1"}),
+                "login:renew_failed:http_400",
+            ),
+            (
+                httpx.Response(400, json={"error": f"see https://{DOMAIN}/help"}),
+                "login:renew_failed:http_400",
+            ),
+            (
+                httpx.Response(500, text="Internal Server Error"),
+                "login:renew_failed:http_500",
+            ),
+            (
+                httpx.Response(503, json={"error": "temporarily_unavailable"}),
+                "login:renew_failed:http_503",
+            ),
+        ],
+        ids=[
+            "invalid_client",
+            "invalid_request",
+            "unauthorized_client",
+            "unsupported_grant_type",
+            "invalid_scope",
+            "401",
+            "non-json",
+            "token-as-error-code",
+            "url-as-error-code",
+            "500",
+            "503-non-standard-code",
+        ],
+    )
+    def test_an_http_failure_counts_its_status_and_standard_error_code(
+        self,
+        endpoint: FakeTokenEndpoint,
+        usage: list[str],
+        reply: httpx.Response,
+        counted: str,
+    ) -> None:
+        _save_login()
+        endpoint.responses.append(reply)
+
+        with pytest.raises(AuthError, match="make sure you are logged in"):
+            get_auth_token()
+        assert usage == [counted]
+
+    @pytest.mark.parametrize(
+        ("error", "counted"),
+        [
+            (httpx.ConnectError("offline"), "login:renew_failed:network:ConnectError"),
+            (httpx.ReadTimeout("slow"), "login:renew_failed:network:ReadTimeout"),
+        ],
+    )
+    def test_a_network_failure_counts_the_error_class(
+        self,
+        endpoint: FakeTokenEndpoint,
+        usage: list[str],
+        error: Exception,
+        counted: str,
+    ) -> None:
+        _save_login()
+        endpoint.fail(error)
+
+        with pytest.raises(AuthError, match="make sure you are logged in"):
+            get_auth_token()
+        assert usage == [counted]
+
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            httpx.Response(200, text="<html>Sign in to the Wi-Fi</html>"),
+            httpx.Response(200, json=["access_token"]),
+            httpx.Response(200, json={"refresh_token": "refresh-2"}),
+            httpx.Response(200, json={"access_token": "bad-access"}),
+        ],
+        ids=["html", "not-an-object", "no-access-token", "fails-validation"],
+    )
+    def test_an_unusable_reply_counts_as_bad_response(
+        self, endpoint: FakeTokenEndpoint, usage: list[str], reply: httpx.Response
+    ) -> None:
+        _save_login()
+        endpoint.responses.append(reply)
+
+        with pytest.raises(AuthError, match="make sure you are logged in"):
+            get_auth_token()
+        assert usage == ["login:renew_failed:bad_response"]
+
+    def test_a_changed_token_endpoint_counts_as_endpoint_changed(
+        self, configured: Callable[[Oauth2Settings], None], usage: list[str]
+    ) -> None:
+        _save_login()
+        configured(_settings(domain="attacker.example.com"))
+
+        with pytest.raises(AuthError, match="make sure you are logged in"):
+            get_auth_token()
+        assert usage == ["login:renew_failed:endpoint_changed"]
+
+    def test_an_error_outside_the_token_request_counts_its_class(
+        self, monkeypatch: pytest.MonkeyPatch, usage: list[str]
+    ) -> None:
+        _save_login()
+        monkeypatch.setattr(
+            Oauth2Settings,
+            "from_settings",
+            classmethod(
+                lambda cls: Oauth2Settings(
+                    provider="no_such_provider", client_id="c", domain="d"
+                )
+            ),
+        )
+
+        with pytest.raises(AuthError, match="make sure you are logged in"):
+            get_auth_token()
+        assert usage == ["login:renew_failed:unexpected:ModuleNotFoundError"]
+
+    @pytest.mark.parametrize(
+        ("error", "counted"),
+        [
+            (OSError("lock busy"), "OSError"),
+            (type("AcmeLockTimeout", (Exception,), {})("x"), "other"),
+            (type("Spoofed", (Exception,), {"__module__": "builtins"})("x"), "other"),
+        ],
+        ids=["known", "project-class", "spoofed-module"],
+    )
+    def test_an_unexpected_error_names_only_classes_a_known_package_defines(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        usage: list[str],
+        error: BaseException,
+        counted: str,
+    ) -> None:
+        _save_login()
+
+        def fail(self: AuthenticationCommand) -> str | None:
+            raise error
+
+        monkeypatch.setattr(AuthenticationCommand, "refresh_access_token", fail)
+
+        with pytest.raises(AuthError, match="make sure you are logged in"):
+            get_auth_token()
+        assert usage == [f"login:renew_failed:unexpected:{counted}"]
+
+    def test_a_login_idle_for_72_hours_counts_as_expired_idle(
+        self, wall_clock: WallClock, usage: list[str]
+    ) -> None:
+        _save_login()
+        wall_clock.advance(timedelta(hours=72, minutes=1))
+
+        with pytest.raises(AuthError, match="make sure you are logged in"):
+            get_auth_token()
+        assert usage == ["login:expired:idle"]
+
+    def test_a_login_past_30_days_counts_as_expired_max_age(
+        self, endpoint: FakeTokenEndpoint, wall_clock: WallClock, usage: list[str]
+    ) -> None:
+        _save_login()
+        for _ in range(14):
+            wall_clock.advance(timedelta(hours=48))
+            endpoint.reply(200, {"access_token": "renewed"})
+            get_auth_token()
+        usage.clear()
+
+        wall_clock.advance(timedelta(days=2, minutes=1))
+
+        with pytest.raises(AuthError, match="make sure you are logged in"):
+            get_auth_token()
+        assert usage == ["login:expired:max_age"]
+
+    def test_a_login_past_both_limits_counts_the_one_that_ended_it_first(
+        self, endpoint: FakeTokenEndpoint, wall_clock: WallClock, usage: list[str]
+    ) -> None:
+        _save_login()
+        for _ in range(14):
+            wall_clock.advance(timedelta(hours=48))
+            endpoint.reply(200, {"access_token": "renewed"})
+            get_auth_token()
+        usage.clear()
+
+        # Last used on day 28: the 30 days end on day 30, before the 72 idle hours.
+        wall_clock.advance(timedelta(days=4))
+
+        with pytest.raises(AuthError, match="make sure you are logged in"):
+            get_auth_token()
+        assert usage == ["login:expired:max_age"]
+
+    def test_reading_an_expired_login_without_refresh_counts_nothing(
+        self, wall_clock: WallClock, usage: list[str]
+    ) -> None:
+        _save_login()
+        wall_clock.advance(timedelta(hours=72, minutes=1))
+
+        with pytest.raises(AuthError, match="make sure you are logged in"):
+            get_auth_token(refresh=False)
+        assert usage == []

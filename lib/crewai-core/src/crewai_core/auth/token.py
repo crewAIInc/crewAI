@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import logging
+import sys
 import time
 
 from crewai_core.auth.oauth2 import REFRESH_MARGIN_SECONDS, AuthenticationCommand
+from crewai_core.telemetry import Telemetry
 from crewai_core.token_manager import TokenManager
 
 
@@ -16,6 +18,21 @@ logger = logging.getLogger(__name__)
 # again. In-process on purpose: the next command retries at once, the network may be back.
 _REFRESH_RETRY_SECONDS = 300
 _refresh_retry_at: dict[str, float] = {}
+# Packages whose exception classes a renewal can meet and that are safe to name in a
+# usage event. Anything else, such as a project's own lock backend, is counted as `other`.
+_NAMED_ERROR_PACKAGES = frozenset(
+    {
+        "builtins",
+        "json",
+        "httpx",
+        "cryptography",
+        "filelock",
+        "redis",
+        "pydantic",
+        "pydantic_core",
+        "crewai_core",
+    }
+)
 
 
 class AuthError(Exception):
@@ -44,6 +61,8 @@ def get_auth_token(*, refresh: bool = True) -> str:
     # A skipped or failed refresh still leaves a token inside the margin usable.
     access_token = access_token or token_manager.get_token()
     if not access_token:
+        if refresh and (limit := token_manager.ended_by()):
+            Telemetry().feature_usage_span(f"login:expired:{limit}")
         raise AuthError("No token found, make sure you are logged in")
     if refresh:
         # Only a call on its way to AMP extends the login. Readers that pass
@@ -62,11 +81,29 @@ def _refresh(token_manager: TokenManager) -> str | None:
     # Renewal is best effort, and callers such as tracing handle only AuthError. The
     # settings, the lock backend (file, Redis or a custom one) and the provider each
     # fail with their own exception types; any of them means "no renewed token".
-    except Exception:
+    except Exception as e:
         logger.debug("Could not renew the saved CrewAI login", exc_info=True)
+        Telemetry().feature_usage_span(
+            f"login:renew_failed:unexpected:{_error_class(e)}"
+        )
         access_token = None
     if access_token is None:
         _refresh_retry_at[store] = time.monotonic() + _REFRESH_RETRY_SECONDS
     else:
         _refresh_retry_at.pop(store, None)
     return access_token
+
+
+def _error_class(error: BaseException) -> str:
+    """The error's class name when a known package really defines it there, else `other`.
+
+    `__module__` is only what a class claims, so the name is used only when that module
+    holds this exact class (`vars`, so a lazy module `__getattr__` imports nothing).
+    """
+    error_type = type(error)
+    if error_type.__module__.split(".")[0] not in _NAMED_ERROR_PACKAGES:
+        return "other"
+    module = sys.modules.get(error_type.__module__)
+    if module is None or vars(module).get(error_type.__qualname__) is not error_type:
+        return "other"
+    return error_type.__name__
