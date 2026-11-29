@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 import time
 
 from crewai_core.auth.oauth2 import REFRESH_MARGIN_SECONDS, AuthenticationCommand
@@ -17,6 +18,21 @@ logger = logging.getLogger(__name__)
 # again. In-process on purpose: the next command retries at once, the network may be back.
 _REFRESH_RETRY_SECONDS = 300
 _refresh_retry_at: dict[str, float] = {}
+# Packages whose exception classes a renewal can meet and that are safe to name in a
+# usage event. Anything else, such as a project's own lock backend, is counted as `other`.
+_NAMED_ERROR_PACKAGES = frozenset(
+    {
+        "builtins",
+        "json",
+        "httpx",
+        "cryptography",
+        "filelock",
+        "redis",
+        "pydantic",
+        "pydantic_core",
+        "crewai_core",
+    }
+)
 
 
 class AuthError(Exception):
@@ -68,7 +84,7 @@ def _refresh(token_manager: TokenManager) -> str | None:
     except Exception as e:
         logger.debug("Could not renew the saved CrewAI login", exc_info=True)
         Telemetry().feature_usage_span(
-            f"login:renew_failed:unexpected:{type(e).__name__}"
+            f"login:renew_failed:unexpected:{_error_class(e)}"
         )
         access_token = None
     if access_token is None:
@@ -76,3 +92,18 @@ def _refresh(token_manager: TokenManager) -> str | None:
     else:
         _refresh_retry_at.pop(store, None)
     return access_token
+
+
+def _error_class(error: BaseException) -> str:
+    """The error's class name when a known package really defines it there, else `other`.
+
+    `__module__` is only what a class claims, so the name is used only when that module
+    holds this exact class (`vars`, so a lazy module `__getattr__` imports nothing).
+    """
+    error_type = type(error)
+    if error_type.__module__.split(".")[0] not in _NAMED_ERROR_PACKAGES:
+        return "other"
+    module = sys.modules.get(error_type.__module__)
+    if module is None or vars(module).get(error_type.__qualname__) is not error_type:
+        return "other"
+    return error_type.__name__

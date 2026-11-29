@@ -1167,6 +1167,33 @@ class TestLoginOutcomeCounts:
             get_auth_token()
         assert usage == ["login:renew_failed:unexpected:ModuleNotFoundError"]
 
+    @pytest.mark.parametrize(
+        ("error", "counted"),
+        [
+            (OSError("lock busy"), "OSError"),
+            (type("AcmeLockTimeout", (Exception,), {})("x"), "other"),
+            (type("Spoofed", (Exception,), {"__module__": "builtins"})("x"), "other"),
+        ],
+        ids=["known", "project-class", "spoofed-module"],
+    )
+    def test_an_unexpected_error_names_only_classes_a_known_package_defines(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        usage: list[str],
+        error: BaseException,
+        counted: str,
+    ) -> None:
+        _save_login()
+
+        def fail(self: AuthenticationCommand) -> str | None:
+            raise error
+
+        monkeypatch.setattr(AuthenticationCommand, "refresh_access_token", fail)
+
+        with pytest.raises(AuthError, match="make sure you are logged in"):
+            get_auth_token()
+        assert usage == [f"login:renew_failed:unexpected:{counted}"]
+
     def test_a_login_idle_for_72_hours_counts_as_expired_idle(
         self, wall_clock: WallClock, usage: list[str]
     ) -> None:
