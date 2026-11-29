@@ -34,6 +34,68 @@ def _serialize_schema(v: type[BaseModel] | None) -> dict[str, Any] | None:
     return v.model_json_schema() if v else None
 
 
+def _required_callable_params(target: Callable[..., Any] | None) -> set[str]:
+    """Return parameter names on *target* that lack a Python default."""
+    if target is None:
+        return set()
+    try:
+        sig = inspect.signature(target)
+    except (ValueError, TypeError):
+        return set()
+
+    return {
+        name
+        for name, param in sig.parameters.items()
+        if name not in ("self", "cls")
+        and param.kind
+        not in (
+            inspect.Parameter.VAR_POSITIONAL,
+            inspect.Parameter.VAR_KEYWORD,
+        )
+        and param.default is inspect.Parameter.empty
+    }
+
+
+def _omit_unset_none_fields(full: Any, unset: Any) -> Any:
+    """Recursively omit unset ``None`` defaults from a dumped Pydantic model."""
+    if isinstance(full, dict) and isinstance(unset, dict):
+        result: dict[str, Any] = {}
+        for key, value in full.items():
+            if key in unset:
+                result[key] = _omit_unset_none_fields(value, unset[key])
+            elif value is not None:
+                result[key] = value
+        return result
+    if isinstance(full, list) and isinstance(unset, list) and len(full) == len(unset):
+        return [
+            _omit_unset_none_fields(full_item, unset_item)
+            for full_item, unset_item in zip(full, unset, strict=True)
+        ]
+    return full
+
+
+def _dump_validated_args(
+    validated: BaseModel,
+    *,
+    target: Callable[..., Any] | None = None,
+) -> dict[str, Any]:
+    """Serialize validated tool arguments without emitting unset ``None`` defaults.
+
+    Explicitly supplied values (including explicit ``None``) and non-``None``
+    schema defaults are retained. Unset optional ``None`` defaults are omitted
+    unless *target* declares that parameter without a Python default.
+    """
+    full = validated.model_dump()
+    unset = validated.model_dump(exclude_unset=True)
+    dumped = cast(dict[str, Any], _omit_unset_none_fields(full, unset))
+
+    for param_name in _required_callable_params(target):
+        if param_name not in dumped and param_name in full:
+            dumped[param_name] = full[param_name]
+
+    return dumped
+
+
 def _deserialize_schema(v: Any) -> type[BaseModel] | None:
     if v is None or isinstance(v, type):
         return v
@@ -372,7 +434,7 @@ class CrewStructuredTool(BaseModel):
             return raw_args if isinstance(raw_args, dict) else {}
         try:
             validated_args = self.args_schema.model_validate(raw_args)
-            return dict(validated_args.model_dump())
+            return _dump_validated_args(validated_args, target=self.func)
         except Exception as e:
             hint = build_schema_hint(self.args_schema)
             raise ValueError(f"Arguments validation failed: {e}{hint}") from e
