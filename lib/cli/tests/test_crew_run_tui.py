@@ -3059,20 +3059,41 @@ async def test_not_now_on_the_evaluate_screen_runs_nothing() -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_end_of_run_sharing_screen_is_unchanged() -> None:
-    """Sharing a finished run's trace still asks on its own screen, which a
-    20-second wait dismisses (its caller times out): only Evaluate changed."""
+@pytest.mark.parametrize(("key", "shared"), [("y", True), ("n", False), ("escape", False)])
+async def test_the_end_of_run_sharing_screen_offers_a_link(key, shared) -> None:
+    """Sharing a finished run's trace asks on its own screen what the upload
+    gives, who can open it, and that waiting is Not now; y views the trace, n
+    or Esc is Not now."""
     screen = crew_run_tui.TraceConsentScreen()
     app = _ScreenHost(screen)
     async with app.run_test() as pilot:
         await pilot.pause()
-        text = str(screen.query_one("#consent-text", Static).render())
-        label = str(screen.query_one("#btn-consent-yes", Button).label)
-        no_label = str(screen.query_one("#btn-consent-no", Button).label)
+        text = " ".join(screen._build_content().plain.split())
+        yes = str(screen.query_one("#btn-consent-yes", Button).label)
+        no = str(screen.query_one("#btn-consent-no", Button).label)
+        await pilot.press(key)
+        await pilot.pause()
 
-    assert (label, no_label) == ("Share Trace", "Cancel")
-    assert "Share this execution trace with CrewAI?" in text
-    assert "Cancel or wait 20 seconds" in text
+    assert app.answers == [shared]
+    assert (yes, no) == ("View trace", "Not now")
+    assert text == (
+        "See this run step by step? "
+        "Use CrewAI AMP to observe every agent decision, tool call and LLM call. "
+        "No answer in 20 seconds is Not now."
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_turn_tracing_on_screen_keeps_cancel() -> None:
+    """The turn-tracing-on screen keeps Cancel; the Evaluate screen says Not
+    now (#9805) and the end-of-run question says Not now."""
+    screen = crew_run_tui.TurnTracingOnScreen()
+    app = _ScreenHost(screen)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        no = str(screen.query_one("#btn-consent-no", Button).label)
+
+    assert no == "Cancel"
 
 
 @pytest.mark.parametrize("tracing", ["turned off", "never turned on", "on"])
