@@ -184,6 +184,40 @@ async def test_mcp_tool_execution_in_async_context(mock_tool_definitions):
         assert mock_client_class.call_count == 2
 
 
+def test_mcp_tool_argument_with_leading_underscore():
+    """A schema property such as ``_id`` reaches the server under its own name."""
+    http_config = MCPServerHTTP(url="https://api.example.com/mcp")
+    tool_definitions = [
+        {
+            "name": "find_document",
+            "description": "Find a document by id",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"_id": {"type": "string"}},
+                "required": ["_id"],
+            },
+        }
+    ]
+    client = _make_mock_client(tool_definitions)
+
+    with patch("crewai.mcp.tool_resolver.MCPClient", return_value=client):
+        agent = Agent(
+            role="Test Agent",
+            goal="Test goal",
+            backstory="Test backstory",
+            mcps=[http_config],
+        )
+
+        tools = agent.get_mcp_tools([http_config])
+        assert len(tools) == 1
+
+        tool = tools[0]
+        assert list(tool.args_schema.model_json_schema()["properties"]) == ["_id"]
+        assert tool.run(_id="abc") == "test result"
+
+    client.call_tool_result.assert_awaited_once_with("find_document", {"_id": "abc"})
+
+
 def test_each_invocation_gets_fresh_client(mock_tool_definitions):
     """Every tool.run() must create its own MCPClient (no shared state)."""
     http_config = MCPServerHTTP(url="https://api.example.com/mcp")

@@ -656,6 +656,58 @@ class TestBaseModelAttributeNames:
         assert dumped["a"]["b"]["json"] == "j"
 
 
+class TestLeadingUnderscorePropertyNames:
+    def test_property_is_validated_and_dumped_under_its_name(self) -> None:
+        schema = {
+            "type": "object",
+            "title": "GetDocument",
+            "properties": {
+                "_id": {"type": "string"},
+                "collection": {"type": "string"},
+            },
+            "required": ["_id", "collection"],
+        }
+        Model = create_model_from_schema(schema)
+        instance = Model.model_validate({"_id": "abc", "collection": "users"})
+
+        assert instance.model_dump() == {"_id": "abc", "collection": "users"}
+        json_schema = Model.model_json_schema()
+        assert list(json_schema["properties"]) == ["_id", "collection"]
+        assert json_schema["required"] == ["_id", "collection"]
+        with pytest.raises(ValueError, match="_id\n  Field required"):
+            Model.model_validate({"collection": "users"})
+
+    def test_nested_object_property(self) -> None:
+        schema = {
+            "type": "object",
+            "title": "IndexDocument",
+            "properties": {
+                "_source": {
+                    "type": "object",
+                    "properties": {"_index": {"type": "string"}},
+                    "required": ["_index"],
+                }
+            },
+            "required": ["_source"],
+        }
+        Model = create_model_from_schema(schema)
+
+        dumped = Model.model_validate({"_source": {"_index": "logs"}}).model_dump()
+        assert dumped == {"_source": {"_index": "logs"}}
+
+    def test_property_next_to_its_stripped_name(self) -> None:
+        schema = {
+            "type": "object",
+            "title": "Lookup",
+            "properties": {"_id": {"type": "string"}, "id": {"type": "integer"}},
+            "required": ["_id", "id"],
+        }
+        Model = create_model_from_schema(schema)
+
+        dumped = Model.model_validate({"_id": "abc", "id": 1}).model_dump()
+        assert dumped == {"_id": "abc", "id": 1}
+
+
 # enrich_descriptions
 
 
