@@ -238,7 +238,7 @@ class EmbeddingService:
         elif self.config.provider == "watsonx":
             base_config["config"] = {
                 "api_key": self.config.api_key,
-                "model_name": self.config.model,
+                "model_id": self.config.model,
                 **self.config.extra_config,
             }
         elif self.config.provider == "custom":
