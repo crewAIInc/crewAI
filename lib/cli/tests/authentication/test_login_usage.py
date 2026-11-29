@@ -98,7 +98,14 @@ class _FakeTokenManager:
     def __init__(self) -> None:
         self.saved: list[str] = []
 
-    def save_tokens(self, access_token: str, expires_at: int) -> None:
+    def save_tokens(
+        self,
+        access_token: str,
+        expires_at: int,
+        refresh_token: str | None = None,
+        token_url: str | None = None,
+        keep_login_time: bool = False,
+    ) -> None:
         self.saved.append(access_token)
 
 
@@ -236,7 +243,14 @@ def test_a_token_that_cannot_be_saved_is_a_failed_login(provider, usage) -> None
     """`failed` is every other error, local ones included, not only the provider."""
 
     class _FullDisk:
-        def save_tokens(self, access_token: str, expires_at: int) -> None:
+        def save_tokens(
+            self,
+            access_token: str,
+            expires_at: int,
+            refresh_token: str | None = None,
+            token_url: str | None = None,
+            keep_login_time: bool = False,
+        ) -> None:
             raise OSError("No space left on device")
 
     provider["tokens"] = _FullDisk()
