@@ -96,8 +96,10 @@ from crewai.events.types.crew_events import (
 from crewai.execution import (
     begin_execution,
     end_execution,
+    get_execution_uuid,
 )
 from crewai.flow.flow_trackable import FlowTrackable
+from crewai.grant_escrow import stage_crew_escrow
 from crewai.knowledge.knowledge import Knowledge, _resolve_knowledge_sources
 from crewai.knowledge.source.base_knowledge_source import BaseKnowledgeSource
 from crewai.llm import LLM
@@ -1066,6 +1068,7 @@ class Crew(FlowTrackable, BaseModel):
         try:
             execution_token = begin_execution(tracing=self.tracing)
             inputs = prepare_kickoff(self, inputs, input_files)
+            stage_crew_escrow(get_execution_uuid() or str(self.id), self.tasks)
 
             if self.process == Process.sequential:
                 result = self._run_sequential_process()
@@ -1288,6 +1291,9 @@ class Crew(FlowTrackable, BaseModel):
         try:
             execution_token = begin_execution(tracing=self.tracing)
             inputs = prepare_kickoff(self, inputs, input_files)
+            await asyncio.to_thread(
+                stage_crew_escrow, get_execution_uuid() or str(self.id), self.tasks
+            )
 
             if self.process == Process.sequential:
                 result = await self._arun_sequential_process()
