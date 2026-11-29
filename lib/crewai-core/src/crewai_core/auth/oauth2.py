@@ -14,6 +14,7 @@ from rich.console import Console
 from crewai_core.auth.utils import validate_jwt_token
 from crewai_core.plus_api import PlusAPI
 from crewai_core.settings import Settings
+from crewai_core.telemetry import Telemetry
 from crewai_core.token_manager import TokenManager
 
 
@@ -254,6 +255,9 @@ class AuthenticationCommand:
             be recovered: the next attempt is rejected and the user logs in again.
             A login idle for over 72 hours, or started over 30 days ago, is not
             refreshed: the token manager no longer returns its refresh token.
+            Each attempt is counted as ``login:renewed``,
+            ``login:rejected:invalid_grant`` or ``login:renew_failed:<reason>``,
+            never with the token, a URL or the provider's text.
         """
         with self.token_manager.lock():
             # Another process may have refreshed while this one waited for the lock.
@@ -267,6 +271,7 @@ class AuthenticationCommand:
             # The refresh token only goes back to the endpoint that issued it, never
             # to one a changed or project-local settings file now names.
             if token_url != self.oauth2_provider.get_token_url():
+                Telemetry().feature_usage_span("login:renew_failed:endpoint_changed")
                 return None
 
             try:
@@ -286,6 +291,9 @@ class AuthenticationCommand:
                 logger.debug(
                     "Could not renew the saved CrewAI login: %s", type(e).__name__
                 )
+                Telemetry().feature_usage_span(
+                    f"login:renew_failed:network:{type(e).__name__}"
+                )
                 return None
 
             # RFC 6749 section 5.2: only invalid_grant says the refresh token itself is
@@ -299,6 +307,7 @@ class AuthenticationCommand:
                         "The saved CrewAI login was rejected (invalid_grant). "
                         "Run `crewai login` to sign in again."
                     )
+                    Telemetry().feature_usage_span("login:rejected:invalid_grant")
                 else:
                     logger.warning(
                         "Could not renew the saved CrewAI login: the login provider "
@@ -306,11 +315,18 @@ class AuthenticationCommand:
                         response.status_code,
                         error or "no recognized error code",
                     )
+                    Telemetry().feature_usage_span(
+                        f"login:renew_failed:http_{response.status_code}"
+                        + (f"_{error}" if error else "")
+                    )
                 return None
             if response.status_code != 200:
                 logger.debug(
                     "Could not renew the saved CrewAI login: HTTP %s",
                     response.status_code,
+                )
+                Telemetry().feature_usage_span(
+                    f"login:renew_failed:http_{response.status_code}"
                 )
                 return None
 
@@ -318,8 +334,9 @@ class AuthenticationCommand:
                 token_data = response.json()
             # A captive portal or proxy page can answer 200 with HTML.
             except ValueError:
-                return None
+                token_data = None
             if not isinstance(token_data, dict):
+                Telemetry().feature_usage_span("login:renew_failed:bad_response")
                 return None
             # Providers that do not rotate refresh tokens omit it from the response.
             rotated = token_data.get("refresh_token")
@@ -344,7 +361,9 @@ class AuthenticationCommand:
                         token_url=token_url,
                         keep_login_time=True,
                     )
+                Telemetry().feature_usage_span("login:renew_failed:bad_response")
                 return None
+            Telemetry().feature_usage_span("login:renewed")
             return cast(str, token_data["access_token"])
 
     def _validate_and_save_token(

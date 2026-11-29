@@ -141,7 +141,7 @@ class TokenManager:
         when the access token itself has not expired.
         """
         data = self._load_tokens()
-        if data is None or not _within_limits(data):
+        if data is None or _ended_by(data):
             return None
 
         expiration = datetime.fromisoformat(data["expiration"])
@@ -157,9 +157,15 @@ class TokenManager:
         not issue one, return None, as does a login past its idle or total limit.
         """
         data = self._load_tokens()
-        if data is None or "refresh_token" not in data or not _within_limits(data):
+        if data is None or "refresh_token" not in data or _ended_by(data):
             return None
         return data["refresh_token"], data["token_url"]
+
+    def ended_by(self) -> Literal["idle", "max_age"] | None:
+        """Which limit ended the saved login: ``idle`` (72 hours unused) or
+        ``max_age`` (30 days since login). None while it lasts or with no login."""
+        data = self._load_tokens()
+        return None if data is None else _ended_by(data)
 
     @property
     def token_path(self) -> str:
@@ -276,14 +282,14 @@ class TokenManager:
         file_path.unlink(missing_ok=True)
 
 
-def _within_limits(data: dict[str, str]) -> bool:
-    """Whether a saved login is inside 72 hours of its last use and 30 days of
-    its start. One saved before these times were recorded counts as fresh until
-    its first use records them."""
+def _ended_by(data: dict[str, str]) -> Literal["idle", "max_age"] | None:
+    """The limit that ended a saved login first, or None while it is inside 72
+    hours of its last use and 30 days of its start. One saved before these times
+    were recorded counts as fresh until its first use records them."""
     if "login_at" not in data or "last_used_at" not in data:
-        return True
-    now = datetime.now(timezone.utc)
-    return (
-        now - datetime.fromisoformat(data["last_used_at"]) <= _IDLE_LIMIT
-        and now - datetime.fromisoformat(data["login_at"]) <= _LOGIN_LIMIT
-    )
+        return None
+    idle_end = datetime.fromisoformat(data["last_used_at"]) + _IDLE_LIMIT
+    login_end = datetime.fromisoformat(data["login_at"]) + _LOGIN_LIMIT
+    if datetime.now(timezone.utc) <= min(idle_end, login_end):
+        return None
+    return "idle" if idle_end < login_end else "max_age"

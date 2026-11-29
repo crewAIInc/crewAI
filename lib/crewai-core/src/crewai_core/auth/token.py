@@ -6,6 +6,7 @@ import logging
 import time
 
 from crewai_core.auth.oauth2 import REFRESH_MARGIN_SECONDS, AuthenticationCommand
+from crewai_core.telemetry import Telemetry
 from crewai_core.token_manager import TokenManager
 
 
@@ -44,6 +45,8 @@ def get_auth_token(*, refresh: bool = True) -> str:
     # A skipped or failed refresh still leaves a token inside the margin usable.
     access_token = access_token or token_manager.get_token()
     if not access_token:
+        if refresh and (limit := token_manager.ended_by()):
+            Telemetry().feature_usage_span(f"login:expired:{limit}")
         raise AuthError("No token found, make sure you are logged in")
     if refresh:
         # Only a call on its way to AMP extends the login. Readers that pass
@@ -62,8 +65,11 @@ def _refresh(token_manager: TokenManager) -> str | None:
     # Renewal is best effort, and callers such as tracing handle only AuthError. The
     # settings, the lock backend (file, Redis or a custom one) and the provider each
     # fail with their own exception types; any of them means "no renewed token".
-    except Exception:
+    except Exception as e:
         logger.debug("Could not renew the saved CrewAI login", exc_info=True)
+        Telemetry().feature_usage_span(
+            f"login:renew_failed:unexpected:{type(e).__name__}"
+        )
         access_token = None
     if access_token is None:
         _refresh_retry_at[store] = time.monotonic() + _REFRESH_RETRY_SECONDS
