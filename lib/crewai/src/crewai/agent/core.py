@@ -199,6 +199,15 @@ def _serialize_executor_class(value: Any) -> str:
     return value.__name__ if isinstance(value, type) else str(value)
 
 
+def _validate_state_model(value: Any) -> Any:
+    # JSON/YAML agents and checkpoints give the state as a JSON Schema.
+    if isinstance(value, dict):
+        from crewai.utilities.pydantic_schema_utils import create_model_from_schema
+
+        return create_model_from_schema(value)
+    return value
+
+
 def _request_index(carried: list[LLMMessage]) -> int:
     """Index of the message that is this turn's request.
 
@@ -275,6 +284,34 @@ class Agent(BaseAgent):
     conversational: bool = Field(
         default=False,
         description="Experimental: enable standalone conversations through a Flow session.",
+    )
+    state: Annotated[
+        type[BaseModel] | None,
+        BeforeValidator(_validate_state_model),
+        PlainSerializer(
+            # By field name: the agent's state lists name fields, not aliases.
+            lambda model: model.model_json_schema(by_alias=False) if model else None,
+            return_type=dict | None,
+            when_used="json",
+        ),
+    ] = Field(
+        default=None,
+        description=(
+            "Experimental: the model of a conversational agent's state, saved "
+            "between turns, shown to the agent and changed with its state tools."
+        ),
+    )
+    agent_hidden_state: list[str] = Field(
+        default_factory=list,
+        description="State fields the agent can't see or change.",
+    )
+    agent_readonly_state: list[str] = Field(
+        default_factory=list,
+        description="State fields the agent sees but can't change.",
+    )
+    external_editable_state: list[str] = Field(
+        default_factory=list,
+        description="State fields a caller of a chat turn may set.",
     )
     max_execution_time: int | None = Field(
         default=None,
@@ -496,6 +533,37 @@ class Agent(BaseAgent):
                 max_attempts=1,
             )
 
+        return self
+
+    @model_validator(mode="after")
+    def _validate_state_fields(self) -> Self:
+        from crewai.flow.conversational import ConversationState
+
+        lists = {
+            "agent_hidden_state": self.agent_hidden_state,
+            "agent_readonly_state": self.agent_readonly_state,
+            "external_editable_state": self.external_editable_state,
+        }
+        if self.state is None:
+            named = [name for name, fields in lists.items() if fields]
+            if named:
+                raise ValueError(f"{', '.join(named)} needs a state model: set state=")
+            return self
+        reserved = sorted(
+            set(self.state.model_fields).intersection(ConversationState.model_fields)
+        )
+        if reserved:
+            raise ValueError(
+                f"state cannot declare the conversation's own fields: {', '.join(reserved)}"
+            )
+        for name, fields in lists.items():
+            unknown = [
+                field for field in fields if field not in self.state.model_fields
+            ]
+            if unknown:
+                raise ValueError(
+                    f"{name} lists fields the state does not declare: {', '.join(unknown)}"
+                )
         return self
 
     @property
@@ -1946,7 +2014,12 @@ class Agent(BaseAgent):
             if self._conversation_flow is None:
                 from crewai.agent.conversation import agent_flow
 
-                self._conversation_flow = agent_flow(lambda: self, name=self.role)()
+                self._conversation_flow = agent_flow(
+                    lambda: self,
+                    name=self.role,
+                    state=self.state,
+                    external_editable_state=self.external_editable_state,
+                )()
         return cast("Flow[Any]", self._conversation_flow)
 
     def handle_turn(self, message: str, **kwargs: Any) -> Any:

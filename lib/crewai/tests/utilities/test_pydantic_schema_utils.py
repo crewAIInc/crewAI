@@ -13,8 +13,11 @@ from __future__ import annotations
 
 import datetime
 from copy import deepcopy
+from pathlib import Path
+import re
 from typing import Any
 
+import jsonref  # type: ignore[import-untyped]
 import pytest
 from pydantic import BaseModel
 
@@ -534,6 +537,69 @@ class TestRefResolution:
         Model = create_model_from_schema(schema)
         obj = Model(item={"name": "Widget"})
         assert obj.item.name == "Widget"
+
+    @pytest.mark.parametrize(
+        "ref",
+        [
+            "http://169.254.169.254/latest/dynamic/instance-identity/document",
+            "https://schemas.example.com/item.json#/Item",
+            "item.json",
+        ],
+    )
+    def test_a_ref_outside_the_schema_is_refused_without_fetching_it(
+        self, ref: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fetched: list[str] = []
+
+        def fetch(uri: str, *_: Any, **__: Any) -> Any:
+            fetched.append(uri)
+            raise AssertionError("schema loading must not fetch")
+
+        monkeypatch.setattr(jsonref, "urlopen", fetch)
+        monkeypatch.setattr(jsonref.requests, "get", fetch)
+        schema = {
+            "type": "object",
+            "properties": {"items": {"type": "array", "items": {"$ref": ref}}},
+        }
+
+        with pytest.raises(
+            ValueError,
+            match=f"JSON Schema \\$ref {re.escape(repr(ref))} points outside the "
+            "schema; only local refs starting with '#' are allowed",
+        ):
+            create_model_from_schema(schema)
+        assert fetched == []
+
+    def test_a_file_ref_is_refused_without_reading_the_file(
+        self, tmp_path: Path
+    ) -> None:
+        leaked = tmp_path / "secret.json"
+        leaked.write_text('{"type": "string", "description": "file contents"}')
+        schema = {
+            "type": "object",
+            "properties": {"x": {"$ref": leaked.as_uri()}},
+        }
+
+        with pytest.raises(ValueError, match="points outside the schema"):
+            create_model_from_schema(schema)
+
+    def test_a_remote_ref_in_a_circular_schema_is_refused(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {
+                "node": {"$ref": "#/$defs/Node"},
+                "extra": {"$ref": "http://internal.example/admin.json"},
+            },
+            "$defs": {
+                "Node": {
+                    "type": "object",
+                    "properties": {"child": {"$ref": "#/$defs/Node"}},
+                },
+            },
+        }
+
+        with pytest.raises(ValueError, match="points outside the schema"):
+            create_model_from_schema(schema)
 
 
 # model_name parameter
