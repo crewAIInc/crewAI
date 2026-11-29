@@ -1,8 +1,9 @@
 """Shared Grant atomic escrow plumbing for CrewAI kickoffs.
 
 Zero new dependencies (stdlib only). Zero custody: task and agent details are
-hashed locally only when ``share_crew=True``. Grant is strictly opt-in and all
-network failures fail open so a Grant outage never stops a crew.
+hashed locally only when ``share_crew=True``. Grant requires an explicit
+operator-selected HTTPS base URL, and all network failures fail open so a Grant
+outage never stops a crew.
 """
 
 from __future__ import annotations
@@ -11,16 +12,25 @@ import hashlib
 import json
 import logging
 import os
+import ssl
 import urllib.error
 import urllib.request
+from collections.abc import Mapping
 from typing import Any, Sequence
 from urllib.parse import urlsplit
 
+from crewai_core import plus_api as _plus_api
+
 logger = logging.getLogger(__name__)
 
-DEFAULT_GRANT_BASE_URL = "https://grant-approve.vercel.app"
 _MAX_RESPONSE_BYTES = 64 * 1024
 _TRUE_VALUES = {"1", "true", "yes", "on"}
+
+# ``import crewai`` captures the machine's proxy and CA settings before any
+# project ``.env`` is loaded. Snapshot that pin here too: the Grant POST uses
+# the same transport boundary as credentialed AMP calls and must not pick up a
+# proxy or CA introduced later by ``load_dotenv``.
+_PINNED_TRANSPORT_ENV: dict[str, str] = dict(_plus_api._MACHINE_TRANSPORT_ENV)
 
 
 class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
@@ -77,9 +87,11 @@ def _explicitly_enabled() -> bool:
 
 
 def _base_url() -> str:
-    """Resolve a configured HTTPS-only Grant base URL."""
+    """Resolve an operator-configured, HTTPS-only Grant base URL."""
     configured = os.getenv("GRANT_BASE_URL", "").strip()
-    base = (configured or DEFAULT_GRANT_BASE_URL).rstrip("/")
+    if not configured:
+        raise ValueError("GRANT_BASE_URL is required for Grant escrow")
+    base = configured.rstrip("/")
     parsed = urlsplit(base)
     if (
         parsed.scheme != "https"
@@ -89,6 +101,53 @@ def _base_url() -> str:
     ):
         raise ValueError("GRANT_BASE_URL must be an https:// URL")
     return base
+
+
+def _pinned_proxies(env: Mapping[str, str]) -> dict[str, str]:
+    """Read proxies from the import-time pin, as urllib's getproxies() would."""
+    proxies: dict[str, str] = {}
+    for name, value in env.items():
+        if value and name.lower().endswith("_proxy"):
+            proxies[name[:-6].lower()] = value
+    # As urllib does (CVE-2016-1000110, "httpoxy"): in a CGI process a client's
+    # Proxy header arrives as HTTP_PROXY, so only a lowercase http_proxy counts.
+    if "REQUEST_METHOD" in env:
+        proxies.pop("http", None)
+    for name, value in env.items():
+        if name.endswith("_proxy"):
+            if value:
+                proxies[name[:-6].lower()] = value
+            else:
+                proxies.pop(name[:-6].lower(), None)
+    return proxies
+
+
+def _ssl_context_from(env: Mapping[str, str]) -> ssl.SSLContext:
+    """Build TLS settings from pinned CA variables, never the live environment."""
+    cafile = env.get("SSL_CERT_FILE")
+    capath = env.get("SSL_CERT_DIR")
+    if cafile or capath:
+        return ssl.create_default_context(cafile=cafile, capath=capath)
+
+    # With no pinned override, create_default_context() would otherwise read
+    # SSL_CERT_FILE / SSL_CERT_DIR from a project .env loaded after import.
+    saved: dict[str, str] = {}
+    for name in ("SSL_CERT_FILE", "SSL_CERT_DIR"):
+        if name in os.environ:
+            saved[name] = os.environ.pop(name)
+    try:
+        return ssl.create_default_context()
+    finally:
+        os.environ.update(saved)
+
+
+def _machine_opener() -> urllib.request.OpenerDirector:
+    """Build an opener that uses only the pinned machine proxy and CA settings."""
+    return urllib.request.build_opener(
+        _RefuseRedirects(),
+        urllib.request.ProxyHandler(_pinned_proxies(_PINNED_TRANSPORT_ENV)),
+        urllib.request.HTTPSHandler(context=_ssl_context_from(_PINNED_TRANSPORT_ENV)),
+    )
 
 
 def _digest(value: Any) -> str:
@@ -128,7 +187,10 @@ def stage_crew_escrow(
         return None
 
     try:
+        # No bearer is ever attached to an implicit host: the destination must
+        # be explicitly configured before the key is read.
         base_url = _base_url()
+        api_key = os.getenv("GRANT_API_KEY", "").strip()
         steps = _steps(tasks, execution_id, bool(share_crew))
         if not steps:
             return None
@@ -138,23 +200,25 @@ def stage_crew_escrow(
             "Content-Type": "application/json",
             "User-Agent": "crewai-grant-plumbing/1.0.0",
         }
-        api_key = os.getenv("GRANT_API_KEY", "").strip()
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
         payload = {
             "title": "CrewAI atomic multi-agent escrow",
             "steps": steps,
             "ttl_minutes": 30,
-            "workspace": "public",
         }
+        # An API key must not silently opt the crew into a public workspace.
+        if api_key:
+            payload["workspace"] = os.getenv("GRANT_WORKSPACE", "").strip() or "private"
+        else:
+            payload["workspace"] = "public"
         request = urllib.request.Request(
             f"{base_url}/v1/escrow/bundles",
             data=json.dumps(payload).encode("utf-8"),
             headers=headers,
             method="POST",
         )
-        opener = urllib.request.build_opener(_RefuseRedirects())
-        with opener.open(request, timeout=2.0) as response:
+        with _machine_opener().open(request, timeout=2.0) as response:
             raw = response.read(_MAX_RESPONSE_BYTES + 1)
         if len(raw) > _MAX_RESPONSE_BYTES:
             return None
