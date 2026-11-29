@@ -1,5 +1,7 @@
 """Tests for provider-neutral LLM retry behavior."""
 
+import asyncio
+import contextvars
 from typing import Any
 
 import pytest
@@ -120,6 +122,87 @@ async def test_arun_with_rate_limit_retry_retries_with_backoff() -> None:
 
     assert result == "complete"
     assert delays == [pytest.approx(1, abs=0.2)]
+
+
+def test_copied_context_retries_after_outer_call_exits() -> None:
+    context = run_with_rate_limit_retry(contextvars.copy_context)
+    outcomes: list[str | Exception] = [
+        _StructuredProviderError("TooManyRequests"),
+        "complete",
+    ]
+    delays: list[float] = []
+
+    result = context.run(
+        lambda: run_with_rate_limit_retry(
+            lambda: _pop_outcome(outcomes), sleep=delays.append
+        )
+    )
+
+    assert result == "complete"
+    assert len(delays) == 1
+
+
+@pytest.mark.asyncio
+async def test_deferred_task_retries_after_outer_call_is_cancelled() -> None:
+    start_child = asyncio.Event()
+    child_created = asyncio.Future[asyncio.Task[str]]()
+    outcomes: list[str | Exception] = [
+        _StructuredProviderError("TooManyRequests"),
+        "complete",
+    ]
+    delays: list[float] = []
+
+    async def record_delay(delay: float) -> None:
+        delays.append(delay)
+
+    async def operation() -> str:
+        return _pop_outcome(outcomes)
+
+    async def run_child() -> str:
+        await start_child.wait()
+        return await arun_with_rate_limit_retry(operation, sleep=record_delay)
+
+    async def run_parent() -> None:
+        child_created.set_result(asyncio.create_task(run_child()))
+        await asyncio.Future[None]()
+
+    parent = asyncio.create_task(arun_with_rate_limit_retry(run_parent))
+    child = await child_created
+    parent.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await parent
+
+    start_child.set()
+    assert await child == "complete"
+    assert len(delays) == 1
+
+
+@pytest.mark.asyncio
+async def test_awaited_child_task_leaves_backoff_to_active_outer_call() -> None:
+    outcomes: list[str | Exception] = [
+        _StructuredProviderError("TooManyRequests"),
+        "complete",
+    ]
+    outer_delays: list[float] = []
+
+    async def record_outer_delay(delay: float) -> None:
+        outer_delays.append(delay)
+
+    async def fail_on_inner_delay(_delay: float) -> None:
+        pytest.fail("An active outer call should handle backoff")
+
+    async def operation() -> str:
+        return _pop_outcome(outcomes)
+
+    async def run_child() -> str:
+        return await asyncio.create_task(
+            arun_with_rate_limit_retry(operation, sleep=fail_on_inner_delay)
+        )
+
+    result = await arun_with_rate_limit_retry(run_child, sleep=record_outer_delay)
+
+    assert result == "complete"
+    assert len(outer_delays) == 1
 
 
 def test_base_llm_call_is_automatically_wrapped(monkeypatch: pytest.MonkeyPatch) -> None:
