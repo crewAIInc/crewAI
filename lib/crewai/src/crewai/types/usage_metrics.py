@@ -29,6 +29,20 @@ def _first_int(usage_data: dict[str, Any], *keys: str) -> int:
     return 0
 
 
+def _detail_value(container: Any, key: str) -> Any:
+    """Read a nested usage counter from a dict, pydantic model or plain object.
+
+    LiteLLM returns ``prompt_tokens_details`` / ``completion_tokens_details``
+    as pydantic wrappers rather than dicts, so ``dict.get`` alone silently
+    drops their counters.
+    """
+    if container is None:
+        return None
+    if isinstance(container, dict):
+        return container.get(key)
+    return getattr(container, key, None)
+
+
 class UsageMetrics(BaseModel):
     """Track usage metrics for crew execution.
 
@@ -170,9 +184,9 @@ class UsageMetrics(BaseModel):
             "cache_read_input_tokens",
         )
         if not cached_prompt_tokens:
-            details = usage_data.get("prompt_tokens_details")
-            if isinstance(details, dict):
-                cached_prompt_tokens = _coerce_int(details.get("cached_tokens"))
+            cached_prompt_tokens = _coerce_int(
+                _detail_value(usage_data.get("prompt_tokens_details"), "cached_tokens")
+            )
 
         cache_creation_tokens = _coerce_int(
             usage_data.get("cache_creation_tokens")
@@ -183,7 +197,12 @@ class UsageMetrics(BaseModel):
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             cached_prompt_tokens=cached_prompt_tokens,
-            reasoning_tokens=_coerce_int(usage_data.get("reasoning_tokens")),
+            reasoning_tokens=_coerce_int(usage_data.get("reasoning_tokens"))
+            or _coerce_int(
+                _detail_value(
+                    usage_data.get("completion_tokens_details"), "reasoning_tokens"
+                )
+            ),
             cache_creation_tokens=cache_creation_tokens,
             successful_requests=1,
         )
