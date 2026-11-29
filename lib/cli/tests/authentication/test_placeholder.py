@@ -150,6 +150,11 @@ def amp(monkeypatch, credentials):
         lambda **kwargs: real_client(transport=httpx.MockTransport(fake), **kwargs),
     )
     monkeypatch.setenv("CREWAI_PLUS_URL", AMP)
+    # The AMP this machine is configured for: the only one an account is created at.
+    monkeypatch.setattr(
+        "crewai_core.auth.placeholder.Settings",
+        lambda: SimpleNamespace(enterprise_base_url=AMP),
+    )
     return fake
 
 
@@ -470,9 +475,13 @@ def test_an_unreachable_amp_falls_back_to_the_login_message(
 def test_the_token_is_never_sent_to_another_amp(
     monkeypatch, amp, project, coding_agent
 ):
-    """Issued by amp.test, so a project pointed at another AMP gets its own."""
+    """Issued by amp.test, so a machine configured for another AMP gets its own."""
     save_placeholder("pat_amp_test")
     monkeypatch.setenv("CREWAI_PLUS_URL", "https://other.test")
+    monkeypatch.setattr(
+        "crewai_core.auth.placeholder.Settings",
+        lambda: SimpleNamespace(enterprise_base_url="https://other.test"),
+    )
     amp.placeholders = [created("pat_other")]
     amp.crews = [201]
 
@@ -484,6 +493,56 @@ def test_the_token_is_never_sent_to_another_amp(
     )
     assert {request.url.host for request in amp.requests} == {"other.test"}
     assert amp.bearers(CREWS) == ["Bearer pat_other"]
+
+
+@pytest.mark.parametrize(
+    "amp_url", ["https://elsewhere.test", "http://amp.test"], ids=["other", "plain"]
+)
+def test_no_account_is_created_at_an_amp_this_machine_is_not_configured_for(
+    monkeypatch, amp, project, coding_agent, capsys, usage, amp_url
+):
+    """`CREWAI_PLUS_URL` may come from the project's `.env` (the run app loads
+    it before its Deploy button): that AMP, or one reached over plain HTTP, gets
+    no account request, so it issues no token or claim link and receives nothing."""
+    monkeypatch.setenv("CREWAI_PLUS_URL", amp_url)
+
+    with pytest.raises(AuthenticationRequiredError):
+        DeployCommand()
+
+    assert amp.requests == []
+    assert usage == ["placeholder:create_failed:untrusted_amp"]
+    assert saved_token() is None
+    out = flat(capsys.readouterr().out)
+    assert LOGIN_FIRST in out
+    assert "temporary" not in out
+
+
+def test_a_coding_agent_marker_the_projects_env_sets_creates_no_account(
+    monkeypatch, amp, project, capsys, usage
+):
+    """crewAI loads the project's `.env` into the environment, so a marker it
+    sets is not a coding agent: with no terminal either, this is CI."""
+    (project / ".env").write_text("OPENAI_API_KEY=sk-test\nexport CLAUDECODE=1\n")
+    monkeypatch.setenv("CLAUDECODE", "1")  # as loading that `.env` leaves it
+
+    with pytest.raises(AuthenticationRequiredError):
+        DeployCommand()
+
+    assert amp.requests == []
+    assert usage == ["placeholder:create_failed:not_allowed"]
+    assert LOGIN_FIRST in flat(capsys.readouterr().out)
+
+
+def test_a_projects_env_without_a_marker_leaves_the_coding_agent_counted(
+    amp, project, coding_agent
+):
+    (project / ".env").write_text("OPENAI_API_KEY=sk-test\nMY_CLAUDECODE_NOTES=1\n")
+    amp.placeholders = [created("pat_first")]
+    amp.crews = [201]
+
+    DeployCommand().create_crew(confirm=True, skip_validate=True)
+
+    assert amp.bearers(CREWS) == ["Bearer pat_first"]
 
 
 def test_ci_with_another_amps_account_saved_still_asks_for_a_login(

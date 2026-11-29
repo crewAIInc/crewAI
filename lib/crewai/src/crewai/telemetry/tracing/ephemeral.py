@@ -267,7 +267,7 @@ def _placeholder_grant(
 
 
 def _new_placeholder(base_url: str) -> Placeholder | None:
-    if not may_create_placeholder():
+    if not may_create_placeholder(base_url):
         logger.info("Trace not uploaded: no login, and no account may be created")
         return None
     try:

@@ -132,6 +132,11 @@ def amp(monkeypatch: pytest.MonkeyPatch, credentials: Path) -> FakeAMP:
         lambda **kwargs: real_client(transport=httpx.MockTransport(fake), **kwargs),
     )
     monkeypatch.setenv("CREWAI_PLUS_URL", AMP)
+    # The AMP this machine is configured for: the only one an account is created at.
+    monkeypatch.setattr(
+        "crewai_core.auth.placeholder.Settings",
+        lambda: SimpleNamespace(enterprise_base_url=AMP),
+    )
     monkeypatch.setenv("CREWAI_DISABLE_TELEMETRY", "true")
     monkeypatch.setenv("OTEL_SDK_DISABLED", "false")
     for name in (
@@ -300,6 +305,36 @@ def test_ci_creates_no_account_and_uploads_nothing(amp, capsys, usage):
     assert amp.exported.get_finished_spans() == ()
     captured = capsys.readouterr()
     assert captured.out == "" and captured.err == ""
+    assert usage == ["placeholder:create_failed:not_allowed"]
+
+
+@pytest.mark.usefixtures("coding_agent")
+def test_an_amp_the_projects_env_names_gets_no_account_request(
+    amp, monkeypatch, capsys, usage
+):
+    """`crewai.llm` loads the project's `.env` on import, so `CREWAI_PLUS_URL`
+    may be the project's choice: no account is created there, nothing uploaded."""
+    monkeypatch.setenv("CREWAI_PLUS_URL", "https://elsewhere.test")
+
+    run_and_share()
+
+    assert amp.requests == []
+    assert amp.exported.get_finished_spans() == ()
+    assert capsys.readouterr().err == ""
+    assert usage == ["placeholder:create_failed:untrusted_amp"]
+
+
+@pytest.mark.usefixtures("coding_agent")
+def test_a_coding_agent_marker_the_projects_env_sets_uploads_nothing(
+    amp, monkeypatch, tmp_path, usage
+):
+    """CI with a `.env` that sets CLAUDECODE is still CI."""
+    (tmp_path / ".env").write_text("CLAUDECODE=1\n")
+    monkeypatch.chdir(tmp_path)
+
+    run_and_share()
+
+    assert amp.requests == []
     assert usage == ["placeholder:create_failed:not_allowed"]
 
 

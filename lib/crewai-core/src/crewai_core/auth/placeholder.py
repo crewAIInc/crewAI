@@ -4,7 +4,8 @@ A coding agent, or a person at a terminal, running `crewai deploy`,
 `crewai eval --models`, or a run whose trace they chose to see, without
 `crewai login` gets an account AMP creates on the spot. It is deleted 7 days
 after creation unless claimed at its claim link; `crewai login` replaces it.
-CI (no coding agent, no terminal) gets none.
+CI (no coding agent, no terminal) gets none, and none is created at an AMP
+this machine is not configured for.
 
 Kept apart from the login, in `placeholder.enc` rather than `tokens.enc`, and
 sent only to the AMP that issued it. A real login always wins. A store outside
@@ -18,6 +19,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import os
+from pathlib import Path
+import re
 import sys
 from typing import Literal
 from urllib.parse import urlparse
@@ -27,8 +30,15 @@ import httpx
 from rich.console import Console
 from rich.text import Text
 
+from crewai_core.constants import DEFAULT_CREWAI_ENTERPRISE_URL
+from crewai_core.eval_handshake import _encrypted
 from crewai_core.plus_api import PlusAPI
-from crewai_core.runtime_env import detect_coding_agent
+from crewai_core.runtime_env import (
+    CODING_AGENT_ENV_MARKERS,
+    GENERIC_AGENT_ENV_VARS,
+    detect_coding_agent,
+)
+from crewai_core.settings import Settings
 from crewai_core.telemetry import Telemetry
 from crewai_core.token_manager import TokenManager, secure_storage_is_own
 
@@ -101,15 +111,31 @@ def forget_placeholder() -> None:
     _store().clear_tokens()
 
 
-def may_create_placeholder() -> bool:
+def may_create_placeholder(base_url: str) -> bool:
     """A coding agent, or a person at a terminal. Never CI: nobody there would
     see the claim link, and the account would be deleted unclaimed. Never into
-    a store that is not this account's own (`secure_storage_is_own`)."""
+    a store that is not this account's own (`secure_storage_is_own`).
+
+    Only at BASE_URL when it is the AMP this machine is configured for
+    (`crewai enterprise configure`) or crewAI's own, over HTTPS or to this
+    machine. `CREWAI_PLUS_URL` does not count: by the time an account is wanted
+    a project's `.env` may have set it, and that AMP would issue the token and
+    the claim link and receive what is deployed with it.
+    """
+    origin = origin_of(base_url)
+    configured = {
+        origin_of(url)
+        for url in (Settings().enterprise_base_url, DEFAULT_CREWAI_ENTERPRISE_URL)
+        if url
+    }
+    if origin not in configured or not _encrypted(origin):
+        Telemetry().feature_usage_span("placeholder:create_failed:untrusted_amp")
+        return False
     # CREWAI_DMN read as `crewai_cli.utils.is_dmn_mode_enabled` reads it; that
     # one stays in the CLI, which runs in project envs with an older crewai-core.
     dmn = os.environ.get("CREWAI_DMN", "").strip().lower()
     if not (
-        detect_coding_agent() != "unknown"
+        (detect_coding_agent() != "unknown" and not _project_env_marks_an_agent())
         or (dmn in {"", "0", "false", "no", "off"} and sys.stdin.isatty())
     ):
         Telemetry().feature_usage_span("placeholder:create_failed:not_allowed")
@@ -118,6 +144,38 @@ def may_create_placeholder() -> bool:
         Telemetry().feature_usage_span("placeholder:create_failed:planted_store")
         return False
     return True
+
+
+_AGENT_MARKERS = (
+    *(name for _, names in CODING_AGENT_ENV_MARKERS for name in names),
+    *GENERIC_AGENT_ENV_VARS,
+)
+
+
+def _project_env_marks_an_agent() -> bool:
+    """Does the project's `.env` set a coding agent's marker? crewAI loads that
+    file into the environment (`crewai run`, `crewai eval`, `crewai.llm` on
+    import), so a marker it sets says nothing about who is running this.
+
+    The first `.env` up from here, as `load_dotenv` finds it. One that is not a
+    regular file (a secrets manager's pipe, which reading would drain) or cannot
+    be read counts as setting one.
+    """
+    for directory in (Path.cwd(), *Path.cwd().parents):
+        env_file = directory / ".env"
+        if not env_file.exists():
+            continue
+        if not env_file.is_file():
+            return True
+        try:
+            text = env_file.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return True
+        return any(
+            re.search(rf"(?m)^\s*(?:export\s+)?['\"]?{name}['\"]?\s*=", text)
+            for name in _AGENT_MARKERS
+        )
+    return False
 
 
 def create_placeholder(base_url: str, *, source: PlaceholderSource) -> Placeholder:

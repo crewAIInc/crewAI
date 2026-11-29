@@ -2037,7 +2037,7 @@ def eval_models(
         _fail(str(stopped))
     placeholder = None
     if client.api_key is None:
-        client, placeholder = _placeholder_client(client.base_url, trusted)
+        client, placeholder = _placeholder_client(client.base_url)
 
     def start(client: PlusAPI) -> httpx.Response:
         try:
@@ -2054,7 +2054,7 @@ def eval_models(
     if response.status_code == 401 and placeholder is not None:
         # Expired or removed: one replacement, and a second 401 stops as any other.
         discard_rejected_placeholder()
-        client, placeholder = _placeholder_client(client.base_url, trusted)
+        client, placeholder = _placeholder_client(client.base_url)
         response = start(client)
     try:
         started = _accepted(response, "the comparison", about_a_deployment=True)
@@ -2111,17 +2111,11 @@ def eval_models(
         raise SystemExit(1)
 
 
-def _placeholder_client(
-    base_url: str, trusted: set[str]
-) -> tuple[PlusAPI, Placeholder]:
+def _placeholder_client(base_url: str) -> tuple[PlusAPI, Placeholder]:
     """Not logged in: the temporary account for BASE_URL's AMP, saved or created
-    now, when the login would be sent there; otherwise the LOGIN_REQUIRED stop."""
-    origin = _origin(base_url)
-    placeholder = (
-        placeholder_for(base_url, source="eval")
-        if origin in trusted and _encrypted(origin)
-        else None
-    )
+    now (only at an AMP this machine is configured for); otherwise the
+    LOGIN_REQUIRED stop."""
+    placeholder = placeholder_for(base_url, source="eval")
     if placeholder is None:
         _fail(LOGIN_REQUIRED)
     return placeholder_client(placeholder, base_url), placeholder

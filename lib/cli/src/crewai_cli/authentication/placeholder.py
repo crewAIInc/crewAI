@@ -49,7 +49,7 @@ def placeholder_for(base_url: str, *, source: PlaceholderSource) -> Placeholder 
     new one when this caller may have one. None means "log in first", with one
     line saying why when AMP did not create one."""
     saved = saved_placeholder(base_url)
-    if saved is not None or not may_create_placeholder():
+    if saved is not None or not may_create_placeholder(base_url):
         return saved
     try:
         placeholder = create_placeholder(base_url, source=source)
