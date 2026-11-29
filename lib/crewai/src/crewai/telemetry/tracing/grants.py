@@ -13,6 +13,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID
 
+import click
 from crewai_core.plus_api import PlusAPI
 from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
 from opentelemetry.sdk.trace import ReadableSpan
@@ -24,6 +25,7 @@ from rich.text import Text
 
 from crewai.auth.token import AuthError, get_auth_token
 from crewai.context import get_platform_integration_token
+from crewai.events.listeners.tracing import utils as tracing_utils
 from crewai.events.listeners.tracing.utils import (
     is_tui_mode,
     should_suppress_tracing_messages,
@@ -110,9 +112,13 @@ def _with_attributes(span: ReadableSpan, attributes: dict[str, Any]) -> Readable
 class TraceGrantError(Exception):
     """AMP could not authorize tracing; never downgrade a supplied credential."""
 
-    def __init__(self, message: str, status_code: int | None = None):
+    def __init__(
+        self, message: str, status_code: int | None = None, reason: str | None = None
+    ):
         super().__init__(message)
         self.status_code = status_code
+        # A word from a closed list for usage counts, never the message.
+        self.reason = reason or f"http_{status_code}"
 
 
 def tracing_credential() -> str | None:
@@ -223,7 +229,8 @@ class TraceGrantClient:
             )
         except Exception as error:
             raise TraceGrantError(
-                f"AMP trace grant request failed ({type(error).__name__})"
+                f"AMP trace grant request failed ({type(error).__name__})",
+                reason=f"network:{type(error).__name__}",
             ) from None
         if response.status_code != 200:
             raise TraceGrantError(
@@ -262,7 +269,8 @@ class TraceGrantClient:
             )
         except (KeyError, TypeError, ValueError, AttributeError):
             raise TraceGrantError(
-                f"AMP returned an invalid {self._tier} trace grant"
+                f"AMP returned an invalid {self._tier} trace grant",
+                reason="bad_response",
             ) from None
 
 
@@ -369,6 +377,8 @@ class GrantSpanExporter(SpanExporter):
                         "Could not renew execution trace grant (HTTP %s)",
                         error.status_code,
                     )
+                    failed = f"tracing:grant_renew_failed:{error.reason}"
+                    Telemetry().feature_usage_span(failed)
                     return SpanExportResult.FAILURE
                 exporter = self._exporter(grant)
                 self._delegate.shutdown()
@@ -423,16 +433,19 @@ class GrantSpanExporter(SpanExporter):
         """
         if not self._trace_url or should_suppress_tracing_messages() or is_tui_mode():
             return
+        ephemeral = self._client._tier == "ephemeral"
+        if not tracing_utils._is_interactive_terminal():
+            # With no terminal (a coding agent, CI) the panel folds the URL at
+            # 80 columns, so the link goes out whole on one line — to stderr,
+            # like the agent hint, keeping the program's own stdout clean.
+            click.echo(f"View traces: {self._trace_url}", err=True)
+            return
         line = Text("View traces: ", style="white")
         line.append(
             self._trace_url,
             style=Style(color="cyan", underline=True, link=self._trace_url),
         )
-        title = (
-            "🔗 Ephemeral Execution Traces"
-            if self._client._tier == "ephemeral"
-            else "🔗 Execution Traces"
-        )
+        title = "🔗 Ephemeral Execution Traces" if ephemeral else "🔗 Execution Traces"
         Console().print(Panel(line, title=title, border_style="green", padding=(1, 2)))
 
     def shutdown(self) -> None:
