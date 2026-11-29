@@ -3490,3 +3490,84 @@ def test_legacy_experimental_discriminator_is_rejected() -> None:
 
     with pytest.raises(ValidationError):
         AgentExecutor.model_validate({"executor_type": "experimental"})
+
+
+
+class _ScriptedLLM(BaseLLM):
+    """Returns its replies in order (the last repeats), or ``structured`` when asked for one."""
+
+    replies: list[Any] = Field(default_factory=lambda: ["Final Answer: done"])
+    function_calling: bool = False
+    structured: BaseModel | None = None
+
+    def call(self, messages: Any, *args: Any, **kwargs: Any) -> Any:
+        if kwargs.get("response_model") is not None and self.structured is not None:
+            return self.structured
+        return self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
+
+    async def acall(self, messages: Any, *args: Any, **kwargs: Any) -> Any:
+        return self.call(messages, *args, **kwargs)
+
+    def supports_function_calling(self) -> bool:
+        return self.function_calling
+
+
+class _Summary(BaseModel):
+    text: str
+
+
+class _LookupTool(BaseTool):
+    name: str = "lookup"
+    description: str = "Look something up."
+
+    def _run(self, q: str) -> str:
+        return "found"
+
+
+def _steps_seen(llm: BaseLLM, tools: Any = (), use_async: bool = False, **kw: Any) -> list[str]:
+    seen: list[str] = []
+    on_step = kw.pop("on_step", lambda step: seen.append(type(step).__name__))
+    agent = Agent(role="r", goal="g", backstory="b", llm=llm, tools=list(tools), step_callback=on_step)
+    crew = Crew(agents=[agent], tasks=[Task(description="d", expected_output="x", agent=agent, **kw)])
+    asyncio.run(crew.akickoff()) if use_async else crew.kickoff()
+    return seen
+
+
+class TestStepCallbackOnTextPath:
+    """The text path reports its final answer to step_callback, as the native path does."""
+
+    @pytest.mark.parametrize("use_async", [False, True], ids=["sync", "async"])
+    @pytest.mark.parametrize("function_calling", [False, True])
+    def test_agent_without_tools_reports_its_final_answer(
+        self, function_calling: bool, use_async: bool
+    ) -> None:
+        llm = _ScriptedLLM(model="scripted", function_calling=function_calling)
+
+        assert _steps_seen(llm, use_async=use_async) == ["AgentFinish"]
+
+    def test_structured_final_answer_is_reported(self) -> None:
+        llm = _ScriptedLLM(model="scripted", structured=_Summary(text="done"))
+
+        assert _steps_seen(llm, output_pydantic=_Summary) == ["AgentFinish"]
+
+    def test_final_answer_after_a_text_tool_step_is_reported(self) -> None:
+        action = 'Thought: look it up\nAction: lookup\nAction Input: {"q": "it"}'
+        llm = _ScriptedLLM(model="scripted", replies=[action, "Final Answer: done"])
+
+        steps = _steps_seen(llm, tools=[_LookupTool()])
+
+        assert steps == ["ToolResult", "AgentAction", "AgentFinish"]
+
+    @pytest.mark.parametrize("function_calling", [False, True])
+    def test_a_raising_callback_fails_the_run_on_both_paths(self, function_calling: bool) -> None:
+        def on_step(step: Any) -> None:
+            raise ValueError("callback bug")
+
+        llm = _ScriptedLLM(model="scripted", function_calling=function_calling)
+        with pytest.raises(ValueError, match="callback bug"):
+            _steps_seen(llm, tools=[_LookupTool()] if function_calling else (), on_step=on_step)
+
+    def test_native_final_answer_is_reported_once(self) -> None:
+        llm = _ScriptedLLM(model="scripted", function_calling=True)
+
+        assert _steps_seen(llm, tools=[_LookupTool()]) == ["AgentFinish"]

@@ -1674,6 +1674,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                     output=answer,
                     text=str(answer),
                 )
+                self._invoke_step_callback(self.state.current_answer)
                 return "parsed"
 
             # Parse the LLM response
@@ -1688,6 +1689,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                 )
 
             self.state.current_answer = formatted_answer
+            # An action reaches the callback after its tool runs (execute_tool_action).
+            if isinstance(formatted_answer, AgentFinish):
+                self._invoke_step_callback(formatted_answer)
 
             if "Final Answer:" in answer and isinstance(formatted_answer, AgentAction):
                 warning_text = Text()
