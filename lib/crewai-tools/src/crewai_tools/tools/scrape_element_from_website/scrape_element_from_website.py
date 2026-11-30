@@ -79,6 +79,11 @@ class ScrapeElementFromWebsiteTool(BaseTool):
         if css_element is not None:
             self.css_element = css_element
         if cookies is not None:
+            if self.website_url is None:
+                raise ValueError(
+                    "cookies require website_url to be set at init so "
+                    "credentials are only sent to the intended host"
+                )
             self.cookies = {cookies["name"]: os.getenv(cookies["value"]) or ""}
 
         if self.website_url is not None and self.css_element is not None:
