@@ -66,8 +66,7 @@ class TestIsSpreadsheet:
         def refuse(*args, **kwargs):
             raise AssertionError("must not download")
 
-        monkeypatch.setattr("httpx.get", refuse)
-        monkeypatch.setattr("httpx.stream", refuse)
+        monkeypatch.setattr(_GUARD, refuse)
         spreadsheets.is_spreadsheet(
             File(source=FileUrl(url="https://bucket.example/x"))
         )
@@ -159,72 +158,70 @@ class TestLoad:
             spreadsheets.load_spreadsheet(File(source=path), max_bytes=100)
 
 
-class _Response:
-    def __init__(self, chunks: list[bytes], length: int | None = None, status=200):
-        self.chunks = chunks
-        self.headers = {} if length is None else {"content-length": str(length)}
-        self.status = status
-        self.read = 0
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-    def raise_for_status(self):
-        import httpx
-
-        if self.status >= 400:
-            raise httpx.HTTPStatusError(
-                "nope", request=httpx.Request("GET", "https://x"), response=None
-            )
-
-    def iter_bytes(self):
-        for chunk in self.chunks:
-            self.read += len(chunk)
-            yield chunk
+_GUARD = "crewai_core.security.safe_requests.safe_get_bounded"
 
 
 class TestDownload:
     URL = "https://bucket.example/u/42/sales.csv"
 
-    def serve(self, monkeypatch, response):
-        monkeypatch.setattr("httpx.stream", lambda *a, **k: response)
-        return response
+    def serve(self, monkeypatch, result=None, error=None):
+        def fetch(url, **kwargs):
+            if error is not None:
+                raise error
+            return result
 
-    def test_a_url_is_streamed_and_read(self, monkeypatch):
-        self.serve(monkeypatch, _Response([CSV[:10], CSV[10:]]))
+        monkeypatch.setattr(_GUARD, fetch)
+
+    def test_a_url_is_downloaded_and_read(self, monkeypatch):
+        self.serve(monkeypatch, result=(CSV, "text/csv", self.URL))
         assert (
             spreadsheets.load_spreadsheet(File(source=FileUrl(url=self.URL))).kind
             == "csv"
         )
 
-    def test_a_declared_length_over_the_limit_is_refused_before_reading(
-        self, monkeypatch
-    ):
-        response = self.serve(monkeypatch, _Response([b"x" * 10], length=10**9))
+    def test_the_limit_is_passed_to_the_guard(self, monkeypatch):
+        seen = {}
+
+        def fetch(url, **kwargs):
+            seen.update(kwargs)
+            return CSV, "text/csv", url
+
+        monkeypatch.setattr(_GUARD, fetch)
+        spreadsheets.load_spreadsheet(
+            File(source=FileUrl(url=self.URL)), max_bytes=1_048_576
+        )
+        assert seen["max_bytes"] == 1_048_576
+
+    def test_a_body_past_the_limit_says_it_is_too_large(self, monkeypatch):
+        from crewai_core.security.safe_requests import ResponseTooLargeError
+
+        self.serve(monkeypatch, error=ResponseTooLargeError("too big"))
         with pytest.raises(reading.SpreadsheetError, match="over the 1 MB limit"):
             spreadsheets.load_spreadsheet(
                 File(source=FileUrl(url=self.URL)), max_bytes=1_048_576
             )
-        assert response.read == 0
-
-    def test_a_body_past_the_limit_stops_the_download(self, monkeypatch):
-        chunks = [b"a,b\n" * 100] * 1000
-        response = self.serve(monkeypatch, _Response(chunks))
-        with pytest.raises(reading.SpreadsheetError, match="over the 0 MB limit"):
-            spreadsheets.load_spreadsheet(
-                File(source=FileUrl(url=self.URL)), max_bytes=1_000
-            )
-        assert response.read < 2_000
 
     def test_a_failed_download_says_so(self, monkeypatch):
-        self.serve(monkeypatch, _Response([], status=404))
+        import requests
+
+        self.serve(monkeypatch, error=requests.HTTPError("404"))
         with pytest.raises(
             reading.SpreadsheetError, match="could not be downloaded"
         ) as raised:
             spreadsheets.load_spreadsheet(File(source=FileUrl(url=self.URL)))
+        assert raised.value.reason == "download"
+
+    @pytest.mark.parametrize(
+        "target",
+        [
+            "http://127.0.0.1:8080/sales.csv",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://10.0.0.5/sales.csv",
+        ],
+    )
+    def test_internal_addresses_are_refused(self, target):
+        with pytest.raises(reading.SpreadsheetError) as raised:
+            spreadsheets.load_spreadsheet(File(source=FileUrl(url=target)))
         assert raised.value.reason == "download"
 
 
@@ -357,6 +354,5 @@ class TestPresignedUrls:
         def refuse(*args, **kwargs):
             raise AssertionError("must not download")
 
-        monkeypatch.setattr("httpx.get", refuse)
-        monkeypatch.setattr("httpx.stream", refuse)
+        monkeypatch.setattr(_GUARD, refuse)
         assert not spreadsheets.is_spreadsheet(File(source=FileUrl(url=url)))

@@ -1,12 +1,17 @@
 """Tests for FileUrl source type and URL resolution."""
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 from crewai_files import FileBytes, FileUrl, ImageFile
+from crewai_files.core.constants import DEFAULT_MAX_FILE_SIZE_BYTES
 from crewai_files.core.resolved import InlineBase64, UrlReference
 from crewai_files.core.sources import FilePath, _normalize_source
 from crewai_files.resolution.resolver import FileResolver
 import pytest
+
+
+_GUARD = "crewai_core.security.safe_requests.safe_get_bounded"
+_PUBLIC_URL = "http://93.184.216.34/image.png"
 
 
 class TestFileUrl:
@@ -87,83 +92,99 @@ class TestFileUrl:
     def test_read_fetches_content(self):
         """Test that read() fetches content from URL."""
         url = FileUrl(url="https://example.com/image.png")
-        mock_response = MagicMock()
-        mock_response.content = b"fake image content"
-        mock_response.headers = {"content-type": "image/png"}
 
-        with patch("httpx.get", return_value=mock_response) as mock_get:
+        with patch(
+            _GUARD,
+            return_value=(b"fake image content", "image/png", url.url),
+        ) as fetch:
             content = url.read()
 
-            mock_get.assert_called_once_with(
-                "https://example.com/image.png", follow_redirects=True
-            )
-            assert content == b"fake image content"
+        fetch.assert_called_once_with(
+            "https://example.com/image.png", max_bytes=DEFAULT_MAX_FILE_SIZE_BYTES
+        )
+        assert content == b"fake image content"
 
     def test_read_caches_content(self):
         """Test that read() caches content."""
         url = FileUrl(url="https://example.com/image.png")
-        mock_response = MagicMock()
-        mock_response.content = b"fake content"
-        mock_response.headers = {}
 
-        with patch("httpx.get", return_value=mock_response) as mock_get:
+        with patch(_GUARD, return_value=(b"fake content", "", url.url)) as fetch:
             content1 = url.read()
             content2 = url.read()
 
-            mock_get.assert_called_once()
-            assert content1 == content2
+        fetch.assert_called_once()
+        assert content1 == content2
 
     def test_read_updates_content_type_from_response(self):
         """Test that read() updates content type from response headers."""
         url = FileUrl(url="https://example.com/file")
-        mock_response = MagicMock()
-        mock_response.content = b"fake content"
-        mock_response.headers = {"content-type": "image/webp; charset=utf-8"}
 
-        with patch("httpx.get", return_value=mock_response):
+        with patch(
+            _GUARD,
+            return_value=(b"fake content", "image/webp; charset=utf-8", url.url),
+        ):
             url.read()
 
-            assert url.content_type == "image/webp"
+        assert url.content_type == "image/webp"
 
     @pytest.mark.asyncio
     async def test_aread_fetches_content(self):
-        """Test that aread() fetches content from URL asynchronously."""
+        """Test that aread() fetches content from URL."""
         url = FileUrl(url="https://example.com/image.png")
-        mock_response = MagicMock()
-        mock_response.content = b"async fake content"
-        mock_response.headers = {"content-type": "image/png"}
-        mock_response.raise_for_status = MagicMock()
 
-        mock_client = MagicMock()
-        mock_client.get = AsyncMock(return_value=mock_response)
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=None)
-
-        with patch("httpx.AsyncClient", return_value=mock_client):
+        with patch(
+            _GUARD,
+            return_value=(b"async fake content", "image/png", url.url),
+        ):
             content = await url.aread()
 
-            assert content == b"async fake content"
+        assert content == b"async fake content"
 
     @pytest.mark.asyncio
     async def test_aread_caches_content(self):
         """Test that aread() caches content."""
         url = FileUrl(url="https://example.com/image.png")
-        mock_response = MagicMock()
-        mock_response.content = b"cached content"
-        mock_response.headers = {}
-        mock_response.raise_for_status = MagicMock()
 
-        mock_client = MagicMock()
-        mock_client.get = AsyncMock(return_value=mock_response)
-        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client.__aexit__ = AsyncMock(return_value=None)
-
-        with patch("httpx.AsyncClient", return_value=mock_client):
+        with patch(_GUARD, return_value=(b"cached content", "", url.url)) as fetch:
             content1 = await url.aread()
             content2 = await url.aread()
 
-            mock_client.get.assert_called_once()
-            assert content1 == content2
+        fetch.assert_called_once()
+        assert content1 == content2
+
+    @pytest.mark.parametrize(
+        "target",
+        [
+            "http://127.0.0.1:8080/admin",
+            "http://localhost/admin",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://10.0.0.5/internal",
+            "http://[::1]/admin",
+        ],
+    )
+    def test_read_refuses_internal_addresses(self, target):
+        with pytest.raises(ValueError):
+            FileUrl(url=target).read()
+
+    @pytest.mark.asyncio
+    async def test_aread_refuses_internal_addresses(self):
+        with pytest.raises(ValueError):
+            await FileUrl(url="http://169.254.169.254/latest/meta-data/").aread()
+
+    def test_read_refuses_a_redirect_to_an_internal_address(self):
+        redirect = MagicMock(
+            status_code=302,
+            headers={"Location": "http://127.0.0.1/"},
+            url=_PUBLIC_URL,
+        )
+
+        with patch(
+            "crewai_core.security.safe_requests._raw_get", return_value=redirect
+        ) as raw_get:
+            with pytest.raises(ValueError):
+                FileUrl(url=_PUBLIC_URL).read()
+
+        assert raw_get.call_count == 1
 
 
 class TestNormalizeSource:
@@ -257,11 +278,9 @@ class TestResolverUrlHandling:
         file_url = FileUrl(url="https://example.com/image.png")
         file = ImageFile(source=file_url)
 
-        mock_response = MagicMock()
-        mock_response.content = b"\x89PNG\r\n\x1a\n" + b"\x00" * 50
-        mock_response.headers = {"content-type": "image/png"}
+        png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 50
 
-        with patch("httpx.get", return_value=mock_response):
+        with patch(_GUARD, return_value=(png, "image/png", file_url.url)):
             resolved = resolver.resolve(file, "bedrock")
 
             assert not isinstance(resolved, UrlReference)
