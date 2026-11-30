@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import logging
 import sys
 import time
 from typing import TYPE_CHECKING, Any, Final, cast
@@ -45,6 +46,8 @@ from crewai.utilities.string_utils import sanitize_tool_name
 if TYPE_CHECKING:
     from crewai.tools.base_tool import BaseTool
     from crewai.utilities.logger import Logger
+
+logger = logging.getLogger(__name__)
 
 MCP_CONNECTION_TIMEOUT: Final[int] = 10
 MCP_TOOL_EXECUTION_TIMEOUT: Final[int] = 30
@@ -312,7 +315,9 @@ class MCPToolResolver:
                 args=mcp_config.args,
                 env=mcp_config.env,
             )
-            server_name = f"{mcp_config.command}_{'_'.join(mcp_config.args)}"
+            server_name = MCPToolResolver._ensure_letter_prefix(
+                f"{mcp_config.command}_{'_'.join(mcp_config.args)}"
+            )
         elif isinstance(mcp_config, MCPServerHTTP):
             transport = HTTPTransport(
                 url=mcp_config.url,
@@ -461,18 +466,9 @@ class MCPToolResolver:
 
                 args_schema = None
                 if tool_def.get("inputSchema"):
-                    try:
-                        args_schema = self._json_schema_to_pydantic(
-                            tool_name, tool_def["inputSchema"]
-                        )
-                    except Exception as e:
-                        self._logger.log(
-                            "warning",
-                            f"Failed to build args schema for MCP tool "
-                            f"'{tool_name}': {e}. Registering tool without a "
-                            "typed schema.",
-                        )
-                        args_schema = None
+                    args_schema = self._json_schema_to_pydantic(
+                        tool_name, tool_def["inputSchema"]
+                    )
 
                 tool_schema = {
                     "description": tool_def.get("description", ""),
@@ -527,9 +523,22 @@ class MCPToolResolver:
     def _extract_server_name(server_url: str) -> str:
         """Extract clean server name from URL for tool prefixing."""
         parsed = urlparse(server_url)
-        domain = parsed.netloc.replace(".", "_")
+        # Drop "user:pass@" so URL credentials stay out of tool names.
+        domain = parsed.netloc.rpartition("@")[2].replace(".", "_")
         path = parsed.path.replace("/", "_").strip("_")
-        return f"{domain}_{path}" if path else domain
+        name = f"{domain}_{path}" if path else domain
+        return MCPToolResolver._ensure_letter_prefix(name)
+
+    @staticmethod
+    def _ensure_letter_prefix(server_name: str) -> str:
+        """Prefix ``mcp_`` when the sanitized server name doesn't start with a letter.
+
+        Provider function names must start with a letter, so a server name such
+        as an IP address would make every tool from that server invalid.
+        """
+        if sanitize_tool_name(server_name)[:1].isalpha():
+            return server_name
+        return f"mcp_{server_name}"
 
     def _get_mcp_tool_schemas(
         self, server_params: dict[str, Any]
@@ -674,13 +683,28 @@ class MCPToolResolver:
                 return schemas
 
     @staticmethod
-    def _json_schema_to_pydantic(tool_name: str, json_schema: dict[str, Any]) -> type:
-        """Convert JSON Schema to a Pydantic model for tool arguments."""
+    def _json_schema_to_pydantic(
+        tool_name: str, json_schema: dict[str, Any]
+    ) -> type | None:
+        """Convert JSON Schema to a Pydantic model for tool arguments.
+
+        Returns None, with a warning, when the schema can't be used.
+        """
         from crewai.utilities.pydantic_schema_utils import create_model_from_schema
 
         model_name = f"{tool_name.replace('-', '_').replace(' ', '_')}Schema"
-        return create_model_from_schema(
-            json_schema,
-            model_name=model_name,
-            enrich_descriptions=True,
-        )
+        try:
+            return create_model_from_schema(
+                json_schema,
+                model_name=model_name,
+                enrich_descriptions=True,
+            )
+        except Exception as e:
+            logger.warning(
+                "MCP tool %s: could not build its argument schema (%s). The tool "
+                "runs without one; its arguments are not described to the model "
+                "or validated.",
+                tool_name,
+                e,
+            )
+            return None
