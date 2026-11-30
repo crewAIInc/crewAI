@@ -202,12 +202,14 @@ def _convert_a2a_files_to_file_inputs(
 
     Args:
         a2a_files: List of FileWithBytes or FileWithUri from a2a SDK.
+            FileWithUri entries must use http(s); peer-supplied URIs are never
+            treated as local file paths.
 
     Returns:
         Dictionary mapping file names to FileInput objects.
     """
     try:
-        from crewai_files import File, FileBytes
+        from crewai_files import File, FileBytes, FileUrl
     except ImportError:
         logger.debug("crewai_files not installed, returning empty file dict")
         return {}
@@ -221,7 +223,14 @@ def _convert_a2a_files_to_file_inputs(
             file_dict[name] = File(source=file_source)
         elif isinstance(a2a_file, FileWithUri):
             name = a2a_file.name or f"file_{idx}"
-            file_dict[name] = File(source=a2a_file.uri)
+            if urlparse(a2a_file.uri).scheme.lower() not in ("http", "https"):
+                logger.warning(
+                    "Ignoring A2A file %r: only http(s) URIs are accepted", name
+                )
+                continue
+            file_dict[name] = File(
+                source=FileUrl(url=a2a_file.uri, filename=a2a_file.name)
+            )
 
     return file_dict
 
