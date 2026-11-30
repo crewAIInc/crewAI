@@ -225,23 +225,21 @@ def _read_capped(file: FileInput, limit: int) -> bytes:
 
 
 def _download(url: str, limit: int, too_large: Exception) -> bytes:
-    import httpx
+    from crewai_core.security.safe_requests import (
+        ResponseTooLargeError,
+        safe_get_bounded,
+    )
+    import requests
 
     from crewai_files.spreadsheets.reading import SpreadsheetError
 
     try:
-        with httpx.stream("GET", url, follow_redirects=True, timeout=30.0) as response:
-            response.raise_for_status()
-            declared = response.headers.get("content-length")
-            if declared is not None and declared.isdigit() and int(declared) > limit:
-                raise too_large
-            body = bytearray()
-            for chunk in response.iter_bytes():
-                body += chunk
-                if len(body) > limit:
-                    raise too_large
-            return bytes(body)
-    except httpx.HTTPError as e:
+        body, _, _ = safe_get_bounded(url, max_bytes=limit, timeout=30.0)
+    except ResponseTooLargeError as e:
+        raise too_large from e
+    # ValueError: a refused address or too many redirects.
+    except (ValueError, requests.RequestException) as e:
         raise SpreadsheetError(
             "download", "the file could not be downloaded from its URL"
         ) from e
+    return body
