@@ -53,3 +53,17 @@ def extract_choices_finish_reason_and_id(
             finish_reason = _as_str(raw_finish)
 
     return finish_reason, response_id
+
+
+def extract_served_model(response_or_chunk: Any) -> str | None:
+      """Extract the provider-reported (served) model from a response or chunk.
+
+          LiteLLM/OpenAI-shaped replies carry ``model`` as an attribute
+    (``ModelResponse.model``) or a dict key. Returns ``None`` when absent
+      or non-string; never raises.
+            """
+      raw = getattr(response_or_chunk, "model", None)
+      if raw is None and isinstance(response_or_chunk, dict):
+                raw = response_or_chunk.get("model")
+            return _as_str(raw)
+        
