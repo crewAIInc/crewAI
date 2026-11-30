@@ -147,6 +147,17 @@ max_iter: 8
 
 إذا لم تحدد `definition` صراحةً، يبحث النظام عن ملف واحد في الجذر باسم `agent.py` أو `agent.json` أو `agent.yml` أو `agent.yaml`، أو عن المسار المعتاد `src/<package>/agent.py`. يؤدي العثور على ملفات متعددة إلى خطأ؛ اضبط `definition` لاختيار أحدها.
 
+## إضافة الأدوات من CLI
+
+في الطرفية، يفتح `crewai create agent` لمشروع بصيغة JSON أو YAML منتقي الأدوات نفسه الذي يفتحه `crewai create crew`، بما في ذلك تطبيقات CrewAI Platform. شغّل `crewai tool add` داخل المشروع لإضافة المزيد من الأدوات لاحقًا، إما من المنتقي أو بالاسم:
+
+```shell Terminal
+crewai tool add
+crewai tool add SerperDevTool platform:gmail/send-email
+```
+
+يضيف الأمر الأدوات إلى قائمة `tools` في التعريف، ويغيّر الاعتمادية `crewai` إلى `crewai[tools]` عندما تحتاجها إحدى الأدوات؛ شغّل `crewai install` بعد ذلك. يتم التحقق من تطبيقات CrewAI Platform على AMP قبل إضافتها، ويُحفظ Enterprise Action Auth Token في `.env`. شغّل `crewai tool setup` للتحقق من تطبيقات المنصة الموجودة بالفعل في التعريف، على سبيل المثال بعد استنساخ المشروع. أما Agents بلغة Python فتُعدَّل في `agent.py` بدلًا من ذلك.
+
 ## إضافة أداة مخصصة
 
 استخدم الملف المُضمّن `tools/support_hours.py` كنقطة بداية لأداة أخرى:
@@ -264,3 +275,105 @@ Authorization: Bearer <deployment-token>
 يبقى `POST /kickoff` متاحًا لعمليات التنفيذ المستقلة. يفتح `crewai run` محليًا واجهة المحادثة، بينما ينفذ `crewai run --inputs` استدعاء kickoff واحدًا. يفعّل المشروع المُنشأ علم المحادثة في تعريف Agent؛ ولا تحتاج إلى كتابة Flow أو `main.py`.
 
 جرى اختبار هذه المعاينة باستخدام API تعمل محليًا وعامل Celery. لا يزال بث الرموز، والاستعادة/نقاط التحقق، وتوفير بنية تشغيل مخصصة لـ Agent، والتوافق مع حاويات الإنتاج وإصداراته خارج النطاق الذي جرى التحقق منه.
+
+## حالة الوكيل
+
+ميزة تجريبية. يمكن لـ Agent محادثة أن يحتفظ بحالة ذات أنواع محددة: مرّر نموذج Pydantic إلى `state=`. تُحفظ الحالة بين الأدوار. في كل دور يتلقاها الوكيل كبيانات، سطرًا لكل مسار، في رسالة محددة بالوسم `<application_data>` توضع مباشرة قبل أحدث رسالة من المستخدم؛ وتُبنى هذه الرسالة من جديد في كل دور ولا تُحفظ أبدًا في المحادثة. ويحصل الوكيل أيضًا على أداتين لتغيير الحالة:
+
+- `update_state` تستبدل حقولًا كاملة. لها وسيط اختياري واحد لكل حقل يُسمح للوكيل بتغييره.
+- `patch_state` تضيف عنصرًا واحدًا أو تستبدله أو تزيله عند مسار عُرض على الوكيل، مثل `/todos/0/done`، أو `/todos/-` للإضافة في النهاية. القيم نص JSON. كل مسار في الاستدعاء الواحد يعني ما كان يعنيه حين رأى الوكيل الحالة: تُطبَّق عمليات الاستبدال أولًا، ثم عمليات الإضافة والإزالة من النهاية إلى البداية.
+
+يُتحقق من كل تغيير باستخدام نموذجك قبل حفظه. والتغيير المرفوض يخبر الوكيل بالسبب.
+
+الحقول التي يستطيع الوكيل تغييرها مدخلات غير موثوقة: يستطيع المستخدم أن يدفع الوكيل إلى كتابة أي شيء فيها. تحقّق منها في أدواتك بدلًا من الوثوق بها، واحفظ القيم التي تعتمد عليها أدواتك، مثل هوية المستخدم، في حقول مخفية أو للقراءة فقط يضبطها خادمك.
+
+```python
+from pydantic import BaseModel
+
+from crewai import Agent
+
+
+class Todo(BaseModel):
+    text: str
+    done: bool = False
+
+
+class DeskState(BaseModel):
+    user_id: str | None = None
+    groups: list[str] = []
+    plan_tier: str = "free"
+    todos: list[Todo] = []
+
+
+agent = Agent(
+    role="Desk assistant",
+    goal="Keep track of what the user needs to do",
+    backstory="You are concise and accurate.",
+    conversational=True,
+    state=DeskState,
+    external_editable_state=["user_id", "groups", "plan_tier"],
+    agent_hidden_state=["user_id", "groups"],
+    agent_readonly_state=["plan_tier"],
+)
+agent.handle_turn(
+    "Add 'call Acme' to my todos.",
+    state={"user_id": "u-123", "groups": ["sales"], "plan_tier": "pro"},
+)
+print(agent.as_flow().state.todos)
+```
+
+| الإعداد | ما يفعله |
+|---|---|
+| `agent_hidden_state` | لا يستطيع الوكيل رؤية هذه الحقول أو تغييرها. يتلقى الـ patch الموجّه إلى أحدها الرد نفسه الذي يتلقاه مسار غير موجود، ونتائج الأدوات لا تتضمنها. |
+| `agent_readonly_state` | يرى الوكيل هذه الحقول، معلَّمة بأنها للقراءة فقط، لكنه لا يستطيع تغييرها. |
+| `external_editable_state` | يمكن لمستدعي دور المحادثة تعيين هذه الحقول باستخدام `handle_turn(..., state=...)`، كما في [Flow المحادثة](/edge/ar/guides/flows/conversational-flows). تُطبَّق قيمة المستدعي في بداية كل دور. |
+
+يجب أن تسمي كل قائمة حقولًا من الحالة، ولا يمكن للحالة أن تعلن حقول المحادثة نفسها (`messages` و`id` وبقية `ConversationState`)؛ ويرفع Agent الخطأ `ValueError` عند إعلانه. تُحفظ الحالة باستمرارية Flow كما يفعل `@persist`: افتراضيًا في ملف SQLite. يُحفظ كل شيء تحت معرّف الجلسة ويشمل ذلك رسائل المحادثة، لذا فإن وكيلين لهما حالة ويستخدمان معرّف الجلسة نفسه مع المخزن نفسه يتشاركان محادثة واحدة: امنح كل محادثة معرّف جلسة خاصًا بها. أما Agent بلا `state` فلا يحفظ شيئًا بين العمليات، ولا يحصل على أدوات الحالة ولا على تعليمات إضافية ولا على رسالة بيانات. ولا يستخدم `kickoff()` المنفرد ولا الوكلاء داخل Crew هذه الحالة.
+
+### قراءة الحالة من أدواتك
+
+تستدعي الأداة `current_state()` لتحصل على نسخة من حالة المحادثة التي تعمل فيها. تُقرأ النسخة لحظة الاستدعاء، لذا تتضمن التغييرات التي أجراها الوكيل في وقت سابق من الدور، وتتضمن الحقول المخفية. تغيير النسخة لا يغيّر شيئًا. وخارج الدور ترفع `RuntimeError`.
+
+```python
+from crewai.tools import BaseTool, current_state
+
+ACCOUNTS = {"sales": ["Acme Corp", "Globex"], "finance": ["Initech payroll"]}
+
+
+class ListMyAccounts(BaseTool):
+    name: str = "list_my_accounts"
+    description: str = "List the accounts the current user may see."
+
+    def _run(self) -> str:
+        state = current_state()
+        return ", ".join(a for group in state.groups for a in ACCOUNTS.get(group, []))
+```
+
+### الوكلاء بصيغة JSON وYAML
+
+مرّر `state` على شكل JSON Schema. وتأخذ القوائم الثلاث أسماء الحقول نفسها.
+
+```json agent.json
+{
+  "role": "Desk assistant",
+  "goal": "Keep track of what the user needs to do",
+  "backstory": "You are concise and accurate.",
+  "conversational": true,
+  "state": {
+    "type": "object",
+    "properties": {
+      "user_id": {"type": "string", "default": ""},
+      "todos": {"type": "array", "items": {"type": "string"}, "default": []}
+    }
+  },
+  "external_editable_state": ["user_id"],
+  "agent_hidden_state": ["user_id"]
+}
+```
+
+<Warning>
+- تُحفظ الحالة بين الأدوار وتظهر في التتبعات، لذا فهي ليست مكانًا للأسرار. المخفي لا يعني السري: الحقل مخفي عن الوكيل فقط، ويظل المستدعون يحصلون عليه.
+- الحقل المدرج في `external_editable_state` قابل للكتابة من قِبل أي شخص يملك الرمز المميز (token).
+- مع AG-UI تصل الحالة من المتصفح. يجب أن يعيّن خادمك حقول الهوية مثل `user_id` في كل طلب يمرّره، وإلا فقد يرسل متصفح مستخدم نهائي هوية شخص آخر. وعندما يستدعي المتصفح AMP مباشرةً برمز مستخدم AMP، لا يوجد خادم يعيّن الحالة، فلا تمرّر الهوية بهذه الطريقة.
+- للإخفاء أثر جانبي: لا يستطيع الوكيل تصحيح ادعاء خاطئ من المستخدم عن نفسه. عندما طلب مستخدم من فريق المبيعات "حساباتي المالية"، سرد الوكيل حسابات المستخدم الحقيقية لكنه سمّاها حسابات مالية.
+</Warning>

@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, List
+import uuid
 
 import pytest
 from crewai.utilities.serialization import to_serializable, to_string
@@ -167,6 +168,14 @@ def test_depth_limit():
                 }
             }
         }
+    }
+
+
+def test_depth_limit_keeps_scalars_at_the_limit():
+    # A tool call's nested arguments reach stream frames five levels down.
+    nested = {"a": {"b": {"c": {"d": ["x", 1, None, uuid.UUID(int=1), date(2024, 1, 2)]}}}}
+    assert to_serializable(nested) == {
+        "a": {"b": {"c": {"d": ["x", 1, None, str(uuid.UUID(int=1)), "2024-01-02"]}}}
     }
 
 

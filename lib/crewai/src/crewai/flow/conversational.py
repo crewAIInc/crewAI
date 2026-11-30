@@ -88,6 +88,11 @@ class ConversationConfig:
     persistence backend. When omitted, tracing keeps the existing deferred
     session lifecycle, including ``finalize_session_traces()``. An explicit
     ``trace_scope`` takes precedence over the legacy deferral flag.
+
+    ``external_editable_state`` names the state fields a caller of a chat turn
+    may set with ``handle_turn(..., state=...)`` or ``stream_turn``. The
+    caller's value is applied at the start of each turn; everything else the
+    caller sends is ignored. Fields of ``ConversationState`` cannot be listed.
     """
 
     system_prompt: str | None = None
@@ -101,11 +106,13 @@ class ConversationConfig:
     defer_trace_finalization: bool = True
     trace_scope: Literal["turn", "session"] | None = None
     respect_context_window: bool = True
+    external_editable_state: Sequence[str] = ()
 
     def __post_init__(self) -> None:
-        """Validate tracing scope and warn about deprecated history routing."""
+        """Validate the config and warn about deprecated history routing."""
         if self.trace_scope not in (None, "turn", "session"):
             raise ValueError("trace_scope must be 'turn', 'session', or None")
+        _reject_conversation_fields(self.external_editable_state)
         if (
             self.answer_from_history_prompt is not None
             or self.answer_from_history_llm is not None
@@ -178,6 +185,16 @@ class ConversationState(BaseModel):
     events: list[ConversationEvent] = Field(default_factory=list)
     agent_threads: dict[str, list[AgentMessage]] = Field(default_factory=dict)
     session_ready: bool = False
+
+
+def _reject_conversation_fields(names: Sequence[str]) -> Sequence[str]:
+    reserved = sorted(set(names).intersection(ConversationState.model_fields))
+    if reserved:
+        raise ValueError(
+            "external_editable_state cannot list the conversation's own "
+            f"fields: {', '.join(reserved)}"
+        )
+    return names
 
 
 def message_to_llm_dict(message: Any) -> LLMMessage:
