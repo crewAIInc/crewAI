@@ -154,6 +154,7 @@ O `ConversationState` armazena `messages` como objetos `ConversationMessage` e t
 | `session_id` | UUID da conversa → `inputs["id"]` / `state.id` |
 | `intents` | Rótulos de outcome para `classify_intent` antes do kickoff |
 | `intent_llm` | LLM para classificação (obrigatório com `intents`) |
+| `state` | A cópia do estado enviada pelo chamador; só os campos listados em `ConversationConfig.external_editable_state` são aplicados (veja "Permitindo que chamadores definam o estado" abaixo) |
 | `**kickoff_kwargs` | Encaminhados para `kickoff()` para opções como `input_files`, `from_checkpoint` e `restore_from_state_id` |
 
 ### Parâmetros de `kickoff`
@@ -281,9 +282,15 @@ Para um chat local no terminal, use `chat()`:
 ```python
 def kickoff() -> None:
     SupportFlow().chat()
+    # Or open the full terminal UI:
+    SupportFlow().chat(tui=True)
 ```
 
-`chat()` envolve `handle_turn()` em um REPL, sai com `exit` / `quit` e ignora linhas em branco por padrão. Com `trace_scope="turn"`, cada turno finaliza seu trace automaticamente. Sem escopo explícito, o ciclo da sessão inteira e a limpeza automática ao sair do REPL permanecem inalterados.
+`chat()` envolve `stream_turn()` em um REPL, sai com `exit` / `quit` e ignora linhas em branco por padrão. Com `trace_scope="turn"`, cada turno finaliza seu trace automaticamente. Sem escopo explícito, o ciclo da sessão inteira e a limpeza automática ao sair do REPL permanecem inalterados.
+
+`chat(tui=True)` abre a mesma interface de terminal usada por `crewai run` e requer um terminal interativo. Preserva `session_id`, `exit_commands`, o adiamento dos traces e as opções encaminhadas a `handle_turn()`. Prompts personalizados, funções de entrada/saída e `skip_empty` são exclusivos do REPL e são rejeitados no modo TUI. Agents conversacionais expõem os mesmos métodos `agent.chat()` e `agent.chat(tui=True)`.
+
+O streaming de tokens fica ativado por padrão no REPL simples e na TUI quando o LLM não o desativa explicitamente. Use `flow.chat(stream=False)` (também aceito com `tui=True`) ou `LLM(stream=False)` para desativá-lo; um `stream=True` explícito no chat tem precedência. Ambos os modos consomem frames de `stream_turn()` e preservam o resultado completo do turno. As substituições de streaming se aplicam apenas ao turno e não alteram as configurações compartilhadas do LLM. Para transportes personalizados, `stream_turn(message, stream=None)` aplica o mesmo padrão automático; seu padrão existente `stream=True` continua solicitando streaming de tokens explicitamente. `stream=False` mantém os frames de ciclo de vida e mensagens enquanto desativa os chunks de tokens do LLM. O REPL simples imprime os chunks de texto conforme chegam, excluindo os de raciocínio e argumentos de chamadas de ferramentas. Um `output_fn` personalizado continua recebendo uma resposta completa por turno. O texto ao vivo vem dos métodos de resposta `converse_turn` e `answer_from_history_turn`; os demais handlers exibem seu resultado público completo.
 
 ### `ConversationConfig`
 
@@ -302,6 +309,7 @@ Decorador de classe que anexa os defaults de chat por classe.
 | `visible_agent_outputs` | `None` | `"all"` ou lista de nomes de agentes cujos `append_agent_result()` devem virar mensagens públicas. |
 | `defer_trace_finalization` | `True` | Ciclo atual da sessão inteira, inalterado quando `trace_scope` é omitido. |
 | `trace_scope` | `None` | Opte por `"turn"` para tracing automático por turno ou escolha `"session"`; o escopo explícito prevalece sobre a flag antiga. |
+| `external_editable_state` | `()` | Campos do estado que o chamador de um turno de chat pode definir com `state=`. Veja "Permitindo que chamadores definam o estado" abaixo. |
 
 <Warning>
   `answer_from_history_prompt`, `answer_from_history_llm` e a rota
@@ -425,6 +433,47 @@ Você pode sobrescrever qualquer uma definindo um handler com o mesmo nome na su
 
 Chame `handle_turn()` para mensagens de chat. Chamar `kickoff(inputs={"id": ...})` diretamente executa o grafo sem aplicar o wrapper de turno conversacional.
 
+### Permitindo que chamadores definam o estado
+
+Uma UI de chat muitas vezes edita estado que o flow também usa, como um carrinho. Liste esses campos em `external_editable_state` e passe a cópia do chamador com `state=` em `handle_turn()` ou `stream_turn()`:
+
+```python
+from crewai.flow import ConversationConfig, ConversationState, Flow, listen
+
+
+class ShopState(ConversationState):
+    cart: list[str] = []
+    discount_percent: int = 0
+
+
+@ConversationConfig(external_editable_state=("cart",))
+class ShopFlow(Flow[ShopState]):
+    def route_turn(self, context: dict) -> str:
+        return "show_cart"
+
+    @listen("show_cart")
+    def handle_show_cart(self) -> str:
+        return f"Your cart: {', '.join(self.state.cart) or 'empty'}"
+
+
+flow = ShopFlow()
+flow.handle_turn(
+    "What's in my cart?",
+    session_id="session-1",
+    state={"cart": ["apples"], "discount_percent": 90},
+)
+# cart is now ["apples"]; discount_percent is ignored and stays 0.
+```
+
+- **A cópia do chamador prevalece no início de cada turno** para um campo listado. Ela é aplicada sobre o estado restaurado (incluindo o estado de `@persist`) antes de o turno rodar, então o flow a vê e pode alterá-la durante o turno.
+- Campos não listados são ignorados, um campo listado ausente da cópia do chamador fica como está, e `id` nunca pode ser definido assim. Um flow sem `external_editable_state` ignora `state=` por completo.
+- Os campos da própria conversa (`messages`, `id` e o restante de `ConversationState`) não podem ser listados; `ConversationConfig` lança `ValueError`. Um nome que o estado do flow não tem lança `ValueError` quando um turno começa.
+- Um valor do tipo errado faz o turno falhar com o `ValidationError` do pydantic (um `ValueError`) indicando o campo, e `conversation_turn_failed` é emitido. Nenhum dos campos enviados é alterado.
+- **Um campo listado pode ser escrito por quem puder chamar o turno de chat**, por exemplo qualquer pessoa com o token do deployment. Valide-o no flow como qualquer entrada de usuário.
+- **O estado é salvo e rastreado**, então não coloque segredos nele.
+
+O `kickoff(inputs=...)` de execução única não muda: ele ainda pode definir qualquer campo do estado. A lista vale apenas para turnos de chat.
+
 ### `chat()` para REPLs locais
 
 `flow.chat()` é o wrapper de terminal pronto para uso em cima de `handle_turn()`:
@@ -525,7 +574,7 @@ Três coisas são fornecidas para você:
 | Estado da conversa | `ConversationState` é usado quando não há bloco `state`. Um estado Pydantic definido por `ref` ou `json_schema` é composto automaticamente com os campos conversacionais; ele não precisa estender `ConversationState`. |
 | O catálogo de rotas | Inferido de métodos que não são routers e têm rótulos `listen`, excluindo rotas internas. As descrições seguem a precedência acima, e `router.routes` explícito pode limitar as opções. |
 
-Os campos declarativos `llm`, `router.llm` e `intent_llm` aceitam um id de modelo ou um mapping de configuração, como `{model: openai/gpt-4o-mini, max_tokens: 512}`. O bloco `conversational` também aceita `default_intents`, `visible_agent_outputs`, `trace_scope`, `defer_trace_finalization` e os campos de `RouterConfig` mostrados acima. As declarações descontinuadas `answer_from_history_prompt` / `answer_from_history_llm` continuam sendo aceitas para compatibilidade.
+Os campos declarativos `llm`, `router.llm` e `intent_llm` aceitam um id de modelo ou um mapping de configuração, como `{model: openai/gpt-4o-mini, max_tokens: 512}`. O bloco `conversational` também aceita `default_intents`, `visible_agent_outputs`, `trace_scope`, `defer_trace_finalization`, `external_editable_state` e os campos de `RouterConfig` mostrados acima. As declarações descontinuadas `answer_from_history_prompt` / `answer_from_history_llm` continuam sendo aceitas para compatibilidade.
 
 Execute a partir do Python com as mesmas APIs de turno de um Flow conversacional baseado em classe:
 
