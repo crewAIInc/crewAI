@@ -5,6 +5,14 @@ import re
 from typing import Any
 
 
+def _decode_json_object(text: str, start: int) -> dict[str, Any] | None:
+    try:
+        parsed, _ = json.JSONDecoder().raw_decode(text[start:])
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
 def extract_json_from_llm_response(text: str) -> dict[str, Any]:
     try:
         result: dict[str, Any] = json.loads(text)
@@ -29,4 +37,11 @@ def extract_json_from_llm_response(text: str) -> dict[str, Any]:
                 return parsed
             except json.JSONDecodeError:  # noqa: PERF203
                 continue
+
+    for index, char in enumerate(text):
+        if char == "{":
+            parsed = _decode_json_object(text, index)
+            if parsed is not None:
+                return parsed
+
     raise ValueError("No valid JSON found in the response")
