@@ -97,8 +97,13 @@ class LLMCallCompletedEvent(LLMEventBase):
     usage: dict[str, Any] | None = None
     finish_reason: str | None = None
     response_id: str | None = None
+      # Provider-reported (served) model from the reply, as opposed to
+      # ``model`` (inherited from LLMEventBase), which is the model the
+      # application requested. ``response_model`` was deliberately NOT used:
+      # it already means the Instructor structured-output Pydantic class.
+      served_model: str | None = None
 
-    @field_validator("finish_reason", "response_id", mode="before")
+        @field_validator("finish_reason", "response_id", "served_model", mode="before")
     @classmethod
     def _coerce_non_string_to_none(cls, value: Any) -> str | None:
         """Drop non-string values so test mocks and exotic provider types
