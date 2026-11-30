@@ -60,20 +60,34 @@ class LinkupSearchTool(BaseTool):
         output_type: Literal[
             "searchResults", "sourcedAnswer", "structured"
         ] = "searchResults",
+        structured_output_schema: dict[str, Any] | str | None = None,
     ) -> dict[str, Any]:
         """Executes a search using the Linkup API.
 
         :param query: The query to search for.
         :param depth: Search depth (default is "standard").
         :param output_type: Desired result type (default is "searchResults").
+        :param structured_output_schema: Object JSON schema (as a dict or JSON
+            string) that ``output_type="structured"`` shapes the result with.
+            The Linkup API requires it for that output type.
         :return: ``{"success": True, "results": [...]}`` for ``searchResults``,
             ``{"success": True, "answer": ..., "sources": [...]}`` for
-            ``sourcedAnswer``, or ``{"success": False, "error": ...}``.
+            ``sourcedAnswer``, ``{"success": True, "results": {...}}`` for
+            ``structured``, or ``{"success": False, "error": ...}``.
         """
         try:
             response = self._client.search(
-                query=query, depth=depth, output_type=output_type
+                query=query,
+                depth=depth,
+                output_type=output_type,
+                **(
+                    {"structured_output_schema": structured_output_schema}
+                    if structured_output_schema is not None
+                    else {}
+                ),
             )
+            if output_type == "structured":
+                return {"success": True, "results": response}
             if output_type == "sourcedAnswer":
                 return {
                     "success": True,
