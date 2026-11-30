@@ -610,7 +610,7 @@ class LiteAgent(FlowTrackable, BaseModel):
                 source_type="lite_agent",
             ),
         )
-        start_time = time.time()
+        start_time = time.perf_counter()
         memory_block = ""
         try:
             matches = self._memory.recall(query, limit=10)
@@ -630,7 +630,7 @@ class LiteAgent(FlowTrackable, BaseModel):
                 event=MemoryRetrievalCompletedEvent(
                     task_id=None,
                     memory_content=memory_block,
-                    retrieval_time_ms=(time.time() - start_time) * 1000,
+                    retrieval_time_ms=(time.perf_counter() - start_time) * 1000,
                     source_type="lite_agent",
                 ),
             )

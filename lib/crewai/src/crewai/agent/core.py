@@ -829,7 +829,7 @@ class Agent(BaseAgent):
             ),
         )
 
-        start_time = time.time()
+        start_time = time.perf_counter()
         memory = ""
 
         try:
@@ -851,7 +851,7 @@ class Agent(BaseAgent):
                 event=MemoryRetrievalCompletedEvent(
                     task_id=str(task.id) if task else None,
                     memory_content=memory,
-                    retrieval_time_ms=(time.time() - start_time) * 1000,
+                    retrieval_time_ms=(time.perf_counter() - start_time) * 1000,
                     source_type="agent",
                     from_agent=self,
                     from_task=task,
@@ -1875,7 +1875,7 @@ class Agent(BaseAgent):
                         from_agent=self,
                     ),
                 )
-                start_time = time.time()
+                start_time = time.perf_counter()
                 matches = agent_memory.recall(recall_text, limit=20)
                 memory_block = ""
                 if matches:
@@ -1891,7 +1891,7 @@ class Agent(BaseAgent):
                     event=MemoryRetrievalCompletedEvent(
                         task_id=None,
                         memory_content=memory_block,
-                        retrieval_time_ms=(time.time() - start_time) * 1000,
+                        retrieval_time_ms=(time.perf_counter() - start_time) * 1000,
                         source_type="agent_kickoff",
                         from_agent=self,
                     ),
