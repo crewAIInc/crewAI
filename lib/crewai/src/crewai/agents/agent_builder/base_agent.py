@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
-from copy import copy as shallow_copy, deepcopy
+from copy import copy as shallow_copy
 from hashlib import md5
 from pathlib import Path
 import re
@@ -181,6 +181,15 @@ _SLUG_RE: Final[re.Pattern[str]] = re.compile(
 
 
 PlatformAppOrAction = PlatformApp | str
+
+
+def _copy_param_containers(value: Any) -> Any:
+    """Copy nested dicts and lists. Leave every other object in place."""
+    if isinstance(value, dict):
+        return {key: _copy_param_containers(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_copy_param_containers(item) for item in value]
+    return value
 
 
 class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
@@ -731,10 +740,13 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
         }
 
         existing_llm = shallow_copy(self._llm_for_copy())
-        # copy.copy shares the LLM's mutable fields. Isolate the dicts a
-        # copied agent actually mutates: provider params and token totals.
+        # copy.copy shares the LLM's mutable fields. Copy the containers a
+        # copied agent mutates in place, and leave other objects alone.
+        # deepcopy would try to pickle a live client or lock and raise.
         if getattr(existing_llm, "additional_params", None) is not None:
-            existing_llm.additional_params = deepcopy(existing_llm.additional_params)
+            existing_llm.additional_params = _copy_param_containers(
+                existing_llm.additional_params
+            )
         if getattr(existing_llm, "_token_usage", None) is not None:
             # A copy starts a new run. kickoff_for_each sums each copy's
             # lifetime totals, so carried-over counts would be added once per input.

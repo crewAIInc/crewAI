@@ -161,6 +161,27 @@ def test_agent_copy_isolates_llm_mutable_state():
     assert copied.llm._token_usage["total_tokens"] == 5
 
 
+def test_agent_copy_keeps_unpicklable_additional_params():
+    """A live object in additional_params must not make copy() raise."""
+    lock = threading.Lock()
+    llm = LLM(model="gpt-4o-mini", my_lock=lock)
+    llm.additional_params["bucket"] = []
+    agent = Agent(
+        role="test role",
+        goal="test goal",
+        backstory="test backstory",
+        llm=llm,
+    )
+
+    copied = agent.copy()
+    copied.llm.additional_params["bucket"].append(1)
+
+    assert copied.llm.additional_params is not agent.llm.additional_params
+    assert copied.llm.additional_params["my_lock"] is lock
+    assert agent.llm.additional_params["bucket"] == []
+    assert copied.llm.additional_params["bucket"] == [1]
+
+
 def test_agent_with_only_system_template():
     """Test that an agent with only system_template works without errors."""
     agent = Agent(
