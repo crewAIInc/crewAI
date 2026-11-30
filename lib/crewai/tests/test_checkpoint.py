@@ -694,8 +694,8 @@ class TestFlowCheckpointRestoreCompletedMethods:
         yield
         crewai_event_bus.reset_runtime_state()
 
-@staticmethod
-    def _richest_checkpoint(location: str) -> str:
+    @staticmethod
+        def _richest_checkpoint(location: str) -> str:
         """Return the checkpoint holding the most completed methods.
 
         Checkpoint writes run on a thread pool, so wait for the first file
