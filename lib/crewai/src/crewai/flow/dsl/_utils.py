@@ -260,6 +260,7 @@ def _build_human_feedback_definition(
         learn=bool(getattr(config, "learn", False)),
         learn_source=str(getattr(config, "learn_source", "hitl")),
         learn_strict=bool(getattr(config, "learn_strict", False)),
+        answer_in_chat=bool(getattr(config, "answer_in_chat", False)),
     )
 
 
@@ -368,6 +369,7 @@ def _build_conversational_definition(
     return FlowConversationalDefinition(
         enabled=True,
         system_prompt=getattr(config, "system_prompt", None),
+        respect_context_window=getattr(config, "respect_context_window", True),
         llm=_serialize_static_value(getattr(config, "llm", None), "conversational.llm"),
         router=_build_conversational_router_definition(
             getattr(config, "router", None),
@@ -398,6 +400,7 @@ def _build_conversational_definition(
             getattr(config, "defer_trace_finalization", True)
         ),
         trace_scope=getattr(config, "trace_scope", None),
+        external_editable_state=list(getattr(config, "external_editable_state", ())),
         builtin_routes=[str(route) for route in builtin_routes],
         internal_routes=[str(route) for route in internal_routes],
     )

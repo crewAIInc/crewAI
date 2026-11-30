@@ -13,7 +13,10 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID
 
+import click
+from crewai_core.auth.placeholder import Placeholder
 from crewai_core.plus_api import PlusAPI
+import httpx
 from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export import SpanExportResult, SpanExporter
@@ -24,6 +27,7 @@ from rich.text import Text
 
 from crewai.auth.token import AuthError, get_auth_token
 from crewai.context import get_platform_integration_token
+from crewai.events.listeners.tracing import utils as tracing_utils
 from crewai.events.listeners.tracing.utils import (
     is_tui_mode,
     should_suppress_tracing_messages,
@@ -110,9 +114,13 @@ def _with_attributes(span: ReadableSpan, attributes: dict[str, Any]) -> Readable
 class TraceGrantError(Exception):
     """AMP could not authorize tracing; never downgrade a supplied credential."""
 
-    def __init__(self, message: str, status_code: int | None = None):
+    def __init__(
+        self, message: str, status_code: int | None = None, reason: str | None = None
+    ):
         super().__init__(message)
         self.status_code = status_code
+        # A word from a closed list for usage counts, never the message.
+        self.reason = reason or f"http_{status_code}"
 
 
 def tracing_credential() -> str | None:
@@ -223,7 +231,8 @@ class TraceGrantClient:
             )
         except Exception as error:
             raise TraceGrantError(
-                f"AMP trace grant request failed ({type(error).__name__})"
+                f"AMP trace grant request failed ({type(error).__name__})",
+                reason=f"network:{type(error).__name__}",
             ) from None
         if response.status_code != 200:
             raise TraceGrantError(
@@ -262,8 +271,55 @@ class TraceGrantClient:
             )
         except (KeyError, TypeError, ValueError, AttributeError):
             raise TraceGrantError(
-                f"AMP returned an invalid {self._tier} trace grant"
+                f"AMP returned an invalid {self._tier} trace grant",
+                reason="bad_response",
             ) from None
+
+    def viewer_link(self, execution_uuid: str, trace_url: str | None) -> str | None:
+        """The link shown for an exported run: AMP's viewer URL from its grant."""
+        return trace_url
+
+
+class PlaceholderGrantClient(TraceGrantClient):
+    """Grants under this machine's temporary AMP account
+    (`crewai_core.auth.placeholder`), for a run with no login.
+
+    Nobody is signed in to that account in a browser, so the link shown is a
+    one-time sign-in to it that opens the run, or none when AMP mints none.
+    """
+
+    def __init__(self, placeholder: Placeholder, base_url: str):
+        super().__init__(placeholder.token, base_url=base_url)
+        self._api.headers["X-Crewai-Organization-Id"] = placeholder.organization_uuid
+
+    def viewer_link(self, execution_uuid: str, trace_url: str | None) -> str | None:
+        try:
+            response = self._api._make_request(
+                "POST",
+                f"{PlusAPI.TRACING_RESOURCE}/sign_in_links",
+                json={"execution_uuid": execution_uuid},
+                timeout=5,
+            )
+            body = response.json() if response.status_code == 201 else None
+        except (httpx.HTTPError, ValueError) as error:
+            logger.info("No trace sign-in link (%s)", type(error).__name__)
+            failed = (
+                f"network:{type(error).__name__}"
+                if isinstance(error, httpx.HTTPError)
+                else "bad_response"
+            )
+            Telemetry().feature_usage_span(f"tracing:sign_in_link_failed:{failed}")
+            return None
+        url = _trace_viewer_url(
+            body.get("url") if isinstance(body, dict) else None, self._api.base_url
+        )
+        if url:
+            Telemetry().feature_usage_span("tracing:sign_in_link_shown")
+        else:
+            status = response.status_code
+            failed = "bad_response" if status == 201 else f"http_{status}"
+            Telemetry().feature_usage_span(f"tracing:sign_in_link_failed:{failed}")
+        return url
 
 
 class GrantSpanExporter(SpanExporter):
@@ -369,6 +425,8 @@ class GrantSpanExporter(SpanExporter):
                         "Could not renew execution trace grant (HTTP %s)",
                         error.status_code,
                     )
+                    failed = f"tracing:grant_renew_failed:{error.reason}"
+                    Telemetry().feature_usage_span(failed)
                     return SpanExportResult.FAILURE
                 exporter = self._exporter(grant)
                 self._delegate.shutdown()
@@ -399,40 +457,54 @@ class GrantSpanExporter(SpanExporter):
             execution_uuid = self._grant.execution_uuid
             api = getattr(self._client, "_api", None)
             tier = getattr(self._client, "_tier", None)
+            # The run app prints nothing and opens the recorded link (its View
+            # Traces button), so under it the record holds the client's
+            # `viewer_link`. None is minted where nobody would see it: a
+            # temporary account's is a one-time sign-in link.
+            tui = is_tui_mode()
+            url = (
+                self._client.viewer_link(execution_uuid, self._trace_url)
+                if tui or not should_suppress_tracing_messages()
+                else None
+            )
             last_run.record_last_run(
                 execution_id=execution_uuid,
                 tier=tier,
                 started_at_ns=self._first_start_ns,
                 finished_at_ns=self._last_end_ns,
                 amp_base_url=getattr(api, "base_url", None),
-                trace_url=self._trace_url,
+                trace_url=url if tui else self._trace_url,
             )
             logger.debug("Traces exported for execution %s", execution_uuid)
             # Counts that a trace reached AMP, never its contents. The legacy
             # TraceBatchManager emits the same names for runs outside a kickoff.
-            Telemetry().feature_usage_span(f"tracing:{tier}_sent")
-            self._show_trace_link()
+            # A temporary account's upload is not a login's: counted apart.
+            placeholder = isinstance(self._client, PlaceholderGrantClient)
+            Telemetry().feature_usage_span(
+                f"tracing:{'placeholder' if placeholder else tier}_sent"
+            )
+            self._show_trace_link(url)
 
-    def _show_trace_link(self) -> None:
+    def _show_trace_link(self, url: str | None) -> None:
         """Show where to see the run that was just exported, once.
 
         The execution id stays out of it — `crewai eval` reads that from the
-        record — but whoever wants to open the trace gets AMP's viewer link.
-        Silent when AMP granted no viewer URL, under the TUI, and wherever
+        record — but whoever wants to open the trace gets the client's
+        `viewer_link`. Silent when there is none, under the TUI, and wherever
         tracing messages are suppressed.
         """
-        if not self._trace_url or should_suppress_tracing_messages() or is_tui_mode():
+        if should_suppress_tracing_messages() or is_tui_mode() or not url:
+            return
+        ephemeral = self._client._tier == "ephemeral"
+        if not tracing_utils._is_interactive_terminal():
+            # With no terminal (a coding agent, CI) the panel folds the URL at
+            # 80 columns, so the link goes out whole on one line — to stderr,
+            # like the agent hint, keeping the program's own stdout clean.
+            click.echo(f"View traces: {url}", err=True)
             return
         line = Text("View traces: ", style="white")
-        line.append(
-            self._trace_url,
-            style=Style(color="cyan", underline=True, link=self._trace_url),
-        )
-        title = (
-            "🔗 Ephemeral Execution Traces"
-            if self._client._tier == "ephemeral"
-            else "🔗 Execution Traces"
-        )
+        line.append(url, style=Style(color="cyan", underline=True, link=url))
+        title = "🔗 Ephemeral Execution Traces" if ephemeral else "🔗 Execution Traces"
         Console().print(Panel(line, title=title, border_style="green", padding=(1, 2)))
 
     def shutdown(self) -> None:

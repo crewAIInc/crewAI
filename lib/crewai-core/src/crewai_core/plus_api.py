@@ -258,11 +258,13 @@ class PlusAPI:
     TOOLS_RESOURCE: Final = "/crewai_plus/api/v1/tools"
     SKILLS_RESOURCE: Final = "/crewai_plus/api/v1/skills"
     ORGANIZATIONS_RESOURCE: Final = "/crewai_plus/api/v1/me/organizations"
+    INTEGRATION_TOKEN_RESOURCE: Final = "/crewai_plus/api/v1/me/integration-token"  # noqa: S105 - API path, not a secret
     CREWS_RESOURCE: Final = "/crewai_plus/api/v1/crews"
     AGENTS_RESOURCE: Final = "/crewai_plus/api/v1/agents"
     TRACING_RESOURCE: Final = "/crewai_plus/api/v1/tracing"
     EPHEMERAL_TRACING_RESOURCE: Final = "/crewai_plus/api/v1/tracing/ephemeral"
     INTEGRATIONS_RESOURCE: Final = "/crewai_plus/api/v1/integrations"
+    PLACEHOLDER_ACCOUNTS_RESOURCE: Final = "/crewai_plus/api/v1/placeholder_accounts"
 
     def __init__(
         self,
@@ -294,7 +296,7 @@ class PlusAPI:
 
     @staticmethod
     def _http_client(verify: bool = True) -> httpx.Client:
-        """A client that reaches AMP through the machine's proxy and CA, not a project's .env."""
+        """A client that reaches AMP, or the login provider, through the machine's proxy and CA, not a project's .env."""
         return httpx.Client(**_machine_transport(verify))
 
     def _make_request(
@@ -429,10 +431,27 @@ class PlusAPI:
         }
         return self._make_request("POST", self.SKILLS_RESOURCE, json=payload)
 
-    def list_skills(self, org: str | None = None) -> httpx.Response:
+    def list_skills(
+        self, org: str | None = None, *, search: str | None = None, page: int = 1
+    ) -> httpx.Response:
+        """List one page of the current organization's registry skills.
+
+        Args:
+            org: Sent as ``org``, which AMP ignores: it lists the organization
+                in the client's organization header.
+            search: Matches a substring of the handle or description.
+            page: 1-based page; the response's ``meta.total_pages`` says how many.
+
+        Returns:
+            The response; its JSON body is ``{"data": [...], "meta": {...}}``.
+        """
         params: dict[str, str] = {}
         if org is not None:
             params["org"] = org
+        if search:
+            params["search"] = search
+        if page != 1:
+            params["page"] = str(page)
         return self._make_request(
             "GET",
             self.SKILLS_RESOURCE,
@@ -565,6 +584,34 @@ class PlusAPI:
 
     def get_organizations(self) -> httpx.Response:
         return self._make_request("GET", self.ORGANIZATIONS_RESOURCE)
+
+    def create_placeholder_account(
+        self, *, source: str, coding_agent: str
+    ) -> httpx.Response:
+        """Ask AMP for a temporary account; the request carries no credential.
+
+        SOURCE is what needs it (`deploy`, `eval` or `trace`) and CODING_AGENT
+        the assistant `detect_coding_agent()` names; both are counted by AMP
+        and change nothing about the account.
+        """
+        return self._make_request(
+            "POST",
+            self.PLACEHOLDER_ACCOUNTS_RESOURCE,
+            json={"source": source, "coding_agent": coding_agent},
+            timeout=15,
+        )
+
+    def get_integration_token(self) -> str:
+        """Return the Enterprise Action Auth Token for the active organization."""
+        response = self._make_request(
+            "GET", self.INTEGRATION_TOKEN_RESOURCE, timeout=30
+        )
+        response.raise_for_status()
+        payload = response.json()
+        token = payload.get("api_key") if isinstance(payload, dict) else None
+        if not isinstance(token, str) or not token:
+            raise RuntimeError("AMP did not return an integration token")
+        return token
 
     def initialize_trace_batch(self, payload: TraceBatchInitPayload) -> httpx.Response:
         return self._make_request(
