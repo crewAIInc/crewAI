@@ -1,5 +1,6 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
+import time
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
@@ -26,6 +27,10 @@ from crewai.telemetry.tracing.grants import (
 from opentelemetry import trace
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 import pytest
+
+
+# Runs here have no login: their traces go to the temporary account.
+pytestmark = pytest.mark.usefixtures("temporary_account")
 
 
 @pytest.fixture(autouse=True)
@@ -299,7 +304,12 @@ def test_first_time_uses_local_session_even_with_saved_login(
         assert ExampleFlow().kickoff() == "hello world"
     assert len(issued) == int(approved)
     persist.assert_called_once_with(
-        {"first_execution_done": True, "trace_consent": approved}
+        {
+            "first_execution_done": True,
+            "trace_consent": approved,
+            "trace_consent_asked": True,
+            "trace_consent_asked_at": pytest.approx(time.time(), abs=3600),
+        }
     )
     legacy.assert_not_called()
     assert get_trace_session() is None and get_execution_uuid() is None
@@ -675,7 +685,7 @@ def test_host_supplied_conversation_identity_survives_turn_execution_id(public_i
 
 
 @pytest.mark.parametrize("legacy_defer", [None, True, False])
-def test_legacy_session_finalization_and_correlation_are_unchanged(
+def test_legacy_session_finalization_preserves_lifecycle_and_conversation_identity(
     in_memory_grant_collectors, monkeypatch, legacy_defer
 ):
     from crewai.flow.conversational import ConversationConfig, ConversationState
@@ -710,10 +720,11 @@ def test_legacy_session_finalization_and_correlation_are_unchanged(
     roots = [span for span in exported if span.name == "execute flow" and span.parent is None]
     assert len(roots) == (1 if deferred else 2)
     assert all(span.status.status_code == trace.StatusCode.OK for span in roots)
-    assert all("gen_ai.conversation.id" not in span.attributes for span in roots)
+    assert all(span.attributes["gen_ai.conversation.id"] == flow.state.id
+               for span in roots)
     llm_spans = [span for span in exported if span.name == "call llm"]
     assert llm_spans
-    assert all(span.attributes["gen_ai.conversation.id"] != flow.state.id
+    assert all(span.attributes["gen_ai.conversation.id"] == flow.state.id
                for span in llm_spans)
     before = len(exported)
     flow.finalize_session_traces()

@@ -154,6 +154,7 @@ class MyChatState(ChatState):
 | `session_id` | UUID المحادثة → `inputs["id"]` / `state.id` |
 | `intents` | تسميات النتائج لـ `classify_intent` قبل kickoff |
 | `intent_llm` | LLM للتصنيف (مطلوب مع `intents`) |
+| `state` | نسخة المستدعي من الحالة؛ لا يُطبَّق منها إلا الحقول المدرجة في `ConversationConfig.external_editable_state` (راجع «السماح للمستدعين بتعيين الحالة» أدناه) |
 | `**kickoff_kwargs` | تُمرر إلى `kickoff()` لخيارات مثل `input_files` و`from_checkpoint` و`restore_from_state_id` |
 
 ### معاملات `kickoff`
@@ -281,9 +282,15 @@ flow.handle_turn("Check the CrewAI docs.")         # routes to CREWAI_DOCS
 ```python
 def kickoff() -> None:
     SupportFlow().chat()
+    # Or open the full terminal UI:
+    SupportFlow().chat(tui=True)
 ```
 
-يلف `chat()` استدعاءات `handle_turn()` داخل REPL، ويخرج عند `exit` / `quit`، ويتجاهل الأسطر الفارغة افتراضياً. مع `trace_scope="turn"` تنهي كل جولة trace الخاص بها تلقائياً. دون نطاق صريح، تبقى دورة حياة الجلسة والإنهاء التلقائي عند الخروج من REPL دون تغيير.
+يلف `chat()` استدعاءات `stream_turn()` داخل REPL، ويخرج عند `exit` / `quit`، ويتجاهل الأسطر الفارغة افتراضياً. مع `trace_scope="turn"` تنهي كل جولة trace الخاص بها تلقائياً. دون نطاق صريح، تبقى دورة حياة الجلسة والإنهاء التلقائي عند الخروج من REPL دون تغيير.
+
+يفتح `chat(tui=True)` واجهة الطرفية نفسها التي يستخدمها `crewai run`، ويتطلب طرفية تفاعلية. يحافظ على `session_id` و`exit_commands` وتأجيل trace والخيارات الممررة إلى `handle_turn()`. تقتصر المطالبات المخصصة ودوال الإدخال والإخراج و`skip_empty` على REPL، وتُرفض في وضع TUI. توفر Agents التي تدعم المحادثة الطريقتين نفسيهما: `agent.chat()` و`agent.chat(tui=True)`.
+
+يُفعّل بث الرموز في REPL العادي وTUI افتراضيًا ما لم يعطّله LLM صراحةً. استخدم `flow.chat(stream=False)` (وهو مدعوم أيضًا مع `tui=True`) أو `LLM(stream=False)` لتعطيله؛ ولإعداد `stream=True` الصريح في المحادثة الأولوية. يستهلك الوضعان إطارات `stream_turn()` ويحتفظان بنتيجة الدور المكتملة. تقتصر تجاوزات البث على الدور ولا تغيّر إعدادات LLM المشتركة. للنقل المخصص، يطبق `stream_turn(message, stream=None)` الإعداد التلقائي نفسه، بينما تستمر قيمته الافتراضية الحالية `stream=True` بطلب بث الرموز صراحةً. يحافظ `stream=False` على إطارات دورة الحياة والرسائل مع تعطيل رموز LLM. يطبع REPL العادي أجزاء النص فور وصولها، باستثناء أجزاء التفكير ووسائط استدعاء الأدوات. تستمر دالة `output_fn` المخصصة في تلقي رد مكتمل واحد لكل دور. يُعرض النص المباشر من طريقتَي الرد `converse_turn` و`answer_from_history_turn`؛ أما المعالجات الأخرى فتُعرض نتيجتها العامة المكتملة.
 
 ### `ConversationConfig`
 
@@ -293,6 +300,7 @@ def kickoff() -> None:
 |-------|-----------|-------|
 | `system_prompt` | `slices.conversational_system_prompt` من i18n | رسالة system يستخدمها `converse_turn` المدمج. مرر `""` للتعطيل التام. |
 | `llm` | `None` | LLM المحادثة (يستخدمه `converse_turn` وكاحتياطي للموجّه). |
+| `respect_context_window` | `True` | يضغط طلبات الدردشة والتوجيه المدمجة تلقائياً عند الاقتراب من حد سياق النموذج، ويعيد المحاولة مرة واحدة بعد خطأ تجاوز السياق. اضبطه على `False` للتعطيل. |
 | `router` | `None` | تجاوزات `RouterConfig` اختيارية. مع وجود مستمعين مخصصين وLLM قابل للحل، يُفعّل التوجيه تلقائياً حتى عند إغفال هذا الحقل. |
 | `answer_from_history_prompt` | افتراضي الإطار | **مهمل.** استخدم system prompt الخاص بـ `converse` أو تجاوز `converse_turn()`. |
 | `answer_from_history_llm` | `None` | **مهمل.** استخدم `llm`؛ إذ يتلقى `converse` السجل القانوني بالفعل. |
@@ -301,6 +309,7 @@ def kickoff() -> None:
 | `visible_agent_outputs` | `None` | `"all"` أو قائمة بأسماء الـ agents الذين تُرفع مخرجاتهم من `append_agent_result()` إلى رسائل عامة. |
 | `defer_trace_finalization` | `True` | دورة حياة الجلسة الحالية، دون تغيير عند حذف `trace_scope`. |
 | `trace_scope` | `None` | اختر `"turn"` للتتبع التلقائي لكل جولة أو `"session"`؛ للنطاق الصريح أولوية على العلم القديم. |
+| `external_editable_state` | `()` | حقول الحالة التي يجوز لمستدعي جولة الدردشة تعيينها عبر `state=`. راجع «السماح للمستدعين بتعيين الحالة» أدناه. |
 
 <Warning>
   تم إهمال `answer_from_history_prompt` و`answer_from_history_llm` ومسار
@@ -313,6 +322,8 @@ def kickoff() -> None:
 عند عدم وجود مسارات مخصصة، تسقط الجولات إلى `converse`. ومع وجود مسارات مخصصة وLLM للمحادثة/الموجّه، ينشئ الإطار `RouterConfig` افتراضية؛ لا توفر واحدة صراحةً إلا لتخصيص المطالبة أو قائمة المسارات أو الأوصاف أو سلوك fallback. أما ضبط `default_intents` فيستخدم مسار التصنيف المسبق القديم.
 
 إذا لم يُهيأ LLM للمحادثة، يعيد `converse_turn` المدمج عنصراً نائباً للإعداد بدلاً من توليد إجابة.
+
+بالنسبة إلى نماذج `BaseLLM`، تعيد استدعاءات `converse` و`answer_from_history` والموجّه المدمجة استخدام مُلخِّص السياق المشترك. يحافظ الضغط على رسائل system ويكرر أحدث رسالة للمستخدم حرفياً بعد الملخص، ويترك `state.messages` كما هي للعرض والحفظ؛ تبني كل جولة طلباً خاصاً للنموذج وقد تُلخِّصه مجدداً. لا تُبث الملخصات الداخلية كنص للإجابة، وتعرض أحداث تلخيص السياق الحالية التقدم. تحتفظ الكائنات المخصصة التي تنفذ `call()` فقط بسلوكها الحالي. يحتفظ التصنيف المسبق القديم عبر `intents=` / `default_intents` ومعالجات المسارات المخصصة بإدارة السياق الخاصة بها.
 
 ### `RouterConfig` وفهرس المسارات المُولَّد تلقائياً
 
@@ -421,6 +432,47 @@ def create_video(self) -> str:  # rejected at flow instantiation
 
 استدعِ `handle_turn()` لرسائل الدردشة. استدعاء `kickoff(inputs={"id": ...})` مباشرةً يشغل الرسم بدون غلاف الجولة المحادثية.
 
+### السماح للمستدعين بتعيين الحالة
+
+كثيراً ما تعدّل واجهة الدردشة حالةً يستخدمها الـ Flow أيضاً، مثل سلة التسوق. أدرج هذه الحقول في `external_editable_state`، ومرّر نسخة المستدعي عبر `state=` في `handle_turn()` أو `stream_turn()`:
+
+```python
+from crewai.flow import ConversationConfig, ConversationState, Flow, listen
+
+
+class ShopState(ConversationState):
+    cart: list[str] = []
+    discount_percent: int = 0
+
+
+@ConversationConfig(external_editable_state=("cart",))
+class ShopFlow(Flow[ShopState]):
+    def route_turn(self, context: dict) -> str:
+        return "show_cart"
+
+    @listen("show_cart")
+    def handle_show_cart(self) -> str:
+        return f"Your cart: {', '.join(self.state.cart) or 'empty'}"
+
+
+flow = ShopFlow()
+flow.handle_turn(
+    "What's in my cart?",
+    session_id="session-1",
+    state={"cart": ["apples"], "discount_percent": 90},
+)
+# cart is now ["apples"]; discount_percent is ignored and stays 0.
+```
+
+- **نسخة المستدعي هي التي تُعتمد في بداية كل جولة** بالنسبة إلى أي حقل مدرج. تُطبَّق فوق الحالة المستعادة (بما فيها حالة `@persist`) قبل تشغيل الجولة، فيراها الـ Flow ويمكنه تغييرها أثناء الجولة.
+- تُتجاهل الحقول غير المدرجة، ويبقى الحقل المدرج الغائب عن نسخة المستدعي كما هو، ولا يمكن تعيين `id` بهذه الطريقة أبداً. والـ Flow الذي لا يحدد `external_editable_state` يتجاهل `state=` كلياً.
+- لا يمكن إدراج حقول المحادثة نفسها (`messages` و`id` وبقية حقول `ConversationState`)؛ إذ يرفع `ConversationConfig` الخطأ `ValueError`. والاسم غير الموجود في حالة الـ Flow يرفع `ValueError` عند بدء الجولة.
+- القيمة ذات النوع الخاطئ تُفشل الجولة بالخطأ `ValidationError` من pydantic (وهو `ValueError`) مع اسم الحقل، ويُصدَر الحدث `conversation_turn_failed`. ولا يتغيّر أيٌّ من الحقول المُرسَلة.
+- **الحقل المدرج قابل للكتابة من قِبل أي جهة يمكنها استدعاء جولة الدردشة**، مثل أي شخص يملك token النشر. تحقّق منه داخل الـ Flow كما تتحقق من أي مدخلات للمستخدم.
+- **الحالة تُحفظ وتُتتبَّع**، فلا تضع فيها أسراراً.
+
+يبقى `kickoff(inputs=...)` لمرة واحدة دون تغيير: ما زال بإمكانه تعيين أي حقل في الحالة. القائمة تحكم جولات الدردشة فقط.
+
 ### `chat()` للـ REPL المحلي
 
 `flow.chat()` هو غلاف الطرفية الجاهز فوق `handle_turn()`:
@@ -521,7 +573,7 @@ methods:
 | حالة المحادثة | تُستخدم `ConversationState` عند عدم وجود كتلة `state`. وتُركّب حالة Pydantic ذات `ref` أو `json_schema` تلقائياً مع الحقول المحادثية؛ ولا يلزم أن ترث من `ConversationState`. |
 | كتالوج المسارات | يُستنتج من الطرق غير الموجّهة التي تحمل تسميات `listen`، مع استبعاد المسارات الداخلية. تتبع الأوصاف ترتيب الأولوية أعلاه، ويمكن لـ `router.routes` الصريحة تقييد الخيارات. |
 
-تقبل حقول `llm` و`router.llm` و`intent_llm` التعريفية إما معرّف نموذج أو خريطة إعدادات مثل `{model: openai/gpt-4o-mini, max_tokens: 512}`. وتدعم كتلة `conversational` أيضاً `default_intents` و`visible_agent_outputs` و`defer_trace_finalization` وحقول `RouterConfig` الموضحة أعلاه. تظل تعريفات `answer_from_history_prompt` / `answer_from_history_llm` المهملة مقبولة للتوافق.
+تقبل حقول `llm` و`router.llm` و`intent_llm` التعريفية إما معرّف نموذج أو خريطة إعدادات مثل `{model: openai/gpt-4o-mini, max_tokens: 512}`. وتدعم كتلة `conversational` أيضاً `default_intents` و`visible_agent_outputs` و`defer_trace_finalization` و`external_editable_state` وحقول `RouterConfig` الموضحة أعلاه. تظل تعريفات `answer_from_history_prompt` / `answer_from_history_llm` المهملة مقبولة للتوافق.
 
 شغّله من Python بنفس واجهات الجولة المستخدمة مع تدفق محادثاتي معرّف بصنف:
 
