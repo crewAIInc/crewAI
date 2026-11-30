@@ -26,6 +26,41 @@ from crewai.mcp.transports.base import BaseTransport, TransportType
 
 logger = logging.getLogger(__name__)
 
+CONNECT_TIMEOUT_SECONDS = 30.0
+
+
+async def _enter_in_this_task(context: Any, timeout: float) -> Any:
+    """Enter *context* in the calling task, giving up after *timeout* seconds.
+
+    The SDK's context opens an anyio task group, which only the task that
+    entered it may exit. Before Python 3.12 ``asyncio.wait_for`` awaits in a
+    new task, so the group could never be closed and a failed connection's
+    cause was lost.
+    """
+    if sys.version_info >= (3, 11):
+        async with asyncio.timeout(timeout):
+            return await context.__aenter__()
+
+    task = asyncio.current_task()
+    if task is None:
+        raise RuntimeError("_enter_in_this_task must be awaited from a task")
+    timed_out = False
+
+    def expire() -> None:
+        nonlocal timed_out
+        timed_out = True
+        task.cancel()
+
+    handle = asyncio.get_running_loop().call_later(timeout, expire)
+    try:
+        return await context.__aenter__()
+    except asyncio.CancelledError as e:
+        if timed_out:
+            raise asyncio.TimeoutError from e
+        raise
+    finally:
+        handle.cancel()
+
 
 class HTTPTransport(BaseTransport):
     """HTTP/Streamable HTTP transport for connecting to remote MCP servers.
@@ -138,8 +173,8 @@ class HTTPTransport(BaseTransport):
         )
 
         try:
-            read, write, _ = await asyncio.wait_for(
-                self._transport_context.__aenter__(), timeout=30.0
+            read, write, _ = await _enter_in_this_task(
+                self._transport_context, CONNECT_TIMEOUT_SECONDS
             )
         except asyncio.TimeoutError as e:
             teardown_error = await self._close_transport_context(e)
@@ -148,7 +183,7 @@ class HTTPTransport(BaseTransport):
                     f"Failed to connect to MCP server: {e}", e, teardown_error
                 )
             raise ConnectionError(
-                "Transport context entry timed out after 30 seconds. "
+                f"Transport context entry timed out after {CONNECT_TIMEOUT_SECONDS:g} seconds. "
                 "Server may be slow or unreachable."
             ) from e
         except asyncio.CancelledError as e:
