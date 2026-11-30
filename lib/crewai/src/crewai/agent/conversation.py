@@ -22,7 +22,13 @@ from pydantic import (
 
 from crewai.agent.core import Agent
 from crewai.flow import ConversationConfig, ConversationState, Flow, listen, start
-from crewai.flow.conversational import message_to_llm_dict
+from crewai.flow.conversational import (
+    _TOOL_MESSAGES,
+    ConversationMessage,
+    _forget_old_tool_messages,
+    _turn_tool_messages,
+    message_to_llm_dict,
+)
 from crewai.flow.persistence import persist
 from crewai.lite_agent_output import LiteAgentOutput
 from crewai.tools.agent_state import _state_reader
@@ -144,6 +150,21 @@ def _with_data_message(messages: list[LLMMessage], body: str) -> list[LLMMessage
         default=len(messages),
     )
     return [*messages[:newest], data, *messages[newest:]]
+
+
+def _llm_history(messages: list[ConversationMessage]) -> list[LLMMessage]:
+    """The conversation as the agent sees it, each reply after its tool calls."""
+    history: list[LLMMessage] = []
+    for message in messages:
+        history.extend(message.metadata.get(_TOOL_MESSAGES, []))
+        # Restored messages carry every unset field as None; keep content,
+        # which an assistant tool-call message sends as None.
+        history.append(
+            cast(
+                LLMMessage, {**message_to_llm_dict(message), "content": message.content}
+            )
+        )
+    return history
 
 
 class _AgentTurnState:
@@ -348,15 +369,8 @@ def agent_flow(
 
         @(listen("converse") if conversation_enabled else start())
         async def converse_turn(self) -> LiteAgentOutput:
-            # Restored messages carry every unset field as None; keep content,
-            # which an assistant tool-call message sends as None.
-            messages = [
-                cast(
-                    LLMMessage,
-                    {**message_to_llm_dict(message), "content": message.content},
-                )
-                for message in self.state.messages
-            ]
+            history = _llm_history(self.state.messages)
+            messages = history
             if not messages:
                 raise ValueError("messages must be a non-empty string or message list")
             agent = load_agent()
@@ -391,7 +405,14 @@ def agent_flow(
                     ),
                 )
             if conversation_enabled:
-                self.append_assistant_message(result.raw)
+                tool_messages = _turn_tool_messages(
+                    result.messages, history, result._withheld_tools
+                )
+                self.append_assistant_message(
+                    result.raw,
+                    metadata={_TOOL_MESSAGES: tool_messages} if tool_messages else None,
+                )
+                _forget_old_tool_messages(self.state.messages)
             return result
 
     if state is not None:

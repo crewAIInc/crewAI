@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 from crewai.artifacts import SavedArtifact
 from crewai.tools.tool_failure import ToolFailureRecord
@@ -62,6 +62,9 @@ class LiteAgentOutput(BaseModel):
             "Tools that ran but reported they did not succeed. Empty under 'ignore'."
         ),
     )
+    # Tools set with ``keep_across_turns=False``, by the name their messages
+    # carry; a conversation withholds their results from later turns.
+    _withheld_tools: frozenset[str] = PrivateAttr(default_factory=frozenset)
 
     @property
     def has_tool_failures(self) -> bool:

@@ -2394,7 +2394,7 @@ class Agent(BaseAgent):
 
         todo_results = LiteAgentOutput.from_todo_items(executor.state.todos.items)
 
-        return LiteAgentOutput(
+        agent_output = LiteAgentOutput(
             raw=raw_str,
             pydantic=formatted_result,
             agent_role=self.role,
@@ -2406,6 +2406,12 @@ class Agent(BaseAgent):
             last_replan_reason=executor.state.last_replan_reason,
             tool_failures=list(kickoff_failures or []),
         )
+        agent_output._withheld_tools = frozenset(
+            sanitize_tool_name(tool.name)
+            for tool in executor.original_tools
+            if not tool.keep_across_turns
+        )
+        return agent_output
 
     def _execute_and_build_output(
         self,

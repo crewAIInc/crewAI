@@ -151,6 +151,14 @@ class WhoAmI(BaseTool):
         return f"user={state.user_id}"
 
 
+def test_tool_calls_are_restored_with_the_conversation(db):
+    llm = ScriptedLLM(calls(("whoami", {})), "You are u-123.", "Still you.")
+    run_turn(llm, db, "Who am I?", state=ALICE, tools=[WhoAmI()])
+    run_turn(llm, db, "Who did the tool say I was?", tools=[WhoAmI()])
+
+    assert tool_results(llm) == ["user=changed-by-tool"]
+
+
 # Declaration
 
 

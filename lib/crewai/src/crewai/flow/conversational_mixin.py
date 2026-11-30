@@ -43,6 +43,7 @@ from crewai.flow.conversation import (
     receive_user_message as _receive_user_message,
 )
 from crewai.flow.conversational import (
+    _TOOL_MESSAGES,
     AgentMessage,
     ConversationConfig,
     ConversationEvent,
@@ -50,6 +51,8 @@ from crewai.flow.conversational import (
     ConversationState,
     RouterConfig,
     _conversational_only,
+    _forget_old_tool_messages,
+    _turn_tool_messages,
     message_to_llm_dict,
 )
 from crewai.flow.conversational_definition import (
@@ -815,20 +818,21 @@ class _ConversationalMixin:
         }
 
     def build_agent_context(self, agent_name: str) -> list[LLMMessage]:
-        """Build canonical message context for an agent or direct LLM call."""
+        """Build canonical message context for an agent or direct LLM call.
+
+        The agent's thread follows the conversation, each result after the
+        tool calls and results that led to it.
+        """
         state = cast(ConversationState, self.state)
         messages = list(self.conversation_messages)
-        thread = state.agent_threads.get(agent_name, [])
-        messages.extend(
-            cast(
-                LLMMessage,
-                {
-                    "role": msg.role,
-                    "content": self._stringify_result(msg.content),
-                },
+        for msg in state.agent_threads.get(agent_name, []):
+            messages.extend(msg.metadata.get(_TOOL_MESSAGES, []))
+            messages.append(
+                cast(
+                    LLMMessage,
+                    {"role": msg.role, "content": self._stringify_result(msg.content)},
+                )
             )
-            for msg in thread
-        )
         return messages
 
     def route_turn(self, context: dict[str, Any]) -> str | None:
@@ -896,8 +900,24 @@ class _ConversationalMixin:
         visibility: Literal["private", "public"] = "private",
         metadata: dict[str, Any] | None = None,
     ) -> None:
-        """Record an agent result, optionally making it visible to the user."""
+        """Record an agent result, optionally making it visible to the user.
+
+        When ``result`` is an Agent's output, the tool calls and results that
+        produced it are kept with it, and ``build_agent_context`` shows them to
+        the agent on later turns.
+        """
+        from crewai.lite_agent_output import LiteAgentOutput
+
         content = self._stringify_result(result)
+        thread_metadata = dict(metadata or {})
+        if isinstance(result, LiteAgentOutput) and (
+            tool_messages := _turn_tool_messages(
+                result.messages,
+                self.build_agent_context(agent_name),
+                result._withheld_tools,
+            )
+        ):
+            thread_metadata[_TOOL_MESSAGES] = tool_messages
         event_visibility = self._resolve_visibility(agent_name, visibility)
         event = ConversationEvent(
             type="agent_result",
@@ -907,9 +927,9 @@ class _ConversationalMixin:
         )
         state = cast(ConversationState, self.state)
         state.events.append(event)
-        state.agent_threads.setdefault(agent_name, []).append(
-            AgentMessage(content=content, metadata=metadata or {})
-        )
+        thread = state.agent_threads.setdefault(agent_name, [])
+        thread.append(AgentMessage(content=content, metadata=thread_metadata))
+        _forget_old_tool_messages(thread)
         # Remember the object itself so the end-of-turn fallback does not
         # re-publish a result the handler deliberately kept private. Identity,
         # not content: a handler that records scratch work privately and then

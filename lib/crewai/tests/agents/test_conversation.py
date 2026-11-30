@@ -497,3 +497,165 @@ def test_closing_stream_keeps_guard_until_worker_finishes(monkeypatch):
         running.result(timeout=10)
     assert agent.handle_turn("Next turn").raw == "Public answer"
     assert "Overlapping message" not in str(agent.as_flow().conversation_messages)
+
+
+class NativeLLM(BaseLLM):
+    def __init__(self, *responses):
+        super().__init__(model="native")
+        self.responses = list(responses)
+        self.received = []
+
+    def supports_function_calling(self):
+        return True
+
+    def call(self, messages, **kwargs):
+        self.received.append(deepcopy(messages))
+        return self.responses.pop(0)
+
+    async def acall(self, messages, **kwargs):
+        return self.call(messages, **kwargs)
+
+
+def tool_call(call_id, name="lookup_account"):
+    return [{"id": call_id, "type": "function", "function": {"name": name, "arguments": "{}"}}]
+
+
+def tool_exchange(messages):
+    return [m for m in messages if m.get("tool_calls") or m.get("role") == "tool"]
+
+
+def lookup_tool(**kwargs):
+    from crewai.tools import BaseTool
+
+    class LookupAccount(BaseTool):
+        name: str = "lookup_account"
+        description: str = "Find the account ID."
+
+        def _run(self) -> str:
+            return "ACC-998877"
+
+    return LookupAccount(**kwargs)
+
+
+def native_agent(llm, **tool_kwargs):
+    return Agent(
+        role="Assistant", goal="Help", backstory="Helpful", llm=llm,
+        tools=[lookup_tool(**tool_kwargs)], conversational=True,
+    )
+
+
+def test_later_turns_see_earlier_tool_calls_and_results(monkeypatch):
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+    llm = NativeLLM(tool_call("call_1"), "Found the account.", "It was ACC-998877.", "Bye.")
+    agent = native_agent(llm)
+
+    agent.handle_turn("Prep a call for Acme")
+    agent.handle_turn("Which account ID did you find?")
+    agent.handle_turn("Thanks")
+
+    exchange = [
+        {"role": "assistant", "content": None, "tool_calls": tool_call("call_1")},
+        {"role": "tool", "content": "ACC-998877", "tool_call_id": "call_1", "name": "lookup_account"},
+    ]
+    assert [m["role"] for m in llm.received[2]] == ["system", "user", "assistant", "tool", "assistant", "user"]
+    assert tool_exchange(llm.received[2]) == exchange
+    assert tool_exchange(llm.received[3]) == exchange
+    assert agent.as_flow().conversation_messages == [
+        {"role": "user", "content": "Prep a call for Acme"},
+        {"role": "assistant", "content": "Found the account."},
+        {"role": "user", "content": "Which account ID did you find?"},
+        {"role": "assistant", "content": "It was ACC-998877."},
+        {"role": "user", "content": "Thanks"},
+        {"role": "assistant", "content": "Bye."},
+    ]
+
+
+def test_tool_can_keep_its_result_out_of_later_turns(monkeypatch):
+    from crewai.flow.conversational import _WITHHELD_RESULT
+
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+    llm = NativeLLM(tool_call("call_1"), "Found it.", "I can't repeat it.")
+    agent = native_agent(llm, keep_across_turns=False)
+
+    agent.handle_turn("Look up Acme")
+    agent.handle_turn("What was the ID?")
+
+    assert tool_exchange(llm.received[1])[-1]["content"] == "ACC-998877"
+    assert tool_exchange(llm.received[2]) == [
+        {"role": "assistant", "content": None, "tool_calls": tool_call("call_1")},
+        {"role": "tool", "content": _WITHHELD_RESULT, "tool_call_id": "call_1", "name": "lookup_account"},
+    ]
+
+
+def test_only_the_latest_replies_keep_their_tool_calls(monkeypatch):
+    from crewai.flow import conversational
+
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+    monkeypatch.setattr(conversational, "_KEPT_TOOL_REPLIES", 1)
+    llm = NativeLLM(tool_call("call_1"), "One.", tool_call("call_2"), "Two.", "Done.")
+    agent = native_agent(llm)
+
+    agent.handle_turn("First lookup")
+    agent.handle_turn("Second lookup")
+    agent.handle_turn("Which calls do you remember?")
+
+    assert [m.get("tool_call_id") for m in tool_exchange(llm.received[-1])] == [None, "call_2"]
+    assert tool_exchange(llm.received[-1])[0]["tool_calls"] == tool_call("call_2")
+
+
+def test_a_tool_call_without_its_result_is_not_kept():
+    from crewai.flow.conversational import _turn_tool_messages
+
+    output = [
+        {"role": "user", "content": "Go"},
+        {"role": "assistant", "content": None, "tool_calls": tool_call("a") + tool_call("b")},
+        {"role": "tool", "content": "A", "tool_call_id": "a", "name": "lookup_account"},
+        {"role": "assistant", "content": None, "tool_calls": tool_call("c")},
+        {"role": "tool", "content": "C", "tool_call_id": "c", "name": "lookup_account"},
+    ]
+
+    assert _turn_tool_messages(output, [], []) == output[3:]
+
+
+def support_flow(agent):
+    from crewai.flow import ConversationState, Flow, listen
+
+    class SupportFlow(Flow[ConversationState]):
+        conversational = True
+
+        def route_turn(self, context):
+            return "support"
+
+        @listen("support")
+        def handle_support(self):
+            result = agent.kickoff(self.build_agent_context("support"))
+            self.append_agent_result("support", result)
+            return result.raw
+
+    return SupportFlow()
+
+
+@pytest.mark.parametrize("keep", [True, False])
+def test_flow_agent_thread_keeps_tool_calls_for_later_turns(monkeypatch, keep):
+    from crewai.flow.conversational import _WITHHELD_RESULT
+
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+    llm = NativeLLM(tool_call("call_1"), "Found the account.", "It was ACC-998877.", "Bye.")
+    flow = support_flow(native_agent(llm, keep_across_turns=keep))
+
+    flow.handle_turn("Prep a call for Acme")
+    flow.handle_turn("Which account ID did you find?")
+    flow.handle_turn("Thanks")
+
+    exchange = [
+        {"role": "assistant", "content": None, "tool_calls": tool_call("call_1")},
+        {
+            "role": "tool",
+            "content": "ACC-998877" if keep else _WITHHELD_RESULT,
+            "tool_call_id": "call_1",
+            "name": "lookup_account",
+        },
+    ]
+    assert tool_exchange(llm.received[2]) == exchange
+    assert tool_exchange(llm.received[3]) == exchange
+    assert [m.role for m in flow.state.messages] == ["user", "assistant"] * 3

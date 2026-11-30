@@ -9,7 +9,7 @@ directly.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, TypeVar, cast
 from uuid import uuid4
@@ -210,6 +210,75 @@ def message_to_llm_dict(message: Any) -> LLMMessage:
         LLMMessage,
         {key: value for key, value in data.items() if key != "metadata"},
     )
+
+
+# A reply keeps the tool calls and results that led to it, so a later turn can
+# reuse an ID or a figure a tool returned. They sit in the reply's metadata,
+# out of the public transcript, and only the latest replies keep them.
+_TOOL_MESSAGES = "tool_messages"
+_KEPT_TOOL_REPLIES = 10
+_WITHHELD_RESULT = "[Result withheld: this tool's output is not kept across turns.]"
+
+
+def _tool_call_ids(message: LLMMessage) -> list[str]:
+    if message.get("role") == "tool":
+        call_id = message.get("tool_call_id")
+        return [call_id] if call_id else []
+    return [call["id"] for call in message.get("tool_calls") or [] if call.get("id")]
+
+
+def _turn_tool_messages(
+    output: Sequence[LLMMessage],
+    history: Sequence[LLMMessage],
+    withheld: Collection[str],
+) -> list[LLMMessage]:
+    """The tool calls and results a kickoff added, ready to store on its reply.
+
+    ``withheld`` names the tools whose results are replaced with a placeholder.
+    Only native tool calls are kept: their ids pair each call with its result,
+    which providers require. A call left without a result is dropped with it.
+    """
+    from crewai.llms.cache import CACHE_BREAKPOINT_KEY
+
+    known = {call_id for message in history for call_id in _tool_call_ids(message)}
+    new = [
+        message
+        for message in output
+        if (ids := _tool_call_ids(message)) and not known.issuperset(ids)
+    ]
+    answered = {m.get("tool_call_id") for m in new if m.get("role") == "tool"}
+    called = {
+        call_id
+        for message in new
+        if message.get("role") != "tool"
+        and answered.issuperset(_tool_call_ids(message))
+        for call_id in _tool_call_ids(message)
+    }
+    kept: list[LLMMessage] = []
+    for message in new:
+        if not called.issuperset(_tool_call_ids(message)):
+            continue
+        stored = cast(
+            LLMMessage,
+            {
+                key: value
+                for key, value in message.items()
+                if key not in ("raw_tool_call_parts", CACHE_BREAKPOINT_KEY)
+            },
+        )
+        if message.get("role") == "tool" and message.get("name") in withheld:
+            stored["content"] = _WITHHELD_RESULT
+        kept.append(stored)
+    return kept
+
+
+def _forget_old_tool_messages(
+    messages: Sequence[ConversationMessage | AgentMessage],
+) -> None:
+    """Drop the tool messages of all but the latest replies that keep them."""
+    replies = [message for message in messages if _TOOL_MESSAGES in message.metadata]
+    for message in replies[:-_KEPT_TOOL_REPLIES]:
+        del message.metadata[_TOOL_MESSAGES]
 
 
 __all__ = [
