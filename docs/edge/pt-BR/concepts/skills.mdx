@@ -309,6 +309,26 @@ O nome do diretório deve corresponder ao campo `name` no `SKILL.md`. Os diretó
 
 ---
 
+## Arquivos de Referência
+
+Quando um agente carrega uma skill em tempo de execução, `load_skill` também lista os arquivos da skill em `scripts/`, `references/` e `assets/`. Para ler um deles, o agente chama `load_skill` de novo com `file` definido como o caminho do arquivo dentro da pasta da skill:
+
+```json
+{"skill_name": "pricing-estimator", "file": "references/rates.md"}
+```
+
+A ferramenta retorna o texto desse arquivo, e nada mais. Ela só lê:
+
+- arquivos dentro da própria pasta da skill: `..`, caminhos absolutos e symlinks que levam para fora são recusados
+- arquivos de texto UTF-8
+- arquivos de até 100.000 bytes
+
+Uma leitura recusada volta ao agente como uma mensagem explicando o motivo, e a mensagem de um arquivo inexistente lista os arquivos que a skill tem. Skills instaladas do Skills Repository funcionam do mesmo jeito: seus arquivos são lidos da pasta para onde foram baixadas. Diga no `SKILL.md` qual arquivo ler e quando, por exemplo "Leia `references/rates.md` antes de informar um preço."
+
+Isso vale para skills que o agente carrega em tempo de execução. Skills sempre ativas (strings inline ou skills ativadas com `activate_skill()`) não recebem a ferramenta `load_skill`.
+
+---
+
 ## Skills Pré-carregadas
 
 Para mais controle, você pode descobrir e ativar skills programaticamente:

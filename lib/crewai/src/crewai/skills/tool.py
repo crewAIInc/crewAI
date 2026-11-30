@@ -13,6 +13,7 @@ from crewai.skills.loader import (
     activate_skill,
     build_skill_catalog,
     format_skill_context,
+    load_resources,
 )
 from crewai.skills.models import Skill
 from crewai.tools.base_tool import BaseTool
@@ -20,6 +21,9 @@ from crewai.utilities.string_utils import sanitize_tool_name
 
 
 LOAD_SKILL_TOOL_NAME: Final[str] = "load_skill"
+# About 25k tokens: room for a rate card or a long guide, while one read
+# can't flood the context window.
+_MAX_FILE_BYTES: Final[int] = 100_000
 
 
 class LoadSkillSchema(BaseModel):
@@ -29,6 +33,14 @@ class LoadSkillSchema(BaseModel):
         ...,
         description="Exact name of the available skill whose instructions are needed.",
     )
+    file: str | None = Field(
+        default=None,
+        description=(
+            "Optional path of one file inside the skill's folder, as listed under "
+            "the skill's Available Resources, e.g. 'references/rates.md'. Returns "
+            "that file's text instead of the skill's instructions."
+        ),
+    )
 
 
 class LoadSkillTool(BaseTool):
@@ -36,17 +48,18 @@ class LoadSkillTool(BaseTool):
 
     name: str = LOAD_SKILL_TOOL_NAME
     description: str = (
-        "Load one available skill's full instructions. Most requests need no "
-        "skill, so only call this when an available skill's description "
-        "clearly matches the current request."
+        "Load one available skill's full instructions and the list of its "
+        "files, or with `file`, the text of one of those files. Most requests "
+        "need no skill, so only call this when an available skill's "
+        "description clearly matches the current request."
     )
     args_schema: type[BaseModel] = LoadSkillSchema
     catalog: dict[str, Skill] = Field(default_factory=dict, exclude=True)
     source: Any = Field(default=None, exclude=True)
     task: Any = Field(default=None, exclude=True)
 
-    def _run(self, skill_name: str, **kwargs: Any) -> str:
-        """Load and return one skill's instruction block."""
+    def _run(self, skill_name: str, file: str | None = None, **kwargs: Any) -> str:
+        """Load one skill's instruction block, or the text of one of its files."""
         skill = self.catalog.get(skill_name)
         if skill is None:
             available = ", ".join(self.catalog)
@@ -55,7 +68,7 @@ class LoadSkillTool(BaseTool):
                 f"Available skills: {available or 'none'}."
             )
 
-        activated = activate_skill(skill, source=self.source)
+        activated = load_resources(activate_skill(skill, source=self.source))
         crewai_event_bus.emit(
             self.source,
             event=SkillUsedEvent(
@@ -66,7 +79,39 @@ class LoadSkillTool(BaseTool):
                 disclosure_level=activated.disclosure_level,
             ),
         )
+        if file:
+            return _read_skill_file(activated, skill_name, file)
         return format_skill_context(activated, label=skill_name)
+
+
+def _read_skill_file(skill: Skill, label: str, file: str) -> str:
+    """Return one file's text, or a refusal the model can act on."""
+    root = skill.path.resolve()
+    target = (root / file).resolve()
+    if not target.is_relative_to(root):
+        return (
+            f"File {file!r} is outside skill {label!r}; only its own files can be read."
+        )
+    if not target.is_file():
+        listed = [
+            f"{folder}/{name}"
+            for folder, names in sorted((skill.resource_files or {}).items())
+            for name in names
+        ]
+        return (
+            f"Skill {label!r} has no file {file!r}. "
+            f"Its files: {', '.join(listed) or 'none'}."
+        )
+    size = target.stat().st_size
+    if size > _MAX_FILE_BYTES:
+        return (
+            f"File {file!r} is {size} bytes, over the {_MAX_FILE_BYTES} "
+            "byte limit for one file."
+        )
+    try:
+        return target.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        return f"File {file!r} is not UTF-8 text, so it can't be read."
 
 
 def resolve_loader_tool_name(reserved_names: Collection[str] = ()) -> str:
