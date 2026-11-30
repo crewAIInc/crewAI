@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterable, Iterator
 import contextlib
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import timezone
 import json as _json
 import os
 from pathlib import Path
@@ -20,6 +21,13 @@ import threading
 import time
 from typing import Any, ClassVar
 
+from crewai_core.auth.placeholder import (
+    CREATED,
+    KEEP_IT,
+    Placeholder,
+    saved_placeholder,
+)
+from crewai_core.plus_api import PlusAPI
 from crewai_core.telemetry import Telemetry
 from rich.text import Text
 from textual import work
@@ -229,6 +237,11 @@ def _append_highlighted(t: Text, content: str, indent: str, max_lines: int = 50)
     return total
 
 
+# How long the end-of-run question waits; no answer by then is "Not now", as at
+# the terminal prompt, and is saved like one.
+_TRACE_CONSENT_TIMEOUT_SECONDS = 20
+
+
 class TraceConsentScreen(ModalScreen[bool]):
     CSS = """
     TraceConsentScreen {
@@ -285,8 +298,8 @@ class TraceConsentScreen(ModalScreen[bool]):
         Binding("n", "consent_no", "No", show=False),
         Binding("escape", "consent_no", "Cancel", show=False),
     ]
-    YES_LABEL = "Share Trace"
-    NO_LABEL = "Cancel"
+    YES_LABEL = "View trace"
+    NO_LABEL = "Not now"
 
     def compose(self) -> ComposeResult:
         with Vertical(id="consent-dialog"):
@@ -300,14 +313,18 @@ class TraceConsentScreen(ModalScreen[bool]):
                 yield Button(self.NO_LABEL, id="btn-consent-no", classes="consent-btn")
 
     def _build_content(self) -> Text:
-        t = Text()
-        t.append(
-            "  Share this execution trace with CrewAI?\n\n", style=f"bold {_C_TEXT}"
+        from crewai.events.listeners.tracing.utils import (
+            TRACE_PROMPT_BODY,
+            TRACE_PROMPT_HEADLINE,
         )
-        t.append("  The trace is stored locally and may include\n", style=_C_DIM)
-        t.append("  prompts, inputs, outputs, and tool calls.\n\n", style=_C_DIM)
-        t.append("  Sharing uploads it. Cancel or wait 20 seconds\n", style=_C_MUTED)
-        t.append("  to discard it without uploading.\n", style=_C_MUTED)
+
+        t = Text()
+        t.append(f"{TRACE_PROMPT_HEADLINE}\n\n", style=f"bold {_C_TEXT}")
+        t.append(f"{TRACE_PROMPT_BODY}\n\n", style=_C_DIM)
+        t.append(
+            f"No answer in {_TRACE_CONSENT_TIMEOUT_SECONDS} seconds is Not now.",
+            style=_C_MUTED,
+        )
         return t
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
@@ -336,6 +353,7 @@ class TurnTracingOnScreen(TraceConsentScreen):
     run has to happen again, traced, and only a yes turns tracing on."""
 
     YES_LABEL = "Turn On & Evaluate"
+    NO_LABEL = "Cancel"
 
     def _build_content(self) -> Text:
         t = Text()
@@ -531,6 +549,18 @@ def _recorded_run(execution_uuid: str) -> dict[str, Any] | None:
 
 def _trace_was_recorded(execution_uuid: str) -> bool:
     return _recorded_run(execution_uuid) is not None
+
+
+def _saved_placeholder() -> Placeholder | None:
+    """The temporary AMP account saved for the AMP runs trace to, if any.
+
+    An unreadable store counts as none: a message about the account must not
+    stop the run's trace upload, nor this screen.
+    """
+    try:
+        return saved_placeholder(PlusAPI().base_url)
+    except (OSError, RuntimeError, ValueError, KeyError):
+        return None
 
 
 class CrewRunApp(App[Any]):
@@ -807,6 +837,9 @@ FooterKey .footer-key--key {
         self._consent_screen: TraceConsentScreen | None = None
         self._trace_consent_pending: threading.Event | None = None
         self._discard_trace_on_exit = False
+        # The temporary AMP account's token when this run's trace upload was
+        # asked about ("" for none), to tell afterwards whether it created one.
+        self._placeholder_before_upload: str | None = None
         self._telemetry: Telemetry | None = None
 
     @property
@@ -1041,7 +1074,23 @@ FooterKey .footer-key--key {
         self._tick_timer.stop()
         self._tick_timer = self.set_interval(1 / 2, self._tick)
         self._unsubscribe_if_no_running_memory_save(wait_for_queued=True)
+        self._say_if_the_upload_created_an_account()
         self._evaluate_if_one_is_waiting()
+
+    def _say_if_the_upload_created_an_account(self) -> None:
+        """crewAI announces a temporary account its trace upload created, but
+        never under a TUI, so this app says it, in the same words."""
+        before = self._placeholder_before_upload
+        placeholder = _saved_placeholder() if before is not None else None
+        if placeholder is None or placeholder.token == before:
+            return
+        date = placeholder.expires_at.astimezone(timezone.utc).date().isoformat()
+        self.notify(
+            f"{CREATED.format(date=date)}\n"
+            f"{KEEP_IT.format(claim_url=placeholder.claim_url)}",
+            timeout=30,
+            markup=False,
+        )
 
     def _evaluate_if_one_is_waiting(self) -> None:
         """Start the evaluation `crewai eval` opened this run for.
@@ -1337,15 +1386,21 @@ FooterKey .footer-key--key {
         self._unsubscribe()
         self.exit(self._crew_result)
 
-    def _request_trace_consent(self) -> bool:
+    def _request_trace_consent(self) -> bool | None:
         """Wait in the execution worker while the UI asks for upload consent.
 
         Unless the user already answered: turning tracing on — in the project's
         .env, or with ``tracing=True`` — is the yes, and a modal at the end of
         the run would be the same question a second time.
+
+        Quitting the app is not an answer: it returns ``None``, so nothing is
+        uploaded and a first run records nothing. Letting the 20 seconds run
+        out is "Not now", as at the terminal prompt.
         """
         if self._discard_trace_on_exit:
-            return False
+            return None
+        saved = _saved_placeholder()
+        self._placeholder_before_upload = saved.token if saved else ""
         if self._tracing_was_asked_for():
             return True
         done = threading.Event()
@@ -1365,12 +1420,10 @@ FooterKey .footer-key--key {
 
         try:
             self.call_from_thread(show)
-            return (
-                done.wait(timeout=20)
-                and not self._discard_trace_on_exit
-                and bool(decision)
-                and decision[0]
-            )
+            answered = done.wait(timeout=_TRACE_CONSENT_TIMEOUT_SECONDS)
+            if self._discard_trace_on_exit:
+                return None
+            return answered and bool(decision) and decision[0]
         finally:
             self._trace_consent_pending = None
             if not self._discard_trace_on_exit:
