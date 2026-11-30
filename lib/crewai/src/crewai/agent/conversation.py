@@ -352,6 +352,17 @@ def agent_flow(
                         "An Agent conversation belongs to one session; "
                         "create a new Agent for a different session"
                     )
+                # A turn here could replace the call under review, so "approve"
+                # would run a call the reviewer never saw.
+                if (
+                    approvals
+                    and self.persistence is not None
+                    and self.persistence.load_pending_feedback(session_id)
+                ):
+                    raise RuntimeError(
+                        "This conversation is waiting for a tool call's approval; "
+                        "answer it with resume() before sending another message"
+                    )
                 self._bound_session_id = session_id
                 self.state.id = session_id
                 yield

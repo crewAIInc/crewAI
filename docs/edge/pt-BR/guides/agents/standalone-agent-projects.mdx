@@ -403,7 +403,7 @@ Quando o agente chama uma ferramenta listada em um turno de conversa, nada roda 
 
 O agente recebe o desfecho como dados, em uma mensagem delimitada `<application_data>` depois da mensagem do usuário: a chamada e, em seguida, o resultado ou o aviso de que o usuário a recusou. As palavras com que o usuário respondeu vêm depois, como uma mensagem do próprio usuário. Até o fim do turno, cada nova execução do agente recebe essas mensagens para cada chamada respondida no turno. Elas não são salvas na conversa.
 
-O que roda é a chamada salva com a revisão, nunca uma enviada com uma mensagem. Os resultados de uma ferramenta listada nunca vão para o cache.
+O que roda é a chamada salva com a revisão, nunca uma enviada com uma mensagem. Os resultados de uma ferramenta listada nunca vão para o cache. Enquanto uma chamada espera revisão, uma nova mensagem na mesma conversa gera um erro: responda à revisão primeiro.
 
 Limites:
 

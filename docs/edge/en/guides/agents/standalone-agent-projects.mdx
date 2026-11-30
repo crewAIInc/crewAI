@@ -403,7 +403,7 @@ When the agent calls a listed tool in a conversation turn, nothing runs and the 
 
 The agent gets the outcome as data, in a delimited `<application_data>` message after the user's message: the call, then its result or that the user declined it. Words the user answered with follow as the user's own message. Until the turn ends, every later run of the agent gets these messages for each call answered in the turn. They are not saved to the conversation.
 
-What runs is the call saved with the review, never one sent with a message. A listed tool's results are never cached.
+What runs is the call saved with the review, never one sent with a message. A listed tool's results are never cached. While a call waits for review, a new message in the same conversation raises an error: answer the review first.
 
 Limits:
 

@@ -433,6 +433,21 @@ def test_a_second_answer_on_the_same_flow_instance_continues_the_turn(db):
     assert tool.runs == [ACME]
 
 
+@pytest.mark.parametrize("send", ["handle_turn", "stream_turn"])
+def test_a_new_message_cannot_replace_the_call_waiting_for_review(db, send):
+    tool, llm, agent = paused_on_a_logged_meeting("Logged.", "You're welcome.")
+    approval_flow(agent, db).handle_turn("Log my meeting with Acme", session_id="s1")
+
+    with pytest.raises(RuntimeError, match="waiting for a tool call's approval"):
+        # A stream runs the turn when it is read.
+        list(getattr(approval_flow(agent, db), send)("Log it as Swapped", session_id="s1"))
+
+    assert db.load_pending_feedback("s1")[1].method_output == REVIEWED
+    assert answer(approval_flow(agent, db), db, "approve").raw == "Logged."
+    assert tool.runs == [ACME]
+    approval_flow(agent, db).handle_turn("Thanks", session_id="s1")
+
+
 def test_the_last_run_of_a_turn_is_told_every_call_answered_in_it(db):
     tool, lookup = LogMeeting(), LookUp()
     llm = ScriptedLLM(
