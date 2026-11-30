@@ -319,7 +319,7 @@ Quando um agente carrega uma skill em tempo de execução, `load_skill` também 
 
 A ferramenta retorna o texto desse arquivo, e nada mais. Ela só lê:
 
-- arquivos dentro da própria pasta da skill: `..`, caminhos absolutos e symlinks que levam para fora são recusados
+- arquivos dentro da própria pasta da skill: um caminho que leva para fora dela, por `..`, caminho absoluto ou symlink, é recusado
 - arquivos de texto UTF-8
 - arquivos de até 100.000 bytes
 

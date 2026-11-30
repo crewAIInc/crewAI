@@ -363,7 +363,7 @@ When an agent loads a skill at runtime, `load_skill` also lists the skill's file
 
 The tool returns that file's text, and nothing else. It only reads:
 
-- files inside the skill's own folder: `..`, absolute paths, and symlinks that lead outside are refused
+- files inside the skill's own folder: a path that leads outside it, through `..`, an absolute path, or a symlink, is refused
 - UTF-8 text files
 - files of 100,000 bytes or less
 
