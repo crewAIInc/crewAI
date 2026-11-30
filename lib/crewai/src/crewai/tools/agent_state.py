@@ -146,14 +146,22 @@ def _answered_call_messages(
     said = answer not in ("", "approve", "reject")
     if approved:
         executor._setup_native_tools()
-        stand_in = getattr(executor, "_tool_name_mapping", {}).get(name)
-        if isinstance(stand_in, _ApprovalStandIn):
+        # The stand-in that recorded the call, by its own name: a sanitized name
+        # can be another tool's. Two with that name: the review can't tell which.
+        keys = [
+            key
+            for key, tool in executor._tool_name_mapping.items()
+            if isinstance(tool, _ApprovalStandIn) and tool.name == call["tool"]
+        ]
+        result = f"No single tool needing approval is named {name}, so it did not run."
+        if len(keys) == 1:
+            stand_in = executor._tool_name_mapping[keys[0]]
             # Still mapped to the stand-in, so this call can't write the cache either.
-            executor._available_functions[name] = stand_in.tool.run
-        result = executor._execute_single_native_tool_call(
-            {"name": name, "arguments": call["arguments"]}
-        )["result"]
-        # A hook, a missing tool or an error can stop it; the result says so.
+            executor._available_functions[keys[0]] = stand_in.tool.run  # type: ignore[union-attr]
+            result = executor._execute_single_native_tool_call(
+                {"name": keys[0], "arguments": call["arguments"]}
+            )["result"]
+        # A hook or an error can stop it; the result says so.
         outcome = f"The user approved this call. Its result:\n{result}"
     else:
         outcome = "The user declined this call, so it did not run."

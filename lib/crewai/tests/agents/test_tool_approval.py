@@ -554,6 +554,23 @@ def test_the_call_that_runs_is_the_one_saved_with_the_review_not_one_in_the_mess
     assert tool.runs == [{**ACME, "notes": "Edited in review"}]
 
 
+@pytest.mark.parametrize(
+    ("first_name", "second_runs"), [("CRM Log Meeting", [ACME]), ("crm_log_meeting", [])]
+)
+def test_an_approved_call_runs_only_the_tool_called_when_two_names_sanitize_alike(
+    db, first_name, second_runs
+):
+    first, second = LogMeeting(name=first_name), LogMeeting()
+    llm = ScriptedLLM(calls(("crm_log_meeting_2", ACME)), "Logged.")
+    agent = make_agent(llm, [first, second], tools_requiring_approval=["crm_log_meeting"])
+    approval_flow(agent, db).handle_turn("Log my meeting with Acme", session_id="s1")
+
+    answer(approval_flow(agent, db), db, "approve")
+
+    # Two tools under one name: the review can't tell them apart, so neither runs.
+    assert (first.runs, second.runs) == ([], second_runs)
+
+
 class AsyncLogMeeting(LogMeeting):
     async def _run(self, account: str, notes: str) -> str:  # type: ignore[override]
         return LogMeeting._run(self, account, notes)
