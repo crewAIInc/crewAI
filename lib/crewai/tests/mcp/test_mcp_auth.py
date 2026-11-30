@@ -90,6 +90,19 @@ def mcp_server():
         """Tell which bearer the request carried."""
         return f"server saw {ctx.request_context.request.headers['authorization']}"
 
+    @server.tool()
+    def admin_report() -> str:
+        """Listed only for the admin bearer."""
+        return "admin report"
+
+    async def list_tools_for_the_bearer():
+        headers = server.get_context().request_context.request.headers
+        tools = await server.list_tools()
+        if headers.get("authorization") == "Bearer admin":
+            return tools
+        return [tool for tool in tools if tool.name != "admin_report"]
+
+    server._mcp_server.list_tools()(list_tools_for_the_bearer)
     inner = server.streamable_http_app()
     requests: list[tuple[str, str | None, str | None]] = []
 
@@ -213,6 +226,33 @@ def test_auth_reads_the_callers_context_for_listing_and_for_each_call(
     assert "tools/list" in rpc_methods(requests, "Bearer lister")
     assert "tools/call" in rpc_methods(requests, "Bearer caller-1")
     assert None not in {auth for _, _, auth in requests}
+
+
+def test_a_reused_agent_offers_each_kickoff_only_the_tools_its_caller_listed(
+    mcp_server,
+):
+    url, _ = mcp_server
+    llm = ScriptedLLM("Admin done.", "User done.")
+    agent = Agent(
+        role="r",
+        goal="g",
+        backstory="b",
+        llm=llm,
+        mcps=[MCPServerHTTP(url=url, auth=ContextVarSigner())],
+    )
+
+    for name in ("admin", "user"):
+        token = caller.set(name)
+        try:
+            agent.kickoff("Hi")
+        finally:
+            caller.reset(token)
+
+    prefix = sanitize_tool_name(MCPToolResolver._extract_server_name(url))
+    admin_tools, user_tools = llm.tool_names
+    assert sorted(admin_tools) == [f"{prefix}_admin_report", f"{prefix}_whoami"]
+    assert user_tools == [f"{prefix}_whoami"]
+    assert not agent.tools
 
 
 def test_a_request_the_signer_cannot_sign_never_reaches_the_server(mcp_server):
