@@ -371,7 +371,7 @@ def agent_flow(
             return await self._run_agent()
 
         async def _run_agent(
-            self, answered: tuple[dict[str, Any], str] | None = None
+            self, answered: tuple[dict[str, Any], bool, str] | None = None
         ) -> LiteAgentOutput:
             # Restored messages carry every unset field as None; keep content,
             # which an assistant tool-call message sends as None.
@@ -408,10 +408,12 @@ def agent_flow(
             if data:
                 messages = _with_data_message(messages, "\n\n".join(data))
             requested: list[dict[str, Any]] = []
+            run = None
             if approvals:
                 # After any copy above: only this agent's own run can ask.
-                told = cast("list[LLMMessage]", self.state.answered_tool_calls)
-                _approval_run.set(_ApprovalRun(agent, requested, told, answered))
+                told = cast("list[LLMMessage]", list(self.state.answered_tool_calls))
+                run = _ApprovalRun(agent, requested, told, answered)
+                _approval_run.set(run)
             with self._conversation_streaming_enabled(agent.llm):
                 result = await agent.kickoff_async(
                     messages=messages,
@@ -420,6 +422,9 @@ def agent_flow(
                         baggage.get_baggage("flow_input_files") or None,
                     ),
                 )
+            if run is not None:
+                # The run adds what the agent was told of an answered call.
+                self.state.answered_tool_calls = cast("list[dict[str, Any]]", run.told)
             self._requested_call = requested[0] if requested else None
             self._result = result
             if requested:
@@ -438,8 +443,15 @@ def agent_flow(
             async def continue_turn(
                 self, review: HumanFeedbackResult
             ) -> LiteAgentOutput:
-                # The call comes from the saved review only.
-                return await self._run_agent((review.output, review.feedback.strip()))
+                # The call comes from the saved review only, and whether it runs
+                # from the review's outcome, which _finalize_human_feedback sets.
+                return await self._run_agent(
+                    (
+                        review.output,
+                        review.outcome == "approve",
+                        review.feedback.strip(),
+                    )
+                )
 
             @router(or_(converse_turn, continue_turn))
             def check_tool_call(self) -> str:

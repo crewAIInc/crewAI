@@ -2611,12 +2611,15 @@ class Agent(BaseAgent):
                     self._kickoff_event_id = started_event.event_id
 
                 run = _approval_run_of(self)
-                if run is not None and run.answered is not None:
+                if run is not None and (answered := run.answered) is not None:
+                    # Used up, so the same agent started again in this run
+                    # doesn't run the call twice.
+                    run.answered = None
                     # Off the loop, like the loop's own tool calls: a tool may
                     # run a coroutine with asyncio.run, as MCP tools do.
                     run.told.extend(
                         await asyncio.to_thread(
-                            _answered_call_messages, executor, *run.answered
+                            _answered_call_messages, executor, *answered
                         )
                     )
                     inputs["trailing"] = [*inputs.get("trailing", []), *run.told]

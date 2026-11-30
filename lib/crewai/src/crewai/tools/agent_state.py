@@ -35,8 +35,9 @@ class _ApprovalRun:
     requested: list[dict[str, Any]]
     # What the agent was told of the turn's answered calls, oldest first.
     told: list[LLMMessage]
-    # The call a person answered and their answer, which this run starts with.
-    answered: tuple[dict[str, Any], str] | None = None
+    # The call a person answered, whether they approved it and their words,
+    # which this run starts with.
+    answered: tuple[dict[str, Any], bool, str] | None
 
 
 # Set by the agent flow; an agent a tool runs inside the turn sees it too, so it
@@ -133,7 +134,7 @@ def _with_approval_stand_ins(agent: Any, tools: list[BaseTool]) -> list[BaseTool
 
 
 def _answered_call_messages(
-    executor: AgentExecutor, call: dict[str, Any], answer: str
+    executor: AgentExecutor, call: dict[str, Any], approved: bool, answer: str
 ) -> list[LLMMessage]:
     """Run an approved call through the loop's own tool call; say how it went as data.
 
@@ -141,9 +142,9 @@ def _answered_call_messages(
     providers that sign their calls (Gemini, Anthropic thinking) reject an unsigned one.
     """
     name = sanitize_tool_name(call["tool"])
-    # Only the exact option approves; other words decline and reach the agent.
+    # The review's outcome decides; words other than an option reach the agent.
     said = answer not in ("", "approve", "reject")
-    if answer == "approve":
+    if approved:
         executor._setup_native_tools()
         stand_in = getattr(executor, "_tool_name_mapping", {}).get(name)
         if isinstance(stand_in, _ApprovalStandIn):

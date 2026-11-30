@@ -515,6 +515,27 @@ def test_an_agent_run_from_a_tool_in_the_turn_cannot_ask_for_approval(db):
     ]
 
 
+class AskMyself(BaseTool):
+    name: str = "ask_myself"
+    description: str = "Ask yourself a question."
+    me: Any = None
+
+    def _run(self, question: str) -> str:
+        return asyncio.run(self.me.kickoff_async(question)).raw
+
+
+def test_an_approved_call_runs_once_when_a_tool_starts_the_same_agent_again(db):
+    tool, llm, agent = paused_on_a_logged_meeting(
+        calls(("ask_myself", {"question": "Anything else?"})), "Nothing else.", "Logged.",
+        tools=[ask := AskMyself()],
+    )
+    ask.me = agent
+    approval_flow(agent, db).handle_turn("Log my meeting with Acme", session_id="s1")
+
+    assert answer(approval_flow(agent, db), db, "approve").raw == "Logged."
+    assert tool.runs == [ACME]
+
+
 def test_the_call_that_runs_is_the_one_saved_with_the_review_not_one_in_the_messages(db):
     tool, llm, agent = paused_on_a_logged_meeting("Logged.")
     flow = approval_flow(agent, db)
