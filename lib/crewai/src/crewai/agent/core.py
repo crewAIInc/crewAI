@@ -108,6 +108,7 @@ from crewai.telemetry import Telemetry
 from crewai.tools.agent_state import (
     _ApprovalStandIn,
     _answered_call,
+    _requested_calls,
     _with_approval_stand_ins,
 )
 from crewai.tools.agent_tools.agent_tools import AgentTools
@@ -1448,13 +1449,11 @@ class Agent(BaseAgent):
     ) -> None:
         """Create the AgentExecutor for the agent."""
         configured_tools = tools if tools is not None else self.tools or []
-        raw_tools = self._with_artifact_tool(
-            _with_approval_stand_ins(
-                list(configured_tools), self.tools_requiring_approval
-            ),
-            task=task,
+        raw_tools = self._with_artifact_tool(list(configured_tools), task=task)
+        raw_tools = _with_approval_stand_ins(
+            self._add_skill_loader_tool(raw_tools, task=task),
+            self.tools_requiring_approval,
         )
-        raw_tools = self._add_skill_loader_tool(raw_tools, task=task)
         parsed_tools = parse_tools(raw_tools)
 
         prompt, stop_words, rpm_limit_fn = self._build_execution_prompt(raw_tools)
@@ -1840,10 +1839,7 @@ class Agent(BaseAgent):
                     self.tools = []
                 self.tools.extend(mcps)
 
-        raw_tools = _with_approval_stand_ins(
-            with_spreadsheet_tools(list(self.tools or []), spreadsheets),
-            self.tools_requiring_approval,
-        )
+        raw_tools = with_spreadsheet_tools(list(self.tools or []), spreadsheets)
 
         agent_memory = getattr(self, "memory", None)
         if agent_memory is not None:
@@ -1857,7 +1853,9 @@ class Agent(BaseAgent):
             )
 
         raw_tools = self._with_artifact_tool(raw_tools)
-        raw_tools = self._add_skill_loader_tool(raw_tools)
+        raw_tools = _with_approval_stand_ins(
+            self._add_skill_loader_tool(raw_tools), self.tools_requiring_approval
+        )
         parsed_tools = parse_tools(raw_tools)
 
         agent_info = {
@@ -2240,7 +2238,8 @@ class Agent(BaseAgent):
         response_format: type[Any] | None,
         usage_baseline: UsageMetrics | None,
     ) -> LiteAgentOutput:
-        if self.guardrail is None:
+        # A run stopped for an approval has no answer to check yet.
+        if self.guardrail is None or _requested_calls.get():
             return output
         return self._process_kickoff_guardrail(
             output=output,
@@ -2480,7 +2479,6 @@ class Agent(BaseAgent):
                 # Mapped to the stand-in still, so this call can't write the cache either.
                 executor._available_functions[name] = stand_in.tool.run
             result = str(executor._execute_single_native_tool_call(tool_call)["result"])
-            executor._setup_native_tools()
         return [
             {"role": "assistant", "content": None, "tool_calls": [tool_call]},
             {
@@ -2648,9 +2646,13 @@ class Agent(BaseAgent):
 
                 if (answered := _answered_call.get()) is not None:
                     _answered_call.set(None)
+                    # Off the loop, like the loop's own tool calls: a tool may
+                    # run a coroutine with asyncio.run, as MCP tools do.
                     inputs["trailing"] = [
                         *inputs.get("trailing", []),
-                        *self._answered_call_messages(executor, *answered),
+                        *await asyncio.to_thread(
+                            self._answered_call_messages, executor, *answered
+                        ),
                     ]
 
                 usage_baseline = self._current_usage_summary()

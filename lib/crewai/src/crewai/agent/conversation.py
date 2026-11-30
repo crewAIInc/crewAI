@@ -468,6 +468,7 @@ def agent_flow(
                 result.feedback = raw_feedback
                 return result
 
-    if state is not None:
+    # A pause saves the turn, so the reply that ends it must be saved too.
+    if state is not None or approvals:
         persist()(AgentFlow)
     return AgentFlow

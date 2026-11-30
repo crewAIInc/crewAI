@@ -380,7 +380,7 @@ Passe `state` como um JSON Schema. As três listas usam os mesmos nomes de campo
 
 ## Aprovação de ferramentas
 
-Experimental. Liste em `tools_requiring_approval` as ferramentas que só podem rodar depois que uma pessoa aprova a chamada. Um nome corresponde a uma ferramenta com ou sem o prefixo do seu servidor MCP, então `crm_log_meeting` corresponde a `hubspot_crm_log_meeting`.
+Experimental. Liste em `tools_requiring_approval` as ferramentas que só podem rodar depois que uma pessoa aprova a chamada. Um nome corresponde a uma ferramenta com ou sem o prefixo do seu servidor MCP, então `crm_log_meeting` corresponde a `mcp_example_com_hubspot_crm_log_meeting`, o nome que o crewAI dá a essa ferramenta do servidor abaixo.
 
 ```json agent.json
 {
@@ -393,7 +393,7 @@ Experimental. Liste em `tools_requiring_approval` as ferramentas que só podem r
 }
 ```
 
-Quando o agente chama uma ferramenta listada em um turno de conversa, nada roda e o turno pausa para feedback humano, como um passo de Flow com `@human_feedback`. Quem revisa vê a chamada como a saída revisada, por exemplo `{"tool": "crm_log_meeting", "arguments": {"account": "Acme", "notes": "Renewal in May"}}`, com as opções `approve` e `reject`. A revisão pode ser respondida no AMP ou no chat.
+Quando o agente chama uma ferramenta listada em um turno de conversa, nada roda e o turno pausa para feedback humano, como um passo de Flow com `@human_feedback`. Quem revisa vê a chamada como a saída revisada, pelo nome completo da ferramenta, por exemplo `{"tool": "mcp_example_com_hubspot_crm_log_meeting", "arguments": {"account": "Acme", "notes": "Renewal in May"}}`, com as opções `approve` e `reject`. A revisão pode ser respondida no AMP ou no chat.
 
 | Resposta | O que acontece |
 |---|---|
@@ -406,6 +406,7 @@ O que roda é a chamada salva com a revisão, nunca uma enviada com uma mensagem
 Limites:
 
 - O modelo precisa suportar chamada nativa de ferramentas.
-- Quando o modelo pede várias ferramentas de uma vez, as chamadas antes da primeira ferramenta listada rodam e as demais não. O modelo pede as demais de novo depois da resposta.
+- Quando o modelo pede várias ferramentas de uma vez, as chamadas antes da primeira ferramenta listada rodam e as demais não. O agente não é informado de que as chamadas anteriores rodaram e pode fazê-las de novo, então liste toda ferramenta que altera algo.
+- Uma chamada com mais de 16.000 caracteres em JSON nunca vai para revisão: o agente é informado de que precisa encurtá-la, então quem revisa sempre vê a chamada inteira.
 - Duas ferramentas listadas significam duas aprovações, uma depois da outra.
 - Fora de um turno de conversa, como em um `kickoff()` avulso ou em uma Crew, uma ferramenta listada nunca roda: o agente é informado de que ela precisa de aprovação.

@@ -1,8 +1,10 @@
 from collections.abc import Callable
 from contextvars import ContextVar
+import json
 from typing import Any
 
 from pydantic import BaseModel
+from pydantic_core import to_jsonable_python
 
 from crewai.tools.base_tool import BaseTool, _never_cache_function
 from crewai.utilities.string_utils import sanitize_tool_name
@@ -22,6 +24,9 @@ _requested_calls: ContextVar[list[dict[str, Any]] | None] = ContextVar(
 _answered_call: ContextVar[tuple[dict[str, Any], str | None] | None] = ContextVar(
     "crewai_answered_tool_call", default=None
 )
+# Under the 20,000 characters of a review that AMP's chat shows, so the person
+# approving a call always sees all of it.
+_MAX_REVIEWED_CALL_CHARS = 16_000
 
 
 def current_state() -> BaseModel:
@@ -52,10 +57,18 @@ class _ApprovalStandIn(BaseTool):
         requested = _requested_calls.get()
         if requested is None:
             return (
-                f"{self.name} needs a person's approval, which only a conversation "
-                "turn can ask for, so it did not run."
+                f"{self.name} needs a person's approval, which this run can't "
+                "ask for, so it did not run."
             )
-        requested.append({"tool": self.name, "arguments": arguments})
+        # Saved with the review as JSON, so record what JSON gives back.
+        call = {"tool": self.name, "arguments": to_jsonable_python(arguments)}
+        if len(json.dumps(call, ensure_ascii=False)) > _MAX_REVIEWED_CALL_CHARS:
+            # A failed call doesn't end the run, so the model can shorten it.
+            raise ValueError(
+                f"This call is too long for a person to review. Keep it under "
+                f"{_MAX_REVIEWED_CALL_CHARS} characters and call {self.name} again."
+            )
+        requested.append(call)
         return f"Waiting for the user to approve this call to {self.name}."
 
 

@@ -1,6 +1,9 @@
 """Tools that run only after a person approves the call (tools_requiring_approval)."""
 
+import asyncio
 from copy import deepcopy
+from datetime import date
+from enum import Enum
 import json
 from typing import Any
 
@@ -379,6 +382,139 @@ def test_the_call_that_runs_is_the_one_saved_with_the_review_not_one_in_the_mess
     assert tool.runs == [{**ACME, "notes": "Edited in review"}]
 
 
+class AsyncLogMeeting(LogMeeting):
+    async def _run(self, account: str, notes: str) -> str:  # type: ignore[override]
+        return LogMeeting._run(self, account, notes)
+
+
+class LoopLogMeeting(LogMeeting):
+    """Runs a coroutine with asyncio.run, as crewAI's MCP tool wrapper does."""
+
+    def _run(self, account: str, notes: str) -> str:
+        async def write() -> str:
+            return LogMeeting._run(self, account, notes)
+
+        return asyncio.run(write())
+
+
+@pytest.mark.parametrize("tool_class", [AsyncLogMeeting, LoopLogMeeting])
+def test_an_approved_tool_that_runs_a_coroutine_runs_once(db, tool_class):
+    tool = tool_class()
+    llm = ScriptedLLM(calls(("crm_log_meeting", ACME)), "Logged.")
+    agent = make_agent(llm, [tool], tools_requiring_approval=["crm_log_meeting"])
+    flow = approval_flow(agent, db)
+    flow.handle_turn("Log my meeting with Acme", session_id="s1")
+
+    assert answer(flow, db, "approve").raw == "Logged."
+    assert tool.runs == [ACME]
+    assert tool_messages(llm) == ["Logged meeting #1 for Acme"]
+
+
+class Kind(Enum):
+    CALL = "call"
+    VISIT = "visit"
+
+
+class DatedMeetingArgs(BaseModel):
+    account: str
+    kind: Kind
+    on: date
+
+
+class LogDatedMeeting(BaseTool):
+    name: str = "crm_log_meeting"
+    description: str = "Log a meeting in the CRM."
+    args_schema: type[BaseModel] = DatedMeetingArgs
+    runs: list[dict[str, Any]] = Field(default_factory=list)
+
+    def _run(self, **kwargs: Any) -> str:
+        self.runs.append(kwargs)
+        return "Logged."
+
+
+DATED = {"account": "Acme", "kind": "call", "on": "2026-05-04"}
+
+
+def paused_on_a_dated_meeting(db: SQLiteFlowPersistence) -> tuple[LogDatedMeeting, Flow[Any]]:
+    tool = LogDatedMeeting()
+    llm = ScriptedLLM(calls(("crm_log_meeting", DATED)), "Logged your call.")
+    agent = make_agent(llm, [tool], tools_requiring_approval=["crm_log_meeting"])
+    return tool, approval_flow(agent, db)
+
+
+def test_arguments_that_are_not_json_are_reviewed_as_json_and_run_as_typed(db):
+    tool, flow = paused_on_a_dated_meeting(db)
+    flow.handle_turn("Log my call with Acme", session_id="s1")
+
+    _, saved = db.load_pending_feedback("s1")
+    assert saved.to_dict()["method_output"] == {"tool": "crm_log_meeting", "arguments": DATED}
+
+    assert answer(flow, db, "approve").raw == "Logged your call."
+    assert tool.runs == [{"account": "Acme", "kind": Kind.CALL, "on": date(2026, 5, 4)}]
+
+
+def test_arguments_that_are_not_json_run_when_the_review_is_answered_at_once(db, monkeypatch):
+    class AnsweringProvider:
+        def request_feedback(self, context: Any, flow: Any) -> str:
+            return "approve"
+
+    monkeypatch.setattr(flow_config, "_hitl_provider", AnsweringProvider())
+    tool, flow = paused_on_a_dated_meeting(db)
+
+    assert flow.handle_turn("Log my call with Acme", session_id="s1").raw == "Logged your call."
+    assert tool.runs == [{"account": "Acme", "kind": Kind.CALL, "on": date(2026, 5, 4)}]
+
+
+def test_a_call_too_long_to_review_is_not_recorded_and_the_agent_is_told_to_shorten_it(db):
+    padded = {"account": "Acme", "notes": "x" * 16_000}
+    tool, llm, agent = paused_on_a_logged_meeting()
+    llm.responses = [calls(("crm_log_meeting", padded)), calls(("crm_log_meeting", ACME))]
+    flow = approval_flow(agent, db)
+
+    assert isinstance(flow.handle_turn("Log my meeting with Acme", session_id="s1"), HumanFeedbackPending)
+    assert tool.runs == []
+    assert tool_messages(llm) == [
+        "Error executing tool: This call is too long for a person to review. "
+        "Keep it under 16000 characters and call crm_log_meeting again."
+    ]
+    _, saved = db.load_pending_feedback("s1")
+    assert saved.method_output == REVIEWED
+
+
+def test_a_guardrail_does_not_check_a_run_that_stopped_for_an_approval(db):
+    checked: list[str] = []
+
+    def in_spanish(output: Any) -> tuple[bool, Any]:
+        checked.append(output.raw)
+        ok = output.raw.startswith("Hola")
+        return ok, output.raw if ok else "Reply in Spanish."
+
+    tool, llm, agent = paused_on_a_logged_meeting("Hola, registrado.", guardrail=in_spanish)
+    flow = approval_flow(agent, db)
+
+    assert isinstance(flow.handle_turn("Log my meeting with Acme", session_id="s1"), HumanFeedbackPending)
+    assert checked == []
+    assert answer(flow, db, "approve").raw == "Hola, registrado."
+    assert checked == ["Hola, registrado."]
+    assert tool.runs == [ACME]
+
+
+def test_the_next_turn_on_a_fresh_flow_sees_the_reply_to_the_approved_call(db):
+    tool, llm, agent = paused_on_a_logged_meeting("Logged your Acme meeting.", "Nothing else to do.")
+    approval_flow(agent, db).handle_turn("Log my meeting with Acme", session_id="s1")
+    answer(approval_flow(agent, db), db, "approve")
+
+    approval_flow(agent, db).handle_turn("And now?", session_id="s1")
+
+    history = [(m["role"], m["content"]) for m in llm.received[-1] if m["role"] != "system"]
+    assert history[:2] == [
+        ("user", "Log my meeting with Acme"),
+        ("assistant", "Logged your Acme meeting."),
+    ]
+    assert [role for role, _ in history] == ["user", "assistant", "user"]
+    assert history[2][1].endswith("And now?")
+
+
 def test_in_a_batch_unlisted_tools_before_the_listed_one_run_and_the_rest_wait(db):
     lookup = LookUp()
     tool, llm, agent = paused_on_a_logged_meeting(tools=[lookup])
@@ -409,8 +545,8 @@ def test_outside_a_turn_the_tool_does_not_run_and_the_agent_is_told_why():
     assert tool.runs == []
     assert result.raw == "I can't log that without approval."
     assert tool_messages(llm) == [
-        "crm_log_meeting needs a person's approval, which only a conversation "
-        "turn can ask for, so it did not run."
+        "crm_log_meeting needs a person's approval, which this run can't ask for, "
+        "so it did not run."
     ]
 
 
@@ -443,6 +579,26 @@ def test_an_mcp_tool_is_listed_with_or_without_its_server_prefix(listed):
 
     assert tool.runs == []
     assert "needs a person's approval" in tool_messages(llm)[0]
+
+
+@pytest.mark.parametrize("run", ["kickoff", "task"])
+def test_a_built_in_tool_added_for_the_run_can_be_listed_too(monkeypatch, run):
+    saved: list[Any] = []
+    monkeypatch.setattr("crewai.artifacts.save_artifact", lambda *a, **k: saved.append(a))
+    report = {"identifier": "report", "title": "Report", "kind": "markdown", "content": "# Hi"}
+    llm = ScriptedLLM(calls(("save_artifact", report)), "Not saved.")
+    agent = make_agent(llm, [], artifacts=True, tools_requiring_approval=["save_artifact"])
+
+    if run == "kickoff":
+        agent.kickoff("Save a report")
+    else:
+        agent.execute_task(Task(description="Save a report", expected_output="A note", agent=agent))
+
+    assert saved == []
+    assert tool_messages(llm) == [
+        "save_artifact needs a person's approval, which this run can't ask for, "
+        "so it did not run."
+    ]
 
 
 def test_only_the_listed_tools_are_held_back():

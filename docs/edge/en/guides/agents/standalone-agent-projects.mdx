@@ -380,7 +380,7 @@ Give `state` as a JSON Schema. The three lists take the same field names.
 
 ## Tool approval
 
-Experimental. List the tools that may run only after a person approves the call in `tools_requiring_approval`. A name matches a tool with or without its MCP server prefix, so `crm_log_meeting` matches `hubspot_crm_log_meeting`.
+Experimental. List the tools that may run only after a person approves the call in `tools_requiring_approval`. A name matches a tool with or without its MCP server prefix, so `crm_log_meeting` matches `mcp_example_com_hubspot_crm_log_meeting`, the name crewAI gives that tool from the server below.
 
 ```json agent.json
 {
@@ -393,7 +393,7 @@ Experimental. List the tools that may run only after a person approves the call 
 }
 ```
 
-When the agent calls a listed tool in a conversation turn, nothing runs and the turn pauses for human feedback, like a Flow step with `@human_feedback`. The reviewer sees the call as the reviewed output, for example `{"tool": "crm_log_meeting", "arguments": {"account": "Acme", "notes": "Renewal in May"}}`, with the options `approve` and `reject`. The review can be answered in AMP or in the chat.
+When the agent calls a listed tool in a conversation turn, nothing runs and the turn pauses for human feedback, like a Flow step with `@human_feedback`. The reviewer sees the call as the reviewed output, by the tool's full name, for example `{"tool": "mcp_example_com_hubspot_crm_log_meeting", "arguments": {"account": "Acme", "notes": "Renewal in May"}}`, with the options `approve` and `reject`. The review can be answered in AMP or in the chat.
 
 | Answer | What happens |
 |---|---|
@@ -406,6 +406,7 @@ What runs is the call saved with the review, never one sent with a message. A li
 Limits:
 
 - The model must support native tool calling.
-- When the model asks for several tools at once, the calls before the first listed tool run and the rest don't. The model asks again for them after the answer.
+- When the model asks for several tools at once, the calls before the first listed tool run and the rest don't. The agent isn't told that the earlier calls ran and may make them again, so list every tool that changes something.
+- A call longer than 16,000 characters as JSON is never put up for review: the agent is told to shorten it, so the reviewer always sees the whole call.
 - Two listed tools mean two approvals, one after the other.
 - Outside a conversation turn, as in one-shot `kickoff()` or a Crew, a listed tool never runs: the agent is told it needs approval.
