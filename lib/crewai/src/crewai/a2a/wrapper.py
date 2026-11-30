@@ -538,7 +538,7 @@ def _kickoff_with_a2a(
                 messages=result.messages,
             )
             # The messages keep their tool results, so keep which to withhold.
-            output._withheld_tools = result._withheld_tools
+            output._withheld_call_ids = result._withheld_call_ids
             return output
 
         return result
@@ -666,7 +666,7 @@ async def _akickoff_with_a2a(
                 messages=result.messages,
             )
             # The messages keep their tool results, so keep which to withhold.
-            output._withheld_tools = result._withheld_tools
+            output._withheld_call_ids = result._withheld_call_ids
             return output
 
         return result

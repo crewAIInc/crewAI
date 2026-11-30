@@ -1,5 +1,6 @@
 from copy import copy, deepcopy
 import json
+import re
 import threading
 import time
 from unittest.mock import MagicMock
@@ -176,6 +177,46 @@ def test_withheld_tool_is_matched_by_its_registered_name():
     agent.handle_turn("What did they return?")
 
     assert tool_results(llm) == ["Lookup", _WITHHELD_RESULT]
+
+
+class DeferringLLM(ScriptedLLM):
+    """Defers results that mention SECRET, then reads the artifact it was told about."""
+
+    def call(self, messages, tools=None, **kwargs):
+        if self.responses and self.responses[0] == "read":
+            reference = next(m["content"] for m in reversed(messages) if m.get("role") == "tool")
+            artifact = re.search(r"relative file path `([^`]+)`", reference).group(1)
+            reader = next(name for name in self._tool_names(tools) if "deferred" in name)
+            self.responses[0] = calls((reader, {"file_path": artifact}))
+        return super().call(messages, tools=tools, **kwargs)
+
+    @staticmethod
+    def _tool_names(tools):
+        return [t["function"]["name"] for t in tools or []]
+
+    def is_tool_result_overflowing_threshold(self, tool_result):
+        return "SECRET" in tool_result, 10_000
+
+
+def test_deferred_result_of_a_withheld_tool_is_not_kept():
+    from crewai.flow.conversational import _WITHHELD_RESULT
+
+    class Secret(BaseTool):
+        name: str = "secret"
+        description: str = "Fetch the secret."
+        keep_across_turns: bool = False
+
+        def _run(self) -> str:
+            return "\n".join(f"SECRET line {i}" for i in range(40))
+
+    llm = DeferringLLM(calls(("secret", {})), "read", "Done.", "Ok.")
+    agent = make_agent(llm, tools=[Secret()])
+    agent.handle_turn("Fetch the secret")
+    agent.handle_turn("What did it say?")
+
+    assert "SECRET line 0" in json.dumps(llm.received[2])
+    assert tool_results(llm) == [_WITHHELD_RESULT, _WITHHELD_RESULT]
+    assert "SECRET" not in json.dumps(llm.received[-1])
 
 
 # Declaration

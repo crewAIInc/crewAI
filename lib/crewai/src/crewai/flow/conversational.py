@@ -241,7 +241,8 @@ def _turn_tool_messages(
 ) -> list[LLMMessage]:
     """The tool calls and results a kickoff added, ready to store on its reply.
 
-    ``withheld`` names the tools whose results are replaced with a placeholder.
+    ``withheld`` holds the ids of tool calls whose results are replaced with a
+    placeholder.
     Only native tool calls are kept: their ids pair each call with its result,
     which providers require. A call left without a result is dropped with it.
     """
@@ -273,7 +274,7 @@ def _turn_tool_messages(
                 if key not in ("raw_tool_call_parts", CACHE_BREAKPOINT_KEY)
             },
         )
-        if message.get("role") == "tool" and message.get("name") in withheld:
+        if message.get("role") == "tool" and message.get("tool_call_id") in withheld:
             stored["content"] = _WITHHELD_RESULT
         kept.append(stored)
     return kept

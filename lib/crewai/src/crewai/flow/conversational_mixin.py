@@ -930,7 +930,7 @@ class _ConversationalMixin:
             tool_messages := _turn_tool_messages(
                 result.messages,
                 self.build_agent_context(agent_name),
-                result._withheld_tools,
+                result._withheld_call_ids,
             )
         ):
             thread_metadata[_TOOL_MESSAGES] = tool_messages

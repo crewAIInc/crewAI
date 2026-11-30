@@ -23,12 +23,12 @@ def kickoff_output() -> LiteAgentOutput:
         agent_role="Assistant",
         messages=[{"role": "user", "content": "Look it up"}],
     )
-    output._withheld_tools = frozenset({"secret_lookup"})
+    output._withheld_call_ids = frozenset({"call_secret"})
     return output
 
 
 @pytest.mark.parametrize("mode", ["sync", "async"])
-def test_answer_without_delegation_keeps_withheld_tools(monkeypatch, mode):
+def test_answer_without_delegation_keeps_withheld_call_ids(monkeypatch, mode):
     monkeypatch.setattr(
         wrapper, "_fetch_agent_cards_concurrently", lambda agents: ({"remote": object()}, {})
     )
@@ -57,4 +57,4 @@ def test_answer_without_delegation_keeps_withheld_tools(monkeypatch, mode):
         output = asyncio.run(wrapper._akickoff_with_a2a(args[0], args[1], original, *args[3:]))
 
     assert output.raw == "Done."
-    assert output._withheld_tools == frozenset({"secret_lookup"})
+    assert output._withheld_call_ids == frozenset({"call_secret"})

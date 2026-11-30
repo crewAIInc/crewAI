@@ -62,9 +62,10 @@ class LiteAgentOutput(BaseModel):
             "Tools that ran but reported they did not succeed. Empty under 'ignore'."
         ),
     )
-    # Tools set with ``keep_across_turns=False``, by the name their messages
-    # carry; a conversation withholds their results from later turns.
-    _withheld_tools: frozenset[str] = PrivateAttr(default_factory=frozenset)
+    # Ids of tool calls whose results a conversation withholds from later
+    # turns: calls to a ``keep_across_turns=False`` tool and reads of its
+    # deferred result.
+    _withheld_call_ids: frozenset[str] = PrivateAttr(default_factory=frozenset)
 
     @property
     def has_tool_failures(self) -> bool:

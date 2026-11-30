@@ -406,7 +406,7 @@ def agent_flow(
                 )
             if conversation_enabled:
                 tool_messages = _turn_tool_messages(
-                    result.messages, history, result._withheld_tools
+                    result.messages, history, result._withheld_call_ids
                 )
                 self.append_assistant_message(
                     result.raw,

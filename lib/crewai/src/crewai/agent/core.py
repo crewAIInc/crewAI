@@ -225,6 +225,37 @@ def _request_index(carried: list[LLMMessage]) -> int:
     return len(carried) - 1
 
 
+def _withheld_tool_call_ids(
+    messages: list[LLMMessage], tool_names: set[str], artifact_paths: set[str]
+) -> frozenset[str]:
+    """Ids of the tool calls whose results a conversation must not keep.
+
+    These are calls to a ``keep_across_turns=False`` tool, and reads of a
+    deferred artifact that holds one of those tools' results: the reader runs
+    under its own name, so only the artifact path it was asked for ties it to
+    the withheld tool.
+    """
+    withheld: set[str] = set()
+    for message in messages:
+        for call in message.get("tool_calls") or []:
+            function = call.get("function") or {}
+            arguments = function.get("arguments")
+            try:
+                parsed = (
+                    json.loads(arguments) if isinstance(arguments, str) else arguments
+                )
+            except ValueError:
+                parsed = None
+            reads_withheld = (
+                isinstance(parsed, dict) and parsed.get("file_path") in artifact_paths
+            )
+            if call.get("id") and (
+                function.get("name") in tool_names or reads_withheld
+            ):
+                withheld.add(call["id"])
+    return frozenset(withheld)
+
+
 def _carries_payload(message: LLMMessage) -> bool:
     """Whether a message says anything the provider needs.
 
@@ -2406,15 +2437,19 @@ class Agent(BaseAgent):
             last_replan_reason=executor.state.last_replan_reason,
             tool_failures=list(kickoff_failures or []),
         )
-        # Match the names tool messages carry: native tool calling registers a
+        # Match the names tool calls carry: native tool calling registers a
         # second tool whose name collides as `<name>_2`.
         registered = getattr(executor, "_tool_name_mapping", None) or {
             sanitize_tool_name(tool.name): tool for tool in executor.original_tools
         }
-        agent_output._withheld_tools = frozenset(
-            name
-            for name, tool in registered.items()
-            if not getattr(tool, "keep_across_turns", True)
+        agent_output._withheld_call_ids = _withheld_tool_call_ids(
+            agent_output.messages,
+            {
+                name
+                for name, tool in registered.items()
+                if not getattr(tool, "keep_across_turns", True)
+            },
+            getattr(executor, "_withheld_artifact_aliases", set()),
         )
         return agent_output
 
