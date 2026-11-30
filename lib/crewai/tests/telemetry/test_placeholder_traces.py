@@ -182,12 +182,12 @@ def usage(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         if feature.startswith(("tracing:", "placeholder:")):
             features.append(feature)
 
+    # Class patches only: undoing an instance patch leaves the bound method on the
+    # singleton, which hides later tests' class patches.
     for telemetry in (Telemetry, CoreTelemetry):
         monkeypatch.setattr(
             telemetry, "feature_usage_span", lambda self, *args: record(*args)
         )
-        if telemetry._instance is not None:
-            monkeypatch.setattr(telemetry._instance, "feature_usage_span", record)
     return features
 
 
