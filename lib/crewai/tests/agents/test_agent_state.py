@@ -538,6 +538,13 @@ def test_native_requests_keep_the_data_message_its_own_user_turn_or_merge_it(db,
     assert [m["role"] for m in request["input"]] == ["user", "assistant", "user", "user"]
     assert request["input"][2]["content"] == data and "/plan_tier" not in request["instructions"]
 
+    # Gemini sends each user message as its own user content.
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
+    gemini = LLM(model="gemini/gemini-3-pro-preview")
+    contents, _ = gemini._format_messages_for_gemini(messages)
+    assert [c.role for c in contents] == ["user", "model", "user", "user"]
+    assert contents[2].parts[-1].text == data
+
     # Bedrock Converse requires alternating roles: the two user messages are sent as one.
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test-access-key")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test-secret-key")

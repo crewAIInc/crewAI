@@ -399,9 +399,9 @@ Quando o agente chama uma ferramenta listada em um turno de conversa, nada roda 
 |---|---|
 | `approve` | A ferramenta roda uma vez com os argumentos mostrados, pelo caminho de ferramentas usual do agente, então hooks, eventos de ferramenta e traces a veem. O agente recebe o resultado e responde. |
 | `reject`, ou nenhuma resposta | Nada roda. O agente é informado de que o usuário recusou a chamada. |
-| Qualquer outro texto | Nada roda. O agente é informado de que o usuário recusou a chamada, com as palavras do usuário, e pode propor uma chamada alterada, que pede aprovação de novo. |
+| Qualquer outro texto | Nada roda. O agente é informado de que o usuário recusou a chamada e recebe as palavras do usuário como uma mensagem do próprio usuário, então pode propor uma chamada alterada, que pede aprovação de novo. |
 
-O agente recebe o desfecho como dados, em uma mensagem delimitada `<application_data>` depois da mensagem do usuário: a chamada e, em seguida, o resultado ou a resposta do usuário. Essa mensagem não é salva na conversa.
+O agente recebe o desfecho como dados, em uma mensagem delimitada `<application_data>` depois da mensagem do usuário: a chamada e, em seguida, o resultado ou o aviso de que o usuário a recusou. As palavras com que o usuário respondeu vêm depois, como uma mensagem do próprio usuário. Até o fim do turno, cada nova execução do agente recebe essas mensagens para cada chamada respondida no turno. Elas não são salvas na conversa.
 
 O que roda é a chamada salva com a revisão, nunca uma enviada com uma mensagem. Os resultados de uma ferramenta listada nunca vão para o cache.
 
@@ -410,4 +410,5 @@ Limites:
 - Quando o modelo pede várias ferramentas de uma vez, as chamadas antes da primeira ferramenta listada rodam e as demais não. O agente não é informado de que as chamadas anteriores rodaram e pode fazê-las de novo, então liste toda ferramenta que altera algo.
 - Uma chamada com mais de 16.000 caracteres em JSON nunca vai para revisão: o agente é informado de que precisa encurtá-la, então quem revisa sempre vê a chamada inteira.
 - Duas ferramentas listadas significam duas aprovações, uma depois da outra.
-- Fora de um turno de conversa, como em um `kickoff()` avulso ou em uma Crew, uma ferramenta listada nunca roda: o agente é informado de que ela precisa de aprovação.
+- O resultado de uma chamada aprovada chega inteiro ao agente, mesmo um tão grande que, de outra forma, o agente o leria em partes a partir de um arquivo.
+- Fora de um turno de conversa, como em um `kickoff()` avulso, em uma Crew ou em um agente que uma das ferramentas do agente executa, uma ferramenta listada nunca roda: o agente é informado de que ela precisa de aprovação.

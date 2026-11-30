@@ -399,9 +399,9 @@ When the agent calls a listed tool in a conversation turn, nothing runs and the 
 |---|---|
 | `approve` | The tool runs once with the arguments shown, through the agent's usual tool path, so hooks, tool events and traces see it. The agent gets the result and replies. |
 | `reject`, or no answer | Nothing runs. The agent is told the user declined the call. |
-| Any other text | Nothing runs. The agent is told the user declined the call, with the user's words, and can propose a changed call, which asks again. |
+| Any other text | Nothing runs. The agent is told the user declined the call and gets the user's words as their own message, so it can propose a changed call, which asks again. |
 
-The agent gets the outcome as data, in a delimited `<application_data>` message after the user's message: the call, then its result or the user's answer. That message is not saved to the conversation.
+The agent gets the outcome as data, in a delimited `<application_data>` message after the user's message: the call, then its result or that the user declined it. Words the user answered with follow as the user's own message. Until the turn ends, every later run of the agent gets these messages for each call answered in the turn. They are not saved to the conversation.
 
 What runs is the call saved with the review, never one sent with a message. A listed tool's results are never cached.
 
@@ -410,4 +410,5 @@ Limits:
 - When the model asks for several tools at once, the calls before the first listed tool run and the rest don't. The agent isn't told that the earlier calls ran and may make them again, so list every tool that changes something.
 - A call longer than 16,000 characters as JSON is never put up for review: the agent is told to shorten it, so the reviewer always sees the whole call.
 - Two listed tools mean two approvals, one after the other.
-- Outside a conversation turn, as in one-shot `kickoff()` or a Crew, a listed tool never runs: the agent is told it needs approval.
+- An approved call's result reaches the agent whole, even one so large that the agent would otherwise read it in parts from a file.
+- Outside a conversation turn, as in one-shot `kickoff()`, a Crew, or an agent that one of the agent's tools runs, a listed tool never runs: the agent is told it needs approval.
