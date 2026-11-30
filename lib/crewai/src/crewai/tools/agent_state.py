@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from contextvars import ContextVar
 import json
+import re
 from typing import Any
 
 from pydantic import BaseModel
@@ -8,6 +9,7 @@ from pydantic_core import to_jsonable_python
 
 from crewai.tools.base_tool import BaseTool, _never_cache_function
 from crewai.utilities.string_utils import sanitize_tool_name
+from crewai.utilities.types import LLMMessage
 
 
 # Copied into tool threads with the rest of the context, so tools run in parallel
@@ -17,7 +19,7 @@ _state_reader: ContextVar[Callable[[], BaseModel] | None] = ContextVar(
 )
 # Set by the conversational agent flow for one run of its agent: where a tool
 # that needs approval records the call it was asked for, and the call a person
-# answered (with the tool result to give for a decline), which the run starts with.
+# answered (with what to tell the agent for a decline), which the run starts with.
 _requested_calls: ContextVar[list[dict[str, Any]] | None] = ContextVar(
     "crewai_requested_tool_calls", default=None
 )
@@ -27,6 +29,14 @@ _answered_call: ContextVar[tuple[dict[str, Any], str | None] | None] = ContextVa
 # Under the 20,000 characters of a review that AMP's chat shows, so the person
 # approving a call always sees all of it.
 _MAX_REVIEWED_CALL_CHARS = 16_000
+_DATA_TAG = "application_data"
+
+
+def _data_message(text: str) -> LLMMessage:
+    """A user message holding ``text`` in the block the agent reads as data."""
+    # Content can't close the block early.
+    text = re.sub(f"</({_DATA_TAG})", r"<\\/\1", text, flags=re.IGNORECASE)
+    return {"role": "user", "content": f"<{_DATA_TAG}>\n{text}\n</{_DATA_TAG}>"}
 
 
 def current_state() -> BaseModel:
