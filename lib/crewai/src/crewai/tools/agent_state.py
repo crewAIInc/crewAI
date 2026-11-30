@@ -1,9 +1,11 @@
+from __future__ import annotations
+
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
 import json
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 from pydantic_core import to_jsonable_python
@@ -13,38 +15,36 @@ from crewai.utilities.string_utils import sanitize_tool_name
 from crewai.utilities.types import LLMMessage
 
 
+if TYPE_CHECKING:
+    from crewai.agents.agent_executor import AgentExecutor
+
+
 # Copied into tool threads with the rest of the context, so tools run in parallel
 # or through MCP see the turn's state too.
 _state_reader: ContextVar[Callable[[], BaseModel] | None] = ContextVar(
     "crewai_agent_state_reader", default=None
 )
-# Set by the conversational agent flow for one run of its agent: that agent and
-# where its tools that need approval record the calls they were asked for. An
-# agent a tool runs inside the turn sees it too, so it is matched by the agent.
-_requested_calls: ContextVar[tuple[object, list[dict[str, Any]]] | None] = ContextVar(
-    "crewai_requested_tool_calls", default=None
-)
 
 
 @dataclass
-class _AnsweredCall:
-    """The call a person answered, which the agent's next run of the turn starts with."""
+class _ApprovalRun:
+    """One run of a conversation turn's agent, which can pause to ask for approval."""
 
-    call: dict[str, Any]
-    # What to tell the agent when the call did not run; None when approved.
-    declined: str | None
-    # What the user answered in their own words.
-    said: str | None
-    # The messages telling the agent how the turn's answered calls went, oldest
-    # first; this one's are added to them.
+    agent: object
+    # The calls this run asked approval for.
+    requested: list[dict[str, Any]]
+    # What the agent was told of the turn's answered calls, oldest first.
     told: list[LLMMessage]
+    # The call a person answered and their answer, which this run starts with.
+    answered: tuple[dict[str, Any], str] | None = None
 
 
-_answered_call: ContextVar[_AnsweredCall | None] = ContextVar(
-    "crewai_answered_tool_call", default=None
+# Set by the agent flow; an agent a tool runs inside the turn sees it too, so it
+# is matched by the agent.
+_approval_run: ContextVar[_ApprovalRun | None] = ContextVar(
+    "crewai_approval_run", default=None
 )
-# Under the 20,000 characters of a review that AMP's chat shows, so the person
-# approving a call always sees all of it.
+# Under the 20,000 characters of a review that AMP's chat shows.
 _MAX_REVIEWED_CALL_CHARS = 16_000
 _DATA_TAG = "application_data"
 
@@ -60,10 +60,9 @@ def _data_message(header: str, body: str) -> LLMMessage:
     }
 
 
-def _calls_requested_of(agent: object) -> list[dict[str, Any]] | None:
-    """Where ``agent`` records the calls it asks approval for, if this run of it can ask."""
-    slot = _requested_calls.get()
-    return slot[1] if slot is not None and slot[0] is agent else None
+def _approval_run_of(agent: object) -> _ApprovalRun | None:
+    run = _approval_run.get()
+    return run if run is not None and run.agent is agent else None
 
 
 def current_state() -> BaseModel:
@@ -91,9 +90,8 @@ class _ApprovalStandIn(BaseTool):
     tool: BaseTool
 
     def _run(self, **arguments: Any) -> str:
-        # Only a stand-in made for the turn's own agent ends the run to ask.
-        slot = _requested_calls.get() if self.result_as_answer else None
-        if slot is None:
+        run = _approval_run.get() if self.result_as_answer else None
+        if run is None:
             return (
                 f"{self.name} needs a person's approval, which this run can't "
                 "ask for, so it did not run."
@@ -106,18 +104,13 @@ class _ApprovalStandIn(BaseTool):
                 f"This call is too long for a person to review. Keep it under "
                 f"{_MAX_REVIEWED_CALL_CHARS} characters and call {self.name} again."
             )
-        slot[1].append(call)
+        run.requested.append(call)
         return f"Waiting for the user to approve this call to {self.name}."
 
 
-def _with_approval_stand_ins(
-    tools: list[BaseTool], names: list[str], asking: bool
-) -> list[BaseTool]:
-    """The tools, with a stand-in for each one named, with or without its MCP server prefix.
-
-    ``asking`` is whether this run can pause to ask for an approval.
-    """
-    listed = {sanitize_tool_name(name) for name in names}
+def _with_approval_stand_ins(agent: Any, tools: list[BaseTool]) -> list[BaseTool]:
+    """The tools, with a stand-in for each one the agent lists, with or without its MCP server prefix."""
+    listed = {sanitize_tool_name(name) for name in agent.tools_requiring_approval}
     return [
         _ApprovalStandIn(
             name=tool.name,
@@ -125,7 +118,7 @@ def _with_approval_stand_ins(
             args_schema=tool.args_schema,
             tool=tool,
             # Ends the run so the flow can ask; outside a turn the agent is told instead.
-            result_as_answer=asking,
+            result_as_answer=_approval_run_of(agent) is not None,
             # The loop answers a cached call without running the tool.
             cache_function=_never_cache_function,
         )
@@ -137,3 +130,37 @@ def _with_approval_stand_ins(
         else tool
         for tool in tools
     ]
+
+
+def _answered_call_messages(
+    executor: AgentExecutor, call: dict[str, Any], answer: str
+) -> list[LLMMessage]:
+    """Run an approved call through the loop's own tool call; say how it went as data.
+
+    Not a tool call and result: the model never made that call in this run, and
+    providers that sign their calls (Gemini, Anthropic thinking) reject an unsigned one.
+    """
+    name = sanitize_tool_name(call["tool"])
+    # Only the exact option approves; other words decline and reach the agent.
+    said = answer not in ("", "approve", "reject")
+    if answer == "approve":
+        executor._setup_native_tools()
+        stand_in = getattr(executor, "_tool_name_mapping", {}).get(name)
+        if isinstance(stand_in, _ApprovalStandIn):
+            # Still mapped to the stand-in, so this call can't write the cache either.
+            executor._available_functions[name] = stand_in.tool.run
+        result = executor._execute_single_native_tool_call(
+            {"name": name, "arguments": call["arguments"]}
+        )["result"]
+        # A hook, a missing tool or an error can stop it; the result says so.
+        outcome = f"The user approved this call. Its result:\n{result}"
+    else:
+        outcome = "The user declined this call, so it did not run."
+        if said:
+            outcome += " The user's answer follows."
+    data = _data_message(
+        "The answer to your tool call.",
+        f"You called {name} with "
+        f"{json.dumps(call['arguments'], ensure_ascii=False)}\n{outcome}",
+    )
+    return [data, {"role": "user", "content": answer}] if said else [data]

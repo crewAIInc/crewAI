@@ -36,10 +36,9 @@ from crewai.flow.persistence import persist
 from crewai.lite_agent_output import LiteAgentOutput
 from crewai.tools.agent_state import (
     _DATA_TAG,
-    _AnsweredCall,
-    _answered_call,
+    _ApprovalRun,
+    _approval_run,
     _data_message,
-    _requested_calls,
     _state_reader,
 )
 from crewai.tools.base_tool import BaseTool, Tool, _never_cache_function
@@ -47,8 +46,7 @@ from crewai.utilities.types import LLMMessage
 
 
 class AgentConversationState(ConversationState):
-    # What the agent was told of the reviewed tool calls answered so far in this
-    # turn, so a later run of the turn still knows; cleared when a turn starts.
+    # What the agent was told of this turn's answered tool calls, for its later runs.
     answered_tool_calls: list[dict[str, Any]] = Field(default_factory=list)
 
     @field_validator("messages", mode="before")
@@ -372,7 +370,9 @@ def agent_flow(
             self.state.answered_tool_calls = []
             return await self._run_agent()
 
-        async def _run_agent(self) -> LiteAgentOutput:
+        async def _run_agent(
+            self, answered: tuple[dict[str, Any], str] | None = None
+        ) -> LiteAgentOutput:
             # Restored messages carry every unset field as None; keep content,
             # which an assistant tool-call message sends as None.
             messages = [
@@ -410,7 +410,8 @@ def agent_flow(
             requested: list[dict[str, Any]] = []
             if approvals:
                 # After any copy above: only this agent's own run can ask.
-                _requested_calls.set((agent, requested))
+                told = cast("list[LLMMessage]", self.state.answered_tool_calls)
+                _approval_run.set(_ApprovalRun(agent, requested, told, answered))
             with self._conversation_streaming_enabled(agent.llm):
                 result = await agent.kickoff_async(
                     messages=messages,
@@ -419,15 +420,13 @@ def agent_flow(
                         baggage.get_baggage("flow_input_files") or None,
                     ),
                 )
-            if approvals:
-                self._requested_call = requested[0] if requested else None
-                self._result = result
+            self._requested_call = requested[0] if requested else None
+            self._result = result
             if requested:
-                # The run ended on a call with no output: a response chained
-                # onto it (OpenAI's auto_chain) would be rejected.
+                # The run ended on a call with no output, which OpenAI rejects
+                # a chained (auto_chain) request on.
                 for reset in ("reset_chain", "reset_reasoning_chain"):
-                    if callable(clear := getattr(agent.llm, reset, None)):
-                        clear()
+                    getattr(agent.llm, reset, lambda: None)()
             # A turn waiting for approval replies once the agent has the answer.
             if conversation_enabled and not requested:
                 self.append_assistant_message(result.raw)
@@ -439,25 +438,8 @@ def agent_flow(
             async def continue_turn(
                 self, review: HumanFeedbackResult
             ) -> LiteAgentOutput:
-                # The call comes from the saved review only, and only the exact
-                # option approves it; other words decline it and reach the agent.
-                answer = review.feedback.strip()
-                declined = said = None
-                if answer != "approve":
-                    declined = "The user declined this call, so it did not run."
-                    if answer not in ("", "reject"):
-                        # The user's words, kept out of the data block.
-                        declined += " The user's answer follows."
-                        said = answer
-                _answered_call.set(
-                    _AnsweredCall(
-                        review.output,
-                        declined,
-                        said,
-                        cast("list[LLMMessage]", self.state.answered_tool_calls),
-                    )
-                )
-                return await self._run_agent()
+                # The call comes from the saved review only.
+                return await self._run_agent((review.output, review.feedback.strip()))
 
             @router(or_(converse_turn, continue_turn))
             def check_tool_call(self) -> str:
@@ -481,11 +463,11 @@ def agent_flow(
             async def _finalize_human_feedback(
                 self, *, raw_feedback: str, **kwargs: Any
             ) -> HumanFeedbackResult:
-                # Anything but an exact option would go to a model to classify,
-                # which can fail; here it declines, keeping the user's words.
-                exact = raw_feedback.strip() in ("", "approve", "reject")
+                # Free text would go to a model to classify, which can fail; here
+                # it declines, keeping the user's words.
+                approved = raw_feedback.strip() == "approve"
                 result = await super()._finalize_human_feedback(
-                    raw_feedback=raw_feedback if exact else "reject", **kwargs
+                    raw_feedback="approve" if approved else "reject", **kwargs
                 )
                 result.feedback = raw_feedback
                 return result

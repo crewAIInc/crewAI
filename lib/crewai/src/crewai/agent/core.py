@@ -105,11 +105,8 @@ from crewai.skills.models import INSTRUCTIONS, Skill as SkillModel
 from crewai.state.checkpoint_config import CheckpointConfig, apply_checkpoint
 from crewai.telemetry import Telemetry
 from crewai.tools.agent_state import (
-    _AnsweredCall,
-    _ApprovalStandIn,
-    _answered_call,
-    _calls_requested_of,
-    _data_message,
+    _answered_call_messages,
+    _approval_run_of,
     _with_approval_stand_ins,
 )
 from crewai.tools.agent_tools.agent_tools import AgentTools
@@ -1452,9 +1449,7 @@ class Agent(BaseAgent):
         configured_tools = tools if tools is not None else self.tools or []
         raw_tools = self._with_artifact_tool(list(configured_tools), task=task)
         raw_tools = _with_approval_stand_ins(
-            self._add_skill_loader_tool(raw_tools, task=task),
-            self.tools_requiring_approval,
-            asking=_calls_requested_of(self) is not None,
+            self, self._add_skill_loader_tool(raw_tools, task=task)
         )
         parsed_tools = parse_tools(raw_tools)
 
@@ -1856,9 +1851,7 @@ class Agent(BaseAgent):
 
         raw_tools = self._with_artifact_tool(raw_tools)
         raw_tools = _with_approval_stand_ins(
-            self._add_skill_loader_tool(raw_tools),
-            self.tools_requiring_approval,
-            asking=_calls_requested_of(self) is not None,
+            self, self._add_skill_loader_tool(raw_tools)
         )
         parsed_tools = parse_tools(raw_tools)
 
@@ -2242,8 +2235,9 @@ class Agent(BaseAgent):
         response_format: type[Any] | None,
         usage_baseline: UsageMetrics | None,
     ) -> LiteAgentOutput:
+        run = _approval_run_of(self)
         # A run stopped for an approval has no answer to check yet.
-        if self.guardrail is None or _calls_requested_of(self):
+        if self.guardrail is None or (run is not None and run.requested):
             return output
         return self._process_kickoff_guardrail(
             output=output,
@@ -2461,41 +2455,6 @@ class Agent(BaseAgent):
             result, executor, response_format, usage_baseline, kickoff_failures
         )
 
-    @staticmethod
-    def _answered_call_messages(
-        executor: AgentExecutor, answered: _AnsweredCall
-    ) -> list[LLMMessage]:
-        """Run an approved call through the loop's own tool call; say how it went as data.
-
-        A declined call runs nothing; ``answered.declined`` says so, and the
-        user's own words follow as their message. Not a tool call and result:
-        the model never made that call in this run, and providers that sign
-        their calls (Gemini, Anthropic thinking) reject an unsigned one.
-        """
-        call = answered.call
-        name = sanitize_tool_name(call["tool"])
-        outcome = answered.declined
-        if outcome is None:
-            executor._setup_native_tools()
-            stand_in = getattr(executor, "_tool_name_mapping", {}).get(name)
-            if isinstance(stand_in, _ApprovalStandIn):
-                # Mapped to the stand-in still, so this call can't write the cache either.
-                executor._available_functions[name] = stand_in.tool.run
-            result = executor._execute_single_native_tool_call(
-                {"name": name, "arguments": call["arguments"]}
-            )["result"]
-            # A hook, a missing tool or an error can stop it; the result says so.
-            outcome = f"The user approved this call. Its result:\n{result}"
-        data = _data_message(
-            "The answer to your tool call.",
-            f"You called {name} with "
-            f"{json.dumps(call['arguments'], ensure_ascii=False)}\n{outcome}",
-        )
-        said: list[LLMMessage] = (
-            [{"role": "user", "content": answered.said}] if answered.said else []
-        )
-        return [data, *said]
-
     def _process_kickoff_guardrail(
         self,
         output: LiteAgentOutput,
@@ -2651,16 +2610,16 @@ class Agent(BaseAgent):
                     crewai_event_bus.emit(self, event=started_event)
                     self._kickoff_event_id = started_event.event_id
 
-                if (answered := _answered_call.get()) is not None:
-                    _answered_call.set(None)
+                run = _approval_run_of(self)
+                if run is not None and run.answered is not None:
                     # Off the loop, like the loop's own tool calls: a tool may
                     # run a coroutine with asyncio.run, as MCP tools do.
-                    answered.told.extend(
+                    run.told.extend(
                         await asyncio.to_thread(
-                            self._answered_call_messages, executor, answered
+                            _answered_call_messages, executor, *run.answered
                         )
                     )
-                    inputs["trailing"] = [*inputs.get("trailing", []), *answered.told]
+                    inputs["trailing"] = [*inputs.get("trailing", []), *run.told]
 
                 usage_baseline = self._current_usage_summary()
                 output = await self._execute_and_build_output_async(
