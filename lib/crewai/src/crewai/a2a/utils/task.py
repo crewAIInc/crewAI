@@ -195,6 +195,32 @@ def cancellable(
     return wrapper
 
 
+_MAX_A2A_FILE_BYTES = 50 * 1024 * 1024
+
+
+def _download_a2a_file(uri: str, name: str) -> bytes | None:
+    """Download a peer-supplied http(s) URI through the SSRF guard.
+
+    The guard pins the connection to a validated public IP and re-checks every
+    redirect hop, so a peer cannot point the agent at internal addresses.
+
+    Returns:
+        The file bytes, or None if the download was refused or failed.
+    """
+    from crewai_core.security.safe_requests import safe_get_bounded
+    import requests
+
+    try:
+        body, _, _ = safe_get_bounded(uri, max_bytes=_MAX_A2A_FILE_BYTES)
+    # ValueError: a refused address, too many redirects, or over the size cap.
+    except (ValueError, requests.RequestException) as e:
+        logger.warning(
+            "Ignoring A2A file %r: download failed (%s)", name, type(e).__name__
+        )
+        return None
+    return body
+
+
 def _convert_a2a_files_to_file_inputs(
     a2a_files: list[FileWithBytes | FileWithUri],
 ) -> dict[str, Any]:
@@ -202,6 +228,8 @@ def _convert_a2a_files_to_file_inputs(
 
     Args:
         a2a_files: List of FileWithBytes or FileWithUri from a2a SDK.
+            FileWithUri entries must use http(s); peer-supplied URIs are never
+            treated as local file paths.
 
     Returns:
         Dictionary mapping file names to FileInput objects.
@@ -221,7 +249,16 @@ def _convert_a2a_files_to_file_inputs(
             file_dict[name] = File(source=file_source)
         elif isinstance(a2a_file, FileWithUri):
             name = a2a_file.name or f"file_{idx}"
-            file_dict[name] = File(source=a2a_file.uri)
+            if urlparse(a2a_file.uri).scheme.lower() not in ("http", "https"):
+                logger.warning(
+                    "Ignoring A2A file %r: only http(s) URIs are accepted", name
+                )
+                continue
+            data = _download_a2a_file(a2a_file.uri, name)
+            if data is not None:
+                file_dict[name] = File(
+                    source=FileBytes(data=data, filename=a2a_file.name)
+                )
 
     return file_dict
 
