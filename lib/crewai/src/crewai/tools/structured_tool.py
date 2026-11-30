@@ -24,6 +24,8 @@ from typing_extensions import Self
 from crewai.tools.tool_failure import ToolFailure, ToolFailurePolicy
 from crewai.utilities.logger import Logger
 from crewai.utilities.pydantic_schema_utils import (
+    ToolArgsSchemaGenerator,
+    ToolSchemaSerializationGenerator,
     create_model_from_schema,
     generate_model_description,
 )
@@ -31,7 +33,11 @@ from crewai.utilities.string_utils import sanitize_tool_name
 
 
 def _serialize_schema(v: type[BaseModel] | None) -> dict[str, Any] | None:
-    return v.model_json_schema() if v else None
+    return (
+        v.model_json_schema(schema_generator=ToolSchemaSerializationGenerator)
+        if v
+        else None
+    )
 
 
 def _deserialize_schema(v: Any) -> type[BaseModel] | None:
@@ -171,7 +177,11 @@ def format_description_for_llm(
     """
     description = strip_composite_description_prefix(description)
     if args_schema is not None:
-        schema = generate_model_description(args_schema)
+        schema = generate_model_description(
+            args_schema,
+            strip_null_types=False,
+            schema_generator=ToolArgsSchemaGenerator,
+        )
         args_json = json.dumps(schema["json_schema"]["schema"], indent=2)
     else:
         args_json = "{}"
