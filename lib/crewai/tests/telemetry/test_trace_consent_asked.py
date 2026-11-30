@@ -25,6 +25,7 @@ from crewai.telemetry.tracing import ephemeral
 from crewai.telemetry.tracing.ephemeral import ephemeral_tracing, trace_consent
 from crewai.telemetry.tracing.grants import (
     GrantSpanExporter,
+    PlaceholderGrantClient,
     TraceGrant,
     TraceGrantClient,
 )
@@ -37,6 +38,10 @@ import httpx
 from crewai_core.runtime_env import CODING_AGENT_ENV_MARKERS, GENERIC_AGENT_ENV_VARS
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 import pytest
+
+
+# Runs here have no login: their traces go to the temporary account.
+pytestmark = pytest.mark.usefixtures("temporary_account")
 
 
 ASKED_NO = {
@@ -481,10 +486,12 @@ def test_the_terminal_question_says_what_the_upload_gives(
     assert "View trace? [y/N] (20s timeout):" in out
 
 
-@pytest.mark.usefixtures("person_at_terminal")
-def test_the_link_notice_holds_with_a_saved_login(monkeypatch, grants) -> None:
-    """A first run uploads anonymously even when the CLI is logged in, so the
-    24-hour, anyone-with-the-link notice is true for it too."""
+@pytest.mark.usefixtures("person_at_terminal", "own_login_store")
+def test_a_first_run_with_a_saved_login_uploads_to_that_account(
+    monkeypatch, grants
+) -> None:
+    """A first run is buffered even when the CLI is logged in; its approved
+    upload goes to the login's account, not anonymously."""
     monkeypatch.setattr(
         "crewai.telemetry.tracing.grants.get_auth_token", lambda: "saved-login"
     )
@@ -500,7 +507,7 @@ def test_the_link_notice_holds_with_a_saved_login(monkeypatch, grants) -> None:
 
     assert ExampleFlow().kickoff() == "hello world"
 
-    assert tiers == ["ephemeral"] and len(grants) == 1
+    assert tiers == ["authenticated"] and len(grants) == 1
 
 
 def test_the_question_is_not_shown_where_nobody_can_answer(monkeypatch, usage) -> None:
@@ -771,8 +778,9 @@ def test_the_traces_commands_save_when_the_answer_was_given(
 
 # -- a recorded yes uploads with nobody at the screen --------------------------
 
-TRACE_URL = "https://app.crewai.com/crewai_plus/ephemeral_trace_batches/run?access_code=TRACE-x"
-LINK_LINE = f"View traces: {TRACE_URL}"
+TRACE_URL = "https://app.crewai.com/crewai_plus/otel_traces/run"
+SIGN_IN_URL = "https://app.crewai.com/trace_sign_in?code=one-time"
+LINK_LINE = f"View traces: {SIGN_IN_URL}"
 _REAL_USER_DATA_DIR = appdirs.user_data_dir
 
 needs_account_database = pytest.mark.skipif(
@@ -804,7 +812,8 @@ def own_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def linked_grants(grants: list[TraceGrant], monkeypatch: pytest.MonkeyPatch):
-    """Upload grants that carry AMP's 24-hour viewer link."""
+    """Upload grants that carry AMP's viewer link, and the one-time sign-in
+    link AMP mints for the temporary account that runs with no login use."""
     create = TraceGrantClient.create
 
     def with_link(client: TraceGrantClient, execution_uuid: str) -> TraceGrant:
@@ -813,6 +822,9 @@ def linked_grants(grants: list[TraceGrant], monkeypatch: pytest.MonkeyPatch):
         return grant
 
     monkeypatch.setattr(TraceGrantClient, "create", with_link)
+    monkeypatch.setattr(
+        PlaceholderGrantClient, "viewer_link", lambda client, uuid, url: SIGN_IN_URL
+    )
     return grants
 
 
@@ -822,8 +834,8 @@ def test_a_coding_agent_that_enabled_traces_uploads_and_sees_the_link(
     capsys, linked_grants, terminal_answer, usage
 ) -> None:
     """The hint's advice works: `crewai traces enable`, then a run with no
-    terminal and no login uploads anonymously and prints the link whole, on
-    one line of stderr, where the agent reads it."""
+    terminal and no login uploads to the temporary account and prints its
+    sign-in link whole, on one line of stderr, where the agent reads it."""
     result = CliRunner().invoke(traces_enable)
     assert result.exit_code == 0, result.output
     capsys.readouterr()
@@ -832,10 +844,10 @@ def test_a_coding_agent_that_enabled_traces_uploads_and_sees_the_link(
 
     terminal_answer.assert_not_called()
     assert len(linked_grants) == 1
-    assert usage == ["tracing:recorded_yes_upload", "tracing:ephemeral_sent"]
+    assert usage == ["tracing:recorded_yes_upload", "tracing:placeholder_sent"]
     output = capsys.readouterr()
     assert LINK_LINE in output.err.splitlines()
-    assert TRACE_URL not in output.out
+    assert SIGN_IN_URL not in output.out
 
 
 @needs_account_database
@@ -918,7 +930,7 @@ def test_a_recorded_yes_at_a_terminal_uploads_without_asking_again(
     terminal_answer.assert_not_called()
     assert len(linked_grants) == 1
     output = capsys.readouterr()
-    assert "Ephemeral Execution Traces" in output.out
+    assert "Execution Traces" in output.out and SIGN_IN_URL in output.out
     assert "View traces:" not in output.err
 
 
