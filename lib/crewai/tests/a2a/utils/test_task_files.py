@@ -12,9 +12,8 @@ import pytest
 from crewai.a2a.utils.task import _convert_a2a_files_to_file_inputs
 
 pytest.importorskip("crewai_files")
-pytest.importorskip("crewai_tools")
 
-_SAFE_GET = "crewai_tools.security.safe_requests.safe_get_bounded"
+_SAFE_GET = "crewai_core.security.safe_requests.safe_get_bounded"
 _PUBLIC_URL = "http://93.184.216.34/report.txt"
 
 
@@ -82,7 +81,7 @@ def test_redirect_to_an_internal_address_is_refused() -> None:
     )
 
     with patch(
-        "crewai_tools.security.safe_requests._raw_get", return_value=redirect
+        "crewai_core.security.safe_requests._raw_get", return_value=redirect
     ) as raw_get:
         files = _convert(_PUBLIC_URL)
 

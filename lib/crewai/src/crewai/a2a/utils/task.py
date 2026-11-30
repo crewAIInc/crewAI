@@ -207,15 +207,7 @@ def _download_a2a_file(uri: str, name: str) -> bytes | None:
     Returns:
         The file bytes, or None if the download was refused or failed.
     """
-    try:
-        from crewai_tools.security.safe_requests import safe_get_bounded
-    except ImportError:
-        logger.warning(
-            "Ignoring A2A file %r: crewai-tools is required to fetch URIs safely",
-            name,
-        )
-        return None
-
+    from crewai_core.security.safe_requests import safe_get_bounded
     import requests
 
     try:
