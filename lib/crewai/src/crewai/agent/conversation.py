@@ -298,6 +298,14 @@ def agent_flow(
     turns and gives each turn's agent the state and the tools that change it.
     """
 
+    # The pydantic mypy plugin reads ``x = create_model()`` as a class named ``x``,
+    # which clashes with the ``initial_state`` field when built in the class body.
+    state_model: type[BaseModel] | None = None
+    if state is not None:
+        state_model = create_model(
+            f"{state.__name__}ConversationState",
+            __base__=(AgentConversationState, state),
+        )
     project_name = name
     conversation_enabled = conversational
 
@@ -312,12 +320,9 @@ def agent_flow(
             external_editable_state=external_editable_state,
         )
         _skip_auto_memory = True
-        if state is not None:
+        if state_model is not None:
             # Annotating it would replace the serializer Flow declares for it.
-            initial_state = create_model(  # type: ignore[pydantic-field]
-                f"{state.__name__}ConversationState",
-                __base__=(AgentConversationState, state),
-            )
+            initial_state = state_model  # type: ignore[pydantic-field]
 
         @contextmanager
         def _conversation_turn_scope(self, session_id: str) -> Iterator[None]:

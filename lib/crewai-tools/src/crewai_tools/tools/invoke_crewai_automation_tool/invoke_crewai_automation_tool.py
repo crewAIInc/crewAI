@@ -88,6 +88,7 @@ class InvokeCrewAIAutomationTool(BaseTool):
             max_polling_time: Maximum time in seconds to wait for task completion (default: 600 seconds = 10 minutes)
             crew_inputs: Optional dictionary defining custom input schema fields
         """
+        args_schema: type[BaseModel] = InvokeCrewAIAutomationInput
         if crew_inputs:
             fields = {}
 
@@ -99,8 +100,6 @@ class InvokeCrewAIAutomationTool(BaseTool):
                     fields[field_name] = (str, field_def)
 
             args_schema = create_model("DynamicInvokeCrewAIAutomationInput", **fields)  # type: ignore[call-overload]
-        else:
-            args_schema = InvokeCrewAIAutomationInput
 
         super().__init__(
             name=crew_name,
