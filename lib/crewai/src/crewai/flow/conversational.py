@@ -158,6 +158,13 @@ class AgentMessage(BaseModel):
     role: ConversationMessageRole | str = "assistant"
     content: Any
     metadata: dict[str, Any] = Field(default_factory=dict)
+    message_count: int | None = Field(
+        default=None,
+        description=(
+            "How many conversation messages existed when this was recorded; "
+            "build_agent_context places it after them. None places it last."
+        ),
+    )
 
 
 class ConversationEvent(BaseModel):

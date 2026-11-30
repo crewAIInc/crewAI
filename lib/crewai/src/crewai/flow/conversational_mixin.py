@@ -820,19 +820,35 @@ class _ConversationalMixin:
     def build_agent_context(self, agent_name: str) -> list[LLMMessage]:
         """Build canonical message context for an agent or direct LLM call.
 
-        The agent's thread follows the conversation, each result after the
-        tool calls and results that led to it.
+        Each entry of the agent's thread sits where it was recorded in the
+        conversation, so a result from an earlier turn comes before the
+        current user message. Each result follows the tool calls and results
+        that led to it.
         """
         state = cast(ConversationState, self.state)
-        messages = list(self.conversation_messages)
+        conversation = self.conversation_messages
+        placed: dict[int, list[LLMMessage]] = {}
         for msg in state.agent_threads.get(agent_name, []):
-            messages.extend(msg.metadata.get(_TOOL_MESSAGES, []))
-            messages.append(
-                cast(
-                    LLMMessage,
-                    {"role": msg.role, "content": self._stringify_result(msg.content)},
-                )
+            at = len(conversation)
+            if msg.message_count is not None:
+                at = min(msg.message_count, at)
+            placed.setdefault(at, []).extend(
+                [
+                    *msg.metadata.get(_TOOL_MESSAGES, []),
+                    cast(
+                        LLMMessage,
+                        {
+                            "role": msg.role,
+                            "content": self._stringify_result(msg.content),
+                        },
+                    ),
+                ]
             )
+        messages: list[LLMMessage] = []
+        for index, message in enumerate(conversation):
+            messages.extend(placed.get(index, []))
+            messages.append(message)
+        messages.extend(placed.get(len(conversation), []))
         return messages
 
     def route_turn(self, context: dict[str, Any]) -> str | None:
@@ -928,7 +944,13 @@ class _ConversationalMixin:
         state = cast(ConversationState, self.state)
         state.events.append(event)
         thread = state.agent_threads.setdefault(agent_name, [])
-        thread.append(AgentMessage(content=content, metadata=thread_metadata))
+        thread.append(
+            AgentMessage(
+                content=content,
+                metadata=thread_metadata,
+                message_count=len(state.messages),
+            )
+        )
         _forget_old_tool_messages(thread)
         # Remember the object itself so the end-of-turn fallback does not
         # re-publish a result the handler deliberately kept private. Identity,

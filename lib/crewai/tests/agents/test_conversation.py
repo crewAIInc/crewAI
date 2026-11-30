@@ -656,6 +656,37 @@ def test_flow_agent_thread_keeps_tool_calls_for_later_turns(monkeypatch, keep):
             "name": "lookup_account",
         },
     ]
+    # The turn-1 thread entry comes before the turn-2 question, not after it.
+    assert [m["role"] for m in llm.received[2]] == [
+        "system", "user", "assistant", "tool", "assistant", "assistant", "user",
+    ]
     assert tool_exchange(llm.received[2]) == exchange
     assert tool_exchange(llm.received[3]) == exchange
     assert [m.role for m in flow.state.messages] == ["user", "assistant"] * 3
+
+
+def test_thread_entries_keep_their_place_in_the_conversation(monkeypatch):
+    from crewai.flow import ConversationState, Flow, listen
+
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+    contexts = []
+
+    class NotesFlow(Flow[ConversationState]):
+        conversational = True
+
+        def route_turn(self, context):
+            return "work"
+
+        @listen("work")
+        def handle_work(self):
+            self.append_agent_result("planner", f"note on {self.state.current_user_message}")
+            contexts.append(self.build_agent_context("planner"))
+            return "ok"
+
+    flow = NotesFlow()
+    flow.handle_turn("first")
+    flow.handle_turn("second")
+
+    assert [m["content"] for m in contexts[-1]] == [
+        "first", "note on first", "ok", "second", "note on second",
+    ]

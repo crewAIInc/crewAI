@@ -529,7 +529,7 @@ LLM router를 완전히 우회하고 프로그램 방식으로 라우트를 선�
 - `self.append_assistant_message(text)` — 사용자에게 보이는 어시스턴트 턴을 `state.messages`에 추가합니다. 다음 턴의 `converse_turn`이 이 내용을 보게 됩니다.
 - `self.append_agent_result(agent_name, result, visibility="private")` — 구조화된 이벤트를 `state.events`에, 스레드를 `state.agent_threads[agent_name]`에 기록합니다. public 가시성은 자동으로 `append_assistant_message`도 호출합니다. 정식 히스토리를 더럽히지 말아야 할 임시 작업에는 private을 쓰세요.
 
-`result`가 Agent의 출력일 때(예: `agent.kickoff(self.build_agent_context(agent_name))`의 결과), 그 결과를 만든 도구 호출과 결과가 해당 스레드 항목과 함께 보관됩니다. 이후 턴에서 `build_agent_context(agent_name)`가 이를 결과 바로 앞에 다시 넣어 주므로, Agent는 도구가 이전에 반환한 ID나 수치를 다시 사용할 수 있습니다. 스레드에서 가장 최근 10개의 결과만 이를 보관하며, `keep_across_turns=False`인 도구는 호출만 보관되고 결과는 보관되지 않습니다. 이 컨텍스트는 같은 도구를 가진 Agent에 전달하세요. 일부 제공자는 도구를 정의하지 않은 요청에 포함된 도구 호출을 거부합니다. 독립 Agent의 동일한 기능은 [Agents](/edge/ko/concepts/agents)를 참고하세요.
+`result`가 Agent의 출력일 때(예: `agent.kickoff(self.build_agent_context(agent_name))`의 결과), 그 결과를 만든 도구 호출과 결과가 해당 스레드 항목과 함께 보관됩니다. 이후 턴에서 `build_agent_context(agent_name)`가 이를 결과 바로 앞에 다시 넣어 주므로, Agent는 도구가 이전에 반환한 ID나 수치를 다시 사용할 수 있습니다. 스레드의 각 항목은 대화에서 기록된 위치에 놓이므로, 이전 턴의 결과는 현재 사용자 메시지보다 앞에 옵니다. 스레드에서 가장 최근 10개의 결과만 이를 보관하며, `keep_across_turns=False`인 도구는 호출만 보관되고 결과는 보관되지 않습니다. 이 컨텍스트는 같은 도구를 가진 Agent에 전달하세요. 일부 제공자는 도구를 정의하지 않은 요청에 포함된 도구 호출을 거부합니다. 독립 Agent의 동일한 기능은 [Agents](/edge/ko/concepts/agents)를 참고하세요.
 
 `ConversationConfig.visible_agent_outputs`로 특정 에이전트의 private 결과를 전역적으로 public으로 승격할 수 있습니다 (`"all"` 또는 이름 리스트).
 
