@@ -2406,10 +2406,15 @@ class Agent(BaseAgent):
             last_replan_reason=executor.state.last_replan_reason,
             tool_failures=list(kickoff_failures or []),
         )
+        # Match the names tool messages carry: native tool calling registers a
+        # second tool whose name collides as `<name>_2`.
+        registered = getattr(executor, "_tool_name_mapping", None) or {
+            sanitize_tool_name(tool.name): tool for tool in executor.original_tools
+        }
         agent_output._withheld_tools = frozenset(
-            sanitize_tool_name(tool.name)
-            for tool in executor.original_tools
-            if not tool.keep_across_turns
+            name
+            for name, tool in registered.items()
+            if not getattr(tool, "keep_across_turns", True)
         )
         return agent_output
 

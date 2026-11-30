@@ -159,6 +159,25 @@ def test_tool_calls_are_restored_with_the_conversation(db):
     assert tool_results(llm) == ["user=changed-by-tool"]
 
 
+def test_withheld_tool_is_matched_by_its_registered_name():
+    from crewai.flow.conversational import _WITHHELD_RESULT
+
+    class Lookup(BaseTool):
+        description: str = "Look something up."
+
+        def _run(self) -> str:
+            return self.name
+
+    # Both sanitize to "lookup", so the second registers as "lookup_2".
+    tools = [Lookup(name="Lookup"), Lookup(name="lookup", keep_across_turns=False)]
+    llm = ScriptedLLM(calls(("lookup", {}), ("lookup_2", {})), "Done.", "Ok.")
+    agent = make_agent(llm, tools=tools)
+    agent.handle_turn("Look both up")
+    agent.handle_turn("What did they return?")
+
+    assert tool_results(llm) == ["Lookup", _WITHHELD_RESULT]
+
+
 # Declaration
 
 
