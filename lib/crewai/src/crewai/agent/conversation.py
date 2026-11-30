@@ -38,6 +38,7 @@ from crewai.tools.agent_state import (
     _DATA_TAG,
     _ApprovalRun,
     _approval_run,
+    _calls_before_the_pause,
     _data_message,
     _state_reader,
 )
@@ -423,6 +424,8 @@ def agent_flow(
                     ),
                 )
             if run is not None:
+                if requested:
+                    run.told.extend(_calls_before_the_pause(messages, result.messages))
                 # The run adds what the agent was told of an answered call.
                 self.state.answered_tool_calls = cast("list[dict[str, Any]]", run.told)
             self._requested_call = requested[0] if requested else None

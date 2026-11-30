@@ -407,7 +407,7 @@ What runs is the call saved with the review, never one sent with a message. A li
 
 Limits:
 
-- When the model asks for several tools at once, the calls before the first listed tool run and the rest don't. The agent isn't told that the earlier calls ran and may make them again, so list every tool that changes something.
+- When the model asks for several tools at once, the calls before the first listed tool run and the rest don't. Calls that ran before the pause, in that batch or earlier in the run, reach the agent's next run as data, so it doesn't make them again. Nobody reviews them and a reject doesn't undo them, so list every tool that changes something.
 - A call longer than 16,000 characters as JSON is never put up for review: the agent is told to shorten it, so the reviewer always sees the whole call.
 - Two listed tools mean two approvals, one after the other.
 - An approved call's result reaches the agent whole, even one so large that the agent would otherwise read it in parts from a file.

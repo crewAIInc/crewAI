@@ -132,6 +132,39 @@ def _with_approval_stand_ins(agent: Any, tools: list[BaseTool]) -> list[BaseTool
     ]
 
 
+def _calls_before_the_pause(
+    sent: list[LLMMessage], run: list[LLMMessage]
+) -> list[LLMMessage]:
+    """The paused run's other tool calls and their results, as data.
+
+    They ran before the call under review was recorded, and a run that resumes
+    the turn without them could make them again.
+    """
+    made: dict[str, Any] = {}
+    done: list[str] = []
+    for message in run:
+        if message in sent:
+            continue
+        if message.get("tool_calls"):
+            made = {call["id"]: call["function"] for call in message["tool_calls"]}
+        elif message["role"] == "tool" and (
+            call := made.get(message.get("tool_call_id", ""))
+        ):
+            done.append(
+                f"You called {call['name']} with {call['arguments']}\n"
+                f"Its result:\n{message['content']}"
+            )
+    # The last one is the call waiting for review.
+    if len(done) < 2:
+        return []
+    return [
+        _data_message(
+            "Your other tool calls in this turn, made before asking for approval.",
+            "\n\n".join(done[:-1]),
+        )
+    ]
+
+
 def _answered_call_messages(
     executor: AgentExecutor, call: dict[str, Any], approved: bool, answer: str
 ) -> list[LLMMessage]:
