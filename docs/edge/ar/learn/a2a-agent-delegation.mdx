@@ -7,7 +7,12 @@ mode: "wide"
 
 ## تفويض Agent A2A
 
-يعامل CrewAI [بروتوكول A2A](https://a2a-protocol.org/latest/) كبنية تفويض أساسية، مما يمكّن الـ Agents من تفويض المهام وطلب المعلومات والتعاون مع Agents بعيدة، وكذلك العمل كـ Agents خادم متوافقة مع A2A. في وضع العميل، تختار الـ Agents تلقائيًا بين التنفيذ المحلي والتفويض البعيد بناءً على متطلبات المهمة.
+<Info>
+  هل تنشر Agents A2A في بيئة الإنتاج؟ راجع [A2A على AMP](https://docs-platform.crewai.com/platform/en/features/a2a) للاطلاع على الحالة الموزعة والمصادقة المؤسسية ونقل gRPC والتوسع الأفقي.
+</Info>
+
+يعامل CrewAI [بروتوكول A2A](https://a2a-protocol.org/latest/) كبنية تفويض أساسية، مما يمكّن الـ Agents من تفويض المهام وطلب المعلومات والتعاون مع Agents بعيدة، وكذلك العمل كـ Agents خادم متوافقة مع A2A.
+في وضع العميل، تختار الـ Agents تلقائيًا بين التنفيذ المحلي والتفويض البعيد بناءً على متطلبات المهمة.
 
 ## كيف يعمل
 
@@ -29,6 +34,8 @@ mode: "wide"
 <Warning>
   `crewai.a2a.config.A2AConfig` مهمل وسيُزال في v2.0.0. استخدم `A2AClientConfig` للاتصال بـ Agents بعيدة و/أو `A2AServerConfig` لعرض الـ Agents كخوادم.
 </Warning>
+
+هيّئ Agent لتفويض A2A عبر تعيين المعامل `a2a`:
 
 ```python Code
 from crewai import Agent, Crew, Task
@@ -58,29 +65,485 @@ result = crew.kickoff()
 
 ## خيارات تهيئة العميل
 
-راجع الملف الإنجليزي الأصلي للحصول على القائمة الكاملة لمعاملات `A2AClientConfig` وخيارات المصادقة وآليات التحديث وتهيئة الخادم.
+تقبل الفئة `A2AClientConfig` المعاملات التالية:
+
+<ParamField path="endpoint" type="str" required>
+  عنوان URL لنقطة نهاية Agent A2A (يشير عادةً إلى `.well-known/agent-card.json`)
+</ParamField>
+
+<ParamField path="auth" type="AuthScheme" default="None">
+  مخطط المصادقة لـ Agent A2A. يدعم رموز Bearer وOAuth2 ومفاتيح API ومصادقة HTTP.
+</ParamField>
+
+<ParamField path="timeout" type="int" default="120">
+  مهلة الطلب بالثواني
+</ParamField>
+
+<ParamField path="max_turns" type="int" default="10">
+  الحد الأقصى لعدد جولات المحادثة مع Agent A2A
+</ParamField>
+
+<ParamField path="response_model" type="type[BaseModel]" default="None">
+  نموذج Pydantic اختياري لطلب مخرجات منظمة من Agent A2A. لا يفرض بروتوكول A2A ذلك،
+  لذا ليس على Agent A2A الالتزام بهذا الطلب.
+</ParamField>
+
+<ParamField path="fail_fast" type="bool" default="True">
+  ما إذا كان يجب إطلاق خطأ فورًا عند فشل الاتصال بالـ Agent. عند `False`، يواصل الـ Agent العمل مع الـ Agents المتاحة ويُعلم الـ LLM بتلك غير المتاحة.
+</ParamField>
+
+<ParamField path="trust_remote_completion_status" type="bool" default="False">
+  عند `True`، تُعاد نتيجة Agent A2A مباشرة عندما يشير إلى اكتمال المهمة. عند `False`، يُسمح للـ Agent الخادم بمراجعة النتيجة ومواصلة المحادثة عند الحاجة.
+</ParamField>
+
+<ParamField path="updates" type="UpdateConfig" default="StreamingConfig()">
+  آلية التحديث لاستقبال حالة المهمة. الخيارات: `StreamingConfig` أو `PollingConfig` أو `PushNotificationConfig`.
+</ParamField>
+
+<ParamField path="accepted_output_modes" type="list[str]" default='["application/json"]'>
+  أنواع الوسائط التي يمكن للعميل قبولها في الاستجابات.
+</ParamField>
+
+<ParamField path="extensions" type="list[str]" default="[]">
+  معرّفات URI لامتدادات بروتوكول A2A التي يدعمها العميل.
+</ParamField>
+
+<ParamField path="client_extensions" type="list[A2AExtension]" default="[]">
+  خطافات معالجة من جانب العميل لحقن الأدوات وتعزيز الـ prompt وتعديل الاستجابة.
+</ParamField>
+
+<ParamField path="transport" type="ClientTransportConfig" default="ClientTransportConfig()">
+  تهيئة النقل، بما في ذلك وسيلة النقل المفضلة ووسائل النقل المدعومة للتفاوض والإعدادات الخاصة بكل بروتوكول (أحجام رسائل gRPC وkeepalive وغيرها).
+</ParamField>
+
+<ParamField path="transport_protocol" type="Literal['JSONRPC', 'GRPC', 'HTTP+JSON']" default="None">
+  **مهمل**: استخدم `transport=ClientTransportConfig(preferred=...)` بدلًا منه.
+</ParamField>
+
+<ParamField path="supported_transports" type="list[str]" default="None">
+  **مهمل**: استخدم `transport=ClientTransportConfig(supported=...)` بدلًا منه.
+</ParamField>
+
+## المصادقة
+
+للـ Agents A2A التي تتطلب مصادقة، استخدم أحد مخططات المصادقة المتوفرة:
+
+<Tabs>
+  <Tab title="Bearer Token">
+```python bearer_token_auth.py lines
+from crewai.a2a import A2AClientConfig
+from crewai.a2a.auth import BearerTokenAuth
+
+agent = Agent(
+    role="Secure Coordinator",
+    goal="Coordinate tasks with secured agents",
+    backstory="Manages secure agent communications",
+    llm="gpt-4o",
+    a2a=A2AClientConfig(
+        endpoint="https://secure-agent.example.com/.well-known/agent-card.json",
+        auth=BearerTokenAuth(token="your-bearer-token"),
+        timeout=120
+    )
+)
+```
+  </Tab>
+
+  <Tab title="API Key">
+```python api_key_auth.py lines
+from crewai.a2a import A2AClientConfig
+from crewai.a2a.auth import APIKeyAuth
+
+agent = Agent(
+    role="API Coordinator",
+    goal="Coordinate with API-based agents",
+    backstory="Manages API-authenticated communications",
+    llm="gpt-4o",
+    a2a=A2AClientConfig(
+        endpoint="https://api-agent.example.com/.well-known/agent-card.json",
+        auth=APIKeyAuth(
+            api_key="your-api-key",
+            location="header",  # or "query" or "cookie"
+            name="X-API-Key"
+        ),
+        timeout=120
+    )
+)
+```
+  </Tab>
+
+  <Tab title="OAuth2">
+```python oauth2_auth.py lines
+from crewai.a2a import A2AClientConfig
+from crewai.a2a.auth import OAuth2ClientCredentials
+
+agent = Agent(
+    role="OAuth Coordinator",
+    goal="Coordinate with OAuth-secured agents",
+    backstory="Manages OAuth-authenticated communications",
+    llm="gpt-4o",
+    a2a=A2AClientConfig(
+        endpoint="https://oauth-agent.example.com/.well-known/agent-card.json",
+        auth=OAuth2ClientCredentials(
+            token_url="https://auth.example.com/oauth/token",
+            client_id="your-client-id",
+            client_secret="your-client-secret",
+            scopes=["read", "write"]
+        ),
+        timeout=120
+    )
+)
+```
+  </Tab>
+
+  <Tab title="HTTP Basic">
+```python http_basic_auth.py lines
+from crewai.a2a import A2AClientConfig
+from crewai.a2a.auth import HTTPBasicAuth
+
+agent = Agent(
+    role="Basic Auth Coordinator",
+    goal="Coordinate with basic auth agents",
+    backstory="Manages basic authentication communications",
+    llm="gpt-4o",
+    a2a=A2AClientConfig(
+        endpoint="https://basic-agent.example.com/.well-known/agent-card.json",
+        auth=HTTPBasicAuth(
+            username="your-username",
+            password="your-password"
+        ),
+        timeout=120
+    )
+)
+```
+  </Tab>
+</Tabs>
+
+## عدة Agents A2A
+
+هيّئ عدة Agents A2A للتفويض بتمرير قائمة:
+
+```python Code
+from crewai.a2a import A2AClientConfig
+from crewai.a2a.auth import BearerTokenAuth
+
+agent = Agent(
+    role="Multi-Agent Coordinator",
+    goal="Coordinate with multiple specialized agents",
+    backstory="Expert at delegating to the right specialist",
+    llm="gpt-4o",
+    a2a=[
+        A2AClientConfig(
+            endpoint="https://research.example.com/.well-known/agent-card.json",
+            timeout=120
+        ),
+        A2AClientConfig(
+            endpoint="https://data.example.com/.well-known/agent-card.json",
+            auth=BearerTokenAuth(token="data-token"),
+            timeout=90
+        )
+    ]
+)
+```
+
+سيختار الـ LLM تلقائيًا Agent A2A الذي يُفوَّض إليه بناءً على متطلبات المهمة.
+
+## معالجة الأخطاء
+
+تحكم في كيفية معالجة إخفاقات اتصال الـ Agent باستخدام المعامل `fail_fast`:
+
+```python Code
+from crewai.a2a import A2AClientConfig
+
+# Fail immediately on connection errors (default)
+agent = Agent(
+    role="Research Coordinator",
+    goal="Coordinate research tasks",
+    backstory="Expert at delegation",
+    llm="gpt-4o",
+    a2a=A2AClientConfig(
+        endpoint="https://research.example.com/.well-known/agent-card.json",
+        fail_fast=True
+    )
+)
+
+# Continue with available agents
+agent = Agent(
+    role="Multi-Agent Coordinator",
+    goal="Coordinate with multiple agents",
+    backstory="Expert at working with available resources",
+    llm="gpt-4o",
+    a2a=[
+        A2AClientConfig(
+            endpoint="https://primary.example.com/.well-known/agent-card.json",
+            fail_fast=False
+        ),
+        A2AClientConfig(
+            endpoint="https://backup.example.com/.well-known/agent-card.json",
+            fail_fast=False
+        )
+    ]
+)
+```
+
+عند `fail_fast=False`:
+- إذا فشل بعض الـ Agents، يُبلَّغ الـ LLM بالـ Agents غير المتاحة ويمكنه التفويض إلى الـ Agents العاملة
+- إذا فشلت جميع الـ Agents، يتلقى الـ LLM إشعارًا بعدم توفرها ويتولى المهمة مباشرة
+- تُلتقط أخطاء الاتصال وتُضمَّن في السياق لاتخاذ قرارات أفضل
+
+## آليات التحديث
+
+تحكم في كيفية استقبال الـ Agent لتحديثات حالة المهمة من Agents A2A البعيدة:
+
+<Tabs>
+  <Tab title="البث (الافتراضي)">
+```python streaming_config.py lines
+from crewai.a2a import A2AClientConfig
+from crewai.a2a.updates import StreamingConfig
+
+agent = Agent(
+    role="Research Coordinator",
+    goal="Coordinate research tasks",
+    backstory="Expert at delegation",
+    llm="gpt-4o",
+    a2a=A2AClientConfig(
+        endpoint="https://research.example.com/.well-known/agent-card.json",
+        updates=StreamingConfig()
+    )
+)
+```
+  </Tab>
+
+  <Tab title="الاستطلاع (Polling)">
+```python polling_config.py lines
+from crewai.a2a import A2AClientConfig
+from crewai.a2a.updates import PollingConfig
+
+agent = Agent(
+    role="Research Coordinator",
+    goal="Coordinate research tasks",
+    backstory="Expert at delegation",
+    llm="gpt-4o",
+    a2a=A2AClientConfig(
+        endpoint="https://research.example.com/.well-known/agent-card.json",
+        updates=PollingConfig(
+            interval=2.0,
+            timeout=300.0,
+            max_polls=100
+        )
+    )
+)
+```
+  </Tab>
+
+  <Tab title="إشعارات Push">
+```python push_notifications_config.py lines
+from crewai.a2a import A2AClientConfig
+from crewai.a2a.updates import PushNotificationConfig
+
+agent = Agent(
+    role="Research Coordinator",
+    goal="Coordinate research tasks",
+    backstory="Expert at delegation",
+    llm="gpt-4o",
+    a2a=A2AClientConfig(
+        endpoint="https://research.example.com/.well-known/agent-card.json",
+        updates=PushNotificationConfig(
+            url="{base_url}/a2a/callback",
+            token="your-validation-token",
+            timeout=300.0
+        )
+    )
+)
+```
+  </Tab>
+</Tabs>
+
+## عرض الـ Agents كخوادم A2A
+
+يمكنك عرض Agents CrewAI كخوادم متوافقة مع A2A، مما يتيح لعملاء A2A الآخرين تفويض المهام إليها.
+
+### تهيئة الخادم
+
+أضف `A2AServerConfig` إلى الـ Agent لتفعيل قدرات الخادم:
+
+```python a2a_server_agent.py lines
+from crewai import Agent
+from crewai.a2a import A2AServerConfig
+
+agent = Agent(
+    role="Data Analyst",
+    goal="Analyze datasets and provide insights",
+    backstory="Expert data scientist with statistical analysis skills",
+    llm="gpt-4o",
+    a2a=A2AServerConfig(url="https://your-server.com")
+)
+```
+
+### خيارات تهيئة الخادم
+
+<ParamField path="name" type="str" default="None">
+  اسم مقروء للـ Agent. يكون افتراضيًا دور الـ Agent (role) إذا لم يُحدَّد.
+</ParamField>
+
+<ParamField path="description" type="str" default="None">
+  وصف مقروء. يكون افتراضيًا هدف الـ Agent (goal) وخلفيته (backstory) إذا لم يُحدَّد.
+</ParamField>
+
+<ParamField path="version" type="str" default="1.0.0">
+  سلسلة الإصدار لبطاقة الـ Agent.
+</ParamField>
+
+<ParamField path="skills" type="list[AgentSkill]" default="[]">
+  قائمة مهارات الـ Agent. تُولَّد تلقائيًا من أدوات الـ Agent إذا لم تُحدَّد.
+</ParamField>
+
+<ParamField path="capabilities" type="AgentCapabilities" default="AgentCapabilities(streaming=True, push_notifications=False)">
+  إعلان عن القدرات الاختيارية التي يدعمها الـ Agent.
+</ParamField>
+
+<ParamField path="default_input_modes" type="list[str]" default='["text/plain", "application/json"]'>
+  أنواع MIME المدعومة للمدخلات.
+</ParamField>
+
+<ParamField path="default_output_modes" type="list[str]" default='["text/plain", "application/json"]'>
+  أنواع MIME المدعومة للمخرجات.
+</ParamField>
+
+<ParamField path="url" type="str" default="None">
+  عنوان URL المفضل لنقطة النهاية. إذا حُدد، يتجاوز عنوان URL الممرر إلى `to_agent_card()`.
+</ParamField>
+
+<ParamField path="protocol_version" type="str" default="0.3.0">
+  إصدار بروتوكول A2A الذي يدعمه هذا الـ Agent.
+</ParamField>
+
+<ParamField path="provider" type="AgentProvider" default="None">
+  معلومات عن مزود خدمة الـ Agent.
+</ParamField>
+
+<ParamField path="documentation_url" type="str" default="None">
+  عنوان URL لتوثيق الـ Agent.
+</ParamField>
+
+<ParamField path="icon_url" type="str" default="None">
+  عنوان URL لأيقونة الـ Agent.
+</ParamField>
+
+<ParamField path="additional_interfaces" type="list[AgentInterface]" default="[]">
+  واجهات إضافية مدعومة (تركيبات النقل وعنوان URL).
+</ParamField>
+
+<ParamField path="security" type="list[dict[str, list[str]]]" default="[]">
+  كائنات متطلبات الأمان لجميع تفاعلات الـ Agent.
+</ParamField>
+
+<ParamField path="security_schemes" type="dict[str, SecurityScheme]" default="{}">
+  مخططات الأمان المتاحة لتفويض الطلبات.
+</ParamField>
+
+<ParamField path="supports_authenticated_extended_card" type="bool" default="False">
+  ما إذا كان الـ Agent يوفر بطاقة موسعة للمستخدمين المصادق عليهم.
+</ParamField>
+
+<ParamField path="extended_skills" type="list[AgentSkill]" default="[]">
+  مهارات إضافية تظهر فقط للمستخدمين المصادق عليهم في بطاقة الـ Agent الموسعة.
+</ParamField>
+
+<ParamField path="signing_config" type="AgentCardSigningConfig" default="None">
+  تهيئة توقيع AgentCard باستخدام JWS. تدعم RS256 وES256 وPS256 والخوارزميات ذات الصلة.
+</ParamField>
+
+<ParamField path="server_extensions" type="list[ServerExtension]" default="[]">
+  امتدادات بروتوكول A2A من جانب الخادم مع خطافات `on_request`/`on_response` التي تعدّل سلوك الـ Agent.
+</ParamField>
+
+<ParamField path="push_notifications" type="ServerPushNotificationConfig" default="None">
+  تهيئة إشعارات push الصادرة، بما في ذلك سر التوقيع HMAC-SHA256.
+</ParamField>
+
+<ParamField path="transport" type="ServerTransportConfig" default="ServerTransportConfig()">
+  تهيئة النقل، بما في ذلك وسيلة النقل المفضلة وإعدادات خادم gRPC ومسارات JSON-RPC وإعدادات HTTP+JSON.
+</ParamField>
+
+<ParamField path="auth" type="ServerAuthScheme" default="None">
+  مخطط المصادقة للطلبات A2A الواردة. يكون افتراضيًا `SimpleTokenAuth` باستخدام متغير البيئة `AUTH_TOKEN`.
+</ParamField>
+
+<ParamField path="preferred_transport" type="Literal['JSONRPC', 'GRPC', 'HTTP+JSON']" default="None">
+  **مهمل**: استخدم `transport=ServerTransportConfig(preferred=...)` بدلًا منه.
+</ParamField>
+
+<ParamField path="signatures" type="list[AgentCardSignature]" default="None">
+  **مهمل**: استخدم `signing_config=AgentCardSigningConfig(...)` بدلًا منه.
+</ParamField>
+
+### العميل والخادم معًا
+
+يمكن للـ Agent أن يعمل كعميل وخادم معًا بتوفير كلتا التهيئتين:
+
+```python Code
+from crewai import Agent
+from crewai.a2a import A2AClientConfig, A2AServerConfig
+
+agent = Agent(
+    role="Research Coordinator",
+    goal="Coordinate research and serve analysis requests",
+    backstory="Expert at delegation and analysis",
+    llm="gpt-4o",
+    a2a=[
+        A2AClientConfig(
+            endpoint="https://specialist.example.com/.well-known/agent-card.json",
+            timeout=120
+        ),
+        A2AServerConfig(url="https://your-server.com")
+    ]
+)
+```
+
+### مدخلات الملفات والمخرجات المنظمة
+
+يدعم A2A تمرير الملفات وطلب مخرجات منظمة في الاتجاهين.
+
+**جانب العميل**: عند التفويض إلى Agent A2A بعيد، تُرسل الملفات من `input_files` الخاصة بالمهمة كـ `FilePart` في الرسالة الصادرة. إذا عُيّن `response_model` في `A2AClientConfig`، يُضمَّن مخطط JSON الخاص بنموذج Pydantic في بيانات الرسالة الوصفية، لطلب مخرجات منظمة من الـ Agent البعيد.
+
+**جانب الخادم**: تُستخرج `FilePart` الواردة وتُمرَّر إلى مهمة الـ Agent كـ `input_files`. يجب أن تستخدم الملفات المرسلة عبر URI البروتوكول `http` أو `https`؛ أما المخططات الأخرى والمسارات المحلية فتُتجاهل. ينزّل الخادم كل URI عبر حارس SSRF يرفض العناوين الخاصة وعناوين loopback وعناوين link-local (بما في ذلك عبر إعادة التوجيه) ويحدّ التنزيل بـ 50 ميغابايت. يتطلب تثبيت `crewai-tools`، وإلا تُتخطى ملفات URI. إذا ضمّن العميل مخطط JSON، ينشئ الخادم منه نموذج استجابة ويطبقه على المهمة. عندما يعيد الـ Agent بيانات منظمة، تُرسل الاستجابة كـ `DataPart` بدلًا من نص عادي.
 
 ## أفضل الممارسات
 
 <CardGroup cols={2}>
   <Card title="عيّن مهلات مناسبة" icon="clock">
-    هيّئ المهلات بناءً على أوقات استجابة Agent A2A المتوقعة.
+    هيّئ المهلات بناءً على أوقات استجابة Agent A2A المتوقعة. قد تحتاج المهام الأطول إلى قيم مهلة أعلى.
   </Card>
 
   <Card title="حدّ جولات المحادثة" icon="comments">
-    استخدم `max_turns` لمنع التبادل المفرط.
+    استخدم `max_turns` لمنع التبادل المفرط. سينهي الـ Agent المحادثات تلقائيًا قبل بلوغ الحد.
   </Card>
 
   <Card title="استخدم معالجة أخطاء مرنة" icon="shield-check">
-    عيّن `fail_fast=False` لبيئات الإنتاج مع عدة Agents.
+    عيّن `fail_fast=False` لبيئات الإنتاج ذات الـ Agents المتعددة للتعامل بسلاسة مع إخفاقات الاتصال والحفاظ على استمرارية سير العمل.
   </Card>
 
   <Card title="أمّن بيانات الاعتماد" icon="lock">
     خزّن رموز المصادقة وبيانات الاعتماد كمتغيرات بيئة، ليس في الكود.
   </Card>
+
+  <Card title="راقب قرارات التفويض" icon="eye">
+    استخدم الوضع المفصّل (verbose) لملاحظة متى يختار الـ LLM التفويض ومتى يتولى المهام مباشرة.
+  </Card>
 </CardGroup>
 
+## طرق المصادقة المدعومة
+
+- **Bearer Token** - مصادقة بسيطة قائمة على الرموز
+- **OAuth2 Client Credentials** - تدفق OAuth2 للاتصال بين الآلات
+- **OAuth2 Authorization Code** - تدفق OAuth2 يتطلب تفويض المستخدم
+- **API Key** - مصادقة قائمة على المفاتيح (في الترويسة أو معامل الاستعلام أو ملف تعريف الارتباط)
+- **HTTP Basic** - مصادقة اسم المستخدم/كلمة المرور
+- **HTTP Digest** - مصادقة Digest (تتطلب حزمة `httpx-auth`)
+
 ## تعلم المزيد
+
+لمزيد من المعلومات حول بروتوكول A2A وتطبيقات المرجع:
 
 - [توثيق بروتوكول A2A](https://a2a-protocol.org)
 - [تطبيقات A2A النموذجية](https://github.com/a2aproject/a2a-samples)

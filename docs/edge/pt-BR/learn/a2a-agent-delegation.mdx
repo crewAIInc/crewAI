@@ -1,0 +1,550 @@
+---
+title: Protocolo Agent-to-Agent (A2A)
+description: Agents delegam tarefas para Agents A2A remotos e/ou operam como Agents servidores compatíveis com A2A.
+icon: network-wired
+mode: "wide"
+---
+
+## Delegação de Agent com A2A
+
+<Info>
+  Implantando Agents A2A em produção? Veja [A2A no AMP](https://docs-platform.crewai.com/platform/en/features/a2a) para estado distribuído, autenticação empresarial, transporte gRPC e escalonamento horizontal.
+</Info>
+
+A CrewAI trata o [protocolo A2A](https://a2a-protocol.org/latest/) como uma primitiva de delegação de primeira classe, permitindo que Agents deleguem tarefas, solicitem informações e colaborem com Agents remotos, além de atuarem como Agents servidores compatíveis com A2A.
+No modo cliente, os Agents escolhem de forma autônoma entre execução local e delegação remota com base nos requisitos da tarefa.
+
+## Como Funciona
+
+Quando um Agent é configurado com capacidades A2A:
+
+1. O Agent analisa cada tarefa
+2. Ele decide entre:
+   - Tratar a tarefa diretamente usando suas próprias capacidades
+   - Delegar para um Agent A2A remoto para um tratamento especializado
+3. Se for delegar, o Agent se comunica com o Agent A2A remoto por meio do protocolo
+4. Os resultados são retornados ao workflow da CrewAI
+
+<Note>
+  A delegação A2A requer o pacote `a2a-sdk`. Instale com: `uv add 'crewai[a2a]'` ou `pip install 'crewai[a2a]'`
+</Note>
+
+## Configuração Básica
+
+<Warning>
+  `crewai.a2a.config.A2AConfig` está obsoleta e será removida na v2.0.0. Use `A2AClientConfig` para conectar a Agents remotos e/ou `A2AServerConfig` para expor Agents como servidores.
+</Warning>
+
+Configure um Agent para delegação A2A definindo o parâmetro `a2a`:
+
+```python Code
+from crewai import Agent, Crew, Task
+from crewai.a2a import A2AClientConfig
+
+agent = Agent(
+    role="Research Coordinator",
+    goal="Coordinate research tasks efficiently",
+    backstory="Expert at delegating to specialized research agents",
+    llm="gpt-4o",
+    a2a=A2AClientConfig(
+        endpoint="https://example.com/.well-known/agent-card.json",
+        timeout=120,
+        max_turns=10
+    )
+)
+
+task = Task(
+    description="Research the latest developments in quantum computing",
+    expected_output="A comprehensive research report",
+    agent=agent
+)
+
+crew = Crew(agents=[agent], tasks=[task], verbose=True)
+result = crew.kickoff()
+```
+
+## Opções de Configuração do Cliente
+
+A classe `A2AClientConfig` aceita os seguintes parâmetros:
+
+<ParamField path="endpoint" type="str" required>
+  A URL do endpoint do Agent A2A (normalmente aponta para `.well-known/agent-card.json`)
+</ParamField>
+
+<ParamField path="auth" type="AuthScheme" default="None">
+  Esquema de autenticação para o Agent A2A. Suporta tokens Bearer, OAuth2, chaves de API e autenticação HTTP.
+</ParamField>
+
+<ParamField path="timeout" type="int" default="120">
+  Timeout da requisição em segundos
+</ParamField>
+
+<ParamField path="max_turns" type="int" default="10">
+  Número máximo de turnos de conversa com o Agent A2A
+</ParamField>
+
+<ParamField path="response_model" type="type[BaseModel]" default="None">
+  Modelo Pydantic opcional para solicitar saída estruturada de um Agent A2A. O protocolo A2A não
+  impõe isso, portanto um Agent A2A não precisa atender a essa solicitação.
+</ParamField>
+
+<ParamField path="fail_fast" type="bool" default="True">
+  Define se um erro deve ser lançado imediatamente caso a conexão com o Agent falhe. Quando `False`, o Agent continua com os Agents disponíveis e informa ao LLM quais estão indisponíveis.
+</ParamField>
+
+<ParamField path="trust_remote_completion_status" type="bool" default="False">
+  Quando `True`, retorna diretamente o resultado do Agent A2A quando ele sinaliza a conclusão. Quando `False`, permite que o Agent servidor revise o resultado e possivelmente continue a conversa.
+</ParamField>
+
+<ParamField path="updates" type="UpdateConfig" default="StreamingConfig()">
+  Mecanismo de atualização para receber o status da tarefa. Opções: `StreamingConfig`, `PollingConfig` ou `PushNotificationConfig`.
+</ParamField>
+
+<ParamField path="accepted_output_modes" type="list[str]" default='["application/json"]'>
+  Tipos de mídia que o cliente pode aceitar nas respostas.
+</ParamField>
+
+<ParamField path="extensions" type="list[str]" default="[]">
+  URIs de extensões do protocolo A2A que o cliente suporta.
+</ParamField>
+
+<ParamField path="client_extensions" type="list[A2AExtension]" default="[]">
+  Hooks de processamento do lado do cliente para injeção de ferramentas, aumento de prompt e modificação de respostas.
+</ParamField>
+
+<ParamField path="transport" type="ClientTransportConfig" default="ClientTransportConfig()">
+  Configuração de transporte, incluindo o transporte preferido, os transportes suportados para negociação e configurações específicas do protocolo (tamanhos de mensagem gRPC, keepalive etc.).
+</ParamField>
+
+<ParamField path="transport_protocol" type="Literal['JSONRPC', 'GRPC', 'HTTP+JSON']" default="None">
+  **Obsoleto**: Use `transport=ClientTransportConfig(preferred=...)` em vez disso.
+</ParamField>
+
+<ParamField path="supported_transports" type="list[str]" default="None">
+  **Obsoleto**: Use `transport=ClientTransportConfig(supported=...)` em vez disso.
+</ParamField>
+
+## Autenticação
+
+Para Agents A2A que exigem autenticação, use um dos esquemas de autenticação fornecidos:
+
+<Tabs>
+  <Tab title="Bearer Token">
+```python bearer_token_auth.py lines
+from crewai.a2a import A2AClientConfig
+from crewai.a2a.auth import BearerTokenAuth
+
+agent = Agent(
+    role="Secure Coordinator",
+    goal="Coordinate tasks with secured agents",
+    backstory="Manages secure agent communications",
+    llm="gpt-4o",
+    a2a=A2AClientConfig(
+        endpoint="https://secure-agent.example.com/.well-known/agent-card.json",
+        auth=BearerTokenAuth(token="your-bearer-token"),
+        timeout=120
+    )
+)
+```
+  </Tab>
+
+  <Tab title="API Key">
+```python api_key_auth.py lines
+from crewai.a2a import A2AClientConfig
+from crewai.a2a.auth import APIKeyAuth
+
+agent = Agent(
+    role="API Coordinator",
+    goal="Coordinate with API-based agents",
+    backstory="Manages API-authenticated communications",
+    llm="gpt-4o",
+    a2a=A2AClientConfig(
+        endpoint="https://api-agent.example.com/.well-known/agent-card.json",
+        auth=APIKeyAuth(
+            api_key="your-api-key",
+            location="header",  # or "query" or "cookie"
+            name="X-API-Key"
+        ),
+        timeout=120
+    )
+)
+```
+  </Tab>
+
+  <Tab title="OAuth2">
+```python oauth2_auth.py lines
+from crewai.a2a import A2AClientConfig
+from crewai.a2a.auth import OAuth2ClientCredentials
+
+agent = Agent(
+    role="OAuth Coordinator",
+    goal="Coordinate with OAuth-secured agents",
+    backstory="Manages OAuth-authenticated communications",
+    llm="gpt-4o",
+    a2a=A2AClientConfig(
+        endpoint="https://oauth-agent.example.com/.well-known/agent-card.json",
+        auth=OAuth2ClientCredentials(
+            token_url="https://auth.example.com/oauth/token",
+            client_id="your-client-id",
+            client_secret="your-client-secret",
+            scopes=["read", "write"]
+        ),
+        timeout=120
+    )
+)
+```
+  </Tab>
+
+  <Tab title="HTTP Basic">
+```python http_basic_auth.py lines
+from crewai.a2a import A2AClientConfig
+from crewai.a2a.auth import HTTPBasicAuth
+
+agent = Agent(
+    role="Basic Auth Coordinator",
+    goal="Coordinate with basic auth agents",
+    backstory="Manages basic authentication communications",
+    llm="gpt-4o",
+    a2a=A2AClientConfig(
+        endpoint="https://basic-agent.example.com/.well-known/agent-card.json",
+        auth=HTTPBasicAuth(
+            username="your-username",
+            password="your-password"
+        ),
+        timeout=120
+    )
+)
+```
+  </Tab>
+</Tabs>
+
+## Múltiplos Agents A2A
+
+Configure múltiplos Agents A2A para delegação passando uma lista:
+
+```python Code
+from crewai.a2a import A2AClientConfig
+from crewai.a2a.auth import BearerTokenAuth
+
+agent = Agent(
+    role="Multi-Agent Coordinator",
+    goal="Coordinate with multiple specialized agents",
+    backstory="Expert at delegating to the right specialist",
+    llm="gpt-4o",
+    a2a=[
+        A2AClientConfig(
+            endpoint="https://research.example.com/.well-known/agent-card.json",
+            timeout=120
+        ),
+        A2AClientConfig(
+            endpoint="https://data.example.com/.well-known/agent-card.json",
+            auth=BearerTokenAuth(token="data-token"),
+            timeout=90
+        )
+    ]
+)
+```
+
+O LLM escolherá automaticamente para qual Agent A2A delegar com base nos requisitos da tarefa.
+
+## Tratamento de Erros
+
+Controle como as falhas de conexão com Agents são tratadas usando o parâmetro `fail_fast`:
+
+```python Code
+from crewai.a2a import A2AClientConfig
+
+# Fail immediately on connection errors (default)
+agent = Agent(
+    role="Research Coordinator",
+    goal="Coordinate research tasks",
+    backstory="Expert at delegation",
+    llm="gpt-4o",
+    a2a=A2AClientConfig(
+        endpoint="https://research.example.com/.well-known/agent-card.json",
+        fail_fast=True
+    )
+)
+
+# Continue with available agents
+agent = Agent(
+    role="Multi-Agent Coordinator",
+    goal="Coordinate with multiple agents",
+    backstory="Expert at working with available resources",
+    llm="gpt-4o",
+    a2a=[
+        A2AClientConfig(
+            endpoint="https://primary.example.com/.well-known/agent-card.json",
+            fail_fast=False
+        ),
+        A2AClientConfig(
+            endpoint="https://backup.example.com/.well-known/agent-card.json",
+            fail_fast=False
+        )
+    ]
+)
+```
+
+Quando `fail_fast=False`:
+- Se alguns Agents falharem, o LLM é informado de quais Agents estão indisponíveis e pode delegar para os que estão funcionando
+- Se todos os Agents falharem, o LLM recebe um aviso sobre os Agents indisponíveis e trata a tarefa diretamente
+- Os erros de conexão são capturados e incluídos no contexto para uma melhor tomada de decisão
+
+## Mecanismos de Atualização
+
+Controle como seu Agent recebe atualizações de status da tarefa dos Agents A2A remotos:
+
+<Tabs>
+  <Tab title="Streaming (Padrão)">
+```python streaming_config.py lines
+from crewai.a2a import A2AClientConfig
+from crewai.a2a.updates import StreamingConfig
+
+agent = Agent(
+    role="Research Coordinator",
+    goal="Coordinate research tasks",
+    backstory="Expert at delegation",
+    llm="gpt-4o",
+    a2a=A2AClientConfig(
+        endpoint="https://research.example.com/.well-known/agent-card.json",
+        updates=StreamingConfig()
+    )
+)
+```
+  </Tab>
+
+  <Tab title="Polling">
+```python polling_config.py lines
+from crewai.a2a import A2AClientConfig
+from crewai.a2a.updates import PollingConfig
+
+agent = Agent(
+    role="Research Coordinator",
+    goal="Coordinate research tasks",
+    backstory="Expert at delegation",
+    llm="gpt-4o",
+    a2a=A2AClientConfig(
+        endpoint="https://research.example.com/.well-known/agent-card.json",
+        updates=PollingConfig(
+            interval=2.0,
+            timeout=300.0,
+            max_polls=100
+        )
+    )
+)
+```
+  </Tab>
+
+  <Tab title="Push Notifications">
+```python push_notifications_config.py lines
+from crewai.a2a import A2AClientConfig
+from crewai.a2a.updates import PushNotificationConfig
+
+agent = Agent(
+    role="Research Coordinator",
+    goal="Coordinate research tasks",
+    backstory="Expert at delegation",
+    llm="gpt-4o",
+    a2a=A2AClientConfig(
+        endpoint="https://research.example.com/.well-known/agent-card.json",
+        updates=PushNotificationConfig(
+            url="{base_url}/a2a/callback",
+            token="your-validation-token",
+            timeout=300.0
+        )
+    )
+)
+```
+  </Tab>
+</Tabs>
+
+## Expondo Agents como Servidores A2A
+
+Você pode expor seus Agents da CrewAI como servidores compatíveis com A2A, permitindo que outros clientes A2A deleguem tarefas a eles.
+
+### Configuração do Servidor
+
+Adicione um `A2AServerConfig` ao seu Agent para habilitar as capacidades de servidor:
+
+```python a2a_server_agent.py lines
+from crewai import Agent
+from crewai.a2a import A2AServerConfig
+
+agent = Agent(
+    role="Data Analyst",
+    goal="Analyze datasets and provide insights",
+    backstory="Expert data scientist with statistical analysis skills",
+    llm="gpt-4o",
+    a2a=A2AServerConfig(url="https://your-server.com")
+)
+```
+
+### Opções de Configuração do Servidor
+
+<ParamField path="name" type="str" default="None">
+  Nome legível para o Agent. Usa por padrão o role do Agent, se não for informado.
+</ParamField>
+
+<ParamField path="description" type="str" default="None">
+  Descrição legível. Usa por padrão o goal e o backstory do Agent, se não for informada.
+</ParamField>
+
+<ParamField path="version" type="str" default="1.0.0">
+  String de versão do agent card.
+</ParamField>
+
+<ParamField path="skills" type="list[AgentSkill]" default="[]">
+  Lista de skills do Agent. Gerada automaticamente a partir das ferramentas do Agent, se não for informada.
+</ParamField>
+
+<ParamField path="capabilities" type="AgentCapabilities" default="AgentCapabilities(streaming=True, push_notifications=False)">
+  Declaração das capacidades opcionais suportadas pelo Agent.
+</ParamField>
+
+<ParamField path="default_input_modes" type="list[str]" default='["text/plain", "application/json"]'>
+  Tipos MIME de entrada suportados.
+</ParamField>
+
+<ParamField path="default_output_modes" type="list[str]" default='["text/plain", "application/json"]'>
+  Tipos MIME de saída suportados.
+</ParamField>
+
+<ParamField path="url" type="str" default="None">
+  URL de endpoint preferida. Se definida, substitui a URL passada para `to_agent_card()`.
+</ParamField>
+
+<ParamField path="protocol_version" type="str" default="0.3.0">
+  Versão do protocolo A2A que este Agent suporta.
+</ParamField>
+
+<ParamField path="provider" type="AgentProvider" default="None">
+  Informações sobre o provedor de serviço do Agent.
+</ParamField>
+
+<ParamField path="documentation_url" type="str" default="None">
+  URL da documentação do Agent.
+</ParamField>
+
+<ParamField path="icon_url" type="str" default="None">
+  URL de um ícone para o Agent.
+</ParamField>
+
+<ParamField path="additional_interfaces" type="list[AgentInterface]" default="[]">
+  Interfaces adicionais suportadas (combinações de transporte e URL).
+</ParamField>
+
+<ParamField path="security" type="list[dict[str, list[str]]]" default="[]">
+  Objetos de requisitos de segurança para todas as interações com o Agent.
+</ParamField>
+
+<ParamField path="security_schemes" type="dict[str, SecurityScheme]" default="{}">
+  Esquemas de segurança disponíveis para autorizar requisições.
+</ParamField>
+
+<ParamField path="supports_authenticated_extended_card" type="bool" default="False">
+  Define se o Agent fornece um card estendido para usuários autenticados.
+</ParamField>
+
+<ParamField path="extended_skills" type="list[AgentSkill]" default="[]">
+  Skills adicionais visíveis apenas para usuários autenticados no agent card estendido.
+</ParamField>
+
+<ParamField path="signing_config" type="AgentCardSigningConfig" default="None">
+  Configuração para assinar o AgentCard com JWS. Suporta RS256, ES256, PS256 e algoritmos relacionados.
+</ParamField>
+
+<ParamField path="server_extensions" type="list[ServerExtension]" default="[]">
+  Extensões do protocolo A2A do lado do servidor, com hooks `on_request`/`on_response` que modificam o comportamento do Agent.
+</ParamField>
+
+<ParamField path="push_notifications" type="ServerPushNotificationConfig" default="None">
+  Configuração para push notifications de saída, incluindo o segredo de assinatura HMAC-SHA256.
+</ParamField>
+
+<ParamField path="transport" type="ServerTransportConfig" default="ServerTransportConfig()">
+  Configuração de transporte, incluindo o transporte preferido, configurações do servidor gRPC, caminhos JSON-RPC e configurações HTTP+JSON.
+</ParamField>
+
+<ParamField path="auth" type="ServerAuthScheme" default="None">
+  Esquema de autenticação para requisições A2A recebidas. Usa por padrão `SimpleTokenAuth` com a variável de ambiente `AUTH_TOKEN`.
+</ParamField>
+
+<ParamField path="preferred_transport" type="Literal['JSONRPC', 'GRPC', 'HTTP+JSON']" default="None">
+  **Obsoleto**: Use `transport=ServerTransportConfig(preferred=...)` em vez disso.
+</ParamField>
+
+<ParamField path="signatures" type="list[AgentCardSignature]" default="None">
+  **Obsoleto**: Use `signing_config=AgentCardSigningConfig(...)` em vez disso.
+</ParamField>
+
+### Cliente e Servidor Combinados
+
+Um Agent pode atuar como cliente e servidor ao mesmo tempo, fornecendo ambas as configurações:
+
+```python Code
+from crewai import Agent
+from crewai.a2a import A2AClientConfig, A2AServerConfig
+
+agent = Agent(
+    role="Research Coordinator",
+    goal="Coordinate research and serve analysis requests",
+    backstory="Expert at delegation and analysis",
+    llm="gpt-4o",
+    a2a=[
+        A2AClientConfig(
+            endpoint="https://specialist.example.com/.well-known/agent-card.json",
+            timeout=120
+        ),
+        A2AServerConfig(url="https://your-server.com")
+    ]
+)
+```
+
+### Entrada de Arquivos e Saída Estruturada
+
+O A2A suporta o envio de arquivos e a solicitação de saída estruturada em ambas as direções.
+
+**Lado do cliente**: Ao delegar para um Agent A2A remoto, os arquivos de `input_files` da tarefa são enviados como `FilePart`s na mensagem de saída. Se `response_model` estiver definido no `A2AClientConfig`, o JSON schema do modelo Pydantic é incorporado nos metadados da mensagem, solicitando saída estruturada ao Agent remoto.
+
+**Lado do servidor**: Os `FilePart`s recebidos são extraídos e passados para a tarefa do Agent como `input_files`. Arquivos enviados por URI devem usar `http` ou `https`; outros esquemas e caminhos locais são ignorados. O servidor baixa cada URI por meio de uma proteção contra SSRF que recusa endereços privados, de loopback e link-local (inclusive através de redirecionamentos) e limita o download a 50 MB. Requer que o `crewai-tools` esteja instalado; caso contrário, os arquivos por URI são ignorados. Se o cliente incluiu um JSON schema, o servidor cria um modelo de resposta a partir dele e o aplica à tarefa. Quando o Agent retorna dados estruturados, a resposta é enviada de volta como um `DataPart` em vez de texto simples.
+
+## Melhores Práticas
+
+<CardGroup cols={2}>
+  <Card title="Defina Timeouts Apropriados" icon="clock">
+    Configure os timeouts com base nos tempos de resposta esperados do Agent A2A. Tarefas de longa duração podem precisar de valores de timeout maiores.
+  </Card>
+
+  <Card title="Limite os Turnos de Conversa" icon="comments">
+    Use `max_turns` para evitar trocas excessivas de mensagens. O Agent encerrará automaticamente as conversas antes de atingir o limite.
+  </Card>
+
+  <Card title="Use um Tratamento de Erros Resiliente" icon="shield-check">
+    Defina `fail_fast=False` em ambientes de produção com múltiplos Agents para lidar com falhas de conexão de forma elegante e manter a continuidade do workflow.
+  </Card>
+
+  <Card title="Proteja Suas Credenciais" icon="lock">
+    Armazene tokens de autenticação e credenciais como variáveis de ambiente, não no código.
+  </Card>
+
+  <Card title="Monitore as Decisões de Delegação" icon="eye">
+    Use o modo verbose para observar quando o LLM escolhe delegar em vez de tratar as tarefas diretamente.
+  </Card>
+</CardGroup>
+
+## Métodos de Autenticação Suportados
+
+- **Bearer Token** - Autenticação simples baseada em token
+- **OAuth2 Client Credentials** - Fluxo OAuth2 para comunicação máquina a máquina
+- **OAuth2 Authorization Code** - Fluxo OAuth2 que exige autorização do usuário
+- **API Key** - Autenticação baseada em chave (header, parâmetro de query ou cookie)
+- **HTTP Basic** - Autenticação por usuário/senha
+- **HTTP Digest** - Autenticação Digest (requer o pacote `httpx-auth`)
+
+## Saiba Mais
+
+Para mais informações sobre o protocolo A2A e implementações de referência:
+
+- [Documentação do Protocolo A2A](https://a2a-protocol.org)
+- [Exemplos de Implementação A2A](https://github.com/a2aproject/a2a-samples)
+- [SDK Python do A2A](https://github.com/a2aproject/a2a-python)
