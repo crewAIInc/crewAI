@@ -478,14 +478,10 @@ class BaseTool(BaseModel, ABC):
                     fields[name] = (param_annotation, ...)
                 else:
                     fields[name] = (param_annotation, param.default)
-            if fields:
-                args_schema = create_model(
-                    f"{sanitize_tool_name(tool.name)}_input", **fields
-                )
-            else:
-                args_schema = create_model(
-                    f"{sanitize_tool_name(tool.name)}_input", __base__=PydanticBaseModel
-                )
+            # No fields yields a bare BaseModel subclass.
+            args_schema = create_model(
+                f"{sanitize_tool_name(tool.name)}_input", **fields
+            )
 
         return cls(
             name=getattr(tool, "name", "Unnamed Tool"),
@@ -672,14 +668,10 @@ class Tool(BaseTool, Generic[P, R]):
                     fields[name] = (param_annotation, ...)
                 else:
                     fields[name] = (param_annotation, param.default)
-            if fields:
-                args_schema = create_model(
-                    f"{sanitize_tool_name(tool.name)}_input", **fields
-                )
-            else:
-                args_schema = create_model(
-                    f"{sanitize_tool_name(tool.name)}_input", __base__=PydanticBaseModel
-                )
+            # No fields yields a bare BaseModel subclass.
+            args_schema = create_model(
+                f"{sanitize_tool_name(tool.name)}_input", **fields
+            )
 
         return cls(
             name=getattr(tool, "name", "Unnamed Tool"),
