@@ -332,15 +332,20 @@ class RagTool(BaseTool):
                     resolved_ref = validate_file_path(source_ref)
                 except ValueError as e:
                     raise ValueError(f"Blocked unsafe file path: {e}") from e
-                # Use the resolved path to prevent symlink TOCTOU
-                if isinstance(arg, dict):
-                    arg = {**arg}
-                    if "source" in arg:
-                        arg["source"] = resolved_ref
-                    elif "content" in arg:
-                        arg["content"] = resolved_ref
-                else:
-                    arg = resolved_ref
+                # Only rewrite the reference when it names an existing file: text
+                # content may contain path separators (e.g. "3/4") and must be
+                # stored as the text it is. Validation above still runs so an
+                # unsafe path is rejected whether or not it exists.
+                if os.path.exists(resolved_ref):
+                    # Use the resolved path to prevent symlink TOCTOU
+                    if isinstance(arg, dict):
+                        arg = {**arg}
+                        if "source" in arg:
+                            arg["source"] = resolved_ref
+                        elif "content" in arg:
+                            arg["content"] = resolved_ref
+                    else:
+                        arg = resolved_ref
 
             validated_args.append(arg)
 
