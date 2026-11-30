@@ -252,22 +252,48 @@ class DB2VectorSearchTool(BaseTool):
         metric: str,
         table: str,
         filter_clause: str,
+        max_distance: float | None = None,
     ) -> str:
-        parts = [
-            "SELECT " + column_query + ",",
+        distance_expression = (
             " VECTOR_DISTANCE("
             + v_col
             + ", VECTOR(CAST(? AS CLOB), "
             + str(vector_dimension)
             + ", FLOAT32), "
             + metric
-            + ") AS distance",
-            " FROM " + table,
-            " " + filter_clause if filter_clause else "",
+            + ") AS distance"
+        )
+        fetch_clause = (
             " ORDER BY distance ASC",
             " FETCH FIRST " + str(self.limit) + " ROWS ONLY",
-        ]
-        return "".join(parts)
+        )
+
+        if max_distance is not None:
+            # Applying the threshold after FETCH FIRST drops rows that sit just
+            # past the cutoff even though they are within `max_distance`, so the
+            # distance predicate has to run inside the query to get `limit`
+            # qualifying rows. The bound parameter is appended after the vector
+            # and any filter value.
+            return "".join(
+                [
+                    "SELECT * FROM (SELECT " + column_query + ",",  # noqa: S608
+                    distance_expression,
+                    " FROM " + table,
+                    " " + filter_clause if filter_clause else "",
+                    ") AS ranked WHERE distance <= ?",
+                    *fetch_clause,
+                ]
+            )
+
+        return "".join(
+            [
+                "SELECT " + column_query + ",",
+                distance_expression,
+                " FROM " + table,
+                " " + filter_clause if filter_clause else "",
+                *fetch_clause,
+            ]
+        )
 
     def _run(
         self,
@@ -311,7 +337,7 @@ class DB2VectorSearchTool(BaseTool):
             vector_string = str(query_vector)
 
             filter_clause = ""
-            params = [vector_string]  # The vector string for the CLOB cast
+            params: list[Any] = [vector_string]  # The vector string for the CLOB cast
 
             if filter_by and filter_value is not None:
                 f_col = self._validate_identifier(filter_by)
@@ -322,8 +348,18 @@ class DB2VectorSearchTool(BaseTool):
             column_query = ", ".join(ret_cols)
 
             sql = self._build_sql(
-                column_query, v_col, vector_dimension, metric, table, filter_clause
+                column_query,
+                v_col,
+                vector_dimension,
+                metric,
+                table,
+                filter_clause,
+                self.max_distance,
             )
+
+            if self.max_distance is not None:
+                # Binds the `distance <= ?` predicate that runs before the row limit.
+                params.append(self.max_distance)
 
             assert self.cursor is not None  # noqa: S101
             self.cursor.execute(sql, tuple(params))
