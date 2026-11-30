@@ -323,7 +323,7 @@ A ferramenta retorna o texto desse arquivo, e nada mais. Ela só lê:
 - arquivos de texto UTF-8
 - arquivos de até 100.000 bytes
 
-Uma leitura recusada volta ao agente como uma mensagem explicando o motivo, e a mensagem de um arquivo inexistente lista os arquivos que a skill tem. Skills instaladas do Skills Repository funcionam do mesmo jeito: seus arquivos são lidos da pasta para onde foram baixadas. Diga no `SKILL.md` qual arquivo ler e quando, por exemplo "Leia `references/rates.md` antes de informar um preço."
+Uma leitura recusada volta ao agente como uma mensagem explicando o motivo. Skills instaladas do Skills Repository funcionam do mesmo jeito: seus arquivos são lidos da pasta para onde foram baixadas. Diga no `SKILL.md` qual arquivo ler e quando, por exemplo "Leia `references/rates.md` antes de informar um preço."
 
 Isso vale para skills que o agente carrega em tempo de execução. Skills sempre ativas (strings inline ou skills ativadas com `activate_skill()`) não recebem a ferramenta `load_skill`.
 

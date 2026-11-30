@@ -86,32 +86,26 @@ class LoadSkillTool(BaseTool):
 
 def _read_skill_file(skill: Skill, label: str, file: str) -> str:
     """Return one file's text, or a refusal the model can act on."""
-    root = skill.path.resolve()
-    target = (root / file).resolve()
-    if not target.is_relative_to(root):
-        return (
-            f"File {file!r} is outside skill {label!r}; only its own files can be read."
-        )
-    if not target.is_file():
-        listed = [
-            f"{folder}/{name}"
-            for folder, names in sorted((skill.resource_files or {}).items())
-            for name in names
-        ]
-        return (
-            f"Skill {label!r} has no file {file!r}. "
-            f"Its files: {', '.join(listed) or 'none'}."
-        )
-    size = target.stat().st_size
-    if size > _MAX_FILE_BYTES:
-        return (
-            f"File {file!r} is {size} bytes, over the {_MAX_FILE_BYTES} "
-            "byte limit for one file."
-        )
     try:
+        root = skill.path.resolve()
+        target = (root / file).resolve()
+        if not target.is_relative_to(root) or not target.is_file():
+            return (
+                f"Skill {label!r} has no file {file!r}. "
+                "Load the skill without `file` to see its files."
+            )
+        size = target.stat().st_size
+        if size > _MAX_FILE_BYTES:
+            return (
+                f"File {file!r} is {size} bytes, over the {_MAX_FILE_BYTES} "
+                "byte limit for one file."
+            )
         return target.read_text(encoding="utf-8")
+    # UnicodeDecodeError is a ValueError, so it must come first.
     except UnicodeDecodeError:
         return f"File {file!r} is not UTF-8 text, so it can't be read."
+    except (OSError, ValueError):
+        return f"File {file!r} can't be read from skill {label!r}."
 
 
 def resolve_loader_tool_name(reserved_names: Collection[str] = ()) -> str:

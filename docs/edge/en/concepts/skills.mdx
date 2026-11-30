@@ -367,7 +367,7 @@ The tool returns that file's text, and nothing else. It only reads:
 - UTF-8 text files
 - files of 100,000 bytes or less
 
-A refused read comes back to the agent as a message saying why, and a missing file's message lists the files the skill has. Skills installed from the Skills Repository work the same way: their files are read from the folder they were downloaded to. Say in `SKILL.md` which file to read and when, for example "Read `references/rates.md` before quoting a price."
+A refused read comes back to the agent as a message saying why. Skills installed from the Skills Repository work the same way: their files are read from the folder they were downloaded to. Say in `SKILL.md` which file to read and when, for example "Read `references/rates.md` before quoting a price."
 
 This applies to skills the agent loads at runtime. Always-on skills (inline strings or skills activated with `activate_skill()`) don't get the `load_skill` tool.
 

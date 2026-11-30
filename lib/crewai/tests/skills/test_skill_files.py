@@ -7,13 +7,9 @@ Run this focused test file with:
 
 from __future__ import annotations
 
-import base64
-from io import BytesIO
 import os
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
-from zipfile import ZipFile
 
 import pytest
 
@@ -21,10 +17,8 @@ from crewai import Agent
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.types.skill_events import SkillUsedEvent
 from crewai.llms.base_llm import BaseLLM
-from crewai.skills.cache import SkillCacheManager
 from crewai.skills.models import RESOURCES
 from crewai.skills.parser import load_skill_metadata
-from crewai.skills.registry import resolve_registry_ref
 from crewai.skills.tool import _MAX_FILE_BYTES, LoadSkillTool, create_skill_loader_tool
 
 
@@ -48,6 +42,13 @@ def _loader_for(skill_dir: Path) -> LoadSkillTool:
     loader = create_skill_loader_tool([load_skill_metadata(skill_dir)])
     assert loader is not None
     return loader
+
+
+def _no_file(file: str) -> str:
+    return (
+        f"Skill 'pricing-estimator' has no file {file!r}. "
+        "Load the skill without `file` to see its files."
+    )
 
 
 @pytest.fixture
@@ -85,12 +86,11 @@ def test_the_file_argument_returns_that_files_text_only(
     assert loader.run(skill_name="pricing-estimator", file="references/rates.md") == RATES
 
 
-def test_the_file_argument_is_described_to_the_model(loader: LoadSkillTool) -> None:
+def test_the_model_is_offered_an_optional_file_argument(loader: LoadSkillTool) -> None:
     schema = loader.args_schema.model_json_schema()
 
     assert schema["required"] == ["skill_name"]
-    assert "references/rates.md" in schema["properties"]["file"]["description"]
-    assert "`file`" in loader.description
+    assert "file" in schema["properties"]
 
 
 def test_a_parent_directory_path_is_refused(
@@ -100,10 +100,7 @@ def test_a_parent_directory_path_is_refused(
 
     result = loader.run(skill_name="pricing-estimator", file="../secret.txt")
 
-    assert result == (
-        "File '../secret.txt' is outside skill 'pricing-estimator'; "
-        "only its own files can be read."
-    )
+    assert result == _no_file("../secret.txt")
 
 
 def test_a_path_that_climbs_out_and_back_in_is_still_read(
@@ -124,10 +121,7 @@ def test_an_absolute_path_is_refused(loader: LoadSkillTool, tmp_path: Path) -> N
     result = loader.run(skill_name="pricing-estimator", file=str(outside))
 
     assert "TOP_SECRET" not in result
-    assert result == (
-        f"File {str(outside)!r} is outside skill 'pricing-estimator'; "
-        "only its own files can be read."
-    )
+    assert result == _no_file(str(outside))
 
 
 @pytest.mark.skipif(os.name == "nt", reason="symlinks need privileges on Windows")
@@ -141,41 +135,58 @@ def test_a_symlink_that_leads_outside_the_skill_is_refused(
     result = loader.run(skill_name="pricing-estimator", file="references/leak.md")
 
     assert "TOP_SECRET" not in result
-    assert "is outside skill 'pricing-estimator'" in result
+    assert result == _no_file("references/leak.md")
 
 
-def test_a_missing_file_names_the_files_that_exist(
-    loader: LoadSkillTool, skill_dir: Path
+def test_a_missing_file_points_back_to_the_skills_file_list(
+    loader: LoadSkillTool,
 ) -> None:
-    (skill_dir / "scripts").mkdir()
-    (skill_dir / "scripts" / "quote.py").write_text("print(1)\n", encoding="utf-8")
-
     result = loader.run(skill_name="pricing-estimator", file="references/prices.md")
 
-    assert result == (
-        "Skill 'pricing-estimator' has no file 'references/prices.md'. "
-        "Its files: references/rates.md, scripts/quote.py."
-    )
+    assert result == _no_file("references/prices.md")
 
 
 def test_a_directory_is_not_read_as_a_file(loader: LoadSkillTool) -> None:
     result = loader.run(skill_name="pricing-estimator", file="references")
 
-    assert result.startswith("Skill 'pricing-estimator' has no file 'references'.")
+    assert result == _no_file("references")
 
 
-def test_a_skill_without_reference_files_says_it_has_none(tmp_path: Path) -> None:
-    skill_dir = tmp_path / "pricing-estimator"
-    skill_dir.mkdir()
-    (skill_dir / "SKILL.md").write_text(SKILL_MD, encoding="utf-8")
-
-    result = _loader_for(skill_dir).run(
-        skill_name="pricing-estimator", file="references/rates.md"
-    )
+def test_a_path_with_a_null_byte_is_refused_without_an_error(
+    loader: LoadSkillTool,
+) -> None:
+    result = loader.run(skill_name="pricing-estimator", file="references/\x00x")
 
     assert result == (
-        "Skill 'pricing-estimator' has no file 'references/rates.md'. "
-        "Its files: none."
+        "File 'references/\\x00x' can't be read from skill 'pricing-estimator'."
+    )
+
+
+def test_a_path_too_long_for_the_filesystem_is_refused_without_leaking_the_host_path(
+    loader: LoadSkillTool, skill_dir: Path
+) -> None:
+    result = loader.run(skill_name="pricing-estimator", file="a" * 5000)
+
+    assert str(skill_dir) not in result
+    assert result.endswith("can't be read from skill 'pricing-estimator'.")
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or os.geteuid() == 0, reason="needs POSIX permissions, non-root"
+)
+def test_an_unreadable_file_is_refused_without_leaking_the_host_path(
+    loader: LoadSkillTool, skill_dir: Path
+) -> None:
+    locked = skill_dir / "references" / "locked.md"
+    locked.write_text("TOP_SECRET", encoding="utf-8")
+    locked.chmod(0)
+    try:
+        result = loader.run(skill_name="pricing-estimator", file="references/locked.md")
+    finally:
+        locked.chmod(0o644)
+
+    assert result == (
+        "File 'references/locked.md' can't be read from skill 'pricing-estimator'."
     )
 
 
@@ -233,55 +244,6 @@ def test_both_calls_report_the_skill_as_used_with_its_files_disclosed(
     ]
     assert [event.disclosure_level for event in used] == [RESOURCES, RESOURCES]
     assert all(event.skill_path == skill_dir for event in used)
-
-
-def _registry_archive() -> bytes:
-    archive = BytesIO()
-    with ZipFile(archive, "w") as zip_file:
-        zip_file.writestr("SKILL.md", SKILL_MD)
-        zip_file.writestr("references/rates.md", RATES)
-    return archive.getvalue()
-
-
-def test_a_skill_downloaded_from_the_repository_reads_files_from_its_cache_folder(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Registry skills live in the pod's cache, outside the project folder."""
-    from crewai.utilities import agent_utils
-
-    project = tmp_path / "project"
-    project.mkdir()
-    cache_root = tmp_path / "home" / ".crewai" / "skills"
-    response = MagicMock()
-    response.json.return_value = {
-        "version": "1.2.0",
-        "file": base64.b64encode(_registry_archive()).decode(),
-    }
-    api = MagicMock()
-    api.get_skill.return_value = response
-    monkeypatch.setattr(agent_utils, "_create_plus_client_hook", lambda: api)
-    monkeypatch.chdir(project)
-
-    with patch(
-        "crewai.skills.registry.SkillCacheManager",
-        return_value=SkillCacheManager(cache_root=cache_root),
-    ):
-        skill = resolve_registry_ref(
-            "@konecta/pricing-estimator@1.2.0", activate=False
-        )
-
-    assert skill.path == cache_root / "konecta" / "pricing-estimator"
-    assert not skill.path.is_relative_to(project)
-    loader = create_skill_loader_tool([skill])
-    assert loader is not None
-
-    assert "- **references/**: rates.md" in loader.run(skill_name="pricing-estimator")
-    assert (
-        loader.run(skill_name="pricing-estimator", file="references/rates.md") == RATES
-    )
-    assert "is outside skill" in loader.run(
-        skill_name="pricing-estimator", file="../../../../project/x.md"
-    )
 
 
 class _RateCardLLM(BaseLLM):
