@@ -1808,20 +1808,13 @@ class Agent(BaseAgent):
         if self.tools_handler:
             self.tools_handler.last_used_tool = None
 
+        run_tools = list(self.tools or [])
         if self.apps:
-            platform_tools = self.get_platform_tools(self.apps)
-            if platform_tools:
-                if self.tools is None:
-                    self.tools = []
-                self.tools.extend(platform_tools)
+            run_tools.extend(self.get_platform_tools(self.apps))
         if self.mcps:
-            mcps = self.get_mcp_tools(self.mcps)
-            if mcps:
-                if self.tools is None:
-                    self.tools = []
-                self.tools.extend(mcps)
+            run_tools.extend(self.get_mcp_tools(self.mcps))
 
-        raw_tools = with_spreadsheet_tools(list(self.tools or []), spreadsheets)
+        raw_tools = with_spreadsheet_tools(run_tools, spreadsheets)
 
         agent_memory = getattr(self, "memory", None)
         if agent_memory is not None:
