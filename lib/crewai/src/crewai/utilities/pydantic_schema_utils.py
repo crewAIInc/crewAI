@@ -17,8 +17,10 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from copy import deepcopy
+from dataclasses import dataclass
 import datetime
 import logging
+from types import UnionType
 from typing import (
     TYPE_CHECKING,
     Annotated,
@@ -42,6 +44,8 @@ from pydantic import (
     UUID3,
     UUID4,
     UUID5,
+    AliasChoices,
+    AliasPath,
     AnyUrl,
     BaseModel,
     ConfigDict,
@@ -59,6 +63,7 @@ from pydantic import (
     StrictBytes,
     create_model as create_model_base,
 )
+from pydantic.json_schema import GenerateJsonSchema, JsonSchemaValue
 from pydantic.networks import (  # type: ignore[attr-defined]
     IPv4Address,
     IPv6Address,
@@ -66,6 +71,7 @@ from pydantic.networks import (  # type: ignore[attr-defined]
     IPvAnyInterface,
     IPvAnyNetwork,
 )
+from pydantic_core import core_schema
 
 
 logger = logging.getLogger(__name__)
@@ -648,10 +654,92 @@ def sanitize_tool_params_for_bedrock_strict(
     return sanitize_tool_params_for_anthropic_strict(params)
 
 
+_ORIGINAL_NULLABLE: Final[str] = "x-crewai-original-nullable"
+
+
+@dataclass(frozen=True)
+class _SchemaNullability:
+    """Nullability before optional remote fields are wrapped for omission."""
+
+    nullable: bool
+
+
+def _is_nullable_type(type_: Any) -> bool:
+    """Check the converted type before omission adds an Optional wrapper."""
+    if type_ is None or type_ is type(None) or type_ is Any:
+        return True
+    if get_origin(type_) is Literal:
+        return None in get_args(type_)
+    return get_origin(type_) in (Union, UnionType) and any(
+        _is_nullable_type(member) for member in get_args(type_)
+    )
+
+
+class ToolArgsSchemaGenerator(GenerateJsonSchema):
+    """Preserve original remote field nullability in text tool descriptions."""
+
+    _store_nullability: bool = False
+
+    def model_schema(self, schema: core_schema.ModelSchema) -> JsonSchemaValue:
+        json_schema = super().model_schema(schema)
+        properties = json_schema.get("properties", {})
+        for name, field in schema["cls"].model_fields.items():
+            for metadata in field.metadata:
+                if not isinstance(metadata, _SchemaNullability):
+                    continue
+                prop_name = name
+                if self.by_alias:
+                    # super().model_schema has already popped this model's config.
+                    mode = (
+                        schema["cls"].model_config.get("json_schema_mode_override")
+                        or self._mode
+                    )
+                    alias = (
+                        field.validation_alias
+                        if mode == "validation"
+                        else field.serialization_alias
+                    )
+                    if isinstance(alias, (AliasChoices, AliasPath)):
+                        alias = next(
+                            (
+                                path[0]
+                                for path in alias.convert_to_aliases()
+                                if isinstance(path, list)
+                                and len(path) == 1
+                                and isinstance(path[0], str)
+                            ),
+                            name,
+                        )
+                    if isinstance(alias, str):
+                        prop_name = alias
+                prop = properties.get(prop_name)
+                if prop is None:
+                    continue
+                if self._store_nullability:
+                    prop[_ORIGINAL_NULLABLE] = metadata.nullable
+                    continue
+                if not metadata.nullable and "anyOf" in prop:
+                    branches = [p for p in prop["anyOf"] if p.get("type") != "null"]
+                    # Keep refs nested so resolve_refs preserves sibling metadata.
+                    if len(branches) == 1 and "$ref" not in branches[0]:
+                        prop.pop("anyOf")
+                        prop.update(branches[0])
+                    else:
+                        prop["anyOf"] = branches
+        return json_schema
+
+
+class ToolSchemaSerializationGenerator(ToolArgsSchemaGenerator):
+    """Retain remote nullability provenance when checkpointing tool schemas."""
+
+    _store_nullability = True
+
+
 def generate_model_description(
     model: type[BaseModel],
     *,
     strip_null_types: bool = True,
+    schema_generator: type[GenerateJsonSchema] = GenerateJsonSchema,
 ) -> ModelDescription:
     """Generate JSON schema description of a Pydantic model.
 
@@ -664,11 +752,14 @@ def generate_model_description(
         strip_null_types: When ``True`` (default), remove ``null`` from
             ``anyOf`` / ``type`` arrays.  Set to ``False`` to allow sending ``null`` for
             optional fields.
+        schema_generator: Generator used to render the model's JSON schema.
 
     Returns:
         A ModelDescription with JSON schema representation of the model.
     """
-    json_schema = model.model_json_schema(ref_template="#/$defs/{model}")
+    json_schema = model.model_json_schema(
+        ref_template="#/$defs/{model}", schema_generator=schema_generator
+    )
 
     json_schema = force_additional_properties_false(json_schema)
     json_schema = strip_unsupported_formats(json_schema)
@@ -1101,6 +1192,11 @@ def _json_schema_to_pydantic_field(
         if "pattern" in json_schema:
             field_params["pattern"] = json_schema["pattern"]
 
+    nullable = _is_nullable_type(type_)
+    original_nullable = json_schema.get(_ORIGINAL_NULLABLE)
+    if isinstance(original_nullable, bool):
+        nullable = original_nullable
+
     # A field with an explicit default is already usable when omitted, so it
     # should not be made nullable unless the schema actually allows ``None``.
     # Only fields that fall back to a ``None`` default need the Optional wrap.
@@ -1110,7 +1206,9 @@ def _json_schema_to_pydantic_field(
     if schema_extra:
         field_params["json_schema_extra"] = schema_extra
 
-    return type_, Field(default, **field_params)
+    field = Field(default, **field_params)
+    field.metadata.append(_SchemaNullability(nullable))
+    return type_, field
 
 
 def _resolve_ref(ref: str, root_schema: dict[str, Any]) -> dict[str, Any]:

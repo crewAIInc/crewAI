@@ -1,8 +1,390 @@
+from copy import deepcopy
 import json
+from typing import Any
 
+from crewai.tools import BaseTool
+from crewai.tools.mcp_native_tool import MCPNativeTool
+from crewai.tools.mcp_tool_wrapper import MCPToolWrapper
 from crewai.tools.structured_tool import CrewStructuredTool
-from pydantic import BaseModel, Field, RootModel
+from crewai.utilities.agent_utils import convert_tools_to_openai_schema
+from crewai.utilities.pydantic_schema_utils import (
+    create_model_from_schema,
+    generate_model_description,
+    strip_null_from_types,
+)
+from jsonschema import Draft202012Validator
+from pydantic import (
+    AliasChoices,
+    AliasGenerator,
+    AliasPath,
+    BaseModel,
+    ConfigDict,
+    Field,
+    RootModel,
+)
 import pytest
+
+
+class TestPromptNullability:
+    @staticmethod
+    def prompt_schema(
+        tool: BaseTool | CrewStructuredTool,
+        valid_args: dict[str, Any],
+        remote_schema: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        arguments = tool.formatted_description.split("Tool Arguments: ", 1)[1]
+        prompt: dict[str, Any] = json.loads(
+            arguments.rsplit("\nTool Description:", 1)[0]
+        )
+        structured = tool.to_structured_tool() if isinstance(tool, BaseTool) else tool
+        # The default renderer is main's prompt path. Only null branches may differ.
+        main_prompt = generate_model_description(tool.args_schema)["json_schema"][
+            "schema"
+        ]
+        assert strip_null_from_types(deepcopy(prompt)) == main_prompt
+        structured._parse_args(valid_args)
+        remote = Draft202012Validator(remote_schema) if remote_schema else None
+        if remote:
+            remote.validate(valid_args)
+
+        def check(schema: dict[str, Any], value: Any, path: list[str | int]) -> None:
+            if path:
+                probe = deepcopy(valid_args)
+                parent: Any = probe
+                for key in path[:-1]:
+                    parent = parent[key]
+                parent[path[-1]] = None
+                if Draft202012Validator(schema).is_valid(None):
+                    structured._parse_args(probe)
+                elif remote:
+                    assert not remote.is_valid(probe), path
+            for name, prop in schema.get("properties", {}).items():
+                check(prop, value[name], [*path, name])
+            if "items" in schema:
+                for index, item in enumerate(value):
+                    check(schema["items"], item, [*path, index])
+
+        check(prompt, valid_args, [])
+        return prompt
+
+    def test_python_optional_matches_native(self) -> None:
+        class LookupArgs(BaseModel):
+            query: str
+            country: str | None = None
+
+        class LookupTool(BaseTool):
+            name: str = "lookup"
+            description: str = "Look up a query."
+            args_schema: type[BaseModel] = LookupArgs
+
+            def _run(self, query: str, country: str | None = None) -> str:
+                return query
+
+        tool = LookupTool()
+        expected = {
+            "query": {"title": "Query", "type": "string"},
+            "country": {
+                "anyOf": [{"type": "string"}, {"type": "null"}],
+                "default": None,
+                "title": "Country",
+            },
+        }
+        native, _, _ = convert_tools_to_openai_schema([tool])
+        assert native[0]["function"]["parameters"]["properties"] == expected
+        structured = tool.to_structured_tool()
+        restored = CrewStructuredTool.model_validate_json(structured.model_dump_json())
+        for candidate in (tool, structured, restored):
+            prompt = self.prompt_schema(candidate, {"query": "test", "country": "US"})
+            assert prompt["properties"] == expected
+            assert prompt["required"] == ["query", "country"]
+
+    @pytest.mark.parametrize("wrapper", [MCPNativeTool, MCPToolWrapper])
+    @pytest.mark.parametrize(
+        ("field_schema", "nullable", "native_nullable", "required"),
+        [
+            pytest.param({"type": "integer"}, False, True, False, id="omittable"),
+            pytest.param(
+                {"type": "integer", "default": 10}, False, False, False, id="default"
+            ),
+            pytest.param(
+                {"type": "integer", "default": None},
+                False,
+                True,
+                False,
+                id="null-default",
+            ),
+            pytest.param(
+                {"type": ["integer", "null"]}, True, True, False, id="nullable-type"
+            ),
+            pytest.param(
+                {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+                True,
+                True,
+                True,
+                id="nullable-anyof-required",
+            ),
+            pytest.param(
+                {"type": "integer", "nullable": True, "default": 10},
+                False,
+                False,
+                False,
+                id="nullable-keyword-default",
+            ),
+            pytest.param(
+                {"type": "integer", "nullable": True},
+                False,
+                False,
+                True,
+                id="nullable-keyword-required",
+            ),
+            pytest.param({"type": "integer"}, False, False, True, id="required"),
+            *[
+                pytest.param(
+                    {"anyOf": [{"type": "integer"}, null_schema]},
+                    True,
+                    True,
+                    required,
+                    id=f"nullable-{kind}-{'required' if required else 'omittable'}",
+                )
+                for kind, null_schema in (
+                    ("const", {"const": None}),
+                    ("enum", {"enum": [None]}),
+                )
+                for required in (True, False)
+            ],
+        ],
+    )
+    def test_remote_field_uses_original_nullability(
+        self,
+        wrapper: type[MCPNativeTool] | type[MCPToolWrapper],
+        field_schema: dict[str, Any],
+        nullable: bool,
+        native_nullable: bool,
+        required: bool,
+    ) -> None:
+        remote_schema = {
+            "type": "object",
+            "properties": {"query": {"type": "string"}, "limit": field_schema},
+            "required": ["query", "limit"] if required else ["query"],
+        }
+        model = create_model_from_schema(remote_schema)
+        kwargs = (
+            {"client_factory": lambda: None}
+            if wrapper is MCPNativeTool
+            else {"mcp_server_params": {"url": "https://example.test/mcp"}}
+        )
+        tool = wrapper(
+            tool_name="lookup",
+            tool_schema={"args_schema": model, "description": "Look up a query."},
+            server_name="remote",
+            **kwargs,
+        )
+        native_property = model.model_json_schema()["properties"]["limit"]
+        assert Draft202012Validator(native_property).is_valid(None) is native_nullable
+
+        structured = tool.to_structured_tool()
+        restored = CrewStructuredTool.model_validate_json(structured.model_dump_json())
+        for candidate in (tool, structured, restored):
+            for _ in range(2):
+                native, _, _ = convert_tools_to_openai_schema([tool])
+                assert (
+                    native[0]["function"]["parameters"]["properties"]["limit"]
+                    == native_property
+                )
+                prompt = self.prompt_schema(
+                    candidate, {"query": "test", "limit": 7}, remote_schema
+                )
+                limit = prompt["properties"]["limit"]
+                assert Draft202012Validator(limit).is_valid(None) is nullable
+                if nullable:
+                    assert {"type": "integer"} in limit["anyOf"]
+                else:
+                    assert "anyOf" not in limit
+                    assert limit["type"] == "integer"
+                assert prompt["properties"]["query"] == {
+                    "title": "Query",
+                    "type": "string",
+                }
+                assert prompt["required"] == ["query", "limit"]
+                assert (
+                    candidate.args_schema.model_json_schema()["properties"]["limit"]
+                    == native_property
+                )
+        assert model.model_json_schema()["properties"]["limit"] == native_property
+
+    def test_nested_remote_fields_keep_distinct_nullability(self) -> None:
+        remote_schema = {
+            "type": "object",
+            "properties": {
+                "filters": {"type": "array", "items": {"$ref": "#/$defs/Filter"}}
+            },
+            "$defs": {
+                "Filter": {
+                    "type": "object",
+                    "properties": {
+                        "limit": {"type": "integer"},
+                        "country": {"type": ["string", "null"]},
+                    },
+                }
+            },
+        }
+        model = create_model_from_schema(remote_schema)
+        tool = MCPNativeTool(
+            client_factory=lambda: None,
+            tool_name="lookup",
+            tool_schema={"args_schema": model, "description": "Look up a query."},
+            server_name="remote",
+        )
+        native_before, _, _ = convert_tools_to_openai_schema([tool])
+        restored = CrewStructuredTool.model_validate_json(
+            tool.to_structured_tool().model_dump_json()
+        )
+        for candidate in (tool, restored):
+            prompt = self.prompt_schema(
+                candidate, {"filters": [{"limit": 7, "country": "US"}]}, remote_schema
+            )
+            filters = prompt["properties"]["filters"]
+            assert "anyOf" not in filters
+            properties = filters["items"]["properties"]
+            assert properties["limit"]["type"] == "integer"
+            assert "anyOf" not in properties["limit"]
+            assert {"type": "null"} in properties["country"]["anyOf"]
+        native_after, _, _ = convert_tools_to_openai_schema([tool])
+        assert native_after == native_before
+
+    @pytest.mark.parametrize("wrapper", [MCPNativeTool, MCPToolWrapper])
+    def test_omittable_remote_object_preserves_metadata(
+        self, wrapper: type[MCPNativeTool] | type[MCPToolWrapper]
+    ) -> None:
+        remote_schema = {
+            "type": "object",
+            "properties": {
+                "filters": {
+                    "type": "object",
+                    "description": "Filter results by country and limit.",
+                    "default": None,
+                    "properties": {
+                        "country": {"type": "string", "description": "Country code."},
+                        "limit": {"type": "integer", "default": 10},
+                    },
+                    "required": ["country"],
+                }
+            },
+        }
+        model = create_model_from_schema(remote_schema)
+        kwargs = (
+            {"client_factory": lambda: None}
+            if wrapper is MCPNativeTool
+            else {"mcp_server_params": {"url": "https://example.test/mcp"}}
+        )
+        tool = wrapper(
+            tool_name="lookup",
+            tool_schema={"args_schema": model, "description": "Look up a query."},
+            server_name="remote",
+            **kwargs,
+        )
+        structured = tool.to_structured_tool()
+        restored = CrewStructuredTool.model_validate_json(structured.model_dump_json())
+        for candidate in (tool, structured, restored):
+            prompt = self.prompt_schema(
+                candidate, {"filters": {"country": "US", "limit": 7}}, remote_schema
+            )
+            filters = prompt["properties"]["filters"]
+            assert (
+                filters["description"]
+                == remote_schema["properties"]["filters"]["description"]
+            )
+            assert filters["default"] is None
+            assert not Draft202012Validator(filters).is_valid(None)
+
+    @pytest.mark.parametrize(
+        "alias_generator",
+        [
+            str.upper,
+            AliasGenerator(validation_alias=str.upper),
+            AliasGenerator(
+                validation_alias=lambda name: AliasChoices(
+                    AliasPath("params", name), name.upper()
+                ),
+                serialization_alias=str.title,
+            ),
+            AliasGenerator(validation_alias=lambda name: AliasPath("params", name)),
+        ],
+        ids=["alias", "validation-alias", "alias-choices", "alias-path"],
+    )
+    def test_remote_aliases_preserve_nullability(self, alias_generator: Any) -> None:
+        model = create_model_from_schema(
+            {"type": "object", "properties": {"limit": {"type": "integer"}}},
+            __config__=ConfigDict(
+                alias_generator=alias_generator, validate_by_name=True
+            ),
+        )
+        tool = CrewStructuredTool(
+            name="lookup", description="Look up a query.", args_schema=model
+        )
+        native = model.model_json_schema()
+        property_name = next(iter(native["properties"]))
+        checkpoint = tool.model_dump_json()
+        restored = CrewStructuredTool.model_validate_json(checkpoint)
+        for candidate in (tool, restored):
+            prompt = self.prompt_schema(candidate, {property_name: 7})
+            assert prompt["properties"][property_name]["type"] == "integer"
+            assert "anyOf" not in prompt["properties"][property_name]
+        assert (
+            json.loads(checkpoint)["args_schema"]["properties"][property_name][
+                "x-crewai-original-nullable"
+            ]
+            is False
+        )
+        assert model.model_json_schema() == native
+
+    def test_old_checkpoint_cannot_recover_original_remote_nullability(self) -> None:
+        """Legacy synthetic Optional is indistinguishable from genuine nullability."""
+        restored = CrewStructuredTool.model_validate_json(
+            json.dumps(
+                {
+                    "name": "lookup",
+                    "description": "Look up a query.",
+                    "args_schema": {
+                        "type": "object",
+                        "properties": {
+                            "limit": {
+                                "anyOf": [{"type": "integer"}, {"type": "null"}],
+                                "default": None,
+                            }
+                        },
+                    },
+                }
+            )
+        )
+        prompt = self.prompt_schema(restored, {"limit": 7})
+        assert prompt["properties"]["limit"]["anyOf"] == [
+            {"type": "integer"},
+            {"type": "null"},
+        ]
+        assert restored._parse_args({"limit": None}) == {"limit": None}
+
+    def test_remote_array_nullability_is_distinct_from_item_nullability(self) -> None:
+        remote_schema = {
+            "type": "object",
+            "properties": {
+                "values": {"type": "array", "items": {"type": ["integer", "null"]}},
+                "anything": {},
+            },
+            "required": ["values", "anything"],
+        }
+        model = create_model_from_schema(remote_schema)
+        tool = CrewStructuredTool(
+            name="lookup", description="Look up values.", args_schema=model
+        )
+        properties = self.prompt_schema(
+            tool, {"values": [7], "anything": "test"}, remote_schema
+        )["properties"]
+        assert properties["anything"] == {"title": "Anything"}
+        values = properties["values"]
+        assert "anyOf" not in values
+        assert values["type"] == "array"
+        assert values["items"]["anyOf"] == [{"type": "integer"}, {"type": "null"}]
 
 
 @pytest.fixture
