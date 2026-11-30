@@ -130,7 +130,7 @@ def mcp_server():
             replayed = True
             return {"type": "http.request", "body": body, "more_body": False}
 
-        await inner(scope, replay, send)
+        return await inner(scope, replay, send)
 
     config = uvicorn.Config(recording_app, host="127.0.0.1", port=0, log_level="error")
     uv_server = uvicorn.Server(config)
