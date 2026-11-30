@@ -530,13 +530,16 @@ def _kickoff_with_a2a(
                     usage_metrics=None,
                     messages=[],
                 )
-            return LiteAgentOutput(
+            output = LiteAgentOutput(
                 raw=agent_response.message,
                 pydantic=None,
                 agent_role=self.role,
                 usage_metrics=result.usage_metrics,
                 messages=result.messages,
             )
+            # The messages keep their tool results, so keep which to withhold.
+            output._withheld_tools = result._withheld_tools
+            return output
 
         return result
     finally:
@@ -655,13 +658,16 @@ async def _akickoff_with_a2a(
                     usage_metrics=None,
                     messages=[],
                 )
-            return LiteAgentOutput(
+            output = LiteAgentOutput(
                 raw=agent_response.message,
                 pydantic=None,
                 agent_role=self.role,
                 usage_metrics=result.usage_metrics,
                 messages=result.messages,
             )
+            # The messages keep their tool results, so keep which to withhold.
+            output._withheld_tools = result._withheld_tools
+            return output
 
         return result
     finally:
