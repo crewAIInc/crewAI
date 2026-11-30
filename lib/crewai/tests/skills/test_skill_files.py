@@ -208,8 +208,35 @@ def test_a_file_over_the_size_cap_is_refused(
     result = loader.run(skill_name="pricing-estimator", file="references/catalog.md")
 
     assert result == (
-        f"File 'references/catalog.md' is {_MAX_FILE_BYTES + 1} bytes, "
-        f"over the {_MAX_FILE_BYTES} byte limit for one file."
+        f"File 'references/catalog.md' is over the {_MAX_FILE_BYTES} "
+        "byte limit for one file."
+    )
+
+
+def test_a_file_that_grows_after_it_is_checked_is_still_capped(
+    loader: LoadSkillTool, skill_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The file is written over the cap, but stat() reports the size it had when
+    # it was checked, as if it grew between the check and the read.
+    big = skill_dir / "references" / "catalog.md"
+    big.write_text("x" * (_MAX_FILE_BYTES + 1), encoding="utf-8")
+    real_stat = Path.stat
+
+    def stat_from_before_it_grew(self: Path, **kwargs: Any) -> os.stat_result:
+        result = real_stat(self, **kwargs)
+        if self.name != "catalog.md":
+            return result
+        fields = list(result)
+        fields[6] = 10  # st_size
+        return os.stat_result(fields)
+
+    monkeypatch.setattr(Path, "stat", stat_from_before_it_grew)
+
+    result = loader.run(skill_name="pricing-estimator", file="references/catalog.md")
+
+    assert result == (
+        f"File 'references/catalog.md' is over the {_MAX_FILE_BYTES} "
+        "byte limit for one file."
     )
 
 

@@ -94,13 +94,14 @@ def _read_skill_file(skill: Skill, label: str, file: str) -> str:
                 f"Skill {label!r} has no file {file!r}. "
                 "Load the skill without `file` to see its files."
             )
-        size = target.stat().st_size
-        if size > _MAX_FILE_BYTES:
+        # Read one byte past the cap instead of trusting a size checked earlier.
+        with target.open("rb") as handle:
+            data = handle.read(_MAX_FILE_BYTES + 1)
+        if len(data) > _MAX_FILE_BYTES:
             return (
-                f"File {file!r} is {size} bytes, over the {_MAX_FILE_BYTES} "
-                "byte limit for one file."
+                f"File {file!r} is over the {_MAX_FILE_BYTES} byte limit for one file."
             )
-        return target.read_text(encoding="utf-8")
+        return data.decode("utf-8")
     # UnicodeDecodeError is a ValueError, so it must come first.
     except UnicodeDecodeError:
         return f"File {file!r} is not UTF-8 text, so it can't be read."
