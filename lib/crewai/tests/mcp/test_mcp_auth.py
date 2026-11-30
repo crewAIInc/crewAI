@@ -4,7 +4,6 @@ from contextvars import ContextVar
 import json
 import threading
 import time
-from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 from mcp.server.fastmcp import Context, FastMCP
@@ -14,10 +13,11 @@ import uvicorn
 
 from crewai import Agent, BaseLLM, Crew, Task
 from crewai.agent.conversation import agent_flow
+from crewai.events.listeners.tracing.utils import safe_serialize_to_dict
+from crewai.events.types.agent_events import AgentExecutionErrorEvent
 from crewai.flow.persistence.sqlite import SQLiteFlowPersistence
 from crewai.mcp import MCPServerHTTP
 from crewai.mcp.tool_resolver import MCPToolResolver
-from crewai.mcp.transports.http import HTTPTransport
 from crewai.tools import current_state
 from crewai.utilities.string_utils import sanitize_tool_name
 
@@ -226,54 +226,54 @@ def test_a_request_the_signer_cannot_sign_never_reaches_the_server(mcp_server):
     assert requests == []
 
 
-@pytest.mark.parametrize("streamable", [True, False])
-@pytest.mark.asyncio
-async def test_http_transport_hands_auth_to_the_mcp_sdk(streamable):
-    auth = ContextVarSigner()
-    context = MagicMock()
-    context.__aenter__ = AsyncMock(return_value=(MagicMock(), MagicMock(), None))
-    context.__aexit__ = AsyncMock(return_value=None)
-
-    with patch(
-        "mcp.client.streamable_http.streamablehttp_client", return_value=context
-    ) as client:
-        transport = HTTPTransport(
-            url="https://mcp.example.com/mcp", streamable=streamable, auth=auth
-        )
-        await transport.connect()
-        await transport.disconnect()
-
-    assert client.call_args.kwargs["auth"] is auth
+@pytest.fixture
+def empty_tool_list_cache(monkeypatch):
+    monkeypatch.setattr("crewai.mcp.client._mcp_schema_cache", {})
 
 
-@pytest.mark.asyncio
-async def test_http_transport_without_auth_sends_none():
-    context = MagicMock()
-    context.__aenter__ = AsyncMock(return_value=(MagicMock(), MagicMock(), None))
-    context.__aexit__ = AsyncMock(return_value=None)
-
-    with patch(
-        "mcp.client.streamable_http.streamablehttp_client", return_value=context
-    ) as client:
-        transport = HTTPTransport(url="https://mcp.example.com/mcp", headers={"X": "1"})
-        await transport.connect()
-        await transport.disconnect()
-
-    assert client.call_args.kwargs["auth"] is None
-    assert client.call_args.kwargs["headers"] == {"X": "1"}
+def resolve_as(resolver, config, name):
+    token = caller.set(name)
+    try:
+        return resolver.resolve([config])
+    finally:
+        caller.reset(token)
 
 
-def test_auth_and_the_shared_tool_list_cache_cannot_be_combined():
-    with pytest.raises(ValueError, match="cache_tools_list can't be used with auth") as exc:
-        MCPServerHTTP(url="https://mcp.example.com/mcp", auth=StateSigner(), cache_tools_list=True)
+def test_a_server_with_auth_lists_its_tools_for_each_caller_even_with_the_cache_on(
+    mcp_server, empty_tool_list_cache
+):
+    url, requests = mcp_server
+    agent = Agent(
+        role="r",
+        goal="g",
+        backstory="b",
+        mcps=[{"url": url, "auth": ContextVarSigner(), "cache_tools_list": True}],
+    )
+    (config,) = agent.mcps
+    resolver = MCPToolResolver(agent=agent, logger=agent._logger)
 
-    assert "keyed by URL alone" in str(exc.value)
-    assert MCPServerHTTP(url="https://mcp.example.com/mcp", cache_tools_list=True)
+    resolve_as(resolver, config, "alice")
+    resolve_as(resolver, config, "bob")
+
+    assert isinstance(config, MCPServerHTTP)
+    assert isinstance(config.auth, ContextVarSigner)
+    assert "tools/list" in rpc_methods(requests, "Bearer alice")
+    assert "tools/list" in rpc_methods(requests, "Bearer bob")
 
 
-def test_auth_must_be_an_httpx_auth():
-    with pytest.raises(ValueError, match="instance of Auth"):
-        MCPServerHTTP(url="https://mcp.example.com/mcp", auth="Bearer static")
+def test_a_server_without_auth_still_serves_its_tool_list_from_the_cache(
+    mcp_server, empty_tool_list_cache
+):
+    url, requests = mcp_server
+    agent = Agent(role="r", goal="g", backstory="b")
+    resolver = MCPToolResolver(agent=agent, logger=agent._logger)
+    config = MCPServerHTTP(url=url, cache_tools_list=True)
+
+    (first,) = resolver.resolve([config])
+    (second,) = resolver.resolve([config])
+
+    assert first.name == second.name
+    assert [m for _, m, _ in requests].count("tools/list") == 1
 
 
 def test_dumps_of_a_config_its_agent_and_crew_leave_the_auth_out():
@@ -299,3 +299,22 @@ def test_dumps_of_a_config_its_agent_and_crew_leave_the_auth_out():
         assert SECRET not in dumped
         assert "StateSigner" not in dumped
     assert agent.mcps[0].auth is config.auth
+
+
+def test_trace_events_and_reprs_leave_the_auth_out_when_the_config_cannot_be_dumped():
+    config = MCPServerHTTP(
+        url="https://mcp.example.com/mcp",
+        auth=StateSigner(),
+        tool_filter=lambda tool: True,
+    )
+    agent = Agent(role="r", goal="g", backstory="b", llm="gpt-4o-mini", mcps=[config])
+    task = Task(description="d", expected_output="o", agent=agent)
+
+    traced = json.dumps(
+        safe_serialize_to_dict(AgentExecutionErrorEvent(agent=agent, task=task, error="boom"))
+    )
+
+    assert "https://mcp.example.com/mcp" in traced
+    assert "StateSigner" not in traced
+    assert "StateSigner" not in repr(config)
+    assert SECRET not in traced + repr(config)

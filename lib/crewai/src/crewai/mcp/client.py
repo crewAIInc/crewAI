@@ -415,6 +415,8 @@ class MCPClient:
             await self.connect()
 
         use_cache = use_cache if use_cache is not None else self.cache_tools_list
+        # The cache is keyed by URL, so a per-request signer's tools must not be shared.
+        use_cache = use_cache and getattr(self.transport, "auth", None) is None
         if use_cache:
             cache_key = self._get_cache_key("tools")
             if cache_key in _mcp_schema_cache:

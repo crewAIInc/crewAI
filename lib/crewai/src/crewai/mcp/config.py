@@ -5,8 +5,7 @@ various transport types, similar to OpenAI's Agents SDK.
 """
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, model_validator
-from typing_extensions import Self
+from pydantic import BaseModel, ConfigDict, Field
 
 from crewai.mcp.filters import ToolFilter
 
@@ -84,6 +83,7 @@ class MCPServerHTTP(BaseModel):
     auth: httpx.Auth | None = Field(
         default=None,
         exclude=True,
+        repr=False,
         description="Optional httpx.Auth run on every HTTP request to the server.",
     )
     tool_filter: ToolFilter | None = Field(
@@ -94,15 +94,6 @@ class MCPServerHTTP(BaseModel):
         default=False,
         description="Whether to cache the tool list for faster subsequent access.",
     )
-
-    @model_validator(mode="after")
-    def _auth_skips_the_shared_cache(self) -> Self:
-        if self.auth is not None and self.cache_tools_list:
-            raise ValueError(
-                "cache_tools_list can't be used with auth: the tool-list cache is "
-                "keyed by URL alone, so one caller's tools would be served to another"
-            )
-        return self
 
 
 class MCPServerSSE(BaseModel):
