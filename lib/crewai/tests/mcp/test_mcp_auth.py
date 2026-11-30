@@ -1,0 +1,301 @@
+"""MCPServerHTTP.auth: an httpx.Auth run on every request to the MCP server."""
+
+from contextvars import ContextVar
+import json
+import threading
+import time
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import httpx
+from mcp.server.fastmcp import Context, FastMCP
+from pydantic import BaseModel
+import pytest
+import uvicorn
+
+from crewai import Agent, BaseLLM, Crew, Task
+from crewai.agent.conversation import agent_flow
+from crewai.flow.persistence.sqlite import SQLiteFlowPersistence
+from crewai.mcp import MCPServerHTTP
+from crewai.mcp.tool_resolver import MCPToolResolver
+from crewai.mcp.transports.http import HTTPTransport
+from crewai.tools import current_state
+from crewai.utilities.string_utils import sanitize_tool_name
+
+
+pytestmark = pytest.mark.block_network(allowed_hosts=[r"^127\.0\.0\.1$"])
+
+SECRET = "signing-secret-that-must-not-leak"
+
+
+class StateSigner(httpx.Auth):
+    """Signs each request for the user in the turn's state, like a customer's signer."""
+
+    def __init__(self, secret: str = SECRET) -> None:
+        self.secret = secret
+
+    def auth_flow(self, request):
+        request.headers["Authorization"] = f"Bearer {current_state().user_id}"
+        yield request
+
+
+caller: ContextVar[str] = ContextVar("caller")
+
+
+class ContextVarSigner(httpx.Auth):
+    def auth_flow(self, request):
+        request.headers["Authorization"] = f"Bearer {caller.get()}"
+        yield request
+
+
+class DeskState(BaseModel):
+    user_id: str | None = None
+
+
+class ScriptedLLM(BaseLLM):
+    def __init__(self, *responses):
+        super().__init__(model="scripted")
+        self.responses = list(responses)
+        self.received = []
+        self.tool_names = []
+
+    def supports_function_calling(self):
+        return True
+
+    def call(self, messages, tools=None, **kwargs):
+        self.received.append(list(messages))
+        self.tool_names.append([t["function"]["name"] for t in tools or []])
+        return self.responses.pop(0)
+
+    async def acall(self, messages, **kwargs):
+        return self.call(messages, **kwargs)
+
+
+def call_tool(name):
+    return [
+        {
+            "id": "call_0",
+            "type": "function",
+            "function": {"name": name, "arguments": "{}"},
+        }
+    ]
+
+
+@pytest.fixture
+def mcp_server():
+    """A real streamable-HTTP MCP server on localhost that records every request."""
+    server = FastMCP("desk", stateless_http=True, json_response=True)
+
+    @server.tool()
+    def whoami(ctx: Context) -> str:
+        """Tell which bearer the request carried."""
+        return f"server saw {ctx.request_context.request.headers['authorization']}"
+
+    inner = server.streamable_http_app()
+    requests: list[tuple[str, str | None, str | None]] = []
+
+    async def recording_app(scope, receive, send):
+        if scope["type"] != "http":
+            return await inner(scope, receive, send)
+        body = b""
+        while True:
+            message = await receive()
+            body += message.get("body", b"")
+            if not message.get("more_body"):
+                break
+        headers = dict(scope["headers"])
+        method = json.loads(body).get("method") if body else None
+        authorization = headers.get(b"authorization")
+        requests.append(
+            (scope["method"], method, authorization and authorization.decode())
+        )
+        replayed = False
+
+        async def replay():
+            nonlocal replayed
+            if replayed:
+                return await receive()
+            replayed = True
+            return {"type": "http.request", "body": body, "more_body": False}
+
+        await inner(scope, replay, send)
+
+    config = uvicorn.Config(recording_app, host="127.0.0.1", port=0, log_level="error")
+    uv_server = uvicorn.Server(config)
+    thread = threading.Thread(target=uv_server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not uv_server.started:
+        assert time.monotonic() < deadline, "MCP test server did not start"
+        time.sleep(0.05)
+    port = uv_server.servers[0].sockets[0].getsockname()[1]
+    try:
+        yield f"http://127.0.0.1:{port}/mcp", requests
+    finally:
+        uv_server.should_exit = True
+        thread.join(timeout=10)
+
+
+@pytest.fixture(autouse=True)
+def no_tracing(monkeypatch):
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+
+
+def rpc_methods(requests, bearer):
+    return {method for _, method, auth in requests if auth == bearer and method}
+
+
+def test_each_turn_signs_its_tool_list_and_tool_call_for_the_user_in_its_state(
+    mcp_server, tmp_path
+):
+    url, requests = mcp_server
+    tool_name = sanitize_tool_name(f"{MCPToolResolver._extract_server_name(url)}_whoami")
+    llm = ScriptedLLM(call_tool(tool_name), "Alice done.", call_tool(tool_name), "Bob done.")
+    flow_class = agent_flow(
+        lambda: Agent(
+            role="Desk assistant",
+            goal="Help the user",
+            backstory="You are concise.",
+            llm=llm,
+            conversational=True,
+            max_retry_limit=0,
+            state=DeskState,
+            external_editable_state=["user_id"],
+            agent_hidden_state=["user_id"],
+            mcps=[MCPServerHTTP(url=url, auth=StateSigner())],
+        ),
+        state=DeskState,
+        external_editable_state=["user_id"],
+    )
+    db = SQLiteFlowPersistence(str(tmp_path / "state.db"))
+
+    first = flow_class(persistence=db).handle_turn(
+        "Who am I?", session_id="alice-chat", state={"user_id": "alice"}
+    )
+    alice_requests = list(requests)
+    second = flow_class(persistence=db).handle_turn(
+        "Who am I?", session_id="bob-chat", state={"user_id": "bob"}
+    )
+    bob_requests = requests[len(alice_requests) :]
+
+    assert (first.raw, second.raw) == ("Alice done.", "Bob done.")
+    assert tool_name in llm.tool_names[0]
+    assert {"tools/list", "tools/call"} <= rpc_methods(alice_requests, "Bearer alice")
+    assert {"tools/list", "tools/call"} <= rpc_methods(bob_requests, "Bearer bob")
+    assert {auth for _, _, auth in alice_requests} == {"Bearer alice"}
+    assert {auth for _, _, auth in bob_requests} == {"Bearer bob"}
+    tool_results = [
+        m["content"] for call in llm.received for m in call if m.get("role") == "tool"
+    ]
+    assert tool_results == ["server saw Bearer alice", "server saw Bearer bob"]
+
+
+@pytest.mark.parametrize("streamable", [True, False])
+def test_auth_reads_the_callers_context_for_listing_and_for_each_call(
+    mcp_server, streamable
+):
+    url, requests = mcp_server
+    agent = Agent(role="r", goal="g", backstory="b")
+    resolver = MCPToolResolver(agent=agent, logger=agent._logger)
+    config = MCPServerHTTP(url=url, streamable=streamable, auth=ContextVarSigner())
+
+    token = caller.set("lister")
+    try:
+        (tool,) = resolver.resolve([config])
+    finally:
+        caller.reset(token)
+    token = caller.set("caller-1")
+    try:
+        result = tool.run()
+    finally:
+        caller.reset(token)
+
+    assert result == "server saw Bearer caller-1"
+    assert "tools/list" in rpc_methods(requests, "Bearer lister")
+    assert "tools/call" in rpc_methods(requests, "Bearer caller-1")
+    assert None not in {auth for _, _, auth in requests}
+
+
+def test_a_request_the_signer_cannot_sign_never_reaches_the_server(mcp_server):
+    url, requests = mcp_server
+    agent = Agent(role="r", goal="g", backstory="b")
+    resolver = MCPToolResolver(agent=agent, logger=agent._logger)
+
+    with pytest.raises(Exception, match="current_state\\(\\) is only available"):
+        resolver.resolve([MCPServerHTTP(url=url, auth=StateSigner())])
+
+    assert requests == []
+
+
+@pytest.mark.parametrize("streamable", [True, False])
+@pytest.mark.asyncio
+async def test_http_transport_hands_auth_to_the_mcp_sdk(streamable):
+    auth = ContextVarSigner()
+    context = MagicMock()
+    context.__aenter__ = AsyncMock(return_value=(MagicMock(), MagicMock(), None))
+    context.__aexit__ = AsyncMock(return_value=None)
+
+    with patch(
+        "mcp.client.streamable_http.streamablehttp_client", return_value=context
+    ) as client:
+        transport = HTTPTransport(
+            url="https://mcp.example.com/mcp", streamable=streamable, auth=auth
+        )
+        await transport.connect()
+        await transport.disconnect()
+
+    assert client.call_args.kwargs["auth"] is auth
+
+
+@pytest.mark.asyncio
+async def test_http_transport_without_auth_sends_none():
+    context = MagicMock()
+    context.__aenter__ = AsyncMock(return_value=(MagicMock(), MagicMock(), None))
+    context.__aexit__ = AsyncMock(return_value=None)
+
+    with patch(
+        "mcp.client.streamable_http.streamablehttp_client", return_value=context
+    ) as client:
+        transport = HTTPTransport(url="https://mcp.example.com/mcp", headers={"X": "1"})
+        await transport.connect()
+        await transport.disconnect()
+
+    assert client.call_args.kwargs["auth"] is None
+    assert client.call_args.kwargs["headers"] == {"X": "1"}
+
+
+def test_auth_and_the_shared_tool_list_cache_cannot_be_combined():
+    with pytest.raises(ValueError, match="cache_tools_list can't be used with auth") as exc:
+        MCPServerHTTP(url="https://mcp.example.com/mcp", auth=StateSigner(), cache_tools_list=True)
+
+    assert "keyed by URL alone" in str(exc.value)
+    assert MCPServerHTTP(url="https://mcp.example.com/mcp", cache_tools_list=True)
+
+
+def test_auth_must_be_an_httpx_auth():
+    with pytest.raises(ValueError, match="instance of Auth"):
+        MCPServerHTTP(url="https://mcp.example.com/mcp", auth="Bearer static")
+
+
+def test_dumps_of_a_config_its_agent_and_crew_leave_the_auth_out():
+    config = MCPServerHTTP(
+        url="https://mcp.example.com/mcp", headers={"X-Team": "a"}, auth=StateSigner()
+    )
+    agent = Agent(role="r", goal="g", backstory="b", llm="gpt-4o-mini", mcps=[config])
+    crew = Crew(agents=[agent], tasks=[Task(description="d", expected_output="o", agent=agent)])
+
+    assert "auth" not in config.model_dump()
+    assert agent.model_dump(mode="json")["mcps"] == [
+        {
+            "url": "https://mcp.example.com/mcp",
+            "headers": {"X-Team": "a"},
+            "streamable": True,
+            "tool_filter": None,
+            "cache_tools_list": False,
+        }
+    ]
+    assert json.loads(config.model_dump_json()) == agent.model_dump(mode="json")["mcps"][0]
+    assert '"url":"https://mcp.example.com/mcp"' in crew.model_dump_json()
+    for dumped in (config.model_dump_json(), agent.model_dump_json(), crew.model_dump_json()):
+        assert SECRET not in dumped
+        assert "StateSigner" not in dumped
+    assert agent.mcps[0].auth is config.auth

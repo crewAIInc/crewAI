@@ -323,6 +323,7 @@ class MCPToolResolver:
                 url=mcp_config.url,
                 headers=mcp_config.headers,
                 streamable=mcp_config.streamable,
+                auth=mcp_config.auth,
             )
             server_name = MCPToolResolver._extract_server_name(mcp_config.url)
         elif isinstance(mcp_config, MCPServerSSE):

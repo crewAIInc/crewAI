@@ -6,6 +6,7 @@ import logging
 import sys
 from typing import Any
 
+import httpx
 from typing_extensions import Self
 
 
@@ -48,6 +49,7 @@ class HTTPTransport(BaseTransport):
         url: str,
         headers: dict[str, str] | None = None,
         streamable: bool = True,
+        auth: httpx.Auth | None = None,
         **kwargs: Any,
     ) -> None:
         """Initialize HTTP transport.
@@ -56,12 +58,14 @@ class HTTPTransport(BaseTransport):
             url: Server URL (e.g., "https://api.example.com/mcp").
             headers: Optional HTTP headers.
             streamable: Whether to use streamable HTTP (default: True).
+            auth: Optional httpx.Auth run on every HTTP request.
             **kwargs: Additional transport options.
         """
         super().__init__(**kwargs)
         self.url = url
         self.headers = headers or {}
         self.streamable = streamable
+        self.auth = auth
         self._transport_context: Any = None
 
     @property
@@ -130,6 +134,7 @@ class HTTPTransport(BaseTransport):
             self.url,
             headers=self.headers if self.headers else None,
             terminate_on_close=True,
+            auth=self.auth,
         )
 
         try:

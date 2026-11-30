@@ -323,6 +323,86 @@ class TestLoadAgent:
         assert not tool_filter({"name": "delete_file"})
         assert not tool_filter({"name": "write_file"})
 
+    @staticmethod
+    def _write_mcp_auth_project(tmp_path: Path, auth: object) -> Path:
+        (tmp_path / "mcp_auth.py").write_text(
+            "import httpx\n"
+            "class Signer(httpx.Auth):\n"
+            "    def auth_flow(self, request):\n"
+            "        yield request\n"
+            "systems = Signer()\n"
+            "not_a_signer = 'Bearer static'\n"
+        )
+        sys.modules.pop("mcp_auth", None)
+        agent_file = tmp_path / "agent.json"
+        agent_file.write_text(
+            json.dumps(
+                {
+                    "role": "MCP User",
+                    "goal": "Use MCP tools",
+                    "backstory": "MCP expert.",
+                    "mcps": [
+                        {
+                            "url": "https://systems.example/mcp",
+                            "auth": auth,
+                            "tool_filter": {
+                                "type": "static",
+                                "allowed_tool_names": ["read_file"],
+                            },
+                        }
+                    ],
+                }
+            )
+        )
+        return agent_file
+
+    def test_load_agent_resolves_mcp_auth_to_the_projects_httpx_auth(
+        self, tmp_path: Path
+    ):
+        from crewai.mcp import MCPServerHTTP
+
+        agent_file = self._write_mcp_auth_project(
+            tmp_path, {"python": "mcp_auth.systems"}
+        )
+
+        agent = load_agent(agent_file, project_root=tmp_path)
+
+        (config,) = agent.mcps
+        assert isinstance(config, MCPServerHTTP)
+        assert type(config.auth).__name__ == "Signer"
+        assert config.auth is sys.modules["mcp_auth"].systems
+        assert config.tool_filter({"name": "read_file"})
+        assert not config.tool_filter({"name": "write_file"})
+
+    def test_load_agent_rejects_mcp_auth_that_is_not_an_httpx_auth(
+        self, tmp_path: Path
+    ):
+        agent_file = self._write_mcp_auth_project(
+            tmp_path, {"python": "mcp_auth.not_a_signer"}
+        )
+
+        with pytest.raises(JSONProjectError) as exc_info:
+            load_agent(agent_file, project_root=tmp_path)
+
+        assert str(exc_info.value).endswith(
+            "mcps[0].auth: 'mcp_auth.not_a_signer' is a str, not an httpx.Auth instance"
+        )
+
+    @pytest.mark.parametrize("load", ["load", "validate"])
+    def test_mcp_auth_must_be_a_python_reference(self, tmp_path: Path, load: str):
+        from crewai.project.json_loader import validate_agent_definition
+
+        agent_file = self._write_mcp_auth_project(tmp_path, "Bearer static")
+
+        with pytest.raises(
+            JSONProjectValidationError,
+            match=r'mcps\[0\]\.auth: Python reference must be an object like \{"python": "module.attribute"\}',
+        ):
+            if load == "load":
+                load_agent(agent_file, project_root=tmp_path)
+            else:
+                validate_agent_definition(agent_file, project_root=tmp_path)
+
     def test_load_agent_rejects_runtime_fields(self, tmp_path: Path):
         agent_def = {
             "id": "00000000-0000-4000-8000-000000000000",

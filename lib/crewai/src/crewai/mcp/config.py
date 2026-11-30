@@ -4,7 +4,9 @@ This module provides Pydantic models for configuring MCP servers with
 various transport types, similar to OpenAI's Agents SDK.
 """
 
-from pydantic import BaseModel, Field
+import httpx
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from typing_extensions import Self
 
 from crewai.mcp.filters import ToolFilter
 
@@ -66,6 +68,8 @@ class MCPServerHTTP(BaseModel):
         ```
     """
 
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
     url: str = Field(
         ..., description="Server URL (e.g., 'https://api.example.com/mcp')."
     )
@@ -77,6 +81,11 @@ class MCPServerHTTP(BaseModel):
         default=True,
         description="Whether to use streamable HTTP transport (default: True).",
     )
+    auth: httpx.Auth | None = Field(
+        default=None,
+        exclude=True,
+        description="Optional httpx.Auth run on every HTTP request to the server.",
+    )
     tool_filter: ToolFilter | None = Field(
         default=None,
         description="Optional tool filter for filtering available tools.",
@@ -85,6 +94,15 @@ class MCPServerHTTP(BaseModel):
         default=False,
         description="Whether to cache the tool list for faster subsequent access.",
     )
+
+    @model_validator(mode="after")
+    def _auth_skips_the_shared_cache(self) -> Self:
+        if self.auth is not None and self.cache_tools_list:
+            raise ValueError(
+                "cache_tools_list can't be used with auth: the tool-list cache is "
+                "keyed by URL alone, so one caller's tools would be served to another"
+            )
+        return self
 
 
 class MCPServerSSE(BaseModel):
