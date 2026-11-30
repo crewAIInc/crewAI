@@ -29,7 +29,6 @@ jobs:
           path: |
             ~/.cache/uv
             ~/.local/share/uv
-            .venv
           key: uv-main-py${{ matrix.python-version }}-${{ hashFiles('uv.lock') }}
           restore-keys: |
             uv-main-py${{ matrix.python-version }}-
@@ -77,6 +76,10 @@ jobs:
           # tests.yml restores the newest one via the restore-keys prefix.
           key: test-durations-py${{ matrix.python-version }}-${{ github.run_id }}
 
+      - name: Prune uv cache
+        if: steps.cache-restore.outputs.cache-hit != 'true'
+        run: uv cache prune --ci
+
       - name: Save uv caches
         if: steps.cache-restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -84,5 +87,4 @@ jobs:
           path: |
             ~/.cache/uv
             ~/.local/share/uv
-            .venv
           key: uv-main-py${{ matrix.python-version }}-${{ hashFiles('uv.lock') }}
