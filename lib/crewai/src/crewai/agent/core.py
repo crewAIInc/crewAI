@@ -21,6 +21,7 @@ from typing import (
     NoReturn,
     cast,
 )
+import uuid
 import warnings
 
 from crewai_core.platform_apps import (
@@ -104,6 +105,11 @@ from crewai.skills.loader import load_skills
 from crewai.skills.models import INSTRUCTIONS, Skill as SkillModel
 from crewai.state.checkpoint_config import CheckpointConfig, apply_checkpoint
 from crewai.telemetry import Telemetry
+from crewai.tools.agent_state import (
+    _ApprovalStandIn,
+    _answered_call,
+    _with_approval_stand_ins,
+)
 from crewai.tools.agent_tools.agent_tools import AgentTools
 from crewai.tools.tool_failure import (
     ToolExecutionFailedError,
@@ -312,6 +318,14 @@ class Agent(BaseAgent):
     external_editable_state: list[str] = Field(
         default_factory=list,
         description="State fields a caller of a chat turn may set.",
+    )
+    tools_requiring_approval: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Tools that run only after a person approves the call, named with or "
+            "without their MCP server prefix. In a conversation turn the agent "
+            "pauses for the approval."
+        ),
     )
     max_execution_time: int | None = Field(
         default=None,
@@ -1434,7 +1448,12 @@ class Agent(BaseAgent):
     ) -> None:
         """Create the AgentExecutor for the agent."""
         configured_tools = tools if tools is not None else self.tools or []
-        raw_tools = self._with_artifact_tool(list(configured_tools), task=task)
+        raw_tools = self._with_artifact_tool(
+            _with_approval_stand_ins(
+                list(configured_tools), self.tools_requiring_approval
+            ),
+            task=task,
+        )
         raw_tools = self._add_skill_loader_tool(raw_tools, task=task)
         parsed_tools = parse_tools(raw_tools)
 
@@ -1821,7 +1840,10 @@ class Agent(BaseAgent):
                     self.tools = []
                 self.tools.extend(mcps)
 
-        raw_tools = with_spreadsheet_tools(list(self.tools or []), spreadsheets)
+        raw_tools = _with_approval_stand_ins(
+            with_spreadsheet_tools(list(self.tools or []), spreadsheets),
+            self.tools_requiring_approval,
+        )
 
         agent_memory = getattr(self, "memory", None)
         if agent_memory is not None:
@@ -2019,6 +2041,7 @@ class Agent(BaseAgent):
                     name=self.role,
                     state=self.state,
                     external_editable_state=self.external_editable_state,
+                    approvals=bool(self.tools_requiring_approval),
                 )()
         return cast("Flow[Any]", self._conversation_flow)
 
@@ -2435,6 +2458,39 @@ class Agent(BaseAgent):
             result, executor, response_format, usage_baseline, kickoff_failures
         )
 
+    @staticmethod
+    def _answered_call_messages(
+        executor: AgentExecutor, call: dict[str, Any], declined: str | None
+    ) -> list[LLMMessage]:
+        """Run an approved call through the loop's own tool call, as the model's call and its result.
+
+        A declined call runs nothing; ``declined`` is its result.
+        """
+        name = sanitize_tool_name(call["tool"])
+        tool_call: dict[str, Any] = {
+            "id": f"call_{uuid.uuid4().hex}",
+            "type": "function",
+            "function": {"name": name, "arguments": json.dumps(call["arguments"])},
+        }
+        result = declined
+        if result is None:
+            executor._setup_native_tools()
+            stand_in = getattr(executor, "_tool_name_mapping", {}).get(name)
+            if isinstance(stand_in, _ApprovalStandIn):
+                # Mapped to the stand-in still, so this call can't write the cache either.
+                executor._available_functions[name] = stand_in.tool.run
+            result = str(executor._execute_single_native_tool_call(tool_call)["result"])
+            executor._setup_native_tools()
+        return [
+            {"role": "assistant", "content": None, "tool_calls": [tool_call]},
+            {
+                "role": "tool",
+                "tool_call_id": tool_call["id"],
+                "name": name,
+                "content": result,
+            },
+        ]
+
     def _process_kickoff_guardrail(
         self,
         output: LiteAgentOutput,
@@ -2589,6 +2645,13 @@ class Agent(BaseAgent):
                     )
                     crewai_event_bus.emit(self, event=started_event)
                     self._kickoff_event_id = started_event.event_id
+
+                if (answered := _answered_call.get()) is not None:
+                    _answered_call.set(None)
+                    inputs["trailing"] = [
+                        *inputs.get("trailing", []),
+                        *self._answered_call_messages(executor, *answered),
+                    ]
 
                 usage_baseline = self._current_usage_summary()
                 output = await self._execute_and_build_output_async(

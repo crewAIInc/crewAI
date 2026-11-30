@@ -377,3 +377,35 @@ Give `state` as a JSON Schema. The three lists take the same field names.
 - With AG-UI the state arrives from the browser. Your server must set identity fields such as `user_id` on every request it forwards, or an end user's browser could send someone else's identity. When a browser calls AMP directly with an AMP user token, no server sets the state, so don't pass identity that way.
 - Hiding has a side effect: the agent can't correct a user's false claim about themselves. Asked by a sales user for "my finance accounts", an agent listed the user's real accounts but called them finance accounts.
 </Warning>
+
+## Tool approval
+
+Experimental. List the tools that may run only after a person approves the call in `tools_requiring_approval`. A name matches a tool with or without its MCP server prefix, so `crm_log_meeting` matches `hubspot_crm_log_meeting`.
+
+```json agent.json
+{
+  "role": "Account assistant",
+  "goal": "Keep the CRM up to date",
+  "backstory": "You are concise.",
+  "conversational": true,
+  "mcps": ["https://mcp.example.com/hubspot"],
+  "tools_requiring_approval": ["crm_log_meeting"]
+}
+```
+
+When the agent calls a listed tool in a conversation turn, nothing runs and the turn pauses for human feedback, like a Flow step with `@human_feedback`. The reviewer sees the call as the reviewed output, for example `{"tool": "crm_log_meeting", "arguments": {"account": "Acme", "notes": "Renewal in May"}}`, with the options `approve` and `reject`. The review can be answered in AMP or in the chat.
+
+| Answer | What happens |
+|---|---|
+| `approve` | The tool runs once with the arguments shown, through the agent's usual tool path, so hooks, tool events and traces see it. The agent gets the result and replies. |
+| `reject`, or no answer | Nothing runs. The agent is told the user declined the call. |
+| Any other text | Nothing runs. The agent is told the user declined the call, with the user's words, and can propose a changed call, which asks again. |
+
+What runs is the call saved with the review, never one sent with a message. A listed tool's results are never cached.
+
+Limits:
+
+- The model must support native tool calling.
+- When the model asks for several tools at once, the calls before the first listed tool run and the rest don't. The model asks again for them after the answer.
+- Two listed tools mean two approvals, one after the other.
+- Outside a conversation turn, as in one-shot `kickoff()` or a Crew, a listed tool never runs: the agent is told it needs approval.

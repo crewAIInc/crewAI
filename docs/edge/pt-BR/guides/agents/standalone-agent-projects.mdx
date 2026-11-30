@@ -377,3 +377,35 @@ Passe `state` como um JSON Schema. As três listas usam os mesmos nomes de campo
 - Com AG-UI, o estado chega do navegador. O seu servidor precisa definir os campos de identidade, como `user_id`, em toda requisição que repassa; caso contrário, o navegador de um usuário final poderia enviar a identidade de outra pessoa. Quando um navegador chama o AMP diretamente com um token de usuário do AMP, nenhum servidor define o estado, então não passe identidade dessa forma.
 - Ocultar tem um efeito colateral: o agente não consegue corrigir uma afirmação falsa do usuário sobre si mesmo. Quando um usuário de vendas pediu "minhas contas de finanças", um agente listou as contas reais do usuário, mas as chamou de contas de finanças.
 </Warning>
+
+## Aprovação de ferramentas
+
+Experimental. Liste em `tools_requiring_approval` as ferramentas que só podem rodar depois que uma pessoa aprova a chamada. Um nome corresponde a uma ferramenta com ou sem o prefixo do seu servidor MCP, então `crm_log_meeting` corresponde a `hubspot_crm_log_meeting`.
+
+```json agent.json
+{
+  "role": "Account assistant",
+  "goal": "Keep the CRM up to date",
+  "backstory": "You are concise.",
+  "conversational": true,
+  "mcps": ["https://mcp.example.com/hubspot"],
+  "tools_requiring_approval": ["crm_log_meeting"]
+}
+```
+
+Quando o agente chama uma ferramenta listada em um turno de conversa, nada roda e o turno pausa para feedback humano, como um passo de Flow com `@human_feedback`. Quem revisa vê a chamada como a saída revisada, por exemplo `{"tool": "crm_log_meeting", "arguments": {"account": "Acme", "notes": "Renewal in May"}}`, com as opções `approve` e `reject`. A revisão pode ser respondida no AMP ou no chat.
+
+| Resposta | O que acontece |
+|---|---|
+| `approve` | A ferramenta roda uma vez com os argumentos mostrados, pelo caminho de ferramentas usual do agente, então hooks, eventos de ferramenta e traces a veem. O agente recebe o resultado e responde. |
+| `reject`, ou nenhuma resposta | Nada roda. O agente é informado de que o usuário recusou a chamada. |
+| Qualquer outro texto | Nada roda. O agente é informado de que o usuário recusou a chamada, com as palavras do usuário, e pode propor uma chamada alterada, que pede aprovação de novo. |
+
+O que roda é a chamada salva com a revisão, nunca uma enviada com uma mensagem. Os resultados de uma ferramenta listada nunca vão para o cache.
+
+Limites:
+
+- O modelo precisa suportar chamada nativa de ferramentas.
+- Quando o modelo pede várias ferramentas de uma vez, as chamadas antes da primeira ferramenta listada rodam e as demais não. O modelo pede as demais de novo depois da resposta.
+- Duas ferramentas listadas significam duas aprovações, uma depois da outra.
+- Fora de um turno de conversa, como em um `kickoff()` avulso ou em uma Crew, uma ferramenta listada nunca roda: o agente é informado de que ela precisa de aprovação.

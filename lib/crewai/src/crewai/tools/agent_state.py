@@ -1,13 +1,26 @@
 from collections.abc import Callable
 from contextvars import ContextVar
+from typing import Any
 
 from pydantic import BaseModel
+
+from crewai.tools.base_tool import BaseTool, _never_cache_function
+from crewai.utilities.string_utils import sanitize_tool_name
 
 
 # Copied into tool threads with the rest of the context, so tools run in parallel
 # or through MCP see the turn's state too.
 _state_reader: ContextVar[Callable[[], BaseModel] | None] = ContextVar(
     "crewai_agent_state_reader", default=None
+)
+# Set by the conversational agent flow for one run of its agent: where a tool
+# that needs approval records the call it was asked for, and the call a person
+# answered (with the tool result to give for a decline), which the run starts with.
+_requested_calls: ContextVar[list[dict[str, Any]] | None] = ContextVar(
+    "crewai_requested_tool_calls", default=None
+)
+_answered_call: ContextVar[tuple[dict[str, Any], str | None] | None] = ContextVar(
+    "crewai_answered_tool_call", default=None
 )
 
 
@@ -28,3 +41,43 @@ def current_state() -> BaseModel:
             "conversational Agent that declares a state"
         )
     return read()
+
+
+class _ApprovalStandIn(BaseTool):
+    """Takes the calls of a tool that needs approval: records them, runs nothing."""
+
+    tool: BaseTool
+
+    def _run(self, **arguments: Any) -> str:
+        requested = _requested_calls.get()
+        if requested is None:
+            return (
+                f"{self.name} needs a person's approval, which only a conversation "
+                "turn can ask for, so it did not run."
+            )
+        requested.append({"tool": self.name, "arguments": arguments})
+        return f"Waiting for the user to approve this call to {self.name}."
+
+
+def _with_approval_stand_ins(tools: list[BaseTool], names: list[str]) -> list[BaseTool]:
+    """The tools, with a stand-in for each one named, with or without its MCP server prefix."""
+    listed = {sanitize_tool_name(name) for name in names}
+    return [
+        _ApprovalStandIn(
+            name=tool.name,
+            description=tool.description,
+            args_schema=tool.args_schema,
+            tool=tool,
+            # Ends the run so the flow can ask; outside a turn the agent is told instead.
+            result_as_answer=_requested_calls.get() is not None,
+            # The loop answers a cached call without running the tool.
+            cache_function=_never_cache_function,
+        )
+        if listed
+        & {
+            sanitize_tool_name(tool.name),
+            sanitize_tool_name(getattr(tool, "original_tool_name", tool.name)),
+        }
+        else tool
+        for tool in tools
+    ]

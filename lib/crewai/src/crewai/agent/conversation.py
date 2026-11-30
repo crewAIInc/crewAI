@@ -21,11 +21,21 @@ from pydantic import (
 )
 
 from crewai.agent.core import Agent
-from crewai.flow import ConversationConfig, ConversationState, Flow, listen, start
+from crewai.flow import (
+    ConversationConfig,
+    ConversationState,
+    Flow,
+    HumanFeedbackResult,
+    human_feedback,
+    listen,
+    or_,
+    router,
+    start,
+)
 from crewai.flow.conversational import message_to_llm_dict
 from crewai.flow.persistence import persist
 from crewai.lite_agent_output import LiteAgentOutput
-from crewai.tools.agent_state import _state_reader
+from crewai.tools.agent_state import _answered_call, _requested_calls, _state_reader
 from crewai.tools.base_tool import BaseTool, Tool, _never_cache_function
 from crewai.utilities.types import LLMMessage
 
@@ -291,11 +301,14 @@ def agent_flow(
     conversational: bool = True,
     state: type[BaseModel] | None = None,
     external_editable_state: Sequence[str] = (),
+    approvals: bool = False,
 ) -> type[Flow[AgentConversationState]]:
     """Build a Flow that calls the Agent loader for each kickoff or chat turn.
 
     A ``state`` model adds its fields to the flow state, saves the state between
     turns and gives each turn's agent the state and the tools that change it.
+    ``approvals`` adds the steps that pause a turn when the agent calls one of
+    its ``tools_requiring_approval`` and run the agent again on the answer.
     """
 
     project_name = name
@@ -305,6 +318,9 @@ def agent_flow(
         _standalone_agent: ClassVar[bool] = True
         _turn_lock: Any = PrivateAttr(default_factory=Lock)
         _bound_session_id: str | None = PrivateAttr(default=None)
+        # The call the last run of the agent asked approval for, and its result.
+        _requested_call: dict[str, Any] | None = PrivateAttr(default=None)
+        _result: LiteAgentOutput | None = PrivateAttr(default=None)
         name: str | None = project_name
         conversational: ClassVar[bool] = conversation_enabled
         conversational_config: ClassVar[ConversationConfig] = ConversationConfig(
@@ -348,6 +364,9 @@ def agent_flow(
 
         @(listen("converse") if conversation_enabled else start())
         async def converse_turn(self) -> LiteAgentOutput:
+            return await self._run_agent()
+
+        async def _run_agent(self) -> LiteAgentOutput:
             # Restored messages carry every unset field as None; keep content,
             # which an assistant tool-call message sends as None.
             messages = [
@@ -382,6 +401,9 @@ def agent_flow(
                 data.append(extra)
             if data:
                 messages = _with_data_message(messages, "\n\n".join(data))
+            requested: list[dict[str, Any]] = []
+            if approvals:
+                _requested_calls.set(requested)
             with self._conversation_streaming_enabled(agent.llm):
                 result = await agent.kickoff_async(
                     messages=messages,
@@ -390,9 +412,61 @@ def agent_flow(
                         baggage.get_baggage("flow_input_files") or None,
                     ),
                 )
-            if conversation_enabled:
+            if approvals:
+                self._requested_call = requested[0] if requested else None
+                self._result = result
+            # A turn waiting for approval replies once the agent has the answer.
+            if conversation_enabled and not requested:
                 self.append_assistant_message(result.raw)
             return result
+
+        if approvals:
+
+            @listen(or_("approve", "reject"))
+            async def continue_turn(
+                self, review: HumanFeedbackResult
+            ) -> LiteAgentOutput:
+                # The call comes from the saved review only, and only the exact
+                # option approves it; other words decline it and reach the agent.
+                answer = review.feedback.strip()
+                declined = None
+                if answer != "approve":
+                    declined = "The user declined this call, so it did not run."
+                    if answer not in ("", "reject"):
+                        declined += f" The user said: {answer}"
+                _answered_call.set((review.output, declined))
+                return await self._run_agent()
+
+            @router(or_(converse_turn, continue_turn))
+            def check_tool_call(self) -> str:
+                return "approval_needed" if self._requested_call else "turn_answered"
+
+            @listen("approval_needed")
+            @human_feedback(
+                message="Approve this tool call?",
+                emit=["approve", "reject"],
+                default_outcome="reject",
+                answer_in_chat=True,
+            )
+            def approve_tool_call(self) -> dict[str, Any] | None:
+                return self._requested_call
+
+            # A flow returns its last step's output, which would be the router's label.
+            @listen("turn_answered")
+            def finish_turn(self) -> LiteAgentOutput | None:
+                return self._result
+
+            async def _finalize_human_feedback(
+                self, *, raw_feedback: str, **kwargs: Any
+            ) -> HumanFeedbackResult:
+                # Anything but an exact option would go to a model to classify,
+                # which can fail; here it declines, keeping the user's words.
+                exact = raw_feedback.strip() in ("", "approve", "reject")
+                result = await super()._finalize_human_feedback(
+                    raw_feedback=raw_feedback if exact else "reject", **kwargs
+                )
+                result.feedback = raw_feedback
+                return result
 
     if state is not None:
         persist()(AgentFlow)
