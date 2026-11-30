@@ -20,6 +20,13 @@ def reset_global_rag_client() -> Generator[None, None, None]:
     clear_rag_config()
 
 
+@pytest.fixture
+def no_llm_configured(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No model or key in the environment: a classifying call cannot succeed."""
+    for name in ("MODEL", "MODEL_NAME", "OPENAI_MODEL_NAME", "OPENAI_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+
+
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     """Skip ``requires_chromadb`` tests when chromadb is not installed."""
     if find_spec("chromadb") is not None:

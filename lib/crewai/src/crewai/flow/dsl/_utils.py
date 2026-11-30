@@ -260,6 +260,7 @@ def _build_human_feedback_definition(
         learn=bool(getattr(config, "learn", False)),
         learn_source=str(getattr(config, "learn_source", "hitl")),
         learn_strict=bool(getattr(config, "learn_strict", False)),
+        answer_in_chat=bool(getattr(config, "answer_in_chat", False)),
     )
 
 
