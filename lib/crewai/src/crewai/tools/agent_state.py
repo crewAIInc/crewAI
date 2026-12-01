@@ -154,6 +154,13 @@ def _calls_before_the_pause(
                 f"You called {call['name']} with {call['arguments']}\n"
                 f"Its result:\n{message['content']}"
             )
+        # A model without native tool calling writes each call and its result as text.
+        elif (
+            message["role"] == "assistant"
+            and isinstance(content := message.get("content"), str)
+            and "\nObservation:" in content
+        ):
+            done.append(content)
     # The last one is the call waiting for review.
     if len(done) < 2:
         return []
