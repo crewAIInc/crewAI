@@ -7,7 +7,7 @@ each of them three HTTP requests, so a single throttled call reached the API
 nine times.
 """
 
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 import httpx
@@ -52,6 +52,35 @@ class _ChunkThenBreak:
             headers={"content-type": "text/event-stream"},
             content=_sse_then_break(),
         )
+
+
+class _AsyncChunkThenBreak:
+    """The async twin: httpx reads a sync iterator eagerly, so the body has to
+    be an AsyncByteStream for the failure to land mid-body rather than at
+    connect time."""
+
+    def __init__(self) -> None:
+        self.requests = 0
+
+    def respond(self, request: httpx.Request) -> httpx.Response:
+        self.requests += 1
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            stream=_AsyncSseThenBreak(),
+        )
+
+
+class _AsyncSseThenBreak(httpx.AsyncByteStream):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        chunk = (
+            b'data: {"id":"chatcmpl-1","object":"chat.completion.chunk",'
+            b'"created":0,"model":"gpt-4o-mini",'
+            b'"choices":[{"index":0,"delta":{"content":"a"},"finish_reason":null}]}\n\n'
+        )
+        yield chunk
+        yield chunk
+        raise httpx.ReadTimeout("the body stopped mid-stream")
 
 
 def _sse_then_break() -> Iterator[bytes]:
@@ -224,6 +253,32 @@ def test_a_streaming_call_still_retries_a_throttle() -> None:
         )
 
     assert counter.count == 3
+
+
+@pytest.mark.asyncio
+async def test_an_async_streaming_call_retries_before_the_body_arrives() -> None:
+    """Nothing was emitted, so the async loop may try again."""
+    counter = _DeadTransport()
+
+    with pytest.raises(Exception):
+        await _make_async_llm(counter, stream=True).acall(
+            messages=[{"role": "user", "content": "hi"}]
+        )
+
+    assert counter.attempts == 3
+
+
+@pytest.mark.asyncio
+async def test_an_async_streaming_call_is_not_replayed_mid_body() -> None:
+    """The stream marker has to reach the loop that awaits it, not just a copy."""
+    counter = _AsyncChunkThenBreak()
+
+    with pytest.raises(Exception):
+        await _make_async_llm(counter, stream=True).acall(
+            messages=[{"role": "user", "content": "hi"}]
+        )
+
+    assert counter.requests == 1
 
 
 def test_the_loop_accepts_an_explicit_budget() -> None:
