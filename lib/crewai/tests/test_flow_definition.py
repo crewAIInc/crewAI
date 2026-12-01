@@ -3,6 +3,7 @@
 from enum import Enum
 import importlib
 import inspect
+import json
 import logging
 from pathlib import Path
 import re
@@ -10,6 +11,7 @@ from typing import Annotated, Literal
 
 import pytest
 from pydantic import BaseModel, ValidationError
+import yaml
 
 import crewai.flow.dsl as flow_dsl
 import crewai.flow.flow_definition as flow_definition
@@ -382,6 +384,28 @@ def test_flow_definition_maps_dsl_to_static_contract():
 
     assert definition.methods["audit"].listen == {"and": ["begin", "process"]}
     assert "diagnostics" not in definition.to_dict()
+
+
+def test_human_feedback_answer_in_chat_round_trips_through_declarations():
+    class ChatReviewFlow(Flow):
+        @start()
+        @human_feedback(message="Approve?", emit=["approved"], answer_in_chat=True)
+        def review(self):
+            return "draft"
+
+        @listen(review)
+        @human_feedback(message="Any notes?")
+        def notes(self):
+            return "notes"
+
+    data = ChatReviewFlow.flow_definition().to_dict()
+
+    assert data["methods"]["review"]["human_feedback"]["answer_in_chat"] is True
+    assert data["methods"]["notes"]["human_feedback"]["answer_in_chat"] is False
+    for contents in (json.dumps(data), yaml.safe_dump(data)):
+        loaded = flow_definition.FlowDefinition.from_declaration(contents=contents)
+        assert loaded.methods["review"].human_feedback.answer_in_chat is True
+        assert loaded.methods["notes"].human_feedback.answer_in_chat is False
 
 
 def test_flow_definition_excludes_conversational_builtins_for_regular_flows():

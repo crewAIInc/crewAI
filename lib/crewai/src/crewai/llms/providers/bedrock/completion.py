@@ -2086,7 +2086,21 @@ class BedrockCompletion(BaseLLM):
                 },
             )
 
-        return converse_messages, system_message
+        # Converse requires roles to alternate; a user message can follow tool
+        # results or another user message (an agent's per-turn data message).
+        merged: list[LLMMessage] = []
+        for message in converse_messages:
+            if merged and merged[-1]["role"] == message["role"]:
+                merged[-1] = {
+                    "role": message["role"],
+                    "content": [
+                        *cast("list[dict[str, Any]]", merged[-1]["content"]),
+                        *cast("list[dict[str, Any]]", message["content"]),
+                    ],
+                }
+            else:
+                merged.append(message)
+        return merged, system_message
 
     @staticmethod
     def _messages_contain_tool_content(messages: list[LLMMessage]) -> bool:
