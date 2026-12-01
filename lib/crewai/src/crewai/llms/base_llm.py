@@ -7,7 +7,7 @@ in CrewAI, including common functionality for native SDK implementations.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 import contextvars
 from datetime import datetime
@@ -15,7 +15,7 @@ from functools import wraps
 import json
 import logging
 import re
-from typing import TYPE_CHECKING, Any, Final, Literal, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal, cast
 import uuid
 
 from pydantic import (
@@ -44,7 +44,12 @@ from crewai.events.types.tool_usage_events import (
     ToolUsageFinishedEvent,
     ToolUsageStartedEvent,
 )
-from crewai.llms.retry import arun_with_rate_limit_retry, run_with_rate_limit_retry
+from crewai.llms.retry import (
+    _LLM_RATE_LIMIT_MAX_ATTEMPTS,
+    arun_with_rate_limit_retry,
+    is_transient_error,
+    run_with_rate_limit_retry,
+)
 from crewai.types.streaming import StreamSession
 from crewai.types.usage_metrics import UsageMetrics
 from crewai.utilities.pydantic_schema_utils import serialize_model_class
@@ -249,6 +254,30 @@ class BaseLLM(BaseModel, ABC):
         cls._wrap_call_method("call")
         cls._wrap_call_method("acall")
 
+    @staticmethod
+    def _rate_limit_attempts(instance: BaseLLM) -> int:
+        """Attempts allowed for one call, honouring a provider retry count.
+
+        Providers that expose ``max_retries`` pass that budget to this loop and
+        configure the SDK client they drive to stop retrying, so one call never
+        multiplies both layers.
+        """
+        retries = getattr(instance, "max_retries", None)
+        if isinstance(retries, int) and retries >= 0:
+            return retries + 1
+        return _LLM_RATE_LIMIT_MAX_ATTEMPTS
+
+    def _retry_predicate(self) -> Callable[[BaseException], bool] | None:
+        """Return the extra errors this provider wants the loop to retry.
+
+        Only providers that build their SDK client without retries opt in.
+        The loop itself refuses to retry once a response body is being read, so
+        this predicate does not have to care whether the call streams.
+        """
+        if not getattr(type(self), "sdk_retries_disabled", False):
+            return None
+        return is_transient_error
+
     @classmethod
     def _wrap_call_method(cls, method_name: str) -> None:
         """Install one retry wrapper around a subclass-defined public call method."""
@@ -261,7 +290,9 @@ class BaseLLM(BaseModel, ABC):
             @wraps(method)
             def wrapped_call(instance: BaseLLM, *args: Any, **kwargs: Any) -> Any:
                 return run_with_rate_limit_retry(
-                    lambda: method(instance, *args, **kwargs)
+                    lambda: method(instance, *args, **kwargs),
+                    max_attempts=BaseLLM._rate_limit_attempts(instance),
+                    retryable=instance._retry_predicate(),
                 )
 
             wrapped_call._crewai_rate_limit_wrapped = True  # type: ignore[attr-defined]
@@ -275,7 +306,9 @@ class BaseLLM(BaseModel, ABC):
                 instance: BaseLLM, *args: Any, **kwargs: Any
             ) -> Any:
                 return await arun_with_rate_limit_retry(
-                    lambda: method(instance, *args, **kwargs)
+                    lambda: method(instance, *args, **kwargs),
+                    max_attempts=BaseLLM._rate_limit_attempts(instance),
+                    retryable=instance._retry_predicate(),
                 )
 
             wrapped_acall._crewai_rate_limit_wrapped = True  # type: ignore[attr-defined]
@@ -283,6 +316,11 @@ class BaseLLM(BaseModel, ABC):
             return
 
         raise ValueError(f"Unsupported LLM call method: {method_name}")
+
+    # Set by providers whose SDK client is built without retries. The shared
+    # loop then also covers the transport and 5xx failures that client would
+    # have retried, so a single budget does not reduce resilience.
+    sdk_retries_disabled: ClassVar[bool] = False
 
     llm_type: str = "base"
     model: str
