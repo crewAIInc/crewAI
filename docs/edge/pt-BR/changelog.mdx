@@ -4,6 +4,70 @@ description: "Atualizações de produto, melhorias e correções do CrewAI"
 icon: "clock"
 mode: "wide"
 ---
+<Update label="30 nov 2026">
+  ## v1.15.47
+
+  [Ver release no GitHub](https://github.com/crewAIInc/crewAI/releases/tag/1.15.47)
+
+  ## O que Mudou
+
+  ### Documentação
+  - Atualizar snapshot e changelog para v1.15.46
+
+  ### Outras Mudanças
+  - Atualizar catálogo de modelos litellm para v1.15.47
+
+  ## Contribuidores
+
+  @joaomdmoura
+
+</Update>
+
+<Update label="30 nov 2026">
+  ## v1.15.46
+
+  [Ver release no GitHub](https://github.com/crewAIInc/crewAI/releases/tag/1.15.46)
+
+  ## O que Mudou
+
+  ### Recursos
+  - Adicionar a ferramenta de decisão Jev Choice
+  - Criar uma conta temporária quando o deploy ou avaliações precisam de login
+  - Responder ao feedback humano no chat e pular a classificação para opções exatas
+  - Dar aos agentes conversacionais um estado tipado
+  - Permitir que os chamadores do chat definam campos de estado listados
+  - Registrar como o login salvo é renovado ou finalizado
+  - Avaliar sem a pergunta de compartilhamento quando logado
+  - Explicar por que o login abre um navegador e registrar como termina
+  - Manter o login do crewai conectado com um token de atualização
+  - Adicionar Flow.install_persistence para backends de ligação tardia
+  - Oferecer login do crewai quando uma avaliação do crewai desconectada precisa de uma conta
+  - Nomear o método de fluxo no ArtifactCreatedEvent
+
+  ### Correções de Bugs
+  - Parar de modificar os cabeçalhos do chamador e registrar api_key
+  - Registrar uma recusa de rastreamento apenas quando uma pessoa foi questionada
+  - Ler as chaves de uso do Bedrock Converse em UsageMetrics.from_provider_dict
+  - Relatar erros da API da lista de deploy em vez de não haver equipes
+  - Sair com código diferente de zero quando uma resposta da API é rejeitada
+  - Enviar configurações de seed e penalty na configuração da solicitação
+  - Respeitar timeout e max_retries no provedor nativo
+  - Ler DB2_CONNECTION_STRING quando connection_string é omitido
+  - Aceitar a api_key documentada no BraveSearchTool
+  - Sair com código 1 quando um comando da ferramenta crewai falha
+  - Recusar arquivos ocultos em save_artifact
+  - Ocultar campos de artefato quando a seção de habilidades de artefatos é pulada
+  - Manter as colunas de resultado na ordem do esquema
+
+  ### Documentação
+  - Anexar com URL, vincular pessoas com share_url
+
+  ## Contribuidores
+
+  @Kiko0301, @PresetyX, @Rosman-Carino, @Vidit-Ostwal, @abhishekacharya200, @alexmarchenko-crewai, @gabemilani, @joaomdmoura, @lucasgomide, @yihongkun
+
+</Update>
+
 <Update label="23 nov 2026">
   ## v1.15.45
 
