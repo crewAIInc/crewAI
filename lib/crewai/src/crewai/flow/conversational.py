@@ -9,6 +9,7 @@ directly.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, TypeVar, cast
@@ -244,39 +245,55 @@ def _turn_tool_messages(
     ``withheld`` holds the ids of tool calls whose results are replaced with a
     placeholder.
     Only native tool calls are kept: their ids pair each call with its result,
-    which providers require. A call left without a result is dropped with it.
+    which providers require. A call message is kept with the results right
+    after it only when each of its calls has exactly one result and no other
+    call, in this kickoff or the history, has the same id.
     """
     from crewai.llms.cache import CACHE_BREAKPOINT_KEY
 
+    exchanges: list[list[LLMMessage]] = []
+    for message in output:
+        if message.get("tool_calls"):
+            exchanges.append([message])
+        elif message.get("role") == "tool" and exchanges and exchanges[-1]:
+            exchanges[-1].append(message)
+        else:
+            # A result that doesn't follow its call message answers nothing.
+            exchanges.append([])
     known = {call_id for message in history for call_id in _tool_call_ids(message)}
-    new = [
-        message
-        for message in output
-        if (ids := _tool_call_ids(message)) and not known.issuperset(ids)
-    ]
-    answered = {m.get("tool_call_id") for m in new if m.get("role") == "tool"}
-    called = {
+    calls = Counter(
         call_id
-        for message in new
-        if message.get("role") != "tool"
-        and answered.issuperset(_tool_call_ids(message))
-        for call_id in _tool_call_ids(message)
-    }
+        for exchange in exchanges
+        if exchange
+        for call_id in _tool_call_ids(exchange[0])
+    )
     kept: list[LLMMessage] = []
-    for message in new:
-        if not called.issuperset(_tool_call_ids(message)):
+    for exchange in exchanges:
+        if not exchange:
             continue
-        stored = cast(
-            LLMMessage,
-            {
-                key: value
-                for key, value in message.items()
-                if key not in ("raw_tool_call_parts", CACHE_BREAKPOINT_KEY)
-            },
-        )
-        if message.get("role") == "tool" and message.get("tool_call_id") in withheld:
-            stored["content"] = _WITHHELD_RESULT
-        kept.append(stored)
+        call, *results = exchange
+        ids = _tool_call_ids(call)
+        if (
+            len(ids) != len(call.get("tool_calls") or [])
+            or Counter(ids) != Counter(m.get("tool_call_id") for m in results)
+            or any(calls[call_id] > 1 or call_id in known for call_id in ids)
+        ):
+            continue
+        for message in exchange:
+            stored = cast(
+                LLMMessage,
+                {
+                    key: value
+                    for key, value in message.items()
+                    if key not in ("raw_tool_call_parts", CACHE_BREAKPOINT_KEY)
+                },
+            )
+            if (
+                message.get("role") == "tool"
+                and message.get("tool_call_id") in withheld
+            ):
+                stored["content"] = _WITHHELD_RESULT
+            kept.append(stored)
     return kept
 
 

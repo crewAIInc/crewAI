@@ -617,6 +617,33 @@ def test_a_tool_call_without_its_result_is_not_kept():
     assert _turn_tool_messages(output, [], []) == output[3:]
 
 
+def test_calls_sharing_an_id_are_not_kept():
+    from crewai.flow.conversational import _turn_tool_messages
+
+    output = [
+        {"role": "user", "content": "Go"},
+        {"role": "assistant", "content": None, "tool_calls": tool_call("a")},
+        {"role": "assistant", "content": None, "tool_calls": tool_call("a")},
+        {"role": "tool", "content": "A", "tool_call_id": "a", "name": "lookup_account"},
+        {"role": "assistant", "content": None, "tool_calls": tool_call("b")},
+        {"role": "tool", "content": "B", "tool_call_id": "b", "name": "lookup_account"},
+    ]
+
+    assert _turn_tool_messages(output, [], []) == output[4:]
+
+
+def test_a_new_call_reusing_an_earlier_turns_id_is_not_kept():
+    from crewai.flow.conversational import _turn_tool_messages
+
+    earlier = [
+        {"role": "assistant", "content": None, "tool_calls": tool_call("a")},
+        {"role": "tool", "content": "A", "tool_call_id": "a", "name": "lookup_account"},
+    ]
+    output = [*earlier, {"role": "user", "content": "Again"}, *deepcopy(earlier)]
+
+    assert _turn_tool_messages(output, earlier, []) == []
+
+
 def support_flow(agent):
     from crewai.flow import ConversationState, Flow, listen
 

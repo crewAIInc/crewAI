@@ -1,4 +1,5 @@
 from copy import copy, deepcopy
+from itertools import count
 import json
 import re
 import threading
@@ -57,14 +58,18 @@ class ScriptedLLM(BaseLLM):
         return self.call(messages, **kwargs)
 
 
+_call_ids = count()
+
+
 def calls(*specs):
+    # Providers give every call its own id.
     return [
         {
-            "id": f"call_{index}",
+            "id": f"call_{next(_call_ids)}",
             "type": "function",
             "function": {"name": name, "arguments": json.dumps(args)},
         }
-        for index, (name, args) in enumerate(specs)
+        for name, args in specs
     ]
 
 
