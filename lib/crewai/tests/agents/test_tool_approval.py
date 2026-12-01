@@ -245,6 +245,8 @@ def test_the_resumed_turn_saves_only_the_users_message_and_the_reply(db):
         ("user", "Log my meeting with Acme"),
         ("assistant", "Logged your Acme meeting."),
     ]
+    # What the agent was told of the call, its result included, ends with the turn.
+    assert db.load_state("s1")["answered_tool_calls"] == []
 
 
 def test_the_approved_call_fires_tool_events_and_never_writes_the_cache(db):

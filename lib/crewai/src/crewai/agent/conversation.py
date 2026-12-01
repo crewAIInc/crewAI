@@ -484,6 +484,8 @@ def agent_flow(
             # A flow returns its last step's output, which would be the router's label.
             @listen("turn_answered")
             def finish_turn(self) -> LiteAgentOutput | None:
+                # Only the turn's later runs need it; don't keep tool results on disk.
+                self.state.answered_tool_calls = []
                 return self._result
 
             async def _finalize_human_feedback(
