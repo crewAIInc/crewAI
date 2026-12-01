@@ -1398,6 +1398,8 @@ def _mcp_python_ref_errors(value: Any, source: str | Path) -> list[str]:
     for index, config in enumerate(value):
         if not isinstance(config, dict):
             continue
+        if "auth" in config:
+            errors.extend(_python_ref_errors(config["auth"], f"{source}[{index}].auth"))
         tool_filter = config.get("tool_filter")
         if _is_python_ref(tool_filter):
             errors.extend(
@@ -1694,10 +1696,22 @@ def _resolve_mcp_config_python_refs(
     source: str | Path,
     project_root: Path | None,
 ) -> dict[str, Any]:
+    normalized = dict(config)
+    if "auth" in config:
+        import httpx
+
+        auth = _resolve_python_ref(
+            config["auth"], f"{source}.auth", expected="any", project_root=project_root
+        )
+        if not isinstance(auth, httpx.Auth):
+            raise JSONProjectError(
+                f"{source}.auth: '{config['auth'][PYTHON_REF_KEY]}' is a "
+                f"{type(auth).__name__}, not an httpx.Auth instance"
+            )
+        normalized["auth"] = auth
     tool_filter = config.get("tool_filter")
     if tool_filter is None:
-        return config
-    normalized = dict(config)
+        return normalized
     if _is_python_ref(tool_filter):
         normalized["tool_filter"] = _resolve_python_ref(
             tool_filter,

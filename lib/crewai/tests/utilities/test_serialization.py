@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, List
@@ -5,7 +6,7 @@ import uuid
 
 import pytest
 from crewai.utilities.serialization import to_serializable, to_string
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class Address(BaseModel):
@@ -24,6 +25,12 @@ class Person(BaseModel):
 
 class Container(BaseModel):
     payload: BaseModel | None = None
+
+
+class Hook(BaseModel):
+    name: str
+    callback: Callable[[], None]
+    secret: str = Field(exclude=True)
 
 
 @dataclass
@@ -218,3 +225,15 @@ def test_exclude_keys():
         "birthday": "1994-01-01",
         "skills": ["Python", "Testing"],
     }
+
+
+def test_a_model_that_cannot_be_dumped_still_leaves_out_its_excluded_fields():
+    def callback() -> None:
+        pass
+
+    result = to_serializable(Hook(name="h", callback=callback, secret="s3cret"))
+
+    assert result["name"] == "h"
+    assert "callback" in result["callback"]
+    assert "secret" not in result
+    assert "s3cret" not in str(result)
