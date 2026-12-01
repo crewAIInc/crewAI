@@ -213,6 +213,18 @@ def test_valid_final_answer_parsing():
     assert result.output == "The temperature is 100 degrees"
 
 
+def test_final_answer_parsing_keeps_answer_that_mentions_final_answer():
+    answer = (
+        "The ReAct prompt ends each run with a line like:\n"
+        "Final Answer: <your answer>\n"
+        "so the parser can find the result."
+    )
+    text = f"Thought: I can explain the format\nFinal Answer: {answer}"
+    result = parser.parse(text)
+    assert isinstance(result, AgentFinish)
+    assert result.output == answer
+
+
 def test_missing_action_error():
     text = "Thought: Let's find the temperature\nAction Input: what is the temperature in SF?"
     with pytest.raises(OutputParserException) as exc_info:
