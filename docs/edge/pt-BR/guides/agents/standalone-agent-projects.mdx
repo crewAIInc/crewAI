@@ -380,7 +380,7 @@ Passe `state` como um JSON Schema. As três listas usam os mesmos nomes de campo
 
 ## Aprovação de ferramentas
 
-Experimental. Liste em `tools_requiring_approval` as ferramentas que só podem rodar depois que uma pessoa aprova a chamada. Um nome corresponde a uma ferramenta com ou sem o prefixo do seu servidor MCP, então `crm_log_meeting` corresponde a `mcp_example_com_hubspot_crm_log_meeting`, o nome que o crewAI dá a essa ferramenta do servidor abaixo.
+Experimental. Liste em `tools_requiring_approval` as ferramentas que só podem rodar depois que a pessoa na conversa aprova a chamada. Um nome corresponde a uma ferramenta com ou sem o prefixo do seu servidor MCP, então `crm_log_meeting` corresponde a `mcp_example_com_hubspot_crm_log_meeting`, o nome que o crewAI dá a essa ferramenta do servidor abaixo.
 
 ```json agent.json
 {
@@ -393,7 +393,11 @@ Experimental. Liste em `tools_requiring_approval` as ferramentas que só podem r
 }
 ```
 
-Quando o agente chama uma ferramenta listada em um turno de conversa, nada roda e o turno pausa para feedback humano, como um passo de Flow com `@human_feedback`. Quem revisa vê a chamada como a saída revisada, pelo nome completo da ferramenta, por exemplo `{"tool": "mcp_example_com_hubspot_crm_log_meeting", "arguments": {"account": "Acme", "notes": "Renewal in May"}}`, com as opções `approve` e `reject`. A revisão pode ser respondida no AMP ou no chat.
+Quando o agente chama uma ferramenta listada em um turno de conversa, nada roda e o turno pausa até que a pessoa na conversa confirme ou recuse a chamada. Ela vê a chamada pelo nome completo da ferramenta, por exemplo `{"tool": "mcp_example_com_hubspot_crm_log_meeting", "arguments": {"account": "Acme", "notes": "Renewal in May"}}`, com as opções `approve` e `reject`, e responde no chat. Fora do AMP, o turno retorna um `HumanFeedbackPending` e o seu app passa a resposta da pessoa para `resume()`, como em qualquer flow pausado.
+
+<Note>
+Uma confirmação de ferramenta não é uma revisão human-in-the-loop: só a pessoa na conversa a responde. Ela nunca vai para um provider de `@human_feedback`, então no CrewAI AMP não cria revisão na fila de revisões, não envia e-mail e nenhuma regra de aprovadores se aplica. No AMP ela funciona apenas para managed agents.
+</Note>
 
 | Resposta | O que acontece |
 |---|---|
@@ -403,12 +407,12 @@ Quando o agente chama uma ferramenta listada em um turno de conversa, nada roda 
 
 O agente recebe o desfecho como dados, em uma mensagem delimitada `<application_data>` depois da mensagem do usuário: a chamada e, em seguida, o resultado ou o aviso de que o usuário a recusou. As palavras com que o usuário respondeu vêm depois, como uma mensagem do próprio usuário. Até o fim do turno, cada nova execução do agente recebe essas mensagens para cada chamada respondida no turno. Elas não são salvas na conversa.
 
-O que roda é a chamada salva com a revisão, nunca uma enviada com uma mensagem. Os resultados de uma ferramenta listada nunca vão para o cache. Enquanto uma chamada espera revisão, uma nova mensagem na mesma conversa gera um erro: responda à revisão primeiro.
+O que roda é a chamada salva com a pausa, nunca uma enviada com uma mensagem. Os resultados de uma ferramenta listada nunca vão para o cache. Enquanto uma chamada espera resposta, uma nova mensagem na mesma conversa gera um erro: responda à chamada primeiro.
 
 Limites:
 
-- Quando o modelo pede várias ferramentas de uma vez, as chamadas antes da primeira ferramenta listada rodam e as demais não. As chamadas que rodaram antes da pausa, nesse lote ou antes na mesma execução, chegam à próxima execução do agente como dados, então ele não as faz de novo. Ninguém as revisa e um reject não as desfaz, então liste toda ferramenta que altera algo.
-- Uma chamada com mais de 16.000 caracteres em JSON nunca vai para revisão: o agente é informado de que precisa encurtá-la, então quem revisa sempre vê a chamada inteira.
+- Quando o modelo pede várias ferramentas de uma vez, as chamadas antes da primeira ferramenta listada rodam e as demais não. As chamadas que rodaram antes da pausa, nesse lote ou antes na mesma execução, chegam à próxima execução do agente como dados, então ele não as faz de novo. Ninguém as confirma e um reject não as desfaz, então liste toda ferramenta que altera algo.
+- Uma chamada com mais de 16.000 caracteres em JSON nunca vai para confirmação: o agente é informado de que precisa encurtá-la, então a pessoa sempre vê a chamada inteira.
 - Duas ferramentas listadas significam duas aprovações, uma depois da outra.
 - O resultado de uma chamada aprovada chega inteiro ao agente, mesmo um tão grande que, de outra forma, o agente o leria em partes a partir de um arquivo.
-- Fora de um turno de conversa, como em um `kickoff()` avulso, em uma Crew ou em um agente que uma das ferramentas do agente executa, uma ferramenta listada nunca roda: o agente é informado de que ela precisa de aprovação.
+- Fora de um turno de conversa, como em um `kickoff()` avulso, em um passo de agente em um Flow comum, em uma Crew ou em um agente que uma das ferramentas do agente executa, uma ferramenta listada nunca roda: o agente é informado de que ela precisa de aprovação.

@@ -6,6 +6,7 @@ from datetime import date
 from enum import Enum
 import json
 from typing import Any
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 import pytest
@@ -14,7 +15,7 @@ from crewai import LLM, Agent, BaseLLM, Task
 from crewai.agent.conversation import agent_flow
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.types.tool_usage_events import ToolUsageFinishedEvent
-from crewai.flow import Flow, flow_config
+from crewai.flow import Flow, flow_config, human_feedback, start
 from crewai.flow.async_feedback import HumanFeedbackPending
 from crewai.flow.persistence.sqlite import SQLiteFlowPersistence
 from crewai.hooks import (
@@ -99,17 +100,22 @@ ACME = {"account": "Acme", "notes": "Renewal in May"}
 REVIEWED = {"tool": "crm_log_meeting", "arguments": ACME}
 
 
-class PausingProvider:
-    """Like AMP: every review pauses the flow until someone answers."""
+class RecordingProvider:
+    """Like AMP's review provider: records each request, then pauses the flow."""
+
+    def __init__(self) -> None:
+        self.requested: list[str] = []
 
     def request_feedback(self, context: Any, flow: Any) -> str:
+        self.requested.append(context.method_name)
         raise HumanFeedbackPending(context=context)
 
 
 @pytest.fixture(autouse=True)
-def reviews_pause(monkeypatch):
+def plain_crewai(monkeypatch):
+    # No review provider, as in plain crewAI: a tool confirmation pauses on its own.
     monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
-    monkeypatch.setattr(flow_config, "_hitl_provider", PausingProvider())
+    monkeypatch.setattr(flow_config, "_hitl_provider", None)
 
 
 @pytest.fixture
@@ -287,21 +293,55 @@ def test_a_before_tool_call_hook_can_block_the_approved_call(db):
     )
 
 
-def test_a_review_answered_at_once_continues_the_same_run(db, monkeypatch):
-    class AnsweringProvider:
-        def request_feedback(self, context: Any, flow: Any) -> str:
-            return "approve"
+# A chat confirmation, not a review
 
-    monkeypatch.setattr(flow_config, "_hitl_provider", AnsweringProvider())
+
+def test_each_pause_carries_its_own_chat_confirmation_id(db):
+    tool, llm, agent = paused_on_a_logged_meeting(
+        calls(("crm_log_meeting", {**ACME, "notes": "Second"})), "Done."
+    )
+    flow = approval_flow(agent, db)
+
+    first = flow.handle_turn("Log two meetings", session_id="s1")
+    second = answer(flow, db, "approve")
+
+    assert isinstance(first, HumanFeedbackPending)
+    assert isinstance(second, HumanFeedbackPending)
+    ids = [first.callback_info["chat_confirmation_id"], second.callback_info["chat_confirmation_id"]]
+    assert [str(UUID(i)) for i in ids] == ids
+    assert ids[0] != ids[1]
+
+
+def test_a_configured_review_provider_is_never_asked_to_confirm_a_tool_call(db, monkeypatch):
+    reviews = RecordingProvider()
+    monkeypatch.setattr(flow_config, "_hitl_provider", reviews)
     tool, llm, agent = paused_on_a_logged_meeting("Logged.")
     flow = approval_flow(agent, db)
 
-    assert flow.handle_turn("Log my meeting with Acme", session_id="s1").raw == "Logged."
+    pending = flow.handle_turn("Log my meeting with Acme", session_id="s1")
+
+    assert isinstance(pending, HumanFeedbackPending)
+    assert "chat_confirmation_id" in pending.callback_info
+    assert answer(flow, db, "approve").raw == "Logged."
     assert tool.runs == [ACME]
-    assert [(m.role, m.content) for m in flow.state.messages] == [
-        ("user", "Log my meeting with Acme"),
-        ("assistant", "Logged."),
-    ]
+    assert reviews.requested == []
+
+
+def test_a_human_feedback_step_elsewhere_still_goes_to_the_configured_provider(db, monkeypatch):
+    reviews = RecordingProvider()
+    monkeypatch.setattr(flow_config, "_hitl_provider", reviews)
+
+    class ReviewFlow(Flow):
+        @start()
+        @human_feedback(message="Review this draft", emit=["approve", "reject"])
+        def draft(self) -> str:
+            return "Draft"
+
+    pending = ReviewFlow(persistence=db).kickoff()
+
+    assert isinstance(pending, HumanFeedbackPending)
+    assert reviews.requested == ["draft"]
+    assert "chat_confirmation_id" not in pending.callback_info
 
 
 def test_reject_runs_nothing_and_tells_the_agent_the_user_declined(db):
@@ -674,18 +714,6 @@ def test_arguments_that_are_not_json_are_reviewed_as_json_and_run_as_typed(db):
     assert saved.to_dict()["method_output"] == {"tool": "crm_log_meeting", "arguments": DATED}
 
     assert answer(flow, db, "approve").raw == "Logged your call."
-    assert tool.runs == [{"account": "Acme", "kind": Kind.CALL, "on": date(2026, 5, 4)}]
-
-
-def test_arguments_that_are_not_json_run_when_the_review_is_answered_at_once(db, monkeypatch):
-    class AnsweringProvider:
-        def request_feedback(self, context: Any, flow: Any) -> str:
-            return "approve"
-
-    monkeypatch.setattr(flow_config, "_hitl_provider", AnsweringProvider())
-    tool, flow = paused_on_a_dated_meeting(db)
-
-    assert flow.handle_turn("Log my call with Acme", session_id="s1").raw == "Logged your call."
     assert tool.runs == [{"account": "Acme", "kind": Kind.CALL, "on": date(2026, 5, 4)}]
 
 

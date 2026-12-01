@@ -7,7 +7,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 import json
 from threading import Lock
-from typing import Any, ClassVar, Literal, cast
+from typing import Any, ClassVar, Literal, NoReturn, cast
+from uuid import uuid4
 
 from opentelemetry import baggage
 from pydantic import (
@@ -24,7 +25,9 @@ from crewai.flow import (
     ConversationConfig,
     ConversationState,
     Flow,
+    HumanFeedbackPending,
     HumanFeedbackResult,
+    PendingFeedbackContext,
     human_feedback,
     listen,
     or_,
@@ -58,6 +61,20 @@ class AgentConversationState(ConversationState):
                 raise ValueError("messages must be a non-empty string or message list")
             return [{"role": "user", "content": value}]
         return value
+
+
+class _ChatConfirmation:
+    """Pauses the turn for the person in the conversation to answer.
+
+    A tool confirmation is not a human-in-the-loop review, so it never goes to
+    a configured review provider (on AMP, a review queue that emails approvers).
+    """
+
+    def request_feedback(self, context: PendingFeedbackContext, flow: Any) -> NoReturn:
+        # The AMP runner answers a pause carrying this key in chat.
+        raise HumanFeedbackPending(
+            context=context, callback_info={"chat_confirmation_id": str(uuid4())}
+        )
 
 
 class _StatePatch(BaseModel):
@@ -476,6 +493,7 @@ def agent_flow(
                 message="Approve this tool call?",
                 emit=["approve", "reject"],
                 default_outcome="reject",
+                provider=_ChatConfirmation(),
                 answer_in_chat=True,
             )
             def approve_tool_call(self) -> dict[str, Any] | None:
