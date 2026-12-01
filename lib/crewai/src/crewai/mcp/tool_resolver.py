@@ -11,6 +11,7 @@ into a standalone MCPToolResolver. It handles three flavours of MCP reference:
 from __future__ import annotations
 
 import asyncio
+import inspect
 import contextvars
 import logging
 import sys
@@ -435,11 +436,25 @@ class MCPToolResolver:
                                 server_name=server_name,
                                 run_context=None,
                             )
-                            if mcp_config.tool_filter(context, tool):  # type: ignore[call-arg, arg-type]
-                                filtered_tools.append(tool)
+                            result = mcp_config.tool_filter(context, tool)  # type: ignore[call-arg, arg-type]
+                                if inspect.isawaitable(result):
+                                    result.close()
+                                    raise TypeError(
+                                        "MCP tool_filter must be a synchronous callable that returns a bool; "
+                                        "async filters are not supported."
+                                    )
+                                if result:
+                                    filtered_tools.append(tool)
                         except (TypeError, AttributeError):
-                            if mcp_config.tool_filter(tool):  # type: ignore[call-arg, arg-type]
-                                filtered_tools.append(tool)
+                            result = mcp_config.tool_filter(tool)  # type: ignore[call-arg, arg-type]
+                                if inspect.isawaitable(result):
+                                    result.close()
+                                    raise TypeError(
+                                        "MCP tool_filter must be a synchronous callable that returns a bool; "
+                                        "async filters are not supported."
+                                    )
+                                if result:
+                                    filtered_tools.append(tool)
                     else:
                         filtered_tools.append(tool)
                 tools_list = filtered_tools
