@@ -202,6 +202,40 @@ class TestSnowflakeRequests:
         assert "result 2" in messages[-1]["content"]
         assert all("tool_calls" not in message for message in messages)
 
+    def test_claude_model_summarizes_content_part_tool_results_as_text(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        _snowflake_env(monkeypatch)
+        llm = SnowflakeCompletion(model="claude-sonnet-4-5")
+
+        messages = llm._format_messages(
+            [
+                {"role": "user", "content": "Use the tool."},
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "call_1",
+                            "type": "function",
+                            "function": {"name": "search", "arguments": "{}"},
+                        }
+                    ],
+                },
+                {
+                    "role": "tool",
+                    "tool_call_id": "call_1",
+                    "name": "search",
+                    "content": [{"type": "text", "text": "result 1"}],
+                },
+            ]
+        )
+
+        assert messages[-1] == {
+            "role": "user",
+            "content": "Tool results from previous tool calls:\n- search: result 1",
+        }
+
     def test_claude_model_removes_dangling_tool_call_without_result(
         self, monkeypatch: pytest.MonkeyPatch
     ):
