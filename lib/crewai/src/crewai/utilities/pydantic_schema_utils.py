@@ -970,19 +970,25 @@ def _build_model_from_schema(  # type: ignore[no-any-unimported]
     if schema_id != original_id:
         in_progress[schema_id] = effective_name
 
-    field_definitions = {
-        name: _json_schema_to_pydantic_field(
+    properties = json_schema.get("properties", {}) or {}
+    field_definitions: dict[str, Any] = {}
+    for name, prop in properties.items():
+        field_name = _field_name_for_property(name, properties, field_definitions)
+        field_definitions[field_name] = _json_schema_to_pydantic_field(
             name,
             prop,
             json_schema.get("required", []),
             effective_root,
             enrich_descriptions=enrich_descriptions,
             in_progress=in_progress,
+            alias=name if field_name != name else None,
         )
-        for name, prop in (json_schema.get("properties", {}) or {}).items()
-    }
 
     effective_config = __config__ or ConfigDict(extra="forbid")
+    if field_definitions.keys() != properties.keys():
+        # Aliased fields validate, dump and appear in the JSON schema under the
+        # property name the schema declared.
+        effective_config = {**effective_config, "serialize_by_alias": True}
 
     model = create_model_base(
         effective_name,
@@ -999,6 +1005,25 @@ def _build_model_from_schema(  # type: ignore[no-any-unimported]
     return model
 
 
+def _field_name_for_property(
+    name: str, properties: dict[str, Any], taken: dict[str, Any]
+) -> str:
+    """Return a field name Pydantic accepts for the JSON schema property ``name``.
+
+    Pydantic refuses field names with a leading underscore, which schemas use
+    for keys such as ``_id`` or ``_source``. Such a property gets a field name
+    without the underscores and keeps ``name`` as its alias.
+    """
+    if not name.startswith("_"):
+        return name
+    candidate = name.lstrip("_") or "field"
+    while (
+        candidate in properties or candidate in taken or hasattr(BaseModel, candidate)
+    ):
+        candidate += "_"
+    return candidate
+
+
 def _json_schema_to_pydantic_field(
     name: str,
     json_schema: dict[str, Any],
@@ -1007,6 +1032,7 @@ def _json_schema_to_pydantic_field(
     *,
     enrich_descriptions: bool = False,
     in_progress: dict[int, Any] | None = None,
+    alias: str | None = None,
 ) -> Any:
     """Convert a JSON schema property to a Pydantic field definition.
 
@@ -1016,6 +1042,8 @@ def _json_schema_to_pydantic_field(
         required: List of required field names.
         root_schema: The root schema for resolving $ref.
         enrich_descriptions: When True, embed constraints in the description.
+        alias: Property name to validate and serialize the field under, when
+            it differs from the field name.
 
     Returns:
         A tuple of (type, Field) for use with create_model.
@@ -1031,6 +1059,8 @@ def _json_schema_to_pydantic_field(
 
     field_params: dict[str, Any] = {}
     schema_extra: dict[str, Any] = {}
+    if alias is not None:
+        field_params["alias"] = alias
 
     if enrich_descriptions:
         rich_desc = build_rich_field_description(json_schema)
