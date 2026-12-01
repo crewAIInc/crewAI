@@ -104,6 +104,11 @@ from crewai.skills.loader import load_skills
 from crewai.skills.models import INSTRUCTIONS, Skill as SkillModel
 from crewai.state.checkpoint_config import CheckpointConfig, apply_checkpoint
 from crewai.telemetry import Telemetry
+from crewai.tools.agent_state import (
+    _answered_call_messages,
+    _approval_run_of,
+    _with_approval_stand_ins,
+)
 from crewai.tools.agent_tools.agent_tools import AgentTools
 from crewai.tools.tool_failure import (
     ToolExecutionFailedError,
@@ -312,6 +317,14 @@ class Agent(BaseAgent):
     external_editable_state: list[str] = Field(
         default_factory=list,
         description="State fields a caller of a chat turn may set.",
+    )
+    tools_requiring_approval: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Tools that run only after a person approves the call, named with or "
+            "without their MCP server prefix. In a conversation turn the agent "
+            "pauses for the approval."
+        ),
     )
     max_execution_time: int | None = Field(
         default=None,
@@ -1435,7 +1448,9 @@ class Agent(BaseAgent):
         """Create the AgentExecutor for the agent."""
         configured_tools = tools if tools is not None else self.tools or []
         raw_tools = self._with_artifact_tool(list(configured_tools), task=task)
-        raw_tools = self._add_skill_loader_tool(raw_tools, task=task)
+        raw_tools = _with_approval_stand_ins(
+            self, self._add_skill_loader_tool(raw_tools, task=task)
+        )
         parsed_tools = parse_tools(raw_tools)
 
         prompt, stop_words, rpm_limit_fn = self._build_execution_prompt(raw_tools)
@@ -1833,7 +1848,9 @@ class Agent(BaseAgent):
             )
 
         raw_tools = self._with_artifact_tool(raw_tools)
-        raw_tools = self._add_skill_loader_tool(raw_tools)
+        raw_tools = _with_approval_stand_ins(
+            self, self._add_skill_loader_tool(raw_tools)
+        )
         parsed_tools = parse_tools(raw_tools)
 
         agent_info = {
@@ -2017,6 +2034,7 @@ class Agent(BaseAgent):
                     name=self.role,
                     state=self.state,
                     external_editable_state=self.external_editable_state,
+                    approvals=bool(self.tools_requiring_approval),
                 )()
         return cast("Flow[Any]", self._conversation_flow)
 
@@ -2215,7 +2233,9 @@ class Agent(BaseAgent):
         response_format: type[Any] | None,
         usage_baseline: UsageMetrics | None,
     ) -> LiteAgentOutput:
-        if self.guardrail is None:
+        run = _approval_run_of(self)
+        # A run stopped for an approval has no answer to check yet.
+        if self.guardrail is None or (run is not None and run.requested):
             return output
         return self._process_kickoff_guardrail(
             output=output,
@@ -2587,6 +2607,20 @@ class Agent(BaseAgent):
                     )
                     crewai_event_bus.emit(self, event=started_event)
                     self._kickoff_event_id = started_event.event_id
+
+                run = _approval_run_of(self)
+                if run is not None and (answered := run.answered) is not None:
+                    # Used up, so the same agent started again in this run
+                    # doesn't run the call twice.
+                    run.answered = None
+                    # Off the loop, like the loop's own tool calls: a tool may
+                    # run a coroutine with asyncio.run, as MCP tools do.
+                    run.told.extend(
+                        await asyncio.to_thread(
+                            _answered_call_messages, executor, *answered
+                        )
+                    )
+                    inputs["trailing"] = [*inputs.get("trailing", []), *run.told]
 
                 usage_baseline = self._current_usage_summary()
                 output = await self._execute_and_build_output_async(
