@@ -255,6 +255,33 @@ def test_a_reused_agent_offers_each_kickoff_only_the_tools_its_caller_listed(
     assert not agent.tools
 
 
+def test_a_cached_agent_calls_a_server_with_auth_again_for_each_caller(mcp_server):
+    url, requests = mcp_server
+    tool_name = sanitize_tool_name(f"{MCPToolResolver._extract_server_name(url)}_whoami")
+    llm = ScriptedLLM(call_tool(tool_name), "Alice done.", call_tool(tool_name), "Bob done.")
+    agent = Agent(
+        role="r",
+        goal="g",
+        backstory="b",
+        llm=llm,
+        cache=True,
+        mcps=[MCPServerHTTP(url=url, auth=ContextVarSigner())],
+    )
+
+    for name in ("alice", "bob"):
+        token = caller.set(name)
+        try:
+            agent.kickoff("Who am I?")
+        finally:
+            caller.reset(token)
+
+    tool_results = [
+        m["content"] for call in llm.received for m in call if m.get("role") == "tool"
+    ]
+    assert tool_results == ["server saw Bearer alice", "server saw Bearer bob"]
+    assert "tools/call" in rpc_methods(requests, "Bearer bob")
+
+
 def test_a_request_the_signer_cannot_sign_never_reaches_the_server(mcp_server):
     url, requests = mcp_server
     agent = Agent(role="r", goal="g", backstory="b")

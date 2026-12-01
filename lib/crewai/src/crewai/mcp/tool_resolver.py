@@ -351,7 +351,7 @@ class MCPToolResolver:
         there is one; the tool name is derived from the URL and cannot be
         traced back to it.
         """
-        from crewai.tools.base_tool import BaseTool
+        from crewai.tools.base_tool import BaseTool, _never_cache_function
         from crewai.tools.mcp_native_tool import MCPNativeTool
 
         discovery_transport, server_name = self._create_transport(mcp_config)
@@ -485,6 +485,9 @@ class MCPToolResolver:
                         original_tool_name=original_tool_name,
                         server_reference=server_reference,
                     )
+                    if getattr(mcp_config, "auth", None) is not None:
+                        # A signed result belongs to its caller, like a signed tool list.
+                        native_tool.cache_function = _never_cache_function
                     tools.append(native_tool)
                 except Exception as e:
                     self._logger.log("error", f"Failed to create native MCP tool: {e}")
