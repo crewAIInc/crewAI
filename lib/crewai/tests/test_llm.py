@@ -520,6 +520,19 @@ def test_rate_limits_are_not_treated_as_context_window_errors(
     assert completion.call_count == 3
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Error code: 400 - {'type': 'error', 'error': {'type': 'invalid_request_error', "
+        "'message': 'prompt is too long: 208310 tokens > 200000 maximum'}}",
+        "400 INVALID_ARGUMENT. The input token count (1200000) exceeds the maximum "
+        "number of tokens allowed (1048576).",
+    ],
+)
+def test_provider_context_limit_messages_are_detected(message: str) -> None:
+    assert is_context_length_exceeded(RuntimeError(message))
+
+
 @pytest.fixture
 def anthropic_llm():
     """Fixture providing an Anthropic LLM instance."""
