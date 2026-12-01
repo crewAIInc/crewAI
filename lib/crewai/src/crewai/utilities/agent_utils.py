@@ -1297,13 +1297,13 @@ def _ensure_tool_call_id(holder: Any, current: Any) -> str:
     if current:
         return current  # type: ignore[no-any-return]
     call_id = generate_tool_call_id()
-    try:
+    # Stamping is best effort: a frozen or read-only call still gets a valid
+    # unique ID, it just is not reused if the same call is read again.
+    with contextlib.suppress(AttributeError, TypeError, ValueError):
         if isinstance(holder, dict):
             holder["id"] = call_id
         else:
             holder.id = call_id
-    except (AttributeError, TypeError, ValueError):
-        pass
     return call_id
 
 
