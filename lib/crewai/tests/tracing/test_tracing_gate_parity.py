@@ -6,6 +6,7 @@ from pathlib import Path
 
 from crewai.events.listeners.tracing.utils import should_enable_tracing
 from crewai_core import user_data
+from crewai_core.eval_handshake import awaiting_evaluation
 import pytest
 
 
@@ -58,3 +59,40 @@ def test_env_false_turns_tracing_off_despite_consent(
 
     assert user_data.is_tracing_enabled() is False
     assert should_enable_tracing() is False
+
+
+@pytest.mark.usefixtures("isolated_user_data")
+def test_eval_run_is_traced_without_consent(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """`crewai eval`'s run is traced by design, so status must report it on.
+
+    The runtime gate enables tracing for a run the eval handshake marks as
+    awaited; the status helper only looked at the environment and consent, and
+    reported tracing off for exactly the run the evaluation reads.
+    """
+    monkeypatch.setattr(
+        "crewai_core.eval_handshake.awaiting_dir",
+        lambda: tmp_path / "eval-awaiting",
+    )
+    monkeypatch.delenv("CREWAI_TRACING_ENABLED", raising=False)
+
+    with awaiting_evaluation():
+        assert should_enable_tracing() is True
+        assert user_data.is_tracing_enabled() is True
+
+
+@pytest.mark.usefixtures("isolated_user_data")
+def test_eval_run_respects_an_explicit_off(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An explicit false is a real answer, and the handshake does not override it."""
+    monkeypatch.setattr(
+        "crewai_core.eval_handshake.awaiting_dir",
+        lambda: tmp_path / "eval-awaiting",
+    )
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+
+    with awaiting_evaluation():
+        assert should_enable_tracing() is False
+        assert user_data.is_tracing_enabled() is False
