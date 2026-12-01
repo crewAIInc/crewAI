@@ -719,15 +719,22 @@ def test_arguments_that_are_not_json_are_reviewed_as_json_and_run_as_typed(db):
 
 def test_a_call_too_long_to_review_is_not_recorded_and_the_agent_is_told_to_shorten_it(db):
     padded = {"account": "Acme", "notes": "x" * 16_000}
-    tool, llm, agent = paused_on_a_logged_meeting()
-    llm.responses = [calls(("crm_log_meeting", padded)), calls(("crm_log_meeting", ACME))]
+    lookup = LookUp()
+    tool, llm, agent = paused_on_a_logged_meeting(tools=[lookup])
+    llm.responses = [
+        calls(("crm_log_meeting", padded), ("crm_look_up", {"account": "Acme"})),
+        calls(("crm_log_meeting", ACME)),
+    ]
     flow = approval_flow(agent, db)
 
     assert isinstance(flow.handle_turn("Log my meeting with Acme", session_id="s1"), HumanFeedbackPending)
     assert tool.runs == []
+    # A call that isn't recorded doesn't stop the batch, as the docs say.
+    assert lookup.runs == ["Acme"]
     assert tool_messages(llm) == [
         "Error executing tool: This call is too long for a person to review. "
-        "Keep it under 16000 characters and call crm_log_meeting again."
+        "Keep it under 16000 characters and call crm_log_meeting again.",
+        "Acme is a customer",
     ]
     _, saved = db.load_pending_feedback("s1")
     assert saved.method_output == REVIEWED

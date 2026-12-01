@@ -412,7 +412,7 @@ What runs is the call saved with the pause, never one sent with a message. A lis
 Limits:
 
 - When the model asks for several tools at once, the calls before the first listed tool run and the rest don't. Calls that ran before the pause, in that batch or earlier in the run, reach the agent's next run as data, so it doesn't make them again. Nobody confirms them and a reject doesn't undo them, so list every tool that changes something.
-- A call longer than 16,000 characters as JSON is never put up for confirmation: the agent is told to shorten it, so the person always sees the whole call.
+- A call longer than 16,000 characters as JSON is never put up for confirmation: the agent is told to shorten it, so the person always sees the whole call. Such a call doesn't stop the batch: the model's other calls after it in the same response run.
 - Two listed tools mean two approvals, one after the other.
 - An approved call's result reaches the agent whole, even one so large that the agent would otherwise read it in parts from a file.
 - Outside a conversation turn, as in one-shot `kickoff()`, an agent step in a regular Flow, a Crew, or an agent that one of the agent's tools runs, a listed tool never runs: the agent is told it needs approval.

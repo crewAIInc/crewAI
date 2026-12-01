@@ -412,7 +412,7 @@ O que roda é a chamada salva com a pausa, nunca uma enviada com uma mensagem. O
 Limites:
 
 - Quando o modelo pede várias ferramentas de uma vez, as chamadas antes da primeira ferramenta listada rodam e as demais não. As chamadas que rodaram antes da pausa, nesse lote ou antes na mesma execução, chegam à próxima execução do agente como dados, então ele não as faz de novo. Ninguém as confirma e um reject não as desfaz, então liste toda ferramenta que altera algo.
-- Uma chamada com mais de 16.000 caracteres em JSON nunca vai para confirmação: o agente é informado de que precisa encurtá-la, então a pessoa sempre vê a chamada inteira.
+- Uma chamada com mais de 16.000 caracteres em JSON nunca vai para confirmação: o agente é informado de que precisa encurtá-la, então a pessoa sempre vê a chamada inteira. Uma chamada assim não interrompe o lote: as outras chamadas do modelo depois dela na mesma resposta são executadas.
 - Duas ferramentas listadas significam duas aprovações, uma depois da outra.
 - O resultado de uma chamada aprovada chega inteiro ao agente, mesmo um tão grande que, de outra forma, o agente o leria em partes a partir de um arquivo.
 - Fora de um turno de conversa, como em um `kickoff()` avulso, em um passo de agente em um Flow comum, em uma Crew ou em um agente que uma das ferramentas do agente executa, uma ferramenta listada nunca roda: o agente é informado de que ela precisa de aprovação.
