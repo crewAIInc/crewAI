@@ -306,6 +306,29 @@ def resolve_as(resolver, config, name):
         caller.reset(token)
 
 
+def test_callers_with_different_header_credentials_never_share_a_cached_tool_list(
+    mcp_server, empty_tool_list_cache
+):
+    url, requests = mcp_server
+    agent = Agent(role="r", goal="g", backstory="b")
+    resolver = MCPToolResolver(agent=agent, logger=agent._logger)
+
+    for name in ("alice", "bob", "alice"):
+        resolver.resolve(
+            [
+                MCPServerHTTP(
+                    url=url,
+                    headers={"Authorization": f"Bearer {name}"},
+                    cache_tools_list=True,
+                )
+            ]
+        )
+
+    listings = [auth for _, method, auth in requests if method == "tools/list"]
+    # Bob gets his own list, and Alice's second run reuses hers.
+    assert listings == ["Bearer alice", "Bearer bob"]
+
+
 def test_a_server_with_auth_lists_its_tools_for_each_caller_even_with_the_cache_on(
     mcp_server, empty_tool_list_cache
 ):

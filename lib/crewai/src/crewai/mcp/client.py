@@ -4,6 +4,8 @@ import asyncio
 from collections.abc import Callable, Coroutine
 from contextlib import AsyncExitStack
 from datetime import datetime
+import hashlib
+import json
 import logging
 import sys
 import time
@@ -771,17 +773,24 @@ class MCPClient:
         Returns:
             Cache key string.
         """
-        # Use transport type and URL/command as cache key
+        # Keyed by credentials too: a server can list different tools per caller.
         if isinstance(self.transport, StdioTransport):
             key = f"stdio:{self.transport.command}:{':'.join(self.transport.args)}"
+            credentials = self.transport.env
         elif isinstance(self.transport, HTTPTransport):
             key = f"http:{self.transport.url}"
+            credentials = self.transport.headers
         elif isinstance(self.transport, SSETransport):
             key = f"sse:{self.transport.url}"
+            credentials = self.transport.headers
         else:
             key = f"{self.transport.transport_type}:unknown"
+            credentials = {}
+        fingerprint = hashlib.sha256(
+            json.dumps(sorted(credentials.items())).encode()
+        ).hexdigest()
 
-        return f"mcp:{key}:{resource_type}"
+        return f"mcp:{key}:{fingerprint}:{resource_type}"
 
     async def __aenter__(self) -> Self:
         """Async context manager entry."""
