@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
 from typing import TYPE_CHECKING, Any, Literal
 
 from crewai_core.printer import PRINTER
@@ -240,8 +239,8 @@ def run_after_tool_call_hooks(
     A hook that raises any other exception is swallowed (fail-open) unless
     ``on_error="abort"`` -- or the context's crew sets
     ``tool_hook_fail_closed=True`` -- in which case the tool result is
-    withheld: a short error string is returned instead, so the agent
-    never sees output that no hook validated.
+    withheld: the caller receives a generic error message without hook
+    exception details.
     """
     resolved = _resolve_hook_on_error(context, on_error)
     try:
@@ -252,12 +251,9 @@ def run_after_tool_call_hooks(
             verbose=_hook_verbose(context),
             on_error=resolved,
         )
-    except HookAborted as aborted:
+    except HookAborted:
         if resolved == "abort":
-            return (
-                "Tool result withheld: an after_tool_call hook failed "
-                f"({aborted.reason})."
-            )
+            return "Tool result withheld: an after_tool_call hook failed."
         raise
     return context.tool_result
 

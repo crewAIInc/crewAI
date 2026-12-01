@@ -16,7 +16,7 @@ import pytest
 
 from crewai.agent import Agent
 from crewai.crew import Crew
-from crewai.hooks.dispatch import InterceptionPoint, clear
+from crewai.hooks.dispatch import HookAborted, InterceptionPoint, clear
 from crewai.hooks.tool_hooks import (
     ToolCallHookContext,
     register_after_tool_call_hook,
@@ -85,19 +85,27 @@ def test_after_hook_error_fail_open_by_default():
         raise RuntimeError("boom")
 
     register_after_tool_call_hook(boom)
-    assert run_after_tool_call_hooks(_context(tool_result="real result")) == "real result"
+    result = run_after_tool_call_hooks(_context(tool_result="real result"))
+    assert result == "real result"
 
 
-def test_after_hook_error_fail_closed_withholds_result():
-    def boom(context):
-        raise RuntimeError("boom")
+def test_after_hook_error_fail_closed_withholds_result() -> None:
+    def boom(context: ToolCallHookContext) -> None:
+        raise RuntimeError("example hook failure")
 
     register_after_tool_call_hook(boom)
     crew = SimpleNamespace(tool_hook_fail_closed=True)
     result = run_after_tool_call_hooks(_context(crew=crew, tool_result="real result"))
-    assert result is not None
-    assert result.startswith("Tool result withheld")
-    assert "real result" not in result
+    assert result == "Tool result withheld: an after_tool_call hook failed."
+
+
+def test_after_hook_explicit_abort_preserves_reason_by_default() -> None:
+    def abort(context: ToolCallHookContext) -> None:
+        raise HookAborted("blocked by policy")
+
+    register_after_tool_call_hook(abort)
+    with pytest.raises(HookAborted, match="blocked by policy"):
+        run_after_tool_call_hooks(_context(tool_result="real result"))
 
 
 def test_tool_call_id_visible_to_hook():
