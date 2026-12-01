@@ -88,16 +88,11 @@ class Printer:
             return
         if isinstance(content, str):
             content = [ColoredText(content, color)]
-        print(
-            "".join(
-                f"{_COLOR_CODES[c.color] if c.color else ''}{c.text}{RESET}"
-                for c in content
-            ),
-            sep=sep,
-            end=end,
-            file=file,
-            flush=flush,
-        )
+        parts = [
+            f"{_COLOR_CODES[c.color] if c.color else ''}{c.text}{RESET}"
+            for c in content
+        ]
+        print(*parts, sep=sep, end=end, file=file, flush=flush)
 
 
 PRINTER: Printer = Printer()
