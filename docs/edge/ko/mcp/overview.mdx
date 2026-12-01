@@ -316,6 +316,38 @@ CrewAI와의 MCP 통합에 대한 전체 데모와 예제를 보려면 이 저�
   CrewAI MCP 데모
 </Card>
 
+## 요청별 인증
+
+`MCPServerHTTP`의 `headers`는 고정되어 있습니다. 대화 중인 사용자를 위한 짧은 수명의 토큰처럼 요청마다 자체 자격 증명이 필요하다면, `MCPServerHTTP`에 `auth`를 지정하세요. `auth`는 표준 [`httpx.Auth`](https://www.python-httpx.org/advanced/authentication/) 객체입니다. 서버로 가는 HTTP 요청마다 한 번씩 실행되며, 도구 목록 요청과 모든 도구 호출에 적용됩니다. [state가 있는 대화형 Agent](/edge/ko/guides/agents/standalone-agent-projects#에이전트-상태)에서는 `current_state()`로 대화의 state를 읽을 수 있습니다:
+
+```python
+# mcp_auth.py
+import os, time
+import httpx, jwt
+from crewai.tools import current_state
+
+class Signer(httpx.Auth):
+    def auth_flow(self, request):
+        user = current_state()
+        claims = {"sub": user.user_id, "groups": user.groups, "exp": int(time.time()) + 60}
+        token = jwt.encode(claims, os.environ["SYSTEMS_MCP_SECRET"], algorithm="HS256")
+        request.headers["Authorization"] = f"Bearer {token}"
+        yield request
+
+systems = Signer()
+```
+
+`MCPServerHTTP(url="https://systems.example/mcp", auth=systems)`처럼 전달하세요. JSON Agent 정의에서 `auth`는 객체를 가리키는 Python 참조입니다:
+
+```json
+"mcps": [{"url": "https://systems.example/mcp", "auth": {"python": "mcp_auth.systems"}}]
+```
+
+- state는 비밀을 두는 곳이 아닙니다. state는 저장되고, 추적되며, 호출하는 쪽에 다시 전달됩니다. 서명 비밀은 환경 변수에 두고, state에는 사용자가 누구인지만 담으세요.
+- 서명기가 읽는 필드(사용자가 누구인지, 사용자의 그룹 등)는 서버가 설정하는 숨김 또는 읽기 전용 필드여야 합니다: `Agent(..., agent_hidden_state=["user_id", "groups"])`. 그렇지 않으면 사용자가 에이전트를 설득해 이 값을 바꾸게 할 수 있고, 서버는 다른 사용자의 토큰이나 추가 그룹이 담긴 토큰을 받게 됩니다.
+- `auth`가 있는 서버는 `cache_tools_list=True`여도 도구 목록 캐시를 사용하지 않습니다. 이 캐시는 서버 URL만으로 키가 정해지므로 한 사용자의 도구 목록이 다음 사용자에게 제공될 수 있기 때문입니다.
+- 설정이나 그 Agent를 직렬화할 때 `auth`는 제외되므로 덤프나 체크포인트에 기록되지 않습니다. `auth`는 `MCPServerHTTP`에서만 사용할 수 있으며 SSE나 stdio 서버에서는 사용할 수 없습니다.
+
 ## MCP와 함께 안전하게 사용하기
 
 <Warning>

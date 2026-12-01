@@ -1814,14 +1814,12 @@ class Agent(BaseAgent):
                 if self.tools is None:
                     self.tools = []
                 self.tools.extend(platform_tools)
-        if self.mcps:
-            mcps = self.get_mcp_tools(self.mcps)
-            if mcps:
-                if self.tools is None:
-                    self.tools = []
-                self.tools.extend(mcps)
+        # Listed per kickoff and kept off self.tools: a signed list belongs to its caller.
+        mcp_tools = self.get_mcp_tools(self.mcps) if self.mcps else []
 
-        raw_tools = with_spreadsheet_tools(list(self.tools or []), spreadsheets)
+        raw_tools = with_spreadsheet_tools(
+            [*(self.tools or []), *mcp_tools], spreadsheets
+        )
 
         agent_memory = getattr(self, "memory", None)
         if agent_memory is not None:
