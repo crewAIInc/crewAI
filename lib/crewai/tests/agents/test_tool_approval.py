@@ -731,11 +731,11 @@ def test_a_call_too_long_to_review_is_not_recorded_and_the_agent_is_told_to_shor
     assert tool.runs == []
     # A call that isn't recorded doesn't stop the batch, as the docs say.
     assert lookup.runs == ["Acme"]
-    assert tool_messages(llm) == [
+    too_long = (
         "Error executing tool: This call is too long for a person to review. "
-        "Keep it under 16000 characters and call crm_log_meeting again.",
-        "Acme is a customer",
-    ]
+        "Keep it under 16000 characters and call crm_log_meeting again."
+    )
+    assert tool_messages(llm) == [too_long, "Acme is a customer"]
     _, saved = db.load_pending_feedback("s1")
     assert saved.method_output == REVIEWED
 
