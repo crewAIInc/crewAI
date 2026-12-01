@@ -363,6 +363,46 @@ class TestGetMCPToolsAmpIntegration:
 
     @patch("crewai.mcp.tool_resolver.MCPClient")
     @patch.object(MCPToolResolver, "_fetch_amp_mcp_configs")
+    def test_tool_filter_matches_exact_tool_not_suffix(
+        self, mock_fetch, mock_client_class, agent
+    ):
+        """notion#search must not also match a sibling tool named web_search."""
+        mock_fetch.return_value = {
+            "notion": {
+                "type": "sse",
+                "url": "https://mcp.notion.so/sse",
+                "headers": {"Authorization": "Bearer token"},
+            },
+        }
+
+        suffix_sibling_tool_definitions = [
+            {
+                "name": "search",
+                "description": "Search tool",
+                "inputSchema": {},
+            },
+            {
+                "name": "web_search",
+                "description": "Web search tool",
+                "inputSchema": {},
+            },
+        ]
+
+        mock_client = AsyncMock()
+        mock_client.list_tools = AsyncMock(return_value=suffix_sibling_tool_definitions)
+        mock_client.connected = False
+        mock_client.connect = AsyncMock()
+        mock_client.disconnect = AsyncMock()
+        mock_client_class.return_value = mock_client
+
+        tools = agent.get_mcp_tools(["notion#search"])
+
+        mock_fetch.assert_called_once_with(["notion"])
+        assert len(tools) == 1
+        assert tools[0].original_tool_name == "search"
+
+    @patch("crewai.mcp.tool_resolver.MCPClient")
+    @patch.object(MCPToolResolver, "_fetch_amp_mcp_configs")
     def test_deduplicates_slugs(
         self, mock_fetch, mock_client_class, agent, mock_tool_definitions
     ):
