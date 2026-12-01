@@ -163,6 +163,15 @@ def _resolve_agents(value: Any, info: Any) -> Any:
     return [_resolve_agent(a, info) for a in value]
 
 
+def _copy_param_containers(value: Any) -> Any:
+    """Copy nested dicts and lists. Leave every other object in place."""
+    if isinstance(value, dict):
+        return {key: _copy_param_containers(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_copy_param_containers(item) for item in value]
+    return value
+
+
 class Crew(FlowTrackable, BaseModel):
     """
     Represents a group of agents, defining how they should collaborate and the
@@ -2273,6 +2282,17 @@ class Crew(FlowTrackable, BaseModel):
         cloned_agents = [agent.copy() for agent in self.agents]
         manager_agent = self.manager_agent.copy() if self.manager_agent else None
         manager_llm = shallow_copy(self.manager_llm) if self.manager_llm else None
+        # A shallow copy shares additional_params and _token_usage. Copy the
+        # containers kickoff mutates, and leave a live client or lock in place.
+        # kickoff_for_each sums each copy's totals, so the counters start at zero.
+        # A string model name has neither attribute; create_llm builds it later.
+        if isinstance(manager_llm, BaseLLM):
+            if manager_llm.additional_params is not None:
+                manager_llm.additional_params = _copy_param_containers(
+                    manager_llm.additional_params
+                )
+            if manager_llm._token_usage is not None:
+                manager_llm._token_usage = dict.fromkeys(manager_llm._token_usage, 0)
 
         task_mapping: dict[str, Any] = {}
 
