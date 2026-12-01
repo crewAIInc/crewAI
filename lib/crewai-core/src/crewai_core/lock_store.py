@@ -105,7 +105,9 @@ def lock(name: str, *, timeout: float = _DEFAULT_TIMEOUT) -> Iterator[None]:
             yield
     else:
         lock_dir = tempfile.gettempdir()
-        lock_path = os.path.join(lock_dir, f"{channel}.lock")
+        # ``channel`` is a Redis key, not a filename: the ``:`` it carries is
+        # not a legal Windows filename character, so use a safe name here.
+        lock_path = os.path.join(lock_dir, f"{channel.replace(':', '_')}.lock")
         try:
             pl = portalocker.Lock(lock_path, timeout=timeout)
             pl.acquire()
