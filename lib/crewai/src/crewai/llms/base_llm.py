@@ -392,6 +392,8 @@ class BaseLLM(BaseModel, ABC):
         overrides = _call_stream_override_var.get()
         if overrides is not None and id(self) in overrides:
             return overrides[id(self)]
+        if self._internal_no_stream:
+            return False
         turn_default = _turn_stream_default_var.get()
         if turn_default is not None:
             stream = turn_default[0]
@@ -399,6 +401,10 @@ class BaseLLM(BaseModel, ABC):
                 return not (self.stream is False and "stream" in self.model_fields_set)
             return stream
         return self.stream
+
+    # Set on LLMs used for internal work (e.g. memory analysis) whose output is
+    # never reply text, so a turn-wide streaming default must not reach them.
+    _internal_no_stream: bool = PrivateAttr(default=False)
 
     _token_usage: dict[str, int] = PrivateAttr(
         default_factory=lambda: {

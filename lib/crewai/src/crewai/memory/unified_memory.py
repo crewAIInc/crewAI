@@ -70,6 +70,8 @@ def _non_streaming_analysis_llm(llm: Any) -> Any:
 
     with suppress(Exception):
         analysis_llm.stream = False
+    # ``stream=False`` alone loses to a turn-wide streaming default.
+    analysis_llm._internal_no_stream = True
     return analysis_llm
 
 
@@ -265,7 +267,7 @@ class Memory(BaseModel):
 
             try:
                 model_name = self.llm if isinstance(self.llm, str) else str(self.llm)
-                self._llm_instance = LLM(model=model_name)
+                self._llm_instance = _non_streaming_analysis_llm(LLM(model=model_name))
             except Exception as e:
                 raise RuntimeError(
                     f"Memory requires an LLM for analysis but initialization failed: {e}\n\n"
