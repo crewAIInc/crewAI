@@ -76,6 +76,10 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+# The start/router method: its LLM calls are internal and never part of a reply.
+_ROUTER_METHOD = "route_conversation"
+
+
 def _iter_condition_labels(condition: Any) -> set[str]:
     if isinstance(condition, str):
         return {condition}
@@ -776,8 +780,7 @@ class _ConversationalMixin:
                         for frame in turn:
                             if frame.parent_id in public_events or (
                                 frame.type == "method_execution_started"
-                                and frame.data.get("method_name")
-                                in {"converse_turn", "answer_from_history_turn"}
+                                and frame.data.get("method_name") != _ROUTER_METHOD
                             ):
                                 public_events.add(frame.id)
                             if (
@@ -1819,7 +1822,7 @@ class _ConversationalMixin:
         """
         if (
             not getattr(self, "_streaming_conversation_turn", False)
-            or str(method_name) == "route_conversation"
+            or str(method_name) == _ROUTER_METHOD
         ):
             return nullcontext()
 

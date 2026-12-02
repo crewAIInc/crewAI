@@ -1228,6 +1228,40 @@ class TestConversationalFlow:
         mock_finalize.assert_called_once_with()
         assert flow.defer_trace_finalization is False
 
+    def test_chat_prints_streamed_chunks_from_custom_routes(self, capsys) -> None:
+        class MyChat(ConversationalFlow):
+            def route_turn(self, context: dict[str, Any]) -> str | None:
+                crewai_event_bus.emit(
+                    self,
+                    LLMStreamChunkEvent(
+                        type="llm_stream_chunk", chunk="ROUTING", call_id="router"
+                    ),
+                )
+                return "work"
+
+            @listen("work")
+            def do_work(self) -> str:
+                for chunk in ("wor", "ked"):
+                    crewai_event_bus.emit(
+                        self,
+                        LLMStreamChunkEvent(
+                            type="llm_stream_chunk", chunk=chunk, call_id="work"
+                        ),
+                    )
+                return "final result"
+
+        flow = MyChat()
+        inputs = iter(["first", "quit"])
+
+        with patch.object(flow, "finalize_session_traces"):
+            flow.chat(input_fn=lambda _: next(inputs), output_fn=print)
+
+        out = capsys.readouterr().out
+        # Streamed chunks are printed instead of the final return value.
+        assert "\nAssistant: worked\n" in out
+        assert "final result" not in out
+        assert "ROUTING" not in out
+
     def test_chat_stringifies_repl_output_like_conversation_helpers(self) -> None:
         class RawResult:
             raw = "raw assistant output"
