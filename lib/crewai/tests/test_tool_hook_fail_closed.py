@@ -20,16 +20,20 @@ from crewai.hooks.tool_hooks import (
     run_after_tool_call_hooks,
     run_before_tool_call_hooks,
 )
+from crewai.tools import tool
+from crewai.utilities.agent_utils import (
+    build_tool_calls_assistant_message,
+    execute_single_native_tool_call,
+)
 import pytest
 
 
-def _context(*, crew=None, tool_call_id=None, tool_result=None):
+def _context(*, crew=None, tool_result=None):
     return ToolCallHookContext(
         tool_name="search",
         tool_input={"q": "x"},
         tool=SimpleNamespace(name="search"),  # type: ignore[arg-type]
         crew=crew,
-        tool_call_id=tool_call_id,
         tool_result=tool_result,
     )
 
@@ -119,23 +123,44 @@ def test_after_hook_explicit_abort_propagates(
     assert caught.value.source is abort
 
 
-def test_tool_call_id_visible_to_hook():
-    seen = []
+@pytest.mark.parametrize(
+    "provider_id", ["gemini-lookup-1", None], ids=["provided", "generated"]
+)
+def test_gemini_call_id_matches_hooks_and_tool_message(provider_id: str | None) -> None:
+    @tool
+    def lookup(term: str) -> str:
+        """Return the requested term."""
+        return term
 
-    def record(context):
-        seen.append(context.tool_call_id)
+    part = SimpleNamespace(
+        function_call=SimpleNamespace(
+            id=provider_id, name="lookup", args={"term": "one"}
+        )
+    )
+    _, calls = build_tool_calls_assistant_message([part])
+    seen: list[tuple[str | None, str | None]] = []
+
+    def record(context: ToolCallHookContext) -> None:
+        seen.append((context.tool_call_id, context.tool_result))
 
     register_before_tool_call_hook(record)
-    run_before_tool_call_hooks(_context(tool_call_id="call_abc"))
-    assert seen == ["call_abc"]
+    register_after_tool_call_hook(record)
+    result = execute_single_native_tool_call(
+        part,
+        available_functions={"lookup": lookup.run},
+        original_tools=[lookup],
+        structured_tools=None,
+        tools_handler=None,
+        agent=None,
+        task=None,
+        crew=None,
+        event_source=lookup,
+    )
 
-
-def test_tool_call_id_none_on_react_path():
-    seen = []
-
-    def record(context):
-        seen.append(context.tool_call_id)
-
-    register_before_tool_call_hook(record)
-    run_before_tool_call_hooks(_context(tool_call_id=None))
-    assert seen == [None]
+    call_id = calls[0]["id"]
+    assert call_id
+    if provider_id is not None:
+        assert call_id == provider_id
+    assert result.result == "one"
+    assert seen == [(call_id, None), (call_id, "one")]
+    assert result.tool_message["tool_call_id"] == call_id
