@@ -4927,6 +4927,30 @@ def test_crew_copy_knowledge_sources_are_independent(researcher, writer):
     assert crew_copy.knowledge_sources[0] is not crew.knowledge_sources[0]
 
 
+def test_crew_copy_knowledge_source_with_unpickleable_storage(researcher, writer):
+    """Crew.copy() must not fail when storage holds unpickleable objects like threading.Lock."""
+    import threading
+    from unittest.mock import MagicMock
+
+    string_source = StringKnowledgeSource(content="test content")
+    lock_storage = MagicMock()
+    lock_storage._lock = threading.Lock()
+    string_source.storage = lock_storage
+
+    crew = Crew(
+        agents=[researcher, writer],
+        tasks=[Task(description="test", expected_output="test", agent=researcher)],
+        knowledge_sources=[string_source],
+    )
+
+    # Must not raise TypeError: cannot pickle '_thread.lock' object
+    crew_copy = crew.copy()
+
+    assert crew_copy.knowledge_sources is not None
+    assert len(crew_copy.knowledge_sources) == 1
+    assert crew_copy.knowledge_sources[0] is not crew.knowledge_sources[0]
+
+
 def test_crew_kickoff_for_each_works_with_manager_agent_copy():
     researcher = Agent(
         role="Researcher",

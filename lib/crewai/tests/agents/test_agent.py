@@ -1935,6 +1935,32 @@ def test_agent_copy_knowledge_sources_are_independent():
     assert agent_copy.knowledge_sources[0] is not agent.knowledge_sources[0]
 
 
+def test_agent_copy_knowledge_source_with_unpickleable_storage():
+    """Agent.copy() must not fail when storage holds unpickleable objects like threading.Lock."""
+    import threading
+    from unittest.mock import MagicMock
+
+    string_source = StringKnowledgeSource(content="test content")
+    lock_storage = MagicMock()
+    lock_storage._lock = threading.Lock()
+    string_source.storage = lock_storage
+
+    agent = Agent(
+        role="Information Agent",
+        goal="Provide information",
+        backstory="You have access to specific knowledge sources.",
+        llm=LLM(model="gpt-4o-mini"),
+        knowledge_sources=[string_source],
+    )
+
+    # Must not raise TypeError: cannot pickle '_thread.lock' object
+    agent_copy = agent.copy()
+
+    assert agent_copy.knowledge_sources is not None
+    assert len(agent_copy.knowledge_sources) == 1
+    assert agent_copy.knowledge_sources[0] is not agent.knowledge_sources[0]
+
+
 @pytest.mark.vcr()
 def test_agent_with_knowledge_sources_generate_search_query():
     content = "Brandon's favorite color is red and he likes Mexican food."

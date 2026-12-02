@@ -737,11 +737,15 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
         if self.knowledge_sources:
             existing_knowledge_sources = []
             for source in self.knowledge_sources:
-                copied_source = (
-                    source.model_copy(deep=True)
-                    if hasattr(source, "model_copy")
-                    else shallow_copy(source)
-                )
+                if hasattr(source, "model_copy"):
+                    # Deep-copy config/data only; storage may hold unpickleable
+                    # handles (e.g. threading.Lock), so shallow-copy it separately.
+                    copied_source = source.model_copy(
+                        deep=True, exclude={"storage"}
+                    )
+                    copied_source.storage = shallow_copy(source.storage)
+                else:
+                    copied_source = shallow_copy(source)
                 existing_knowledge_sources.append(copied_source)
 
         copied_data = self.model_dump(exclude=exclude)

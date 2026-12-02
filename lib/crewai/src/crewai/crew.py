@@ -2277,11 +2277,17 @@ class Crew(FlowTrackable, BaseModel):
         task_mapping: dict[str, Any] = {}
 
         cloned_tasks = []
+        def _copy_knowledge_source(source: Any) -> Any:
+            if hasattr(source, "model_copy"):
+                # Deep-copy config/data only; storage may hold unpickleable
+                # handles (e.g. threading.Lock), so shallow-copy it separately.
+                copied = source.model_copy(deep=True, exclude={"storage"})
+                copied.storage = shallow_copy(source.storage)
+                return copied
+            return shallow_copy(source)
+
         existing_knowledge_sources = (
-            [
-                source.model_copy(deep=True) if hasattr(source, "model_copy") else shallow_copy(source)
-                for source in self.knowledge_sources
-            ]
+            [_copy_knowledge_source(s) for s in self.knowledge_sources]
             if self.knowledge_sources
             else self.knowledge_sources
         )
