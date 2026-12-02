@@ -1552,6 +1552,13 @@ def _workflow_crewai_requirements(content: str) -> list[tuple[str, str]]:
 
         index = 0
         while index < len(tokens):
+            if not tokens[index].strip(";&|\n"):
+                index += 1
+                continue
+            # Environment assignments and `env` can precede an executable.
+            if tokens[index] == "env" or re.match(r"^[A-Za-z_]\w*=", tokens[index]):
+                index += 1
+                continue
             command_lengths = (
                 (tokens[index : index + 3] == ["uv", "pip", "install"], 3),
                 (tokens[index : index + 2] == ["uv", "add"], 2),
@@ -1573,22 +1580,15 @@ def _workflow_crewai_requirements(content: str) -> list[tuple[str, str]]:
                 (length for matched, length in command_lengths if matched),
                 0,
             )
-            if not install_length:
-                index += 1
-                continue
-
+            # Only the executable position can start an install command.
+            # In particular, ignore `pip install` printed by echo or printf.
             index += install_length
-            while index < len(tokens) and tokens[index] not in {
-                ";",
-                "&&",
-                "||",
-                "|",
-                "\n",
-            }:
-                argument = tokens[index]
-                pin = _crewai_requirement_pin(argument)
-                if pin is not None:
-                    requirements.append((argument, pin))
+            while index < len(tokens) and tokens[index].strip(";&|\n"):
+                if install_length:
+                    argument = tokens[index]
+                    pin = _crewai_requirement_pin(argument)
+                    if pin is not None:
+                        requirements.append((argument, pin))
                 index += 1
     return requirements
 
