@@ -1,0 +1,100 @@
+---
+title: Aperiodic Tools
+description: The Aperiodic tools give CrewAI agents point-in-time market data for perpetual futures on Binance, OKX and Hyperliquid.
+icon: chart-line
+mode: "wide"
+---
+
+# Aperiodic Tools
+
+## Description
+
+[Aperiodic](https://aperiodic.io) provides point-in-time market data for perpetual futures on Binance, OKX and Hyperliquid: crypto, tokenized stocks, indices and commodities, delisted contracts included. The datasets are OHLCV bars, funding rate, open interest, and order flow and liquidity (L1/L2 order book) metrics.
+
+Each data tool returns a compact JSON summary (row count, first and last interval, per-column statistics and the latest rows), not the full series, so a result fits in a model's context.
+
+| Tool | Name seen by the agent | What it returns |
+| --- | --- | --- |
+| `AperiodicSymbolSearchTool` | `aperiodic_symbol_search` | Symbol ids of an asset's perpetuals on each venue, with the first and last day of data |
+| `AperiodicOHLCVTool` | `aperiodic_ohlcv` | OHLCV bars: the range as one bar and the latest bars |
+| `AperiodicDerivativesTool` | `aperiodic_derivatives` | `funding`, `open_interest`, `basis` or `derivative_price` |
+| `AperiodicMetricsTool` | `aperiodic_metrics` | Order flow, trade size, impact, slippage, VWAP/TWAP, range, returns, ticks, runs, and L1/L2 order book metrics |
+
+## Installation
+
+The tools use the `aperiodic` Python SDK, which requires Python 3.11 or later:
+
+```shell
+uv add 'aperiodic[pandas]'
+```
+
+Or alternatively:
+
+```shell
+uv sync --extra aperiodic
+```
+
+## Steps to Get Started
+
+1. **API key**: make a key at [aperiodic.io/home/api](https://aperiodic.io/home/api) and set it as `APERIODIC_API_KEY`, or pass `api_key=` to a tool. A free account key covers a fixed sample of markets and dates; see [aperiodic.io/pricing](https://aperiodic.io/pricing).
+2. **Without a key**, the tools use Aperiodic's public preview, a small fixed sample listed at [aperiodic.io/catalog#preview](https://aperiodic.io/catalog#preview). Other requests come back as an error message the agent can read.
+
+## Example
+
+```python Code
+from crewai import Agent, Crew, Task
+from crewai_tools import (
+    AperiodicDerivativesTool,
+    AperiodicMetricsTool,
+    AperiodicOHLCVTool,
+    AperiodicSymbolSearchTool,
+)
+
+analyst = Agent(
+    role="Market microstructure analyst",
+    goal="Answer questions about perpetual futures liquidity and order flow",
+    backstory="You read Aperiodic data and report what it shows.",
+    tools=[
+        AperiodicSymbolSearchTool(),
+        AperiodicOHLCVTool(),
+        AperiodicDerivativesTool(),
+        AperiodicMetricsTool(),
+    ],
+)
+
+task = Task(
+    description="How did BTC perpetual funding on Binance behave in May 2025?",
+    expected_output="A short summary with the numbers from the tool results.",
+    agent=analyst,
+)
+
+result = Crew(agents=[analyst], tasks=[task]).kickoff()
+```
+
+## Parameters
+
+### Constructor Parameters
+
+- **api_key**: Optional. Aperiodic API key. Defaults to the `APERIODIC_API_KEY` environment variable, then to a key saved by `aperiodic.login()`.
+- **preview**: Optional. `None` (default) uses a key when one is found and the public preview otherwise. `True` always uses the preview. `False` requires a key.
+- **max_bars**: Optional, data tools. Refuse requests that would return more rows than this. Default is 250,000.
+- **cache_seconds**: Optional, `AperiodicSymbolSearchTool`. How long symbol lists are reused. Default is 3600.
+
+### Run Parameters
+
+The data tools take:
+
+- **exchange**: Required. `binance-futures`, `okx-perps` or `hyperliquid-perps`.
+- **symbol**: Required. An Atlas symbol id, such as `perpetual-BTC-USDT:USDT` (Binance, OKX), `perpetual-BTC-USDC:USDC` (Hyperliquid) or `perpetual-XYZ:TSLA-USDC:USDC` (Hyperliquid HIP-3).
+- **start_date**, **end_date**: Required. UTC days, `YYYY-MM-DD`, end inclusive.
+- **interval**: Optional. `15s`, `30s`, `1m`, `5m`, `15m`, `30m`, `1h` (default), `4h` or `1d`. `15s` and `30s` are not on every plan.
+- **timestamp**: Optional. `exchange` (default) for venue times, `true` for when the data reached Aperiodic.
+- **last_n**: Optional. How many of the latest rows to include, 0 to 50. Default is 10.
+- **metric**: Required for `AperiodicDerivativesTool` (`funding`, `open_interest`, `basis`, `derivative_price`) and `AperiodicMetricsTool` (`flow`, `trade_size`, `impact`, `slippage`, `vtwap`, `range`, `returns`, `updownticks`, `run_structure`, `l1_price`, `l1_imbalance`, `l1_liquidity`, `l2_imbalance`, `l2_liquidity`).
+- **columns**: Optional, `AperiodicDerivativesTool` and `AperiodicMetricsTool`. Columns to summarize. For metrics, the first 8 are summarized when left out, and the result lists all column names.
+
+`AperiodicSymbolSearchTool` takes **query** (required: a ticker or name such as `BTC`, `TSLA`, `gold`), **exchange**, **include_dated_futures** and **limit** (1 to 50, default 20).
+
+## Errors
+
+Refusals from the API (a request outside the key's plan, a preview limit, an unknown column) are returned to the agent as the tool's output, so it can correct its next call.

@@ -1,0 +1,100 @@
+---
+title: أدوات Aperiodic
+description: تمنح أدوات Aperiodic وكلاء CrewAI بيانات سوق point-in-time للعقود الدائمة على Binance وOKX وHyperliquid.
+icon: chart-line
+mode: "wide"
+---
+
+# أدوات Aperiodic
+
+## الوصف
+
+توفر [Aperiodic](https://aperiodic.io) بيانات سوق point-in-time للعقود الدائمة على Binance وOKX وHyperliquid: العملات المشفرة والأسهم المرمّزة والمؤشرات والسلع، بما في ذلك العقود التي توقف تداولها. مجموعات البيانات هي أشرطة OHLCV ومعدل التمويل والفائدة المفتوحة ومقاييس تدفق الأوامر والسيولة (دفتر الأوامر L1/L2).
+
+تعيد كل أداة بيانات ملخصًا مضغوطًا بصيغة JSON (عدد الصفوف وأول فترة وآخر فترة وإحصاءات كل عمود وأحدث الصفوف) بدلًا من السلسلة الكاملة، ليتسع الناتج في سياق النموذج.
+
+| الأداة | الاسم الذي يراه الوكيل | ما تعيده |
+| --- | --- | --- |
+| `AperiodicSymbolSearchTool` | `aperiodic_symbol_search` | معرّفات رموز العقود الدائمة لأصل ما في كل منصة، مع أول يوم وآخر يوم للبيانات |
+| `AperiodicOHLCVTool` | `aperiodic_ohlcv` | أشرطة OHLCV: النطاق كشريط واحد وأحدث الأشرطة |
+| `AperiodicDerivativesTool` | `aperiodic_derivatives` | `funding` أو `open_interest` أو `basis` أو `derivative_price` |
+| `AperiodicMetricsTool` | `aperiodic_metrics` | تدفق الأوامر وحجم الصفقات والأثر والانزلاق وVWAP/TWAP والمدى والعوائد والتيكات والتتابعات ومقاييس دفتر الأوامر L1/L2 |
+
+## التثبيت
+
+تستخدم الأدوات حزمة `aperiodic` لبايثون، وهي تتطلب Python 3.11 أو أحدث:
+
+```shell
+uv add 'aperiodic[pandas]'
+```
+
+أو بدلًا من ذلك:
+
+```shell
+uv sync --extra aperiodic
+```
+
+## خطوات البدء
+
+1. **مفتاح API**: أنشئ مفتاحًا من [aperiodic.io/home/api](https://aperiodic.io/home/api) وعيّنه في `APERIODIC_API_KEY`، أو مرّر `api_key=` إلى الأداة. يغطي مفتاح الحساب المجاني عينة ثابتة من الأسواق والتواريخ؛ راجع [aperiodic.io/pricing](https://aperiodic.io/pricing).
+2. **بدون مفتاح**، تستخدم الأدوات المعاينة العامة من Aperiodic، وهي عينة صغيرة ثابتة مدرجة في [aperiodic.io/catalog#preview](https://aperiodic.io/catalog#preview). تعود الطلبات الأخرى برسالة خطأ يستطيع الوكيل قراءتها.
+
+## مثال
+
+```python Code
+from crewai import Agent, Crew, Task
+from crewai_tools import (
+    AperiodicDerivativesTool,
+    AperiodicMetricsTool,
+    AperiodicOHLCVTool,
+    AperiodicSymbolSearchTool,
+)
+
+analyst = Agent(
+    role="Market microstructure analyst",
+    goal="Answer questions about perpetual futures liquidity and order flow",
+    backstory="You read Aperiodic data and report what it shows.",
+    tools=[
+        AperiodicSymbolSearchTool(),
+        AperiodicOHLCVTool(),
+        AperiodicDerivativesTool(),
+        AperiodicMetricsTool(),
+    ],
+)
+
+task = Task(
+    description="How did BTC perpetual funding on Binance behave in May 2025?",
+    expected_output="A short summary with the numbers from the tool results.",
+    agent=analyst,
+)
+
+result = Crew(agents=[analyst], tasks=[task]).kickoff()
+```
+
+## المعاملات
+
+### معاملات المُنشئ
+
+- **api_key**: اختياري. مفتاح Aperiodic API. القيمة الافتراضية هي متغير البيئة `APERIODIC_API_KEY`، ثم المفتاح المحفوظ بواسطة `aperiodic.login()`.
+- **preview**: اختياري. `None` (الافتراضي) يستخدم المفتاح إن وُجد وإلا المعاينة العامة. `True` يستخدم المعاينة دائمًا. `False` يتطلب مفتاحًا.
+- **max_bars**: اختياري، لأدوات البيانات. يرفض الطلبات التي تعيد صفوفًا أكثر من هذا العدد. الافتراضي 250,000.
+- **cache_seconds**: اختياري، لـ `AperiodicSymbolSearchTool`. مدة إعادة استخدام قوائم الرموز. الافتراضي 3600.
+
+### معاملات التشغيل
+
+تقبل أدوات البيانات:
+
+- **exchange**: مطلوب. `binance-futures` أو `okx-perps` أو `hyperliquid-perps`.
+- **symbol**: مطلوب. معرّف رمز Atlas، مثل `perpetual-BTC-USDT:USDT` (Binance وOKX) أو `perpetual-BTC-USDC:USDC` (Hyperliquid) أو `perpetual-XYZ:TSLA-USDC:USDC` (Hyperliquid HIP-3).
+- **start_date** و**end_date**: مطلوبان. أيام UTC بصيغة `YYYY-MM-DD`، ويُحسب يوم النهاية.
+- **interval**: اختياري. `15s` أو `30s` أو `1m` أو `5m` أو `15m` أو `30m` أو `1h` (الافتراضي) أو `4h` أو `1d`. الفترتان `15s` و`30s` غير متاحتين في كل الخطط.
+- **timestamp**: اختياري. `exchange` (الافتراضي) لأوقات المنصة، و`true` لوقت وصول البيانات إلى Aperiodic.
+- **last_n**: اختياري. عدد أحدث الصفوف المضمّنة، من 0 إلى 50. الافتراضي 10.
+- **metric**: مطلوب لـ `AperiodicDerivativesTool` (`funding` و`open_interest` و`basis` و`derivative_price`) ولـ `AperiodicMetricsTool` (`flow` و`trade_size` و`impact` و`slippage` و`vtwap` و`range` و`returns` و`updownticks` و`run_structure` و`l1_price` و`l1_imbalance` و`l1_liquidity` و`l2_imbalance` و`l2_liquidity`).
+- **columns**: اختياري، لـ `AperiodicDerivativesTool` و`AperiodicMetricsTool`. الأعمدة المطلوب تلخيصها. في المقاييس، تُلخَّص الأعمدة الثمانية الأولى عند عدم تحديدها، وتسرد النتيجة أسماء كل الأعمدة.
+
+تقبل `AperiodicSymbolSearchTool` المعاملات **query** (مطلوب: رمز أو اسم مثل `BTC` أو `TSLA` أو `gold`) و**exchange** و**include_dated_futures** و**limit** (من 1 إلى 50، الافتراضي 20).
+
+## الأخطاء
+
+تُعاد رفوض واجهة API (طلب خارج خطة المفتاح، أو حد المعاينة، أو عمود غير معروف) إلى الوكيل كناتج للأداة، ليتمكن من تصحيح استدعائه التالي.

@@ -1,0 +1,100 @@
+---
+title: Aperiodic 도구
+description: Aperiodic 도구는 CrewAI 에이전트에게 Binance, OKX, Hyperliquid 무기한 선물의 point-in-time 시장 데이터를 제공합니다.
+icon: chart-line
+mode: "wide"
+---
+
+# Aperiodic 도구
+
+## 설명
+
+[Aperiodic](https://aperiodic.io)은 Binance, OKX, Hyperliquid의 무기한 선물에 대한 point-in-time 시장 데이터를 제공합니다. 암호화폐, 토큰화된 주식, 지수, 원자재가 대상이며 상장폐지된 계약도 포함합니다. 데이터셋은 OHLCV 바, 펀딩 비율, 미결제약정, 주문 흐름 및 유동성(L1/L2 호가창) 지표입니다.
+
+각 데이터 도구는 전체 시계열 대신 간결한 JSON 요약(행 수, 첫 구간과 마지막 구간, 열별 통계, 최신 행)을 반환하므로 결과가 모델의 컨텍스트에 들어갑니다.
+
+| 도구 | 에이전트에게 보이는 이름 | 반환 내용 |
+| --- | --- | --- |
+| `AperiodicSymbolSearchTool` | `aperiodic_symbol_search` | 각 거래소에 있는 자산의 무기한 계약 심볼 ID와 데이터의 첫날 및 마지막 날 |
+| `AperiodicOHLCVTool` | `aperiodic_ohlcv` | OHLCV 바: 전체 기간을 하나의 바로 요약한 값과 최신 바 |
+| `AperiodicDerivativesTool` | `aperiodic_derivatives` | `funding`, `open_interest`, `basis` 또는 `derivative_price` |
+| `AperiodicMetricsTool` | `aperiodic_metrics` | 주문 흐름, 체결 규모, 충격, 슬리피지, VWAP/TWAP, 범위, 수익률, 틱, 연속 체결, L1/L2 호가창 지표 |
+
+## 설치
+
+이 도구는 Python 3.11 이상이 필요한 `aperiodic` Python SDK를 사용합니다:
+
+```shell
+uv add 'aperiodic[pandas]'
+```
+
+또는 다음과 같이 설치할 수 있습니다:
+
+```shell
+uv sync --extra aperiodic
+```
+
+## 시작하기
+
+1. **API 키**: [aperiodic.io/home/api](https://aperiodic.io/home/api)에서 키를 만들고 `APERIODIC_API_KEY`로 설정하거나 도구에 `api_key=`를 전달합니다. 무료 계정 키는 고정된 시장과 날짜 샘플을 제공합니다. [aperiodic.io/pricing](https://aperiodic.io/pricing)을 참고하세요.
+2. **키가 없으면** 도구는 Aperiodic의 공개 미리보기를 사용합니다. 이는 [aperiodic.io/catalog#preview](https://aperiodic.io/catalog#preview)에 나열된 작은 고정 샘플입니다. 그 밖의 요청은 에이전트가 읽을 수 있는 오류 메시지로 반환됩니다.
+
+## 예시
+
+```python Code
+from crewai import Agent, Crew, Task
+from crewai_tools import (
+    AperiodicDerivativesTool,
+    AperiodicMetricsTool,
+    AperiodicOHLCVTool,
+    AperiodicSymbolSearchTool,
+)
+
+analyst = Agent(
+    role="Market microstructure analyst",
+    goal="Answer questions about perpetual futures liquidity and order flow",
+    backstory="You read Aperiodic data and report what it shows.",
+    tools=[
+        AperiodicSymbolSearchTool(),
+        AperiodicOHLCVTool(),
+        AperiodicDerivativesTool(),
+        AperiodicMetricsTool(),
+    ],
+)
+
+task = Task(
+    description="How did BTC perpetual funding on Binance behave in May 2025?",
+    expected_output="A short summary with the numbers from the tool results.",
+    agent=analyst,
+)
+
+result = Crew(agents=[analyst], tasks=[task]).kickoff()
+```
+
+## 매개변수
+
+### 생성자 매개변수
+
+- **api_key**: 선택. Aperiodic API 키. 기본값은 `APERIODIC_API_KEY` 환경 변수이며, 없으면 `aperiodic.login()`으로 저장된 키를 사용합니다.
+- **preview**: 선택. `None`(기본값)은 키가 있으면 키를, 없으면 공개 미리보기를 사용합니다. `True`는 항상 미리보기를 사용합니다. `False`는 키가 필요합니다.
+- **max_bars**: 선택, 데이터 도구. 이 값보다 많은 행을 반환하는 요청을 거부합니다. 기본값은 250,000입니다.
+- **cache_seconds**: 선택, `AperiodicSymbolSearchTool`. 심볼 목록을 재사용하는 시간입니다. 기본값은 3600입니다.
+
+### 실행 매개변수
+
+데이터 도구는 다음을 받습니다:
+
+- **exchange**: 필수. `binance-futures`, `okx-perps` 또는 `hyperliquid-perps`.
+- **symbol**: 필수. Atlas 심볼 ID. 예: `perpetual-BTC-USDT:USDT`(Binance, OKX), `perpetual-BTC-USDC:USDC`(Hyperliquid), `perpetual-XYZ:TSLA-USDC:USDC`(Hyperliquid HIP-3).
+- **start_date**, **end_date**: 필수. UTC 날짜, `YYYY-MM-DD`, 종료일 포함.
+- **interval**: 선택. `15s`, `30s`, `1m`, `5m`, `15m`, `30m`, `1h`(기본값), `4h` 또는 `1d`. `15s`와 `30s`는 모든 플랜에서 제공되지 않습니다.
+- **timestamp**: 선택. `exchange`(기본값)는 거래소가 보고한 시각, `true`는 데이터가 Aperiodic에 도착한 시각입니다.
+- **last_n**: 선택. 포함할 최신 행 수, 0에서 50. 기본값은 10입니다.
+- **metric**: `AperiodicDerivativesTool`(`funding`, `open_interest`, `basis`, `derivative_price`)과 `AperiodicMetricsTool`(`flow`, `trade_size`, `impact`, `slippage`, `vtwap`, `range`, `returns`, `updownticks`, `run_structure`, `l1_price`, `l1_imbalance`, `l1_liquidity`, `l2_imbalance`, `l2_liquidity`)에 필수.
+- **columns**: 선택, `AperiodicDerivativesTool`과 `AperiodicMetricsTool`. 요약할 열. 지표에서 생략하면 처음 8개 열을 요약하고 결과에 모든 열 이름이 나열됩니다.
+
+`AperiodicSymbolSearchTool`은 **query**(필수: `BTC`, `TSLA`, `gold` 같은 티커나 이름), **exchange**, **include_dated_futures**, **limit**(1~50, 기본값 20)를 받습니다.
+
+## 오류
+
+API의 거부(키의 플랜을 벗어난 요청, 미리보기 한도, 알 수 없는 열)는 도구의 출력으로 에이전트에 반환되므로 에이전트가 다음 호출을 수정할 수 있습니다.

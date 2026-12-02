@@ -81,6 +81,9 @@ linkup-sdk = [
 tavily-python = [
     "tavily-python~=0.7.14",
 ]
+aperiodic = [
+    "aperiodic[pandas]>=4.5.0,<5; python_version >= '3.11'",
+]
 typesafe-sdk = [
     "typesafe-sdk>=0.7.5",
 ]
