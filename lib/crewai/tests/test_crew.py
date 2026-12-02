@@ -4909,6 +4909,24 @@ def test_crew_with_knowledge_sources_works_with_copy(researcher, writer):
     assert len(crew_copy.tasks) == len(crew.tasks)
 
 
+def test_crew_copy_knowledge_sources_are_independent(researcher, writer):
+    """Crew.copy() must produce independent knowledge source objects, not shared references."""
+    content = "Brandon's favorite color is red and he likes Mexican food."
+    string_source = StringKnowledgeSource(content=content)
+
+    crew = Crew(
+        agents=[researcher, writer],
+        tasks=[Task(description="test", expected_output="test", agent=researcher)],
+        knowledge_sources=[string_source],
+    )
+    crew_copy = crew.copy()
+
+    assert crew_copy.knowledge_sources is not None
+    assert len(crew_copy.knowledge_sources) == 1
+    # Each copy must hold distinct source objects
+    assert crew_copy.knowledge_sources[0] is not crew.knowledge_sources[0]
+
+
 def test_crew_kickoff_for_each_works_with_manager_agent_copy():
     researcher = Agent(
         role="Researcher",

@@ -2277,7 +2277,14 @@ class Crew(FlowTrackable, BaseModel):
         task_mapping: dict[str, Any] = {}
 
         cloned_tasks = []
-        existing_knowledge_sources = shallow_copy(self.knowledge_sources)
+        existing_knowledge_sources = (
+            [
+                source.model_copy(deep=True) if hasattr(source, "model_copy") else shallow_copy(source)
+                for source in self.knowledge_sources
+            ]
+            if self.knowledge_sources
+            else self.knowledge_sources
+        )
         existing_knowledge = shallow_copy(self.knowledge)
 
         for task in self.tasks:
