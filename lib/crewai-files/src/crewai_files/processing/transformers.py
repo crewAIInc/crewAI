@@ -135,7 +135,7 @@ def optimize_image(
     with open_image(
         content, filename=file.filename, content_type=file.content_type
     ) as img:
-        if img.mode in ("RGBA", "LA", "P"):
+        if img.mode not in ("RGB", "L", "CMYK"):
             img = img.convert("RGB")
             output_format = "JPEG"
         else:
