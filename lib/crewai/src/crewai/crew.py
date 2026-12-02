@@ -2279,9 +2279,10 @@ class Crew(FlowTrackable, BaseModel):
         cloned_tasks = []
         def _copy_knowledge_source(source: Any) -> Any:
             if hasattr(source, "model_copy"):
-                # Deep-copy config/data only; storage may hold unpickleable
-                # handles (e.g. threading.Lock), so shallow-copy it separately.
-                copied = source.model_copy(deep=True, exclude={"storage"})
+                # Null out storage before deep-copy so unpickleable handles
+                # (e.g. threading.Lock) don't cause TypeError, then restore
+                # a shallow copy of the original storage on the clone.
+                copied = source.model_copy(update={"storage": None}).model_copy(deep=True)
                 copied.storage = shallow_copy(source.storage)
                 return copied
             return shallow_copy(source)
