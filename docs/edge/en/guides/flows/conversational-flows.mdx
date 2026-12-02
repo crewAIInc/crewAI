@@ -93,11 +93,17 @@ stream = flow.stream_turn("Where is my order?", session_id=session_id)
 
 with stream:
     for frame in stream.events:
-        if frame.channel == "llm" and frame.type == "llm_stream_chunk":
+        if (
+            frame.channel == "llm"
+            and frame.type == "llm_stream_chunk"
+            and not frame.data.get("tool_call")
+        ):
             print(frame.content, end="", flush=True)
 
 result = stream.result
 ```
+
+Every model call a route makes during the turn streams, including custom `@listen` routes. You do not wrap those calls or enable `stream` on their LLMs. The router's classification call does not stream. To show only reply text, skip thinking chunks (`frame.type == "llm_thinking_chunk"`) and tool-call chunks (`frame.data.get("tool_call")` or `frame.data.get("call_type") == "tool_call"`).
 
 For the full frame contract and channel list, see [Streaming Runtime Contract](/edge/en/learn/streaming-runtime-contract).
 
@@ -290,7 +296,7 @@ def kickoff() -> None:
 
 `chat(tui=True)` opens the same terminal UI used by `crewai run` and requires an interactive terminal. It preserves `session_id`, `exit_commands`, trace deferral, and options forwarded to `handle_turn()`. Custom prompts, input/output callables, and `skip_empty` are REPL-only options and are rejected in TUI mode. Conversational Agents expose the same `agent.chat()` and `agent.chat(tui=True)` methods.
 
-Token streaming defaults on in both the plain REPL and TUI when the LLM does not explicitly disable it. Use `flow.chat(stream=False)` (also supported with `tui=True`) or `LLM(stream=False)` to opt out; an explicit chat `stream=True` takes precedence. Both modes consume `stream_turn()` frames and retain the completed turn result. Streaming overrides are scoped to the turn and leave shared LLM settings unchanged. For custom transports, `stream_turn(message, stream=None)` applies the same automatic default; its existing `stream=True` default still explicitly requests token streaming. `stream=False` keeps lifecycle/message frames while disabling LLM token chunks. The plain REPL prints text chunks as they arrive, excluding thinking and tool-call argument chunks. A custom `output_fn` continues to receive one completed response per turn. Live text is rendered from the `converse_turn` and `answer_from_history_turn` responder methods; other handlers fall back to their completed public result.
+Token streaming defaults on in both the plain REPL and TUI when the LLM does not explicitly disable it. Use `flow.chat(stream=False)` (also supported with `tui=True`) or `LLM(stream=False)` to opt out; an explicit chat `stream=True` takes precedence. Both modes consume `stream_turn()` frames and retain the completed turn result. Streaming overrides are scoped to the turn and leave shared LLM settings unchanged. For custom transports, `stream_turn(message, stream=None)` applies the same automatic default; its existing `stream=True` default still explicitly requests token streaming. `stream=False` keeps lifecycle/message frames while disabling LLM token chunks. The plain REPL prints text chunks as they arrive, excluding thinking and tool-call argument chunks. A custom `output_fn` continues to receive one completed response per turn. Live text is rendered from every route method except the router, so custom `@listen` routes stream too. A route that streams no text falls back to its completed public result.
 
 ### `ConversationConfig`
 
