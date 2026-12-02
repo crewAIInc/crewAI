@@ -1,0 +1,56 @@
+---
+title: التكامل مع NexAITrace
+description: راقب فرق CrewAI باستخدام NexAITrace المستضاف ذاتيًا عبر OpenTelemetry.
+icon: satellite-dish
+mode: "wide"
+---
+
+# نظرة عامة على NexAITrace
+
+[NexAITrace](https://nexaitrace.com) أداة مراقبة مستضافة ذاتيًا لوكلاء الذكاء الاصطناعي وتطبيقات LLM، مبنية على OpenTelemetry. تعمل كحاوية واحدة مع PostgreSQL في سحابتك الخاصة، وتعرض كل تشغيل للـ Crew خطوة بخطوة: الوكلاء، واستدعاءات LLM، والأدوات، والأخطاء، والرموز، والتكلفة. كما تُبرز عمليات التشغيل التي أبلغت عن النجاح لكنها فشلت فعليًا، مثل أن يجيب الوكيل بعد فشل أداته.
+
+## الإعداد
+
+### 1. ثبّت حزم القياس
+
+```bash
+pip install openinference-instrumentation-crewai openinference-instrumentation-openai opentelemetry-sdk opentelemetry-exporter-otlp-proto-http
+```
+
+يستدعي CrewAI نماذج OpenAI عبر OpenAI SDK، لذلك تُستخدم أداتا القياس معًا.
+
+### 2. وجّه المُصدِّر إلى NexAITrace
+
+```bash
+export OTEL_SERVICE_NAME=my-crew
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+export OTEL_EXPORTER_OTLP_ENDPOINT=https://<your-nexaitrace-host>
+export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer%20<your-project-key>"
+```
+
+استخدم مفتاح الاستيعاب الخاص بمشروع في NexAITrace. يقبل NexAITrace بروتوكول OTLP عبر HTTP.
+
+### 3. فعّل القياس في CrewAI قبل إنشاء الـ Crew
+
+```python
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from openinference.instrumentation.crewai import CrewAIInstrumentor
+from openinference.instrumentation.openai import OpenAIInstrumentor
+
+provider = TracerProvider()
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+trace.set_tracer_provider(provider)
+
+CrewAIInstrumentor().instrument()
+OpenAIInstrumentor().instrument()
+```
+
+شغّل الـ Crew كالمعتاد. يظهر كل kickoff في NexAITrace ضمن **Traces** خلال ثوانٍ.
+
+## الموارد
+
+- [دليل NexAITrace لـ CrewAI](https://nexaitrace.com/guides/crewai)
+- [مثال CrewAI قابل للتشغيل](https://github.com/nexaitrace/examples/blob/main/python/crewai_agent.py)

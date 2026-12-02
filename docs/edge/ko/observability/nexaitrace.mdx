@@ -1,0 +1,56 @@
+---
+title: NexAITrace 통합
+description: 셀프 호스팅 NexAITrace와 OpenTelemetry로 CrewAI Crew를 모니터링하세요.
+icon: satellite-dish
+mode: "wide"
+---
+
+# NexAITrace 개요
+
+[NexAITrace](https://nexaitrace.com)는 OpenTelemetry 기반의 셀프 호스팅 AI 에이전트 및 LLM 애플리케이션 모니터링 도구입니다. 사용자의 클라우드에서 컨테이너 하나와 PostgreSQL로 실행되며, 각 Crew 실행을 단계별로 보여줍니다: 에이전트, LLM 호출, 도구, 오류, 토큰, 비용. 또한 성공으로 보고되었지만 실제로는 문제가 있었던 실행, 예를 들어 도구가 실패한 뒤에 에이전트가 답변한 경우를 표시합니다.
+
+## 설정
+
+### 1. 계측 패키지 설치
+
+```bash
+pip install openinference-instrumentation-crewai openinference-instrumentation-openai opentelemetry-sdk opentelemetry-exporter-otlp-proto-http
+```
+
+CrewAI는 OpenAI SDK를 통해 OpenAI 모델을 호출하므로 두 계측기를 모두 사용합니다.
+
+### 2. 익스포터가 NexAITrace를 가리키도록 설정
+
+```bash
+export OTEL_SERVICE_NAME=my-crew
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+export OTEL_EXPORTER_OTLP_ENDPOINT=https://<your-nexaitrace-host>
+export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer%20<your-project-key>"
+```
+
+NexAITrace 프로젝트의 수집 키를 사용하세요. NexAITrace는 HTTP를 통한 OTLP를 지원합니다.
+
+### 3. Crew를 만들기 전에 CrewAI 계측
+
+```python
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from openinference.instrumentation.crewai import CrewAIInstrumentor
+from openinference.instrumentation.openai import OpenAIInstrumentor
+
+provider = TracerProvider()
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+trace.set_tracer_provider(provider)
+
+CrewAIInstrumentor().instrument()
+OpenAIInstrumentor().instrument()
+```
+
+평소처럼 Crew를 실행하세요. 각 kickoff는 몇 초 안에 NexAITrace의 **Traces**에 표시됩니다.
+
+## 리소스
+
+- [NexAITrace CrewAI 가이드](https://nexaitrace.com/guides/crewai)
+- [실행 가능한 CrewAI 예제](https://github.com/nexaitrace/examples/blob/main/python/crewai_agent.py)

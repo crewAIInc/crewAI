@@ -1,0 +1,56 @@
+---
+title: Integração com NexAITrace
+description: Monitore suas crews do CrewAI com o NexAITrace auto-hospedado via OpenTelemetry.
+icon: satellite-dish
+mode: "wide"
+---
+
+# Visão geral do NexAITrace
+
+O [NexAITrace](https://nexaitrace.com) é uma ferramenta de monitoramento auto-hospedada para agentes de IA e aplicações com LLM, construída sobre OpenTelemetry. Ele roda como um contêiner mais PostgreSQL na sua própria nuvem e mostra cada execução da crew passo a passo: agentes, chamadas ao LLM, ferramentas, erros, tokens e custo. Também sinaliza execuções que reportam sucesso mas deram errado, por exemplo quando um agente respondeu depois que sua ferramenta falhou.
+
+## Configuração
+
+### 1. Instale a instrumentação
+
+```bash
+pip install openinference-instrumentation-crewai openinference-instrumentation-openai opentelemetry-sdk opentelemetry-exporter-otlp-proto-http
+```
+
+O CrewAI chama modelos da OpenAI por meio do SDK da OpenAI, por isso os dois instrumentadores são usados.
+
+### 2. Aponte o exportador para o NexAITrace
+
+```bash
+export OTEL_SERVICE_NAME=my-crew
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+export OTEL_EXPORTER_OTLP_ENDPOINT=https://<your-nexaitrace-host>
+export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer%20<your-project-key>"
+```
+
+Use a chave de ingestão de um projeto do NexAITrace. O NexAITrace aceita OTLP via HTTP.
+
+### 3. Instrumente o CrewAI antes de criar sua crew
+
+```python
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from openinference.instrumentation.crewai import CrewAIInstrumentor
+from openinference.instrumentation.openai import OpenAIInstrumentor
+
+provider = TracerProvider()
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+trace.set_tracer_provider(provider)
+
+CrewAIInstrumentor().instrument()
+OpenAIInstrumentor().instrument()
+```
+
+Execute sua crew normalmente. Cada kickoff aparece no NexAITrace em **Traces** em poucos segundos.
+
+## Recursos
+
+- [Guia do NexAITrace para CrewAI](https://nexaitrace.com/guides/crewai)
+- [Exemplo executável com CrewAI](https://github.com/nexaitrace/examples/blob/main/python/crewai_agent.py)

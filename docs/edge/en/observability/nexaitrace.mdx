@@ -1,0 +1,56 @@
+---
+title: NexAITrace Integration
+description: Monitor your CrewAI crews with self-hosted NexAITrace over OpenTelemetry.
+icon: satellite-dish
+mode: "wide"
+---
+
+# NexAITrace Overview
+
+[NexAITrace](https://nexaitrace.com) is self-hosted monitoring for AI agents and LLM applications, built on OpenTelemetry. It runs as one container plus PostgreSQL in your own cloud and shows each crew run step by step: agents, LLM calls, tools, errors, tokens and cost. It also flags runs that report success but went wrong, for example when an agent answered after its tool failed.
+
+## Setup
+
+### 1. Install the instrumentation
+
+```bash
+pip install openinference-instrumentation-crewai openinference-instrumentation-openai opentelemetry-sdk opentelemetry-exporter-otlp-proto-http
+```
+
+CrewAI calls OpenAI models through the OpenAI SDK, so both instrumentors are used.
+
+### 2. Point the exporter at NexAITrace
+
+```bash
+export OTEL_SERVICE_NAME=my-crew
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+export OTEL_EXPORTER_OTLP_ENDPOINT=https://<your-nexaitrace-host>
+export OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer%20<your-project-key>"
+```
+
+Use a project's ingestion key from NexAITrace. NexAITrace accepts OTLP over HTTP.
+
+### 3. Instrument CrewAI before you create your crew
+
+```python
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+from openinference.instrumentation.crewai import CrewAIInstrumentor
+from openinference.instrumentation.openai import OpenAIInstrumentor
+
+provider = TracerProvider()
+provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+trace.set_tracer_provider(provider)
+
+CrewAIInstrumentor().instrument()
+OpenAIInstrumentor().instrument()
+```
+
+Run your crew as usual. Each kickoff appears in NexAITrace under **Traces** within seconds.
+
+## Resources
+
+- [NexAITrace CrewAI guide](https://nexaitrace.com/guides/crewai)
+- [Runnable CrewAI example](https://github.com/nexaitrace/examples/blob/main/python/crewai_agent.py)
