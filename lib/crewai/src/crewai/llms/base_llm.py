@@ -157,6 +157,11 @@ _call_stop_override_var: contextvars.ContextVar[dict[int, list[str]] | None] = (
 _call_stream_override_var: contextvars.ContextVar[dict[int, bool] | None] = (
     contextvars.ContextVar("_call_stream_override_var", default=None)
 )
+# Wrapped in a 1-tuple so "no turn default" (None) is distinct from a turn
+# default of ``None`` ("stream unless the LLM explicitly sets stream=False").
+_turn_stream_default_var: contextvars.ContextVar[tuple[bool | None] | None] = (
+    contextvars.ContextVar("_turn_stream_default_var", default=None)
+)
 
 
 @contextmanager
@@ -206,6 +211,24 @@ def call_stream_override(llm: BaseLLM, stream: bool) -> Generator[None, None, No
         yield
     finally:
         _call_stream_override_var.reset(token)
+
+
+@contextmanager
+def turn_stream_default(stream: bool | None) -> Generator[None, None, None]:
+    """Set the streaming default for every LLM called within this scope.
+
+    Unlike :func:`call_stream_override`, this does not name an LLM, so it also
+    covers LLMs created or reached inside the scope (e.g. an agent's LLM in a
+    custom flow route). A per-LLM :func:`call_stream_override` still wins.
+
+    ``True`` and ``False`` force streaming on or off. ``None`` streams unless
+    the LLM explicitly sets ``stream=False``.
+    """
+    token = _turn_stream_default_var.set((stream,))
+    try:
+        yield
+    finally:
+        _turn_stream_default_var.reset(token)
 
 
 def get_current_call_id() -> str:
@@ -369,6 +392,12 @@ class BaseLLM(BaseModel, ABC):
         overrides = _call_stream_override_var.get()
         if overrides is not None and id(self) in overrides:
             return overrides[id(self)]
+        turn_default = _turn_stream_default_var.get()
+        if turn_default is not None:
+            stream = turn_default[0]
+            if stream is None:
+                return not (self.stream is False and "stream" in self.model_fields_set)
+            return stream
         return self.stream
 
     _token_usage: dict[str, int] = PrivateAttr(

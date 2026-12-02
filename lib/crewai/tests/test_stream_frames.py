@@ -13,7 +13,12 @@ from crewai.events.types.flow_events import ConversationMessageAddedEvent
 from crewai.events.types.llm_events import LLMStreamChunkEvent, LLMThinkingChunkEvent
 from crewai.events.types.tool_usage_events import ToolUsageStartedEvent
 from crewai.flow.flow import Flow, start
-from crewai.llms.base_llm import BaseLLM, call_stop_override
+from crewai.llms.base_llm import (
+    BaseLLM,
+    call_stop_override,
+    call_stream_override,
+    turn_stream_default,
+)
 from crewai.types.streaming import StreamFrame
 
 
@@ -298,3 +303,51 @@ async def test_astream_cancellation_cleans_up_task() -> None:
 
     assert stream.is_cancelled is True
     assert stream.is_completed is True
+
+
+def test_turn_stream_default_applies_to_any_llm_in_scope() -> None:
+    DirectStreamingLLM.call_stream_values = []
+    first = DirectStreamingLLM(model="gpt-4o-mini")
+    second = DirectStreamingLLM(model="gpt-4o-mini")
+
+    with turn_stream_default(True):
+        first.call("hi")
+        second.call("hi")
+    first.call("hi")
+
+    assert DirectStreamingLLM.call_stream_values == [True, True, None]
+
+
+def test_turn_stream_default_can_force_streaming_off() -> None:
+    DirectStreamingLLM.call_stream_values = []
+    llm = DirectStreamingLLM(model="gpt-4o-mini", stream=True)
+
+    with turn_stream_default(False):
+        llm.call("hi")
+
+    assert DirectStreamingLLM.call_stream_values == [False]
+
+
+def test_turn_stream_default_none_respects_explicit_stream_false() -> None:
+    DirectStreamingLLM.call_stream_values = []
+    implicit = DirectStreamingLLM(model="gpt-4o-mini")
+    explicit_off = DirectStreamingLLM(model="gpt-4o-mini", stream=False)
+
+    with turn_stream_default(None):
+        implicit.call("hi")
+        explicit_off.call("hi")
+
+    assert DirectStreamingLLM.call_stream_values == [True, False]
+
+
+def test_call_stream_override_wins_over_turn_default() -> None:
+    DirectStreamingLLM.call_stream_values = []
+    llm = DirectStreamingLLM(model="gpt-4o-mini")
+    other = DirectStreamingLLM(model="gpt-4o-mini")
+
+    with turn_stream_default(True):
+        with call_stream_override(llm, False):
+            llm.call("hi")
+            other.call("hi")
+
+    assert DirectStreamingLLM.call_stream_values == [False, True]
