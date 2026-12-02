@@ -176,7 +176,7 @@ def should_enable_tracing(*, override: bool | None = None) -> bool:
 
     data = _load_user_data()
 
-    if data.get("trace_consent", False) is not False:
+    if data.get("trace_consent", False) is True:
         return True
 
     return False

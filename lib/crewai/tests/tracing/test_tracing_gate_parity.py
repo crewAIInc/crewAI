@@ -58,3 +58,22 @@ def test_env_false_turns_tracing_off_despite_consent(
 
     assert user_data.is_tracing_enabled() is False
     assert should_enable_tracing() is False
+
+
+@pytest.mark.usefixtures("isolated_user_data")
+@pytest.mark.parametrize("bad_consent", [None, 0, "", "false"])
+def test_non_boolean_consent_does_not_enable_tracing(
+    monkeypatch: pytest.MonkeyPatch, bad_consent: object
+) -> None:
+    """Only a literal ``True`` consent enables tracing.
+
+    ``trace_consent`` is a boolean: ``crewai traces enable`` records ``True``,
+    a decline records ``False``. Any other value — a JSON null, a number, an
+    empty string, or the string ``"false"`` — is not consent and must leave
+    tracing off in both the runtime gate and the status helper that mirrors it.
+    """
+    monkeypatch.delenv("CREWAI_TRACING_ENABLED", raising=False)
+    user_data.update_user_data({"trace_consent": bad_consent})
+
+    assert user_data.is_tracing_enabled() is False
+    assert should_enable_tracing() is False

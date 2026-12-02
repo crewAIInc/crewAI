@@ -120,4 +120,4 @@ def is_tracing_enabled() -> bool:
     if has_user_declined_tracing():
         return False
     data = _load_user_data()
-    return data.get("trace_consent", False) is not False
+    return data.get("trace_consent", False) is True
