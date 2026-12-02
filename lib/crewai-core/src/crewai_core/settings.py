@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 import json
 from logging import getLogger
 import os
@@ -269,7 +270,7 @@ class Settings(BaseModel):
     def _reset_cli_settings(self) -> None:
         """Reset all CLI settings to default values."""
         for key in CLI_SETTINGS_KEYS:
-            setattr(self, key, DEFAULT_CLI_SETTINGS.get(key))
+            setattr(self, key, deepcopy(DEFAULT_CLI_SETTINGS.get(key)))
 
     def _clear_auth_tokens(self) -> None:
         """Clear all authentication tokens."""
