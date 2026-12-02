@@ -1,241 +1,204 @@
+"""Jev Choice decisions through the official TypeSafe Python SDK."""
+
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any
+from contextlib import suppress
+import importlib
+from typing import TYPE_CHECKING, Annotated, Any
 
-from crewai.tools import BaseTool, EnvVar
-from pydantic import BaseModel, Field, PrivateAttr, model_validator
+from crewai.tools import BaseTool, EnvVar, ToolFailure
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, WithJsonSchema
+
+
+if TYPE_CHECKING:
+    from typesafe_sdk import AsyncTypeSafeClient, SystemOneResponse, TypeSafeClient
+
+
+_QUESTION_NAME = "decision"
+# Any list is accepted. The schema types the items because strict function calling
+# rejects an array whose items have no type.
+_ITEM_TYPES = ("string", "number", "boolean", "object", "null")
+_JsonArray = Annotated[
+    list[Any],
+    WithJsonSchema(
+        {"type": "array", "items": {"anyOf": [{"type": t} for t in _ITEM_TYPES]}}
+    ),
+]
+
+
+def _decision(
+    response: SystemOneResponse, choices: dict[str, str | None]
+) -> dict[str, Any] | ToolFailure:
+    """Turn a System One response into the tool's result or a ``ToolFailure``."""
+    from typesafe_sdk import TypeSafeError
+
+    answer = response.choices.get(_QUESTION_NAME)
+    if answer is None:
+        return ToolFailure(
+            message=f"TypeSafe returned no Choice answer named {_QUESTION_NAME!r}.",
+            code="missing_choice_answer",
+        )
+    if answer.choice not in choices:
+        return ToolFailure(
+            message=(
+                f"TypeSafe selected {answer.choice!r}, which is not one of "
+                "the supplied choices."
+            ),
+            code="unknown_choice_label",
+        )
+
+    request_id: str | None = None
+    with suppress(TypeSafeError):  # raised when the response has no request id
+        request_id = response.request_id
+    return {
+        "choice": answer.choice,
+        "confidence": answer.confidence,
+        "probabilities": answer.probabilities,
+        "model": response.model,
+        "usage": response.usage.model_dump(),
+        "request_id": request_id,
+    }
 
 
 class JevDecisionToolSchema(BaseModel):
     """Input schema for JevDecisionTool."""
 
-    state: Any = Field(
-        ...,
-        description="Text, JSON object, or array for Jev to evaluate.",
+    model_config = ConfigDict(strict=True)  # reject values instead of coercing them
+
+    state: str | dict[str, Any] | _JsonArray = Field(
+        ..., description="Text, JSON object, or array for Jev to evaluate."
     )
     question: str = Field(
         ...,
-        description="Choice question or instruction to evaluate against the state.",
+        pattern=r"\S",
+        description="The non-empty question or instruction to answer about the state.",
     )
-    choices: dict[str, Any | None] = Field(
+    choices: dict[str, str | None] = Field(
         ...,
         description=(
-            "Mapping of choice labels to descriptions. "
-            "At least two labels are required."
+            "Choice labels mapped to a description of when each applies, "
+            "or null to let the label speak for itself."
         ),
     )
 
-    @model_validator(mode="after")
-    def validate_input(self) -> JevDecisionToolSchema:
-        """Reject missing state, blank text or labels, and fewer than two choices."""
-        if self.state is None:
-            raise ValueError("state cannot be None")
-        if not self.question.strip():
-            raise ValueError("question cannot be empty")
-        if len(self.choices) < 2:
-            raise ValueError("choices must contain at least two labels")
-        if any(not str(label).strip() for label in self.choices):
-            raise ValueError("choice labels cannot be empty")
-        return self
+
+class JevDecisionResult(BaseModel):
+    """Shape of a successful result; an agent receives it as JSON."""
+
+    choice: str = Field(description="The selected label.")
+    confidence: float = Field(description="TypeSafe's confidence in the selection.")
+    probabilities: dict[str, float] = Field(description="Probability by label.")
+    model: str = Field(description="The model that answered.")
+    usage: dict[str, int | None] = Field(description="Token counts.")
+    request_id: str | None = Field(default=None, description="The TypeSafe request id.")
 
 
 class JevDecisionTool(BaseTool):
-    """Make one Jev Choice decision synchronously or asynchronously.
+    """Answer one Choice question with TypeSafe's Jev model.
 
-    Use ``await tool.arun(state=..., question=..., choices=...)`` for native
-    async execution. Pass ``async_client=`` to reuse a caller-owned SDK client;
-    ``client=`` is used only for synchronous calls. Injected clients are never
-    closed by this tool. Otherwise, each async call creates and closes its own
-    client, including on failure or cancellation. The ``model`` argument applies
-    only to clients created by the tool; configure injected clients directly.
-    SDK configuration and retries remain controlled by the SDK or injected client.
+    Credentials and endpoint come from the SDK's own configuration
+    (``TYPESAFE_API_KEY``, ``TYPESAFE_BASE_URL``), or from ``client``.
     """
 
     name: str = "Jev Decision Tool"
     description: str = (
-        "Evaluates one TypeSafe Jev Choice question and returns the selected label, "
-        "probabilities, confidence, and request metadata when available."
+        "Asks TypeSafe's Jev model one Choice question about a state and returns "
+        "the selected label, its confidence, and the probability of each label."
     )
     args_schema: type[BaseModel] = JevDecisionToolSchema
-
-    model: str | None = None
+    result_schema: type[BaseModel] | None = JevDecisionResult
+    model: str | None = Field(
+        default=None, description="Jev model name. None uses the SDK default."
+    )
     package_dependencies: list[str] = Field(default_factory=lambda: ["typesafe-sdk"])
     env_vars: list[EnvVar] = Field(
         default_factory=lambda: [
             EnvVar(
                 name="TYPESAFE_API_KEY",
-                description="API key for the TypeSafe System One API",
+                description="API key for the TypeSafe API",
                 required=True,
-            ),
-            EnvVar(
-                name="TYPESAFE_BASE_URL",
-                description="Optional TypeSafe API base URL override",
-                required=False,
-            ),
-            EnvVar(
-                name="TYPESAFE_DEFAULT_MODEL",
-                description="Optional default Jev model override",
-                required=False,
             ),
         ]
     )
-    _client: Any = PrivateAttr(default=None)
-    _async_client: Any = PrivateAttr(default=None)
+    _client: TypeSafeClient | None = PrivateAttr(default=None)
+    _async_client: AsyncTypeSafeClient | None = PrivateAttr(default=None)
 
     def __init__(
         self,
-        client: Any | None = None,
-        model: str | None = None,
         *,
-        async_client: Any | None = None,
+        client: TypeSafeClient | None = None,
+        async_client: AsyncTypeSafeClient | None = None,
         **kwargs: Any,
     ) -> None:
-        """Configure independent sync and async clients without taking ownership."""
+        """Create the tool.
+
+        Args:
+            client: A configured SDK client to reuse. The caller keeps ownership
+                and closes it. When omitted, each call creates and closes its own.
+            async_client: A caller-owned SDK client for async execution. When
+                omitted, each async call creates and closes its own client.
+            **kwargs: Tool fields, such as ``model``.
+
+        Raises:
+            ImportError: If the optional ``typesafe-sdk`` package is not installed.
+        """
         super().__init__(**kwargs)
+        try:
+            importlib.import_module("typesafe_sdk")
+        except ImportError as error:
+            raise ImportError(
+                "The 'typesafe-sdk' package is required to use JevDecisionTool. "
+                "Install it with: uv add 'crewai-tools[typesafe-sdk]'"
+            ) from error
         self._client = client
         self._async_client = async_client
-        self.model = model
-
-    def _build_client(self) -> Any:
-        """Reuse the injected sync client or create one with SDK configuration."""
-        if self._client is not None:
-            return self._client
-        try:
-            from typesafe_sdk import TypeSafeClient
-        except ImportError as e:
-            raise ImportError(
-                "The 'typesafe-sdk' package is required to use JevDecisionTool. "
-                "Install it with: uv add typesafe-sdk"
-            ) from e
-        return TypeSafeClient(model=self.model)
-
-    def _build_async_client(self) -> Any:
-        """Reuse the injected async client or create one with SDK configuration."""
-        if self._async_client is not None:
-            return self._async_client
-        try:
-            from typesafe_sdk import AsyncTypeSafeClient
-        except ImportError as e:
-            raise ImportError(
-                "The 'typesafe-sdk' package is required to use JevDecisionTool. "
-                "Install it with: uv add typesafe-sdk"
-            ) from e
-        return AsyncTypeSafeClient(model=self.model)
-
-    @staticmethod
-    def _make_question(
-        validated: JevDecisionToolSchema, *, injected_client: bool
-    ) -> Any:
-        """Build a Choice request, allowing injected clients to work without the SDK."""
-        try:
-            from typesafe_sdk import Choice
-        except ImportError as e:
-            if not injected_client:
-                raise ImportError(
-                    "The 'typesafe-sdk' package is required to use JevDecisionTool. "
-                    "Install it with: uv add typesafe-sdk"
-                ) from e
-            return {
-                "type": "choice",
-                "instructions": validated.question,
-                "criteria": validated.choices,
-            }
-        return Choice(instructions=validated.question, criteria=validated.choices)
-
-    @staticmethod
-    def _format_response(
-        response: Any, choices: Mapping[str, Any | None]
-    ) -> dict[str, Any]:
-        """Validate the selected label and preserve the SDK decision metadata."""
-        answer = getattr(response, "choices", {}).get("decision")
-        if answer is None:
-            return {
-                "success": False,
-                "error": (
-                    "TypeSafe response did not include a Choice answer named "
-                    "'decision'."
-                ),
-            }
-
-        label = getattr(answer, "choice", None)
-        probabilities = getattr(answer, "probabilities", None)
-        if label is None:
-            return {
-                "success": False,
-                "error": "Choice answer did not include a selected label.",
-            }
-        if label not in choices:
-            return {
-                "success": False,
-                "error": f"Choice answer selected unknown label: {label}",
-            }
-
-        confidence = getattr(answer, "confidence", None)
-        result: dict[str, Any] = {
-            "success": True,
-            "choice": label,
-            "probabilities": dict(probabilities or {}),
-            "confidence": confidence,
-        }
-        if response_model := getattr(response, "model", None):
-            result["model"] = response_model
-        if usage := getattr(response, "usage", None):
-            model_dump = getattr(usage, "model_dump", None)
-            result["usage"] = model_dump() if model_dump else usage
-        return result
 
     def _run(
         self,
-        state: Any,
+        state: str | dict[str, Any] | list[Any],
         question: str,
-        choices: Mapping[str, Any | None],
-    ) -> dict[str, Any]:
-        """Make a synchronous decision and close only clients created by this tool."""
+        choices: dict[str, str | None],
+    ) -> dict[str, Any] | ToolFailure:
+        """Return a ``JevDecisionResult`` as a dict, or a ``ToolFailure``."""
+        from typesafe_sdk import Choice, TypeSafeClient
+
         try:
-            validated = JevDecisionToolSchema(
-                state=state, question=question, choices=dict(choices)
+            ask = Choice(instructions=question, criteria=choices)
+            questions = {_QUESTION_NAME: ask}
+            if self._client is not None:
+                response = self._client.system_one(state, questions, model=self.model)
+            else:
+                with TypeSafeClient() as client:
+                    response = client.system_one(state, questions, model=self.model)
+        except Exception as error:  # the SDK lets some errors through unwrapped
+            return ToolFailure(
+                message=f"Jev decision failed: {error}", code=type(error).__name__
             )
-            choice_question = self._make_question(
-                validated, injected_client=self._client is not None
-            )
-            client = self._build_client()
-            created_client = self._client is None
-            try:
-                response = client.system_one(
-                    state=validated.state,
-                    questions={"decision": choice_question},
-                )
-            finally:
-                if created_client and hasattr(client, "close"):
-                    client.close()
-            return self._format_response(response, validated.choices)
-        except Exception as e:
-            return {"success": False, "error": str(e)}
+        return _decision(response, choices)
 
     async def _arun(
         self,
-        state: Any,
+        state: str | dict[str, Any] | list[Any],
         question: str,
-        choices: Mapping[str, Any | None],
-    ) -> dict[str, Any]:
-        """Await the SDK and close only owned clients; cancellation propagates."""
+        choices: dict[str, str | None],
+    ) -> dict[str, Any] | ToolFailure:
+        """Await the SDK and return the same result shape as synchronous execution."""
+        from typesafe_sdk import AsyncTypeSafeClient, Choice
+
         try:
-            validated = JevDecisionToolSchema(
-                state=state, question=question, choices=dict(choices)
-            )
-            choice_question = self._make_question(
-                validated, injected_client=self._async_client is not None
-            )
-            client = self._build_async_client()
-            try:
-                response = await client.system_one(
-                    state=validated.state,
-                    questions={"decision": choice_question},
+            ask = Choice(instructions=question, criteria=choices)
+            questions = {_QUESTION_NAME: ask}
+            if self._async_client is not None:
+                response = await self._async_client.system_one(
+                    state, questions, model=self.model
                 )
-            finally:
-                if self._async_client is None:
-                    await client.aclose()
-            return self._format_response(response, validated.choices)
-        except Exception as e:
-            return {"success": False, "error": str(e)}
+            else:
+                async with AsyncTypeSafeClient() as client:
+                    response = await client.system_one(
+                        state, questions, model=self.model
+                    )
+        except Exception as error:  # preserve cancellation
+            return ToolFailure(
+                message=f"Jev decision failed: {error}", code=type(error).__name__
+            )
+        return _decision(response, choices)

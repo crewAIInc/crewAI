@@ -360,4 +360,4 @@ __all__ = [
     "ZapierActionTools",
 ]
 
-__version__ = "1.15.42"
+__version__ = "1.15.47"

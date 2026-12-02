@@ -4,6 +4,161 @@ description: "CrewAI의 제품 업데이트, 개선 사항 및 버그 수정"
 icon: "clock"
 mode: "wide"
 ---
+<Update label="2026년 11월 30일">
+  ## v1.15.47
+
+  [GitHub 릴리스 보기](https://github.com/crewAIInc/crewAI/releases/tag/1.15.47)
+
+  ## 변경 사항
+
+  ### 문서
+  - v1.15.46에 대한 스냅샷 및 변경 로그 업데이트
+
+  ### 기타 변경 사항
+  - v1.15.47에 대한 litellm 모델 카탈로그 업데이트
+
+  ## 기여자
+
+  @joaomdmoura
+
+</Update>
+
+<Update label="2026년 11월 30일">
+  ## v1.15.46
+
+  [GitHub 릴리스 보기](https://github.com/crewAIInc/crewAI/releases/tag/1.15.46)
+
+  ## 변경 사항
+
+  ### 기능
+  - Jev Choice 결정 도구 추가
+  - 배포 또는 평가에 로그인 필요 시 임시 계정 생성
+  - 채팅에서 인간 피드백에 응답하고 정확한 옵션에 대한 분류 건너뛰기
+  - 대화형 에이전트에 입력된 상태 부여
+  - 채팅 호출자가 나열된 상태 필드를 설정할 수 있도록 허용
+  - 저장된 로그인 갱신 또는 종료 기록
+  - 로그인 시 공유 질문 없이 평가 수행
+  - 로그인 시 브라우저가 열리는 이유 설명 및 종료 방식 기록
+  - refresh token을 사용하여 crewai 로그인 유지
+  - 지연 바인딩 백엔드를 위한 Flow.install_persistence 추가
+  - 로그아웃된 crewai 평가에 계정이 필요할 때 crewai 로그인 제공
+  - ArtifactCreatedEvent에서 흐름 메서드 이름 지정
+
+  ### 버그 수정
+  - 호출자 헤더 변형 중지 및 api_key 기록
+  - 사람이 요청받았을 때만 추적 거부 기록
+  - UsageMetrics.from_provider_dict에서 Bedrock Converse 사용 키 읽기
+  - 크루가 없을 때 대신 배포 목록 API 오류 보고
+  - API 응답이 거부될 때 비제로로 종료
+  - 요청 구성에서 seed 및 penalty 설정 전송
+  - 네이티브 제공자에서 timeout 및 max_retries 준수
+  - connection_string이 생략될 때 DB2_CONNECTION_STRING 읽기
+  - BraveSearchTool에서 문서화된 api_key 수락
+  - crewai 도구 명령이 실패할 때 1로 종료
+  - save_artifact에서 숨겨진 파일 거부
+  - artifacts 기술 섹션이 건너뛰어질 때 아티팩트 필드 숨기기
+  - 결과 열을 스키마 순서로 유지
+
+  ### 문서화
+  - URL 첨부, share_url로 사람 연결
+
+  ## 기여자
+
+  @Kiko0301, @PresetyX, @Rosman-Carino, @Vidit-Ostwal, @abhishekacharya200, @alexmarchenko-crewai, @gabemilani, @joaomdmoura, @lucasgomide, @yihongkun
+
+</Update>
+
+<Update label="2026년 11월 23일">
+  ## v1.15.45
+
+  [GitHub 릴리스 보기](https://github.com/crewAIInc/crewAI/releases/tag/1.15.45)
+
+  ## 변경 사항
+
+  ### 기능
+  - HTML 또는 마크다운 출력을 PDF 아티팩트로 저장하는 기능 추가.
+
+  ### 버그 수정
+  - 패치된 wcmatch를 가져오기 위해 Python >=3.11에 대해 e2b 의존성 문제 수정.
+  - `normalize_input_files`에서 파일과 유사한 입력을 감싸기.
+  - 음수 체크포인트 가지치기 유지 수를 거부.
+  - MongoDB 도구의 실제 환경 변수를 보고.
+  - `prefer_upload`로 Bedrock S3 업로드 활성화.
+  - 외부 모델을 대상 스키마에 대해 검증.
+  - 이미지 크기 조정 시 좁은 차원 유지.
+  - 빈 자격 증명을 거부하고 서버 인증에서 상수 시간 비교 사용.
+  - `HyperbrowserLoadTool`의 매개변수를 스키마에서 선택적으로 설정.
+  - 명시적인 널이 아님 기본값을 가진 필드를 널이 아님으로 유지.
+  - 청크가 사용량을 포함할 때 스트리밍된 Azure 델타 유지.
+  - 비양수 텍스트 청크 크기 거부.
+  - 교차 출처 리디렉션에서 자격 증명 삭제.
+  - 청크가 텍스트 끝에 도달하면 청크 중단.
+  - `CrewJSONEncoder`에서 값을 기준으로 열거형 직렬화.
+  - `save_artifact` 도구 결과를 캐시하지 않음.
+  - 네이티브 도구 완료 이벤트에서 `from_cache` 설정.
+
+  ### 문서
+  - 인류 파일 블록이 캐시 제어를 수행하지 않음을 문서화.
+
+  ## 기여자
+
+  @Ayushraj06-bit, @Kelvin-Waititu, @Kiko0301, @MaiAditya, @SDLSY, @Sakura-798, @Vidit-Ostwal, @YeChenglin8888, @gabemilani, @houyunsun, @jjhong011001, @joaomdmoura, @kushagra0526, @lkuko, @nazek52, @nurlanmnn
+
+</Update>
+
+<Update label="2026년 11월 19일">
+  ## v1.15.44
+
+  [GitHub 릴리스 보기](https://github.com/crewAIInc/crewAI/releases/tag/1.15.44)
+
+  ## 변경 사항
+
+  ### 기능
+  - 버전 관리가 가능하고 공유 가능한 아티팩트로 파일을 저장하는 기능 추가.
+
+  ### 버그 수정
+  - 흐름 파일에 대한 인라인 에이전트 및 크루 액션 참조 수정.
+  - 청크 병합 시 유지된 구분자를 중복하지 않도록 수정.
+  - 공유 흐름 선언에서 중첩된 기본값을 격리.
+  - 이미지를 열 때 Pillow를 PNG, JPEG, GIF 및 WEBP로 제한.
+  - 클리어 시 캐시 퇴출 순서 재설정.
+  - GitHub의 docs 경로를 리포지토리로 처리.
+  - crewai train 실패 시 스크립트의 상태로 종료.
+  - 현재 FFmpeg 설치를 보장하기 위해 av 핀을 완화.
+  - 실행 앱이 한 단계에서 텍스트로 렌더링할 수 없는 깊이 중첩된 span 유지.
+  - 모든 anthropic 파일 블록에 cache_control 스탬프를 찍지 않도록 수정.
+  - Claude 3+ 모델 및 지리 프로필에 대한 비전을 감지.
+  - 비보호 결과에서 구조화된 출력 내보내기.
+  - 모든 FilePath 경로에 대해 cwd 포함을 강제.
+
+  ### 문서화
+  - 아티팩트를 저장하고 읽는 흐름 기술 교육.
+
+  ## 기여자
+
+  @HanYuanLu, @Kiko0301, @Vidit-Ostwal, @adityajai119, @anilkr09, @gabemilani, @joaomdmoura, @kuquert, @nurlanmnn, @willnhansen
+
+</Update>
+
+<Update label="2026년 11월 18일">
+  ## v1.15.43
+
+  [GitHub 릴리스 보기](https://github.com/crewAIInc/crewAI/releases/tag/1.15.43)
+
+  ## 변경 사항
+
+  ### 버그 수정
+  - Claude 5에 대한 다중 모드 지원 감지 수정.
+
+  ### 문서
+  - v1.15.42에 대한 스냅샷 및 변경 로그 업데이트.
+
+  ## 기여자
+
+  @Vidit-Ostwal, @anubhavlal07, @joaomdmoura
+
+</Update>
+
 <Update label="2026년 11월 18일">
   ## v1.15.42
 

@@ -37,6 +37,7 @@ from crewai.utilities.agent_utils import (
     handle_max_iterations_exceeded,
     execute_single_native_tool_call,
     extract_tool_call_info,
+    generate_tool_call_id,
     is_tool_call_list,
     message_content_text,
     NativeToolCallResult,
@@ -757,6 +758,27 @@ class TestMessageContentText:
 
         assert message_content_text(msg) == "real text"
 
+    def test_non_dict_blocks_are_skipped(self) -> None:
+        """A list may contain non-dict blocks from a model; they carry no text."""
+        msg: dict[str, Any] = {
+            "role": "user",
+            "content": [None, "x", 123, {"type": "text", "text": "real text"}],
+        }
+
+        assert message_content_text(msg) == "real text"
+
+    def test_non_dict_blocks_only_are_named_not_repr(self) -> None:
+        msg: dict[str, Any] = {
+            "role": "user",
+            "content": [None, "x", 123],
+        }
+
+        text = message_content_text(msg)
+
+        assert text == "[multimodal content]"
+        assert "None" not in text
+        assert "123" not in text
+
     def test_list_content_without_text_is_named_not_repr(self) -> None:
         msg: dict[str, Any] = {
             "role": "user",
@@ -849,6 +871,67 @@ class TestExtractToolCallInfoResponsesApiShape:
         call_id, func_name, func_args = extract_tool_call_info({"unrelated": "data"})
         assert func_name == ""
         assert func_args == {}
+
+
+class TestExtractToolCallInfoGeneratedIds:
+    """Tool calls without a provider ID get unique IDs that stay stable."""
+
+    @staticmethod
+    def _gemini_part(call_id: str | None = None) -> SimpleNamespace:
+        return SimpleNamespace(
+            function_call=SimpleNamespace(
+                id=call_id, name="get_weather", args={"city": "Paris"}
+            )
+        )
+
+    def test_generated_ids_never_repeat(self) -> None:
+        ids = {generate_tool_call_id() for _ in range(1000)}
+        assert len(ids) == 1000
+        assert all(call_id.startswith("call_") for call_id in ids)
+
+    def test_gemini_style_keeps_sdk_id(self) -> None:
+        call_id, func_name, func_args = extract_tool_call_info(
+            self._gemini_part("sdk-id-1")
+        )
+        assert call_id == "sdk-id-1"
+        assert func_name == "get_weather"
+        assert func_args == {"city": "Paris"}
+
+    def test_gemini_style_without_id_differs_across_responses(self) -> None:
+        # Each loop drops its part, so Python can reuse the address; an ID
+        # derived from id() would then repeat across responses.
+        ids = [extract_tool_call_info(self._gemini_part())[0] for _ in range(50)]
+        assert len(set(ids)) == 50
+
+    def test_gemini_style_without_id_is_stable_for_the_same_call(self) -> None:
+        part = self._gemini_part()
+        first = extract_tool_call_info(part)[0]
+        assert extract_tool_call_info(part)[0] == first
+        assert part.function_call.id == first
+
+    def test_dict_without_id_differs_across_responses(self) -> None:
+        ids = [
+            extract_tool_call_info({"name": "get_weather", "arguments": "{}"})[0]
+            for _ in range(50)
+        ]
+        assert len(set(ids)) == 50
+
+    def test_dict_without_id_is_stable_for_the_same_call(self) -> None:
+        tool_call = {"name": "get_weather", "arguments": "{}"}
+        first = extract_tool_call_info(tool_call)[0]
+        assert extract_tool_call_info(tool_call)[0] == first
+
+    def test_openai_style_without_id_differs_across_responses(self) -> None:
+        ids = [
+            extract_tool_call_info(
+                SimpleNamespace(
+                    id=None,
+                    function=SimpleNamespace(name="get_weather", arguments="{}"),
+                )
+            )[0]
+            for _ in range(50)
+        ]
+        assert len(set(ids)) == 50
 
 
 class TestParseToolCallArgs:
