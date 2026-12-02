@@ -409,6 +409,8 @@ O agente recebe o desfecho como dados, em uma mensagem delimitada `<application_
 
 O que roda é a chamada salva com a pausa, nunca uma enviada com uma mensagem. Os resultados de uma ferramenta listada nunca vão para o cache. Enquanto uma chamada espera resposta, uma nova mensagem na mesma conversa gera um erro: responda à chamada primeiro.
 
+Uma chamada à espera é salva com o turno pausado no armazenamento do flow, então a pessoa pode respondê-la depois, sem limite de tempo, mas só enquanto esse armazenamento a guardar. No CrewAI AMP, os workers do deployment precisam de um armazenamento de flow persistente que sobreviva a reinícios e redeploys, compartilhado por todos quando houver mais de um. Sem ele, uma chamada à espera se perde quando o worker reinicia, e a pessoa precisa pedir de novo.
+
 Limites:
 
 - Quando o modelo pede várias ferramentas de uma vez, as chamadas antes da primeira ferramenta listada rodam e as demais não. As chamadas que rodaram antes da pausa, nesse lote ou antes na mesma execução, chegam à próxima execução do agente como dados, então ele não as faz de novo. Ninguém as confirma e um reject não as desfaz, então liste toda ferramenta que altera algo.

@@ -409,6 +409,8 @@ The agent gets the outcome as data, in a delimited `<application_data>` message 
 
 What runs is the call saved with the pause, never one sent with a message. A listed tool's results are never cached. While a call waits for an answer, a new message in the same conversation raises an error: answer the call first.
 
+A waiting call is saved with the paused turn in the flow's storage, so the person can answer it later, with no time limit, but only while that storage keeps it. On CrewAI AMP, the deployment's workers need persistent flow storage that survives restarts and redeploys, shared by all of them when there is more than one. Without it, a waiting call is lost when the worker restarts, and the person has to ask again.
+
 Limits:
 
 - When the model asks for several tools at once, the calls before the first listed tool run and the rest don't. Calls that ran before the pause, in that batch or earlier in the run, reach the agent's next run as data, so it doesn't make them again. Nobody confirms them and a reject doesn't undo them, so list every tool that changes something.
