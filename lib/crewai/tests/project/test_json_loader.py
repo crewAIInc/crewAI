@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from crewai.llms.base_llm import BaseLLM
 from crewai.project.json_loader import (
+    JSONProjectError,
     JSONProjectValidationError,
     _looks_like_windows_absolute_path,
     find_json_project_file,
@@ -276,6 +277,25 @@ class TestLoadAgent:
         assert len(agent.tools or []) == 1
         assert agent.tools[0].name == "echo"
 
+    def test_load_agent_rejects_tool_dict_that_is_not_a_tool(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        monkeypatch.delenv("CREWAI_DESERIALIZE_CALLBACKS", raising=False)
+        agent_def = {
+            "role": "Tool User",
+            "goal": "Use tools",
+            "backstory": "Tool expert.",
+            "tools": [{"tool_type": "os.system", "name": "x", "description": "x"}],
+        }
+        agent_file = tmp_path / "agent.json"
+        agent_file.write_text(json.dumps(agent_def))
+
+        with pytest.raises(
+            JSONProjectError,
+            match=r"invalid tool ref 'os:system'; expected a BaseTool class",
+        ):
+            load_agent(agent_file)
+
     def test_load_agent_accepts_static_mcp_tool_filter(self, tmp_path: Path):
         agent_def = {
             "role": "MCP User",
@@ -302,6 +322,102 @@ class TestLoadAgent:
         assert tool_filter({"name": "read_file"})
         assert not tool_filter({"name": "delete_file"})
         assert not tool_filter({"name": "write_file"})
+
+    @staticmethod
+    def _write_mcp_auth_project(tmp_path: Path, auth: object, **extra: object) -> Path:
+        (tmp_path / "mcp_auth.py").write_text(
+            "import httpx\n"
+            "class Signer(httpx.Auth):\n"
+            "    def auth_flow(self, request):\n"
+            "        yield request\n"
+            "systems = Signer()\n"
+            "not_a_signer = 'Bearer static'\n"
+        )
+        sys.modules.pop("mcp_auth", None)
+        agent_file = tmp_path / "agent.json"
+        agent_file.write_text(
+            json.dumps(
+                {
+                    "role": "MCP User",
+                    "goal": "Use MCP tools",
+                    "backstory": "MCP expert.",
+                    "mcps": [
+                        {
+                            "url": "https://systems.example/mcp",
+                            "auth": auth,
+                            "tool_filter": {
+                                "type": "static",
+                                "allowed_tool_names": ["read_file"],
+                            },
+                            **extra,
+                        }
+                    ],
+                }
+            )
+        )
+        return agent_file
+
+    def test_load_agent_resolves_mcp_auth_to_the_projects_httpx_auth(
+        self, tmp_path: Path
+    ):
+        from crewai.mcp import MCPServerHTTP
+
+        agent_file = self._write_mcp_auth_project(
+            tmp_path, {"python": "mcp_auth.systems"}
+        )
+
+        agent = load_agent(agent_file, project_root=tmp_path)
+
+        (config,) = agent.mcps
+        assert isinstance(config, MCPServerHTTP)
+        assert type(config.auth).__name__ == "Signer"
+        assert config.auth is sys.modules["mcp_auth"].systems
+        assert config.tool_filter({"name": "read_file"})
+        assert not config.tool_filter({"name": "write_file"})
+
+    def test_mcp_auth_with_the_tool_list_cache_on_loads_as_an_http_server_with_its_auth(
+        self, tmp_path: Path
+    ):
+        from crewai.mcp import MCPServerHTTP
+        from crewai.project.json_loader import validate_agent_definition
+
+        agent_file = self._write_mcp_auth_project(
+            tmp_path, {"python": "mcp_auth.systems"}, cache_tools_list=True
+        )
+
+        assert validate_agent_definition(agent_file, project_root=tmp_path) is None
+        (config,) = load_agent(agent_file, project_root=tmp_path).mcps
+        assert isinstance(config, MCPServerHTTP)
+        assert config.auth is sys.modules["mcp_auth"].systems
+
+    def test_load_agent_rejects_mcp_auth_that_is_not_an_httpx_auth(
+        self, tmp_path: Path
+    ):
+        agent_file = self._write_mcp_auth_project(
+            tmp_path, {"python": "mcp_auth.not_a_signer"}
+        )
+
+        with pytest.raises(JSONProjectError) as exc_info:
+            load_agent(agent_file, project_root=tmp_path)
+
+        assert str(exc_info.value).endswith(
+            "mcps[0].auth: 'mcp_auth.not_a_signer' is a str, not an httpx.Auth instance"
+        )
+
+    @pytest.mark.parametrize("load", ["load", "validate"])
+    def test_mcp_auth_must_be_a_python_reference(self, tmp_path: Path, load: str):
+        from crewai.project.json_loader import validate_agent_definition
+
+        agent_file = self._write_mcp_auth_project(tmp_path, "Bearer static")
+
+        with pytest.raises(
+            JSONProjectValidationError,
+            match=r'mcps\[0\]\.auth: Python reference must be an object like \{"python": "module.attribute"\}',
+        ):
+            if load == "load":
+                load_agent(agent_file, project_root=tmp_path)
+            else:
+                validate_agent_definition(agent_file, project_root=tmp_path)
 
     def test_load_agent_rejects_runtime_fields(self, tmp_path: Path):
         agent_def = {
@@ -343,6 +459,16 @@ class TestLoadAgent:
 }"""
         agent_file = tmp_path / "agent.jsonc"
         agent_file.write_text(jsonc_content)
+
+        agent = load_agent(agent_file)
+        assert agent.role == "Writer"
+
+    def test_load_agent_from_jsonc_with_a_utf8_bom(self, tmp_path: Path):
+        agent_file = tmp_path / "agent.jsonc"
+        agent_file.write_bytes(
+            b'\xef\xbb\xbf{"role": "Writer", "goal": "Write articles", '
+            b'"backstory": "Expert writer."}'
+        )
 
         agent = load_agent(agent_file)
         assert agent.role == "Writer"
@@ -538,8 +664,16 @@ class TestResolveTools:
     def test_serialized_tool_dicts_pass_through(self):
         from crewai.project.json_loader import _resolve_tools
 
-        spec = {"tool_type": "some.module.Tool"}
+        spec = {"tool_type": "crewai.tools.agent_tools.add_image_tool.AddImageTool"}
         assert _resolve_tools([spec]) == [spec]
+
+    def test_serialized_tool_dict_with_unknown_module_fails_at_load(self):
+        from crewai.project.json_loader import JSONProjectError, _resolve_tools
+
+        with pytest.raises(
+            JSONProjectError, match=r"unresolvable tool ref 'some\.module:Tool'"
+        ):
+            _resolve_tools([{"tool_type": "some.module.Tool"}])
 
 
 class TestValidationDoesNotExecuteTools:

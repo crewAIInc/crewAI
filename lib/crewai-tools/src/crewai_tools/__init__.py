@@ -10,6 +10,11 @@ from crewai_tools.aws.s3.writer_tool import S3WriterTool
 from crewai_tools.tools.ai_mind_tool.ai_mind_tool import AIMindTool
 from crewai_tools.tools.apify_actors_tool.apify_actors_tool import ApifyActorsTool
 from crewai_tools.tools.arxiv_paper_tool.arxiv_paper_tool import ArxivPaperTool
+from crewai_tools.tools.azure_documentdb_vector_search_tool import (
+    AzureDocumentDBToolSchema,
+    AzureDocumentDBVectorSearchConfig,
+    AzureDocumentDBVectorSearchTool,
+)
 from crewai_tools.tools.brave_search_tool.brave_image_tool import BraveImageSearchTool
 from crewai_tools.tools.brave_search_tool.brave_llm_context_tool import (
     BraveLLMContextTool,
@@ -105,6 +110,7 @@ from crewai_tools.tools.hyperbrowser_load_tool.hyperbrowser_load_tool import (
 from crewai_tools.tools.invoke_crewai_automation_tool.invoke_crewai_automation_tool import (
     InvokeCrewAIAutomationTool,
 )
+from crewai_tools.tools.jev_decision_tool.jev_decision_tool import JevDecisionTool
 from crewai_tools.tools.jina_scrape_website_tool.jina_scrape_website_tool import (
     JinaScrapeWebsiteTool,
 )
@@ -234,6 +240,9 @@ __all__ = [
     "AIMindTool",
     "ApifyActorsTool",
     "ArxivPaperTool",
+    "AzureDocumentDBToolSchema",
+    "AzureDocumentDBVectorSearchConfig",
+    "AzureDocumentDBVectorSearchTool",
     "BedrockInvokeAgentTool",
     "BedrockKBRetrieverTool",
     "BraveImageSearchTool",
@@ -284,6 +293,7 @@ __all__ = [
     "HyperbrowserLoadTool",
     "InvokeCrewAIAutomationTool",
     "JSONSearchTool",
+    "JevDecisionTool",
     "JinaScrapeWebsiteTool",
     "LinkupSearchTool",
     "LlamaIndexTool",
@@ -350,4 +360,4 @@ __all__ = [
     "ZapierActionTools",
 ]
 
-__version__ = "1.15.26"
+__version__ = "1.15.47"

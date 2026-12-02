@@ -4,6 +4,8 @@ import asyncio
 from collections.abc import Callable, Coroutine
 from contextlib import AsyncExitStack
 from datetime import datetime
+import hashlib
+import json
 import logging
 import sys
 import time
@@ -27,6 +29,7 @@ from crewai.events.types.mcp_events import (
     MCPToolExecutionFailedEvent,
     MCPToolExecutionStartedEvent,
 )
+from crewai.mcp.content import content_blocks_to_text
 from crewai.mcp.exceptions import (
     MCPConnectionError,
     error_for_status,
@@ -414,6 +417,8 @@ class MCPClient:
             await self.connect()
 
         use_cache = use_cache if use_cache is not None else self.cache_tools_list
+        # The cache is keyed by URL, so a per-request signer's tools must not be shared.
+        use_cache = use_cache and getattr(self.transport, "auth", None) is None
         if use_cache:
             cache_key = self._get_cache_key("tools")
             if cache_key in _mcp_schema_cache:
@@ -621,12 +626,7 @@ class MCPClient:
         is_error = getattr(result, "isError", False) or False
 
         if hasattr(result, "content") and result.content:
-            if isinstance(result.content, list) and len(result.content) > 0:
-                content_item = result.content[0]
-                if hasattr(content_item, "text"):
-                    return _MCPToolResult(str(content_item.text), is_error)
-                return _MCPToolResult(str(content_item), is_error)
-            return _MCPToolResult(str(result.content), is_error)
+            return _MCPToolResult(content_blocks_to_text(result.content), is_error)
 
         return _MCPToolResult(str(result), is_error)
 
@@ -773,17 +773,24 @@ class MCPClient:
         Returns:
             Cache key string.
         """
-        # Use transport type and URL/command as cache key
+        # Keyed by credentials too: a server can list different tools per caller.
         if isinstance(self.transport, StdioTransport):
             key = f"stdio:{self.transport.command}:{':'.join(self.transport.args)}"
+            credentials = self.transport.env
         elif isinstance(self.transport, HTTPTransport):
             key = f"http:{self.transport.url}"
+            credentials = self.transport.headers
         elif isinstance(self.transport, SSETransport):
             key = f"sse:{self.transport.url}"
+            credentials = self.transport.headers
         else:
             key = f"{self.transport.transport_type}:unknown"
+            credentials = {}
+        fingerprint = hashlib.sha256(
+            json.dumps(sorted(credentials.items())).encode()
+        ).hexdigest()
 
-        return f"mcp:{key}:{resource_type}"
+        return f"mcp:{key}:{fingerprint}:{resource_type}"
 
     async def __aenter__(self) -> Self:
         """Async context manager entry."""

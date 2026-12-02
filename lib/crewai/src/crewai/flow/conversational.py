@@ -9,7 +9,8 @@ directly.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections import Counter
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, TypeVar, cast
 from uuid import uuid4
@@ -77,6 +78,22 @@ class ConversationConfig:
     deprecated. The built-in ``converse`` route already answers from canonical
     message history without tools; override ``converse_turn`` when a separate
     history policy is required.
+
+    ``respect_context_window=True`` compacts built-in chat and router LLM
+    requests using the model's shared summarizer, without changing the public
+    transcript. A provider context-limit error gets one compact-and-retry
+    attempt. Set it to ``False`` to send requests without this handling.
+
+    Set ``trace_scope="turn"`` to finish each turn's trace automatically and
+    correlate turns by session id. The conversation remains resumable with a
+    persistence backend. When omitted, tracing keeps the existing deferred
+    session lifecycle, including ``finalize_session_traces()``. An explicit
+    ``trace_scope`` takes precedence over the legacy deferral flag.
+
+    ``external_editable_state`` names the state fields a caller of a chat turn
+    may set with ``handle_turn(..., state=...)`` or ``stream_turn``. The
+    caller's value is applied at the start of each turn; everything else the
+    caller sends is ignored. Fields of ``ConversationState`` cannot be listed.
     """
 
     system_prompt: str | None = None
@@ -88,9 +105,15 @@ class ConversationConfig:
     answer_from_history_llm: Any | None = None
     visible_agent_outputs: Sequence[str] | Literal["all"] | None = None
     defer_trace_finalization: bool = True
+    trace_scope: Literal["turn", "session"] | None = None
+    respect_context_window: bool = True
+    external_editable_state: Sequence[str] = ()
 
     def __post_init__(self) -> None:
-        """Warn when deprecated history-routing configuration is used."""
+        """Validate the config and warn about deprecated history routing."""
+        if self.trace_scope not in (None, "turn", "session"):
+            raise ValueError("trace_scope must be 'turn', 'session', or None")
+        _reject_conversation_fields(self.external_editable_state)
         if (
             self.answer_from_history_prompt is not None
             or self.answer_from_history_llm is not None
@@ -136,6 +159,13 @@ class AgentMessage(BaseModel):
     role: ConversationMessageRole | str = "assistant"
     content: Any
     metadata: dict[str, Any] = Field(default_factory=dict)
+    message_count: int | None = Field(
+        default=None,
+        description=(
+            "How many conversation messages existed when this was recorded; "
+            "build_agent_context places it after them. None places it last."
+        ),
+    )
 
 
 class ConversationEvent(BaseModel):
@@ -165,6 +195,16 @@ class ConversationState(BaseModel):
     session_ready: bool = False
 
 
+def _reject_conversation_fields(names: Sequence[str]) -> Sequence[str]:
+    reserved = sorted(set(names).intersection(ConversationState.model_fields))
+    if reserved:
+        raise ValueError(
+            "external_editable_state cannot list the conversation's own "
+            f"fields: {', '.join(reserved)}"
+        )
+    return names
+
+
 def message_to_llm_dict(message: Any) -> LLMMessage:
     """Coerce a stored ``ConversationMessage`` (or dict) into an ``LLMMessage``."""
     if isinstance(message, BaseModel):
@@ -178,6 +218,92 @@ def message_to_llm_dict(message: Any) -> LLMMessage:
         LLMMessage,
         {key: value for key, value in data.items() if key != "metadata"},
     )
+
+
+# A reply keeps the tool calls and results that led to it, so a later turn can
+# reuse an ID or a figure a tool returned. They sit in the reply's metadata,
+# out of the public transcript, and only the latest replies keep them.
+_TOOL_MESSAGES = "tool_messages"
+_KEPT_TOOL_REPLIES = 10
+_WITHHELD_RESULT = "[Result withheld: this tool's output is not kept across turns.]"
+
+
+def _tool_call_ids(message: LLMMessage) -> list[str]:
+    if message.get("role") == "tool":
+        call_id = message.get("tool_call_id")
+        return [call_id] if call_id else []
+    return [call["id"] for call in message.get("tool_calls") or [] if call.get("id")]
+
+
+def _turn_tool_messages(
+    output: Sequence[LLMMessage],
+    history: Sequence[LLMMessage],
+    withheld: Collection[str],
+) -> list[LLMMessage]:
+    """The tool calls and results a kickoff added, ready to store on its reply.
+
+    ``withheld`` holds the ids of tool calls whose results are replaced with a
+    placeholder.
+    Only native tool calls are kept: their ids pair each call with its result,
+    which providers require. A call message is kept with the results right
+    after it only when each of its calls has exactly one result and no other
+    call, in this kickoff or the history, has the same id.
+    """
+    from crewai.llms.cache import CACHE_BREAKPOINT_KEY
+
+    exchanges: list[list[LLMMessage]] = []
+    for message in output:
+        if message.get("tool_calls"):
+            exchanges.append([message])
+        elif message.get("role") == "tool" and exchanges and exchanges[-1]:
+            exchanges[-1].append(message)
+        else:
+            # A result that doesn't follow its call message answers nothing.
+            exchanges.append([])
+    known = {call_id for message in history for call_id in _tool_call_ids(message)}
+    calls = Counter(
+        call_id
+        for exchange in exchanges
+        if exchange
+        for call_id in _tool_call_ids(exchange[0])
+    )
+    kept: list[LLMMessage] = []
+    for exchange in exchanges:
+        if not exchange:
+            continue
+        call, *results = exchange
+        ids = _tool_call_ids(call)
+        if (
+            len(ids) != len(call.get("tool_calls") or [])
+            or Counter(ids) != Counter(m.get("tool_call_id") for m in results)
+            or any(calls[call_id] > 1 or call_id in known for call_id in ids)
+        ):
+            continue
+        for message in exchange:
+            stored = cast(
+                LLMMessage,
+                {
+                    key: value
+                    for key, value in message.items()
+                    if key not in ("raw_tool_call_parts", CACHE_BREAKPOINT_KEY)
+                },
+            )
+            if (
+                message.get("role") == "tool"
+                and message.get("tool_call_id") in withheld
+            ):
+                stored["content"] = _WITHHELD_RESULT
+            kept.append(stored)
+    return kept
+
+
+def _forget_old_tool_messages(
+    messages: Sequence[ConversationMessage | AgentMessage],
+) -> None:
+    """Drop the tool messages of all but the latest replies that keep them."""
+    replies = [message for message in messages if _TOOL_MESSAGES in message.metadata]
+    for message in replies[:-_KEPT_TOOL_REPLIES]:
+        del message.metadata[_TOOL_MESSAGES]
 
 
 __all__ = [
