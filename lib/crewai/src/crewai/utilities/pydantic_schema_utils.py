@@ -26,6 +26,7 @@ from typing import (
     Final,
     ForwardRef,
     Literal,
+    NoReturn,
     Optional,
     TypedDict,
     Union,
@@ -775,6 +776,30 @@ def build_rich_field_description(prop_schema: dict[str, Any]) -> str:
     return ". ".join(parts) if parts else ""
 
 
+def _refuse_non_local_ref(ref: str) -> NoReturn:
+    raise ValueError(
+        f"JSON Schema $ref {ref!r} points outside the schema; only local refs "
+        "starting with '#' are allowed"
+    )
+
+
+def _check_refs_are_local(node: Any) -> None:
+    """Refuse any ``$ref`` that points outside the schema.
+
+    Schemas come from agent files, MCP servers and A2A peers; resolving a
+    remote or ``file:`` ref would make this process fetch URLs or read files.
+    """
+    if isinstance(node, dict):
+        ref = node.get("$ref")
+        if isinstance(ref, str) and not ref.startswith("#"):
+            _refuse_non_local_ref(ref)
+        for value in node.values():
+            _check_refs_are_local(value)
+    elif isinstance(node, (list, tuple)):
+        for value in node:
+            _check_refs_are_local(value)
+
+
 def _inline_top_level_ref(schema: dict[str, Any]) -> dict[str, Any]:
     """Resolve only the top-level ``$ref``, preserving ``$defs`` for lazy inner resolution.
 
@@ -847,6 +872,10 @@ def create_model_from_schema(  # type: ignore[no-any-unimported]
     Returns:
         A dynamically created Pydantic model class based on the provided JSON schema.
 
+    Raises:
+        ValueError: If a ``$ref`` points outside the schema (a URL, a file or
+            another document). Only local refs such as ``#/$defs/Item`` resolve.
+
     Example:
         >>> schema = {
         ...     "title": "Person",
@@ -862,8 +891,13 @@ def create_model_from_schema(  # type: ignore[no-any-unimported]
         >>> person.name
         'John'
     """
+    _check_refs_are_local(json_schema)
     try:
-        json_schema = dict(jsonref.replace_refs(json_schema, proxies=False))
+        json_schema = dict(
+            jsonref.replace_refs(
+                json_schema, proxies=False, loader=_refuse_non_local_ref
+            )
+        )
     except (jsonref.JsonRefError, RecursionError):
         json_schema = _inline_top_level_ref(json_schema)
 
@@ -936,19 +970,34 @@ def _build_model_from_schema(  # type: ignore[no-any-unimported]
     if schema_id != original_id:
         in_progress[schema_id] = effective_name
 
+    properties = json_schema.get("properties", {}) or {}
+    field_names = _python_field_names(properties)
     field_definitions = {
-        name: _json_schema_to_pydantic_field(
+        field_names[name]: _json_schema_to_pydantic_field(
             name,
             prop,
             json_schema.get("required", []),
             effective_root,
             enrich_descriptions=enrich_descriptions,
             in_progress=in_progress,
+            alias=name if field_names[name] != name else None,
         )
-        for name, prop in (json_schema.get("properties", {}) or {}).items()
+        for name, prop in properties.items()
     }
 
     effective_config = __config__ or ConfigDict(extra="forbid")
+    if any(field != name for name, field in field_names.items()):
+        # Aliased fields keep the schema's own property names everywhere they
+        # leave the model: in its JSON schema (what the LLM sees), when it
+        # validates input, and when it is dumped (what the tool is called with).
+        effective_config = ConfigDict(
+            **{
+                **effective_config,
+                "validate_by_alias": True,
+                "validate_by_name": True,
+                "serialize_by_alias": True,
+            }
+        )
 
     model = create_model_base(
         effective_name,
@@ -965,6 +1014,29 @@ def _build_model_from_schema(  # type: ignore[no-any-unimported]
     return model
 
 
+def _python_field_names(properties: dict[str, Any]) -> dict[str, str]:
+    """Map each JSON schema property name to a name Pydantic accepts as a field.
+
+    Pydantic treats a name with a leading underscore as a private attribute and
+    refuses it as a field, so a schema with ``_rationale`` (as some MCP servers
+    send) could not be built at all. Such a property becomes ``rationale`` (or
+    ``rationale_``, ``rationale__``... when that name is taken), and the
+    original name is kept as the field's alias. Other names are unchanged.
+    """
+    names: dict[str, str] = {}
+    taken = {name for name in properties if not name.startswith("_")}
+    for name in properties:
+        if not name.startswith("_"):
+            names[name] = name
+            continue
+        candidate = name.lstrip("_") or "field"
+        while candidate in taken:
+            candidate += "_"
+        taken.add(candidate)
+        names[name] = candidate
+    return names
+
+
 def _json_schema_to_pydantic_field(
     name: str,
     json_schema: dict[str, Any],
@@ -973,15 +1045,18 @@ def _json_schema_to_pydantic_field(
     *,
     enrich_descriptions: bool = False,
     in_progress: dict[int, Any] | None = None,
+    alias: str | None = None,
 ) -> Any:
     """Convert a JSON schema property to a Pydantic field definition.
 
     Args:
-        name: The field name.
+        name: The property name in the JSON schema.
         json_schema: The JSON schema for this field.
         required: List of required field names.
         root_schema: The root schema for resolving $ref.
         enrich_descriptions: When True, embed constraints in the description.
+        alias: The property name to keep as the field's alias, when the field
+            itself is named differently (see ``_python_field_names``).
 
     Returns:
         A tuple of (type, Field) for use with create_model.
@@ -1075,6 +1150,9 @@ def _json_schema_to_pydantic_field(
 
     if schema_extra:
         field_params["json_schema_extra"] = schema_extra
+
+    if alias is not None:
+        field_params["alias"] = alias
 
     return type_, Field(default, **field_params)
 

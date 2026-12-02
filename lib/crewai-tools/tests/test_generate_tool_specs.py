@@ -1,10 +1,11 @@
 import builtins
 import json
+from typing import Any
 from unittest import mock
 
 from crewai.tools.base_tool import BaseTool, EnvVar
 from crewai_tools.generate_tool_specs import ToolSpecExtractor
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 import pytest
 
 
@@ -287,6 +288,39 @@ def test_future_base_tool_field_auto_excluded(extractor):
         "The spec generator should dynamically compute BaseTool's fields "
         "instead of using a hardcoded denylist."
     )
+
+
+class MockBeforeValidatedTool(MockTool):
+    @model_validator(mode="before")
+    @classmethod
+    def _fill_from_env(cls, data: Any) -> Any:
+        return data
+
+
+class MockWrapValidatedTool(MockTool):
+    @model_validator(mode="wrap")
+    @classmethod
+    def _wrap(cls, data: Any, handler: Any) -> Any:
+        return handler(data)
+
+
+@pytest.mark.parametrize("tool_cls", [MockBeforeValidatedTool, MockWrapValidatedTool])
+def test_model_validator_keeps_description_and_run_params(extractor, tool_cls):
+    with (
+        mock.patch(
+            "crewai_tools.generate_tool_specs.dir", return_value=[tool_cls.__name__]
+        ),
+        mock.patch(
+            "crewai_tools.generate_tool_specs.getattr",
+            side_effect=_getattr_for(tool_cls.__name__, tool_cls),
+        ),
+    ):
+        extractor.extract_all_tools()
+        tool_info = extractor.tools_spec[0]
+
+    assert tool_info["humanized_name"] == "Mock Search Tool"
+    assert tool_info["description"] == "A tool that mocks search functionality"
+    assert tool_info["run_params_schema"]["required"] == ["query"]
 
 
 def test_save_to_json(extractor, tmp_path):
