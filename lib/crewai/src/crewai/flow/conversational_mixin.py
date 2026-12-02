@@ -18,7 +18,7 @@ Import surface:
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from enum import Enum
 import json
 import logging
@@ -1810,6 +1810,24 @@ class _ConversationalMixin:
             )
 
         return create_llm(dict(llm) if isinstance(llm, Mapping) else llm)
+
+    def _method_execution_scope(
+        self, method_name: FlowMethodName
+    ) -> AbstractContextManager[None]:
+        """Apply the turn's streaming mode to every LLM a route's method calls.
+
+        The router is left out: its intent-classification call is internal and
+        must not stream into the visible reply.
+        """
+        if (
+            not getattr(self, "_streaming_conversation_turn", False)
+            or str(method_name) == "route_conversation"
+        ):
+            return nullcontext()
+
+        from crewai.llms.base_llm import turn_stream_default
+
+        return turn_stream_default(getattr(self, "_conversation_stream_mode", True))
 
     @contextmanager
     def _conversation_streaming_enabled(self, llm: Any) -> Iterator[None]:
