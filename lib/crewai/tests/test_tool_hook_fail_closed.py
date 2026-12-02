@@ -3,16 +3,12 @@
 Covers crewAIInc/crewAI #9434 (tool hook exceptions fail open by default)
 and #8649 (ToolCallHookContext has no tool call id).
 
-NOTE: the test path is proposed; adjust it to the repo's test layout at PR
-time. The crew is stubbed with SimpleNamespace: the runners read the flag
-via getattr(crew, "tool_hook_fail_closed", False), so a stub exercises the
-same path as a real Crew; one test below also constructs a real Crew to
-assert the field default.
+The runner tests use a lightweight crew with the policy flag. The field
+default is checked on a real Crew.
 """
 
 from types import SimpleNamespace
-
-import pytest
+from typing import Literal
 
 from crewai.agent import Agent
 from crewai.crew import Crew
@@ -24,6 +20,7 @@ from crewai.hooks.tool_hooks import (
     run_after_tool_call_hooks,
     run_before_tool_call_hooks,
 )
+import pytest
 
 
 def _context(*, crew=None, tool_call_id=None, tool_result=None):
@@ -99,13 +96,27 @@ def test_after_hook_error_fail_closed_withholds_result() -> None:
     assert result == "Tool result withheld: an after_tool_call hook failed."
 
 
-def test_after_hook_explicit_abort_preserves_reason_by_default() -> None:
+@pytest.mark.parametrize(
+    ("crew_fail_closed", "on_error"),
+    [(False, None), (True, None), (False, "abort")],
+    ids=["default", "crew-fail-closed", "explicit-on-error"],
+)
+def test_after_hook_explicit_abort_propagates(
+    crew_fail_closed: bool, on_error: Literal["abort"] | None
+) -> None:
+    stopped = HookAborted("blocked by policy")
+
     def abort(context: ToolCallHookContext) -> None:
-        raise HookAborted("blocked by policy")
+        raise stopped from ValueError("hook context")
 
     register_after_tool_call_hook(abort)
-    with pytest.raises(HookAborted, match="blocked by policy"):
-        run_after_tool_call_hooks(_context(tool_result="real result"))
+    crew = SimpleNamespace(tool_hook_fail_closed=crew_fail_closed)
+    with pytest.raises(HookAborted) as caught:
+        run_after_tool_call_hooks(
+            _context(crew=crew, tool_result="real result"), on_error=on_error
+        )
+    assert caught.value is stopped
+    assert caught.value.source is abort
 
 
 def test_tool_call_id_visible_to_hook():

@@ -88,6 +88,10 @@ class HookAborted(Exception):  # noqa: N818 - public contract name from OSS-86
         self.source = source
 
 
+class _HookExecutionError(HookAborted):
+    """An unexpected hook exception converted to an abort by the dispatcher."""
+
+
 HookFn = Callable[[Any], Any]
 
 # (ctx, result) -> modified?  A reducer maps a hook's return value onto the
@@ -287,7 +291,7 @@ def _invoke_hook(
         raise
     except Exception as error:
         if on_error == "abort":
-            raise HookAborted(
+            raise _HookExecutionError(
                 reason=f"{point.value} hook raised {type(error).__name__}: {error}",
                 source=hook,
             ) from error
@@ -382,7 +386,9 @@ def dispatch(
     hooks = _resolve_hooks(point)
     if not hooks:
         return ctx
-    return run_hooks(point, ctx, hooks, reducer=reducer, verbose=verbose, on_error=on_error)
+    return run_hooks(
+        point, ctx, hooks, reducer=reducer, verbose=verbose, on_error=on_error
+    )
 
 
 def _wrap_with_filters(

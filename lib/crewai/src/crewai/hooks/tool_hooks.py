@@ -8,6 +8,7 @@ from crewai.events.event_listener import event_listener
 from crewai.hooks.dispatch import (
     HookAborted,
     InterceptionPoint,
+    _HookExecutionError,
     dispatch,
     get_global_hook_list,
 )
@@ -236,7 +237,8 @@ def run_after_tool_call_hooks(
     Returns:
         The (possibly modified) tool result carried on the context.
 
-    A hook that raises any other exception is swallowed (fail-open) unless
+    A hook that explicitly raises :class:`HookAborted` stops the operation.
+    Any other hook exception is swallowed (fail-open) unless
     ``on_error="abort"`` -- or the context's crew sets
     ``tool_hook_fail_closed=True`` -- in which case the tool result is
     withheld: the caller receives a generic error message without hook
@@ -251,7 +253,7 @@ def run_after_tool_call_hooks(
             verbose=_hook_verbose(context),
             on_error=resolved,
         )
-    except HookAborted:
+    except _HookExecutionError:
         if resolved == "abort":
             return "Tool result withheld: an after_tool_call hook failed."
         raise
