@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterable, Iterator
 import contextlib
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import timezone
 import json as _json
 import os
 from pathlib import Path
@@ -20,6 +21,13 @@ import threading
 import time
 from typing import Any, ClassVar
 
+from crewai_core.auth.placeholder import (
+    CREATED,
+    KEEP_IT,
+    Placeholder,
+    saved_placeholder,
+)
+from crewai_core.plus_api import PlusAPI
 from crewai_core.telemetry import Telemetry
 from rich.text import Text
 from textual import work
@@ -543,6 +551,18 @@ def _trace_was_recorded(execution_uuid: str) -> bool:
     return _recorded_run(execution_uuid) is not None
 
 
+def _saved_placeholder() -> Placeholder | None:
+    """The temporary AMP account saved for the AMP runs trace to, if any.
+
+    An unreadable store counts as none: a message about the account must not
+    stop the run's trace upload, nor this screen.
+    """
+    try:
+        return saved_placeholder(PlusAPI().base_url)
+    except (OSError, RuntimeError, ValueError, KeyError):
+        return None
+
+
 class CrewRunApp(App[Any]):
     TITLE = "CrewAI"
 
@@ -817,6 +837,9 @@ FooterKey .footer-key--key {
         self._consent_screen: TraceConsentScreen | None = None
         self._trace_consent_pending: threading.Event | None = None
         self._discard_trace_on_exit = False
+        # The temporary AMP account's token when this run's trace upload was
+        # asked about ("" for none), to tell afterwards whether it created one.
+        self._placeholder_before_upload: str | None = None
         self._telemetry: Telemetry | None = None
 
     @property
@@ -1051,7 +1074,23 @@ FooterKey .footer-key--key {
         self._tick_timer.stop()
         self._tick_timer = self.set_interval(1 / 2, self._tick)
         self._unsubscribe_if_no_running_memory_save(wait_for_queued=True)
+        self._say_if_the_upload_created_an_account()
         self._evaluate_if_one_is_waiting()
+
+    def _say_if_the_upload_created_an_account(self) -> None:
+        """crewAI announces a temporary account its trace upload created, but
+        never under a TUI, so this app says it, in the same words."""
+        before = self._placeholder_before_upload
+        placeholder = _saved_placeholder() if before is not None else None
+        if placeholder is None or placeholder.token == before:
+            return
+        date = placeholder.expires_at.astimezone(timezone.utc).date().isoformat()
+        self.notify(
+            f"{CREATED.format(date=date)}\n"
+            f"{KEEP_IT.format(claim_url=placeholder.claim_url)}",
+            timeout=30,
+            markup=False,
+        )
 
     def _evaluate_if_one_is_waiting(self) -> None:
         """Start the evaluation `crewai eval` opened this run for.
@@ -1360,6 +1399,8 @@ FooterKey .footer-key--key {
         """
         if self._discard_trace_on_exit:
             return None
+        saved = _saved_placeholder()
+        self._placeholder_before_upload = saved.token if saved else ""
         if self._tracing_was_asked_for():
             return True
         done = threading.Event()

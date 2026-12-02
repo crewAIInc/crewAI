@@ -26,6 +26,7 @@ from typing import (
     Final,
     ForwardRef,
     Literal,
+    NoReturn,
     Optional,
     TypedDict,
     Union,
@@ -775,6 +776,30 @@ def build_rich_field_description(prop_schema: dict[str, Any]) -> str:
     return ". ".join(parts) if parts else ""
 
 
+def _refuse_non_local_ref(ref: str) -> NoReturn:
+    raise ValueError(
+        f"JSON Schema $ref {ref!r} points outside the schema; only local refs "
+        "starting with '#' are allowed"
+    )
+
+
+def _check_refs_are_local(node: Any) -> None:
+    """Refuse any ``$ref`` that points outside the schema.
+
+    Schemas come from agent files, MCP servers and A2A peers; resolving a
+    remote or ``file:`` ref would make this process fetch URLs or read files.
+    """
+    if isinstance(node, dict):
+        ref = node.get("$ref")
+        if isinstance(ref, str) and not ref.startswith("#"):
+            _refuse_non_local_ref(ref)
+        for value in node.values():
+            _check_refs_are_local(value)
+    elif isinstance(node, (list, tuple)):
+        for value in node:
+            _check_refs_are_local(value)
+
+
 def _inline_top_level_ref(schema: dict[str, Any]) -> dict[str, Any]:
     """Resolve only the top-level ``$ref``, preserving ``$defs`` for lazy inner resolution.
 
@@ -847,6 +872,10 @@ def create_model_from_schema(  # type: ignore[no-any-unimported]
     Returns:
         A dynamically created Pydantic model class based on the provided JSON schema.
 
+    Raises:
+        ValueError: If a ``$ref`` points outside the schema (a URL, a file or
+            another document). Only local refs such as ``#/$defs/Item`` resolve.
+
     Example:
         >>> schema = {
         ...     "title": "Person",
@@ -862,8 +891,13 @@ def create_model_from_schema(  # type: ignore[no-any-unimported]
         >>> person.name
         'John'
     """
+    _check_refs_are_local(json_schema)
     try:
-        json_schema = dict(jsonref.replace_refs(json_schema, proxies=False))
+        json_schema = dict(
+            jsonref.replace_refs(
+                json_schema, proxies=False, loader=_refuse_non_local_ref
+            )
+        )
     except (jsonref.JsonRefError, RecursionError):
         json_schema = _inline_top_level_ref(json_schema)
 
