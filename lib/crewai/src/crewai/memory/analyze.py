@@ -180,10 +180,8 @@ def extract_memories_from_content(content: str, llm: Any) -> list[str]:
     try:
         if getattr(llm, "supports_function_calling", lambda: False)():
             response = llm.call(messages, response_model=ExtractedMemories)
-            if isinstance(response, ExtractedMemories):
-                return response.memories
-            return ExtractedMemories.model_validate(response).memories
-        response = llm.call(messages)
+        else:
+            response = llm.call(messages)
         if isinstance(response, ExtractedMemories):
             return response.memories
         if isinstance(response, str):
@@ -237,10 +235,8 @@ def analyze_query(
     try:
         if getattr(llm, "supports_function_calling", lambda: False)():
             response = llm.call(messages, response_model=QueryAnalysis)
-            if isinstance(response, QueryAnalysis):
-                return response
-            return QueryAnalysis.model_validate(response)
-        response = llm.call(messages)
+        else:
+            response = llm.call(messages)
         if isinstance(response, QueryAnalysis):
             return response
         if isinstance(response, str):
@@ -306,10 +302,8 @@ def analyze_for_save(
     try:
         if getattr(llm, "supports_function_calling", lambda: False)():
             response = llm.call(messages, response_model=MemoryAnalysis)
-            if isinstance(response, MemoryAnalysis):
-                return response
-            return MemoryAnalysis.model_validate(response)
-        response = llm.call(messages)
+        else:
+            response = llm.call(messages)
         if isinstance(response, MemoryAnalysis):
             return response
         if isinstance(response, str):
@@ -370,10 +364,8 @@ def analyze_for_consolidation(
     try:
         if getattr(llm, "supports_function_calling", lambda: False)():
             response = llm.call(messages, response_model=ConsolidationPlan)
-            if isinstance(response, ConsolidationPlan):
-                return response
-            return ConsolidationPlan.model_validate(response)
-        response = llm.call(messages)
+        else:
+            response = llm.call(messages)
         if isinstance(response, ConsolidationPlan):
             return response
         if isinstance(response, str):
