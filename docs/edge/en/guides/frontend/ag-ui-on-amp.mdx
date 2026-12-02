@@ -208,7 +208,6 @@ Then point CopilotKit at your route and drop the header: `<CopilotKitProvider ru
 - **One message at a time per thread.** CopilotKit queues a message sent mid-answer; other clients get 409 and retry after the turn ends.
 - **A reload mid-answer** shows the whole answer when it's done, not token by token.
 - **While an approval is pending**, the thread refuses new messages (409) until it's answered. A review answered in AMP shows in the chat on the next reload. About an hour after the pause, a reload no longer shows the approval and a new message starts a new turn; until that message, a client that kept the interrupt can still answer it (a review for up to a day from the chat, and in AMP after that).
-- **After Stop**, the thread can refuse new messages (409) for up to 15 minutes.
 - **A Flow keeps its state between turns only with `@persist`**, and state resets if the deployment's pod is replaced.
 - **Frontend tools and app context** work only for managed agents, and only on the AG-UI routes; `/chat` takes neither.
 - **Tool schemas with `$ref`** are refused (422).
