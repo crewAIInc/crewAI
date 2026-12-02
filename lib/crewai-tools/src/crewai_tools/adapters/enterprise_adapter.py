@@ -111,18 +111,14 @@ class EnterpriseActionTool(BaseTool):
         self, schema: dict[str, Any], type_name: str
     ) -> type[Any] | _SpecialForm:
         """Process a JSON schema and return appropriate Python type."""
-        if "anyOf" in schema:
-            any_of_types = schema["anyOf"]
-            is_nullable = any(t.get("type") == "null" for t in any_of_types)
-            non_null_types = [t for t in any_of_types if t.get("type") != "null"]
-
-            if non_null_types:
-                base_type = self._process_schema_type(non_null_types[0], type_name)
-                return Optional[base_type] if is_nullable else base_type  # noqa: UP045
-            return cast(type[Any], Optional[str])  # noqa: UP045
-
-        if "oneOf" in schema:
-            return self._process_schema_type(schema["oneOf"][0], type_name)
+        if "anyOf" in schema or "oneOf" in schema:
+            alternatives = schema.get("anyOf", schema.get("oneOf", []))
+            types = tuple(
+                self._process_schema_type(alternative, f"{type_name}Variant{index}")
+                for index, alternative in enumerate(alternatives)
+            )
+            # The number of alternatives is only known at runtime.
+            return cast(type[Any], Union[types]) if types else str  # noqa: UP007
 
         if "allOf" in schema:
             return self._process_schema_type(schema["allOf"][0], type_name)
@@ -225,8 +221,9 @@ class EnterpriseActionTool(BaseTool):
 
     def _is_nullable_type(self, schema: dict[str, Any]) -> bool:
         """Check if a schema represents a nullable type."""
-        if "anyOf" in schema:
-            return any(t.get("type") == "null" for t in schema["anyOf"])
+        for keyword in ("anyOf", "oneOf"):
+            if keyword in schema:
+                return any(t.get("type") == "null" for t in schema[keyword])
         return schema.get("type") == "null"
 
     def _run(self, **kwargs: Any) -> str:
