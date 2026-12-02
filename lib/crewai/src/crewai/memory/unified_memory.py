@@ -895,7 +895,9 @@ class Memory(BaseModel):
         if content is not None:
             updates["content"] = content
             embedding = embed_text(self._embedder, content)
-            updates["embedding"] = embedding if embedding else existing.embedding
+            if not embedding:
+                raise ValueError("Cannot update memory content without an embedding")
+            updates["embedding"] = embedding
         if scope is not None:
             updates["scope"] = scope
         if categories is not None:
