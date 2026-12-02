@@ -1409,6 +1409,22 @@ class TestLeadingUnderscorePropertyNames:
         instance = model.model_validate({"meta": {"_trace": "t-1"}})
         assert instance.model_dump() == {"meta": {"_trace": "t-1"}}
 
+    def test_caller_config_is_kept_and_aliases_are_honoured(self) -> None:
+        from pydantic import ConfigDict
+
+        model = create_model_from_schema(
+            deepcopy(self.SCHEMA),
+            __config__=ConfigDict(extra="ignore", serialize_by_alias=False),
+        )
+        assert model.model_config["extra"] == "ignore"
+        # A caller asking not to serialize by alias would get "rationale" back,
+        # a name the schema never had, so the alias settings win.
+        assert model.model_config["serialize_by_alias"] is True
+        instance = model.model_validate(
+            {"domain": "example.com", "_rationale": "x", "unknown": 1}
+        )
+        assert instance.model_dump()["_rationale"] == "x"
+
     def test_schemas_without_underscores_are_unchanged(self) -> None:
         model = create_model_from_schema(
             {"type": "object", "properties": {"query": {"type": "string"}}}
