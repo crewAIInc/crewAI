@@ -16,6 +16,7 @@ import click
 from dotenv import load_dotenv
 from github import Github
 from openai import OpenAI
+from packaging.requirements import InvalidRequirement, Requirement
 from rich.console import Console
 from rich.markdown import Markdown
 from rich.panel import Panel
@@ -1483,21 +1484,28 @@ _PYPI_POLL_TIMEOUT: Final[int] = 600
 
 
 _CREWAI_REQUIREMENT_PATTERN: Final[re.Pattern[str]] = re.compile(
-    r"^crewai(?:\s*\[[^\]]+\])?(?![\w-])"
-    r"\s*(?:(?P<operator>===|==|~=|!=|>=|<=|>|<)\s*"
-    r"(?P<version>[^\s;]+))?",
-    re.IGNORECASE,
+    r"^crewai(?:\s*\[[^\]]+\])?(?![\w-])", re.IGNORECASE
 )
 
 
 def _crewai_requirement_pin(requirement: str) -> str | None:
     """Return an exact CrewAI pin, or an empty string for a non-exact pin."""
-    match = _CREWAI_REQUIREMENT_PATTERN.match(requirement.strip())
-    if not match:
+    if not _CREWAI_REQUIREMENT_PATTERN.match(requirement.strip()):
         return None
-    if match.group("operator") != "==":
+    try:
+        parsed = Requirement(requirement)
+    except InvalidRequirement:
         return ""
-    return match.group("version") or ""
+    if parsed.name.lower() != "crewai":
+        return None
+    for specifier in parsed.specifier:
+        if (
+            specifier.operator == "=="
+            and "*" not in specifier.version
+            and parsed.specifier.contains(specifier.version, prereleases=True)
+        ):
+            return specifier.version
+    return ""
 
 
 def _pyproject_crewai_requirements(content: str) -> list[tuple[str, str]]:
