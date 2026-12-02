@@ -116,6 +116,7 @@ def to_serializable(
                     )
                     for k, v in obj.__dict__.items()
                     if k not in (exclude or set())
+                    and not getattr(type(obj).model_fields.get(k), "exclude", False)
                 }
             except Exception:
                 return repr(obj)

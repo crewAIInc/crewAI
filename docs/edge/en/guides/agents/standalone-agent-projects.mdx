@@ -377,3 +377,42 @@ Give `state` as a JSON Schema. The three lists take the same field names.
 - With AG-UI the state arrives from the browser. Your server must set identity fields such as `user_id` on every request it forwards, or an end user's browser could send someone else's identity. When a browser calls AMP directly with an AMP user token, no server sets the state, so don't pass identity that way.
 - Hiding has a side effect: the agent can't correct a user's false claim about themselves. Asked by a sales user for "my finance accounts", an agent listed the user's real accounts but called them finance accounts.
 </Warning>
+
+## Tool approval
+
+Experimental. List the tools that may run only after the person in the conversation approves the call in `tools_requiring_approval`. A name matches a tool with or without its MCP server prefix, so `crm_log_meeting` matches `mcp_example_com_hubspot_crm_log_meeting`, the name crewAI gives that tool from the server below.
+
+```json agent.json
+{
+  "role": "Account assistant",
+  "goal": "Keep the CRM up to date",
+  "backstory": "You are concise.",
+  "conversational": true,
+  "mcps": ["https://mcp.example.com/hubspot"],
+  "tools_requiring_approval": ["crm_log_meeting"]
+}
+```
+
+When the agent calls a listed tool in a conversation turn, nothing runs and the turn pauses until the person in the conversation confirms or declines the call. They see the call by the tool's full name, for example `{"tool": "mcp_example_com_hubspot_crm_log_meeting", "arguments": {"account": "Acme", "notes": "Renewal in May"}}`, with the options `approve` and `reject`, and answer in the chat. Outside AMP, the turn returns a `HumanFeedbackPending` and your app passes the person's answer to `resume()`, as for any paused flow.
+
+<Note>
+A tool confirmation is not a human-in-the-loop review: only the person in the conversation answers it. It never goes to a `@human_feedback` provider, so on CrewAI AMP it creates no review in the review queue, sends no email, and no approver rules apply. On AMP it works for managed agents only.
+</Note>
+
+| Answer | What happens |
+|---|---|
+| `approve` | The tool runs once with the arguments shown, through the agent's usual tool path, so hooks, tool events and traces see it. The agent gets the result and replies. |
+| `reject`, or no answer | Nothing runs. The agent is told the user declined the call. |
+| Any other text | Nothing runs. The agent is told the user declined the call and gets the user's words as their own message, so it can propose a changed call, which asks again. |
+
+The agent gets the outcome as data, in a delimited `<application_data>` message after the user's message: the call, then its result or that the user declined it. Words the user answered with follow as the user's own message. Until the turn ends, every later run of the agent gets these messages for each call answered in the turn. They are not saved to the conversation.
+
+What runs is the call saved with the pause, never one sent with a message. A listed tool's results are never cached. While a call waits for an answer, a new message in the same conversation raises an error: answer the call first.
+
+Limits:
+
+- When the model asks for several tools at once, the calls before the first listed tool run and the rest don't. Calls that ran before the pause, in that batch or earlier in the run, reach the agent's next run as data, so it doesn't make them again. Nobody confirms them and a reject doesn't undo them, so list every tool that changes something.
+- A call longer than 16,000 characters as JSON is never put up for confirmation: the agent is told to shorten it, so the person always sees the whole call. Such a call doesn't stop the batch: the model's other calls after it in the same response run.
+- Two listed tools mean two approvals, one after the other.
+- An approved call's result reaches the agent whole, even one so large that the agent would otherwise read it in parts from a file.
+- Outside a conversation turn, as in one-shot `kickoff()`, an agent step in a regular Flow, a Crew, or an agent that one of the agent's tools runs, a listed tool never runs: the agent is told it needs approval.
