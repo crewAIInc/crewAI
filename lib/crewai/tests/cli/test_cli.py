@@ -9,6 +9,8 @@ from unittest import mock
 
 from click.testing import CliRunner
 from crewai.crew import Crew
+from crewai.flow import Flow
+from crewai.memory.memory_scope import MemoryScope
 from crewai.memory.unified_memory import Memory
 from crewai_cli.cli import reset_memories
 import pytest
@@ -344,3 +346,60 @@ def test_reset_no_memory_flags(runner):
         result.output
         == "Please specify at least one memory type to reset using the appropriate flags.\n"
     )
+
+
+@pytest.fixture(params=["memory", "scope", "slice"])
+def resettable_flow(request, tmp_path, monkeypatch):
+    memory = Memory(storage=str(tmp_path / "db"))
+    view = memory
+    if request.param == "scope":
+        view = memory.scope("/project")
+    elif request.param == "slice":
+        view = memory.slice(["/project"])
+    flow = Flow(name="TestFlow", memory=view, tracing=False)
+    monkeypatch.setattr("crewai.utilities.reset_memories.get_crews", lambda: [])
+    monkeypatch.setattr("crewai.utilities.reset_memories.get_flows", lambda: [flow])
+    monkeypatch.setattr("crewai.utilities.reset_memories._get_json_crew", lambda: None)
+    return memory
+
+
+@pytest.mark.parametrize("flag", ["--memory", "--all"])
+@pytest.mark.parametrize(
+    "error", [OSError("storage unavailable"), RuntimeError("reset failed")]
+)
+def test_reset_flow_memory_failure(resettable_flow, flag, error, runner):
+    with mock.patch.object(resettable_flow._storage, "reset", side_effect=error):
+        result = runner.invoke(reset_memories, [flag])
+
+    assert result.exit_code == 1
+    assert str(error) in result.stderr
+    assert "Memory has been reset." not in result.stdout
+    assert "Reset memories command has been completed." not in result.stdout
+
+
+@pytest.mark.parametrize("flag", ["--memory", "--all"])
+def test_reset_flow_memory_missing_storage(resettable_flow, flag, runner):
+    with mock.patch.object(
+        resettable_flow._storage, "reset", side_effect=FileNotFoundError("missing store")
+    ):
+        result = runner.invoke(reset_memories, [flag])
+
+    assert result.exit_code == 0
+    assert result.stderr == ""
+    assert "[Flow (TestFlow)]" in result.stdout
+
+
+@pytest.mark.parametrize("flag", ["--memory", "--all"])
+def test_reset_flow_unbound_memory_scope(flag, runner, monkeypatch):
+    flow = Flow(
+        name="RestoredFlow", memory=MemoryScope(root_path="/project"), tracing=False
+    )
+    monkeypatch.setattr("crewai.utilities.reset_memories.get_crews", lambda: [])
+    monkeypatch.setattr("crewai.utilities.reset_memories.get_flows", lambda: [flow])
+    monkeypatch.setattr("crewai.utilities.reset_memories._get_json_crew", lambda: None)
+
+    result = runner.invoke(reset_memories, [flag])
+
+    assert result.exit_code == 1
+    assert "MemoryScope is not bound to a Memory" in result.stderr
+    assert "[Flow (RestoredFlow)]" not in result.stdout
