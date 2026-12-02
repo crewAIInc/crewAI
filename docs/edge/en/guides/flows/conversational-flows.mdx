@@ -154,6 +154,7 @@ class MyChatState(ChatState):
 | `session_id` | Conversation UUID → `inputs["id"]` / `state.id` |
 | `intents` | Outcome labels for pre-kickoff `classify_intent` |
 | `intent_llm` | LLM for classification (required with `intents`) |
+| `state` | The caller's copy of the state; only fields listed in `ConversationConfig.external_editable_state` are applied (see [Letting callers set state](#letting-callers-set-state)) |
 | `**kickoff_kwargs` | Forwarded to `kickoff()` for options like `input_files`, `from_checkpoint`, and `restore_from_state_id` |
 
 ### `kickoff` parameters
@@ -281,9 +282,15 @@ For a local terminal chat, use `chat()`:
 ```python
 def kickoff() -> None:
     SupportFlow().chat()
+    # Or open the full terminal UI:
+    SupportFlow().chat(tui=True)
 ```
 
-`chat()` wraps `handle_turn()` in a REPL, exits on `exit` / `quit`, and skips blank lines by default. With `trace_scope="turn"`, each turn finishes its trace automatically. Without a scope, the existing session-wide lifecycle and automatic cleanup at REPL exit are unchanged.
+`chat()` wraps `stream_turn()` in a REPL, exits on `exit` / `quit`, and skips blank lines by default. With `trace_scope="turn"`, each turn finishes its trace automatically. Without a scope, the existing session-wide lifecycle and automatic cleanup at REPL exit are unchanged.
+
+`chat(tui=True)` opens the same terminal UI used by `crewai run` and requires an interactive terminal. It preserves `session_id`, `exit_commands`, trace deferral, and options forwarded to `handle_turn()`. Custom prompts, input/output callables, and `skip_empty` are REPL-only options and are rejected in TUI mode. Conversational Agents expose the same `agent.chat()` and `agent.chat(tui=True)` methods.
+
+Token streaming defaults on in both the plain REPL and TUI when the LLM does not explicitly disable it. Use `flow.chat(stream=False)` (also supported with `tui=True`) or `LLM(stream=False)` to opt out; an explicit chat `stream=True` takes precedence. Both modes consume `stream_turn()` frames and retain the completed turn result. Streaming overrides are scoped to the turn and leave shared LLM settings unchanged. For custom transports, `stream_turn(message, stream=None)` applies the same automatic default; its existing `stream=True` default still explicitly requests token streaming. `stream=False` keeps lifecycle/message frames while disabling LLM token chunks. The plain REPL prints text chunks as they arrive, excluding thinking and tool-call argument chunks. A custom `output_fn` continues to receive one completed response per turn. Live text is rendered from the `converse_turn` and `answer_from_history_turn` responder methods; other handlers fall back to their completed public result.
 
 ### `ConversationConfig`
 
@@ -293,6 +300,7 @@ Class decorator that attaches per-class chat defaults.
 |-------|---------|---------|
 | `system_prompt` | `slices.conversational_system_prompt` from i18n | System message used by the built-in `converse_turn`. Pass `""` to opt out entirely. |
 | `llm` | `None` | Conversation LLM (used by `converse_turn` and as router fallback). |
+| `respect_context_window` | `True` | Automatically compact built-in chat and router requests near the model's context limit, and retry once after a context-limit error. Set `False` to disable. |
 | `router` | `None` | Optional `RouterConfig` overrides. With custom listeners and a resolvable LLM, routing auto-enables even when this is omitted. |
 | `answer_from_history_prompt` | Framework default | **Deprecated.** Use the `converse` system prompt or override `converse_turn()`. |
 | `answer_from_history_llm` | `None` | **Deprecated.** Use `llm`; `converse` already receives canonical history. |
@@ -301,6 +309,7 @@ Class decorator that attaches per-class chat defaults.
 | `visible_agent_outputs` | `None` | `"all"`, or a list of agent names whose `append_agent_result()` calls should be promoted to public assistant messages. |
 | `defer_trace_finalization` | `True` | Existing session-wide lifecycle, unchanged when `trace_scope` is omitted. |
 | `trace_scope` | `None` | Opt into `"turn"` for automatic per-turn tracing or choose `"session"`; an explicit scope overrides the legacy flag. |
+| `external_editable_state` | `()` | State fields a caller of a chat turn may set with `state=`. See [Letting callers set state](#letting-callers-set-state). |
 
 <Warning>
   `answer_from_history_prompt`, `answer_from_history_llm`, and the
@@ -313,6 +322,8 @@ Class decorator that attaches per-class chat defaults.
 With no custom routes, turns fall through to `converse`. With custom routes and a conversation/router LLM, the framework synthesizes a default `RouterConfig`; provide one explicitly only to customize its prompt, route list, descriptions, or fallback behavior. Setting `default_intents` uses the legacy pre-classification path instead.
 
 If no conversation LLM is configured, the built-in `converse_turn` returns a configuration placeholder rather than generating an answer.
+
+For `BaseLLM` models, the built-in `converse`, `answer_from_history`, and router calls reuse the shared context summarizer. Compaction preserves system messages, repeats the latest user message verbatim after the summary, and leaves `state.messages` intact for display and persistence; each turn builds its own model request and may summarize again. Internal summaries do not stream as reply text, and the existing context-summarization events report progress. Custom objects that only implement `call()` keep their existing behavior. Legacy `intents=` / `default_intents` pre-classification and custom route handlers retain their own context handling.
 
 ### `RouterConfig` and the auto-built route catalog
 
@@ -420,6 +431,47 @@ You can override any of these by defining a same-named handler in your subclass.
 
 Call `handle_turn()` for chat messages. Calling `kickoff(inputs={"id": ...})` directly runs the flow graph without applying the conversational turn wrapper.
 
+### Letting callers set state
+
+A chat UI often edits state the flow also uses, such as a cart. List those fields in `external_editable_state`, and pass the caller's copy with `state=` on `handle_turn()` or `stream_turn()`:
+
+```python
+from crewai.flow import ConversationConfig, ConversationState, Flow, listen
+
+
+class ShopState(ConversationState):
+    cart: list[str] = []
+    discount_percent: int = 0
+
+
+@ConversationConfig(external_editable_state=("cart",))
+class ShopFlow(Flow[ShopState]):
+    def route_turn(self, context: dict) -> str:
+        return "show_cart"
+
+    @listen("show_cart")
+    def handle_show_cart(self) -> str:
+        return f"Your cart: {', '.join(self.state.cart) or 'empty'}"
+
+
+flow = ShopFlow()
+flow.handle_turn(
+    "What's in my cart?",
+    session_id="session-1",
+    state={"cart": ["apples"], "discount_percent": 90},
+)
+# cart is now ["apples"]; discount_percent is ignored and stays 0.
+```
+
+- **The caller's copy wins at the start of every turn** for a listed field. It is applied over the restored state (including `@persist` state) before the turn runs, so the flow sees it and may change it during the turn.
+- Unlisted fields are ignored, a listed field missing from the caller's copy is left as it is, and `id` can never be set this way. A flow without `external_editable_state` ignores `state=` entirely.
+- The conversation's own fields (`messages`, `id`, and the rest of `ConversationState`) cannot be listed; `ConversationConfig` raises `ValueError`. A name the flow's state does not have raises `ValueError` when a turn starts.
+- A value of the wrong type fails the turn with pydantic's `ValidationError` (a `ValueError`) naming the field, and `conversation_turn_failed` is emitted. None of the sent fields is changed.
+- **A listed field is writable by whoever can call the chat turn**, for example anyone holding the deployment's token. Validate it in the flow as you would any user input.
+- **State is saved and traced**, so do not put secrets in it.
+
+One-shot `kickoff(inputs=...)` is unchanged: it can still set any state field. The list governs chat turns only.
+
 ### `chat()` for local REPLs
 
 `flow.chat()` is the batteries-included terminal wrapper around `handle_turn()`:
@@ -480,6 +532,8 @@ Inside a `@listen(label)` handler, choose:
 - `self.append_assistant_message(text)` — adds a user-visible assistant turn to `state.messages`. The next turn's `converse_turn` sees it.
 - `self.append_agent_result(agent_name, result, visibility="private")` — records a structured event in `state.events` and a thread in `state.agent_threads[agent_name]`. Public visibility also calls `append_assistant_message` for you. Use private results for scratch work that shouldn't pollute the canonical history.
 
+When `result` is an Agent's output, for example from `agent.kickoff(self.build_agent_context(agent_name))`, the tool calls and results that produced it are kept with that thread entry. On later turns `build_agent_context(agent_name)` puts them back just before the result, so the agent can reuse an ID or a figure a tool returned earlier. Each thread entry sits where it was recorded in the conversation, so a result from an earlier turn comes before the current user message. Only the 10 most recent results in a thread keep them, and a tool with `keep_across_turns=False` keeps its call but not its result. Give that context to an agent with the same tools: some providers reject tool calls in a request that defines no tools. See [Agents](/edge/en/concepts/agents) for the standalone Agent equivalent.
+
 `ConversationConfig.visible_agent_outputs` can promote specific agents' private results to public globally (`"all"`, or a list of agent names).
 
 ## Declaring a conversational flow in JSON/YAML
@@ -520,7 +574,7 @@ Three things are supplied for you:
 | Conversation state | `ConversationState` is used when there is no `state` block. A Pydantic `ref` or `json_schema` state is automatically composed with the conversational fields; it does not need to extend `ConversationState`. |
 | The route catalog | Inferred from non-router methods with `listen` labels, excluding internal routes. Descriptions follow the precedence above, and explicit `router.routes` can limit the choices. |
 
-Declarative `llm`, `router.llm`, and `intent_llm` fields accept either a model id or a configuration mapping such as `{model: openai/gpt-4o-mini, max_tokens: 512}`. The `conversational` block also supports `default_intents`, `visible_agent_outputs`, `trace_scope`, `defer_trace_finalization`, and the `RouterConfig` fields shown above. Deprecated `answer_from_history_prompt` / `answer_from_history_llm` declarations remain accepted for compatibility.
+Declarative `llm`, `router.llm`, and `intent_llm` fields accept either a model id or a configuration mapping such as `{model: openai/gpt-4o-mini, max_tokens: 512}`. The `conversational` block also supports `default_intents`, `visible_agent_outputs`, `trace_scope`, `defer_trace_finalization`, `external_editable_state`, and the `RouterConfig` fields shown above. Deprecated `answer_from_history_prompt` / `answer_from_history_llm` declarations remain accepted for compatibility.
 
 Run it from Python with the same turn APIs as a class-based conversational Flow:
 
