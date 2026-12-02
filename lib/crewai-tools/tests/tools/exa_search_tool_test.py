@@ -119,3 +119,48 @@ def test_deprecated_alias_excluded_from_tool_specs():
     names = {tool["name"] for tool in ToolSpecExtractor().extract_all_tools()}
     assert "ExaSearchTool" in names
     assert "EXASearchTool" not in names
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "expected_contents"),
+    [
+        ({"summary": {}, "highlights": False}, {"summary": {}}),
+        ({"content": {}, "highlights": False}, {"text": {}}),
+        ({"highlights": {}}, {"highlights": {}}),
+        (
+            {"content": {}, "highlights": {}, "summary": {}},
+            {"text": {}, "highlights": {}, "summary": {}},
+        ),
+    ],
+)
+def test_exa_search_tool_forwards_empty_dict_options(kwargs, expected_contents):
+    with patch("crewai_tools.tools.exa_tools.exa_search_tool.Exa") as mock_exa_class:
+        mock_client = MagicMock()
+        mock_exa_class.return_value = mock_client
+        tool = ExaSearchTool(api_key="test_api_key", **kwargs)
+
+        tool._run(search_query="example")
+
+        mock_client.search_and_contents.assert_called_once_with(
+            "example",
+            **expected_contents,
+            type="auto",
+        )
+        mock_client.search.assert_not_called()
+
+
+def test_exa_search_tool_all_disabled_uses_plain_search():
+    with patch("crewai_tools.tools.exa_tools.exa_search_tool.Exa") as mock_exa_class:
+        mock_client = MagicMock()
+        mock_exa_class.return_value = mock_client
+        tool = ExaSearchTool(
+            api_key="test_api_key",
+            content=False,
+            highlights=None,
+            summary=False,
+        )
+
+        tool._run(search_query="example")
+
+        mock_client.search.assert_called_once_with("example", type="auto")
+        mock_client.search_and_contents.assert_not_called()

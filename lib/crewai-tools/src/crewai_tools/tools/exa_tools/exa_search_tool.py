@@ -142,13 +142,15 @@ class ExaSearchTool(BaseTool):
         if include_domains:
             search_params["include_domains"] = include_domains
 
-        contents_kwargs: dict[str, Any] = {}
-        if self.content:
-            contents_kwargs["text"] = self.content
-        if self.highlights:
-            contents_kwargs["highlights"] = self.highlights
-        if self.summary:
-            contents_kwargs["summary"] = self.summary
+        contents_kwargs: dict[str, Any] = {
+            key: option
+            for key, option in (
+                ("text", self.content),
+                ("highlights", self.highlights),
+                ("summary", self.summary),
+            )
+            if option is not False and option is not None
+        }
 
         if contents_kwargs:
             return self.client.search_and_contents(
