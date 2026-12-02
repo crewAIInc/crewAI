@@ -729,6 +729,21 @@ Nesta seção, você encontrará exemplos detalhados que ajudam a selecionar, co
     ```
   </Accordion>
 
+  <Accordion title="OpenRelay">
+    O OpenRelay usa o cliente nativo do CrewAI compatível com a OpenAI. Defina `OPENRELAY_API_KEY` e passe o ID do modelo como listado no [catálogo de modelos do OpenRelay](https://docs.openrelay.inc/docs/inference/models). Defina `OPENRELAY_BASE_URL` para substituir o endpoint padrão.
+
+    ```env
+    OPENRELAY_API_KEY=<your-api-key>
+    # OPENRELAY_BASE_URL=https://inference.openrelay.inc/v1
+    ```
+
+    ```python
+    from crewai import LLM
+
+    llm = LLM(model="openrelay/deepseek-v4.1-flash")
+    ```
+  </Accordion>
+
   <Accordion title="DeepInfra">
     O CrewAI se comunica com o DeepInfra pelo cliente OpenAI nativo, então não é necessário instalar o LiteLLM.
 

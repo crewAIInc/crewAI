@@ -455,6 +455,7 @@ KEYED_PROVIDERS = {
     "cerebras": "llama3.1-8b",
     "dashscope": "qwen-turbo",
     "deepinfra": "meta-llama/Meta-Llama-3.1-8B-Instruct",
+    "openrelay": "deepseek-v4.1-flash",
 }
 
 WEATHER_TOOL = {
@@ -590,7 +591,10 @@ class TestCallMatrixWithAKey:
         assert result == "Hello there"
         assert len(requests) == 1
         self.assert_sent_to(provider, requests[0])
-        assert json.loads(requests[0].content).get("stream", False) is stream
+        payload = json.loads(requests[0].content)
+        assert payload.get("stream", False) is stream
+        if provider == "openrelay":
+            assert payload["model"] == "openrelay/deepseek-v4.1-flash"
 
     @pytest.mark.parametrize("provider", sorted(KEYED_PROVIDERS))
     def test_a_tool_call_then_the_follow_up_turn(self, server, provider):
@@ -665,3 +669,41 @@ class TestCallMatrixWithAKey:
             "tool_call_id": "call_1",
             "content": "sunny, 21C",
         }
+
+
+@pytest.mark.parametrize(
+    ("model", "kwargs"),
+    [
+        ("openrelay/deepseek-v4.1-flash", {}),
+        ("openrelay/openrelay/deepseek-v4.1-flash", {}),
+        ("deepseek-v4.1-flash", {"provider": "openrelay"}),
+        ("openrelay/deepseek-v4.1-flash", {"provider": "openrelay"}),
+    ],
+)
+def test_openrelay_routes_to_native_client(model, kwargs, monkeypatch):
+    monkeypatch.setenv("OPENRELAY_API_KEY", "test-key")
+    monkeypatch.delenv("OPENRELAY_BASE_URL", raising=False)
+
+    llm = LLM(model=model, **kwargs)
+
+    assert isinstance(llm, OpenAICompatibleCompletion)
+    assert llm.provider == "openrelay"
+    assert llm.model == "openrelay/deepseek-v4.1-flash"
+    assert llm.base_url == "https://inference.openrelay.inc/v1"
+    assert llm.api_key == "test-key"
+
+
+def test_openrelay_base_url_override(monkeypatch):
+    monkeypatch.setenv("OPENRELAY_BASE_URL", "https://proxy.example.com/v1")
+
+    llm = LLM(model="openrelay/deepseek-v4.1-flash", api_key="test-key")
+
+    assert llm.base_url == "https://proxy.example.com/v1"
+
+
+def test_openrelay_missing_key_names_env_var(monkeypatch):
+    monkeypatch.delenv("OPENRELAY_API_KEY", raising=False)
+    llm = LLM(model="openrelay/deepseek-v4.1-flash")
+
+    with pytest.raises(MissingAPIKeyError, match="OPENRELAY_API_KEY"):
+        llm.call("Hello")

@@ -97,6 +97,11 @@ OPENAI_COMPATIBLE_PROVIDERS: dict[str, ProviderConfig] = {
         base_url_env="DEEPINFRA_BASE_URL",
         api_key_required=True,
     ),
+    "openrelay": ProviderConfig(
+        base_url="https://inference.openrelay.inc/v1",
+        api_key_env="OPENRELAY_API_KEY",
+        base_url_env="OPENRELAY_BASE_URL",
+    ),
 }
 
 _OLLAMA_DEFAULT_PORT = 11434
@@ -150,6 +155,7 @@ class OpenAICompatibleCompletion(OpenAICompletion):
         - cerebras: Cerebras (https://cerebras.ai)
         - dashscope: Alibaba Dashscope/Qwen (https://dashscope.aliyun.com)
         - deepinfra: DeepInfra (https://deepinfra.com)
+        - openrelay: OpenRelay (https://openrelay.inc)
 
     Example:
         # Using provider prefix
@@ -181,6 +187,11 @@ class OpenAICompatibleCompletion(OpenAICompletion):
                 f"Unknown OpenAI-compatible provider: {provider}. "
                 f"Supported providers: {supported}"
             )
+
+        if provider == "openrelay":
+            model = data.get("model")
+            if isinstance(model, str) and not model.startswith("openrelay/"):
+                data["model"] = f"openrelay/{model}"
 
         data["api_key"] = cls._configured_api_key(data.get("api_key"), config)
         data["base_url"] = cls._resolve_base_url(data.get("base_url"), config, provider)

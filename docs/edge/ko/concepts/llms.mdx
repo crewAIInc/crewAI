@@ -756,6 +756,21 @@ CrewAI는 고유한 기능, 인증 방법, 모델 역량을 제공하는 다양�
     ```
   </Accordion>
 
+  <Accordion title="OpenRelay">
+    OpenRelay는 CrewAI의 네이티브 OpenAI 호환 클라이언트를 사용합니다. `OPENRELAY_API_KEY`를 설정하고 [OpenRelay 모델 카탈로그](https://docs.openrelay.inc/docs/inference/models)에 표시된 모델 ID를 전달합니다. 기본 엔드포인트를 변경하려면 `OPENRELAY_BASE_URL`을 설정합니다.
+
+    ```env
+    OPENRELAY_API_KEY=<your-api-key>
+    # OPENRELAY_BASE_URL=https://inference.openrelay.inc/v1
+    ```
+
+    ```python
+    from crewai import LLM
+
+    llm = LLM(model="openrelay/deepseek-v4.1-flash")
+    ```
+  </Accordion>
+
   <Accordion title="DeepInfra">
     CrewAI는 네이티브 OpenAI 클라이언트로 DeepInfra에 연결하므로 LiteLLM 설치가 필요하지 않습니다.
 

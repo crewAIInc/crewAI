@@ -101,6 +101,7 @@ _KNOWN_API_KEY_HINTS: dict[str, str] = {
     "PERPLEXITY_API_KEY": "Perplexity",
     "DEEPSEEK_API_KEY": "DeepSeek",
     "OPENROUTER_API_KEY": "OpenRouter",
+    "OPENRELAY_API_KEY": "OpenRelay",
     "FIRECRAWL_API_KEY": "Firecrawl",
     "EXA_API_KEY": "Exa",
     "BROWSERBASE_API_KEY": "Browserbase",

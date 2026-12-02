@@ -1013,6 +1013,21 @@ mode: "wide"
     ```
   </Accordion>
 
+  <Accordion title="OpenRelay">
+    يستخدم OpenRelay عميل CrewAI الأصلي المتوافق مع OpenAI. اضبط `OPENRELAY_API_KEY` واستخدم معرّف النموذج كما يظهر في [دليل نماذج OpenRelay](https://docs.openrelay.inc/docs/inference/models). اضبط `OPENRELAY_BASE_URL` لتغيير عنوان نقطة الاتصال الافتراضي.
+
+    ```env
+    OPENRELAY_API_KEY=<your-api-key>
+    # OPENRELAY_BASE_URL=https://inference.openrelay.inc/v1
+    ```
+
+    ```python
+    from crewai import LLM
+
+    llm = LLM(model="openrelay/deepseek-v4.1-flash")
+    ```
+  </Accordion>
+
   <Accordion title="DeepInfra">
     يتصل CrewAI بـ DeepInfra عبر عميل OpenAI الأصلي، لذا لا حاجة لتثبيت LiteLLM.
 

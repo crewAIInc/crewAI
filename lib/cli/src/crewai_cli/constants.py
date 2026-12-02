@@ -145,6 +145,12 @@ ENV_VARS: dict[str, list[dict[str, Any]]] = {
             "key_name": "DASHSCOPE_API_KEY",
         }
     ],
+    "openrelay": [
+        {
+            "prompt": "Enter your OPENRELAY API key (press Enter to skip)",
+            "key_name": "OPENRELAY_API_KEY",
+        }
+    ],
     "deepinfra": [
         {
             "prompt": "Enter your DEEPINFRA API key (press Enter to skip)",
@@ -257,6 +263,7 @@ _NATIVE_ANY_MODEL_PROVIDERS = frozenset(
         "hosted_vllm",
         "ollama",
         "ollama_chat",
+        "openrelay",
         "openrouter",
         "snowflake",
     }
