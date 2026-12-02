@@ -70,7 +70,7 @@ def _non_streaming_analysis_llm(llm: Any) -> Any:
 
     with suppress(Exception):
         analysis_llm.stream = False
-    # ``stream=False`` alone loses to a turn-wide streaming default.
+    # ``stream=False`` alone loses to a call-wide stream mode.
     analysis_llm._internal_no_stream = True
     return analysis_llm
 

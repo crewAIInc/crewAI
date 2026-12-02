@@ -157,10 +157,10 @@ _call_stop_override_var: contextvars.ContextVar[dict[int, list[str]] | None] = (
 _call_stream_override_var: contextvars.ContextVar[dict[int, bool] | None] = (
     contextvars.ContextVar("_call_stream_override_var", default=None)
 )
-# Wrapped in a 1-tuple so "no turn default" (None) is distinct from a turn
-# default of ``None`` ("stream unless the LLM explicitly sets stream=False").
-_turn_stream_default_var: contextvars.ContextVar[tuple[bool | None] | None] = (
-    contextvars.ContextVar("_turn_stream_default_var", default=None)
+# Wrapped in a 1-tuple so "no mode set" (None) is distinct from a mode of
+# ``None`` ("stream unless the LLM explicitly sets stream=False").
+_call_stream_mode_var: contextvars.ContextVar[tuple[bool | None] | None] = (
+    contextvars.ContextVar("_call_stream_mode_var", default=None)
 )
 
 
@@ -214,21 +214,23 @@ def call_stream_override(llm: BaseLLM, stream: bool) -> Generator[None, None, No
 
 
 @contextmanager
-def turn_stream_default(stream: bool | None) -> Generator[None, None, None]:
-    """Set the streaming default for every LLM called within this scope.
+def call_stream_mode(stream: bool | None) -> Generator[None, None, None]:
+    """Set the streaming mode for every LLM called within this scope.
 
     Unlike :func:`call_stream_override`, this does not name an LLM, so it also
     covers LLMs created or reached inside the scope (e.g. an agent's LLM in a
-    custom flow route). A per-LLM :func:`call_stream_override` still wins.
+    custom flow route). A per-LLM :func:`call_stream_override` and an LLM marked
+    internal still win.
 
-    ``True`` and ``False`` force streaming on or off. ``None`` streams unless
-    the LLM explicitly sets ``stream=False``.
+    ``True`` and ``False`` force streaming on or off, even for an LLM whose own
+    ``stream`` says otherwise. ``None`` streams unless the LLM explicitly sets
+    ``stream=False``.
     """
-    token = _turn_stream_default_var.set((stream,))
+    token = _call_stream_mode_var.set((stream,))
     try:
         yield
     finally:
-        _turn_stream_default_var.reset(token)
+        _call_stream_mode_var.reset(token)
 
 
 def get_current_call_id() -> str:
@@ -394,16 +396,16 @@ class BaseLLM(BaseModel, ABC):
             return overrides[id(self)]
         if self._internal_no_stream:
             return False
-        turn_default = _turn_stream_default_var.get()
-        if turn_default is not None:
-            stream = turn_default[0]
+        mode = _call_stream_mode_var.get()
+        if mode is not None:
+            stream = mode[0]
             if stream is None:
                 return not (self.stream is False and "stream" in self.model_fields_set)
             return stream
         return self.stream
 
     # Set on LLMs used for internal work (e.g. memory analysis) whose output is
-    # never reply text, so a turn-wide streaming default must not reach them.
+    # never reply text, so a call-wide stream mode must not reach them.
     _internal_no_stream: bool = PrivateAttr(default=False)
 
     _token_usage: dict[str, int] = PrivateAttr(

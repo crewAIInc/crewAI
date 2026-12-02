@@ -1826,9 +1826,9 @@ class _ConversationalMixin:
         ):
             return nullcontext()
 
-        from crewai.llms.base_llm import turn_stream_default
+        from crewai.llms.base_llm import call_stream_mode
 
-        return turn_stream_default(getattr(self, "_conversation_stream_mode", True))
+        return call_stream_mode(getattr(self, "_conversation_stream_mode", True))
 
     def finalize_session_traces(self, *, discard: bool = False) -> None:
         """Emit a final ``FlowFinishedEvent`` and finish the execution trace.
