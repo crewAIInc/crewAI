@@ -115,4 +115,7 @@ class OpenAIEmbeddingFunction(EmbeddingFunction[Documents]):
             params["dimensions"] = self.dimensions
 
         response = self.client.embeddings.create(**params)
-        return [np.array(item.embedding, dtype=np.float32) for item in response.data]
+        return [
+            np.array(item.embedding, dtype=np.float32)
+            for item in sorted(response.data, key=lambda item: item.index)
+        ]
