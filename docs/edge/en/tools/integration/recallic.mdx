@@ -1,0 +1,173 @@
+---
+title: Recallic Memory Tools
+description: Gives CrewAI agents long-term memory backed by a self-hosted Recallic server, with tools to save and recall what a user told them
+icon: memory
+mode: "wide"
+---
+
+# Recallic Memory Tools
+
+The `crewai-recallic` package gives CrewAI agents two tools for long-term memory backed by a self-hosted [Recallic](https://www.recallic.com) server:
+
+- `RecallicSaveTool` (`save_memory`) stores a fact the user told the agent.
+- `RecallicRecallTool` (`recall_memory`) looks up what the user said before that answers a query.
+
+Storing and recalling make no LLM calls; Recallic uses its own local models. A fact saved in one crew run can be recalled in any later run for the same user. When nothing stored answers the query, the recall tool tells the agent there is no record instead of returning near-misses.
+
+## Installation
+
+```bash
+pip install crewai-recallic
+```
+
+## Requirements
+
+- A running Recallic server, version 0.2.5 or newer
+- A Recallic API key with role `service` (or a user's own key)
+- Python 3.10 to 3.13 and `crewai` 1.0 or newer
+
+## Getting Started with Recallic
+
+1. **Start a Recallic server** with Docker, as described in the [Recallic quickstart](https://github.com/Recallic/Recallic/blob/main/docs/quickstart.md):
+
+   ```bash
+   git clone https://github.com/Recallic/Recallic && cd Recallic
+   docker compose up -d
+   ```
+
+   The API listens on `http://localhost:8000`. The first start downloads the embedding and answer-check models (about 600 MB) before it accepts requests.
+
+2. **Create a key with role `service`**, which can act for each of your users:
+
+   ```bash
+   docker compose exec recallic python -m backend.tools.keys create --user my-crewai-app --role service
+   ```
+
+3. **Set environment variable**: `export RECALLIC_SERVICE_KEY='your-key-here'`
+
+## Notes
+
+- Each tool instance is fixed to one `user_id`. CrewAI does not pass per-run context (such as the current user) to a tool, so in an app with many users, create the tools for each request and build the agent and crew with them.
+- When no stored memory answers the query, `recall_memory` returns a note telling the agent there is no record and not to guess. Otherwise it returns the matching memories, newest facts first, each with the date it was said.
+- Memories are stored on your Recallic server, separated per user and per agent. Each `agent_id` reads back what it wrote, plus any memory saved with `memory_type="shared"`.
+- CrewAI does not cache the results of these tools, because memory changes during a run. Pass `cache_function=` to change that.
+- `crewai-recallic` is licensed under Apache-2.0. The Recallic server is source-available; see its [repository](https://github.com/Recallic/Recallic) for its license terms.
+
+## Usage
+
+### Saving and Recalling Across Runs
+
+`recallic_tools()` returns both tools for one user, sharing one Recallic client:
+
+```python {4, 6-11}
+import os
+
+from crewai import Agent, Crew, Task
+from crewai_recallic import recallic_tools
+
+# recall_memory(query) and save_memory(fact) for one user
+tools = recallic_tools(
+    api_key=os.environ["RECALLIC_SERVICE_KEY"],
+    user_id="alice",
+    base_url="http://localhost:8000",
+)
+
+assistant = Agent(
+    role="Personal assistant",
+    goal="Help Alice, using what she told you before",
+    backstory=(
+        "Before answering anything about Alice's life, look it up with recall_memory. "
+        "When she tells you something about herself, save it with save_memory."
+    ),
+    tools=tools,
+    verbose=True,
+)
+
+task = Task(
+    description="Alice says: {message}",
+    expected_output="A short, friendly reply.",
+    agent=assistant,
+)
+
+crew = Crew(agents=[assistant], tasks=[task], verbose=True)
+
+crew.kickoff(inputs={"message": "I moved to Pune in March."})    # the agent saves the fact
+crew.kickoff(inputs={"message": "Which city did I move to?"})    # recall_memory returns the saved fact
+crew.kickoff(inputs={"message": "What is my brother's name?"})   # recall_memory reports no record
+```
+
+### Creating the Tools One at a Time
+
+```python {3, 5-7}
+import os
+
+from crewai_recallic import RecallicRecallTool, RecallicSaveTool
+
+key = os.environ["RECALLIC_SERVICE_KEY"]
+recall = RecallicRecallTool(api_key=key, user_id="alice", mode="cautious")
+save = RecallicSaveTool(api_key=key, user_id="alice", memory_type="shared")
+
+print(save.run(fact="I work at a bakery in Pune."))   # "Saved."
+print(recall.run(query="Where do I work?"))
+```
+
+### Multi-User Apps
+
+Create the tools, agent and crew for each request, with that request's user:
+
+```python {4, 7-10}
+import os
+
+from crewai import Agent, Crew, Task
+from crewai_recallic import recallic_tools
+
+def reply(user_id: str, message: str) -> str:
+    tools = recallic_tools(
+        api_key=os.environ["RECALLIC_SERVICE_KEY"],
+        user_id=user_id,
+    )
+    assistant = Agent(
+        role="Personal assistant",
+        goal="Help the user, using what they told you before",
+        backstory="Look things up with recall_memory and save new facts with save_memory.",
+        tools=tools,
+    )
+    task = Task(
+        description="The user says: {message}",
+        expected_output="A short, friendly reply.",
+        agent=assistant,
+    )
+    crew = Crew(agents=[assistant], tasks=[task])
+    return str(crew.kickoff(inputs={"message": message}))
+```
+
+## Tool Arguments
+
+### `recallic_tools()` Function
+
+| Argument | Type | Required | Default | Description |
+|:---------|:-----|:---------|:--------|:------------|
+| **api_key** | `str` | Yes | None | A Recallic API key. A `service` key acts for the `user_id` you pass; a user key acts for itself |
+| **user_id** | `str` | No | None | Whose memory the tools read and write. Leave out when using a user key |
+| **base_url** | `str` | No | "http://localhost:8000" | URL of your Recallic server |
+| **agent_id** | `str` | No | "crewai" | Recallic agent ID. Each agent reads back what it wrote, plus memories shared by any agent |
+| **mode** | `str` | No | Server's `recall.mode` | Recall mode. `cautious` declines more often; `helpful` answers more counting, ordering and "how long between" questions |
+| **limit** | `int` | No | 5 | Maximum number of memories returned to the agent per lookup |
+| **timeout** | `float` | No | 30.0 | Seconds per request to the Recallic server |
+
+### `RecallicRecallTool` and `RecallicSaveTool`
+
+Both tools accept `api_key`, `user_id`, `base_url`, `agent_id` and `timeout` as above. In addition:
+
+| Argument | Type | Required | Default | Description |
+|:---------|:-----|:---------|:--------|:------------|
+| **mode** | `str` | No | Server's `recall.mode` | `RecallicRecallTool` only. Recall mode, `cautious` or `helpful` |
+| **limit** | `int` | No | 5 | `RecallicRecallTool` only. Maximum number of memories returned per lookup |
+| **memory_type** | `str` | No | "private" | `RecallicSaveTool` only. `shared` makes the fact readable by all of the user's agents |
+
+## Agent-Facing Tools
+
+| Tool | Input | Returns |
+|:-----|:------|:--------|
+| **recall_memory** | `query` (`str`) | The memories that answer the query, newest facts first, or a note that there is no record |
+| **save_memory** | `fact` (`str`) | "Saved.", "Already remembered.", or the reason the fact was not stored |

@@ -1,0 +1,173 @@
+---
+title: أدوات ذاكرة Recallic
+description: تمنح وكلاء CrewAI ذاكرة طويلة المدى مدعومة بخادم Recallic مستضاف ذاتياً، مع أدوات لحفظ ما أخبرهم به المستخدم واسترجاعه
+icon: memory
+mode: "wide"
+---
+
+# أدوات ذاكرة Recallic
+
+تمنح حزمة `crewai-recallic` وكلاء CrewAI أداتين للذاكرة طويلة المدى مدعومتين بخادم [Recallic](https://www.recallic.com) مستضاف ذاتياً:
+
+- `RecallicSaveTool` (`save_memory`) تحفظ معلومة أخبر بها المستخدم الوكيل.
+- `RecallicRecallTool` (`recall_memory`) تبحث فيما قاله المستخدم سابقاً عمّا يجيب عن استعلام ما.
+
+لا يستدعي الحفظ والاسترجاع أي نموذج LLM؛ إذ يستخدم Recallic نماذجه المحلية الخاصة. يمكن استرجاع معلومة حُفظت في تشغيل واحد للطاقم في أي تشغيل لاحق للمستخدم نفسه. وعندما لا يوجد شيء محفوظ يجيب عن الاستعلام، تُخبر أداة الاسترجاع الوكيل بأنه لا يوجد سجل بدلاً من إرجاع نتائج قريبة غير مطابقة.
+
+## التثبيت
+
+```bash
+pip install crewai-recallic
+```
+
+## المتطلبات
+
+- خادم Recallic قيد التشغيل، بالإصدار 0.2.5 أو أحدث
+- مفتاح API لـ Recallic بدور `service` (أو المفتاح الخاص بالمستخدم نفسه)
+- Python من 3.10 إلى 3.13 و `crewai` بالإصدار 1.0 أو أحدث
+
+## البدء مع Recallic
+
+1. **تشغيل خادم Recallic** باستخدام Docker، كما هو موضح في [دليل البدء السريع لـ Recallic](https://github.com/Recallic/Recallic/blob/main/docs/quickstart.md):
+
+   ```bash
+   git clone https://github.com/Recallic/Recallic && cd Recallic
+   docker compose up -d
+   ```
+
+   تستمع واجهة API على `http://localhost:8000`. عند التشغيل الأول تُنزَّل نماذج التضمين والتحقق من الإجابة (حوالي 600 ميغابايت) قبل أن يبدأ الخادم بقبول الطلبات.
+
+2. **إنشاء مفتاح بدور `service`**، يمكنه العمل نيابة عن كل مستخدم من مستخدميك:
+
+   ```bash
+   docker compose exec recallic python -m backend.tools.keys create --user my-crewai-app --role service
+   ```
+
+3. **تعيين متغير البيئة**: `export RECALLIC_SERVICE_KEY='your-key-here'`
+
+## ملاحظات
+
+- كل نسخة من الأداة مرتبطة بـ `user_id` واحد. لا يمرر CrewAI سياق التشغيل (مثل المستخدم الحالي) إلى الأداة، لذا في تطبيق متعدد المستخدمين أنشئ الأدوات لكل طلب وابنِ الوكيل والطاقم بها.
+- عندما لا توجد ذاكرة محفوظة تجيب عن الاستعلام، تُرجع `recall_memory` ملاحظة تخبر الوكيل بأنه لا يوجد سجل وبألا يخمّن. وإلا فإنها تُرجع الذكريات المطابقة، الأحدث أولاً، مع تاريخ قول كل منها.
+- تُحفظ الذكريات على خادم Recallic الخاص بك، مفصولة حسب المستخدم وحسب الوكيل. يقرأ كل `agent_id` ما كتبه، إضافة إلى أي ذاكرة حُفظت باستخدام `memory_type="shared"`.
+- لا يخزّن CrewAI نتائج هذه الأدوات مؤقتاً، لأن الذاكرة تتغير أثناء التشغيل. مرّر `cache_function=` لتغيير ذلك.
+- حزمة `crewai-recallic` مرخصة بموجب Apache-2.0. خادم Recallic متاح المصدر (source-available)؛ راجع [مستودعه](https://github.com/Recallic/Recallic) لمعرفة شروط ترخيصه.
+
+## الاستخدام
+
+### الحفظ والاسترجاع عبر عمليات التشغيل
+
+تُرجع `recallic_tools()` الأداتين لمستخدم واحد، وتتشاركان عميل Recallic واحداً:
+
+```python {4, 6-11}
+import os
+
+from crewai import Agent, Crew, Task
+from crewai_recallic import recallic_tools
+
+# recall_memory(query) and save_memory(fact) for one user
+tools = recallic_tools(
+    api_key=os.environ["RECALLIC_SERVICE_KEY"],
+    user_id="alice",
+    base_url="http://localhost:8000",
+)
+
+assistant = Agent(
+    role="Personal assistant",
+    goal="Help Alice, using what she told you before",
+    backstory=(
+        "Before answering anything about Alice's life, look it up with recall_memory. "
+        "When she tells you something about herself, save it with save_memory."
+    ),
+    tools=tools,
+    verbose=True,
+)
+
+task = Task(
+    description="Alice says: {message}",
+    expected_output="A short, friendly reply.",
+    agent=assistant,
+)
+
+crew = Crew(agents=[assistant], tasks=[task], verbose=True)
+
+crew.kickoff(inputs={"message": "I moved to Pune in March."})    # the agent saves the fact
+crew.kickoff(inputs={"message": "Which city did I move to?"})    # recall_memory returns the saved fact
+crew.kickoff(inputs={"message": "What is my brother's name?"})   # recall_memory reports no record
+```
+
+### إنشاء الأدوات كل واحدة على حدة
+
+```python {3, 5-7}
+import os
+
+from crewai_recallic import RecallicRecallTool, RecallicSaveTool
+
+key = os.environ["RECALLIC_SERVICE_KEY"]
+recall = RecallicRecallTool(api_key=key, user_id="alice", mode="cautious")
+save = RecallicSaveTool(api_key=key, user_id="alice", memory_type="shared")
+
+print(save.run(fact="I work at a bakery in Pune."))   # "Saved."
+print(recall.run(query="Where do I work?"))
+```
+
+### التطبيقات متعددة المستخدمين
+
+أنشئ الأدوات والوكيل والطاقم لكل طلب، مع مستخدم ذلك الطلب:
+
+```python {4, 7-10}
+import os
+
+from crewai import Agent, Crew, Task
+from crewai_recallic import recallic_tools
+
+def reply(user_id: str, message: str) -> str:
+    tools = recallic_tools(
+        api_key=os.environ["RECALLIC_SERVICE_KEY"],
+        user_id=user_id,
+    )
+    assistant = Agent(
+        role="Personal assistant",
+        goal="Help the user, using what they told you before",
+        backstory="Look things up with recall_memory and save new facts with save_memory.",
+        tools=tools,
+    )
+    task = Task(
+        description="The user says: {message}",
+        expected_output="A short, friendly reply.",
+        agent=assistant,
+    )
+    crew = Crew(agents=[assistant], tasks=[task])
+    return str(crew.kickoff(inputs={"message": message}))
+```
+
+## معاملات الأداة
+
+### دالة `recallic_tools()`
+
+| المعامل | النوع | مطلوب | الافتراضي | الوصف |
+|:---------|:-----|:---------|:--------|:------------|
+| **api_key** | `str` | نعم | None | مفتاح API لـ Recallic. يعمل مفتاح `service` نيابة عن `user_id` الذي تمرره؛ ويعمل مفتاح المستخدم نيابة عن نفسه |
+| **user_id** | `str` | لا | None | المستخدم الذي تقرأ الأدوات ذاكرته وتكتب فيها. اتركه فارغاً عند استخدام مفتاح مستخدم |
+| **base_url** | `str` | لا | "http://localhost:8000" | عنوان URL لخادم Recallic الخاص بك |
+| **agent_id** | `str` | لا | "crewai" | معرّف الوكيل في Recallic. يقرأ كل وكيل ما كتبه، إضافة إلى الذكريات التي شاركها أي وكيل |
+| **mode** | `str` | لا | `recall.mode` الخاص بالخادم | وضع الاسترجاع. يرفض `cautious` الإجابة أكثر؛ ويجيب `helpful` عن مزيد من أسئلة العدّ والترتيب و"كم المدة بين" |
+| **limit** | `int` | لا | 5 | الحد الأقصى لعدد الذكريات المُرجعة إلى الوكيل في كل بحث |
+| **timeout** | `float` | لا | 30.0 | عدد الثواني لكل طلب إلى خادم Recallic |
+
+### `RecallicRecallTool` و `RecallicSaveTool`
+
+تقبل كلتا الأداتين `api_key` و `user_id` و `base_url` و `agent_id` و `timeout` كما هو موضح أعلاه. بالإضافة إلى:
+
+| المعامل | النوع | مطلوب | الافتراضي | الوصف |
+|:---------|:-----|:---------|:--------|:------------|
+| **mode** | `str` | لا | `recall.mode` الخاص بالخادم | لـ `RecallicRecallTool` فقط. وضع الاسترجاع، `cautious` أو `helpful` |
+| **limit** | `int` | لا | 5 | لـ `RecallicRecallTool` فقط. الحد الأقصى لعدد الذكريات المُرجعة في كل بحث |
+| **memory_type** | `str` | لا | "private" | لـ `RecallicSaveTool` فقط. تجعل القيمة `shared` المعلومة قابلة للقراءة من جميع وكلاء المستخدم |
+
+## الأدوات التي يراها الوكيل
+
+| الأداة | المدخل | المُرجَع |
+|:-----|:------|:--------|
+| **recall_memory** | `query` (`str`) | الذكريات التي تجيب عن الاستعلام، الأحدث أولاً، أو ملاحظة بأنه لا يوجد سجل |
+| **save_memory** | `fact` (`str`) | "Saved." أو "Already remembered." أو سبب عدم حفظ المعلومة |

@@ -1,0 +1,173 @@
+---
+title: Recallic 메모리 도구
+description: 셀프 호스팅 Recallic 서버를 기반으로 CrewAI 에이전트에 장기 메모리를 제공하며, 사용자가 말한 내용을 저장하고 불러오는 도구를 포함합니다
+icon: memory
+mode: "wide"
+---
+
+# Recallic 메모리 도구
+
+`crewai-recallic` 패키지는 셀프 호스팅 [Recallic](https://www.recallic.com) 서버를 기반으로 하는 장기 메모리 도구 두 가지를 CrewAI 에이전트에 제공합니다:
+
+- `RecallicSaveTool` (`save_memory`)은 사용자가 에이전트에게 알려준 사실을 저장합니다.
+- `RecallicRecallTool` (`recall_memory`)은 사용자가 이전에 말한 내용 중 쿼리에 답하는 것을 조회합니다.
+
+저장과 조회에는 LLM 호출이 없으며, Recallic은 자체 로컬 모델을 사용합니다. 한 번의 크루 실행에서 저장한 사실은 같은 사용자에 대한 이후 어떤 실행에서도 불러올 수 있습니다. 저장된 내용 중 쿼리에 답하는 것이 없으면, 조회 도구는 비슷하지만 맞지 않는 결과를 반환하는 대신 기록이 없다고 에이전트에게 알려줍니다.
+
+## 설치
+
+```bash
+pip install crewai-recallic
+```
+
+## 요구 사항
+
+- 실행 중인 Recallic 서버 (버전 0.2.5 이상)
+- 역할이 `service`인 Recallic API 키 (또는 사용자 본인의 키)
+- Python 3.10~3.13 및 `crewai` 1.0 이상
+
+## Recallic 시작하기
+
+1. [Recallic 빠른 시작 가이드](https://github.com/Recallic/Recallic/blob/main/docs/quickstart.md)에 설명된 대로 **Docker로 Recallic 서버를 시작합니다**:
+
+   ```bash
+   git clone https://github.com/Recallic/Recallic && cd Recallic
+   docker compose up -d
+   ```
+
+   API는 `http://localhost:8000`에서 수신합니다. 처음 시작할 때는 요청을 받기 전에 임베딩 모델과 답변 확인 모델(약 600 MB)을 다운로드합니다.
+
+2. 각 사용자를 대신해 동작할 수 있는 **역할이 `service`인 키를 생성합니다**:
+
+   ```bash
+   docker compose exec recallic python -m backend.tools.keys create --user my-crewai-app --role service
+   ```
+
+3. **환경 변수를 설정합니다**: `export RECALLIC_SERVICE_KEY='your-key-here'`
+
+## 참고 사항
+
+- 각 도구 인스턴스는 하나의 `user_id`에 고정됩니다. CrewAI는 실행별 컨텍스트(예: 현재 사용자)를 도구에 전달하지 않으므로, 사용자가 여러 명인 앱에서는 요청마다 도구를 생성하고 그 도구로 에이전트와 크루를 구성하세요.
+- 저장된 메모리 중 쿼리에 답하는 것이 없으면 `recall_memory`는 기록이 없으니 추측하지 말라는 안내를 에이전트에게 반환합니다. 그렇지 않으면 일치하는 메모리를 최신 사실부터, 각각 언급된 날짜와 함께 반환합니다.
+- 메모리는 사용자의 Recallic 서버에 사용자별, 에이전트별로 분리되어 저장됩니다. 각 `agent_id`는 자신이 기록한 내용과 `memory_type="shared"`로 저장된 메모리를 읽습니다.
+- 실행 중에 메모리가 바뀌므로 CrewAI는 이 도구들의 결과를 캐시하지 않습니다. 이를 바꾸려면 `cache_function=`을 전달하세요.
+- `crewai-recallic`은 Apache-2.0 라이선스를 따릅니다. Recallic 서버는 소스 공개(source-available) 방식이며, 라이선스 조건은 [저장소](https://github.com/Recallic/Recallic)를 참고하세요.
+
+## 사용법
+
+### 여러 실행에 걸친 저장과 조회
+
+`recallic_tools()`는 하나의 Recallic 클라이언트를 공유하는, 한 사용자용 도구 두 개를 반환합니다:
+
+```python {4, 6-11}
+import os
+
+from crewai import Agent, Crew, Task
+from crewai_recallic import recallic_tools
+
+# recall_memory(query) and save_memory(fact) for one user
+tools = recallic_tools(
+    api_key=os.environ["RECALLIC_SERVICE_KEY"],
+    user_id="alice",
+    base_url="http://localhost:8000",
+)
+
+assistant = Agent(
+    role="Personal assistant",
+    goal="Help Alice, using what she told you before",
+    backstory=(
+        "Before answering anything about Alice's life, look it up with recall_memory. "
+        "When she tells you something about herself, save it with save_memory."
+    ),
+    tools=tools,
+    verbose=True,
+)
+
+task = Task(
+    description="Alice says: {message}",
+    expected_output="A short, friendly reply.",
+    agent=assistant,
+)
+
+crew = Crew(agents=[assistant], tasks=[task], verbose=True)
+
+crew.kickoff(inputs={"message": "I moved to Pune in March."})    # the agent saves the fact
+crew.kickoff(inputs={"message": "Which city did I move to?"})    # recall_memory returns the saved fact
+crew.kickoff(inputs={"message": "What is my brother's name?"})   # recall_memory reports no record
+```
+
+### 도구를 하나씩 생성하기
+
+```python {3, 5-7}
+import os
+
+from crewai_recallic import RecallicRecallTool, RecallicSaveTool
+
+key = os.environ["RECALLIC_SERVICE_KEY"]
+recall = RecallicRecallTool(api_key=key, user_id="alice", mode="cautious")
+save = RecallicSaveTool(api_key=key, user_id="alice", memory_type="shared")
+
+print(save.run(fact="I work at a bakery in Pune."))   # "Saved."
+print(recall.run(query="Where do I work?"))
+```
+
+### 다중 사용자 앱
+
+요청마다 해당 요청의 사용자로 도구, 에이전트, 크루를 생성합니다:
+
+```python {4, 7-10}
+import os
+
+from crewai import Agent, Crew, Task
+from crewai_recallic import recallic_tools
+
+def reply(user_id: str, message: str) -> str:
+    tools = recallic_tools(
+        api_key=os.environ["RECALLIC_SERVICE_KEY"],
+        user_id=user_id,
+    )
+    assistant = Agent(
+        role="Personal assistant",
+        goal="Help the user, using what they told you before",
+        backstory="Look things up with recall_memory and save new facts with save_memory.",
+        tools=tools,
+    )
+    task = Task(
+        description="The user says: {message}",
+        expected_output="A short, friendly reply.",
+        agent=assistant,
+    )
+    crew = Crew(agents=[assistant], tasks=[task])
+    return str(crew.kickoff(inputs={"message": message}))
+```
+
+## 매개변수
+
+### `recallic_tools()` 함수
+
+| 인자 | 타입 | 필수 | 기본값 | 설명 |
+|:---------|:-----|:---------|:--------|:------------|
+| **api_key** | `str` | 예 | None | Recallic API 키. `service` 키는 전달한 `user_id`를 대신해 동작하고, 사용자 키는 해당 사용자 자신으로 동작합니다 |
+| **user_id** | `str` | 아니오 | None | 도구가 읽고 쓰는 메모리의 사용자. 사용자 키를 쓸 때는 생략합니다 |
+| **base_url** | `str` | 아니오 | "http://localhost:8000" | Recallic 서버의 URL |
+| **agent_id** | `str` | 아니오 | "crewai" | Recallic 에이전트 ID. 각 에이전트는 자신이 기록한 내용과 다른 에이전트가 공유한 메모리를 읽습니다 |
+| **mode** | `str` | 아니오 | 서버의 `recall.mode` | 조회 모드. `cautious`는 더 자주 답변을 거절하고, `helpful`은 개수 세기, 순서, "얼마나 지났는지" 질문에 더 많이 답합니다 |
+| **limit** | `int` | 아니오 | 5 | 조회 한 번에 에이전트에게 반환되는 최대 메모리 수 |
+| **timeout** | `float` | 아니오 | 30.0 | Recallic 서버에 대한 요청당 제한 시간(초) |
+
+### `RecallicRecallTool` 및 `RecallicSaveTool`
+
+두 도구 모두 위와 같이 `api_key`, `user_id`, `base_url`, `agent_id`, `timeout`을 받습니다. 추가로:
+
+| 인자 | 타입 | 필수 | 기본값 | 설명 |
+|:---------|:-----|:---------|:--------|:------------|
+| **mode** | `str` | 아니오 | 서버의 `recall.mode` | `RecallicRecallTool` 전용. 조회 모드, `cautious` 또는 `helpful` |
+| **limit** | `int` | 아니오 | 5 | `RecallicRecallTool` 전용. 조회 한 번에 반환되는 최대 메모리 수 |
+| **memory_type** | `str` | 아니오 | "private" | `RecallicSaveTool` 전용. `shared`로 설정하면 사용자의 모든 에이전트가 해당 사실을 읽을 수 있습니다 |
+
+## 에이전트가 사용하는 도구
+
+| 도구 | 입력 | 반환값 |
+|:-----|:------|:--------|
+| **recall_memory** | `query` (`str`) | 쿼리에 답하는 메모리(최신 사실부터) 또는 기록이 없다는 안내 |
+| **save_memory** | `fact` (`str`) | "Saved.", "Already remembered.", 또는 사실이 저장되지 않은 이유 |
