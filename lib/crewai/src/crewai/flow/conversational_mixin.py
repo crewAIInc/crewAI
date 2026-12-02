@@ -393,8 +393,7 @@ class _ConversationalMixin:
         messages.extend(self.conversation_messages)
 
         llm_instance = self._coerce_llm(llm)
-        with self._conversation_streaming_enabled(llm_instance):
-            response = self._call_conversation_llm(llm_instance, messages=messages)
+        response = self._call_conversation_llm(llm_instance, messages=messages)
         content = self._stringify_result(response)
         self.append_assistant_message(content)
         return content
@@ -431,8 +430,7 @@ class _ConversationalMixin:
             },
             *self.build_agent_context("answer_from_history"),
         ]
-        with self._conversation_streaming_enabled(llm_instance):
-            response = self._call_conversation_llm(llm_instance, messages=messages)
+        response = self._call_conversation_llm(llm_instance, messages=messages)
         content = self._stringify_result(response)
         self.append_assistant_message(content)
         return content
@@ -1828,25 +1826,6 @@ class _ConversationalMixin:
         from crewai.llms.base_llm import turn_stream_default
 
         return turn_stream_default(getattr(self, "_conversation_stream_mode", True))
-
-    @contextmanager
-    def _conversation_streaming_enabled(self, llm: Any) -> Iterator[None]:
-        if not getattr(self, "_streaming_conversation_turn", False) or not hasattr(
-            llm, "stream"
-        ):
-            yield
-            return
-
-        from crewai.llms.base_llm import call_stream_override
-
-        stream = getattr(self, "_conversation_stream_mode", True)
-        if stream is None:
-            stream = not (
-                llm.stream is False
-                and "stream" in getattr(llm, "model_fields_set", set())
-            )
-        with call_stream_override(llm, stream):
-            yield
 
     def finalize_session_traces(self, *, discard: bool = False) -> None:
         """Emit a final ``FlowFinishedEvent`` and finish the execution trace.
