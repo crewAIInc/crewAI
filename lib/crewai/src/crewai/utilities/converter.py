@@ -63,7 +63,9 @@ class Converter(OutputConverter):
             match = _JSON_PATTERN.search(response)
             if match:
                 try:
-                    partial = json.loads(match.group(), strict=False)
+                    partial, _ = json.JSONDecoder(strict=False).raw_decode(
+                        response, match.start()
+                    )
                 except json.JSONDecodeError:
                     pass
                 else:

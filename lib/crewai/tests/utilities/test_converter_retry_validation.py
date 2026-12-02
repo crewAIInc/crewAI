@@ -83,7 +83,15 @@ async def test_hook_abort_is_not_retried(asynchronous: bool) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("asynchronous", [False, True])
-@pytest.mark.parametrize("response", ["not JSON", '{"wrong":"field"}', "text {broken}"])
+@pytest.mark.parametrize(
+    "response",
+    [
+        "not JSON",
+        '{"wrong":"field"}',
+        "text {broken}",
+        'prefix {"wrong":"field"} {"summary":"must not choose"}',
+    ],
+)
 async def test_exhausted_retries_preserve_validation_cause(
     asynchronous: bool, response: str
 ) -> None:
@@ -118,7 +126,12 @@ async def test_retry_recovers_with_existing_llm(asynchronous: bool, first: str) 
 @pytest.mark.parametrize("asynchronous", [False, True])
 @pytest.mark.parametrize(
     "response",
-    ['prefix {"summary":"ok"} suffix', 'prefix {"summary":"line\nnext"} suffix'],
+    [
+        'prefix {"summary":"ok"} suffix',
+        'prefix {"summary":"line\nnext"} suffix',
+        'prefix {"summary":"ok"} {"unrelated":"tail"}',
+        'prefix {"summary":"line\nnext"} trailing {text}',
+    ],
 )
 async def test_embedded_json_needs_no_extra_model_call(
     asynchronous: bool, response: str
