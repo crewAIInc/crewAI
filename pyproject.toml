@@ -327,6 +327,8 @@ exclude-newer-package = { msgpack = "2026-10-26T00:00:00Z", pydantic-settings = 
 # GHSA-72px-j8gh-p79x (sender IP spoofing), GHSA-24mq-4vc6-2prf (uncaught exceptions /
 # silent header loss), and GHSA-xhrq-2mqv-q8wx (Received-date OverflowError/OSError);
 # fixed in 4.6.3. Transitive via docling extras (docling-slim[standard]).
+# semver <=3.1.2 has GHSA-3qgw-g8j9-rcg4 (super-quadratic ReDoS in _LAST_NUMBER); fixed in 3.1.3.
+# Transitive via composio-core.
 # Keep OpenAI on the SDK range required by CrewAI when transitive dependencies
 # loosen or pin their own lower versions.
 override-dependencies = [
@@ -379,6 +381,7 @@ override-dependencies = [
     "soupsieve>=2.10; python_full_version < '3.11.5'",
     "oauthlib>=4.0.1",
     "mail-parser>=4.6.3,<5",
+    "semver>=3.1.3",
 ]
 
 [tool.uv.workspace]
