@@ -150,7 +150,7 @@ result = flow.kickoff()
 
 ### Step 5: View Traces in the CrewAI AMP Dashboard
 
-Traces are uploaded only after a successful authenticated export or an explicitly approved anonymous upload. A run whose local buffer is discarded has no uploaded trace.
+Traces are uploaded only after a successful authenticated export or an explicitly approved upload. A run whose local buffer is discarded has no uploaded trace.
 For traces associated with your account, open the [Traces tab in the CrewAI AMP dashboard](https://app.crewai.com/crewai_plus/trace_batches) to view agent interactions, tool usage, and LLM calls.
 ![CrewAI Tracing Interface](/images/view-traces.png)
 
@@ -215,6 +215,11 @@ the link is printed whole on one line to stderr:
 ```text
 View traces: <link>
 ```
+
+With no login, the trace goes to a temporary CrewAI account for this machine,
+created for a coding agent or a person at a terminal but never in CI, and the
+link signs you in to it once. When none can be created or used, as in CI, and
+for a run that `crewai eval` starts, the trace is uploaded anonymously.
 
 This yes is read only from your account's own data folder. A `.env` that
 points `HOME`, `XDG_DATA_HOME` or `CREWAI_STORAGE_DIR` somewhere else does not

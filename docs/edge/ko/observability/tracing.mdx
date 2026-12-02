@@ -150,7 +150,7 @@ result = flow.kickoff()
 
 ### 5단계: CrewAI AMP 대시보드에서 추적 보기
 
-추적은 인증된 내보내기 또는 명시적으로 동의한 익명 업로드가 성공한 경우에만 업로드됩니다. 로컬 버퍼가 삭제된 실행에는 업로드된 추적이 없습니다.
+추적은 인증된 내보내기 또는 명시적으로 동의한 업로드가 성공한 경우에만 업로드됩니다. 로컬 버퍼가 삭제된 실행에는 업로드된 추적이 없습니다.
 계정에 연결된 추적은 [CrewAI AMP 대시보드의 Traces 탭](https://app.crewai.com/crewai_plus/trace_batches)에서 agent 상호 작용, 도구 사용 및 LLM 호출을 확인하세요.
 ![CrewAI Tracing Interface](/images/view-traces.png)
 
@@ -215,6 +215,12 @@ To debug runs step by step, run `crewai traces enable`
 ```text
 View traces: <link>
 ```
+
+로그인이 없으면 추적은 이 머신의 임시 CrewAI 계정으로 업로드됩니다. 이 계정은
+코딩 에이전트나 터미널 앞의 사람에게만 만들어지고 CI에서는 절대 만들어지지
+않으며, 링크로 한 번 로그인할 수 있습니다. CI처럼 임시 계정을 만들거나
+사용할 수 없을 때와 `crewai eval`이 시작한 실행에서는 추적이 익명으로
+업로드됩니다.
 
 이 동의는 계정 자체의 데이터 폴더에서만 읽습니다. `HOME`, `XDG_DATA_HOME` 또는
 `CREWAI_STORAGE_DIR`을 다른 곳으로 지정하는 `.env`는 이 동의를 가져오지 않으며,
