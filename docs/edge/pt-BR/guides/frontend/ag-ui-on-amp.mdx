@@ -208,7 +208,6 @@ Depois aponte o CopilotKit para a sua rota e remova o header: `<CopilotKitProvid
 - **Uma mensagem por vez por thread.** O CopilotKit enfileira uma mensagem enviada no meio de uma resposta; outros clientes recebem 409 e tentam de novo quando o turno termina.
 - **Recarregar a página no meio de uma resposta** mostra a resposta inteira quando ela termina, não token a token.
 - **Enquanto uma aprovação está pendente**, a thread recusa novas mensagens (409) até ela ser respondida. Uma revisão respondida no AMP aparece no chat no próximo carregamento da página. Cerca de uma hora depois da pausa, um recarregamento não mostra mais a aprovação e uma nova mensagem inicia um novo turno; até essa mensagem, um cliente que guardou a interrupção ainda pode respondê-la (uma revisão por até um dia pelo chat, e no AMP depois disso).
-- **Depois do Stop**, a thread pode recusar novas mensagens (409) por até 15 minutos.
 - **Um Flow mantém o estado entre turnos apenas com `@persist`**, e o estado é reiniciado se o pod do deployment for substituído.
 - **Ferramentas de frontend e contexto do app** funcionam apenas para agentes gerenciados, e só nas rotas AG-UI; `/chat` não aceita nenhum dos dois.
 - **Schemas de ferramentas com `$ref`** são recusados (422).
