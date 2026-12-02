@@ -66,6 +66,7 @@ _LATE_YEAR: Final = r"(?<!\d)(?:226[2-9]|22[7-9]\d|2[3-9]\d\d|[3-9]\d{3})(?!\d)"
 ABOVE_CELL: Final = 40
 
 _parses = threading.BoundedSemaphore(_PARSE_SLOTS)
+_csv_limit_lock = threading.Lock()
 
 # A table column holds floats, datetime64 or objects (text, booleans) depending on
 # the type inferred for that column while reading, so pandas-stubs can't be given
@@ -559,6 +560,11 @@ def _read_text(data: bytes, extension: str) -> Workbook:
 
 def _parse_text(data: bytes, extension: str) -> Workbook:
     text = _decode(data)
+    # The file has already passed the byte-size limit. Raise the process-wide
+    # CSV limit only as needed, without lowering it under concurrent readers.
+    with _csv_limit_lock:
+        if csv.field_size_limit() < len(text):
+            csv.field_size_limit(len(text))
     delimiter = "\t" if extension == "tsv" else _sniff_delimiter(text[:_SNIFF_BYTES])
     rows: list[list[Cell]] = []
     cells = 0
