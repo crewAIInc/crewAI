@@ -1,0 +1,88 @@
+---
+title: أداة قرار Jev
+description: تطرح أداة `JevDecisionTool` سؤال اختيار (Choice) واحدًا على نموذج Jev من TypeSafe وتُعيد التسمية المختارة مع درجة الثقة فيها.
+icon: list-check
+mode: "wide"
+---
+
+# `JevDecisionTool`
+
+## الوصف
+
+تطرح أداة `JevDecisionTool` سؤال اختيار (Choice) واحدًا على نموذج [Jev](https://docs.typesafe.ai/introduction) من TypeSafe حول حالة معينة، وتُعيد التسمية المختارة كبيانات منظمة. الأداة متزامنة وتستدعي [حزمة TypeSafe الرسمية لـ Python](https://docs.typesafe.ai/sdk/python/).
+
+استخدمها عندما تحتاج خطوة ما إلى اختيار خيار واحد من مجموعة ثابتة من التسميات، مثل توجيه طلب دعم إلى الفريق المناسب.
+
+## التثبيت
+
+ثبّت الأداة مع الإضافة `typesafe-sdk`:
+
+```shell
+uv add 'crewai-tools[typesafe-sdk]'
+```
+
+إنشاء الأداة دون تثبيت الحزمة يرفع `ImportError` مع أمر التثبيت.
+
+## متغيرات البيئة
+
+- `TYPESAFE_API_KEY` (مطلوب): مفتاح API الخاص بك في TypeSafe.
+
+تقرأ الحزمة أيضًا `TYPESAFE_BASE_URL` و`TYPESAFE_DEFAULT_MODEL`.
+
+## مثال
+
+```python Code
+from crewai.tools import ToolFailure
+from crewai_tools import JevDecisionTool
+
+tool = JevDecisionTool()
+
+result = tool.run(
+    state="I was charged twice and want a refund.",
+    question="Which team should handle this request?",
+    choices={
+        "billing": "Payments, invoices and refunds",
+        "technical": "Product bugs and integration problems",
+        "support": None,  # no description: the label speaks for itself
+    },
+)
+
+if isinstance(result, ToolFailure):
+    print(result.message)
+else:
+    print(result["choice"], result["confidence"])
+```
+
+## المعاملات
+
+يقبل المُنشئ ما يلي:
+
+- **model**: اختياري. اسم نموذج Jev. القيمة الافتراضية `None`، وتعني استخدام النموذج الافتراضي للحزمة.
+- **client**: اختياري. كائن `TypeSafeClient` مُعدّ لإعادة استخدامه. تبقى ملكيته لك وأنت من يغلقه. عند حذفه، يُنشئ كل استدعاء عميلًا خاصًا به ويغلقه.
+
+تأخذ الأداة هذه الوسائط عند تشغيلها:
+
+- **state**: نص أو كائن JSON أو مصفوفة ليقيّمها Jev.
+- **question**: السؤال أو التعليمة غير الفارغة المطلوب الإجابة عنها بخصوص الحالة.
+- **choices**: تسميات مربوطة بوصف لمتى تنطبق كل منها، أو `None`.
+
+مرّر الوسائط بالاسم. تتحقق `run(...)` منها وفق مخطط صارم وترفع `ValueError` قبل إرسال أي طلب، لذا تُرفض القيمة ذات النوع الخاطئ بدلًا من تحويلها.
+
+## النتيجة
+
+يُعيد الاستدعاء الناجح قاموسًا (dict) بهذه المفاتيح. ويتلقى الوكيل الحقول نفسها بصيغة JSON.
+
+| المفتاح | القيمة |
+| :-- | :-- |
+| `choice` | التسمية المختارة، وهي دائمًا إحدى قيم `choices` المُمرَّرة |
+| `confidence` | [ثقة](https://docs.typesafe.ai/confidence) TypeSafe في الاختيار كما أبلغت عنها تمامًا |
+| `probabilities` | الاحتمالات التي أبلغت عنها TypeSafe لكل تسمية |
+| `model` | النموذج الذي أجاب |
+| `usage` | عدد الرموز (tokens) في الطلب |
+| `request_id` | معرّف الطلب في TypeSafe، أو `None` عندما لا تتضمنه الاستجابة |
+
+فشل استدعاء الحزمة (مثل غياب مفتاح API أو خطأ في الشبكة)، أو تمرير `choices` فارغ، أو استجابة بلا إجابة Choice، أو تسمية خارج `choices`، كلها تُعيد [`ToolFailure`](/en/concepts/tools#reporting-tool-failures) بدلًا من نتيجة. لا تختلق الأداة أي اختيار.
+
+## استخدام الأداة مع الوكلاء
+
+صُممت الأداة للاستدعاء المباشر، مثل `tool.run(...)` من خطوة في Flow. مع استدعاء الدوال الصارم (strict function calling)، يُغلق CrewAI الكائنات الحرة في مخططات الأدوات، لذا لا يستطيع النموذج ملء `choices` عندما يستدعي وكيل الأداة.

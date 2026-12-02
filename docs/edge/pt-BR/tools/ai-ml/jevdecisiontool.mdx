@@ -1,0 +1,88 @@
+---
+title: Jev Decision Tool
+description: O `JevDecisionTool` faz uma pergunta de escolha (Choice) ao modelo Jev da TypeSafe e retorna o rótulo selecionado com sua confiança.
+icon: list-check
+mode: "wide"
+---
+
+# `JevDecisionTool`
+
+## Descrição
+
+O `JevDecisionTool` faz uma pergunta de escolha (Choice) ao modelo [Jev](https://docs.typesafe.ai/introduction) da TypeSafe sobre um estado e retorna o rótulo selecionado como dados estruturados. Ele é síncrono e usa o [SDK Python oficial da TypeSafe](https://docs.typesafe.ai/sdk/python/).
+
+Use-o quando uma etapa precisar escolher uma opção de um conjunto fixo de rótulos, como encaminhar uma solicitação de suporte para a equipe certa.
+
+## Instalação
+
+Instale a ferramenta com o extra `typesafe-sdk`:
+
+```shell
+uv add 'crewai-tools[typesafe-sdk]'
+```
+
+Criar a ferramenta sem o SDK instalado gera um `ImportError` com o comando de instalação.
+
+## Variáveis de ambiente
+
+- `TYPESAFE_API_KEY` (obrigatória): sua chave de API da TypeSafe.
+
+O SDK também lê `TYPESAFE_BASE_URL` e `TYPESAFE_DEFAULT_MODEL`.
+
+## Exemplo
+
+```python Code
+from crewai.tools import ToolFailure
+from crewai_tools import JevDecisionTool
+
+tool = JevDecisionTool()
+
+result = tool.run(
+    state="I was charged twice and want a refund.",
+    question="Which team should handle this request?",
+    choices={
+        "billing": "Payments, invoices and refunds",
+        "technical": "Product bugs and integration problems",
+        "support": None,  # no description: the label speaks for itself
+    },
+)
+
+if isinstance(result, ToolFailure):
+    print(result.message)
+else:
+    print(result["choice"], result["confidence"])
+```
+
+## Parâmetros
+
+O construtor aceita:
+
+- **model**: Opcional. O nome do modelo Jev. O padrão é `None`, que usa o padrão do SDK.
+- **client**: Opcional. Um `TypeSafeClient` configurado para reutilizar. Você mantém a posse dele e o fecha. Quando omitido, cada chamada cria e fecha o próprio cliente.
+
+A ferramenta recebe estes argumentos ao ser executada:
+
+- **state**: Texto, um objeto JSON ou um array para o Jev avaliar.
+- **question**: A pergunta ou instrução, não vazia, a ser respondida sobre o estado.
+- **choices**: Rótulos mapeados para uma descrição de quando cada um se aplica, ou `None`.
+
+Passe os argumentos por palavra-chave. `run(...)` os valida contra um schema estrito e gera `ValueError` antes de enviar qualquer requisição, então um valor de tipo errado é rejeitado em vez de convertido.
+
+## Resultado
+
+Uma chamada bem-sucedida retorna um dict com estas chaves. Um agente recebe os mesmos campos como JSON.
+
+| Chave | Valor |
+| :-- | :-- |
+| `choice` | O rótulo selecionado, sempre um dos `choices` fornecidos |
+| `confidence` | A [confiança](https://docs.typesafe.ai/confidence) da TypeSafe na seleção, exatamente como reportada |
+| `probabilities` | As probabilidades reportadas pela TypeSafe, por rótulo |
+| `model` | O modelo que respondeu |
+| `usage` | Contagem de tokens da requisição |
+| `request_id` | O id da requisição na TypeSafe, ou `None` quando a resposta não tem um |
+
+Uma chamada ao SDK que falha (por exemplo, sem chave de API ou com erro de rede), um mapeamento `choices` vazio, uma resposta sem resposta de Choice ou um rótulo fora de `choices` retorna um [`ToolFailure`](/en/concepts/tools#reporting-tool-failures) em vez de um resultado. A ferramenta nunca inventa uma escolha.
+
+## Usando a ferramenta com agentes
+
+A ferramenta foi feita para chamadas diretas, como `tool.run(...)` em uma etapa de um Flow. Com function calling estrito, o CrewAI fecha objetos livres nos schemas das ferramentas, então um modelo não consegue preencher o mapeamento `choices` quando um agente chama a ferramenta.

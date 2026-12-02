@@ -1,0 +1,88 @@
+---
+title: Jev 결정 도구
+description: JevDecisionTool은 TypeSafe의 Jev 모델에 Choice 질문 하나를 보내고 선택된 레이블과 그 신뢰도를 반환합니다.
+icon: list-check
+mode: "wide"
+---
+
+# `JevDecisionTool`
+
+## 설명
+
+`JevDecisionTool`은 TypeSafe의 [Jev](https://docs.typesafe.ai/introduction) 모델에 상태(state)에 대한 Choice 질문 하나를 보내고, 선택된 레이블을 구조화된 데이터로 반환합니다. 이 도구는 동기식이며 공식 [TypeSafe Python SDK](https://docs.typesafe.ai/sdk/python/)를 호출합니다.
+
+지원 요청을 담당 팀으로 라우팅하는 것처럼, 고정된 레이블 집합에서 하나를 골라야 하는 단계에서 사용하세요.
+
+## 설치
+
+`typesafe-sdk` extra와 함께 도구를 설치합니다:
+
+```shell
+uv add 'crewai-tools[typesafe-sdk]'
+```
+
+SDK가 설치되지 않은 상태에서 도구를 생성하면 설치 명령이 포함된 `ImportError`가 발생합니다.
+
+## 환경 변수
+
+- `TYPESAFE_API_KEY` (필수): TypeSafe API 키입니다.
+
+SDK는 `TYPESAFE_BASE_URL`과 `TYPESAFE_DEFAULT_MODEL`도 읽습니다.
+
+## 예시
+
+```python Code
+from crewai.tools import ToolFailure
+from crewai_tools import JevDecisionTool
+
+tool = JevDecisionTool()
+
+result = tool.run(
+    state="I was charged twice and want a refund.",
+    question="Which team should handle this request?",
+    choices={
+        "billing": "Payments, invoices and refunds",
+        "technical": "Product bugs and integration problems",
+        "support": None,  # no description: the label speaks for itself
+    },
+)
+
+if isinstance(result, ToolFailure):
+    print(result.message)
+else:
+    print(result["choice"], result["confidence"])
+```
+
+## 매개변수
+
+생성자는 다음을 받습니다:
+
+- **model**: 선택 사항. Jev 모델 이름입니다. 기본값은 `None`이며, 이 경우 SDK 기본값을 사용합니다.
+- **client**: 선택 사항. 재사용할 구성된 `TypeSafeClient`입니다. 소유권은 호출자에게 있으며 직접 닫아야 합니다. 생략하면 호출마다 자체 클라이언트를 만들고 닫습니다.
+
+도구 실행 시 받는 인자는 다음과 같습니다:
+
+- **state**: Jev가 평가할 텍스트, JSON 객체 또는 배열입니다.
+- **question**: 상태에 대해 답할 비어 있지 않은 질문 또는 지시입니다.
+- **choices**: 각 레이블을 해당 레이블이 적용되는 경우에 대한 설명 또는 `None`에 매핑한 값입니다.
+
+인자는 키워드로 전달하세요. `run(...)`은 엄격한 스키마로 인자를 검증하고 요청을 보내기 전에 `ValueError`를 발생시키므로, 잘못된 타입의 값은 변환되지 않고 거부됩니다.
+
+## 결과
+
+호출이 성공하면 다음 키를 가진 dict를 반환합니다. 에이전트는 같은 필드를 JSON으로 받습니다.
+
+| 키 | 값 |
+| :-- | :-- |
+| `choice` | 선택된 레이블로, 항상 전달한 `choices` 중 하나입니다 |
+| `confidence` | 선택에 대한 TypeSafe의 [신뢰도](https://docs.typesafe.ai/confidence)로, 보고된 그대로입니다 |
+| `probabilities` | TypeSafe가 보고한 레이블별 확률입니다 |
+| `model` | 응답한 모델입니다 |
+| `usage` | 요청의 토큰 수입니다 |
+| `request_id` | TypeSafe 요청 id이며, 응답에 없으면 `None`입니다 |
+
+SDK 호출 실패(예: API 키 누락 또는 네트워크 오류), 빈 `choices` 매핑, Choice 답변이 없는 응답, `choices`에 없는 레이블은 결과 대신 [`ToolFailure`](/en/concepts/tools#reporting-tool-failures)를 반환합니다. 도구가 선택을 임의로 만들어 내는 일은 없습니다.
+
+## 에이전트와 함께 사용하기
+
+이 도구는 Flow 단계에서 `tool.run(...)`을 호출하는 것처럼 직접 호출하도록 설계되었습니다. 엄격한 function calling에서는 CrewAI가 도구 스키마의 자유 형식 객체를 닫기 때문에, 에이전트가 도구를 호출할 때 모델이 `choices` 매핑을 채울 수 없습니다.

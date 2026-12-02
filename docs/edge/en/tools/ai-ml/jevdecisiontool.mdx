@@ -1,0 +1,88 @@
+---
+title: Jev Decision Tool
+description: The `JevDecisionTool` asks TypeSafe's Jev model one Choice question and returns the selected label with its confidence.
+icon: list-check
+mode: "wide"
+---
+
+# `JevDecisionTool`
+
+## Description
+
+The `JevDecisionTool` asks TypeSafe's [Jev](https://docs.typesafe.ai/introduction) model one Choice question about a state and returns the selected label as structured data. It is synchronous and calls the official [TypeSafe Python SDK](https://docs.typesafe.ai/sdk/python/).
+
+Use it when a step needs to pick one option from a fixed set of labels, such as routing a support request to the right team.
+
+## Installation
+
+Install the tool with the `typesafe-sdk` extra:
+
+```shell
+uv add 'crewai-tools[typesafe-sdk]'
+```
+
+Creating the tool without the SDK installed raises `ImportError` with the install command.
+
+## Environment variables
+
+- `TYPESAFE_API_KEY` (required): your TypeSafe API key.
+
+The SDK also reads `TYPESAFE_BASE_URL` and `TYPESAFE_DEFAULT_MODEL`.
+
+## Example
+
+```python Code
+from crewai.tools import ToolFailure
+from crewai_tools import JevDecisionTool
+
+tool = JevDecisionTool()
+
+result = tool.run(
+    state="I was charged twice and want a refund.",
+    question="Which team should handle this request?",
+    choices={
+        "billing": "Payments, invoices and refunds",
+        "technical": "Product bugs and integration problems",
+        "support": None,  # no description: the label speaks for itself
+    },
+)
+
+if isinstance(result, ToolFailure):
+    print(result.message)
+else:
+    print(result["choice"], result["confidence"])
+```
+
+## Parameters
+
+The constructor accepts:
+
+- **model**: Optional. The Jev model name. Defaults to `None`, which uses the SDK default.
+- **client**: Optional. A configured `TypeSafeClient` to reuse. You keep ownership and close it yourself. When omitted, each call creates and closes its own client.
+
+The tool takes these arguments when it runs:
+
+- **state**: Text, a JSON object, or an array for Jev to evaluate.
+- **question**: The non-empty question or instruction to answer about the state.
+- **choices**: Labels mapped to a description of when each applies, or `None`.
+
+Pass the arguments by keyword. `run(...)` validates them against a strict schema and raises `ValueError` before any request is sent, so a value of the wrong type is rejected instead of coerced.
+
+## Result
+
+A successful call returns a dict with these keys. An agent receives the same fields as JSON.
+
+| Key | Value |
+| :-- | :-- |
+| `choice` | The selected label, always one of the supplied `choices` |
+| `confidence` | TypeSafe's [confidence](https://docs.typesafe.ai/confidence) in the selection, exactly as reported |
+| `probabilities` | The probabilities TypeSafe reports, keyed by label |
+| `model` | The model that answered |
+| `usage` | Token counts for the request |
+| `request_id` | The TypeSafe request id, or `None` when the response has none |
+
+A failed SDK call (for example a missing API key or a network error), an empty `choices` mapping, a response with no Choice answer, or a label outside `choices` returns a [`ToolFailure`](/en/concepts/tools#reporting-tool-failures) instead of a result. The tool never makes up a choice.
+
+## Using the tool with agents
+
+The tool is designed for direct calls, such as `tool.run(...)` from a Flow step. With strict function calling, CrewAI closes free-form objects in tool schemas, so a model cannot fill in the `choices` mapping when an agent calls the tool.
