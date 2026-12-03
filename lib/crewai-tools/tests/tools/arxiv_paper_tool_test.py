@@ -128,3 +128,30 @@ def test_run_with_max_results(mock_fetch, tool):
 
     result = tool._run(search_query="test", max_results=100)
     assert result.count("Title:") == 100
+
+
+@pytest.mark.parametrize("title", ["A" * 300, "长" * 200])
+@patch("crewai_tools.tools.arxiv_paper_tool.arxiv_paper_tool.time.sleep")
+@patch("urllib.request.urlretrieve")
+def test_run_keeps_title_filenames_within_filesystem_limits(
+    mock_urlretrieve, _mock_sleep, title, tmp_path
+):
+    tool = ArxivPaperTool(
+        download_pdfs=True, use_title_as_filename=True, save_dir=str(tmp_path)
+    )
+    paper = {
+        "arxiv_id": "1234.5678",
+        "title": title,
+        "summary": "Summary",
+        "authors": ["John Doe"],
+        "published_date": "2022-01-01",
+        "pdf_url": "http://arxiv.org/pdf/1234.5678.pdf",
+    }
+
+    with patch.object(ArxivPaperTool, "fetch_arxiv_data", return_value=[paper]):
+        tool._run("transformer", 1)
+
+    filename = Path(mock_urlretrieve.call_args.args[1]).name
+    assert filename.endswith(".pdf")
+    assert len(filename.encode("utf-8")) <= 255
+    assert filename.startswith(title[:10])
