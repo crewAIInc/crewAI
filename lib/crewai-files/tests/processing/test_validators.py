@@ -18,6 +18,8 @@ from crewai_files.processing.exceptions import (
 )
 from crewai_files.processing.validators import (
     _get_audio_duration,
+    _get_image_dimensions,
+    _get_pdf_page_count,
     _get_video_duration,
     validate_audio,
     validate_file,
@@ -561,6 +563,88 @@ class TestGetVideoDuration:
         result = _get_video_duration(corrupt_data)
 
         assert result is None
+
+
+class TestGetImageDimensions:
+    """Tests for _get_image_dimensions helper function."""
+
+    def test_get_image_dimensions_corrupt_file(self):
+        """Test handling of corrupt image data."""
+        corrupt_data = b"not valid image data at all"
+        result = _get_image_dimensions(corrupt_data)
+
+        assert result is None
+
+    def test_get_image_dimensions_truncated_file(self):
+        """Test handling of truncated PNG data (header only)."""
+        truncated_data = bytes(
+            [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+        ) + b"\x00" * 20
+        result = _get_image_dimensions(truncated_data)
+
+        assert result is None
+
+    def test_validate_image_corrupt_file_skips_dimension_check(self):
+        """Corrupt image does not fail validation when dimensions unreadable.
+
+        Uses a truncated PNG (valid PNG signature, so it passes the
+        format check) whose dimensions Pillow cannot read.
+        """
+        constraints = ImageConstraints(
+            max_size_bytes=10 * 1024 * 1024,
+            max_width=100,
+            max_height=100,
+            supported_formats=("image/png",),
+        )
+        truncated_png = bytes(
+            [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
+        ) + b"\x00" * 20
+        file = ImageFile(source=FileBytes(data=truncated_png, filename="bad.png"))
+
+        errors = validate_image(file, constraints, raise_on_error=False)
+
+        assert len(errors) == 0
+
+
+class TestGetPdfPageCount:
+    """Tests for _get_pdf_page_count helper function."""
+
+    def test_get_pdf_page_count_corrupt_file(self):
+        """Test handling of corrupt PDF data."""
+        corrupt_data = b"not valid pdf data at all"
+        result = _get_pdf_page_count(corrupt_data)
+
+        assert result is None
+
+    def test_get_pdf_page_count_encrypted_file(self):
+        """Encrypted PDF without password returns None instead of raising."""
+        import io
+
+        from pypdf import PdfWriter
+
+        buf = io.BytesIO()
+        writer = PdfWriter()
+        writer.add_blank_page(612, 792)
+        writer.encrypt("secret")
+        writer.write(buf)
+
+        result = _get_pdf_page_count(buf.getvalue())
+
+        assert result is None
+
+    def test_validate_pdf_corrupt_file_skips_page_check(self):
+        """Corrupt PDF does not fail validation when page count unreadable."""
+        constraints = PDFConstraints(
+            max_size_bytes=10 * 1024 * 1024,
+            max_pages=5,
+        )
+        file = PDFFile(
+            source=FileBytes(data=b"not valid pdf data at all", filename="bad.pdf")
+        )
+
+        errors = validate_pdf(file, constraints, raise_on_error=False)
+
+        assert len(errors) == 0
 
 
 class TestRealVideoFile:

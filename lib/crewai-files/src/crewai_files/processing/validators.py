@@ -36,19 +36,25 @@ def _get_image_dimensions(content: bytes) -> tuple[int, int] | None:
         content: Raw image bytes.
 
     Returns:
-        Tuple of (width, height) or None if Pillow unavailable.
+        Tuple of (width, height), or None if Pillow is unavailable
+        or the content cannot be identified as an image (e.g. corrupt
+        or truncated data). A corrupt image must not fail validation.
     """
     try:
         from PIL import Image
-
-        with Image.open(io.BytesIO(content)) as img:
-            width, height = img.size
-            return int(width), int(height)
     except ImportError:
         logger.warning(
             "Pillow not installed - cannot validate image dimensions. "
             "Install with: pip install Pillow"
         )
+        return None
+
+    try:
+        with Image.open(io.BytesIO(content)) as img:
+            width, height = img.size
+            return int(width), int(height)
+    except Exception as e:
+        logger.debug(f"Could not determine image dimensions: {e}")
         return None
 
 
@@ -59,18 +65,25 @@ def _get_pdf_page_count(content: bytes) -> int | None:
         content: Raw PDF bytes.
 
     Returns:
-        Page count or None if pypdf unavailable.
+        Page count, or None if pypdf is unavailable or the content
+        cannot be read as a PDF (e.g. corrupt data or an encrypted
+        file without a password). An unreadable PDF must not fail
+        validation.
     """
     try:
         from pypdf import PdfReader
-
-        reader = PdfReader(io.BytesIO(content))
-        return len(reader.pages)
     except ImportError:
         logger.warning(
             "pypdf not installed - cannot validate PDF page count. "
             "Install with: pip install pypdf"
         )
+        return None
+
+    try:
+        reader = PdfReader(io.BytesIO(content))
+        return len(reader.pages)
+    except Exception as e:
+        logger.debug(f"Could not determine PDF page count: {e}")
         return None
 
 
