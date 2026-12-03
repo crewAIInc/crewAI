@@ -888,8 +888,8 @@ class OpenAICompletion(BaseLLM):
                 self._invoke_before_llm_call_hooks(formatted_messages, from_agent)
 
                 if self.api == "decisions":
-                    raise NotImplementedError(
-                        'api="decisions" calls are not implemented yet'
+                    return await self._acall_decisions(
+                        from_task=from_task, from_agent=from_agent
                     )
 
                 if self._effective_api() == "responses":
@@ -1025,6 +1025,24 @@ class OpenAICompletion(BaseLLM):
             "questions": [question.to_api() for question in self.questions or []],
         }
         payload = self._get_sync_client().post(
+            _DECISIONS_PATH, body=params, cast_to=object
+        )
+        return self._finish_decision(
+            payload, params=params, from_task=from_task, from_agent=from_agent
+        )
+
+    async def _acall_decisions(
+        self,
+        from_task: Task | None = None,
+        from_agent: BaseAgent | None = None,
+    ) -> Decision:
+        """Async form of :meth:`_call_decisions`."""
+        params = {
+            "model": self.model,
+            "input": self.decision_input,
+            "questions": [question.to_api() for question in self.questions or []],
+        }
+        payload = await self._get_async_client().post(
             _DECISIONS_PATH, body=params, cast_to=object
         )
         return self._finish_decision(
