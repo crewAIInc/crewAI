@@ -195,6 +195,13 @@ Then point CopilotKit at your route and drop the header: `<CopilotKitProvider ru
 ## What works
 
 - **Streamed text, tool calls and steps.** Backend tool calls arrive with their results, and each Flow method is a step.
+- **Crews, agents, activity, thinking and token usage**, for a client that sends `protocolVersion` `"1.0"` or later in `RunAgentInput` (`@ag-ui/client` 1.0.5 does). A client that sends no version, or a 0.x one, gets the stream without them.
+  - A crew is a subagent: `SUBAGENT_STARTED`, then `SUBAGENT_FINISHED` or `SUBAGENT_ERROR`. Each of its agents is a child subagent, linked to the crew by `parentSubagentRunId`, and the messages, tool calls and activity they produce carry their `subagentRunId`. A managed agent, or an `Agent.kickoff` in a Flow step, speaks as the run itself, not as a subagent. A flow that runs inside a subagent shows as that subagent, not as steps. Every open subagent is closed before the run ends or pauses for an approval.
+  - `ACTIVITY_SNAPSHOT` events report progress, each with an `activityType`: `task`, `guardrail`, `memory` (recall, search or save), `knowledge`, `mcp` (server connections), `integration` (a failed integration fetch), `plan`, `plan_step` and `replan`, `blocked` (a hook that blocked a call), `tool_issue` (invalid tool arguments or an unknown tool), `context` (the context window being summarized), `skill`, `artifact`, `route` (the route a conversation took) and `model_call` (a failed model call). They carry names, counts and statuses only.
+  - `REASONING_*` events stream the model's thinking, for the agent's own model calls and calls a Flow step makes.
+  - `RUN_FINISHED.usage` lists token totals per `model`: `inputTokens`, `outputTokens` and `totalTokens`, plus `cachedInputTokens`, `reasoningTokens` and `cacheWriteInputTokens` when the provider reports them.
+  - `TOOL_CALL_RESULT.metadata` can carry `failed`, `fromCache`, `attempts` and `mcpServer` (the server's hostname or program name only).
+- **What the stream leaves out.** Text from crewAI's internal model calls is never streamed: context summaries, guardrail checks, planning, memory and knowledge lookups, the conversation router, and the calls that process a review answer. Activity and subagent events never carry prompts, memory or knowledge content, guardrail source code, URLs or raw error text; a failed subagent carries a fixed message instead of its error, and a failed tool call's result reads "The tool failed." Tool results are capped at 100,000 characters.
 - **Images and documents** in the newest user message, by URL or inline.
 - **Stop.** CopilotKit's Stop button stops the running turn.
 - **History after a reload**, text only.
@@ -207,6 +214,7 @@ Then point CopilotKit at your route and drop the header: `<CopilotKitProvider ru
 
 - **One message at a time per thread.** CopilotKit queues a message sent mid-answer; other clients get 409 and retry after the turn ends.
 - **A reload mid-answer** shows the whole answer when it's done, not token by token.
+- **Not shown yet:** `Flow.ask()` and streamed agent-to-agent (A2A) delegation. Activity isn't kept in the thread history, so a reload doesn't bring it back.
 - **While an approval is pending**, the thread refuses new messages (409) until it's answered. A review answered in AMP shows in the chat on the next reload. About an hour after the pause, a reload no longer shows the approval and a new message starts a new turn; until that message, a client that kept the interrupt can still answer it (a review for up to a day from the chat, and in AMP after that).
 - **A Flow keeps its state between turns only with `@persist`**, and state resets if the deployment's pod is replaced.
 - **Frontend tools and app context** work only for managed agents, and only on the AG-UI routes; `/chat` takes neither.
