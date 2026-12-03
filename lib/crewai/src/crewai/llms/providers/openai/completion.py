@@ -58,7 +58,12 @@ from crewai.llms.base_llm import (
 )
 from crewai.llms.hooks.base import BaseInterceptor
 from crewai.llms.hooks.transport import AsyncHTTPTransport, HTTPTransport
-from crewai.llms.providers.openai.decisions import MAX_QUESTIONS, Question
+from crewai.llms.providers.openai.decisions import (
+    MAX_QUESTIONS,
+    Decision,
+    Question,
+    parse_decision,
+)
 from crewai.llms.providers.utils.common import safe_tool_conversion
 from crewai.utilities.agent_utils import is_context_length_exceeded
 from crewai.utilities.exceptions.context_window_exceeding_exception import (
@@ -197,6 +202,7 @@ _GPT_GENERATION: Final = re.compile(r"^gpt-(\d+)")
 _MIN_REASONING_GPT_GENERATION: Final[int] = 5
 # ft:<base model>:<org>:<suffix>:<id>
 _FINE_TUNE_PREFIX: Final = "ft:"
+_DECISIONS_PATH: Final = "/decisions"
 _OPENAI_API_HOST: Final = "api.openai.com"
 # How servers say a request field is not one they know: OpenAI's own two shapes
 # alongside the wordings of compatible servers (pydantic, serde, Go). A 400 that
@@ -353,9 +359,13 @@ class OpenAICompletion(BaseLLM):
     Args:
         api: Which OpenAI API to use - "completions" (default), "responses", or
             "decisions".
-        questions: Questions to ask the Decisions API (``api="decisions"`` only,
-            and required there). 1 to 200 ``PredicateQuestion``,
+        questions: What the Decisions API should resolve (``api="decisions"``
+            only, and required there). 1 to 200 ``PredicateQuestion``,
             ``ChoiceQuestion`` or ``ScoreQuestion`` objects.
+        decision_input: The text the Decisions API evaluates (``api="decisions"``
+            only, and required there). ``call()`` then returns a ``Decision``,
+            and everything else passed to it (messages, tools,
+            ``response_model``) is ignored.
         instructions: System-level instructions (Responses API only).
         store: Whether to store responses for multi-turn (Responses API only).
         previous_response_id: ID of previous response for multi-turn (Responses API only).
@@ -405,6 +415,7 @@ class OpenAICompletion(BaseLLM):
     interceptor: BaseInterceptor[httpx.Request, httpx.Response] | None = None
     api: Literal["completions", "responses", "decisions"] = "completions"
     questions: list[Question] | None = None
+    decision_input: str | None = None
     instructions: str | None = None
     store: bool | None = None
     previous_response_id: str | None = None
@@ -459,12 +470,14 @@ class OpenAICompletion(BaseLLM):
     def _check_decisions_settings(self) -> OpenAICompletion:
         """Fail at creation when the Decisions settings do not fit together.
 
-        ``questions`` used to be accepted silently by any LLM and then ignored,
-        so a missing or misplaced one has to be an error here.
+        Unknown keyword arguments are accepted silently by any LLM, so a missing
+        or misplaced ``questions`` or ``decision_input`` has to be an error here.
         """
         if self.api != "decisions":
-            if self.questions is not None:
-                raise ValueError('questions can only be used with api="decisions"')
+            if self.questions is not None or self.decision_input is not None:
+                raise ValueError(
+                    'questions and decision_input can only be used with api="decisions"'
+                )
             return self
         if not self.questions:
             raise ValueError('api="decisions" requires a non-empty questions list')
@@ -473,6 +486,8 @@ class OpenAICompletion(BaseLLM):
                 f'api="decisions" accepts at most {MAX_QUESTIONS} questions, '
                 f"got {len(self.questions)}"
             )
+        if not self.decision_input or not self.decision_input.strip():
+            raise ValueError('api="decisions" requires a decision_input')
         if self.stream:
             raise ValueError('api="decisions" does not support stream=True')
         return self
@@ -701,8 +716,8 @@ class OpenAICompletion(BaseLLM):
                 self._invoke_before_llm_call_hooks(formatted_messages, from_agent)
 
                 if self.api == "decisions":
-                    raise NotImplementedError(
-                        'api="decisions" calls are not implemented yet'
+                    return self._call_decisions(
+                        from_task=from_task, from_agent=from_agent
                     )
 
                 if self._effective_api() == "responses":
@@ -992,6 +1007,65 @@ class OpenAICompletion(BaseLLM):
                 from_agent=from_agent,
                 response_model=response_model,
             )
+
+    def _call_decisions(
+        self,
+        from_task: Task | None = None,
+        from_agent: BaseAgent | None = None,
+    ) -> Decision:
+        """Send ``decision_input`` and ``questions`` to the Decisions API.
+
+        Nothing from the call's own arguments is used. The result is a
+        ``Decision`` and not text, so this is for direct calls and guardrails,
+        not for an agent's own reasoning.
+        """
+        params = {
+            "model": self.model,
+            "input": self.decision_input,
+            "questions": [question.to_api() for question in self.questions or []],
+        }
+        payload = self._get_sync_client().post(
+            _DECISIONS_PATH, body=params, cast_to=object
+        )
+        return self._finish_decision(
+            payload, params=params, from_task=from_task, from_agent=from_agent
+        )
+
+    def _finish_decision(
+        self,
+        payload: object,
+        params: dict[str, Any],
+        from_task: Task | None,
+        from_agent: BaseAgent | None,
+    ) -> Decision:
+        """Parse the response, track its usage, and emit the completed event."""
+        decision = parse_decision(payload)
+        usage = self._decision_token_usage(decision)
+        self._track_token_usage_internal(usage)
+        self._emit_call_completed_event(
+            response=decision,
+            call_type=LLMCallType.LLM_CALL,
+            from_task=from_task,
+            from_agent=from_agent,
+            messages=params["input"],
+            usage=usage,
+        )
+        return decision
+
+    @staticmethod
+    def _decision_token_usage(decision: Decision) -> dict[str, Any]:
+        """Map a decision's usage to the keys CrewAI tracks."""
+        usage = decision.usage
+        if usage is None:
+            return {"total_tokens": 0}
+        return {
+            "prompt_tokens": usage.input_tokens,
+            "completion_tokens": usage.output_tokens,
+            "total_tokens": usage.total_tokens,
+            "cached_prompt_tokens": usage.input_tokens_details.cached_tokens,
+            "cache_creation_tokens": usage.input_tokens_details.cache_write_tokens,
+            "reasoning_tokens": usage.output_tokens_details.reasoning_tokens,
+        }
 
     def _call_responses(
         self,
