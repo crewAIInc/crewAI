@@ -6,7 +6,7 @@ Each question serialises to the JSON object the API expects with ``to_api()``.
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import Field, field_validator
 
@@ -19,6 +19,7 @@ from crewai.llms.providers.openai.decisions.base import (
 
 MIN_CHOICES = 2
 MAX_CHOICES = 255
+MAX_QUESTIONS = 200
 
 
 class ChoiceOption(DecisionModel):
@@ -83,4 +84,6 @@ class ScoreQuestion(_Question):
     levels: list[Level] = Field(min_length=1)
 
 
-Question = PredicateQuestion | ChoiceQuestion | ScoreQuestion
+Question = Annotated[
+    PredicateQuestion | ChoiceQuestion | ScoreQuestion, Field(discriminator="type")
+]

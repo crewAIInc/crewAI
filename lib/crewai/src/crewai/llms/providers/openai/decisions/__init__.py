@@ -25,6 +25,7 @@ from crewai.llms.providers.openai.decisions.answers import (
 )
 from crewai.llms.providers.openai.decisions.base import DecisionResponseError
 from crewai.llms.providers.openai.decisions.questions import (
+    MAX_QUESTIONS,
     ChoiceOption,
     ChoiceQuestion,
     Level,
@@ -42,6 +43,7 @@ from crewai.llms.providers.openai.decisions.response import (
 
 
 __all__ = [
+    "MAX_QUESTIONS",
     "Answer",
     "ChoiceAnswer",
     "ChoiceOption",
