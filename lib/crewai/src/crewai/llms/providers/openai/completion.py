@@ -58,6 +58,7 @@ from crewai.llms.base_llm import (
 )
 from crewai.llms.hooks.base import BaseInterceptor
 from crewai.llms.hooks.transport import AsyncHTTPTransport, HTTPTransport
+from crewai.llms.providers.openai.decisions import MAX_QUESTIONS, Question
 from crewai.llms.providers.utils.common import safe_tool_conversion
 from crewai.utilities.agent_utils import is_context_length_exceeded
 from crewai.utilities.exceptions.context_window_exceeding_exception import (
@@ -350,7 +351,11 @@ class OpenAICompletion(BaseLLM):
     and improved reasoning model support.
 
     Args:
-        api: Which OpenAI API to use - "completions" (default) or "responses".
+        api: Which OpenAI API to use - "completions" (default), "responses", or
+            "decisions".
+        questions: Questions to ask the Decisions API (``api="decisions"`` only,
+            and required there). 1 to 200 ``PredicateQuestion``,
+            ``ChoiceQuestion`` or ``ScoreQuestion`` objects.
         instructions: System-level instructions (Responses API only).
         store: Whether to store responses for multi-turn (Responses API only).
         previous_response_id: ID of previous response for multi-turn (Responses API only).
@@ -398,7 +403,8 @@ class OpenAICompletion(BaseLLM):
     top_logprobs: int | None = None
     reasoning_effort: str | None = None
     interceptor: BaseInterceptor[httpx.Request, httpx.Response] | None = None
-    api: Literal["completions", "responses"] = "completions"
+    api: Literal["completions", "responses", "decisions"] = "completions"
+    questions: list[Question] | None = None
     instructions: str | None = None
     store: bool | None = None
     previous_response_id: str | None = None
@@ -448,6 +454,28 @@ class OpenAICompletion(BaseLLM):
         data["is_o1_model"] = "o1" in model.lower()
         data["is_gpt4_model"] = "gpt-4" in model.lower()
         return data
+
+    @model_validator(mode="after")
+    def _check_decisions_settings(self) -> OpenAICompletion:
+        """Fail at creation when the Decisions settings do not fit together.
+
+        ``questions`` used to be accepted silently by any LLM and then ignored,
+        so a missing or misplaced one has to be an error here.
+        """
+        if self.api != "decisions":
+            if self.questions is not None:
+                raise ValueError('questions can only be used with api="decisions"')
+            return self
+        if not self.questions:
+            raise ValueError('api="decisions" requires a non-empty questions list')
+        if len(self.questions) > MAX_QUESTIONS:
+            raise ValueError(
+                f'api="decisions" accepts at most {MAX_QUESTIONS} questions, '
+                f"got {len(self.questions)}"
+            )
+        if self.stream:
+            raise ValueError('api="decisions" does not support stream=True')
+        return self
 
     @model_validator(mode="after")
     def _init_clients(self) -> OpenAICompletion:
@@ -672,6 +700,11 @@ class OpenAICompletion(BaseLLM):
 
                 self._invoke_before_llm_call_hooks(formatted_messages, from_agent)
 
+                if self.api == "decisions":
+                    raise NotImplementedError(
+                        'api="decisions" calls are not implemented yet'
+                    )
+
                 if self._effective_api() == "responses":
                     return self._call_responses(
                         messages=formatted_messages,
@@ -838,6 +871,11 @@ class OpenAICompletion(BaseLLM):
                 formatted_messages = self._format_messages(messages)
 
                 self._invoke_before_llm_call_hooks(formatted_messages, from_agent)
+
+                if self.api == "decisions":
+                    raise NotImplementedError(
+                        'api="decisions" calls are not implemented yet'
+                    )
 
                 if self._effective_api() == "responses":
                     return await self._acall_responses(
