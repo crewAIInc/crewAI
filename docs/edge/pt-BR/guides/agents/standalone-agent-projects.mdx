@@ -377,3 +377,44 @@ Passe `state` como um JSON Schema. As três listas usam os mesmos nomes de campo
 - Com AG-UI, o estado chega do navegador. O seu servidor precisa definir os campos de identidade, como `user_id`, em toda requisição que repassa; caso contrário, o navegador de um usuário final poderia enviar a identidade de outra pessoa. Quando um navegador chama o AMP diretamente com um token de usuário do AMP, nenhum servidor define o estado, então não passe identidade dessa forma.
 - Ocultar tem um efeito colateral: o agente não consegue corrigir uma afirmação falsa do usuário sobre si mesmo. Quando um usuário de vendas pediu "minhas contas de finanças", um agente listou as contas reais do usuário, mas as chamou de contas de finanças.
 </Warning>
+
+## Aprovação de ferramentas
+
+Experimental. Liste em `tools_requiring_approval` as ferramentas que só podem rodar depois que a pessoa na conversa aprova a chamada. Um nome corresponde a uma ferramenta com ou sem o prefixo do seu servidor MCP, então `crm_log_meeting` corresponde a `mcp_example_com_hubspot_crm_log_meeting`, o nome que o crewAI dá a essa ferramenta do servidor abaixo.
+
+```json agent.json
+{
+  "role": "Account assistant",
+  "goal": "Keep the CRM up to date",
+  "backstory": "You are concise.",
+  "conversational": true,
+  "mcps": ["https://mcp.example.com/hubspot"],
+  "tools_requiring_approval": ["crm_log_meeting"]
+}
+```
+
+Quando o agente chama uma ferramenta listada em um turno de conversa, nada roda e o turno pausa até que a pessoa na conversa confirme ou recuse a chamada. Ela vê a chamada pelo nome completo da ferramenta, por exemplo `{"tool": "mcp_example_com_hubspot_crm_log_meeting", "arguments": {"account": "Acme", "notes": "Renewal in May"}}`, com as opções `approve` e `reject`, e responde no chat. Fora do AMP, o turno retorna um `HumanFeedbackPending` e o seu app passa a resposta da pessoa para `resume()`, como em qualquer flow pausado.
+
+<Note>
+Uma confirmação de ferramenta não é uma revisão human-in-the-loop: só a pessoa na conversa a responde. Ela nunca vai para um provider de `@human_feedback`, então no CrewAI AMP não cria revisão na fila de revisões, não envia e-mail e nenhuma regra de aprovadores se aplica. No AMP ela funciona apenas para managed agents.
+</Note>
+
+| Resposta | O que acontece |
+|---|---|
+| `approve` | A ferramenta roda uma vez com os argumentos mostrados, pelo caminho de ferramentas usual do agente, então hooks, eventos de ferramenta e traces a veem. O agente recebe o resultado e responde. |
+| `reject`, ou nenhuma resposta | Nada roda. O agente é informado de que o usuário recusou a chamada. |
+| Qualquer outro texto | Nada roda. O agente é informado de que o usuário recusou a chamada e recebe as palavras do usuário como uma mensagem do próprio usuário, então pode propor uma chamada alterada, que pede aprovação de novo. |
+
+O agente recebe o desfecho como dados, em uma mensagem delimitada `<application_data>` depois da mensagem do usuário: a chamada e, em seguida, o resultado ou o aviso de que o usuário a recusou. As palavras com que o usuário respondeu vêm depois, como uma mensagem do próprio usuário. Até o fim do turno, cada nova execução do agente recebe essas mensagens para cada chamada respondida no turno. Elas não são salvas na conversa.
+
+O que roda é a chamada salva com a pausa, nunca uma enviada com uma mensagem. Os resultados de uma ferramenta listada nunca vão para o cache. Enquanto uma chamada espera resposta, uma nova mensagem na mesma conversa gera um erro: responda à chamada primeiro.
+
+Uma chamada à espera é salva com o turno pausado no armazenamento do flow, então a pessoa pode respondê-la depois, sem limite de tempo, mas só enquanto esse armazenamento a guardar. No CrewAI AMP, os workers do deployment precisam de um armazenamento de flow persistente que sobreviva a reinícios e redeploys, compartilhado por todos quando houver mais de um. Sem ele, uma chamada à espera se perde quando o worker reinicia, e a pessoa precisa pedir de novo.
+
+Limites:
+
+- Quando o modelo pede várias ferramentas de uma vez, as chamadas antes da primeira ferramenta listada rodam e as demais não. As chamadas que rodaram antes da pausa, nesse lote ou antes na mesma execução, chegam à próxima execução do agente como dados, então ele não as faz de novo. Ninguém as confirma e um reject não as desfaz, então liste toda ferramenta que altera algo.
+- Uma chamada com mais de 16.000 caracteres em JSON nunca vai para confirmação: o agente é informado de que precisa encurtá-la, então a pessoa sempre vê a chamada inteira. Uma chamada assim não interrompe o lote: as outras chamadas do modelo depois dela na mesma resposta são executadas.
+- Duas ferramentas listadas significam duas aprovações, uma depois da outra.
+- O resultado de uma chamada aprovada chega inteiro ao agente, mesmo um tão grande que, de outra forma, o agente o leria em partes a partir de um arquivo.
+- Fora de um turno de conversa, como em um `kickoff()` avulso, em um passo de agente em um Flow comum, em uma Crew ou em um agente que uma das ferramentas do agente executa, uma ferramenta listada nunca roda: o agente é informado de que ela precisa de aprovação.
