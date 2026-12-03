@@ -483,34 +483,43 @@ def test_builtin_selectors_are_listed_in_one_request():
     assert legacy_calls == [[ApplicationSelector.from_string(app) for app in apps]]
 
 
-def test_connection_selectors_are_listed_concurrently_with_the_callers_token(
-    monkeypatch,
-):
+def test_concurrent_requests_send_the_callers_token_in_their_headers(monkeypatch):
     import threading
 
-    from crewai.context import get_platform_integration_token, platform_context
+    from crewai import context
 
-    # Without the context, the token reader falls back to this variable.
+    # The deployed runtime keeps each run's token in crewai.context and has the
+    # clients read it from there; install that reader on the real HTTP path.
+    monkeypatch.setattr(
+        "crewai_tools.tools.crewai_platform_tools.integrations_client"
+        ".get_platform_integration_token",
+        context.get_platform_integration_token,
+    )
     monkeypatch.delenv("CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN", raising=False)
-    apps = [f"github@{_CONNECTION}", "slack@private", "notion@private", "gmail@private"]
+    apps = ["github", "slack@private", "notion@private", f"gmail@{_CONNECTION}"]
     # Every request waits here until all of them are in flight, so the call
     # completes only if they run at the same time.
     in_flight = threading.Barrier(len(apps), timeout=5)
-    tokens: list = []
+    authorizations: list = []
 
-    def request_started():
-        tokens.append(get_platform_integration_token())
+    def get(url, **kwargs):
+        authorizations.append(kwargs["headers"]["Authorization"])
         in_flight.wait()
+        if "/clipper/" in url:
+            return _amp_answer(200, {"data": []})
+        return _amp_answer(
+            200, {"actions": {"github": [{"name": "search", "parameters": {}}]}}
+        )
 
-    clipper_calls: list = []
-    clipper = _RecordingClient(_no_actions, clipper_calls, on_call=request_started)
+    with patch(
+        "crewai_tools.tools.crewai_platform_tools.integrations_client.requests.get",
+        get,
+    ):
+        with context.platform_context("caller-token"):
+            tools = CrewaiPlatformTools(apps=apps)
 
-    with _patch_clients(_RecordingClient(_no_actions, []), clipper):
-        with platform_context("caller-token"):
-            CrewaiPlatformTools(apps=apps)
-
-    assert len(clipper_calls) == len(apps)
-    assert tokens == ["caller-token"] * len(apps)
+    assert [tool.name for tool in tools] == ["github_search"]
+    assert authorizations == ["Bearer caller-token"] * len(apps)
 
 
 def test_tools_follow_the_order_of_the_selectors():
@@ -614,6 +623,29 @@ def test_actions_of_one_app_stay_at_their_own_selectors():
         "gmail_send_email",
         "slack_send_message",
         "gmail_list_messages",
+    ]
+    assert len(legacy_calls) == 1
+
+
+def test_an_action_selector_takes_every_action_amp_matches_by_substring():
+    # AMP lists an action for `app/x` when its name contains `x`, so asked alone
+    # `gmail/send` gets both send actions and `gmail/send_email` gets one.
+    legacy_calls: list = []
+    legacy = _RecordingClient(
+        lambda _selectors: [
+            _info("gmail", "send_email"),
+            _info("gmail", "send_draft"),
+        ],
+        legacy_calls,
+    )
+
+    with _patch_clients(legacy, _RecordingClient(_no_actions, [])):
+        tools = CrewaiPlatformTools(apps=["gmail/send", "gmail/send_email"])
+
+    assert [tool.name for tool in tools] == [
+        "gmail_send_email",
+        "gmail_send_draft",
+        "gmail_send_email",
     ]
     assert len(legacy_calls) == 1
 
