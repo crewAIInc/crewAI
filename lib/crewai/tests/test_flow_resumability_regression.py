@@ -90,6 +90,81 @@ def test_cyclic_flow_re_executes_on_each_iteration():
     assert execution_log == expected
 
 
+def test_from_pending_resume_does_not_pollute_subsequent_checkpoints(tmp_path):
+    from crewai.flow import (
+        HumanFeedbackPending,
+        HumanFeedbackProvider,
+        human_feedback,
+    )
+    from crewai.flow.persistence import SQLiteFlowPersistence
+    from crewai.state.checkpoint_config import CheckpointConfig
+
+    persistence = SQLiteFlowPersistence(str(tmp_path / "flows.db"))
+    should_fail = {"flag": False}
+
+    class PauseProvider(HumanFeedbackProvider):
+        def request_feedback(self, context, flow):
+            raise HumanFeedbackPending(context=context)
+
+    class TwoRunFlow(Flow):
+        @start()
+        def step_one(self):
+            self.state["tag"] = self.state.get("tag", "init")
+            self.state["step"] = 1
+
+        @listen(step_one)
+        def step_two(self):
+            if should_fail["flag"]:
+                should_fail["flag"] = False
+                raise RuntimeError("transient error")
+            self.state["step"] = 2
+
+        @listen(step_two)
+        @human_feedback(message="Please review", provider=PauseProvider())
+        def ask(self):
+            return "review"
+
+        @listen(ask)
+        def finish(self, result):
+            return f"{self.state['tag']}:{result.feedback}"
+
+    # Run A pauses and resumes via from_pending().resume()
+    flow_a = TwoRunFlow(persistence=persistence)
+    try:
+        flow_a.kickoff(inputs={"tag": "A"})
+    except HumanFeedbackPending:
+        pass
+    resumed_a = TwoRunFlow.from_pending(flow_a.flow_id, persistence)
+    assert resumed_a.resume("alpha") == "A:alpha"
+
+    # Run B writes a checkpoint and fails; restoring B must not return Run A
+    ckpt_dir = tmp_path / "ckpt_b"
+    ckpt_cfg = CheckpointConfig(
+        location=str(ckpt_dir),
+        on_events=["method_execution_finished"],
+    )
+    should_fail["flag"] = True
+    flow_b = TwoRunFlow(persistence=persistence, checkpoint=ckpt_cfg)
+    try:
+        flow_b.kickoff(inputs={"tag": "B"})
+    except RuntimeError:
+        pass
+
+    ckpt_files = sorted(ckpt_dir.rglob("*.json"))
+    assert ckpt_files
+    restored = TwoRunFlow.from_checkpoint(
+        CheckpointConfig(restore_from=str(ckpt_files[-1])),
+    )
+    assert restored.state["tag"] == "B"
+    restored.persistence = persistence
+    try:
+        restored.kickoff()
+    except HumanFeedbackPending:
+        pass
+    resumed_b = TwoRunFlow.from_pending(restored.flow_id, persistence)
+    assert resumed_b.resume("beta") == "B:beta"
+
+
 def test_conditional_start_with_resumption(tmp_path):
     """Test that conditional start methods work correctly with resumption."""
     db_path = tmp_path / "test_flows.db"
@@ -176,3 +251,78 @@ def test_cyclic_flow_with_conditional_start():
     ]
 
     assert execution_log == expected
+
+
+def test_from_pending_resume_does_not_pollute_subsequent_checkpoints(tmp_path):
+    from crewai.flow import (
+        HumanFeedbackPending,
+        HumanFeedbackProvider,
+        human_feedback,
+    )
+    from crewai.flow.persistence import SQLiteFlowPersistence
+    from crewai.state.checkpoint_config import CheckpointConfig
+
+    persistence = SQLiteFlowPersistence(str(tmp_path / "flows.db"))
+    should_fail = {"flag": False}
+
+    class PauseProvider(HumanFeedbackProvider):
+        def request_feedback(self, context, flow):
+            raise HumanFeedbackPending(context=context)
+
+    class TwoRunFlow(Flow):
+        @start()
+        def step_one(self):
+            self.state["tag"] = self.state.get("tag", "init")
+            self.state["step"] = 1
+
+        @listen(step_one)
+        def step_two(self):
+            if should_fail["flag"]:
+                should_fail["flag"] = False
+                raise RuntimeError("transient error")
+            self.state["step"] = 2
+
+        @listen(step_two)
+        @human_feedback(message="Please review", provider=PauseProvider())
+        def ask(self):
+            return "review"
+
+        @listen(ask)
+        def finish(self, result):
+            return f"{self.state['tag']}:{result.feedback}"
+
+    # Run A pauses and resumes via from_pending().resume()
+    flow_a = TwoRunFlow(persistence=persistence)
+    try:
+        flow_a.kickoff(inputs={"tag": "A"})
+    except HumanFeedbackPending:
+        pass
+    resumed_a = TwoRunFlow.from_pending(flow_a.flow_id, persistence)
+    assert resumed_a.resume("alpha") == "A:alpha"
+
+    # Run B writes a checkpoint and fails; restoring B must not return Run A
+    ckpt_dir = tmp_path / "ckpt_b"
+    ckpt_cfg = CheckpointConfig(
+        location=str(ckpt_dir),
+        on_events=["method_execution_finished"],
+    )
+    should_fail["flag"] = True
+    flow_b = TwoRunFlow(persistence=persistence, checkpoint=ckpt_cfg)
+    try:
+        flow_b.kickoff(inputs={"tag": "B"})
+    except RuntimeError:
+        pass
+
+    ckpt_files = sorted(ckpt_dir.rglob("*.json"))
+    assert ckpt_files
+    restored = TwoRunFlow.from_checkpoint(
+        CheckpointConfig(restore_from=str(ckpt_files[-1])),
+    )
+    assert restored.state["tag"] == "B"
+    restored.persistence = persistence
+    try:
+        restored.kickoff()
+    except HumanFeedbackPending:
+        pass
+    resumed_b = TwoRunFlow.from_pending(restored.flow_id, persistence)
+    assert resumed_b.resume("beta") == "B:beta"

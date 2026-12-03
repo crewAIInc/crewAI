@@ -1407,7 +1407,11 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 "Use 'await flow.resume_async(feedback)' instead."
             )
 
-        return asyncio.run(self.resume_async(feedback))
+        runtime_scope = crewai_event_bus._enter_runtime_scope()
+        try:
+            return asyncio.run(self.resume_async(feedback))
+        finally:
+            crewai_event_bus._exit_runtime_scope(runtime_scope)
 
     async def resume_async(self, feedback: str = "") -> Any:
         """Async version of resume.
@@ -1442,6 +1446,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         flow_id_token = None
         if self._flow_match_id is not None:
             flow_id_token = current_flow_id.set(self._flow_match_id)
+        runtime_scope = crewai_event_bus._enter_runtime_scope()
         self._attach_usage_aggregation_listener()
         # Per-invocation pairing state: a resumed execution's EXECUTION_START
         # fired in the original kickoff, so a failure here still owes the
@@ -1475,6 +1480,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             if flow_id_token is not None:
                 current_flow_id.reset(flow_id_token)
             self._end_trace_execution(execution_token)
+            crewai_event_bus._exit_runtime_scope(runtime_scope)
 
     async def _resume_async_body(
         self, feedback: str = "", hook_state: dict[str, bool] | None = None
