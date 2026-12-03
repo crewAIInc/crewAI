@@ -1957,14 +1957,8 @@ def _resolve_platform_tools(selectors: list[str]) -> list[Any]:
     try:
         return CrewaiPlatformTools(apps=selectors)
     except PlatformAppsUnavailableError as e:
-        named = [
-            selector
-            for selector in selectors
-            if selector in e.missing_apps
-            or selector.partition("@")[0].partition("/")[0] in e.missing_apps
-        ]
         raise JSONProjectError(
-            f"Failed to initialize {_platform_refs(named or selectors)}: {e}"
+            f"Failed to initialize {_platform_refs(e.selectors or selectors)}: {e}"
         ) from e
     except Exception as e:
         raise JSONProjectError(

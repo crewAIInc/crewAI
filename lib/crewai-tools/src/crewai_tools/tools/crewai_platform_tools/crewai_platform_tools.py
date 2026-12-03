@@ -1,4 +1,4 @@
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 import contextvars
 
 from crewai.tools import BaseTool
@@ -19,6 +19,8 @@ from crewai_tools.tools.crewai_platform_tools.integrations_client import (
 # fetched in parallel; this bounds how many requests one agent sends at once.
 _MAX_PARALLEL_REQUESTS = 10
 
+_Listing = tuple[IntegrationsClient, list[ToolInfo]]
+
 
 def CrewaiPlatformTools(  # noqa: N802
     apps: list[str],
@@ -37,63 +39,86 @@ def CrewaiPlatformTools(  # noqa: N802
 
     Raises:
         PlatformAppsUnavailableError: CrewAI AMP could not resolve one or more
-            of the apps; it names every one.
+            of the apps; it names every one and the selectors it refused.
     """
     selectors = [ApplicationSelector.from_string(app) for app in apps]
-    builtin = [selector for selector in selectors if selector.connection_id is None]
-    batches = [
-        [selector] for selector in selectors if selector.connection_id is not None
+    builtin = [
+        i for i, selector in enumerate(selectors) if selector.connection_id is None
     ]
-    if builtin:
-        batches.insert(0, builtin)
-    if not batches:
-        return []
+    listings: dict[int, Future[_Listing]] = {}
+    batch_error: PlatformAppsUnavailableError | None = None
 
-    with ThreadPoolExecutor(
-        max_workers=min(len(batches), _MAX_PARALLEL_REQUESTS)
-    ) as pool:
-        # The integration token lives in a ContextVar; a worker thread sees it
-        # only when the request runs in a copy of the caller's context.
-        futures = [
-            pool.submit(contextvars.copy_context().run, _get_actions, batch)
-            for batch in batches
-        ]
+    with ThreadPoolExecutor(max_workers=_MAX_PARALLEL_REQUESTS) as pool:
 
-    batch_tools: list[list[CrewAIPlatformActionTool]] = []
-    missing_apps: list[str] = []
-    for future in futures:
-        try:
-            client, tool_infos = future.result()
-        except PlatformAppsUnavailableError as error:
-            missing_apps.extend(error.missing_apps)
-            continue
-        batch_tools.append(
-            [CrewAIPlatformActionTool(info, client=client) for info in tool_infos]
-        )
-    if missing_apps:
-        raise PlatformAppsUnavailableError(list(dict.fromkeys(missing_apps)))
+        def submit(batch: list[ApplicationSelector]) -> Future[_Listing]:
+            # The integration token lives in a ContextVar; a worker thread sees
+            # it only when the request runs in a copy of the caller's context.
+            return pool.submit(contextvars.copy_context().run, _get_actions, batch)
 
-    # AMP groups one request's actions by app in its own order; put each app's
-    # actions back at its selector. Apps AMP names differently go last.
-    builtin_tools: dict[str, list[CrewAIPlatformActionTool]] = {}
-    if builtin:
-        for tool in batch_tools.pop(0):
-            builtin_tools.setdefault(tool.app, []).append(tool)
-    connection_tools = iter(batch_tools)
+        batch = submit([selectors[i] for i in builtin]) if builtin else None
+        for i, selector in enumerate(selectors):
+            if selector.connection_id is not None:
+                listings[i] = submit([selector])
+        if batch is not None:
+            try:
+                client, tool_infos = batch.result()
+            except PlatformAppsUnavailableError as error:
+                batch_error = error
+            else:
+                for i in builtin:
+                    answered = [
+                        info for info in tool_infos if _answers(selectors[i], info)
+                    ]
+                    # AMP reports a missing app only when no requested action of
+                    # it matched, and it may file actions under another name for
+                    # the app; ask about a selector the batch did not answer alone.
+                    listings[i] = (
+                        _done((client, answered))
+                        if answered
+                        else submit([selectors[i]])
+                    )
 
     tools: list[BaseTool] = []
-    for selector in selectors:
-        if selector.connection_id is None:
-            tools.extend(builtin_tools.pop(selector.app, []))
-        else:
-            tools.extend(next(connection_tools))
-    for remaining in builtin_tools.values():
-        tools.extend(remaining)
+    missing_apps: list[str] = []
+    refused: list[str] = []
+    if batch_error is not None:
+        missing_apps.extend(batch_error.missing_apps)
+        refused.extend(apps[i] for i in builtin if apps[i] in batch_error.missing_apps)
+    for i in sorted(listings):
+        try:
+            client, tool_infos = listings[i].result()
+        except PlatformAppsUnavailableError as error:
+            missing_apps.extend(error.missing_apps)
+            refused.append(apps[i])
+            continue
+        tools.extend(
+            CrewAIPlatformActionTool(info, client=client) for info in tool_infos
+        )
+
+    if missing_apps:
+        raise PlatformAppsUnavailableError(
+            list(dict.fromkeys(missing_apps)), selectors=refused
+        )
     return tools
 
 
-def _get_actions(
-    selectors: list[ApplicationSelector],
-) -> tuple[IntegrationsClient, list[ToolInfo]]:
+def _get_actions(selectors: list[ApplicationSelector]) -> _Listing:
     client = client_for_selector(selectors[0])
     return client, client.get_actions(selectors)
+
+
+def _answers(selector: ApplicationSelector, info: ToolInfo) -> bool:
+    """Whether AMP lists this action for this selector when asked about it alone.
+
+    Stricter than AMP, which also resolves app and action aliases; a selector
+    this misses is asked about on its own instead.
+    """
+    if info.app.lower() != selector.app.lower():
+        return False
+    return selector.action is None or selector.action.lower() in info.action.lower()
+
+
+def _done(listing: _Listing) -> Future[_Listing]:
+    future: Future[_Listing] = Future()
+    future.set_result(listing)
+    return future

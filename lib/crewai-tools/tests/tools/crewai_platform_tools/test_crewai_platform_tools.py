@@ -290,22 +290,31 @@ class TestCrewaiPlatformTools(unittest.TestCase):
     def test_mixed_selectors_use_both_apis(self, mock_get):
         legacy_response = Mock()
         legacy_response.raise_for_status.return_value = None
-        legacy_response.json.return_value = {"actions": {"slack": []}}
+        legacy_response.json.return_value = {
+            "actions": {"slack": [{"name": "send_message", "parameters": {}}]}
+        }
         clipper_response = Mock()
         clipper_response.raise_for_status.return_value = None
         clipper_response.json.return_value = {"data": []}
-        mock_get.side_effect = [legacy_response, clipper_response]
+        # The two requests run concurrently, so answer by endpoint, not call order.
+        mock_get.side_effect = lambda url, **_kwargs: (
+            clipper_response if "/clipper/" in url else legacy_response
+        )
         connection_id = "550e8400-e29b-41d4-a716-446655440000"
 
         tools = CrewaiPlatformTools(apps=["slack", f"github@{connection_id}"])
 
-        assert tools == []
+        assert [tool.name for tool in tools] == ["slack_send_message"]
+        requests_by_kind = {
+            "clipper" if "/clipper/" in request.args[0] else "legacy": request
+            for request in mock_get.call_args_list
+        }
         assert mock_get.call_count == 2
-        assert mock_get.call_args_list[0].kwargs["params"] == {"apps": "slack"}
-        assert mock_get.call_args_list[1].args[0].endswith(
+        assert requests_by_kind["legacy"].kwargs["params"] == {"apps": "slack"}
+        assert requests_by_kind["clipper"].args[0].endswith(
             "/clipper/v1/applications/github/tools"
         )
-        assert mock_get.call_args_list[1].kwargs["params"] == {
+        assert requests_by_kind["clipper"].kwargs["params"] == {
             "connection_id": connection_id
         }
 
@@ -462,7 +471,11 @@ def test_builtin_selectors_are_listed_in_one_request():
 
     apps = ["github", "slack", "gmail/send_email", "notion", "linear/create_issue"]
     legacy_calls: list = []
-    legacy = _RecordingClient(_no_actions, legacy_calls)
+    # AMP answers a listing only when every requested app has actions.
+    legacy = _RecordingClient(
+        lambda selectors: [_info(s.app, s.action or "search") for s in selectors],
+        legacy_calls,
+    )
 
     with _patch_clients(legacy, _RecordingClient(_no_actions, [])):
         CrewaiPlatformTools(apps=apps)
@@ -533,16 +546,95 @@ def test_tools_follow_the_order_of_the_selectors():
     ]
 
 
-def test_actions_amp_files_under_another_app_name_are_kept():
-    legacy = _RecordingClient(
-        lambda _selectors: [_info("google_gmail", "send_email"), _info("slack", "post")],
-        [],
-    )
+def test_an_app_amp_lists_under_another_name_is_asked_about_alone():
+    legacy_calls: list = []
+
+    def legacy_answer(selectors):
+        if [s.app for s in selectors] == ["gmail"]:
+            return [_info("google_gmail", "send_email")]
+        return [_info("google_gmail", "send_email"), _info("slack", "post")]
+
+    legacy = _RecordingClient(legacy_answer, legacy_calls)
 
     with _patch_clients(legacy, _RecordingClient(_no_actions, [])):
         tools = CrewaiPlatformTools(apps=["gmail", "slack"])
 
-    assert [tool.name for tool in tools] == ["slack_post", "google_gmail_send_email"]
+    assert [tool.name for tool in tools] == ["google_gmail_send_email", "slack_post"]
+    assert [[s.app for s in call] for call in legacy_calls] == [
+        ["gmail", "slack"],
+        ["gmail"],
+    ]
+
+
+def test_an_action_the_batch_did_not_return_is_reported_missing():
+    from crewai_core.platform_apps import PlatformAppsUnavailableError
+    import pytest
+
+    legacy_calls: list = []
+
+    def legacy_answer(selectors):
+        # AMP checks app names only, so the batch succeeds without the typo.
+        if [str(s.action) for s in selectors] == ["typo"]:
+            raise PlatformAppsUnavailableError(["gmail/typo"])
+        return [_info("gmail", "send_email")]
+
+    legacy = _RecordingClient(legacy_answer, legacy_calls)
+
+    with _patch_clients(legacy, _RecordingClient(_no_actions, [])):
+        with pytest.raises(
+            PlatformAppsUnavailableError,
+            match=r"^CrewAI AMP could not resolve these apps: gmail/typo$",
+        ) as raised:
+            CrewaiPlatformTools(apps=["gmail/send_email", "gmail/typo"])
+
+    assert raised.value.selectors == ["gmail/typo"]
+    assert [[s.action for s in call] for call in legacy_calls] == [
+        ["send_email", "typo"],
+        ["typo"],
+    ]
+
+
+def test_actions_of_one_app_stay_at_their_own_selectors():
+    legacy_calls: list = []
+    legacy = _RecordingClient(
+        lambda _selectors: [
+            _info("gmail", "send_email"),
+            _info("gmail", "list_messages"),
+            _info("slack", "send_message"),
+        ],
+        legacy_calls,
+    )
+
+    with _patch_clients(legacy, _RecordingClient(_no_actions, [])):
+        tools = CrewaiPlatformTools(
+            apps=["gmail/send_email", "slack", "gmail/list_messages"]
+        )
+
+    assert [tool.name for tool in tools] == [
+        "gmail_send_email",
+        "slack_send_message",
+        "gmail_list_messages",
+    ]
+    assert len(legacy_calls) == 1
+
+
+def test_the_error_names_the_connection_that_failed_not_its_app():
+    from crewai_core.platform_apps import PlatformAppsUnavailableError
+    import pytest
+
+    def clipper_answer(selectors):
+        if selectors[0].connection_id == "private":
+            raise PlatformAppsUnavailableError(["gmail"])
+        return [_info("gmail", "send_email", selectors[0].connection_id)]
+
+    with _patch_clients(
+        _RecordingClient(_no_actions, []), _RecordingClient(clipper_answer, [])
+    ):
+        with pytest.raises(PlatformAppsUnavailableError) as raised:
+            CrewaiPlatformTools(apps=[f"gmail@{_CONNECTION}", "gmail@private"])
+
+    assert raised.value.missing_apps == ["gmail"]
+    assert raised.value.selectors == ["gmail@private"]
 
 
 def test_missing_apps_from_every_request_raise_one_error_naming_each_once():
@@ -578,6 +670,12 @@ def test_missing_apps_from_every_request_raise_one_error_naming_each_once():
             )
 
     assert raised.value.missing_apps == ["gmail", "gmail/send_email", "slack"]
+    assert raised.value.selectors == [
+        "gmail",
+        "gmail/send_email",
+        "slack@private",
+        f"slack@{_CONNECTION}",
+    ]
     assert [[selector.app for selector in call] for call in legacy_calls] == [
         ["gmail", "gmail"]
     ]

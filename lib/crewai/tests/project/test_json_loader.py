@@ -590,8 +590,10 @@ class TestResolveTools:
         from crewai.project.json_loader import JSONProjectError, _resolve_tools
 
         def unavailable(apps: list[str]):
-            # The actions endpoint echoes selectors; Clipper names the app.
-            raise PlatformAppsUnavailableError(["gmail/send_email", "linear"])
+            raise PlatformAppsUnavailableError(
+                ["gmail/send_email", "linear"],
+                selectors=["gmail/send_email", "linear@private"],
+            )
 
         monkeypatch.setattr("crewai_tools.CrewaiPlatformTools", unavailable)
 
@@ -609,7 +611,43 @@ class TestResolveTools:
                 ]
             )
 
-    def test_apps_amp_names_differently_name_every_platform_ref(self, monkeypatch):
+    def test_a_failed_connection_names_only_its_own_ref(self, monkeypatch):
+        from crewai_core.platform_apps import PlatformAppsUnavailableError
+        from crewai_tools.tools.crewai_platform_tools.integrations_client import (
+            ToolInfo,
+        )
+
+        from crewai.project.json_loader import JSONProjectError, _resolve_tools
+
+        connection = "550e8400-e29b-41d4-a716-446655440000"
+
+        class ClipperFake:
+            def get_actions(self, selectors):
+                if selectors[0].connection_id == "private":
+                    raise PlatformAppsUnavailableError([selectors[0].app])
+                return [
+                    ToolInfo(
+                        app="gmail",
+                        action="send_email",
+                        connection_id=selectors[0].connection_id,
+                        description="Send an email",
+                        parameters={},
+                    )
+                ]
+
+        monkeypatch.setattr(
+            "crewai_tools.tools.crewai_platform_tools.crewai_platform_tools.client_for_selector",
+            lambda _selector: ClipperFake(),
+        )
+
+        with pytest.raises(
+            JSONProjectError,
+            match=r"^Failed to initialize platform tool 'platform:gmail@private': "
+            r"CrewAI AMP could not resolve these apps: gmail$",
+        ):
+            _resolve_tools([f"platform:gmail@{connection}", "platform:gmail@private"])
+
+    def test_an_error_without_selectors_names_every_platform_ref(self, monkeypatch):
         from crewai_core.platform_apps import PlatformAppsUnavailableError
 
         from crewai.project.json_loader import JSONProjectError, _resolve_tools
