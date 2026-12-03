@@ -1,7 +1,9 @@
 """Tests for the ``api="decisions"`` settings of ``OpenAICompletion``.
 
-These cover only how the LLM is configured. Making the call is separate.
+These cover only how the LLM is configured. Making the call is tested apart.
 """
+
+import asyncio
 
 import pytest
 from pydantic import ValidationError
@@ -18,6 +20,7 @@ from crewai.llms.providers.openai.decisions import (
 
 
 QUESTION = PredicateQuestion(name="damaged", instructions="Is the item damaged?")
+INPUT = "The package arrived with a broken screen."
 
 
 @pytest.fixture(autouse=True)
@@ -30,13 +33,14 @@ def decisions_llm(**overrides: object) -> OpenAICompletion:
         "model": "gpt-6-luna",
         "api": "decisions",
         "questions": [QUESTION],
+        "decision_input": INPUT,
     }
     settings.update(overrides)
     return OpenAICompletion(**settings)  # type: ignore[arg-type]
 
 
 class TestCreatingADecisionsLLM:
-    def test_keeps_the_questions_in_order(self) -> None:
+    def test_keeps_the_questions_in_order_and_the_input(self) -> None:
         questions = [
             QUESTION,
             ChoiceQuestion(
@@ -55,6 +59,7 @@ class TestCreatingADecisionsLLM:
 
         assert llm.api == "decisions"
         assert llm.questions == questions
+        assert llm.decision_input == INPUT
 
     def test_builds_typed_questions_from_plain_dicts(self) -> None:
         llm = decisions_llm(
@@ -86,6 +91,7 @@ class TestCreatingADecisionsLLM:
             provider="openai",
             api="decisions",
             questions=[QUESTION],
+            decision_input=INPUT,
         )
 
         assert isinstance(llm, OpenAICompletion)
@@ -93,13 +99,15 @@ class TestCreatingADecisionsLLM:
 
     @pytest.mark.parametrize("count", [1, 200])
     def test_accepts_from_1_to_200_questions(self, count: int) -> None:
-        assert len(decisions_llm(questions=[QUESTION] * count).questions or []) == count
+        llm = decisions_llm(questions=[QUESTION] * count)
+
+        assert len(llm.questions or []) == count
 
 
 class TestRejectingBadSettings:
     def test_questions_are_required(self) -> None:
         with pytest.raises(ValidationError, match="requires a non-empty questions"):
-            OpenAICompletion(model="gpt-6-luna", api="decisions")
+            OpenAICompletion(model="gpt-6-luna", api="decisions", decision_input=INPUT)
 
     def test_empty_questions_are_rejected(self) -> None:
         with pytest.raises(ValidationError, match="requires a non-empty questions"):
@@ -109,18 +117,34 @@ class TestRejectingBadSettings:
         with pytest.raises(ValidationError, match="at most 200 questions, got 201"):
             decisions_llm(questions=[QUESTION] * 201)
 
-    def test_streaming_is_rejected(self) -> None:
-        with pytest.raises(ValidationError, match="does not support stream"):
-            decisions_llm(stream=True)
-
     def test_unknown_question_type_is_rejected(self) -> None:
         with pytest.raises(ValidationError):
             decisions_llm(questions=[{"type": "ranking", "instructions": "Rank."}])
 
+    def test_decision_input_is_required(self) -> None:
+        with pytest.raises(ValidationError, match="requires a decision_input"):
+            OpenAICompletion(model="gpt-6-luna", api="decisions", questions=[QUESTION])
+
+    @pytest.mark.parametrize("text", ["", "   \n"])
+    def test_blank_decision_input_is_rejected(self, text: str) -> None:
+        with pytest.raises(ValidationError, match="requires a decision_input"):
+            decisions_llm(decision_input=text)
+
+    def test_streaming_is_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="does not support stream"):
+            decisions_llm(stream=True)
+
     @pytest.mark.parametrize("api", ["completions", "responses"])
-    def test_questions_are_rejected_with_other_apis(self, api: str) -> None:
+    @pytest.mark.parametrize(
+        "setting",
+        [{"questions": [QUESTION]}, {"decision_input": INPUT}],
+        ids=["questions", "decision_input"],
+    )
+    def test_decisions_settings_are_rejected_with_other_apis(
+        self, api: str, setting: dict[str, object]
+    ) -> None:
         with pytest.raises(ValidationError, match='only be used with api="decisions"'):
-            OpenAICompletion(model="gpt-4o", api=api, questions=[QUESTION])  # type: ignore[arg-type]
+            OpenAICompletion(model="gpt-4o", api=api, **setting)  # type: ignore[arg-type]
 
 
 class TestOtherApisAreUnchanged:
@@ -129,20 +153,18 @@ class TestOtherApisAreUnchanged:
 
         assert llm.api == "completions"
         assert llm.questions is None
+        assert llm.decision_input is None
 
-    def test_responses_still_needs_no_questions(self) -> None:
-        assert OpenAICompletion(model="gpt-4o", api="responses").questions is None
+    def test_responses_still_needs_no_decisions_settings(self) -> None:
+        llm = OpenAICompletion(model="gpt-4o", api="responses")
+
+        assert llm.questions is None
+        assert llm.decision_input is None
 
 
-class TestCallsAreNotImplementedYet:
+class TestAsyncCallIsNotImplementedYet:
     """Stops a decisions LLM from silently making a chat completions call."""
 
-    def test_call_raises(self) -> None:
-        with pytest.raises(NotImplementedError):
-            decisions_llm().call("The package arrived broken.")
-
     def test_acall_raises(self) -> None:
-        import asyncio
-
         with pytest.raises(NotImplementedError):
-            asyncio.run(decisions_llm().acall("The package arrived broken."))
+            asyncio.run(decisions_llm().acall("ignored"))
