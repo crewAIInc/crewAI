@@ -4,13 +4,14 @@ Non-core CLI tests (train, test, version, deploy, login, flow_add_crew)
 have moved to lib/cli/tests/test_cli.py.
 """
 
-from pathlib import Path
+from contextlib import ExitStack
 from unittest import mock
 
 from click.testing import CliRunner
 from crewai.crew import Crew
 from crewai.flow import Flow
 from crewai.memory.memory_scope import MemoryScope
+from crewai.memory.types import MemoryRecord
 from crewai.memory.unified_memory import Memory
 from crewai_cli.cli import reset_memories
 import pytest
@@ -357,7 +358,7 @@ def resettable_flow(request, tmp_path, monkeypatch):
     elif request.param == "slice":
         view = memory.slice(["/project"])
     flow = Flow(name="TestFlow", memory=view, tracing=False)
-    monkeypatch.setattr("crewai.utilities.reset_memories.get_crews", lambda: [])
+    monkeypatch.setattr("crewai.utilities.reset_memories.get_crews", list)
     monkeypatch.setattr("crewai.utilities.reset_memories.get_flows", lambda: [flow])
     monkeypatch.setattr("crewai.utilities.reset_memories._get_json_crew", lambda: None)
     return memory
@@ -394,7 +395,7 @@ def test_reset_flow_unbound_memory_scope(flag, runner, monkeypatch):
     flow = Flow(
         name="RestoredFlow", memory=MemoryScope(root_path="/project"), tracing=False
     )
-    monkeypatch.setattr("crewai.utilities.reset_memories.get_crews", lambda: [])
+    monkeypatch.setattr("crewai.utilities.reset_memories.get_crews", list)
     monkeypatch.setattr("crewai.utilities.reset_memories.get_flows", lambda: [flow])
     monkeypatch.setattr("crewai.utilities.reset_memories._get_json_crew", lambda: None)
 
@@ -403,3 +404,49 @@ def test_reset_flow_unbound_memory_scope(flag, runner, monkeypatch):
     assert result.exit_code == 1
     assert "MemoryScope is not bound to a Memory" in result.stderr
     assert "[Flow (RestoredFlow)]" not in result.stdout
+
+
+@pytest.mark.parametrize("flag", ["--memory", "--all"])
+def test_reset_multiple_flows_stops_at_first_error(flag, runner, tmp_path, monkeypatch):
+    """Earlier resets persist, and flows after a failure are not attempted."""
+    with ExitStack() as stack:
+        flows = []
+        memories = []
+        for name in ("FirstFlow", "FailingFlow", "LastFlow"):
+            memory = Memory(storage=str(tmp_path / name))
+            stack.callback(memory.close)
+            # Seed the real store without an embedding or model provider.
+            memory._storage.save([MemoryRecord(content=name, embedding=[1.0, 0.0])])
+            assert memory._storage.count() == 1
+            memories.append(memory)
+            flows.append(Flow(name=name, memory=memory, tracing=False))
+        monkeypatch.setattr("crewai.utilities.reset_memories.get_crews", list)
+        monkeypatch.setattr("crewai.utilities.reset_memories.get_flows", lambda: flows)
+        monkeypatch.setattr(
+            "crewai.utilities.reset_memories._get_json_crew", lambda: None
+        )
+
+        def fail_second_reset(**_kwargs):
+            assert memories[0]._storage.count() == 0
+            raise OSError("second store unavailable")
+
+        with (
+            mock.patch.object(
+                memories[1]._storage,
+                "reset",
+                side_effect=fail_second_reset,
+            ) as failed_reset,
+            mock.patch.object(
+                memories[2]._storage, "reset", wraps=memories[2]._storage.reset
+            ) as last_reset,
+        ):
+            result = runner.invoke(reset_memories, [flag])
+
+        assert result.exit_code == 1
+        assert "second store unavailable" in result.stderr
+        assert "[Flow (FirstFlow)]" in result.stdout
+        assert "[Flow (FailingFlow)]" not in result.stdout
+        assert "[Flow (LastFlow)]" not in result.stdout
+        failed_reset.assert_called_once()
+        last_reset.assert_not_called()
+        assert [memory._storage.count() for memory in memories] == [0, 1, 1]
