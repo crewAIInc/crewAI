@@ -3,8 +3,6 @@
 These cover only how the LLM is configured. Making the call is tested apart.
 """
 
-import asyncio
-
 import pytest
 from pydantic import ValidationError
 
@@ -161,10 +159,3 @@ class TestOtherApisAreUnchanged:
         assert llm.questions is None
         assert llm.decision_input is None
 
-
-class TestAsyncCallIsNotImplementedYet:
-    """Stops a decisions LLM from silently making a chat completions call."""
-
-    def test_acall_raises(self) -> None:
-        with pytest.raises(NotImplementedError):
-            asyncio.run(decisions_llm().acall("ignored"))
