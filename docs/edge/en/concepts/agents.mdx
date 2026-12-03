@@ -722,6 +722,15 @@ Both the plain REPL and TUI stream responses automatically; you do not need `LLM
 
 Reuse one Agent for one conversation. The first turn binds its session ID; switching to another ID raises `ValueError` before history reaches the model. Overlapping turns on that Agent raise `RuntimeError`, including streamed turns used by the REPL, TUI and managed Flow bridge. Create a separate Agent for each independent conversation. Python and Pydantic Agent copies start with fresh history and session guards, even when copied during an active turn. For advanced persistence configuration, `agent.as_flow()` exposes the underlying session. History is in memory by default; process recovery requires explicit Flow persistence. A session ID identifies state; applications must still authorize access to persisted sessions.
 
+Later turns also see the tool calls and results that led to each earlier reply, so the Agent can reuse an ID or a figure a tool returned without repeating it in its answer. They are stored in the reply's `metadata`, outside the public transcript, and only the 10 most recent replies keep them. Only native tool calls are kept; an LLM without function calling uses text-based tool calls, which are not. To keep a tool's output out of later turns, for example confidential data, set `keep_across_turns=False` on the tool. The call is still kept, and its result is replaced with a placeholder:
+
+```python
+class LookupCustomer(BaseTool):
+    name: str = "lookup_customer"
+    description: str = "Fetch a customer's record."
+    keep_across_turns: bool = False
+```
+
 Ordinary Agents default to `conversational=False`. Direct `kickoff()` and `kickoff_async()` calls remain independent executions even when conversation is enabled; use `handle_turn()` to retain the session history. Existing Crew/Task execution keeps its current behavior.
 
 ## Upgrading Agents from Earlier Releases

@@ -13,8 +13,11 @@ from __future__ import annotations
 
 import datetime
 from copy import deepcopy
+from pathlib import Path
+import re
 from typing import Any
 
+import jsonref  # type: ignore[import-untyped]
 import pytest
 from pydantic import BaseModel
 
@@ -534,6 +537,69 @@ class TestRefResolution:
         Model = create_model_from_schema(schema)
         obj = Model(item={"name": "Widget"})
         assert obj.item.name == "Widget"
+
+    @pytest.mark.parametrize(
+        "ref",
+        [
+            "http://169.254.169.254/latest/dynamic/instance-identity/document",
+            "https://schemas.example.com/item.json#/Item",
+            "item.json",
+        ],
+    )
+    def test_a_ref_outside_the_schema_is_refused_without_fetching_it(
+        self, ref: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fetched: list[str] = []
+
+        def fetch(uri: str, *_: Any, **__: Any) -> Any:
+            fetched.append(uri)
+            raise AssertionError("schema loading must not fetch")
+
+        monkeypatch.setattr(jsonref, "urlopen", fetch)
+        monkeypatch.setattr(jsonref.requests, "get", fetch)
+        schema = {
+            "type": "object",
+            "properties": {"items": {"type": "array", "items": {"$ref": ref}}},
+        }
+
+        with pytest.raises(
+            ValueError,
+            match=f"JSON Schema \\$ref {re.escape(repr(ref))} points outside the "
+            "schema; only local refs starting with '#' are allowed",
+        ):
+            create_model_from_schema(schema)
+        assert fetched == []
+
+    def test_a_file_ref_is_refused_without_reading_the_file(
+        self, tmp_path: Path
+    ) -> None:
+        leaked = tmp_path / "secret.json"
+        leaked.write_text('{"type": "string", "description": "file contents"}')
+        schema = {
+            "type": "object",
+            "properties": {"x": {"$ref": leaked.as_uri()}},
+        }
+
+        with pytest.raises(ValueError, match="points outside the schema"):
+            create_model_from_schema(schema)
+
+    def test_a_remote_ref_in_a_circular_schema_is_refused(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {
+                "node": {"$ref": "#/$defs/Node"},
+                "extra": {"$ref": "http://internal.example/admin.json"},
+            },
+            "$defs": {
+                "Node": {
+                    "type": "object",
+                    "properties": {"child": {"$ref": "#/$defs/Node"}},
+                },
+            },
+        }
+
+        with pytest.raises(ValueError, match="points outside the schema"):
+            create_model_from_schema(schema)
 
 
 # model_name parameter
@@ -1266,3 +1332,125 @@ class TestCreateModelFromSchemaRecursive:
         model = create_model_from_schema(deepcopy(MUTUAL_RECURSION_SCHEMA), model_name="A")
         instance = model(val="hello", b={"val": 42})
         assert instance.val == "hello"
+
+
+class TestLeadingUnderscorePropertyNames:
+    """Some MCP servers add properties such as ``_rationale`` to every tool.
+
+    Pydantic refuses field names with a leading underscore, so these schemas
+    used to fail to build, and tools fell back to an empty argument schema.
+    """
+
+    SCHEMA: dict[str, Any] = {
+        "type": "object",
+        "title": "EnrichSchema",
+        "properties": {
+            "domain": {"type": "string", "description": "Company domain"},
+            "_rationale": {"type": "string", "description": "Why this tool"},
+            "_model": {"type": "string"},
+        },
+        "required": ["domain"],
+    }
+
+    def test_schema_keeps_the_original_property_names(self) -> None:
+        model = create_model_from_schema(deepcopy(self.SCHEMA))
+        schema = model.model_json_schema()
+        assert list(schema["properties"]) == ["domain", "_rationale", "_model"]
+        assert schema["properties"]["_rationale"]["description"] == "Why this tool"
+        assert schema["required"] == ["domain"]
+
+    def test_validates_and_dumps_with_the_original_names(self) -> None:
+        model = create_model_from_schema(deepcopy(self.SCHEMA))
+        instance = model.model_validate(
+            {"domain": "example.com", "_rationale": "enrich a company"}
+        )
+        assert instance.rationale == "enrich a company"  # type: ignore[attr-defined]
+        assert instance.model_dump() == {
+            "domain": "example.com",
+            "_rationale": "enrich a company",
+            "_model": None,
+        }
+
+    def test_accepts_the_python_field_name_too(self) -> None:
+        model = create_model_from_schema(deepcopy(self.SCHEMA))
+        instance = model.model_validate({"domain": "example.com", "rationale": "x"})
+        assert instance.model_dump()["_rationale"] == "x"
+
+    def test_required_underscore_property(self) -> None:
+        schema = {**deepcopy(self.SCHEMA), "required": ["domain", "_rationale"]}
+        model = create_model_from_schema(schema)
+        assert model.model_json_schema()["required"] == ["domain", "_rationale"]
+        with pytest.raises(Exception):
+            model.model_validate({"domain": "example.com"})
+
+    def test_name_taken_by_another_property(self) -> None:
+        model = create_model_from_schema(
+            {
+                "type": "object",
+                "properties": {"id": {"type": "string"}, "_id": {"type": "string"}},
+            }
+        )
+        instance = model.model_validate({"id": "a", "_id": "b"})
+        assert instance.model_dump() == {"id": "a", "_id": "b"}
+        assert list(model.model_json_schema()["properties"]) == ["id", "_id"]
+
+    def test_nested_object_with_underscore_property(self) -> None:
+        model = create_model_from_schema(
+            {
+                "type": "object",
+                "properties": {
+                    "meta": {
+                        "type": "object",
+                        "properties": {"_trace": {"type": "string"}},
+                    }
+                },
+            }
+        )
+        instance = model.model_validate({"meta": {"_trace": "t-1"}})
+        assert instance.model_dump() == {"meta": {"_trace": "t-1"}}
+
+    def test_caller_config_is_kept_and_aliases_are_honoured(self) -> None:
+        from pydantic import ConfigDict
+
+        model = create_model_from_schema(
+            deepcopy(self.SCHEMA),
+            __config__=ConfigDict(extra="ignore", serialize_by_alias=False),
+        )
+        assert model.model_config["extra"] == "ignore"
+        # A caller asking not to serialize by alias would get "rationale" back,
+        # a name the schema never had, so the alias settings win.
+        assert model.model_config["serialize_by_alias"] is True
+        instance = model.model_validate(
+            {"domain": "example.com", "_rationale": "x", "unknown": 1}
+        )
+        assert instance.model_dump()["_rationale"] == "x"
+
+    def test_schemas_without_underscores_are_unchanged(self) -> None:
+        model = create_model_from_schema(
+            {"type": "object", "properties": {"query": {"type": "string"}}}
+        )
+        assert "serialize_by_alias" not in model.model_config
+        assert model.model_fields["query"].alias is None
+
+    def test_tool_receives_the_original_names(self) -> None:
+        from crewai.tools import BaseTool
+        from crewai.utilities.agent_utils import convert_tools_to_openai_schema
+
+        received: dict[str, Any] = {}
+
+        class EnrichTool(BaseTool):
+            name: str = "enrich"
+            description: str = "Enrich a company."
+
+            def _run(self, **kwargs: Any) -> str:
+                received.update(kwargs)
+                return "ok"
+
+        tool = EnrichTool(args_schema=create_model_from_schema(deepcopy(self.SCHEMA)))
+        tool.run(domain="example.com", _rationale="enrich a company")
+        assert received["_rationale"] == "enrich a company"
+        assert "rationale" not in received
+
+        schemas, _, _ = convert_tools_to_openai_schema([tool])
+        properties = schemas[0]["function"]["parameters"]["properties"]
+        assert {"domain", "_rationale", "_model"} <= set(properties)

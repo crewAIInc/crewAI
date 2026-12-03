@@ -91,7 +91,8 @@ def record_last_run(
         "recorded_at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
         "amp_base_url": amp_base_url,
     }
-    # AMP's viewer link for this run, when it granted one. The run app shows no
+    # The link to view this run, when AMP gave one: its viewer URL, or under the
+    # run app a temporary account's one-time sign-in link (1 hour). The app shows no
     # console line — crewAI's own link is silenced under a TUI — so the record
     # is the only way its View Traces button can know where to go.
     if trace_url:

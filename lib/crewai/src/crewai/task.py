@@ -11,6 +11,7 @@ import inspect
 import json
 import logging
 from pathlib import Path, PureWindowsPath
+import re
 import threading
 from typing import (
     Annotated,
@@ -132,6 +133,19 @@ def _path_anchor(path: str) -> int:
     if path.startswith(("/", "\\")) or windows_path.root:
         return 2
     return 1 if windows_path.drive else 0
+
+
+def _has_parent_segment(path: str) -> bool:
+    """Whether *path* has a ``..`` segment, splitting on ``/``, ``\\`` and ``:``.
+
+    Splitting on ``:`` also covers drive and stream forms (``C:..``,
+    ``..::$DATA``). Windows trims trailing dots and spaces from names, so a
+    segment made only of dots and spaces (``...``, ``.. ``) counts too.
+    ``a..b`` does not."""
+    return any(
+        part.count(".") >= 2 and not part.strip(". ")
+        for part in re.split(r"[\\/:]", path)
+    )
 
 
 class Task(BaseModel):
@@ -549,7 +563,7 @@ class Task(BaseModel):
                 expansion characters, shell special characters, or (when
                 *allow_templates* is ``False``) unresolved template variables.
         """
-        if ".." in value:
+        if _has_parent_segment(value):
             raise ValueError(
                 f"Path traversal attempts are not allowed in {label} paths"
             )
