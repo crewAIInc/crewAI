@@ -300,14 +300,21 @@ def ensure_type_in_schemas(d: Any, _seen: set[int] | None = None) -> Any:
         for key in ("anyOf", "oneOf"):
             if key in d:
                 schema_list = d[key]
+                present: set[str] = set()
+                for schema in schema_list:
+                    if isinstance(schema, dict):
+                        t = schema.get("type")
+                        if isinstance(t, str):
+                            present.add(t)
+                        elif isinstance(t, list):
+                            present.update(t)
                 expanded: list[Any] = []
                 for schema in schema_list:
                     if isinstance(schema, dict) and schema == {}:
-                        expanded.extend(
-                            {"type": t}
-                            for t in _ANY_VALUE_TYPES
-                            if {"type": t} not in schema_list
-                        )
+                        for t in _ANY_VALUE_TYPES:
+                            if t not in present:
+                                expanded.append({"type": t})
+                                present.add(t)
                     else:
                         ensure_type_in_schemas(schema, _seen)
                         expanded.append(schema)

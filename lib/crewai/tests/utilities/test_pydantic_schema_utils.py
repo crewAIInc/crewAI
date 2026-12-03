@@ -1047,6 +1047,19 @@ class TestEnsureTypeInSchemas:
         result = ensure_type_in_schemas(deepcopy(schema))
         assert result == schema
 
+    def test_empty_schema_skips_type_already_present_with_metadata(self) -> None:
+        schema = {"oneOf": [{"type": "string", "description": "d"}, {}]}
+        result = ensure_type_in_schemas(deepcopy(schema))
+        types = [b["type"] for b in result["oneOf"]]
+        assert types == ["string", "number", "boolean", "object", "null"]
+        assert result["oneOf"][0] == {"type": "string", "description": "d"}
+
+    def test_multiple_empty_schemas_do_not_duplicate_branches(self) -> None:
+        schema = {"anyOf": [{}, {"type": "null"}, {}]}
+        result = ensure_type_in_schemas(deepcopy(schema))
+        types = [b["type"] for b in result["anyOf"]]
+        assert types == ["string", "number", "boolean", "object", "null"]
+
 
 class TestConvertOneofToAnyof:
     def test_converts_top_level(self) -> None:
