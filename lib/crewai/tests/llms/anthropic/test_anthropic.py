@@ -2416,3 +2416,56 @@ def test_tool_fallback_after_tool_calls_still_forces_the_structured_output_tool(
     kwargs = mock_client.messages.create.call_args.kwargs
     assert [tool["name"] for tool in kwargs["tools"]] == ["structured_output"]
     assert kwargs["tool_choice"] == {"type": "tool", "name": "structured_output"}
+
+
+def test_anthropic_adaptive_thinking_sent_to_messages_api():
+    """``thinking={"type": "adaptive"}`` builds the native LLM and reaches the
+    request body unchanged, with no ``budget_tokens`` key."""
+    import json
+
+    import httpx
+    from anthropic import Anthropic
+
+    from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+    llm = LLM(
+        model="anthropic/claude-sonnet-4-6",
+        api_key="test-key",
+        thinking={"type": "adaptive"},
+        max_tokens=1024,
+    )
+    assert isinstance(llm, AnthropicCompletion)
+
+    sent: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={
+                "id": "msg_1",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-sonnet-4-6",
+                "content": [{"type": "text", "text": "hello"}],
+                "stop_reason": "end_turn",
+                "stop_sequence": None,
+                "usage": {"input_tokens": 3, "output_tokens": 1},
+            },
+        )
+
+    llm._client = Anthropic(
+        api_key="test-key",
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+
+    assert llm.call("hi") == "hello"
+    assert sent[0]["thinking"] == {"type": "adaptive"}
+
+
+def test_anthropic_thinking_omits_unset_budget_tokens():
+    llm = LLM(model="anthropic/claude-sonnet-4-5", thinking={"type": "disabled"})
+
+    params = llm._prepare_completion_params(messages=[{"role": "user", "content": "hi"}])
+
+    assert params["thinking"] == {"type": "disabled"}
