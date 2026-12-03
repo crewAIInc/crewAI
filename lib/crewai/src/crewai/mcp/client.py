@@ -522,6 +522,7 @@ class MCPClient:
             tool_result: _MCPToolResult = await self._retry_operation(
                 lambda: self._call_tool_impl(tool_name, cleaned_arguments),
                 timeout=self.execution_timeout,
+                idempotent=False,
             )
 
             finished_at = datetime.now()
@@ -719,12 +720,19 @@ class MCPClient:
         self,
         operation: Callable[[], Coroutine[Any, Any, _T]],
         timeout: int | None = None,
+        *,
+        idempotent: bool = True,
     ) -> _T:
         """Retry an operation with exponential backoff.
 
         Args:
             operation: Async operation to retry.
             timeout: Operation timeout in seconds.
+            idempotent: Whether the operation is safe to replay after a session
+                loss.  Discovery calls (``list_tools``, ``list_prompts``) are
+                idempotent; tool calls are not, because the MCP SDK can report
+                session loss from post-call validation even though the tool
+                already ran.
 
         Returns:
             Operation result.
@@ -751,9 +759,16 @@ class MCPClient:
                     raise
 
                 if _is_session_lost(e):
-                    # The MCP spec has the client start a new session after a 404, and
-                    # the request never ran, so it is sent once more on the new session.
+                    # The MCP spec has the client start a new session after a
+                    # 404.  For idempotent operations we reconnect and resend;
+                    # for tool calls we cannot, because the SDK can raise this
+                    # from post-call validation after the tool already ran.
                     await self._cleanup_on_error()
+                    if not idempotent:
+                        raise ConnectionError(
+                            f"MCP session lost: {e}. "
+                            "The tool may have run before the session dropped."
+                        ) from e
                     await self.connect()
                     try:
                         if timeout:

@@ -1,4 +1,9 @@
-"""MCPClient starts a new session when the server drops the old one (HTTP 404)."""
+"""MCPClient starts a new session when the server drops the old one (HTTP 404).
+
+Session-lost recovery is only safe for idempotent operations (discovery calls).
+For tool calls it cannot be used because the MCP SDK can report session loss
+from post-call validation even though the tool already ran.
+"""
 
 from typing import Any
 
@@ -54,30 +59,67 @@ def _call(client: MCPClient):
     return lambda: client.session.call_tool("echo", {"text": "hi"})
 
 
+# --- Idempotent operations (discovery) ---
+
+
 @pytest.mark.asyncio
-async def test_a_dropped_session_is_replaced_and_the_call_succeeds() -> None:
+async def test_idempotent_a_dropped_session_is_replaced_and_the_call_succeeds() -> None:
     dead, fresh = FakeSession(_session_terminated()), FakeSession("ok")
     client = _client(dead, [fresh])
 
-    assert await client._retry_operation(_call(client), timeout=5) == "ok"
+    result = await client._retry_operation(_call(client), timeout=5, idempotent=True)
+    assert result == "ok"
     assert (dead.calls, fresh.calls) == (1, 1)
     assert client.connected
 
 
 @pytest.mark.asyncio
-async def test_the_call_is_sent_once_more_even_with_a_single_attempt() -> None:
+async def test_idempotent_the_call_is_sent_once_more_even_with_a_single_attempt() -> None:
     client = _client(FakeSession(_session_terminated()), [FakeSession("ok")], max_retries=1)
 
-    assert await client._retry_operation(_call(client), timeout=5) == "ok"
+    result = await client._retry_operation(_call(client), timeout=5, idempotent=True)
+    assert result == "ok"
 
 
 @pytest.mark.asyncio
-async def test_a_second_dropped_session_fails_and_leaves_the_client_disconnected() -> None:
+async def test_idempotent_a_second_dropped_session_fails_and_leaves_the_client_disconnected() -> None:
     client = _client(FakeSession(_session_terminated()), [FakeSession(_session_terminated())])
 
     with pytest.raises(ConnectionError, match="lost again after reconnecting"):
-        await client._retry_operation(_call(client), timeout=5)
+        await client._retry_operation(_call(client), timeout=5, idempotent=True)
     assert not client.connected
+
+
+# --- Non-idempotent operations (tool calls) ---
+
+
+@pytest.mark.asyncio
+async def test_tool_call_session_lost_fails_without_retry() -> None:
+    """A tool call cannot be retried because the tool may have run."""
+    dead = FakeSession(_session_terminated())
+    client = _client(dead, [FakeSession("ok")])
+
+    with pytest.raises(ConnectionError, match="may have run"):
+        await client._retry_operation(_call(client), timeout=5, idempotent=False)
+    # Only the first call was made, no retry.
+    assert dead.calls == 1
+    # Client is disconnected after cleanup.
+    assert not client.connected
+
+
+@pytest.mark.asyncio
+async def test_tool_call_session_lost_cleans_up_session() -> None:
+    """The dead session is cleaned up even without retry."""
+    dead = FakeSession(_session_terminated())
+    client = _client(dead, [])
+
+    with pytest.raises(ConnectionError):
+        await client._retry_operation(_call(client), timeout=5, idempotent=False)
+    assert client._session is None
+    assert not client._initialized
+
+
+# --- Other errors (not session-lost) ---
 
 
 @pytest.mark.asyncio
