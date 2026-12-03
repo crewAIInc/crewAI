@@ -67,17 +67,7 @@ class TestCrewaiPlatformTools(unittest.TestCase):
                 ],
             }
         }
-        github_response = Mock()
-        github_response.raise_for_status.return_value = None
-        github_response.json.return_value = {
-            "actions": {"github": mock_response.json.return_value["actions"]["github"]}
-        }
-        slack_response = Mock()
-        slack_response.raise_for_status.return_value = None
-        slack_response.json.return_value = {
-            "actions": {"slack": mock_response.json.return_value["actions"]["slack"]}
-        }
-        mock_get.side_effect = [github_response, slack_response]
+        mock_get.return_value = mock_response
 
         tools = CrewaiPlatformTools(apps=["github", "slack"])
         assert tools is not None
@@ -92,8 +82,7 @@ class TestCrewaiPlatformTools(unittest.TestCase):
         assert tools[1].description == "Send a Slack message"
 
         assert [request.kwargs["params"] for request in mock_get.call_args_list] == [
-            {"apps": "github"},
-            {"apps": "slack"},
+            {"apps": "github,slack"},
         ]
 
     @patch.dict("os.environ", {"CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN": "test_token"})
@@ -345,17 +334,7 @@ class TestCrewaiPlatformTools(unittest.TestCase):
                 ],
             }
         }
-        github_response = Mock()
-        github_response.raise_for_status.return_value = None
-        github_response.json.return_value = {
-            "actions": {"github": response.json.return_value["actions"]["github"]}
-        }
-        slack_response = Mock()
-        slack_response.raise_for_status.return_value = None
-        slack_response.json.return_value = {
-            "actions": {"slack": response.json.return_value["actions"]["slack"]}
-        }
-        mock_get.side_effect = [github_response, slack_response]
+        mock_get.return_value = response
 
         tools = CrewaiPlatformTools(apps=["github", "slack"])
 
@@ -409,10 +388,11 @@ def test_every_app_amp_cannot_resolve_is_named_once(mock_get):
     import pytest
     from crewai_core.platform_apps import PlatformAppsUnavailableError
 
+    # AMP lists every requested app it cannot resolve, as requested.
     answers = {
-        "github": _amp_answer(200, {"actions": {"github": []}}),
-        "gmail": _amp_answer(422, {"missing": ["gmail"]}),
-        "gmail/send_email": _amp_answer(422, {"missing": ["gmail"]}),
+        "github,gmail,gmail/send_email": _amp_answer(
+            422, {"missing": ["gmail", "gmail/send_email"]}
+        ),
         "slack": _amp_answer(409, {"errors": [{"code": "conflict"}]}),
     }
 
@@ -426,4 +406,206 @@ def test_every_app_amp_cannot_resolve_is_named_once(mock_get):
     with pytest.raises(PlatformAppsUnavailableError) as raised:
         CrewaiPlatformTools(apps=["github", "gmail", "gmail/send_email", "slack@private"])
 
-    assert raised.value.missing_apps == ["gmail", "slack"]
+    assert raised.value.missing_apps == ["gmail", "gmail/send_email", "slack"]
+    assert mock_get.call_count == 2
+
+
+_CONNECTION = "550e8400-e29b-41d4-a716-446655440000"
+
+
+def _info(app, action, connection_id=None):
+    from crewai_tools.tools.crewai_platform_tools.integrations_client import ToolInfo
+
+    return ToolInfo(
+        app=app,
+        action=action,
+        connection_id=connection_id,
+        description=f"{app} {action}",
+        parameters={},
+    )
+
+
+class _RecordingClient:
+    """Answers get_actions from a function and records every call it gets."""
+
+    def __init__(self, answer, calls, on_call=None):
+        self._answer = answer
+        self._calls = calls
+        self._on_call = on_call
+
+    def get_actions(self, selectors):
+        self._calls.append(list(selectors))
+        if self._on_call is not None:
+            self._on_call()
+        return self._answer(selectors)
+
+    def execute_action(self, tool, arguments):
+        raise AssertionError("discovery must not execute actions")
+
+
+def _patch_clients(legacy, clipper):
+    """Route selectors to the fake for their client, as client_for_selector does."""
+    return patch(
+        "crewai_tools.tools.crewai_platform_tools.crewai_platform_tools.client_for_selector",
+        lambda selector: clipper if selector.connection_id is not None else legacy,
+    )
+
+
+def _no_actions(_selectors):
+    return []
+
+
+def test_builtin_selectors_are_listed_in_one_request():
+    from crewai_tools.tools.crewai_platform_tools.integrations_client import (
+        ApplicationSelector,
+    )
+
+    apps = ["github", "slack", "gmail/send_email", "notion", "linear/create_issue"]
+    legacy_calls: list = []
+    legacy = _RecordingClient(_no_actions, legacy_calls)
+
+    with _patch_clients(legacy, _RecordingClient(_no_actions, [])):
+        CrewaiPlatformTools(apps=apps)
+
+    assert legacy_calls == [[ApplicationSelector.from_string(app) for app in apps]]
+
+
+def test_connection_selectors_are_listed_concurrently_with_the_callers_token(
+    monkeypatch,
+):
+    import threading
+
+    from crewai.context import get_platform_integration_token, platform_context
+
+    # Without the context, the token reader falls back to this variable.
+    monkeypatch.delenv("CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN", raising=False)
+    apps = [f"github@{_CONNECTION}", "slack@private", "notion@private", "gmail@private"]
+    # Every request waits here until all of them are in flight, so the call
+    # completes only if they run at the same time.
+    in_flight = threading.Barrier(len(apps), timeout=5)
+    tokens: list = []
+
+    def request_started():
+        tokens.append(get_platform_integration_token())
+        in_flight.wait()
+
+    clipper_calls: list = []
+    clipper = _RecordingClient(_no_actions, clipper_calls, on_call=request_started)
+
+    with _patch_clients(_RecordingClient(_no_actions, []), clipper):
+        with platform_context("caller-token"):
+            CrewaiPlatformTools(apps=apps)
+
+    assert len(clipper_calls) == len(apps)
+    assert tokens == ["caller-token"] * len(apps)
+
+
+def test_tools_follow_the_order_of_the_selectors():
+    # AMP groups one request's actions by app in its own order, not the request's.
+    legacy = _RecordingClient(
+        lambda _selectors: [
+            _info("slack", "send_message"),
+            _info("gmail", "send_email"),
+            _info("gmail", "list_messages"),
+            _info("github", "create_issue"),
+        ],
+        [],
+    )
+    clipper = _RecordingClient(
+        lambda selectors: [
+            _info(selectors[0].app, "search", selectors[0].connection_id)
+        ],
+        [],
+    )
+
+    with _patch_clients(legacy, clipper):
+        tools = CrewaiPlatformTools(
+            apps=["notion@private", "github", "linear@private", "gmail", "slack"]
+        )
+
+    assert [tool.name for tool in tools] == [
+        "notion_search_private",
+        "github_create_issue",
+        "linear_search_private",
+        "gmail_send_email",
+        "gmail_list_messages",
+        "slack_send_message",
+    ]
+
+
+def test_actions_amp_files_under_another_app_name_are_kept():
+    legacy = _RecordingClient(
+        lambda _selectors: [_info("google_gmail", "send_email"), _info("slack", "post")],
+        [],
+    )
+
+    with _patch_clients(legacy, _RecordingClient(_no_actions, [])):
+        tools = CrewaiPlatformTools(apps=["gmail", "slack"])
+
+    assert [tool.name for tool in tools] == ["slack_post", "google_gmail_send_email"]
+
+
+def test_missing_apps_from_every_request_raise_one_error_naming_each_once():
+    import pytest
+    from crewai_core.platform_apps import PlatformAppsUnavailableError
+
+    def legacy_answer(_selectors):
+        raise PlatformAppsUnavailableError(["gmail", "gmail/send_email"])
+
+    def clipper_answer(selectors):
+        if selectors[0].app == "github":
+            return [_info("github", "search", selectors[0].connection_id)]
+        raise PlatformAppsUnavailableError([selectors[0].app])
+
+    legacy_calls: list = []
+    legacy = _RecordingClient(legacy_answer, legacy_calls)
+    clipper = _RecordingClient(clipper_answer, [])
+
+    with _patch_clients(legacy, clipper):
+        with pytest.raises(
+            PlatformAppsUnavailableError,
+            match=r"^CrewAI AMP could not resolve these apps: "
+            r"gmail, gmail/send_email, slack$",
+        ) as raised:
+            CrewaiPlatformTools(
+                apps=[
+                    "gmail",
+                    "slack@private",
+                    "gmail/send_email",
+                    f"github@{_CONNECTION}",
+                    f"slack@{_CONNECTION}",
+                ]
+            )
+
+    assert raised.value.missing_apps == ["gmail", "gmail/send_email", "slack"]
+    assert [[selector.app for selector in call] for call in legacy_calls] == [
+        ["gmail", "gmail"]
+    ]
+
+
+def test_an_error_other_than_missing_apps_is_raised_as_is():
+    import pytest
+    from crewai_core.platform_apps import PlatformAppsUnavailableError
+
+    def legacy_answer(_selectors):
+        raise PlatformAppsUnavailableError(["gmail"])
+
+    def clipper_answer(_selectors):
+        raise RuntimeError("clipper is down")
+
+    with _patch_clients(
+        _RecordingClient(legacy_answer, []), _RecordingClient(clipper_answer, [])
+    ):
+        with pytest.raises(RuntimeError, match="^clipper is down$"):
+            CrewaiPlatformTools(apps=["gmail", "slack@private"])
+
+
+def test_no_selectors_send_no_request():
+    calls: list = []
+
+    with _patch_clients(
+        _RecordingClient(_no_actions, calls), _RecordingClient(_no_actions, calls)
+    ):
+        assert CrewaiPlatformTools(apps=[]) == []
+
+    assert calls == []

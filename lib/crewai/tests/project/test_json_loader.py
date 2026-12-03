@@ -534,16 +534,12 @@ class TestResolveTools:
     ):
         from crewai.project.json_loader import _resolve_tools
 
-        github_tools = [object()]
-        linear_tools = [object(), object()]
+        platform_tools = [object(), object(), object()]
         calls: list[list[str]] = []
 
         def build_platform_tools(apps: list[str]):
             calls.append(apps)
-            return {
-                "github": github_tools,
-                "linear": linear_tools,
-            }[apps[0]]
+            return platform_tools
 
         monkeypatch.setattr(
             "crewai_tools.CrewaiPlatformTools", build_platform_tools
@@ -551,8 +547,115 @@ class TestResolveTools:
 
         tools = _resolve_tools(["platform:github", "platform:linear"])
 
-        assert tools == github_tools + linear_tools
-        assert calls == [["github"], ["linear"]]
+        assert tools == platform_tools
+        assert calls == [["github", "linear"]]
+
+    def test_all_platform_tool_refs_resolve_in_one_call_where_the_first_was(
+        self, monkeypatch
+    ):
+        from crewai.project.json_loader import _resolve_tools
+        from crewai.tools.base_tool import BaseTool
+
+        platform_tools = [object(), object()]
+        calls: list[list[str]] = []
+
+        def build_platform_tools(apps: list[str]):
+            calls.append(apps)
+            return platform_tools
+
+        monkeypatch.setattr(
+            "crewai_tools.CrewaiPlatformTools", build_platform_tools
+        )
+
+        tools = _resolve_tools(
+            [
+                "crewai_tools:SerperDevTool",
+                "platform:github",
+                "platform:gmail/send_email",
+                "crewai_tools:ScrapeWebsiteTool",
+                "platform:linear@private",
+            ]
+        )
+
+        assert calls == [["github", "gmail/send_email", "linear@private"]]
+        assert tools[1:3] == platform_tools
+        assert [type(tool).__name__ for tool in tools if isinstance(tool, BaseTool)] == [
+            "SerperDevTool",
+            "ScrapeWebsiteTool",
+        ]
+
+    def test_unresolvable_apps_name_only_their_platform_refs(self, monkeypatch):
+        from crewai_core.platform_apps import PlatformAppsUnavailableError
+
+        from crewai.project.json_loader import JSONProjectError, _resolve_tools
+
+        def unavailable(apps: list[str]):
+            # The actions endpoint echoes selectors; Clipper names the app.
+            raise PlatformAppsUnavailableError(["gmail/send_email", "linear"])
+
+        monkeypatch.setattr("crewai_tools.CrewaiPlatformTools", unavailable)
+
+        with pytest.raises(
+            JSONProjectError,
+            match=r"^Failed to initialize platform tools "
+            r"'platform:gmail/send_email', 'platform:linear@private': "
+            r"CrewAI AMP could not resolve these apps: gmail/send_email, linear$",
+        ):
+            _resolve_tools(
+                [
+                    "platform:github",
+                    "platform:gmail/send_email",
+                    "platform:linear@private",
+                ]
+            )
+
+    def test_apps_amp_names_differently_name_every_platform_ref(self, monkeypatch):
+        from crewai_core.platform_apps import PlatformAppsUnavailableError
+
+        from crewai.project.json_loader import JSONProjectError, _resolve_tools
+
+        def unavailable(apps: list[str]):
+            raise PlatformAppsUnavailableError(["google_gmail"])
+
+        monkeypatch.setattr("crewai_tools.CrewaiPlatformTools", unavailable)
+
+        with pytest.raises(
+            JSONProjectError,
+            match=r"^Failed to initialize platform tools 'platform:gmail', "
+            r"'platform:slack': CrewAI AMP could not resolve these apps: "
+            r"google_gmail$",
+        ):
+            _resolve_tools(["platform:gmail", "platform:slack"])
+
+    def test_other_platform_errors_name_every_platform_ref(self, monkeypatch):
+        from crewai.project.json_loader import JSONProjectError, _resolve_tools
+
+        def fail_platform_tool_discovery(apps: list[str]):
+            raise RuntimeError("discovery unavailable")
+
+        monkeypatch.setattr(
+            "crewai_tools.CrewaiPlatformTools", fail_platform_tool_discovery
+        )
+
+        with pytest.raises(
+            JSONProjectError,
+            match=r"^Failed to initialize platform tools 'platform:github', "
+            r"'platform:linear': discovery unavailable$",
+        ):
+            _resolve_tools(["platform:github", "platform:linear"])
+
+    def test_empty_platform_ref_fails_before_any_platform_call(self, monkeypatch):
+        from crewai.project.json_loader import JSONProjectError, _resolve_tools
+
+        calls: list[list[str]] = []
+        monkeypatch.setattr(
+            "crewai_tools.CrewaiPlatformTools", lambda apps: calls.append(apps)
+        )
+
+        with pytest.raises(JSONProjectError, match="platform:<application>"):
+            _resolve_tools(["platform:github", "platform:"])
+
+        assert calls == []
 
     def test_empty_platform_tool_ref_raises_with_guidance(self):
         from crewai.project.json_loader import JSONProjectError, _resolve_tools
@@ -572,7 +675,11 @@ class TestResolveTools:
             "crewai_tools.CrewaiPlatformTools", fail_platform_tool_discovery
         )
 
-        with pytest.raises(JSONProjectError, match="discovery unavailable"):
+        with pytest.raises(
+            JSONProjectError,
+            match=r"^Failed to initialize platform tool 'platform:github': "
+            r"discovery unavailable$",
+        ):
             _resolve_tools(["platform:github"])
 
     def test_import_ref_tool_resolves(self, tmp_path, monkeypatch):
