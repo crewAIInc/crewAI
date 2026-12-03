@@ -1,9 +1,11 @@
 """Tests for HTTP transport authentication error handling."""
 
 import asyncio
+import contextlib
 import sys
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import anyio
 import httpx
 import pytest
 
@@ -158,9 +160,32 @@ async def test_http_transport_disconnect_propagates_cancellation_without_http_st
 
 
 @pytest.mark.asyncio
+async def test_http_transport_opens_the_sdk_context_in_the_calling_task():
+    """The SDK's context holds an anyio task group, which only its entering task may exit."""
+    entered_in = []
+
+    @contextlib.asynccontextmanager
+    async def sdk_context(*args, **kwargs):
+        entered_in.append(asyncio.current_task())
+        async with anyio.create_task_group():
+            yield MagicMock(), MagicMock(), None
+
+    transport = HTTPTransport(url="https://mcp.example.com/mcp")
+    with patch("mcp.client.streamable_http.streamablehttp_client", sdk_context):
+        await transport.connect()
+        await transport.disconnect()
+
+    assert entered_in == [asyncio.current_task()]
+
+
+@pytest.mark.asyncio
 async def test_http_transport_connect_timeout_recovers_auth_on_exit():
+    async def never_ready():
+        await asyncio.Event().wait()
+
     transport = HTTPTransport(url="https://mcp.example.com/mcp")
     mock_context = MagicMock()
+    mock_context.__aenter__ = AsyncMock(side_effect=never_ready)
     mock_context.__aexit__ = AsyncMock(side_effect=_http_status_error(401))
 
     with (
@@ -168,10 +193,7 @@ async def test_http_transport_connect_timeout_recovers_auth_on_exit():
             "mcp.client.streamable_http.streamablehttp_client",
             return_value=mock_context,
         ),
-        patch(
-            "crewai.mcp.transports.http.asyncio.wait_for",
-            side_effect=asyncio.TimeoutError(),
-        ),
+        patch("crewai.mcp.transports.http.CONNECT_TIMEOUT_SECONDS", 0.05),
     ):
         with pytest.raises(MCPAuthenticationError) as exc_info:
             await transport.connect()
