@@ -488,14 +488,8 @@ def test_concurrent_requests_send_the_callers_token_in_their_headers(monkeypatch
 
     from crewai import context
 
-    # The deployed runtime keeps each run's token in crewai.context and has the
-    # clients read it from there; install that reader on the real HTTP path.
-    monkeypatch.setattr(
-        "crewai_tools.tools.crewai_platform_tools.integrations_client"
-        ".get_platform_integration_token",
-        context.get_platform_integration_token,
-    )
     monkeypatch.delenv("CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("CREWAI_PLATFORM_INTEGRATION_TOKEN", raising=False)
     apps = ["github", "slack@private", "notion@private", f"gmail@{_CONNECTION}"]
     # Every request waits here until all of them are in flight, so the call
     # completes only if they run at the same time.
