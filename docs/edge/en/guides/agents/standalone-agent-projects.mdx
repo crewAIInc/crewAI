@@ -262,7 +262,7 @@ POST /chat/<session_id>/message
 Authorization: Bearer <deployment-token>
 Content-Type: application/json
 
-{"message": "Remember that my project is Cedar Finch.", "stream": false}
+{"message": "Remember that my project is Cedar Finch."}
 ```
 
 ```http
@@ -270,11 +270,49 @@ GET /chat/<session_id>/history
 Authorization: Bearer <deployment-token>
 ```
 
-Each message returns a distinct `kickoff_id`; poll `/status/<kickoff_id>` until the turn completes before sending another message. The session retains user/assistant history and passes it to a fresh Agent each turn. Its transcript contains the public answer, while execution results retain structured Agent output and usage. Session lifetime and persistence depend on the deployed runtime's storage configuration. Separate sessions have separate histories.
+Each message returns its turn's `kickoff_id`. A session runs one turn at a time: while a turn runs or waits for an answer, another message gets `409` with `"code": "session_busy"`. The session retains user/assistant history and passes it to a fresh Agent each turn. Its transcript contains the public answer, while execution results retain structured Agent output and usage. Session lifetime and persistence depend on the deployed runtime's storage configuration. Separate sessions have separate histories.
 
 `POST /kickoff` remains available for independent executions. Local `crewai run` opens chat, while `crewai run --inputs` remains a single kickoff. The scaffold enables the conversational flag in the Agent definition; you do not need to write a Flow or `main.py`.
 
-This preview has been exercised with a native API and Celery worker. Token streaming, restore/checkpoint support, first-class Agent provisioning, and production container/release compatibility remain outside its verified scope.
+This preview has been exercised with a native API and Celery worker. Restore/checkpoint support, first-class Agent provisioning, and production container/release compatibility remain outside its verified scope.
+
+### Follow a turn
+
+Read the running turn as server-sent events:
+
+```http
+GET /chat/<session_id>/stream/events
+Authorization: Bearer <deployment-token>
+```
+
+Each event's `data` is a JSON frame with `type`, `kickoff_id`, `session_id`, `timestamp`, `stream_id` and `data`. `token` frames carry the answer as it is written, unless the message set `"stream": false`. The stream ends with `turn_completed`, whose `data.result` is the answer and `data.state` the agent's [state](#agent-state) when it has one, or with `turn_failed`, whose `data.error` or `data.reason` says why. `?events=token,turn_completed` sends only those frame types, and `?last_event_id=<stream_id>` picks up after a frame you already have. Connect right after sending the message: once the turn has ended, the route answers `409`, and `GET /status/<kickoff_id>` has the result.
+
+In AMP, every turn of a session carries the same conversation id (`gen_ai.conversation.id`) in its trace, so a conversation's turns are grouped together.
+
+### Answer a tool approval
+
+When the turn reaches a call to one of the agent's `tools_requiring_approval` (see [Tool approval](#tool-approval)), it pauses and the stream sends a `turn_paused` frame. Its `data` holds `review_id`, the `message` to show, `output` (the call, as JSON text: `{"tool": ..., "arguments": ...}`), the `emit` options (`approve` and `reject`), `confirmation: true`, and the agent's `state` if it has one. The stream stays open. Answer with:
+
+```http
+POST /chat/<session_id>/review
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{"review_id": "<review_id>", "answer": "approve"}
+```
+
+It returns `204`, and the rest of the turn arrives on the same stream. Any answer but `approve` declines the call and passes the user's words to the agent. The first answer wins; `409` means the turn isn't paused on that review. A tool confirmation is answered only in the chat, here or over [AG-UI](/edge/en/guides/frontend/ag-ui-on-amp); it never reaches AMP.
+
+A conversational Flow's `@human_feedback(..., answer_in_chat=True)` steps pause the same way, without `confirmation`, and this route sends the answer to AMP. With an AMP user's token, AMP records them as the person who answered, and refuses the answer with `403` (the review stays open) if they may not answer that review. With the deployment token, AMP records no one.
+
+### Stop a turn
+
+```http
+POST /stop/<kickoff_id>
+Authorization: Bearer <deployment-token>
+```
+
+This stops the running turn. Its stream ends with `turn_failed` and `data.reason` set to `"stopped"`, and the session takes the next message right away.
 
 ## Agent state
 
