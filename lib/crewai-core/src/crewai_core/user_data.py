@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 from typing import Any, cast
 
+from crewai_core.eval_handshake import run_awaited_by_evaluation
 from crewai_core.lock_store import lock as store_lock
 from crewai_core.paths import account_data_dir, db_storage_path
 
@@ -108,13 +109,17 @@ def is_tracing_enabled() -> bool:
 
     Mirrors the runtime gate (``crewai.events.listeners.tracing.utils.
     should_enable_tracing``): ``CREWAI_TRACING_ENABLED=false`` (or ``0``)
-    always deactivates and ``true`` (or ``1``) always activates; otherwise
-    recorded consent activates; otherwise off. Used by ``crewai traces status``
-    so the displayed state matches what crews and flows actually do.
+    always deactivates; a run ``crewai eval`` started is traced because its
+    grade is read off the trace; ``true`` (or ``1``) always activates;
+    otherwise recorded consent activates; otherwise off. Used by ``crewai
+    traces status`` so the displayed state matches what crews and flows
+    actually do.
     """
     env_value = os.getenv("CREWAI_TRACING_ENABLED", "").lower()
     if env_value in ("false", "0"):
         return False
+    if run_awaited_by_evaluation():
+        return True
     if env_value in ("true", "1"):
         return True
     if has_user_declined_tracing():
