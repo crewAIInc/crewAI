@@ -398,6 +398,8 @@ from crewai.tools import current_state
 class Signer(httpx.Auth):
     def auth_flow(self, request):
         user = current_state()
+        if not user.user_id:
+            raise PermissionError("No user in this conversation's state")
         claims = {"sub": user.user_id, "groups": user.groups, "exp": int(time.time()) + 60}
         token = jwt.encode(claims, os.environ["SYSTEMS_MCP_SECRET"], algorithm="HS256")
         request.headers["Authorization"] = f"Bearer {token}"
@@ -414,6 +416,7 @@ systems = Signer()
 
 - الحالة ليست مكاناً للأسرار: فهي تُحفظ وتُتتبَّع وتُعاد إلى المستدعين. يبقى سر التوقيع في متغير بيئة، ولا تحمل الحالة إلا هوية المستخدم.
 - الحقول التي يقرؤها الموقِّع، مثل هوية المستخدم ومجموعاته، يجب أن تكون حقولاً مخفية أو للقراءة فقط يضبطها خادمك: `Agent(..., agent_hidden_state=["user_id", "groups"])`. وإلا فقد يقنع المستخدم الـ Agent بإعادة كتابتها، فيتلقى الخادم رمزاً لمستخدم آخر أو بمجموعات إضافية.
+- ارفض التوقيع عندما يكون المستخدم غائباً، كما يفعل المثال، بدلاً من التوقيع لمستخدم افتراضي: عندها يفشل الدور الذي لا تحمل حالته مستخدماً بدلاً من أن يصل إلى الخادم بصلاحيات شخص آخر.
 - الخادم الذي له `auth` لا يستخدم أبداً التخزين المؤقت لقائمة الأدوات، حتى مع `cache_tools_list=True`. فهذا التخزين المؤقت مفتاحه عنوان URL الخادم وحده، فسيقدّم قائمة أدوات مستخدم إلى المستخدم التالي.
 - تُستبعد `auth` عند تسلسل الإعداد أو الـ Agent الخاص به، فلا تُكتب أبداً في تفريغ أو نقطة حفظ. وهي متاحة في `MCPServerHTTP` فقط، وليس في خوادم SSE أو stdio.
 
