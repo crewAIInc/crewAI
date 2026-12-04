@@ -30,6 +30,8 @@ class ArxivPaperTool(BaseTool):
     SUMMARY_TRUNCATE_LENGTH: ClassVar[int] = 300
     ATOM_NAMESPACE: ClassVar[str] = "{http://www.w3.org/2005/Atom}"
     REQUEST_TIMEOUT: ClassVar[int] = 10
+    # Most filesystems cap a filename at 255 bytes; leave room for ".pdf".
+    MAX_FILENAME_STEM_BYTES: ClassVar[int] = 200
     name: str = "Arxiv Paper Fetcher and Downloader"
     description: str = "Fetches metadata from Arxiv based on a search query and optionally downloads PDFs."
     args_schema: type[BaseModel] = ArxivToolInput
@@ -62,7 +64,7 @@ class ArxivPaperTool(BaseTool):
                             filename_base = safe_title or paper["arxiv_id"]
                         else:
                             filename_base = paper["arxiv_id"]
-                        filename = f"{filename_base[:500]}.pdf"
+                        filename = f"{self._truncate_filename_stem(filename_base)}.pdf"
                         save_path = Path(save_dir) / filename
 
                         self.download_pdf(paper["pdf_url"], save_path)  # type: ignore[arg-type]
@@ -156,6 +158,12 @@ class ArxivPaperTool(BaseTool):
             f"PDF: {paper['pdf_url'] or 'N/A'}\n"
             f"Summary: {summary}"
         )
+
+    @classmethod
+    def _truncate_filename_stem(cls, stem: str) -> str:
+        """Cut a filename stem to the byte limit without splitting a character."""
+        encoded = stem.encode("utf-8")[: cls.MAX_FILENAME_STEM_BYTES]
+        return encoded.decode("utf-8", errors="ignore").rstrip()
 
     @staticmethod
     def _validate_save_path(path: str) -> Path:
