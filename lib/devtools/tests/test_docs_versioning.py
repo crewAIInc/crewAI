@@ -230,6 +230,16 @@ class TestFreeze:
         assert result.docsjson_entries_inserted == 0
         assert (docs / "docs.json").read_text() == before
 
+    def test_completes_a_snapshot_directory_left_empty(self, tmp_path: Path) -> None:
+        """An interrupted earlier freeze can leave the version dir without content."""
+        docs = _build_docs_root(tmp_path)
+        (docs / "v1.15.0" / "en").mkdir(parents=True)
+
+        result = freeze("1.15.0", docs)
+
+        assert result.files_copied > 0
+        assert (docs / "v1.15.0" / "en" / "introduction.mdx").is_file()
+
     def test_rejects_invalid_version_string(self, tmp_path: Path) -> None:
         docs = _build_docs_root(tmp_path)
 
