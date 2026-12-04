@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 import contextvars
+from dataclasses import dataclass
 import random
 import time
 from typing import Any, Final, TypeVar, cast
@@ -37,9 +39,34 @@ _LLM_RATE_LIMIT_INITIAL_DELAY_SECONDS: Final = 1.0
 _LLM_RATE_LIMIT_MAX_DELAY_SECONDS: Final = 8.0
 _LLM_RATE_LIMIT_JITTER_RATIO: Final = 0.2
 _T = TypeVar("_T")
-_active_llm_rate_limit_retry: contextvars.ContextVar[bool] = contextvars.ContextVar(
-    "_active_llm_rate_limit_retry", default=False
+
+
+@dataclass(slots=True)
+class _RateLimitRetryScope:
+    active: bool = True
+
+
+_active_llm_rate_limit_retry: contextvars.ContextVar[_RateLimitRetryScope | None] = (
+    contextvars.ContextVar("_active_llm_rate_limit_retry", default=None)
 )
+
+
+@contextmanager
+def _rate_limit_retry_scope() -> Iterator[bool]:
+    """Yield whether this call owns the retry loop."""
+    current = _active_llm_rate_limit_retry.get()
+    if current is not None and current.active:
+        yield False
+        return
+
+    scope = _RateLimitRetryScope()
+    token = _active_llm_rate_limit_retry.set(scope)
+    try:
+        yield True
+    finally:
+        # Copied contexts keep the scope even after this context is reset.
+        scope.active = False
+        _active_llm_rate_limit_retry.reset(token)
 
 
 class _ThrottlingErrorClassifier:
@@ -135,11 +162,10 @@ def run_with_rate_limit_retry(
         except Exception as error:
             return False, None, error
 
-    if _active_llm_rate_limit_retry.get():
-        return operation()
+    with _rate_limit_retry_scope() as owns_retry:
+        if not owns_retry:
+            return operation()
 
-    token = _active_llm_rate_limit_retry.set(True)
-    try:
         for attempt_number in range(1, _LLM_RATE_LIMIT_MAX_ATTEMPTS + 1):
             succeeded, result, error = attempt()
             if succeeded:
@@ -157,8 +183,6 @@ def run_with_rate_limit_retry(
                     retry_after_seconds=_retry_after_seconds(error),
                 )
             )
-    finally:
-        _active_llm_rate_limit_retry.reset(token)
 
     raise RuntimeError("rate-limit retry loop completed without a result")
 
@@ -177,11 +201,10 @@ async def arun_with_rate_limit_retry(
         except Exception as error:
             return False, None, error
 
-    if _active_llm_rate_limit_retry.get():
-        return await operation()
+    with _rate_limit_retry_scope() as owns_retry:
+        if not owns_retry:
+            return await operation()
 
-    token = _active_llm_rate_limit_retry.set(True)
-    try:
         for attempt_number in range(1, _LLM_RATE_LIMIT_MAX_ATTEMPTS + 1):
             succeeded, result, error = await attempt()
             if succeeded:
@@ -199,8 +222,6 @@ async def arun_with_rate_limit_retry(
                     retry_after_seconds=_retry_after_seconds(error),
                 )
             )
-    finally:
-        _active_llm_rate_limit_retry.reset(token)
 
     raise RuntimeError("rate-limit retry loop completed without a result")
 
