@@ -175,13 +175,20 @@ class RAG(Adapter):
             except Exception as e:
                 logger.error(f"Failed to add documents to ChromaDB: {e}")
 
-    def query(self, question: str, where: dict[str, Any] | None = None) -> str:  # type: ignore
+    def query(  # type: ignore[override]
+        self,
+        question: str,
+        where: dict[str, Any] | None = None,
+        *,
+        similarity_threshold: float | None = None,
+        limit: int | None = None,
+    ) -> str:
         try:
             question_embedding = self._embedding_service.embed_text(question)
 
             results = self._collection.query(
                 query_embeddings=[question_embedding],
-                n_results=self.top_k,
+                n_results=self.top_k if limit is None else limit,
                 where=where,
                 include=["documents", "metadatas", "distances"],
             )
@@ -205,11 +212,13 @@ class RAG(Adapter):
                 score = (
                     1 - distance if distance is not None else 0
                 )  # Convert distance to similarity
+                if similarity_threshold is not None and score < similarity_threshold:
+                    continue
                 formatted_results.append(
                     f"[Source: {source}, Relevance: {score:.3f}]\n{doc}"
                 )
 
-            return "\n\n".join(formatted_results)
+            return "\n\n".join(formatted_results) or "No relevant content found."
         except Exception as e:
             logger.error(f"Query failed: {e}")
             return f"Error querying knowledge base: {e}"
