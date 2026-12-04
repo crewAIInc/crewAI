@@ -11,7 +11,7 @@ import uuid
 
 import aiosqlite
 
-from crewai.state.provider.core import BaseProvider
+from crewai.state.provider.core import BaseProvider, _validate_checkpoint_id
 
 
 _CREATE_TABLE = """
@@ -75,6 +75,8 @@ class SqliteProvider(BaseProvider):
         Returns:
             A location string in the format ``"db_path#checkpoint_id"``.
         """
+        if parent_id is not None:
+            _validate_checkpoint_id(parent_id)
         checkpoint_id, ts = _make_id()
         Path(location).parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(location)) as conn, conn:
@@ -103,6 +105,8 @@ class SqliteProvider(BaseProvider):
         Returns:
             A location string in the format ``"db_path#checkpoint_id"``.
         """
+        if parent_id is not None:
+            _validate_checkpoint_id(parent_id)
         checkpoint_id, ts = _make_id()
         Path(location).parent.mkdir(parents=True, exist_ok=True)
         async with aiosqlite.connect(location) as db:
@@ -112,17 +116,45 @@ class SqliteProvider(BaseProvider):
             await db.commit()
         return f"{location}#{checkpoint_id}"
 
-    def prune(self, location: str, max_keep: int, *, branch: str = "main") -> int:
+    def prune(
+        self,
+        location: str,
+        max_keep: int,
+        *,
+        branch: str = "main",
+        ids: list[str] | set[str] | None = None,
+    ) -> int:
         """Remove oldest checkpoint rows beyond *max_keep* on a branch."""
+        if ids is not None and not ids:
+            return 0
+
         with closing(sqlite3.connect(location)) as conn, conn:
-            cursor = conn.execute(_PRUNE, (branch, branch, max_keep))
+            if ids is None:
+                cursor = conn.execute(_PRUNE, (branch, branch, max_keep))
+            else:
+                id_list = list(ids)
+                placeholders = ",".join("?" for _ in id_list)
+                if max_keep == 0:
+                    query = f"DELETE FROM checkpoints WHERE branch = ? AND id IN ({placeholders})"  # noqa: S608
+                    cursor = conn.execute(query, (branch, *id_list))
+                else:
+                    query = f"""
+                    DELETE FROM checkpoints WHERE branch = ? AND id IN ({placeholders}) AND rowid NOT IN (
+                        SELECT rowid FROM checkpoints WHERE branch = ? AND id IN ({placeholders}) ORDER BY rowid DESC LIMIT ?
+                    )
+                    """  # noqa: S608
+                    cursor = conn.execute(
+                        query, (branch, *id_list, branch, *id_list, max_keep)
+                    )
             removed: int = cursor.rowcount
             conn.commit()
         return max(removed, 0)
 
     def extract_id(self, location: str) -> str:
         """Extract the checkpoint ID from a ``db_path#id`` string."""
-        return location.rsplit("#", 1)[1]
+        if "#" not in location:
+            raise ValueError(f"Invalid SQLite checkpoint location: {location!r}")
+        return _validate_checkpoint_id(location.rsplit("#", 1)[1])
 
     def from_checkpoint(self, location: str) -> str:
         """Read a checkpoint from the SQLite database.
@@ -134,9 +166,12 @@ class SqliteProvider(BaseProvider):
             The raw JSON string.
 
         Raises:
-            ValueError: If the checkpoint ID is not found.
+            ValueError: If the checkpoint ID is invalid or not found.
         """
+        if "#" not in location:
+            raise ValueError(f"Invalid SQLite checkpoint location: {location!r}")
         db_path, checkpoint_id = location.rsplit("#", 1)
+        _validate_checkpoint_id(checkpoint_id)
         with closing(sqlite3.connect(db_path)) as conn, conn:
             row = conn.execute(_SELECT, (checkpoint_id,)).fetchone()
             if row is None:
@@ -154,9 +189,12 @@ class SqliteProvider(BaseProvider):
             The raw JSON string.
 
         Raises:
-            ValueError: If the checkpoint ID is not found.
+            ValueError: If the checkpoint ID is invalid or not found.
         """
+        if "#" not in location:
+            raise ValueError(f"Invalid SQLite checkpoint location: {location!r}")
         db_path, checkpoint_id = location.rsplit("#", 1)
+        _validate_checkpoint_id(checkpoint_id)
         async with aiosqlite.connect(db_path) as db:
             cursor = await db.execute(_SELECT, (checkpoint_id,))
             row = await cursor.fetchone()

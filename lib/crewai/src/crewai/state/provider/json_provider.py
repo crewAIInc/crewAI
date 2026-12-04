@@ -13,7 +13,7 @@ import uuid
 import aiofiles
 import aiofiles.os
 
-from crewai.state.provider.core import BaseProvider
+from crewai.state.provider.core import BaseProvider, _validate_checkpoint_id
 
 
 logger = logging.getLogger(__name__)
@@ -95,12 +95,24 @@ class JsonProvider(BaseProvider):
             await f.write(data)
         return str(file_path)
 
-    def prune(self, location: str, max_keep: int, *, branch: str = "main") -> int:
+    def prune(
+        self,
+        location: str,
+        max_keep: int,
+        *,
+        branch: str = "main",
+        ids: list[str] | set[str] | None = None,
+    ) -> int:
         """Remove oldest checkpoint files beyond *max_keep* on a branch."""
         _safe_branch(location, branch)
         branch_dir = os.path.join(location, branch)
         pattern = os.path.join(glob.escape(branch_dir), "*.json")
-        files = sorted(glob.glob(pattern), key=os.path.getmtime)
+        all_files = sorted(glob.glob(pattern), key=os.path.getmtime)
+        if ids is not None:
+            id_set = set(ids)
+            files = [f for f in all_files if self.extract_id(f) in id_set]
+        else:
+            files = all_files
         removed = 0
         for path in files if max_keep == 0 else files[:-max_keep]:
             try:
@@ -118,7 +130,8 @@ class JsonProvider(BaseProvider):
         """
         stem = Path(location).stem
         idx = stem.find("_p-")
-        return stem[:idx] if idx != -1 else stem
+        raw_id = stem[:idx] if idx != -1 else stem
+        return _validate_checkpoint_id(raw_id)
 
     def from_checkpoint(self, location: str) -> str:
         """Read a JSON checkpoint file.
@@ -162,6 +175,8 @@ def _build_path(
     _safe_branch(directory, branch)
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
     short_uuid = uuid.uuid4().hex[:8]
-    parent_suffix = parent_id or "none"
+    parent_suffix = (
+        _validate_checkpoint_id(parent_id) if parent_id is not None else "none"
+    )
     filename = f"{ts}_{short_uuid}_p-{parent_suffix}.json"
     return Path(directory) / branch / filename
