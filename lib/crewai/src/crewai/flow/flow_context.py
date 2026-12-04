@@ -15,6 +15,10 @@ current_flow_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "flow_id", default=None
 )
 
+current_flow_usage_scopes: contextvars.ContextVar[tuple[str, ...]] = (
+    contextvars.ContextVar("flow_usage_scopes", default=())
+)
+
 current_flow_defer_trace_finalization: contextvars.ContextVar[bool] = (
     contextvars.ContextVar("flow_defer_trace_finalization", default=False)
 )
