@@ -74,7 +74,12 @@ class _ThrottlingErrorClassifier:
         while current is not None and id(current) not in seen:
             seen.add(id(current))
             yield current
-            current = current.__cause__ or current.__context__
+            if current.__cause__ is not None:
+                current = current.__cause__
+            elif current.__suppress_context__:
+                break
+            else:
+                current = current.__context__
 
     @staticmethod
     def error_code(error: BaseException) -> str:
