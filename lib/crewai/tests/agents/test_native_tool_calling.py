@@ -325,7 +325,7 @@ class TestOpenAINativeToolCalling:
     def test_openai_parallel_native_tool_calling_tool_hook_parity_crew(
         self, parallel_tools: list[BaseTool]
     ) -> None:
-        hook_calls: dict[str, list[dict[str, str]]] = {"before": [], "after": []}
+        hook_calls: dict[str, list[dict[str, str | None]]] = {"before": [], "after": []}
 
         def before_hook(context: ToolCallHookContext) -> bool | None:
             if context.tool_name.startswith("parallel_local_search_"):
@@ -333,6 +333,7 @@ class TestOpenAINativeToolCalling:
                     {
                         "tool_name": context.tool_name,
                         "query": str(context.tool_input.get("query", "")),
+                        "tool_call_id": context.tool_call_id,
                     }
                 )
             return None
@@ -343,6 +344,7 @@ class TestOpenAINativeToolCalling:
                     {
                         "tool_name": context.tool_name,
                         "query": str(context.tool_input.get("query", "")),
+                        "tool_call_id": context.tool_call_id,
                     }
                 )
             return None
@@ -377,6 +379,11 @@ class TestOpenAINativeToolCalling:
             assert Counter(before_names) == Counter(after_names)
             assert all(call["query"] for call in hook_calls["before"])
             assert all(call["query"] for call in hook_calls["after"])
+            before_ids = [call["tool_call_id"] for call in hook_calls["before"]]
+            after_ids = [call["tool_call_id"] for call in hook_calls["after"]]
+            assert all(before_ids)
+            assert len(set(before_ids)) == len(before_ids)
+            assert Counter(before_ids) == Counter(after_ids)
         finally:
             from crewai.hooks import (
                 unregister_after_tool_call_hook,
@@ -391,7 +398,7 @@ class TestOpenAINativeToolCalling:
     def test_openai_parallel_native_tool_calling_tool_hook_parity_agent_kickoff(
         self, parallel_tools: list[BaseTool]
     ) -> None:
-        hook_calls: dict[str, list[dict[str, str]]] = {"before": [], "after": []}
+        hook_calls: dict[str, list[dict[str, str | None]]] = {"before": [], "after": []}
 
         def before_hook(context: ToolCallHookContext) -> bool | None:
             if context.tool_name.startswith("parallel_local_search_"):
@@ -399,6 +406,7 @@ class TestOpenAINativeToolCalling:
                     {
                         "tool_name": context.tool_name,
                         "query": str(context.tool_input.get("query", "")),
+                        "tool_call_id": context.tool_call_id,
                     }
                 )
             return None
@@ -409,6 +417,7 @@ class TestOpenAINativeToolCalling:
                     {
                         "tool_name": context.tool_name,
                         "query": str(context.tool_input.get("query", "")),
+                        "tool_call_id": context.tool_call_id,
                     }
                 )
             return None
@@ -437,6 +446,11 @@ class TestOpenAINativeToolCalling:
             assert Counter(before_names) == Counter(after_names)
             assert all(call["query"] for call in hook_calls["before"])
             assert all(call["query"] for call in hook_calls["after"])
+            before_ids = [call["tool_call_id"] for call in hook_calls["before"]]
+            after_ids = [call["tool_call_id"] for call in hook_calls["after"]]
+            assert all(before_ids)
+            assert len(set(before_ids)) == len(before_ids)
+            assert Counter(before_ids) == Counter(after_ids)
         finally:
             from crewai.hooks import (
                 unregister_after_tool_call_hook,
