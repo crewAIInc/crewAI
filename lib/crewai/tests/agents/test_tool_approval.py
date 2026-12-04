@@ -5,6 +5,7 @@ from copy import deepcopy
 from datetime import date
 from enum import Enum
 import json
+import sqlite3
 from typing import Any
 from uuid import UUID
 
@@ -250,6 +251,44 @@ def test_the_resumed_turn_saves_only_the_users_message_and_the_reply(db):
     assert [(m.role, m.content) for m in resumed.state.messages] == [
         ("user", "Log my meeting with Acme"),
         ("assistant", "Logged your Acme meeting."),
+    ]
+
+
+def saves(db: SQLiteFlowPersistence, session_id: str = "s1") -> list[str]:
+    """The steps a session's state was saved after, oldest first."""
+    with sqlite3.connect(db.db_path) as conn:
+        rows = conn.execute(
+            "SELECT method_name FROM flow_states WHERE flow_uuid = ? ORDER BY id",
+            (session_id,),
+        ).fetchall()
+    return [name for (name,) in rows]
+
+
+def test_a_turn_saves_the_state_once_after_the_agent_answers(db):
+    _, llm, agent = paused_on_a_logged_meeting()
+    llm.responses = ["Hello!"]
+
+    approval_flow(agent, db).handle_turn("Hi", session_id="s1")
+
+    # Each save is a store write and a lock; the router and the step that only
+    # returns the result change nothing.
+    assert saves(db) == ["converse_turn"]
+
+
+def test_a_paused_and_approved_turn_saves_the_pause_and_then_the_reply_once(db):
+    _, llm, agent = paused_on_a_logged_meeting("Logged your Acme meeting.")
+    approval_flow(agent, db).handle_turn("Log my meeting with Acme", session_id="s1")
+
+    # The pause saves the state with the review.
+    assert saves(db) == ["converse_turn", "approve_tool_call"]
+    assert db.load_pending_feedback("s1") is not None
+
+    answer(approval_flow(agent, db), db, "approve")
+
+    assert saves(db) == ["converse_turn", "approve_tool_call", "continue_turn"]
+    assert [m["content"] for m in db.load_state("s1")["messages"]] == [
+        "Log my meeting with Acme",
+        "Logged your Acme meeting.",
     ]
 
 
