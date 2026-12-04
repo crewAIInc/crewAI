@@ -983,6 +983,11 @@ class Agent(BaseAgent):
             # a deny aborts the task; any other failure degrades to no memory
             if isinstance(e, HookAborted):
                 raise
+            logging.getLogger(__name__).warning(
+                "Memory recall failed for agent '%s' (%s); continuing without memory.",
+                self.role,
+                e,
+            )
 
         return task_prompt
 
@@ -2023,6 +2028,11 @@ class Agent(BaseAgent):
                 # a deny aborts the kickoff; any other failure degrades to no memory
                 if isinstance(e, HookAborted):
                     raise
+                logging.getLogger(__name__).warning(
+                    "Memory recall failed for agent '%s' (%s); continuing without memory.",
+                    self.role,
+                    e,
+                )
 
         inputs: dict[str, Any] = {
             "input": formatted_messages,
