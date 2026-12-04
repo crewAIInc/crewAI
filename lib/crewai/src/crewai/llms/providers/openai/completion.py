@@ -59,6 +59,7 @@ from crewai.llms.base_llm import (
 from crewai.llms.hooks.base import BaseInterceptor
 from crewai.llms.hooks.transport import AsyncHTTPTransport, HTTPTransport
 from crewai.llms.providers.utils.common import safe_tool_conversion
+from crewai.llms.retry import mark_stream_body_open
 from crewai.utilities.agent_utils import is_context_length_exceeded
 from crewai.utilities.exceptions.context_window_exceeding_exception import (
     LLMContextLengthExceededError,
@@ -382,6 +383,8 @@ class OpenAICompletion(BaseLLM):
     organization: str | None = None
     project: str | None = None
     timeout: float | None = None
+    sdk_retries_disabled: ClassVar[bool] = True
+
     max_retries: int = 2
     default_headers: dict[str, str] | None = None
     default_query: dict[str, Any] | None = None
@@ -579,7 +582,10 @@ class OpenAICompletion(BaseLLM):
             or os.getenv("OPENAI_API_BASE")
             or None,
             "timeout": self.timeout,
-            "max_retries": self.max_retries,
+            # The shared rate-limit loop already retries this call using
+            # ``max_retries``; letting the SDK retry as well multiplies the
+            # two budgets (2 retries here x 3 attempts there = 9 requests).
+            "max_retries": 0,
             "default_headers": self.default_headers,
             "default_query": self.default_query,
         }
@@ -1539,6 +1545,7 @@ class OpenAICompletion(BaseLLM):
         usage: dict[str, Any] | None = None
 
         stream = self._get_sync_client().responses.create(**params)
+        mark_stream_body_open()
         response_id_stream = None
 
         for event in stream:
@@ -1689,6 +1696,7 @@ class OpenAICompletion(BaseLLM):
         usage: dict[str, Any] | None = None
 
         stream = await self._get_async_client().responses.create(**params)
+        mark_stream_body_open()
         response_id_stream = None
 
         async for event in stream:
@@ -2707,6 +2715,7 @@ class OpenAICompletion(BaseLLM):
         completion_stream: Stream[ChatCompletionChunk] = (
             self._get_sync_client().chat.completions.create(**params)
         )
+        mark_stream_body_open()
 
         usage_data: dict[str, Any] | None = None
         stream_finish_reason: str | None = None
@@ -2997,6 +3006,7 @@ class OpenAICompletion(BaseLLM):
             completion_stream: AsyncIterator[
                 ChatCompletionChunk
             ] = await self._get_async_client().chat.completions.create(**params)
+            mark_stream_body_open()
 
             accumulated_content = ""
             usage_data: dict[str, Any] | None = None
@@ -3064,6 +3074,7 @@ class OpenAICompletion(BaseLLM):
         stream: AsyncIterator[
             ChatCompletionChunk
         ] = await self._get_async_client().chat.completions.create(**params)
+        mark_stream_body_open()
 
         usage_data = None
         stream_finish_reason: str | None = None
