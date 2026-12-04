@@ -1264,11 +1264,20 @@ def flow_add_crew(crew_name: str) -> None:
 
 
 @flow.command(name="state")
-@click.argument("db_path", type=click.Path(dir_okay=False))
 @click.argument("flow_uuid")
 @click.argument("record_id", type=click.IntRange(min=1))
+@click.option(
+    "--db",
+    "db_path",
+    type=click.Path(dir_okay=False),
+    default=None,
+    help="SQLite flow_states database. Defaults to the store "
+    "SQLiteFlowPersistence() uses for this folder.",
+)
 @click.option("--json", "as_json", is_flag=True, help="Print the record as JSON.")
-def flow_state(db_path: str, flow_uuid: str, record_id: int, as_json: bool) -> None:
+def flow_state(
+    flow_uuid: str, record_id: int, db_path: str | None, as_json: bool
+) -> None:
     """Show one persisted Flow state from a SQLite flow_states database.
 
     Read-only. These are per-method Flow states, not checkpoints; use

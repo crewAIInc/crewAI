@@ -19,11 +19,13 @@ import sqlite3
 from typing import Any
 
 import click
+from crewai_core.paths import db_storage_dir
 
 from crewai_cli.checkpoint_cli import _is_sqlite
 
 
 STORAGE_KIND = "flow_states"
+DEFAULT_DB_NAME = "flow_states.db"
 
 _SELECT_STATE = """
 SELECT id, flow_uuid, method_name, timestamp, state_json
@@ -45,13 +47,23 @@ def _read_only_uri(db_path: str) -> str:
     return f"{path.as_uri()}?{query}"
 
 
+def default_db_path() -> str:
+    """Return the store a default ``SQLiteFlowPersistence()`` writes to.
+
+    It depends on the current folder's name, or on ``CREWAI_STORAGE_DIR``.
+    Nothing is created: the folder may not exist when no flow has run here.
+    """
+    return str(db_storage_dir() / DEFAULT_DB_NAME)
+
+
 def load_flow_state(
-    db_path: str, flow_uuid: str, record_id: int
+    db_path: str | None, flow_uuid: str, record_id: int
 ) -> dict[str, Any] | None:
     """Load one persisted state of a flow, scoped to that flow's UUID.
 
     Args:
-        db_path: SQLite file written by ``SQLiteFlowPersistence``.
+        db_path: SQLite file written by ``SQLiteFlowPersistence``, or None for
+            the store a default ``SQLiteFlowPersistence()`` uses.
         flow_uuid: Unique identifier of the flow instance.
         record_id: Row id of the saved state in the ``flow_states`` table.
             This is not the flow's ``state.id``.
@@ -65,7 +77,14 @@ def load_flow_state(
             has no readable ``flow_states`` table, or holds a state that is not
             a JSON object.
     """
-    if not Path(db_path).is_file():
+    if db_path is None:
+        db_path = default_db_path()
+        if not Path(db_path).is_file():
+            raise click.ClickException(
+                f"Flow state database not found: {db_path} (the default for "
+                "this folder; pass --db to read another store)"
+            )
+    elif not Path(db_path).is_file():
         raise click.ClickException(f"Flow state database not found: {db_path}")
     if not _is_sqlite(db_path):
         raise click.ClickException(f"Not a SQLite database: {db_path}")
@@ -103,13 +122,14 @@ def load_flow_state(
 
 
 def inspect_flow_state(
-    db_path: str, flow_uuid: str, record_id: int, *, as_json: bool = False
+    db_path: str | None, flow_uuid: str, record_id: int, *, as_json: bool = False
 ) -> None:
     """Print one persisted state of a flow as text, or as JSON for scripts."""
     record = load_flow_state(db_path, flow_uuid, record_id)
     if record is None:
         raise click.ClickException(
-            f"No state with record id {record_id} for flow {flow_uuid} in {db_path}"
+            f"No state with record id {record_id} for flow {flow_uuid} in "
+            f"{db_path or default_db_path()}"
         )
 
     if as_json:
