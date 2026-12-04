@@ -18,7 +18,7 @@ Import surface:
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from enum import Enum
 import json
 import logging
@@ -74,6 +74,10 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+
+# The start/router method: its LLM calls are internal and never part of a reply.
+_ROUTER_METHOD = "route_conversation"
 
 
 def _iter_condition_labels(condition: Any) -> set[str]:
@@ -393,8 +397,7 @@ class _ConversationalMixin:
         messages.extend(self.conversation_messages)
 
         llm_instance = self._coerce_llm(llm)
-        with self._conversation_streaming_enabled(llm_instance):
-            response = self._call_conversation_llm(llm_instance, messages=messages)
+        response = self._call_conversation_llm(llm_instance, messages=messages)
         content = self._stringify_result(response)
         self.append_assistant_message(content)
         return content
@@ -431,8 +434,7 @@ class _ConversationalMixin:
             },
             *self.build_agent_context("answer_from_history"),
         ]
-        with self._conversation_streaming_enabled(llm_instance):
-            response = self._call_conversation_llm(llm_instance, messages=messages)
+        response = self._call_conversation_llm(llm_instance, messages=messages)
         content = self._stringify_result(response)
         self.append_assistant_message(content)
         return content
@@ -778,8 +780,7 @@ class _ConversationalMixin:
                         for frame in turn:
                             if frame.parent_id in public_events or (
                                 frame.type == "method_execution_started"
-                                and frame.data.get("method_name")
-                                in {"converse_turn", "answer_from_history_turn"}
+                                and frame.data.get("method_name") != _ROUTER_METHOD
                             ):
                                 public_events.add(frame.id)
                             if (
@@ -1811,24 +1812,23 @@ class _ConversationalMixin:
 
         return create_llm(dict(llm) if isinstance(llm, Mapping) else llm)
 
-    @contextmanager
-    def _conversation_streaming_enabled(self, llm: Any) -> Iterator[None]:
-        if not getattr(self, "_streaming_conversation_turn", False) or not hasattr(
-            llm, "stream"
+    def _method_execution_scope(
+        self, method_name: FlowMethodName
+    ) -> AbstractContextManager[None]:
+        """Apply the turn's streaming mode to every LLM a route's method calls.
+
+        The router is left out: its intent-classification call is internal and
+        must not stream into the visible reply.
+        """
+        if (
+            not getattr(self, "_streaming_conversation_turn", False)
+            or str(method_name) == _ROUTER_METHOD
         ):
-            yield
-            return
+            return nullcontext()
 
-        from crewai.llms.base_llm import call_stream_override
+        from crewai.llms.base_llm import call_stream_mode
 
-        stream = getattr(self, "_conversation_stream_mode", True)
-        if stream is None:
-            stream = not (
-                llm.stream is False
-                and "stream" in getattr(llm, "model_fields_set", set())
-            )
-        with call_stream_override(llm, stream):
-            yield
+        return call_stream_mode(getattr(self, "_conversation_stream_mode", True))
 
     def finalize_session_traces(self, *, discard: bool = False) -> None:
         """Emit a final ``FlowFinishedEvent`` and finish the execution trace.
