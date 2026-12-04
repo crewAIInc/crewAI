@@ -47,6 +47,11 @@ class TavilyGetResearchTool(BaseTool):
                 description="API key for Tavily research service",
                 required=True,
             ),
+            EnvVar(
+                name="TAVILY_BASE_URL",
+                description="API url for Tavily",
+                required=False,
+            ),
         ]
     )
 
@@ -54,9 +59,15 @@ class TavilyGetResearchTool(BaseTool):
         super().__init__(**kwargs)
         if TAVILY_AVAILABLE:
             api_key = os.getenv("TAVILY_API_KEY")
-            self._client = TavilyClient(api_key=api_key, client_name="crewai")
+            self._client = TavilyClient(
+                api_key=api_key,
+                client_name="crewai",
+                api_base_url=os.getenv("TAVILY_BASE_URL") or None,
+            )
             self._async_client = AsyncTavilyClient(
-                api_key=api_key, client_name="crewai"
+                api_key=api_key,
+                client_name="crewai",
+                api_base_url=os.getenv("TAVILY_BASE_URL") or None,
             )
         else:
             try:

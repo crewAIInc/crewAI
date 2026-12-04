@@ -34,6 +34,11 @@ class TavilyExtractorTool(BaseTool):
                 description="API key for Tavily extraction service",
                 required=True,
             ),
+            EnvVar(
+                name="TAVILY_BASE_URL",
+                description="API url for Tavily",
+                required=False,
+            ),
         ]
     )
     """
@@ -88,10 +93,16 @@ class TavilyExtractorTool(BaseTool):
         super().__init__(**kwargs)
         if TAVILY_AVAILABLE:
             self.client = TavilyClient(
-                api_key=self.api_key, proxies=self.proxies, client_name="crewai"
+                api_key=self.api_key,
+                proxies=self.proxies,
+                client_name="crewai",
+                api_base_url=os.getenv("TAVILY_BASE_URL") or None,
             )
             self.async_client = AsyncTavilyClient(
-                api_key=self.api_key, proxies=self.proxies, client_name="crewai"
+                api_key=self.api_key,
+                proxies=self.proxies,
+                client_name="crewai",
+                api_base_url=os.getenv("TAVILY_BASE_URL") or None,
             )
         else:
             try:
