@@ -142,6 +142,31 @@ def test_valid_action_parsing_with_json_string():
     assert result.tool_input == '{"query": "temperature in SF"}'
 
 
+@pytest.mark.parametrize(
+    "action_input, expected_tool_input",
+    [
+        ('{"country": None}', '{"country": null}'),
+        ('{"filter": {"country": None}}', '{"filter": {"country": null}}'),
+        ('{"countries": ["US", None]}', '{"countries": ["US", null]}'),
+        ('{"country": "None"}', '{"country": "None"}'),
+        ('{"country": null}', '{"country": null}'),
+        ('{"a": None, "b": true, "c": false}', '{"a": null, "b": true, "c": false}'),
+        (
+            '{"enabled": True, "disabled": False}',
+            '{"enabled": true, "disabled": false}',
+        ),
+    ],
+)
+def test_action_input_python_values(
+    action_input: str, expected_tool_input: str
+) -> None:
+    text = f"Thought: Apply filters\nAction: search\nAction Input: {action_input}"
+    result = parser.parse(text)
+
+    assert isinstance(result, AgentAction)
+    assert result.tool_input == expected_tool_input
+
+
 def test_valid_action_parsing_with_unbalanced_quotes():
     text = "Thought: Let's find the temperature\nAction: search\nAction Input: \"what is the temperature in SF?"
     result = parser.parse(text)
