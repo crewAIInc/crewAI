@@ -176,6 +176,7 @@ def _create_python_flow(
             return
 
         content = content.replace("{{name}}", name)
+        content = content.replace("{{crew_name}}", class_name)
         content = content.replace("{{flow_name}}", class_name)
         content = content.replace("{{folder_name}}", folder_name)
         content = content.replace("{{crewai_tools_dependency}}", crewai_dependency)
@@ -245,6 +246,7 @@ def _create_declarative_flow(
         dst_file.parent.mkdir(parents=True, exist_ok=True)
         content = src_file.read_text(encoding="utf-8")
         content = content.replace("{{name}}", name)
+        content = content.replace("{{crew_name}}", class_name)
         content = content.replace("{{flow_name}}", class_name)
         content = content.replace("{{folder_name}}", folder_name)
         content = content.replace("{{crewai_tools_dependency}}", crewai_dependency)
