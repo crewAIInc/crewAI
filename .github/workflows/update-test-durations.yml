@@ -61,10 +61,10 @@ jobs:
             --durations-path=../../.test_durations_tools_py${PY}
         continue-on-error: true
 
-      - name: Store durations (cli, core, files)
+      - name: Store durations (cli, core, files, devtools)
         run: |
           PY=$(echo "${{ matrix.python-version }}" | tr '.' '_')
-          uv run pytest lib/cli/tests lib/crewai-core/tests lib/crewai-files/tests \
+          uv run pytest lib/cli/tests lib/crewai-core/tests lib/crewai-files/tests lib/devtools/tests \
             --store-durations --durations-path=.test_durations_misc_py${PY}
         continue-on-error: true
 
