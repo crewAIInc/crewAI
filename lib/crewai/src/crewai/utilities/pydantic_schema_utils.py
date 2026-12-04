@@ -1369,6 +1369,7 @@ def _json_schema_to_pydantic_type(
         return bool
     if type_ == "array":
         items_schema = json_schema.get("items")
+        array_type: Any = list
         if items_schema:
             item_type = _json_schema_to_pydantic_type(
                 items_schema,
@@ -1377,8 +1378,15 @@ def _json_schema_to_pydantic_type(
                 enrich_descriptions=enrich_descriptions,
                 in_progress=in_progress,
             )
-            return list[item_type]  # type: ignore[valid-type]
-        return list
+            array_type = list[item_type]  # type: ignore[valid-type]
+        lengths = {}
+        if "minItems" in json_schema:
+            lengths["min_length"] = json_schema["minItems"]
+        if "maxItems" in json_schema:
+            lengths["max_length"] = json_schema["maxItems"]
+        if lengths:
+            return Annotated[array_type, Field(**lengths)]
+        return array_type
     if type_ == "object":
         properties = json_schema.get("properties")
         if properties:
