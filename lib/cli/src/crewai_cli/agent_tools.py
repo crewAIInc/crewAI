@@ -16,6 +16,7 @@ import click
 from crewai_core.platform_apps import PLATFORM_APP_TOOLS
 from crewai_core.project import ProjectDefinitionError, resolve_agent_project_entrypoint
 from packaging.requirements import InvalidRequirement, Requirement
+from packaging.utils import canonicalize_name
 import tomli
 
 from crewai_cli.create_json_crew import (
@@ -220,13 +221,17 @@ def _require_tools_extra(pyproject: Path) -> None:
             requirement = Requirement(dependency)
         except InvalidRequirement:
             continue
-        if requirement.name != "crewai":
+        if canonicalize_name(requirement.name) != "crewai":
             continue
         if "tools" in requirement.extras:
             return
         extras = ",".join(sorted({"tools", *requirement.extras}))
         with_tools = re.sub(
-            r"^(\s*crewai)\s*(\[[^\]]*\])?", rf"\1[{extras}]", dependency, count=1
+            r"^(\s*crewai)\s*(\[[^\]]*\])?",
+            rf"\1[{extras}]",
+            dependency,
+            count=1,
+            flags=re.IGNORECASE,
         )
         for quote in ('"', "'"):
             text = text.replace(
