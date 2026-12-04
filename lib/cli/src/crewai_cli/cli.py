@@ -194,20 +194,23 @@ def uv(uv_args: tuple[str, ...]) -> None:
 @click.option(
     "--classic",
     is_flag=True,
-    help="Use classic Python/YAML project structure instead of JSON",
+    help="[Deprecated: use --format python] Use classic Python/YAML project structure",
 )
 @click.option(
     "--format",
     "agent_format",
-    type=click.Choice(["python", "json", "yaml"]),
+    type=click.Choice(["declarative", "python", "json", "yaml"]),
     default=None,
-    show_default="json",
-    help="Experimental agent projects only: definition format.",
+    help=(
+        "Project format: 'declarative' or 'python' (crews, flows, agents). "
+        "Agents may also use 'json' or 'yaml' as the declarative sub-format. "
+        "Defaults: declarative for crews and agents (json), python for flows."
+    ),
 )
 @click.option(
     "--declarative",
     is_flag=True,
-    help="Create a declarative Flow project instead of a Python Flow project",
+    help="[Deprecated: use --format declarative] Create a declarative Flow project",
 )
 @click.option(
     "--no-project",
@@ -243,6 +246,10 @@ def create(
     if deprecated_skip_provider:
         warn_deprecated(kind="flag", old="--skip_provider", new="--skip-provider")
         skip_provider = True
+    if classic:
+        warn_deprecated(kind="flag", old="--classic", new="--format python")
+    if declarative:
+        warn_deprecated(kind="flag", old="--declarative", new="--format declarative")
     dmn_mode = is_dmn_mode_enabled()
     if not type:
         if dmn_mode:
@@ -278,8 +285,26 @@ def create(
         )
     if dmn_mode and type == "crew":
         skip_provider = True
-    if agent_format is not None and type != "agent":
-        raise click.UsageError("--format can only be used with agent projects.")
+    if classic and declarative:
+        raise click.UsageError("--classic and --declarative cannot be used together.")
+    if classic and agent_format is not None:
+        raise click.UsageError("--classic conflicts with --format.")
+    if declarative and agent_format is not None:
+        raise click.UsageError("--declarative conflicts with --format.")
+    # The deprecated flags are shorthand for --format; other types reject them below.
+    if type in ("crew", "flow", "agent"):
+        if classic:
+            agent_format = "python"
+        if declarative:
+            agent_format = "declarative"
+    if agent_format is not None and type not in ("crew", "flow", "agent"):
+        raise click.UsageError(
+            "--format can only be used with crew, flow, and agent projects."
+        )
+    if agent_format in ("json", "yaml") and type != "agent":
+        raise click.UsageError(
+            f"--format {agent_format} can only be used with agent projects."
+        )
     if not in_project and type != "skill":
         raise click.UsageError("--no-project can only be used with skill projects.")
     if output_dir is not None and type != "template":
@@ -311,7 +336,7 @@ def create(
     elif type == "crew":
         if declarative:
             raise click.UsageError("--declarative can only be used with flow projects")
-        if classic:
+        if agent_format == "python":
             from crewai_cli.create_crew import create_crew
 
             project = create_crew(name, provider, skip_provider)
@@ -326,13 +351,16 @@ def create(
             )
         from crewai_cli.create_agent import create_agent
 
-        create_agent(name, format=agent_format or "json")
+        create_agent(
+            name,
+            format=agent_format if agent_format in ("python", "yaml") else "json",
+        )
     elif type == "flow":
         from crewai_cli.create_flow import create_flow
 
         project = create_flow(
             name,
-            declarative=declarative,
+            declarative=agent_format == "declarative",
             provider=provider,
             skip_provider=skip_provider,
         )
