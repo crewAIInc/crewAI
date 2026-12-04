@@ -262,6 +262,9 @@ def load_env_vars(folder_path: Path) -> dict[str, Any]:
         with open(env_file_path, "r", encoding="utf-8") as file:
             for line in file:
                 key, _, value = line.strip().partition("=")
+                key = key.strip()
+                if key.lower().startswith("export "):
+                    key = key[len("export ") :].strip()
                 if key and value:
                     env_vars[key] = value
     return env_vars
