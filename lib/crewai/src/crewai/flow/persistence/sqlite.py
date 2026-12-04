@@ -48,6 +48,8 @@ class SQLiteFlowPersistence(FlowPersistence):
     It's suitable for development and testing, or for production use cases with
     moderate performance requirements.
 
+    A persistent file path is required; in-memory databases are not supported.
+
     This implementation supports async human feedback by storing pending feedback
     context in a separate table. When a flow is paused waiting for feedback,
     use save_pending_feedback() to persist the context. Later, use
@@ -84,6 +86,10 @@ class SQLiteFlowPersistence(FlowPersistence):
 
     @model_validator(mode="after")
     def _setup(self) -> Self:
+        if self.db_path in ("", ":memory:"):
+            raise ValueError(
+                "SQLiteFlowPersistence requires a file path; in-memory databases are not supported."
+            )
         self._lock_name = f"sqlite:{os.path.realpath(self.db_path)}"
         self.init_db()
         return self
