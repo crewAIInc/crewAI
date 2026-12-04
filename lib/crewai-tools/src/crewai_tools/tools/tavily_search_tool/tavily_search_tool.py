@@ -109,6 +109,11 @@ class TavilySearchTool(BaseTool):
                 description="API key for Tavily search service",
                 required=True,
             ),
+            EnvVar(
+                name="TAVILY_BASE_URL",
+                description="API url for Tavily",
+                required=False,
+            ),
         ]
     )
 
@@ -116,10 +121,16 @@ class TavilySearchTool(BaseTool):
         super().__init__(**kwargs)
         if TAVILY_AVAILABLE:
             self.client = TavilyClient(
-                api_key=self.api_key, proxies=self.proxies, client_name="crewai"
+                api_key=self.api_key,
+                proxies=self.proxies,
+                client_name="crewai",
+                api_base_url=os.getenv("TAVILY_BASE_URL") or None,
             )
             self.async_client = AsyncTavilyClient(
-                api_key=self.api_key, proxies=self.proxies, client_name="crewai"
+                api_key=self.api_key,
+                proxies=self.proxies,
+                client_name="crewai",
+                api_base_url=os.getenv("TAVILY_BASE_URL") or None,
             )
         else:
             try:
