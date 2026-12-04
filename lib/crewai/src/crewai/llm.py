@@ -35,7 +35,10 @@ from crewai.events.types.tool_usage_events import (
 )
 from crewai.hooks.dispatch import HookAborted
 from crewai.llm_overlay import overlay_model_for_model
-from crewai.llms._finish_reason_utils import extract_choices_finish_reason_and_id
+from crewai.llms._finish_reason_utils import (
+    extract_choices_finish_reason_and_id,
+    extract_served_model,
+)
 from crewai.llms.base_llm import (
     BaseLLM,
     EmptyLLMResponseError,
@@ -894,6 +897,7 @@ class LLM(BaseLLM):
         # no finish_reason. Capture both incrementally instead.
         stream_finish_reason: str | None = None
         stream_response_id: str | None = None
+              stream_served_model: str | None = None
 
         accumulated_tool_args: defaultdict[int, AccumulatedToolArgs] = defaultdict(
             AccumulatedToolArgs
@@ -922,6 +926,9 @@ class LLM(BaseLLM):
                     stream_finish_reason = chunk_finish
                 if chunk_id and not stream_response_id:
                     stream_response_id = chunk_id
+                                  chunk_model = self._extract_served_model(chunk)
+                                  if chunk_model and not stream_served_model:
+                                                        stream_served_model = chunk_model
 
                 try:
                     choices = None
@@ -1129,6 +1136,7 @@ class LLM(BaseLLM):
                         usage=usage_dict,
                         finish_reason=finish_reason,
                         response_id=response_id_last,
+                                              served_model=stream_served_model,
                     )
                     return structured_response
 
@@ -1142,6 +1150,7 @@ class LLM(BaseLLM):
                     usage=usage_dict,
                     finish_reason=finish_reason,
                     response_id=response_id_last,
+                                      served_model=stream_served_model,
                 )
                 return full_response
 
@@ -1159,6 +1168,7 @@ class LLM(BaseLLM):
                 usage=usage_dict,
                 finish_reason=finish_reason,
                 response_id=response_id_last,
+                                  served_model=stream_served_model,
             )
             return full_response
 
@@ -1185,6 +1195,7 @@ class LLM(BaseLLM):
                     usage=self._usage_to_dict(usage_info),
                     finish_reason=finish_reason,
                     response_id=response_id_last,
+                      served_model=stream_served_model,
                 )
                 return full_response
 
@@ -1377,6 +1388,7 @@ class LLM(BaseLLM):
         finish_reason, response_id = self._extract_finish_reason_and_response_id(
             response
         )
+              served_model = self._extract_served_model(response)
 
         if response_model is not None:
             # When using instructor/response_model, litellm returns a Pydantic model instance
@@ -1391,6 +1403,7 @@ class LLM(BaseLLM):
                     usage=response_usage,
                     finish_reason=finish_reason,
                     response_id=response_id,
+                                      served_model=served_model,
                 )
                 return structured_response
 
@@ -1439,6 +1452,7 @@ class LLM(BaseLLM):
                 usage=response_usage,
                 finish_reason=finish_reason,
                 response_id=response_id,
+                              served_model=served_model,
             )
             return text_response
 
@@ -1458,6 +1472,7 @@ class LLM(BaseLLM):
             usage=response_usage,
             finish_reason=finish_reason,
             response_id=response_id,
+                      served_model=served_model,
         )
         return text_response
 
@@ -1550,6 +1565,7 @@ class LLM(BaseLLM):
         finish_reason, response_id = self._extract_finish_reason_and_response_id(
             response
         )
+              served_model = self._extract_served_model(response)
 
         if response_model is not None:
             if isinstance(response, BaseModel):
@@ -1563,6 +1579,7 @@ class LLM(BaseLLM):
                     usage=response_usage,
                     finish_reason=finish_reason,
                     response_id=response_id,
+                                      served_model=served_model,
                 )
                 return structured_response
 
@@ -1613,6 +1630,7 @@ class LLM(BaseLLM):
                 usage=response_usage,
                 finish_reason=finish_reason,
                 response_id=response_id,
+                              served_model=served_model,
             )
             return text_response
 
@@ -1632,6 +1650,7 @@ class LLM(BaseLLM):
             usage=response_usage,
             finish_reason=finish_reason,
             response_id=response_id,
+                      served_model=served_model,
         )
         return text_response
 
@@ -1673,6 +1692,7 @@ class LLM(BaseLLM):
         # usage-only final chunk doesn't wipe them.
         stream_finish_reason: str | None = None
         stream_response_id: str | None = None
+              stream_served_model: str | None = None
 
         try:
             async for chunk in await litellm.acompletion(**params):
@@ -1692,6 +1712,9 @@ class LLM(BaseLLM):
                     stream_finish_reason = chunk_finish
                 if chunk_id and not stream_response_id:
                     stream_response_id = chunk_id
+                                  chunk_model = self._extract_served_model(chunk)
+                                  if chunk_model and not stream_served_model:
+                                                        stream_served_model = chunk_model
 
                 try:
                     choices = None
@@ -1832,6 +1855,7 @@ class LLM(BaseLLM):
                 usage=usage_dict,
                 finish_reason=finish_reason,
                 response_id=response_id_last,
+                              served_model=stream_served_model,
             )
             return full_response
 
@@ -1858,6 +1882,7 @@ class LLM(BaseLLM):
                     usage=self._usage_to_dict(usage_info),
                     finish_reason=finish_reason,
                     response_id=response_id_last,
+                                      served_model=stream_served_model,
                 )
                 return full_response
             raise
@@ -2315,6 +2340,7 @@ class LLM(BaseLLM):
         usage: dict[str, Any] | None = None,
         finish_reason: str | None = None,
         response_id: str | None = None,
+              served_model: str | None = None,
     ) -> None:
         """Handle the events for the LLM call.
 
@@ -2329,6 +2355,9 @@ class LLM(BaseLLM):
                 "tool_calls"). Optional; downstream telemetry coerces to the
                 OTel GenAI enum.
             response_id: Raw provider response identifier. Optional.
+                        served_model: Provider-reported model from the reply (e.g. when
+                                        the provider reroutes or aliases the requested model).
+                                                        Optional.
         """
         crewai_event_bus.emit(
             self,
@@ -2343,6 +2372,7 @@ class LLM(BaseLLM):
                 usage=usage,
                 finish_reason=finish_reason,
                 response_id=response_id,
+                              served_model=served_model,
             ),
         )
 
@@ -2358,6 +2388,13 @@ class LLM(BaseLLM):
         delegate to the shared extractor.
         """
         return extract_choices_finish_reason_and_id(response_or_chunk)
+
+      @staticmethod
+    def _extract_served_model(response_or_chunk: Any) -> str | None:
+              """Provider-reported (served) model from a LiteLLM response/chunk;
+                      delegate to the shared extractor.
+                              """
+              return extract_served_model(response_or_chunk)
 
     def _process_message_files(
         self, messages: list[LLMMessage], *, api: str | None = None
