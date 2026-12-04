@@ -2020,3 +2020,51 @@ def test_async_execution_fails():
       with pytest.raises(RuntimeError, match="boom!"):
         execution = task.execute_async(agent=researcher)
         execution.result()
+
+
+def test_input_files_accepts_path_strings_and_path_objects(tmp_path):
+    from crewai_files import ImageFile, TextFile
+
+    notes = tmp_path / "notes.txt"
+    notes.write_text("Meeting notes")
+    chart = tmp_path / "chart.png"
+    chart.write_bytes(
+        bytes.fromhex(
+            "89504e470d0a1a0a0000000d494844520000000100000001080600"
+            "00001f15c4890000000d4944415478da63f8cfc0f01f0005000201"
+            "a5f0c0a90000000049454e44ae426082"
+        )
+    )
+
+    task = Task(
+        description="Summarize the notes and the chart",
+        expected_output="A summary",
+        input_files={"notes": str(notes), "chart": chart},
+    )
+
+    assert isinstance(task.input_files["notes"], TextFile)
+    assert task.input_files["notes"].read_text() == "Meeting notes"
+    assert isinstance(task.input_files["chart"], ImageFile)
+
+
+def test_input_files_accepts_url_strings():
+    from crewai_files import FileUrl, PDFFile
+
+    task = Task(
+        description="Summarize the report",
+        expected_output="A summary",
+        input_files={"report": "https://example.com/report.pdf"},
+    )
+
+    report = task.input_files["report"]
+    assert isinstance(report, PDFFile)
+    assert isinstance(report.source, FileUrl)
+
+
+def test_input_files_rejects_missing_path(tmp_path):
+    with pytest.raises(ValidationError, match="File not found"):
+        Task(
+            description="Summarize the notes",
+            expected_output="A summary",
+            input_files={"notes": str(tmp_path / "missing.txt")},
+        )
