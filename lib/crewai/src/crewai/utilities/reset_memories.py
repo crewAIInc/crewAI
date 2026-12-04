@@ -18,7 +18,8 @@ def _reset_flow_memory(flow: Flow[Any]) -> None:
 
     Handles Memory, MemoryScope (both have .reset()), and MemorySlice
     (delegates to the underlying ._memory).  Silently succeeds when the
-    storage directory does not exist yet (nothing to reset).
+    storage directory does not exist yet (nothing to reset). Other reset
+    failures propagate to the command's error handler.
 
     Args:
         flow: The flow instance whose memory should be reset.
@@ -36,11 +37,6 @@ def _reset_flow_memory(flow: Flow[Any]) -> None:
     except FileNotFoundError:
         # Storage directory was never created — nothing to reset.
         pass
-    except OSError as exc:
-        click.echo(f"Memory reset skipped: storage I/O error ({exc}).", err=True)
-    except RuntimeError as exc:
-        # Restored MemoryScope/MemorySlice without a rebound Memory.
-        click.echo(f"Memory reset skipped: {exc}", err=True)
 
 
 def _configured_json_crew_path() -> Path | None:
