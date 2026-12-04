@@ -502,6 +502,44 @@ records = SQLiteFlowPersistence.read_history("flows.db", flow.state.id)
    - Validação automática do estado ao salvar e carregar
    - Feedback claro quando houver problemas de persistência
 
+### Inspecionando o Estado Persistido
+
+Use `crewai flow state` para exibir um estado salvo de um flow pela linha de comando:
+
+```bash
+crewai flow state FLOW_UUID RECORD_ID [--db PATH] [--json]
+```
+
+- `FLOW_UUID` é o `state.id` do flow.
+- `RECORD_ID` é o id da linha do estado salvo na tabela `flow_states`. Não é o `state.id` do flow.
+- `--db` é o arquivo SQLite a ser lido. Sem ele, o comando lê o arquivo em que um `SQLiteFlowPersistence()` padrão grava. Esse local depende do nome da pasta atual, ou de `CREWAI_STORAGE_DIR` quando definido, então execute o comando na pasta do projeto ou informe `--db`. Se o arquivo não existir, o erro mostra o caminho verificado.
+- `--json` imprime o registro em JSON para uso em scripts.
+
+```bash
+crewai flow state 11111111-1111-4111-8111-111111111111 2 --json
+```
+
+```json
+{
+  "storage": "flow_states",
+  "db": "/path/to/flow_states.db",
+  "flow_uuid": "11111111-1111-4111-8111-111111111111",
+  "record_id": 2,
+  "method_name": "review",
+  "timestamp": "2026-11-15T10:05:00+00:00",
+  "state": {
+    "id": "11111111-1111-4111-8111-111111111111",
+    "count": 2
+  }
+}
+```
+
+<Note>
+O `@persist` salva uma linha cada vez que um método persistido termina, então estes são estados de Flow por método. Eles não são checkpoints; use `crewai checkpoint` para navegar por eles.
+</Note>
+
+O comando é somente leitura. Ele nunca cria o banco de dados nem sua pasta, não grava nele e não altera suas configurações de journal, então é seguro executá-lo enquanto um flow ainda está gravando no mesmo arquivo.
+
 ### Considerações Importantes
 
 - **Tipos de Estado**: São suportados tanto estados estruturados (Pydantic BaseModel) quanto não estruturados (dicionário)
