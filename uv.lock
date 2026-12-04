@@ -1889,6 +1889,7 @@ dependencies = [
     { name = "portalocker" },
     { name = "pydantic" },
     { name = "pyjwt" },
+    { name = "requests" },
     { name = "rich" },
     { name = "tomli" },
 ]
@@ -1905,6 +1906,7 @@ requires-dist = [
     { name = "portalocker", specifier = "~=2.7.0" },
     { name = "pydantic", specifier = ">=2.11.9,<2.13" },
     { name = "pyjwt", specifier = ">=2.15.0,<3" },
+    { name = "requests", specifier = ">=2.33.0,<3" },
     { name = "rich", specifier = ">=13.7.1" },
     { name = "tomli", specifier = "~=2.0.2" },
 ]
