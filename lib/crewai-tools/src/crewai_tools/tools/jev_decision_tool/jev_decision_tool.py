@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, WithJsonSchema
 
 
 if TYPE_CHECKING:
-    from typesafe_sdk import SystemOneResponse, TypeSafeClient
+    from typesafe_sdk import AsyncTypeSafeClient, SystemOneResponse, TypeSafeClient
 
 
 _QUESTION_NAME = "decision"
@@ -121,13 +121,22 @@ class JevDecisionTool(BaseTool):
         ]
     )
     _client: TypeSafeClient | None = PrivateAttr(default=None)
+    _async_client: AsyncTypeSafeClient | None = PrivateAttr(default=None)
 
-    def __init__(self, *, client: TypeSafeClient | None = None, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        *,
+        client: TypeSafeClient | None = None,
+        async_client: AsyncTypeSafeClient | None = None,
+        **kwargs: Any,
+    ) -> None:
         """Create the tool.
 
         Args:
             client: A configured SDK client to reuse. The caller keeps ownership
                 and closes it. When omitted, each call creates and closes its own.
+            async_client: A caller-owned SDK client for async execution. When
+                omitted, each async call creates and closes its own client.
             **kwargs: Tool fields, such as ``model``.
 
         Raises:
@@ -142,6 +151,7 @@ class JevDecisionTool(BaseTool):
                 "Install it with: uv add 'crewai-tools[typesafe-sdk]'"
             ) from error
         self._client = client
+        self._async_client = async_client
 
     def _run(
         self,
@@ -161,6 +171,33 @@ class JevDecisionTool(BaseTool):
                 with TypeSafeClient() as client:
                     response = client.system_one(state, questions, model=self.model)
         except Exception as error:  # the SDK lets some errors through unwrapped
+            return ToolFailure(
+                message=f"Jev decision failed: {error}", code=type(error).__name__
+            )
+        return _decision(response, choices)
+
+    async def _arun(
+        self,
+        state: str | dict[str, Any] | list[Any],
+        question: str,
+        choices: dict[str, str | None],
+    ) -> dict[str, Any] | ToolFailure:
+        """Await the SDK and return the same result shape as synchronous execution."""
+        from typesafe_sdk import AsyncTypeSafeClient, Choice
+
+        try:
+            ask = Choice(instructions=question, criteria=choices)
+            questions = {_QUESTION_NAME: ask}
+            if self._async_client is not None:
+                response = await self._async_client.system_one(
+                    state, questions, model=self.model
+                )
+            else:
+                async with AsyncTypeSafeClient() as client:
+                    response = await client.system_one(
+                        state, questions, model=self.model
+                    )
+        except Exception as error:  # preserve cancellation
             return ToolFailure(
                 message=f"Jev decision failed: {error}", code=type(error).__name__
             )
