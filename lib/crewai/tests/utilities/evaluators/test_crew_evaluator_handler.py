@@ -193,3 +193,28 @@ class TestInternalCrewEvaluator:
             execute().pydantic = TaskEvaluationPydanticOutput(quality=9.5)
             crew_planner.evaluate(task_output)
             assert crew_planner.tasks_scores[0] == [9.5]
+
+
+class TestCrewEvaluatorLlmSelection:
+    """The evaluator must run on the LLM the caller configured."""
+
+    @staticmethod
+    def _crew() -> Crew:
+        agent = Agent(role="Agent 1", goal="Goal 1", backstory="Backstory 1")
+        task = Task(description="Task 1", expected_output="Output 1", agent=agent)
+        return Crew(agents=[agent], tasks=[task])
+
+    def test_llm_argument_selects_the_evaluator_model(self):
+        evaluator = CrewEvaluator(self._crew(), llm="gpt-4o")
+
+        assert evaluator._evaluator_agent().llm.model == "gpt-4o"
+
+    def test_openai_model_name_argument_selects_the_evaluator_model(self):
+        evaluator = CrewEvaluator(self._crew(), openai_model_name="gpt-3.5-turbo")
+
+        assert evaluator._evaluator_agent().llm.model == "gpt-3.5-turbo"
+
+    def test_eval_llm_wins_when_both_aliases_are_given(self):
+        evaluator = CrewEvaluator(self._crew(), eval_llm="gpt-4o-mini", llm="gpt-4o")
+
+        assert evaluator._evaluator_agent().llm.model == "gpt-4o-mini"
