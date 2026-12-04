@@ -8,21 +8,17 @@ import requests
 
 
 class FixedBaseToolSchema(BaseModel):
-    evaluated_model_input: dict[str, Any] = Field(
+    evaluated_model_input: str | dict[str, Any] = Field(
         ..., description="The agent's task description in simple text"
     )
-    evaluated_model_output: dict[str, Any] = Field(
+    evaluated_model_output: str | dict[str, Any] = Field(
         ..., description="The agent's output of the task"
     )
-    evaluated_model_retrieved_context: dict[str, Any] = Field(
+    evaluated_model_retrieved_context: str | dict[str, Any] = Field(
         ..., description="The agent's context"
     )
-    evaluated_model_gold_answer: dict[str, Any] = Field(
-        ..., description="The agent's gold answer only if available"
-    )
-    evaluators: list[dict[str, str]] = Field(
-        ...,
-        description="List of dictionaries containing the evaluator and criteria to evaluate the model input and output. An example input for this field: [{'evaluator': '[evaluator-from-user]', 'criteria': '[criteria-from-user]'}]",
+    evaluated_model_gold_answer: str | dict[str, Any] | None = Field(
+        None, description="The agent's gold answer only if available"
     )
 
 
@@ -83,7 +79,7 @@ class PatronusPredefinedCriteriaEvalTool(BaseTool):
             "evaluated_model_gold_answer": (
                 evaluated_model_gold_answer
                 if isinstance(evaluated_model_gold_answer, str)
-                else evaluated_model_gold_answer.get("description")  # type: ignore[union-attr]
+                else (evaluated_model_gold_answer or {}).get("description")
             ),
             "evaluators": (
                 evaluators
