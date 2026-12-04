@@ -32,6 +32,7 @@ from typing_extensions import TypeIs
 from crewai.tools.structured_tool import (
     CrewStructuredTool,
     _deserialize_schema,
+    _dump_validated_args,
     _format_tool_output_for_agent,
     _infer_result_schema_from_callable,
     _serialize_schema,
@@ -311,11 +312,18 @@ class BaseTool(BaseModel, ABC):
 
         super().model_post_init(__context)
 
-    def _validate_kwargs(self, kwargs: dict[str, Any]) -> dict[str, Any]:
+    def _validate_kwargs(
+        self,
+        kwargs: dict[str, Any],
+        *,
+        target: Callable[..., Any] | None = None,
+    ) -> dict[str, Any]:
         """Validate keyword arguments against args_schema if present.
 
         Args:
             kwargs: The keyword arguments to validate.
+            target: Optional execution callable whose un-defaulted parameters
+                must still receive schema-supplied ``None`` defaults.
 
         Returns:
             Validated (and possibly coerced) keyword arguments.
@@ -326,7 +334,10 @@ class BaseTool(BaseModel, ABC):
         if self.args_schema is not None and self.args_schema.model_fields:
             try:
                 validated = self.args_schema.model_validate(kwargs)
-                return validated.model_dump()
+                return _dump_validated_args(
+                    validated,
+                    target=self._run if target is None else target,
+                )
             except Exception as e:
                 hint = build_schema_hint(self.args_schema)
                 raise ValueError(
@@ -364,7 +375,7 @@ class BaseTool(BaseModel, ABC):
         **kwargs: Any,
     ) -> Any:
         if not args:
-            kwargs = self._validate_kwargs(kwargs)
+            kwargs = self._validate_kwargs(kwargs, target=self._run)
 
         limit_error = self._claim_usage()
         if limit_error:
@@ -392,7 +403,7 @@ class BaseTool(BaseModel, ABC):
             The result of the tool execution.
         """
         if not args:
-            kwargs = self._validate_kwargs(kwargs)
+            kwargs = self._validate_kwargs(kwargs, target=self._arun)
 
         limit_error = self._claim_usage()
         if limit_error:
@@ -575,7 +586,7 @@ class Tool(BaseTool, Generic[P, R]):
             The result of the tool execution.
         """
         if not args:
-            kwargs = self._validate_kwargs(kwargs)  # type: ignore[assignment]
+            kwargs = self._validate_kwargs(kwargs, target=self.func)  # type: ignore[assignment]
 
         limit_error = self._claim_usage()
         if limit_error:
@@ -611,7 +622,7 @@ class Tool(BaseTool, Generic[P, R]):
             The result of the tool execution.
         """
         if not args:
-            kwargs = self._validate_kwargs(kwargs)  # type: ignore[assignment]
+            kwargs = self._validate_kwargs(kwargs, target=self.func)  # type: ignore[assignment]
 
         limit_error = self._claim_usage()
         if limit_error:

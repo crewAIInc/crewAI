@@ -792,3 +792,134 @@ class TestAuthoredDescriptionPreserved:
             assert "Tool Name: get_temperature" in rendered
             assert "Tool Arguments:" in rendered
             assert f"Tool Description: {self.AUTHORED}" in rendered
+
+
+class TestUnsetOptionalArgOmission:
+    """Regression tests for #7891: unset optional None-defaulted fields must not
+    be forwarded as explicit None while explicit None and non-None defaults stay."""
+
+    @staticmethod
+    def _make_recording_tool() -> tuple[BaseTool, list[dict[str, object]]]:
+        from typing import Any
+
+        recorded: list[dict[str, object]] = []
+
+        class NestedOptions(BaseModel):
+            query: str
+            tag: str | None = None
+            max_items: int = 5
+
+        class StrictArgs(BaseModel):
+            name: str
+            nickname: str | None = None
+            limit: int = 10
+            zero_default: int = 0
+            flag: bool = False
+            prefix: str = ""
+            tags: list[str] = Field(default_factory=list)
+            options: NestedOptions | None = None
+            metadata: dict[str, Any] | None = None
+
+        class RecordingTool(BaseTool):
+            name: str = "recording_tool"
+            description: str = "Records validated kwargs received by _run/_arun"
+            args_schema: type[BaseModel] = StrictArgs
+
+            def _run(self, **kwargs: Any) -> str:
+                recorded.append(kwargs)
+                return "ok"
+
+            async def _arun(self, **kwargs: Any) -> str:
+                recorded.append(kwargs)
+                return "ok"
+
+        return RecordingTool(), recorded
+
+    def test_run_omits_unset_none_defaults_but_keeps_explicit_none_and_defaults(
+        self,
+    ) -> None:
+        tool_instance, recorded = self._make_recording_tool()
+
+        assert tool_instance.run(name="Ada") == "ok"
+        assert recorded[-1] == {
+            "name": "Ada",
+            "limit": 10,
+            "zero_default": 0,
+            "flag": False,
+            "prefix": "",
+            "tags": [],
+        }
+        assert "nickname" not in recorded[-1]
+        assert "options" not in recorded[-1]
+        assert "metadata" not in recorded[-1]
+
+        assert tool_instance.run(
+            name="Ada",
+            nickname=None,
+            options={"query": "hi"},
+            metadata={"explicit_null": None},
+        ) == "ok"
+        assert recorded[-1]["nickname"] is None
+        assert recorded[-1]["options"] == {"query": "hi", "max_items": 5}
+        assert "tag" not in recorded[-1]["options"]  # type: ignore[operator]
+        assert recorded[-1]["metadata"] == {"explicit_null": None}
+
+    @pytest.mark.asyncio
+    async def test_arun_omits_unset_none_defaults(self) -> None:
+        tool_instance, recorded = self._make_recording_tool()
+
+        assert await tool_instance.arun(name="Ada") == "ok"
+        assert "nickname" not in recorded[-1]
+        assert recorded[-1]["limit"] == 10
+
+        assert await tool_instance.arun(name="Ada", options={"query": "q", "tag": None}) == "ok"
+        assert recorded[-1]["options"] == {"query": "q", "tag": None, "max_items": 5}
+
+    def test_mcp_native_tool_omits_unset_optional_schema_fields(self) -> None:
+        from unittest.mock import AsyncMock
+
+        from crewai.mcp.client import _MCPToolResult
+        from crewai.tools.mcp_native_tool import MCPNativeTool
+        from crewai.utilities.pydantic_schema_utils import create_model_from_schema
+
+        args_schema = create_model_from_schema(
+            {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "nickname": {"type": "string"},
+                },
+                "required": ["name"],
+                "additionalProperties": False,
+            }
+        )
+        client = AsyncMock()
+        client.connect = AsyncMock()
+        client.disconnect = AsyncMock()
+        client.call_tool_result = AsyncMock(return_value=_MCPToolResult("Hello, Ada!", False))
+
+        native_tool = MCPNativeTool(
+            client_factory=lambda: client,
+            tool_name="greet",
+            tool_schema={"description": "Greet", "args_schema": args_schema},
+            server_name="srv",
+        )
+        assert native_tool.run(name="Ada") == "Hello, Ada!"
+        client.call_tool_result.assert_awaited_once_with("greet", {"name": "Ada"})
+
+    def test_run_retains_none_for_undefaulted_run_parameter(self) -> None:
+        class Args(BaseModel):
+            name: str
+            nickname: str | None = None
+
+        class LegacyTool(BaseTool):
+            name: str = "legacy_tool"
+            description: str = "Accepts schema-defaulted None without Python default"
+            args_schema: type[BaseModel] = Args
+
+            def _run(self, name: str, nickname: str | None) -> str:
+                return f"{name}:{nickname}"
+
+        assert LegacyTool().run(name="Ada") == "Ada:None"
+
+
