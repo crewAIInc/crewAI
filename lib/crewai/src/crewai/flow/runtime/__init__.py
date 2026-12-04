@@ -704,6 +704,15 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             instance.checkpoint_method_counts = entity.checkpoint_method_counts
             instance.checkpoint_state = entity.checkpoint_state
             instance._restore_from_checkpoint()
+            # Left in the root, the deserialized stand-in is saved blank ahead of
+            # the flow that runs, and the next restore picks it up first.
+            entities: list[Any] = state.root
+            entities[:] = [
+                instance if item is entity else item
+                for item in entities
+                if item is not instance
+            ]
+            crewai_event_bus.set_runtime_state(state)
             return instance
         raise ValueError(f"No Flow found in checkpoint: {config.restore_from}")
 
