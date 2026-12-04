@@ -768,6 +768,8 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
             **copied_data,
             llm=existing_llm,
             tools=self.tools,
+            apps=self.apps,
+            mcps=self.mcps,
             knowledge_sources=existing_knowledge_sources,
             knowledge=copied_knowledge,
             knowledge_storage=copied_knowledge_storage,
