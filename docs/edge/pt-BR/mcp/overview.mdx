@@ -313,12 +313,19 @@ import os, time
 import httpx, jwt
 from crewai.tools import current_state
 
+def caller():
+    try:
+        state = current_state()
+    except RuntimeError:  # outside a turn: the tool listing when the agent loads
+        return "tool-discovery", []  # no groups, so it can list tools but read nothing
+    if not state.user_id:
+        raise PermissionError("No user in this turn's state; refusing to sign an MCP request")
+    return state.user_id, list(state.groups)
+
 class Signer(httpx.Auth):
     def auth_flow(self, request):
-        user = current_state()
-        if not user.user_id:
-            raise PermissionError("No user in this conversation's state")
-        claims = {"sub": user.user_id, "groups": user.groups, "exp": int(time.time()) + 60}
+        user_id, groups = caller()
+        claims = {"sub": user_id, "groups": groups, "exp": int(time.time()) + 60}
         token = jwt.encode(claims, os.environ["SYSTEMS_MCP_SECRET"], algorithm="HS256")
         request.headers["Authorization"] = f"Bearer {token}"
         yield request
@@ -335,6 +342,7 @@ Passe-o como `MCPServerHTTP(url="https://systems.example/mcp", auth=systems)`. E
 - O estado não é lugar para segredos: ele é salvo, rastreado e devolvido a quem chama. O segredo de assinatura fica em uma variável de ambiente; o estado carrega apenas quem é o usuário.
 - Os campos que o signer lê, como quem é o usuário e os seus grupos, devem ser campos ocultos ou somente leitura definidos pelo seu servidor: `Agent(..., agent_hidden_state=["user_id", "groups"])`. Caso contrário, um usuário pode convencer o agente a reescrevê-los, e o servidor recebe um token de outro usuário ou com grupos a mais.
 - Recuse quando o usuário estiver ausente, como o exemplo faz, em vez de assinar por um usuário padrão: um turno sem usuário no estado falha em vez de chegar ao servidor com o acesso de outra pessoa.
+- Nunca recorra a um usuário padrão dentro de um turno. Fora de um turno, quando o agente carrega e lista as ferramentas, `current_state()` levanta `RuntimeError`: assine com uma identidade sem acesso, como `groups: []`, e faça o servidor tratar `groups: []` como nenhum acesso.
 - Um servidor com `auth` nunca usa o cache da lista de ferramentas, mesmo com `cache_tools_list=True`. Esse cache usa apenas a URL do servidor como chave, então entregaria a lista de ferramentas de um usuário ao próximo.
 - `auth` fica de fora quando a configuração ou o seu Agent é serializado, então nunca é gravado em um dump ou checkpoint. Ele existe apenas em `MCPServerHTTP`, não em servidores SSE ou stdio.
 
