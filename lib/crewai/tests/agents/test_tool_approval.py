@@ -25,7 +25,7 @@ from crewai.hooks import (
 from crewai.hooks.tool_hooks import ToolCallHookContext
 from crewai.project.json_loader import load_agent
 from crewai.tools import BaseTool
-from crewai.tools.agent_state import _calls_before_the_pause
+from crewai.tools.agent_state import _ApprovalStandIn, _calls_before_the_pause
 
 
 class ScriptedLLM(BaseLLM):
@@ -237,6 +237,20 @@ def test_approve_runs_the_tool_once_with_the_recorded_arguments_and_the_agent_re
     )
     assert [m for m in resumed if m["role"] == "tool" or m.get("tool_calls")] == []
     assert db.load_pending_feedback("s1") is None
+
+
+def test_a_stand_in_can_say_what_resumed_the_call_instead_of_an_approval(db, monkeypatch):
+    # A turn can pause for an app's result the same way; the agent isn't told a user approved.
+    monkeypatch.setattr(
+        _ApprovalStandIn, "approved", lambda self, result: f"The app returned:\n{result}"
+    )
+    tool, llm, agent = paused_on_a_logged_meeting("Logged your Acme meeting.")
+    flow = approval_flow(agent, db)
+    flow.handle_turn("Log my meeting with Acme", session_id="s1")
+
+    answer(flow, db, "approve")
+
+    assert answered(llm) == f"{CALLED}The app returned:\nLogged meeting #1 for Acme"
 
 
 def test_the_resumed_turn_saves_only_the_users_message_and_the_reply(db):
