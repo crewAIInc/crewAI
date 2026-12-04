@@ -371,6 +371,27 @@ def test_hidden_fields_are_left_out_and_read_only_fields_marked(db):
     assert saved(db).model_dump() == {**ALICE, "todos": [{"text": "a", "done": False}]}
 
 
+
+def test_an_agent_that_may_change_no_field_gets_no_state_tools(db):
+    """A model call spent on a tool that can change nothing is wasted."""
+    lists = {**LISTS, "agent_readonly_state": ["plan_tier", "todos"]}
+    llm = ScriptedLLM("Done.")
+    run_turn(llm, db, state=ALICE, lists=lists)
+
+    assert not {"update_state", "patch_state"} & set(llm.tools[0])
+    assert '/plan_tier: "pro"  (read-only)' in data_message(llm)
+    prompt = system_prompt(llm)
+    assert "Only the application can change it." in prompt
+    assert "update_state" not in prompt and "patch_state" not in prompt
+
+
+def test_an_agent_that_may_change_one_field_keeps_both_state_tools(db):
+    llm = ScriptedLLM("Done.")
+    run_turn(llm, db, state=ALICE)
+
+    assert {"update_state", "patch_state"} <= set(llm.tools[0])
+    assert "update_state replaces" in system_prompt(llm)
+
 def test_update_state_offers_and_writes_only_fields_the_agent_may_change(db):
     llm = ScriptedLLM(
         calls(("update_state", {"user_id": "u-evil", "plan_tier": "enterprise", "todos": [{"text": "a"}]})),
