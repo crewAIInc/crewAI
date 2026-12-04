@@ -5,6 +5,7 @@ from collections.abc import Callable
 from functools import wraps
 import inspect
 import json
+import logging
 import time
 from types import MethodType
 from typing import (
@@ -646,6 +647,11 @@ class LiteAgent(FlowTrackable, BaseModel):
             # a deny aborts the run; any other failure degrades to no memory
             if isinstance(e, HookAborted):
                 raise
+            logging.getLogger(__name__).warning(
+                "Memory recall failed for agent '%s' (%s); continuing without memory.",
+                self.role,
+                e,
+            )
 
     def _save_to_memory(self, output_text: str) -> None:
         """Extract discrete memories from the run and remember each. No-op if _memory is None or read-only."""
