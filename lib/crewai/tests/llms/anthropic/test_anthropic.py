@@ -191,6 +191,24 @@ def test_anthropic_honors_explicit_max_tokens():
     assert llm.to_config_dict()["max_tokens"] == 8000
 
 
+@pytest.mark.parametrize(
+    "thinking",
+    [
+        {"type": "adaptive"},
+        {"type": "enabled", "budget_tokens": 2048},
+        {"type": "disabled"},
+    ],
+)
+def test_anthropic_thinking_config_is_sent_as_given(thinking):
+    llm = LLM(model="anthropic/claude-sonnet-4-6", api_key="test-key", thinking=thinking)
+
+    from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+    assert isinstance(llm, AnthropicCompletion)
+    params = llm._prepare_completion_params(messages=[{"role": "user", "content": "hi"}])
+    assert params["thinking"] == thinking
+
+
 def test_anthropic_specific_parameters():
     """
     Test Anthropic-specific parameters like stop_sequences and streaming
