@@ -425,6 +425,12 @@
           "description": "API key for Brave Search",
           "name": "BRAVE_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Brave Search",
+          "name": "BRAVE_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Brave Image Search",
@@ -509,7 +515,6 @@
             "type": "boolean"
           },
           "search_url": {
-            "default": "https://api.search.brave.com/res/v1/images/search",
             "title": "Search Url",
             "type": "string"
           }
@@ -619,6 +624,12 @@
           "description": "API key for Brave Search",
           "name": "BRAVE_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Brave Search",
+          "name": "BRAVE_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Brave LLM Context",
@@ -703,7 +714,6 @@
             "type": "boolean"
           },
           "search_url": {
-            "default": "https://api.search.brave.com/res/v1/llm/context",
             "title": "Search Url",
             "type": "string"
           }
@@ -909,6 +919,12 @@
           "description": "API key for Brave Search",
           "name": "BRAVE_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Brave Search",
+          "name": "BRAVE_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Brave Local POI Descriptions",
@@ -993,7 +1009,6 @@
             "type": "boolean"
           },
           "search_url": {
-            "default": "https://api.search.brave.com/res/v1/local/descriptions",
             "title": "Search Url",
             "type": "string"
           }
@@ -1033,6 +1048,12 @@
           "description": "API key for Brave Search",
           "name": "BRAVE_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Brave Search",
+          "name": "BRAVE_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Brave Local POIs",
@@ -1117,7 +1138,6 @@
             "type": "boolean"
           },
           "search_url": {
-            "default": "https://api.search.brave.com/res/v1/local/pois",
             "title": "Search Url",
             "type": "string"
           }
@@ -1202,6 +1222,12 @@
           "description": "API key for Brave Search",
           "name": "BRAVE_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Brave Search",
+          "name": "BRAVE_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Brave News Search",
@@ -1286,7 +1312,6 @@
             "type": "boolean"
           },
           "search_url": {
-            "default": "https://api.search.brave.com/res/v1/news/search",
             "title": "Search Url",
             "type": "string"
           }
@@ -1507,6 +1532,12 @@
           "description": "API key for Brave Search",
           "name": "BRAVE_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Brave Search",
+          "name": "BRAVE_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Brave Search",
@@ -1571,7 +1602,6 @@
             "type": "boolean"
           },
           "search_url": {
-            "default": "https://api.search.brave.com/res/v1/web/search",
             "title": "Search Url",
             "type": "string"
           }
@@ -1875,6 +1905,12 @@
           "description": "API key for Brave Search",
           "name": "BRAVE_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Brave Search",
+          "name": "BRAVE_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Brave Video Search",
@@ -1959,7 +1995,6 @@
             "type": "boolean"
           },
           "search_url": {
-            "default": "https://api.search.brave.com/res/v1/videos/search",
             "title": "Search Url",
             "type": "string"
           }
@@ -2148,6 +2183,12 @@
           "description": "API key for Brave Search",
           "name": "BRAVE_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Brave Search",
+          "name": "BRAVE_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Brave Web Search",
@@ -2232,7 +2273,6 @@
             "type": "boolean"
           },
           "search_url": {
-            "default": "https://api.search.brave.com/res/v1/web/search",
             "title": "Search Url",
             "type": "string"
           }
@@ -23338,6 +23378,12 @@
           "description": "API key for Serper",
           "name": "SERPER_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Serper search",
+          "name": "SERPER_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Search the internet with Serper",
@@ -23391,7 +23437,6 @@
         },
         "properties": {
           "base_url": {
-            "default": "https://google.serper.dev",
             "title": "Base Url",
             "type": "string"
           },
@@ -23477,6 +23522,12 @@
           "description": "API key for Serper",
           "name": "SERPER_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Serper scraping",
+          "name": "SERPER_SCRAPE_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "serper_scrape_website",
@@ -23565,6 +23616,12 @@
           "description": "API key for Serply services",
           "name": "SERPLY_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Serply",
+          "name": "SERPLY_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Job Search",
@@ -24723,7 +24780,6 @@
             "title": "Proxy Location"
           },
           "request_url": {
-            "default": "https://api.serply.io/v1/job/search/",
             "title": "Request Url",
             "type": "string"
           },
@@ -24768,6 +24824,12 @@
           "description": "API key for Serply services",
           "name": "SERPLY_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Serply",
+          "name": "SERPLY_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "News Search",
@@ -24859,7 +24921,6 @@
             "title": "Proxy Location"
           },
           "search_url": {
-            "default": "https://api.serply.io/v1/news/",
             "title": "Search Url",
             "type": "string"
           }
@@ -24894,6 +24955,12 @@
           "description": "API key for Serply services",
           "name": "SERPLY_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Serply",
+          "name": "SERPLY_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Scholar Search",
@@ -24985,7 +25052,6 @@
             "title": "Proxy Location"
           },
           "search_url": {
-            "default": "https://api.serply.io/v1/scholar/",
             "title": "Search Url",
             "type": "string"
           }
@@ -25020,6 +25086,12 @@
           "description": "API key for Serply services",
           "name": "SERPLY_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Serply",
+          "name": "SERPLY_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Google Search",
@@ -25147,7 +25219,6 @@
             "title": "Query Payload"
           },
           "search_url": {
-            "default": "https://api.serply.io/v1/search/",
             "title": "Search Url",
             "type": "string"
           }
@@ -25182,6 +25253,12 @@
           "description": "API key for Serply services",
           "name": "SERPLY_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Serply",
+          "name": "SERPLY_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Webpage to Markdown",
@@ -26339,7 +26416,6 @@
             "type": "string"
           },
           "request_url": {
-            "default": "https://api.serply.io/v1/request",
             "title": "Request Url",
             "type": "string"
           },
@@ -28376,6 +28452,12 @@
           "description": "API key for Tavily extraction service",
           "name": "TAVILY_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Tavily",
+          "name": "TAVILY_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "TavilyExtractorTool",
@@ -28541,6 +28623,12 @@
           "description": "API key for Tavily research service",
           "name": "TAVILY_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Tavily",
+          "name": "TAVILY_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Tavily Get Research",
@@ -28626,6 +28714,12 @@
           "description": "API key for Tavily research service",
           "name": "TAVILY_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Tavily",
+          "name": "TAVILY_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Tavily Research",
@@ -28819,6 +28913,12 @@
           "description": "API key for Tavily search service",
           "name": "TAVILY_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Tavily",
+          "name": "TAVILY_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Tavily Search",
