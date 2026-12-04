@@ -84,7 +84,7 @@ class BaseFileKnowledgeSource(BaseKnowledgeSource, ABC):
 
     def convert_to_path(self, path: Path | str) -> Path:
         """Convert a path to a Path object."""
-        return Path(KNOWLEDGE_DIRECTORY + "/" + path) if isinstance(path, str) else path
+        return Path(KNOWLEDGE_DIRECTORY) / path if isinstance(path, str) else path
 
     def _process_file_paths(self) -> list[Path]:
         """Convert file_path to a list of Path objects."""
