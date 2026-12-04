@@ -241,7 +241,7 @@ def _tools_named_in_history(messages: list[LLMMessage]) -> list[dict[str, Any]]:
 
 
 class AnthropicThinkingConfig(BaseModel):
-    type: Literal["enabled", "disabled"]
+    type: Literal["enabled", "disabled", "adaptive"]
     budget_tokens: int | None = None
 
 
