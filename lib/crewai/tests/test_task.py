@@ -1178,7 +1178,7 @@ def test_output_file_validation(tmp_path):
             expected_output="Test output",
             output_file=str(temp_file),
         ).output_file
-        == str(temp_file).lstrip("/")  # Remove leading slash to match expected behavior
+        == str(temp_file)
     )
     assert (
         Task(
@@ -1225,6 +1225,26 @@ def test_output_file_validation(tmp_path):
             expected_output="Test output",
             output_file="{invalid-name}/output.txt",
         )
+
+
+def test_absolute_output_file_is_written_to_that_path(tmp_path, monkeypatch):
+    """A plain absolute output_file must not be turned into a relative path."""
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    monkeypatch.chdir(cwd)
+    target = tmp_path / "out" / "result.txt"
+
+    task = Task(
+        description="Test task",
+        expected_output="Test output",
+        output_file=str(target),
+    )
+    assert task.output_file == str(target)
+
+    task._save_file("hello")
+
+    assert target.read_text() == "hello"
+    assert not any(cwd.iterdir())
 
 
 def test_output_file_path_traversal_via_interpolation():
