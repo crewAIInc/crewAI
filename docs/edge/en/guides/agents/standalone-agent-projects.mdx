@@ -321,6 +321,8 @@ Experimental. A conversational Agent can keep a typed state: give `state=` a Pyd
 - `update_state` replaces whole fields. It has one optional argument per field the agent may change.
 - `patch_state` adds, replaces or removes single items at a path the agent was shown, such as `/todos/0/done`, or `/todos/-` to append. Values are JSON text. Every path in one call means what it meant when the agent saw the state: replacements are applied first, then adds and removals from the end backwards.
 
+An agent that may change no field, because every field is hidden or read-only, gets neither tool: it reads its state and is told only the application can change it.
+
 Every change is validated with your model before it is saved. A refused change tells the agent why.
 
 Fields the agent can change are untrusted input: a user can talk the agent into writing anything into them. Check them in your tools instead of trusting them, and keep values your tools rely on, such as who the user is, in hidden or read-only fields that your server sets.
