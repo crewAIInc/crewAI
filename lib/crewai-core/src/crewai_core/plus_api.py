@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import ssl
 from typing import Any, Final, Literal, TypedDict, cast
-from urllib.parse import urljoin
 import urllib.request
 
 import httpx
@@ -252,6 +251,15 @@ def _machine_transport(verify: bool) -> dict[str, Any]:
     return {"verify": ssl_verify, "trust_env": False, "mounts": mounts}
 
 
+def _endpoint_url(base_url: str, endpoint: str) -> str:
+    """Join an endpoint onto the base URL, keeping any path prefix on the base.
+
+    ``urljoin`` treats the endpoint's leading ``/`` as an absolute path and so
+    drops the ``/crewai`` of a self-hosted ``https://example.com/crewai``.
+    """
+    return f"{base_url.rstrip('/')}/{endpoint.lstrip('/')}"
+
+
 class PlusAPI:
     """Client for working with the CrewAI+ API."""
 
@@ -309,7 +317,7 @@ class PlusAPI:
         timeout: float | httpx.Timeout | None = None,
         verify: bool = True,
     ) -> httpx.Response:
-        url = urljoin(self.base_url, endpoint)
+        url = _endpoint_url(self.base_url, endpoint)
         request_kwargs: RequestKwargs = {"headers": cast(dict[str, str], self.headers)}
         if json is not None:
             request_kwargs["json"] = json
@@ -331,7 +339,7 @@ class PlusAPI:
         verify: bool = True,
     ) -> httpx.Response:
         """Send an authenticated multipart request containing a project ZIP."""
-        url = urljoin(self.base_url, endpoint)
+        url = _endpoint_url(self.base_url, endpoint)
         headers = dict(cast(dict[str, str], self.headers))
         headers.pop("Content-Type", None)
         path = Path(zip_file_path)
