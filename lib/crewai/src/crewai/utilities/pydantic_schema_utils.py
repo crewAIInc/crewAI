@@ -1009,6 +1009,9 @@ def _build_model_from_schema(  # type: ignore[no-any-unimported]
             alias=name if field_names[name] != name else None,
         )
         for name, prop in properties.items()
+        # A ``false`` property schema means the property must not be sent.
+        # Leaving it out lets ``extra="forbid"`` reject it.
+        if prop is not False
     }
 
     effective_config = __config__ or ConfigDict(extra="forbid")
@@ -1087,6 +1090,9 @@ def _json_schema_to_pydantic_field(
     Returns:
         A tuple of (type, Field) for use with create_model.
     """
+    if isinstance(json_schema, bool):
+        # JSON Schema allows ``true`` (any value) as a property schema.
+        json_schema = {}
     type_ = _json_schema_to_pydantic_type(
         json_schema,
         root_schema,
@@ -1267,6 +1273,13 @@ def _json_schema_to_pydantic_type(
     Returns:
         A Python type corresponding to the JSON schema.
     """
+    if isinstance(json_schema, bool):
+        # Boolean schemas (``"items": true``, an ``anyOf`` member ``true``)
+        # carry no type information. ``true`` accepts any value; ``false``
+        # accepts none, which a Python type can't express, so it is not
+        # enforced here.
+        return Any
+
     if in_progress is not None:
         cached = in_progress.get(id(json_schema))
         if isinstance(cached, str):
