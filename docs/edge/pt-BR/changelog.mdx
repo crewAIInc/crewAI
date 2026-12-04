@@ -4,6 +4,58 @@ description: "Atualizações de produto, melhorias e correções do CrewAI"
 icon: "clock"
 mode: "wide"
 ---
+<Update label="03 dez 2026">
+  ## v1.15.49
+
+  [Ver release no GitHub](https://github.com/crewAIInc/crewAI/releases/tag/1.15.49)
+
+  ## O que Mudou
+
+  ### Correções de Bugs
+  - Corrigir o agente para oferecer ferramentas de estado apenas quando o agente puder alterar um campo.
+  - Corrigir o RAG para analisar corpos XML com prefixo BOM em vez de reabrir a fonte.
+  - Corrigir ferramentas para preservar dicionários de opções de conteúdo Exa vazios.
+
+  ### Documentação
+  - Atualizar o exemplo de assinante para recusar um usuário ausente.
+
+  ### Desempenho
+  - Melhorar a resolução dos aplicativos de plataforma de um agente em uma única solicitação.
+
+  ## Contributors
+
+  @Kiko0301, @joaomdmoura
+
+</Update>
+
+<Update label="02 dez 2026">
+  ## v1.15.48
+
+  [Ver release no GitHub](https://github.com/crewAIInc/crewAI/releases/tag/1.15.48)
+
+  ## O que Mudou
+
+  ### Funcionalidades
+  - Manter chamadas de ferramentas e resultados ao longo das interações conversacionais (#10026)
+  - Pausar uma interação conversacional para aprovação antes que as ferramentas listadas sejam executadas (#10030)
+  - Permitir que load_skill leia os arquivos de referência de uma habilidade (#10029)
+  - Assinar cada solicitação HTTP MCP com um httpx.Auth (#10028)
+
+  ### Correções de Bugs
+  - Corrigir esquemas de ferramentas de construção cujos nomes de propriedades começam com um sublinhado (#10138)
+  - Resolver problema de travessia tratando apenas segmentos de caminho .. (#10091)
+  - Corrigir geração única de IDs de chamadas de ferramentas (#10046)
+  - Atualizar semver para >=3.1.3 para abordar vulnerabilidade de dependência (GHSA-3qgw-g8j9-rcg4) (#10127)
+
+  ### Documentação
+  - Atualizar a documentação para indicar que uma confirmação de ferramenta pendente precisa de armazenamento de fluxo persistente (#10108)
+
+  ## Contribuidores
+
+  @bballhaus, @iris-clawd, @joaomdmoura, @lorenzejay
+
+</Update>
+
 <Update label="30 nov 2026">
   ## v1.15.47
 
