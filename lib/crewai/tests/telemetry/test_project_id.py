@@ -340,3 +340,31 @@ def test_ids_are_unique_across_projects(tmp_path):
         ids.add(project_id)
 
     assert len(ids) == 3
+
+
+def test_multiline_string_header_blocks_the_write(tmp_path):
+    path = tmp_path / "pyproject.toml"
+    original = (
+        "[tool.crewai]\n"
+        'description = """\n'
+        "[note]\n"
+        '"""\n'
+    )
+    path.write_text(original)
+
+    assert get_or_create_project_id(path) is None
+    assert path.read_text() == original
+
+
+def test_project_id_inside_a_multiline_string_is_not_replaced(tmp_path):
+    path = tmp_path / "pyproject.toml"
+    original = (
+        "[tool.crewai]\n"
+        'description = """\n'
+        'project_id = "from-the-description"\n'
+        '"""\n'
+    )
+    path.write_text(original)
+
+    assert get_or_create_project_id(path) is None
+    assert path.read_text() == original
