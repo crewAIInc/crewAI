@@ -83,12 +83,12 @@ def _non_streaming_analysis_llm(llm: Any) -> Any:
         except Exception:
             return llm
 
-    if analysis_llm.additional_params is not None:
-        analysis_llm.additional_params = _copy_param_containers(
-            analysis_llm.additional_params
-        )
-    if analysis_llm._token_usage is not None:
-        analysis_llm._token_usage = dict.fromkeys(analysis_llm._token_usage, 0)
+    params = getattr(analysis_llm, "additional_params", None)
+    if isinstance(params, (dict, list)):
+        analysis_llm.additional_params = _copy_param_containers(params)
+    usage = getattr(analysis_llm, "_token_usage", None)
+    if isinstance(usage, dict):
+        analysis_llm._token_usage = dict.fromkeys(usage, 0)
 
     with suppress(Exception):
         analysis_llm.stream = False
