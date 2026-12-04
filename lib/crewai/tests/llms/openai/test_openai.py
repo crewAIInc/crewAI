@@ -2392,6 +2392,36 @@ def test_openai_streaming_returns_tool_calls_without_available_functions():
     assert result[0]["type"] == "function"
 
 
+def test_openai_streaming_runs_tool_called_with_empty_arguments():
+    """A zero-argument tool streams its arguments as "" and must run with {}."""
+    llm = LLM(model="openai/gpt-4o-mini", stream=True)
+    chunks = [
+        _stream_chunk(None, tool_call=("call_abc123", "get_time", "")),
+        _stream_chunk(None, finish_reason="tool_calls"),
+    ]
+
+    get_time = MagicMock(return_value="12:00")
+
+    with patch.object(
+        llm._client.chat.completions, "create", return_value=iter(chunks)
+    ):
+        result = llm.call(
+            messages=[{"role": "user", "content": "What time is it?"}],
+            tools=[{
+                "type": "function",
+                "function": {
+                    "name": "get_time",
+                    "description": "Get the current time",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            }],
+            available_functions={"get_time": get_time},
+        )
+
+    assert result == "12:00"
+    get_time.assert_called_once_with()
+
+
 def test_openai_responses_api_reasoning_tokens_extraction():
     """Test that reasoning_tokens are extracted from Responses API responses."""
     llm = LLM(model="openai/gpt-4o")
