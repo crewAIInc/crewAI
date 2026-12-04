@@ -14629,6 +14629,152 @@
       }
     },
     {
+      "description": "Asks TypeSafe's Jev model to rate a state on an ordered list of levels, lowest first, and returns the expected score, its confidence, and the probability of each level.",
+      "env_vars": [
+        {
+          "default": null,
+          "description": "API key for the TypeSafe API",
+          "name": "TYPESAFE_API_KEY",
+          "required": true
+        }
+      ],
+      "humanized_name": "Jev Score Tool",
+      "init_params_schema": {
+        "$defs": {
+          "EnvVar": {
+            "properties": {
+              "default": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Default"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "required": {
+                "default": true,
+                "title": "Required",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "description"
+            ],
+            "title": "EnvVar",
+            "type": "object"
+          },
+          "ToolFailurePolicy": {
+            "description": "How an agent reacts when one of its tools reports a failure.",
+            "enum": [
+              "ignore",
+              "warn",
+              "raise"
+            ],
+            "title": "ToolFailurePolicy",
+            "type": "string"
+          }
+        },
+        "description": "Rate a state on one Score rubric with TypeSafe's Jev model.\n\nCredentials and endpoint come from the SDK's own configuration\n(``TYPESAFE_API_KEY``, ``TYPESAFE_BASE_URL``), or from ``client``.",
+        "properties": {
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Jev model name. None uses the SDK default.",
+            "title": "Model"
+          }
+        },
+        "required": [],
+        "title": "JevScoreTool",
+        "type": "object"
+      },
+      "name": "JevScoreTool",
+      "package_dependencies": [
+        "typesafe-sdk"
+      ],
+      "run_params_schema": {
+        "description": "Input schema for JevScoreTool.",
+        "properties": {
+          "criteria": {
+            "description": "Non-empty descriptions of the score levels, lowest first. Each level's position is its score, starting at 0.",
+            "items": {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "title": "Criteria",
+            "type": "array"
+          },
+          "question": {
+            "description": "The non-empty question or instruction to rate the state against.",
+            "pattern": "\\S",
+            "title": "Question",
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              }
+            ],
+            "description": "Text, JSON object, or array for Jev to evaluate.",
+            "title": "State"
+          }
+        },
+        "required": [
+          "state",
+          "question",
+          "criteria"
+        ],
+        "title": "JevScoreToolSchema",
+        "type": "object"
+      }
+    },
+    {
       "description": "A tool that can be used to read a website content using Jina.ai reader and return markdown content.",
       "env_vars": [],
       "humanized_name": "JinaScrapeWebsiteTool",
