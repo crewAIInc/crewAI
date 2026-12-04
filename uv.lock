@@ -2036,7 +2036,8 @@ daytona = [
 e2b = [
     { name = "e2b", version = "2.20.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "e2b", version = "2.64.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "e2b-code-interpreter" },
+    { name = "e2b-code-interpreter", version = "2.6.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "e2b-code-interpreter", version = "2.11.12", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "wcmatch", version = "11.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
 exa-py = [
@@ -2152,7 +2153,8 @@ requires-dist = [
     { name = "daytona", marker = "extra == 'daytona'", specifier = "~=0.140.0" },
     { name = "e2b", marker = "python_full_version >= '3.11' and extra == 'e2b'", specifier = "~=2.64.0" },
     { name = "e2b", marker = "python_full_version < '3.11' and extra == 'e2b'", specifier = "~=2.20.0" },
-    { name = "e2b-code-interpreter", marker = "extra == 'e2b'", specifier = "~=2.6.0" },
+    { name = "e2b-code-interpreter", marker = "python_full_version >= '3.11' and extra == 'e2b'", specifier = ">=2.11,<3" },
+    { name = "e2b-code-interpreter", marker = "python_full_version < '3.11' and extra == 'e2b'", specifier = "~=2.6.0" },
     { name = "exa-py", marker = "extra == 'exa-py'", specifier = ">=1.8.7" },
     { name = "firecrawl-py", marker = "extra == 'firecrawl-py'", specifier = ">=1.8.0" },
     { name = "gitpython", marker = "extra == 'github'", specifier = ">=3.2.1,<4" },
@@ -2888,15 +2890,48 @@ wheels = [
 name = "e2b-code-interpreter"
 version = "2.6.2"
 source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version < '3.11' and platform_machine != 's390x'",
+    "python_full_version < '3.11' and platform_machine == 's390x'",
+]
 dependencies = [
     { name = "attrs" },
-    { name = "e2b", version = "2.20.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "e2b", version = "2.64.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "e2b", version = "2.20.3", source = { registry = "https://pypi.org/simple" } },
     { name = "httpx" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/dc/0a/59c95fb95ad3c7caba4828b230188abf3b53acaf09b99d45a10a861972fd/e2b_code_interpreter-2.6.2.tar.gz", hash = "sha256:ffd3b52be945b50b57b0ed110555b3a0d1d49267d2d490fd56566775e897b3d3", size = 10659, upload-time = "2026-04-30T18:28:54.192Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/6c/8d/6f7bc9547db0299eb544c4ae736748176945ada55dbe6279ba20739ae76e/e2b_code_interpreter-2.6.2-py3-none-any.whl", hash = "sha256:4cbcecf805895571a49397506e23e6bdcf3ec18f437989fb963a841b26d60619", size = 13716, upload-time = "2026-04-30T18:28:52.698Z" },
+]
+
+[[package]]
+name = "e2b-code-interpreter"
+version = "2.11.12"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.13' and platform_machine != 's390x'",
+    "python_full_version >= '3.13' and platform_machine == 's390x'",
+    "python_full_version == '3.12.*' and platform_machine != 's390x' and sys_platform != 'win32'",
+    "python_full_version == '3.12.*' and platform_machine != 's390x' and sys_platform == 'win32'",
+    "python_full_version == '3.12.*' and platform_machine == 's390x' and sys_platform != 'win32'",
+    "python_full_version == '3.12.*' and platform_machine == 's390x' and sys_platform == 'win32'",
+    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 's390x' and sys_platform != 'win32'",
+    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine != 's390x' and sys_platform == 'win32'",
+    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 's390x' and sys_platform != 'win32'",
+    "python_full_version >= '3.11.5' and python_full_version < '3.12' and platform_machine == 's390x' and sys_platform == 'win32'",
+    "python_full_version >= '3.11' and python_full_version < '3.11.5' and platform_machine != 's390x' and sys_platform != 'win32'",
+    "python_full_version >= '3.11' and python_full_version < '3.11.5' and platform_machine != 's390x' and sys_platform == 'win32'",
+    "python_full_version >= '3.11' and python_full_version < '3.11.5' and platform_machine == 's390x' and sys_platform != 'win32'",
+    "python_full_version >= '3.11' and python_full_version < '3.11.5' and platform_machine == 's390x' and sys_platform == 'win32'",
+]
+dependencies = [
+    { name = "attrs" },
+    { name = "e2b", version = "2.64.0", source = { registry = "https://pypi.org/simple" } },
+    { name = "httpx" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/9e/c7/c833c65bd4eae16bdaea38ed67317a307d3bdcac4ea2d24b51769373512c/e2b_code_interpreter-2.11.12.tar.gz", hash = "sha256:c9394cb6d551c8b233b2329d192351623018ed517b217977846bb3bdae1589e4", size = 12557, upload-time = "2026-11-26T16:27:55.073Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e9/50/f0b4b081f088243fccea93542eaa566774304606c9dab5b949a0433d477a/e2b_code_interpreter-2.11.12-py3-none-any.whl", hash = "sha256:5b4d7144c1c462225e976e69d2f93bdab508053a767ecbf95579ec1d6ad9932c", size = 17370, upload-time = "2026-11-26T16:27:53.633Z" },
 ]
 
 [[package]]
