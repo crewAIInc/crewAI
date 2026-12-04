@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import glob
 import inspect
+from collections.abc import Generator
 from contextlib import closing
 import json
 import os
@@ -20,7 +22,7 @@ from crewai.agent.core import Agent
 from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.crew import Crew
 from crewai.llms.base_llm import BaseLLM
-from crewai.flow.flow import _INITIAL_STATE_CLASS_MARKER, Flow, start
+from crewai.flow.flow import _INITIAL_STATE_CLASS_MARKER, Flow, listen, start
 from crewai.state.checkpoint_config import CheckpointConfig
 from crewai.state.checkpoint_listener import (
     _find_checkpoint,
@@ -665,6 +667,102 @@ class TestKickoffFromCheckpoint:
         assert result == "flow_result"
 
 
+class TestFlowCheckpointRestoreCompletedMethods:
+    """Resume must not re-run completed methods (#9839).
+
+    Restoring a flow used to emit a spurious ``FlowCreatedEvent`` during
+    deserialization, which triggered a checkpoint write against the
+    not-yet-restored entity and clobber the restored completed-methods
+    list to ``None`` whenever ``on_events=["*"]`` matched the event.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _reset_checkpoint_handlers(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> Generator[None, None, None]:
+        # The root conftest clears the event bus after every test, but the
+        # listener's register-once flag stays set; reset it so this test's
+        # checkpoint handlers are registered again (same as
+        # TestCallbacksAcrossRestore).
+        from crewai.events.event_bus import crewai_event_bus
+
+        monkeypatch.setattr(
+            "crewai.state.checkpoint_listener._handlers_registered", False
+        )
+        # from_checkpoint() attaches the restored state to the bus and nothing
+        # detaches it; a stale state would become this run's checkpoint parent.
+        crewai_event_bus.reset_runtime_state()
+        yield
+        crewai_event_bus.reset_runtime_state()
+
+    @staticmethod
+    def _richest_checkpoint(location: str) -> str:
+        """Return the checkpoint holding the most completed methods.
+
+        Checkpoint writes run on a thread pool, so wait for the first file
+        to land, and note the last file by mtime is not always the most
+        complete one; picking the richest file isolates the restore
+        behaviour under test from write ordering.
+        """
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if glob.glob(location + "/**/*.json", recursive=True):
+                break
+            time.sleep(0.05)
+        best, best_count = None, -1
+        for path in glob.glob(location + "/**/*.json", recursive=True):
+            with open(path) as f:
+                data = json.load(f)
+            for entity in data.get("entities", []):
+                count = len(entity.get("checkpoint_completed_methods") or [])
+                if count > best_count:
+                    best, best_count = path, count
+        assert best is not None, "no checkpoint file found"
+        return best
+
+    @pytest.mark.parametrize("events", (["method_execution_finished"], ["*"]))
+    def test_resume_runs_only_crashed_method(self, events: list[str]) -> None:
+        # The clobber is a thread-pool race: repeat to catch it.
+        for _ in range(3):
+            ran: list[str] = []
+            crash = {"on": True}
+
+            class F(Flow):
+                @start()
+                def a(self) -> str:
+                    ran.append("A")
+                    return "a"
+
+                @listen(a)
+                def b(self, x: str) -> str:
+                    ran.append("B")
+                    return "b"
+
+                @listen(b)
+                def c(self, x: str) -> str:
+                    ran.append("C")
+                    if crash["on"]:
+                        raise RuntimeError("crash after B")
+                    return "c"
+
+            with tempfile.TemporaryDirectory() as d:
+                try:
+                    F(
+                        checkpoint=CheckpointConfig(location=d, on_events=events)
+                    ).kickoff()
+                except Exception:
+                    pass
+
+                last = self._richest_checkpoint(d)
+                ran.clear()
+                crash["on"] = False
+                restored = F.from_checkpoint(
+                    CheckpointConfig(location=d, restore_from=last)
+                )
+                assert restored.checkpoint_completed_methods == {"a", "b"}
+                restored.kickoff()
+
+            assert "".join(ran) == "C"
 
 
 class TestLegacyMethodOutputsRestore:

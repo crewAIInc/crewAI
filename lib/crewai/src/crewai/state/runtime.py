@@ -49,6 +49,21 @@ if TYPE_CHECKING:
     from crewai import Entity
 
 
+def _with_restore_context(kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Ensure ``from_checkpoint`` is set in the validation context.
+
+    Restoring a checkpoint deserializes entities whose ``model_post_init``
+    would otherwise emit creation events and trigger a checkpoint write
+    against the not-yet-restored entity (#9839). Callers may already pass
+    their own context (e.g. ``flow_definition``); it is preserved.
+    """
+    kwargs = dict(kwargs)
+    context = dict(kwargs.get("context") or {})
+    context.setdefault("from_checkpoint", True)
+    kwargs["context"] = context
+    return kwargs
+
+
 def _sync_checkpoint_fields(entity: object) -> None:
     """Copy private runtime attrs into checkpoint fields before serializing.
 
@@ -418,7 +433,7 @@ class RuntimeState(RootModel):  # type: ignore[type-arg]
             provider = detect_provider(location)
             provider_name = type(provider).__name__
             raw = provider.from_checkpoint(location)
-            state = cls.model_validate_json(raw, **kwargs)
+            state = cls.model_validate_json(raw, **_with_restore_context(kwargs))
             state._provider = provider
             checkpoint_id = provider.extract_id(location)
             state._checkpoint_id = checkpoint_id
@@ -473,7 +488,7 @@ class RuntimeState(RootModel):  # type: ignore[type-arg]
             provider = detect_provider(location)
             provider_name = type(provider).__name__
             raw = await provider.afrom_checkpoint(location)
-            state = cls.model_validate_json(raw, **kwargs)
+            state = cls.model_validate_json(raw, **_with_restore_context(kwargs))
             state._provider = provider
             checkpoint_id = provider.extract_id(location)
             state._checkpoint_id = checkpoint_id
