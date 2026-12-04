@@ -1,0 +1,232 @@
+---
+title: AG-UI no CrewAI AMP
+description: Conecte o CopilotKit ou qualquer cliente AG-UI a um deployment do CrewAI AMP, sem servidor de agente nem runtime do CopilotKit para executar.
+icon: cloud
+mode: "wide"
+---
+
+## Visão geral
+
+Todo deployment do CrewAI AMP com chat (Flows conversacionais e agentes gerenciados) serve [AG-UI](https://docs.ag-ui.com) 1.0 em `<deployment URL>/agui`. Você não executa o servidor de agente nem o runtime do CopilotKit da [Visão geral do Frontend](/edge/pt-BR/guides/frontend/overview): seu frontend fala com o deployment.
+
+A página do deployment no AMP mostra o endereço exato. Em uma instalação self-hosted (Factory), os deployments não têm endereço público próprio, então o AMP faz o relay do AG-UI para eles; o endereço mostrado é `https://<your AMP host>/crewai_plus/api/v1/crew/<deployment uuid>/agui`, e tudo nesta página funciona da mesma forma por ele. Cada processo web do AMP faz relay de um número limitado de streams AG-UI ao mesmo tempo; quando está cheio, uma nova mensagem recebe 429 para tentar de novo em instantes.
+
+`POST /agui` executa um turno e transmite eventos AG-UI, para qualquer cliente AG-UI. O CopilotKit usa endpoints próprios, que não fazem parte do AG-UI: `GET /agui/info`, e `run`, `connect` (a conversa e o estado mais recente depois de recarregar a página) e `stop/{threadId}` sob `/agui/agent/default/`. Eles foram testados com o CopilotKit 1.90. As rotas respondem 404 em um deployment sem chat.
+
+## Conectar o CopilotKit
+
+Aponte `runtimeUrl` para o `/agui` do deployment:
+
+```tsx
+"use client";
+import { CopilotChat, CopilotKitProvider } from "@copilotkit/react-core/v2";
+import "@copilotkit/react-core/v2/styles.css";
+
+export function Chat({ threadId, token }: { threadId: string; token: string }) {
+  return (
+    <CopilotKitProvider
+      runtimeUrl="https://<deployment>/agui"
+      headers={{ Authorization: `Bearer ${token}` }}
+    >
+      <CopilotChat threadId={threadId} />
+    </CopilotKitProvider>
+  );
+}
+```
+
+O id do agente é `default`, o padrão do próprio CopilotKit, então omita `agentId`. Mantenha um `threadId` por conversa. Sem ele, o CopilotKit inicia uma nova thread a cada carregamento da página e o histórico não é restaurado. No navegador, `token` é um token de usuário do AMP; um app voltado a clientes passa pelo próprio servidor, como no proxy de exemplo abaixo.
+
+## Qualquer cliente AG-UI
+
+Envie um `RunAgentInput` para `/agui` e leia os server-sent events:
+
+```bash
+curl -N https://<deployment>/agui \
+  -H "Authorization: Bearer $AMP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: text/event-stream" \
+  -d '{"threadId": "8f0c1a52-1d7e-4f5e-9b51-3c2f6f0d9e11", "runId": "run-1", "messages": [{"id": "m1", "role": "user", "content": "Hello"}]}'
+```
+
+A mensagem de usuário mais recente é a mensagem do turno; em uma thread nova, as mensagens anteriores iniciam a conversa. `threadId` e `runId` aceitam letras, dígitos, `_`, `.`, `:` e `-`, até 128 caracteres. Uma requisição recusada antes de o run começar recebe um status HTTP: 409 enquanto a thread está respondendo, 429 ao atingir um limite do plano.
+
+## Autenticação
+
+Toda requisição precisa de `Authorization: Bearer <token>`.
+
+- **Apps voltados a clientes:** use o Bearer Token do deployment e mantenha-o no seu servidor. O navegador chama o seu servidor, e o seu servidor encaminha para o AMP.
+- **Ferramentas internas:** o navegador pode chamar `/agui` diretamente com o token de usuário do AMP de cada usuário, desde que o AMP identifique o usuário por ele (caso contrário, `/agui` responde 403). Cada usuário então vê apenas as próprias threads. Nenhum servidor define o estado nesse caminho, então não passe identidade por ele.
+
+### Proxy de exemplo (Next.js)
+
+Esta rota encaminha as requisições do CopilotKit para o deployment, adiciona o token, vincula cada thread ao usuário logado e define campos de identidade no estado a partir da sessão do seu próprio app, em toda requisição. Declare esses campos no seu estado e liste-os em `external_editable_state` para que o turno os aplique. Em um agente com estado, liste-os também em `agent_hidden_state` (ou em `agent_readonly_state`, se o agente precisar vê-los): caso contrário, o agente pode alterá-los durante o turno, antes que suas ferramentas os leiam com `current_state()`. Um turno retomado após uma aprovação mantém o estado que tinha quando pausou; o estado da requisição que responde não é aplicado. Por isso, uma ferramenta que age com base nas permissões do usuário deve verificá-las no seu próprio sistema ao rodar, já que elas podem ter mudado enquanto a aprovação esperava.
+
+```python
+from pydantic import BaseModel
+
+from crewai import Agent
+
+
+class DeskState(BaseModel):
+    user_id: str | None = None
+    groups: list[str] = []
+
+
+agent = Agent(
+    role="Desk assistant",
+    goal="Help the signed-in user",
+    backstory="You are concise.",
+    conversational=True,
+    state=DeskState,
+    external_editable_state=["user_id", "groups"],  # set by your server
+    agent_hidden_state=["user_id", "groups"],  # the agent can't see or change them
+)
+```
+
+A rota:
+
+```ts
+// app/api/agui/[[...path]]/route.ts
+import { createHmac } from "node:crypto";
+import type { NextRequest } from "next/server";
+import { getSession } from "@/lib/session"; // your app's own auth
+
+const AMP_URL = process.env.AMP_DEPLOYMENT_URL!; // https://<deployment>
+const AMP_TOKEN = process.env.AMP_DEPLOYMENT_TOKEN!; // never sent to the browser
+const THREAD_KEY = process.env.AGUI_THREAD_KEY!; // a long random secret, server-only
+
+// The thread id AMP sees is derived from the signed-in user, so one user
+// can't reach another user's thread by sending its id.
+function ampThreadId(userId: string, threadId: string) {
+  return createHmac("sha256", THREAD_KEY)
+    .update(JSON.stringify([userId, threadId]))
+    .digest("hex");
+}
+
+// Replaces `from` with `to` in a stream, a line at a time, so a match split
+// across chunks is still found.
+function replaceInStream(from: string, to: string) {
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  let rest = "";
+  return new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, out) {
+      const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
+      rest = lines.pop()!;
+      if (lines.length) {
+        out.enqueue(encoder.encode(lines.join("\n").replaceAll(from, to) + "\n"));
+      }
+    },
+    flush(out) {
+      out.enqueue(encoder.encode((rest + decoder.decode()).replaceAll(from, to)));
+    },
+  });
+}
+
+async function forward(
+  req: NextRequest,
+  { params }: { params: Promise<{ path?: string[] }> },
+) {
+  const session = await getSession(req);
+  if (!session) return new Response("Unauthorized", { status: 401 });
+
+  let route = ((await params).path ?? []).join("/");
+  const stop = route.match(/^agent\/default\/stop\/([\w.:-]+)$/);
+  if (stop) {
+    route = `agent/default/stop/${ampThreadId(session.userId, stop[1])}`;
+  } else if (!/^(info|agent\/default\/(run|connect))?$/.test(route)) {
+    return new Response("Not found", { status: 404 });
+  }
+
+  let body = req.method === "POST" ? await req.text() : undefined;
+  let restoreThreadId: TransformStream<Uint8Array, Uint8Array> | undefined;
+  if (body && !stop) {
+    let input;
+    try {
+      input = JSON.parse(body);
+    } catch {
+      return new Response("Invalid JSON", { status: 400 });
+    }
+    // AMP's id grammar. It also keeps "$" patterns out of the replacement
+    // string replaceInStream passes to replaceAll.
+    if (
+      typeof input?.threadId !== "string" ||
+      !/^[\w.:-]{1,128}$/.test(input.threadId)
+    ) {
+      return new Response("Invalid threadId", { status: 400 });
+    }
+    const threadId = ampThreadId(session.userId, input.threadId);
+    // AMP's events carry the thread id it saw; give the browser its own back.
+    restoreThreadId = replaceInStream(
+      JSON.stringify(threadId),
+      JSON.stringify(input.threadId),
+    );
+    input.threadId = threadId;
+    // Identity fields come from your session, never from the browser.
+    input.state = { ...input.state, user_id: session.userId, groups: session.groups };
+    body = JSON.stringify(input);
+  }
+
+  const upstream = await fetch(`${AMP_URL}/agui${route && `/${route}`}`, {
+    method: req.method,
+    headers: {
+      Authorization: `Bearer ${AMP_TOKEN}`,
+      "Content-Type": "application/json",
+      Accept: req.headers.get("accept") ?? "text/event-stream",
+    },
+    body,
+    signal: req.signal,
+  });
+  const stream =
+    restoreThreadId && upstream.body
+      ? upstream.body.pipeThrough(restoreThreadId)
+      : upstream.body;
+  return new Response(stream, {
+    status: upstream.status,
+    headers: {
+      "Content-Type": upstream.headers.get("content-type") ?? "application/json",
+      "Cache-Control": "no-cache, no-transform", // keep the stream unbuffered
+      "X-Accel-Buffering": "no",
+    },
+  });
+}
+
+export const GET = forward;
+export const POST = forward;
+```
+
+Depois aponte o CopilotKit para a sua rota e remova o header: `<CopilotKitProvider runtimeUrl="/api/agui">`. Um campo em `external_editable_state` que o seu servidor não define é o que o navegador enviar. Mantenha `AGUI_THREAD_KEY` estável: trocá-la faz todos os usuários começarem em threads novas. Os eventos que o AMP transmite trazem o id de thread que o AMP recebeu; a rota devolve ao navegador o id dele, porque o CopilotKit associa as aprovações a uma thread pelo id nos eventos.
+
+## O que funciona
+
+- **Texto em streaming, chamadas de ferramentas e etapas.** Chamadas de ferramentas do backend chegam com seus resultados, e cada método do Flow é uma etapa.
+- **Crews, agentes, atividade, raciocínio e uso de tokens**, para um cliente que envia `protocolVersion` `"1.0"` ou posterior no `RunAgentInput` (o `@ag-ui/client` 1.0.5 envia). Um cliente que não envia versão, ou envia uma 0.x, recebe o stream sem eles.
+  - Uma crew é um subagente: `SUBAGENT_STARTED`, depois `SUBAGENT_FINISHED` ou `SUBAGENT_ERROR`. Cada agente dela é um subagente filho, ligado à crew por `parentSubagentRunId`, e as mensagens, chamadas de ferramentas e atividades que ele produz levam o seu `subagentRunId`. Um agente gerenciado, ou um `Agent.kickoff` em um passo de Flow, fala como o próprio run, não como subagente. Um flow que roda dentro de um subagente aparece como esse subagente, não como passos. Todo subagente aberto é fechado antes de o run terminar ou pausar para uma aprovação.
+  - Eventos `ACTIVITY_SNAPSHOT` informam o progresso, cada um com um `activityType`: `task`, `guardrail`, `memory` (recuperar, buscar ou salvar), `knowledge`, `mcp` (conexões com servidores), `integration` (uma busca de integração que falhou), `plan`, `plan_step` e `replan`, `blocked` (um hook que bloqueou uma chamada), `tool_issue` (argumentos de ferramenta inválidos ou ferramenta desconhecida), `context` (a janela de contexto sendo resumida), `skill`, `artifact`, `route` (a rota que uma conversa tomou) e `model_call` (uma chamada de modelo que falhou). Eles trazem só nomes, contagens e status.
+  - Eventos `REASONING_*` transmitem o raciocínio do modelo, para as chamadas de modelo do próprio agente e as chamadas feitas por um passo de Flow.
+  - `RUN_FINISHED.usage` lista os totais de tokens por `model`: `inputTokens`, `outputTokens` e `totalTokens`, além de `cachedInputTokens`, `reasoningTokens` e `cacheWriteInputTokens` quando o provedor os informa.
+  - `TOOL_CALL_RESULT.metadata` pode trazer `failed`, `fromCache`, `attempts` e `mcpServer` (só o hostname ou o nome do programa do servidor).
+- **O que o stream deixa de fora.** O texto das chamadas de modelo internas do crewAI nunca é transmitido: resumos de contexto, verificações de guardrail, planejamento, consultas a memória e knowledge, o roteador da conversa e as chamadas que processam a resposta a uma revisão. Eventos de atividade e de subagente nunca trazem prompts, conteúdo de memória ou knowledge, código-fonte de guardrails, URLs ou texto bruto de erros; um subagente que falhou traz uma mensagem fixa no lugar do erro, e o resultado de uma chamada de ferramenta que falhou diz "The tool failed." Resultados de ferramentas são limitados a 100.000 caracteres.
+- **Imagens e documentos** na mensagem de usuário mais recente, por URL ou inline.
+- **Parar.** O botão Stop do CopilotKit para o turno em execução.
+- **Histórico depois de recarregar a página**, apenas texto.
+- **Aprovações no chat.** O run termina com uma interrupção AG-UI em uma etapa com `@human_feedback(..., answer_in_chat=True)` (veja [Feedback Humano em Flows](/edge/pt-BR/learn/human-feedback-in-flows)) e, em um agente gerenciado, antes de rodar uma chamada a uma das suas `tools_requiring_approval` (veja [Aprovação de ferramentas](/edge/pt-BR/guides/agents/standalone-agent-projects)). A interrupção traz o prompt como `message`, o que está em revisão em `metadata.output` (para uma ferramenta, a chamada: `{"tool": ..., "arguments": ...}`) e as opções de `emit` como o enum do `responseSchema` (`approve` e `reject` para uma ferramenta). Um run com `resume: [{"interruptId": "<id>", "status": "resolved", "payload": "approve"}]` a responde e transmite o restante do turno; `payload` é uma string, uma das opções ou texto livre; `cancelled` a deixa sem resposta. A primeira resposta vale. Uma revisão de `@human_feedback` também pode ser respondida no AMP. Quando um usuário a responde pelo chat com um token de usuário do AMP, o AMP registra essa pessoa como quem respondeu e recusa a resposta (403, a revisão continua aberta) se ela não puder responder àquela revisão; com o token do deployment, o AMP não registra ninguém. Uma confirmação de ferramenta só é respondida no chat: ela nunca chega ao AMP, então não há revisão, email nem regra de aprovadores, e qualquer resposta que não seja `approve` recusa a chamada e passa as palavras do usuário ao agente. Etapas sem `answer_in_chat` respondem que a mensagem está aguardando revisão no CrewAI AMP. Use essas aprovações (exibidas com o `useInterrupt` do CopilotKit) para tudo o que uma pessoa decide; uma ferramenta de frontend `useHumanInTheLoop` do CopilotKit segura o agente e expira depois de 30 segundos.
+- **Estado compartilhado.** Depois de cada turno, um `STATE_SNAPSHOT` traz os campos de estado que você declarou, nunca os campos próprios da conversa. O `state` do cliente define apenas os campos listados em `external_editable_state` (veja [Flows Conversacionais](/edge/pt-BR/guides/flows/conversational-flows)). Agentes publicados a partir de código declaram o estado com `Agent(state=...)` (veja [Projetos de Agent independentes](/edge/pt-BR/guides/agents/standalone-agent-projects)); a cada turno o agente recebe o estado como dados delimitados logo antes da mensagem do usuário, não nas instruções.
+- **Somente agentes gerenciados:** ferramentas de frontend (como o `useFrontendTool` do CopilotKit) rodam no navegador, e o agente recebe o resultado real no mesmo turno. As ferramentas de frontend de um turno compartilham 30 segundos de espera no total; depois disso, o agente é avisado de que o app não devolveu nada. Uma ferramenta de frontend com o nome de uma das ferramentas do próprio agente (ou `update_state`/`patch_state` em um agente com estado) fica de fora. As entradas de `context` que o app envia chegam ao agente só naquele turno, como dados delimitados logo antes da mensagem do usuário (junto com o estado, se ele tiver um), não nas instruções. Elas não são armazenadas, exceto enquanto um turno aguarda uma confirmação de ferramenta: o contexto do app, as definições das ferramentas de frontend e os links dos arquivos da mensagem ficam salvos com a confirmação pendente até ela ser respondida, para que o turno retomado os tenha, com mais 30 segundos para as ferramentas de frontend. Não coloque segredos neles.
+- **Mantenha a Responses API em um agente gerenciado cujo modelo é GPT-6 Luna ou GPT-5.6.** As ferramentas do navegador chegam ao agente como function tools, e pelo Chat Completions esses modelos só chamam function tools com `reasoning_effort="none"`: o crewAI aprende isso com uma requisição recusada por processo de worker e depois envia toda chamada de ferramenta com o raciocínio desligado. `LLM(model="openai/gpt-6-luna", api="responses")`, que é o que o `crewai create agent` gera (`"api": "responses"` no `agent.json` ou `agent.yaml`), mantém o raciocínio padrão do modelo enquanto ele chama ferramentas e lê os resultados.
+
+## Limites
+
+- **Uma mensagem por vez por thread.** O CopilotKit enfileira uma mensagem enviada no meio de uma resposta; outros clientes recebem 409 e tentam de novo quando o turno termina.
+- **Recarregar a página no meio de uma resposta** mostra a resposta inteira quando ela termina, não token a token.
+- **Ainda não aparecem:** `Flow.ask()` e a delegação agente-a-agente (A2A) em streaming. A atividade não fica no histórico da thread, então recarregar a página não a traz de volta.
+- **Enquanto uma aprovação está pendente**, a thread recusa novas mensagens (409) até ela ser respondida. Uma revisão respondida no AMP aparece no chat no próximo carregamento da página. Cerca de uma hora depois da pausa, um recarregamento não mostra mais a aprovação e uma nova mensagem inicia um novo turno; até essa mensagem, um cliente que guardou a interrupção ainda pode respondê-la (uma revisão por até um dia pelo chat, e no AMP depois disso).
+- **Um Flow mantém o estado entre turnos apenas com `@persist`**, e o estado é reiniciado se o pod do deployment for substituído.
+- **Ferramentas de frontend e contexto do app** funcionam apenas para agentes gerenciados, e só nas rotas AG-UI; `/chat` não aceita nenhum dos dois.
+- **Schemas de ferramentas com `$ref`** são recusados (422).
+- **Uma mensagem só com imagem** é recusada (400); adicione texto.
+- **O estado não é lugar para segredos.** Ele é salvo e aparece nos traces, e quem chama vê todos os campos declarados, inclusive os ocultos do agente.
+- **O estado é limitado a 500.000 caracteres** (em JSON). Um estado maior enviado por quem chama é recusado com 422; um estado maior no fim de um turno encerra a execução com um erro em vez de um snapshot, e a resposta continua salva.
+- **A identidade precisa ser definida pelo seu servidor** em toda requisição que ele encaminha. Em uma thread nova, as mensagens anteriores de usuário e assistente do cliente iniciam a conversa (mensagens de sistema são ignoradas), e o contexto do app chega a um agente gerenciado como dados: não confie em nenhum dos dois para identidade ou permissões.
+- **O estado que o agente pode alterar e o contexto do app são entrada não confiável.** Um usuário pode convencer o agente a escrever qualquer coisa nos campos que ele pode alterar, e o navegador decide qual contexto envia. Verifique-os nas suas ferramentas em vez de confiar neles.
+- **Com o token do deployment, o AMP não distingue seus usuários:** uma thread pertence a quem conhece o id dela. O proxy de exemplo deriva o id que o AMP vê a partir do usuário logado; um servidor seu precisa fazer o mesmo, ou verificar que a thread pertence ao usuário.
