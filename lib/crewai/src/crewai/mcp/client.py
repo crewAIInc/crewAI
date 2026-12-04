@@ -45,6 +45,18 @@ from crewai.mcp.transports.stdio import StdioTransport
 from crewai.utilities.string_utils import sanitize_tool_name
 
 
+def _is_session_lost(error: BaseException) -> bool:
+    """Whether the MCP SDK reported that the server dropped our session (HTTP 404).
+
+    The SDK turns that 404 into this error; the request never ran on the server.
+    mcp 1.x uses code 32600, the JSON-RPC spelling is -32600.
+    """
+    data = getattr(error, "error", None)
+    return getattr(data, "code", None) in (32600, -32600) and (
+        getattr(data, "message", None) == "Session terminated"
+    )
+
+
 class _MCPToolResult(NamedTuple):
     """Internal result from an MCP tool call, carrying the ``isError`` flag."""
 
@@ -510,6 +522,7 @@ class MCPClient:
             tool_result: _MCPToolResult = await self._retry_operation(
                 lambda: self._call_tool_impl(tool_name, cleaned_arguments),
                 timeout=self.execution_timeout,
+                idempotent=False,
             )
 
             finished_at = datetime.now()
@@ -707,12 +720,19 @@ class MCPClient:
         self,
         operation: Callable[[], Coroutine[Any, Any, _T]],
         timeout: int | None = None,
+        *,
+        idempotent: bool = True,
     ) -> _T:
         """Retry an operation with exponential backoff.
 
         Args:
             operation: Async operation to retry.
             timeout: Operation timeout in seconds.
+            idempotent: Whether the operation is safe to replay after a session
+                loss.  Discovery calls (``list_tools``, ``list_prompts``) are
+                idempotent; tool calls are not, because the MCP SDK can report
+                session loss from post-call validation even though the tool
+                already ran.
 
         Returns:
             Operation result.
@@ -737,6 +757,30 @@ class MCPClient:
             except Exception as e:
                 if isinstance(e, MCPConnectionError):
                     raise
+
+                if _is_session_lost(e):
+                    # The MCP spec has the client start a new session after a
+                    # 404.  For idempotent operations we reconnect and resend;
+                    # for tool calls we cannot, because the SDK can raise this
+                    # from post-call validation after the tool already ran.
+                    await self._cleanup_on_error()
+                    if not idempotent:
+                        raise ConnectionError(
+                            f"MCP session lost: {e}. "
+                            "The tool may have run before the session dropped."
+                        ) from e
+                    await self.connect()
+                    try:
+                        if timeout:
+                            return await asyncio.wait_for(operation(), timeout=timeout)
+                        return await operation()
+                    except Exception as retry_error:
+                        if _is_session_lost(retry_error):
+                            await self._cleanup_on_error()
+                            raise ConnectionError(
+                                f"MCP session lost again after reconnecting: {retry_error}"
+                            ) from retry_error
+                        raise
 
                 status_code = find_http_status(e)
                 if status_code is not None and (
