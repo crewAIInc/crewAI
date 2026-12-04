@@ -75,6 +75,10 @@ class TavilyResearchTool(BaseTool):
         default="numbered",
         description="Default citation format for Tavily research results.",
     )
+    api_key: str | None = Field(
+        default_factory=lambda: os.getenv("TAVILY_API_KEY"),
+        description="API key for Tavily research service.",
+    )
     package_dependencies: list[str] = Field(default_factory=lambda: ["tavily-python"])
     env_vars: list[EnvVar] = Field(
         default_factory=lambda: [
@@ -89,7 +93,7 @@ class TavilyResearchTool(BaseTool):
     def __init__(self, **kwargs: Any):
         super().__init__(**kwargs)
         if TAVILY_AVAILABLE:
-            api_key = os.getenv("TAVILY_API_KEY")
+            api_key = self.api_key or os.getenv("TAVILY_API_KEY")
             self._client = TavilyClient(api_key=api_key, client_name="crewai")
             self._async_client = AsyncTavilyClient(
                 api_key=api_key, client_name="crewai"
