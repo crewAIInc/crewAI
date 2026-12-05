@@ -29,6 +29,7 @@ from crewai.utilities.exceptions.context_window_exceeding_exception import (
     LLMContextLengthExceededError,
 )
 from crewai.utilities.pydantic_schema_utils import (
+    allows_additional_properties,
     sanitize_tool_params_for_anthropic_strict,
 )
 from crewai.utilities.types import LLMMessage
@@ -728,7 +729,12 @@ class AnthropicCompletion(BaseLLM):
             }
 
             func_info = tool.get("function", {})
-            strict_enabled = bool(func_info.get("strict"))
+            # Strict mode requires additionalProperties=false on every object,
+            # so a dict-valued argument keeps the tool non-strict: closing it
+            # would leave {} as the only value the model can send.
+            strict_enabled = bool(
+                func_info.get("strict")
+            ) and not allows_additional_properties(parameters)
 
             if parameters and isinstance(parameters, dict):
                 anthropic_tool["input_schema"] = (
