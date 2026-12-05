@@ -88,83 +88,6 @@ def test_cyclic_flow_re_executes_on_each_iteration():
         expected.extend([f"step_1_{i}", f"step_2_{i}", f"step_3_{i}"])
 
     assert execution_log == expected
-
-
-def test_from_pending_resume_does_not_pollute_subsequent_checkpoints(tmp_path):
-    from crewai.flow import (
-        HumanFeedbackPending,
-        HumanFeedbackProvider,
-        human_feedback,
-    )
-    from crewai.flow.persistence import SQLiteFlowPersistence
-    from crewai.state.checkpoint_config import CheckpointConfig
-
-    persistence = SQLiteFlowPersistence(str(tmp_path / "flows.db"))
-    should_fail = {"flag": False}
-
-    class PauseProvider(HumanFeedbackProvider):
-        def request_feedback(self, context, flow):
-            raise HumanFeedbackPending(context=context)
-
-    class TwoRunFlow(Flow):
-        @start()
-        def step_one(self):
-            self.state["tag"] = self.state.get("tag", "init")
-            self.state["step"] = 1
-
-        @listen(step_one)
-        def step_two(self):
-            if should_fail["flag"]:
-                should_fail["flag"] = False
-                raise RuntimeError("transient error")
-            self.state["step"] = 2
-
-        @listen(step_two)
-        @human_feedback(message="Please review", provider=PauseProvider())
-        def ask(self):
-            return "review"
-
-        @listen(ask)
-        def finish(self, result):
-            return f"{self.state['tag']}:{result.feedback}"
-
-    # Run A pauses and resumes via from_pending().resume()
-    flow_a = TwoRunFlow(persistence=persistence)
-    try:
-        flow_a.kickoff(inputs={"tag": "A"})
-    except HumanFeedbackPending:
-        pass
-    resumed_a = TwoRunFlow.from_pending(flow_a.flow_id, persistence)
-    assert resumed_a.resume("alpha") == "A:alpha"
-
-    # Run B writes a checkpoint and fails; restoring B must not return Run A
-    ckpt_dir = tmp_path / "ckpt_b"
-    ckpt_cfg = CheckpointConfig(
-        location=str(ckpt_dir),
-        on_events=["method_execution_finished"],
-    )
-    should_fail["flag"] = True
-    flow_b = TwoRunFlow(persistence=persistence, checkpoint=ckpt_cfg)
-    try:
-        flow_b.kickoff(inputs={"tag": "B"})
-    except RuntimeError:
-        pass
-
-    ckpt_files = sorted(ckpt_dir.rglob("*.json"))
-    assert ckpt_files
-    restored = TwoRunFlow.from_checkpoint(
-        CheckpointConfig(restore_from=str(ckpt_files[-1])),
-    )
-    assert restored.state["tag"] == "B"
-    restored.persistence = persistence
-    try:
-        restored.kickoff()
-    except HumanFeedbackPending:
-        pass
-    resumed_b = TwoRunFlow.from_pending(restored.flow_id, persistence)
-    assert resumed_b.resume("beta") == "B:beta"
-
-
 def test_conditional_start_with_resumption(tmp_path):
     """Test that conditional start methods work correctly with resumption."""
     db_path = tmp_path / "test_flows.db"
@@ -326,3 +249,87 @@ def test_from_pending_resume_does_not_pollute_subsequent_checkpoints(tmp_path):
         pass
     resumed_b = TwoRunFlow.from_pending(restored.flow_id, persistence)
     assert resumed_b.resume("beta") == "B:beta"
+
+
+def test_sync_resume_clears_runtime_state(tmp_path):
+    from crewai.events.event_bus import _runtime_state_var
+    from crewai.flow import (
+        HumanFeedbackPending,
+        HumanFeedbackProvider,
+        human_feedback,
+    )
+    from crewai.flow.persistence import SQLiteFlowPersistence
+
+    persistence = SQLiteFlowPersistence(str(tmp_path / "sync_flows.db"))
+
+    class PauseProvider(HumanFeedbackProvider):
+        def request_feedback(self, context, flow):
+            raise HumanFeedbackPending(context=context)
+
+    class SyncResumeFlow(Flow):
+        @start()
+        def begin(self):
+            self.state["tag"] = self.state.get("tag", "A")
+
+        @listen(begin)
+        @human_feedback(message="Please review", provider=PauseProvider())
+        def ask(self):
+            return "review"
+
+        @listen(ask)
+        def finish(self, result):
+            return f"{self.state['tag']}:{result.feedback}"
+
+    flow = SyncResumeFlow(persistence=persistence)
+    try:
+        flow.kickoff(inputs={"tag": "A"})
+    except HumanFeedbackPending:
+        pass
+
+    assert SyncResumeFlow.from_pending(flow.flow_id, persistence).resume("a") == "A:a"
+    assert _runtime_state_var.get() is None
+
+
+def test_async_resume_clears_runtime_state_in_caller_task(tmp_path):
+    import asyncio
+    from crewai.events.event_bus import _runtime_state_var
+    from crewai.flow import (
+        HumanFeedbackPending,
+        HumanFeedbackProvider,
+        human_feedback,
+    )
+    from crewai.flow.persistence import SQLiteFlowPersistence
+
+    persistence = SQLiteFlowPersistence(str(tmp_path / "async_flows.db"))
+
+    class PauseProvider(HumanFeedbackProvider):
+        def request_feedback(self, context, flow):
+            raise HumanFeedbackPending(context=context)
+
+    class AsyncResumeFlow(Flow):
+        @start()
+        def begin(self):
+            self.state["tag"] = self.state.get("tag", "A")
+
+        @listen(begin)
+        @human_feedback(message="Please review", provider=PauseProvider())
+        def ask(self):
+            return "review"
+
+        @listen(ask)
+        def finish(self, result):
+            return f"{self.state['tag']}:{result.feedback}"
+
+    flow = AsyncResumeFlow(persistence=persistence)
+    try:
+        flow.kickoff(inputs={"tag": "A"})
+    except HumanFeedbackPending:
+        pass
+
+    async def main():
+        out = await AsyncResumeFlow.from_pending(flow.flow_id, persistence).resume_async("a")
+        return out, _runtime_state_var.get()
+
+    out, state = asyncio.run(main())
+    assert out == "A:a"
+    assert state is None

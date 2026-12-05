@@ -1447,12 +1447,12 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         if self._flow_match_id is not None:
             flow_id_token = current_flow_id.set(self._flow_match_id)
         runtime_scope = crewai_event_bus._enter_runtime_scope()
-        self._attach_usage_aggregation_listener()
         # Per-invocation pairing state: a resumed execution's EXECUTION_START
         # fired in the original kickoff, so a failure here still owes the
         # paired EXECUTION_END (unless the body already dispatched it).
         hook_state = {"end_dispatched": False}
         try:
+            self._attach_usage_aggregation_listener()
             execution_token = self._begin_trace_execution(
                 self._pending_feedback_context.execution_uuid,
             )
