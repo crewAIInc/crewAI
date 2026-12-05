@@ -1,3 +1,4 @@
+import itertools
 import json
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -518,10 +519,10 @@ def test_multiple_guardrails_with_retry_on_middle_guardrail():
 
     result = task.execute_sync(agent=agent)
     assert task._guardrail_retry_counts.get(1, 0) == 1
-    assert call_count["first"] == 1
+    assert call_count["first"] == 2
     assert call_count["second"] == 2
     assert call_count["third"] == 1
-    assert "Second(2)" in result.raw
+    assert result.raw == "Third(1): Second(2): First(2): base"
 
 
 def test_multiple_guardrails_with_max_retries_exceeded():
@@ -776,11 +777,147 @@ def test_per_guardrail_independent_retry_tracking():
     assert task._guardrail_retry_counts.get(1, 0) == 1
     assert task._guardrail_retry_counts.get(2, 0) == 0
 
-    assert call_counts["g1"] == 3
+    assert call_counts["g1"] == 4
     assert call_counts["g2"] == 2
     assert call_counts["g3"] == 1
 
     assert "G3(1)" in result.raw
+
+
+LONG_CLEAN ="a clean answer that is far too long"
+SHORT_SECRET = "short SECRET=hunter2"
+SHORT_CLEAN = "short and clean"
+
+
+def _secret_and_length_guardrails(calls: dict[str, int]) -> list:
+    def no_secrets(result: TaskOutput) -> tuple[bool, str]:
+        calls["no_secrets"] += 1
+        if "SECRET" in result.raw:
+            return (False, "Output leaks a secret")
+        return (True, result.raw)
+
+    def short(result: TaskOutput) -> tuple[bool, str]:
+        calls["short"] += 1
+        if len(result.raw) > 25:
+            return (False, "Output is too long")
+        return (True, result.raw)
+
+    return [no_secrets, short]
+
+
+def _chain_agent(outputs) -> Mock:
+    agent = Mock()
+    agent.role = "chain_agent"
+    agent.crew = None
+    agent.last_messages = []
+    agent.execute_task.side_effect = outputs
+    agent.aexecute_task = AsyncMock(side_effect=outputs)
+    return agent
+
+
+def test_earlier_guardrails_validate_regenerated_output():
+    calls = {"no_secrets": 0, "short": 0}
+    agent = _chain_agent([LONG_CLEAN, SHORT_SECRET, SHORT_CLEAN])
+    task = create_smart_task(
+        description="Answer briefly",
+        expected_output="A short answer",
+        guardrails=_secret_and_length_guardrails(calls),
+        guardrail_max_retries=3,
+    )
+
+    result = task.execute_sync(agent=agent)
+
+    assert result.raw == SHORT_CLEAN
+    assert calls == {"no_secrets": 3, "short": 2}
+    assert agent.execute_task.call_count == 3
+    assert task._guardrail_retry_counts == {0: 1, 1: 1}
+
+
+def test_earlier_guardrail_exhausts_retries_on_regenerated_output():
+    calls = {"no_secrets": 0, "short": 0}
+    agent = _chain_agent([LONG_CLEAN] + [SHORT_SECRET] * 10)
+    task = create_smart_task(
+        description="Answer briefly",
+        expected_output="A short answer",
+        guardrails=_secret_and_length_guardrails(calls),
+        guardrail_max_retries=2,
+    )
+
+    with pytest.raises(Exception) as exc_info:
+        task.execute_sync(agent=agent)
+
+    assert str(exc_info.value) == (
+        "Task failed guardrail 0 validation after 2 retries. "
+        "Last error: Output leaks a secret"
+    )
+    assert agent.execute_task.call_count == 4
+
+
+@pytest.mark.asyncio
+async def test_earlier_guardrails_validate_regenerated_output_async():
+    calls = {"no_secrets": 0, "short": 0}
+    agent = _chain_agent([LONG_CLEAN, SHORT_SECRET, SHORT_CLEAN])
+    task = create_smart_task(
+        description="Answer briefly",
+        expected_output="A short answer",
+        guardrails=_secret_and_length_guardrails(calls),
+        guardrail_max_retries=3,
+    )
+
+    result = await task.aexecute_sync(agent=agent)
+
+    assert result.raw == SHORT_CLEAN
+    assert calls == {"no_secrets": 3, "short": 2}
+    assert agent.aexecute_task.await_count == 3
+    assert task._guardrail_retry_counts == {0: 1, 1: 1}
+
+
+@pytest.mark.asyncio
+async def test_earlier_guardrail_exhausts_retries_on_regenerated_output_async():
+    calls = {"no_secrets": 0, "short": 0}
+    agent = _chain_agent([LONG_CLEAN] + [SHORT_SECRET] * 10)
+    task = create_smart_task(
+        description="Answer briefly",
+        expected_output="A short answer",
+        guardrails=_secret_and_length_guardrails(calls),
+        guardrail_max_retries=2,
+    )
+
+    with pytest.raises(Exception) as exc_info:
+        await task.aexecute_sync(agent=agent)
+
+    assert str(exc_info.value) == (
+        "Task failed guardrail 0 validation after 2 retries. "
+        "Last error: Output leaks a secret"
+    )
+    assert agent.aexecute_task.await_count == 4
+
+
+def test_conflicting_guardrails_raise_after_bounded_regenerations():
+    def needs_a(result: TaskOutput) -> tuple[bool, str]:
+        if "A" not in result.raw:
+            return (False, "Needs A")
+        return (True, result.raw)
+
+    def forbids_a(result: TaskOutput) -> tuple[bool, str]:
+        if "A" in result.raw:
+            return (False, "Forbids A")
+        return (True, result.raw)
+
+    agent = _chain_agent(itertools.cycle(["A", "B"]))
+    task = create_smart_task(
+        description="Conflicting guardrails",
+        expected_output="Never valid",
+        guardrails=[needs_a, forbids_a],
+        guardrail_max_retries=2,
+    )
+
+    with pytest.raises(Exception) as exc_info:
+        task.execute_sync(agent=agent)
+
+    assert "Task failed guardrail 1 validation after 2 retries" in str(exc_info.value)
+    # One initial run plus at most max_retries regenerations per guardrail.
+    assert agent.execute_task.call_count == 1 + 2 * 2
 
 
 class Score(BaseModel):
