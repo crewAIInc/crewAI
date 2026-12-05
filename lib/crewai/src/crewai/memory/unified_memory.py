@@ -70,6 +70,12 @@ def _non_streaming_analysis_llm(llm: Any) -> Any:
 
     with suppress(Exception):
         analysis_llm.stream = False
+    # Shallow copies still share these mutable containers with the caller; memory
+    # analysis updates token usage and params, which must not leak back to the run.
+    with suppress(Exception):
+        analysis_llm.additional_params = copy.deepcopy(llm.additional_params)
+    with suppress(Exception):
+        analysis_llm._token_usage = copy.deepcopy(llm._token_usage)
     return analysis_llm
 
 
