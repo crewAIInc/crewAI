@@ -323,6 +323,102 @@ class TestLoadAgent:
         assert not tool_filter({"name": "delete_file"})
         assert not tool_filter({"name": "write_file"})
 
+    @staticmethod
+    def _write_mcp_auth_project(tmp_path: Path, auth: object, **extra: object) -> Path:
+        (tmp_path / "mcp_auth.py").write_text(
+            "import httpx\n"
+            "class Signer(httpx.Auth):\n"
+            "    def auth_flow(self, request):\n"
+            "        yield request\n"
+            "systems = Signer()\n"
+            "not_a_signer = 'Bearer static'\n"
+        )
+        sys.modules.pop("mcp_auth", None)
+        agent_file = tmp_path / "agent.json"
+        agent_file.write_text(
+            json.dumps(
+                {
+                    "role": "MCP User",
+                    "goal": "Use MCP tools",
+                    "backstory": "MCP expert.",
+                    "mcps": [
+                        {
+                            "url": "https://systems.example/mcp",
+                            "auth": auth,
+                            "tool_filter": {
+                                "type": "static",
+                                "allowed_tool_names": ["read_file"],
+                            },
+                            **extra,
+                        }
+                    ],
+                }
+            )
+        )
+        return agent_file
+
+    def test_load_agent_resolves_mcp_auth_to_the_projects_httpx_auth(
+        self, tmp_path: Path
+    ):
+        from crewai.mcp import MCPServerHTTP
+
+        agent_file = self._write_mcp_auth_project(
+            tmp_path, {"python": "mcp_auth.systems"}
+        )
+
+        agent = load_agent(agent_file, project_root=tmp_path)
+
+        (config,) = agent.mcps
+        assert isinstance(config, MCPServerHTTP)
+        assert type(config.auth).__name__ == "Signer"
+        assert config.auth is sys.modules["mcp_auth"].systems
+        assert config.tool_filter({"name": "read_file"})
+        assert not config.tool_filter({"name": "write_file"})
+
+    def test_mcp_auth_with_the_tool_list_cache_on_loads_as_an_http_server_with_its_auth(
+        self, tmp_path: Path
+    ):
+        from crewai.mcp import MCPServerHTTP
+        from crewai.project.json_loader import validate_agent_definition
+
+        agent_file = self._write_mcp_auth_project(
+            tmp_path, {"python": "mcp_auth.systems"}, cache_tools_list=True
+        )
+
+        assert validate_agent_definition(agent_file, project_root=tmp_path) is None
+        (config,) = load_agent(agent_file, project_root=tmp_path).mcps
+        assert isinstance(config, MCPServerHTTP)
+        assert config.auth is sys.modules["mcp_auth"].systems
+
+    def test_load_agent_rejects_mcp_auth_that_is_not_an_httpx_auth(
+        self, tmp_path: Path
+    ):
+        agent_file = self._write_mcp_auth_project(
+            tmp_path, {"python": "mcp_auth.not_a_signer"}
+        )
+
+        with pytest.raises(JSONProjectError) as exc_info:
+            load_agent(agent_file, project_root=tmp_path)
+
+        assert str(exc_info.value).endswith(
+            "mcps[0].auth: 'mcp_auth.not_a_signer' is a str, not an httpx.Auth instance"
+        )
+
+    @pytest.mark.parametrize("load", ["load", "validate"])
+    def test_mcp_auth_must_be_a_python_reference(self, tmp_path: Path, load: str):
+        from crewai.project.json_loader import validate_agent_definition
+
+        agent_file = self._write_mcp_auth_project(tmp_path, "Bearer static")
+
+        with pytest.raises(
+            JSONProjectValidationError,
+            match=r'mcps\[0\]\.auth: Python reference must be an object like \{"python": "module.attribute"\}',
+        ):
+            if load == "load":
+                load_agent(agent_file, project_root=tmp_path)
+            else:
+                validate_agent_definition(agent_file, project_root=tmp_path)
+
     def test_load_agent_rejects_runtime_fields(self, tmp_path: Path):
         agent_def = {
             "id": "00000000-0000-4000-8000-000000000000",
@@ -363,6 +459,16 @@ class TestLoadAgent:
 }"""
         agent_file = tmp_path / "agent.jsonc"
         agent_file.write_text(jsonc_content)
+
+        agent = load_agent(agent_file)
+        assert agent.role == "Writer"
+
+    def test_load_agent_from_jsonc_with_a_utf8_bom(self, tmp_path: Path):
+        agent_file = tmp_path / "agent.jsonc"
+        agent_file.write_bytes(
+            b'\xef\xbb\xbf{"role": "Writer", "goal": "Write articles", '
+            b'"backstory": "Expert writer."}'
+        )
 
         agent = load_agent(agent_file)
         assert agent.role == "Writer"
@@ -428,16 +534,12 @@ class TestResolveTools:
     ):
         from crewai.project.json_loader import _resolve_tools
 
-        github_tools = [object()]
-        linear_tools = [object(), object()]
+        platform_tools = [object(), object(), object()]
         calls: list[list[str]] = []
 
         def build_platform_tools(apps: list[str]):
             calls.append(apps)
-            return {
-                "github": github_tools,
-                "linear": linear_tools,
-            }[apps[0]]
+            return platform_tools
 
         monkeypatch.setattr(
             "crewai_tools.CrewaiPlatformTools", build_platform_tools
@@ -445,8 +547,153 @@ class TestResolveTools:
 
         tools = _resolve_tools(["platform:github", "platform:linear"])
 
-        assert tools == github_tools + linear_tools
-        assert calls == [["github"], ["linear"]]
+        assert tools == platform_tools
+        assert calls == [["github", "linear"]]
+
+    def test_all_platform_tool_refs_resolve_in_one_call_where_the_first_was(
+        self, monkeypatch
+    ):
+        from crewai.project.json_loader import _resolve_tools
+        from crewai.tools.base_tool import BaseTool
+
+        platform_tools = [object(), object()]
+        calls: list[list[str]] = []
+
+        def build_platform_tools(apps: list[str]):
+            calls.append(apps)
+            return platform_tools
+
+        monkeypatch.setattr(
+            "crewai_tools.CrewaiPlatformTools", build_platform_tools
+        )
+
+        tools = _resolve_tools(
+            [
+                "crewai_tools:SerperDevTool",
+                "platform:github",
+                "platform:gmail/send_email",
+                "crewai_tools:ScrapeWebsiteTool",
+                "platform:linear@private",
+            ]
+        )
+
+        assert calls == [["github", "gmail/send_email", "linear@private"]]
+        assert tools[1:3] == platform_tools
+        assert [type(tool).__name__ for tool in tools if isinstance(tool, BaseTool)] == [
+            "SerperDevTool",
+            "ScrapeWebsiteTool",
+        ]
+
+    def test_unresolvable_apps_name_only_their_platform_refs(self, monkeypatch):
+        from crewai_core.platform_apps import PlatformAppsUnavailableError
+
+        from crewai.project.json_loader import JSONProjectError, _resolve_tools
+
+        def unavailable(apps: list[str]):
+            raise PlatformAppsUnavailableError(
+                ["gmail/send_email", "linear"],
+                selectors=["gmail/send_email", "linear@private"],
+            )
+
+        monkeypatch.setattr("crewai_tools.CrewaiPlatformTools", unavailable)
+
+        with pytest.raises(
+            JSONProjectError,
+            match=r"^Failed to initialize platform tools "
+            r"'platform:gmail/send_email', 'platform:linear@private': "
+            r"CrewAI AMP could not resolve these apps: gmail/send_email, linear$",
+        ):
+            _resolve_tools(
+                [
+                    "platform:github",
+                    "platform:gmail/send_email",
+                    "platform:linear@private",
+                ]
+            )
+
+    def test_a_failed_connection_names_only_its_own_ref(self, monkeypatch):
+        from crewai_core.platform_apps import PlatformAppsUnavailableError
+        from crewai_tools.tools.crewai_platform_tools.integrations_client import (
+            ToolInfo,
+        )
+
+        from crewai.project.json_loader import JSONProjectError, _resolve_tools
+
+        connection = "550e8400-e29b-41d4-a716-446655440000"
+
+        class ClipperFake:
+            def get_actions(self, selectors):
+                if selectors[0].connection_id == "private":
+                    raise PlatformAppsUnavailableError([selectors[0].app])
+                return [
+                    ToolInfo(
+                        app="gmail",
+                        action="send_email",
+                        connection_id=selectors[0].connection_id,
+                        description="Send an email",
+                        parameters={},
+                    )
+                ]
+
+        monkeypatch.setattr(
+            "crewai_tools.tools.crewai_platform_tools.crewai_platform_tools.client_for_selector",
+            lambda _selector: ClipperFake(),
+        )
+
+        with pytest.raises(
+            JSONProjectError,
+            match=r"^Failed to initialize platform tool 'platform:gmail@private': "
+            r"CrewAI AMP could not resolve these apps: gmail$",
+        ):
+            _resolve_tools([f"platform:gmail@{connection}", "platform:gmail@private"])
+
+    def test_an_error_without_selectors_names_every_platform_ref(self, monkeypatch):
+        from crewai_core.platform_apps import PlatformAppsUnavailableError
+
+        from crewai.project.json_loader import JSONProjectError, _resolve_tools
+
+        def unavailable(apps: list[str]):
+            raise PlatformAppsUnavailableError(["google_gmail"])
+
+        monkeypatch.setattr("crewai_tools.CrewaiPlatformTools", unavailable)
+
+        with pytest.raises(
+            JSONProjectError,
+            match=r"^Failed to initialize platform tools 'platform:gmail', "
+            r"'platform:slack': CrewAI AMP could not resolve these apps: "
+            r"google_gmail$",
+        ):
+            _resolve_tools(["platform:gmail", "platform:slack"])
+
+    def test_other_platform_errors_name_every_platform_ref(self, monkeypatch):
+        from crewai.project.json_loader import JSONProjectError, _resolve_tools
+
+        def fail_platform_tool_discovery(apps: list[str]):
+            raise RuntimeError("discovery unavailable")
+
+        monkeypatch.setattr(
+            "crewai_tools.CrewaiPlatformTools", fail_platform_tool_discovery
+        )
+
+        with pytest.raises(
+            JSONProjectError,
+            match=r"^Failed to initialize platform tools 'platform:github', "
+            r"'platform:linear': discovery unavailable$",
+        ):
+            _resolve_tools(["platform:github", "platform:linear"])
+
+    def test_empty_platform_ref_fails_before_any_platform_call(self, monkeypatch):
+        from crewai.project.json_loader import JSONProjectError, _resolve_tools
+
+        calls: list[list[str]] = []
+        monkeypatch.setattr(
+            "crewai_tools.CrewaiPlatformTools", lambda apps: calls.append(apps)
+        )
+
+        with pytest.raises(JSONProjectError, match="platform:<application>"):
+            _resolve_tools(["platform:github", "platform:"])
+
+        assert calls == []
 
     def test_empty_platform_tool_ref_raises_with_guidance(self):
         from crewai.project.json_loader import JSONProjectError, _resolve_tools
@@ -466,7 +713,11 @@ class TestResolveTools:
             "crewai_tools.CrewaiPlatformTools", fail_platform_tool_discovery
         )
 
-        with pytest.raises(JSONProjectError, match="discovery unavailable"):
+        with pytest.raises(
+            JSONProjectError,
+            match=r"^Failed to initialize platform tool 'platform:github': "
+            r"discovery unavailable$",
+        ):
             _resolve_tools(["platform:github"])
 
     def test_import_ref_tool_resolves(self, tmp_path, monkeypatch):
