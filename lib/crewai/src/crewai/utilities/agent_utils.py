@@ -274,12 +274,15 @@ def convert_tools_to_openai_schema(
 
     for tool in tools:
         parameters: dict[str, Any] = {}
+        strict = True
         if hasattr(tool, "args_schema") and tool.args_schema is not None:
             try:
                 schema_output = generate_model_description(
                     tool.args_schema, strip_null_types=False
                 )
-                parameters = schema_output.get("json_schema", {}).get("schema", {})
+                json_schema = schema_output.get("json_schema", {})
+                parameters = json_schema.get("schema", {})
+                strict = json_schema.get("strict", True)
                 parameters.pop("title", None)
                 parameters.pop("description", None)
             except Exception:
@@ -306,7 +309,7 @@ def convert_tools_to_openai_schema(
                 "name": sanitized_name,
                 "description": description,
                 "parameters": parameters,
-                "strict": True,
+                "strict": strict,
             },
         }
         openai_tools.append(schema)

@@ -583,6 +583,40 @@ class TestConvertToolsToOpenaiSchema:
         # Parameters should be empty dict or have minimal schema
         assert isinstance(schema["function"]["parameters"], dict)
 
+    def test_dict_argument_keeps_its_schema_and_disables_strict(self) -> None:
+        """A dict argument cannot be expressed in strict mode, so its value
+        schema is kept and the tool is marked non-strict instead of closing
+        the argument to an empty object the model could only fill with {}."""
+
+        class FetchArgs(BaseModel):
+            url: str = Field(description="URL to fetch")
+            headers: dict[str, str] = Field(
+                default_factory=dict, description="HTTP headers to send"
+            )
+
+        class FetchTool(BaseTool):
+            name: str = "fetch"
+            description: str = "Fetch a URL"
+            args_schema: type[BaseModel] = FetchArgs
+
+            def _run(self, url: str, headers: dict[str, str] | None = None) -> str:
+                return url
+
+        schemas, _, _ = convert_tools_to_openai_schema([FetchTool()])
+
+        func = schemas[0]["function"]
+        assert func["strict"] is False
+        headers = func["parameters"]["properties"]["headers"]
+        assert headers["type"] == "object"
+        assert headers["additionalProperties"] == {"type": "string"}
+
+    def test_tool_without_dict_argument_stays_strict(self) -> None:
+        schemas, _, _ = convert_tools_to_openai_schema([CalculatorTool()])
+
+        func = schemas[0]["function"]
+        assert func["strict"] is True
+        assert func["parameters"]["additionalProperties"] is False
+
     def test_schema_structure_matches_openai_format(self) -> None:
         """Test that the schema structure matches OpenAI's expected format."""
         tools = [CalculatorTool()]
