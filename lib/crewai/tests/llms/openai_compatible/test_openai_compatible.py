@@ -16,6 +16,7 @@ from crewai.llms.context_window import (
     LLM_CONTEXT_WINDOW_SIZES,
 )
 from crewai.llms.base_llm import MissingAPIKeyError
+from crewai.llms.providers.openai.completion import OpenAICompletion
 from crewai.llms.providers.openai_compatible.completion import (
     OPENAI_COMPATIBLE_PROVIDERS,
     OpenAICompatibleCompletion,
@@ -299,6 +300,31 @@ class TestOpenAICompatibleCompletion:
             completion = OpenAICompatibleCompletion(model=model, provider="groq")
         assert completion.get_context_window_size() == int(
             DEFAULT_CONTEXT_WINDOW_SIZE * CONTEXT_WINDOW_USAGE_RATIO
+        )
+
+    @pytest.mark.parametrize(
+        ("provider", "model", "api_key_env"),
+        [
+            ("cerebras", "qwen-3-32b", "CEREBRAS_API_KEY"),
+            ("cerebras", "llama-3.1-8b", "CEREBRAS_API_KEY"),
+            ("deepinfra", "meta-llama/Llama-3.3-70B-Instruct", "DEEPINFRA_API_KEY"),
+        ],
+    )
+    def test_context_window_override_is_limited_to_groq(
+        self, provider, model, api_key_env
+    ):
+        """Non-Groq providers keep the base OpenAI context-window behavior.
+
+        The provider-qualified catalog lookup is Groq-only, so for every other
+        OpenAI-compatible provider ``get_context_window_size`` must match what
+        the base ``OpenAICompletion`` resolves. Each model here has a
+        provider-qualified catalog entry that differs from the base value, so
+        this fails if the override is not gated to Groq.
+        """
+        with patch.dict(os.environ, {api_key_env: "test-key"}):
+            completion = OpenAICompatibleCompletion(model=model, provider=provider)
+        assert completion.get_context_window_size() == OpenAICompletion.get_context_window_size(
+            completion
         )
 
 

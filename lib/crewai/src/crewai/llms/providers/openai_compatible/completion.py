@@ -296,13 +296,19 @@ class OpenAICompatibleCompletion(OpenAICompletion):
     def get_context_window_size(self) -> int:
         """Get the context window size for the model.
 
-        The catalog lists these providers' models under provider-qualified
-        ids such as ``groq/llama-3.3-70b-versatile``, so that id is looked up
-        first and the id as given second.
+        Only Groq uses the provider-qualified catalog lookup: the catalog
+        lists its models under ids such as ``groq/llama-3.3-70b-versatile``,
+        so that id is looked up first and the id as given second. Every other
+        OpenAI-compatible provider keeps the base OpenAI behavior; widening the
+        provider-qualified lookup to all of them can follow in its own PR with
+        tests across providers.
 
         Returns:
             The usable context window size in tokens.
         """
+        if self.provider != "groq":
+            return super().get_context_window_size()
+
         from crewai.llms.context_window import (
             DEFAULT_CONTEXT_WINDOW_SIZE,
             LLM_CONTEXT_WINDOW_SIZES,
