@@ -2463,13 +2463,39 @@ def test_anthropic_moving_cache_breakpoint_respects_four_breakpoint_cap():
         {"role": "assistant", "content": "Assistant 2"},
         mark_cache_breakpoint({"role": "user", "content": "User 3"}),
         {"role": "assistant", "content": "Assistant 3"},
-        {"role": "user", "content": "User 4"},
+        mark_cache_breakpoint({"role": "user", "content": "User 4"}),
+        {"role": "assistant", "content": "Assistant 4"},
+        {"role": "user", "content": "User 5"},
     ]
 
     formatted, system_payload = llm._format_messages_for_anthropic(messages)
     assert isinstance(system_payload, list)
     assert "cache_control" in system_payload[0]
-    assert formatted[-1]["content"] == "User 4"
+    message_breakpoints = sum(
+        1
+        for message in formatted
+        if isinstance(message["content"], list)
+        for block in message["content"]
+        if isinstance(block, dict) and "cache_control" in block
+    )
+    assert 1 + message_breakpoints == 4
+    assert formatted[-1]["content"] == "User 5"
+
+
+def test_anthropic_cache_breakpoint_keeps_trailing_tool_use_boundary():
+    from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+    message = {
+        "role": "assistant",
+        "content": [
+            {"type": "text", "text": "Calling a tool"},
+            {"type": "tool_use", "id": "call_1", "name": "search", "input": {}},
+        ],
+    }
+
+    assert AnthropicCompletion._stamp_cache_control_on_message(message)
+    assert "cache_control" not in message["content"][0]
+    assert message["content"][-1]["cache_control"] == {"type": "ephemeral"}
 
 
 def test_anthropic_moving_cache_breakpoint_noop_without_markers_and_skips_thinking():

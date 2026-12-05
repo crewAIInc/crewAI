@@ -1050,20 +1050,23 @@ class AnthropicCompletion(BaseLLM):
 
         # Stamp cache_control on the message(s) whose original content was
         # marked. We scan formatted_messages in order and stamp the first
-        # match per marked content — Anthropic permits up to 4 cache
-        # breakpoints per request, which is more than enough for our usage.
+        # match per marked content, stopping at Anthropic's 4-breakpoint
+        # request limit (including a cached system message).
         # Matching by content (rather than position) handles the ReAct
         # case where tool_result blocks get expanded into trailing user
         # messages: the stable initial-task prompt still maps cleanly.
-        stamped_messages = 0
+        has_system_breakpoint = bool(system_message and cache_system)
+        breakpoints_used = 1 if has_system_breakpoint else 0
         for needle in cache_match_contents:
+            if breakpoints_used >= 4:
+                break
             for fm in formatted_messages:
                 if fm.get("role") != "user":
                     continue
                 content = fm.get("content")
                 if isinstance(content, str) and content == needle:
                     if self._stamp_cache_control_on_message(fm):
-                        stamped_messages += 1
+                        breakpoints_used += 1
                     break
                 if isinstance(content, list):
                     fm_texts: list[str] = [
@@ -1073,12 +1076,11 @@ class AnthropicCompletion(BaseLLM):
                     ]
                     if len(fm_texts) == 1 and fm_texts[0] == needle:
                         if self._stamp_cache_control_on_message(fm):
-                            stamped_messages += 1
+                            breakpoints_used += 1
                         break
 
         # Convert system to content-block form when caching is requested.
         system_payload: str | list[dict[str, Any]] | None = system_message
-        has_system_breakpoint = bool(system_message and cache_system)
         if has_system_breakpoint:
             system_payload = [
                 {
@@ -1090,7 +1092,6 @@ class AnthropicCompletion(BaseLLM):
 
         # Moving breakpoint: keep incremental tool-call / tool-result turns cached
         # without exceeding Anthropic's 4-breakpoint ceiling.
-        breakpoints_used = (1 if has_system_breakpoint else 0) + stamped_messages
         if (
             (cache_system or cache_match_contents)
             and len(formatted_messages) > 1
