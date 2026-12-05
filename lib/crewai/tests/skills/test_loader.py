@@ -151,12 +151,12 @@ class TestLoadSkill:
             "Follow these instructions."
         ]
 
-    def test_loads_inline_skill_with_utf8_bom(self) -> None:
+    def test_loads_indented_inline_skill_with_utf8_bom_and_crlf(self) -> None:
         inline_skill = (
-            "\ufeff---\n"
-            "name: inline-skill\n"
-            "description: Inline guidance\n"
-            "---\n"
+            " \t\ufeff---\r\n"
+            "name: inline-skill\r\n"
+            "description: Inline guidance\r\n"
+            "---\r\n"
             "Follow these instructions."
         )
 

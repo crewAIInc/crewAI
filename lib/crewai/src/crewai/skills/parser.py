@@ -36,6 +36,27 @@ class SkillParseError(ValueError):
     """Error raised when SKILL.md parsing fails."""
 
 
+def normalize_frontmatter_content(
+    content: str, *, allow_leading_whitespace: bool = False
+) -> str:
+    """Remove an optional UTF-8 BOM before frontmatter parsing or detection.
+
+    Inline skill definitions may be indented, while SKILL.md files must begin
+    directly with frontmatter (apart from an optional BOM).
+
+    Args:
+        content: Raw SKILL.md or inline skill content.
+        allow_leading_whitespace: Whether to remove whitespace around the BOM.
+
+    Returns:
+        Content normalized for frontmatter parsing or detection.
+    """
+    if allow_leading_whitespace:
+        content = content.lstrip()
+    content = content.removeprefix("\ufeff")
+    return content.lstrip() if allow_leading_whitespace else content
+
+
 def parse_frontmatter(content: str) -> tuple[dict[str, Any], str]:
     """Split SKILL.md content into frontmatter dict and body text.
 
@@ -48,7 +69,7 @@ def parse_frontmatter(content: str) -> tuple[dict[str, Any], str]:
     Raises:
         SkillParseError: If frontmatter delimiters are missing or YAML is invalid.
     """
-    content = content.removeprefix("\ufeff")
+    content = normalize_frontmatter_content(content)
     if not content.startswith("---"):
         msg = "SKILL.md must start with '---' frontmatter delimiter"
         raise SkillParseError(msg)

@@ -31,6 +31,7 @@ from crewai.skills.parser import (
     load_skill_instructions,
     load_skill_metadata,
     load_skill_resources,
+    normalize_frontmatter_content,
     parse_frontmatter,
 )
 
@@ -188,7 +189,9 @@ def load_skill(
             return [resolve_registry_ref(skill, source=source)]
         return [resolve_registry_ref(skill, source=source, activate=False)]
     if isinstance(skill, str):
-        inline_content = skill.lstrip().removeprefix("\ufeff").lstrip()
+        inline_content = normalize_frontmatter_content(
+            skill, allow_leading_whitespace=True
+        )
         if inline_content.startswith(("---\n", "---\r\n")):
             frontmatter_dict, body = parse_frontmatter(inline_content.strip())
             return [

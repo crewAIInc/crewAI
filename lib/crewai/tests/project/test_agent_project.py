@@ -170,15 +170,17 @@ def test_project_skill_paths_are_independent_of_cwd(
     assert {skill.name for skill in agent.skills} == {"support-policy", "inline-style"}
 
 
-def test_project_loads_inline_skill_with_utf8_bom(data_project, monkeypatch, tmp_path):
+def test_project_loads_indented_inline_skill_with_utf8_bom_and_crlf(
+    data_project, monkeypatch, tmp_path
+):
     write_agent_data(
         data_project,
         "agent.json",
         skills=[
-            "\ufeff---\n"
-            "name: inline-style\n"
-            "description: Write clear answers.\n"
-            "---\n"
+            " \t\ufeff---\r\n"
+            "name: inline-style\r\n"
+            "description: Write clear answers.\r\n"
+            "---\r\n"
             "Be concise."
         ],
     )
