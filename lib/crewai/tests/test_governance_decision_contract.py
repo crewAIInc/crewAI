@@ -65,6 +65,7 @@ FIXTURE_DENY: GovernanceDecision = {
     "request_id": "req-abc-002",
     "params_hash": "sha256:a8f3c91e4b2d7f6a1e9c3b5d8f2a4c6e0b7d9f1a3c5e7b9d1f3a5c7e9b0d2f4a",
     "normalized_scope": "customers/all",
+    "normalization_id": "jcs-sha256",
     "policy_refs": ["deny-destructive-v1"],
     "decision": "deny",
     "reason": "Tool not in allowlist for Finance Analyst role",
@@ -455,11 +456,10 @@ FIXTURE_TAIL_DROP_NO_SEAL: list[dict[str, Any]] = [
 
 FIXTURE_SEALED_WHOLE: list[dict[str, Any]] = [
     {"decision_id": "d-501", "tool": "search", "decision": "allow",
-     "reason": "ok", "seq": 0, "running_count": 1},
+     "reason": "ok", "seq": 0, "running_count": 1, "boundary_id": "crew-run-2"},
     {"decision_id": "d-502", "tool": "calc", "decision": "allow",
-     "reason": "ok", "seq": 1, "running_count": 2},
-    {"decision_id": "d-503", "tool": "write", "decision": "deny",
-     "reason": "blocked", "seq": 2, "running_count": 3},
+     "reason": "ok", "seq": 1, "running_count": 2, "boundary_id": "crew-run-2"},
+    {"decision_id": "d-503", "tool": "write", "decision": "deny", "reason": "blocked", "seq": 2, "running_count": 3, "boundary_id": "crew-run-2"},
     {"boundary_id": "crew-run-2", "sealed": True, "total": 3},
 ]
 
