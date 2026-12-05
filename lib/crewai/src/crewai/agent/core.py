@@ -110,6 +110,8 @@ from crewai.tools.agent_state import (
     _with_approval_stand_ins,
 )
 from crewai.tools.agent_tools.agent_tools import AgentTools
+from crewai.tools.agent_tools.read_file_tool import ReadFileTool
+from crewai.tools.base_tool import _never_cache_function
 from crewai.tools.tool_failure import (
     ToolExecutionFailedError,
     ToolFailureRecord,
@@ -1824,6 +1826,39 @@ class Agent(BaseAgent):
             )
             return None
 
+    def _files_needing_read_tool(
+        self, files: dict[str, FileInput]
+    ) -> dict[str, FileInput]:
+        """Select the files the model cannot take natively.
+
+        Args:
+            files: Files attached to the kickoff, by name.
+
+        Returns:
+            The files the agent has to read with the ``read_file`` tool. Empty
+            for a model without multimodal support, which rejects any file.
+        """
+        if not files or not (
+            isinstance(self.llm, BaseLLM) and self.llm.supports_multimodal()
+        ):
+            return {}
+
+        from crewai_files import get_supported_content_types
+
+        provider = (
+            getattr(self.llm, "provider", None)
+            or getattr(self.llm, "model", None)
+            or "openai"
+        )
+        supported = tuple(
+            get_supported_content_types(provider, getattr(self.llm, "api", None))
+        )
+        return {
+            name: f
+            for name, f in files.items()
+            if not f.content_type.startswith(supported)
+        }
+
     def _prepare_kickoff(
         self,
         messages: str | list[LLMMessage],
@@ -1849,6 +1884,45 @@ class Agent(BaseAgent):
         """
         if spreadsheets is None:
             spreadsheets = read_spreadsheet_inputs(kickoff_input_text(messages))
+        all_files: dict[str, Any] = {}
+        history: list[LLMMessage] = []
+        trailing: list[LLMMessage] = []
+        if isinstance(messages, str):
+            formatted_messages = messages
+            recall_text = messages
+        else:
+            # A message with no text still carries meaning when it holds tool
+            # calls or is a tool result; dropping those leaves a `tool` message
+            # with no preceding `assistant` tool_calls, which providers reject.
+            carried = [msg for msg in messages if _carries_payload(msg)]
+            # The executor's prompt needs one request string, so exactly one
+            # message is promoted to it and the rest keep their roles as
+            # history. Joining them all into one string told the model the
+            # assistant's own replies were the user's.
+            request_index = _request_index(carried)
+            request = carried[request_index] if carried else None
+            formatted_messages = message_content_text(request) if request else ""
+            # Split, rather than one history list: the promoted request keeps
+            # its position in the conversation. Sending everything before it
+            # would hoist a trailing tool pair above the question it answers,
+            # which is the wrong chronology even where a provider tolerates it.
+            if request is not None:
+                history = carried[:request_index]
+                trailing = carried[request_index + 1 :]
+            recall_text = "\n".join(
+                message_content_text(msg) for msg in carried if msg.get("content")
+            )
+            # Only the request's attachments go on the current turn; a history
+            # message keeps its own, so unioning them all would send prior
+            # attachments twice.
+            if request is not None and request.get("files"):
+                all_files.update(request["files"])
+
+        if input_files:
+            all_files.update(input_files)
+
+        tool_files = self._files_needing_read_tool(all_files)
+
         self.reset_tool_failures()
 
         if self.tools_handler:
@@ -1877,6 +1951,20 @@ class Agent(BaseAgent):
                 for mt in create_memory_tools(agent_memory)
                 if sanitize_tool_name(mt.name) not in existing_names
             )
+
+        if tool_files:
+            # Never cached: the result depends on this kickoff's files, while the
+            # cache outlives it and keys on the file name alone.
+            read_file_tool = ReadFileTool(cache_function=_never_cache_function)
+            read_file_tool.set_files(tool_files)
+            raw_tools = [
+                *(
+                    t
+                    for t in raw_tools
+                    if sanitize_tool_name(t.name) != read_file_tool.name
+                ),
+                read_file_tool,
+            ]
 
         raw_tools = self._with_artifact_tool(raw_tools)
         raw_tools = _with_approval_stand_ins(
@@ -1939,42 +2027,17 @@ class Agent(BaseAgent):
                 response_model=response_format,
             )
 
-        all_files: dict[str, Any] = {}
-        history: list[LLMMessage] = []
-        trailing: list[LLMMessage] = []
-        if isinstance(messages, str):
-            formatted_messages = messages
-            recall_text = messages
-        else:
-            # A message with no text still carries meaning when it holds tool
-            # calls or is a tool result; dropping those leaves a `tool` message
-            # with no preceding `assistant` tool_calls, which providers reject.
-            carried = [msg for msg in messages if _carries_payload(msg)]
-            # The executor's prompt needs one request string, so exactly one
-            # message is promoted to it and the rest keep their roles as
-            # history. Joining them all into one string told the model the
-            # assistant's own replies were the user's.
-            request_index = _request_index(carried)
-            request = carried[request_index] if carried else None
-            formatted_messages = message_content_text(request) if request else ""
-            # Split, rather than one history list: the promoted request keeps
-            # its position in the conversation. Sending everything before it
-            # would hoist a trailing tool pair above the question it answers,
-            # which is the wrong chronology even where a provider tolerates it.
-            if request is not None:
-                history = carried[:request_index]
-                trailing = carried[request_index + 1 :]
-            recall_text = "\n".join(
-                message_content_text(msg) for msg in carried if msg.get("content")
+        if tool_files:
+            file_lines = [
+                f'  - "{name}" ({f.filename or name}, {f.content_type})'
+                for name, f in tool_files.items()
+            ]
+            formatted_messages += "\n\n" + "\n".join(
+                [
+                    "Available input files (use the name in quotes with read_file tool):",
+                    *file_lines,
+                ]
             )
-            # Only the request's attachments go on the current turn; a history
-            # message keeps its own, so unioning them all would send prior
-            # attachments twice.
-            if request is not None and request.get("files"):
-                all_files.update(request["files"])
-
-        if input_files:
-            all_files.update(input_files)
 
         if spreadsheets.overview:
             formatted_messages += "\n\n" + spreadsheets.overview
