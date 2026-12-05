@@ -629,7 +629,10 @@ class Task(BaseModel):
                     raise ValueError(f"Invalid template variable name: {var}")
             return value
 
-        if allow_templates and value.startswith("/"):
+        if allow_templates and value.startswith("/") and ("{" in value or "}" in value):
+            # Only template paths strip the leading slash; a literal absolute
+            # path the caller passed explicitly must be honored, not rewritten
+            # into the working directory.
             return value[1:]
         return value
 
