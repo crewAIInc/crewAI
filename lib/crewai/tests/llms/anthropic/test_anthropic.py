@@ -2416,3 +2416,84 @@ def test_tool_fallback_after_tool_calls_still_forces_the_structured_output_tool(
     kwargs = mock_client.messages.create.call_args.kwargs
     assert [tool["name"] for tool in kwargs["tools"]] == ["structured_output"]
     assert kwargs["tool_choice"] == {"type": "tool", "name": "structured_output"}
+
+
+def test_anthropic_moving_cache_breakpoint_stamps_trailing_tool_result():
+    from crewai.llms.cache import mark_cache_breakpoint
+    from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+    llm = AnthropicCompletion(model="claude-sonnet-4-5")
+    messages = [
+        mark_cache_breakpoint({"role": "system", "content": "System instructions"}),
+        mark_cache_breakpoint({"role": "user", "content": "Initial task prompt"}),
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {"name": "search", "arguments": '{"q": "cache"}'},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "call_1", "content": "result payload"},
+    ]
+
+    formatted, system_payload = llm._format_messages_for_anthropic(messages)
+
+    assert isinstance(system_payload, list)
+    assert system_payload[0]["cache_control"] == {"type": "ephemeral"}
+    assert formatted[0]["content"][0]["cache_control"] == {"type": "ephemeral"}
+    assert formatted[-1]["role"] == "user"
+    assert formatted[-1]["content"][-1]["type"] == "tool_result"
+    assert formatted[-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+
+
+def test_anthropic_moving_cache_breakpoint_respects_four_breakpoint_cap():
+    from crewai.llms.cache import mark_cache_breakpoint
+    from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+    llm = AnthropicCompletion(model="claude-sonnet-4-5")
+    messages = [
+        mark_cache_breakpoint({"role": "system", "content": "System instructions"}),
+        mark_cache_breakpoint({"role": "user", "content": "User 1"}),
+        {"role": "assistant", "content": "Assistant 1"},
+        mark_cache_breakpoint({"role": "user", "content": "User 2"}),
+        {"role": "assistant", "content": "Assistant 2"},
+        mark_cache_breakpoint({"role": "user", "content": "User 3"}),
+        {"role": "assistant", "content": "Assistant 3"},
+        {"role": "user", "content": "User 4"},
+    ]
+
+    formatted, system_payload = llm._format_messages_for_anthropic(messages)
+    assert isinstance(system_payload, list)
+    assert "cache_control" in system_payload[0]
+    assert formatted[-1]["content"] == "User 4"
+
+
+def test_anthropic_moving_cache_breakpoint_noop_without_markers_and_skips_thinking():
+    from crewai.llms.cache import mark_cache_breakpoint
+    from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+    llm = AnthropicCompletion(model="claude-sonnet-4-5")
+    unmarked = [
+        {"role": "system", "content": "System instructions"},
+        {"role": "user", "content": "Hello"},
+        {"role": "assistant", "content": "Hi"},
+        {"role": "user", "content": "Next"},
+    ]
+    formatted_unmarked, sys_unmarked = llm._format_messages_for_anthropic(unmarked)
+    assert sys_unmarked == "System instructions"
+    assert all(isinstance(m["content"], str) for m in formatted_unmarked)
+
+    marked_with_thinking = [
+        mark_cache_breakpoint({"role": "system", "content": "System instructions"}),
+        {"role": "user", "content": "Hello"},
+        {
+            "role": "assistant",
+            "content": [{"type": "thinking", "thinking": "hmm", "signature": "sig"}],
+        },
+    ]
+    formatted_thinking, _ = llm._format_messages_for_anthropic(marked_with_thinking)
+    assert "cache_control" not in formatted_thinking[-1]["content"][0]
