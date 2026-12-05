@@ -3,6 +3,7 @@
 from typing import Any, Literal, TypeAlias
 
 from crewai.rag.core.base_embeddings_provider import BaseEmbeddingsProvider
+from crewai.rag.embeddings.providers.assetfeed.types import AssetFeedProviderSpec
 from crewai.rag.embeddings.providers.aws.types import BedrockProviderSpec
 from crewai.rag.embeddings.providers.cohere.types import CohereProviderSpec
 from crewai.rag.embeddings.providers.custom.types import CustomProviderSpec
@@ -32,7 +33,8 @@ from crewai.rag.embeddings.providers.voyageai.types import VoyageAIProviderSpec
 
 
 ProviderSpec: TypeAlias = (
-    AzureProviderSpec
+    AssetFeedProviderSpec
+    | AzureProviderSpec
     | BedrockProviderSpec
     | CohereProviderSpec
     | CustomProviderSpec
@@ -55,6 +57,7 @@ ProviderSpec: TypeAlias = (
 )
 
 AllowedEmbeddingProviders = Literal[
+    "assetfeed",
     "azure",
     "amazon-bedrock",
     "cohere",
