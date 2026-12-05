@@ -51,6 +51,12 @@ class TestParseFrontmatter:
         assert fm == {"name": "test", "description": "A test"}
         assert body == "Body text here."
 
+    def test_whitespace_before_utf8_bom_is_rejected(self) -> None:
+        content = " \ufeff---\nname: test\ndescription: A test\n---\nBody text here."
+
+        with pytest.raises(SkillParseError, match="must start with"):
+            parse_frontmatter(content)
+
     def test_empty_body(self) -> None:
         content = "---\nname: test\ndescription: A test\n---"
         fm, body = parse_frontmatter(content)

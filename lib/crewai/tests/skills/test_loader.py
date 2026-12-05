@@ -105,6 +105,19 @@ class TestLoadSkill:
         ]
         assert [skill.instructions for skill in skills] == ["First.", "Second."]
 
+    def test_loads_path_input_with_utf8_bom_and_crlf(self, tmp_path: Path) -> None:
+        skill_dir = tmp_path / "bom-skill"
+        skill_dir.mkdir()
+        (skill_dir / "SKILL.md").write_bytes(
+            b"\xef\xbb\xbf"
+            b"---\r\nname: bom-skill\r\ndescription: BOM skill\r\n---\r\nInstructions."
+        )
+
+        skills = load_skill(tmp_path)
+
+        assert [skill.name for skill in skills] == ["bom-skill"]
+        assert [skill.instructions for skill in skills] == ["Instructions."]
+
     def test_loads_preloaded_skill(self, tmp_path: Path) -> None:
         preloaded = Skill(
             frontmatter=SkillFrontmatter(
@@ -153,7 +166,7 @@ class TestLoadSkill:
 
     def test_loads_indented_inline_skill_with_utf8_bom_and_crlf(self) -> None:
         inline_skill = (
-            " \t\ufeff---\r\n"
+            " \t\ufeff \t---\r\n"
             "name: inline-skill\r\n"
             "description: Inline guidance\r\n"
             "---\r\n"

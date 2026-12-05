@@ -177,7 +177,7 @@ def test_project_loads_indented_inline_skill_with_utf8_bom_and_crlf(
         data_project,
         "agent.json",
         skills=[
-            " \t\ufeff---\r\n"
+            " \t\ufeff \t---\r\n"
             "name: inline-style\r\n"
             "description: Write clear answers.\r\n"
             "---\r\n"
