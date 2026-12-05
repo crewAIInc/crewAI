@@ -31,6 +31,7 @@ from crewai.skills.parser import (
     load_skill_instructions,
     load_skill_metadata,
     load_skill_resources,
+    normalize_frontmatter_content,
     parse_frontmatter,
 )
 
@@ -187,17 +188,20 @@ def load_skill(
         if activate:
             return [resolve_registry_ref(skill, source=source)]
         return [resolve_registry_ref(skill, source=source, activate=False)]
-    if isinstance(skill, str) and skill.lstrip().startswith(("---\n", "---\r\n")):
-        frontmatter_dict, body = parse_frontmatter(skill.strip())
-        return [
-            Skill(
-                frontmatter=SkillFrontmatter(**frontmatter_dict),
-                instructions=body,
-                path=Path("."),
-                disclosure_level=INSTRUCTIONS,
-            )
-        ]
     if isinstance(skill, str):
+        inline_content = normalize_frontmatter_content(
+            skill, allow_leading_whitespace=True
+        )
+        if inline_content.startswith(("---\n", "---\r\n")):
+            frontmatter_dict, body = parse_frontmatter(inline_content.strip())
+            return [
+                Skill(
+                    frontmatter=SkillFrontmatter(**frontmatter_dict),
+                    instructions=body,
+                    path=Path("."),
+                    disclosure_level=INSTRUCTIONS,
+                )
+            ]
         discovered = discover_skills(Path(skill), source=source)
         if not activate:
             return discovered
