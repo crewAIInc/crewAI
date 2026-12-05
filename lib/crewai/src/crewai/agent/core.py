@@ -111,6 +111,7 @@ from crewai.tools.agent_state import (
 )
 from crewai.tools.agent_tools.agent_tools import AgentTools
 from crewai.tools.agent_tools.read_file_tool import ReadFileTool
+from crewai.tools.base_tool import _never_cache_function
 from crewai.tools.tool_failure import (
     ToolExecutionFailedError,
     ToolFailureRecord,
@@ -1952,7 +1953,9 @@ class Agent(BaseAgent):
             )
 
         if tool_files:
-            read_file_tool = ReadFileTool()
+            # Never cached: the result depends on this kickoff's files, while the
+            # cache outlives it and keys on the file name alone.
+            read_file_tool = ReadFileTool(cache_function=_never_cache_function)
             read_file_tool.set_files(tool_files)
             raw_tools = [
                 *(

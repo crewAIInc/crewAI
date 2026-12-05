@@ -77,3 +77,20 @@ def test_kickoff_offers_no_file_tool_for_a_file_the_provider_takes() -> None:
     )
 
     assert "read_file" not in llm.seen[0]
+
+
+def test_kickoff_does_not_replay_a_previous_kickoffs_file() -> None:
+    llm = ReadingLLM(model="gpt-5", provider="openai", seen=[])
+    agent = Agent(
+        role="Analyst", goal="Analyze", backstory="Analyst", llm=llm, cache=True
+    )
+    agent.kickoff("Summarize", input_files={"data": _csv()})
+    llm.seen.clear()
+    other = TextFile(
+        source=FileBytes(data=b"name,value\nother_7,2\n", filename="data.csv")
+    )
+
+    agent.kickoff("Summarize", input_files={"data": other})
+
+    assert "other_7" in llm.seen[-1]
+    assert "marker_42" not in llm.seen[-1]
