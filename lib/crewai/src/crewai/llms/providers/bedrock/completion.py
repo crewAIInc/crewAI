@@ -241,6 +241,22 @@ _BEDROCK_VISION_MODEL: Final[re.Pattern[str]] = re.compile(
     r"openai\.gpt-6[.-]|amazon\.nova-(?:lite|pro|premier|2-lite)-v\d"
 )
 
+# Models that accept an explicit ``cachePoint`` in the Converse ``system``
+# field. Keep this list aligned with the Bedrock prompt-caching support table:
+# unsupported models reject the otherwise valid request with ValidationException.
+_BEDROCK_SYSTEM_CACHE_MODEL: Final[re.Pattern[str]] = re.compile(
+    r"^(?:(?:us|eu|apac|jp|au|in|us-gov|global|ca)\.)?(?:"
+    r"anthropic\.claude-(?:"
+    r"(?:fable|mythos)-(?:5|5-1|5-2)|"
+    r"haiku-(?:4-5-20251001-v1:0|5-5)|"
+    r"sonnet-(?:4-6|5|5-5)|"
+    r"opus-(?:4-5-20251101-v1:0|4-6-v1|4-7|4-8|5|5-5)"
+    r")|"
+    r"amazon\.nova-(?:2-lite|pro|lite|micro)-v1:0|"
+    r"amazon\.ergo-1\.0"
+    r")$"
+)
+
 
 class BedrockCompletion(BaseLLM):
     """AWS Bedrock native completion implementation using the Converse API.
@@ -386,6 +402,34 @@ class BedrockCompletion(BaseLLM):
         using ``aiobotocore`` inside an exit stack."""
         return self._async_client
 
+    def _should_cache_system_prompt(self, messages: str | list[LLMMessage]) -> bool:
+        """Return whether a marked system prompt can use a Converse cachePoint."""
+        if isinstance(messages, str):
+            return False
+
+        from crewai.llms.cache import CACHE_BREAKPOINT_KEY
+
+        model_id = self.model_id.lower().removeprefix("bedrock/")
+        if _BEDROCK_SYSTEM_CACHE_MODEL.fullmatch(model_id) is None:
+            return False
+
+        return any(
+            isinstance(message, dict)
+            and message.get("role") == "system"
+            and message.get(CACHE_BREAKPOINT_KEY) is True
+            for message in messages
+        )
+
+    @staticmethod
+    def _system_content_blocks(
+        system_message: str, *, cache_prompt: bool
+    ) -> list[SystemContentBlockTypeDef]:
+        """Build Converse system blocks, optionally ending the stable prefix."""
+        blocks: list[dict[str, Any]] = [{"text": system_message}]
+        if cache_prompt:
+            blocks.append({"cachePoint": {"type": "default"}})
+        return cast("list[SystemContentBlockTypeDef]", cast(object, blocks))
+
     def get_input_tokens_count(
         self,
         messages: str | list[LLMMessage],
@@ -398,13 +442,16 @@ class BedrockCompletion(BaseLLM):
         additional-model fields that affect input tokenization. Generation-only
         settings, such as output limits and sampling, are excluded.
         """
+        cache_system_prompt = self._should_cache_system_prompt(messages)
         formatted_messages, system_message = self._format_messages_for_converse(
             messages
         )
         converse_input: dict[str, Any] = {"messages": formatted_messages}
 
         if system_message:
-            converse_input["system"] = [{"text": system_message}]
+            converse_input["system"] = self._system_content_blocks(
+                system_message, cache_prompt=cache_system_prompt
+            )
 
         if tools:
             converse_input["toolConfig"] = {
@@ -504,6 +551,7 @@ class BedrockCompletion(BaseLLM):
                     from_agent=from_agent,
                 )
 
+                cache_system_prompt = self._should_cache_system_prompt(messages)
                 formatted_messages, system_message = self._format_messages_for_converse(
                     messages
                 )
@@ -515,9 +563,8 @@ class BedrockCompletion(BaseLLM):
                 }
 
                 if system_message:
-                    body["system"] = cast(
-                        "list[SystemContentBlockTypeDef]",
-                        cast(object, [{"text": system_message}]),
+                    body["system"] = self._system_content_blocks(
+                        system_message, cache_prompt=cache_system_prompt
                     )
 
                 # Bedrock requires toolConfig when messages contain toolUse/toolResult
@@ -647,6 +694,7 @@ class BedrockCompletion(BaseLLM):
                     from_agent=from_agent,
                 )
 
+                cache_system_prompt = self._should_cache_system_prompt(messages)
                 formatted_messages, system_message = self._format_messages_for_converse(
                     messages
                 )
@@ -658,9 +706,8 @@ class BedrockCompletion(BaseLLM):
                 }
 
                 if system_message:
-                    body["system"] = cast(
-                        "list[SystemContentBlockTypeDef]",
-                        cast(object, [{"text": system_message}]),
+                    body["system"] = self._system_content_blocks(
+                        system_message, cache_prompt=cache_system_prompt
                     )
 
                 # Bedrock requires toolConfig when messages contain toolUse/toolResult
