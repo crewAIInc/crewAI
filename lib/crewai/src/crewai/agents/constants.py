@@ -5,6 +5,12 @@ from typing import Final
 
 
 FINAL_ANSWER_ACTION: Final[str] = "Final Answer:"
+# Anchored version: matches "Final Answer:" only at the start of a line (possibly
+# preceded by whitespace), so it is not triggered by occurrences embedded inside
+# an Action Input value or anywhere else mid-line.
+FINAL_ANSWER_LINE_REGEX: Final[re.Pattern[str]] = re.compile(
+    r"(?m)^\s*Final Answer:\s*", re.MULTILINE
+)
 MISSING_ACTION_AFTER_THOUGHT_ERROR_MESSAGE: Final[str] = (
     "I did it wrong. Invalid Format: I missed the 'Action:' after 'Thought:'. I will do right next, and don't use a tool I have already used.\n"
 )

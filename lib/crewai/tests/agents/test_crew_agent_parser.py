@@ -368,3 +368,61 @@ def test_integration_valid_and_invalid():
 
 
 # TODO: ADD TEST TO MAKE SURE ** REMOVAL DOESN'T MESS UP ANYTHING
+
+
+# Regression tests for https://github.com/crewAIInc/crewAI/issues/10260
+# "Final Answer:" inside an Action Input must not short-circuit to AgentFinish.
+
+def test_final_answer_inside_action_input_not_treated_as_finish():
+    """The literal string "Final Answer:" inside a quoted Action Input must not
+    cause parse() to return AgentFinish; the parser should return AgentAction."""
+    text = (
+        "Thought: I need to search for the question.\n"
+        "Action: search\n"
+        'Action Input: "What is the Final Answer: to the question?"'
+    )
+    result = parser.parse(text)
+    assert isinstance(result, AgentAction), (
+        f"Expected AgentAction but got {type(result).__name__} with output={getattr(result,'output',None)!r}"
+    )
+    assert result.tool == "search"
+    assert "Final Answer:" in result.tool_input
+
+
+def test_real_final_answer_still_works_after_fix():
+    """A properly placed top-level "Final Answer:" must still return AgentFinish."""
+    text = "Thought: Done.\nFinal Answer: 42"
+    result = parser.parse(text)
+    assert isinstance(result, AgentFinish)
+    assert result.output == "42"
+
+
+def test_final_answer_in_thought_not_treated_as_finish():
+    """A "Final Answer:" substring that appears in the Thought section (before
+    Action:) must not short-circuit when Action/Action Input come after it."""
+    text = (
+        "Thought: The user wants the Final Answer: but I need one more search.\n"
+        "Action: search\n"
+        "Action Input: remaining clue"
+    )
+    result = parser.parse(text)
+    assert isinstance(result, AgentAction), (
+        f"Expected AgentAction but got {type(result).__name__}"
+    )
+    assert result.tool == "search"
+
+
+def test_final_answer_before_action_wins():
+    """When a real top-level "Final Answer:" appears before an Action: block,
+    the Final Answer should win (first directive decides)."""
+    text = (
+        "Thought: Actually I know the answer.\n"
+        "Final Answer: The answer is 7.\n"
+        "Action: search\n"
+        "Action Input: something"
+    )
+    result = parser.parse(text)
+    assert isinstance(result, AgentFinish), (
+        f"Expected AgentFinish but got {type(result).__name__}"
+    )
+    assert "7" in result.output

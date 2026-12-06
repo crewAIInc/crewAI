@@ -14,7 +14,7 @@ from crewai.agents.constants import (
     ACTION_INPUT_ONLY_REGEX,
     ACTION_INPUT_REGEX,
     ACTION_REGEX,
-    FINAL_ANSWER_ACTION,
+    FINAL_ANSWER_LINE_REGEX,
     MISSING_ACTION_AFTER_THOUGHT_ERROR_MESSAGE,
     MISSING_ACTION_INPUT_AFTER_ACTION_ERROR_MESSAGE,
     UNABLE_TO_REPAIR_JSON_RESULTS,
@@ -89,11 +89,18 @@ def parse(text: str) -> AgentAction | AgentFinish:
         OutputParserError: If the text format is invalid.
     """
     thought = _extract_thought(text)
-    includes_answer = FINAL_ANSWER_ACTION in text
+    final_answer_match = FINAL_ANSWER_LINE_REGEX.search(text)
     action_match = ACTION_INPUT_REGEX.search(text)
 
-    if includes_answer:
-        final_answer = text.split(FINAL_ANSWER_ACTION)[-1].strip()
+    # A "Final Answer:" that only appears inside an Action Input value (or anywhere
+    # else mid-line) is not the ReAct finish directive; only a line-start occurrence
+    # counts. When both directives are present, the one that starts earlier in the
+    # text wins, matching ReAct's "first directive decides" contract and avoiding a
+    # regression of #6449 (don't silently discard a real final answer either).
+    if final_answer_match and (
+        action_match is None or final_answer_match.start() < action_match.start()
+    ):
+        final_answer = text[final_answer_match.end():].strip()
         if final_answer.endswith("```"):
             count = final_answer.count("```")
             if count % 2 != 0:
