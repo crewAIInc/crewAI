@@ -735,6 +735,74 @@ def test_bedrock_tool_conversion():
     assert "inputSchema" in bedrock_tools[0]["toolSpec"]
 
 
+@pytest.mark.parametrize(
+    "model",
+    [
+        "bedrock/us.anthropic.claude-sonnet-4-6",
+        "bedrock/amazon.nova-lite-v1:0",
+    ],
+)
+def test_bedrock_adds_system_cache_point_for_supported_models(
+    bedrock_mocks, model
+):
+    """A marked system prompt becomes a system-level Converse cachePoint."""
+    from crewai.events.event_bus import crewai_event_bus
+    from crewai.llms.cache import mark_cache_breakpoint
+
+    _, mock_client = bedrock_mocks
+    llm = LLM(model=model)
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "test_tool",
+                "description": "A test tool",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        }
+    ]
+    messages = [
+        mark_cache_breakpoint({"role": "system", "content": "stable system"}),
+        {"role": "user", "content": "hello"},
+    ]
+
+    with patch.object(crewai_event_bus, "emit"):
+        llm.call(messages, tools=tools)
+
+    request = mock_client.converse.call_args.kwargs
+    assert request["system"] == [
+        {"text": "stable system"},
+        {"cachePoint": {"type": "default"}},
+    ]
+    assert all("cachePoint" not in tool for tool in request["toolConfig"]["tools"])
+
+
+@pytest.mark.parametrize(
+    ("model", "marked"),
+    [
+        ("bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0", True),
+        ("bedrock/us.anthropic.claude-sonnet-4-6", False),
+    ],
+)
+def test_bedrock_omits_system_cache_point_when_not_applicable(
+    bedrock_mocks, model, marked
+):
+    """Unsupported models and unmarked prompts retain the existing payload."""
+    from crewai.events.event_bus import crewai_event_bus
+    from crewai.llms.cache import mark_cache_breakpoint
+
+    _, mock_client = bedrock_mocks
+    llm = LLM(model=model)
+    system = {"role": "system", "content": "stable system"}
+    messages = [mark_cache_breakpoint(system) if marked else system]
+
+    with patch.object(crewai_event_bus, "emit"):
+        llm.call(messages)
+
+    request = mock_client.converse.call_args.kwargs
+    assert request["system"] == [{"text": "stable system"}]
+
+
 def test_bedrock_environment_variable_credentials(monkeypatch):
     """Pass AWS credentials and region from the environment to boto3."""
     monkeypatch.delenv("AWS_SESSION_TOKEN", raising=False)
@@ -843,6 +911,27 @@ def test_bedrock_input_token_count_forwards_converse_payload(bedrock_mocks):
             }
         },
     )
+
+
+def test_bedrock_input_token_count_includes_system_cache_point(bedrock_mocks):
+    """CountTokens receives the same marked system prefix as Converse."""
+    from crewai.llms.cache import mark_cache_breakpoint
+
+    _, client = bedrock_mocks
+    llm = LLM(model="bedrock/us.anthropic.claude-sonnet-4-6")
+    client.count_tokens.return_value = {"inputTokens": 42}
+    messages = [
+        mark_cache_breakpoint({"role": "system", "content": "stable system"}),
+        {"role": "user", "content": "hello"},
+    ]
+
+    assert llm.get_input_tokens_count(messages) == 42
+
+    converse = client.count_tokens.call_args.kwargs["input"]["converse"]
+    assert converse["system"] == [
+        {"text": "stable system"},
+        {"cachePoint": {"type": "default"}},
+    ]
 
 
 def test_bedrock_input_token_count_uses_character_fallback_for_unsupported_models(
