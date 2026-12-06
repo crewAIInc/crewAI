@@ -6,6 +6,7 @@ AgentAction or AgentFinish objects.
 """
 
 from dataclasses import dataclass
+import re
 
 from json_repair import repair_json
 from pydantic import BaseModel
@@ -59,6 +60,14 @@ class OutputParserError(Exception):
         super().__init__(error)
 
 
+# A genuine final answer starts a line (allowing leading whitespace).
+# "Final Answer:" mentioned anywhere else — e.g. inside an Action Input
+# value — is not a termination signal.
+_FINAL_ANSWER_LINE_REGEX = re.compile(
+    rf"^[ \t]*{re.escape(FINAL_ANSWER_ACTION)}", re.MULTILINE
+)
+
+
 def parse(text: str) -> AgentAction | AgentFinish:
     """Parse agent output text into AgentAction or AgentFinish.
 
@@ -89,8 +98,14 @@ def parse(text: str) -> AgentAction | AgentFinish:
         OutputParserError: If the text format is invalid.
     """
     thought = _extract_thought(text)
-    includes_answer = FINAL_ANSWER_ACTION in text
     action_match = ACTION_INPUT_REGEX.search(text)
+    final_answer_match = _FINAL_ANSWER_LINE_REGEX.search(text)
+    # Only a line-anchored "Final Answer:" before the Action Input value
+    # terminates the turn. An occurrence inside the Action Input value (or
+    # anywhere else mid-line) belongs to the action, not to a final answer.
+    includes_answer = final_answer_match is not None and (
+        action_match is None or final_answer_match.start() < action_match.start(2)
+    )
 
     if includes_answer:
         final_answer = text.split(FINAL_ANSWER_ACTION)[-1].strip()

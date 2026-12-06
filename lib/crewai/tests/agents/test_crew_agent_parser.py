@@ -213,6 +213,70 @@ def test_valid_final_answer_parsing():
     assert result.output == "The temperature is 100 degrees"
 
 
+def test_action_input_containing_final_answer_phrase():
+    # crewAIInc/crewAI #10260: "Final Answer:" inside the Action Input value
+    # must not be treated as the termination signal.
+    text = (
+        "Thought: I need to search for the question.\n"
+        "Action: search\n"
+        'Action Input: "What is the Final Answer: to the question?"'
+    )
+    result = parser.parse(text)
+    assert isinstance(result, AgentAction)
+    assert result.tool == "search"
+    assert result.tool_input == "What is the Final Answer: to the question?"
+
+
+def test_action_input_containing_final_answer_phrase_in_thought():
+    text = (
+        "Thought: The user asked what the Final Answer: should be, so I need to search.\n"
+        "Action: search\n"
+        "Action Input: what is the temperature in SF?"
+    )
+    result = parser.parse(text)
+    assert isinstance(result, AgentAction)
+    assert result.tool == "search"
+    assert result.tool_input == "what is the temperature in SF?"
+
+
+def test_action_input_containing_final_answer_phrase_as_json():
+    text = (
+        "Thought: Let's search\n"
+        "Action: search\n"
+        'Action Input: {"query": "What is the Final Answer: to life?"}'
+    )
+    result = parser.parse(text)
+    assert isinstance(result, AgentAction)
+    assert result.tool == "search"
+    assert result.tool_input == '{"query": "What is the Final Answer: to life?"}'
+
+
+def test_action_input_containing_line_leading_final_answer_phrase():
+    text = (
+        "Thought: Let's search\n"
+        "Action: search\n"
+        "Action Input: first line\n"
+        "Final Answer: not the answer, just part of the input"
+    )
+    result = parser.parse(text)
+    assert isinstance(result, AgentAction)
+    assert result.tool == "search"
+    assert (
+        result.tool_input
+        == "first line\nFinal Answer: not the answer, just part of the input"
+    )
+
+
+def test_valid_final_answer_parsing_with_leading_whitespace():
+    text = (
+        "    Thought: I found the information\n"
+        "    Final Answer: The temperature is 100 degrees"
+    )
+    result = parser.parse(text)
+    assert isinstance(result, AgentFinish)
+    assert result.output == "The temperature is 100 degrees"
+
+
 def test_missing_action_error():
     text = "Thought: Let's find the temperature\nAction Input: what is the temperature in SF?"
     with pytest.raises(OutputParserException) as exc_info:
