@@ -438,9 +438,15 @@ def _register_crew_hooks(instance: CrewInstance, cls: type) -> None:
         instance: Crew instance to register hooks for.
         cls: Crew class type.
     """
+    # Walk the MRO from base to subclass so hooks inherited from parent classes
+    # are found, while a subclass attribute with the same name still wins.
+    class_attrs: dict[str, Any] = {}
+    for klass in reversed(cls.__mro__):
+        class_attrs.update(vars(klass))
+
     hook_methods = {
         name: method
-        for name, method in cls.__dict__.items()
+        for name, method in class_attrs.items()
         if any(
             hasattr(method, attr)
             for attr in [
@@ -456,7 +462,7 @@ def _register_crew_hooks(instance: CrewInstance, cls: type) -> None:
     # instead of the legacy markers above.
     on_methods = {
         name: method
-        for name, method in cls.__dict__.items()
+        for name, method in class_attrs.items()
         if hasattr(method, "_interception_point")
     }
 

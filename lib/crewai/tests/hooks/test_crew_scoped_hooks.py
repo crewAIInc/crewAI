@@ -612,3 +612,80 @@ class TestSignatureDetection:
 
         hooks = get_before_llm_call_hooks()
         assert len(hooks) >= 1
+
+
+class TestInheritedCrewScopedHooks:
+    """Hook methods inherited from a base class must be registered too."""
+
+    def test_inherited_hooks_are_registered(self):
+        calls: list[str] = []
+
+        class BaseCrew:
+            @before_tool_call
+            def inherited_tool_hook(self, context):
+                calls.append("inherited_tool_hook")
+
+            @before_llm_call
+            def inherited_llm_hook(self, context):
+                calls.append("inherited_llm_hook")
+
+        @CrewBase
+        class ChildCrew(BaseCrew):
+            @before_tool_call
+            def direct_tool_hook(self, context):
+                calls.append("direct_tool_hook")
+
+        ChildCrew()
+
+        for hook in get_before_tool_call_hooks():
+            hook(Mock())
+        for hook in get_before_llm_call_hooks():
+            hook(Mock())
+
+        assert sorted(calls) == [
+            "direct_tool_hook",
+            "inherited_llm_hook",
+            "inherited_tool_hook",
+        ]
+
+    def test_inherited_on_hook_is_registered(self):
+        from crewai.hooks import InterceptionPoint, get_hooks, on, unregister_hook
+
+        class BaseCrew:
+            @on(InterceptionPoint.PRE_MODEL_CALL)
+            def inherited_on_hook(self, context):
+                return None
+
+        @CrewBase
+        class ChildCrew(BaseCrew):
+            pass
+
+        before = len(get_hooks(InterceptionPoint.PRE_MODEL_CALL))
+        instance = ChildCrew()
+        try:
+            assert len(get_hooks(InterceptionPoint.PRE_MODEL_CALL)) == before + 1
+        finally:
+            unregister_hook(
+                InterceptionPoint.PRE_MODEL_CALL, instance.inherited_on_hook
+            )
+
+    def test_subclass_override_replaces_inherited_hook(self):
+        calls: list[str] = []
+
+        class BaseCrew:
+            @before_tool_call
+            def tool_hook(self, context):
+                calls.append("base")
+
+        @CrewBase
+        class ChildCrew(BaseCrew):
+            @before_tool_call
+            def tool_hook(self, context):
+                calls.append("child")
+
+        ChildCrew()
+
+        for hook in get_before_tool_call_hooks():
+            hook(Mock())
+
+        assert calls == ["child"]
