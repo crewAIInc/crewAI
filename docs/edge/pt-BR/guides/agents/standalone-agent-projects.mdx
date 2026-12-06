@@ -283,6 +283,8 @@ Experimental. Um Agent conversacional pode manter um estado tipado: passe um mod
 - `update_state` substitui campos inteiros. Tem um argumento opcional por campo que o agente pode alterar.
 - `patch_state` adiciona, substitui ou remove itens individuais em um caminho que foi mostrado ao agente, como `/todos/0/done`, ou `/todos/-` para acrescentar ao fim. Os valores são texto JSON. Cada caminho em uma chamada significa o que significava quando o agente viu o estado: as substituições são aplicadas primeiro e depois as adições e remoções, do fim para o começo.
 
+Um agente que não pode alterar nenhum campo, porque todos são ocultos ou somente leitura, não recebe nenhuma das duas ferramentas: ele lê o estado e é informado de que só a aplicação pode alterá-lo.
+
 Toda alteração é validada com o seu modelo antes de ser salva. Uma alteração recusada diz ao agente o motivo.
 
 Os campos que o agente pode alterar são entrada não confiável: um usuário pode convencer o agente a escrever qualquer coisa neles. Verifique-os nas suas ferramentas em vez de confiar neles, e mantenha os valores de que suas ferramentas dependem, como quem é o usuário, em campos ocultos ou somente leitura definidos pelo seu servidor.
