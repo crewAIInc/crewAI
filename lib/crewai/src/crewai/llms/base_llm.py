@@ -523,8 +523,24 @@ class BaseLLM(BaseModel, ABC):
         Returns:
             Whether the pending request exceeds the usable context window.
         """
+        window = self.get_context_window_size()
+        extra = self._preflight_extra_input()
+        if extra is not None:
+            bound = _input_tokens_upper_bound(messages, tools, response_model, extra)
+            if bound is not None and bound * _BOUND_SAFETY_FACTOR <= window:
+                return False
         input_tokens = self.get_input_tokens_count(messages, tools, response_model)
-        return input_tokens > self.get_context_window_size()
+        return input_tokens > window
+
+    def _preflight_extra_input(self) -> str | None:
+        """Input this LLM adds to every request beyond its messages and tools.
+
+        Returns:
+            The added text, or None when the provider holds input this client
+            cannot see (server-side conversation state), so only the
+            provider's own count is safe.
+        """
+        return ""
 
     def summarize_messages(
         self,
@@ -1369,3 +1385,63 @@ class BaseLLM(BaseModel, ABC):
         )
 
         return hook_context.response if hook_context.response is not None else response
+
+
+# Tokens a chat format adds per message (role, separators) and per request
+# (tool-use system prompts and similar provider-side additions).
+_MESSAGE_OVERHEAD_TOKENS: Final[int] = 16
+_REQUEST_OVERHEAD_TOKENS: Final[int] = 1024
+# Headroom for tokenizers that normalize text before splitting it (Unicode
+# compatibility characters can grow), so the bound stays above the count.
+_BOUND_SAFETY_FACTOR: Final[int] = 2
+
+
+def _input_tokens_upper_bound(
+    messages: str | list[LLMMessage],
+    tools: list[dict[str, BaseTool]] | None,
+    response_model: type[BaseModel] | None,
+    extra: str,
+) -> int | None:
+    """Bound a text-only request's input tokens by its UTF-8 size, offline.
+
+    Byte-level BPE and SentencePiece with byte fallback spend at least one
+    byte per token, so a request's serialized text bounds its token count.
+    A request far under the window by this bound cannot overflow it, and the
+    preflight skips the provider's count endpoint (one network round trip).
+
+    Returns:
+        The bound, or None when a message carries anything but text (images,
+        files, audio) or a value JSON cannot encode, whose token cost the byte
+        size does not bound.
+    """
+    try:
+        size = _messages_utf8_size(messages)
+        if size is None:
+            return None
+        if tools:
+            size += len(json.dumps(tools, ensure_ascii=False).encode())
+        if response_model is not None:
+            schema = response_model.model_json_schema()
+            size += len(json.dumps(schema, ensure_ascii=False).encode())
+    except (TypeError, ValueError):
+        return None
+    return size + len(extra.encode()) + _REQUEST_OVERHEAD_TOKENS
+
+
+def _messages_utf8_size(messages: str | list[LLMMessage]) -> int | None:
+    if isinstance(messages, str):
+        return len(messages.encode())
+    size = 0
+    for message in messages:
+        if not isinstance(message, dict) or message.get("files"):
+            return None
+        content = message.get("content")
+        if isinstance(content, list) and any(
+            not (isinstance(part, dict) and part.get("type") == "text")
+            for part in content
+        ):
+            return None
+        size += _MESSAGE_OVERHEAD_TOKENS + len(
+            json.dumps(message, ensure_ascii=False).encode()
+        )
+    return size
