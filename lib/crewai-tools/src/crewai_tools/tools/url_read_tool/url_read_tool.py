@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import csv
 from io import BytesIO, StringIO
 from itertools import islice
@@ -75,6 +76,8 @@ _XLSX_MAX_CELLS: Final[int] = 200_000
 _XLSX_MAX_SCANNED_CELLS: Final[int] = 5_000_000
 _HTML_PREFIXES: Final[tuple[str, ...]] = ("<!doctype html", "<html")
 _HTML_PREFIX_LEN: Final[int] = max(len(prefix) for prefix in _HTML_PREFIXES)
+# Browsers look for a <meta> charset only this far into a document.
+_HTML_META_PRESCAN_BYTES: Final[int] = 1024
 
 _SPACES_PATTERN: Final[re.Pattern[str]] = re.compile(r"[ \t]+")
 _NEWLINE_PATTERN: Final[re.Pattern[str]] = re.compile(r"\s+\n\s+")
@@ -87,6 +90,29 @@ def _charset_from_content_type(content_type: str) -> str | None:
         if name.strip().lower() == "charset":
             return value.strip().strip('"') or None
     return None
+
+
+def _charset_from_html_meta(body: bytes) -> str | None:
+    """Return the charset an HTML body declares in a ``<meta>`` tag, if any.
+
+    Only the first bytes are scanned, as browsers do, which also keeps the
+    search cheap on a large or hostile page.
+    """
+    from bs4.dammit import EncodingDetector
+
+    charset = EncodingDetector.find_declared_encoding(
+        body[:_HTML_META_PRESCAN_BYTES], is_html=True, search_entire_document=True
+    )
+    if not charset:
+        return None
+    # A UTF-16 page could not have spelled its <meta> tag in readable ASCII,
+    # so browsers treat that declaration as UTF-8.
+    try:
+        if codecs.lookup(charset).name.startswith("utf-16"):
+            return "utf-8"
+    except LookupError:
+        pass
+    return charset
 
 
 class URLReadToolSchema(BaseModel):
@@ -333,13 +359,22 @@ class URLReadTool(BaseTool):
 
         return self._sniff(body)
 
-    def _decode(self, body: bytes, content_type: str) -> str:
+    def _decode(
+        self, body: bytes, content_type: str, document_charset: str | None = None
+    ) -> str:
         """Decode *body* using the configured, declared, or default encoding.
 
-        Falls back to a replacing UTF-8 decode rather than failing: partially
-        readable text is more useful to an agent than an error.
+        The Content-Type charset wins over *document_charset*, the one the
+        document declares about itself. Falls back to a replacing UTF-8 decode
+        rather than failing: partially readable text is more useful to an
+        agent than an error.
         """
-        encoding = self.encoding or _charset_from_content_type(content_type) or "utf-8"
+        encoding = (
+            self.encoding
+            or _charset_from_content_type(content_type)
+            or document_charset
+            or "utf-8"
+        )
         try:
             return body.decode(encoding)
         except (LookupError, UnicodeDecodeError):
@@ -466,7 +501,8 @@ class URLReadTool(BaseTool):
                 "uv add beautifulsoup4"
             ) from e
 
-        soup = BeautifulSoup(self._decode(body, content_type), "html.parser")
+        text = self._decode(body, content_type, _charset_from_html_meta(body))
+        soup = BeautifulSoup(text, "html.parser")
         for element in soup(["script", "style"]):
             element.decompose()
 

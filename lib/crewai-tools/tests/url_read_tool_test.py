@@ -172,6 +172,56 @@ def test_encoding_override_wins_over_server_charset():
         assert tool.run(url="https://example.com/f.txt") == "café"
 
 
+@pytest.mark.parametrize(
+    ("meta", "text", "encoding"),
+    [
+        ('<meta charset="windows-1252">', "Café “naïve”", "cp1252"),
+        (
+            '<meta http-equiv="Content-Type" content="text/html; charset=Shift_JIS">',
+            "日本語",
+            "shift_jis",
+        ),
+    ],
+)
+def test_html_meta_charset_is_honored_when_the_header_has_none(meta, text, encoding):
+    """A page's own <meta> charset decodes it when Content-Type names none."""
+    tool = URLReadTool()
+    body = f"<html><head>{meta}</head><body><p>{text}</p></body></html>"
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(body.encode(encoding), "text/html")
+        assert tool.run(url="https://example.com/page") == text
+
+
+def test_header_charset_wins_over_html_meta_charset():
+    """The Content-Type charset beats a conflicting <meta> declaration."""
+    tool = URLReadTool()
+    body = '<html><head><meta charset="windows-1252"></head><body>Café — ok</body></html>'
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(
+            body.encode("utf-8"), "text/html; charset=utf-8"
+        )
+        assert tool.run(url="https://example.com/page") == "Café — ok"
+
+
+def test_encoding_override_wins_over_html_meta_charset():
+    """An explicit encoding beats a <meta> declaration."""
+    tool = URLReadTool(encoding="utf-8")
+    body = '<html><head><meta charset="windows-1252"></head><body>Café — ok</body></html>'
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(body.encode("utf-8"), "text/html")
+        assert tool.run(url="https://example.com/page") == "Café — ok"
+
+
+@pytest.mark.parametrize("charset", ["utf-16", "UTF-16LE", "not-a-real-codec"])
+def test_unusable_html_meta_charset_reads_as_utf_8(charset):
+    """A UTF-16 or unknown <meta> charset still reads an ASCII-compatible page."""
+    tool = URLReadTool()
+    body = f'<html><head><meta charset="{charset}"></head><body>Café</body></html>'
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(body.encode("utf-8"), "text/html")
+        assert tool.run(url="https://example.com/page") == "Café"
+
+
 def test_undecodable_bytes_fall_back_instead_of_failing():
     """Partially readable text beats an error for the agent."""
     tool = URLReadTool()
