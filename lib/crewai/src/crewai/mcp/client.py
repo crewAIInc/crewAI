@@ -45,6 +45,19 @@ from crewai.mcp.transports.stdio import StdioTransport
 from crewai.utilities.string_utils import sanitize_tool_name
 
 
+def _is_session_lost(error: BaseException) -> bool:
+    """Whether the MCP SDK reported that the server dropped our session (HTTP 404).
+
+    The SDK turns that 404 into this error; the request never ran on the server.
+    mcp 1.x uses code 32600, the JSON-RPC spelling is -32600. Only the mcp<2
+    message "Session terminated" is matched; revisit when the pin moves.
+    """
+    data = getattr(error, "error", None)
+    return getattr(data, "code", None) in (32600, -32600) and (
+        getattr(data, "message", None) == "Session terminated"
+    )
+
+
 class _MCPToolResult(NamedTuple):
     """Internal result from an MCP tool call, carrying the ``isError`` flag."""
 
@@ -618,8 +631,18 @@ class MCPClient:
         self, tool_name: str, arguments: dict[str, Any]
     ) -> _MCPToolResult:
         """Internal implementation of call_tool."""
+        # The SDK sends tools/list after tools/call for a tool it has no output
+        # schema for. Fetch it first, so a session loss during the call always
+        # comes from tools/call itself, which the server rejected unrun.
+        # mcp<2 keeps that cache in the private _tool_output_schemas.
+        session = self.session
+        schemas = session._tool_output_schemas
+        if tool_name not in schemas:
+            await session.list_tools()
+            # Not listed: the SDK skips validation then, so skip its re-list too.
+            schemas.setdefault(tool_name, None)
         result = await asyncio.wait_for(
-            self.session.call_tool(tool_name, arguments),
+            session.call_tool(tool_name, arguments),
             timeout=self.execution_timeout,
         )
 
@@ -737,6 +760,23 @@ class MCPClient:
             except Exception as e:
                 if isinstance(e, MCPConnectionError):
                     raise
+
+                if _is_session_lost(e):
+                    # The MCP spec has the client start a new session after a
+                    # 404. The rejected request never ran, so send it once more.
+                    await self._cleanup_on_error()
+                    await self.connect()
+                    try:
+                        if timeout:
+                            return await asyncio.wait_for(operation(), timeout=timeout)
+                        return await operation()
+                    except Exception as retry_error:
+                        if _is_session_lost(retry_error):
+                            await self._cleanup_on_error()
+                            raise ConnectionError(
+                                f"MCP session lost again after reconnecting: {retry_error}"
+                            ) from retry_error
+                        raise
 
                 status_code = find_http_status(e)
                 if status_code is not None and (
