@@ -22423,6 +22423,153 @@
       }
     },
     {
+      "description": "Returns SQL DDL for only the database tables and columns needed to answer a question, out of the ones the caller may read. Call it before writing SQL, and write SQL only against the tables it returns.",
+      "env_vars": [
+        {
+          "default": null,
+          "description": "SQLAlchemy URL of the database to select tables from",
+          "name": "SCHEMAGATE_DATABASE_URL",
+          "required": false
+        }
+      ],
+      "humanized_name": "Schemagate Schema Selection Tool",
+      "init_params_schema": {
+        "$defs": {
+          "EnvVar": {
+            "properties": {
+              "default": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Default"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "required": {
+                "default": true,
+                "title": "Required",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "description"
+            ],
+            "title": "EnvVar",
+            "type": "object"
+          },
+          "ToolFailurePolicy": {
+            "description": "How an agent reacts when one of its tools reports a failure.",
+            "enum": [
+              "ignore",
+              "warn",
+              "raise"
+            ],
+            "title": "ToolFailurePolicy",
+            "type": "string"
+          }
+        },
+        "description": "Return SQL DDL for only the tables a question needs and the caller may read.\n\nSelection runs offline (BM25 plus a small local embedder) and makes no model\ncall. Pair it with a tool that runs SQL, such as ``NL2SQLTool``. It limits what\nthe model sees; it is not a substitute for permissions in the database.",
+        "properties": {
+          "database_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "SQLAlchemy URL of the database, or 'demo' for a bundled sample schema. Defaults to the SCHEMAGATE_DATABASE_URL environment variable.",
+            "title": "Database Url"
+          },
+          "max_columns": {
+            "default": 40,
+            "description": "How many columns to show per table.",
+            "minimum": 1,
+            "title": "Max Columns",
+            "type": "integer"
+          },
+          "restrict": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "Table name to the roles that may read it. Applied when the tool builds the catalog from database_url.",
+            "title": "Restrict",
+            "type": "object"
+          },
+          "roles": {
+            "description": "The caller's roles.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Who the agent acts for, such as 'okta:jdoe'. Set by the application, never by the model.",
+            "title": "Subject"
+          },
+          "top_k": {
+            "default": 6,
+            "description": "How many tables to rank in; tables they join to are added on top.",
+            "minimum": 1,
+            "title": "Top K",
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "title": "SchemagateTool",
+        "type": "object"
+      },
+      "name": "SchemagateTool",
+      "package_dependencies": [
+        "schemagate"
+      ],
+      "run_params_schema": {
+        "additionalProperties": false,
+        "description": "Input schema for SchemagateTool.\n\nThe question is the only input, so the model cannot choose who it is asking\nas: the caller is set by the application when it creates the tool.",
+        "properties": {
+          "question": {
+            "description": "The user's question about the data, in their own words.",
+            "pattern": "\\S",
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "title": "SchemagateToolSchema",
+        "type": "object"
+      }
+    },
+    {
       "description": "A tool that can be used to read a website content.",
       "env_vars": [],
       "humanized_name": "Read a website content",

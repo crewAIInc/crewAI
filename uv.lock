@@ -2089,6 +2089,9 @@ rag = [
     { name = "lxml" },
     { name = "python-docx" },
 ]
+schemagate = [
+    { name = "schemagate" },
+]
 scrapegraph-py = [
     { name = "scrapegraph-py" },
 ]
@@ -2183,6 +2186,7 @@ requires-dist = [
     { name = "pytube", specifier = "~=15.0.0" },
     { name = "qdrant-client", marker = "extra == 'qdrant-client'", specifier = ">=1.12.1" },
     { name = "requests", specifier = ">=2.33.0,<3" },
+    { name = "schemagate", marker = "extra == 'schemagate'", specifier = ">=1.22.0" },
     { name = "scrapegraph-py", marker = "extra == 'scrapegraph-py'", specifier = ">=1.9.0,<2" },
     { name = "scrapfly-sdk", marker = "extra == 'scrapfly-sdk'", specifier = ">=0.8.19" },
     { name = "selenium", marker = "extra == 'selenium'", specifier = ">=4.27.1" },
@@ -2205,7 +2209,7 @@ requires-dist = [
     { name = "weaviate-client", marker = "extra == 'weaviate-client'", specifier = ">=4.10.2" },
     { name = "youtube-transcript-api", specifier = "~=1.2.2" },
 ]
-provides-extras = ["apify", "azure-documentdb", "beautifulsoup4", "bedrock", "browserbase", "composio-core", "contextual", "couchbase", "databricks-sdk", "daytona", "e2b", "exa-py", "firecrawl-py", "github", "hyperbrowser", "linkup-sdk", "mcp", "mongodb", "multion", "mysql", "oracledb", "oxylabs", "patronus", "postgresql", "qdrant-client", "rag", "scrapegraph-py", "scrapfly-sdk", "selenium", "serpapi", "singlestore", "snowflake", "spider-client", "sqlalchemy", "stagehand", "tavily-python", "typesafe-sdk", "weaviate-client", "xml"]
+provides-extras = ["apify", "azure-documentdb", "beautifulsoup4", "bedrock", "browserbase", "composio-core", "contextual", "couchbase", "databricks-sdk", "daytona", "e2b", "exa-py", "firecrawl-py", "github", "hyperbrowser", "linkup-sdk", "mcp", "mongodb", "multion", "mysql", "oracledb", "oxylabs", "patronus", "postgresql", "qdrant-client", "rag", "schemagate", "scrapegraph-py", "scrapfly-sdk", "selenium", "serpapi", "singlestore", "snowflake", "spider-client", "sqlalchemy", "stagehand", "tavily-python", "typesafe-sdk", "weaviate-client", "xml"]
 
 [[package]]
 name = "cryptography"
@@ -9560,6 +9564,18 @@ torch = [
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "torch" },
+]
+
+[[package]]
+name = "schemagate"
+version = "1.22.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "sqlalchemy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/8a/ae/d9012018ec5b77246451dfc47311d2438c6eb7927b76b4a8825128adf4cc/schemagate-1.22.0.tar.gz", hash = "sha256:7a19684f9856beb2d7bf04fd96b6f1c06876945b7e9c8c8c28335819c5152c46", size = 500445, upload-time = "2026-12-01T19:27:02.075Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0f/d0/b2f28933e9dc7a3eec9eaf51cfe14a856e18669714b4e792edc3b01eef08/schemagate-1.22.0-py3-none-any.whl", hash = "sha256:164b2d325f971a1e4816520fe16401914d9269309ee00e224c7ec63cb3a2436d", size = 507825, upload-time = "2026-12-01T19:27:00.52Z" },
 ]
 
 [[package]]
