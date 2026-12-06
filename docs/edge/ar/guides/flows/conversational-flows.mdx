@@ -533,6 +533,8 @@ class SupportFlow(Flow[ConversationState]):
 - `self.append_assistant_message(text)` — يضيف جولة مساعد مرئية للمستخدم إلى `state.messages`. سيراها `converse_turn` في الجولة التالية.
 - `self.append_agent_result(agent_name, result, visibility="private")` — يسجّل حدثاً منظماً في `state.events` وموضوعاً في `state.agent_threads[agent_name]`. الرؤية العامة تستدعي `append_assistant_message` أيضاً. استخدم النتائج الخاصة للعمل الجانبي الذي يجب ألا يلوث التاريخ القانوني.
 
+عندما تكون `result` مخرجات Agent، مثلاً من `agent.kickoff(self.build_agent_context(agent_name))`، تُحفظ استدعاءات الأدوات ونتائجها التي أنتجتها مع مدخل الموضوع ذاك. في الأدوار اللاحقة يعيدها `build_agent_context(agent_name)` قبل النتيجة مباشرة، فيستطيع Agent إعادة استخدام معرّف أو رقم أعادته أداة سابقاً. يوضع كل مدخل في الموضوع حيث سُجّل في المحادثة، فتأتي نتيجة دور سابق قبل رسالة المستخدم الحالية. لا تحتفظ بها إلا أحدث 10 نتائج في الموضوع، والأداة التي تحمل `keep_across_turns=False` يُحفظ استدعاؤها دون ناتجها. مرّر هذا السياق إلى Agent يملك الأدوات نفسها: بعض المزوّدين يرفضون استدعاءات الأدوات في طلب لا يعرّف أي أدوات. راجع [Agents](/edge/ar/concepts/agents) لمعرفة المكافئ في Agent المستقل.
+
 يمكن لـ `ConversationConfig.visible_agent_outputs` رفع النتائج الخاصة لـ agents محددين إلى عامة عالمياً (`"all"` أو قائمة بالأسماء).
 
 ## تعريف تدفق محادثاتي بصيغة JSON/YAML
