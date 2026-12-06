@@ -159,3 +159,42 @@ async def test_a_tool_error_that_mentions_a_session_is_not_retried() -> None:
     with pytest.raises(ValueError, match="Resource not found"):
         await _call(client)
     assert tool_error.requests == ["tools/list", "tools/call"]
+
+
+@pytest.mark.asyncio
+async def test_real_client_session_sends_no_tools_list_after_the_call() -> None:
+    # Guards the private mcp<2 attribute and the SDK's list-after-call behaviour.
+    from mcp import types
+    from mcp.server.fastmcp import FastMCP
+    from mcp.shared.memory import create_connected_server_and_client_session
+    from pydantic import BaseModel
+
+    class Out(BaseModel):
+        v: int
+
+    server = FastMCP("lab")
+    requests: list[str] = []
+
+    @server.tool()
+    def echo(text: str) -> Out:
+        requests.append("tools/call")
+        return Out(v=1)
+
+    handlers = server._mcp_server.request_handlers
+    list_tools = handlers[types.ListToolsRequest]
+
+    async def logged_list_tools(req: Any) -> Any:
+        requests.append("tools/list")
+        return await list_tools(req)
+
+    handlers[types.ListToolsRequest] = logged_list_tools
+
+    async with create_connected_server_and_client_session(
+        server._mcp_server
+    ) as session:
+        client = MCPClient(StdioTransport(command="unused"))
+        client._session = session
+        client._initialized = True
+        await client._call_tool_impl("echo", {"text": "hi"})
+
+    assert requests == ["tools/list", "tools/call"]
