@@ -13,8 +13,11 @@ from __future__ import annotations
 
 import datetime
 from copy import deepcopy
+from pathlib import Path
+import re
 from typing import Any
 
+import jsonref  # type: ignore[import-untyped]
 import pytest
 from pydantic import BaseModel
 
@@ -102,6 +105,54 @@ class TestRequiredOptional:
         Model = create_model_from_schema(schema)
         obj = Model()
         assert obj.name is None
+
+    def test_field_with_explicit_non_null_default_stays_non_nullable(self) -> None:
+        """A field omitted from ``required`` but carrying an explicit default
+        is already usable when omitted, so it must not be made nullable.
+
+        This is the ``model_json_schema() -> create_model_from_schema()``
+        round-trip used to persist tool schemas: ``limit: int = 10`` produces
+        ``{"type": "integer", "default": 10}`` and must not come back as
+        ``Optional[int]`` that silently accepts ``None``.
+        """
+        schema = {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "limit": {"type": "integer", "default": 10},
+                "include_snippets": {"type": "boolean", "default": True},
+                "note": {"type": "string", "default": ""},
+            },
+            "required": ["query"],
+        }
+        Model = create_model_from_schema(schema)
+
+        assert Model.model_fields["limit"].annotation is int
+        assert Model.model_fields["include_snippets"].annotation is bool
+        assert Model.model_fields["note"].annotation is str
+
+        obj = Model(query="x")
+        assert obj.limit == 10
+        assert obj.include_snippets is True
+        assert obj.note == ""
+
+        for field in ("limit", "include_snippets", "note"):
+            with pytest.raises(Exception):
+                Model(query="x", **{field: None})
+
+    def test_field_with_explicit_null_default_remains_nullable(self) -> None:
+        """An explicit ``default: null`` must keep accepting ``None``."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "limit": {"type": "integer", "default": None},
+            },
+            "required": ["query"],
+        }
+        Model = create_model_from_schema(schema)
+        assert Model(query="x").limit is None
+        assert Model(query="x", limit=None).limit is None
 
     def test_mixed_required_optional(self) -> None:
         schema = {
@@ -487,6 +538,69 @@ class TestRefResolution:
         obj = Model(item={"name": "Widget"})
         assert obj.item.name == "Widget"
 
+    @pytest.mark.parametrize(
+        "ref",
+        [
+            "http://169.254.169.254/latest/dynamic/instance-identity/document",
+            "https://schemas.example.com/item.json#/Item",
+            "item.json",
+        ],
+    )
+    def test_a_ref_outside_the_schema_is_refused_without_fetching_it(
+        self, ref: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        fetched: list[str] = []
+
+        def fetch(uri: str, *_: Any, **__: Any) -> Any:
+            fetched.append(uri)
+            raise AssertionError("schema loading must not fetch")
+
+        monkeypatch.setattr(jsonref, "urlopen", fetch)
+        monkeypatch.setattr(jsonref.requests, "get", fetch)
+        schema = {
+            "type": "object",
+            "properties": {"items": {"type": "array", "items": {"$ref": ref}}},
+        }
+
+        with pytest.raises(
+            ValueError,
+            match=f"JSON Schema \\$ref {re.escape(repr(ref))} points outside the "
+            "schema; only local refs starting with '#' are allowed",
+        ):
+            create_model_from_schema(schema)
+        assert fetched == []
+
+    def test_a_file_ref_is_refused_without_reading_the_file(
+        self, tmp_path: Path
+    ) -> None:
+        leaked = tmp_path / "secret.json"
+        leaked.write_text('{"type": "string", "description": "file contents"}')
+        schema = {
+            "type": "object",
+            "properties": {"x": {"$ref": leaked.as_uri()}},
+        }
+
+        with pytest.raises(ValueError, match="points outside the schema"):
+            create_model_from_schema(schema)
+
+    def test_a_remote_ref_in_a_circular_schema_is_refused(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {
+                "node": {"$ref": "#/$defs/Node"},
+                "extra": {"$ref": "http://internal.example/admin.json"},
+            },
+            "$defs": {
+                "Node": {
+                    "type": "object",
+                    "properties": {"child": {"$ref": "#/$defs/Node"}},
+                },
+            },
+        }
+
+        with pytest.raises(ValueError, match="points outside the schema"):
+            create_model_from_schema(schema)
+
 
 # model_name parameter
 
@@ -520,6 +634,92 @@ class TestModelName:
         }
         Model = create_model_from_schema(schema)
         assert Model.__name__ == "DynamicModel"
+
+
+# Property names that collide with BaseModel attributes
+#
+# Pydantic warns that such a field "shadows an attribute in parent BaseModel". The
+# warning is cosmetic and is left on: the field keeps its own name everywhere, which
+# is what tools, flow state restore and structured output read.
+
+
+class TestBaseModelAttributeNames:
+    @pytest.mark.parametrize("name", ["schema", "json", "copy"])
+    def test_property_keeps_its_name(self, name: str) -> None:
+        schema = {
+            "type": "object",
+            "title": "ActionRequest",
+            "properties": {name: {"type": "string"}},
+            "required": [name],
+        }
+        Model = create_model_from_schema(schema)
+        instance = Model(**{name: "value"})
+
+        assert list(Model.model_fields) == [name]
+        assert getattr(instance, name) == "value"
+        assert instance.model_dump() == {name: "value"}
+        assert list(Model.model_json_schema()["properties"]) == [name]
+
+    def test_nested_object_property_keeps_its_name(self) -> None:
+        schema = {
+            "type": "object",
+            "title": "CreateList",
+            "properties": {
+                "list": {
+                    "type": "object",
+                    "properties": {"schema": {"type": "string"}},
+                    "required": ["schema"],
+                }
+            },
+            "required": ["list"],
+        }
+        Model = create_model_from_schema(schema)
+
+        dumped = Model(list={"schema": "columns"}).model_dump()
+        assert dumped == {"list": {"schema": "columns"}}
+
+    def test_shadowing_property_is_still_validated(self) -> None:
+        schema = {
+            "type": "object",
+            "title": "ActionRequest",
+            "properties": {"schema": {"type": "integer"}},
+            "required": ["schema"],
+        }
+        Model = create_model_from_schema(schema)
+
+        with pytest.raises(ValueError, match="schema\n  Field required"):
+            Model()
+        with pytest.raises(ValueError, match="schema\n  Input should be a valid integer"):
+            Model(schema="not a number")
+
+    def test_recursive_defs_keep_shadowing_names(self) -> None:
+        # B refers back to A, so it is built incomplete and finished by model_rebuild.
+        schema = {
+            "type": "object",
+            "title": "Root",
+            "properties": {"a": {"$ref": "#/$defs/A"}},
+            "$defs": {
+                "A": {
+                    "type": "object",
+                    "properties": {
+                        "schema": {"type": "string"},
+                        "b": {"$ref": "#/$defs/B"},
+                    },
+                },
+                "B": {
+                    "type": "object",
+                    "properties": {
+                        "json": {"type": "string"},
+                        "a": {"$ref": "#/$defs/A"},
+                    },
+                },
+            },
+        }
+        Model = create_model_from_schema(schema)
+
+        dumped = Model(a={"schema": "s", "b": {"json": "j"}}).model_dump()
+        assert dumped["a"]["schema"] == "s"
+        assert dumped["a"]["b"]["json"] == "j"
 
 
 # enrich_descriptions
@@ -785,20 +985,80 @@ class TestStripUnsupportedFormats:
 
 
 class TestEnsureTypeInSchemas:
-    def test_empty_schema_in_anyof_gets_type(self) -> None:
+    def test_empty_schema_in_anyof_expands_without_duplicates(self) -> None:
         schema = {"anyOf": [{}, {"type": "string"}]}
         result = ensure_type_in_schemas(deepcopy(schema))
-        assert result["anyOf"][0] == {"type": "object"}
+        assert result["anyOf"] == [
+            {"type": "number"},
+            {"type": "boolean"},
+            {"type": "object"},
+            {"type": "null"},
+            {"type": "string"},
+        ]
 
-    def test_empty_schema_in_oneof_gets_type(self) -> None:
+    def test_empty_schema_in_oneof_expands(self) -> None:
         schema = {"oneOf": [{}, {"type": "integer"}]}
         result = ensure_type_in_schemas(deepcopy(schema))
-        assert result["oneOf"][0] == {"type": "object"}
+        assert result["oneOf"] == [
+            {"type": "string"},
+            {"type": "number"},
+            {"type": "boolean"},
+            {"type": "object"},
+            {"type": "null"},
+            {"type": "integer"},
+        ]
+
+    def test_optional_any_in_anyof_accepts_scalars(self) -> None:
+        schema = {"anyOf": [{}, {"type": "null"}]}
+        result = ensure_type_in_schemas(deepcopy(schema))
+        assert result["anyOf"] == [
+            {"type": "string"},
+            {"type": "number"},
+            {"type": "boolean"},
+            {"type": "object"},
+            {"type": "null"},
+        ]
+
+    def test_optional_any_in_oneof_accepts_scalars(self) -> None:
+        schema = {"oneOf": [{}, {"type": "null"}]}
+        result = ensure_type_in_schemas(deepcopy(schema))
+        assert result["oneOf"] == [
+            {"type": "string"},
+            {"type": "number"},
+            {"type": "boolean"},
+            {"type": "object"},
+            {"type": "null"},
+        ]
 
     def test_non_empty_unchanged(self) -> None:
         schema = {"anyOf": [{"type": "string"}, {"type": "integer"}]}
         result = ensure_type_in_schemas(deepcopy(schema))
         assert result == schema
+
+    def test_nested_schema_without_empty_branch_unchanged(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {
+                "a": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                "b": {"oneOf": [{"type": "object", "properties": {}}, {"type": "array", "items": {"type": "integer"}}]},
+                "c": {},
+            },
+        }
+        result = ensure_type_in_schemas(deepcopy(schema))
+        assert result == schema
+
+    def test_empty_schema_skips_type_already_present_with_metadata(self) -> None:
+        schema = {"oneOf": [{"type": "string", "description": "d"}, {}]}
+        result = ensure_type_in_schemas(deepcopy(schema))
+        types = [b["type"] for b in result["oneOf"]]
+        assert types == ["string", "number", "boolean", "object", "null"]
+        assert result["oneOf"][0] == {"type": "string", "description": "d"}
+
+    def test_multiple_empty_schemas_do_not_duplicate_branches(self) -> None:
+        schema = {"anyOf": [{}, {"type": "null"}, {}]}
+        result = ensure_type_in_schemas(deepcopy(schema))
+        types = [b["type"] for b in result["anyOf"]]
+        assert types == ["string", "number", "boolean", "object", "null"]
 
 
 class TestConvertOneofToAnyof:
@@ -1108,6 +1368,24 @@ class TestSanitizeStrictSchemas:
         assert items != {}
         assert items.get("type") == "object"
 
+    def test_openai_strict_optional_any_field_accepts_scalars(self) -> None:
+        from crewai.utilities.pydantic_schema_utils import sanitize_tool_params_for_openai_strict
+
+        class Args(BaseModel):
+            value: Any | None = None
+
+        san = sanitize_tool_params_for_openai_strict(Args.model_json_schema())
+        branches = san["properties"]["value"]["anyOf"]
+
+        assert all("type" in branch for branch in branches)
+        assert [branch["type"] for branch in branches] == [
+            "string",
+            "number",
+            "boolean",
+            "object",
+            "null",
+        ]
+
 
 class TestCreateModelFromSchemaRecursive:
     def test_model_creation_succeeds(self) -> None:
@@ -1132,3 +1410,125 @@ class TestCreateModelFromSchemaRecursive:
         model = create_model_from_schema(deepcopy(MUTUAL_RECURSION_SCHEMA), model_name="A")
         instance = model(val="hello", b={"val": 42})
         assert instance.val == "hello"
+
+
+class TestLeadingUnderscorePropertyNames:
+    """Some MCP servers add properties such as ``_rationale`` to every tool.
+
+    Pydantic refuses field names with a leading underscore, so these schemas
+    used to fail to build, and tools fell back to an empty argument schema.
+    """
+
+    SCHEMA: dict[str, Any] = {
+        "type": "object",
+        "title": "EnrichSchema",
+        "properties": {
+            "domain": {"type": "string", "description": "Company domain"},
+            "_rationale": {"type": "string", "description": "Why this tool"},
+            "_model": {"type": "string"},
+        },
+        "required": ["domain"],
+    }
+
+    def test_schema_keeps_the_original_property_names(self) -> None:
+        model = create_model_from_schema(deepcopy(self.SCHEMA))
+        schema = model.model_json_schema()
+        assert list(schema["properties"]) == ["domain", "_rationale", "_model"]
+        assert schema["properties"]["_rationale"]["description"] == "Why this tool"
+        assert schema["required"] == ["domain"]
+
+    def test_validates_and_dumps_with_the_original_names(self) -> None:
+        model = create_model_from_schema(deepcopy(self.SCHEMA))
+        instance = model.model_validate(
+            {"domain": "example.com", "_rationale": "enrich a company"}
+        )
+        assert instance.rationale == "enrich a company"  # type: ignore[attr-defined]
+        assert instance.model_dump() == {
+            "domain": "example.com",
+            "_rationale": "enrich a company",
+            "_model": None,
+        }
+
+    def test_accepts_the_python_field_name_too(self) -> None:
+        model = create_model_from_schema(deepcopy(self.SCHEMA))
+        instance = model.model_validate({"domain": "example.com", "rationale": "x"})
+        assert instance.model_dump()["_rationale"] == "x"
+
+    def test_required_underscore_property(self) -> None:
+        schema = {**deepcopy(self.SCHEMA), "required": ["domain", "_rationale"]}
+        model = create_model_from_schema(schema)
+        assert model.model_json_schema()["required"] == ["domain", "_rationale"]
+        with pytest.raises(Exception):
+            model.model_validate({"domain": "example.com"})
+
+    def test_name_taken_by_another_property(self) -> None:
+        model = create_model_from_schema(
+            {
+                "type": "object",
+                "properties": {"id": {"type": "string"}, "_id": {"type": "string"}},
+            }
+        )
+        instance = model.model_validate({"id": "a", "_id": "b"})
+        assert instance.model_dump() == {"id": "a", "_id": "b"}
+        assert list(model.model_json_schema()["properties"]) == ["id", "_id"]
+
+    def test_nested_object_with_underscore_property(self) -> None:
+        model = create_model_from_schema(
+            {
+                "type": "object",
+                "properties": {
+                    "meta": {
+                        "type": "object",
+                        "properties": {"_trace": {"type": "string"}},
+                    }
+                },
+            }
+        )
+        instance = model.model_validate({"meta": {"_trace": "t-1"}})
+        assert instance.model_dump() == {"meta": {"_trace": "t-1"}}
+
+    def test_caller_config_is_kept_and_aliases_are_honoured(self) -> None:
+        from pydantic import ConfigDict
+
+        model = create_model_from_schema(
+            deepcopy(self.SCHEMA),
+            __config__=ConfigDict(extra="ignore", serialize_by_alias=False),
+        )
+        assert model.model_config["extra"] == "ignore"
+        # A caller asking not to serialize by alias would get "rationale" back,
+        # a name the schema never had, so the alias settings win.
+        assert model.model_config["serialize_by_alias"] is True
+        instance = model.model_validate(
+            {"domain": "example.com", "_rationale": "x", "unknown": 1}
+        )
+        assert instance.model_dump()["_rationale"] == "x"
+
+    def test_schemas_without_underscores_are_unchanged(self) -> None:
+        model = create_model_from_schema(
+            {"type": "object", "properties": {"query": {"type": "string"}}}
+        )
+        assert "serialize_by_alias" not in model.model_config
+        assert model.model_fields["query"].alias is None
+
+    def test_tool_receives_the_original_names(self) -> None:
+        from crewai.tools import BaseTool
+        from crewai.utilities.agent_utils import convert_tools_to_openai_schema
+
+        received: dict[str, Any] = {}
+
+        class EnrichTool(BaseTool):
+            name: str = "enrich"
+            description: str = "Enrich a company."
+
+            def _run(self, **kwargs: Any) -> str:
+                received.update(kwargs)
+                return "ok"
+
+        tool = EnrichTool(args_schema=create_model_from_schema(deepcopy(self.SCHEMA)))
+        tool.run(domain="example.com", _rationale="enrich a company")
+        assert received["_rationale"] == "enrich a company"
+        assert "rationale" not in received
+
+        schemas, _, _ = convert_tools_to_openai_schema([tool])
+        properties = schemas[0]["function"]["parameters"]["properties"]
+        assert {"domain", "_rationale", "_model"} <= set(properties)
