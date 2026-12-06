@@ -97,7 +97,12 @@ class ArxivPaperTool(BaseTool):
 
         for entry in root.findall(self.ATOM_NAMESPACE + "entry"):
             raw_id = self._get_element_text(entry, "id")
-            arxiv_id = raw_id.split("/")[-1].replace(".", "_") if raw_id else "unknown"
+            if raw_id:
+                path = urllib.parse.urlparse(raw_id).path
+                identifier = path.split("/abs/", 1)[-1].strip("/")
+                arxiv_id = re.sub(r"[^a-zA-Z0-9_-]", "_", identifier) or "unknown"
+            else:
+                arxiv_id = "unknown"
 
             title = self._get_element_text(entry, "title") or "No Title"
             summary = self._get_element_text(entry, "summary") or "No Summary"
