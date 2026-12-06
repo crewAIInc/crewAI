@@ -785,3 +785,92 @@ def test_explicit_context_window_size_is_honored_from_an_llm_config_dict() -> No
 
     assert llm is not None
     assert llm.get_context_window_size() == USABLE_ONE_MILLION
+
+
+def test_a_text_request_far_below_the_window_skips_the_native_count() -> None:
+    from unittest.mock import patch
+
+    from crewai.llms.providers.openai.completion import OpenAICompletion
+
+    llm = OpenAICompletion(model="gpt-4o", api_key="sk-test")
+    messages = [{"role": "user", "content": "Summarize the report."}]
+
+    with patch.object(OpenAICompletion, "get_input_tokens_count") as count:
+        assert llm.is_context_window_overflowing_threshold(messages) is False
+
+    count.assert_not_called()
+
+
+def test_a_request_with_an_image_still_asks_the_provider() -> None:
+    from unittest.mock import patch
+
+    from crewai.llms.providers.openai.completion import OpenAICompletion
+
+    llm = OpenAICompletion(model="gpt-4o", api_key="sk-test")
+    messages = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Describe it."},
+                {"type": "image_url", "image_url": {"url": "https://example.com/a.png"}},
+            ],
+        }
+    ]
+
+    with patch.object(
+        OpenAICompletion, "get_input_tokens_count", return_value=1
+    ) as count:
+        assert llm.is_context_window_overflowing_threshold(messages) is False
+
+    count.assert_called_once()
+
+
+def test_a_request_whose_bytes_reach_the_window_still_asks_the_provider() -> None:
+    from unittest.mock import patch
+
+    from crewai.llms.providers.openai.completion import OpenAICompletion
+
+    llm = OpenAICompletion(model="gpt-4o", api_key="sk-test", context_window_size=1_000)
+    messages = [{"role": "user", "content": "x" * 4_000}]
+
+    with patch.object(
+        OpenAICompletion, "get_input_tokens_count", return_value=1_000
+    ) as count:
+        assert llm.is_context_window_overflowing_threshold(messages) is True
+
+    count.assert_called_once()
+
+
+def test_a_string_request_counts_its_tool_schemas() -> None:
+    from unittest.mock import patch
+
+    from crewai.llms.providers.openai.completion import OpenAICompletion
+
+    llm = OpenAICompletion(model="gpt-4o", api_key="sk-test", context_window_size=4_000)
+    tools = [{"type": "function", "function": {"name": "f", "description": "d" * 4_000}}]
+
+    with patch.object(
+        OpenAICompletion, "get_input_tokens_count", return_value=1
+    ) as count:
+        llm.is_context_window_overflowing_threshold("hi", tools)
+
+    count.assert_called_once()
+
+
+def test_a_chained_response_still_asks_the_provider() -> None:
+    from unittest.mock import patch
+
+    from crewai.llms.providers.openai.completion import OpenAICompletion
+
+    llm = OpenAICompletion(
+        model="gpt-4o", api_key="sk-test", api="responses", auto_chain=True
+    )
+
+    with patch.object(
+        OpenAICompletion, "get_input_tokens_count", return_value=1
+    ) as count:
+        llm.is_context_window_overflowing_threshold(
+            [{"role": "user", "content": "continue"}]
+        )
+
+    count.assert_called_once()
