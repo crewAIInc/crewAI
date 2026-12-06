@@ -333,6 +333,11 @@ class FlowHumanFeedbackDefinition(BaseModel):
         description="Whether a failed pre-review or lesson distillation raises instead of falling back to the unreviewed output and storing nothing. Lessons are written to memory in the background, so a storage failure after that is not raised.",
         examples=[False],
     )
+    answer_in_chat: bool = Field(
+        default=False,
+        description="Whether a chat client may answer this review (AG-UI chat on CrewAI AMP). When false, the review is answered only in AMP's review queue. crewAI itself does not act on it.",
+        examples=[True],
+    )
 
     @field_serializer("llm", when_used="json")
     def _serialize_llm(self, value: Any) -> dict[str, Any] | str | None:
@@ -377,7 +382,7 @@ class FlowCodeActionDefinition(BaseModel):
 
 
 class FlowToolActionDefinition(BaseModel):
-    """A Flow method action that invokes a CrewAI tool."""
+    """A Flow method action that runs a CrewAI tool or one integration app action."""
 
     model_config = ConfigDict(
         populate_by_name=True,
@@ -385,12 +390,18 @@ class FlowToolActionDefinition(BaseModel):
     )
 
     call: Literal["tool"] = Field(
-        description="Action discriminator. Use tool to instantiate and run a CrewAI tool.",
+        description=(
+            "Action discriminator. Use tool to run a CrewAI tool or one "
+            "integration app action."
+        ),
         examples=["tool"],
     )
     ref: str = Field(
-        description="Reference to the CrewAI tool to run.",
-        examples=["my_project.tools:SearchTool"],
+        description=(
+            "What to run: module:ToolClass for a CrewAI tool, or "
+            "<app>/<action>[@<connection>] for one integration app action."
+        ),
+        examples=["my_project.tools:SearchTool", "google_gmail/send_email"],
     )
     with_: dict[str, ExpressionData] | None = Field(
         default=None,
