@@ -64,6 +64,7 @@ from crewai.utilities.exceptions.context_window_exceeding_exception import (
     LLMContextLengthExceededError,
 )
 from crewai.utilities.pydantic_schema_utils import (
+    allows_additional_properties,
     generate_model_description,
     sanitize_tool_params_for_openai_strict,
 )
@@ -2346,9 +2347,17 @@ class OpenAICompletion(BaseLLM):
                 params_dict = (
                     parameters if isinstance(parameters, dict) else dict(parameters)
                 )
-                openai_tool["function"]["parameters"] = (
-                    sanitize_tool_params_for_openai_strict(params_dict)
-                )
+                # Strict mode requires additionalProperties=false on every
+                # object, so a dict-valued argument cannot be expressed in it:
+                # sanitizing would leave {} as the only value the model can
+                # send. Such tools are sent non-strict with the schema intact.
+                if allows_additional_properties(params_dict):
+                    openai_tool["function"]["strict"] = False
+                    openai_tool["function"]["parameters"] = params_dict
+                else:
+                    openai_tool["function"]["parameters"] = (
+                        sanitize_tool_params_for_openai_strict(params_dict)
+                    )
 
             openai_tools.append(openai_tool)
         return openai_tools
