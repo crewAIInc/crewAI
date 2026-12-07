@@ -54,7 +54,6 @@ from crewai.memory.types import (
     MemoryRecord,
     ScopeInfo,
     compute_composite_score,
-    embed_text,
 )
 
 
@@ -361,18 +360,11 @@ def _recall_shallow(
         min_score=0.0,
     )
 
-    # Score with fixed clock by temporarily substituting created_at ages
+    # Score with fixed clock via the shared compute_composite_score so eval
+    # stays in sync if the formula ever changes in types.py.
     scored: list[tuple[MemoryRecord, float]] = []
     for rec, sem_score in raw:
-        # Patch created_at via a temporary copy so fixed_now is respected
-        age_seconds = (fixed_now - rec.created_at).total_seconds()
-        age_days = max(age_seconds / 86400.0, 0.0)
-        decay = 0.5 ** (age_days / config.recency_half_life_days)
-        composite = (
-            config.semantic_weight * sem_score
-            + config.recency_weight * decay
-            + config.importance_weight * rec.importance
-        )
+        composite, _ = compute_composite_score(rec, sem_score, config, now=fixed_now)
         scored.append((rec, composite))
 
     scored.sort(key=lambda t: t[1], reverse=True)
