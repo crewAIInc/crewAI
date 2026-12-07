@@ -257,11 +257,12 @@ class InstaboxBaseTool(BaseTool):
         machine_id = self._create_and_wait_sandbox(client)
         return client, machine_id, True
 
-    def _release_sandbox(
-        self, client: Any, machine_id: str, should_delete: bool
-    ) -> None:
-        if not should_delete:
-            return
+    _DELETE_CONFLICT_BACKOFFS: ClassVar[tuple[float, ...]] = (0.5, 1.0, 2.0)
+
+    def _try_delete_once(
+        self, client: Any, machine_id: str, conflict_cls: Any
+    ) -> tuple[bool, bool]:
+        """Attempt one delete; return (succeeded, retryable_operation_conflict)."""
         try:
             client.machines.delete(
                 machine_id,
@@ -269,12 +270,40 @@ class InstaboxBaseTool(BaseTool):
                 wait=True,
                 timeout=self.sandbox_timeout,
             )
-        except Exception:
-            logger.debug(
-                "Best-effort sandbox cleanup failed after ephemeral use; "
-                "the sandbox may need manual deletion.",
-                exc_info=True,
+            return True, False
+        except Exception as exc:
+            is_op_conflict = (
+                isinstance(conflict_cls, type)
+                and issubclass(conflict_cls, BaseException)
+                and isinstance(exc, conflict_cls)
+                and getattr(exc, "code", None) == "operation_conflict"
             )
+            return False, is_op_conflict
+
+    def _delete_machine(self, client: Any, machine_id: str, *, context: str) -> None:
+        conflict_cls = self._import_sdk()["ConflictError"]
+        delays: tuple[float, ...] = (*self._DELETE_CONFLICT_BACKOFFS, 0.0)
+        for attempt, delay in enumerate(delays):
+            ok, retryable = self._try_delete_once(client, machine_id, conflict_cls)
+            if ok:
+                return
+            if retryable and attempt < len(self._DELETE_CONFLICT_BACKOFFS):
+                time.sleep(delay)
+                continue
+            logger.warning(
+                "Best-effort InstaBox sandbox cleanup failed (%s) for %s; "
+                "the sandbox may need manual deletion.",
+                context,
+                machine_id,
+            )
+            return
+
+    def _release_sandbox(
+        self, client: Any, machine_id: str, should_delete: bool
+    ) -> None:
+        if not should_delete:
+            return
+        self._delete_machine(client, machine_id, context="ephemeral use")
 
     def close(self) -> None:
         """Delete the cached persistent sandbox (if any) and close the HTTP client."""
@@ -288,19 +317,7 @@ class InstaboxBaseTool(BaseTool):
             return
         try:
             if machine_id is not None:
-                try:
-                    client.machines.delete(
-                        machine_id,
-                        confirm=machine_id,
-                        wait=True,
-                        timeout=self.sandbox_timeout,
-                    )
-                except Exception:
-                    logger.debug(
-                        "Best-effort persistent sandbox cleanup failed at close(); "
-                        "the sandbox may need manual deletion.",
-                        exc_info=True,
-                    )
+                self._delete_machine(client, machine_id, context="close()")
         finally:
             try:
                 client.close()

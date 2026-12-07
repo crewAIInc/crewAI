@@ -455,6 +455,28 @@ def test_create_wait_timeout_cleans_up_provisioned_sandbox(
     )
 
 
+def test_create_timeout_cleanup_retries_operation_conflict(
+    fake_sdk: tuple[MagicMock, MagicMock],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _client_cls, client = fake_sdk
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    client.operations.wait.side_effect = TimeoutError("create op timed out")
+    client.machines.delete.side_effect = [
+        FakeConflictError("create still running", code="operation_conflict"),
+        None,
+    ]
+    tool = InstaboxExecTool(api_key="ibk_test")
+
+    with pytest.raises(TimeoutError, match="create op timed out"):
+        tool.run(command="echo hi")
+
+    assert client.machines.delete.call_count == 2
+    client.machines.delete.assert_called_with(
+        "m_test_1", confirm="m_test_1", wait=True, timeout=120.0
+    )
+
+
 # ---------------------------------------------------------------------------
 # Exec tool, timeout clamping, and auto-resume
 # ---------------------------------------------------------------------------
