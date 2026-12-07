@@ -2283,12 +2283,15 @@ class Crew(FlowTrackable, BaseModel):
         for task in self.tasks:
             cloned_task = task.copy(cloned_agents, task_mapping)
             cloned_tasks.append(cloned_task)
-            task_mapping[task.key] = cloned_task
+            # Keyed by id: Task.key only hashes description and expected
+            # output, so two tasks sharing them would overwrite each other
+            # and a context could be rewired to the wrong copy.
+            task_mapping[str(task.id)] = cloned_task
 
         for cloned_task, original_task in zip(cloned_tasks, self.tasks, strict=False):
             if isinstance(original_task.context, list):
                 cloned_context = [
-                    task_mapping[context_task.key]
+                    task_mapping[str(context_task.id)]
                     for context_task in original_task.context
                 ]
                 cloned_task.context = cloned_context
