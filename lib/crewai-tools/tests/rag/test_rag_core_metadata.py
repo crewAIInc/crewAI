@@ -1,5 +1,7 @@
 """Loader metadata reaches stored chunks through RAG.add, with no external services."""
 
+import sys
+from types import ModuleType
 from typing import Any
 from unittest.mock import Mock, patch
 
@@ -66,8 +68,10 @@ def rag() -> tuple[RAG, FakeCollection]:
     collection = FakeCollection()
     client = Mock()
     client.get_or_create_collection.return_value = collection
+    chromadb = ModuleType("chromadb")
+    chromadb.Client = Mock(return_value=client)
     with (
-        patch("crewai_tools.rag.core.chromadb.Client", return_value=client),
+        patch.dict(sys.modules, {"chromadb": chromadb}),
         patch("crewai_tools.rag.core.EmbeddingService", return_value=FakeEmbeddings()),
     ):
         instance = RAG()
