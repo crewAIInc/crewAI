@@ -92,9 +92,13 @@ def cleanup_uploaded_files(
 
             for upload in uploads:
                 if _safe_delete(uploader, upload.file_id, provider):
+                    cache.remove_by_file_id(upload.file_id, provider)
                     cleaned += 1
-
-    cache.clear()
+    else:
+        for provider, uploads in provider_uploads.items():
+            for upload in uploads:
+                if cache.remove_by_file_id(upload.file_id, provider):
+                    cleaned += 1
 
     logger.info(f"Cleaned up {cleaned} uploaded files")
     return cleaned
