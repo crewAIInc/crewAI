@@ -122,14 +122,33 @@ def migrate_pyproject(input_file: str, output_file: str) -> None:
 
 
 def parse_version(version: str) -> str:
-    """Parse and convert version specifiers."""
-    if version.startswith("^"):
-        main_lib_version = version[1:].split(",")[0]
-        addtional_lib_version = None
-        if len(version[1:].split(",")) > 1:
-            addtional_lib_version = version[1:].split(",")[1]
+    """Parse and convert version specifiers.
 
-        return f">={main_lib_version}" + (
-            f",{addtional_lib_version}" if addtional_lib_version else ""
-        )
-    return version
+    Poetry caret ranges have an implied upper bound (``^1.2.3`` means
+    ``>=1.2.3,<2.0.0``); uv needs that bound spelled out, or it will happily
+    install a later, incompatible major version.
+    """
+    if not version.startswith("^"):
+        return version
+
+    caret, *extras = version.split(",")
+    main_lib_version = caret[1:].strip()
+    parts = main_lib_version.split(".")
+
+    major = int(parts[0]) if parts[0].isdigit() else 0
+    if major > 0:
+        upper = f"<{major + 1}.0.0"
+    else:
+        minor = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+        patch = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+        if minor > 0:
+            upper = f"<0.{minor + 1}.0"
+        else:
+            upper = f"<0.0.{patch + 1}"
+
+    result = f">={main_lib_version},{upper}"
+    for extra in extras:
+        extra = extra.strip()
+        if extra:
+            result += f",{extra}"
+    return result

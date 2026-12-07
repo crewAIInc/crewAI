@@ -6,7 +6,7 @@ from click.testing import CliRunner, Result
 import pytest
 
 from crewai_cli.cli import crewai
-from crewai_cli.update_crew import migrate_pyproject
+from crewai_cli.update_crew import migrate_pyproject, parse_version
 from crewai_cli.utils import read_toml
 
 
@@ -176,12 +176,30 @@ def test_update_converts_poetry_project(
     assert "uv tool upgrade crewai" not in result.output
     converted = read_toml(tmp_path / "pyproject.toml")
     assert converted["project"]["name"] == "demo"
-    assert converted["project"]["dependencies"] == ["crewai>=1.0.0"]
+    assert converted["project"]["dependencies"] == ["crewai>=1.0.0,<2.0.0"]
     assert "poetry" not in converted.get("tool", {})
     assert (tmp_path / "pyproject-old.toml").read_text(encoding="utf-8") == (
         _POETRY_PYPROJECT
     )
     assert (tmp_path / "poetry-old.lock").exists()
+
+
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [
+        ("^1.2.3", ">=1.2.3,<2.0.0"),
+        ("^1.0.0", ">=1.0.0,<2.0.0"),
+        ("^0.2.3", ">=0.2.3,<0.3.0"),
+        ("^0.0.3", ">=0.0.3,<0.0.4"),
+        ("^1.2", ">=1.2,<2.0.0"),
+        ("^0.2", ">=0.2,<0.3.0"),
+        (">=1.0,<2.0", ">=1.0,<2.0"),
+        ("1.2.3", "1.2.3"),
+    ],
+)
+def test_parse_version_caret_keeps_upper_bound(version: str, expected: str) -> None:
+    """A Poetry caret must translate to a PEP 440 range with an upper bound."""
+    assert parse_version(version) == expected
 
 
 def test_update_help_says_it_converts_poetry_projects() -> None:
