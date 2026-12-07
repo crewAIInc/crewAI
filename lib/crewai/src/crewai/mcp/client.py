@@ -770,6 +770,10 @@ class MCPClient:
                         if timeout:
                             return await asyncio.wait_for(operation(), timeout=timeout)
                         return await operation()
+                    except asyncio.TimeoutError as retry_error:
+                        raise ConnectionError(
+                            f"Operation timed out after {timeout} seconds"
+                        ) from retry_error
                     except Exception as retry_error:
                         if _is_session_lost(retry_error):
                             await self._cleanup_on_error()

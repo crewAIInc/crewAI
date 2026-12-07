@@ -7,6 +7,7 @@ client fetches the tool's output schema before the call instead of letting the
 SDK list tools after it.
 """
 
+import asyncio
 from typing import Any
 
 from mcp.shared.exceptions import McpError
@@ -146,6 +147,21 @@ async def test_a_second_dropped_session_fails_and_leaves_the_client_disconnected
         await _call(client)
     assert fresh.requests == ["tools/list", "tools/call"]
     assert not client.connected
+
+
+class HangingSession(FakeSession):
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+        self.requests.append("tools/call")
+        await asyncio.sleep(10)
+
+
+@pytest.mark.asyncio
+async def test_a_retry_that_times_out_raises_connection_error() -> None:
+    client = _client(FakeSession(_session_terminated()), [HangingSession()])
+    client.execution_timeout = 0.05
+
+    with pytest.raises(ConnectionError, match="timed out"):
+        await _call(client)
 
 
 @pytest.mark.asyncio
