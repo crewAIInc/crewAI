@@ -322,6 +322,17 @@ def test_returns_the_score_answer_and_request_metadata() -> None:
     }
 
 
+def test_agent_gets_json_when_the_legend_echoes_non_text_descriptions() -> None:
+    legend = {"0": {"label": "Can wait"}, "1": ["this", "week"], "2": "Today"}
+    answer = {**SCORE_ANSWER, "legend": legend}
+    tool = tool_for(FakeApi(api_response({"decision": answer})))
+
+    result = tool.run(**SCORE_ARGS)
+
+    # Valid JSON, not the str() fallback a result_schema mismatch produces.
+    assert json.loads(tool.format_output_for_agent(result))["legend"] == legend
+
+
 @pytest.mark.parametrize("score", [0.0, 0.4, 2.0], ids=["lowest", "between", "top"])
 def test_score_is_reported_as_given_not_as_pass_fail(score: float) -> None:
     answer = {**SCORE_ANSWER, "score": score}
@@ -375,7 +386,11 @@ def test_missing_score_answer_is_a_tool_failure(answers: dict[str, Any]) -> None
 
 @pytest.mark.parametrize(
     "probabilities",
-    [{"0": 0.2, "1": 0.8}, {"0": 0.1, "1": 0.1, "2": 0.7, "3": 0.1}, {"1": 0.5, "2": 0.5, "3": 0.0}],
+    [
+        {"0": 0.2, "1": 0.8},
+        {"0": 0.1, "1": 0.1, "2": 0.7, "3": 0.1},
+        {"1": 0.5, "2": 0.5, "3": 0.0},
+    ],
     ids=["fewer levels", "more levels", "shifted levels"],
 )
 def test_probabilities_for_other_levels_are_a_tool_failure(

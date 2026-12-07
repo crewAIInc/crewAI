@@ -62,9 +62,8 @@ result = tool.run(
     ],
 )
 
-if not isinstance(result, ToolFailure):
-    if result["score"] >= 1.5:  # your threshold, not the tool's
-        page_on_call()
+if not isinstance(result, ToolFailure) and result["score"] >= 1.5:
+    print("Escalate:", result["score"])  # your threshold, not the tool's
 ```
 
 A score of `2.1` here means "partial outage, leaning towards full". Choice can only
@@ -80,8 +79,8 @@ level, and you cannot rank incidents by it or pick your own escalation threshold
 - `levels`: for a Score question, non-empty descriptions of the levels, lowest first.
   Each level's position is its score, starting at 0.
 
-Give exactly one of `choices` and `levels`. Pass them by keyword: `run(...)` validates keyword arguments and raises `ValueError`
-before anything is sent.
+Give exactly one of `choices` and `levels`. Pass them by keyword: `run(...)` validates
+keyword arguments and raises `ValueError` before anything is sent.
 
 ## Result
 

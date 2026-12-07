@@ -163,7 +163,8 @@ class JevDecisionResult(BaseModel):
             "the levels. It may fall between levels and is not a pass/fail verdict."
         ),
     )
-    legend: dict[int, str] | None = Field(
+    # Matches the SDK's ScoreAnswer.legend, which may echo non-text descriptions.
+    legend: dict[int, str | dict[str, Any] | list[Any]] | None = Field(
         default=None, description="Score only: description by level."
     )
     confidence: float = Field(description="TypeSafe's confidence in the answer.")

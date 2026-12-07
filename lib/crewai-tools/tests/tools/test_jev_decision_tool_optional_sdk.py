@@ -68,7 +68,9 @@ def test_function_calling_schema_has_no_untyped_array_items() -> None:
     )
 
 
-def test_strict_function_calling_schema_offers_both_question_types() -> None:
+def test_strict_function_calling_lets_the_agent_pass_null_for_one_question_type() -> (
+    None
+):
     schema = JevDecisionTool.model_fields["args_schema"].default.model_json_schema()
     strict = sanitize_tool_params_for_openai_strict(schema)
 
@@ -77,3 +79,8 @@ def test_strict_function_calling_schema_offers_both_question_types() -> None:
     assert set(strict["required"]) == {"state", "question", "choices", "levels"}
     assert {"type": "null"} in strict["properties"]["choices"]["anyOf"]
     assert {"type": "null"} in strict["properties"]["levels"]["anyOf"]
+    # Score levels survive strict mode as a list of non-empty strings.
+    assert {
+        "type": "array",
+        "items": {"type": "string", "pattern": r"\S"},
+    } in strict["properties"]["levels"]["anyOf"]
