@@ -18,6 +18,12 @@ from crewai_core.token_manager import TokenManager
 
 from crewai_cli.api_keys import PASTED_KEYS_ENV
 from crewai_cli.config import Settings
+from crewai_cli.flow_state_cli import (
+    DEFAULT_HISTORY_LIMIT,
+    MAX_HISTORY_LIMIT,
+    MAX_HISTORY_OFFSET,
+    show_flow_states,
+)
 from crewai_cli.input_prompt import is_interactive
 from crewai_cli.user_data import (
     _load_user_data,
@@ -1291,6 +1297,43 @@ def flow_state(
     from crewai_cli.flow_state_cli import inspect_flow_state
 
     inspect_flow_state(db_path, flow_uuid, record_id, as_json=as_json)
+
+
+@flow.command(name="states")
+@click.argument("flow_uuid")
+@click.option(
+    "--db",
+    "db_path",
+    type=click.Path(dir_okay=False),
+    default=None,
+    help="SQLite flow_states database. Defaults to the store "
+    "SQLiteFlowPersistence() uses for this folder.",
+)
+@click.option(
+    "--limit",
+    type=click.IntRange(min=1, max=MAX_HISTORY_LIMIT),
+    default=DEFAULT_HISTORY_LIMIT,
+    show_default=True,
+    help="Most states to list.",
+)
+@click.option(
+    "--offset",
+    type=click.IntRange(min=0, max=MAX_HISTORY_OFFSET),
+    default=0,
+    show_default=True,
+    help="States to skip, oldest first.",
+)
+@click.option("--json", "as_json", is_flag=True, help="Print the list as JSON.")
+def flow_states(
+    flow_uuid: str, db_path: str | None, limit: int, offset: int, as_json: bool
+) -> None:
+    """List the persisted Flow states of one flow, oldest first.
+
+    Read-only. Shows each state's record id, method and time; pass a record
+    id to `crewai flow state` to see that state. These are per-method Flow
+    states, not checkpoints; use `crewai checkpoint` for those.
+    """
+    show_flow_states(db_path, flow_uuid, limit=limit, offset=offset, as_json=as_json)
 
 
 @crewai.group()

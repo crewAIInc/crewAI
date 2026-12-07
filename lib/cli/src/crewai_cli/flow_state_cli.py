@@ -1,4 +1,4 @@
-"""Read-only inspection of persisted Flow states.
+"""Read-only listing and inspection of persisted Flow states.
 
 Reads the ``flow_states`` table that ``SQLiteFlowPersistence`` writes: one row
 per completed flow method. These rows are not the full-object checkpoints that
@@ -26,11 +26,24 @@ from crewai_cli.checkpoint_cli import _is_sqlite
 
 STORAGE_KIND = "flow_states"
 DEFAULT_DB_NAME = "flow_states.db"
+# The same bounds as ``FlowPersistence.list_state_history``.
+DEFAULT_HISTORY_LIMIT = 50
+MAX_HISTORY_LIMIT = 1000
+MAX_HISTORY_OFFSET = 2**63 - 1
 
 _SELECT_STATE = """
 SELECT id, flow_uuid, method_name, timestamp, state_json
 FROM flow_states
 WHERE id = ? AND flow_uuid = ?
+"""
+
+# The query ``SQLiteFlowPersistence.read_history`` runs: oldest first by row id.
+_SELECT_HISTORY = """
+SELECT id, method_name, timestamp
+FROM flow_states
+WHERE flow_uuid = ?
+ORDER BY id ASC
+LIMIT ? OFFSET ?
 """
 
 
@@ -56,6 +69,27 @@ def default_db_path() -> str:
     return str(db_storage_dir() / DEFAULT_DB_NAME)
 
 
+def _existing_store(db_path: str | None) -> str:
+    """Return the store to read: ``db_path``, or the default when None.
+
+    Raises:
+        click.ClickException: If the file is missing or is not a SQLite
+            database.
+    """
+    if db_path is None:
+        db_path = default_db_path()
+        if not Path(db_path).is_file():
+            raise click.ClickException(
+                f"Flow state database not found: {db_path} (the default for "
+                "this folder; pass --db to read another store)"
+            )
+    elif not Path(db_path).is_file():
+        raise click.ClickException(f"Flow state database not found: {db_path}")
+    if not _is_sqlite(db_path):
+        raise click.ClickException(f"Not a SQLite database: {db_path}")
+    return db_path
+
+
 def load_flow_state(
     db_path: str | None, flow_uuid: str, record_id: int
 ) -> dict[str, Any] | None:
@@ -77,17 +111,7 @@ def load_flow_state(
             has no readable ``flow_states`` table, or holds a state that is not
             a JSON object.
     """
-    if db_path is None:
-        db_path = default_db_path()
-        if not Path(db_path).is_file():
-            raise click.ClickException(
-                f"Flow state database not found: {db_path} (the default for "
-                "this folder; pass --db to read another store)"
-            )
-    elif not Path(db_path).is_file():
-        raise click.ClickException(f"Flow state database not found: {db_path}")
-    if not _is_sqlite(db_path):
-        raise click.ClickException(f"Not a SQLite database: {db_path}")
+    db_path = _existing_store(db_path)
 
     try:
         with closing(sqlite3.connect(_read_only_uri(db_path), uri=True)) as conn:
@@ -144,3 +168,100 @@ def inspect_flow_state(
     click.echo(f"Time:      {record['timestamp']}")
     click.echo("State:")
     click.echo(json.dumps(record["state"], indent=2))
+
+
+def list_flow_states(
+    db_path: str | None,
+    flow_uuid: str,
+    *,
+    limit: int = DEFAULT_HISTORY_LIMIT,
+    offset: int = 0,
+) -> dict[str, Any]:
+    """List the persisted states of a flow, oldest first, without their state.
+
+    Returns the rows ``SQLiteFlowPersistence.list_state_history`` returns for
+    the same ``limit`` and ``offset``, read through the same read-only opener
+    as :func:`load_flow_state`.
+
+    Args:
+        db_path: SQLite file written by ``SQLiteFlowPersistence``, or None for
+            the store a default ``SQLiteFlowPersistence()`` uses.
+        flow_uuid: Unique identifier of the flow instance.
+        limit: Maximum number of states to list, from 1 to
+            ``MAX_HISTORY_LIMIT``.
+        offset: Number of states to skip, oldest first.
+
+    Returns:
+        The storage kind, source, flow UUID, ``limit``, ``offset`` and the
+        ``records``, each with its record id, method name and timestamp. A flow
+        with no saved states has no records.
+
+    Raises:
+        click.ClickException: If the file is missing, is not a SQLite database,
+            or has no readable ``flow_states`` table.
+    """
+    db_path = _existing_store(db_path)
+
+    try:
+        with closing(sqlite3.connect(_read_only_uri(db_path), uri=True)) as conn:
+            rows = conn.execute(_SELECT_HISTORY, (flow_uuid, limit, offset)).fetchall()
+    except sqlite3.Error as exc:
+        raise click.ClickException(
+            f"Unsupported flow state database {db_path}: {exc}"
+        ) from exc
+
+    return {
+        "storage": STORAGE_KIND,
+        "db": db_path,
+        "flow_uuid": flow_uuid,
+        "limit": limit,
+        "offset": offset,
+        "records": [
+            {"record_id": row_id, "method_name": method_name, "timestamp": timestamp}
+            for row_id, method_name, timestamp in rows
+        ],
+    }
+
+
+def show_flow_states(
+    db_path: str | None,
+    flow_uuid: str,
+    *,
+    limit: int = DEFAULT_HISTORY_LIMIT,
+    offset: int = 0,
+    as_json: bool = False,
+) -> None:
+    """Print the persisted states of a flow as a table, or as JSON for scripts."""
+    listing = list_flow_states(db_path, flow_uuid, limit=limit, offset=offset)
+
+    if as_json:
+        click.echo(json.dumps(listing, indent=2))
+        return
+
+    records = listing["records"]
+    click.echo("Storage:   flow state history (flow_states), not a checkpoint")
+    click.echo(f"Source:    {listing['db']}")
+    click.echo(f"Flow UUID: {flow_uuid}")
+    if not records:
+        if offset:
+            click.echo(f"No saved states after the first {offset}.")
+        else:
+            click.echo("No saved states for this flow.")
+        return
+
+    click.echo(f"States:    {len(records)} shown (offset {offset}, limit {limit})")
+    click.echo()
+    id_width = max(len("Record"), *(len(str(r["record_id"])) for r in records))
+    method_width = max(len("Method"), *(len(r["method_name"]) for r in records))
+    click.echo(f"{'Record':>{id_width}}  {'Method':<{method_width}}  Time")
+    for record in records:
+        click.echo(
+            f"{record['record_id']:>{id_width}}  "
+            f"{record['method_name']:<{method_width}}  {record['timestamp']}"
+        )
+    click.echo()
+    if len(records) == limit:
+        click.echo(
+            f"More may follow: pass --offset {offset + limit} for the next page."
+        )
+    click.echo(f"Show one: crewai flow state {flow_uuid} RECORD_ID")
