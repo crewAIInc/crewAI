@@ -7,6 +7,31 @@ from abc import ABC, abstractmethod
 from pydantic import BaseModel
 
 
+def _validate_checkpoint_id(checkpoint_id: str) -> str:
+    """Validate that a checkpoint ID is a safe single filename segment.
+
+    Args:
+        checkpoint_id: The checkpoint ID to validate.
+
+    Returns:
+        The validated checkpoint ID.
+
+    Raises:
+        ValueError: If the checkpoint ID is empty or contains path separators.
+    """
+    if (
+        not checkpoint_id
+        or "/" in checkpoint_id
+        or "\\" in checkpoint_id
+        or "\x00" in checkpoint_id
+        or checkpoint_id in {".", ".."}
+    ):
+        raise ValueError(
+            f"Checkpoint id is not a valid filename segment: {checkpoint_id!r}"
+        )
+    return checkpoint_id
+
+
 class BaseProvider(BaseModel, ABC):
     """Base class for persisting and restoring runtime state checkpoints.
 
@@ -61,13 +86,22 @@ class BaseProvider(BaseModel, ABC):
         ...
 
     @abstractmethod
-    def prune(self, location: str, max_keep: int, *, branch: str = "main") -> int:
+    def prune(
+        self,
+        location: str,
+        max_keep: int,
+        *,
+        branch: str = "main",
+        ids: list[str] | set[str] | None = None,
+    ) -> int:
         """Remove old checkpoints, keeping at most *max_keep* per branch.
 
         Args:
             location: The storage destination passed to ``checkpoint``.
             max_keep: Maximum number of checkpoints to retain.
             branch: Only prune checkpoints on this branch.
+            ids: Optional collection of checkpoint IDs to scope pruning to.
+                If provided, only checkpoints matching these IDs will be pruned.
 
         Returns:
             The number of checkpoints removed.
