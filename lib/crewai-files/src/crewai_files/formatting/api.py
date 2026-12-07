@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from typing import Any
 
@@ -15,9 +16,13 @@ from crewai_files.processing.constraints import (
     get_constraints_for_provider,
     uses_openai_responses_api,
 )
+from crewai_files.processing.exceptions import UnsupportedFileTypeError
 from crewai_files.processing.processor import FileProcessor
 from crewai_files.resolution.resolver import FileResolver, FileResolverConfig
 from crewai_files.uploaders.factory import ProviderType
+
+
+logger = logging.getLogger(__name__)
 
 
 def _normalize_provider(provider: str | None) -> ProviderType:
@@ -85,6 +90,7 @@ def format_multimodal_content(
     api: str | None = None,
     prefer_upload: bool | None = None,
     text: str | None = None,
+    native_files: bool = False,
 ) -> list[dict[str, Any]]:
     """Format text and files as provider-specific multimodal content blocks.
 
@@ -102,10 +108,19 @@ def format_multimodal_content(
         prefer_upload: Whether to prefer uploading files instead of inlining.
             If None, uses provider-specific defaults.
         text: Optional text content to include as the first content block.
+        native_files: Send every file the API can represent natively instead of
+            consulting the per-provider allow-list. Files the API has no block
+            for raise :class:`UnsupportedFileTypeError` naming the file, rather
+            than being dropped. Defaults to False, which keeps the allow-list
+            and only warns about dropped files.
 
     Returns:
         List of content blocks in the provider's expected format.
         If text is provided, it will be the first block.
+
+    Raises:
+        UnsupportedFileTypeError: With ``native_files=True``, when a file's MIME
+            type has no content block for this provider/API.
 
     Example:
         >>> from crewai_files import format_multimodal_content, ImageFile
@@ -137,9 +152,13 @@ def format_multimodal_content(
 
     constraints = get_constraints_for_provider(constraints_key)
     supported_types = _get_supported_types(constraints)
-    supported_files = _filter_supported_files(processed_files, supported_types)
+    supported_files, dropped_files = _partition_supported_files(
+        processed_files, supported_types
+    )
+    _warn_dropped_files(dropped_files, constraints_key)
 
-    if not supported_files:
+    files_to_format = processed_files if native_files else supported_files
+    if not files_to_format:
         return content_blocks
 
     config = _get_resolver_config(provider_type, prefer_upload)
@@ -147,12 +166,18 @@ def format_multimodal_content(
     resolver = FileResolver(config=config, upload_cache=upload_cache)
 
     formatter = _get_formatter(provider_type, api)
+    if native_files:
+        _reject_unrepresentable(formatter, files_to_format, constraints_key)
 
-    for name, file_input in supported_files.items():
+    for name, file_input in files_to_format.items():
         resolved = resolver.resolve(file_input, provider_type)
         block = _format_block(formatter, file_input, resolved, name)
         if block is not None:
             content_blocks.append(block)
+        else:
+            _handle_unformatted(
+                formatter, name, file_input, constraints_key, native_files
+            )
 
     return content_blocks
 
@@ -163,6 +188,7 @@ async def aformat_multimodal_content(
     api: str | None = None,
     prefer_upload: bool | None = None,
     text: str | None = None,
+    native_files: bool = False,
 ) -> list[dict[str, Any]]:
     """Async format text and files as provider-specific multimodal content blocks.
 
@@ -175,10 +201,19 @@ async def aformat_multimodal_content(
         prefer_upload: Whether to prefer uploading files instead of inlining.
             If None, uses provider-specific defaults.
         text: Optional text content to include as the first content block.
+        native_files: Send every file the API can represent natively instead of
+            consulting the per-provider allow-list. Files the API has no block
+            for raise :class:`UnsupportedFileTypeError` naming the file, rather
+            than being dropped. Defaults to False, which keeps the allow-list
+            and only warns about dropped files.
 
     Returns:
         List of content blocks in the provider's expected format.
         If text is provided, it will be the first block.
+
+    Raises:
+        UnsupportedFileTypeError: With ``native_files=True``, when a file's MIME
+            type has no content block for this provider/API.
     """
     content_blocks: list[dict[str, Any]] = []
     provider_type = _normalize_provider(provider)
@@ -203,24 +238,34 @@ async def aformat_multimodal_content(
 
     constraints = get_constraints_for_provider(constraints_key)
     supported_types = _get_supported_types(constraints)
-    supported_files = _filter_supported_files(processed_files, supported_types)
+    supported_files, dropped_files = _partition_supported_files(
+        processed_files, supported_types
+    )
+    _warn_dropped_files(dropped_files, constraints_key)
 
-    if not supported_files:
+    files_to_format = processed_files if native_files else supported_files
+    if not files_to_format:
         return content_blocks
 
     config = _get_resolver_config(provider_type, prefer_upload)
     upload_cache = get_upload_cache()
     resolver = FileResolver(config=config, upload_cache=upload_cache)
 
-    resolved_files = await resolver.aresolve_files(supported_files, provider_type)
-
     formatter = _get_formatter(provider_type, api)
+    if native_files:
+        _reject_unrepresentable(formatter, files_to_format, constraints_key)
+
+    resolved_files = await resolver.aresolve_files(files_to_format, provider_type)
 
     for name, resolved in resolved_files.items():
-        file_input = supported_files[name]
+        file_input = files_to_format[name]
         block = _format_block(formatter, file_input, resolved, name)
         if block is not None:
             content_blocks.append(block)
+        else:
+            _handle_unformatted(
+                formatter, name, file_input, constraints_key, native_files
+            )
 
     return content_blocks
 
@@ -274,6 +319,110 @@ def _filter_supported_files(
         for name, f in files.items()
         if any(f.content_type.startswith(t) for t in supported_types)
     }
+
+
+def _partition_supported_files(
+    files: dict[str, FileInput],
+    supported_types: list[str],
+) -> tuple[dict[str, FileInput], dict[str, FileInput]]:
+    """Split files into those the allow-list accepts and those it drops.
+
+    Args:
+        files: All processed files.
+        supported_types: MIME type prefixes the provider accepts natively.
+
+    Returns:
+        A ``(supported, dropped)`` pair that preserves the input order.
+    """
+    supported: dict[str, FileInput] = {}
+    dropped: dict[str, FileInput] = {}
+    for name, file_input in files.items():
+        if any(file_input.content_type.startswith(t) for t in supported_types):
+            supported[name] = file_input
+        else:
+            dropped[name] = file_input
+    return supported, dropped
+
+
+def _warn_dropped_files(
+    dropped_files: dict[str, FileInput],
+    constraints_key: str,
+) -> None:
+    """Log every file the allow-list drops, so the drop is not silent.
+
+    Args:
+        dropped_files: Files removed by the provider allow-list.
+        constraints_key: Provider key used to look up the constraints.
+    """
+    for name, file_input in dropped_files.items():
+        logger.warning(
+            "File '%s' (%s) is not in %s's native file allow-list; it is sent"
+            " through the read_file fallback. Pass native_files=True to send it"
+            " natively and receive the API's own error instead.",
+            name,
+            file_input.content_type,
+            constraints_key,
+        )
+
+
+def _reject_unrepresentable(
+    formatter: Any,
+    files: dict[str, FileInput],
+    constraints_key: str,
+) -> None:
+    """Raise for files the formatter cannot build a block for.
+
+    Args:
+        formatter: Provider formatter for this request.
+        files: Files requested for native delivery.
+        constraints_key: Provider key used in the error message.
+
+    Raises:
+        UnsupportedFileTypeError: For the first file whose MIME type has no
+            content block for this provider/API.
+    """
+    for name, file_input in files.items():
+        if not formatter.supports_content_type(file_input.content_type):
+            raise UnsupportedFileTypeError(
+                f"{constraints_key} has no native content block for {file_input.content_type};"
+                f" file '{name}' cannot be sent natively.",
+                file_name=name,
+                content_type=file_input.content_type,
+            )
+
+
+def _handle_unformatted(
+    formatter: Any,
+    name: str,
+    file_input: FileInput,
+    constraints_key: str,
+    native_files: bool,
+) -> None:
+    """Report a file the formatter returned no block for.
+
+    Args:
+        formatter: Provider formatter for this request.
+        name: File name.
+        file_input: The file that produced no block.
+        constraints_key: Provider key used in messages.
+        native_files: Whether native delivery was requested.
+
+    Raises:
+        UnsupportedFileTypeError: When native delivery was requested.
+    """
+    if native_files:
+        raise UnsupportedFileTypeError(
+            f"{constraints_key} has no native content block for {file_input.content_type};"
+            f" file '{name}' cannot be sent natively.",
+            file_name=name,
+            content_type=file_input.content_type,
+        )
+    logger.warning(
+        "File '%s' (%s) produced no %s content block; it is omitted from the request.",
+        name,
+        file_input.content_type,
+        type(formatter).__name__,
+    )
 
 
 def _get_resolver_config(
