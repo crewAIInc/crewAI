@@ -2280,8 +2280,18 @@ class Crew(FlowTrackable, BaseModel):
         existing_knowledge_sources = shallow_copy(self.knowledge_sources)
         existing_knowledge = shallow_copy(self.knowledge)
 
+        # Task.copy finds its agent by role, which picks the first clone when
+        # several agents share a role; give each task the clone of its own
+        # agent instead.
+        agent_mapping = {
+            id(agent): cloned_agent
+            for agent, cloned_agent in zip(self.agents, cloned_agents, strict=True)
+        }
+
         for task in self.tasks:
             cloned_task = task.copy(cloned_agents, task_mapping)
+            if task.agent is not None and id(task.agent) in agent_mapping:
+                cloned_task.agent = agent_mapping[id(task.agent)]
             cloned_tasks.append(cloned_task)
             task_mapping[task.key] = cloned_task
 

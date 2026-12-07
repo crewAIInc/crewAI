@@ -4979,6 +4979,39 @@ def test_crew_copy_with_memory():
         pytest.fail(f"Copying crew raised an unexpected exception: {e}")
 
 
+def _crew_with_two_agents_sharing_a_role() -> Crew:
+    """Two agents share a role but differ in goal; each has its own task."""
+    brief = Agent(role="Writer", goal="Write short", backstory="b")
+    detailed = Agent(role="Writer", goal="Write long", backstory="b")
+    draft = Task(description="Draft", expected_output="Draft", agent=brief)
+    expand = Task(description="Expand", expected_output="Expanded", agent=detailed)
+    return Crew(agents=[brief, detailed], tasks=[draft, expand])
+
+
+def test_crew_copy_keeps_each_task_on_its_own_agent_when_roles_repeat():
+    crew = _crew_with_two_agents_sharing_a_role()
+
+    crew_copy = crew.copy()
+
+    assert crew_copy.tasks[0].agent is crew_copy.agents[0]
+    assert crew_copy.tasks[1].agent is crew_copy.agents[1]
+    assert crew_copy.tasks[1].agent.goal == "Write long"
+
+
+def test_kickoff_for_each_runs_tasks_on_their_own_agents_when_roles_repeat():
+    crew = _crew_with_two_agents_sharing_a_role()
+    goals_by_task: dict[str, str] = {}
+
+    def fake_execute_task(self, task, context=None, tools=None):
+        goals_by_task[task.description] = self.goal
+        return "done"
+
+    with patch.object(Agent, "execute_task", fake_execute_task):
+        crew.kickoff_for_each(inputs=[{}])
+
+    assert goals_by_task == {"Draft": "Write short", "Expand": "Write long"}
+
+
 def test_sets_flow_context_when_using_crewbase_pattern_inside_flow():
     @CrewBase
     class TestCrew:
