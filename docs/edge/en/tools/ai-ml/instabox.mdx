@@ -187,6 +187,8 @@ All three tools accept these parameters at initialization:
 | `binary` | `bool` | | If `True`, `content` is base64 on `write`/`append` and returned as base64 on `read`. |
 | `mode` | `str \| None` | | Optional octal permissions (for example `"0755"`) applied on `write` or `mkdir`. |
 
+`InstaboxFileTool` also accepts `max_read_bytes` (`int`, default `10485760` / 10 MiB) at initialization to cap how many bytes `action="read"` loads into memory before surfacing the SDK's `file_too_large` error.
+
 <Tip>
 For files larger than a few KB, create the file first with `action="write"` and empty content, then send the body via multiple `action="append"` calls of ~4 KB each to stay within tool-call payload limits.
 </Tip>

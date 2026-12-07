@@ -13612,6 +13612,13 @@
             "description": "Optional GPU specification for newly created sandboxes (for example 'l4' or 'h100:2').",
             "title": "Gpu"
           },
+          "max_read_bytes": {
+            "default": 10485760,
+            "description": "Maximum number of bytes to read in a single 'read' action (default 10 MiB). Larger files raise the SDK's file_too_large error.",
+            "minimum": 1,
+            "title": "Max Read Bytes",
+            "type": "integer"
+          },
           "mem_mib": {
             "anyOf": [
               {

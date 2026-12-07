@@ -6,6 +6,7 @@ import importlib
 import logging
 import os
 import threading
+import time
 from typing import Any, ClassVar, TypeVar
 
 from crewai.tools import BaseTool, EnvVar
@@ -139,6 +140,7 @@ class InstaboxBaseTool(BaseTool):
 
     _client: Any | None = PrivateAttr(default=None)
     _persistent_sandbox_id: str | None = PrivateAttr(default=None)
+    _resolved_sandbox_id: str | None = PrivateAttr(default=None)
     _lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
     _cleanup_registered: bool = PrivateAttr(default=False)
 
@@ -191,8 +193,7 @@ class InstaboxBaseTool(BaseTool):
 
     def _create_kwargs(self) -> dict[str, Any]:
         kwargs: dict[str, Any] = {
-            "wait": True,
-            "timeout": self.sandbox_timeout,
+            "wait": False,
         }
         if self.template is not None:
             kwargs["template"] = self.template
@@ -214,25 +215,47 @@ class InstaboxBaseTool(BaseTool):
             kwargs["metadata"] = dict(self.metadata)
         return kwargs
 
+    def _create_and_wait_sandbox(self, client: Any) -> str:
+        """Create a sandbox, wait until ready, and delete it if waiting fails."""
+        machine = client.machines.create(**self._create_kwargs())
+        machine_id = str(machine.id)
+        try:
+            started = time.monotonic()
+            operation_id = getattr(machine, "operation_id", None)
+            if operation_id:
+                client.operations.wait(operation_id, timeout=self.sandbox_timeout)
+            remaining = max(1.0, self.sandbox_timeout - (time.monotonic() - started))
+            client.machines.wait_ready(machine_id, timeout=remaining)
+            return machine_id
+        except Exception:
+            self._release_sandbox(client, machine_id, True)
+            raise
+
     def _acquire_sandbox(self) -> tuple[Any, str, bool]:
         """Return (client, machine_id, should_delete_after_use)."""
         client = self._get_client()
 
         if self.sandbox_id:
-            return client, self.sandbox_id, False
+            with self._lock:
+                if self._resolved_sandbox_id is None:
+                    if self.sandbox_id.startswith("m_"):
+                        self._resolved_sandbox_id = self.sandbox_id
+                    else:
+                        machine = client.machines.get(self.sandbox_id)
+                        self._resolved_sandbox_id = str(machine.id)
+                return client, self._resolved_sandbox_id, False
 
         if self.persistent:
             with self._lock:
                 if self._persistent_sandbox_id is None:
-                    machine = client.machines.create(**self._create_kwargs())
-                    self._persistent_sandbox_id = str(machine.id)
+                    self._persistent_sandbox_id = self._create_and_wait_sandbox(client)
                     if not self._cleanup_registered:
                         atexit.register(self.close)
                         self._cleanup_registered = True
                 return client, self._persistent_sandbox_id, False
 
-        machine = client.machines.create(**self._create_kwargs())
-        return client, str(machine.id), True
+        machine_id = self._create_and_wait_sandbox(client)
+        return client, machine_id, True
 
     def _release_sandbox(
         self, client: Any, machine_id: str, should_delete: bool
@@ -258,6 +281,7 @@ class InstaboxBaseTool(BaseTool):
         with self._lock:
             machine_id = self._persistent_sandbox_id
             self._persistent_sandbox_id = None
+            self._resolved_sandbox_id = None
             client = self._client
             self._client = None
         if client is None:
@@ -302,9 +326,11 @@ class InstaboxBaseTool(BaseTool):
             exec_tool.run(command="pip install httpx")
             file_tool = InstaboxFileTool(sandbox_id=exec_tool.active_sandbox_id)
         """
-        if self.sandbox_id:
-            return self.sandbox_id
         with self._lock:
+            if self._resolved_sandbox_id:
+                return self._resolved_sandbox_id
+            if self.sandbox_id:
+                return self.sandbox_id
             return self._persistent_sandbox_id
 
     @classmethod

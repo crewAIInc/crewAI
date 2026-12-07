@@ -69,13 +69,29 @@ def _make_mock_client(machine_ids: list[str] | None = None) -> MagicMock:
     ids = list(machine_ids or ["m_test_1", "m_test_2", "m_test_3"])
     client = MagicMock(name="InstaboxClient")
     client.machines = MagicMock(name="Machines")
+    client.operations = MagicMock(name="Operations")
     client.files = MagicMock(name="Files")
 
     def _create(**_kwargs: Any) -> Any:
         mid = ids.pop(0) if ids else "m_extra"
-        return SimpleNamespace(id=mid, name=f"box-{mid}", state="running", ready=True)
+        return SimpleNamespace(
+            id=mid,
+            name=f"box-{mid}",
+            state="creating",
+            ready=False,
+            operation_id=f"op_{mid}",
+        )
 
     client.machines.create.side_effect = _create
+    client.machines.get.side_effect = lambda ref: SimpleNamespace(
+        id=ref if ref.startswith("m_") else f"m_resolved_{ref}",
+        name=ref,
+        state="running",
+        ready=True,
+    )
+    client.machines.wait_ready.side_effect = lambda mid, **_kw: SimpleNamespace(
+        id=mid, name=f"box-{mid}", state="running", ready=True
+    )
     client.machines.exec.return_value = FakeExecResult(stdout="ok\n", exit_code=0)
     client.machines.ensure_running.return_value = SimpleNamespace(
         id="m_test_1", state="running", ready=True
@@ -256,8 +272,7 @@ def test_create_params_forwarded_including_zero_auto_suspend(
     tool.run(command="echo ok")
 
     client.machines.create.assert_called_once_with(
-        wait=True,
-        timeout=90.0,
+        wait=False,
         template="universal",
         vcpus=4,
         mem_mib=8192,
@@ -267,6 +282,10 @@ def test_create_params_forwarded_including_zero_auto_suspend(
         delete_after_seconds=1800,
         metadata={"team": "agents"},
     )
+    client.operations.wait.assert_called_once_with("op_m_test_1", timeout=90.0)
+    client.machines.wait_ready.assert_called_once()
+    assert client.machines.wait_ready.call_args.args == ("m_test_1",)
+    assert 1.0 <= client.machines.wait_ready.call_args.kwargs["timeout"] <= 90.0
 
 
 def test_snapshot_id_forwarded_without_template(
@@ -277,10 +296,11 @@ def test_snapshot_id_forwarded_without_template(
     tool.run(command="echo ok")
 
     client.machines.create.assert_called_once_with(
-        wait=True,
-        timeout=120.0,
+        wait=False,
         snapshot_id="snap_abc",
     )
+    client.operations.wait.assert_called_once_with("op_m_test_1", timeout=120.0)
+    client.machines.wait_ready.assert_called_once()
 
 
 # ---------------------------------------------------------------------------
@@ -373,7 +393,7 @@ def test_persistent_close_still_closes_client_if_delete_fails(
     assert tool.active_sandbox_id is None
 
 
-def test_attach_mode_never_creates_or_deletes(
+def test_attach_mode_resolves_name_and_never_creates_or_deletes(
     fake_sdk: tuple[MagicMock, MagicMock],
 ) -> None:
     _client_cls, client = fake_sdk
@@ -381,19 +401,58 @@ def test_attach_mode_never_creates_or_deletes(
 
     assert tool.active_sandbox_id == "my-existing-box"
     tool.run(command="pwd")
+    assert tool.active_sandbox_id == "m_resolved_my-existing-box"
+    # Second call uses cached canonical ID without extra machines.get()
+    tool.run(command="whoami")
     tool.close()
 
     client.machines.create.assert_not_called()
     client.machines.delete.assert_not_called()
-    client.machines.exec.assert_called_once_with(
-        "my-existing-box",
+    client.machines.get.assert_called_once_with("my-existing-box")
+    assert client.machines.exec.call_args_list[0].args == (
+        "m_resolved_my-existing-box",
         "pwd",
-        cwd=None,
-        env=None,
-        stdin=None,
-        timeout=60,
+    )
+    assert client.machines.exec.call_args_list[1].args == (
+        "m_resolved_my-existing-box",
+        "whoami",
     )
     client.close.assert_called_once()
+
+
+def test_attach_mode_by_id_skips_get_and_resolves_name_for_file_ops(
+    fake_sdk: tuple[MagicMock, MagicMock],
+) -> None:
+    _client_cls, client = fake_sdk
+    by_id = InstaboxFileTool(api_key="ibk_test", sandbox_id="m_direct_123")
+    by_id.run(action="exists", path="/app/a.txt")
+    client.machines.get.assert_not_called()
+    client.files.exists.assert_called_once_with("m_direct_123", "/app/a.txt")
+
+    by_name = InstaboxFileTool(api_key="ibk_test", sandbox_id="named-box")
+    by_name.run(action="read", path="/app/a.txt")
+    client.machines.get.assert_called_once_with("named-box")
+    client.files.read_bytes.assert_called_once_with(
+        "m_resolved_named-box", "/app/a.txt", max_bytes=10 * 1024 * 1024
+    )
+
+
+@pytest.mark.parametrize("persistent", [False, True])
+def test_create_wait_timeout_cleans_up_provisioned_sandbox(
+    fake_sdk: tuple[MagicMock, MagicMock],
+    persistent: bool,
+) -> None:
+    _client_cls, client = fake_sdk
+    client.machines.wait_ready.side_effect = TimeoutError("not ready in time")
+    tool = InstaboxExecTool(api_key="ibk_test", persistent=persistent)
+
+    with pytest.raises(TimeoutError, match="not ready in time"):
+        tool.run(command="echo hi")
+
+    assert tool.active_sandbox_id is None
+    client.machines.delete.assert_called_once_with(
+        "m_test_1", confirm="m_test_1", wait=True, timeout=120.0
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -573,6 +632,9 @@ def test_file_tool_read_text_binary_and_non_utf8_fallback(
         "encoding": "utf-8",
         "content": "hello utf8",
     }
+    client.files.read_bytes.assert_called_with(
+        "m_f", "/tmp/a.txt", max_bytes=10 * 1024 * 1024
+    )
 
     assert tool.run(action="read", path="/tmp/a.txt", binary=True) == {
         "path": "/tmp/a.txt",
@@ -588,6 +650,24 @@ def test_file_tool_read_text_binary_and_non_utf8_fallback(
         "content": base64.b64encode(raw_bin).decode("ascii"),
         "note": "File was not valid utf-8; returned as base64.",
     }
+
+
+def test_file_tool_read_respects_max_read_bytes(
+    fake_sdk: tuple[MagicMock, MagicMock],
+) -> None:
+    _client_cls, client = fake_sdk
+    tool = InstaboxFileTool(api_key="ibk_test", sandbox_id="m_f", max_read_bytes=1024)
+
+    client.files.read_bytes.side_effect = FakeInstaboxError("file_too_large")
+    with pytest.raises(FakeInstaboxError, match="file_too_large"):
+        tool.run(action="read", path="/tmp/huge.bin")
+
+    client.files.read_bytes.assert_called_once_with(
+        "m_f", "/tmp/huge.bin", max_bytes=1024
+    )
+
+    with pytest.raises(ValidationError):
+        InstaboxFileTool(api_key="ibk_test", sandbox_id="m_f", max_read_bytes=0)
 
 
 def test_file_tool_read_auto_resumes_on_not_running(

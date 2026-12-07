@@ -136,6 +136,14 @@ class InstaboxFileTool(InstaboxBaseTool):
         "payload limits."
     )
     args_schema: type_[BaseModel] = InstaboxFileToolSchema
+    max_read_bytes: int = Field(
+        default=10 * 1024 * 1024,
+        ge=1,
+        description=(
+            "Maximum number of bytes to read in a single 'read' action "
+            "(default 10 MiB). Larger files raise the SDK's file_too_large error."
+        ),
+    )
 
     def _run(
         self,
@@ -196,7 +204,9 @@ class InstaboxFileTool(InstaboxBaseTool):
         data: bytes = self._call_with_resume(
             client,
             machine_id,
-            lambda: client.files.read_bytes(machine_id, path),
+            lambda: client.files.read_bytes(
+                machine_id, path, max_bytes=self.max_read_bytes
+            ),
         )
         if binary:
             return {

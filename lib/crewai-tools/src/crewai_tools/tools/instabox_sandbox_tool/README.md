@@ -111,6 +111,7 @@ tool = InstaboxExecTool(
 - `content: str | None` — required for `append`; optional for `write`.
 - `binary: bool` — if `True`, `content` is base64 on `write`/`append` and returned as base64 on `read`.
 - `mode: str | None` — optional octal permissions (e.g. `"0755"`) for `write` and `mkdir`.
+- Init option `max_read_bytes: int` (default `10 * 1024 * 1024`, 10 MiB) — caps single-file reads to avoid buffering arbitrarily large files in memory.
 
 ## Security considerations
 
