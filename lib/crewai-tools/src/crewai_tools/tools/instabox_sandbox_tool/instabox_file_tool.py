@@ -29,20 +29,24 @@ FileAction = Literal[
     "exists",
 ]
 
+_SAFE_EXEC_ENV = {"PATH": "/usr/bin:/bin"}
+_SAFE_PYTHON_ENV = {"PYTHONSAFEPATH": "1", "PATH": "/usr/bin:/bin"}
+
 _APPEND_SCRIPT = (
     'tmp="$1"; target="$2"; parent="$3"; '
     'if [ -n "$parent" ] && [ "$parent" != "/" ] && [ "$parent" != "." ]; then '
-    'mkdir -p -- "$parent" || { rc=$?; rm -f -- "$tmp"; exit $rc; }; '
+    '/bin/mkdir -p -- "$parent" || { rc=$?; /bin/rm -f -- "$tmp"; exit $rc; }; '
     "fi; "
-    'cat -- "$tmp" >> "$target"; rc=$?; rm -f -- "$tmp"; '
-    'if [ $rc -eq 0 ]; then wc -c < "$target" 2>/dev/null || true; fi; '
+    '/bin/cat -- "$tmp" >> "$target"; rc=$?; /bin/rm -f -- "$tmp"; '
+    'if [ $rc -eq 0 ]; then /usr/bin/wc -c < "$target" 2>/dev/null || true; fi; '
     "exit $rc"
 )
 
 _INFO_SCRIPT = (
     "import datetime, json, os, stat, sys; "
     "p = sys.argv[1]; "
-    "st = os.lstat(p); "
+    "target = p if os.path.isabs(p) else os.path.join(os.path.expanduser('~'), p); "
+    "st = os.lstat(target); "
     "m = st.st_mode; "
     "t = 'dir' if stat.S_ISDIR(m) else "
     "('symlink' if stat.S_ISLNK(m) else "
@@ -282,7 +286,8 @@ class InstaboxFileTool(InstaboxBaseTool):
             response = self._exec_with_resume(
                 client,
                 machine_id,
-                ["bash", "-c", _APPEND_SCRIPT, "_", temp_path, path, parent],
+                ["/bin/bash", "-c", _APPEND_SCRIPT, "_", temp_path, path, parent],
+                env=_SAFE_EXEC_ENV,
             )
         except Exception:
             self._best_effort_remove(client, machine_id, temp_path)
@@ -341,7 +346,8 @@ class InstaboxFileTool(InstaboxBaseTool):
         result = self._exec_with_resume(
             client,
             machine_id,
-            ["mkdir", "-p", "--", path],
+            ["/bin/mkdir", "-p", "--", path],
+            env=_SAFE_EXEC_ENV,
         )
         exit_code = getattr(result, "exit_code", 0)
         if exit_code != 0 or getattr(result, "timed_out", False):
@@ -353,7 +359,8 @@ class InstaboxFileTool(InstaboxBaseTool):
             chmod_result = self._exec_with_resume(
                 client,
                 machine_id,
-                ["chmod", mode, "--", path],
+                ["/bin/chmod", mode, "--", path],
+                env=_SAFE_EXEC_ENV,
             )
             chmod_rc = getattr(chmod_result, "exit_code", 0)
             if chmod_rc != 0 or getattr(chmod_result, "timed_out", False):
@@ -370,7 +377,9 @@ class InstaboxFileTool(InstaboxBaseTool):
         result = self._exec_with_resume(
             client,
             machine_id,
-            ["python3", "-c", _INFO_SCRIPT, path],
+            ["/usr/bin/python3", "-I", "-c", _INFO_SCRIPT, path],
+            cwd="/",
+            env=_SAFE_PYTHON_ENV,
         )
         exit_code = getattr(result, "exit_code", 0)
         stderr = str(getattr(result, "stderr", "") or "")

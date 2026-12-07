@@ -764,8 +764,9 @@ def test_file_tool_append_text_and_binary(
     assert write_args.kwargs == {"mode": "0600", "parents": True}
 
     exec_cmd = client.machines.exec.call_args.args[1]
-    assert exec_cmd[:2] == ["bash", "-c"]
+    assert exec_cmd[:2] == ["/bin/bash", "-c"]
     assert exec_cmd[4:] == [temp_path, "/app/out.log", "/app"]
+    assert client.machines.exec.call_args.kwargs["env"] == {"PATH": "/usr/bin:/bin"}
 
     # Binary append
     raw = b"\xde\xad\xbe\xef"
@@ -860,9 +861,9 @@ def test_file_tool_mkdir_with_and_without_mode(
     assert res == {"status": "created", "path": "/app/sub/dir"}
     client.machines.exec.assert_called_once_with(
         "m_f",
-        ["mkdir", "-p", "--", "/app/sub/dir"],
+        ["/bin/mkdir", "-p", "--", "/app/sub/dir"],
         cwd=None,
-        env=None,
+        env={"PATH": "/usr/bin:/bin"},
         stdin=None,
         timeout=60,
     )
@@ -872,13 +873,13 @@ def test_file_tool_mkdir_with_and_without_mode(
     assert res_mode == {"status": "created", "path": "/app/private", "mode": "0700"}
     assert client.machines.exec.call_count == 2
     assert client.machines.exec.call_args_list[0].args[1] == [
-        "mkdir",
+        "/bin/mkdir",
         "-p",
         "--",
         "/app/private",
     ]
     assert client.machines.exec.call_args_list[1].args[1] == [
-        "chmod",
+        "/bin/chmod",
         "0700",
         "--",
         "/app/private",
@@ -906,8 +907,13 @@ def test_file_tool_info_success_and_not_found(
     res = tool.run(action="info", path="/app/my file.py")
     assert res == payload
     argv = client.machines.exec.call_args.args[1]
-    assert argv[:2] == ["python3", "-c"]
-    assert argv[3] == "/app/my file.py"
+    assert argv[:3] == ["/usr/bin/python3", "-I", "-c"]
+    assert argv[4] == "/app/my file.py"
+    assert client.machines.exec.call_args.kwargs["cwd"] == "/"
+    assert client.machines.exec.call_args.kwargs["env"] == {
+        "PYTHONSAFEPATH": "1",
+        "PATH": "/usr/bin:/bin",
+    }
 
     client.machines.exec.return_value = FakeExecResult(
         exit_code=1, stderr="FileNotFoundError: [Errno 2] No such file or directory"
