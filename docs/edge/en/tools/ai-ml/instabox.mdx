@@ -1,0 +1,200 @@
+---
+title: InstaBox Sandbox Tools
+description: Run shell commands, execute Python, and manage files inside isolated [InstaBox](https://instabox.sh) cloud sandboxes.
+icon: box
+mode: "wide"
+---
+
+# InstaBox Sandbox Tools
+
+## Description
+
+The InstaBox sandbox tools give CrewAI agents access to isolated cloud sandboxes powered by [InstaBox](https://instabox.sh). Three tools share a common base class and lifecycle model so you can give an agent only the capabilities it needs:
+
+- **`InstaboxExecTool`** — execute shell commands inside a sandbox (`bash -lc`).
+- **`InstaboxPythonTool`** — execute Python source code safely via stdin (`python3 -`), with optional `argv` and `env`.
+- **`InstaboxFileTool`** — read, write, append, list, delete, create directories, inspect metadata, and check path existence, including binary content via base64.
+
+All three tools support ephemeral, persistent, and attach modes, and automatically wake paused or stopped sandboxes once via `ensure_running()` when needed.
+
+## Installation
+
+```shell
+uv add "crewai-tools[instabox]"
+# or
+pip install "crewai-tools[instabox]"
+```
+
+Set your API key:
+
+```shell
+export INSTABOX_API_KEY="ibk_..."
+```
+
+`INSTABOX_API_URL` is also respected if set (defaults to `https://api.instabox.sh`).
+
+## Sandbox Lifecycle
+
+All three tools inherit lifecycle controls from `InstaboxBaseTool`:
+
+| Mode | How to enable | Sandbox created | Sandbox deleted |
+|------|--------------|-----------------|-----------------|
+| **Ephemeral** (default) | `persistent=False` (default) | On every `_run` call | At the end of that same call |
+| **Persistent** | `persistent=True` | Lazily on first use | At process exit (via `atexit`), or manually via `tool.close()` |
+| **Attach** | `sandbox_id="<id>"` | Never — attaches to an existing sandbox by ID or name | Never — the tool will not delete a sandbox it did not create |
+
+Ephemeral mode is the safe default: nothing leaks if an agent finishes early. Use persistent mode when you want installed packages or files to carry across steps. If a persistent or attached sandbox auto-suspends while idle, the tools automatically call `ensure_running()` once and retry the operation.
+
+## Examples
+
+### One-shot Python execution (ephemeral)
+
+```python Code
+from crewai_tools import InstaboxPythonTool
+
+tool = InstaboxPythonTool()
+result = tool.run(code="print(sum(range(10)))")
+print(result)
+# {"exit_code": 0, "stdout": "45\n", "stderr": "", "timed_out": False, "truncated": False}
+```
+
+### Multi-step shell and filesystem session (persistent)
+
+```python Code
+from crewai_tools import InstaboxExecTool, InstaboxFileTool
+
+# Create the persistent sandbox via the first tool, then attach the second
+# tool to it so both share state (installed packages, files, environment).
+exec_tool = InstaboxExecTool(persistent=True)
+exec_tool.run(command="pip install httpx -q")
+file_tool = InstaboxFileTool(sandbox_id=exec_tool.active_sandbox_id)
+
+file_tool.run(
+    action="write",
+    path="/tmp/script.py",
+    content="import httpx; print(f'httpx loaded, version {httpx.__version__}')",
+)
+exec_tool.run(command="python3 /tmp/script.py")
+exec_tool.close()
+```
+
+<Note>
+By default, each tool with `persistent=True` lazily creates its **own** sandbox on first use. The pattern above shares a single sandbox across multiple tools by reading the first tool's `active_sandbox_id` after a `.run()` call and passing it to the others via `sandbox_id=...`. With `persistent=False` (the default), every `.run()` call gets a fresh sandbox that is deleted when that call finishes.
+</Note>
+
+### Attach to an existing sandbox
+
+```python Code
+from crewai_tools import InstaboxExecTool
+
+tool = InstaboxExecTool(sandbox_id="m_123456")
+result = tool.run(command="ls -la")
+```
+
+### Custom template, sizing, snapshot, or GPU
+
+```python Code
+from crewai_tools import InstaboxExecTool
+
+tool = InstaboxExecTool(
+    persistent=True,
+    template="universal",
+    vcpus=4,
+    mem_mib=8192,
+    persistent_disk_gib=40,
+    auto_suspend_after_seconds=900,
+    delete_after_seconds=3600,
+    metadata={"owner": "crewai-agent"},
+)
+```
+
+### Agent integration
+
+```python Code
+from crewai import Agent, Crew, Task
+from crewai_tools import InstaboxExecTool, InstaboxFileTool, InstaboxPythonTool
+
+exec_tool = InstaboxExecTool(persistent=True)
+python_tool = InstaboxPythonTool(persistent=True)
+file_tool = InstaboxFileTool(persistent=True)
+
+coder = Agent(
+    role="Sandbox Engineer",
+    goal="Write and run code in an isolated cloud environment",
+    backstory="An engineer who uses InstaBox sandboxes to safely execute code and manage files.",
+    tools=[exec_tool, python_tool, file_tool],
+    verbose=True,
+)
+
+task = Task(
+    description="Write a Python script that prints the first 10 Fibonacci numbers, save it to /tmp/fib.py, and run it.",
+    expected_output="The first 10 Fibonacci numbers printed to stdout.",
+    agent=coder,
+)
+
+crew = Crew(agents=[coder], tasks=[task])
+result = crew.kickoff()
+```
+
+## Parameters
+
+### Shared (`InstaboxBaseTool`)
+
+All three tools accept these parameters at initialization:
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `api_key` | `SecretStr \| None` | `$INSTABOX_API_KEY` | InstaBox API key. Falls back to the `INSTABOX_API_KEY` env var. Masked in `repr()`. |
+| `base_url` | `str \| None` | `$INSTABOX_API_URL` | InstaBox API base URL override (defaults to `https://api.instabox.sh`). |
+| `template` | `str \| None` | `None` | Optional InstaBox template ID (for example `"agent-browser"`, `"universal"`, `"minimal"`). Mutually exclusive with `snapshot_id`. |
+| `snapshot_id` | `str \| None` | `None` | Optional InstaBox snapshot ID to boot from. Mutually exclusive with `template`. |
+| `vcpus` | `int \| None` | `None` | Optional vCPU count for newly created sandboxes. |
+| `mem_mib` | `int \| None` | `None` | Optional memory in MiB for newly created sandboxes. |
+| `persistent_disk_gib` | `int \| None` | `None` | Optional persistent disk size in GiB for newly created sandboxes. |
+| `gpu` | `str \| None` | `None` | Optional GPU specification (for example `"l4"` or `"h100:2"`). |
+| `auto_suspend_after_seconds` | `int \| None` | `None` | Optional idle auto-suspend timeout in seconds (`0` disables auto-suspend where allowed). |
+| `delete_after_seconds` | `int \| None` | `None` | Optional TTL in seconds after which the sandbox is automatically deleted. |
+| `metadata` | `dict[str, str] \| None` | `None` | Metadata key-value pairs attached to newly created sandboxes. |
+| `persistent` | `bool` | `False` | Reuse one sandbox across all calls and delete it at process exit. |
+| `sandbox_id` | `str \| None` | `None` | Attach to an existing sandbox by ID or name (never deleted by the tool). |
+| `sandbox_timeout` | `float` | `120.0` | Timeout in seconds for sandbox create, `ensure_running`, and delete operations. |
+
+### `InstaboxExecTool`
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `command` | `str` | ✓ | Shell command to execute (`bash -lc`). |
+| `cwd` | `str \| None` | | Working directory inside the sandbox. |
+| `env` | `dict[str, str] \| None` | | Extra environment variables for this command. |
+| `timeout` | `int \| None` | | Maximum seconds to wait for the command (clamped to `1..600`; defaults to `60`). |
+
+### `InstaboxPythonTool`
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `code` | `str` | ✓ | Python source code to execute (passed over stdin to `python3 -`). |
+| `argv` | `list[str] \| None` | | Command-line arguments forwarded as `sys.argv[1:]`. |
+| `env` | `dict[str, str] \| None` | | Extra environment variables for this run. |
+| `timeout` | `int \| None` | | Maximum seconds to wait for execution (clamped to `1..600`; defaults to `60`). |
+
+### `InstaboxFileTool`
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `action` | `str` | ✓ | One of: `read`, `write`, `append`, `list`, `delete`, `mkdir`, `info`, `exists`. |
+| `path` | `str` | ✓ | Path inside the sandbox (absolute, or relative to HOME). |
+| `content` | `str \| None` | ✓ for `append` | Content to write or append. If omitted for `write`, an empty file is created. |
+| `binary` | `bool` | | If `True`, `content` is base64 on `write`/`append` and returned as base64 on `read`. |
+| `mode` | `str \| None` | | Optional octal permissions (for example `"0755"`) applied on `write` or `mkdir`. |
+
+<Tip>
+For files larger than a few KB, create the file first with `action="write"` and empty content, then send the body via multiple `action="append"` calls of ~4 KB each to stay within tool-call payload limits.
+</Tip>
+
+## Security Considerations
+
+These tools grant agents arbitrary shell, Python, and filesystem execution inside a remote sandbox. Keep prompt-injection risk in mind:
+
+- Prefer ephemeral mode (`persistent=False`) whenever the agent processes untrusted content so injected commands cannot persist across turns.
+- Avoid placing long-lived production secrets in persistent or attached sandboxes reachable from untrusted input. Use scoped credentials and set `delete_after_seconds` / `auto_suspend_after_seconds` appropriately.
+- Pass `INSTABOX_API_KEY` via environment variables rather than hardcoding it in source files.
