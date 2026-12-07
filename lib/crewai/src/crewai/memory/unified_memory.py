@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 import contextvars
 import copy
 from datetime import datetime
+import logging
 import threading
 import time
 from typing import TYPE_CHECKING, Annotated, Any, Literal
@@ -42,6 +44,9 @@ if TYPE_CHECKING:
     from crewai.rag.embeddings.providers.openai.embedding_callable import (
         OpenAIEmbeddingFunction,
     )
+
+
+_logger = logging.getLogger(__name__)
 
 
 def _passthrough(v: Any) -> Any:
@@ -160,6 +165,17 @@ class Memory(BaseModel):
             "Structural root scope prefix. When set, LLM-inferred or explicit scopes "
             "are nested under this root. For example, a crew with root_scope='/crew/research' "
             "will store memories at '/crew/research/<inferred_scope>'."
+        ),
+    )
+    memory_guard: Callable[[str], bool] | None = Field(
+        default=None,
+        description=(
+            "Optional write guard for memory content. When set, every "
+            "remember()/remember_many()/update() call passes the content "
+            "through the guard before any LLM analysis, embedding, or "
+            "persistence; content the guard rejects is not stored. The "
+            "guard receives the raw content string and returns True to "
+            "allow the write, False to block it."
         ),
     )
 
@@ -432,6 +448,24 @@ class Memory(BaseModel):
             if not item.dropped and item.result_record is not None
         ]
 
+    def _guard_allows(self, content: str) -> bool:
+        """Return True if the memory guard allows this content to be stored.
+
+        With no guard configured, everything is allowed. A guard that raises
+        is treated as a rejection: a validator that cannot decide must not let
+        content of unknown safety through to shared memory.
+        """
+        if self.memory_guard is None:
+            return True
+        try:
+            return bool(self.memory_guard(content))
+        except Exception:
+            _logger.warning(
+                "memory_guard raised while validating content; blocking the write",
+                exc_info=True,
+            )
+            return False
+
     def remember(
         self,
         content: str,
@@ -463,12 +497,17 @@ class Memory(BaseModel):
                 the instance-level root_scope for this call only.
 
         Returns:
-            The created MemoryRecord, or None if this memory is read-only.
+            The created MemoryRecord, or None if this memory is read-only or
+            the memory guard blocked the write.
 
         Raises:
             Exception: On save failure (events emitted).
         """
         if self.read_only:
+            return None
+
+        if not self._guard_allows(content):
+            _logger.warning("memory_guard blocked a remember() write")
             return None
 
         # Determine effective root_scope: per-call override takes precedence
@@ -562,8 +601,21 @@ class Memory(BaseModel):
 
         Returns:
             Empty list (records are not available until the background save completes).
+            Content the memory guard blocks is filtered out before anything is
+            submitted, so a fully-blocked batch submits no save at all.
         """
         if not contents or self.read_only:
+            return []
+
+        allowed = [c for c in contents if self._guard_allows(c)]
+        blocked = len(contents) - len(allowed)
+        if blocked:
+            _logger.warning(
+                "memory_guard blocked %d of %d remember_many() writes",
+                blocked,
+                len(contents),
+            )
+        if not allowed:
             return []
 
         # Determine effective root_scope: per-call override takes precedence
@@ -571,7 +623,7 @@ class Memory(BaseModel):
 
         self._submit_save(
             self._background_encode_batch,
-            contents,
+            allowed,
             scope,
             categories,
             metadata,
@@ -880,7 +932,7 @@ class Memory(BaseModel):
 
         Returns:
             The updated MemoryRecord, or the unchanged record when ``read_only``
-            is set.
+            is set or the memory guard blocked the new content.
 
         Raises:
             ValueError: If the record is not found.
@@ -889,6 +941,9 @@ class Memory(BaseModel):
         if existing is None:
             raise ValueError(f"Record not found: {record_id}")
         if self.read_only:
+            return existing
+        if content is not None and not self._guard_allows(content):
+            _logger.warning("memory_guard blocked an update() write")
             return existing
         now = datetime.utcnow()
         updates: dict[str, Any] = {"last_accessed": now}
