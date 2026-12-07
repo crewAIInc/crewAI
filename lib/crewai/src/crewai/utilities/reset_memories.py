@@ -129,23 +129,21 @@ def reset_memories_command(
 
         reset_failed = False
 
-        for flow in flows:
-            if not (all or memory):
-                continue
+        if all or memory:
+            for flow in flows:
+                flow_name = flow.name or flow.__class__.__name__
+                status = _reset_flow_memory(flow)
 
-            flow_name = flow.name or flow.__class__.__name__
-            status = _reset_flow_memory(flow)
+                if status is _ResetStatus.FAILED:
+                    reset_failed = True
+                    continue
 
-            if status is _ResetStatus.FAILED:
-                reset_failed = True
-                continue
-
-            if all:
-                click.echo(
-                    f"[Flow ({flow_name})] Reset memories command has been completed."
-                )
-            elif memory:
-                click.echo(f"[Flow ({flow_name})] Memory has been reset.")
+                if all:
+                    click.echo(
+                        f"[Flow ({flow_name})] Reset memories command has been completed."
+                    )
+                else:
+                    click.echo(f"[Flow ({flow_name})] Memory has been reset.")
 
         if reset_failed:
             raise SystemExit(1)
