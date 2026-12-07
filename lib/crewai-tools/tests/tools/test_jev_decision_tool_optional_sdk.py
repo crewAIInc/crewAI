@@ -53,7 +53,10 @@ def test_tool_is_exported_and_described_for_tool_specs() -> None:
     assert spec["package_dependencies"] == ["typesafe-sdk"]
     (env_var,) = spec["env_vars"]
     assert (env_var["name"], env_var["required"]) == ("TYPESAFE_API_KEY", True)
-    assert spec["run_params_schema"]["required"] == ["state", "question", "choices"]
+    params = spec["run_params_schema"]
+    # choices (Choice) and levels (Score) are alternatives, so neither is required.
+    assert params["required"] == ["state", "question"]
+    assert {"choices", "levels"} <= set(params["properties"])
 
 
 def test_function_calling_schema_has_no_untyped_array_items() -> None:
@@ -63,3 +66,14 @@ def test_function_calling_schema_has_no_untyped_array_items() -> None:
     assert '"items": {}' not in json.dumps(
         sanitize_tool_params_for_openai_strict(schema)
     )
+
+
+def test_strict_function_calling_schema_offers_both_question_types() -> None:
+    schema = JevDecisionTool.model_fields["args_schema"].default.model_json_schema()
+    strict = sanitize_tool_params_for_openai_strict(schema)
+
+    # Strict mode requires every property, so the agent passes null for the one
+    # question type it is not asking.
+    assert set(strict["required"]) == {"state", "question", "choices", "levels"}
+    assert {"type": "null"} in strict["properties"]["choices"]["anyOf"]
+    assert {"type": "null"} in strict["properties"]["levels"]["anyOf"]
