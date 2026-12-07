@@ -1687,6 +1687,26 @@ def test_agent_execute_task_with_ollama():
     assert "AI" in result or "artificial intelligence" in result.lower()
 
 
+def test_set_knowledge_does_not_duplicate_chunks() -> None:
+    source = StringKnowledgeSource(content="hello world")
+    agent = Agent(
+        role="researcher",
+        goal="find facts",
+        backstory="reads documents",
+        knowledge_sources=[source],
+    )
+
+    with patch(
+        "crewai.knowledge.storage.knowledge_storage.KnowledgeStorage.save",
+        return_value=None,
+    ):
+        agent.set_knowledge()
+        agent.set_knowledge()
+        agent.set_knowledge()
+
+    assert source.chunks == ["hello world"]
+
+
 @pytest.mark.vcr()
 def test_agent_with_knowledge_sources():
     content = "Brandon's favorite color is red and he likes Mexican food."
