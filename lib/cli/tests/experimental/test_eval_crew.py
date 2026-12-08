@@ -4475,27 +4475,34 @@ def test_with_no_traced_run_and_no_terminal_tracing_is_turned_on_and_said(
 # ── after the report: the trace, and where to go next ───────────────────────
 
 
-@pytest.mark.parametrize("wrote_criteria", [True, False])
+@pytest.mark.parametrize("criteria", ["written now", "there already", "none"])
 def test_after_the_report_it_prints_the_trace_and_where_to_go_next(
-    project, monkeypatch, capsys, wrote_criteria
+    project, monkeypatch, capsys, criteria
 ):
+    """The eval.jsonc sentence is said once: not right after the line that
+    says the file was just written."""
     directory, _ = project
     record_last_run(directory, trace_url="https://amp.test/traces/run-1")
-    criteria = '{"criteria": ["say what good means"]}' if wrote_criteria else None
-    install(monkeypatch, FakeAMP(statuses=[done(eval_config=criteria)]))
+    if criteria == "there already":
+        (directory / "eval.jsonc").write_text("{}")
+    sent = '{"criteria": ["say what good means"]}' if criteria != "none" else None
+    install(monkeypatch, FakeAMP(statuses=[done(eval_config=sent)]))
 
     eval_module.eval_crew()
 
-    lines = capsys.readouterr().out.splitlines()
+    out = capsys.readouterr().out
+    lines = out.splitlines()
     report = lines.index(f"Full report: {URL}")
     assert lines[report + 1] == "Trace: https://amp.test/traces/run-1"
     assert lines[-1] == (
         "Deploy your code with `crewai deploy` for continuous monitoring. Edit your eval "
         "criteria through the generated eval.jsonc file."
-        if wrote_criteria
+        if criteria == "there already"
         else "Deploy your code with `crewai deploy` for continuous monitoring."
     )
-    assert (directory / "eval.jsonc").exists() is wrote_criteria
+    assert lines[-2].startswith("Wrote eval.jsonc") is (criteria == "written now")
+    assert out.count("eval.jsonc") == (0 if criteria == "none" else 1)
+    assert (directory / "eval.jsonc").exists() is (criteria != "none")
 
 
 @pytest.mark.parametrize(
@@ -4609,6 +4616,27 @@ def test_after_the_run_app_closes_the_trace_and_where_to_go_next_are_printed(
     assert ("crewai eval" in out) is (state == "done" and gate == "failed")
     if after:
         assert out.rstrip().endswith(after)
+
+
+def test_after_the_run_app_wrote_the_criteria_they_are_mentioned_once(project, monkeypatch):
+    from crewai_cli.crew_run_tui import CrewRunApp
+
+    directory, _ = project
+    (directory / "eval.jsonc").write_text("{}")
+    app = CrewRunApp()
+    app._evaluation = {
+        "state": "done",
+        "url": URL,
+        "verdict": {"gate": "passed"},
+        "wrote_config": "eval.jsonc",
+    }
+    console = Console(file=io.StringIO(), width=240)
+
+    run_crew_module._print_evaluation_line(app, console, "cyan")
+
+    out = console.file.getvalue()
+    assert out.count("eval.jsonc") == 1  # "Wrote eval.jsonc — …"
+    assert out.rstrip().endswith(eval_module.DEPLOY_NEXT)
 
 
 @pytest.mark.parametrize(

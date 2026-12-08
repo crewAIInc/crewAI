@@ -541,8 +541,9 @@ def eval_crew(
     _print_verdict(finished, url, trace_url=_trace_url(record, execution_id))
     _print_brief(finished)
     save_evaluation(client, finished)
-    _say_where_the_criteria_live(write_eval_config(finished))
-    _say_what_next(finished, url)
+    wrote = write_eval_config(finished)
+    _say_where_the_criteria_live(wrote)
+    _say_what_next(finished, url, wrote_criteria=wrote is not None)
     # The exit code is what a CI job reads, so it is the gate's: 0 only for a
     # run that PASSED. A failed gate, one without a verdict, and an evaluation
     # that stopped are all 1 — a pipeline that carried on past any of them would
@@ -756,11 +757,12 @@ def _trace_url(record: dict[str, Any], execution_id: str) -> str | None:
     return _report_url(record.get("trace_url"))
 
 
-def what_next(gate: Any) -> str | None:
+def what_next(gate: Any, *, wrote_criteria: bool = False) -> str | None:
     """Where to go from a run graded with GATE, the verdict's goal gate.
 
     PASSED: deploy it, and edit what it was graded on — the latter only once
-    the project has the criteria file to edit. FAILED: fix it and evaluate
+    the project has the criteria file to edit, and not when this evaluation
+    just WROTE it (the line before says so already). FAILED: fix it and evaluate
     again, never deploy — a coding agent reads the last line as its next step.
     A gate that settled nothing (inconclusive, or none) points nowhere.
     """
@@ -769,17 +771,22 @@ def what_next(gate: Any) -> str | None:
         return FIX_THEN_EVALUATE_NEXT
     if word != "passed":
         return None
-    if (Path.cwd() / EVAL_CONFIG_FILE).is_file():
+    if not wrote_criteria and (Path.cwd() / EVAL_CONFIG_FILE).is_file():
         return f"{DEPLOY_NEXT} {EDIT_CRITERIA_NEXT}"
     return DEPLOY_NEXT
 
 
-def _say_what_next(finished: dict[str, Any], url: str | None) -> None:
+def _say_what_next(
+    finished: dict[str, Any], url: str | None, *, wrote_criteria: bool = False
+) -> None:
     """After a report, the line that says what to do with it."""
     if finished.get("status") != "done" or not url:
         return
     verdict = finished.get("verdict")
-    line = what_next(verdict.get("gate") if isinstance(verdict, dict) else None)
+    line = what_next(
+        verdict.get("gate") if isinstance(verdict, dict) else None,
+        wrote_criteria=wrote_criteria,
+    )
     if line:
         console.print(Text(line), style="bold")
 

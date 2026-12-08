@@ -1154,7 +1154,9 @@ def _print_evaluation_line(app: CrewRunApp, console: Any, teal: str) -> None:
 
     # Deploy only a run whose goal gate passed; a failed one is fixed first.
     after = (
-        what_next((evaluation.get("verdict") or {}).get("gate"))
+        what_next(
+            (evaluation.get("verdict") or {}).get("gate"), wrote_criteria=bool(wrote)
+        )
         if state == "done"
         else None
     )
