@@ -1,9 +1,9 @@
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import pytest
 from crewai.memory.types import MemoryRecord
 from crewai.memory.unified_memory import Memory
-import pytest
 
 
 @pytest.mark.parametrize(

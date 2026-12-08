@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 from typing import TYPE_CHECKING, Any
 
 import click
@@ -20,6 +21,7 @@ from crewai_cli.config import Settings
 from crewai_cli.input_prompt import is_interactive
 from crewai_cli.user_data import (
     _load_user_data,
+    has_user_declined_tracing,
     is_tracing_enabled,
     update_user_data,
 )
@@ -712,7 +714,14 @@ def install(context: click.Context) -> None:
     """Install the Crew."""
     from crewai_cli.install_crew import install_crew
 
-    install_crew(context.args)
+    try:
+        install_crew(context.args, raise_on_error=True)
+    except subprocess.CalledProcessError as e:
+        # Reporting the failure is not enough: CI and scripts key off the exit
+        # status, and `uv sync` already printed the underlying error.
+        raise SystemExit(e.returncode) from e
+    except Exception as e:
+        raise SystemExit(1) from e
 
 
 @crewai.command()
@@ -921,6 +930,9 @@ def login() -> None:
 )
 def logout(reset: bool) -> None:
     """Logout from CrewAI AMP."""
+    from crewai_core.auth.placeholder import forget_placeholder
+
+    forget_placeholder()
     settings = Settings()
     if reset:
         settings.reset()
@@ -956,8 +968,13 @@ def deploy_create(yes: bool, skip_validate: bool, force_zip: bool) -> None:
     # is a no-op without a pyproject.toml and refuses to create [tool.crewai], so it
     # never rewrites an unrelated directory. Never called from the SDK during kickoff.
     get_or_create_project_id()
-    deploy_cmd = DeployCommand()
-    deploy_cmd.create_crew(yes, skip_validate=skip_validate, force_zip=force_zip)
+    from crewai_cli.command import retry_once_on_placeholder_rejection
+
+    retry_once_on_placeholder_rejection(
+        lambda: DeployCommand().create_crew(
+            yes, skip_validate=skip_validate, force_zip=force_zip
+        )
+    )
 
 
 @deploy.command(name="list")
@@ -990,8 +1007,13 @@ def deploy_push(uuid: str | None, skip_validate: bool, force: bool) -> None:
     # is a no-op without a pyproject.toml and refuses to create [tool.crewai], so it
     # never rewrites an unrelated directory. Never called from the SDK during kickoff.
     get_or_create_project_id()
-    deploy_cmd = DeployCommand()
-    deploy_cmd.deploy(uuid=uuid, skip_validate=skip_validate, force=force)
+    from crewai_cli.command import retry_once_on_placeholder_rejection
+
+    retry_once_on_placeholder_rejection(
+        lambda: DeployCommand().deploy(
+            uuid=uuid, skip_validate=skip_validate, force=force
+        )
+    )
 
 
 @deploy.command(name="validate")
@@ -1033,7 +1055,33 @@ def deploy_remove(uuid: str | None) -> None:
 
 @crewai.group()
 def tool() -> None:
-    """Tool Repository related commands."""
+    """Add tools to an agent project and manage Tool Repository tools."""
+
+
+@tool.command(name="add")
+@click.argument("tools", nargs=-1)
+def tool_add(tools: tuple[str, ...]) -> None:
+    """Add tools to the standalone agent project in the current directory.
+
+    Pass references such as SerperDevTool, platform:gmail, or custom:my_tool,
+    or omit them to pick from the same list as `crewai create`. CrewAI
+    Platform applications are validated on AMP before they are added.
+    """
+    from crewai_cli.agent_tools import add_tools
+
+    add_tools(Path.cwd(), list(tools))
+
+
+@tool.command(name="setup")
+def tool_setup() -> None:
+    """Connect the agent definition's CrewAI Platform applications.
+
+    Reads the platform tools listed in the agent definition, validates them on
+    AMP, and saves the Enterprise Action Auth Token to .env.
+    """
+    from crewai_cli.agent_tools import setup_tools
+
+    setup_tools(Path.cwd())
 
 
 @tool.command(name="create")
@@ -1427,7 +1475,14 @@ def traces_enable() -> None:
 
     console = Console()
 
-    update_user_data({"trace_consent": True, "first_execution_done": True})
+    update_user_data(
+        {
+            "trace_consent": True,
+            "first_execution_done": True,
+            "trace_consent_asked": True,
+            "trace_consent_asked_at": time.time(),
+        }
+    )
 
     panel = Panel(
         "✅ Trace collection enabled.\n\n"
@@ -1448,7 +1503,14 @@ def traces_disable() -> None:
 
     console = Console()
 
-    update_user_data({"trace_consent": False, "first_execution_done": True})
+    update_user_data(
+        {
+            "trace_consent": False,
+            "first_execution_done": True,
+            "trace_consent_asked": True,
+            "trace_consent_asked_at": time.time(),
+        }
+    )
 
     panel = Panel(
         "❌ Trace collection disabled.\n\n"
@@ -1484,7 +1546,7 @@ def traces_status() -> None:
     trace_consent = user_data.get("trace_consent")
     if trace_consent is True:
         consent_status = "✅ Enabled (user consented)"
-    elif trace_consent is False:
+    elif has_user_declined_tracing():
         consent_status = "❌ Disabled (user declined)"
     else:
         consent_status = "⚪ Not set (first-time user)"
@@ -1579,7 +1641,10 @@ def checkpoint_diff(ctx: click.Context, id1: str, id2: str) -> None:
 
 @checkpoint.command("prune")
 @click.option(
-    "--keep", type=int, default=None, help="Keep the N most recent checkpoints."
+    "--keep",
+    type=click.IntRange(min=0),
+    default=None,
+    help="Keep the N most recent checkpoints.",
 )
 @click.option(
     "--older-than",

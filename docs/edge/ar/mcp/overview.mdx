@@ -364,6 +364,7 @@ mcps=[
 - **`url`** (مطلوب): عنوان URL الخادم (مثل `"https://api.example.com/mcp"`)
 - **`headers`** (اختياري): قاموس رؤوس HTTP للمصادقة أو أغراض أخرى
 - **`streamable`** (اختياري): ما إذا كان يجب استخدام نقل HTTP القابل للبث (الافتراضي: `True`)
+- **`auth`** (اختياري): كائن `httpx.Auth` يُشغَّل مع كل طلب HTTP إلى الخادم. راجع [المصادقة لكل طلب](#المصادقة-لكل-طلب)
 - **`tool_filter`** (اختياري): دالة تصفية الأدوات لتصفية الأدوات المتاحة
 - **`cache_tools_list`** (اختياري): ما إذا كان يجب تخزين قائمة الأدوات مؤقتاً (الافتراضي: `False`)
 
@@ -383,6 +384,41 @@ mcps=[
   - تصفية ثابتة: تُنشأ باستخدام `create_static_tool_filter()` لقوائم السماح/الحظر
   - تصفية ديناميكية: تُنشأ باستخدام `create_dynamic_tool_filter()` للتصفية الواعية بالسياق
 - **`cache_tools_list`**: عند `True`، تخزن قائمة الأدوات مؤقتاً بعد أول اكتشاف لتحسين الأداء في الاتصالات اللاحقة
+
+### المصادقة لكل طلب
+
+قيم `headers` ثابتة. عندما يحتاج كل طلب إلى بيانات اعتماد خاصة به، مثل رمز قصير العمر للمستخدم في المحادثة، أعطِ `MCPServerHTTP` قيمة `auth`: كائن [`httpx.Auth`](https://www.python-httpx.org/advanced/authentication/) قياسي. يُشغَّل مرة واحدة مع كل طلب HTTP إلى الخادم، لطلب قائمة الأدوات ولكل استدعاء أداة. في [Agent محادثي له حالة](/edge/ar/guides/agents/standalone-agent-projects#حالة-الوكيل)، يمكنه قراءة حالة المحادثة باستخدام `current_state()`:
+
+```python
+# mcp_auth.py
+import os, time
+import httpx, jwt
+from crewai.tools import current_state
+
+class Signer(httpx.Auth):
+    def auth_flow(self, request):
+        user = current_state()
+        if not user.user_id:
+            raise PermissionError("No user in this conversation's state")
+        claims = {"sub": user.user_id, "groups": user.groups, "exp": int(time.time()) + 60}
+        token = jwt.encode(claims, os.environ["SYSTEMS_MCP_SECRET"], algorithm="HS256")
+        request.headers["Authorization"] = f"Bearer {token}"
+        yield request
+
+systems = Signer()
+```
+
+مرّره بالشكل `MCPServerHTTP(url="https://systems.example/mcp", auth=systems)`. في تعريف Agent بصيغة JSON، تكون `auth` مرجع Python إلى الكائن:
+
+```json
+"mcps": [{"url": "https://systems.example/mcp", "auth": {"python": "mcp_auth.systems"}}]
+```
+
+- الحالة ليست مكاناً للأسرار: فهي تُحفظ وتُتتبَّع وتُعاد إلى المستدعين. يبقى سر التوقيع في متغير بيئة، ولا تحمل الحالة إلا هوية المستخدم.
+- الحقول التي يقرؤها الموقِّع، مثل هوية المستخدم ومجموعاته، يجب أن تكون حقولاً مخفية أو للقراءة فقط يضبطها خادمك: `Agent(..., agent_hidden_state=["user_id", "groups"])`. وإلا فقد يقنع المستخدم الـ Agent بإعادة كتابتها، فيتلقى الخادم رمزاً لمستخدم آخر أو بمجموعات إضافية.
+- ارفض التوقيع عندما يكون المستخدم غائباً، كما يفعل المثال، بدلاً من التوقيع لمستخدم افتراضي: عندها يفشل الدور الذي لا تحمل حالته مستخدماً بدلاً من أن يصل إلى الخادم بصلاحيات شخص آخر.
+- الخادم الذي له `auth` لا يستخدم أبداً التخزين المؤقت لقائمة الأدوات، حتى مع `cache_tools_list=True`. فهذا التخزين المؤقت مفتاحه عنوان URL الخادم وحده، فسيقدّم قائمة أدوات مستخدم إلى المستخدم التالي.
+- تُستبعد `auth` عند تسلسل الإعداد أو الـ Agent الخاص به، فلا تُكتب أبداً في تفريغ أو نقطة حفظ. وهي متاحة في `MCPServerHTTP` فقط، وليس في خوادم SSE أو stdio.
 
 ## الميزات الرئيسية
 

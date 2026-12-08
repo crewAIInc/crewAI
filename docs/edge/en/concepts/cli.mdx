@@ -87,6 +87,16 @@ crewai create agent python_support --format python
 
 Standalone Agent projects default to `agent.json`. Use `--format yaml` for configuration in YAML, or `--format python` for an exported Python Agent. This experimental project/loading contract may change and requires matching preview CLI/SDK builds. See [Standalone Agent Projects](/edge/en/guides/agents/standalone-agent-projects) for setup, tools, runtime inputs, and deployment limits.
 
+In a terminal, JSON and YAML agents open the same tool picker as `crewai create crew`. Add tools to an existing agent project later with `crewai tool add`:
+
+```shell Terminal
+crewai tool add                                  # pick from the list
+crewai tool add SerperDevTool platform:gmail     # or name them
+crewai tool setup                                # connect the definition's CrewAI Platform apps
+```
+
+`crewai tool add` appends to the definition's `tools` list. CrewAI Platform applications are checked on AMP first, and the Enterprise Action Auth Token is saved to `.env`. `crewai tool setup` repeats that check for the apps already in the definition, for example after cloning the project.
+
 #### Tool
 
 Scaffold a custom tool repository:
@@ -324,6 +334,8 @@ Deploy the crew or flow to [CrewAI AMP](https://app.crewai.com).
   crewai login
   ```
 
+  Without a login, a coding agent or a person at a terminal running `crewai deploy` or `crewai eval --models` gets a temporary CrewAI account instead of a login prompt. The CLI prints when it expires (7 days after it was created, together with its deployment) and a claim link: sign up there to keep the account and what it deployed. `crewai login` replaces the temporary account with your own; it does not move its deployment. CI, with neither, still needs `crewai login`.
+
 - **Create a deployment**: Once you are authenticated, you can create a deployment for your crew or flow from the root of your localproject.
   ```shell Terminal
   crewai deploy create
@@ -447,6 +459,9 @@ Notes:
 
 - The OAuth2 provider and domain are configured via `crewai config` (defaults use `login.crewai.com`)
 - After successful login, the CLI also attempts to authenticate to the Tool Repository automatically
+- With the default provider you stay logged in: when the access token expires, the CLI renews it with a refresh token saved, encrypted, next to it. If the renewal is refused, run `crewai login` again
+- A login lasts 72 hours from its last use, and each use extends it by another 72 hours. 30 days after `crewai login` it ends however often you use it, and you log in again
+- `crewai logout` removes the saved login from this machine only. It does not end the session on the login provider, and the CLI enforces the 72-hour and 30-day limits itself, so a copy of the saved login used elsewhere stays valid until its refresh token expires
 - If you reset your configuration, run `crewai login` again to re-authenticate
 
 ### 12. API Keys
@@ -640,7 +655,7 @@ Trace collection is controlled by checking three settings in priority order:
    ```
    - Checked only if `tracing` is not set in code and `CREWAI_TRACING_ENABLED` is not set to `true`
    - Running `crewai traces enable` is sufficient to enable tracing by itself
-   - The first-run prompt (`Would you like to view your execution traces?`) also updates this preference
+   - Answering the first-run prompt (`See this run step by step?`) in a terminal also updates this preference
 
 <Note>
 **To enable tracing**, use any one of these methods:
