@@ -4951,6 +4951,44 @@ def test_crew_kickoff_for_each_works_with_manager_agent_copy():
     assert crew_copy.manager_agent.goal == crew.manager_agent.goal
 
 
+def test_crew_copy_isolates_manager_llm_mutable_state():
+    """Test that Crew.copy() gives the copy its own manager_llm mutable state.
+
+    Regression test for #10050: copy.copy() on the manager LLM used to share
+    additional_params and _token_usage with the original, so mutating the
+    copy leaked back (and kickoff_for_each double-counted token usage).
+    """
+    manager = LLM(model="gpt-4o-mini")
+    manager.additional_params["bucket"] = []
+    manager._token_usage["total_tokens"] = 10
+
+    worker = Agent(
+        role="worker", goal="work", backstory="works", llm=LLM(model="gpt-4o-mini")
+    )
+    task = Task(description="Do the work.", expected_output="Done.", agent=worker)
+    crew = Crew(
+        agents=[worker],
+        tasks=[task],
+        process=Process.hierarchical,
+        manager_llm=manager,
+    )
+
+    copied = crew.copy()
+
+    assert copied.manager_llm is not crew.manager_llm
+    assert copied.manager_llm.additional_params is not manager.additional_params
+    assert copied.manager_llm._token_usage is not manager._token_usage
+    assert copied.manager_llm._token_usage["total_tokens"] == 0
+
+    copied.manager_llm.additional_params["bucket"].append(1)
+    copied.manager_llm._token_usage["total_tokens"] += 5
+
+    assert manager.additional_params["bucket"] == []
+    assert manager._token_usage["total_tokens"] == 10
+    assert copied.manager_llm.additional_params["bucket"] == [1]
+    assert copied.manager_llm._token_usage["total_tokens"] == 5
+
+
 def test_crew_copy_with_memory():
     """Test that copying a crew with memory enabled does not raise and shares the same memory instance."""
     agent = Agent(role="Test Agent", goal="Test Goal", backstory="Test Backstory")
