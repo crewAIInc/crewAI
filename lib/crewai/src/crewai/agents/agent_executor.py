@@ -267,6 +267,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
     _deferred_file_reader: Any = PrivateAttr(default=None)
     _deferred_file_reader_added_by_executor: bool = PrivateAttr(default=False)
     _deferred_file_aliases: list[str] = PrivateAttr(default_factory=list)
+    # Deferred artifacts holding a keep_across_turns=False tool's result. Kept
+    # past cleanup so the kickoff output can withhold reads of them.
+    _withheld_artifact_aliases: set[str] = PrivateAttr(default_factory=set)
 
     @model_validator(mode="after")
     def _setup_executor(self) -> Self:
@@ -357,6 +360,8 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         self._deferred_file_reader = reader
         reader.allow_file(str(artifact.file_path), artifact.relative_path.as_posix())
         self._deferred_file_aliases.append(artifact.relative_path.as_posix())
+        if not getattr(original_tool, "keep_across_turns", True):
+            self._withheld_artifact_aliases.add(artifact.relative_path.as_posix())
         reader_name = next(
             name for name, tool in self._tool_name_mapping.items() if tool is reader
         )

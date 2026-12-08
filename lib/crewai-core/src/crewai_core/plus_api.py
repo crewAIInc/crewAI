@@ -264,6 +264,7 @@ class PlusAPI:
     TRACING_RESOURCE: Final = "/crewai_plus/api/v1/tracing"
     EPHEMERAL_TRACING_RESOURCE: Final = "/crewai_plus/api/v1/tracing/ephemeral"
     INTEGRATIONS_RESOURCE: Final = "/crewai_plus/api/v1/integrations"
+    PLACEHOLDER_ACCOUNTS_RESOURCE: Final = "/crewai_plus/api/v1/placeholder_accounts"
 
     def __init__(
         self,
@@ -295,7 +296,7 @@ class PlusAPI:
 
     @staticmethod
     def _http_client(verify: bool = True) -> httpx.Client:
-        """A client that reaches AMP through the machine's proxy and CA, not a project's .env."""
+        """A client that reaches AMP, or the login provider, through the machine's proxy and CA, not a project's .env."""
         return httpx.Client(**_machine_transport(verify))
 
     def _make_request(
@@ -583,6 +584,22 @@ class PlusAPI:
 
     def get_organizations(self) -> httpx.Response:
         return self._make_request("GET", self.ORGANIZATIONS_RESOURCE)
+
+    def create_placeholder_account(
+        self, *, source: str, coding_agent: str
+    ) -> httpx.Response:
+        """Ask AMP for a temporary account; the request carries no credential.
+
+        SOURCE is what needs it (`deploy`, `eval` or `trace`) and CODING_AGENT
+        the assistant `detect_coding_agent()` names; both are counted by AMP
+        and change nothing about the account.
+        """
+        return self._make_request(
+            "POST",
+            self.PLACEHOLDER_ACCOUNTS_RESOURCE,
+            json={"source": source, "coding_agent": coding_agent},
+            timeout=15,
+        )
 
     def get_integration_token(self) -> str:
         """Return the Enterprise Action Auth Token for the active organization."""

@@ -4,7 +4,6 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import pytest
-
 from crewai.memory.analyze import ConsolidationAction, ConsolidationPlan
 from crewai.memory.encoding_flow import EncodingFlow, ItemState
 from crewai.memory.storage.lancedb_storage import LanceDBStorage

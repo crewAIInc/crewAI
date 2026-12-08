@@ -6,7 +6,6 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-
 from crewai.memory.memory_scope import MemorySlice
 from crewai.memory.unified_memory import Memory
 
