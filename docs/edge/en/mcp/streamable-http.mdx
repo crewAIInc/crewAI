@@ -126,6 +126,61 @@ finally:
         print("Streamable HTTP MCP server adapter was not connected. No stop needed or start failed.")
 ```
 
+## Example: Floo
+
+[Floo](https://getfloo.com/docs/guides/mcp) is a hosted MCP server that lets agents build and run production web apps: hosting, Postgres, auth, scheduled jobs, and storage, managed through MCP. It is a remote Streamable HTTP server, so it connects with the managed pattern above, plus an `Authorization` header carrying your Floo API key.
+
+Set your key in the environment before running:
+
+```shell
+export FLOO_KEY="your_floo_api_key"
+```
+
+```python
+import os
+
+from crewai import Agent, Task, Crew, Process
+from crewai_tools import MCPServerAdapter
+
+server_params = {
+    "url": "https://api.getfloo.com/mcp",
+    "transport": "streamable-http",
+    "headers": {"Authorization": f"Bearer {os.environ['FLOO_KEY']}"}
+}
+
+try:
+    with MCPServerAdapter(server_params) as tools:
+        print(f"Available tools from floo MCP server: {[tool.name for tool in tools]}")
+
+        deploy_agent = Agent(
+            role="App Deployer",
+            goal="Ship and manage production web apps on floo using its MCP tools.",
+            backstory="An AI agent that deploys applications and checks on their status in production.",
+            tools=tools,
+            verbose=True,
+        )
+
+        deploy_task = Task(
+            description="List the apps on floo and report the status of the most recent deploy for each one.",
+            expected_output="A summary of the floo apps and their latest deploy status.",
+            agent=deploy_agent,
+        )
+
+        deploy_crew = Crew(
+            agents=[deploy_agent],
+            tasks=[deploy_task],
+            verbose=True,
+            process=Process.sequential
+        )
+
+        result = deploy_crew.kickoff()
+        print("\nCrew Task Result (floo):\n", result)
+
+except Exception as e:
+    print(f"Error connecting to or using the floo MCP server: {e}")
+    print("Ensure FLOO_KEY is set and the floo MCP server is accessible at the specified URL.")
+```
+
 ## Security Considerations
 
 When using Streamable HTTP transport, general web security best practices are paramount:
