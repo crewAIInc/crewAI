@@ -1598,7 +1598,7 @@ def test_the_cli_command_maps_to_the_implementation(monkeypatch):
     ]
     help_text = " ".join(runner.invoke(eval_command, ["--help"]).output.split())
     assert "Evaluate this crew through CrewAI AMP" in help_text
-    assert "When there is none, it asks you to run your crew with `crewai run` first" in help_text
+    assert "When there is none, it asks you to run your crew or flow with `crewai run` first" in help_text
     assert "it runs the crew again and grades that run" in help_text
     assert "when the goal gate passed, `crewai deploy` for continuous monitoring" in help_text
     assert "--no-open Print the report link without opening a browser" in help_text
@@ -4304,7 +4304,7 @@ def test_a_project_that_turned_tracing_off_is_asked_first_at_a_terminal(
 @pytest.mark.parametrize(
     ("traced_before", "then"),
     [
-        (False, "run your crew with `crewai run`, then run `crewai eval`."),
+        (False, "run your crew or flow with `crewai run`, then run `crewai eval`."),
         (True, "then run `crewai eval` again."),
     ],
 )
@@ -4362,7 +4362,7 @@ def test_with_no_traced_run_it_asks_for_crewai_run_and_runs_nothing(
     assert exited.value.code == 1
     out = capsys.readouterr().out
     assert out == (
-        "Before using Evals, run your crew with `crewai run`. This generates the "
+        "Before using Evals, run your crew or flow with `crewai run`. This generates the "
         "traces your evals will run against.\n"
     )
     assert amp.calls == [] and consent_screen.asked == []

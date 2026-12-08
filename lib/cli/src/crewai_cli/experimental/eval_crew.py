@@ -292,8 +292,8 @@ TRACING_IS_ON = "Tracing is on for this project — its runs are traced to CrewA
 # and first makes sure that `crewai run` traces it: a run without tracing leaves
 # no record, and the two commands would send the person back and forth.
 TRACED_RUN_FIRST = (
-    "Before using Evals, run your crew with `crewai run`. This generates the "
-    "traces your evals will run against."
+    "Before using Evals, run your crew or flow with `crewai run`. This generates "
+    "the traces your evals will run against."
 )
 TRACE_THE_NEXT_RUN_QUESTION = (
     "Turn tracing on for this project? Its runs' traces are sent to CrewAI AMP."
@@ -304,7 +304,7 @@ TRACING_OFF_BEFORE_A_RUN = (
 )
 TRACING_OFF_BEFORE_A_RUN_UNATTENDED = (
     f"{TRACING_OFF_BEFORE_A_RUN} Set {TRACING_ENV_VAR}=true in the project's .env "
-    "to turn it on, run your crew with `crewai run`, then run `crewai eval`."
+    "to turn it on, run your crew or flow with `crewai run`, then run `crewai eval`."
 )
 UNTRACED_RUNS_STAY_UNTRACED = (
     "Tracing stays off for this project, so `crewai run` leaves no run to evaluate."

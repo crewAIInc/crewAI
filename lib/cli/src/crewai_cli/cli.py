@@ -829,8 +829,8 @@ def eval_command(
     deployment (--models).
 
     It grades the project's last traced run. When there is none, it asks you to
-    run your crew with `crewai run` first, and turns tracing on for the project
-    so that run is traced. When the project changed since its last traced run,
+    run your crew or flow with `crewai run` first, and turns tracing on for the
+    project so that run is traced. When the project changed since its last traced run,
     it runs the crew again and grades that run: the run is traced and its trace
     sent to CrewAI AMP, which grades it. The first time tracing is turned on for
     the project, a person at a terminal is asked first; with no terminal (a
