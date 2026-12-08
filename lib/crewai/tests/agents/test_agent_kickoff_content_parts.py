@@ -116,6 +116,7 @@ def test_memory_recall_and_save_get_text_not_a_repr() -> None:
     """Both memory paths flattened the same way and stored the repr."""
     llm = _Recorder()
     memory = MagicMock()
+    memory.read_only = False
     memory.recall.return_value = []
     memory.extract_memories.return_value = ["m"]
 
