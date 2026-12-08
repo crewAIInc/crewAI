@@ -209,7 +209,7 @@ class Settings(BaseModel):
 
         if config_path is None:
             merged_data = {**data}
-            super().__init__(config_path=Path("/dev/null"), **merged_data)
+            super().__init__(config_path=Path(os.devnull), **merged_data)
             return
 
         try:
@@ -217,7 +217,7 @@ class Settings(BaseModel):
             _ensure_dir_mode(config_path.parent)
         except Exception:
             merged_data = {**data}
-            super().__init__(config_path=Path("/dev/null"), **merged_data)
+            super().__init__(config_path=Path(os.devnull), **merged_data)
             return
 
         file_data = {}
@@ -245,7 +245,7 @@ class Settings(BaseModel):
 
     def dump(self) -> None:
         """Save current settings to settings.json."""
-        if str(self.config_path) == "/dev/null":
+        if str(self.config_path) == os.devnull:
             return
 
         try:
