@@ -1188,6 +1188,35 @@ In this section, you'll find detailed examples that help you select, configure, 
     [model catalog curated for CrewAI](https://api.deepinfra.com/v1/openai/models?filter=with_meta&sort_by=crewai),
     which is public and needs no authentication, for current ids, context lengths and pricing.
   </Accordion>
+
+  <Accordion title="Phase Router">
+    CrewAI talks to Phase Router through its native OpenAI client: an `openai/` model with a custom `base_url` takes that route, so no LiteLLM install is needed.
+
+    Set the following environment variables in your `.env` file:
+    ```toml Code
+    PHASE_API_KEY=<your-api-key>
+    ```
+
+    Example usage in your CrewAI project:
+    ```python Code
+    llm = LLM(
+        model="openai/deepseek-v3.2",
+        base_url="https://ai.phase.xyz/v1",
+        api_key=os.environ["PHASE_API_KEY"]
+    )
+    ```
+
+    <Info>
+      Phase Router features:
+      - Open-weight models (DeepSeek, Qwen, Llama, gpt-oss, GLM, Kimi, Mistral and more) behind one OpenAI-compatible API
+      - Tool calling, streaming and JSON mode, listed per model in the model catalog
+      - The model id `auto` lets the gateway pick the model for each request
+    </Info>
+
+    Phase model ids carry no vendor prefix, so a full reference has two segments, for example
+    `openai/qwen3-235b` or `openai/auto`. `GET https://ai.phase.xyz/v1/models` lists current ids,
+    context windows, capabilities and prices and needs no authentication.
+  </Accordion>
 </AccordionGroup>
 
 ## Streaming Responses
