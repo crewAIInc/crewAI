@@ -4534,6 +4534,22 @@ def test_a_named_run_gets_no_trace_link_from_another_runs_record(project, monkey
     assert out.endswith(f"{eval_module.DEPLOY_NEXT}\n")
 
 
+def test_the_run_app_gets_no_trace_link_from_another_runs_record(project):
+    from crewai_cli.crew_run_tui import CrewRunApp
+
+    directory, _ = project
+    record_last_run(directory, "a-later-run", trace_url="https://amp.test/traces/later")
+    app = CrewRunApp()
+    app._evaluation = {"state": "running", "execution_id": "the-app-run", "url": URL}
+    console = Console(file=io.StringIO(), width=240)
+
+    run_crew_module._print_evaluation_line(app, console, "cyan")
+
+    assert "Trace:" not in console.file.getvalue()
+    assert eval_module.trace_url_for("a-later-run") == "https://amp.test/traces/later"
+    assert eval_module.trace_url_for("") is None
+
+
 def test_an_evaluation_that_failed_says_nothing_about_deploying(project, monkeypatch, capsys):
     directory, _ = project
     record_last_run(directory, trace_url="https://amp.test/traces/run-1")

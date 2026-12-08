@@ -538,7 +538,7 @@ def eval_crew(
     if finished.get("status") == "failed":
         record_stop("evaluation_failed")
     record_finished(finished)
-    _print_verdict(finished, url, trace_url=_trace_url(record, execution_id))
+    _print_verdict(finished, url, trace_url=trace_url_for(execution_id))
     _print_brief(finished)
     save_evaluation(client, finished)
     wrote = write_eval_config(finished)
@@ -746,11 +746,14 @@ def evaluate_run(
     return finished
 
 
-def _trace_url(record: dict[str, Any], execution_id: str) -> str | None:
-    """The link to the run's trace in AMP, from the project's record — only
-    when the record is about EXECUTION_ID, which a run named with `--run` need
-    not be."""
-    if str(record.get("execution_id") or "") != execution_id:
+def trace_url_for(execution_id: str) -> str | None:
+    """The link to EXECUTION_ID's trace in AMP, from the project's record of its
+    last traced run — only when the record is about EXECUTION_ID, which a run
+    named with `--run`, or one another run has replaced since, need not be.
+    `crewai eval` prints it under the report link, and so does the run app's
+    exit screen."""
+    record = read_last_run() or {}
+    if not execution_id or str(record.get("execution_id") or "") != execution_id:
         return None
     # The AMP that granted the trace wrote it, and a project's `.env` may choose
     # that AMP: held to the report link's rule before it is printed as a link.

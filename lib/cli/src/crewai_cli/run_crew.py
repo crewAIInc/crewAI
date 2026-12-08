@@ -1130,12 +1130,9 @@ def _print_evaluation_line(app: CrewRunApp, console: Any, teal: str) -> None:
     line.append(url, style=f"{teal} underline")
     console.print(line)
 
-    from crewai_cli.crew_run_tui import _recorded_run
-    from crewai_cli.experimental.eval_crew import _report_url, what_next
+    from crewai_cli.experimental.eval_crew import trace_url_for, what_next
 
-    execution_id = str(evaluation.get("execution_id") or "")
-    record = (_recorded_run(execution_id) if execution_id else None) or {}
-    trace_url = _report_url(record.get("trace_url"))
+    trace_url = trace_url_for(str(evaluation.get("execution_id") or ""))
     if trace_url:
         trace = Text("  ")
         trace.append("Trace: ", style="dim")
