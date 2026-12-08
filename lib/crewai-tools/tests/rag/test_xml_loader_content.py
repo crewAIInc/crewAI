@@ -4,7 +4,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-
 from crewai_tools.rag.loaders.xml_loader import XMLLoader
 from crewai_tools.rag.source_content import SourceContent
 

@@ -8,11 +8,13 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from threading import Barrier, Lock, Thread
+import time
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from crewai.auth.token import AuthError
+from crewai.events.listeners.tracing import utils as tracing_utils
 from crewai.telemetry.tracing import ephemeral
 from crewai.telemetry.tracing.ephemeral import (
     EphemeralSpanBuffer,
@@ -37,7 +39,11 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 import pytest
 
 
-pytestmark = pytest.mark.block_network(allowed_hosts=[r"^127\.0\.0\.1$"])
+pytestmark = [
+    pytest.mark.block_network(allowed_hosts=[r"^127\.0\.0\.1$"]),
+    # Runs here have no login: their traces go to the temporary account.
+    pytest.mark.usefixtures("temporary_account"),
+]
 
 
 @pytest.fixture(autouse=True)
@@ -59,7 +65,12 @@ def tracing_environment(monkeypatch):
 @pytest.fixture
 def collector(monkeypatch):
     state = SimpleNamespace(
-        grants=[], batches=[], grant_status=200, export_status=200, grant_override={}
+        grants=[],
+        batches=[],
+        sign_in_links=[],
+        grant_status=200,
+        export_status=200,
+        grant_override={},
     )
     lock = Lock()
 
@@ -88,6 +99,13 @@ def collector(monkeypatch):
                 if not payload.get("include_trace_url"):
                     response.pop("trace_url", None)
                 encoded = json.dumps(response).encode()
+            elif self.path.endswith("/sign_in_links"):
+                with lock:
+                    state.sign_in_links.append((authorization, json.loads(body)))
+                status = 201
+                encoded = json.dumps(
+                    {"url": f"{state.url}/trace_sign_in?code=one-time"}
+                ).encode()
             else:
                 state.batches.append(
                     (authorization, ExportTraceServiceRequest.FromString(body))
@@ -184,6 +202,7 @@ def test_the_viewer_link_is_shown_the_id_is_not_and_a_successful_export_is_recor
     collector.export_status = status
     if authenticated:
         monkeypatch.setenv("CREWAI_USER_PAT", "synthetic-pat")
+    monkeypatch.setattr(tracing_utils, "_is_interactive_terminal", lambda: True)
     seen = {}
 
     def run():
@@ -210,11 +229,20 @@ def test_the_viewer_link_is_shown_the_id_is_not_and_a_successful_export_is_recor
     assert "Execution trace ID:" not in output and "Traces exported" not in output
     # The viewer link IS shown, once, for whoever wants to look at the run: only for
     # a run that was exported whole, and not where tracing messages are suppressed.
+    # With no login the run went to the temporary account, which no browser is
+    # signed in to: the link shown is a one-time sign-in to it.
     shown = recorded and suppression is None
+    link = url if authenticated else f"{collector.url}/trace_sign_in?code=one-time"
     assert ("View traces:" in output) == shown
     assert ("Execution Traces" in output and "╭" in output) == shown
-    assert ("Ephemeral Execution Traces" in output) == (shown and not authenticated)
-    assert (url in output.replace("\n", "")) == shown
+    assert "Ephemeral Execution Traces" not in output
+    assert (link in output.replace("\n", "")) == shown
+    # The run app prints nothing but opens the recorded link, so it is minted
+    # there too.
+    opened_in_app = recorded and suppression == "tui"
+    assert len(collector.sign_in_links) == int(
+        (shown or opened_in_app) and not authenticated
+    )
     assert len(collector.batches) == int(authenticated or approved)
     # A run whose spans reached Wharf is recorded for `crewai eval`, silently,
     # in the TUI and under message suppression too; a failed export is not.
@@ -222,15 +250,47 @@ def test_the_viewer_link_is_shown_the_id_is_not_and_a_successful_export_is_recor
     if recorded:
         assert written is not None
         assert written["execution_id"] == seen["uuid"]
-        assert written["tier"] == ("authenticated" if authenticated else "ephemeral")
+        assert written["tier"] == "authenticated"
         assert written["started_at"] and written["finished_at"] and written["recorded_at"]
         assert written["amp_base_url"] == collector.url
         # The link is recorded even where it is never printed: under a TUI the
         # console line is silenced, and the run app's View Traces button has
-        # nowhere else to read it from.
-        assert written["trace_url"] == url
+        # nowhere else to read it from — for a temporary account, its sign-in.
+        assert written["trace_url"] == (link if opened_in_app else url)
     else:
         assert written is None
+
+
+@pytest.mark.parametrize("authenticated", [True, False])
+def test_without_a_terminal_the_link_is_one_whole_line_on_stderr(
+    collector, recorded_runs, monkeypatch, capsys, authenticated
+):
+    """A panel folds a long URL at 80 columns when nothing sets the width, so
+    with no terminal (a coding agent, CI) the link is printed whole, once, on
+    stderr; an anonymous one says who can open it and for how long."""
+    from crewai.execution import begin_execution, end_execution
+    from crewai.telemetry.tracing.context import get_trace_session
+
+    url = collector.url + "/crewai_plus/otel_traces/" + "r" * 120 + "?access_code=secret"
+    collector.grant_override = {"trace_url": url}
+    if authenticated:
+        monkeypatch.setenv("CREWAI_USER_PAT", "synthetic-pat")
+    monkeypatch.setattr(tracing_utils, "_is_interactive_terminal", lambda: False)
+
+    def run():
+        with trace_consent(lambda: True):
+            token = begin_execution(tracing=True)
+            try:
+                record(get_trace_session())
+            finally:
+                end_execution(token)
+
+    copy_context().run(run)
+    captured = capsys.readouterr()
+    link = url if authenticated else f"{collector.url}/trace_sign_in?code=one-time"
+    assert captured.err.splitlines().count(f"View traces: {link}") == 1
+    assert "Anyone with the link" not in captured.err
+    assert "View traces:" not in captured.out and "╭" not in captured.out
 
 
 @pytest.mark.parametrize("first_status", [200, 401])
@@ -292,7 +352,8 @@ def test_a_refreshed_grant_still_records_the_run_once(
     exporter.record_export()
     exporter.record_export()
     assert writes == [grant.execution_uuid]  # written once, however often the exporter is told the run ended
-    shown = capsys.readouterr().out
+    captured = capsys.readouterr()
+    shown = captured.out + captured.err
     assert shown.count("View traces:") == 1  # and the link with it, once
     assert grant.execution_uuid not in shown
     written = _last_run(recorded_runs)
@@ -593,7 +654,7 @@ def test_consent_waits_for_finished_spans_and_gates_every_request(
     assert len(collector.grants) == int(approved)
     assert len(collector.batches) == int(approved)
     if approved:
-        assert collector.grants[0][0] is None
+        assert collector.grants[0][0] == "Bearer pat_test"
         assert collector.batches[0][0] == "Bearer grant-1"
         assert {span.name for span in spans(collector.batches[0][1])} == {
             "unfinished event",
@@ -679,7 +740,7 @@ def test_terminal_consent_explicitly_requests_sharing(collector, approved):
 
 
 @pytest.mark.parametrize("approved", [False, True])
-def test_first_time_preference_contains_only_completion_and_consent(
+def test_first_time_preference_records_the_answer_as_asked(
     collector, monkeypatch, approved
 ):
     save = Mock()
@@ -691,12 +752,18 @@ def test_first_time_preference_contains_only_completion_and_consent(
         record(session)
         save.assert_not_called()
     save.assert_called_once_with(
-        {"first_execution_done": True, "trace_consent": approved}
+        {
+            "first_execution_done": True,
+            "trace_consent": approved,
+            "trace_consent_asked": True,
+            "trace_consent_asked_at": pytest.approx(time.time(), abs=3600),
+        }
     )
     assert len(collector.grants) == int(approved)
 
 
 @pytest.mark.parametrize("approved", [False, True])
+@pytest.mark.usefixtures("own_login_store")
 def test_first_time_execution_uses_local_session_even_with_saved_credentials(
     collector, monkeypatch, approved
 ):
@@ -737,13 +804,21 @@ def test_first_time_execution_uses_local_session_even_with_saved_credentials(
             finished = True
         finally:
             end_execution(token)
-    credential.assert_not_called()
     assert get_trace_session() is None and get_execution_uuid() is None
     assert session._closed
     save.assert_called_once_with(
-        {"first_execution_done": True, "trace_consent": approved}
+        {
+            "first_execution_done": True,
+            "trace_consent": approved,
+            "trace_consent_asked": True,
+            "trace_consent_asked_at": pytest.approx(time.time(), abs=3600),
+        }
     )
-    assert len(collector.grants) == int(approved)
+    # Uploaded with the login, to its own account: neither anonymously nor to
+    # a temporary account.
+    assert [authorization for authorization, _, _ in collector.grants] == [
+        "Bearer saved-login"
+    ] * int(approved)
 
 
 # `OTEL_SDK_DISABLED` is not among them: it is the telemetry opt-out
@@ -802,7 +877,11 @@ def test_failed_sharing_discards_without_logging_payloads(
     assert buffer._closed and not buffer._spans
     assert "local private input" not in caplog.text
     assert "grant-1" not in caplog.text
-    assert len(collector.grants) == 1
+    # A refused grant under the temporary account falls back to the anonymous
+    # one, which this collector refuses too.
+    assert [authorization for authorization, *_ in collector.grants] == (
+        ["Bearer pat_test", None] if phase == "grant" else ["Bearer pat_test"]
+    )
     assert len(collector.batches) == int(phase == "export")
 
 
@@ -869,11 +948,19 @@ def sent_features(monkeypatch):
     ("authenticated", "approved", "grant_status", "export_status", "expected"),
     [
         (True, True, 200, 200, ["tracing:authenticated_sent"]),
-        (False, True, 200, 200, ["tracing:ephemeral_sent"]),
+        # No login: the temporary account's upload, counted apart from a
+        # login's, after the sign-in link it shows.
+        (
+            False,
+            True,
+            200,
+            200,
+            ["tracing:sign_in_link_shown", "tracing:placeholder_sent"],
+        ),
         (False, False, 200, 200, []),
         (True, True, 200, 401, []),
-        (False, True, 200, 401, []),
-        (False, True, 500, 200, []),
+        (False, True, 200, 401, ["tracing:export_failed"]),
+        (False, True, 500, 200, ["tracing:grant_failed:http_500"]),
     ],
 )
 def test_a_trace_that_reaches_amp_is_counted_once_by_tier(
@@ -886,7 +973,8 @@ def test_a_trace_that_reaches_amp_is_counted_once_by_tier(
     export_status,
     expected,
 ):
-    """Declined consent, a refused grant, or a rejected export never counts."""
+    """Declined consent, a refused grant, or a rejected export never counts as
+    sent; an anonymous upload that failed is counted as the failure it was."""
     from crewai.execution import begin_execution, end_execution
     from crewai.telemetry.tracing.context import get_trace_session
 
@@ -983,9 +1071,11 @@ def test_a_flow_kickoff_counts_its_trace(
 
     assert copy_context().run(run) == "hello"
     assert collector.batches
-    assert sent_features == [
-        "tracing:authenticated_sent" if authenticated else "tracing:ephemeral_sent"
-    ]
+    assert sent_features == (
+        ["tracing:authenticated_sent"]
+        if authenticated
+        else ["tracing:sign_in_link_shown", "tracing:placeholder_sent"]
+    )
 
 
 @pytest.mark.parametrize(
@@ -1072,3 +1162,104 @@ def test_a_trace_that_cannot_be_finished_never_replaces_the_runs_error(
     assert "Trace of a failed run did not shut down cleanly (OSError)" in caplog.text
     assert "the exporter broke" not in caplog.text
     assert not collector.grants and not collector.batches
+
+
+def _closed_port_url():
+    """A loopback address nothing listens on: connecting is refused."""
+    import socket
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    return f"http://127.0.0.1:{port}"
+
+
+def _logged_in_run():
+    from crewai.execution import begin_execution, end_execution
+    from crewai.telemetry.tracing.context import get_trace_session
+
+    def run():
+        token = begin_execution(tracing=True)
+        try:
+            if session := get_trace_session():
+                record(session)
+        finally:
+            end_execution(token)
+
+    copy_context().run(run)
+
+
+@pytest.mark.parametrize(
+    ("grant_status", "grant_override", "expected"),
+    [
+        (401, {}, "tracing:grant_failed:http_401"),
+        (503, {}, "tracing:grant_failed:http_503"),
+        (200, {"tier": "ephemeral"}, "tracing:grant_failed:bad_response"),
+    ],
+)
+def test_a_logged_in_grant_amp_did_not_give_is_counted_with_its_reason(
+    collector, sent_features, monkeypatch, grant_status, grant_override, expected
+):
+    monkeypatch.setenv("CREWAI_USER_PAT", "synthetic-pat")
+    collector.grant_status = grant_status
+    collector.grant_override = grant_override
+
+    _logged_in_run()
+
+    assert len(collector.grants) == 1 and collector.batches == []
+    assert sent_features == [expected]
+
+
+def test_a_logged_in_grant_request_that_cannot_connect_is_counted(
+    sent_features, monkeypatch
+):
+    monkeypatch.setenv("CREWAI_USER_PAT", "synthetic-pat")
+    monkeypatch.setenv("CREWAI_PLUS_URL", _closed_port_url())
+
+    _logged_in_run()
+
+    assert sent_features == ["tracing:grant_failed:network:ConnectError"]
+
+
+def test_a_blank_logged_in_credential_is_counted_as_refused(
+    sent_features, monkeypatch
+):
+    monkeypatch.setattr(
+        "crewai.telemetry.tracing.grants.resolve_tracing_credential",
+        lambda: ("pat", "   "),
+    )
+
+    _logged_in_run()
+
+    assert sent_features == ["tracing:grant_failed:http_401"]
+
+
+@pytest.mark.parametrize(
+    ("renewal", "expected"),
+    [
+        ("http_503", "tracing:grant_renew_failed:http_503"),
+        ("bad_response", "tracing:grant_renew_failed:bad_response"),
+        ("network", "tracing:grant_renew_failed:network:ConnectError"),
+    ],
+)
+def test_a_grant_that_could_not_be_renewed_is_counted_with_its_reason(
+    collector, sent_features, renewal, expected
+):
+    execution_uuid = str(uuid4())
+    client = TraceGrantClient("pat")
+    grant = replace(
+        client.create(execution_uuid),
+        expires_at=datetime.now(timezone.utc) + timedelta(seconds=1),
+    )
+    if renewal == "http_503":
+        collector.grant_status = 503
+    elif renewal == "bad_response":
+        collector.grant_override = {"tier": "ephemeral"}
+    else:
+        client._api.base_url = _closed_port_url()
+    session = TraceSession(execution_uuid, [GrantSpanExporter(client, grant)])
+    record(session)
+    session.shutdown()
+
+    assert collector.batches == []
+    assert sent_features == [expected]

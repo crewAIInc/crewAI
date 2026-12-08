@@ -8,6 +8,7 @@ import concurrent.futures
 import contextvars
 import inspect
 import json
+import logging
 import os
 from pathlib import Path
 from threading import Lock
@@ -68,6 +69,7 @@ from crewai.agents.agent_builder.base_agent import (
 )
 from crewai.agents.agent_executor import AgentExecutor
 from crewai.agents.cache.cache_handler import CacheHandler
+from crewai.artifacts import Artifact, check_artifact_source, save_output_artifact
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.types.agent_events import (
     AgentExecutionCompletedEvent,
@@ -102,6 +104,11 @@ from crewai.skills.loader import load_skills
 from crewai.skills.models import INSTRUCTIONS, Skill as SkillModel
 from crewai.state.checkpoint_config import CheckpointConfig, apply_checkpoint
 from crewai.telemetry import Telemetry
+from crewai.tools.agent_state import (
+    _answered_call_messages,
+    _approval_run_of,
+    _with_approval_stand_ins,
+)
 from crewai.tools.agent_tools.agent_tools import AgentTools
 from crewai.tools.tool_failure import (
     ToolExecutionFailedError,
@@ -197,6 +204,15 @@ def _serialize_executor_class(value: Any) -> str:
     return value.__name__ if isinstance(value, type) else str(value)
 
 
+def _validate_state_model(value: Any) -> Any:
+    # JSON/YAML agents and checkpoints give the state as a JSON Schema.
+    if isinstance(value, dict):
+        from crewai.utilities.pydantic_schema_utils import create_model_from_schema
+
+        return create_model_from_schema(value)
+    return value
+
+
 def _request_index(carried: list[LLMMessage]) -> int:
     """Index of the message that is this turn's request.
 
@@ -212,6 +228,37 @@ def _request_index(carried: list[LLMMessage]) -> int:
         if carried[index].get("role") == "user":
             return index
     return len(carried) - 1
+
+
+def _withheld_tool_call_ids(
+    messages: list[LLMMessage], tool_names: set[str], artifact_paths: set[str]
+) -> frozenset[str]:
+    """Ids of the tool calls whose results a conversation must not keep.
+
+    These are calls to a ``keep_across_turns=False`` tool, and reads of a
+    deferred artifact that holds one of those tools' results: the reader runs
+    under its own name, so only the artifact path it was asked for ties it to
+    the withheld tool.
+    """
+    withheld: set[str] = set()
+    for message in messages:
+        for call in message.get("tool_calls") or []:
+            function = call.get("function") or {}
+            arguments = function.get("arguments")
+            try:
+                parsed = (
+                    json.loads(arguments) if isinstance(arguments, str) else arguments
+                )
+            except ValueError:
+                parsed = None
+            reads_withheld = (
+                isinstance(parsed, dict) and parsed.get("file_path") in artifact_paths
+            )
+            if call.get("id") and (
+                function.get("name") in tool_names or reads_withheld
+            ):
+                withheld.add(call["id"])
+    return frozenset(withheld)
 
 
 def _carries_payload(message: LLMMessage) -> bool:
@@ -274,6 +321,42 @@ class Agent(BaseAgent):
         default=False,
         description="Experimental: enable standalone conversations through a Flow session.",
     )
+    state: Annotated[
+        type[BaseModel] | None,
+        BeforeValidator(_validate_state_model),
+        PlainSerializer(
+            # By field name: the agent's state lists name fields, not aliases.
+            lambda model: model.model_json_schema(by_alias=False) if model else None,
+            return_type=dict | None,
+            when_used="json",
+        ),
+    ] = Field(
+        default=None,
+        description=(
+            "Experimental: the model of a conversational agent's state, saved "
+            "between turns, shown to the agent and changed with its state tools."
+        ),
+    )
+    agent_hidden_state: list[str] = Field(
+        default_factory=list,
+        description="State fields the agent can't see or change.",
+    )
+    agent_readonly_state: list[str] = Field(
+        default_factory=list,
+        description="State fields the agent sees but can't change.",
+    )
+    external_editable_state: list[str] = Field(
+        default_factory=list,
+        description="State fields a caller of a chat turn may set.",
+    )
+    tools_requiring_approval: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Tools that run only after a person approves the call, named with or "
+            "without their MCP server prefix. In a conversation turn the agent "
+            "pauses for the approval."
+        ),
+    )
     max_execution_time: int | None = Field(
         default=None,
         description="Maximum execution time in seconds for an agent to execute a task",
@@ -330,6 +413,10 @@ class Agent(BaseAgent):
         default=False,
         deprecated=True,
         description="[DEPRECATED, will be removed in v2.0 - pass files natively.] Whether the agent is multimodal.",
+    )
+    artifacts: bool = Field(
+        default=False,
+        description="Give the agent a save_artifact tool to save files to view, download or share.",
     )
     inject_date: bool = Field(
         default=False,
@@ -490,6 +577,37 @@ class Agent(BaseAgent):
                 max_attempts=1,
             )
 
+        return self
+
+    @model_validator(mode="after")
+    def _validate_state_fields(self) -> Self:
+        from crewai.flow.conversational import ConversationState
+
+        lists = {
+            "agent_hidden_state": self.agent_hidden_state,
+            "agent_readonly_state": self.agent_readonly_state,
+            "external_editable_state": self.external_editable_state,
+        }
+        if self.state is None:
+            named = [name for name, fields in lists.items() if fields]
+            if named:
+                raise ValueError(f"{', '.join(named)} needs a state model: set state=")
+            return self
+        reserved = sorted(
+            set(self.state.model_fields).intersection(ConversationState.model_fields)
+        )
+        if reserved:
+            raise ValueError(
+                f"state cannot declare the conversation's own fields: {', '.join(reserved)}"
+            )
+        for name, fields in lists.items():
+            unknown = [
+                field for field in fields if field not in self.state.model_fields
+            ]
+            if unknown:
+                raise ValueError(
+                    f"{name} lists fields the state does not declare: {', '.join(unknown)}"
+                )
         return self
 
     @property
@@ -1103,7 +1221,8 @@ class Agent(BaseAgent):
             RuntimeError: If execution fails for other reasons.
         """
         ctx = contextvars.copy_context()
-        with concurrent.futures.ThreadPoolExecutor() as executor:
+        executor = concurrent.futures.ThreadPoolExecutor()
+        try:
             future = executor.submit(
                 ctx.run,
                 self._execute_without_timeout,
@@ -1126,6 +1245,11 @@ class Agent(BaseAgent):
             except Exception as e:
                 future.cancel()
                 raise RuntimeError(f"Task execution failed: {e!s}") from e
+        finally:
+            # A context manager would call shutdown(wait=True), which blocks
+            # until a timed-out worker returns and makes max_execution_time
+            # report the timeout only after the work has already finished.
+            executor.shutdown(wait=False, cancel_futures=True)
 
     def _execute_without_timeout(self, task_prompt: str, task: Task) -> Any:
         """Execute a task without a timeout.
@@ -1334,12 +1458,30 @@ class Agent(BaseAgent):
 
         return prompt, stop_words, rpm_limit_fn
 
+    def _with_artifact_tool(
+        self, tools: list[BaseTool], task: Task | None = None
+    ) -> list[BaseTool]:
+        """Add the save_artifact tool when ``artifacts`` is on and none is there.
+
+        A crew adds it already; this covers a task run outside a crew and kickoff.
+        """
+        if not self.artifacts or "save_artifact" in {
+            sanitize_tool_name(t.name) for t in tools
+        }:
+            return tools
+        from crewai.artifacts import SaveArtifactTool
+
+        return [*tools, SaveArtifactTool(agent=self, task=task)]
+
     def create_agent_executor(
         self, tools: list[BaseTool] | None = None, task: Task | None = None
     ) -> None:
         """Create the AgentExecutor for the agent."""
         configured_tools = tools if tools is not None else self.tools or []
-        raw_tools = self._add_skill_loader_tool(list(configured_tools), task=task)
+        raw_tools = self._with_artifact_tool(list(configured_tools), task=task)
+        raw_tools = _with_approval_stand_ins(
+            self, self._add_skill_loader_tool(raw_tools, task=task)
+        )
         parsed_tools = parse_tools(raw_tools)
 
         prompt, stop_words, rpm_limit_fn = self._build_execution_prompt(raw_tools)
@@ -1718,14 +1860,12 @@ class Agent(BaseAgent):
                 if self.tools is None:
                     self.tools = []
                 self.tools.extend(platform_tools)
-        if self.mcps:
-            mcps = self.get_mcp_tools(self.mcps)
-            if mcps:
-                if self.tools is None:
-                    self.tools = []
-                self.tools.extend(mcps)
+        # Listed per kickoff and kept off self.tools: a signed list belongs to its caller.
+        mcp_tools = self.get_mcp_tools(self.mcps) if self.mcps else []
 
-        raw_tools = with_spreadsheet_tools(list(self.tools or []), spreadsheets)
+        raw_tools = with_spreadsheet_tools(
+            [*(self.tools or []), *mcp_tools], spreadsheets
+        )
 
         agent_memory = getattr(self, "memory", None)
         if agent_memory is not None:
@@ -1738,7 +1878,10 @@ class Agent(BaseAgent):
                 if sanitize_tool_name(mt.name) not in existing_names
             )
 
-        raw_tools = self._add_skill_loader_tool(raw_tools)
+        raw_tools = self._with_artifact_tool(raw_tools)
+        raw_tools = _with_approval_stand_ins(
+            self, self._add_skill_loader_tool(raw_tools)
+        )
         parsed_tools = parse_tools(raw_tools)
 
         agent_info = {
@@ -1917,7 +2060,13 @@ class Agent(BaseAgent):
             if self._conversation_flow is None:
                 from crewai.agent.conversation import agent_flow
 
-                self._conversation_flow = agent_flow(lambda: self, name=self.role)()
+                self._conversation_flow = agent_flow(
+                    lambda: self,
+                    name=self.role,
+                    state=self.state,
+                    external_editable_state=self.external_editable_state,
+                    approvals=bool(self.tools_requiring_approval),
+                )()
         return cast("Flow[Any]", self._conversation_flow)
 
     def handle_turn(self, message: str, **kwargs: Any) -> Any:
@@ -1955,6 +2104,7 @@ class Agent(BaseAgent):
         response_format: type[Any] | None = None,
         input_files: dict[str, FileInput] | None = None,
         from_checkpoint: CheckpointConfig | None = None,
+        artifact: Artifact | bool | None = None,
     ) -> LiteAgentOutput | Coroutine[Any, Any, LiteAgentOutput]:
         """Execute the agent with the given messages using the AgentExecutor.
 
@@ -1982,6 +2132,10 @@ class Agent(BaseAgent):
             from_checkpoint: Optional checkpoint config. If ``restore_from``
                 is set, the agent resumes from that checkpoint. Remaining
                 config fields enable checkpointing for the run.
+            artifact: Optional artifact to save the final output as. The
+                saved version is on the result's ``artifact``. True names it
+                after the running flow method, or else the agent's role, and
+                picks the kind from the output.
 
         Returns:
             LiteAgentOutput: The result of the agent execution.
@@ -1996,10 +2150,15 @@ class Agent(BaseAgent):
                 messages=messages,
                 response_format=response_format,
                 input_files=input_files,
+                artifact=artifact,
             )
 
+        if isinstance(artifact, Artifact):
+            check_artifact_source(artifact)
         if is_inside_event_loop():
-            return self.kickoff_async(messages, response_format, input_files)
+            return self.kickoff_async(
+                messages, response_format, input_files, artifact=artifact
+            )
 
         spreadsheets = read_spreadsheet_inputs(kickoff_input_text(messages))
         execution_token = begin_execution()
@@ -2034,6 +2193,7 @@ class Agent(BaseAgent):
                     messages,
                     agent_info,
                     usage_baseline,
+                    artifact,
                 )
 
             except Exception as e:
@@ -2051,8 +2211,9 @@ class Agent(BaseAgent):
         messages: str | list[LLMMessage],
         agent_info: dict[str, Any],
         usage_baseline: UsageMetrics | None = None,
+        artifact: Artifact | bool | None = None,
     ) -> LiteAgentOutput:
-        """Apply guardrails, save to memory, and emit completion event.
+        """Apply guardrails, save the artifact and memory, and emit completion.
 
         Args:
             output: The execution output.
@@ -2063,21 +2224,88 @@ class Agent(BaseAgent):
             agent_info: Agent metadata for events.
             usage_baseline: Usage snapshot taken at kickoff start, so retries
                 report per-call usage relative to it.
+            artifact: Optional artifact to save the output as.
 
         Returns:
             The finalized output.
         """
-        if self.guardrail is not None:
-            output = self._process_kickoff_guardrail(
-                output=output,
-                executor=executor,
-                inputs=inputs,
-                response_format=response_format,
-                usage_baseline=usage_baseline,
+        output = self._guard_kickoff_output(
+            output, executor, inputs, response_format, usage_baseline
+        )
+        if artifact:
+            self._save_kickoff_artifact(output, artifact)
+        return self._complete_kickoff(output, messages, agent_info)
+
+    async def _afinalize_kickoff(
+        self,
+        output: LiteAgentOutput,
+        executor: AgentExecutor,
+        inputs: dict[str, str],
+        response_format: type[Any] | None,
+        messages: str | list[LLMMessage],
+        agent_info: dict[str, Any],
+        usage_baseline: UsageMetrics | None = None,
+        artifact: Artifact | bool | None = None,
+    ) -> LiteAgentOutput:
+        """Async :meth:`_finalize_kickoff`: saves the artifact off the event loop."""
+        output = self._guard_kickoff_output(
+            output, executor, inputs, response_format, usage_baseline
+        )
+        if artifact:
+            # A store may upload over the network; keep the loop free.
+            await asyncio.to_thread(self._save_kickoff_artifact, output, artifact)
+        return self._complete_kickoff(output, messages, agent_info)
+
+    def _guard_kickoff_output(
+        self,
+        output: LiteAgentOutput,
+        executor: AgentExecutor,
+        inputs: dict[str, str],
+        response_format: type[Any] | None,
+        usage_baseline: UsageMetrics | None,
+    ) -> LiteAgentOutput:
+        run = _approval_run_of(self)
+        # A run stopped for an approval has no answer to check yet.
+        if self.guardrail is None or (run is not None and run.requested):
+            return output
+        return self._process_kickoff_guardrail(
+            output=output,
+            executor=executor,
+            inputs=inputs,
+            response_format=response_format,
+            usage_baseline=usage_baseline,
+        )
+
+    def _save_kickoff_artifact(
+        self,
+        output: LiteAgentOutput,
+        artifact: Artifact | bool,
+    ) -> None:
+        """Save the output as ``artifact`` onto ``output.artifact``; logs failures."""
+        from crewai.flow.flow_context import current_flow_method_name
+
+        content = output.pydantic.model_dump_json() if output.pydantic else output.raw
+        # Inside a flow the method name is the stable name across reruns.
+        method = current_flow_method_name.get()
+        name = method if method != "unknown" else self.role
+        try:
+            output.artifact = save_output_artifact(
+                artifact,
+                content=content,
+                name=name,
+                from_agent=self,
             )
+        except Exception as e:
+            # A failed save never fails the run, same as Task(artifact=).
+            logging.getLogger(__name__).warning("Failed to save artifact: %s", e)
 
+    def _complete_kickoff(
+        self,
+        output: LiteAgentOutput,
+        messages: str | list[LLMMessage],
+        agent_info: dict[str, Any],
+    ) -> LiteAgentOutput:
         self._save_kickoff_to_memory(messages, output.raw)
-
         crewai_event_bus.emit(
             self,
             event=LiteAgentExecutionCompletedEvent(
@@ -2085,7 +2313,6 @@ class Agent(BaseAgent):
                 output=output.raw,
             ),
         )
-
         return output
 
     def _emit_kickoff_error(self, agent_info: dict[str, Any], e: Exception) -> NoReturn:
@@ -2216,7 +2443,7 @@ class Agent(BaseAgent):
 
         todo_results = LiteAgentOutput.from_todo_items(executor.state.todos.items)
 
-        return LiteAgentOutput(
+        agent_output = LiteAgentOutput(
             raw=raw_str,
             pydantic=formatted_result,
             agent_role=self.role,
@@ -2228,6 +2455,21 @@ class Agent(BaseAgent):
             last_replan_reason=executor.state.last_replan_reason,
             tool_failures=list(kickoff_failures or []),
         )
+        # Match the names tool calls carry: native tool calling registers a
+        # second tool whose name collides as `<name>_2`.
+        registered = getattr(executor, "_tool_name_mapping", None) or {
+            sanitize_tool_name(tool.name): tool for tool in executor.original_tools
+        }
+        agent_output._withheld_call_ids = _withheld_tool_call_ids(
+            agent_output.messages,
+            {
+                name
+                for name, tool in registered.items()
+                if not getattr(tool, "keep_across_turns", True)
+            },
+            getattr(executor, "_withheld_artifact_aliases", set()),
+        )
+        return agent_output
 
     def _execute_and_build_output(
         self,
@@ -2347,6 +2589,7 @@ class Agent(BaseAgent):
         response_format: type[Any] | None = None,
         input_files: dict[str, FileInput] | None = None,
         from_checkpoint: CheckpointConfig | None = None,
+        artifact: Artifact | bool | None = None,
     ) -> LiteAgentOutput:
         """Execute the agent asynchronously with the given messages.
 
@@ -2370,6 +2613,7 @@ class Agent(BaseAgent):
                    Files can be paths, bytes, or File objects from crewai_files.
             from_checkpoint: Optional checkpoint config. If ``restore_from``
                 is set, the agent resumes from that checkpoint.
+            artifact: Optional artifact to save the final output as.
 
         Returns:
             LiteAgentOutput: The result of the agent execution.
@@ -2380,7 +2624,11 @@ class Agent(BaseAgent):
                 messages=messages,
                 response_format=response_format,
                 input_files=input_files,
+                artifact=artifact,
             )
+
+        if isinstance(artifact, Artifact):
+            check_artifact_source(artifact)
 
         # Downloading and parsing block, so they stay off the event loop.
         spreadsheets = await asyncio.to_thread(
@@ -2406,11 +2654,25 @@ class Agent(BaseAgent):
                     crewai_event_bus.emit(self, event=started_event)
                     self._kickoff_event_id = started_event.event_id
 
+                run = _approval_run_of(self)
+                if run is not None and (answered := run.answered) is not None:
+                    # Used up, so the same agent started again in this run
+                    # doesn't run the call twice.
+                    run.answered = None
+                    # Off the loop, like the loop's own tool calls: a tool may
+                    # run a coroutine with asyncio.run, as MCP tools do.
+                    run.told.extend(
+                        await asyncio.to_thread(
+                            _answered_call_messages, executor, *answered
+                        )
+                    )
+                    inputs["trailing"] = [*inputs.get("trailing", []), *run.told]
+
                 usage_baseline = self._current_usage_summary()
                 output = await self._execute_and_build_output_async(
                     executor, inputs, response_format, usage_baseline
                 )
-                return self._finalize_kickoff(
+                return await self._afinalize_kickoff(
                     output,
                     executor,
                     inputs,
@@ -2418,6 +2680,7 @@ class Agent(BaseAgent):
                     messages,
                     agent_info,
                     usage_baseline,
+                    artifact,
                 )
 
             except Exception as e:
@@ -2432,6 +2695,7 @@ class Agent(BaseAgent):
         response_format: type[Any] | None = None,
         input_files: dict[str, FileInput] | None = None,
         from_checkpoint: CheckpointConfig | None = None,
+        artifact: Artifact | bool | None = None,
     ) -> LiteAgentOutput:
         """Async version of kickoff. Alias for kickoff_async.
 
@@ -2441,10 +2705,15 @@ class Agent(BaseAgent):
             input_files: Optional dict of named files to attach to the message.
             from_checkpoint: Optional checkpoint config. If ``restore_from``
                 is set, the agent resumes from that checkpoint.
+            artifact: Optional artifact to save the final output as.
 
         Returns:
             LiteAgentOutput: The result of the agent execution.
         """
         return await self.kickoff_async(
-            messages, response_format, input_files, from_checkpoint
+            messages,
+            response_format,
+            input_files,
+            from_checkpoint=from_checkpoint,
+            artifact=artifact,
         )
