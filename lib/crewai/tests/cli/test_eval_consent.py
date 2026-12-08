@@ -7,7 +7,7 @@ Mirrors the consent cases of `lib/cli/tests/experimental/test_eval_crew.py` and
 from __future__ import annotations
 
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -59,10 +59,21 @@ class _FakeAMP:
 
 @pytest.fixture
 def project(tmp_path, monkeypatch):
-    """A project that never traced, at a terminal, logged in to https://amp.test
-    (the AMP this machine is configured for). Returns what the test reads back."""
+    """A project that never turned tracing on and changed since its last traced
+    run (so `crewai eval` runs the crew; with no traced run at all it asks for
+    `crewai run` instead), at a terminal, logged in to https://amp.test (the AMP
+    this machine is configured for). Returns what the test reads back."""
     monkeypatch.chdir(tmp_path)
     (tmp_path / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    (tmp_path / ".crewai").mkdir()
+    (tmp_path / ".crewai" / "last_run.json").write_text(
+        json.dumps(
+            {
+                "execution_id": "an-older-run",
+                "recorded_at": (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(),
+            }
+        )
+    )
     for name in ("CREWAI_TRACING_ENABLED", "CREWAI_PLUS_URL"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(
@@ -150,6 +161,28 @@ def test_logged_in_the_crew_runs_traced_and_one_line_says_so(project, capsys) ->
     assert project.amp.created == ["the-new-run"]
     assert project.amp.login_checks == ["login-token"]
     assert project.usage[0] == "cli_usage:eval_consent:logged_in"
+
+
+@pytest.mark.parametrize("logged_in", [True, False])
+def test_with_no_traced_run_only_a_person_logged_out_is_asked_to_turn_tracing_on(
+    project, monkeypatch, capsys, logged_in
+) -> None:
+    """No traced run yet: `crewai eval` asks for a `crewai run` instead of
+    running the crew, with the same consent for turning tracing on."""
+    (project.directory / ".crewai" / "last_run.json").unlink()
+    if not logged_in:
+        monkeypatch.setattr(eval_module, "saved_login", lambda: None)
+
+    with pytest.raises(SystemExit) as exited:
+        eval_module.eval_crew()
+    out = " ".join(capsys.readouterr().out.split())
+
+    assert exited.value.code == 1
+    assert project.asked == ([] if logged_in else [eval_module.TRACE_THE_NEXT_RUN_QUESTION])
+    assert project.ran == [] and project.amp.created == []
+    assert "CREWAI_TRACING_ENABLED=true" in _env(project.directory)
+    assert eval_module.TRACED_RUN_FIRST in out
+    assert ("cli_usage:eval_consent:logged_in" in project.usage) is logged_in
 
 
 @pytest.mark.parametrize(
