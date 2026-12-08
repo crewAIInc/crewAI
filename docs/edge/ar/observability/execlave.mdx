@@ -1,0 +1,170 @@
+---
+title: تكامل Execlave
+description: افحص كل استدعاء أداة في CrewAI وفق سياسات Execlave قبل تشغيله، وسجّل خطوات الوكلاء ونتائج المهام كتتبعات.
+icon: shield-halved
+mode: "wide"
+---
+
+# نظرة عامة على Execlave
+
+[Execlave](https://www.execlave.com) هي منصة لحوكمة وكلاء الذكاء الاصطناعي. تفحص حزمة Python `execlave-sdk` كل استدعاء أداة يجريه وكلاء CrewAI وفق السياسات التي تحددها في Execlave، قبل تشغيل الأداة، وتسجّل خطوات الوكلاء ونتائج المهام كتتبعات.
+
+لكل استدعاء أداة، تقرر السياسة ما يحدث:
+
+- **monitor** أو **warn**: تعمل الأداة، ويُسجَّل القرار في Execlave.
+- **block** (ومفتاح الإيقاف kill switch): لا تعمل الأداة. يتلقى الوكيل الرفض، بما في ذلك رسالة السياسة، كنتيجة للأداة ويمكنه المتابعة، مثلاً بإبلاغ المستخدم.
+- **require_approval**: ينتظر الاستدعاء حتى يوافق عليه مراجع أو يرفضه في Slack أو في لوحة تحكم Execlave، لمدة تصل إلى 30 دقيقة، ثم يعمل أو يُرفض كما سبق.
+
+يستخدم الفحص الخطاف `before_tool_call` في CrewAI، الذي يغطي كل مسارات الأدوات بدءاً من CrewAI 1.10، بما في ذلك استدعاء الدوال الأصلي (native function calling).
+
+## المتطلبات
+
+- CrewAI 1.10 أو أحدث، وأقدم من 2.0
+- Python 3.11 أو أحدث
+- مفتاح API من Execlave (Dashboard: Settings, API keys)
+
+## الإعداد
+
+<Steps>
+  <Step title="ثبّت الحزمة">
+    ```shell
+    pip install 'execlave-sdk[crewai]>=1.12.2'
+    ```
+  </Step>
+  <Step title="اضبط مفتاح API">
+    ```shell
+    export EXECLAVE_API_KEY=exe_...
+    ```
+    تقرأ `Execlave()` المفتاح من متغير البيئة هذا.
+  </Step>
+  <Step title="اربط Execlave بالطاقم">
+    مرّر الطاقم (crew) إلى `instrument_crew` مرة واحدة، قبل `kickoff()`. تُعيد الدالة الطاقم نفسه.
+  </Step>
+</Steps>
+
+## مثال مبسّط
+
+للوكيل أدناه أداة واحدة هي `issue_refund`. في غياب أي سياسة في Execlave، تعمل الأداة كالمعتاد. يستخدم المثال OpenAI عبر `llm`، لذا يحتاج أيضاً إلى `OPENAI_API_KEY`؛ ويعمل أي LLM يدعمه CrewAI.
+
+```python
+from crewai import Agent, Crew, Task
+from crewai.tools import tool
+
+from execlave import Execlave
+from execlave.integrations.crewai import instrument_crew
+
+
+@tool("issue_refund")
+def issue_refund(order_id: str) -> str:
+    """Refund an order."""
+    return f"Refunded order {order_id}"
+
+
+exe = Execlave()  # reads EXECLAVE_API_KEY
+exe.register_agent(agent_id="support-bot", name="Support bot")
+
+agent = Agent(
+    role="Support agent",
+    goal="Handle refund requests",
+    backstory="You resolve customer orders.",
+    tools=[issue_refund],
+    llm="gpt-4o-mini",
+)
+task = Task(
+    description="Refund order A-1001 and report what the refund tool answered.",
+    expected_output="The refund tool's answer",
+    agent=agent,
+)
+
+# Checks every tool call before it runs, and records steps and tasks as traces.
+crew = instrument_crew(Crew(agents=[agent], tasks=[task]), exe, agent_id="support-bot")
+
+print(crew.kickoff().raw)
+exe.shutdown()
+```
+
+## استدعاء أداة محظور
+
+أنشئ سياسة ترفض أداة الاسترداد، ثم شغّل المثال نفسه مرة أخرى.
+
+<Steps>
+  <Step title="أنشئ السياسة">
+    في لوحة تحكم Execlave، افتح **Policies**، واختر **New policy** والنوع **Runtime Tool Invocation**. سمّها `Block refunds`، وأضف `issue_refund` ضمن **Denied tools (blocklist)**، واضبط وضع التطبيق على **Block** ثم أنشئ السياسة.
+  </Step>
+  <Step title="شغّل المثال مرة أخرى">
+    لا تعمل `issue_refund`. بدلاً من ذلك، يتلقى الوكيل نتيجة الأداة هذه:
+    ```text
+    Execlave policy blocked this tool call: Tool invocation denied for: issue_refund (policy: Block refunds)
+    ```
+    يتابع الطاقم بهذه النتيجة، فيستطيع الوكيل الإبلاغ عن الرفض. لا يُرفع أي استثناء إلى شيفرتك.
+  </Step>
+</Steps>
+
+## الإعدادات
+
+`instrument_crew(crew, exe, *, agent_id, enforce=True, session_id=None, user_id=None)`:
+
+| الوسيط | القيمة الافتراضية | التأثير |
+| --- | --- | --- |
+| `crew` | مطلوب | الطاقم المراد تجهيزه. تجهيز الطاقم نفسه مرة أخرى لا يفعل شيئاً. |
+| `exe` | مطلوب | عميل `Execlave`. أنشئ عميلاً واحداً لكل عملية وشاركه. |
+| `agent_id` | مطلوب | معرّف الوكيل في Execlave كما مُرِّر إلى `register_agent`. تُسجَّل الفحوصات والتتبعات لهذا الوكيل. |
+| `enforce` | `True` | يفحص كل استدعاء أداة قبل تشغيله. مع `False` تُسجَّل التتبعات فقط. |
+| `session_id` | `None` | يجمع التتبعات في جلسة واحدة في Execlave. |
+| `user_id` | `None` | المستخدم النهائي الذي يجري التشغيل نيابة عنه، ويُسجَّل مع كل فحص وعلى كل تتبع. |
+
+خيارات عميل `Execlave` التي تغيّر سلوك التكامل:
+
+| الخيار | القيمة الافتراضية | التأثير |
+| --- | --- | --- |
+| `api_key` | `EXECLAVE_API_KEY` | مفتاح API الخاص بك في Execlave. |
+| `base_url` | `EXECLAVE_BASE_URL`، ثم `https://api.execlave.com` | الوجهة التي تُرسل إليها الفحوصات والتتبعات. وجّهه إلى تثبيتك إذا كنت تستضيف Execlave بنفسك. |
+| `enforcement_on_outage` | `"fail_open"` | عندما يتعذّر الوصول إلى Execlave لإجراء فحص: `"fail_open"` يسمح بتشغيل الأداة ويبلّغ عن الفجوة، و`"fail_closed"` يرفض الاستدعاء. |
+| `privacy` | `None` | `{"enabled": True}` يزيل عناوين البريد الإلكتروني وأرقام البطاقات وأرقام الضمان الاجتماعي والهواتف الأمريكية وعناوين IPv4 والمفاتيح التي تبدأ بـ `sk_` أو `pk_` أو `ag_` من مدخلات التتبعات ومخرجاتها قبل أن تغادر عمليتك. |
+| `shutdown_timeout_seconds` | `10.0` | أقصى وقت تقضيه `shutdown()` في إرسال التتبعات المنتظرة. |
+
+مثال:
+
+```python
+exe = Execlave(
+    enforcement_on_outage="fail_closed",  # refuse tool calls while Execlave is unreachable
+    privacy={"enabled": True},  # scrub personal data from traces before sending
+)
+crew = instrument_crew(
+    Crew(agents=[agent], tasks=[task]),
+    exe,
+    agent_id="support-bot",
+    session_id="ticket-4711",
+    user_id="customer-42",
+)
+print(crew.kickoff().raw)
+exe.shutdown()
+```
+
+لإيقاف فحص استدعاءات الأدوات لطاقم ما، استدعِ `uninstrument_crew`. تبقى دوال الاستدعاء الخاصة بالتتبع مرتبطة.
+
+```python
+from execlave.integrations.crewai import uninstrument_crew
+
+uninstrument_crew(crew)
+```
+
+## البيانات المرسلة إلى Execlave
+
+- **في كل فحص لاستدعاء أداة**: معرّف الوكيل، والبيئة، واسم الأداة، ومدخلات الأداة (أول 4,000 حرف منها كنص، والمدخلات كاملة بصيغة JSON حتى تنطبق الموافقة على ما يُشغَّل تماماً)، ومعرّف المستخدم النهائي إذا مرّرت `user_id`.
+- **في التتبعات**: كل خطوة للوكيل (الأداة ومدخلاتها ونتيجتها، أو مخرجات الخطوة) وكل مهمة مكتملة (وصفها ومخرجاتها النهائية)، مع التوقيتات والحالة. مع `privacy={"enabled": True}` تُزال الأنماط المذكورة أعلاه من مدخلات التتبعات ومخرجاتها؛ أما الفحص نفسه فيحتاج إلى رؤية مدخلات الأداة ليتخذ قراره.
+- **لا يُرسل**: بيانات اعتماد مزوّد النماذج الخاص بك. تنتقل استدعاءات النموذج من تطبيقك إلى مزوّدك مباشرة؛ ولا يعمل Execlave وسيطاً لها.
+
+القواعد التي تستخدم نموذجاً للحكم على استدعاء ما (بدلاً من قائمة ثابتة مثل الأدوات المرفوضة) يقيّمها نموذج على جانب Execlave. ويمكن لتثبيت Execlave المستضاف ذاتياً استخدام نموذج محلي لها، فلا يغادر المحتوى بنيتك التحتية.
+
+## الإيقاف
+
+تُوضع التتبعات في طابور في الذاكرة وتُرسل في الخلفية كل 10 ثوانٍ، أو فور وجود 100 منها في الطابور؛ ولا ينتظر تسجيل الخطوة الشبكة أبداً. استدعِ `exe.shutdown()` قبل انتهاء عمليتك لإرسال ما تبقى في الطابور. تعود الدالة خلال `shutdown_timeout_seconds` حتى لو تعذّر الوصول إلى Execlave. إذا لم تستدعها شيفرتك، يستدعيها العميل عند انتهاء مفسّر Python بشكل طبيعي. تُفقد التتبعات التي لا تزال في الطابور عند تعطّل العملية أو إنهائها قسراً.
+
+لا تُوضع فحوصات استدعاءات الأدوات في طابور: كل فحص هو طلب يُرسل قبل تشغيل الأداة.
+
+## الموارد
+
+- [دليل تكامل Execlave مع CrewAI](https://www.execlave.com/docs/integrations/crewai)
+- [`execlave-sdk` على PyPI](https://pypi.org/project/execlave-sdk/)
+- [الشيفرة المصدرية](https://github.com/execlave-ai/execlave-python-sdk)

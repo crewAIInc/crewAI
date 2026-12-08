@@ -1,0 +1,170 @@
+---
+title: Execlave 통합
+description: CrewAI의 모든 도구 호출을 실행 전에 Execlave 정책으로 검사하고, 에이전트 단계와 태스크 결과를 트레이스로 기록합니다.
+icon: shield-halved
+mode: "wide"
+---
+
+# Execlave 개요
+
+[Execlave](https://www.execlave.com)는 AI 에이전트 거버넌스 플랫폼입니다. Python 패키지 `execlave-sdk`는 CrewAI 에이전트가 수행하는 각 도구 호출을 도구가 실행되기 전에 Execlave에서 정의한 정책으로 검사하고, 에이전트 단계와 태스크 결과를 트레이스로 기록합니다.
+
+각 도구 호출에 대해 정책이 다음과 같이 결정합니다:
+
+- **monitor** 또는 **warn**: 도구가 실행되고, 결정이 Execlave에 기록됩니다.
+- **block** (및 kill switch): 도구가 실행되지 않습니다. 에이전트는 정책 메시지를 포함한 거부 내용을 도구 결과로 받으며, 예를 들어 사용자에게 알리는 방식으로 계속 진행할 수 있습니다.
+- **require_approval**: 검토자가 Slack 또는 Execlave 대시보드에서 승인하거나 거부할 때까지 최대 30분 동안 호출이 대기한 후, 실행되거나 위와 같이 거부됩니다.
+
+검사는 CrewAI의 `before_tool_call` 훅을 사용하며, CrewAI 1.10부터 네이티브 function calling을 포함한 모든 도구 경로를 다룹니다.
+
+## 요구 사항
+
+- CrewAI 1.10 이상, 2.0 미만
+- Python 3.11 이상
+- Execlave API 키 (Dashboard: Settings, API keys)
+
+## 설치
+
+<Steps>
+  <Step title="패키지 설치">
+    ```shell
+    pip install 'execlave-sdk[crewai]>=1.12.2'
+    ```
+  </Step>
+  <Step title="API 키 설정">
+    ```shell
+    export EXECLAVE_API_KEY=exe_...
+    ```
+    `Execlave()`는 이 환경 변수에서 키를 읽습니다.
+  </Step>
+  <Step title="crew 계측">
+    `kickoff()` 전에 crew를 `instrument_crew`에 한 번 전달하세요. 같은 crew를 반환합니다.
+  </Step>
+</Steps>
+
+## 최소 예제
+
+아래 에이전트에는 `issue_refund`라는 도구가 하나 있습니다. Execlave에 정책이 없으면 도구는 평소처럼 실행됩니다. 이 예제는 `llm`을 통해 OpenAI를 사용하므로 `OPENAI_API_KEY`도 필요합니다. 어떤 CrewAI LLM이든 사용할 수 있습니다.
+
+```python
+from crewai import Agent, Crew, Task
+from crewai.tools import tool
+
+from execlave import Execlave
+from execlave.integrations.crewai import instrument_crew
+
+
+@tool("issue_refund")
+def issue_refund(order_id: str) -> str:
+    """Refund an order."""
+    return f"Refunded order {order_id}"
+
+
+exe = Execlave()  # reads EXECLAVE_API_KEY
+exe.register_agent(agent_id="support-bot", name="Support bot")
+
+agent = Agent(
+    role="Support agent",
+    goal="Handle refund requests",
+    backstory="You resolve customer orders.",
+    tools=[issue_refund],
+    llm="gpt-4o-mini",
+)
+task = Task(
+    description="Refund order A-1001 and report what the refund tool answered.",
+    expected_output="The refund tool's answer",
+    agent=agent,
+)
+
+# Checks every tool call before it runs, and records steps and tasks as traces.
+crew = instrument_crew(Crew(agents=[agent], tasks=[task]), exe, agent_id="support-bot")
+
+print(crew.kickoff().raw)
+exe.shutdown()
+```
+
+## 차단된 도구 호출
+
+환불 도구를 거부하는 정책을 만든 다음, 같은 예제를 다시 실행하세요.
+
+<Steps>
+  <Step title="정책 만들기">
+    Execlave 대시보드에서 **Policies**를 열고 **New policy**와 **Runtime Tool Invocation** 유형을 선택하세요. 이름을 `Block refunds`로 지정하고, **Denied tools (blocklist)**에 `issue_refund`를 추가한 뒤, 적용 모드를 **Block**으로 설정하고 정책을 만드세요.
+  </Step>
+  <Step title="예제 다시 실행">
+    `issue_refund`는 실행되지 않습니다. 대신 에이전트는 다음 도구 결과를 받습니다:
+    ```text
+    Execlave policy blocked this tool call: Tool invocation denied for: issue_refund (policy: Block refunds)
+    ```
+    crew는 이 결과로 계속 진행하므로 에이전트가 거부 사실을 보고할 수 있습니다. 코드로는 예외가 발생하지 않습니다.
+  </Step>
+</Steps>
+
+## 구성
+
+`instrument_crew(crew, exe, *, agent_id, enforce=True, session_id=None, user_id=None)`:
+
+| 인수 | 기본값 | 효과 |
+| --- | --- | --- |
+| `crew` | 필수 | 계측할 crew입니다. 같은 crew를 다시 계측해도 아무 일도 일어나지 않습니다. |
+| `exe` | 필수 | `Execlave` 클라이언트입니다. 프로세스당 하나를 만들어 공유하세요. |
+| `agent_id` | 필수 | `register_agent`에 전달한 Execlave의 에이전트 ID입니다. 검사와 트레이스가 이 에이전트에 대해 기록됩니다. |
+| `enforce` | `True` | 각 도구 호출을 실행 전에 검사합니다. `False`이면 트레이스만 기록합니다. |
+| `session_id` | `None` | 트레이스를 Execlave에서 하나의 세션으로 묶습니다. |
+| `user_id` | `None` | 실행이 대신하는 최종 사용자로, 각 검사와 각 트레이스에 기록됩니다. |
+
+통합의 동작을 바꾸는 `Execlave` 클라이언트 옵션:
+
+| 옵션 | 기본값 | 효과 |
+| --- | --- | --- |
+| `api_key` | `EXECLAVE_API_KEY` | Execlave API 키입니다. |
+| `base_url` | `EXECLAVE_BASE_URL`, 그다음 `https://api.execlave.com` | 검사와 트레이스를 보내는 곳입니다. Execlave를 직접 호스팅한다면 해당 설치를 가리키도록 설정하세요. |
+| `enforcement_on_outage` | `"fail_open"` | 검사를 위해 Execlave에 연결할 수 없을 때: `"fail_open"`은 도구를 실행하고 공백을 보고하며, `"fail_closed"`는 호출을 거부합니다. |
+| `privacy` | `None` | `{"enabled": True}`는 이메일 주소, 카드 번호, 미국 사회보장번호와 전화번호, IPv4 주소, `sk_`, `pk_` 또는 `ag_`로 시작하는 키를 트레이스의 입력과 출력에서 프로세스를 떠나기 전에 제거합니다. |
+| `shutdown_timeout_seconds` | `10.0` | `shutdown()`이 대기 중인 트레이스를 보내는 데 쓰는 최대 시간입니다. |
+
+예시:
+
+```python
+exe = Execlave(
+    enforcement_on_outage="fail_closed",  # refuse tool calls while Execlave is unreachable
+    privacy={"enabled": True},  # scrub personal data from traces before sending
+)
+crew = instrument_crew(
+    Crew(agents=[agent], tasks=[task]),
+    exe,
+    agent_id="support-bot",
+    session_id="ticket-4711",
+    user_id="customer-42",
+)
+print(crew.kickoff().raw)
+exe.shutdown()
+```
+
+crew의 도구 호출 검사를 중지하려면 `uninstrument_crew`를 호출하세요. 트레이싱 콜백은 그대로 유지됩니다.
+
+```python
+from execlave.integrations.crewai import uninstrument_crew
+
+uninstrument_crew(crew)
+```
+
+## Execlave로 전송되는 데이터
+
+- **각 도구 호출 검사**: 에이전트 ID, 환경, 도구 이름, 도구 입력(텍스트로 처음 4,000자, 그리고 승인이 실행되는 내용에 정확히 적용되도록 전체 입력을 JSON으로), 그리고 `user_id`를 전달한 경우 최종 사용자 ID.
+- **트레이스**: 각 에이전트 단계(도구, 그 입력과 결과, 또는 단계의 출력)와 완료된 각 태스크(설명과 최종 출력), 그리고 소요 시간과 상태. `privacy={"enabled": True}`를 사용하면 위에 나열된 패턴이 트레이스의 입력과 출력에서 제거됩니다. 검사 자체는 결정하기 위해 도구 입력을 볼 수 있어야 합니다.
+- **전송되지 않음**: 모델 제공자의 자격 증명. 모델 호출은 애플리케이션에서 제공자로 직접 전달되며, Execlave는 이를 프록시하지 않습니다.
+
+호출을 판단하는 데 모델을 사용하는 규칙(거부된 도구 목록 같은 고정 목록이 아닌 규칙)은 Execlave 측의 모델이 평가합니다. 직접 호스팅하는 Execlave 설치에서는 이러한 규칙에 로컬 모델을 사용할 수 있어, 콘텐츠가 인프라 밖으로 나가지 않습니다.
+
+## 종료
+
+트레이스는 메모리 큐에 쌓였다가 10초마다, 또는 100개가 쌓이는 즉시 백그라운드에서 전송됩니다. 단계를 기록할 때 네트워크를 기다리지 않습니다. 프로세스가 종료되기 전에 `exe.shutdown()`을 호출하여 아직 큐에 남은 내용을 보내세요. Execlave에 연결할 수 없더라도 `shutdown_timeout_seconds` 안에 반환됩니다. 코드에서 호출하지 않으면 Python 인터프리터가 정상 종료될 때 클라이언트가 호출합니다. 프로세스가 비정상 종료되거나 강제로 중지될 때 큐에 남아 있던 트레이스는 손실됩니다.
+
+도구 호출 검사는 큐에 쌓이지 않습니다. 각 검사는 도구가 실행되기 전에 보내는 요청입니다.
+
+## 리소스
+
+- [Execlave CrewAI 통합 가이드](https://www.execlave.com/docs/integrations/crewai)
+- [PyPI의 `execlave-sdk`](https://pypi.org/project/execlave-sdk/)
+- [소스 코드](https://github.com/execlave-ai/execlave-python-sdk)

@@ -1,0 +1,170 @@
+---
+title: Execlave Integration
+description: Check every CrewAI tool call against Execlave policies before it runs, and record agent steps and task results as traces.
+icon: shield-halved
+mode: "wide"
+---
+
+# Execlave Overview
+
+[Execlave](https://www.execlave.com) is an AI agent governance platform. The `execlave-sdk` Python package checks each tool call your CrewAI agents make against the policies you define in Execlave, before the tool runs, and records agent steps and task results as traces.
+
+For each tool call, the policy decides what happens:
+
+- **monitor** or **warn**: the tool runs, and the decision is recorded in Execlave.
+- **block** (and the kill switch): the tool does not run. The agent receives the refusal, including the policy's message, as the tool result and can continue, for example by telling the user.
+- **require_approval**: the call waits until a reviewer approves or denies it in Slack or the Execlave dashboard, for up to 30 minutes, then runs or is refused as above.
+
+The check uses CrewAI's `before_tool_call` hook, which covers every tool path from CrewAI 1.10, including native function calling.
+
+## Requirements
+
+- CrewAI 1.10 or later, below 2.0
+- Python 3.11 or later
+- An Execlave API key (Dashboard: Settings, API keys)
+
+## Setup
+
+<Steps>
+  <Step title="Install the package">
+    ```shell
+    pip install 'execlave-sdk[crewai]>=1.12.2'
+    ```
+  </Step>
+  <Step title="Set your API key">
+    ```shell
+    export EXECLAVE_API_KEY=exe_...
+    ```
+    `Execlave()` reads the key from this environment variable.
+  </Step>
+  <Step title="Instrument the crew">
+    Pass the crew to `instrument_crew` once, before `kickoff()`. It returns the same crew.
+  </Step>
+</Steps>
+
+## Minimal example
+
+The agent below has one tool, `issue_refund`. With no policy in Execlave, the tool runs as usual. The example uses OpenAI through `llm`, so it also needs `OPENAI_API_KEY`; any CrewAI LLM works.
+
+```python
+from crewai import Agent, Crew, Task
+from crewai.tools import tool
+
+from execlave import Execlave
+from execlave.integrations.crewai import instrument_crew
+
+
+@tool("issue_refund")
+def issue_refund(order_id: str) -> str:
+    """Refund an order."""
+    return f"Refunded order {order_id}"
+
+
+exe = Execlave()  # reads EXECLAVE_API_KEY
+exe.register_agent(agent_id="support-bot", name="Support bot")
+
+agent = Agent(
+    role="Support agent",
+    goal="Handle refund requests",
+    backstory="You resolve customer orders.",
+    tools=[issue_refund],
+    llm="gpt-4o-mini",
+)
+task = Task(
+    description="Refund order A-1001 and report what the refund tool answered.",
+    expected_output="The refund tool's answer",
+    agent=agent,
+)
+
+# Checks every tool call before it runs, and records steps and tasks as traces.
+crew = instrument_crew(Crew(agents=[agent], tasks=[task]), exe, agent_id="support-bot")
+
+print(crew.kickoff().raw)
+exe.shutdown()
+```
+
+## A blocked tool call
+
+Create a policy that refuses the refund tool, then run the same example again.
+
+<Steps>
+  <Step title="Create the policy">
+    In the Execlave dashboard, open **Policies**, choose **New policy** and the **Runtime Tool Invocation** type. Name it `Block refunds`, add `issue_refund` under **Denied tools (blocklist)**, set the enforcement mode to **Block** and create the policy.
+  </Step>
+  <Step title="Run the example again">
+    `issue_refund` does not run. Instead, the agent receives this tool result:
+    ```text
+    Execlave policy blocked this tool call: Tool invocation denied for: issue_refund (policy: Block refunds)
+    ```
+    The crew continues with that result, so the agent can report the refusal. Nothing is raised to your code.
+  </Step>
+</Steps>
+
+## Configuration
+
+`instrument_crew(crew, exe, *, agent_id, enforce=True, session_id=None, user_id=None)`:
+
+| Argument | Default | Effect |
+| --- | --- | --- |
+| `crew` | required | The crew to instrument. Instrumenting the same crew again does nothing. |
+| `exe` | required | The `Execlave` client. Create one per process and share it. |
+| `agent_id` | required | The agent's ID in Execlave, as given to `register_agent`. Checks and traces are recorded for this agent. |
+| `enforce` | `True` | Check each tool call before it runs. `False` records traces only. |
+| `session_id` | `None` | Groups the traces into one session in Execlave. |
+| `user_id` | `None` | The end user the run acts for, recorded with each check and on each trace. |
+
+Options of the `Execlave` client that change what the integration does:
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `api_key` | `EXECLAVE_API_KEY` | Your Execlave API key. |
+| `base_url` | `EXECLAVE_BASE_URL`, then `https://api.execlave.com` | Where checks and traces are sent. Point it at your installation if you self-host Execlave. |
+| `enforcement_on_outage` | `"fail_open"` | When Execlave cannot be reached for a check: `"fail_open"` lets the tool run and reports the gap, `"fail_closed"` refuses the call. |
+| `privacy` | `None` | `{"enabled": True}` scrubs email addresses, card numbers, US social security and phone numbers, IPv4 addresses and keys starting `sk_`, `pk_` or `ag_` from trace inputs and outputs before they leave your process. |
+| `shutdown_timeout_seconds` | `10.0` | The most `shutdown()` spends sending queued traces. |
+
+For example:
+
+```python
+exe = Execlave(
+    enforcement_on_outage="fail_closed",  # refuse tool calls while Execlave is unreachable
+    privacy={"enabled": True},  # scrub personal data from traces before sending
+)
+crew = instrument_crew(
+    Crew(agents=[agent], tasks=[task]),
+    exe,
+    agent_id="support-bot",
+    session_id="ticket-4711",
+    user_id="customer-42",
+)
+print(crew.kickoff().raw)
+exe.shutdown()
+```
+
+To stop checking a crew's tool calls, call `uninstrument_crew`. The tracing callbacks stay attached.
+
+```python
+from execlave.integrations.crewai import uninstrument_crew
+
+uninstrument_crew(crew)
+```
+
+## Data sent to Execlave
+
+- **For each tool call check**: the agent ID, the environment, the tool name and the tool input (its first 4,000 characters as text, and the complete input as JSON so an approval applies to exactly what runs), and the end-user ID if you pass `user_id`.
+- **For traces**: each agent step (the tool, its input and its result, or the step's output) and each finished task (its description and final output), with timings and status. With `privacy={"enabled": True}` the patterns listed above are scrubbed from trace inputs and outputs; the check itself has to see the tool input to decide.
+- **Not sent**: your model provider credentials. Model calls go from your application to your provider directly; Execlave does not proxy them.
+
+Rules that use a model to judge a call (rather than a fixed list such as denied tools) are evaluated by a model on the Execlave side. A self-hosted Execlave installation can use a local model for them, so content does not leave your infrastructure.
+
+## Shutdown
+
+Traces are queued in memory and sent in the background every 10 seconds, or as soon as 100 are queued; recording a step never waits for the network. Call `exe.shutdown()` before your process exits to send what is still queued. It returns within `shutdown_timeout_seconds` even if Execlave is unreachable. If your code does not call it, the client calls it when the Python interpreter exits normally. Traces still queued when the process crashes or is killed are lost.
+
+Tool call checks are not queued: each one is a request made before the tool runs.
+
+## Resources
+
+- [Execlave CrewAI integration guide](https://www.execlave.com/docs/integrations/crewai)
+- [`execlave-sdk` on PyPI](https://pypi.org/project/execlave-sdk/)
+- [Source code](https://github.com/execlave-ai/execlave-python-sdk)

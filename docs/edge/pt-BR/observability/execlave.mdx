@@ -1,0 +1,170 @@
+---
+title: Integração Execlave
+description: Verifique cada chamada de ferramenta do CrewAI contra as políticas do Execlave antes que ela seja executada, e registre os passos dos agentes e os resultados das tarefas como traces.
+icon: shield-halved
+mode: "wide"
+---
+
+# Visão Geral do Execlave
+
+O [Execlave](https://www.execlave.com) é uma plataforma de governança de agentes de IA. O pacote Python `execlave-sdk` verifica cada chamada de ferramenta feita pelos seus agentes CrewAI contra as políticas que você define no Execlave, antes que a ferramenta seja executada, e registra os passos dos agentes e os resultados das tarefas como traces.
+
+Para cada chamada de ferramenta, a política decide o que acontece:
+
+- **monitor** ou **warn**: a ferramenta é executada, e a decisão é registrada no Execlave.
+- **block** (e o kill switch): a ferramenta não é executada. O agente recebe a recusa, incluindo a mensagem da política, como resultado da ferramenta e pode continuar, por exemplo informando o usuário.
+- **require_approval**: a chamada aguarda até que um revisor a aprove ou negue no Slack ou no dashboard do Execlave, por até 30 minutos, e então é executada ou recusada como acima.
+
+A verificação usa o hook `before_tool_call` do CrewAI, que cobre todos os caminhos de ferramentas a partir do CrewAI 1.10, incluindo o function calling nativo.
+
+## Requisitos
+
+- CrewAI 1.10 ou superior, abaixo de 2.0
+- Python 3.11 ou superior
+- Uma chave de API do Execlave (Dashboard: Settings, API keys)
+
+## Instalação
+
+<Steps>
+  <Step title="Instale o pacote">
+    ```shell
+    pip install 'execlave-sdk[crewai]>=1.12.2'
+    ```
+  </Step>
+  <Step title="Defina sua chave de API">
+    ```shell
+    export EXECLAVE_API_KEY=exe_...
+    ```
+    `Execlave()` lê a chave desta variável de ambiente.
+  </Step>
+  <Step title="Instrumente a crew">
+    Passe a crew para `instrument_crew` uma vez, antes de `kickoff()`. A função retorna a mesma crew.
+  </Step>
+</Steps>
+
+## Exemplo mínimo
+
+O agente abaixo tem uma ferramenta, `issue_refund`. Sem nenhuma política no Execlave, a ferramenta é executada normalmente. O exemplo usa a OpenAI por meio de `llm`, então também precisa de `OPENAI_API_KEY`; qualquer LLM do CrewAI funciona.
+
+```python
+from crewai import Agent, Crew, Task
+from crewai.tools import tool
+
+from execlave import Execlave
+from execlave.integrations.crewai import instrument_crew
+
+
+@tool("issue_refund")
+def issue_refund(order_id: str) -> str:
+    """Refund an order."""
+    return f"Refunded order {order_id}"
+
+
+exe = Execlave()  # reads EXECLAVE_API_KEY
+exe.register_agent(agent_id="support-bot", name="Support bot")
+
+agent = Agent(
+    role="Support agent",
+    goal="Handle refund requests",
+    backstory="You resolve customer orders.",
+    tools=[issue_refund],
+    llm="gpt-4o-mini",
+)
+task = Task(
+    description="Refund order A-1001 and report what the refund tool answered.",
+    expected_output="The refund tool's answer",
+    agent=agent,
+)
+
+# Checks every tool call before it runs, and records steps and tasks as traces.
+crew = instrument_crew(Crew(agents=[agent], tasks=[task]), exe, agent_id="support-bot")
+
+print(crew.kickoff().raw)
+exe.shutdown()
+```
+
+## Uma chamada de ferramenta bloqueada
+
+Crie uma política que recuse a ferramenta de reembolso e execute o mesmo exemplo novamente.
+
+<Steps>
+  <Step title="Crie a política">
+    No dashboard do Execlave, abra **Policies**, escolha **New policy** e o tipo **Runtime Tool Invocation**. Dê o nome `Block refunds`, adicione `issue_refund` em **Denied tools (blocklist)**, defina o modo de aplicação como **Block** e crie a política.
+  </Step>
+  <Step title="Execute o exemplo novamente">
+    `issue_refund` não é executada. Em vez disso, o agente recebe este resultado da ferramenta:
+    ```text
+    Execlave policy blocked this tool call: Tool invocation denied for: issue_refund (policy: Block refunds)
+    ```
+    A crew continua com esse resultado, então o agente pode relatar a recusa. Nenhuma exceção chega ao seu código.
+  </Step>
+</Steps>
+
+## Configuração
+
+`instrument_crew(crew, exe, *, agent_id, enforce=True, session_id=None, user_id=None)`:
+
+| Argumento | Padrão | Efeito |
+| --- | --- | --- |
+| `crew` | obrigatório | A crew a instrumentar. Instrumentar a mesma crew novamente não tem efeito. |
+| `exe` | obrigatório | O cliente `Execlave`. Crie um por processo e compartilhe-o. |
+| `agent_id` | obrigatório | O ID do agente no Execlave, como passado para `register_agent`. Verificações e traces são registrados para este agente. |
+| `enforce` | `True` | Verifica cada chamada de ferramenta antes que ela seja executada. `False` apenas registra traces. |
+| `session_id` | `None` | Agrupa os traces em uma sessão no Execlave. |
+| `user_id` | `None` | O usuário final em nome de quem a execução ocorre, registrado em cada verificação e em cada trace. |
+
+Opções do cliente `Execlave` que alteram o comportamento da integração:
+
+| Opção | Padrão | Efeito |
+| --- | --- | --- |
+| `api_key` | `EXECLAVE_API_KEY` | Sua chave de API do Execlave. |
+| `base_url` | `EXECLAVE_BASE_URL`, depois `https://api.execlave.com` | Para onde as verificações e os traces são enviados. Aponte para a sua instalação se você hospeda o Execlave por conta própria. |
+| `enforcement_on_outage` | `"fail_open"` | Quando o Execlave não pode ser alcançado para uma verificação: `"fail_open"` deixa a ferramenta ser executada e reporta a lacuna, `"fail_closed"` recusa a chamada. |
+| `privacy` | `None` | `{"enabled": True}` remove endereços de e-mail, números de cartão, números de seguro social e de telefone dos EUA, endereços IPv4 e chaves que começam com `sk_`, `pk_` ou `ag_` das entradas e saídas dos traces antes que saiam do seu processo. |
+| `shutdown_timeout_seconds` | `10.0` | O tempo máximo que `shutdown()` gasta enviando os traces na fila. |
+
+Por exemplo:
+
+```python
+exe = Execlave(
+    enforcement_on_outage="fail_closed",  # refuse tool calls while Execlave is unreachable
+    privacy={"enabled": True},  # scrub personal data from traces before sending
+)
+crew = instrument_crew(
+    Crew(agents=[agent], tasks=[task]),
+    exe,
+    agent_id="support-bot",
+    session_id="ticket-4711",
+    user_id="customer-42",
+)
+print(crew.kickoff().raw)
+exe.shutdown()
+```
+
+Para parar de verificar as chamadas de ferramenta de uma crew, chame `uninstrument_crew`. Os callbacks de tracing continuam anexados.
+
+```python
+from execlave.integrations.crewai import uninstrument_crew
+
+uninstrument_crew(crew)
+```
+
+## Dados enviados ao Execlave
+
+- **Em cada verificação de chamada de ferramenta**: o ID do agente, o ambiente, o nome da ferramenta e a entrada da ferramenta (seus primeiros 4.000 caracteres como texto, e a entrada completa como JSON, para que uma aprovação se aplique exatamente ao que é executado), e o ID do usuário final se você passar `user_id`.
+- **Nos traces**: cada passo do agente (a ferramenta, sua entrada e seu resultado, ou a saída do passo) e cada tarefa concluída (sua descrição e saída final), com tempos e status. Com `privacy={"enabled": True}`, os padrões listados acima são removidos das entradas e saídas dos traces; a verificação em si precisa ver a entrada da ferramenta para decidir.
+- **Não enviado**: as credenciais do seu provedor de modelos. As chamadas ao modelo vão diretamente da sua aplicação para o seu provedor; o Execlave não atua como proxy delas.
+
+Regras que usam um modelo para avaliar uma chamada (em vez de uma lista fixa, como ferramentas negadas) são avaliadas por um modelo do lado do Execlave. Uma instalação própria do Execlave pode usar um modelo local para elas, de modo que o conteúdo não saia da sua infraestrutura.
+
+## Encerramento
+
+Os traces ficam em uma fila na memória e são enviados em segundo plano a cada 10 segundos, ou assim que 100 estiverem na fila; registrar um passo nunca espera pela rede. Chame `exe.shutdown()` antes que o seu processo termine para enviar o que ainda está na fila. A chamada retorna dentro de `shutdown_timeout_seconds` mesmo que o Execlave esteja inacessível. Se o seu código não a chamar, o cliente a chama quando o interpretador Python termina normalmente. Traces ainda na fila quando o processo falha ou é encerrado à força são perdidos.
+
+As verificações de chamadas de ferramenta não ficam na fila: cada uma é uma requisição feita antes que a ferramenta seja executada.
+
+## Recursos
+
+- [Guia de integração do Execlave com o CrewAI](https://www.execlave.com/docs/integrations/crewai)
+- [`execlave-sdk` no PyPI](https://pypi.org/project/execlave-sdk/)
+- [Código-fonte](https://github.com/execlave-ai/execlave-python-sdk)
