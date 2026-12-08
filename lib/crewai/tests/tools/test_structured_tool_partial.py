@@ -2,11 +2,10 @@ from __future__ import annotations
 
 from functools import partial
 
-from pydantic import BaseModel, Field
 import pytest
-
 from crewai.tools.base_tool import Tool
 from crewai.tools.structured_tool import CrewStructuredTool
+from pydantic import BaseModel, Field
 
 
 class SearchResult(BaseModel):

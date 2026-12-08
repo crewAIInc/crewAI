@@ -903,6 +903,11 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
 
         self._methods.update(methods)
 
+    def install_persistence(self, persistence: FlowPersistence) -> None:
+        """Install an instance-supplied backend so later ``@persist`` saves use it."""
+        self.persistence = persistence
+        self._instance_persistence = True
+
     def _action_bound_methods(self) -> dict[FlowMethodName, Callable[..., Any]]:
         def build(name: str, definition: FlowMethodDefinition) -> Callable[..., Any]:
             try:
@@ -3682,7 +3687,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         default_outcome = feedback_definition.default_outcome
         metadata = feedback_definition.metadata
         learn = feedback_definition.learn and self.memory is not None
-        llm_instance = _resolve_llm_instance(llm) if (emit or learn) else llm
+        llm_instance = _resolve_llm_instance(llm) if learn else llm
 
         if learn:
             method_output = await asyncio.to_thread(
@@ -3710,6 +3715,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 if llm is None or isinstance(llm, (str, dict))
                 else _serialize_llm_for_context(llm),
                 execution_uuid=get_execution_uuid(),
+                answer_in_chat=feedback_definition.answer_in_chat,
             )
             feedback_value = await asyncio.to_thread(
                 provider.request_feedback, context, self
@@ -3786,11 +3792,15 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         metadata: dict[str, Any],
     ) -> HumanFeedbackResult:
         collapsed_outcome: str | None = None
-        if not raw_feedback.strip():
+        answer = raw_feedback.strip()
+        if not answer:
             if default_outcome:
                 collapsed_outcome = default_outcome
             elif emit:
                 collapsed_outcome = emit[0]
+        elif emit and answer in emit:
+            # An exact option (a chat button) needs no model, so it works with none configured.
+            collapsed_outcome = answer
         elif emit:
             collapse_llm = _resolve_llm_instance(llm)
             if collapse_llm is None:
