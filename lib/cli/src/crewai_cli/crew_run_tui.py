@@ -9,20 +9,29 @@ from collections.abc import Callable, Iterable, Iterator
 import contextlib
 from contextlib import contextmanager
 from contextvars import ContextVar
+from datetime import timezone
 import json as _json
 import os
 from pathlib import Path
 import re
 import secrets
+import signal
 import sys
 import threading
 import time
 from typing import Any, ClassVar
 
+from crewai_core.auth.placeholder import (
+    CREATED,
+    KEEP_IT,
+    Placeholder,
+    saved_placeholder,
+)
+from crewai_core.plus_api import PlusAPI
 from crewai_core.telemetry import Telemetry
 from rich.text import Text
 from textual import work
-from textual.app import App, ComposeResult
+from textual.app import App, ComposeResult, SuspendNotSupported
 from textual.binding import Binding, BindingType
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches
@@ -73,9 +82,18 @@ def _unescape_text(s: str) -> str:
 def _try_parse_structured(text: str) -> Any | None:
     """Try JSON first, then Python repr (single-quoted dicts/lists)."""
     try:
-        return _json.loads(text)
+        obj = _json.loads(text)
     except (ValueError, TypeError, RecursionError):
         pass
+    else:
+        # Python 3.12's C decoder accepts nesting its pure-Python indent encoder
+        # cannot walk (3.13 encodes indent in C). Reject it here, as below,
+        # instead of raising inside _tick.
+        try:
+            _json.dumps(obj, indent=2, ensure_ascii=False)
+        except RecursionError:
+            return None
+        return obj
     try:
         import ast
 
@@ -93,6 +111,12 @@ def _try_parse_structured(text: str) -> Any | None:
     return None
 
 
+# A span nested deeper than this that fails to parse is kept as text in one
+# step. Retrying from each inner bracket re-parses the whole nest every time,
+# which on Python 3.12 (indent encoder in pure Python) took over a minute.
+_DEEP_SPAN = 100
+
+
 def _format_json_in_text(text: str) -> str:
     """Find JSON objects/arrays in text and pretty-print them."""
     if not text or ("{" not in text and "[" not in text):
@@ -104,9 +128,11 @@ def _format_json_in_text(text: str) -> str:
         if text[i] in ("{", "["):
             close = "}" if text[i] == "{" else "]"
             depth = 0
+            deepest = 0
             for j in range(i, len(text)):
                 if text[j] == text[i]:
                     depth += 1
+                    deepest = max(deepest, depth)
                 elif text[j] == close:
                     depth -= 1
                     if depth == 0:
@@ -117,6 +143,9 @@ def _format_json_in_text(text: str) -> str:
                                 parsed, indent=2, ensure_ascii=False
                             )
                             result.append(formatted)
+                            i = j + 1
+                        elif deepest > _DEEP_SPAN:
+                            result.append(candidate)
                             i = j + 1
                         else:
                             result.append(text[i])
@@ -208,6 +237,11 @@ def _append_highlighted(t: Text, content: str, indent: str, max_lines: int = 50)
     return total
 
 
+# How long the end-of-run question waits; no answer by then is "Not now", as at
+# the terminal prompt, and is saved like one.
+_TRACE_CONSENT_TIMEOUT_SECONDS = 20
+
+
 class TraceConsentScreen(ModalScreen[bool]):
     CSS = """
     TraceConsentScreen {
@@ -264,7 +298,8 @@ class TraceConsentScreen(ModalScreen[bool]):
         Binding("n", "consent_no", "No", show=False),
         Binding("escape", "consent_no", "Cancel", show=False),
     ]
-    YES_LABEL = "Share Trace"
+    YES_LABEL = "View trace"
+    NO_LABEL = "Not now"
 
     def compose(self) -> ComposeResult:
         with Vertical(id="consent-dialog"):
@@ -275,17 +310,21 @@ class TraceConsentScreen(ModalScreen[bool]):
                     id="btn-consent-yes",
                     classes="consent-btn",
                 )
-                yield Button("Cancel", id="btn-consent-no", classes="consent-btn")
+                yield Button(self.NO_LABEL, id="btn-consent-no", classes="consent-btn")
 
     def _build_content(self) -> Text:
-        t = Text()
-        t.append(
-            "  Share this execution trace with CrewAI?\n\n", style=f"bold {_C_TEXT}"
+        from crewai.events.listeners.tracing.utils import (
+            TRACE_PROMPT_BODY,
+            TRACE_PROMPT_HEADLINE,
         )
-        t.append("  The trace is stored locally and may include\n", style=_C_DIM)
-        t.append("  prompts, inputs, outputs, and tool calls.\n\n", style=_C_DIM)
-        t.append("  Sharing uploads it. Cancel or wait 20 seconds\n", style=_C_MUTED)
-        t.append("  to discard it without uploading.\n", style=_C_MUTED)
+
+        t = Text()
+        t.append(f"{TRACE_PROMPT_HEADLINE}\n\n", style=f"bold {_C_TEXT}")
+        t.append(f"{TRACE_PROMPT_BODY}\n\n", style=_C_DIM)
+        t.append(
+            f"No answer in {_TRACE_CONSENT_TIMEOUT_SECONDS} seconds is Not now.",
+            style=_C_MUTED,
+        )
         return t
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
@@ -314,6 +353,7 @@ class TurnTracingOnScreen(TraceConsentScreen):
     run has to happen again, traced, and only a yes turns tracing on."""
 
     YES_LABEL = "Turn On & Evaluate"
+    NO_LABEL = "Cancel"
 
     def _build_content(self) -> Text:
         t = Text()
@@ -325,6 +365,27 @@ class TurnTracingOnScreen(TraceConsentScreen):
         t.append(
             "  The trace is sent to CrewAI AMP, which grades it.\n", style=_C_MUTED
         )
+        return t
+
+
+class EvaluateConsentScreen(TraceConsentScreen):
+    """Evaluate, pressed logged out on a run of a project that never turned
+    tracing on: the run has to happen again, traced, so its trace is sent to
+    be graded. Enter evaluates (that button has the focus), since the person
+    asked for the evaluation; Not now or Esc runs nothing. Nothing times out.
+    Logged in, pressing Evaluate is the consent and this is not shown."""
+
+    YES_LABEL = "Get score"
+    NO_LABEL = "Not now"
+
+    def _build_content(self) -> Text:
+        t = Text()
+        t.append("  Get a score for this run?\n\n", style=f"bold {_C_TEXT}")
+        t.append("  Your agentic system runs once more and\n", style=_C_DIM)
+        t.append("  CrewAI AMP grades it, then shows you\n", style=_C_DIM)
+        t.append("  what to fix.\n\n", style=_C_DIM)
+        # The upload disclosure: this screen is the consent for a logged-out run.
+        t.append("  CrewAI AMP grades your run\n", style=_C_MUTED)
         return t
 
 
@@ -378,7 +439,10 @@ def _awaiting_dir() -> Path:
 
 @contextmanager
 def evaluating_after_run(
-    *, trusted_amp_origins: Iterable[str] = (), tracing_turned_on: bool = False
+    *,
+    trusted_amp_origins: Iterable[str] = (),
+    tracing_turned_on: bool = False,
+    open_report: bool = True,
 ) -> Iterator[dict[str, str | None]]:
     """Run the crew for an evaluation that is already under way.
 
@@ -393,11 +457,13 @@ def evaluating_after_run(
     before the project's `.env` was loaded: which AMP origins may receive the
     saved login (TRUSTED_AMP_ORIGINS), and whether it just turned tracing on for
     the project (TRACING_TURNED_ON) — the one case its app says where the trace
-    goes.
+    goes — and whether the app may open the report in a browser (OPEN_REPORT,
+    False for `crewai eval --no-open`).
     """
     holder: dict[str, str | None] = {
         "execution_id": None,
         "tracing_turned_on": "true" if tracing_turned_on else None,
+        "no_open": None if open_report else "true",
     }
     token = _AUTO_EVAL.set(holder)
     before = os.environ.get(_AWAITING_EVAL_ENV)
@@ -413,6 +479,7 @@ def evaluating_after_run(
                 {
                     "trusted_amp_origins": sorted(set(trusted_amp_origins)),
                     "tracing_turned_on": tracing_turned_on,
+                    "open_report": open_report,
                 },
                 out,
             )
@@ -453,8 +520,13 @@ def _an_evaluation_is_waiting() -> dict[str, str | None] | None:
     said: Any = {}
     with contextlib.suppress(ValueError):
         said = _json.loads(text)
-    turned_on = isinstance(said, dict) and said.get("tracing_turned_on") is True
-    return {"execution_id": None, "tracing_turned_on": "true" if turned_on else None}
+    if not isinstance(said, dict):
+        said = {}
+    return {
+        "execution_id": None,
+        "tracing_turned_on": "true" if said.get("tracing_turned_on") is True else None,
+        "no_open": "true" if said.get("open_report") is False else None,
+    }
 
 
 def _recorded_run(execution_uuid: str) -> dict[str, Any] | None:
@@ -477,6 +549,18 @@ def _recorded_run(execution_uuid: str) -> dict[str, Any] | None:
 
 def _trace_was_recorded(execution_uuid: str) -> bool:
     return _recorded_run(execution_uuid) is not None
+
+
+def _saved_placeholder() -> Placeholder | None:
+    """The temporary AMP account saved for the AMP runs trace to, if any.
+
+    An unreadable store counts as none: a message about the account must not
+    stop the run's trace upload, nor this screen.
+    """
+    try:
+        return saved_placeholder(PlusAPI().base_url)
+    except (OSError, RuntimeError, ValueError, KeyError):
+        return None
 
 
 class CrewRunApp(App[Any]):
@@ -695,6 +779,9 @@ FooterKey .footer-key--key {
         self._task_start_time = time.time()
         self._final_output: str | None = None
         self._error: str | None = None
+        # What a crew's kickoff raised: `crewai run` asks for an API key it
+        # names once the app has closed.
+        self._failure: Exception | None = None
         self._frame = 0
 
         self._task_logs: list[dict[str, Any]] = []
@@ -717,6 +804,9 @@ FooterKey .footer-key--key {
         self._conversation_turns = 0
         self._conversation_turn_in_progress = False
         self._conversation_previous_defer_trace_finalization: bool | None = None
+        self._conversation_defer_trace_finalization = True
+        self._conversation_stream: bool | None = None
+        self._conversation_turn_kwargs: dict[str, Any] = {}
         self._conversation_exit_commands = {"exit", "quit"}
         self._default_inputs: dict[str, Any] | None = None
         self._crew_result: Any = None
@@ -747,6 +837,9 @@ FooterKey .footer-key--key {
         self._consent_screen: TraceConsentScreen | None = None
         self._trace_consent_pending: threading.Event | None = None
         self._discard_trace_on_exit = False
+        # The temporary AMP account's token when this run's trace upload was
+        # asked about ("" for none), to tell afterwards whether it created one.
+        self._placeholder_before_upload: str | None = None
         self._telemetry: Telemetry | None = None
 
     @property
@@ -894,6 +987,7 @@ FooterKey .footer-key--key {
                 self.call_from_thread(self._on_crew_done, output)
         except Exception as e:
             if not self._discard_trace_on_exit:
+                self._failure = e
                 self.call_from_thread(self._on_crew_failed, str(e))
 
     @work(thread=True, exclusive=True, group="flow")
@@ -980,7 +1074,23 @@ FooterKey .footer-key--key {
         self._tick_timer.stop()
         self._tick_timer = self.set_interval(1 / 2, self._tick)
         self._unsubscribe_if_no_running_memory_save(wait_for_queued=True)
+        self._say_if_the_upload_created_an_account()
         self._evaluate_if_one_is_waiting()
+
+    def _say_if_the_upload_created_an_account(self) -> None:
+        """crewAI announces a temporary account its trace upload created, but
+        never under a TUI, so this app says it, in the same words."""
+        before = self._placeholder_before_upload
+        placeholder = _saved_placeholder() if before is not None else None
+        if placeholder is None or placeholder.token == before:
+            return
+        date = placeholder.expires_at.astimezone(timezone.utc).date().isoformat()
+        self.notify(
+            f"{CREATED.format(date=date)}\n"
+            f"{KEEP_IT.format(claim_url=placeholder.claim_url)}",
+            timeout=30,
+            markup=False,
+        )
 
     def _evaluate_if_one_is_waiting(self) -> None:
         """Start the evaluation `crewai eval` opened this run for.
@@ -1063,7 +1173,8 @@ FooterKey .footer-key--key {
             self._conversation_previous_defer_trace_finalization = getattr(
                 self._flow, "defer_trace_finalization", False
             )
-            self._flow.defer_trace_finalization = True
+            if self._conversation_defer_trace_finalization:
+                self._flow.defer_trace_finalization = True
 
         try:
             input_widget = self.query_one("#conversation-input", Input)
@@ -1135,7 +1246,14 @@ FooterKey .footer-key--key {
             from crewai.telemetry.tracing.ephemeral import trace_consent
 
             with trace_consent(self._request_trace_consent):
-                result = self._flow.handle_turn(message)
+                with self._flow.stream_turn(
+                    message,
+                    stream=self._conversation_stream,
+                    **self._conversation_turn_kwargs,
+                ) as turn:
+                    for _frame in turn:
+                        pass
+                    result = turn.result
             if hasattr(result, "get_full_text") and hasattr(result, "result"):
                 for _chunk in result:
                     pass
@@ -1268,15 +1386,21 @@ FooterKey .footer-key--key {
         self._unsubscribe()
         self.exit(self._crew_result)
 
-    def _request_trace_consent(self) -> bool:
+    def _request_trace_consent(self) -> bool | None:
         """Wait in the execution worker while the UI asks for upload consent.
 
         Unless the user already answered: turning tracing on — in the project's
         .env, or with ``tracing=True`` — is the yes, and a modal at the end of
         the run would be the same question a second time.
+
+        Quitting the app is not an answer: it returns ``None``, so nothing is
+        uploaded and a first run records nothing. Letting the 20 seconds run
+        out is "Not now", as at the terminal prompt.
         """
         if self._discard_trace_on_exit:
-            return False
+            return None
+        saved = _saved_placeholder()
+        self._placeholder_before_upload = saved.token if saved else ""
         if self._tracing_was_asked_for():
             return True
         done = threading.Event()
@@ -1296,12 +1420,10 @@ FooterKey .footer-key--key {
 
         try:
             self.call_from_thread(show)
-            return (
-                done.wait(timeout=20)
-                and not self._discard_trace_on_exit
-                and bool(decision)
-                and decision[0]
-            )
+            answered = done.wait(timeout=_TRACE_CONSENT_TIMEOUT_SECONDS)
+            if self._discard_trace_on_exit:
+                return None
+            return answered and bool(decision) and decision[0]
         finally:
             self._trace_consent_pending = None
             if not self._discard_trace_on_exit:
@@ -1454,10 +1576,11 @@ FooterKey .footer-key--key {
         if traced is None:
             # Nothing of this run reached AMP, so there is nothing to grade: the
             # run happens again, traced, and is evaluated — once tracing is on.
-            # A project that turned it off, or never turned it on, is asked
-            # first; a no runs nothing.
+            # A project that turned it off is asked first, and so is one that
+            # never turned it on when nobody is logged in; a no runs nothing.
             from crewai_cli.experimental.eval_crew import (
                 _machine_amp_origins,
+                logged_in_to_trusted_amp,
                 record_stop,
                 tracing_already_on,
                 tracing_turned_off,
@@ -1477,18 +1600,21 @@ FooterKey .footer-key--key {
             # (`crewai eval` refuses it too), so a yes here could not be honored.
             # This process loaded the project's `.env` for the run, so only the
             # AMPs this machine is configured for are trusted.
-            stop = untrusted_amp_stop(_machine_amp_origins())
+            trusted = _machine_amp_origins()
+            stop = untrusted_amp_stop(trusted)
             if stop is not None:
                 record_stop("untrusted_amp")
                 self.notify(stop, title="Evaluate", severity="warning")
                 return
+            # A project that turned tracing off said no: asked, logged in or not.
             if tracing_turned_off():
                 self.push_screen(TurnTracingOnScreen(), self._tracing_on_answered)
                 return
-            if not tracing_already_on():
-                # Never turned on: asked first, on the same consent screen a
-                # run's trace is shared from.
-                self.push_screen(TraceConsentScreen(), self._tracing_on_answered)
+            # Never turned on: logged out, asked first. Logged in, the press is
+            # the consent: `crewai eval` turns tracing on and says so in one line
+            # (or asks, in the terminal, when AMP refuses the login).
+            if not tracing_already_on() and not logged_in_to_trusted_amp(trusted):
+                self.push_screen(EvaluateConsentScreen(), self._tracing_on_answered)
                 return
             self._run_again_traced()
             return
@@ -1546,6 +1672,7 @@ FooterKey .footer-key--key {
                 on_started=lambda started: back(self._evaluation_started, started),
                 on_status=lambda payload: back(self._evaluation_progress, payload),
                 note=lambda text: back(self._evaluation_note, text),
+                log_in=lambda: self.call_from_thread(self._log_in_for_the_evaluation),
             )
         except EvaluationStoppedError as stopped:
             reason, message = stopped.reason, str(stopped)
@@ -1567,6 +1694,37 @@ FooterKey .footer-key--key {
         record_stop(reason)
         back(self._evaluation_failed, message)
 
+    def _log_in_for_the_evaluation(self) -> bool:
+        """AMP refused the saved login: the app steps aside for `crewai login`
+        (a code to confirm in the browser, polled until it is), as `crewai eval`
+        does in a terminal, and comes back for the one retry. False when this
+        terminal cannot be handed over, and the refusal is shown as it was."""
+        from crewai_cli.experimental.eval_crew import (
+            EvaluationStoppedError,
+            log_in_again,
+        )
+
+        stopped: EvaluationStoppedError | None = None
+        try:
+            with self.suspend():
+                # The app's event loop owns SIGINT: left alone, Ctrl-C here does
+                # not reach the login, which polls on until its code expires.
+                # While the login has the terminal, Ctrl-C interrupts it.
+                previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+                try:
+                    log_in_again()
+                except EvaluationStoppedError as error:
+                    # Raised after the block: Textual resumes the app only when
+                    # the block ends without an exception.
+                    stopped = error
+                finally:
+                    signal.signal(signal.SIGINT, previous)
+        except SuspendNotSupported:
+            return False
+        if stopped is not None:
+            raise stopped
+        return True
+
     def _evaluation_started(self, started: dict[str, Any]) -> None:
         if self._evaluation is None:
             return
@@ -1575,7 +1733,7 @@ FooterKey .footer-key--key {
             {"state": "running", "id": started.get("id"), "url": url, "note": None}
         )
         self._refresh_eval_button()
-        if isinstance(url, str) and url:
+        if isinstance(url, str) and url and not (self._auto_eval or {}).get("no_open"):
             self._open_report(url)
 
     def _evaluation_progress(self, payload: dict[str, Any]) -> None:

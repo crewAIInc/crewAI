@@ -37,11 +37,13 @@ from crewai.utilities.agent_utils import (
     handle_max_iterations_exceeded,
     execute_single_native_tool_call,
     extract_tool_call_info,
+    generate_tool_call_id,
     is_tool_call_list,
+    message_content_text,
     NativeToolCallResult,
     parse_tool_call_args,
 )
-from crewai.utilities.message_utils import format_message_for_llm, message_content_text
+from crewai.utilities.message_utils import format_message_for_llm
 from crewai_core.printer import Printer
 from crewai.utilities.i18n import I18N_DEFAULT
 
@@ -176,6 +178,7 @@ def test_get_llm_response_summarizes_before_the_model_call() -> None:
         respect_context_window=True,
         before_llm_call_hooks=[],
         after_llm_call_hooks=[],
+        request_within_rpm_limit=None,
     )
     llm = MagicMock()
     llm.is_context_window_overflowing_threshold.return_value = True
@@ -211,6 +214,7 @@ def test_get_llm_response_preserves_a_single_pending_user_request() -> None:
         respect_context_window=True,
         before_llm_call_hooks=[],
         after_llm_call_hooks=[],
+        request_within_rpm_limit=None,
     )
     llm = MagicMock()
     llm.is_context_window_overflowing_threshold.return_value = True
@@ -250,6 +254,7 @@ def test_get_llm_response_continues_when_proactive_compaction_fails(
         respect_context_window=True,
         before_llm_call_hooks=[],
         after_llm_call_hooks=[],
+        request_within_rpm_limit=None,
     )
     llm = MagicMock()
     llm.call.return_value = "response"
@@ -291,6 +296,7 @@ def test_get_llm_response_propagates_explicit_proactive_compaction_blocks(
         respect_context_window=True,
         before_llm_call_hooks=[],
         after_llm_call_hooks=[],
+        request_within_rpm_limit=None,
     )
     llm = MagicMock()
     llm.is_context_window_overflowing_threshold.side_effect = error
@@ -315,6 +321,7 @@ def test_get_llm_response_skips_preflight_when_context_respect_is_disabled() -> 
         respect_context_window=False,
         before_llm_call_hooks=[],
         after_llm_call_hooks=[],
+        request_within_rpm_limit=None,
     )
     llm = MagicMock()
     llm.call.return_value = "response"
@@ -346,6 +353,7 @@ async def test_aget_llm_response_summarizes_before_the_model_call() -> None:
         respect_context_window=True,
         before_llm_call_hooks=[],
         after_llm_call_hooks=[],
+        request_within_rpm_limit=None,
     )
     llm = MagicMock()
     llm.is_context_window_overflowing_threshold.return_value = True
@@ -380,6 +388,7 @@ async def test_aget_llm_response_offloads_proactive_compaction() -> None:
         respect_context_window=True,
         before_llm_call_hooks=[],
         after_llm_call_hooks=[],
+        request_within_rpm_limit=None,
     )
     llm = MagicMock()
     llm.is_context_window_overflowing_threshold.return_value = False
@@ -415,6 +424,7 @@ async def test_aget_llm_response_skips_preflight_when_context_respect_is_disable
         respect_context_window=False,
         before_llm_call_hooks=[],
         after_llm_call_hooks=[],
+        request_within_rpm_limit=None,
     )
     llm = MagicMock()
     llm.acall = AsyncMock(return_value="response")
@@ -748,6 +758,27 @@ class TestMessageContentText:
 
         assert message_content_text(msg) == "real text"
 
+    def test_non_dict_blocks_are_skipped(self) -> None:
+        """A list may contain non-dict blocks from a model; they carry no text."""
+        msg: dict[str, Any] = {
+            "role": "user",
+            "content": [None, "x", 123, {"type": "text", "text": "real text"}],
+        }
+
+        assert message_content_text(msg) == "real text"
+
+    def test_non_dict_blocks_only_are_named_not_repr(self) -> None:
+        msg: dict[str, Any] = {
+            "role": "user",
+            "content": [None, "x", 123],
+        }
+
+        text = message_content_text(msg)
+
+        assert text == "[multimodal content]"
+        assert "None" not in text
+        assert "123" not in text
+
     def test_list_content_without_text_is_named_not_repr(self) -> None:
         msg: dict[str, Any] = {
             "role": "user",
@@ -840,6 +871,67 @@ class TestExtractToolCallInfoResponsesApiShape:
         call_id, func_name, func_args = extract_tool_call_info({"unrelated": "data"})
         assert func_name == ""
         assert func_args == {}
+
+
+class TestExtractToolCallInfoGeneratedIds:
+    """Tool calls without a provider ID get unique IDs that stay stable."""
+
+    @staticmethod
+    def _gemini_part(call_id: str | None = None) -> SimpleNamespace:
+        return SimpleNamespace(
+            function_call=SimpleNamespace(
+                id=call_id, name="get_weather", args={"city": "Paris"}
+            )
+        )
+
+    def test_generated_ids_never_repeat(self) -> None:
+        ids = {generate_tool_call_id() for _ in range(1000)}
+        assert len(ids) == 1000
+        assert all(call_id.startswith("call_") for call_id in ids)
+
+    def test_gemini_style_keeps_sdk_id(self) -> None:
+        call_id, func_name, func_args = extract_tool_call_info(
+            self._gemini_part("sdk-id-1")
+        )
+        assert call_id == "sdk-id-1"
+        assert func_name == "get_weather"
+        assert func_args == {"city": "Paris"}
+
+    def test_gemini_style_without_id_differs_across_responses(self) -> None:
+        # Each loop drops its part, so Python can reuse the address; an ID
+        # derived from id() would then repeat across responses.
+        ids = [extract_tool_call_info(self._gemini_part())[0] for _ in range(50)]
+        assert len(set(ids)) == 50
+
+    def test_gemini_style_without_id_is_stable_for_the_same_call(self) -> None:
+        part = self._gemini_part()
+        first = extract_tool_call_info(part)[0]
+        assert extract_tool_call_info(part)[0] == first
+        assert part.function_call.id == first
+
+    def test_dict_without_id_differs_across_responses(self) -> None:
+        ids = [
+            extract_tool_call_info({"name": "get_weather", "arguments": "{}"})[0]
+            for _ in range(50)
+        ]
+        assert len(set(ids)) == 50
+
+    def test_dict_without_id_is_stable_for_the_same_call(self) -> None:
+        tool_call = {"name": "get_weather", "arguments": "{}"}
+        first = extract_tool_call_info(tool_call)[0]
+        assert extract_tool_call_info(tool_call)[0] == first
+
+    def test_openai_style_without_id_differs_across_responses(self) -> None:
+        ids = [
+            extract_tool_call_info(
+                SimpleNamespace(
+                    id=None,
+                    function=SimpleNamespace(name="get_weather", arguments="{}"),
+                )
+            )[0]
+            for _ in range(50)
+        ]
+        assert len(set(ids)) == 50
 
 
 class TestParseToolCallArgs:
@@ -1285,7 +1377,7 @@ class TestHandleMaxIterationsExceeded:
         llm = MagicMock()
         llm.call.return_value = reply
 
-        with pytest.raises(ValueError, match="Invalid response from LLM call - None or empty."):
+        with pytest.raises(ValueError, match="The provider returned no content for model"):
             handle_max_iterations_exceeded(
                 printer=MagicMock(), messages=_native_tool_history(), llm=llm, callbacks=[], verbose=False
             )
