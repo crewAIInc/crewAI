@@ -5520,7 +5520,7 @@ class _CopyStubLLM(BaseLLM):
         return self.response
 
 
-def test_crew_copy_keeps_planning_and_chat_llm_instances(researcher):
+def test_crew_copy_keeps_planning_and_chat_llm_types(researcher):
     planning_llm = _CopyStubLLM(model="stub-planner", custom_field="planning")
     chat_llm = _CopyStubLLM(model="stub-chat", custom_field="chat")
     crew = Crew(
@@ -5532,8 +5532,8 @@ def test_crew_copy_keeps_planning_and_chat_llm_instances(researcher):
 
     crew_copy = crew.copy()
 
-    assert crew_copy.planning_llm is planning_llm
-    assert crew_copy.chat_llm is chat_llm
+    assert crew_copy.planning_llm is not planning_llm
+    assert crew_copy.chat_llm is not chat_llm
     for copied, original in (
         (crew_copy.planning_llm, planning_llm),
         (crew_copy.chat_llm, chat_llm),

@@ -3222,7 +3222,7 @@ class _CopyStubLLM(BaseLLM):
         return "Final Answer: done"
 
 
-def test_agent_copy_keeps_function_calling_and_planning_llm_instances():
+def test_agent_copy_keeps_function_calling_and_planning_llm_types():
     function_calling_llm = _CopyStubLLM(model="stub-tools", custom_field="tools")
     planning_llm = _CopyStubLLM(model="stub-planner", custom_field="planning")
     agent = Agent(
@@ -3238,7 +3238,8 @@ def test_agent_copy_keeps_function_calling_and_planning_llm_instances():
 
     assert agent_copy.planning_config is not None
     assert agent_copy.planning_config.max_attempts == 2
-    assert agent_copy.function_calling_llm is function_calling_llm
+    assert agent_copy.function_calling_llm is not function_calling_llm
+    assert agent_copy.planning_config.llm is not planning_llm
     for copied, original in (
         (agent_copy.function_calling_llm, function_calling_llm),
         (agent_copy.planning_config.llm, planning_llm),

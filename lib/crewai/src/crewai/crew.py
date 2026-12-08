@@ -2312,10 +2312,9 @@ class Crew(FlowTrackable, BaseModel):
             knowledge=existing_knowledge,
             manager_agent=manager_agent,
             manager_llm=manager_llm,
-            # Shared, not copied: LLM.__copy__ loses settings such as timeout.
-            function_calling_llm=self.function_calling_llm,
-            planning_llm=self.planning_llm,
-            chat_llm=self.chat_llm,
+            function_calling_llm=shallow_copy(self.function_calling_llm),
+            planning_llm=shallow_copy(self.planning_llm),
+            chat_llm=shallow_copy(self.chat_llm),
         )
 
     def _set_tasks_callbacks(self) -> None:

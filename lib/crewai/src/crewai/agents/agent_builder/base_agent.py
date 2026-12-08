@@ -753,14 +753,16 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
 
         copied_data = self.model_dump(exclude=exclude)
         copied_data = {k: v for k, v in copied_data.items() if v is not None}
-        # Dumping these would rebuild their LLM instances from a dict. The LLM
-        # is shared, not copied: LLM.__copy__ loses settings such as timeout.
+        # Dumping these would rebuild their LLM instances from a dict, so copy
+        # the instances themselves.
         function_calling_llm = getattr(self, "function_calling_llm", None)
         if function_calling_llm is not None:
-            copied_data["function_calling_llm"] = function_calling_llm
+            copied_data["function_calling_llm"] = shallow_copy(function_calling_llm)
         planning_config = getattr(self, "planning_config", None)
         if planning_config is not None:
-            copied_data["planning_config"] = shallow_copy(planning_config)
+            copied_data["planning_config"] = planning_config.model_copy(
+                update={"llm": shallow_copy(planning_config.llm)}
+            )
         # Tool-result caching distinguishes "explicitly enabled" from the
         # field default via model_fields_set; don't let the dump turn the
         # default into an explicit opt-in on the copy. An agent that opted
