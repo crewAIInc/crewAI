@@ -18,7 +18,7 @@ Ask the user first only before actions with outside effects: creating a deployme
    - Project: `uv lock --upgrade-package crewai --upgrade-package crewai-tools && uv sync`. If `pyproject.toml` excludes a new major version, read the [changelog](https://docs.crewai.com/en/changelog) first and tell the user.
    - CLI: `uv tool install crewai --upgrade`. (`crewai update` is something else: it migrates old Poetry projects to uv.)
 2. **Check the login.** Run `crewai org list`. Logged out, it prints "Please sign up/login" and exits 1.
-   - To log in, run `crewai login` in the background and tell the user to confirm the code it prints in their browser. Then run `crewai org list` again.
+   - To log in, run `crewai login` in the background and tell the user to confirm the code it prints in their browser. Then run `crewai org list` again. Logged out, `crewai deploy create` makes a 7-day temporary account; give the user the claim link it prints.
    - Deployments, traces and evaluations go to the active organization (`crewai org current`; change it with `crewai org switch <uuid>`).
 3. **Check `.env`** in the project root: the LLM provider's key, `CREWAI_TRACING_ENABLED=true`, and, when agents use AMP integrations, `CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN` (the Enterprise Action Auth Token from AMP's settings, in the project's organization). The user pastes tokens into `.env` themselves, never into the chat.
 
@@ -121,6 +121,7 @@ Not used by default; reach for these when the task calls for them. Each line end
 
 - Guardrails: `Task(guardrail=fn_or_"rule")` or `guardrails=[...]`; `fn(output)` gets the `TaskOutput` and returns `(True, value)` to accept or `(False, feedback)` to make the agent retry. `concepts/tasks#task-guardrails`
 - Structured task output: `Task(output_pydantic=Model)` or `output_json=Model`; read `result.pydantic` or `.json_dict`. `concepts/tasks`
+- Artifacts (files people preview and share): `Task(artifact=Artifact(identifier="report", title="Report", kind="html"))`; `artifacts=True` adds a `save_artifact` tool; flows call `save_artifact(...)`. `concepts/artifacts`
 - Knowledge: `knowledge_sources=[StringKnowledgeSource(content=...), PDFKnowledgeSource(file_paths=[...])]` on an agent or crew. `concepts/knowledge`
 - Hierarchical crews: `Crew(process=Process.hierarchical, manager_llm=...)` or `manager_agent=`; delegation is `Agent(allow_delegation=True)`. `learn/hierarchical-process`
 - Planning: `Agent(planning_config=PlanningConfig(...))` makes an agent plan its approach before acting and replan as it goes (`from crewai import PlanningConfig`; it replaces `reasoning=True`); `Crew(planning=True)` plans the crew's tasks up front. `concepts/planning`
