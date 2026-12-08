@@ -1830,7 +1830,7 @@ def _release_enterprise(
         for d in _ENTERPRISE_VERSION_DIRS:
             console.print(f"[dim][DRY RUN][/dim] Would update versions in {d}")
         console.print(
-            f"[dim][DRY RUN][/dim] Would update crewai[tools] dep in "
+            f"[dim][DRY RUN][/dim] Would update crewai\\[tools] dep in "
             f"{enterprise_dep_path}"
         )
         console.print(
@@ -1897,7 +1897,7 @@ def _release_enterprise(
         enterprise_pyproject = repo_dir / enterprise_dep_path
         if _update_enterprise_crewai_dep(enterprise_pyproject, version):
             console.print(
-                f"[green]✓[/green] Updated crewai[tools] dep in {enterprise_dep_path}"
+                f"[green]✓[/green] Updated crewai\\[tools] dep in {enterprise_dep_path}"
             )
 
         for wf in _update_enterprise_workflows(repo_dir, version):
