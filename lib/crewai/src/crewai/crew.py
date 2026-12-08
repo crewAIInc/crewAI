@@ -8,6 +8,7 @@ from hashlib import md5
 import json
 from pathlib import Path
 import re
+import threading
 from typing import (
     TYPE_CHECKING,
     Annotated,
@@ -229,6 +230,8 @@ class Crew(FlowTrackable, BaseModel):
     _kickoff_event_id: str | None = PrivateAttr(default=None)
     _execution_start_dispatched: bool = PrivateAttr(default=False)
     _execution_end_dispatched: bool = PrivateAttr(default=False)
+    _execution_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
+    _is_executing: bool = PrivateAttr(default=False)
 
     name: str | None = Field(default="crew")
     cache: bool = Field(
@@ -1055,15 +1058,16 @@ class Crew(FlowTrackable, BaseModel):
             ctx.output_holder.append(streaming_output)
             return streaming_output
 
-        baggage_ctx = baggage.set_baggage(
-            "crew_context", CrewContext(id=str(self.id), key=self.key)
-        )
-        token = attach(baggage_ctx)
-
+        self._acquire_execution_lock()
+        token = None
         execution_token = None
-
-        runtime_scope = crewai_event_bus._enter_runtime_scope()
+        runtime_scope = None
         try:
+            baggage_ctx = baggage.set_baggage(
+                "crew_context", CrewContext(id=str(self.id), key=self.key)
+            )
+            token = attach(baggage_ctx)
+            runtime_scope = crewai_event_bus._enter_runtime_scope()
             execution_token = begin_execution(tracing=self.tracing)
             inputs = prepare_kickoff(self, inputs, input_files)
 
@@ -1104,9 +1108,23 @@ class Crew(FlowTrackable, BaseModel):
             # drained in _create_crew_output before emitting completion.
             self._drain_memory_writes()
             clear_files(self.id)
-            detach(token)
-            end_execution(execution_token)
-            crewai_event_bus._exit_runtime_scope(runtime_scope)
+            if token is not None:
+                detach(token)
+            if execution_token is not None:
+                end_execution(execution_token)
+            if runtime_scope is not None:
+                crewai_event_bus._exit_runtime_scope(runtime_scope)
+            self._is_executing = False
+
+    def _acquire_execution_lock(self) -> None:
+        """Prevent concurrent kickoff/akickoff calls on the same Crew instance."""
+        with self._execution_lock:
+            if self._is_executing:
+                raise RuntimeError(
+                    "Crew is already running. "
+                    "Cannot invoke the same crew instance concurrently."
+                )
+            self._is_executing = True
 
     def _post_kickoff(self, result: CrewOutput) -> CrewOutput:
         return result
@@ -1277,15 +1295,16 @@ class Crew(FlowTrackable, BaseModel):
 
             return streaming_output
 
-        baggage_ctx = baggage.set_baggage(
-            "crew_context", CrewContext(id=str(self.id), key=self.key)
-        )
-        token = attach(baggage_ctx)
-
+        self._acquire_execution_lock()
+        token = None
         execution_token = None
-
-        runtime_scope = crewai_event_bus._enter_runtime_scope()
+        runtime_scope = None
         try:
+            baggage_ctx = baggage.set_baggage(
+                "crew_context", CrewContext(id=str(self.id), key=self.key)
+            )
+            token = attach(baggage_ctx)
+            runtime_scope = crewai_event_bus._enter_runtime_scope()
             execution_token = begin_execution(tracing=self.tracing)
             inputs = prepare_kickoff(self, inputs, input_files)
 
@@ -1326,9 +1345,13 @@ class Crew(FlowTrackable, BaseModel):
             # drained in _create_crew_output before emitting completion.
             self._drain_memory_writes()
             clear_files(self.id)
-            detach(token)
-            end_execution(execution_token)
-            crewai_event_bus._exit_runtime_scope(runtime_scope)
+            if token is not None:
+                detach(token)
+            if execution_token is not None:
+                end_execution(execution_token)
+            if runtime_scope is not None:
+                crewai_event_bus._exit_runtime_scope(runtime_scope)
+            self._is_executing = False
 
     async def akickoff_for_each(
         self,

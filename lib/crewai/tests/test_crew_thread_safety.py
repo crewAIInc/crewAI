@@ -223,3 +223,69 @@ class TestCrewThreadSafety:
         assert contexts[0]["context_id"] == crew1_id
         assert contexts[1]["context_id"] == crew2_id
         assert contexts[0]["context_id"] != contexts[1]["context_id"]
+
+
+@pytest.mark.asyncio
+async def test_concurrent_akickoff_rejected_before_mutating_task_state():
+    """Rejected concurrent akickoff must not overwrite shared Crew/Task input state."""
+    import asyncio
+
+    from crewai.llms.base_llm import BaseLLM
+
+    first_started = threading.Event()
+    release_first = threading.Event()
+    seen_prompts: list[str] = []
+
+    class BlockingLLM(BaseLLM):
+        def __init__(self) -> None:
+            super().__init__(model="offline")
+
+        def call(self, messages, **kwargs):
+            prompt_text = "\n".join(str(m.get("content", "")) for m in messages)
+            seen_prompts.append(prompt_text)
+            if len(seen_prompts) == 1:
+                first_started.set()
+                release_first.wait(timeout=5)
+            return "Final Answer: ok"
+
+        async def acall(self, messages, **kwargs):
+            prompt_text = "\n".join(str(m.get("content", "")) for m in messages)
+            seen_prompts.append(prompt_text)
+            if len(seen_prompts) == 1:
+                first_started.set()
+                while not release_first.is_set():
+                    await asyncio.sleep(0.01)
+            return "Final Answer: ok"
+
+    agent = Agent(
+        role="Processor",
+        goal="Process payload",
+        backstory="Test agent",
+        llm=BlockingLLM(),
+    )
+    task = Task(
+        description="Process {case_payload}",
+        expected_output="Result",
+        agent=agent,
+    )
+    crew = Crew(agents=[agent], tasks=[task])
+
+    first_run = asyncio.create_task(
+        crew.akickoff(inputs={"case_payload": "TENANT_A_PUBLIC"})
+    )
+    while not first_started.is_set():
+        await asyncio.sleep(0.01)
+
+    with pytest.raises(RuntimeError, match="already running"):
+        await crew.akickoff(inputs={"case_payload": "TENANT_B_PRIVATE"})
+
+    assert "TENANT_B_PRIVATE" not in task.description
+    assert "TENANT_A_PUBLIC" in task.description
+    assert crew._inputs == {"case_payload": "TENANT_A_PUBLIC"}
+
+    release_first.set()
+    await first_run
+
+    await crew.akickoff(inputs={})
+    assert len(seen_prompts) == 2
+    assert "TENANT_B_PRIVATE" not in seen_prompts[1]
