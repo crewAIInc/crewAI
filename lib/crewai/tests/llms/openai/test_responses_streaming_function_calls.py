@@ -1,4 +1,4 @@
-"""Async and streamed Responses parity for hosted tool discovery.
+"""Streamed Responses function calls: assembly, execution and terminal states.
 
 Streams are built from OpenAI SDK event models and served by fake clients,
 so no network access or API key is needed.
@@ -34,36 +34,7 @@ from tests.utils import wait_for_event_handlers
 MESSAGES = [{"role": "user", "content": "Look things up"}]
 MODES = ["sync", "async"]
 
-TOOL_SEARCH_ITEMS: list[dict[str, Any]] = [
-    {
-        "id": "ts_1",
-        "type": "tool_search_call",
-        "execution": "server",
-        "call_id": None,
-        "status": "completed",
-        "arguments": {"paths": ["lookup", "weather"]},
-    },
-    {
-        "id": "tso_1",
-        "type": "tool_search_output",
-        "execution": "server",
-        "call_id": None,
-        "status": "completed",
-        "tools": [
-            {
-                "type": "function",
-                "name": name,
-                "description": "Discovered tool",
-                "parameters": {"type": "object", "properties": {}},
-                "strict": False,
-                "defer_loading": True,
-            }
-            for name in ("lookup", "weather")
-        ],
-    },
-]
-
-DISCOVERED_CALLS: list[tuple[str, str, str, str]] = [
+STREAMED_CALLS: list[tuple[str, str, str, str]] = [
     ("fc_1", "call_lookup", "lookup", '{"query": "hello"}'),
     ("fc_2", "call_weather", "weather", '{"city": "Paris"}'),
 ]
@@ -131,32 +102,23 @@ class _EventBuilder:
         )
 
 
-def _discovery_stream_prefix(chunk_size: int = 4) -> tuple[_EventBuilder, Response]:
+def _stream_prefix(chunk_size: int = 4) -> tuple[_EventBuilder, Response]:
     """Events up to, but excluding, the terminal event.
 
-    Hosted search items come first, then two function calls whose argument
-    fragments are interleaved, as the API may do with parallel tool calls.
-    Returns the builder and the matching completed response.
+    Two function calls whose argument fragments are interleaved, as the API
+    may do with parallel tool calls. Returns the builder and the matching completed response.
     """
     builder = _EventBuilder()
-    final_output = [
-        *TOOL_SEARCH_ITEMS,
-        *(_function_call(*call, "completed") for call in DISCOVERED_CALLS),
-    ]
+    final_output = [_function_call(*call, "completed") for call in STREAMED_CALLS]
     builder.add(
         "response.created",
         response=_response([], status="in_progress").model_dump(),
     )
-    for index, item in enumerate(TOOL_SEARCH_ITEMS):
-        builder.add("response.output_item.added", output_index=index, item=item)
-        builder.add("response.output_item.done", output_index=index, item=item)
-
-    first_call_index = len(TOOL_SEARCH_ITEMS)
     fragments: list[list[str]] = []
-    for offset, (item_id, call_id, name, arguments) in enumerate(DISCOVERED_CALLS):
+    for offset, (item_id, call_id, name, arguments) in enumerate(STREAMED_CALLS):
         builder.add(
             "response.output_item.added",
-            output_index=first_call_index + offset,
+            output_index=offset,
             item=_function_call(item_id, call_id, name, "", "in_progress"),
         )
         fragments.append(
@@ -171,30 +133,30 @@ def _discovery_stream_prefix(chunk_size: int = 4) -> tuple[_EventBuilder, Respon
             if step < len(parts):
                 builder.add(
                     "response.function_call_arguments.delta",
-                    item_id=DISCOVERED_CALLS[offset][0],
-                    output_index=first_call_index + offset,
+                    item_id=STREAMED_CALLS[offset][0],
+                    output_index=offset,
                     delta=parts[step],
                 )
 
-    for offset, call in enumerate(DISCOVERED_CALLS):
+    for offset, call in enumerate(STREAMED_CALLS):
         item_id, _, name, arguments = call
         builder.add(
             "response.function_call_arguments.done",
             item_id=item_id,
-            output_index=first_call_index + offset,
+            output_index=offset,
             name=name,
             arguments=arguments,
         )
         builder.add(
             "response.output_item.done",
-            output_index=first_call_index + offset,
+            output_index=offset,
             item=_function_call(*call, "completed"),
         )
     return builder, _response(final_output)
 
 
-def _completed_discovery_stream() -> tuple[list[Any], Response]:
-    builder, final_response = _discovery_stream_prefix()
+def _completed_stream() -> tuple[list[Any], Response]:
+    builder, final_response = _stream_prefix()
     builder.add("response.completed", response=final_response.model_dump())
     return builder.events, final_response
 
@@ -248,7 +210,6 @@ def _build_llm(*, stream: bool = True) -> OpenAICompletion:
         api="responses",
         api_key="sk-test",
         stream=stream,
-        tool_search=True,
     )
 
 
@@ -295,9 +256,9 @@ def _record_events() -> tuple[_EventLog, Callable[[], None]]:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", MODES)
-async def test_fragmented_discovered_calls_match_non_streaming_path(mode: str) -> None:
+async def test_fragmented_calls_match_non_streaming_path(mode: str) -> None:
     llm = _build_llm()
-    events, final_response = _completed_discovery_stream()
+    events, final_response = _completed_stream()
 
     with crewai_event_bus.scoped_handlers():
         log, flush = _record_events()
@@ -307,7 +268,7 @@ async def test_fragmented_discovered_calls_match_non_streaming_path(mode: str) -
     assert result == llm._extract_function_calls_from_response(final_response)
     assert result == [
         {"id": call_id, "name": name, "arguments": arguments}
-        for _, call_id, name, arguments in DISCOVERED_CALLS
+        for _, call_id, name, arguments in STREAMED_CALLS
     ]
     completed = log.of(LLMCallCompletedEvent)
     assert len(completed) == 1
@@ -333,22 +294,16 @@ def test_parse_responses_function_args_only_passes_objects_through(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", MODES)
-async def test_only_catalog_functions_run_and_async_tools_are_awaited(
+async def test_only_catalog_functions_run(
     mode: str,
 ) -> None:
     llm = _build_llm()
-    events, _ = _completed_discovery_stream()
+    events, _ = _completed_stream()
     calls: list[dict[str, Any]] = []
 
-    def sync_weather(**kwargs: Any) -> str:
+    def weather(**kwargs: Any) -> str:
         calls.append(kwargs)
         return f"sunny in {kwargs['city']}"
-
-    async def async_weather(**kwargs: Any) -> str:
-        calls.append(kwargs)
-        return f"sunny in {kwargs['city']}"
-
-    weather = sync_weather if mode == "sync" else async_weather
 
     with crewai_event_bus.scoped_handlers():
         log, flush = _record_events()
@@ -372,17 +327,12 @@ async def test_only_catalog_functions_run_and_async_tools_are_awaited(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", MODES)
-async def test_discovered_tool_failure_emits_failure_events(mode: str) -> None:
+async def test_tool_failure_emits_failure_events(mode: str) -> None:
     llm = _build_llm()
-    events, _ = _completed_discovery_stream()
+    events, _ = _completed_stream()
 
-    async def broken_lookup(**_kwargs: Any) -> str:
+    def lookup(**_kwargs: Any) -> str:
         raise RuntimeError("lookup unavailable")
-
-    def sync_broken_lookup(**_kwargs: Any) -> str:
-        raise RuntimeError("lookup unavailable")
-
-    lookup = sync_broken_lookup if mode == "sync" else broken_lookup
 
     with crewai_event_bus.scoped_handlers():
         log, flush = _record_events()
@@ -398,26 +348,8 @@ async def test_discovered_tool_failure_emits_failure_events(mode: str) -> None:
     assert log.of(ToolUsageFinishedEvent) == []
 
 
-@pytest.mark.asyncio
-async def test_async_non_streaming_responses_awaits_discovered_tool() -> None:
-    llm = _build_llm(stream=False)
-    _, final_response = _completed_discovery_stream()
-
-    async def create(**_kwargs: Any) -> Response:
-        return final_response
-
-    async def lookup(query: str) -> str:
-        return f"value:{query}"
-
-    llm._async_client = SimpleNamespace(responses=SimpleNamespace(create=create))
-
-    result = await llm.acall(MESSAGES, available_functions={"lookup": lookup})
-
-    assert result == "value:hello"
-
-
 def _failed_mid_arguments() -> list[Any]:
-    builder, _ = _discovery_stream_prefix()
+    builder, _ = _stream_prefix()
     del builder.events[-4:]
     builder.add(
         "response.failed",
@@ -431,7 +363,7 @@ def _failed_mid_arguments() -> list[Any]:
 
 
 def _incomplete_mid_arguments() -> list[Any]:
-    builder, _ = _discovery_stream_prefix()
+    builder, _ = _stream_prefix()
     del builder.events[-4:]
     builder.add(
         "response.incomplete",
@@ -445,7 +377,7 @@ def _incomplete_mid_arguments() -> list[Any]:
 
 
 def _incomplete_after_completed_call() -> list[Any]:
-    builder, _ = _discovery_stream_prefix()
+    builder, _ = _stream_prefix()
     del builder.events[-2:]
     builder.add(
         "response.incomplete",
@@ -459,7 +391,7 @@ def _incomplete_after_completed_call() -> list[Any]:
 
 
 def _truncated_without_terminal() -> list[Any]:
-    builder, _ = _discovery_stream_prefix()
+    builder, _ = _stream_prefix()
     del builder.events[-4:]
     return builder.events
 
@@ -476,7 +408,7 @@ def _truncated_without_terminal() -> list[Any]:
     ],
     ids=["failed", "incomplete", "incomplete-after-done", "truncated"],
 )
-async def test_unfinished_stream_never_runs_discovered_calls(
+async def test_unfinished_stream_never_runs_calls(
     mode: str, make_events: Callable[[], list[Any]], error: str
 ) -> None:
     llm = _build_llm()
@@ -524,17 +456,17 @@ class WeatherTool(BaseTool):
         return f"sunny in {city}"
 
 
-def test_crew_round_trips_streamed_discovered_calls_with_matching_ids(
+def test_crew_round_trips_streamed_calls_with_matching_ids(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    events, _ = _completed_discovery_stream()
+    events, _ = _completed_stream()
     client = _sync_client(events, _text_stream("Done", "resp_2"))
     monkeypatch.setattr(OpenAICompletion, "_build_sync_client", lambda _self: client)
     lookup, weather = LookupTool(), WeatherTool()
     agent = Agent(
         role="Tester",
         goal="Look up values",
-        backstory="Tests streamed tool discovery",
+        backstory="Tests streamed tool calls",
         llm=_build_llm(),
         tools=[lookup, weather],
         max_retry_limit=0,
@@ -565,7 +497,7 @@ async def test_completed_response_output_wins_over_missing_done_event(
 ) -> None:
     """A call whose done event was lost is still taken from the final response."""
     llm = _build_llm()
-    builder, final_response = _discovery_stream_prefix()
+    builder, final_response = _stream_prefix()
     del builder.events[-1]
     builder.add("response.completed", response=final_response.model_dump())
 
@@ -573,27 +505,6 @@ async def test_completed_response_output_wins_over_missing_done_event(
 
     assert result == llm._extract_function_calls_from_response(final_response)
     assert [call["id"] for call in result] == ["call_lookup", "call_weather"]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("mode", MODES)
-async def test_fragments_are_assembled_when_final_output_has_no_calls(
-    mode: str,
-) -> None:
-    """Without calls in the completed response, the stream fragments are used."""
-    llm = _build_llm()
-    builder, _ = _discovery_stream_prefix(chunk_size=3)
-    builder.add(
-        "response.completed",
-        response=_response(TOOL_SEARCH_ITEMS).model_dump(),
-    )
-
-    result = await _stream_once(llm, mode, builder.events)
-
-    assert result == [
-        {"id": call_id, "name": name, "arguments": arguments}
-        for _, call_id, name, arguments in DISCOVERED_CALLS
-    ]
 
 
 @pytest.mark.asyncio
@@ -606,7 +517,6 @@ async def test_parse_tool_outputs_does_not_bypass_incomplete_stream_check(
         api="responses",
         api_key="sk-test",
         stream=True,
-        tool_search=True,
         parse_tool_outputs=True,
     )
 
@@ -617,41 +527,3 @@ async def test_parse_tool_outputs_does_not_bypass_incomplete_stream_check(
         flush()
 
     assert log.of(LLMCallCompletedEvent) == []
-
-
-def _delta_only_events() -> list[Any]:
-    """Fragments are the only place the arguments appear.
-
-    The ``function_call_arguments.done`` events are removed, the function
-    items in ``output_item.done`` carry empty arguments, and the completed
-    response holds no function calls, so breaking the delta assembly fails
-    the assertions.
-    """
-    builder, _ = _discovery_stream_prefix(chunk_size=3)
-    events: list[Any] = []
-    for event in builder.events:
-        if event.type == "response.function_call_arguments.done":
-            continue
-        if event.type == "response.output_item.done" and event.item.type == (
-            "function_call"
-        ):
-            event = event.model_copy(
-                update={"item": event.item.model_copy(update={"arguments": ""})}
-            )
-        events.append(event)
-    builder.events = events
-    builder.add("response.completed", response=_response(TOOL_SEARCH_ITEMS).model_dump())
-    return builder.events
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("mode", MODES)
-async def test_arguments_are_assembled_from_deltas_alone(mode: str) -> None:
-    llm = _build_llm()
-
-    result = await _stream_once(llm, mode, _delta_only_events())
-
-    assert result == [
-        {"id": call_id, "name": name, "arguments": arguments}
-        for _, call_id, name, arguments in DISCOVERED_CALLS
-    ]

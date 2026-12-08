@@ -1840,34 +1840,38 @@ def parse_tool_call_args(
         with the same shape as ``_execute_single_native_tool_call`` return
         values, carrying an ``INVALID_INPUT`` failure for the caller to report.
     """
-    try:
-        parsed_args = json.loads(func_args) if isinstance(func_args, str) else func_args
-    except json.JSONDecodeError as e:
-        message = (
-            f"Error: Failed to parse tool arguments as JSON: {e}. "
-            f"Please provide valid JSON arguments for the '{func_name}' tool."
-        )
-        code = "json_decode_error"
-    else:
-        if isinstance(parsed_args, dict):
-            return parsed_args, None
-        message = (
-            f"Error: Tool arguments must be a JSON object for the '{func_name}' tool."
-        )
-        code = "invalid_arguments_type"
 
-    return None, {
-        "call_id": call_id,
-        "func_name": func_name,
-        "result": message,
-        "from_cache": False,
-        "original_tool": original_tool,
-        "tool_failure": ToolFailure(
-            message=message,
-            reason=ToolFailureReason.INVALID_INPUT,
-            code=code,
-        ),
-    }
+    def _invalid_args(message: str, code: str) -> tuple[None, dict[str, Any]]:
+        return None, {
+            "call_id": call_id,
+            "func_name": func_name,
+            "result": message,
+            "from_cache": False,
+            "original_tool": original_tool,
+            "tool_failure": ToolFailure(
+                message=message,
+                reason=ToolFailureReason.INVALID_INPUT,
+                code=code,
+            ),
+        }
+
+    if isinstance(func_args, str):
+        try:
+            func_args = json.loads(func_args)
+        except json.JSONDecodeError as e:
+            return _invalid_args(
+                f"Error: Failed to parse tool arguments as JSON: {e}. "
+                f"Please provide valid JSON arguments for the '{func_name}' tool.",
+                "json_decode_error",
+            )
+
+    if not isinstance(func_args, dict):
+        return _invalid_args(
+            f"Error: Tool arguments must be a JSON object for the '{func_name}' tool.",
+            "invalid_arguments_type",
+        )
+
+    return func_args, None
 
 
 def _setup_before_llm_call_hooks(
