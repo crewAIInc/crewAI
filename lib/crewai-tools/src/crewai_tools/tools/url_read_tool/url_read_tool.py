@@ -80,6 +80,31 @@ _SPACES_PATTERN: Final[re.Pattern[str]] = re.compile(r"[ \t]+")
 _NEWLINE_PATTERN: Final[re.Pattern[str]] = re.compile(r"\s+\n\s+")
 
 
+_META_CHARSET_PATTERN: Final[re.Pattern[bytes]] = re.compile(
+    rb"<meta[^>]+charset\s*=\s*[\"']?([A-Za-z0-9._-]+)", re.IGNORECASE
+)
+# Browsers only prescan the first 1024 bytes for a <meta> charset.
+_HTML_META_PRESCAN_BYTES: Final[int] = 1024
+
+
+def _charset_from_html_meta(body: bytes) -> str | None:
+    """Return the charset an HTML body declares in a <meta> tag, if any.
+
+    Only the first bytes are scanned, as browsers do, which also keeps
+    the search cheap on a large or hostile page. Covers both
+    ``<meta charset="gbk">`` and the http-equiv form.
+    """
+    match = _META_CHARSET_PATTERN.search(body[:_HTML_META_PRESCAN_BYTES])
+    if not match:
+        return None
+    charset = match.group(1).decode("ascii", errors="ignore").strip()
+    # A UTF-16 page could not have spelled its <meta> tag in readable
+    # ASCII, so browsers treat that declaration as UTF-8.
+    if charset.lower().replace("_", "-").startswith("utf-16"):
+        return "utf-8"
+    return charset or None
+
+
 def _charset_from_content_type(content_type: str) -> str | None:
     """Return the charset parameter of a Content-Type header, if it has one."""
     for parameter in content_type.split(";")[1:]:
@@ -339,7 +364,12 @@ class URLReadTool(BaseTool):
         Falls back to a replacing UTF-8 decode rather than failing: partially
         readable text is more useful to an agent than an error.
         """
-        encoding = self.encoding or _charset_from_content_type(content_type) or "utf-8"
+        encoding = (
+            self.encoding
+            or _charset_from_content_type(content_type)
+            or _charset_from_html_meta(body)
+            or "utf-8"
+        )
         try:
             return body.decode(encoding)
         except (LookupError, UnicodeDecodeError):

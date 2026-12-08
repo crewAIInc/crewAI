@@ -172,6 +172,45 @@ def test_encoding_override_wins_over_server_charset():
         assert tool.run(url="https://example.com/f.txt") == "café"
 
 
+def test_html_meta_charset_is_honored_when_header_has_none():
+    """A GBK Chinese page declaring charset only in <meta> decodes correctly."""
+    tool = URLReadTool()
+    body = (
+        '<html><head><meta charset="gbk"></head>'
+        "<body><p>北京今天晴天，适合出门散步</p></body></html>"
+    ).encode("gbk")
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(body, "text/html", "https://example.cn/")
+        assert tool.run(url="https://example.cn/") == "北京今天晴天，适合出门散步"
+
+
+def test_html_meta_http_equiv_charset_is_honored():
+    """The http-equiv form of <meta> charset declaration is honored too."""
+    tool = URLReadTool()
+    body = (
+        '<html><head><meta http-equiv="Content-Type" '
+        'content="text/html; charset=gbk"></head>'
+        "<body><p>上海明天有雨</p></body></html>"
+    ).encode("gbk")
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(body, "text/html", "https://example.cn/")
+        assert tool.run(url="https://example.cn/") == "上海明天有雨"
+
+
+def test_header_charset_wins_over_html_meta_charset():
+    """The Content-Type charset beats a conflicting <meta> declaration."""
+    tool = URLReadTool()
+    body = (
+        '<html><head><meta charset="gbk"></head>'
+        "<body><p>café</p></body></html>"
+    ).encode("utf-8")
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(
+            body, "text/html; charset=utf-8", "https://example.com/"
+        )
+        assert tool.run(url="https://example.com/") == "café"
+
+
 def test_undecodable_bytes_fall_back_instead_of_failing():
     """Partially readable text beats an error for the agent."""
     tool = URLReadTool()
