@@ -2261,6 +2261,9 @@ class Crew(FlowTrackable, BaseModel):
             "knowledge",
             "manager_agent",
             "manager_llm",
+            "function_calling_llm",
+            "planning_llm",
+            "chat_llm",
             # Checkpoint resume pointers describe the run the copy came
             # from; carried over they would make the copy resume that run
             # instead of executing (every task skipped, checkpointed
@@ -2309,6 +2312,10 @@ class Crew(FlowTrackable, BaseModel):
             knowledge=existing_knowledge,
             manager_agent=manager_agent,
             manager_llm=manager_llm,
+            # Shared, not copied: LLM.__copy__ loses settings such as timeout.
+            function_calling_llm=self.function_calling_llm,
+            planning_llm=self.planning_llm,
+            chat_llm=self.chat_llm,
         )
 
     def _set_tasks_callbacks(self) -> None:
