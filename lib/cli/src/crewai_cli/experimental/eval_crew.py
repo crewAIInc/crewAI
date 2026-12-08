@@ -4,12 +4,13 @@ crewAI records a traced run in `.crewai/last_run.json` when the run's spans
 reach Wharf. This command reads that record (or takes `--run EXECUTION_ID`),
 asks AMP to evaluate the run, prints and opens the URL AMP answers with,
 waits for the verdict and prints it, the run's trace link, and where to go
-next (`crewai deploy`, `eval.jsonc`). With no traced run recorded, it asks for
-one — `crewai run` — once it has made sure that run will be traced. When the
-project changed since its last traced run, it runs the crew first and evaluates
-that run: the run is traced and its trace sent to AMP without asking (running
-`crewai eval` is the request to have it graded — `crewai_core.eval_handshake`),
-so a coding agent with no terminal gets a verdict from this one command.
+next (`crewai deploy` once the gate passed). With no traced run recorded, it
+asks for one — `crewai run` — once it has made sure that run will be traced.
+When the project changed since its last traced run, it runs the crew first and
+evaluates that run: the run is traced and its trace sent to AMP without asking
+(running `crewai eval` is the request to have it graded —
+`crewai_core.eval_handshake`), so a coding agent with no terminal gets a
+verdict from this one command.
 
 Who may evaluate what is AMP's decision: an anonymous run once without an
 account, then it needs one; a run traced while logged in for that
@@ -315,9 +316,11 @@ LOG_IN_FOR_AN_UNATTENDED_RUN = (
     "With no terminal, `crewai run` sends its trace only when logged in: run "
     "`crewai login` first."
 )
-# After the report link: where to go from a graded run.
+# After the report link: where to go from a graded run. Deploying is for a run
+# whose goal gate passed; a failed one is fixed and evaluated again first.
 DEPLOY_NEXT = "Deploy your code with `crewai deploy` for continuous monitoring."
 EDIT_CRITERIA_NEXT = "Edit your eval criteria through the generated eval.jsonc file."
+FIX_THEN_EVALUATE_NEXT = "Fix what failed, then run `crewai eval` again."
 NOT_SHARED = "Nothing was run"
 UNTRUSTED_AMP = (
     "The crew was not run: its trace would go to {url}, an AMP this machine is not "
@@ -753,9 +756,19 @@ def _trace_url(record: dict[str, Any], execution_id: str) -> str | None:
     return _report_url(record.get("trace_url"))
 
 
-def what_next() -> str:
-    """Where to go from a graded run: deploy it, and edit what it was graded on
-    — the latter only once the project has the criteria file to edit."""
+def what_next(gate: Any) -> str | None:
+    """Where to go from a run graded with GATE, the verdict's goal gate.
+
+    PASSED: deploy it, and edit what it was graded on — the latter only once
+    the project has the criteria file to edit. FAILED: fix it and evaluate
+    again, never deploy — a coding agent reads the last line as its next step.
+    A gate that settled nothing (inconclusive, or none) points nowhere.
+    """
+    word = str(gate or "").lower()
+    if word == "failed":
+        return FIX_THEN_EVALUATE_NEXT
+    if word != "passed":
+        return None
     if (Path.cwd() / EVAL_CONFIG_FILE).is_file():
         return f"{DEPLOY_NEXT} {EDIT_CRITERIA_NEXT}"
     return DEPLOY_NEXT
@@ -765,7 +778,10 @@ def _say_what_next(finished: dict[str, Any], url: str | None) -> None:
     """After a report, the line that says what to do with it."""
     if finished.get("status") != "done" or not url:
         return
-    console.print(Text(what_next()), style="bold")
+    verdict = finished.get("verdict")
+    line = what_next(verdict.get("gate") if isinstance(verdict, dict) else None)
+    if line:
+        console.print(Text(line), style="bold")
 
 
 def _say_where_the_criteria_live(path: Path | None) -> None:

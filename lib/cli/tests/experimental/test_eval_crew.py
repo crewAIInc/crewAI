@@ -1600,7 +1600,7 @@ def test_the_cli_command_maps_to_the_implementation(monkeypatch):
     assert "Evaluate this crew through CrewAI AMP" in help_text
     assert "When there is none, it asks you to run your crew with `crewai run` first" in help_text
     assert "it runs the crew again and grades that run" in help_text
-    assert "`crewai deploy` for continuous monitoring, and `eval.jsonc` for the criteria" in help_text
+    assert "when the goal gate passed, `crewai deploy` for continuous monitoring" in help_text
     assert "--no-open Print the report link without opening a browser" in help_text
 
 
@@ -2322,7 +2322,7 @@ def test_an_older_server_adds_nothing_after_the_link(project, monkeypatch, capsy
         eval_module.eval_crew()
 
     out = capsys.readouterr().out
-    assert out.endswith(f"Full report: {URL}\n{eval_module.DEPLOY_NEXT}\n") and "Brief" not in out
+    assert out.endswith(f"Full report: {URL}\n{eval_module.FIX_THEN_EVALUATE_NEXT}\n") and "Brief" not in out
 
 
 def test_in_a_terminal_the_brief_is_not_printed(project, monkeypatch, capsys):
@@ -2336,7 +2336,7 @@ def test_in_a_terminal_the_brief_is_not_printed(project, monkeypatch, capsys):
 
     out = capsys.readouterr().out
     assert "What failed" not in out and "Brief" not in out
-    assert out.endswith(f"Full report: {URL}\n{eval_module.DEPLOY_NEXT}\n")
+    assert out.endswith(f"Full report: {URL}\n{eval_module.FIX_THEN_EVALUATE_NEXT}\n")
 
 
 def test_nobody_is_watching_when_stdout_is_not_a_terminal(monkeypatch):
@@ -4539,9 +4539,52 @@ def test_an_evaluation_that_failed_says_nothing_about_deploying(project, monkeyp
     assert eval_module.DEPLOY_NEXT not in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("state", ["done", "failed"])
+@pytest.mark.parametrize("watching", [True, False], ids=["terminal", "no terminal"])
+@pytest.mark.parametrize("gate", ["passed", "failed", "inconclusive"])
+def test_only_a_passed_gate_is_told_to_deploy(project, monkeypatch, capsys, gate, watching):
+    """A coding agent reads the tail of the output as its next step: after a
+    FAILED gate that is to fix it and evaluate again (AGENTS.md's loop), never
+    to deploy; a gate that settled nothing points nowhere."""
+    directory, _ = project
+    record_last_run(directory)
+    monkeypatch.setattr(eval_module, "nobody_watching", lambda: not watching)
+    graded = _done_with(brief_markdown=BRIEF) if gate == "failed" else done(gate=gate)
+    install(monkeypatch, FakeAMP(statuses=[graded]))
+
+    if gate == "passed":
+        eval_module.eval_crew()
+    else:
+        with pytest.raises(SystemExit, match="1"):
+            eval_module.eval_crew()
+
+    out = capsys.readouterr().out
+    assert ("crewai deploy" in out) is (gate == "passed")
+    if gate == "passed":
+        assert out.endswith(f"Full report: {URL}\n{eval_module.DEPLOY_NEXT}\n")
+    elif gate == "failed":
+        assert out.endswith(f"{eval_module.FIX_THEN_EVALUATE_NEXT}\n")
+        if not watching:  # the brief of what failed comes first
+            assert out.index(BRIEF) < out.index(eval_module.FIX_THEN_EVALUATE_NEXT)
+    else:
+        assert out.endswith(f"Full report: {URL}\n")
+
+
+@pytest.mark.parametrize(
+    ("state", "gate", "after"),
+    [
+        (
+            "done",
+            "passed",
+            "Deploy your code with `crewai deploy` for continuous monitoring. Edit your "
+            "eval criteria through the generated eval.jsonc file.",
+        ),
+        ("done", "failed", "Fix what failed, then run `crewai eval` again."),
+        ("done", "inconclusive", None),
+        ("failed", "passed", None),
+    ],
+)
 def test_after_the_run_app_closes_the_trace_and_where_to_go_next_are_printed(
-    project, monkeypatch, state
+    project, monkeypatch, state, gate, after
 ):
     from crewai_cli.crew_run_tui import CrewRunApp
 
@@ -4553,7 +4596,7 @@ def test_after_the_run_app_closes_the_trace_and_where_to_go_next_are_printed(
         "state": state,
         "execution_id": "the-app-run",
         "url": URL,
-        "verdict": {"gate": "passed"},
+        "verdict": {"gate": gate},
     }
     console = Console(file=io.StringIO(), width=240)
 
@@ -4562,10 +4605,10 @@ def test_after_the_run_app_closes_the_trace_and_where_to_go_next_are_printed(
     out = console.file.getvalue()
     assert URL in out
     assert "Trace: https://amp.test/traces/app-run" in out
-    assert (
-        "Deploy your code with `crewai deploy` for continuous monitoring. Edit your eval "
-        "criteria through the generated eval.jsonc file." in out
-    ) is (state == "done")
+    assert ("crewai deploy" in out) is (state == "done" and gate == "passed")
+    assert ("crewai eval" in out) is (state == "done" and gate == "failed")
+    if after:
+        assert out.rstrip().endswith(after)
 
 
 @pytest.mark.parametrize(

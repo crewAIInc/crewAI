@@ -1152,8 +1152,14 @@ def _print_evaluation_line(app: CrewRunApp, console: Any, teal: str) -> None:
         )
         console.print(note)
 
-    if state == "done":
-        console.print(Text(f"  {what_next()}", style="bold"))
+    # Deploy only a run whose goal gate passed; a failed one is fixed first.
+    after = (
+        what_next((evaluation.get("verdict") or {}).get("gate"))
+        if state == "done"
+        else None
+    )
+    if after:
+        console.print(Text(f"  {after}", style="bold"))
 
 
 def run_crew(

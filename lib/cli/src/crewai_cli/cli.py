@@ -839,8 +839,8 @@ def eval_command(
     told how to turn it on without one.
 
     After the verdict it prints the report and trace links, and where to go
-    next: `crewai deploy` for continuous monitoring, and `eval.jsonc` for the
-    criteria.
+    next: when the goal gate passed, `crewai deploy` for continuous monitoring
+    and `eval.jsonc` for the criteria; when it failed, fix and evaluate again.
 
     Run by a script or coding agent (no terminal), it prints a markdown brief
     after the verdict — what failed and the change to make — so an agent can act
