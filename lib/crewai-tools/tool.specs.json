@@ -26533,6 +26533,618 @@
       }
     },
     {
+      "description": "Ask the Sitelas website assistant to change a site: copy, pages, sections, images, theme, SEO, collections. It does the work and replies with what it did and a preview URL. It never publishes: the change waits for the owner's approval (awaiting_approval, approve_url). Uses the owner's Sitelas AI credits and can take a few minutes; if it is still running it returns status 'working' and an id for 'Sitelas: get request'.",
+      "env_vars": [
+        {
+          "default": null,
+          "description": "Sitelas API key (stl_pat_\u2026), from sitelas.com \u2192 Dashboard \u2192 Account \u2192 API keys",
+          "name": "SITELAS_API_KEY",
+          "required": true
+        }
+      ],
+      "humanized_name": "Sitelas: ask assistant",
+      "init_params_schema": {
+        "$defs": {
+          "EnvVar": {
+            "properties": {
+              "default": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Default"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "required": {
+                "default": true,
+                "title": "Required",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "description"
+            ],
+            "title": "EnvVar",
+            "type": "object"
+          },
+          "ToolFailurePolicy": {
+            "description": "How an agent reacts when one of its tools reports a failure.",
+            "enum": [
+              "ignore",
+              "warn",
+              "raise"
+            ],
+            "title": "ToolFailurePolicy",
+            "type": "string"
+          }
+        },
+        "properties": {
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Base Url"
+          },
+          "wait_seconds": {
+            "default": 600,
+            "description": "How long to wait for the result before returning 'working'.",
+            "title": "Wait Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "title": "SitelasAskAssistantTool",
+        "type": "object"
+      },
+      "name": "SitelasAskAssistantTool",
+      "package_dependencies": [],
+      "run_params_schema": {
+        "properties": {
+          "image_urls": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Up to 5 public https image URLs it may use.",
+            "title": "Image Urls"
+          },
+          "instruction": {
+            "description": "What to do, in plain words, up to 4000 characters: e.g. 'Rewrite the home page for a family bakery in Austin and add an opening-hours section.'",
+            "title": "Instruction",
+            "type": "string"
+          },
+          "site_id": {
+            "description": "The site id from 'Sitelas: list sites'.",
+            "title": "Site Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "site_id",
+          "instruction"
+        ],
+        "title": "SitelasAskAssistantInput",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Create a new website on Sitelas from a template, as a draft (not published). Returns the site id and its preview URL. To fill it with the business's own words, photos and pages, follow up with 'Sitelas: ask assistant'.",
+      "env_vars": [
+        {
+          "default": null,
+          "description": "Sitelas API key (stl_pat_\u2026), from sitelas.com \u2192 Dashboard \u2192 Account \u2192 API keys",
+          "name": "SITELAS_API_KEY",
+          "required": true
+        }
+      ],
+      "humanized_name": "Sitelas: create site",
+      "init_params_schema": {
+        "$defs": {
+          "EnvVar": {
+            "properties": {
+              "default": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Default"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "required": {
+                "default": true,
+                "title": "Required",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "description"
+            ],
+            "title": "EnvVar",
+            "type": "object"
+          },
+          "ToolFailurePolicy": {
+            "description": "How an agent reacts when one of its tools reports a failure.",
+            "enum": [
+              "ignore",
+              "warn",
+              "raise"
+            ],
+            "title": "ToolFailurePolicy",
+            "type": "string"
+          }
+        },
+        "properties": {
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Base Url"
+          }
+        },
+        "required": [],
+        "title": "SitelasCreateSiteTool",
+        "type": "object"
+      },
+      "name": "SitelasCreateSiteTool",
+      "package_dependencies": [],
+      "run_params_schema": {
+        "properties": {
+          "name": {
+            "description": "The business or site name, up to 60 characters.",
+            "title": "Name",
+            "type": "string"
+          },
+          "subdomain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional address: 3-32 of a-z, 0-9 and '-' (name.sitelas.com).",
+            "title": "Subdomain"
+          },
+          "template": {
+            "description": "Template slug from 'Sitelas: list templates'.",
+            "title": "Template",
+            "type": "string"
+          }
+        },
+        "required": [
+          "template",
+          "name"
+        ],
+        "title": "SitelasCreateSiteInput",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Check an assistant request that came back with status 'working': returns its status now, and the reply and preview URL once it is done.",
+      "env_vars": [
+        {
+          "default": null,
+          "description": "Sitelas API key (stl_pat_\u2026), from sitelas.com \u2192 Dashboard \u2192 Account \u2192 API keys",
+          "name": "SITELAS_API_KEY",
+          "required": true
+        }
+      ],
+      "humanized_name": "Sitelas: get request",
+      "init_params_schema": {
+        "$defs": {
+          "EnvVar": {
+            "properties": {
+              "default": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Default"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "required": {
+                "default": true,
+                "title": "Required",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "description"
+            ],
+            "title": "EnvVar",
+            "type": "object"
+          },
+          "ToolFailurePolicy": {
+            "description": "How an agent reacts when one of its tools reports a failure.",
+            "enum": [
+              "ignore",
+              "warn",
+              "raise"
+            ],
+            "title": "ToolFailurePolicy",
+            "type": "string"
+          }
+        },
+        "properties": {
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Base Url"
+          }
+        },
+        "required": [],
+        "title": "SitelasGetRequestTool",
+        "type": "object"
+      },
+      "name": "SitelasGetRequestTool",
+      "package_dependencies": [],
+      "run_params_schema": {
+        "properties": {
+          "request_id": {
+            "description": "The id 'Sitelas: ask assistant' returned.",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id"
+        ],
+        "title": "SitelasGetRequestInput",
+        "type": "object"
+      }
+    },
+    {
+      "description": "List the websites on the Sitelas account: id, subdomain, whether it is published, its preview or live URL and plan. Use it to find the site_id the other Sitelas tools need.",
+      "env_vars": [
+        {
+          "default": null,
+          "description": "Sitelas API key (stl_pat_\u2026), from sitelas.com \u2192 Dashboard \u2192 Account \u2192 API keys",
+          "name": "SITELAS_API_KEY",
+          "required": true
+        }
+      ],
+      "humanized_name": "Sitelas: list sites",
+      "init_params_schema": {
+        "$defs": {
+          "EnvVar": {
+            "properties": {
+              "default": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Default"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "required": {
+                "default": true,
+                "title": "Required",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "description"
+            ],
+            "title": "EnvVar",
+            "type": "object"
+          },
+          "ToolFailurePolicy": {
+            "description": "How an agent reacts when one of its tools reports a failure.",
+            "enum": [
+              "ignore",
+              "warn",
+              "raise"
+            ],
+            "title": "ToolFailurePolicy",
+            "type": "string"
+          }
+        },
+        "properties": {
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Base Url"
+          }
+        },
+        "required": [],
+        "title": "SitelasListSitesTool",
+        "type": "object"
+      },
+      "name": "SitelasListSitesTool",
+      "package_dependencies": [],
+      "run_params_schema": {
+        "properties": {},
+        "title": "_NoInput",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Read the newest form submissions (contact, quote and booking requests) visitors sent through a Sitelas site.",
+      "env_vars": [
+        {
+          "default": null,
+          "description": "Sitelas API key (stl_pat_\u2026), from sitelas.com \u2192 Dashboard \u2192 Account \u2192 API keys",
+          "name": "SITELAS_API_KEY",
+          "required": true
+        }
+      ],
+      "humanized_name": "Sitelas: list form submissions",
+      "init_params_schema": {
+        "$defs": {
+          "EnvVar": {
+            "properties": {
+              "default": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Default"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "required": {
+                "default": true,
+                "title": "Required",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "description"
+            ],
+            "title": "EnvVar",
+            "type": "object"
+          },
+          "ToolFailurePolicy": {
+            "description": "How an agent reacts when one of its tools reports a failure.",
+            "enum": [
+              "ignore",
+              "warn",
+              "raise"
+            ],
+            "title": "ToolFailurePolicy",
+            "type": "string"
+          }
+        },
+        "properties": {
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Base Url"
+          }
+        },
+        "required": [],
+        "title": "SitelasListSubmissionsTool",
+        "type": "object"
+      },
+      "name": "SitelasListSubmissionsTool",
+      "package_dependencies": [],
+      "run_params_schema": {
+        "properties": {
+          "form_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only this kind: contact, quote, booking, ...",
+            "title": "Form Type"
+          },
+          "limit": {
+            "default": 20,
+            "description": "How many, newest first (1-100).",
+            "title": "Limit",
+            "type": "integer"
+          },
+          "site_id": {
+            "description": "The site id from 'Sitelas: list sites'.",
+            "title": "Site Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "site_id"
+        ],
+        "title": "SitelasListSubmissionsInput",
+        "type": "object"
+      }
+    },
+    {
+      "description": "List Sitelas website templates (slug, name, category, one-line description). Pick the one that best fits the business before creating a site.",
+      "env_vars": [
+        {
+          "default": null,
+          "description": "Sitelas API key (stl_pat_\u2026), from sitelas.com \u2192 Dashboard \u2192 Account \u2192 API keys",
+          "name": "SITELAS_API_KEY",
+          "required": true
+        }
+      ],
+      "humanized_name": "Sitelas: list templates",
+      "init_params_schema": {
+        "$defs": {
+          "EnvVar": {
+            "properties": {
+              "default": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Default"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "required": {
+                "default": true,
+                "title": "Required",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "description"
+            ],
+            "title": "EnvVar",
+            "type": "object"
+          },
+          "ToolFailurePolicy": {
+            "description": "How an agent reacts when one of its tools reports a failure.",
+            "enum": [
+              "ignore",
+              "warn",
+              "raise"
+            ],
+            "title": "ToolFailurePolicy",
+            "type": "string"
+          }
+        },
+        "properties": {
+          "base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Base Url"
+          }
+        },
+        "required": [],
+        "title": "SitelasListTemplatesTool",
+        "type": "object"
+      },
+      "name": "SitelasListTemplatesTool",
+      "package_dependencies": [],
+      "run_params_schema": {
+        "properties": {},
+        "title": "_NoInput",
+        "type": "object"
+      }
+    },
+    {
       "description": "Execute SQL queries or semantic search on Snowflake data warehouse. Supports both raw SQL and natural language queries.",
       "env_vars": [],
       "humanized_name": "Snowflake Database Search",
