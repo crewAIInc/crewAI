@@ -26533,7 +26533,7 @@
       }
     },
     {
-      "description": "Ask the Sitelas website assistant to change a site: copy, pages, sections, images, theme, SEO, collections. It does the work and replies with what it did and a preview URL. It never publishes: the change waits for the owner's approval (awaiting_approval, approve_url). Uses the owner's Sitelas AI credits and can take a few minutes; if it is still running it returns status 'working' and an id for 'Sitelas: get request'.",
+      "description": "Ask the Sitelas website assistant to change a site: copy, pages, sections, images, theme, SEO, collections. It does the work and replies with what it did and a preview URL. It never publishes: the change waits for the owner's approval (awaiting_approval, approve_url). Uses the owner's Sitelas AI credits and can take a few minutes; if it is still running it returns status 'working' and an id for 'Sitelas: get request'. If it returns status 'unknown', follow its note (resend with the same request_id); never start the same change twice.",
       "env_vars": [
         {
           "default": null,
@@ -26639,6 +26639,19 @@
             "description": "What to do, in plain words, up to 4000 characters: e.g. 'Rewrite the home page for a family bakery in Austin and add an opening-hours section.'",
             "title": "Instruction",
             "type": "string"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only to recover a request whose start got no answer: pass the request_id that answer gave, with the same site_id, instruction and image_urls. Leave empty otherwise.",
+            "title": "Request Id"
           },
           "site_id": {
             "description": "The site id from 'Sitelas: list sites'.",

@@ -24,6 +24,8 @@ _START_TIMEOUT = 120
 _POLL_SECONDS = 5
 # Statuses worth trying again later: rate limit, store briefly unavailable.
 _RETRYABLE = {429, 502, 503, 504}
+# Statuses that leave it unknown whether the request reached Sitelas.
+_NO_ANSWER = {502, 503, 504}
 
 
 def _env_vars() -> list[EnvVar]:
@@ -84,8 +86,16 @@ class _SitelasBaseTool(BaseTool):
                 message=error.get("message") or res.reason or "Request failed",
                 code=error.get("code") or f"http_{res.status_code}",
                 retryable=res.status_code in _RETRYABLE,
+                details={"status": res.status_code},
             )
         return body
+
+
+def _no_answer(failure: ToolFailure) -> bool:
+    """True when the request got no answer, so it may or may not have run."""
+    return (
+        failure.code == "network_error" or failure.details.get("status") in _NO_ANSWER
+    )
 
 
 class _NoInput(BaseModel):
@@ -161,6 +171,14 @@ class SitelasAskAssistantInput(BaseModel):
     image_urls: list[str] | None = Field(
         default=None, description="Up to 5 public https image URLs it may use."
     )
+    request_id: str | None = Field(
+        default=None,
+        description=(
+            "Only to recover a request whose start got no answer: pass the "
+            "request_id that answer gave, with the same site_id, instruction "
+            "and image_urls. Leave empty otherwise."
+        ),
+    )
 
 
 class SitelasAskAssistantTool(_SitelasBaseTool):
@@ -172,7 +190,9 @@ class SitelasAskAssistantTool(_SitelasBaseTool):
         "change waits for the owner's approval (awaiting_approval, "
         "approve_url). Uses the owner's Sitelas AI credits and can take a few "
         "minutes; if it is still running it returns status 'working' and an id "
-        "for 'Sitelas: get request'."
+        "for 'Sitelas: get request'. If it returns status 'unknown', follow its "
+        "note (resend with the same request_id); never start the same change "
+        "twice."
     )
     args_schema: type[BaseModel] = SitelasAskAssistantInput
     wait_seconds: int = Field(
@@ -181,7 +201,11 @@ class SitelasAskAssistantTool(_SitelasBaseTool):
     )
 
     def _run(
-        self, site_id: str, instruction: str, image_urls: list[str] | None = None
+        self,
+        site_id: str,
+        instruction: str,
+        image_urls: list[str] | None = None,
+        request_id: str | None = None,
     ) -> Any:
         deadline = time.monotonic() + max(0, self.wait_seconds)
 
@@ -190,10 +214,11 @@ class SitelasAskAssistantTool(_SitelasBaseTool):
 
         # Its own request_id: a retry after a dropped connection returns the
         # same request instead of starting (and charging) a second one.
+        request_id = request_id or uuid.uuid4().hex
         body: dict[str, Any] = {
             "instruction": instruction,
             "wait": False,
-            "request_id": uuid.uuid4().hex,
+            "request_id": request_id,
         }
         if image_urls:
             body["image_urls"] = list(image_urls)[:5]
@@ -203,6 +228,20 @@ class SitelasAskAssistantTool(_SitelasBaseTool):
         )
         if isinstance(task, ToolFailure) and task.retryable:
             task = self._request("POST", path, timeout=15, json=body)
+        if isinstance(task, ToolFailure) and _no_answer(task):
+            return {
+                "status": "unknown",
+                "request_id": request_id,
+                "site_id": site_id,
+                "note": (
+                    "Sitelas did not answer, so this request may or may not have "
+                    "started. Do not send it as a new request. To find out "
+                    "without paying twice, call 'Sitelas: ask assistant' again "
+                    "with the same site_id, instruction and image_urls and "
+                    f"request_id '{request_id}': it returns the existing request "
+                    "if it started, or starts it once if it did not."
+                ),
+            }
 
         while isinstance(task, dict) and task.get("status") == "working" and left() > 0:
             time.sleep(min(_POLL_SECONDS, left()))

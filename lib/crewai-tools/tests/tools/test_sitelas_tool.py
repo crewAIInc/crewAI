@@ -166,3 +166,37 @@ def test_refused_start_is_not_retried():
         out = SitelasAskAssistantTool()._run(site_id="s1", instruction="x")
     assert isinstance(out, ToolFailure) and out.code == "no_credits"
     assert req.call_count == 1
+
+
+def test_unanswered_start_returns_unknown_with_the_request_id():
+    unavailable = {"error": {"code": "unavailable", "message": "Try again."}}
+    replies = [requests.Timeout("timed out"), response(503, unavailable)]
+    with patch.object(module.requests, "request", side_effect=replies) as req:
+        out = SitelasAskAssistantTool().run(site_id="s1", instruction="x")
+    ids = {c.kwargs["json"]["request_id"] for c in req.call_args_list}
+    assert req.call_count == 2 and len(ids) == 1
+    assert out["status"] == "unknown" and out["site_id"] == "s1"
+    assert out["request_id"] == ids.pop()
+    assert out["request_id"] in out["note"]
+
+
+def test_rate_limited_start_stays_a_failure():
+    body = {"error": {"code": "rate_limited", "message": "Slow down."}}
+    with patch.object(module.requests, "request", return_value=response(429, body)) as req:
+        out = SitelasAskAssistantTool()._run(site_id="s1", instruction="x")
+    assert isinstance(out, ToolFailure) and out.code == "rate_limited"
+    assert req.call_count == 2
+
+
+def test_retry_refused_surfaces_that_error():
+    body = {"error": {"code": "request_id_reused", "message": "Used."}}
+    replies = [requests.ConnectionError("reset"), response(409, body)]
+    with patch.object(module.requests, "request", side_effect=replies):
+        out = SitelasAskAssistantTool()._run(site_id="s1", instruction="x")
+    assert isinstance(out, ToolFailure) and out.code == "request_id_reused"
+
+
+def test_passed_request_id_is_sent_as_is():
+    with patch.object(module.requests, "request", return_value=response(200, {"id": "t1", "status": "completed"})) as req:
+        SitelasAskAssistantTool().run(site_id="s1", instruction="x", request_id="abc-123")
+    assert req.call_args.kwargs["json"]["request_id"] == "abc-123"
