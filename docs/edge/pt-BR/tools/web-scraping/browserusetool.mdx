@@ -72,3 +72,42 @@ navegador e na mesma conversa, por exemplo depois de fazer login, o agente passa
 
 Uma execução que falha, é cancelada ou excede o tempo limite é retornada como falha da
 ferramenta, para que o CrewAI a registre em vez de tratá-la como um resultado bem-sucedido.
+
+## Controle um navegador na nuvem via CDP
+
+Para que seu agente CrewAI clique e leia as páginas por conta própria, em vez de passar a tarefa
+para o agente Browser Use, use `BrowserUseSessionManager` com o `BrowserToolkit` baseado em CDP.
+Cada thread recebe seu próprio navegador Browser Use Cloud, iniciado com `POST /api/v4/browsers`
+e controlado pelo Playwright pela URL CDP. A limpeza (cleanup) para os navegadores para que eles
+não consumam mais créditos.
+
+```shell
+uv add "crewai-tools[browser-use]" playwright
+```
+
+```python Code
+import asyncio
+
+from crewai import Agent
+from crewai_tools.aws.bedrock.browser import BrowserToolkit
+from crewai_tools.tools.browser_use_tool import BrowserUseSessionManager
+
+toolkit = BrowserToolkit(session_manager=BrowserUseSessionManager())
+
+researcher = Agent(
+    role="Web Researcher",
+    goal="Read live websites step by step",
+    backstory="You navigate, click and extract text yourself.",
+    tools=toolkit.get_tools(),
+)
+
+# ... run your crew, then stop the cloud browsers
+asyncio.run(toolkit.cleanup())
+```
+
+| Argumento              | Tipo     | Descrição |
+|:-----------------------|:---------|:------------|
+| **api_key**            | `string` | _Opcional_. Chave de API do Browser Use. O padrão é a variável de ambiente `BROWSER_USE_API_KEY`. |
+| **profile_id**         | `string` | _Opcional_. Perfil de navegador a carregar, por exemplo para reutilizar cookies e logins. |
+| **proxy_country_code** | `string` | _Opcional_. País do proxy, por exemplo `"us"`. |
+| **timeout**            | `int`    | _Opcional_. Tempo de vida do navegador em minutos. |

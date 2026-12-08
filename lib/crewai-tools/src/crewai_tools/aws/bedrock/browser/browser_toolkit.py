@@ -503,14 +503,20 @@ class BrowserToolkit:
         ```
     """
 
-    def __init__(self, region: str = "us-west-2"):
+    def __init__(
+        self,
+        region: str = "us-west-2",
+        session_manager: BrowserSessionManager | None = None,
+    ):
         """Initialize the toolkit.
 
         Args:
             region: AWS region for the browser client
+            session_manager: Optional manager that provides the remote browsers.
+                Defaults to AWS Bedrock browsers in ``region``.
         """
         self.region = region
-        self.session_manager = BrowserSessionManager(region=region)
+        self.session_manager = session_manager or BrowserSessionManager(region=region)
         self.tools: list[BaseTool] = []
         self._nest_current_loop()
         self._setup_tools()

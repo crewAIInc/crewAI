@@ -71,3 +71,41 @@ Crew(agents=[researcher], tasks=[task]).kickoff()
 
 실패, 취소 또는 시간 초과된 실행은 도구 실패로 반환되므로 CrewAI는 이를 성공 결과로
 처리하지 않고 기록합니다.
+
+## CDP로 클라우드 브라우저 제어하기
+
+작업을 Browser Use 에이전트에 넘기지 않고 CrewAI 에이전트가 직접 페이지를 클릭하고 읽게 하려면,
+CDP 기반 `BrowserToolkit`과 함께 `BrowserUseSessionManager`를 사용하세요. 각 스레드는
+`POST /api/v4/browsers`로 시작되는 자체 Browser Use Cloud 브라우저를 가지며, Playwright가 해당 CDP URL로
+제어합니다. 정리(cleanup) 시 브라우저가 중지되어 더 이상 크레딧을 사용하지 않습니다.
+
+```shell
+uv add "crewai-tools[browser-use]" playwright
+```
+
+```python Code
+import asyncio
+
+from crewai import Agent
+from crewai_tools.aws.bedrock.browser import BrowserToolkit
+from crewai_tools.tools.browser_use_tool import BrowserUseSessionManager
+
+toolkit = BrowserToolkit(session_manager=BrowserUseSessionManager())
+
+researcher = Agent(
+    role="Web Researcher",
+    goal="Read live websites step by step",
+    backstory="You navigate, click and extract text yourself.",
+    tools=toolkit.get_tools(),
+)
+
+# ... run your crew, then stop the cloud browsers
+asyncio.run(toolkit.cleanup())
+```
+
+| 인자                   | 타입     | 설명 |
+|:-----------------------|:---------|:------------|
+| **api_key**            | `string` | _선택 사항_. Browser Use API 키. 기본값은 `BROWSER_USE_API_KEY` 환경 변수입니다. |
+| **profile_id**         | `string` | _선택 사항_. 불러올 브라우저 프로필. 예를 들어 쿠키와 로그인을 재사용할 때 사용합니다. |
+| **proxy_country_code** | `string` | _선택 사항_. 프록시 국가. 예: `"us"`. |
+| **timeout**            | `int`    | _선택 사항_. 브라우저 수명(분). |

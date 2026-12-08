@@ -28,3 +28,18 @@ The result is JSON with `result`, `session_id` and `run_id`. Pass `session_id` b
 - `api_key` Optional. Default is the `BROWSER_USE_API_KEY` env variable.
 - `model` Optional. Browser Use agent model. Default is the API default.
 - `timeout` Optional. Seconds to wait before the run is cancelled. Default is `900`.
+
+## Control a cloud browser over CDP
+
+`BrowserUseSessionManager` gives the CDP-based `BrowserToolkit` one Browser Use Cloud browser per thread (`POST /api/v4/browsers`, Playwright `connect_over_cdp`). Cleanup stops the browsers. Needs `playwright`.
+
+```python
+from crewai_tools.aws.bedrock.browser import BrowserToolkit
+from crewai_tools.tools.browser_use_tool import BrowserUseSessionManager
+
+toolkit = BrowserToolkit(session_manager=BrowserUseSessionManager())
+tools = toolkit.get_tools()
+# ... run your crew, then: asyncio.run(toolkit.cleanup())
+```
+
+Optional arguments: `api_key`, `profile_id`, `proxy_country_code`, `timeout` (browser lifetime in minutes).

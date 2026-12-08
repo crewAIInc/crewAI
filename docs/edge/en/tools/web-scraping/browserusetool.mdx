@@ -72,3 +72,42 @@ browser and conversation, for example after logging in, the agent passes the
 
 A failed, cancelled or timed-out run is returned as a tool failure, so CrewAI records it
 instead of treating it as a successful result.
+
+## Control a cloud browser over CDP
+
+To let your CrewAI agent click and read pages itself instead of handing the task to
+the Browser Use agent, use `BrowserUseSessionManager` with the CDP-based
+`BrowserToolkit`. Each thread gets its own Browser Use Cloud browser, started with
+`POST /api/v4/browsers` and driven by Playwright over its CDP URL. Cleaning up stops
+the browsers so they no longer use credits.
+
+```shell
+uv add "crewai-tools[browser-use]" playwright
+```
+
+```python Code
+import asyncio
+
+from crewai import Agent
+from crewai_tools.aws.bedrock.browser import BrowserToolkit
+from crewai_tools.tools.browser_use_tool import BrowserUseSessionManager
+
+toolkit = BrowserToolkit(session_manager=BrowserUseSessionManager())
+
+researcher = Agent(
+    role="Web Researcher",
+    goal="Read live websites step by step",
+    backstory="You navigate, click and extract text yourself.",
+    tools=toolkit.get_tools(),
+)
+
+# ... run your crew, then stop the cloud browsers
+asyncio.run(toolkit.cleanup())
+```
+
+| Argument               | Type     | Description |
+|:-----------------------|:---------|:------------|
+| **api_key**            | `string` | _Optional_. Browser Use API key. Default is the `BROWSER_USE_API_KEY` env variable. |
+| **profile_id**         | `string` | _Optional_. Browser profile to load, for example to reuse cookies and logins. |
+| **proxy_country_code** | `string` | _Optional_. Proxy country, for example `"us"`. |
+| **timeout**            | `int`    | _Optional_. Browser lifetime in minutes. |

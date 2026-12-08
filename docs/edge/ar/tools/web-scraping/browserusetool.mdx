@@ -71,3 +71,41 @@ Crew(agents=[researcher], tasks=[task]).kickoff()
 
 يُعاد التشغيل الفاشل أو الملغى أو الذي انتهت مهلته كفشل للأداة، فيسجّله CrewAI بدلًا من
 اعتباره نتيجة ناجحة.
+
+## التحكم في متصفح سحابي عبر CDP
+
+لكي ينقر وكيل CrewAI على الصفحات ويقرأها بنفسه بدلًا من تسليم المهمة إلى وكيل Browser Use،
+استخدم `BrowserUseSessionManager` مع `BrowserToolkit` المعتمد على CDP. يحصل كل خيط (thread) على
+متصفح Browser Use Cloud خاص به، يبدأ عبر `POST /api/v4/browsers` ويتحكم فيه Playwright عبر عنوان CDP
+الخاص به. عند التنظيف (cleanup) تتوقف المتصفحات فلا تستهلك المزيد من الأرصدة.
+
+```shell
+uv add "crewai-tools[browser-use]" playwright
+```
+
+```python Code
+import asyncio
+
+from crewai import Agent
+from crewai_tools.aws.bedrock.browser import BrowserToolkit
+from crewai_tools.tools.browser_use_tool import BrowserUseSessionManager
+
+toolkit = BrowserToolkit(session_manager=BrowserUseSessionManager())
+
+researcher = Agent(
+    role="Web Researcher",
+    goal="Read live websites step by step",
+    backstory="You navigate, click and extract text yourself.",
+    tools=toolkit.get_tools(),
+)
+
+# ... run your crew, then stop the cloud browsers
+asyncio.run(toolkit.cleanup())
+```
+
+| الوسيط                 | النوع    | الوصف |
+|:-----------------------|:---------|:------------|
+| **api_key**            | `string` | _اختياري_. مفتاح API الخاص بـ Browser Use. القيمة الافتراضية هي متغير البيئة `BROWSER_USE_API_KEY`. |
+| **profile_id**         | `string` | _اختياري_. ملف تعريف المتصفح المراد تحميله، مثلًا لإعادة استخدام ملفات تعريف الارتباط وتسجيلات الدخول. |
+| **proxy_country_code** | `string` | _اختياري_. دولة الوكيل (proxy)، مثلًا `"us"`. |
+| **timeout**            | `int`    | _اختياري_. مدة بقاء المتصفح بالدقائق. |
