@@ -189,6 +189,19 @@ def test_is_synced_when_branch_names_contain_ahead_or_behind(
     assert Repository(path=str(tmp_path), fetch=False).is_synced()
 
 
+def test_is_not_synced_when_branch_is_diverged(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _git(tmp_path, "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "first")
+    _git(tmp_path, "switch", "-q", "-c", "feature")
+    _git(tmp_path, "branch", "--set-upstream-to=main")
+    _git(tmp_path, "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "ahead")
+    _git(tmp_path, "switch", "-q", "main")
+    _git(tmp_path, "commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "behind")
+    _git(tmp_path, "switch", "-q", "feature")
+
+    assert Repository(path=str(tmp_path), fetch=False).is_synced() is False
+
+
 def test_head_commit_is_none_before_the_first_commit(tmp_path):
     _git(tmp_path, "init", "-q")
 
