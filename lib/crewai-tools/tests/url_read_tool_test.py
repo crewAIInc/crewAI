@@ -211,6 +211,18 @@ def test_header_charset_wins_over_html_meta_charset():
         assert tool.run(url="https://example.com/") == "café"
 
 
+def test_html_meta_exotic_charset_is_ignored():
+    """Non-WHATWG meta charsets (unicode_escape, utf-7) are not honored."""
+    tool = URLReadTool()
+    body = (
+        '<html><head><meta charset="unicode_escape"></head>'
+        "<body><p>hello</p></body></html>"
+    ).encode("utf-8")
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(body, "text/html", "https://example.com/")
+        assert tool.run(url="https://example.com/") == "hello"
+
+
 def test_undecodable_bytes_fall_back_instead_of_failing():
     """Partially readable text beats an error for the agent."""
     tool = URLReadTool()

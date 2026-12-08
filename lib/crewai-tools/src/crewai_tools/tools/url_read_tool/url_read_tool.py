@@ -80,6 +80,44 @@ _SPACES_PATTERN: Final[re.Pattern[str]] = re.compile(r"[ \t]+")
 _NEWLINE_PATTERN: Final[re.Pattern[str]] = re.compile(r"\s+\n\s+")
 
 
+# WHATWG encoding labels this tool will honor from a <meta> declaration,
+# mapped to the Python codec used to decode. Deliberately an allowlist:
+# labels outside it (unicode_escape, utf-7, ...) are ignored.
+_WHATWG_CHARSETS: Final[dict[str, str]] = {
+    "utf-8": "utf-8",
+    "utf8": "utf-8",
+    "unicode-1-1-utf-8": "utf-8",
+    "gbk": "gbk",
+    "gb2312": "gbk",
+    "gb_2312": "gbk",
+    "gb_2312-80": "gbk",
+    "x-gbk": "gbk",
+    "gb18030": "gb18030",
+    "big5": "big5",
+    "big5-hkscs": "big5",
+    "shift_jis": "shift_jis",
+    "shift-jis": "shift_jis",
+    "sjis": "shift_jis",
+    "euc-jp": "euc_jp",
+    "iso-2022-jp": "iso2022_jp",
+    "euc-kr": "euc_kr",
+    "windows-949": "euc_kr",
+    "windows-1252": "cp1252",
+    "iso-8859-1": "cp1252",
+    "latin1": "cp1252",
+    "windows-1250": "cp1250",
+    "windows-1251": "cp1251",
+    "windows-1254": "cp1254",
+    "windows-1256": "cp1256",
+    "windows-1258": "cp1258",
+    "iso-8859-2": "iso8859_2",
+    "iso-8859-15": "iso8859_15",
+    "koi8-r": "koi8_r",
+    "koi8-u": "koi8_u",
+    "macintosh": "mac_roman",
+    "x-mac-cyrillic": "mac_cyrillic",
+}
+
 _META_CHARSET_PATTERN: Final[re.Pattern[bytes]] = re.compile(
     rb"<meta[^>]+charset\s*=\s*[\"']?([A-Za-z0-9._-]+)", re.IGNORECASE
 )
@@ -97,12 +135,15 @@ def _charset_from_html_meta(body: bytes) -> str | None:
     match = _META_CHARSET_PATTERN.search(body[:_HTML_META_PRESCAN_BYTES])
     if not match:
         return None
-    charset = match.group(1).decode("ascii", errors="ignore").strip()
+    charset = match.group(1).decode("ascii", errors="ignore").strip().lower()
     # A UTF-16 page could not have spelled its <meta> tag in readable
     # ASCII, so browsers treat that declaration as UTF-8.
-    if charset.lower().replace("_", "-").startswith("utf-16"):
+    if charset.replace("_", "-").startswith("utf-16"):
         return "utf-8"
-    return charset or None
+    # Only honor WHATWG encoding labels. Anything else a page declares
+    # (unicode_escape, utf-7, ...) is ignored, as browsers ignore it,
+    # so a hostile page cannot steer decoding into exotic codecs.
+    return _WHATWG_CHARSETS.get(charset)
 
 
 def _charset_from_content_type(content_type: str) -> str | None:
