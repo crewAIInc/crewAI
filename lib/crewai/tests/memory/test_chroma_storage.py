@@ -252,7 +252,8 @@ def test_scans_are_capped_where_lancedb_caps_them(
     monkeypatch.setattr(chroma_storage, "_SCAN_ROWS_LIMIT", 3)
     storage = _storage(client)
     storage.save([_rec(f"r{i}", scope="/s", categories=["c"]) for i in range(5)])
-    assert storage.count("/s") == 3
+    assert storage.count("/s") == 5
+    assert storage.get_scope_info("/s").record_count == 5
     assert storage.list_categories("/s") == {"c": 3}
     assert storage.count() == 5
     assert len(storage.list_records("/s")) == 5

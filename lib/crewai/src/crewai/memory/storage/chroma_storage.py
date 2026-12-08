@@ -245,6 +245,28 @@ class ChromaStorage:
                 break
         return out
 
+    def _count_rows(self, scope_prefix: str | None = None) -> int:
+        """Count the records of a scope and its subscopes.
+
+        Unlike _scan, this is not capped at _SCAN_ROWS_LIMIT, so scoped counts
+        stay exact on large collections, as LanceDBStorage counts them. It uses
+        the same scope filter as the scan, so the matched set is identical.
+        """
+        collection = self._open(create=False)
+        if collection is None:
+            return 0
+        where = _scope_where(scope_prefix)
+        if where is None:
+            return int(collection.count())
+        total = 0
+        while True:
+            rows = collection.get(
+                where=where, include=[], limit=_SCAN_PAGE, offset=total
+            )
+            total += len(rows["ids"])
+            if len(rows["ids"]) < _SCAN_PAGE:
+                return total
+
     def _delete_ids(self, collection: Collection, ids: list[str]) -> int:
         size = self._batch_size()
         for start in range(0, len(ids), size):
@@ -519,7 +541,7 @@ class ChromaStorage:
                     newest = dt
         return ScopeInfo(
             path=scope or "/",
-            record_count=len(rows),
+            record_count=self._count_rows(prefix or None),
             categories=sorted(categories_set),
             oldest_record=oldest,
             newest_record=newest,
@@ -551,12 +573,7 @@ class ChromaStorage:
         return counts
 
     def count(self, scope_prefix: str | None = None) -> int:
-        collection = self._open(create=False)
-        if collection is None:
-            return 0
-        if scope_prefix is None or scope_prefix.strip("/") == "":
-            return int(collection.count())
-        return self.get_scope_info(scope_prefix).record_count
+        return self._count_rows(scope_prefix)
 
     def reset(self, scope_prefix: str | None = None) -> None:
         if scope_prefix is None or scope_prefix.strip("/") == "":
