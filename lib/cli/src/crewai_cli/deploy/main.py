@@ -305,7 +305,9 @@ class DeployCommand(BaseCommand, PlusAPIMixin):
         """
 
         BaseCommand.__init__(self)
-        PlusAPIMixin.__init__(self, telemetry=self._telemetry)
+        PlusAPIMixin.__init__(
+            self, telemetry=self._telemetry, placeholder_source="deploy"
+        )
         self.project_name = get_project_name(require=True)
         # Sent with every create and push, so AMP knows which project a
         # deployment runs — `crewai eval --models` finds the deployment by it.
@@ -839,13 +841,19 @@ class DeployCommand(BaseCommand, PlusAPIMixin):
     def list_crews(self) -> None:
         """
         List all available crews.
+
+        Raises:
+            AuthenticationRequiredError: If AMP rejects the login (401).
+            SystemExit: For any other failed or unparseable response.
         """
         console.print("Listing all Crews\n", style="bold blue")
 
         response = self.plus_api_client.list_crews()
-        json_response = response.json()
-        if response.status_code == 200:
-            self._display_crews(json_response)
+        self._validate_response(response)
+
+        crews = response.json()
+        if crews:
+            self._display_crews(crews)
         else:
             self._display_no_crews_message()
 

@@ -4,7 +4,12 @@ CrewAI Flow Persistence.
 This module provides interfaces and implementations for persisting flow states.
 """
 
-from crewai.flow.persistence.base import FlowPersistence
+from crewai.flow.persistence.base import (
+    DEFAULT_HISTORY_LIMIT,
+    MAX_HISTORY_LIMIT,
+    FlowPersistence,
+    FlowStateHistoryRecord,
+)
 from crewai.flow.persistence.decorators import persist
 from crewai.flow.persistence.sqlite import (
     FlowStateRecord,
@@ -19,9 +24,12 @@ from crewai.flow.persistence.state_diff import (
 
 
 __all__ = [
+    "DEFAULT_HISTORY_LIMIT",
+    "MAX_HISTORY_LIMIT",
     "FlowPersistence",
     "FlowStateChange",
     "FlowStateDiff",
+    "FlowStateHistoryRecord",
     "FlowStateRecord",
     "SQLiteFlowPersistence",
     "compare_flow_states",

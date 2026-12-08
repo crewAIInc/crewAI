@@ -61,7 +61,7 @@ class SerplyJobSearchTool(RagTool):
         elif search_query is not None:
             query_payload["q"] = search_query
 
-        url = f"{self.request_url}{urlencode(query_payload)}"
+        url = f"{self.request_url}?{urlencode(query_payload)}"
 
         response = requests.request("GET", url, headers=self.headers, timeout=30)
 
@@ -82,7 +82,7 @@ class SerplyJobSearchTool(RagTool):
                             f"Link: {job['link']}",
                             f"""Highest: {", ".join([h for h in job["highlights"]])}""",
                             f"Is Remote: {job['is_remote']}",
-                            f"Is Hybrid: {job['is_remote']}",
+                            f"Is Hybrid: {job.get('is_hybrid', False)}",
                             "---",
                         ]
                     )

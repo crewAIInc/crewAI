@@ -432,6 +432,73 @@ def test_clipper_client_ignores_the_old_token_when_the_new_one_is_set(
     assert mock_post.call_args.kwargs["headers"]["Authorization"] == "Bearer new_token"
 
 
+@patch.dict(
+    "os.environ",
+    {
+        "CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN": "process_token",
+        "CREWAI_PLATFORM_INTEGRATION_TOKEN": "old_token",
+    },
+    clear=True,
+)
+def test_the_callers_context_token_comes_before_the_environment() -> None:
+    from crewai.context import platform_context
+
+    from crewai_tools.tools.crewai_platform_tools.misc import (
+        get_platform_integration_token,
+    )
+
+    with platform_context("caller_token"):
+        assert get_platform_integration_token() == "caller_token"
+    assert get_platform_integration_token() == "process_token"
+
+
+@patch.dict("os.environ", {}, clear=True)
+def test_a_missing_token_names_the_variable_to_set() -> None:
+    from crewai_tools.tools.crewai_platform_tools.misc import (
+        get_platform_integration_token,
+    )
+
+    with pytest.raises(
+        ValueError,
+        match="^No Enterprise Action Auth Token found, please set the "
+        "CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN environment variable$",
+    ):
+        get_platform_integration_token()
+
+
+@pytest.mark.parametrize("client_class", [LegacyClient, ClipperClient])
+@patch.dict(
+    "os.environ",
+    {"CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN": "process_token"},
+    clear=True,
+)
+@patch(
+    "crewai_tools.tools.crewai_platform_tools.integrations_client.requests.post"
+)
+def test_running_an_action_sends_the_callers_context_token(
+    mock_post: Mock, client_class: type
+) -> None:
+    from crewai.context import platform_context
+
+    response = Mock(status_code=200)
+    response.json.return_value = {"data": {"output": {}}}
+    mock_post.return_value = response
+    tool = ToolInfo(
+        app="github",
+        action="create_issue",
+        connection_id=None,
+        description="Create an issue",
+        parameters={},
+    )
+
+    with platform_context("caller_token"):
+        client_class().execute_action(tool, {})
+
+    assert (
+        mock_post.call_args.kwargs["headers"]["Authorization"] == "Bearer caller_token"
+    )
+
+
 @patch.dict("os.environ", {"CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN": "test_token"})
 @patch(
     "crewai_tools.tools.crewai_platform_tools.integrations_client.requests.get"
