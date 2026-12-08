@@ -298,6 +298,21 @@ class TestTavily:
         assert clients["async"].call_args.kwargs["api_base_url"] == PROXY
 
     @pytest.mark.parametrize(("module", "tool_name"), TAVILY_MODULES)
+    def test_clients_drop_a_trailing_slash_from_tavily_base_url(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        clients: dict[str, MagicMock],
+        module: Any,
+        tool_name: str,
+    ) -> None:
+        monkeypatch.setenv("TAVILY_BASE_URL", PROXY + "/")
+
+        getattr(module, tool_name)()
+
+        assert clients["sync"].call_args.kwargs["api_base_url"] == PROXY
+        assert clients["async"].call_args.kwargs["api_base_url"] == PROXY
+
+    @pytest.mark.parametrize(("module", "tool_name"), TAVILY_MODULES)
     def test_clients_keep_the_sdk_default_without_tavily_base_url(
         self, clients: dict[str, MagicMock], module: Any, tool_name: str
     ) -> None:

@@ -7,6 +7,8 @@ from crewai.tools import BaseTool, EnvVar
 from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, Field
 
+from crewai_tools.utilities.api_url import base_url_override
+
 
 load_dotenv()
 try:
@@ -124,13 +126,13 @@ class TavilySearchTool(BaseTool):
                 api_key=self.api_key,
                 proxies=self.proxies,
                 client_name="crewai",
-                api_base_url=os.getenv("TAVILY_BASE_URL") or None,
+                api_base_url=base_url_override("TAVILY_BASE_URL"),
             )
             self.async_client = AsyncTavilyClient(
                 api_key=self.api_key,
                 proxies=self.proxies,
                 client_name="crewai",
-                api_base_url=os.getenv("TAVILY_BASE_URL") or None,
+                api_base_url=base_url_override("TAVILY_BASE_URL"),
             )
         else:
             try:
