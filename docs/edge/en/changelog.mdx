@@ -4,6 +4,85 @@ description: "Product updates, improvements, and bug fixes for CrewAI"
 icon: "clock"
 mode: "wide"
 ---
+<Update label="Dec 04, 2026">
+  ## v1.15.50
+
+  [View release on GitHub](https://github.com/crewAIInc/crewAI/releases/tag/1.15.50)
+
+  ## What's Changed
+
+  ### Features
+  - Add approval stand-in to specify reason for resumed call
+
+  ### Bug Fixes
+  - Fix preservation of any-value schemas in strict anyof/oneof
+  - Fix preservation of legacy arxiv ID prefixes in downloads
+  - Require transformers version >=5.17.0 due to security advisory
+
+  ### Performance
+  - Optimize managed agent's state saving to occur once per turn
+
+  ### Documentation
+  - Update snapshot and changelog for v1.15.49
+
+  ## Contributors
+
+  @Kiko0301, @iris-clawd, @joaomdmoura, @sallyw02
+
+</Update>
+
+<Update label="Dec 03, 2026">
+  ## v1.15.49
+
+  [View release on GitHub](https://github.com/crewAIInc/crewAI/releases/tag/1.15.49)
+
+  ## What's Changed
+
+  ### Bug Fixes
+  - Fix agent to offer state tools only when the agent may change a field.
+  - Fix RAG to parse BOM-prefixed XML bodies instead of reopening the source.
+  - Fix tools to preserve empty Exa content option dictionaries.
+
+  ### Documentation
+  - Update signer example to refuse a missing user.
+
+  ### Performance
+  - Improve resolution of an agent's platform apps in one request.
+
+  ## Contributors
+
+  @Kiko0301, @joaomdmoura
+
+</Update>
+
+<Update label="Dec 02, 2026">
+  ## v1.15.48
+
+  [View release on GitHub](https://github.com/crewAIInc/crewAI/releases/tag/1.15.48)
+
+  ## What's Changed
+
+  ### Features
+  - Keep tool calls and results across conversational turns (#10026)
+  - Pause a conversation turn for approval before listed tools run (#10030)
+  - Let load_skill read a skill's reference files (#10029)
+  - Sign each MCP HTTP request with an httpx.Auth (#10028)
+
+  ### Bug Fixes
+  - Fix build tool schemas whose property names start with an underscore (#10138)
+  - Resolve traversal issue by treating only .. path segments (#10091)
+  - Fix unique generation of tool-call IDs (#10046)
+  - Bump semver to >=3.1.3 to address dependency vulnerability (GHSA-3qgw-g8j9-rcg4) (#10127)
+
+  ### Documentation
+  - Update documentation to indicate that a pending tool confirmation needs persistent flow storage (#10108)
+
+  ## Contributors
+
+  @bballhaus, @iris-clawd, @joaomdmoura, @lorenzejay
+
+</Update>
+
 <Update label="Nov 30, 2026">
   ## v1.15.47
 

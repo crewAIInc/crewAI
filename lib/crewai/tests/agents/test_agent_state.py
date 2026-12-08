@@ -2,6 +2,7 @@ from copy import copy, deepcopy
 from itertools import count
 import json
 import re
+import sqlite3
 import threading
 import time
 from unittest.mock import MagicMock
@@ -320,6 +321,19 @@ def test_state_and_history_carry_across_fresh_flow_instances(db):
     assert "application_data" not in json.dumps(db.load_state("s1")["messages"])
 
 
+def test_a_turn_saves_the_state_once_with_the_tool_changes_and_the_reply(db):
+    llm = ScriptedLLM(patch(("add", "/todos/-", '{"text": "buy milk"}')), "Added.")
+    run_turn(llm, db, "Add buy milk")
+
+    with sqlite3.connect(db.db_path) as conn:
+        steps = conn.execute(
+            "SELECT method_name FROM flow_states WHERE flow_uuid = 's1'"
+        ).fetchall()
+    assert steps == [("converse_turn",)]
+    assert saved(db).todos == [Todo(text="buy milk")]
+    assert [m["content"] for m in db.load_state("s1")["messages"]] == ["Add buy milk", "Added."]
+
+
 def test_state_reaches_the_agent_as_data_before_the_newest_user_message(db):
     llm = ScriptedLLM("Hi.", "Hi again.")
     run_turn(llm, db, "Hello", state=ALICE)
@@ -370,6 +384,27 @@ def test_hidden_fields_are_left_out_and_read_only_fields_marked(db):
     assert json.loads(result) == {"updated": True, "state": {"todos": [{"text": "a", "done": False}]}}
     assert saved(db).model_dump() == {**ALICE, "todos": [{"text": "a", "done": False}]}
 
+
+
+def test_an_agent_that_may_change_no_field_gets_no_state_tools(db):
+    """A model call spent on a tool that can change nothing is wasted."""
+    lists = {**LISTS, "agent_readonly_state": ["plan_tier", "todos"]}
+    llm = ScriptedLLM("Done.")
+    run_turn(llm, db, state=ALICE, lists=lists)
+
+    assert not {"update_state", "patch_state"} & set(llm.tools[0])
+    assert '/plan_tier: "pro"  (read-only)' in data_message(llm)
+    prompt = system_prompt(llm)
+    assert "Only the application can change it." in prompt
+    assert "update_state" not in prompt and "patch_state" not in prompt
+
+
+def test_an_agent_that_may_change_one_field_keeps_both_state_tools(db):
+    llm = ScriptedLLM("Done.")
+    run_turn(llm, db, state=ALICE)
+
+    assert {"update_state", "patch_state"} <= set(llm.tools[0])
+    assert "update_state replaces" in system_prompt(llm)
 
 def test_update_state_offers_and_writes_only_fields_the_agent_may_change(db):
     llm = ScriptedLLM(
