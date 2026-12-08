@@ -47,13 +47,15 @@ def messages_content_text(messages: list[LLMMessage]) -> str:
         else:
             prefix = "[USER]:"
         body = message_content_text(message)
-        if message.get("content") is None:
+        if role == "assistant":
             names = [
                 call.get("function", {}).get("name", "unknown")
                 for call in message.get("tool_calls") or []
                 if isinstance(call, dict) and isinstance(call.get("function"), dict)
             ]
-            body = f"[Called tools: {', '.join(names)}]" if names else ""
+            if names:
+                calls = f"[Called tools: {', '.join(names)}]"
+                body = f"{body}\n{calls}" if body else calls
         lines.append(f"{prefix} {body}")
     return "\n\n".join(lines)
 
