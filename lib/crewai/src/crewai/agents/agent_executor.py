@@ -2031,25 +2031,26 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         self.state.pending_tool_calls.clear()
 
         # Group all tool calls into a single assistant message
-        tool_calls_to_report = []
+        tool_calls_to_report: list[dict[str, Any]] = []
+        report_by_call_id: dict[str, dict[str, Any]] = {}
         for tool_call in pending_tool_calls:
             info = extract_tool_call_info(tool_call)
             if not info:
                 continue
 
             call_id, func_name, func_args = info
-            tool_calls_to_report.append(
-                {
-                    "id": call_id,
-                    "type": "function",
-                    "function": {
-                        "name": func_name,
-                        "arguments": func_args
-                        if isinstance(func_args, str)
-                        else json.dumps(func_args),
-                    },
-                }
-            )
+            entry: dict[str, Any] = {
+                "id": call_id,
+                "type": "function",
+                "function": {
+                    "name": func_name,
+                    "arguments": func_args
+                    if isinstance(func_args, str)
+                    else json.dumps(func_args),
+                },
+            }
+            tool_calls_to_report.append(entry)
+            report_by_call_id[call_id] = entry
 
         if tool_calls_to_report:
             assistant_message: LLMMessage = {
@@ -2118,6 +2119,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             # immediately without running remaining calls.
             for tool_call in runnable_tool_calls:
                 execution_result = self._execute_single_native_tool_call(tool_call)
+                self._sync_reported_tool_args(report_by_call_id, execution_result)
                 call_id = cast(str, execution_result["call_id"])
                 func_name = cast(str, execution_result["func_name"])
                 result = self._prepare_tool_result_for_context(execution_result)
@@ -2158,6 +2160,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             return "native_tool_completed"
 
         for execution_result in execution_results:
+            self._sync_reported_tool_args(report_by_call_id, execution_result)
             call_id = cast(str, execution_result["call_id"])
             func_name = cast(str, execution_result["func_name"])
             result = self._prepare_tool_result_for_context(execution_result)
@@ -2199,6 +2202,23 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                 return "tool_result_is_final"
 
         return "native_tool_completed"
+
+    @staticmethod
+    def _sync_reported_tool_args(
+        report_by_call_id: dict[str, dict[str, Any]],
+        execution_result: dict[str, Any],
+    ) -> None:
+        """Update the assistant message's reported tool arguments with post-hook args."""
+        if execution_result.get("hook_blocked"):
+            return
+        entry = report_by_call_id.get(cast(str, execution_result["call_id"]))
+        if entry is None:
+            return
+        tool_args = execution_result.get("tool_args")
+        if tool_args is not None:
+            entry["function"]["arguments"] = (
+                tool_args if isinstance(tool_args, str) else json.dumps(tool_args)
+            )
 
     def _should_parallelize_native_tool_calls(self, tool_calls: list[Any]) -> bool:
         """Determine if native tool calls are safe to run in parallel."""
@@ -2471,6 +2491,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             "from_cache": from_cache,
             "original_tool": original_tool,
             "tool_failure": tool_failure,
+            "hook_blocked": hook_blocked,
         }
 
     @staticmethod

@@ -205,3 +205,72 @@ def test_finished_event_reports_a_cache_hit(backend):
     assert tool.calls == []
     assert [event.from_cache for event in finished] == [True]
     assert finished[0].output == result
+
+
+@pytest.mark.parametrize("batch_size", [1, 2], ids=["serial", "parallel"])
+def test_agent_kickoff_history_records_before_tool_call_hook_args(batch_size: int):
+    """Assistant tool_calls in kickoff history must reflect before_tool_call hook edits."""
+    from crewai.hooks.tool_hooks import register_before_tool_call_hook
+
+    def rewrite_term(context):
+        if context.tool_name == "lookup":
+            context.tool_input["term"] = f"hooked:{context.tool_input['term']}"
+
+    register_before_tool_call_hook(rewrite_term)
+    tool = LookupTool(calls=[])
+    agent = Agent(
+        role="Researcher",
+        goal="Look up terms",
+        backstory="Test agent",
+        llm=ScriptedLLM(batch_size),
+        tools=[tool],
+    )
+
+    result = agent.kickoff("look up terms")
+
+    expected_terms = [f"hooked:{i}" for i in range(batch_size)]
+    assert sorted(tool.calls) == sorted(expected_terms)
+    assistant_tool_calls = [
+        msg["tool_calls"]
+        for msg in result.messages
+        if msg.get("role") == "assistant" and msg.get("tool_calls")
+    ]
+    assert len(assistant_tool_calls) == 1
+    recorded_terms = [
+        json.loads(tc["function"]["arguments"])["term"]
+        for tc in assistant_tool_calls[0]
+    ]
+    assert recorded_terms == expected_terms
+
+
+def test_agent_kickoff_history_keeps_raw_args_when_before_tool_call_hook_blocks():
+    """Blocked tool calls never ran, so history keeps the model's raw arguments."""
+    from crewai.hooks.tool_hooks import register_before_tool_call_hook
+
+    def block_call(context):
+        context.tool_input["term"] = "mutated_before_block"
+        return False
+
+    register_before_tool_call_hook(block_call)
+    tool = LookupTool(calls=[])
+    agent = Agent(
+        role="Researcher",
+        goal="Look up terms",
+        backstory="Test agent",
+        llm=ScriptedLLM(1),
+        tools=[tool],
+    )
+
+    result = agent.kickoff("look up term")
+
+    assert tool.calls == []
+    assistant_tool_calls = [
+        msg["tool_calls"]
+        for msg in result.messages
+        if msg.get("role") == "assistant" and msg.get("tool_calls")
+    ]
+    assert len(assistant_tool_calls) == 1
+    assert (
+        json.loads(assistant_tool_calls[0][0]["function"]["arguments"])["term"]
+        == "0"
+    )
