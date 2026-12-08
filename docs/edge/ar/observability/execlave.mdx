@@ -120,6 +120,7 @@ exe.shutdown()
 | `api_key` | `EXECLAVE_API_KEY` | مفتاح API الخاص بك في Execlave. |
 | `base_url` | `EXECLAVE_BASE_URL`، ثم `https://api.execlave.com` | الوجهة التي تُرسل إليها الفحوصات والتتبعات. وجّهه إلى تثبيتك إذا كنت تستضيف Execlave بنفسك. |
 | `enforcement_on_outage` | `"fail_open"` | عندما يتعذّر الوصول إلى Execlave لإجراء فحص: `"fail_open"` يسمح بتشغيل الأداة ويبلّغ عن الفجوة، و`"fail_closed"` يرفض الاستدعاء. |
+| `policy_cache_ttl_seconds` | `60` | المدة التي يُعاد فيها استخدام قرار السماح لاستدعاء أداة مطابق (الأداة والمدخلات نفسها) دون طلب جديد، بما في ذلك أثناء تعذّر الوصول إلى Execlave. يمسح مفتاح الإيقاف (kill switch) ذاكرة التخزين المؤقت. القيمة `0` تعطّلها. |
 | `privacy` | `None` | `{"enabled": True}` يزيل عناوين البريد الإلكتروني وأرقام البطاقات وأرقام الضمان الاجتماعي والهواتف الأمريكية وعناوين IPv4 والمفاتيح التي تبدأ بـ `sk_` أو `pk_` أو `ag_` من مدخلات التتبعات ومخرجاتها قبل أن تغادر عمليتك. |
 | `shutdown_timeout_seconds` | `10.0` | أقصى وقت تقضيه `shutdown()` في إرسال التتبعات المنتظرة. |
 
@@ -130,6 +131,7 @@ exe = Execlave(
     enforcement_on_outage="fail_closed",  # refuse tool calls while Execlave is unreachable
     privacy={"enabled": True},  # scrub personal data from traces before sending
 )
+exe.register_agent(agent_id="support-bot", name="Support bot")
 crew = instrument_crew(
     Crew(agents=[agent], tasks=[task]),
     exe,

@@ -120,6 +120,7 @@ Opções do cliente `Execlave` que alteram o comportamento da integração:
 | `api_key` | `EXECLAVE_API_KEY` | Sua chave de API do Execlave. |
 | `base_url` | `EXECLAVE_BASE_URL`, depois `https://api.execlave.com` | Para onde as verificações e os traces são enviados. Aponte para a sua instalação se você hospeda o Execlave por conta própria. |
 | `enforcement_on_outage` | `"fail_open"` | Quando o Execlave não pode ser alcançado para uma verificação: `"fail_open"` deixa a ferramenta ser executada e reporta a lacuna, `"fail_closed"` recusa a chamada. |
+| `policy_cache_ttl_seconds` | `60` | Por quanto tempo uma decisão que permite a chamada é reutilizada para uma chamada de ferramenta idêntica (mesma ferramenta e entrada) sem nova requisição, inclusive enquanto o Execlave está inacessível. O kill switch limpa o cache. `0` o desativa. |
 | `privacy` | `None` | `{"enabled": True}` remove endereços de e-mail, números de cartão, números de seguro social e de telefone dos EUA, endereços IPv4 e chaves que começam com `sk_`, `pk_` ou `ag_` das entradas e saídas dos traces antes que saiam do seu processo. |
 | `shutdown_timeout_seconds` | `10.0` | O tempo máximo que `shutdown()` gasta enviando os traces na fila. |
 
@@ -130,6 +131,7 @@ exe = Execlave(
     enforcement_on_outage="fail_closed",  # refuse tool calls while Execlave is unreachable
     privacy={"enabled": True},  # scrub personal data from traces before sending
 )
+exe.register_agent(agent_id="support-bot", name="Support bot")
 crew = instrument_crew(
     Crew(agents=[agent], tasks=[task]),
     exe,

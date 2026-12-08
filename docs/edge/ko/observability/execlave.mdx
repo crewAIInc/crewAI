@@ -120,6 +120,7 @@ exe.shutdown()
 | `api_key` | `EXECLAVE_API_KEY` | Execlave API 키입니다. |
 | `base_url` | `EXECLAVE_BASE_URL`, 그다음 `https://api.execlave.com` | 검사와 트레이스를 보내는 곳입니다. Execlave를 직접 호스팅한다면 해당 설치를 가리키도록 설정하세요. |
 | `enforcement_on_outage` | `"fail_open"` | 검사를 위해 Execlave에 연결할 수 없을 때: `"fail_open"`은 도구를 실행하고 공백을 보고하며, `"fail_closed"`는 호출을 거부합니다. |
+| `policy_cache_ttl_seconds` | `60` | 허용 결정을 동일한 도구 호출(같은 도구와 입력)에 새 요청 없이 재사용하는 시간이며, Execlave에 연결할 수 없는 동안에도 적용됩니다. kill switch는 캐시를 비웁니다. `0`이면 비활성화됩니다. |
 | `privacy` | `None` | `{"enabled": True}`는 이메일 주소, 카드 번호, 미국 사회보장번호와 전화번호, IPv4 주소, `sk_`, `pk_` 또는 `ag_`로 시작하는 키를 트레이스의 입력과 출력에서 프로세스를 떠나기 전에 제거합니다. |
 | `shutdown_timeout_seconds` | `10.0` | `shutdown()`이 대기 중인 트레이스를 보내는 데 쓰는 최대 시간입니다. |
 
@@ -130,6 +131,7 @@ exe = Execlave(
     enforcement_on_outage="fail_closed",  # refuse tool calls while Execlave is unreachable
     privacy={"enabled": True},  # scrub personal data from traces before sending
 )
+exe.register_agent(agent_id="support-bot", name="Support bot")
 crew = instrument_crew(
     Crew(agents=[agent], tasks=[task]),
     exe,
