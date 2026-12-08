@@ -299,7 +299,7 @@ def embed_text(embedder: Any, text: str) -> list[float]:
     if not text or not text.strip():
         return []
     result = embedder([text])
-    if not result:
+    if result is None or len(result) == 0:
         return []
     first = result[0]
     if hasattr(first, "tolist"):
