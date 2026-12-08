@@ -2361,9 +2361,11 @@ def test_a_comparison_prints_its_brief_only_when_nobody_is_watching(deployed, mo
     eval_module.eval_models(MODELS)  # a finished comparison exits 0, as before
 
     out = capsys.readouterr().out
+    # the comparison ran on the deployment: no "deploy next", either way
+    assert "crewai deploy" not in out
     if watching:
         assert "What failed" not in out
-        assert out.endswith(f"Full report: {URL}\n{eval_module.DEPLOY_NEXT}\n")
+        assert out.endswith(f"Full report: {URL}\n")
     else:
         assert out.index(f"Full report: {URL}") < out.index(BRIEF)
 

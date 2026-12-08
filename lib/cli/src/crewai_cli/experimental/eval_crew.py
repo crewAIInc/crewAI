@@ -2241,8 +2241,8 @@ def eval_models(
     _print_brief(finished)
     # The criteria the comparison was graded on, for the project to edit — only
     # when it has none, exactly as after a Mode 1 evaluation.
+    # No "deploy next": a comparison runs on the project's deployment already.
     _say_where_the_criteria_live(write_eval_config(finished))
-    _say_what_next(finished, url)
     if finished.get("status") != "done":
         raise SystemExit(1)
 
