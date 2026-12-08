@@ -4989,6 +4989,51 @@ def test_crew_copy_isolates_manager_llm_mutable_state():
     assert copied.manager_llm._token_usage["total_tokens"] == 5
 
 
+def test_crew_copy_isolates_worker_llm_mutable_state():
+    """Test that Crew.copy() gives each worker agent its own LLM mutable state.
+
+    Regression test for the #10050 review follow-up: Agent.copy() used to
+    shallow-copy the worker LLM, so copies shared additional_params and
+    _token_usage with the original and kickoff_for_each double-counted
+    token usage (3 copies x 100 tokens summed to 600 instead of 300).
+    """
+    worker_llm = LLM(model="gpt-4o-mini")
+    worker_llm.additional_params["bucket"] = []
+    worker_llm._token_usage["total_tokens"] = 10
+
+    worker = Agent(
+        role="worker", goal="work", backstory="works", llm=worker_llm
+    )
+    task = Task(description="Do the work.", expected_output="Done.", agent=worker)
+    crew = Crew(agents=[worker], tasks=[task])
+
+    copied = crew.copy()
+    copied_worker_llm = copied.agents[0].llm
+
+    assert copied_worker_llm is not worker_llm
+    assert copied_worker_llm.additional_params is not worker_llm.additional_params
+    assert copied_worker_llm._token_usage is not worker_llm._token_usage
+    assert copied_worker_llm._token_usage["total_tokens"] == 0
+
+    copied_worker_llm.additional_params["bucket"].append(1)
+    copied_worker_llm._token_usage["total_tokens"] += 5
+
+    assert worker_llm.additional_params["bucket"] == []
+    assert worker_llm._token_usage["total_tokens"] == 10
+    assert copied_worker_llm.additional_params["bucket"] == [1]
+    assert copied_worker_llm._token_usage["total_tokens"] == 5
+
+    # The reviewer's scenario: 3 copies, 100 tokens recorded per copy,
+    # summed the way kickoff_for_each does, must total 300, not 600.
+    total = 0
+    for _ in range(3):
+        run_copy = crew.copy()
+        run_copy.agents[0].llm._token_usage["total_tokens"] += 100
+        total += run_copy.calculate_usage_metrics().total_tokens
+    assert total == 300
+    assert worker_llm._token_usage["total_tokens"] == 10
+
+
 def test_crew_copy_with_memory():
     """Test that copying a crew with memory enabled does not raise and shares the same memory instance."""
     agent = Agent(role="Test Agent", goal="Test Goal", backstory="Test Backstory")

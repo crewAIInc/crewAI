@@ -163,25 +163,6 @@ def _resolve_agents(value: Any, info: Any) -> Any:
     return [_resolve_agent(a, info) for a in value]
 
 
-def _copy_mutable_containers(value: Any) -> Any:
-    """Recursively copy dict/list/set/tuple containers, leaving other objects shared.
-
-    Used when isolating a shallow-copied LLM's mutable state: containers get
-    their own identity so mutating the copy cannot leak into the original,
-    while live objects (clients, locks) stay shared because they cannot be
-    copied.
-    """
-    if isinstance(value, dict):
-        return {k: _copy_mutable_containers(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_copy_mutable_containers(v) for v in value]
-    if isinstance(value, (set, frozenset)):
-        return type(value)(_copy_mutable_containers(v) for v in value)
-    if isinstance(value, tuple):
-        return tuple(_copy_mutable_containers(v) for v in value)
-    return value
-
-
 class Crew(FlowTrackable, BaseModel):
     """
     Represents a group of agents, defining how they should collaborate and the
@@ -2291,18 +2272,13 @@ class Crew(FlowTrackable, BaseModel):
 
         cloned_agents = [agent.copy() for agent in self.agents]
         manager_agent = self.manager_agent.copy() if self.manager_agent else None
-        manager_llm = shallow_copy(self.manager_llm) if self.manager_llm else None
-        if isinstance(manager_llm, BaseLLM):
-            # copy.copy() shares the LLM's mutable dicts with the original,
-            # so a kickoff_for_each copy would double-count token usage and
-            # leak param mutations back. Give the copy its own containers
-            # and a fresh zeroed usage counter.
-            manager_llm.additional_params = _copy_mutable_containers(
-                manager_llm.additional_params
-            )
-            manager_llm._token_usage = {
-                key: 0 for key in manager_llm._token_usage
-            }
+        manager_llm = (
+            self.manager_llm.isolated_copy()
+            if isinstance(self.manager_llm, BaseLLM)
+            else shallow_copy(self.manager_llm)
+            if self.manager_llm
+            else None
+        )
 
         task_mapping: dict[str, Any] = {}
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Generator
 from contextlib import contextmanager
+from copy import copy as shallow_copy
 import contextvars
 from datetime import datetime
 from functools import wraps
@@ -28,7 +29,7 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from typing_extensions import TypedDict
+from typing_extensions import Self, TypedDict
 
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.types.llm_events import (
@@ -217,6 +218,25 @@ def get_current_call_id() -> str:
         )
         return str(uuid.uuid4())
     return call_id
+
+
+def _copy_mutable_containers(value: Any) -> Any:
+    """Recursively copy dict/list/set/tuple containers, leaving other objects shared.
+
+    Used when isolating a shallow-copied LLM's mutable state: containers get
+    their own identity so mutating the copy cannot leak into the original,
+    while live objects (clients, locks) stay shared because they cannot be
+    copied.
+    """
+    if isinstance(value, dict):
+        return {k: _copy_mutable_containers(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_copy_mutable_containers(v) for v in value]
+    if isinstance(value, (set, frozenset)):
+        return type(value)(_copy_mutable_containers(v) for v in value)
+    if isinstance(value, tuple):
+        return tuple(_copy_mutable_containers(v) for v in value)
+    return value
 
 
 class BaseLLM(BaseModel, ABC):
@@ -1241,6 +1261,23 @@ class BaseLLM(BaseModel, ABC):
             UsageMetrics with this instance's lifetime token usage totals.
         """
         return UsageMetrics(**self._token_usage)
+
+    def isolated_copy(self) -> Self:
+        """Return a shallow copy with its own mutable state containers.
+
+        ``copy.copy()`` shares the LLM's mutable dicts with the original, so
+        a copied crew's runs would double-count token usage and leak param
+        mutations back into the original. The copy gets its own
+        ``additional_params`` containers and a fresh zeroed usage counter;
+        live objects (clients, locks) stay shared. Used by ``Crew.copy()``
+        for the manager LLM and by ``BaseAgent.copy()`` for worker LLMs.
+        """
+        copied = shallow_copy(self)
+        copied.additional_params = _copy_mutable_containers(
+            copied.additional_params
+        )
+        copied._token_usage = {key: 0 for key in copied._token_usage}
+        return copied
 
     def _invoke_before_llm_call_hooks(
         self,
