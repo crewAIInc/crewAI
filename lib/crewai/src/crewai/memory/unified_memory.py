@@ -427,6 +427,7 @@ class Memory(BaseModel):
             llm=self._llm,
             embedder=self._embedder,
             config=self._config,
+            memory_guard=self.memory_guard,
         )
         items_input = [
             {

@@ -224,3 +224,93 @@ def test_crew_memory_instance_guard_not_overridden(tmp_path: Path) -> None:
     )
     assert crew._memory is own_memory
     assert crew._memory.memory_guard is _blocking_guard
+
+
+def test_encoding_flow_drops_blocked_llm_categories_and_metadata(
+    tmp_path: Path, mock_embedder: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """LLM-authored categories, scope, and metadata blocked by memory_guard must not persist."""
+    from crewai.memory.analyze import ConsolidationPlan, ExtractedMetadata, MemoryAnalysis
+
+    m = _memory(tmp_path, mock_embedder, guard=_blocking_guard)
+
+    fake_analysis = MemoryAnalysis(
+        suggested_scope=BLOCKED,
+        categories=["allowed-cat", BLOCKED],
+        importance=0.8,
+        extracted_metadata=ExtractedMetadata(
+            entities=[BLOCKED, "Python"],
+            topics=["data", BLOCKED],
+        ),
+    )
+    monkeypatch.setattr(
+        "crewai.memory.encoding_flow.analyze_for_save",
+        lambda *args, **kwargs: fake_analysis,
+    )
+    monkeypatch.setattr(
+        "crewai.memory.encoding_flow.analyze_for_consolidation",
+        lambda *args, **kwargs: ConsolidationPlan(actions=[], insert_new=True),
+    )
+
+    record = m.remember(CLEAN)
+    assert record is not None
+    assert record.content == CLEAN
+    assert "allowed-cat" in record.categories
+    assert BLOCKED not in record.categories
+    assert BLOCKED not in record.scope
+    assert "Python" in record.metadata.get("entities", [])
+    assert BLOCKED not in record.metadata.get("entities", [])
+    assert BLOCKED not in record.metadata.get("topics", [])
+
+
+def test_encoding_flow_blocks_malicious_consolidation_new_content(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Consolidation update actions whose new_content fails memory_guard leave prior records intact."""
+    from crewai.memory.analyze import (
+        ConsolidationAction,
+        ConsolidationPlan,
+        ExtractedMetadata,
+        MemoryAnalysis,
+    )
+
+    same_vec = MagicMock(side_effect=lambda texts: [[1.0] * 1536 for _ in texts])
+    m = Memory(
+        storage=str(tmp_path / "db-consol"),
+        llm=MagicMock(),
+        embedder=same_vec,
+        memory_guard=_blocking_guard,
+    )
+
+    first = m.remember(CLEAN, **_remember_kwargs())
+    assert first is not None
+
+    monkeypatch.setattr(
+        "crewai.memory.encoding_flow.analyze_for_save",
+        lambda *args, **kwargs: MemoryAnalysis(
+            suggested_scope="/project",
+            categories=["decision"],
+            importance=0.7,
+            extracted_metadata=ExtractedMetadata(),
+        ),
+    )
+    monkeypatch.setattr(
+        "crewai.memory.encoding_flow.analyze_for_consolidation",
+        lambda *args, **kwargs: ConsolidationPlan(
+            actions=[
+                ConsolidationAction(
+                    record_id=first.id,
+                    action="update",
+                    new_content=BLOCKED,
+                    reason="inject",
+                )
+            ],
+            insert_new=False,
+        ),
+    )
+
+    m.remember(CLEAN_2, **_remember_kwargs())
+    stored = m._storage.get_record(first.id)
+    assert stored is not None
+    assert stored.content == CLEAN
+
