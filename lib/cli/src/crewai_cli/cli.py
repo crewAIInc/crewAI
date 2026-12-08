@@ -833,9 +833,9 @@ def eval_command(
     project so that run is traced. When the project changed since its last traced run,
     it runs the crew again and grades that run: the run is traced and its trace
     sent to CrewAI AMP, which grades it. The first time tracing is turned on for
-    the project, a person at a terminal is asked first; with no terminal (a
-    coding agent, a script) nothing is asked and the command says it turned
-    tracing on. A project that turned tracing off is asked at a terminal, and
+    the project, a person at a terminal who is not logged in is asked first;
+    logged in, or with no terminal (a coding agent, a script), nothing is asked
+    and the command says it turned tracing on. A project that turned tracing off is asked at a terminal, and
     told how to turn it on without one.
 
     After the verdict it prints the report and trace links, and where to go

@@ -1404,9 +1404,10 @@ def _require_project() -> None:
 def _trace_the_next_run(trusted: set[str]) -> None:
     """Turn tracing on for the project unless it is on, with the consent the
     crew's own run gets (`_run_the_crew_to_evaluate`): a person at a terminal
-    is asked (Enter means yes) and a no stops here; with nobody there, the yes
-    is inferred from `crewai eval` and said, except for a project that turned
-    tracing off, which is told how to turn it on. Toward an AMP this command
+    who is not logged in (or whose login AMP refuses) is asked, Enter meaning
+    yes, and a no stops here; logged in, or with nobody there, the yes is
+    inferred from `crewai eval` and said — except for a project that turned
+    tracing off, which only its own yes overrules. Toward an AMP this command
     does not trust with the login (`untrusted_amp_stop`) it stops first, even
     when tracing is on already: that is where the asked-for run would send its
     trace, and the login with it."""
@@ -1421,6 +1422,15 @@ def _trace_the_next_run(trusted: set[str]) -> None:
         if turned_off:
             record_stop("tracing_off")
             _fail(TRACING_OFF_BEFORE_A_RUN_UNATTENDED)
+        turn_tracing_on()
+        console.print(Text(TRACING_NOW_ON), style="bold")
+        return
+    if (
+        not turned_off
+        and logged_in_to_trusted_amp(trusted)
+        and _amp_accepts_the_login()
+    ):
+        _count_usage("cli_usage:eval_consent:logged_in")
         turn_tracing_on()
         console.print(Text(TRACING_NOW_ON), style="bold")
         return

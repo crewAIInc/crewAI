@@ -4370,17 +4370,24 @@ def test_with_no_traced_run_it_asks_for_crewai_run_and_runs_nothing(
     assert (directory / ".env").read_text() == "CREWAI_TRACING_ENABLED=true\n"
 
 
+@pytest.mark.parametrize("login", ["logged out", "a login AMP refuses"])
 @pytest.mark.parametrize("answer", ["yes", "no"])
 def test_with_no_traced_run_a_person_is_asked_to_turn_tracing_on_for_the_next_run(
-    project, monkeypatch, capsys, usage, consent_screen, answer
+    project, monkeypatch, capsys, usage, consent_screen, answer, login
 ):
     """A `crewai run` that is not traced leaves nothing to evaluate, and the
     person would go back and forth between the two commands. So at a terminal
-    the person is asked first, Enter meaning yes, after a line saying why; a
-    yes turns tracing on and asks for the run, a no changes nothing."""
+    a person who is not logged in is asked first, Enter meaning yes, after a
+    line saying why; a yes turns tracing on and asks for the run, a no changes
+    nothing. So is one whose login AMP refuses."""
     directory, _ = project
     _a_project(directory)
     monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
+    amp = install(monkeypatch, FakeAMP())
+    if login == "logged out":
+        monkeypatch.setattr(eval_module, "saved_login", lambda: None)
+    else:
+        amp.login_answer = httpx.Response(401, json={"error": "Bad credentials - User not found"})
     consent_screen.answer["yes"] = answer == "yes"
 
     with pytest.raises(SystemExit) as exited:
@@ -4403,10 +4410,35 @@ def test_with_no_traced_run_a_person_is_asked_to_turn_tracing_on_for_the_next_ru
         assert usage == ["cli_usage:eval_stopped:declined"]
 
 
+def test_with_no_traced_run_a_login_stands_in_for_the_question_at_a_terminal(
+    project, monkeypatch, capsys, usage, consent_screen
+):
+    """As before running the crew: logged in to the AMP the run traces to,
+    and AMP taking that login, asking for the evaluation is the consent of a
+    project that never chose. Nothing is asked; one line says tracing is on."""
+    directory, _ = project  # logged in: the fixture's saved login
+    _a_project(directory)
+    monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
+    amp = install(monkeypatch, FakeAMP())
+
+    with pytest.raises(SystemExit) as exited:
+        eval_module.eval_crew()
+
+    assert exited.value.code == 1
+    out = " ".join(capsys.readouterr().out.split())
+    assert consent_screen.asked == []
+    assert amp.login_checks == [("login-token", "https://amp.test")]
+    assert "CREWAI_TRACING_ENABLED=true" in (directory / ".env").read_text()
+    assert out.index(eval_module.TRACING_NOW_ON) < out.index(eval_module.TRACED_RUN_FIRST)
+    assert eval_module.BEFORE_ASKING["no_traced_run"] not in out
+    assert usage == ["cli_usage:eval_consent:logged_in", "cli_usage:eval_stopped:no_traced_run"]
+
+
 def test_with_no_traced_run_a_project_that_turned_tracing_off_is_asked_at_a_terminal(
     project, monkeypatch, capsys, consent_screen
 ):
-    directory, _ = project
+    """Logged in or not: only the project's own yes overrules its no."""
+    directory, _ = project  # logged in: the fixture's saved login
     _a_project(directory)
     (directory / ".env").write_text("CREWAI_TRACING_ENABLED=false\n")
     monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
