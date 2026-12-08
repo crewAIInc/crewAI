@@ -1,0 +1,155 @@
+---
+title: Paymos Payment & Balance Tools
+description: Enables CrewAI agents to create and manage stablecoin and XAUT invoices, static payment channels, deposit feeds, and read-only balance/withdrawal lookups through the Paymos Merchant API.
+icon: credit-card
+mode: "wide"
+---
+
+# `PaymosPaymentTool` & `PaymosBalanceTool`
+
+The Paymos CrewAI tools give CrewAI agents authenticated, key-scoped access to the [Paymos](https://paymos.io) Merchant API. Paymos is a custodial crypto payment processor supporting **4 stablecoins (`USDT`, `USDC`, `USD1`, `DAI`)** and **1 gold-backed asset (`XAUT`)** across **13 deposit networks** (**11 withdrawal networks** — `NEAR` and `Sui` are deposit-only).
+
+To follow least-privilege boundaries for autonomous agents, Paymos separates credentials into two distinct tools:
+
+- **`PaymosPaymentTool`** — uses a **Payment API key (`pk_live_*` / `pk_test_*`)** for invoice creation, invoice retrieval/listing/cancellation, static per-customer payment channel creation, and reading the confirmed deposit feed.
+- **`PaymosBalanceTool`** — uses a **Payout API key (`rk_live_*` / `rk_test_*`)** and exposes **read-only** balance and withdrawal status lookups (`get_balances`, `list_withdrawals`, `get_withdrawal`). It intentionally never initiates or cancels payouts.
+
+For full API specifications, signing rules, and webhook guides, see the [Paymos Overview Documentation](https://paymos.io/docs/overview) and [Paymos Server SDKs](https://paymos.io/docs/server-sdks).
+
+## Installation
+
+```bash
+uv pip install 'crewai[tools]'
+```
+
+## Requirements
+
+- A [Paymos](https://paymos.io) merchant account (self-serve onboarding with Sandbox and Production environments)
+- A Paymos project ID (`prj_...`)
+- **Payment API key + secret** (`pk_live_...` or `pk_test_...`) for `PaymosPaymentTool`
+- **Payout API key + secret** (`rk_live_...` or `rk_test_...`) for `PaymosBalanceTool` (optional — only needed if agents inspect balances or withdrawals)
+
+## Environment Variables
+
+```bash
+# Required for PaymosPaymentTool (Payment key scope: pk_*)
+export PAYMOS_PAYMENT_API_KEY="pk_test_your_payment_key"
+export PAYMOS_PAYMENT_API_SECRET="sk_test_your_payment_secret"
+
+# Required for PaymosBalanceTool (Payout key scope: rk_*, read-only)
+export PAYMOS_PAYOUT_API_KEY="rk_test_your_payout_key"
+export PAYMOS_PAYOUT_API_SECRET="sk_test_your_payout_secret"
+
+# Optional API base URL (defaults to https://api.paymos.io; HTTPS required)
+export PAYMOS_API_URL="https://api.paymos.io"
+```
+
+Every HTTP request is signed with Paymos canonical **HMAC-SHA256** authentication using the `Authorization: HMAC-SHA256 {api_key}:{signature}` and `X-Request-Timestamp` headers.
+
+## Usage
+
+### Accepting Payments with `PaymosPaymentTool`
+
+```python
+from crewai import Agent, Crew, Task
+from crewai_tools import PaymosPaymentTool
+
+# Reads PAYMOS_PAYMENT_API_KEY and PAYMOS_PAYMENT_API_SECRET from environment
+payment_tool = PaymosPaymentTool()
+
+billing_agent = Agent(
+    role="Billing Operations Agent",
+    goal="Create and track crypto payment invoices and customer deposit channels",
+    backstory="Handles merchant invoicing and payment reconciliation via Paymos.",
+    tools=[payment_tool],
+    verbose=True,
+)
+
+invoice_task = Task(
+    description=(
+        "Create a Paymos invoice for project 'prj_01JEXAMPLE' for 49.00 USD "
+        "with external_order_id 'order-1042', and return the invoice_id and payment_url."
+    ),
+    agent=billing_agent,
+    expected_output="JSON summary containing invoice_id, status, and payment_url",
+)
+
+crew = Crew(
+    agents=[billing_agent],
+    tasks=[invoice_task],
+    verbose=True,
+)
+
+result = crew.kickoff()
+print(result)
+```
+
+### Read-Only Treasury Monitoring with `PaymosBalanceTool`
+
+```python
+from crewai import Agent, Crew, Task
+from crewai_tools import PaymosBalanceTool
+
+# Reads PAYMOS_PAYOUT_API_KEY and PAYMOS_PAYOUT_API_SECRET from environment
+balance_tool = PaymosBalanceTool()
+
+treasury_agent = Agent(
+    role="Treasury Monitor",
+    goal="Report available merchant balances and recent withdrawal statuses",
+    backstory="Monitors settled Paymos balances without initiating outbound payouts.",
+    tools=[balance_tool],
+    verbose=True,
+)
+
+report_task = Task(
+    description="Fetch current available Paymos balances and list the 10 most recent withdrawals.",
+    agent=treasury_agent,
+    expected_output="Structured report of available per-asset balances and recent withdrawals",
+)
+
+crew = Crew(
+    agents=[treasury_agent],
+    tasks=[report_task],
+    verbose=True,
+)
+
+result = crew.kickoff()
+print(result)
+```
+
+## Tool Actions & Endpoints
+
+### `PaymosPaymentTool` (`pk_*`)
+
+| Action | HTTP Endpoint | Required Fields | Optional Fields |
+|:-------|:--------------|:----------------|:----------------|
+| `create_invoice` | `POST /v1/invoices` | `project_id`, `amount`, `currency`, `external_order_id` | `network`, `customer_fee_percent` (`0–100`), `client_id`, `products` (`1–50` items) |
+| `get_invoice` | `GET /v1/invoices/{invoice_id}` | `invoice_id` | — |
+| `list_invoices` | `GET /v1/invoices` | — | `limit` (`1–100`), `cursor`, `status`, `external_order_id`, `project_id`, `created_from`, `created_to` |
+| `cancel_invoice` | `POST /v1/invoices/{invoice_id}/cancel` | `invoice_id`, `reason` (`1–500` chars) | — |
+| `create_payment_channel` | `POST /v1/payment-channels` | `project_id`, `external_id` | — |
+| `list_payment_channel_deposits` | `GET /v1/payment-channel-deposits` | — | `limit` (`1–100`), `cursor`, `project_id`, `payment_channel_id`, `confirmed_from` |
+
+### `PaymosBalanceTool` (`rk_*`, Read-Only)
+
+| Action | HTTP Endpoint | Required Fields | Optional Fields |
+|:-------|:--------------|:----------------|:----------------|
+| `get_balances` | `GET /v1/balances` | — | — |
+| `list_withdrawals` | `GET /v1/withdrawals` | — | `limit` (`1–100`), `cursor`, `status`, `external_order_id`, `created_from`, `created_to` |
+| `get_withdrawal` | `GET /v1/withdrawals/{withdrawal_id}` | `withdrawal_id` | — |
+
+## Security & Operational Notes
+
+- **Strict key isolation:** `PaymosPaymentTool` rejects `rk_*` Payout keys at initialization; `PaymosBalanceTool` rejects `pk_*` Payment keys at initialization.
+- **Read-only payout scope:** `PaymosBalanceTool` exposes only `get_balances`, `list_withdrawals`, and `get_withdrawal`, preventing autonomous agents from initiating outbound transfers.
+- **HTTPS & redirect safety:** `base_url` requires HTTPS by default (`allow_insecure_http=False`), rejects embedded userinfo/credentials and control characters, and disables HTTP redirects (`allow_redirects=False`) so signed `Authorization` headers are never forwarded to another host.
+- **Zero secret leakage:** API secrets are stored in private attributes excluded from Pydantic serialization and `repr()`, and error messages are automatically sanitized before surfacing to agents.
+- **Payment Channel cursor semantics:** `list_payment_channel_deposits` reads one page of the confirmed deposit feed and always returns `next_cursor` (even on an empty page). Persist `next_cursor` and pass it back on the next poll.
+- **Production economics & compliance:** Standard incoming processing fee is **1.0%** (with configurable `0–100%` fee pass-through to the payer; **0.3%** Enterprise rate on request), **0% Paymos withdrawal commission** (subsidized network fee only), and automated AML/KYT screening on incoming deposits and outgoing withdrawals in Production.
+
+## Resources
+
+- [Paymos Website](https://paymos.io)
+- [Paymos Overview Documentation](https://paymos.io/docs/overview)
+- [Paymos Server SDKs](https://paymos.io/docs/server-sdks)
+- [Paymos Pricing](https://paymos.io/pricing)

@@ -143,6 +143,10 @@ from crewai_tools.tools.patronus_eval_tool import (
     PatronusLocalEvaluatorTool,
     PatronusPredefinedCriteriaEvalTool,
 )
+from crewai_tools.tools.paymos_tool import (
+    PaymosBalanceTool,
+    PaymosPaymentTool,
+)
 from crewai_tools.tools.pdf_search_tool.pdf_search_tool import PDFSearchTool
 from crewai_tools.tools.qdrant_vector_search_tool.qdrant_search_tool import (
     QdrantVectorSearchTool,
@@ -303,6 +307,8 @@ __all__ = [
     "PatronusEvalTool",
     "PatronusLocalEvaluatorTool",
     "PatronusPredefinedCriteriaEvalTool",
+    "PaymosBalanceTool",
+    "PaymosPaymentTool",
     "QdrantVectorSearchTool",
     "RagTool",
     "ScrapeElementFromWebsiteTool",
