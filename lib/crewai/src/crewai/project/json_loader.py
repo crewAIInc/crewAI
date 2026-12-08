@@ -14,6 +14,7 @@ import sys
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import unquote, urlparse
 
+from crewai_core.platform_apps import PlatformAppsUnavailableError
 from pydantic import BaseModel, ValidationError
 import yaml
 
@@ -1881,6 +1882,8 @@ def _resolve_tools(tool_defs: list[Any], project_root: Path | None = None) -> li
         raise JSONProjectError("'tools' must be a list")
 
     tools: list[Any] = []
+    platform_selectors: list[str] = []
+    platform_index = 0
     for tool_def in tool_defs:
         if isinstance(tool_def, dict):
             tool_type = tool_def.get("tool_type")
@@ -1899,7 +1902,9 @@ def _resolve_tools(tool_defs: list[Any], project_root: Path | None = None) -> li
         if not tool_def:
             continue
         if tool_def.startswith("platform:"):
-            tools.extend(_resolve_platform_tools(tool_def.removeprefix("platform:")))
+            if not platform_selectors:
+                platform_index = len(tools)
+            platform_selectors.append(tool_def.removeprefix("platform:"))
             continue
         if tool_def.startswith("custom:"):
             tools.append(_resolve_custom_tool(tool_def[7:], project_root=project_root))
@@ -1925,12 +1930,17 @@ def _resolve_tools(tool_defs: list[Any], project_root: Path | None = None) -> li
             raise JSONProjectError(
                 f"Failed to initialize tool '{tool_def}': {e}"
             ) from e
+    if platform_selectors:
+        # One resolution for all of them, placed where the first one was.
+        tools[platform_index:platform_index] = _resolve_platform_tools(
+            platform_selectors
+        )
     return tools
 
 
-def _resolve_platform_tools(selector: str) -> list[Any]:
-    """Materialize an AMP application selector into CrewAI tools."""
-    if not selector:
+def _resolve_platform_tools(selectors: list[str]) -> list[Any]:
+    """Materialize AMP application selectors into CrewAI tools in one call."""
+    if "" in selectors:
         raise JSONProjectError(
             "Invalid platform tool reference 'platform:': expected "
             "'platform:<application>'"
@@ -1945,11 +1955,20 @@ def _resolve_platform_tools(selector: str) -> list[Any]:
         ) from e
 
     try:
-        return CrewaiPlatformTools(apps=[selector])
+        return CrewaiPlatformTools(apps=selectors)
+    except PlatformAppsUnavailableError as e:
+        raise JSONProjectError(
+            f"Failed to initialize {_platform_refs(e.selectors or selectors)}: {e}"
+        ) from e
     except Exception as e:
         raise JSONProjectError(
-            f"Failed to initialize platform tool 'platform:{selector}': {e}"
+            f"Failed to initialize {_platform_refs(selectors)}: {e}"
         ) from e
+
+
+def _platform_refs(selectors: list[str]) -> str:
+    refs = ", ".join(f"'platform:{selector}'" for selector in selectors)
+    return f"platform tool{'s' if len(selectors) > 1 else ''} {refs}"
 
 
 def _resolve_tool_class(ref: str) -> type[BaseTool]:
