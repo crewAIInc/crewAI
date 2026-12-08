@@ -30,9 +30,9 @@ class LinkupSearchTool(BaseTool):
         ]
     )
 
-    def __init__(self, api_key: str | None = None) -> None:
-        """Initialize the tool with an API key."""
-        super().__init__()  # type: ignore[call-arg]
+    def __init__(self, api_key: str | None = None, **kwargs: Any) -> None:
+        """Initialize the tool with an API key and any BaseTool options."""
+        super().__init__(**kwargs)
         try:
             from linkup import LinkupClient
         except ImportError:

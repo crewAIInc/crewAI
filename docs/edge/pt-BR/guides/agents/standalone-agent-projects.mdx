@@ -283,6 +283,8 @@ Experimental. Um Agent conversacional pode manter um estado tipado: passe um mod
 - `update_state` substitui campos inteiros. Tem um argumento opcional por campo que o agente pode alterar.
 - `patch_state` adiciona, substitui ou remove itens individuais em um caminho que foi mostrado ao agente, como `/todos/0/done`, ou `/todos/-` para acrescentar ao fim. Os valores são texto JSON. Cada caminho em uma chamada significa o que significava quando o agente viu o estado: as substituições são aplicadas primeiro e depois as adições e remoções, do fim para o começo.
 
+Um agente que não pode alterar nenhum campo, porque todos são ocultos ou somente leitura, não recebe nenhuma das duas ferramentas: ele lê o estado e é informado de que só a aplicação pode alterá-lo.
+
 Toda alteração é validada com o seu modelo antes de ser salva. Uma alteração recusada diz ao agente o motivo.
 
 Os campos que o agente pode alterar são entrada não confiável: um usuário pode convencer o agente a escrever qualquer coisa neles. Verifique-os nas suas ferramentas em vez de confiar neles, e mantenha os valores de que suas ferramentas dependem, como quem é o usuário, em campos ocultos ou somente leitura definidos pelo seu servidor.
@@ -408,6 +410,8 @@ Uma confirmação de ferramenta não é uma revisão human-in-the-loop: só a pe
 O agente recebe o desfecho como dados, em uma mensagem delimitada `<application_data>` depois da mensagem do usuário: a chamada e, em seguida, o resultado ou o aviso de que o usuário a recusou. As palavras com que o usuário respondeu vêm depois, como uma mensagem do próprio usuário. Até o fim do turno, cada nova execução do agente recebe essas mensagens para cada chamada respondida no turno. Elas não são salvas na conversa.
 
 O que roda é a chamada salva com a pausa, nunca uma enviada com uma mensagem. Os resultados de uma ferramenta listada nunca vão para o cache. Enquanto uma chamada espera resposta, uma nova mensagem na mesma conversa gera um erro: responda à chamada primeiro.
+
+Uma chamada à espera é salva com o turno pausado no armazenamento do flow, então a pessoa pode respondê-la depois, sem limite de tempo, mas só enquanto esse armazenamento a guardar. No CrewAI AMP, os workers do deployment precisam de um armazenamento de flow persistente que sobreviva a reinícios e redeploys, compartilhado por todos quando houver mais de um. Sem ele, uma chamada à espera se perde quando o worker reinicia, e a pessoa precisa pedir de novo.
 
 Limites:
 
