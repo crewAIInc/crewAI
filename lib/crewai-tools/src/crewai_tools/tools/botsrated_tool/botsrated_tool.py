@@ -394,7 +394,8 @@ def _acceptable(option: Any, max_atomic: int) -> dict[str, Any] | None:
         return None
     amount = str(option.get("amount", ""))
     extra = option.get("extra", {})
-    timeout = option.get("maxTimeoutSeconds", MAX_TIMEOUT_SECONDS)
+    # A quote with no maxTimeoutSeconds is refused; it is not read as the longest window.
+    timeout = option.get("maxTimeoutSeconds")
     if not (
         option.get("scheme") == "exact"
         and option.get("network") == BASE_MAINNET

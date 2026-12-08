@@ -40,13 +40,14 @@ TERMS = {
             "amount": "10000",
             "asset": BASE_USDC,
             "payTo": BOTSRATED_PAY_TO,
+            "maxTimeoutSeconds": 300,
         }
     ],
 }
 # What the tool hands to the signer for TERMS: only allowlisted fields, never extensions.
 SIGNED_TERMS = {
     "x402Version": 2,
-    "accepts": [{**TERMS["accepts"][0], "maxTimeoutSeconds": 600, "extra": {}}],
+    "accepts": [{**TERMS["accepts"][0], "extra": {}}],
 }
 EIP3009_OPTION = {
     **TERMS["accepts"][0],
@@ -296,6 +297,7 @@ def test_check_rejects_permit2_extra_extensions_and_long_timeout(get, sign):
         {**ok, "accepts": [EIP3009_OPTION, {**EIP3009_OPTION, "extra": {"assetTransferMethod": "eip3009"}}]},
         {**ok, "accepts": [{**EIP3009_OPTION, "maxTimeoutSeconds": 86400}]},
         {**ok, "accepts": [{**EIP3009_OPTION, "maxTimeoutSeconds": "300"}]},
+        {**ok, "accepts": [{k: v for k, v in EIP3009_OPTION.items() if k != "maxTimeoutSeconds"}]},
         {**ok, "x402Version": 1},
     )
     side_effect = [_quote(cases[0]), _pricing(), *[_quote(t) for t in cases[1:]]]
