@@ -277,6 +277,24 @@ def test_valid_final_answer_parsing_with_leading_whitespace():
     assert result.output == "The temperature is 100 degrees"
 
 
+def test_markdown_prefixed_final_answer_still_finishes():
+    # Review follow-up on #10265: main accepted markdown-prefixed
+    # "Final Answer:" lines; line-anchoring must not turn them into errors.
+    text = "Thought: done\n**Final Answer:** 42"
+    result = parser.parse(text)
+    assert isinstance(result, AgentFinish)
+    assert result.output == "** 42"
+    assert result.thought == "Thought: done"
+
+
+def test_final_answer_containing_the_phrase_is_not_cut():
+    # Review follow-up on #10265: the answer itself may contain the phrase.
+    text = "Thought: done\nFinal Answer: the Final Answer: is 42"
+    result = parser.parse(text)
+    assert isinstance(result, AgentFinish)
+    assert result.output == "the Final Answer: is 42"
+
+
 def test_missing_action_error():
     text = "Thought: Let's find the temperature\nAction Input: what is the temperature in SF?"
     with pytest.raises(OutputParserException) as exc_info:

@@ -60,11 +60,12 @@ class OutputParserError(Exception):
         super().__init__(error)
 
 
-# A genuine final answer starts a line (allowing leading whitespace).
+# A genuine final answer starts a line (allowing leading whitespace and
+# optional markdown markers such as `**`, `#` or `>`).
 # "Final Answer:" mentioned anywhere else — e.g. inside an Action Input
 # value — is not a termination signal.
 _FINAL_ANSWER_LINE_REGEX = re.compile(
-    rf"^[ \t]*{re.escape(FINAL_ANSWER_ACTION)}", re.MULTILINE
+    rf"^[ \t]*[*#>]*[ \t]*{re.escape(FINAL_ANSWER_ACTION)}", re.MULTILINE
 )
 
 
@@ -108,7 +109,9 @@ def parse(text: str) -> AgentAction | AgentFinish:
     )
 
     if includes_answer:
-        final_answer = text.split(FINAL_ANSWER_ACTION)[-1].strip()
+        # Take the text after the first line-anchored match, so an answer
+        # that itself contains the phrase is not cut at a later occurrence.
+        final_answer = text[final_answer_match.end() :].strip()
         if final_answer.endswith("```"):
             count = final_answer.count("```")
             if count % 2 != 0:
@@ -155,6 +158,13 @@ def _extract_thought(text: str) -> str:
     thought_index = text.find("\nAction")
     if thought_index == -1:
         thought_index = text.find("\nFinal Answer")
+    if thought_index == -1:
+        # A markdown-prefixed final-answer line (e.g. "**Final Answer:**")
+        # has no plain "\nFinal Answer" substring; fall back to the
+        # line-anchored match so the thought is still recovered.
+        match = _FINAL_ANSWER_LINE_REGEX.search(text)
+        if match is not None:
+            thought_index = match.start()
     if thought_index == -1:
         return ""
     thought = text[:thought_index].strip()
