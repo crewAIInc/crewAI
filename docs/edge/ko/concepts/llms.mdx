@@ -788,6 +788,41 @@ CrewAI는 고유한 기능, 인증 방법, 모델 역량을 제공하는 다양�
     인증 없이 공개된 [CrewAI용으로 선별된 모델 카탈로그](https://api.deepinfra.com/v1/openai/models?filter=with_meta&sort_by=crewai)를
     참조하세요.
   </Accordion>
+
+  <Accordion title="Sarvam AI">
+    CrewAI는 네이티브 OpenAI 클라이언트로 Sarvam AI에 연결하므로 LiteLLM 설치가 필요하지 않습니다.
+
+    `.env` 파일에 다음 환경 변수를 설정하십시오:
+    ```toml Code
+    # Required
+    SARVAM_API_KEY=<your-api-key>
+
+    # Optional, point at a proxy or gateway
+    SARVAM_BASE_URL=https://api.sarvam.ai/v2
+    ```
+
+    CrewAI 프로젝트에서의 예시 사용법:
+    ```python Code
+    llm = LLM(
+        model="sarvam/sarvam-105b",
+        reasoning_effort="low"  # "none" turns reasoning off on sarvam-105b
+    )
+    ```
+
+    <Info>
+      Sarvam AI 특징:
+      - 인도 언어용 Sarvam 105B와 오픈 웨이트 모델 (GLM-5.3, Gemma 4, DeepSeek V4.1 Flash, Qwen 3.8)을 하나의 OpenAI 호환 API로 제공
+      - 모든 채팅 모델에서 도구 호출, 스트리밍, JSON 스키마 구조화 출력 지원
+      - `reasoning_effort`로 추론 제어; 허용 값과 기본값은 모델마다 다름
+    </Info>
+
+    서버리스 채팅 모델: `sarvam-105b`, `sarvam-105b-conversations`, `glm5.3`, `glm5.3-flash`, `gemma4`,
+    `deepseekv4.1-flash-1017`, `deepseekv4.1-flash-1017-interactive`, `qwen38-27b`. 추론 토큰은 `max_tokens`에
+    포함되므로 답변을 위한 여유를 남겨 두십시오. `qwen38-27b`에서는 구조화 출력 시 `reasoning_effort="none"`을
+    설정하고, 컨텍스트 윈도우가 아직 CrewAI 카탈로그에 없으므로 `context_window_size=262144`를 전달하십시오.
+    컨텍스트 길이, 추론 기본값, 가격은 [Sarvam 모델 카탈로그](https://docs.sarvam.ai/api/token-factory/models)를
+    참조하세요.
+  </Accordion>
 </AccordionGroup>
 
 ## 스트리밍 응답

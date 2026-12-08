@@ -1188,6 +1188,41 @@ In this section, you'll find detailed examples that help you select, configure, 
     [model catalog curated for CrewAI](https://api.deepinfra.com/v1/openai/models?filter=with_meta&sort_by=crewai),
     which is public and needs no authentication, for current ids, context lengths and pricing.
   </Accordion>
+
+  <Accordion title="Sarvam AI">
+    CrewAI talks to Sarvam AI through its native OpenAI client, so no LiteLLM install is needed.
+
+    Set the following environment variables in your `.env` file:
+    ```toml Code
+    # Required
+    SARVAM_API_KEY=<your-api-key>
+
+    # Optional, point at a proxy or gateway
+    SARVAM_BASE_URL=https://api.sarvam.ai/v2
+    ```
+
+    Example usage in your CrewAI project:
+    ```python Code
+    llm = LLM(
+        model="sarvam/sarvam-105b",
+        reasoning_effort="low"  # "none" turns reasoning off on sarvam-105b
+    )
+    ```
+
+    <Info>
+      Sarvam AI features:
+      - Sarvam 105B for Indian languages, plus open-weight models (GLM-5.3, Gemma 4, DeepSeek V4.1 Flash, Qwen 3.8) behind one OpenAI-compatible API
+      - Tool calling, streaming and JSON schema structured outputs on every chat model
+      - Reasoning control with `reasoning_effort`; accepted values and defaults differ per model
+    </Info>
+
+    Serverless chat models: `sarvam-105b`, `sarvam-105b-conversations`, `glm5.3`, `glm5.3-flash`, `gemma4`,
+    `deepseekv4.1-flash-1017`, `deepseekv4.1-flash-1017-interactive` and `qwen38-27b`. Reasoning tokens count
+    toward `max_tokens`, so leave room for the answer. With `qwen38-27b`, set `reasoning_effort="none"` for
+    structured outputs and pass `context_window_size=262144`, since its window is not in CrewAI's catalog yet.
+    See [Sarvam's model catalog](https://docs.sarvam.ai/api/token-factory/models) for context lengths,
+    reasoning defaults and pricing.
+  </Accordion>
 </AccordionGroup>
 
 ## Streaming Responses

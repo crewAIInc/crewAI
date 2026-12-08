@@ -111,6 +111,14 @@ class TestProviderRegistry:
         assert config.base_url_env == "DEEPINFRA_BASE_URL"
         assert config.api_key_required is True
 
+    def test_sarvam_config(self):
+        """Test Sarvam AI provider configuration."""
+        config = OPENAI_COMPATIBLE_PROVIDERS["sarvam"]
+        assert config.base_url == "https://api.sarvam.ai/v2"
+        assert config.api_key_env == "SARVAM_API_KEY"
+        assert config.base_url_env == "SARVAM_BASE_URL"
+        assert config.api_key_required is True
+
 
 class TestNormalizeOllamaBaseUrl:
     """Tests for _normalize_ollama_base_url helper."""
@@ -184,6 +192,13 @@ class TestOpenAICompatibleCompletion:
                 model="deepseek-ai/DeepSeek-V4-Flash-0731", provider="deepinfra"
             )
             with pytest.raises(MissingAPIKeyError, match="DEEPINFRA_API_KEY"):
+                llm.call("Say hi")
+
+    def test_sarvam_missing_api_key_names_env_var(self):
+        """Sarvam requires a key; the error tells the user which env var to set."""
+        with patch.dict(os.environ, {}, clear=True):
+            llm = OpenAICompatibleCompletion(model="sarvam-105b", provider="sarvam")
+            with pytest.raises(MissingAPIKeyError, match="SARVAM_API_KEY"):
                 llm.call("Say hi")
 
     def test_api_key_from_env(self):
@@ -504,6 +519,65 @@ class TestLLMIntegration:
         """DeepInfra references are exactly org/model: one slash, both parts present."""
         assert LLM._matches_provider_pattern(model, "deepinfra") is expected
 
+    @pytest.mark.parametrize(
+        "model",
+        [
+            "sarvam-105b",
+            "sarvam-105b-conversations",
+            "glm5.3",
+            "glm5.3-flash",
+            "gemma4",
+            "deepseekv4.1-flash-1017",
+            "deepseekv4.1-flash-1017-interactive",
+            "qwen38-27b",
+        ],
+    )
+    def test_llm_creates_openai_compatible_for_sarvam(self, model):
+        """Every serverless Sarvam chat model routes natively with its id unchanged."""
+        with patch.dict(os.environ, {"SARVAM_API_KEY": "test-key"}):
+            llm = LLM(model=f"sarvam/{model}")
+            assert isinstance(llm, OpenAICompatibleCompletion)
+            assert llm.provider == "sarvam"
+            assert llm.model == model
+            assert llm.base_url == "https://api.sarvam.ai/v2"
+
+    def test_sarvam_base_url_env_override(self):
+        """SARVAM_BASE_URL redirects Sarvam to a proxy or gateway."""
+        with patch.dict(
+            os.environ,
+            {
+                "SARVAM_API_KEY": "test-key",
+                "SARVAM_BASE_URL": "https://proxy.example.com/v2",
+            },
+        ):
+            llm = LLM(model="sarvam/sarvam-105b")
+            assert isinstance(llm, OpenAICompatibleCompletion)
+            assert llm.base_url == "https://proxy.example.com/v2"
+
+    def test_llm_creates_openai_compatible_for_sarvam_explicit_provider(self):
+        """Explicit provider="sarvam" routes natively without the model prefix."""
+        with patch.dict(os.environ, {"SARVAM_API_KEY": "test-key"}):
+            llm = LLM(model="glm5.3", provider="sarvam")
+            assert isinstance(llm, OpenAICompatibleCompletion)
+            assert llm.provider == "sarvam"
+            assert llm.model == "glm5.3"
+
+    @pytest.mark.parametrize(
+        ("model", "window"),
+        [
+            ("sarvam-105b", 128_000),
+            ("sarvam-105b-conversations", 32_000),
+            ("glm5.3", 1_048_576),
+            ("gemma4", 262_144),
+            ("deepseekv4.1-flash-1017", 1_048_576),
+        ],
+    )
+    def test_sarvam_models_use_their_catalog_context_window(self, model, window):
+        """Sarvam ids are bare, so they must resolve to the sarvam/ catalog entries."""
+        with patch.dict(os.environ, {"SARVAM_API_KEY": "test-key"}):
+            llm = LLM(model=f"sarvam/{model}")
+            assert llm.get_context_window_size() == int(window * 0.85)
+
     def test_llm_with_explicit_provider(self):
         """Test LLM with explicit provider parameter."""
         with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "test-key"}):
@@ -548,6 +622,7 @@ KEYED_PROVIDERS = {
     "cerebras": "llama3.1-8b",
     "dashscope": "qwen-turbo",
     "deepinfra": "meta-llama/Meta-Llama-3.1-8B-Instruct",
+    "sarvam": "sarvam-105b",
 }
 
 WEATHER_TOOL = {
@@ -758,3 +833,20 @@ class TestCallMatrixWithAKey:
             "tool_call_id": "call_1",
             "content": "sunny, 21C",
         }
+
+    @pytest.mark.parametrize("effort", ["none", "low", "max"])
+    def test_sarvam_reasoning_effort_reaches_the_api(self, server, effort):
+        """Sarvam turns reasoning off with the string "none" and names its own
+        levels per model, so the configured effort is sent as written."""
+        import httpx
+
+        requests, replies = server
+        replies.append(httpx.Response(200, json=_completion({"content": "OK"})))
+        llm = self.build("sarvam", reasoning_effort=effort)
+
+        with patch.dict(os.environ, {}, clear=True):
+            assert llm.call("Say OK") == "OK"
+
+        self.assert_sent_to("sarvam", requests[0])
+        assert str(requests[0].url) == "https://api.sarvam.ai/v2/chat/completions"
+        assert json.loads(requests[0].content)["reasoning_effort"] == effort

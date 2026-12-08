@@ -1045,6 +1045,41 @@ mode: "wide"
     [كتالوج النماذج المنسّق لـ CrewAI](https://api.deepinfra.com/v1/openai/models?filter=with_meta&sort_by=crewai)،
     وهو عام ولا يتطلب مصادقة، للحصول على المعرّفات الحالية وأطوال السياق والأسعار.
   </Accordion>
+
+  <Accordion title="Sarvam AI">
+    يتصل CrewAI بـ Sarvam AI عبر عميل OpenAI الأصلي، لذا لا حاجة لتثبيت LiteLLM.
+
+    عيّن متغيرات البيئة التالية في ملف `.env`:
+    ```toml Code
+    # Required
+    SARVAM_API_KEY=<your-api-key>
+
+    # Optional, point at a proxy or gateway
+    SARVAM_BASE_URL=https://api.sarvam.ai/v2
+    ```
+
+    مثال الاستخدام في مشروع CrewAI:
+    ```python Code
+    llm = LLM(
+        model="sarvam/sarvam-105b",
+        reasoning_effort="low"  # "none" turns reasoning off on sarvam-105b
+    )
+    ```
+
+    <Info>
+      ميزات Sarvam AI:
+      - نموذج Sarvam 105B للغات الهندية، إلى جانب نماذج مفتوحة الأوزان (GLM-5.3 وGemma 4 وDeepSeek V4.1 Flash وQwen 3.8) عبر API واحد متوافق مع OpenAI
+      - استدعاء الأدوات والبث والمخرجات المنظمة بـ JSON schema في كل نماذج المحادثة
+      - التحكم في الاستدلال عبر `reasoning_effort`؛ تختلف القيم المقبولة والقيم الافتراضية من نموذج لآخر
+    </Info>
+
+    نماذج المحادثة serverless: `sarvam-105b` و`sarvam-105b-conversations` و`glm5.3` و`glm5.3-flash` و`gemma4`
+    و`deepseekv4.1-flash-1017` و`deepseekv4.1-flash-1017-interactive` و`qwen38-27b`. تُحتسب tokens الاستدلال
+    ضمن `max_tokens`، لذا اترك مساحة كافية للإجابة. مع `qwen38-27b`، عيّن `reasoning_effort="none"` للمخرجات
+    المنظمة ومرّر `context_window_size=262144`، لأن نافذة السياق الخاصة به غير موجودة في كتالوج CrewAI بعد.
+    راجع [كتالوج نماذج Sarvam](https://docs.sarvam.ai/api/token-factory/models) لأطوال السياق
+    والإعدادات الافتراضية للاستدلال والأسعار.
+  </Accordion>
 </AccordionGroup>
 
 ## بث الاستجابات

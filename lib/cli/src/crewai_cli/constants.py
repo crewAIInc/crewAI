@@ -151,6 +151,12 @@ ENV_VARS: dict[str, list[dict[str, Any]]] = {
             "key_name": "DEEPINFRA_API_KEY",
         }
     ],
+    "sarvam": [
+        {
+            "prompt": "Enter your SARVAM API key (press Enter to skip)",
+            "key_name": "SARVAM_API_KEY",
+        }
+    ],
 }
 
 
@@ -258,6 +264,7 @@ _NATIVE_ANY_MODEL_PROVIDERS = frozenset(
         "ollama",
         "ollama_chat",
         "openrouter",
+        "sarvam",
         "snowflake",
     }
 )

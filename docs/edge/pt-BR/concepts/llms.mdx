@@ -761,6 +761,41 @@ Nesta seção, você encontrará exemplos detalhados que ajudam a selecionar, co
     [catálogo de modelos selecionado para o CrewAI](https://api.deepinfra.com/v1/openai/models?filter=with_meta&sort_by=crewai),
     que é público e não exige autenticação, para obter os IDs atuais, tamanhos de contexto e preços.
   </Accordion>
+
+  <Accordion title="Sarvam AI">
+    O CrewAI se comunica com a Sarvam AI pelo cliente OpenAI nativo, então não é necessário instalar o LiteLLM.
+
+    Defina as seguintes variáveis de ambiente no seu arquivo `.env`:
+    ```toml Code
+    # Required
+    SARVAM_API_KEY=<your-api-key>
+
+    # Optional, point at a proxy or gateway
+    SARVAM_BASE_URL=https://api.sarvam.ai/v2
+    ```
+
+    Exemplo de uso em seu projeto CrewAI:
+    ```python Code
+    llm = LLM(
+        model="sarvam/sarvam-105b",
+        reasoning_effort="low"  # "none" turns reasoning off on sarvam-105b
+    )
+    ```
+
+    <Info>
+      Recursos da Sarvam AI:
+      - Sarvam 105B para idiomas indianos, além de modelos open-weight (GLM-5.3, Gemma 4, DeepSeek V4.1 Flash, Qwen 3.8) em uma única API compatível com OpenAI
+      - Chamada de ferramentas, streaming e saídas estruturadas com JSON schema em todos os modelos de chat
+      - Controle de raciocínio com `reasoning_effort`; os valores aceitos e os padrões variam por modelo
+    </Info>
+
+    Modelos de chat serverless: `sarvam-105b`, `sarvam-105b-conversations`, `glm5.3`, `glm5.3-flash`, `gemma4`,
+    `deepseekv4.1-flash-1017`, `deepseekv4.1-flash-1017-interactive` e `qwen38-27b`. Os tokens de raciocínio contam
+    para `max_tokens`, então deixe espaço para a resposta. Com `qwen38-27b`, defina `reasoning_effort="none"` para
+    saídas estruturadas e passe `context_window_size=262144`, pois a janela dele ainda não está no catálogo do CrewAI.
+    Consulte o [catálogo de modelos da Sarvam](https://docs.sarvam.ai/api/token-factory/models) para tamanhos de
+    contexto, padrões de raciocínio e preços.
+  </Accordion>
 </AccordionGroup>
 
 ## Respostas em streaming
