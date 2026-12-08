@@ -17,11 +17,17 @@ import json
 import re
 from typing import Any
 
-import chromadb
-from chromadb.api import ClientAPI
-from chromadb.api.models.Collection import Collection
-from chromadb.api.types import Metadata, PyEmbedding
-from chromadb.errors import InvalidArgumentError, NotFoundError
+
+try:
+    import chromadb
+    from chromadb.api import ClientAPI
+    from chromadb.api.models.Collection import Collection
+    from chromadb.api.types import Metadata, PyEmbedding
+    from chromadb.errors import InvalidArgumentError, NotFoundError
+except ImportError as e:
+    raise ImportError(
+        "ChromaStorage requires chromadb. Install it with: pip install crewai[chromadb]"
+    ) from e
 
 from crewai.memory.storage.backend import EmbeddingDimensionMismatchError
 from crewai.memory.types import MemoryRecord, ScopeInfo
