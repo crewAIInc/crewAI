@@ -21,6 +21,13 @@ class BrowserUseCloudBrowser:
     """One Browser Use Cloud browser, stopped through the API."""
 
     def __init__(self, api_key: str, browser_id: str, cdp_url: str) -> None:
+        """Initialize the handle.
+
+        Args:
+            api_key: Browser Use Cloud API key used to stop the browser.
+            browser_id: ID of the cloud browser session.
+            cdp_url: CDP endpoint to connect to.
+        """
         self.api_key = api_key
         self.browser_id = browser_id
         self.cdp_url = cdp_url
@@ -120,7 +127,7 @@ class BrowserUseSessionManager(BrowserSessionManager):
             browser = await playwright.chromium.connect_over_cdp(
                 cloud_browser.cdp_url, timeout=30000
             )
-        except Exception:
+        except BaseException:
             _stop_quietly(cloud_browser)
             raise
         logger.info(
@@ -138,7 +145,7 @@ class BrowserUseSessionManager(BrowserSessionManager):
             browser = playwright.chromium.connect_over_cdp(
                 cloud_browser.cdp_url, timeout=30000
             )
-        except Exception:
+        except BaseException:
             _stop_quietly(cloud_browser)
             raise
         logger.info(

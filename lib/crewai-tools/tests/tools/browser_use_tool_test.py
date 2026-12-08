@@ -53,6 +53,7 @@ class FakeBrowserUseApi:
         self.result = result
         self.error = error
         self.create_status_code = create_status_code
+        self.status_status_code = 200
         self.requests: list[httpx.Request] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -75,6 +76,10 @@ class FakeBrowserUseApi:
                 },
             )
         if path == f"/api/v4/runs/{RUN_ID}/status":
+            if self.status_status_code != 200:
+                return httpx.Response(
+                    self.status_status_code, json={"detail": "gone"}
+                )
             return httpx.Response(200, json={"status": self.final_status})
         if path == f"/api/v4/runs/{RUN_ID}/cancel":
             return httpx.Response(200, json=_summary("cancelled"))
@@ -147,6 +152,17 @@ def test_timeout_cancels_the_run(api: FakeBrowserUseApi) -> None:
 
     assert isinstance(result, ToolFailure)
     assert result.code == "timeout"
+    assert f"/api/v4/runs/{RUN_ID}/cancel" in api.paths()
+
+
+def test_error_while_waiting_cancels_the_run(api: FakeBrowserUseApi) -> None:
+    api.status_status_code = 404
+
+    result = BrowserUseTool().run(task="t")
+
+    assert isinstance(result, ToolFailure)
+    assert result.code == "404"
+    assert result.details["run_id"] == RUN_ID
     assert f"/api/v4/runs/{RUN_ID}/cancel" in api.paths()
 
 

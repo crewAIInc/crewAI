@@ -80,15 +80,16 @@ class BrowserUseTool(BaseTool):
                 run = client.runs.create(
                     task, model=self.model, session_id=session_id or None
                 )
-                summary = client.runs.wait_for_completion(run.id, timeout=self.timeout)
             except sdk.BrowserUseError as exc:
                 return _api_failure(exc)
-            except TimeoutError:
+            try:
+                summary = client.runs.wait_for_completion(run.id, timeout=self.timeout)
+            except Exception as exc:
                 try:
                     client.runs.cancel(run.id)
-                except sdk.BrowserUseError:
+                except Exception:  # noqa: S110
                     pass
-                return _timeout_failure(run, self.timeout)
+                return _wait_failure(exc, run, self.timeout, sdk)
         return _summary_output(summary)
 
     async def _arun(
@@ -103,17 +104,18 @@ class BrowserUseTool(BaseTool):
                 run = await client.runs.create(
                     task, model=self.model, session_id=session_id or None
                 )
+            except sdk.BrowserUseError as exc:
+                return _api_failure(exc)
+            try:
                 summary = await client.runs.wait_for_completion(
                     run.id, timeout=self.timeout
                 )
-            except sdk.BrowserUseError as exc:
-                return _api_failure(exc)
-            except TimeoutError:
+            except Exception as exc:
                 try:
                     await client.runs.cancel(run.id)
-                except sdk.BrowserUseError:
+                except Exception:  # noqa: S110
                     pass
-                return _timeout_failure(run, self.timeout)
+                return _wait_failure(exc, run, self.timeout, sdk)
         return _summary_output(summary)
 
 
@@ -142,12 +144,28 @@ def _summary_output(summary: Any) -> str | ToolFailure:
     )
 
 
-def _api_failure(exc: Any) -> ToolFailure:
+def _api_failure(exc: Any, details: dict[str, Any] | None = None) -> ToolFailure:
     status_code: int = exc.status_code
     return ToolFailure(
         message=f"Browser Use API error {status_code}: {exc.message}",
         code=str(status_code),
         retryable=status_code == 429 or status_code >= 500,
+        details=details or {},
+    )
+
+
+def _wait_failure(exc: Exception, run: Any, timeout: float, sdk: Any) -> ToolFailure:
+    """Describe a run that was cancelled because waiting for it failed."""
+    if isinstance(exc, TimeoutError):
+        return _timeout_failure(run, timeout)
+    details = {"run_id": str(run.id), "session_id": str(run.session_id)}
+    if isinstance(exc, sdk.BrowserUseError):
+        return _api_failure(exc, details)
+    return ToolFailure(
+        message=f"Browser Use run was cancelled after an error: {exc}",
+        code="wait_failed",
+        retryable=True,
+        details=details,
     )
 
 

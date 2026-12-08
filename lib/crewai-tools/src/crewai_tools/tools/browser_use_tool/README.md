@@ -31,7 +31,7 @@ The result is JSON with `result`, `session_id` and `run_id`. Pass `session_id` b
 
 ## Control a cloud browser over CDP
 
-`BrowserUseSessionManager` gives the CDP-based `BrowserToolkit` one Browser Use Cloud browser per thread (`POST /api/v4/browsers`, Playwright `connect_over_cdp`). Cleanup stops the browsers. Needs `playwright`.
+`BrowserUseSessionManager` gives the CDP-based `BrowserToolkit` one Browser Use Cloud browser per thread (`POST /api/v4/browsers`, Playwright `connect_over_cdp`). Cleanup stops the browsers. Needs `playwright` and `nest-asyncio`.
 
 ```python
 from crewai_tools.aws.bedrock.browser import BrowserToolkit
