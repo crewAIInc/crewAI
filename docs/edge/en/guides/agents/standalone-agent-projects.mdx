@@ -283,6 +283,8 @@ Experimental. A conversational Agent can keep a typed state: give `state=` a Pyd
 - `update_state` replaces whole fields. It has one optional argument per field the agent may change.
 - `patch_state` adds, replaces or removes single items at a path the agent was shown, such as `/todos/0/done`, or `/todos/-` to append. Values are JSON text. Every path in one call means what it meant when the agent saw the state: replacements are applied first, then adds and removals from the end backwards.
 
+An agent that may change no field, because every field is hidden or read-only, gets neither tool: it reads its state and is told only the application can change it.
+
 Every change is validated with your model before it is saved. A refused change tells the agent why.
 
 Fields the agent can change are untrusted input: a user can talk the agent into writing anything into them. Check them in your tools instead of trusting them, and keep values your tools rely on, such as who the user is, in hidden or read-only fields that your server sets.
@@ -408,6 +410,8 @@ A tool confirmation is not a human-in-the-loop review: only the person in the co
 The agent gets the outcome as data, in a delimited `<application_data>` message after the user's message: the call, then its result or that the user declined it. Words the user answered with follow as the user's own message. Until the turn ends, every later run of the agent gets these messages for each call answered in the turn. They are not saved to the conversation.
 
 What runs is the call saved with the pause, never one sent with a message. A listed tool's results are never cached. While a call waits for an answer, a new message in the same conversation raises an error: answer the call first.
+
+A waiting call is saved with the paused turn in the flow's storage, so the person can answer it later, with no time limit, but only while that storage keeps it. On CrewAI AMP, the deployment's workers need persistent flow storage that survives restarts and redeploys, shared by all of them when there is more than one. Without it, a waiting call is lost when the worker restarts, and the person has to ask again.
 
 Limits:
 
