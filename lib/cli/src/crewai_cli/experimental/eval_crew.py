@@ -1381,18 +1381,24 @@ def _ask_for_a_traced_run(trusted: set[str]) -> NoReturn:
     from this command to `crewai run` and back with nothing to grade. Exits 1:
     nothing was evaluated, and a CI job must not read this as a pass.
     """
-    if not Path("pyproject.toml").is_file():
-        record_stop("no_project")
-        _fail(
-            "No crewAI project here (no pyproject.toml). Run `crewai eval` from the project's "
-            "directory, or name a run: `crewai eval --run EXECUTION_ID`."
-        )
+    _require_project()
     _trace_the_next_run(trusted)
     record_stop("no_traced_run")
     console.print(Text(TRACED_RUN_FIRST), style="bold")
     if not _at_a_terminal() and not _logged_in():
         console.print(Text(LOG_IN_FOR_AN_UNATTENDED_RUN), style="yellow")
     raise SystemExit(1)
+
+
+def _require_project() -> None:
+    """Stop, as `no_project`, unless this is a crewAI project's directory: the
+    crew `crewai eval` runs or asks for is the project's here."""
+    if not Path("pyproject.toml").is_file():
+        record_stop("no_project")
+        _fail(
+            "No crewAI project here (no pyproject.toml). Run `crewai eval` from the project's "
+            "directory, or name a run: `crewai eval --run EXECUTION_ID`."
+        )
 
 
 def _trace_the_next_run(trusted: set[str]) -> None:
@@ -1463,12 +1469,8 @@ def _run_the_crew_to_evaluate(
     """
     run_args = dict(run_args or {})
     # A flow named by its definition runs outside a project too.
-    if not run_args.get("definition") and not Path("pyproject.toml").is_file():
-        record_stop("no_project")
-        _fail(
-            "No crewAI project here (no pyproject.toml). Run `crewai eval` from the project's "
-            "directory, or name a run: `crewai eval --run EXECUTION_ID`."
-        )
+    if not run_args.get("definition"):
+        _require_project()
     # This machine's login must never reach an AMP this command does not
     # trust, and a project's crewai older than the handshake sends it to
     # whatever AMP the project names whenever the run traces — by the
