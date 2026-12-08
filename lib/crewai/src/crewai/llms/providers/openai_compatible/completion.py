@@ -97,6 +97,12 @@ OPENAI_COMPATIBLE_PROVIDERS: dict[str, ProviderConfig] = {
         base_url_env="DEEPINFRA_BASE_URL",
         api_key_required=True,
     ),
+    "groq": ProviderConfig(
+        base_url="https://api.groq.com/openai/v1",
+        api_key_env="GROQ_API_KEY",
+        base_url_env="GROQ_BASE_URL",
+        api_key_required=True,
+    ),
 }
 
 _OLLAMA_DEFAULT_PORT = 11434
@@ -150,6 +156,7 @@ class OpenAICompatibleCompletion(OpenAICompletion):
         - cerebras: Cerebras (https://cerebras.ai)
         - dashscope: Alibaba Dashscope/Qwen (https://dashscope.aliyun.com)
         - deepinfra: DeepInfra (https://deepinfra.com)
+        - groq: Groq (https://groq.com)
 
     Example:
         # Using provider prefix
@@ -285,3 +292,33 @@ class OpenAICompatibleCompletion(OpenAICompletion):
             Whether the model supports function calling.
         """
         return super().supports_function_calling()
+
+    def get_context_window_size(self) -> int:
+        """Get the context window size for the model.
+
+        Only Groq uses the provider-qualified catalog lookup: the catalog
+        lists its models under ids such as ``groq/llama-3.3-70b-versatile``,
+        so that id is looked up first and the id as given second. Every other
+        OpenAI-compatible provider keeps the base OpenAI behavior; widening the
+        provider-qualified lookup to all of them can follow in its own PR with
+        tests across providers.
+
+        Returns:
+            The usable context window size in tokens.
+        """
+        if self.provider != "groq":
+            return super().get_context_window_size()
+
+        from crewai.llms.context_window import (
+            DEFAULT_CONTEXT_WINDOW_SIZE,
+            LLM_CONTEXT_WINDOW_SIZES,
+            resolve_context_window_size,
+        )
+
+        return resolve_context_window_size(
+            f"{self.provider}/{self.model}",
+            LLM_CONTEXT_WINDOW_SIZES,
+            default=DEFAULT_CONTEXT_WINDOW_SIZE,
+            configured=self.context_window_size,
+            extra_names=(self.model,),
+        )
