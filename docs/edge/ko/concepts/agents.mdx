@@ -726,6 +726,15 @@ agent.chat(tui=True)  # Full terminal UI
 
 한 대화에는 하나의 Agent를 재사용하세요. 첫 번째 턴이 세션 ID를 바인딩하며, 다른 ID로 변경하려 하면 기록이 모델에 전달되기 전에 `ValueError`가 발생합니다. 같은 Agent에서 겹치는 턴은 `RuntimeError`로 거부되며 REPL, TUI, 관리형 Flow 브리지의 스트리밍 턴도 포함됩니다. 독립적인 대화마다 별도의 Agent를 생성하세요. Python 및 Pydantic Agent 복사본은 진행 중인 턴에서 복사하더라도 새로운 기록과 세션 보호 상태로 시작합니다. 고급 영속성 설정에는 `agent.as_flow()`로 기본 세션에 접근할 수 있습니다. 기록은 기본적으로 메모리에 저장되며 프로세스 재시작 후 복구에는 명시적인 Flow 영속성이 필요합니다. 세션 ID는 상태를 식별하며, 애플리케이션은 저장된 세션에 대한 접근 권한을 별도로 확인해야 합니다.
 
+이후 턴에서는 이전 각 응답으로 이어진 도구 호출과 결과도 함께 볼 수 있으므로, Agent는 도구가 반환한 ID나 수치를 답변에 반복하지 않아도 다시 사용할 수 있습니다. 이 정보는 공개 대화 기록이 아닌 응답의 `metadata`에 저장되며, 가장 최근 10개의 응답만 보관합니다. 네이티브 도구 호출만 보관되며, 함수 호출을 지원하지 않는 LLM이 사용하는 텍스트 기반 도구 호출은 보관되지 않습니다. 기밀 데이터처럼 도구의 출력을 이후 턴에서 제외하려면 도구에 `keep_across_turns=False`를 설정하세요. 호출은 그대로 보관되고 결과는 자리표시자로 대체됩니다:
+
+```python
+class LookupCustomer(BaseTool):
+    name: str = "lookup_customer"
+    description: str = "Fetch a customer's record."
+    keep_across_turns: bool = False
+```
+
 일반 Agent의 기본값은 `conversational=False`입니다. 대화가 활성화되어도 직접 호출하는 `kickoff()`와 `kickoff_async()`는 독립적인 실행으로 유지됩니다. 세션 기록을 유지하려면 `handle_turn()`을 사용하세요. 기존 Crew/Task 실행은 현재 동작을 유지합니다.
 
 ## 이전 릴리스에서 에이전트 업그레이드
