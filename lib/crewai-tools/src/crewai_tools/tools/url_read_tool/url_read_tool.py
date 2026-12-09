@@ -78,6 +78,13 @@ _HTML_PREFIX_LEN: Final[int] = max(len(prefix) for prefix in _HTML_PREFIXES)
 
 _SPACES_PATTERN: Final[re.Pattern[str]] = re.compile(r"[ \t]+")
 _NEWLINE_PATTERN: Final[re.Pattern[str]] = re.compile(r"\s+\n\s+")
+_META_CHARSET_PATTERNS: Final[tuple[re.Pattern[bytes], ...]] = (
+    re.compile(rb"<meta\b[^>]*\bcharset\s*=\s*['\"]?\s*([^\s\"'/>;]+)", re.IGNORECASE),
+    re.compile(
+        rb"<meta\b[^>]*\bcontent\s*=\s*['\"][^'\"]*?\bcharset\s*=\s*([^\s\"'/>;]+)",
+        re.IGNORECASE,
+    ),
+)
 
 
 def _charset_from_content_type(content_type: str) -> str | None:
@@ -86,6 +93,16 @@ def _charset_from_content_type(content_type: str) -> str | None:
         name, _, value = parameter.partition("=")
         if name.strip().lower() == "charset":
             return value.strip().strip('"') or None
+    return None
+
+
+def _charset_from_html_meta(body: bytes) -> str | None:
+    """Return an HTML meta charset declared near the start of *body*."""
+    prefix = body[:1024]
+    for pattern in _META_CHARSET_PATTERNS:
+        match = pattern.search(prefix)
+        if match is not None:
+            return match.group(1).decode("ascii", errors="ignore") or None
     return None
 
 
@@ -333,13 +350,16 @@ class URLReadTool(BaseTool):
 
         return self._sniff(body)
 
-    def _decode(self, body: bytes, content_type: str) -> str:
+    def _decode(self, body: bytes, content_type: str, *, html: bool = False) -> str:
         """Decode *body* using the configured, declared, or default encoding.
 
         Falls back to a replacing UTF-8 decode rather than failing: partially
         readable text is more useful to an agent than an error.
         """
-        encoding = self.encoding or _charset_from_content_type(content_type) or "utf-8"
+        encoding = self.encoding or _charset_from_content_type(content_type)
+        if encoding is None and html:
+            encoding = _charset_from_html_meta(body)
+        encoding = encoding or "utf-8"
         try:
             return body.decode(encoding)
         except (LookupError, UnicodeDecodeError):
@@ -466,7 +486,7 @@ class URLReadTool(BaseTool):
                 "uv add beautifulsoup4"
             ) from e
 
-        soup = BeautifulSoup(self._decode(body, content_type), "html.parser")
+        soup = BeautifulSoup(self._decode(body, content_type, html=True), "html.parser")
         for element in soup(["script", "style"]):
             element.decompose()
 
