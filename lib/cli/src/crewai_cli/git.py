@@ -110,8 +110,14 @@ class Repository:
     def is_ahead_or_behind(self) -> bool:
         """Check if the repository is ahead or behind the remote."""
         for line in self.status().splitlines():
-            if line.startswith("##") and ("ahead" in line or "behind" in line):
-                return True
+            if not line.startswith("##") or " [" not in line or not line.endswith("]"):
+                continue
+
+            tracking_status = line.rsplit(" [", 1)[1][:-1]
+            for status in tracking_status.split(", "):
+                direction, separator, count = status.partition(" ")
+                if separator and direction in {"ahead", "behind"} and count.isdigit():
+                    return True
         return False
 
     def is_synced(self) -> bool:
