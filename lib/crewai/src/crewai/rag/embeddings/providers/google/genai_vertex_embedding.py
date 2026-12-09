@@ -147,12 +147,14 @@ class GoogleGenAIVertexEmbeddingFunction(EmbeddingFunction[Documents]):
         """Initialize using the new google-genai SDK."""
         try:
             from google import genai
-            from google.genai.types import EmbedContentConfig
+            from google.genai.types import EmbedContentConfig, HttpOptions
         except ImportError as e:
             raise ImportError(
                 "google-genai is required for Google Gen AI embeddings. "
                 "Install it with: uv add 'crewai[google-genai]'"
             ) from e
+
+        from crewai import __version__
 
         self._genai = genai
         self._EmbedContentConfig = EmbedContentConfig
@@ -162,14 +164,16 @@ class GoogleGenAIVertexEmbeddingFunction(EmbeddingFunction[Documents]):
         api_key = kwargs.get("api_key")
         project_id = kwargs.get("project_id")
         location: str = str(kwargs.get("location", "us-central1"))
+        http_options = HttpOptions(headers={"user-agent": f"crewai/{__version__}"})
 
         if api_key:
-            self._client = genai.Client(api_key=api_key)
+            self._client = genai.Client(api_key=api_key, http_options=http_options)
         elif project_id:
             self._client = genai.Client(
                 vertexai=True,
                 project=str(project_id),
                 location=location,
+                http_options=http_options,
             )
         else:
             raise ValueError(

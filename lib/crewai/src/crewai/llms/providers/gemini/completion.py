@@ -242,6 +242,32 @@ class GeminiCompletion(BaseLLM):
             ]
         return config
 
+    def _build_http_options(
+        self,
+        existing: Any = None,
+        *,
+        api_version: str | None = None,
+    ) -> types.HttpOptions:
+        """Build `HttpOptions` with CrewAI's `user-agent` while preserving user options."""
+        from crewai import __version__
+
+        user_agent = f"crewai/{__version__}"
+        if isinstance(existing, types.HttpOptions):
+            options = existing.model_copy(deep=True)
+        elif isinstance(existing, dict):
+            options = types.HttpOptions.model_validate(existing)
+        else:
+            options = types.HttpOptions()
+
+        if api_version is not None and options.api_version is None:
+            options.api_version = api_version
+
+        headers = dict(options.headers or {})
+        if not any(k.lower() == "user-agent" for k in headers):
+            headers["user-agent"] = user_agent
+        options.headers = headers
+        return options
+
     def _initialize_client(self, use_vertexai: bool = False) -> genai.Client:
         """Initialize the Google Gen AI client with proper parameter handling.
 
@@ -293,7 +319,9 @@ class GeminiCompletion(BaseLLM):
             # See: https://cloud.google.com/vertex-ai/generative-ai/docs/start/quickstart?usertype=apikey
             if use_vertexai:
                 client_params["vertexai"] = True
-                client_params["http_options"] = types.HttpOptions(api_version="v1")
+                client_params["http_options"] = self._build_http_options(
+                    client_params.get("http_options"), api_version="v1"
+                )
             else:
                 # This ensures we use the Gemini API (generativelanguage.googleapis.com)
                 client_params["vertexai"] = False
@@ -314,6 +342,9 @@ class GeminiCompletion(BaseLLM):
                 # Only the placeholder gets here; the SDK would read it from the
                 # environment again and fail later at the API.
                 raise missing_key
+            client_params["http_options"] = self._build_http_options(
+                client_params.get("http_options")
+            )
             try:
                 return genai.Client(**client_params)
             except ValueError as e:
@@ -322,6 +353,9 @@ class GeminiCompletion(BaseLLM):
                 if not str(e).startswith("No API key was provided"):
                     raise
                 raise missing_key from e
+        client_params["http_options"] = self._build_http_options(
+            client_params.get("http_options")
+        )
         return genai.Client(**client_params)
 
     def _get_client_params(self) -> dict[str, Any]:

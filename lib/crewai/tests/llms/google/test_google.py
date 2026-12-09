@@ -94,6 +94,43 @@ def test_gemini_lazy_build_reads_env_vars_set_after_construction():
         assert llm.api_key == "late-key"
 
 
+def test_gemini_client_sets_crewai_user_agent_header():
+    """GeminiCompletion sets CrewAI's user-agent header while preserving user http_options."""
+    from google.genai import types as genai_types
+
+    from crewai import __version__
+    from crewai.llms.providers.gemini.completion import GeminiCompletion
+
+    with patch("crewai.llms.providers.gemini.completion.genai.Client") as mock_client:
+        llm = GeminiCompletion(model="gemini-2.5-flash", api_key="test-key")
+        llm._get_sync_client()
+        _, kwargs = mock_client.call_args
+        http_options = kwargs["http_options"]
+        assert isinstance(http_options, genai_types.HttpOptions)
+        assert http_options.headers is not None
+        assert http_options.headers["user-agent"] == f"crewai/{__version__}"
+
+    with patch("crewai.llms.providers.gemini.completion.genai.Client") as mock_client:
+        llm = GeminiCompletion(
+            model="gemini-2.5-flash",
+            api_key="test-key",
+            client_params={
+                "http_options": genai_types.HttpOptions(
+                    headers={"x-custom": "val"},
+                    timeout=5000,
+                )
+            },
+        )
+        llm._get_sync_client()
+        _, kwargs = mock_client.call_args
+        http_options = kwargs["http_options"]
+        assert http_options.timeout == 5000
+        assert http_options.headers == {
+            "x-custom": "val",
+            "user-agent": f"crewai/{__version__}",
+        }
+
+
 def test_native_gemini_raises_error_when_initialization_fails():
     """
     Test that LLM raises ImportError when native Gemini completion fails.
