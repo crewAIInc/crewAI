@@ -722,8 +722,9 @@ class Agent(BaseAgent):
     def set_knowledge(self, crew_embedder: EmbedderConfig | None = None) -> None:
         """Initialize knowledge sources with the agent or crew embedder config.
 
-        A source list already loaded on this agent stays as it is. Kickoff calls
-        this every time, and a second ``add()`` would append the same chunks.
+        Kickoff calls this every time, and ``add()`` appends to ``chunks``.
+        Clear the chunks first so a later call reloads the sources once,
+        including after ``knowledge.reset()``.
         """
         try:
             if self.embedder is None and crew_embedder:
@@ -733,11 +734,8 @@ class Agent(BaseAgent):
                 if isinstance(self.knowledge_sources, list) and all(
                     isinstance(k, BaseKnowledgeSource) for k in self.knowledge_sources
                 ):
-                    # Compare the source objects. The sources validator copies the list.
-                    if self.knowledge is not None and tuple(
-                        id(source) for source in self.knowledge.sources
-                    ) == tuple(id(source) for source in self.knowledge_sources):
-                        return
+                    for source in self.knowledge_sources:
+                        source.chunks.clear()
                     self.knowledge = Knowledge(
                         sources=self.knowledge_sources,
                         embedder=self.embedder,

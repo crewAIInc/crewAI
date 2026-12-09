@@ -1707,6 +1707,35 @@ def test_set_knowledge_does_not_duplicate_chunks() -> None:
     assert source.chunks == ["hello world"]
 
 
+def test_set_knowledge_saves_again_after_reset() -> None:
+    source = StringKnowledgeSource(content="hello world")
+    agent = Agent(
+        role="researcher",
+        goal="find facts",
+        backstory="reads documents",
+        knowledge_sources=[source],
+    )
+
+    with (
+        patch(
+            "crewai.knowledge.storage.knowledge_storage.KnowledgeStorage.save",
+            return_value=None,
+        ) as save,
+        patch(
+            "crewai.knowledge.storage.knowledge_storage.KnowledgeStorage.reset",
+            return_value=None,
+        ),
+    ):
+        agent.set_knowledge()
+        assert save.call_count == 1
+        assert agent.knowledge is not None
+        agent.knowledge.reset()
+        agent.set_knowledge()
+
+    assert save.call_count == 2
+    assert source.chunks == ["hello world"]
+
+
 @pytest.mark.vcr()
 def test_agent_with_knowledge_sources():
     content = "Brandon's favorite color is red and he likes Mexican food."
