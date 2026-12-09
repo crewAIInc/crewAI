@@ -1295,25 +1295,11 @@ class OpenAICompletion(BaseLLM):
                 return function_calls
 
             if function_calls and available_functions:
-                for call in function_calls:
-                    function_name = call.get("name", "")
-                    function_args = call.get("arguments", {})
-                    if isinstance(function_args, str):
-                        try:
-                            function_args = json.loads(function_args)
-                        except json.JSONDecodeError:
-                            function_args = {}
-
-                    result = self._handle_tool_execution(
-                        function_name=function_name,
-                        function_args=function_args,
-                        available_functions=available_functions,
-                        from_task=from_task,
-                        from_agent=from_agent,
-                    )
-
-                    if result is not None:
-                        return result
+                result = self._execute_responses_function_calls(
+                    function_calls, available_functions, from_task, from_agent
+                )
+                if result is not None:
+                    return result
 
             content = response.output_text or ""
 
@@ -1442,25 +1428,11 @@ class OpenAICompletion(BaseLLM):
                 return function_calls
 
             if function_calls and available_functions:
-                for call in function_calls:
-                    function_name = call.get("name", "")
-                    function_args = call.get("arguments", {})
-                    if isinstance(function_args, str):
-                        try:
-                            function_args = json.loads(function_args)
-                        except json.JSONDecodeError:
-                            function_args = {}
-
-                    result = self._handle_tool_execution(
-                        function_name=function_name,
-                        function_args=function_args,
-                        available_functions=available_functions,
-                        from_task=from_task,
-                        from_agent=from_agent,
-                    )
-
-                    if result is not None:
-                        return result
+                result = self._execute_responses_function_calls(
+                    function_calls, available_functions, from_task, from_agent
+                )
+                if result is not None:
+                    return result
 
             content = response.output_text or ""
 
@@ -1534,8 +1506,9 @@ class OpenAICompletion(BaseLLM):
     ) -> str | ResponsesAPIResult | Any:
         """Handle streaming Responses API call."""
         full_response = ""
-        function_calls: list[dict[str, Any]] = []
+        function_call_started = False
         final_response: Response | None = None
+        completed_response_seen = False
         usage: dict[str, Any] | None = None
 
         stream = self._get_sync_client().responses.create(**params)
@@ -1555,28 +1528,27 @@ class OpenAICompletion(BaseLLM):
                     response_id=response_id_stream,
                 )
 
-            elif event.type == "response.function_call_arguments.delta":
-                pass
+            elif event.type in {
+                "response.output_item.added",
+                "response.output_item.done",
+            }:
+                if event.item.type == "function_call":
+                    function_call_started = True
 
-            elif event.type == "response.output_item.done":
-                item = event.item
-                if item.type == "function_call":
-                    function_calls.append(
-                        {
-                            "id": item.call_id,
-                            "name": item.name,
-                            "arguments": item.arguments,
-                        }
-                    )
-
-            elif event.type == "response.completed":
+            elif event.type in {
+                "response.completed",
+                "response.failed",
+                "response.incomplete",
+            }:
                 final_response = event.response
-                if self.auto_chain and event.response and event.response.id:
-                    self._last_response_id = event.response.id
-                if self.auto_chain_reasoning and event.response:
-                    reasoning_items = self._extract_reasoning_items(event.response)
-                    if reasoning_items:
-                        self._last_reasoning_items = reasoning_items
+                if event.type == "response.completed":
+                    completed_response_seen = True
+                    if self.auto_chain and event.response and event.response.id:
+                        self._last_response_id = event.response.id
+                    if self.auto_chain_reasoning and event.response:
+                        reasoning_items = self._extract_reasoning_items(event.response)
+                        if reasoning_items:
+                            self._last_reasoning_items = reasoning_items
                 if event.response and event.response.usage:
                     usage = self._extract_responses_token_usage(event.response)
                     self._track_token_usage_internal(usage)
@@ -1585,6 +1557,12 @@ class OpenAICompletion(BaseLLM):
             self._extract_responses_finish_reason_and_id(final_response)
             if final_response is not None
             else (None, response_id_stream)
+        )
+
+        self._raise_for_unsuccessful_streaming_response(final_response)
+
+        function_calls = self._streamed_function_calls(
+            final_response, function_call_started, completed_response_seen
         )
 
         if self.parse_tool_outputs and final_response:
@@ -1618,25 +1596,11 @@ class OpenAICompletion(BaseLLM):
             return function_calls
 
         if function_calls and available_functions:
-            for call in function_calls:
-                function_name = call.get("name", "")
-                function_args = call.get("arguments", {})
-                if isinstance(function_args, str):
-                    try:
-                        function_args = json.loads(function_args)
-                    except json.JSONDecodeError:
-                        function_args = {}
-
-                result = self._handle_tool_execution(
-                    function_name=function_name,
-                    function_args=function_args,
-                    available_functions=available_functions,
-                    from_task=from_task,
-                    from_agent=from_agent,
-                )
-
-                if result is not None:
-                    return result
+            result = self._execute_responses_function_calls(
+                function_calls, available_functions, from_task, from_agent
+            )
+            if result is not None:
+                return result
 
         if response_model:
             try:
@@ -1684,8 +1648,9 @@ class OpenAICompletion(BaseLLM):
     ) -> str | ResponsesAPIResult | Any:
         """Handle async streaming Responses API call."""
         full_response = ""
-        function_calls: list[dict[str, Any]] = []
+        function_call_started = False
         final_response: Response | None = None
+        completed_response_seen = False
         usage: dict[str, Any] | None = None
 
         stream = await self._get_async_client().responses.create(**params)
@@ -1705,28 +1670,27 @@ class OpenAICompletion(BaseLLM):
                     response_id=response_id_stream,
                 )
 
-            elif event.type == "response.function_call_arguments.delta":
-                pass
+            elif event.type in {
+                "response.output_item.added",
+                "response.output_item.done",
+            }:
+                if event.item.type == "function_call":
+                    function_call_started = True
 
-            elif event.type == "response.output_item.done":
-                item = event.item
-                if item.type == "function_call":
-                    function_calls.append(
-                        {
-                            "id": item.call_id,
-                            "name": item.name,
-                            "arguments": item.arguments,
-                        }
-                    )
-
-            elif event.type == "response.completed":
+            elif event.type in {
+                "response.completed",
+                "response.failed",
+                "response.incomplete",
+            }:
                 final_response = event.response
-                if self.auto_chain and event.response and event.response.id:
-                    self._last_response_id = event.response.id
-                if self.auto_chain_reasoning and event.response:
-                    reasoning_items = self._extract_reasoning_items(event.response)
-                    if reasoning_items:
-                        self._last_reasoning_items = reasoning_items
+                if event.type == "response.completed":
+                    completed_response_seen = True
+                    if self.auto_chain and event.response and event.response.id:
+                        self._last_response_id = event.response.id
+                    if self.auto_chain_reasoning and event.response:
+                        reasoning_items = self._extract_reasoning_items(event.response)
+                        if reasoning_items:
+                            self._last_reasoning_items = reasoning_items
                 if event.response and event.response.usage:
                     usage = self._extract_responses_token_usage(event.response)
                     self._track_token_usage_internal(usage)
@@ -1735,6 +1699,12 @@ class OpenAICompletion(BaseLLM):
             self._extract_responses_finish_reason_and_id(final_response)
             if final_response is not None
             else (None, response_id_stream)
+        )
+
+        self._raise_for_unsuccessful_streaming_response(final_response)
+
+        function_calls = self._streamed_function_calls(
+            final_response, function_call_started, completed_response_seen
         )
 
         if self.parse_tool_outputs and final_response:
@@ -1768,25 +1738,11 @@ class OpenAICompletion(BaseLLM):
             return function_calls
 
         if function_calls and available_functions:
-            for call in function_calls:
-                function_name = call.get("name", "")
-                function_args = call.get("arguments", {})
-                if isinstance(function_args, str):
-                    try:
-                        function_args = json.loads(function_args)
-                    except json.JSONDecodeError:
-                        function_args = {}
-
-                result = self._handle_tool_execution(
-                    function_name=function_name,
-                    function_args=function_args,
-                    available_functions=available_functions,
-                    from_task=from_task,
-                    from_agent=from_agent,
-                )
-
-                if result is not None:
-                    return result
+            result = self._execute_responses_function_calls(
+                function_calls, available_functions, from_task, from_agent
+            )
+            if result is not None:
+                return result
 
         if response_model:
             try:
@@ -1821,6 +1777,107 @@ class OpenAICompletion(BaseLLM):
         )
 
         return full_response
+
+    def _streamed_function_calls(
+        self,
+        final_response: Response | None,
+        function_call_started: bool,
+        completed_response_seen: bool,
+    ) -> list[dict[str, Any]]:
+        """Function calls of a finished stream, read from its final response.
+
+        ``response.completed`` carries the full output, so streamed calls are
+        taken from it exactly as on the non-streaming path. A call that
+        started streaming must be in that output: if the stream never
+        completed, or completed without the call (as an OpenAI-compatible
+        server may), this raises instead of silently dropping the call.
+        """
+        if function_call_started and not completed_response_seen:
+            raise self._incomplete_stream_error(final_response)
+        if final_response is None:
+            return []
+        function_calls = self._extract_function_calls_from_response(final_response)
+        if function_call_started and not function_calls:
+            raise RuntimeError(
+                "OpenAI Responses API stream started a function call, but "
+                "response.completed carried no function calls"
+            )
+        return function_calls
+
+    @staticmethod
+    def _incomplete_stream_error(response: Response | None) -> RuntimeError:
+        """Error for a stream that started a function call but never completed.
+
+        Names the terminal status and its reason when a terminal event did
+        arrive, so a ``max_output_tokens`` cut-off is distinguishable from a
+        dropped connection.
+        """
+        message = "OpenAI Responses API stream ended before response.completed"
+        status = getattr(response, "status", None)
+        if status is None:
+            return RuntimeError(f"{message} (no terminal event received)")
+        details = getattr(response, "incomplete_details", None)
+        reason = getattr(details, "reason", None)
+        suffix = f", reason: {reason}" if reason else ""
+        return RuntimeError(f"{message} (status: {status}{suffix})")
+
+    @staticmethod
+    def _raise_for_unsuccessful_streaming_response(response: Response | None) -> None:
+        """Raise when a streamed Responses API response ended unsuccessfully."""
+        status = getattr(response, "status", None)
+        if status != "failed":
+            return
+        details = getattr(response, "error", None)
+        message = getattr(details, "message", None) or str(details or status)
+        raise RuntimeError(
+            f"OpenAI Responses API stream ended with {status}: {message}"
+        )
+
+    @staticmethod
+    def _parse_responses_function_args(call: dict[str, Any]) -> dict[str, Any]:
+        """Decode a Responses function call's JSON arguments.
+
+        Malformed JSON and non-object values such as ``null`` or ``[]`` both
+        decode to ``{}`` so the call never reaches ``fn(**args)`` with
+        something that is not a mapping.
+        """
+        function_args: Any = call.get("arguments", {})
+        if isinstance(function_args, str):
+            try:
+                function_args = json.loads(function_args)
+            except json.JSONDecodeError as e:
+                logging.error(f"Failed to parse tool arguments: {e}")
+                return {}
+        if not isinstance(function_args, dict):
+            logging.error(
+                f"Tool arguments must be a JSON object, got {type(function_args).__name__}"
+            )
+            return {}
+        return function_args
+
+    def _execute_responses_function_calls(
+        self,
+        function_calls: list[dict[str, Any]],
+        available_functions: dict[str, Any],
+        from_task: Any | None,
+        from_agent: Any | None,
+    ) -> str | None:
+        """Run completed function calls against ``available_functions``.
+
+        Returns the first non-``None`` result, matching the Chat Completions
+        path. Names missing from ``available_functions`` are never executed.
+        """
+        for call in function_calls:
+            result = self._handle_tool_execution(
+                function_name=call.get("name", ""),
+                function_args=self._parse_responses_function_args(call),
+                available_functions=available_functions,
+                from_task=from_task,
+                from_agent=from_agent,
+            )
+            if result is not None:
+                return result
+        return None
 
     def _extract_function_calls_from_response(
         self, response: Response
