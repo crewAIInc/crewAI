@@ -223,6 +223,27 @@ def test_html_meta_exotic_charset_is_ignored():
         assert tool.run(url="https://example.com/") == "hello"
 
 
+def test_meta_charset_not_sniffed_for_plain_text():
+    """A text/plain body quoting a meta snippet stays UTF-8."""
+    tool = URLReadTool()
+    body = 'Example: <meta charset="gbk"> means GBK. café'.encode("utf-8")
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(body, "text/plain", "https://example.com/a.txt")
+        assert "café" in tool.run(url="https://example.com/a.txt")
+
+
+def test_description_meta_mentioning_charset_is_ignored():
+    """A description meta mentioning charset= does not steer decoding."""
+    tool = URLReadTool()
+    body = (
+        '<html><head><meta name="description" content="about charset=gbk pages">'
+        "</head><body><p>café</p></body></html>"
+    ).encode("utf-8")
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(body, "text/html", "https://example.com/")
+        assert tool.run(url="https://example.com/") == "café"
+
+
 def test_undecodable_bytes_fall_back_instead_of_failing():
     """Partially readable text beats an error for the agent."""
     tool = URLReadTool()

@@ -118,8 +118,15 @@ _WHATWG_CHARSETS: Final[dict[str, str]] = {
     "x-mac-cyrillic": "mac_cyrillic",
 }
 
+# Only the two declaration shapes browsers honor: <meta charset=...>
+# and <meta http-equiv="Content-Type" content="...; charset=...">.
+# A stray "charset=" mention in e.g. a description meta must not steer
+# decoding.
 _META_CHARSET_PATTERN: Final[re.Pattern[bytes]] = re.compile(
-    rb"<meta[^>]+charset\s*=\s*[\"']?([A-Za-z0-9._-]+)", re.IGNORECASE
+    rb"<meta\s+charset\s*=\s*[\"']?([A-Za-z0-9._-]+)"
+    rb"|<meta\s+http-equiv\s*=\s*[\"']?content-type[\"']?[^>]*?"
+    rb"content\s*=\s*[\"'][^\"']*?charset\s*=\s*([A-Za-z0-9._-]+)",
+    re.IGNORECASE,
 )
 # Browsers only prescan the first 1024 bytes for a <meta> charset.
 _HTML_META_PRESCAN_BYTES: Final[int] = 1024
@@ -135,7 +142,7 @@ def _charset_from_html_meta(body: bytes) -> str | None:
     match = _META_CHARSET_PATTERN.search(body[:_HTML_META_PRESCAN_BYTES])
     if not match:
         return None
-    charset = match.group(1).decode("ascii", errors="ignore").strip().lower()
+    charset = (match.group(1) or match.group(2)).decode("ascii", errors="ignore").strip().lower()
     # A UTF-16 page could not have spelled its <meta> tag in readable
     # ASCII, so browsers treat that declaration as UTF-8.
     if charset.replace("_", "-").startswith("utf-16"):
@@ -399,7 +406,7 @@ class URLReadTool(BaseTool):
 
         return self._sniff(body)
 
-    def _decode(self, body: bytes, content_type: str) -> str:
+    def _decode(self, body: bytes, content_type: str, *, sniff_meta: bool = False) -> str:
         """Decode *body* using the configured, declared, or default encoding.
 
         Falls back to a replacing UTF-8 decode rather than failing: partially
@@ -408,7 +415,7 @@ class URLReadTool(BaseTool):
         encoding = (
             self.encoding
             or _charset_from_content_type(content_type)
-            or _charset_from_html_meta(body)
+            or (_charset_from_html_meta(body) if sniff_meta else None)
             or "utf-8"
         )
         try:
@@ -537,7 +544,7 @@ class URLReadTool(BaseTool):
                 "uv add beautifulsoup4"
             ) from e
 
-        soup = BeautifulSoup(self._decode(body, content_type), "html.parser")
+        soup = BeautifulSoup(self._decode(body, content_type, sniff_meta=True), "html.parser")
         for element in soup(["script", "style"]):
             element.decompose()
 
