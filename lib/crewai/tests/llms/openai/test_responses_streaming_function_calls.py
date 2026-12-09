@@ -34,6 +34,35 @@ from tests.utils import wait_for_event_handlers
 MESSAGES = [{"role": "user", "content": "Look things up"}]
 MODES = ["sync", "async"]
 
+TOOL_SEARCH_ITEMS: list[dict[str, Any]] = [
+    {
+        "id": "ts_1",
+        "type": "tool_search_call",
+        "execution": "server",
+        "call_id": None,
+        "status": "completed",
+        "arguments": {"paths": ["lookup", "weather"]},
+    },
+    {
+        "id": "tso_1",
+        "type": "tool_search_output",
+        "execution": "server",
+        "call_id": None,
+        "status": "completed",
+        "tools": [
+            {
+                "type": "function",
+                "name": name,
+                "description": "Discovered tool",
+                "parameters": {"type": "object", "properties": {}},
+                "strict": False,
+                "defer_loading": True,
+            }
+            for name in ("lookup", "weather")
+        ],
+    },
+]
+
 STREAMED_CALLS: list[tuple[str, str, str, str]] = [
     ("fc_1", "call_lookup", "lookup", '{"query": "hello"}'),
     ("fc_2", "call_weather", "weather", '{"city": "Paris"}'),
@@ -102,23 +131,35 @@ class _EventBuilder:
         )
 
 
-def _stream_prefix(chunk_size: int = 4) -> tuple[_EventBuilder, Response]:
+def _stream_prefix(
+    chunk_size: int = 4, *, hosted: bool = False
+) -> tuple[_EventBuilder, Response]:
     """Events up to, but excluding, the terminal event.
 
     Two function calls whose argument fragments are interleaved, as the API
-    may do with parallel tool calls. Returns the builder and the matching completed response.
+    may do with parallel tool calls. With ``hosted``, hosted tool search
+    items come first, as when the calls were discovered. Returns the builder and the matching completed response.
     """
     builder = _EventBuilder()
-    final_output = [_function_call(*call, "completed") for call in STREAMED_CALLS]
+    search_items = TOOL_SEARCH_ITEMS if hosted else []
+    final_output = [
+        *search_items,
+        *(_function_call(*call, "completed") for call in STREAMED_CALLS),
+    ]
     builder.add(
         "response.created",
         response=_response([], status="in_progress").model_dump(),
     )
+    for index, item in enumerate(search_items):
+        builder.add("response.output_item.added", output_index=index, item=item)
+        builder.add("response.output_item.done", output_index=index, item=item)
+
+    first_call_index = len(search_items)
     fragments: list[list[str]] = []
     for offset, (item_id, call_id, name, arguments) in enumerate(STREAMED_CALLS):
         builder.add(
             "response.output_item.added",
-            output_index=offset,
+            output_index=first_call_index + offset,
             item=_function_call(item_id, call_id, name, "", "in_progress"),
         )
         fragments.append(
@@ -134,7 +175,7 @@ def _stream_prefix(chunk_size: int = 4) -> tuple[_EventBuilder, Response]:
                 builder.add(
                     "response.function_call_arguments.delta",
                     item_id=STREAMED_CALLS[offset][0],
-                    output_index=offset,
+                    output_index=first_call_index + offset,
                     delta=parts[step],
                 )
 
@@ -143,20 +184,20 @@ def _stream_prefix(chunk_size: int = 4) -> tuple[_EventBuilder, Response]:
         builder.add(
             "response.function_call_arguments.done",
             item_id=item_id,
-            output_index=offset,
+            output_index=first_call_index + offset,
             name=name,
             arguments=arguments,
         )
         builder.add(
             "response.output_item.done",
-            output_index=offset,
+            output_index=first_call_index + offset,
             item=_function_call(*call, "completed"),
         )
     return builder, _response(final_output)
 
 
-def _completed_stream() -> tuple[list[Any], Response]:
-    builder, final_response = _stream_prefix()
+def _completed_stream(*, hosted: bool = False) -> tuple[list[Any], Response]:
+    builder, final_response = _stream_prefix(hosted=hosted)
     builder.add("response.completed", response=final_response.model_dump())
     return builder.events, final_response
 
@@ -204,12 +245,13 @@ def _async_client(*streams: list[Any]) -> SimpleNamespace:
     return SimpleNamespace(responses=SimpleNamespace(create=create), requests=requests)
 
 
-def _build_llm(*, stream: bool = True) -> OpenAICompletion:
+def _build_llm(*, stream: bool = True, tool_search: bool = False) -> OpenAICompletion:
     return OpenAICompletion(
         model="gpt-5.5",
         api="responses",
         api_key="sk-test",
         stream=stream,
+        tool_search=tool_search,
     )
 
 
@@ -591,3 +633,76 @@ async def test_parse_tool_outputs_does_not_bypass_incomplete_stream_check(
         flush()
 
     assert log.of(LLMCallCompletedEvent) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", MODES)
+async def test_discovered_calls_skip_hosted_search_items(mode: str) -> None:
+    llm = _build_llm(tool_search=True)
+    events, final_response = _completed_stream(hosted=True)
+
+    result = await _stream_once(llm, mode, events)
+
+    assert result == llm._extract_function_calls_from_response(final_response)
+    assert [call["name"] for call in result] == ["lookup", "weather"]
+
+
+@pytest.mark.asyncio
+async def test_async_streamed_tools_are_awaited() -> None:
+    llm = _build_llm(tool_search=True)
+    events, _ = _completed_stream(hosted=True)
+    calls: list[dict[str, Any]] = []
+
+    async def weather(**kwargs: Any) -> str:
+        calls.append(kwargs)
+        return f"sunny in {kwargs['city']}"
+
+    with crewai_event_bus.scoped_handlers():
+        log, flush = _record_events()
+        result = await _stream_once(
+            llm, "async", events, available_functions={"weather": weather}
+        )
+        flush()
+
+    assert result == "sunny in Paris"
+    assert calls == [{"city": "Paris"}]
+    assert [event.output for event in log.of(ToolUsageFinishedEvent)] == [
+        "sunny in Paris"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_async_streamed_tool_failure_emits_failure_events() -> None:
+    llm = _build_llm(tool_search=True)
+    events, _ = _completed_stream(hosted=True)
+
+    async def lookup(**_kwargs: Any) -> str:
+        raise RuntimeError("lookup unavailable")
+
+    with crewai_event_bus.scoped_handlers():
+        log, flush = _record_events()
+        await _stream_once(llm, "async", events, available_functions={"lookup": lookup})
+        flush()
+
+    errors = log.of(ToolUsageErrorEvent)
+    assert [event.tool_name for event in errors] == ["lookup"]
+    assert "lookup unavailable" in errors[0].error
+    assert log.of(ToolUsageFinishedEvent) == []
+
+
+@pytest.mark.asyncio
+async def test_async_non_streaming_responses_awaits_discovered_tool() -> None:
+    llm = _build_llm(stream=False, tool_search=True)
+    _, final_response = _completed_stream(hosted=True)
+
+    async def create(**_kwargs: Any) -> Response:
+        return final_response
+
+    async def lookup(query: str) -> str:
+        return f"value:{query}"
+
+    llm._async_client = SimpleNamespace(responses=SimpleNamespace(create=create))
+
+    result = await llm.acall(MESSAGES, available_functions={"lookup": lookup})
+
+    assert result == "value:hello"

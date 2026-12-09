@@ -367,6 +367,9 @@ class OpenAICompletion(BaseLLM):
             adds "reasoning.encrypted_content" to include, captures reasoning items
             from responses, and passes them back in subsequent calls to preserve
             chain-of-thought without storing data on OpenAI servers.
+        tool_search: Enable hosted tool search so function tools are deferred
+            and loaded on demand (Responses API only). Disabled by default,
+            which keeps eager loading of all function definitions.
     """
 
     llm_type: Literal["openai"] = "openai"
@@ -404,6 +407,7 @@ class OpenAICompletion(BaseLLM):
     previous_response_id: str | None = None
     include: list[str] | None = None
     builtin_tools: list[str] | None = None
+    tool_search: bool = False
     parse_tool_outputs: bool = False
     auto_chain: bool = False
     auto_chain_reasoning: bool = False
@@ -1177,7 +1181,16 @@ class OpenAICompletion(BaseLLM):
                 all_tools.append({"type": tool_type})
 
         if tools:
-            all_tools.extend(self._convert_tools_for_responses(tools))
+            function_tools = self._convert_tools_for_responses(tools)
+            # OpenAI rejects a deferred function tool unless tool_search is
+            # also present, so a single explicitly deferred tool needs it too.
+            if self.tool_search and (
+                len(function_tools) >= 2
+                or any(t.get("defer_loading") is True for t in function_tools)
+            ):
+                all_tools = self._apply_tool_search(all_tools, function_tools)
+            else:
+                all_tools.extend(function_tools)
 
         if all_tools:
             params["tools"] = all_tools
@@ -1232,9 +1245,43 @@ class OpenAICompletion(BaseLLM):
                 else:
                     responses_tool["parameters"] = dict(parameters)
 
+            # Without tool_search the request stays as it was before the
+            # option existed, so a defer_loading flag is not sent.
+            defer_loading = self._get_tool_defer_loading(tool)
+            if self.tool_search and defer_loading is not None:
+                responses_tool["defer_loading"] = defer_loading
+
             responses_tools.append(responses_tool)
 
         return responses_tools
+
+    @staticmethod
+    def _get_tool_defer_loading(tool: dict[str, Any]) -> bool | None:
+        """Return an explicit ``defer_loading`` flag set on a tool, if any."""
+        value = tool.get("defer_loading")
+        function = tool.get("function")
+        if value is None and isinstance(function, dict):
+            value = function.get("defer_loading")
+        return value if isinstance(value, bool) else None
+
+    def _apply_tool_search(
+        self,
+        other_tools: list[dict[str, Any]],
+        function_tools: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Add the hosted tool search tool and defer the function tools.
+
+        Tools that already set ``defer_loading`` keep their value, so a caller
+        can keep selected tools eagerly loaded.
+        """
+        result = list(other_tools)
+        if not any(t.get("type") == "tool_search" for t in result):
+            result.append({"type": "tool_search"})
+        for tool in function_tools:
+            if "defer_loading" not in tool:
+                tool = {**tool, "defer_loading": True}
+            result.append(tool)
+        return result
 
     def _handle_responses(
         self,
@@ -1428,7 +1475,7 @@ class OpenAICompletion(BaseLLM):
                 return function_calls
 
             if function_calls and available_functions:
-                result = self._execute_responses_function_calls(
+                result = await self._aexecute_responses_function_calls(
                     function_calls, available_functions, from_task, from_agent
                 )
                 if result is not None:
@@ -1738,7 +1785,7 @@ class OpenAICompletion(BaseLLM):
             return function_calls
 
         if function_calls and available_functions:
-            result = self._execute_responses_function_calls(
+            result = await self._aexecute_responses_function_calls(
                 function_calls, available_functions, from_task, from_agent
             )
             if result is not None:
@@ -1869,6 +1916,29 @@ class OpenAICompletion(BaseLLM):
         """
         for call in function_calls:
             result = self._handle_tool_execution(
+                function_name=call.get("name", ""),
+                function_args=self._parse_responses_function_args(call),
+                available_functions=available_functions,
+                from_task=from_task,
+                from_agent=from_agent,
+            )
+            if result is not None:
+                return result
+        return None
+
+    async def _aexecute_responses_function_calls(
+        self,
+        function_calls: list[dict[str, Any]],
+        available_functions: dict[str, Any],
+        from_task: Any | None,
+        from_agent: Any | None,
+    ) -> str | None:
+        """Async variant of ``_execute_responses_function_calls``.
+
+        Awaits coroutine functions so async tools run to completion.
+        """
+        for call in function_calls:
+            result = await self._ahandle_tool_execution(
                 function_name=call.get("name", ""),
                 function_args=self._parse_responses_function_args(call),
                 available_functions=available_functions,
