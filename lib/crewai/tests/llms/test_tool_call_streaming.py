@@ -265,6 +265,61 @@ class TestGeminiToolCallStreaming:
         assert len(set(tool_ids)) >= 2, "Each tool call should have a unique ID"
 
 
+class TestGeminiStreamingToolCallIds:
+    """Gemini streaming tool-call IDs are unique per call and match the executor."""
+
+    @staticmethod
+    def _function_call_chunk(call_id: str | None = None) -> Any:
+        from google.genai import types
+
+        part = types.Part.from_function_call(
+            name="get_current_temperature", args={"city": "Paris"}
+        )
+        part.function_call.id = call_id
+        return types.GenerateContentResponse(
+            candidates=[
+                types.Candidate(content=types.Content(role="model", parts=[part]))
+            ]
+        )
+
+    def _stream_response(self, llm: Any, chunk: Any) -> tuple[str, Any]:
+        """Process one single-call response and return its streamed ID and part."""
+        _, function_calls, _, _, _ = llm._process_stream_chunk(
+            chunk=chunk, full_response="", function_calls={}, usage_data=None
+        )
+        call_data = function_calls[0]
+        return call_data["id"], call_data["raw_part"]
+
+    def test_ids_differ_across_responses(self, mock_emit: MagicMock) -> None:
+        llm = LLM(model="gemini/gemini-2.0-flash", stream=True)
+
+        first_id, _ = self._stream_response(llm, self._function_call_chunk())
+        second_id, _ = self._stream_response(llm, self._function_call_chunk())
+
+        assert first_id != second_id
+        streamed_ids = [evt.tool_call.id for evt in get_tool_call_events(mock_emit)]
+        assert streamed_ids == [first_id, second_id]
+
+    def test_streamed_id_matches_executor_id(self, mock_emit: MagicMock) -> None:
+        from crewai.utilities.agent_utils import extract_tool_call_info
+
+        llm = LLM(model="gemini/gemini-2.0-flash", stream=True)
+
+        call_id, raw_part = self._stream_response(llm, self._function_call_chunk())
+
+        assert extract_tool_call_info(raw_part)[0] == call_id
+        assert get_tool_call_events(mock_emit)[0].tool_call.id == call_id
+
+    def test_sdk_id_is_kept(self, mock_emit: MagicMock) -> None:
+        llm = LLM(model="gemini/gemini-2.0-flash", stream=True)
+
+        call_id, _ = self._stream_response(
+            llm, self._function_call_chunk("sdk-call-id")
+        )
+
+        assert call_id == "sdk-call-id"
+
+
 class TestAzureToolCallStreaming:
     """Tests for Azure provider tool call streaming events."""
 

@@ -19,7 +19,10 @@ from crewai.llms.providers.utils.common import (
     claude_supports_vision,
     safe_tool_conversion,
 )
-from crewai.utilities.agent_utils import is_context_length_exceeded
+from crewai.utilities.agent_utils import (
+    generate_tool_call_id,
+    is_context_length_exceeded,
+)
 from crewai.utilities.exceptions.context_window_exceeding_exception import (
     LLMContextLengthExceededError,
 )
@@ -1998,7 +2001,7 @@ class BedrockCompletion(BaseLLM):
                         func = tc.get("function", {})
                         tool_use_block = {
                             "toolUse": {
-                                "toolUseId": tc.get("id", f"call_{id(tc)}"),
+                                "toolUseId": tc.get("id") or generate_tool_call_id(),
                                 "name": func.get("name", ""),
                                 "input": func.get("arguments", {})
                                 if isinstance(func.get("arguments"), dict)
@@ -2086,7 +2089,21 @@ class BedrockCompletion(BaseLLM):
                 },
             )
 
-        return converse_messages, system_message
+        # Converse requires roles to alternate; a user message can follow tool
+        # results or another user message (an agent's per-turn data message).
+        merged: list[LLMMessage] = []
+        for message in converse_messages:
+            if merged and merged[-1]["role"] == message["role"]:
+                merged[-1] = {
+                    "role": message["role"],
+                    "content": [
+                        *cast("list[dict[str, Any]]", merged[-1]["content"]),
+                        *cast("list[dict[str, Any]]", message["content"]),
+                    ],
+                }
+            else:
+                merged.append(message)
+        return merged, system_message
 
     @staticmethod
     def _messages_contain_tool_content(messages: list[LLMMessage]) -> bool:
