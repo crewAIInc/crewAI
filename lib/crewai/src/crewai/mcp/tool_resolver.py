@@ -674,6 +674,7 @@ class MCPToolResolver:
                 # nextCursor until the server omits it, so tools on later
                 # pages are discovered too.
                 cursor: str | None = None
+                seen_cursors: set[str | None] = {None}
                 while True:
                     tools_result = await asyncio.wait_for(
                         session.list_tools(cursor=cursor),
@@ -693,8 +694,16 @@ class MCPToolResolver:
                         }
 
                     cursor = getattr(tools_result, "nextCursor", None)
-                    if not cursor:
+                    # Only a missing cursor ends pagination: an empty-string
+                    # cursor is a real page token, so follow it. Fail fast
+                    # if the server repeats a cursor instead of advancing.
+                    if cursor is None:
                         break
+                    if cursor in seen_cursors:
+                        raise RuntimeError(
+                            "MCP server returned an unchanged pagination cursor"
+                        )
+                    seen_cursors.add(cursor)
                 return schemas
 
     @staticmethod
