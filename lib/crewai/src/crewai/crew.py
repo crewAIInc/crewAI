@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 
     from crewai.context import ExecutionContext
 
+
 try:
     from crewai_files import get_supported_content_types
 
@@ -155,6 +156,31 @@ from crewai.utilities.training_handler import CrewTrainingHandler
 
 
 warnings.filterwarnings("ignore", category=SyntaxWarning, module="pysbd")
+
+
+def _copy_dict_list_containers(value: Any, memo: dict[int, Any] | None = None) -> Any:
+    """Copy nested dict/list containers while preserving live non-container values."""
+    if not isinstance(value, (dict, list)):
+        return value
+
+    if memo is None:
+        memo = {}
+    object_id = id(value)
+    if object_id in memo:
+        return memo[object_id]
+
+    if isinstance(value, dict):
+        copied: Any = {}
+        memo[object_id] = copied
+        copied.update(
+            (key, _copy_dict_list_containers(item, memo)) for key, item in value.items()
+        )
+        return copied
+
+    copied_list: list[Any] = []
+    memo[object_id] = copied_list
+    copied_list.extend(_copy_dict_list_containers(item, memo) for item in value)
+    return copied_list
 
 
 def _resolve_agents(value: Any, info: Any) -> Any:
@@ -2273,6 +2299,11 @@ class Crew(FlowTrackable, BaseModel):
         cloned_agents = [agent.copy() for agent in self.agents]
         manager_agent = self.manager_agent.copy() if self.manager_agent else None
         manager_llm = shallow_copy(self.manager_llm) if self.manager_llm else None
+        if manager_llm:
+            manager_llm.additional_params = _copy_dict_list_containers(
+                manager_llm.additional_params
+            )
+            manager_llm._token_usage = {key: 0 for key in manager_llm._token_usage}
 
         task_mapping: dict[str, Any] = {}
 

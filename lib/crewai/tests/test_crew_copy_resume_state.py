@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from crewai import Agent, Crew, Task
+from crewai import Agent, Crew, LLM, Process, Task
 from crewai.tasks.task_output import TaskOutput
 
 
@@ -34,6 +34,48 @@ def _checkpointed_crew() -> tuple[Crew, Task]:
     crew.checkpoint_inputs = {"x": 1}
     crew.checkpoint_train = False
     return crew, task
+
+
+def test_copy_isolates_manager_llm_mutable_state() -> None:
+    manager_llm = LLM(model="gpt-4o-mini")
+    live_client = object()
+    manager_llm.additional_params = {
+        "nested": {"bucket": ["original"]},
+        "client": live_client,
+    }
+    manager_llm._token_usage["total_tokens"] = 10
+    agent = Agent(role="r", goal="g", backstory="b", llm="gpt-4o-mini")
+    task = Task(description="d", expected_output="e", agent=agent)
+    crew = Crew(
+        agents=[agent],
+        tasks=[task],
+        process=Process.hierarchical,
+        manager_llm=manager_llm,
+    )
+
+    copied = crew.copy()
+
+    assert copied.manager_llm is not manager_llm
+    assert copied.manager_llm is not None
+    copied_manager_llm = copied.manager_llm
+    assert copied_manager_llm.additional_params is not manager_llm.additional_params
+    assert copied_manager_llm.additional_params["nested"] is not manager_llm.additional_params[
+        "nested"
+    ]
+    assert copied_manager_llm.additional_params["nested"]["bucket"] is not manager_llm.additional_params[
+        "nested"
+    ]["bucket"]
+    assert copied_manager_llm.additional_params["client"] is live_client
+    assert copied_manager_llm._token_usage is not manager_llm._token_usage
+    assert copied_manager_llm._token_usage == {
+        key: 0 for key in manager_llm._token_usage
+    }
+
+    copied_manager_llm.additional_params["nested"]["bucket"].append("copy")
+    copied_manager_llm._token_usage["total_tokens"] += 5
+
+    assert manager_llm.additional_params["nested"]["bucket"] == ["original"]
+    assert manager_llm._token_usage["total_tokens"] == 10
 
 
 class TestCrewCopyResumesFresh:
