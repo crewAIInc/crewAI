@@ -229,7 +229,8 @@ def apply_checkpoint(instance: Any, from_checkpoint: CheckpointConfig | None) ->
     """Handle checkpoint config for a kickoff method.
 
     If *from_checkpoint* carries a ``restore_from`` path, builds and returns a
-    restored instance (with ``restore_from`` cleared).  The caller should
+    restored instance. It keeps checkpointing with its saved config unless
+    *from_checkpoint* sets other fields, which then replace it.  The caller should
     dispatch into its own kickoff variant on that restored instance.
 
     If *from_checkpoint* is present but has no ``restore_from``, sets
@@ -241,7 +242,29 @@ def apply_checkpoint(instance: Any, from_checkpoint: CheckpointConfig | None) ->
         return None
     if from_checkpoint.restore_from is not None:
         restored = type(instance).from_checkpoint(from_checkpoint)
-        restored.checkpoint = from_checkpoint.model_copy(update={"restore_from": None})
+        restored.checkpoint = _continuing_config(
+            getattr(restored, "checkpoint", None), from_checkpoint
+        )
         return restored
     instance.checkpoint = from_checkpoint
     return None
+
+
+def _continuing_config(saved: Any, restore: CheckpointConfig) -> CheckpointConfig:
+    """Return the config a restored run writes its next checkpoints with.
+
+    Fields set on the restore config win. When it sets nothing besides
+    ``restore_from``, the run keeps the config it was checkpointed with, so
+    it keeps writing where it did instead of to the default location.
+
+    Args:
+        saved: The restored entity's own ``checkpoint`` value.
+        restore: The config passed as ``from_checkpoint``.
+
+    Returns:
+        The config for the resumed run.
+    """
+    overrides = restore.model_fields_set - {"restore_from"}
+    if isinstance(saved, CheckpointConfig) and not overrides:
+        return saved
+    return restore.model_copy(update={"restore_from": None})

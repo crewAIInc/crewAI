@@ -1254,3 +1254,104 @@ class TestRestoreSafety:
 
 def _latest_checkpoint(directory: Path) -> str:
     return str(max((directory / "main").glob("*.json"), key=os.path.getmtime))
+
+
+_PIPELINE_RUNS: list[str] = []
+_PIPELINE_CRASH = {"on": False}
+
+
+class _PipelineState(BaseModel):
+    id: str = "pipeline"
+    steps: list[str] = []
+
+
+class _Pipeline(Flow[_PipelineState]):
+    @start()
+    def extract(self) -> None:
+        _PIPELINE_RUNS.append("extract")
+        self.state.steps.append("extract")
+
+    @listen(extract)
+    def transform(self) -> None:
+        _PIPELINE_RUNS.append("transform")
+        self.state.steps.append("transform")
+
+    @listen(transform)
+    def load(self) -> None:
+        _PIPELINE_RUNS.append("load")
+        if _PIPELINE_CRASH["on"]:
+            raise RuntimeError("crash in load")
+        self.state.steps.append("load")
+
+
+@pytest.mark.usefixtures("_fresh_runtime_state")
+class TestRestoreContinuity:
+    def _crash_in_load(self, location: Path) -> list[Path]:
+        _PIPELINE_RUNS.clear()
+        _PIPELINE_CRASH["on"] = True
+        with pytest.raises(RuntimeError, match="crash in load"):
+            _Pipeline(checkpoint=CheckpointConfig(location=str(location))).kickoff()
+        _PIPELINE_CRASH["on"] = False
+        _PIPELINE_RUNS.clear()
+        return sorted(location.rglob("*.json"), key=lambda p: p.stat().st_mtime_ns)
+
+    def test_resumed_run_keeps_writing_to_its_saved_location(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        location = tmp_path / "pipeline_cp"
+        latest = self._crash_in_load(location)[-1]
+
+        _Pipeline().kickoff(from_checkpoint=CheckpointConfig(restore_from=str(latest)))
+
+        assert _PIPELINE_RUNS == ["load"]
+        assert len(list(location.rglob("*.json"))) == 3
+        assert not (tmp_path / ".checkpoints").exists()
+
+    def test_restore_config_fields_override_the_saved_config(
+        self, tmp_path: Path
+    ) -> None:
+        latest = self._crash_in_load(tmp_path / "original")[-1]
+
+        _Pipeline().kickoff(
+            from_checkpoint=CheckpointConfig(
+                restore_from=str(latest), location=str(tmp_path / "elsewhere")
+            )
+        )
+
+        assert len(list((tmp_path / "elsewhere").rglob("*.json"))) == 1
+
+    def test_fork_writes_on_its_branch_at_the_saved_location(
+        self, tmp_path: Path
+    ) -> None:
+        after_extract = self._crash_in_load(tmp_path)[0]
+
+        fork = _Pipeline.fork(
+            CheckpointConfig(restore_from=str(after_extract)), branch="retry"
+        )
+        fork.kickoff()
+
+        forked = sorted(
+            (tmp_path / "retry").glob("*.json"), key=lambda p: p.stat().st_mtime_ns
+        )
+        assert _PIPELINE_RUNS == ["transform", "load"]
+        assert len(forked) == 2
+        assert forked[0].stem.split("_p-")[1] == JsonProvider().extract_id(
+            str(after_extract)
+        )
+
+    def test_restoring_a_resumed_runs_checkpoint_resumes_it(
+        self, tmp_path: Path
+    ) -> None:
+        latest = self._crash_in_load(tmp_path)[-1]
+        _Pipeline().kickoff(from_checkpoint=CheckpointConfig(restore_from=str(latest)))
+        resumed_final = Path(_latest_checkpoint(tmp_path))
+        _PIPELINE_RUNS.clear()
+
+        _Pipeline().kickoff(
+            from_checkpoint=CheckpointConfig(restore_from=str(resumed_final))
+        )
+
+        entities = json.loads(resumed_final.read_text())["entities"]
+        assert [e["entity_type"] for e in entities] == ["flow"]
+        assert _PIPELINE_RUNS == []

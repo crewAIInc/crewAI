@@ -57,6 +57,10 @@ Auto-checkpoint writes (event-driven) are best-effort: a failed write is logged 
 
 A restore builds the crew, flow, or agent from the checkpoint file, not from the object you call `kickoff()` on. `crew.kickoff(from_checkpoint=...)` runs the crew stored in the file, so callables you set on `crew` are not copied over.
 
+The resumed run keeps checkpointing with the config it was saved with, so its new checkpoints land next to the old ones. Set other fields on the `from_checkpoint` config, such as `location`, to change that.
+
+An LLM is saved by its model name and rebuilt as a provider LLM. A custom `BaseLLM` subclass comes back as a provider LLM with that model name, so set it again after `from_checkpoint()` and before `kickoff()`.
+
 A checkpoint saves a callback as the dotted path of a module-level function, such as `"my_project.hooks.on_task_done"`, and imports it again on restore. A checkpoint is data, so CrewAI imports these paths only when the `CREWAI_DESERIALIZE_CALLBACKS=1` environment variable is set. Without it, restoring a checkpoint that names a callback raises a `ValueError`. Set it only for checkpoint files you trust.
 
 These are not saved and do not run after a restore:
@@ -265,13 +269,25 @@ This walkthrough takes ~5 minutes. You will run a two-task crew, kill it midway,
             role="Researcher",
             goal="Research topics",
             backstory="Expert researcher",
+            tools=[search_tool],
             checkpoint=CheckpointConfig(
                 location="./agent_cp",
-                on_events=["lite_agent_execution_completed"],
+                on_events=["llm_call_started"],
             ),
         )
         result = agent.kickoff(messages=[{"role": "user", "content": "Research AI trends"}])
         ```
+
+        `llm_call_started` writes a checkpoint before each LLM call, after every earlier tool result has been recorded. If the run fails, resume it mid-run:
+
+        ```python
+        agent = Agent.from_checkpoint(
+            CheckpointConfig(restore_from="./agent_cp/main/<latest>.json")
+        )
+        result = agent.kickoff(messages=[{"role": "user", "content": "Research AI trends"}])
+        ```
+
+        The run continues with the checkpoint's conversation, so the tool calls it already made are not repeated; the `messages` you pass are not used again. The step that was in flight when the checkpoint was written runs again, so a checkpoint from `tool_usage_finished` repeats that tool call. A checkpoint from a finished run (`lite_agent_execution_completed`) restores the agent's configuration, and `kickoff()` starts a new run. Tool and LLM events checkpoint through the agent that made the call.
       </Tab>
     </Tabs>
   </Accordion>
@@ -329,7 +345,7 @@ This walkthrough takes ~5 minutes. You will run a two-task crew, kill it midway,
       </Tab>
     </Tabs>
 
-    Restore from a `conversation_turn_completed` checkpoint. A checkpoint taken mid-turn may end with a user message that has no reply yet. `stream_turn` accepts `from_checkpoint` the same way. `Agent.from_checkpoint()` restores the agent's configuration only, not its conversation; use `handle_turn` to rewind a conversation.
+    Restore from a `conversation_turn_completed` checkpoint. A checkpoint taken mid-turn may end with a user message that has no reply yet. `stream_turn` accepts `from_checkpoint` the same way. For a conversational agent, `Agent.from_checkpoint()` also restores its conversation: the next `handle_turn` continues from the checkpoint, in a new process if needed.
   </Accordion>
 
   <Accordion title="Write a checkpoint manually" icon="code">

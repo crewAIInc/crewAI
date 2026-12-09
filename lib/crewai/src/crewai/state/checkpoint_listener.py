@@ -222,9 +222,53 @@ def _do_checkpoint(
         )
 
 
-def _should_checkpoint(source: Any, event: BaseEvent) -> CheckpointConfig | None:
+def _is_checkpoint_owner(source: Any) -> bool:
+    """Whether *source* carries its own checkpoint setting.
+
+    Internal flows such as the agent executor do not; their events belong to
+    the agent they run for.
+    """
+    if isinstance(source, Flow):
+        return not getattr(type(source), "is_crewai_internal", False)
+    return isinstance(source, (Crew, BaseAgent, Task))
+
+
+def _agent_by_id(state: RuntimeState | None, agent_id: str | None) -> BaseAgent | None:
+    """Find an agent in *state* by id, including agents inside crews."""
+    if state is None or agent_id is None:
+        return None
+    for entity in state.root:
+        agents: list[Any] = [entity]
+        if isinstance(entity, Crew):
+            agents = list(entity.agents)
+        for agent in agents:
+            if isinstance(agent, BaseAgent) and str(agent.id) == agent_id:
+                return agent
+    return None
+
+
+def _find_event_checkpoint(
+    source: Any, event: BaseEvent, state: RuntimeState | None
+) -> CheckpointConfig | None:
+    """Find the CheckpointConfig that governs *event*.
+
+    Events from tools, LLMs and the agent executor are emitted by objects
+    without a checkpoint setting, so they resolve through the agent they
+    were emitted for: the source's ``agent`` or the event's ``agent_id``.
+    """
+    if _is_checkpoint_owner(source):
+        return _find_checkpoint(source)
+    agent = getattr(source, "agent", None)
+    if not isinstance(agent, BaseAgent):
+        agent = _agent_by_id(state, event.agent_id)
+    return _resolve_from_agent(agent) if agent is not None else None
+
+
+def _should_checkpoint(
+    source: Any, event: BaseEvent, state: RuntimeState | None = None
+) -> CheckpointConfig | None:
     """Return the CheckpointConfig if this event should trigger a checkpoint."""
-    cfg = _find_checkpoint(source)
+    cfg = _find_event_checkpoint(source, event, state)
     if cfg is None:
         return None
     if event.type in cfg.trigger_events:
@@ -243,8 +287,10 @@ def _on_any_event(source: Any, event: BaseEvent, state: Any) -> None:
         (CheckpointBaseEvent, CheckpointForkBaseEvent, CheckpointRestoreBaseEvent),
     ):
         return
-    cfg = _should_checkpoint(source, event)
-    if cfg is None or not isinstance(state, RuntimeState):
+    if not isinstance(state, RuntimeState):
+        return
+    cfg = _should_checkpoint(source, event, state)
+    if cfg is None:
         return
     try:
         with state.write_lock:

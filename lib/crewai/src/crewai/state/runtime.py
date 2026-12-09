@@ -13,7 +13,7 @@ import contextvars
 import logging
 import threading
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 import uuid
 
 from crewai_core.version import get_crewai_version
@@ -64,6 +64,7 @@ def _sync_checkpoint_fields(entity: object) -> None:
 
     if isinstance(entity, BaseAgent):
         entity.checkpoint_kickoff_event_id = entity._kickoff_event_id
+        entity.checkpoint_executor_state = _in_flight_executor_state(entity)
     if isinstance(entity, Flow):
         entity.checkpoint_completed_methods = (
             set(entity._completed_methods) if entity._completed_methods else None
@@ -92,6 +93,25 @@ def _sync_checkpoint_fields(entity: object) -> None:
                 if task._input_description is None
                 else task._input_description
             )
+
+
+def _in_flight_executor_state(agent: object) -> dict[str, Any] | None:
+    """Return the state of an agent's standalone kickoff while it is running.
+
+    Args:
+        agent: The agent whose kickoff executor to read.
+
+    Returns:
+        The executor's serialized state, or None when no kickoff is running,
+        its messages are not set up yet, or it has already finished.
+    """
+    executor = getattr(agent, "_kickoff_executor", None)
+    if executor is None:
+        return None
+    state = executor.state
+    if state.is_finished or not state.messages:
+        return None
+    return cast(dict[str, Any], executor._copy_and_serialize_state())
 
 
 def _migrate(data: dict[str, Any]) -> dict[str, Any]:

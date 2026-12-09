@@ -261,6 +261,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
     _step_executor: Any = PrivateAttr(default=None)
     _planner_observer: PlannerObserver | None = PrivateAttr(default=None)
     _is_feedback_iteration: bool = PrivateAttr(default=False)
+    _resume_pending: bool = PrivateAttr(default=False)
     _tool_result_artifact_store: ToolResultArtifactStore | None = PrivateAttr(
         default=None
     )
@@ -3135,6 +3136,65 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
         return "initialized"
 
+    def resume_from_state(self, stored_state: dict[str, Any]) -> None:
+        """Load a checkpointed run's state so the next invocation continues it.
+
+        The next ``invoke`` keeps these messages and iterations instead of
+        starting over, and the loop picks up after the last step that
+        completed before the checkpoint was written.
+
+        Args:
+            stored_state: The executor state recorded in the checkpoint.
+        """
+        self._restore_state(stored_state)
+        self._resume_pending = True
+
+    def _begin_invocation(self, inputs: dict[str, Any]) -> bool:
+        """Prepare per-invocation state, resuming restored state when staged.
+
+        Args:
+            inputs: Input dictionary containing prompt variables.
+
+        Returns:
+            True when the run starts fresh and the caller should attach the
+            input files; False when it resumes a restored run, whose messages
+            already hold them.
+        """
+        self._cleanup_deferred_tool_results()
+        self._finalize_called = False
+        self._tool_call_counts.clear()
+        if self.tools_handler:
+            self.tools_handler.last_used_tool = None
+        self._kickoff_input = inputs.get("input", "")
+        if self.llm is None or self.prompt is None:
+            raise RuntimeError(
+                "AgentExecutor.llm or .prompt is unset; the executor was "
+                "not fully restored or initialized before execution."
+            )
+        self.state.ask_for_human_input = bool(inputs.get("ask_for_human_input", False))
+
+        if self._resume_pending:
+            self._resume_pending = False
+            if self.state.use_native_tools:
+                self._setup_native_tools()
+            return False
+
+        self.state.messages.clear()
+        self.state.iterations = 0
+        self.state.current_answer = None
+        self.state.is_finished = False
+        self.state.use_native_tools = False
+        self.state.pending_tool_calls = []
+        self.state.plan = None
+        self.state.plan_ready = False
+        self.state.todos = TodoList()
+        self.state.replan_count = 0
+        self.state.last_replan_reason = None
+        self.state.observations = {}
+        self.state.execution_log = []
+        self._setup_messages(inputs)
+        return True
+
     def invoke(
         self, inputs: dict[str, Any]
     ) -> dict[str, Any] | Coroutine[Any, Any, dict[str, Any]]:
@@ -3164,40 +3224,8 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             self._has_been_invoked = True
 
         try:
-            # Reset state for fresh execution
-            self._cleanup_deferred_tool_results()
-            self._finalize_called = False
-            self.state.messages.clear()
-            self.state.iterations = 0
-            self._tool_call_counts.clear()
-            if self.tools_handler:
-                self.tools_handler.last_used_tool = None
-            self.state.current_answer = None
-            self.state.is_finished = False
-            self.state.use_native_tools = False
-            self.state.pending_tool_calls = []
-            self.state.plan = None
-            self.state.plan_ready = False
-            self.state.todos = TodoList()
-            self.state.replan_count = 0
-            self.state.last_replan_reason = None
-            self.state.observations = {}
-            self.state.execution_log = []
-
-            self._kickoff_input = inputs.get("input", "")
-
-            if self.llm is None or self.prompt is None:
-                raise RuntimeError(
-                    "AgentExecutor.llm or .prompt is unset; the executor was "
-                    "not fully restored or initialized before execution."
-                )
-            self._setup_messages(inputs)
-
-            self._inject_files_from_inputs(inputs)
-
-            self.state.ask_for_human_input = bool(
-                inputs.get("ask_for_human_input", False)
-            )
+            if self._begin_invocation(inputs):
+                self._inject_files_from_inputs(inputs)
 
             with _llm_stop_words_applied(self.llm, self):
                 self.kickoff()
@@ -3255,40 +3283,8 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             self._has_been_invoked = True
 
         try:
-            # Reset state for fresh execution
-            self._cleanup_deferred_tool_results()
-            self._finalize_called = False
-            self.state.messages.clear()
-            self.state.iterations = 0
-            self._tool_call_counts.clear()
-            if self.tools_handler:
-                self.tools_handler.last_used_tool = None
-            self.state.current_answer = None
-            self.state.is_finished = False
-            self.state.use_native_tools = False
-            self.state.pending_tool_calls = []
-            self.state.plan = None
-            self.state.plan_ready = False
-            self.state.todos = TodoList()
-            self.state.replan_count = 0
-            self.state.last_replan_reason = None
-            self.state.observations = {}
-            self.state.execution_log = []
-
-            self._kickoff_input = inputs.get("input", "")
-
-            if self.llm is None or self.prompt is None:
-                raise RuntimeError(
-                    "AgentExecutor.llm or .prompt is unset; the executor was "
-                    "not fully restored or initialized before execution."
-                )
-            self._setup_messages(inputs)
-
-            await self._ainject_files_from_inputs(inputs)
-
-            self.state.ask_for_human_input = bool(
-                inputs.get("ask_for_human_input", False)
-            )
+            if self._begin_invocation(inputs):
+                await self._ainject_files_from_inputs(inputs)
 
             with _llm_stop_words_applied(self.llm, self):
                 await self.kickoff_async()
