@@ -143,11 +143,11 @@ class ExaSearchTool(BaseTool):
             search_params["include_domains"] = include_domains
 
         contents_kwargs: dict[str, Any] = {}
-        if self.content:
+        if self.content is True or isinstance(self.content, dict):
             contents_kwargs["text"] = self.content
-        if self.highlights:
+        if self.highlights is True or isinstance(self.highlights, dict):
             contents_kwargs["highlights"] = self.highlights
-        if self.summary:
+        if self.summary is True or isinstance(self.summary, dict):
             contents_kwargs["summary"] = self.summary
 
         if contents_kwargs:

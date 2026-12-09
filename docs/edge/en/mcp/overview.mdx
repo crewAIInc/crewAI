@@ -364,6 +364,7 @@ Each transport type supports specific configuration options:
 - **`url`** (required): Server URL (e.g., `"https://api.example.com/mcp"`)
 - **`headers`** (optional): Dictionary of HTTP headers for authentication or other purposes
 - **`streamable`** (optional): Whether to use streamable HTTP transport (default: `True`)
+- **`auth`** (optional): An `httpx.Auth` object run on every HTTP request to the server. See [Per-request authentication](#per-request-authentication)
 - **`tool_filter`** (optional): Tool filter function for filtering available tools
 - **`cache_tools_list`** (optional): Whether to cache the tool list for faster subsequent access (default: `False`)
 
@@ -383,6 +384,41 @@ All transport types support:
   - Static filter: Created with `create_static_tool_filter()` for allow/block lists
   - Dynamic filter: Created with `create_dynamic_tool_filter()` for context-aware filtering
 - **`cache_tools_list`**: When `True`, caches the tool list after first discovery to improve performance on subsequent connections
+
+### Per-request authentication
+
+`headers` are fixed. When each request needs its own credential, such as a short-lived token for the user in the conversation, give `MCPServerHTTP` an `auth`: a standard [`httpx.Auth`](https://www.python-httpx.org/advanced/authentication/) object. It runs once per HTTP request to the server, for the tool-list request and for every tool call. In a [conversational Agent with a state](/edge/en/guides/agents/standalone-agent-projects#agent-state), it can read the conversation's state with `current_state()`:
+
+```python
+# mcp_auth.py
+import os, time
+import httpx, jwt
+from crewai.tools import current_state
+
+class Signer(httpx.Auth):
+    def auth_flow(self, request):
+        user = current_state()
+        if not user.user_id:
+            raise PermissionError("No user in this conversation's state")
+        claims = {"sub": user.user_id, "groups": user.groups, "exp": int(time.time()) + 60}
+        token = jwt.encode(claims, os.environ["SYSTEMS_MCP_SECRET"], algorithm="HS256")
+        request.headers["Authorization"] = f"Bearer {token}"
+        yield request
+
+systems = Signer()
+```
+
+Pass it as `MCPServerHTTP(url="https://systems.example/mcp", auth=systems)`. In a JSON agent definition, `auth` is a Python reference to the object:
+
+```json
+"mcps": [{"url": "https://systems.example/mcp", "auth": {"python": "mcp_auth.systems"}}]
+```
+
+- State is not a place for secrets: it is saved, traced and sent back to callers. The signing secret stays in an environment variable; the state carries only who the user is.
+- The fields the signer reads, such as who the user is and their groups, must be hidden or read-only fields that your server sets: `Agent(..., agent_hidden_state=["user_id", "groups"])`. Otherwise a user can talk the agent into rewriting them, and the server receives a token for another user or with extra groups.
+- Refuse when the user is missing, as the example does, instead of signing for a default user: a turn with no user in its state then fails rather than reaching the server with someone else's access.
+- A server with `auth` never uses the tool-list cache, even with `cache_tools_list=True`. That cache is keyed by the server's URL alone, so it would serve one user's tool list to the next.
+- `auth` is left out when the configuration or its Agent is serialized, so it is never written to a dump or checkpoint. It is available on `MCPServerHTTP` only, not on SSE or stdio servers.
 
 ## Key Features
 
