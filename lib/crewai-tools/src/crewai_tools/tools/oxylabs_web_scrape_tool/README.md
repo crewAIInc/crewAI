@@ -1,6 +1,6 @@
 # OxylabsWebScrapeTool
 
-Read any web page with `OxylabsWebScrapeTool`, using the Oxylabs Web API. It opens JavaScript-heavy and bot-protected pages that an ordinary fetch can't.
+Read any web page with `OxylabsWebScrapeTool`, using the Oxylabs Web API. It opens JavaScript-heavy and complex pages that plain HTTP clients can't load reliably.
 
 ## Installation
 

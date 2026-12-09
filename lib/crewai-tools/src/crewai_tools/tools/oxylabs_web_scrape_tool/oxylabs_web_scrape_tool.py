@@ -71,8 +71,8 @@ class OxylabsWebScrapeTool(OxylabsWebAPIBaseTool):
 
     name: str = "Oxylabs Web Scrape tool"
     description: str = (
-        "Fetch and read a single URL, including JavaScript-heavy and bot-protected "
-        "pages that an ordinary fetch can't open. Returns the page as Markdown by "
+        "Fetch and read a single URL, including JavaScript-heavy and complex pages "
+        "that plain HTTP clients can't load reliably. Returns the page as Markdown by "
         "default. If the page comes back nearly empty, call again with `run_js` set "
         "to true. Set `json_prompt` to get named fields as JSON instead of the page."
     )
