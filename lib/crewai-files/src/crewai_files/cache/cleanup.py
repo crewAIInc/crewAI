@@ -99,6 +99,8 @@ def cleanup_uploaded_files(
             for upload in uploads:
                 cache.remove_by_file_id(upload.file_id, provider)
 
+    cache.clear_expired()
+
     logger.info(f"Cleaned up {cleaned} uploaded files")
     return cleaned
 
@@ -284,6 +286,8 @@ async def acleanup_uploaded_files(
         for provider, uploads in provider_uploads.items():
             for upload in uploads:
                 await cache.aremove_by_file_id(upload.file_id, provider)
+
+    await cache.aclear_expired()
 
     logger.info(f"Cleaned up {cleaned} uploaded files")
     return cleaned
