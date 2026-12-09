@@ -99,47 +99,48 @@ def test_cache_only_cleanup_respects_provider_filter(cache, asynchronous):
     assert not cache.get_all_for_provider("gemini")
     assert len(cache.get_all_for_provider("anthropic")) == 1
 
-    @pytest.mark.parametrize("asynchronous", [False, True])
-    @pytest.mark.parametrize("delete_from_provider", [False, True])
-    def test_cleanup_removes_expired_uploads(
-        monkeypatch, asynchronous, delete_from_provider
-    ):
-        """Cleanup should remove expired entries as well as live uploads."""
-        cache = UploadCache()
 
-        cache.set_by_hash(
-            "hash-live",
-            "text/plain",
-            "gemini",
-            file_id="live",
-        )
-        cache.set_by_hash(
-            "hash-expired",
-            "text/plain",
-            "gemini",
-            file_id="expired",
-            expires_at=datetime.now(timezone.utc) - timedelta(hours=1),
-        )
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize("delete_from_provider", [False, True])
+def test_cleanup_removes_expired_uploads(
+    monkeypatch, asynchronous, delete_from_provider
+):
+    """Cleanup should remove expired entries as well as live uploads."""
+    cache = UploadCache()
 
-        monkeypatch.setattr(
-            cleanup_module,
-            "_uploader_or_none",
-            lambda provider: MockUploader(),
-        )
+    cache.set_by_hash(
+        "hash-live",
+        "text/plain",
+        "gemini",
+        file_id="live",
+    )
+    cache.set_by_hash(
+        "hash-expired",
+        "text/plain",
+        "gemini",
+        file_id="expired",
+        expires_at=datetime.now(timezone.utc) - timedelta(hours=1),
+    )
 
-        assert len(cache) == 2
+    monkeypatch.setattr(
+        cleanup_module,
+        "_uploader_or_none",
+        lambda provider: MockUploader(),
+    )
 
-        if asynchronous:
-            asyncio.run(
-                acleanup_uploaded_files(
-                    cache,
-                    delete_from_provider=delete_from_provider,
-                )
-            )
-        else:
-            cleanup_uploaded_files(
+    assert len(cache) == 2
+
+    if asynchronous:
+        asyncio.run(
+            acleanup_uploaded_files(
                 cache,
                 delete_from_provider=delete_from_provider,
             )
+        )
+    else:
+        cleanup_uploaded_files(
+            cache,
+            delete_from_provider=delete_from_provider,
+        )
 
-        assert len(cache) == 0
+    assert len(cache) == 0
