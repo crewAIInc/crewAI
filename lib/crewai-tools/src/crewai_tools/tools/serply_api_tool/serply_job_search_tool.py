@@ -61,7 +61,7 @@ class SerplyJobSearchTool(RagTool):
         elif search_query is not None:
             query_payload["q"] = search_query
 
-        url = f"{self.request_url}{urlencode(query_payload)}"
+        url = f"{self.request_url}?{urlencode(query_payload)}"
 
         response = requests.request("GET", url, headers=self.headers, timeout=30)
 
