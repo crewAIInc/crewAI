@@ -1836,30 +1836,41 @@ def parse_tool_call_args(
 
     Returns:
         ``(args_dict, None)`` on success, or ``(None, error_result)`` on
-        JSON parse failure where ``error_result`` is a ready-to-return dict
+        invalid JSON or a non-object value. ``error_result`` is a ready-to-return dict
         with the same shape as ``_execute_single_native_tool_call`` return
         values, carrying an ``INVALID_INPUT`` failure for the caller to report.
     """
+
+    def _invalid_args(message: str, code: str) -> tuple[None, dict[str, Any]]:
+        return None, {
+            "call_id": call_id,
+            "func_name": func_name,
+            "result": message,
+            "from_cache": False,
+            "original_tool": original_tool,
+            "tool_failure": ToolFailure(
+                message=message,
+                reason=ToolFailureReason.INVALID_INPUT,
+                code=code,
+            ),
+        }
+
     if isinstance(func_args, str):
         try:
-            return json.loads(func_args), None
+            func_args = json.loads(func_args)
         except json.JSONDecodeError as e:
-            message = (
+            return _invalid_args(
                 f"Error: Failed to parse tool arguments as JSON: {e}. "
-                f"Please provide valid JSON arguments for the '{func_name}' tool."
+                f"Please provide valid JSON arguments for the '{func_name}' tool.",
+                "json_decode_error",
             )
-            return None, {
-                "call_id": call_id,
-                "func_name": func_name,
-                "result": message,
-                "from_cache": False,
-                "original_tool": original_tool,
-                "tool_failure": ToolFailure(
-                    message=message,
-                    reason=ToolFailureReason.INVALID_INPUT,
-                    code="json_decode_error",
-                ),
-            }
+
+    if not isinstance(func_args, dict):
+        return _invalid_args(
+            f"Error: Tool arguments must be a JSON object for the '{func_name}' tool.",
+            "invalid_arguments_type",
+        )
+
     return func_args, None
 
 

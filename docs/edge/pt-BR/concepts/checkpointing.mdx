@@ -346,6 +346,8 @@ Este passo a passo leva cerca de 5 minutos. Você executará uma crew de duas ta
     </Tabs>
 
     Restaure a partir de um checkpoint `conversation_turn_completed`. Um checkpoint feito no meio de um turno pode terminar com uma mensagem de usuário ainda sem resposta. `stream_turn` aceita `from_checkpoint` da mesma forma. Para um agente conversacional, `Agent.from_checkpoint()` também restaura a conversa: o próximo `handle_turn` continua a partir do checkpoint, em um novo processo se necessário.
+
+    Para manter uma conversa alternativa separada da original, faça um fork: `SupportChat.fork(CheckpointConfig(restore_from=...), branch="alt")`. O fork recebe seu próprio id de sessão, e seus turnos são gravados na branch `alt`, encadeados ao checkpoint de onde ele partiu. Um flow restaurado com `from_checkpoint()` também encadeia seu próximo turno ao checkpoint restaurado.
   </Accordion>
 
   <Accordion title="Gravar um checkpoint manualmente" icon="code">

@@ -136,6 +136,43 @@ class TestConversationalFlowCheckpoint:
         assert _messages(fresh) == ["one", "reply#1", "two", "reply#1"]
         assert fresh.state.id == session_id
 
+    def test_turn_after_from_checkpoint_chains_onto_it(self, tmp_path: Path) -> None:
+        flow = _chat_flow(CheckpointConfig(location=str(tmp_path)))
+        flow.handle_turn("one")
+        after_one = _turn_checkpoints(tmp_path)[0]
+        flow.handle_turn("two")
+        written = {path for path, _ in _checkpoints(tmp_path)}
+
+        restored = type(flow).from_checkpoint(
+            CheckpointConfig(restore_from=str(after_one))
+        )
+        restored.handle_turn("two again")
+
+        new = [path for path, _ in _checkpoints(tmp_path) if path not in written]
+        assert new
+        assert new[0].stem.split("_p-", 1)[1] == after_one.stem.split("_p-", 1)[0]
+        assert _messages(restored)[:3] == ["one", "reply#1", "two again"]
+
+    def test_turns_after_fork_are_written_on_the_fork_branch(
+        self, tmp_path: Path
+    ) -> None:
+        flow = _chat_flow(CheckpointConfig(location=str(tmp_path)))
+        flow.handle_turn("one")
+        after_one = _turn_checkpoints(tmp_path)[0]
+
+        forked = type(flow).fork(
+            CheckpointConfig(restore_from=str(after_one)), branch="alt"
+        )
+        forked.handle_turn("other")
+        forked.handle_turn("and more")
+
+        on_alt = [path for path, _ in _checkpoints(tmp_path) if path.parent.name == "alt"]
+        parents = [path.stem.split("_p-", 1)[1] for path in on_alt]
+        ids = [path.stem.split("_p-", 1)[0] for path in on_alt]
+        assert len(_turn_checkpoints(tmp_path / "alt")) == 2
+        assert parents[0] == after_one.stem.split("_p-", 1)[0]
+        assert parents[1:] == ids[:-1]
+
     def test_restore_rejects_restore_from_state_id(self, tmp_path: Path) -> None:
         flow = _chat_flow(CheckpointConfig(location=str(tmp_path)))
         flow.handle_turn("one")

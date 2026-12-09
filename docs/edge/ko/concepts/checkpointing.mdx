@@ -346,6 +346,8 @@ result = crew.kickoff()
     </Tabs>
 
     `conversation_turn_completed` 체크포인트에서 복원하세요. 턴 도중에 생성된 체크포인트는 아직 응답이 없는 사용자 메시지로 끝날 수 있습니다. `stream_turn`도 같은 방식으로 `from_checkpoint`를 받습니다. 대화형 에이전트의 경우 `Agent.from_checkpoint()`는 대화도 복원합니다. 다음 `handle_turn`은 필요하면 새 프로세스에서도 체크포인트부터 이어집니다.
+
+    원래 대화와 분리된 대안 대화를 유지하려면 포크하세요: `SupportChat.fork(CheckpointConfig(restore_from=...), branch="alt")`. 포크는 자체 세션 ID를 가지며, 포크의 턴은 포크한 체크포인트에 이어서 `alt` 브랜치에 기록됩니다. `from_checkpoint()`로 복원한 flow도 마찬가지로 다음 턴을 복원된 체크포인트에 이어서 기록합니다.
   </Accordion>
 
   <Accordion title="수동으로 체크포인트 기록" icon="code">

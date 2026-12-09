@@ -693,6 +693,9 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 apply_execution_context(entity.execution_context)
             if isinstance(entity, cls):
                 entity._restore_from_checkpoint()
+                # A conversation's next turn chains onto the restored state,
+                # on the branch a fork gives it.
+                object.__setattr__(entity, "_last_turn_lineage", state)
                 return entity
             instance = (
                 cls.from_declaration(contents=definition)
@@ -715,6 +718,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             ]
             state.root[:] = kept
             crewai_event_bus.set_runtime_state(state)
+            object.__setattr__(instance, "_last_turn_lineage", state)
             return instance
         raise ValueError(f"No Flow found in checkpoint: {config.restore_from}")
 
