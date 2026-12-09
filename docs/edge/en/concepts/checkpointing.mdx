@@ -32,13 +32,15 @@ Restoring rebuilds that state and continues. Completed tasks are skipped, memory
 
 ### When checkpoints are written
 
-Checkpointing is event-driven. The runtime subscribes to events you select via `on_events` and writes a checkpoint each time one fires. The default `task_completed` produces one checkpoint per finished task — a sensible tradeoff between granularity and disk use. Higher-frequency events like `llm_call_completed` are available for fine-grained recovery but write far more files.
+Checkpointing is event-driven. The runtime subscribes to events you select via `on_events` and writes a checkpoint each time one fires. The default writes one checkpoint per finished crew task (`task_completed`), flow method (`method_execution_finished`) and conversation turn (`conversation_turn_completed`), a sensible tradeoff between granularity and disk use. Higher-frequency events like `llm_call_completed` are available for fine-grained recovery but write far more files.
+
+A checkpoint is written before the event's emitter moves on, so it holds the state as it was when the event fired. Writes for one run are serialized, so each checkpoint's parent is the one written just before it, even when tasks or flow methods run in parallel.
 
 ### Storage
 
 Two providers ship with CrewAI:
 
-- `JsonProvider` writes one file per checkpoint. Human-readable and easy to inspect.
+- `JsonProvider` writes one file per checkpoint. Human-readable and easy to inspect. Each file is written to a temporary name and then renamed, so a crash never leaves a truncated checkpoint behind.
 - `SqliteProvider` writes to a single SQLite database. Better for high-frequency checkpointing.
 
 Both prune oldest checkpoints when `max_checkpoints` is set.
@@ -62,6 +64,8 @@ These are not saved and do not run after a restore:
 - Lambdas, closures, bound methods such as `notifier.on_task_done`, `functools.partial` objects, and callable instances. CrewAI warns `A ... callback cannot be saved in a checkpoint` when you pass one to a `Task`, `Agent`, `Crew`, or tool; setting the attribute afterwards does not warn. A tool `cache_function` of this kind is restored as one that never caches.
 - Callable guardrails. CrewAI warns when it writes the checkpoint. String guardrails are saved.
 - `@before_kickoff` and `@after_kickoff` hooks on a `@CrewBase` class.
+
+A checkpoint records the crewAI version that wrote it. Restoring a checkpoint written by a newer crewAI release raises a `ValueError`, because an older release can silently drop state it does not know about. Upgrade crewAI to restore it. Checkpoints from older releases are migrated forward.
 
 To keep a callback that cannot be saved, restore with `Crew.from_checkpoint()` and assign it again before `kickoff()`:
 
@@ -272,6 +276,62 @@ This walkthrough takes ~5 minutes. You will run a two-task crew, kill it midway,
     </Tabs>
   </Accordion>
 
+  <Accordion title="Checkpoint and rewind a conversation" icon="comments">
+    Conversational flows and conversational agents checkpoint once per turn by default. Each checkpoint holds the conversation's messages and state at the end of the turn.
+
+    To rewind, pass the checkpoint to `handle_turn`. The conversation is reset to the checkpoint's state, and the message runs as a new turn on the same instance, under that instance's session id. Later turns are dropped from the conversation.
+
+    <Tabs>
+      <Tab title="Conversational Flow">
+        ```python
+        from crewai import CheckpointConfig
+        from crewai.flow import ConversationConfig, ConversationState, Flow
+
+
+        @ConversationConfig(llm="gpt-4o")
+        class SupportChat(Flow[ConversationState]):
+            conversational = True
+
+
+        chat = SupportChat(checkpoint=CheckpointConfig(location="./chat_cp"))
+        chat.handle_turn("My order has not arrived.")
+        chat.handle_turn("It was order 1234.")
+
+        # Rewind to the end of the first turn and answer differently.
+        chat.handle_turn(
+            "Actually, it was order 5678.",
+            from_checkpoint=CheckpointConfig(
+                restore_from="./chat_cp/main/<turn-one-checkpoint>.json"
+            ),
+        )
+        ```
+      </Tab>
+      <Tab title="Conversational Agent">
+        ```python
+        from crewai import Agent, CheckpointConfig
+
+        agent = Agent(
+            role="Support agent",
+            goal="Resolve customer issues",
+            backstory="Patient and precise",
+            conversational=True,
+            checkpoint=CheckpointConfig(location="./agent_chat_cp"),
+        )
+        agent.handle_turn("My order has not arrived.")
+
+        agent.handle_turn(
+            "Start over: my order arrived damaged.",
+            from_checkpoint=CheckpointConfig(
+                restore_from="./agent_chat_cp/main/<checkpoint>.json"
+            ),
+        )
+        ```
+      </Tab>
+    </Tabs>
+
+    Restore from a `conversation_turn_completed` checkpoint. A checkpoint taken mid-turn may end with a user message that has no reply yet. `stream_turn` accepts `from_checkpoint` the same way. `Agent.from_checkpoint()` restores the agent's configuration only, not its conversation; use `handle_turn` to rewind a conversation.
+  </Accordion>
+
   <Accordion title="Write a checkpoint manually" icon="code">
     Register a handler on any event and call `state.checkpoint()`.
 
@@ -372,12 +432,12 @@ This walkthrough takes ~5 minutes. You will run a two-task crew, kill it midway,
   Storage destination. A directory for `JsonProvider`, a database file path for `SqliteProvider`.
 </ParamField>
 
-<ParamField path="on_events" type='list[CheckpointEventType | Literal["*"]]' default='["task_completed"]'>
+<ParamField path="on_events" type='list[CheckpointEventType | Literal["*"]]' default='["task_completed", "method_execution_finished", "conversation_turn_completed"]'>
   Event types that trigger a checkpoint. `CheckpointEventType` is a `Literal` — your type checker will autocomplete and reject unsupported values. See [event types](#event-types) for the full list.
 </ParamField>
 
 <ParamField path="provider" type="BaseProvider" default="JsonProvider()">
-  Storage backend. Either `JsonProvider` or `SqliteProvider`.
+  Storage backend. Either `JsonProvider` or `SqliteProvider`. When restoring, a provider set explicitly on the config reads the checkpoint; otherwise the provider is detected from the file at `restore_from`.
 </ParamField>
 
 <ParamField path="max_checkpoints" type="int | None" default="None">
@@ -410,7 +470,7 @@ Accepted by `Crew`, `Flow`, and `Agent`.
 
 ### Event types
 
-`on_events` accepts any combination of `CheckpointEventType` values. The default `["task_completed"]` writes one checkpoint per finished task; `["*"]` matches every event.
+`on_events` accepts any combination of `CheckpointEventType` values. The default writes one checkpoint per finished task, flow method and conversation turn; `["*"]` matches every event except the per-token `llm_stream_chunk` and `llm_thinking_chunk`. Name those explicitly to checkpoint them.
 
 <Warning>
 `["*"]` and high-frequency events like `llm_call_completed` write many checkpoints and can degrade performance. Pair them with `max_checkpoints`.
@@ -422,6 +482,7 @@ Accepted by `Crew`, `Flow`, and `Agent`.
 - **Crew** — `crew_kickoff_started`, `crew_kickoff_completed`, `crew_kickoff_failed`, `crew_train_started`, `crew_train_completed`, `crew_train_failed`, `crew_test_started`, `crew_test_completed`, `crew_test_failed`, `crew_test_result`
 - **Agent** — `agent_execution_started`, `agent_execution_completed`, `agent_execution_error`, `lite_agent_execution_started`, `lite_agent_execution_completed`, `lite_agent_execution_error`, `agent_evaluation_started`, `agent_evaluation_completed`, `agent_evaluation_failed`
 - **Flow** — `flow_created`, `flow_started`, `flow_finished`, `flow_paused`, `method_execution_started`, `method_execution_finished`, `method_execution_failed`, `method_execution_paused`, `human_feedback_requested`, `human_feedback_received`, `flow_input_requested`, `flow_input_received`
+- **Conversation** — `conversation_turn_started`, `conversation_turn_completed`, `conversation_turn_failed`, `conversation_message_added`, `conversation_route_selected`
 - **LLM** — `llm_call_started`, `llm_call_completed`, `llm_call_failed`, `llm_stream_chunk`, `llm_thinking_chunk`
 - **LLM Guardrail** — `llm_guardrail_started`, `llm_guardrail_completed`, `llm_guardrail_failed`
 - **Tool** — `tool_usage_started`, `tool_usage_finished`, `tool_usage_error`, `tool_validate_input_error`, `tool_selection_error`, `tool_execution_error`
@@ -434,14 +495,14 @@ Accepted by `Crew`, `Flow`, and `Agent`.
 - **Logging** — `agent_logs_started`, `agent_logs_execution`
 - **A2A** — `a2a_delegation_started`, `a2a_delegation_completed`, `a2a_conversation_started`, `a2a_conversation_completed`, `a2a_message_sent`, `a2a_response_received`, `a2a_polling_started`, `a2a_polling_status`, `a2a_push_notification_registered`, `a2a_push_notification_received`, `a2a_push_notification_sent`, `a2a_push_notification_timeout`, `a2a_streaming_started`, `a2a_streaming_chunk`, `a2a_agent_card_fetched`, `a2a_authentication_failed`, `a2a_artifact_received`, `a2a_connection_error`, `a2a_server_task_started`, `a2a_server_task_completed`, `a2a_server_task_canceled`, `a2a_server_task_failed`, `a2a_parallel_delegation_started`, `a2a_parallel_delegation_completed`, `a2a_transport_negotiated`, `a2a_content_type_negotiated`, `a2a_context_created`, `a2a_context_expired`, `a2a_context_idle`, `a2a_context_completed`, `a2a_context_pruned`
 - **System signals** — `SIGTERM`, `SIGINT`, `SIGHUP`, `SIGTSTP`, `SIGCONT`
-- **Wildcard** — `"*"` matches every event.
+- **Wildcard** — `"*"` matches every event except `llm_stream_chunk` and `llm_thinking_chunk`.
 
 </Expandable>
 
 ### Storage providers
 
 <ParamField path="JsonProvider" type="provider">
-  One file per checkpoint, named `<timestamp>_<uuid>.json` inside `location`.
+  One file per checkpoint, named `<timestamp>_<uuid>.json` inside `location`. Written atomically.
 </ParamField>
 
 <ParamField path="SqliteProvider" type="provider">

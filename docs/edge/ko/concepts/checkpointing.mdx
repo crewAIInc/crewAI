@@ -32,13 +32,15 @@ mode: "wide"
 
 ### 체크포인트가 기록되는 시점
 
-체크포인팅은 이벤트 기반입니다. 런타임은 `on_events`로 선택한 이벤트를 구독하고, 이벤트가 발생할 때마다 체크포인트를 기록합니다. 기본값 `task_completed`는 완료된 태스크당 하나의 체크포인트를 생성합니다 — 세분화와 디스크 사용의 합리적인 균형입니다. `llm_call_completed`와 같은 고빈도 이벤트는 더 세밀한 복구를 위해 사용 가능하지만 훨씬 많은 파일을 기록합니다.
+체크포인팅은 이벤트 기반입니다. 런타임은 `on_events`로 선택한 이벤트를 구독하고, 이벤트가 발생할 때마다 체크포인트를 기록합니다. 기본값은 완료된 Crew 태스크(`task_completed`), Flow 메서드(`method_execution_finished`), 대화 턴(`conversation_turn_completed`)마다 하나의 체크포인트를 기록하며, 이는 세분화와 디스크 사용의 합리적인 균형입니다. `llm_call_completed`와 같은 고빈도 이벤트는 더 세밀한 복구를 위해 사용 가능하지만 훨씬 많은 파일을 기록합니다.
+
+체크포인트는 이벤트를 발생시킨 쪽이 다음 작업으로 넘어가기 전에 기록되므로, 이벤트가 발생한 시점의 상태를 그대로 담습니다. 하나의 실행에 대한 기록은 직렬화되므로, 태스크나 Flow 메서드가 병렬로 실행되더라도 각 체크포인트의 부모는 바로 직전에 기록된 체크포인트입니다.
 
 ### 스토리지
 
 CrewAI에는 두 가지 프로바이더가 포함되어 있습니다:
 
-- `JsonProvider`는 체크포인트당 하나의 파일을 기록합니다. 사람이 읽기 쉽고 검사하기 편리합니다.
+- `JsonProvider`는 체크포인트당 하나의 파일을 기록합니다. 사람이 읽기 쉽고 검사하기 편리합니다. 각 파일은 임시 이름으로 기록된 뒤 이름이 변경되므로, 크래시가 발생해도 잘린 체크포인트가 남지 않습니다.
 - `SqliteProvider`는 단일 SQLite 데이터베이스에 기록합니다. 고빈도 체크포인팅에 적합합니다.
 
 `max_checkpoints`가 설정되면 두 프로바이더 모두 가장 오래된 체크포인트를 자동으로 제거합니다.
@@ -62,6 +64,8 @@ CrewAI에는 두 가지 프로바이더가 포함되어 있습니다:
 - 람다, 클로저, `notifier.on_task_done` 같은 바운드 메서드, `functools.partial` 객체, 호출 가능한 인스턴스. 이런 콜백을 `Task`, `Agent`, `Crew` 또는 도구에 전달하면 CrewAI가 `A ... callback cannot be saved in a checkpoint` 경고를 표시합니다. 나중에 속성으로 설정하면 경고가 표시되지 않습니다. 이런 종류의 도구 `cache_function`은 아무것도 캐싱하지 않는 함수로 복원됩니다.
 - 호출 가능한 가드레일. CrewAI는 체크포인트를 기록할 때 경고합니다. 문자열 가드레일은 저장됩니다.
 - `@CrewBase` 클래스의 `@before_kickoff` 및 `@after_kickoff` 훅.
+
+체크포인트는 자신을 기록한 crewAI 버전을 저장합니다. 더 새로운 crewAI 릴리스가 기록한 체크포인트를 복원하면 `ValueError`가 발생합니다. 이전 릴리스는 알지 못하는 상태를 조용히 누락할 수 있기 때문입니다. 복원하려면 crewAI를 업그레이드하세요. 이전 릴리스의 체크포인트는 현재 버전으로 마이그레이션됩니다.
 
 저장할 수 없는 콜백을 유지하려면 `Crew.from_checkpoint()`로 복원한 뒤 `kickoff()` 전에 다시 지정하세요:
 
@@ -272,6 +276,62 @@ result = crew.kickoff()
     </Tabs>
   </Accordion>
 
+  <Accordion title="대화 체크포인트 및 되감기" icon="comments">
+    대화형 Flow와 대화형 에이전트는 기본적으로 턴마다 한 번 체크포인트를 기록합니다. 각 체크포인트는 턴이 끝난 시점의 대화 메시지와 상태를 담습니다.
+
+    되감으려면 체크포인트를 `handle_turn`에 전달하세요. 대화가 체크포인트의 상태로 재설정되고, 메시지는 같은 인스턴스에서 해당 인스턴스의 세션 ID로 새 턴으로 실행됩니다. 이후의 턴은 대화에서 제거됩니다.
+
+    <Tabs>
+      <Tab title="Conversational Flow">
+        ```python
+        from crewai import CheckpointConfig
+        from crewai.flow import ConversationConfig, ConversationState, Flow
+
+
+        @ConversationConfig(llm="gpt-4o")
+        class SupportChat(Flow[ConversationState]):
+            conversational = True
+
+
+        chat = SupportChat(checkpoint=CheckpointConfig(location="./chat_cp"))
+        chat.handle_turn("My order has not arrived.")
+        chat.handle_turn("It was order 1234.")
+
+        # Rewind to the end of the first turn and answer differently.
+        chat.handle_turn(
+            "Actually, it was order 5678.",
+            from_checkpoint=CheckpointConfig(
+                restore_from="./chat_cp/main/<turn-one-checkpoint>.json"
+            ),
+        )
+        ```
+      </Tab>
+      <Tab title="Conversational Agent">
+        ```python
+        from crewai import Agent, CheckpointConfig
+
+        agent = Agent(
+            role="Support agent",
+            goal="Resolve customer issues",
+            backstory="Patient and precise",
+            conversational=True,
+            checkpoint=CheckpointConfig(location="./agent_chat_cp"),
+        )
+        agent.handle_turn("My order has not arrived.")
+
+        agent.handle_turn(
+            "Start over: my order arrived damaged.",
+            from_checkpoint=CheckpointConfig(
+                restore_from="./agent_chat_cp/main/<checkpoint>.json"
+            ),
+        )
+        ```
+      </Tab>
+    </Tabs>
+
+    `conversation_turn_completed` 체크포인트에서 복원하세요. 턴 도중에 생성된 체크포인트는 아직 응답이 없는 사용자 메시지로 끝날 수 있습니다. `stream_turn`도 같은 방식으로 `from_checkpoint`를 받습니다. `Agent.from_checkpoint()`는 에이전트의 구성만 복원하며 대화는 복원하지 않습니다. 대화를 되감으려면 `handle_turn`을 사용하세요.
+  </Accordion>
+
   <Accordion title="수동으로 체크포인트 기록" icon="code">
     모든 이벤트에 핸들러를 등록하고 `state.checkpoint()`를 호출합니다.
 
@@ -372,12 +432,12 @@ result = crew.kickoff()
   스토리지 대상. `JsonProvider`는 디렉토리, `SqliteProvider`는 데이터베이스 파일 경로.
 </ParamField>
 
-<ParamField path="on_events" type='list[CheckpointEventType | Literal["*"]]' default='["task_completed"]'>
+<ParamField path="on_events" type='list[CheckpointEventType | Literal["*"]]' default='["task_completed", "method_execution_finished", "conversation_turn_completed"]'>
   체크포인트를 트리거하는 이벤트 타입. `CheckpointEventType`은 `Literal`이므로 타입 체커가 자동 완성하고 지원되지 않는 값을 거부합니다. 전체 목록은 [이벤트 타입](#이벤트-타입) 참조.
 </ParamField>
 
 <ParamField path="provider" type="BaseProvider" default="JsonProvider()">
-  스토리지 백엔드. `JsonProvider` 또는 `SqliteProvider`.
+  스토리지 백엔드. `JsonProvider` 또는 `SqliteProvider`. 복원할 때는 구성에 명시적으로 설정된 프로바이더가 체크포인트를 읽고, 그렇지 않으면 `restore_from`의 파일에서 프로바이더를 감지합니다.
 </ParamField>
 
 <ParamField path="max_checkpoints" type="int | None" default="None">
@@ -410,7 +470,7 @@ result = crew.kickoff()
 
 ### 이벤트 타입
 
-`on_events`는 `CheckpointEventType` 값의 임의 조합을 받습니다. 기본값 `["task_completed"]`는 완료된 태스크당 하나의 체크포인트를 기록하며, `["*"]`는 모든 이벤트와 일치합니다.
+`on_events`는 `CheckpointEventType` 값의 임의 조합을 받습니다. 기본값은 완료된 태스크, Flow 메서드, 대화 턴마다 하나의 체크포인트를 기록하며, `["*"]`는 토큰 단위로 발생하는 `llm_stream_chunk`와 `llm_thinking_chunk`를 제외한 모든 이벤트와 일치합니다. 이 두 이벤트에서 체크포인트를 기록하려면 명시적으로 지정하세요.
 
 <Warning>
 `["*"]` 및 `llm_call_completed`와 같은 고빈도 이벤트는 많은 체크포인트를 기록하고 성능을 저하시킬 수 있습니다. `max_checkpoints`와 함께 사용하세요.
@@ -422,6 +482,7 @@ result = crew.kickoff()
 - **Crew** — `crew_kickoff_started`, `crew_kickoff_completed`, `crew_kickoff_failed`, `crew_train_started`, `crew_train_completed`, `crew_train_failed`, `crew_test_started`, `crew_test_completed`, `crew_test_failed`, `crew_test_result`
 - **Agent** — `agent_execution_started`, `agent_execution_completed`, `agent_execution_error`, `lite_agent_execution_started`, `lite_agent_execution_completed`, `lite_agent_execution_error`, `agent_evaluation_started`, `agent_evaluation_completed`, `agent_evaluation_failed`
 - **Flow** — `flow_created`, `flow_started`, `flow_finished`, `flow_paused`, `method_execution_started`, `method_execution_finished`, `method_execution_failed`, `method_execution_paused`, `human_feedback_requested`, `human_feedback_received`, `flow_input_requested`, `flow_input_received`
+- **Conversation** — `conversation_turn_started`, `conversation_turn_completed`, `conversation_turn_failed`, `conversation_message_added`, `conversation_route_selected`
 - **LLM** — `llm_call_started`, `llm_call_completed`, `llm_call_failed`, `llm_stream_chunk`, `llm_thinking_chunk`
 - **LLM Guardrail** — `llm_guardrail_started`, `llm_guardrail_completed`, `llm_guardrail_failed`
 - **Tool** — `tool_usage_started`, `tool_usage_finished`, `tool_usage_error`, `tool_validate_input_error`, `tool_selection_error`, `tool_execution_error`
@@ -434,14 +495,14 @@ result = crew.kickoff()
 - **Logging** — `agent_logs_started`, `agent_logs_execution`
 - **A2A** — `a2a_delegation_started`, `a2a_delegation_completed`, `a2a_conversation_started`, `a2a_conversation_completed`, `a2a_message_sent`, `a2a_response_received`, `a2a_polling_started`, `a2a_polling_status`, `a2a_push_notification_registered`, `a2a_push_notification_received`, `a2a_push_notification_sent`, `a2a_push_notification_timeout`, `a2a_streaming_started`, `a2a_streaming_chunk`, `a2a_agent_card_fetched`, `a2a_authentication_failed`, `a2a_artifact_received`, `a2a_connection_error`, `a2a_server_task_started`, `a2a_server_task_completed`, `a2a_server_task_canceled`, `a2a_server_task_failed`, `a2a_parallel_delegation_started`, `a2a_parallel_delegation_completed`, `a2a_transport_negotiated`, `a2a_content_type_negotiated`, `a2a_context_created`, `a2a_context_expired`, `a2a_context_idle`, `a2a_context_completed`, `a2a_context_pruned`
 - **시스템 시그널** — `SIGTERM`, `SIGINT`, `SIGHUP`, `SIGTSTP`, `SIGCONT`
-- **와일드카드** — `"*"`는 모든 이벤트와 일치합니다.
+- **와일드카드** — `"*"`는 `llm_stream_chunk`와 `llm_thinking_chunk`를 제외한 모든 이벤트와 일치합니다.
 
 </Expandable>
 
 ### 스토리지 프로바이더
 
 <ParamField path="JsonProvider" type="provider">
-  체크포인트당 하나의 파일, `location` 내부에 `<timestamp>_<uuid>.json` 형식으로 명명.
+  체크포인트당 하나의 파일, `location` 내부에 `<timestamp>_<uuid>.json` 형식으로 명명. 원자적으로 기록됩니다.
 </ParamField>
 
 <ParamField path="SqliteProvider" type="provider">

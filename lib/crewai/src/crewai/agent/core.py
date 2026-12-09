@@ -2060,13 +2060,23 @@ class Agent(BaseAgent):
             if self._conversation_flow is None:
                 from crewai.agent.conversation import agent_flow
 
-                self._conversation_flow = agent_flow(
+                flow_cls = agent_flow(
                     lambda: self,
                     name=self.role,
                     state=self.state,
                     external_editable_state=self.external_editable_state,
                     approvals=bool(self.tools_requiring_approval),
-                )()
+                )
+
+                def _build() -> Flow[Any]:
+                    # The Flow registers itself in the current runtime state
+                    # when created. Each turn runs in its own state, so keep
+                    # it out of the caller's, where a later unrelated kickoff
+                    # would checkpoint it.
+                    crewai_event_bus.reset_runtime_state()
+                    return flow_cls(checkpoint=self.checkpoint)
+
+                self._conversation_flow = contextvars.copy_context().run(_build)
         return cast("Flow[Any]", self._conversation_flow)
 
     def handle_turn(self, message: str, **kwargs: Any) -> Any:

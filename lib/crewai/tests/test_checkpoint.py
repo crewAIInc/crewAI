@@ -20,7 +20,7 @@ from crewai.agent.core import Agent
 from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.crew import Crew
 from crewai.llms.base_llm import BaseLLM
-from crewai.flow.flow import _INITIAL_STATE_CLASS_MARKER, Flow, start
+from crewai.flow.flow import _INITIAL_STATE_CLASS_MARKER, Flow, listen, start
 from crewai.state.checkpoint_config import CheckpointConfig
 from crewai.state.checkpoint_listener import (
     _find_checkpoint,
@@ -194,7 +194,11 @@ class TestCheckpointConfig:
     def test_defaults(self) -> None:
         cfg = CheckpointConfig()
         assert cfg.location == "./.checkpoints"
-        assert cfg.on_events == ["task_completed"]
+        assert cfg.on_events == [
+            "task_completed",
+            "method_execution_finished",
+            "conversation_turn_completed",
+        ]
         assert cfg.max_checkpoints is None
         assert not cfg.trigger_all
 
@@ -820,7 +824,7 @@ class TestCheckpointReusedExecutor:
                 tasks=[task1, task2],
                 verbose=False,
                 checkpoint=CheckpointConfig(
-                    provider=JsonProvider(location=d),
+                    location=d,
                     on_events=["task_started", "task_completed"],
                 ),
             )
@@ -1092,3 +1096,161 @@ class TestCallbacksAcrossRestore:
         )
         assert len(restored.kickoff().tasks_output) == 2
 
+
+
+def _lineage_order(directory: Path) -> list[dict[str, Any]]:
+    """Return the checkpoints in a JSON branch dir, walked root to leaf.
+
+    Fails if the files do not form a single chain.
+    """
+    by_parent: dict[str, list[Path]] = {}
+    for path in (directory / "main").glob("*.json"):
+        by_parent.setdefault(path.stem.split("_p-", 1)[1], []).append(path)
+    assert all(len(children) == 1 for children in by_parent.values()), by_parent
+
+    chain: list[dict[str, Any]] = []
+    parent = "none"
+    while parent in by_parent:
+        path = by_parent[parent][0]
+        chain.append(json.loads(path.read_text()))
+        parent = JsonProvider().extract_id(str(path))
+    assert len(chain) == sum(len(c) for c in by_parent.values())
+    return chain
+
+
+class _CountingState(BaseModel):
+    id: str = "counting"
+    counter: int = 0
+
+
+class _CountingFlow(Flow[_CountingState]):
+    @start()
+    def first(self) -> None:
+        self.state.counter = 1
+
+    @listen(first)
+    def second(self) -> None:
+        self.state.counter += 1
+
+    @listen(second)
+    def third(self) -> None:
+        self.state.counter += 1
+
+
+@pytest.fixture
+def _fresh_runtime_state() -> None:
+    """Drop any runtime state an earlier test left in this context."""
+    from crewai.events.event_bus import crewai_event_bus
+
+    crewai_event_bus.reset_runtime_state()
+
+
+@pytest.mark.usefixtures("_fresh_runtime_state")
+class TestCheckpointConsistency:
+    def test_each_checkpoint_captures_state_when_its_event_fired(
+        self, tmp_path: Path
+    ) -> None:
+        flow = _CountingFlow(
+            checkpoint=CheckpointConfig(
+                location=str(tmp_path), on_events=["method_execution_finished"]
+            )
+        )
+        flow.kickoff()
+
+        chain = _lineage_order(tmp_path)
+        counters = [cp["entities"][0]["checkpoint_state"]["counter"] for cp in chain]
+        assert sorted(counters) == [1, 2, 3]
+        assert counters == sorted(counters)
+
+    def test_wildcard_checkpoints_form_one_lineage(self, tmp_path: Path) -> None:
+        flow = _CountingFlow(
+            checkpoint=CheckpointConfig(location=str(tmp_path), on_events=["*"])
+        )
+        flow.kickoff()
+
+        assert len(_lineage_order(tmp_path)) > 3
+
+    def test_default_config_checkpoints_flow_methods(self, tmp_path: Path) -> None:
+        flow = _CountingFlow(checkpoint=CheckpointConfig(location=str(tmp_path)))
+        flow.kickoff()
+
+        assert len(_lineage_order(tmp_path)) == 3
+
+    def test_wildcard_skips_stream_chunks_unless_named(self, tmp_path: Path) -> None:
+        from crewai.state.checkpoint_listener import _should_checkpoint
+
+        chunk = MagicMock(type="llm_stream_chunk")
+        wildcard = _CountingFlow(
+            checkpoint=CheckpointConfig(location=str(tmp_path), on_events=["*"])
+        )
+        named = _CountingFlow(
+            checkpoint=CheckpointConfig(
+                location=str(tmp_path), on_events=["*", "llm_stream_chunk"]
+            )
+        )
+
+        assert _should_checkpoint(wildcard, chunk) is None
+        assert _should_checkpoint(named, chunk) is named.checkpoint
+
+
+class TestJsonProviderAtomicWrite:
+    def test_failed_write_leaves_no_checkpoint_file(self, tmp_path: Path) -> None:
+        with patch(
+            "crewai.state.provider.json_provider.os.replace",
+            side_effect=OSError("disk full"),
+        ):
+            with pytest.raises(OSError, match="disk full"):
+                JsonProvider().checkpoint("{}", str(tmp_path))
+
+        assert list(tmp_path.rglob("*")) == [tmp_path / "main"]
+
+    def test_successful_write_leaves_only_the_checkpoint(self, tmp_path: Path) -> None:
+        location = JsonProvider().checkpoint('{"a": 1}', str(tmp_path))
+
+        assert [p.name for p in (tmp_path / "main").iterdir()] == [
+            Path(location).name
+        ]
+        assert json.loads(Path(location).read_text()) == {"a": 1}
+
+    @pytest.mark.asyncio
+    async def test_async_write_leaves_only_the_checkpoint(self, tmp_path: Path) -> None:
+        location = await JsonProvider().acheckpoint('{"a": 1}', str(tmp_path))
+
+        assert [p.name for p in (tmp_path / "main").iterdir()] == [
+            Path(location).name
+        ]
+
+
+@pytest.mark.usefixtures("_fresh_runtime_state")
+class TestRestoreSafety:
+    def _write_flow_checkpoint(self, tmp_path: Path) -> Path:
+        flow = _CountingFlow(checkpoint=CheckpointConfig(location=str(tmp_path)))
+        flow.kickoff()
+        return Path(_latest_checkpoint(tmp_path))
+
+    def test_rejects_checkpoint_from_newer_crewai(self, tmp_path: Path) -> None:
+        path = self._write_flow_checkpoint(tmp_path)
+        data = json.loads(path.read_text())
+        data["crewai_version"] = "999.0.0"
+        path.write_text(json.dumps(data))
+
+        with pytest.raises(ValueError, match="newer than the installed"):
+            RuntimeState.from_checkpoint(CheckpointConfig(restore_from=str(path)))
+
+    def test_restore_reads_through_an_explicit_provider(self, tmp_path: Path) -> None:
+        path = self._write_flow_checkpoint(tmp_path)
+        blobs = {"mem://cp-1": path.read_text()}
+
+        class MemoryProvider(JsonProvider):
+            def from_checkpoint(self, location: str) -> str:
+                return blobs[location]
+
+        state = RuntimeState.from_checkpoint(
+            CheckpointConfig(restore_from="mem://cp-1", provider=MemoryProvider())
+        )
+
+        assert state.root[0].checkpoint_state["counter"] == 3
+
+
+def _latest_checkpoint(directory: Path) -> str:
+    return str(max((directory / "main").glob("*.json"), key=os.path.getmtime))

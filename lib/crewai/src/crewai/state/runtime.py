@@ -9,7 +9,9 @@ via ``RuntimeState.model_rebuild()``.
 
 from __future__ import annotations
 
+import contextvars
 import logging
+import threading
 import time
 from typing import TYPE_CHECKING, Any
 import uuid
@@ -25,7 +27,7 @@ from pydantic import (
 )
 
 from crewai.context import capture_execution_context
-from crewai.events.event_bus import crewai_event_bus
+from crewai.events.event_bus import _replaying, crewai_event_bus
 from crewai.events.types.checkpoint_events import (
     CheckpointCompletedEvent,
     CheckpointFailedEvent,
@@ -104,10 +106,20 @@ def _migrate(data: dict[str, Any]) -> dict[str, Any]:
 
     Returns:
         The migrated checkpoint dict.
+
+    Raises:
+        ValueError: If the checkpoint was written by a newer crewAI release.
     """
     raw = data.get("crewai_version")
     current = Version(get_crewai_version())
     stored = Version(raw) if isinstance(raw, str) and raw else Version("0.0.0")
+
+    if stored.release > current.release:
+        raise ValueError(
+            f"Checkpoint was written by crewAI {stored}, newer than the "
+            f"installed {current}. Upgrade crewAI to restore it; an older "
+            "version can silently drop state it does not know about."
+        )
 
     if raw is None:
         logger.warning("Checkpoint has no crewai_version — treating as 0.0.0")
@@ -187,6 +199,16 @@ class RuntimeState(RootModel):  # type: ignore[type-arg]
     _checkpoint_id: str | None = PrivateAttr(default=None)
     _parent_id: str | None = PrivateAttr(default=None)
     _branch: str = PrivateAttr(default="main")
+    _write_lock: threading.RLock = PrivateAttr(default_factory=threading.RLock)
+
+    @property
+    def write_lock(self) -> threading.RLock:
+        """Lock held while a checkpoint is serialized and written.
+
+        Holding it keeps lineage linear: each write reads the parent id the
+        previous write set.
+        """
+        return self._write_lock
 
     @property
     def event_record(self) -> EventRecord:
@@ -231,6 +253,17 @@ class RuntimeState(RootModel):  # type: ignore[type-arg]
         """
         self._checkpoint_id = provider.extract_id(location)
         self._parent_id = self._checkpoint_id
+
+    def continue_lineage_from(self, other: RuntimeState) -> None:
+        """Chain this state's next checkpoint onto *other*'s last one.
+
+        Args:
+            other: A restored state whose checkpoint the next write should
+                name as its parent, on the same branch.
+        """
+        self._checkpoint_id = other._checkpoint_id
+        self._parent_id = other._parent_id
+        self._branch = other._branch
 
     def _begin_checkpoint(self, location: str) -> tuple[str, str | None, str, float]:
         """Emit the start event and return the invariant context for a checkpoint."""
@@ -405,8 +438,6 @@ class RuntimeState(RootModel):  # type: ignore[type-arg]
         Returns:
             A restored RuntimeState.
         """
-        from crewai.state.provider.utils import detect_provider
-
         if config.restore_from is None:
             raise ValueError("CheckpointConfig.restore_from must be set")
         location = str(config.restore_from)
@@ -415,7 +446,7 @@ class RuntimeState(RootModel):  # type: ignore[type-arg]
         start: float = time.perf_counter()
         provider_name: str | None = None
         try:
-            provider = detect_provider(location)
+            provider = _restore_provider(config, location)
             provider_name = type(provider).__name__
             raw = provider.from_checkpoint(location)
             state = cls.model_validate_json(raw, **kwargs)
@@ -460,8 +491,6 @@ class RuntimeState(RootModel):  # type: ignore[type-arg]
         Returns:
             A restored RuntimeState.
         """
-        from crewai.state.provider.utils import detect_provider
-
         if config.restore_from is None:
             raise ValueError("CheckpointConfig.restore_from must be set")
         location = str(config.restore_from)
@@ -470,7 +499,7 @@ class RuntimeState(RootModel):  # type: ignore[type-arg]
         start: float = time.perf_counter()
         provider_name: str | None = None
         try:
-            provider = detect_provider(location)
+            provider = _restore_provider(config, location)
             provider_name = type(provider).__name__
             raw = await provider.afrom_checkpoint(location)
             state = cls.model_validate_json(raw, **kwargs)
@@ -501,6 +530,50 @@ class RuntimeState(RootModel):  # type: ignore[type-arg]
             ),
         )
         return state
+
+
+def _restore_provider(config: CheckpointConfig, location: str) -> BaseProvider:
+    """Pick the provider that reads *location*.
+
+    A provider set explicitly on *config* wins, so backends other than the
+    filesystem (a key-value store, for example) can restore. Otherwise the
+    provider is detected from the file.
+
+    Args:
+        config: The restore configuration.
+        location: The checkpoint location being restored.
+
+    Returns:
+        The provider to read the checkpoint with.
+    """
+    from crewai.state.provider.utils import detect_provider
+
+    if "provider" in config.model_fields_set:
+        return config.provider
+    return detect_provider(location)
+
+
+def load_checkpoint_isolated(config: CheckpointConfig) -> RuntimeState:
+    """Read a checkpoint without touching the caller's runtime state.
+
+    Rebuilding the checkpoint's entities emits events (a Flow emits
+    ``flow_created``). Running the load in a copied context, with no runtime
+    state and replay mode on, keeps those entities out of the caller's
+    ``RuntimeState`` and stops them from writing checkpoints of their own.
+
+    Args:
+        config: Checkpoint configuration with ``restore_from`` set.
+
+    Returns:
+        The restored RuntimeState.
+    """
+
+    def _load() -> RuntimeState:
+        crewai_event_bus.reset_runtime_state()
+        _replaying.set(True)
+        return RuntimeState.from_checkpoint(config, context={"from_checkpoint": True})
+
+    return contextvars.copy_context().run(_load)
 
 
 def _prepare_entities(root: list[Entity]) -> None:

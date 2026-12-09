@@ -32,13 +32,15 @@ mode: "wide"
 
 ### متى تكتب نقاط الحفظ
 
-الـ Checkpointing مدفوع بالأحداث. يشترك وقت التشغيل في الأحداث التي تحددها عبر `on_events` ويكتب نقطة حفظ عند إطلاق أحدها. الافتراضي `task_completed` ينتج نقطة حفظ لكل مهمة منتهية — توازن معقول بين الدقة واستخدام القرص. الأحداث عالية التردد مثل `llm_call_completed` متاحة للاستعادة الدقيقة لكنها تكتب ملفات أكثر بكثير.
+الـ Checkpointing مدفوع بالأحداث. يشترك وقت التشغيل في الأحداث التي تحددها عبر `on_events` ويكتب نقطة حفظ عند إطلاق أحدها. يكتب الافتراضي نقطة حفظ واحدة لكل مهمة Crew منتهية (`task_completed`)، ودالة Flow منتهية (`method_execution_finished`)، ودور محادثة منتهٍ (`conversation_turn_completed`)، وهو توازن معقول بين الدقة واستخدام القرص. الأحداث عالية التردد مثل `llm_call_completed` متاحة للاستعادة الدقيقة لكنها تكتب ملفات أكثر بكثير.
+
+تُكتب نقطة الحفظ قبل أن يتابع مُطلِق الحدث عمله، لذا فهي تحمل الحالة كما كانت لحظة إطلاق الحدث. تُنفَّذ عمليات الكتابة الخاصة بتشغيل واحد بشكل متسلسل، لذا يكون أصل كل نقطة حفظ هو النقطة المكتوبة قبلها مباشرة، حتى عند تشغيل المهام أو دوال Flow بالتوازي.
 
 ### التخزين
 
 يتضمن CrewAI مزودين:
 
-- `JsonProvider` يكتب ملفا لكل نقطة حفظ. قابل للقراءة وسهل التفقد.
+- `JsonProvider` يكتب ملفا لكل نقطة حفظ. قابل للقراءة وسهل التفقد. يُكتب كل ملف باسم مؤقت ثم يُعاد تسميته، لذا لا يترك أي تعطل نقطة حفظ مبتورة.
 - `SqliteProvider` يكتب إلى قاعدة بيانات SQLite واحدة. أفضل لنقاط الحفظ عالية التردد.
 
 كلاهما يحذف أقدم نقاط الحفظ عند تحديد `max_checkpoints`.
@@ -62,6 +64,8 @@ mode: "wide"
 - دوال lambda، والـ closures، والدوال المرتبطة مثل `notifier.on_task_done`، وكائنات `functools.partial`، والكائنات القابلة للاستدعاء. يعرض CrewAI التحذير `A ... callback cannot be saved in a checkpoint` عند تمرير أي منها إلى `Task` أو `Agent` أو `Crew` أو أداة؛ أما تعيين الخاصية لاحقا فلا يعرض تحذيرا. تُستعاد دالة `cache_function` لأداة من هذا النوع كدالة لا تخزن أي نتيجة مؤقتا.
 - الـ guardrails القابلة للاستدعاء. يعرض CrewAI تحذيرا عند كتابة نقطة الحفظ. تحفظ الـ guardrails النصية.
 - خطافات `@before_kickoff` و`@after_kickoff` في فئة `@CrewBase`.
+
+تسجل نقطة الحفظ إصدار crewAI الذي كتبها. تؤدي استعادة نقطة حفظ كتبها إصدار أحدث من crewAI إلى `ValueError`، لأن الإصدار الأقدم قد يتجاهل بصمت حالة لا يعرفها. حدّث crewAI لاستعادتها. تُرحَّل نقاط الحفظ القادمة من إصدارات أقدم إلى الإصدار الحالي.
 
 للاحتفاظ بدالة استدعاء لا يمكن حفظها، استعد باستخدام `Crew.from_checkpoint()` وعيّنها مجددا قبل `kickoff()`:
 
@@ -272,6 +276,62 @@ result = crew.kickoff()
     </Tabs>
   </Accordion>
 
+  <Accordion title="إنشاء نقاط حفظ لمحادثة وإرجاعها" icon="comments">
+    تنشئ الـ Flows المحادثية والوكلاء المحادثيون نقطة حفظ واحدة لكل دور افتراضيا. تحمل كل نقطة حفظ رسائل المحادثة وحالتها في نهاية الدور.
+
+    للإرجاع، مرر نقطة الحفظ إلى `handle_turn`. تُعاد المحادثة إلى حالة نقطة الحفظ، وتُنفَّذ الرسالة كدور جديد على النسخة نفسها، تحت معرّف الجلسة الخاص بتلك النسخة. تُحذف الأدوار اللاحقة من المحادثة.
+
+    <Tabs>
+      <Tab title="Conversational Flow">
+        ```python
+        from crewai import CheckpointConfig
+        from crewai.flow import ConversationConfig, ConversationState, Flow
+
+
+        @ConversationConfig(llm="gpt-4o")
+        class SupportChat(Flow[ConversationState]):
+            conversational = True
+
+
+        chat = SupportChat(checkpoint=CheckpointConfig(location="./chat_cp"))
+        chat.handle_turn("My order has not arrived.")
+        chat.handle_turn("It was order 1234.")
+
+        # Rewind to the end of the first turn and answer differently.
+        chat.handle_turn(
+            "Actually, it was order 5678.",
+            from_checkpoint=CheckpointConfig(
+                restore_from="./chat_cp/main/<turn-one-checkpoint>.json"
+            ),
+        )
+        ```
+      </Tab>
+      <Tab title="Conversational Agent">
+        ```python
+        from crewai import Agent, CheckpointConfig
+
+        agent = Agent(
+            role="Support agent",
+            goal="Resolve customer issues",
+            backstory="Patient and precise",
+            conversational=True,
+            checkpoint=CheckpointConfig(location="./agent_chat_cp"),
+        )
+        agent.handle_turn("My order has not arrived.")
+
+        agent.handle_turn(
+            "Start over: my order arrived damaged.",
+            from_checkpoint=CheckpointConfig(
+                restore_from="./agent_chat_cp/main/<checkpoint>.json"
+            ),
+        )
+        ```
+      </Tab>
+    </Tabs>
+
+    استعد من نقطة حفظ `conversation_turn_completed`. قد تنتهي نقطة حفظ أُخذت في منتصف دور برسالة مستخدم لم يُرد عليها بعد. يقبل `stream_turn` الوسيط `from_checkpoint` بالطريقة نفسها. يستعيد `Agent.from_checkpoint()` إعدادات الوكيل فقط، وليس محادثته؛ استخدم `handle_turn` لإرجاع محادثة.
+  </Accordion>
+
   <Accordion title="كتابة نقطة حفظ يدويا" icon="code">
     سجل معالجا على أي حدث واستدع `state.checkpoint()`.
 
@@ -372,12 +432,12 @@ result = crew.kickoff()
   وجهة التخزين. مجلد لـ `JsonProvider`، مسار ملف قاعدة بيانات لـ `SqliteProvider`.
 </ParamField>
 
-<ParamField path="on_events" type='list[CheckpointEventType | Literal["*"]]' default='["task_completed"]'>
+<ParamField path="on_events" type='list[CheckpointEventType | Literal["*"]]' default='["task_completed", "method_execution_finished", "conversation_turn_completed"]'>
   أنواع الأحداث التي تطلق نقطة حفظ. `CheckpointEventType` هو `Literal` — مدقق الأنواع يكمل تلقائيا ويرفض القيم غير المدعومة. راجع [أنواع الأحداث](#أنواع-الأحداث) للقائمة الكاملة.
 </ParamField>
 
 <ParamField path="provider" type="BaseProvider" default="JsonProvider()">
-  واجهة التخزين. `JsonProvider` أو `SqliteProvider`.
+  واجهة التخزين. `JsonProvider` أو `SqliteProvider`. عند الاستعادة، يقرأ المزود المحدد صراحة في الإعدادات نقطة الحفظ؛ وإلا يُكتشف المزود من الملف الموجود في `restore_from`.
 </ParamField>
 
 <ParamField path="max_checkpoints" type="int | None" default="None">
@@ -410,7 +470,7 @@ result = crew.kickoff()
 
 ### أنواع الأحداث
 
-يقبل `on_events` أي مجموعة من قيم `CheckpointEventType`. الافتراضي `["task_completed"]` يكتب نقطة حفظ لكل مهمة منتهية، و`["*"]` يطابق جميع الأحداث.
+يقبل `on_events` أي مجموعة من قيم `CheckpointEventType`. يكتب الافتراضي نقطة حفظ لكل مهمة منتهية ودالة Flow منتهية ودور محادثة منتهٍ، و`["*"]` يطابق جميع الأحداث باستثناء الحدثين `llm_stream_chunk` و`llm_thinking_chunk` اللذين يُطلقان لكل token. اذكرهما صراحة لإنشاء نقاط حفظ عندهما.
 
 <Warning>
 `["*"]` والأحداث عالية التردد مثل `llm_call_completed` تكتب نقاط حفظ كثيرة وقد تضر بالاداء. استخدمها مع `max_checkpoints`.
@@ -422,6 +482,7 @@ result = crew.kickoff()
 - **Crew** — `crew_kickoff_started`, `crew_kickoff_completed`, `crew_kickoff_failed`, `crew_train_started`, `crew_train_completed`, `crew_train_failed`, `crew_test_started`, `crew_test_completed`, `crew_test_failed`, `crew_test_result`
 - **Agent** — `agent_execution_started`, `agent_execution_completed`, `agent_execution_error`, `lite_agent_execution_started`, `lite_agent_execution_completed`, `lite_agent_execution_error`, `agent_evaluation_started`, `agent_evaluation_completed`, `agent_evaluation_failed`
 - **Flow** — `flow_created`, `flow_started`, `flow_finished`, `flow_paused`, `method_execution_started`, `method_execution_finished`, `method_execution_failed`, `method_execution_paused`, `human_feedback_requested`, `human_feedback_received`, `flow_input_requested`, `flow_input_received`
+- **Conversation** — `conversation_turn_started`, `conversation_turn_completed`, `conversation_turn_failed`, `conversation_message_added`, `conversation_route_selected`
 - **LLM** — `llm_call_started`, `llm_call_completed`, `llm_call_failed`, `llm_stream_chunk`, `llm_thinking_chunk`
 - **LLM Guardrail** — `llm_guardrail_started`, `llm_guardrail_completed`, `llm_guardrail_failed`
 - **Tool** — `tool_usage_started`, `tool_usage_finished`, `tool_usage_error`, `tool_validate_input_error`, `tool_selection_error`, `tool_execution_error`
@@ -434,14 +495,14 @@ result = crew.kickoff()
 - **Logging** — `agent_logs_started`, `agent_logs_execution`
 - **A2A** — `a2a_delegation_started`, `a2a_delegation_completed`, `a2a_conversation_started`, `a2a_conversation_completed`, `a2a_message_sent`, `a2a_response_received`, `a2a_polling_started`, `a2a_polling_status`, `a2a_push_notification_registered`, `a2a_push_notification_received`, `a2a_push_notification_sent`, `a2a_push_notification_timeout`, `a2a_streaming_started`, `a2a_streaming_chunk`, `a2a_agent_card_fetched`, `a2a_authentication_failed`, `a2a_artifact_received`, `a2a_connection_error`, `a2a_server_task_started`, `a2a_server_task_completed`, `a2a_server_task_canceled`, `a2a_server_task_failed`, `a2a_parallel_delegation_started`, `a2a_parallel_delegation_completed`, `a2a_transport_negotiated`, `a2a_content_type_negotiated`, `a2a_context_created`, `a2a_context_expired`, `a2a_context_idle`, `a2a_context_completed`, `a2a_context_pruned`
 - **إشارات النظام** — `SIGTERM`, `SIGINT`, `SIGHUP`, `SIGTSTP`, `SIGCONT`
-- **حرف بدل** — `"*"` يطابق جميع الأحداث.
+- **حرف بدل** — `"*"` يطابق جميع الأحداث باستثناء `llm_stream_chunk` و`llm_thinking_chunk`.
 
 </Expandable>
 
 ### مزودات التخزين
 
 <ParamField path="JsonProvider" type="provider">
-  ملف واحد لكل نقطة حفظ بصيغة `<timestamp>_<uuid>.json` داخل `location`.
+  ملف واحد لكل نقطة حفظ بصيغة `<timestamp>_<uuid>.json` داخل `location`. يُكتب بشكل ذري.
 </ParamField>
 
 <ParamField path="SqliteProvider" type="provider">

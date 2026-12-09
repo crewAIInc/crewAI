@@ -48,6 +48,11 @@ CheckpointEventType = Literal[
     "human_feedback_received",
     "flow_input_requested",
     "flow_input_received",
+    "conversation_turn_started",
+    "conversation_turn_completed",
+    "conversation_turn_failed",
+    "conversation_message_added",
+    "conversation_route_selected",
     "llm_call_started",
     "llm_call_completed",
     "llm_call_failed",
@@ -143,6 +148,13 @@ CheckpointEventType = Literal[
 ]
 
 
+DEFAULT_CHECKPOINT_EVENTS: tuple[CheckpointEventType | Literal["*"], ...] = (
+    "task_completed",
+    "method_execution_finished",
+    "conversation_turn_completed",
+)
+
+
 def _coerce_checkpoint(v: Any) -> Any:
     """BeforeValidator for checkpoint fields on Crew/Flow/Agent.
 
@@ -170,9 +182,10 @@ class CheckpointConfig(BaseModel):
         "path; for SqliteProvider it is a database file path.",
     )
     on_events: list[CheckpointEventType | Literal["*"]] = Field(
-        default=["task_completed"],
-        description="Event types that trigger a checkpoint write. "
-        'Use ["*"] to checkpoint on every event.',
+        default_factory=lambda: list(DEFAULT_CHECKPOINT_EVENTS),
+        description="Event types that trigger a checkpoint write. The default "
+        "writes one per finished crew task, flow method and conversation turn. "
+        'Use ["*"] to checkpoint on every event except streamed LLM chunks.',
     )
     provider: Annotated[
         JsonProvider | SqliteProvider,

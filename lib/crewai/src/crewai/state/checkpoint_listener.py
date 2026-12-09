@@ -39,6 +39,12 @@ _register_lock = threading.Lock()
 
 _SENTINEL = object()
 
+# Per-token events that "*" skips: checkpointing every streamed token would
+# write one snapshot per token. Name them in on_events to checkpoint them.
+_WILDCARD_EXCLUDED_EVENTS: frozenset[str] = frozenset(
+    {"llm_stream_chunk", "llm_thinking_chunk"}
+)
+
 
 def _ensure_handlers_registered() -> None:
     """Register checkpoint handlers on the event bus once, lazily."""
@@ -221,9 +227,11 @@ def _should_checkpoint(source: Any, event: BaseEvent) -> CheckpointConfig | None
     cfg = _find_checkpoint(source)
     if cfg is None:
         return None
-    if not cfg.trigger_all and event.type not in cfg.trigger_events:
-        return None
-    return cfg
+    if event.type in cfg.trigger_events:
+        return cfg
+    if cfg.trigger_all and event.type not in _WILDCARD_EXCLUDED_EVENTS:
+        return cfg
+    return None
 
 
 def _on_any_event(source: Any, event: BaseEvent, state: Any) -> None:
@@ -236,10 +244,11 @@ def _on_any_event(source: Any, event: BaseEvent, state: Any) -> None:
     ):
         return
     cfg = _should_checkpoint(source, event)
-    if cfg is None:
+    if cfg is None or not isinstance(state, RuntimeState):
         return
     try:
-        _do_checkpoint(state, cfg, event)
+        with state.write_lock:
+            _do_checkpoint(state, cfg, event)
     except Exception:
         logger.warning("Auto-checkpoint failed for event %s", event.type, exc_info=True)
 
@@ -247,9 +256,10 @@ def _on_any_event(source: Any, event: BaseEvent, state: Any) -> None:
 def _register_all_handlers(event_bus: CrewAIEventsBus) -> None:
     """Register the checkpoint handler on all known event classes.
 
-    Only the sync handler is registered. The event bus runs sync handlers
-    in a ``ThreadPoolExecutor``, so blocking I/O is safe and we avoid
-    writing duplicate checkpoints from both sync and async dispatch.
+    The handler runs inline on the emitting thread, so each checkpoint
+    captures entity state as it was when its event fired. Writes to one
+    ``RuntimeState`` are serialized by its write lock, which keeps the
+    parent-id chain linear when events fire from several threads.
     """
     seen: set[type] = set()
 
@@ -264,7 +274,7 @@ def _register_all_handlers(event_bus: CrewAIEventsBus) -> None:
                     and type_field.default
                     and type_field.default != "base_event"
                 ):
-                    event_bus.register_handler(sub, _on_any_event)
+                    event_bus._register_inline_handler(sub, _on_any_event)
                 _collect(sub)
 
     _collect(BaseEvent)
