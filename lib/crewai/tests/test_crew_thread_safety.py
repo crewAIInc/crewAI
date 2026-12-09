@@ -289,3 +289,147 @@ async def test_concurrent_akickoff_rejected_before_mutating_task_state():
     await crew.akickoff(inputs={})
     assert len(seen_prompts) == 2
     assert "TENANT_B_PRIVATE" not in seen_prompts[1]
+
+
+@pytest.mark.asyncio
+async def test_concurrent_streaming_akickoff_rejected_before_mutating_task_state():
+    """Overlapping streaming akickoff calls must reject the second and keep Task state clean."""
+    import asyncio
+
+    from crewai.llms.base_llm import BaseLLM
+
+    first_started = threading.Event()
+    release_first = threading.Event()
+
+    class BlockingStreamLLM(BaseLLM):
+        def __init__(self) -> None:
+            super().__init__(model="offline")
+
+        def call(self, messages, **kwargs):
+            first_started.set()
+            release_first.wait(timeout=5)
+            return "Final Answer: ok"
+
+        async def acall(self, messages, **kwargs):
+            first_started.set()
+            while not release_first.is_set():
+                await asyncio.sleep(0.01)
+            return "Final Answer: ok"
+
+    agent = Agent(
+        role="Processor",
+        goal="Process payload",
+        backstory="Test agent",
+        llm=BlockingStreamLLM(),
+    )
+    task = Task(
+        description="Process {case_payload}",
+        expected_output="Result",
+        agent=agent,
+    )
+    crew = Crew(agents=[agent], tasks=[task], stream=True)
+
+    stream1 = await crew.akickoff(inputs={"case_payload": "TENANT_A_PUBLIC"})
+    drain_task = asyncio.create_task(_drain_async_stream(stream1))
+    while not first_started.is_set():
+        await asyncio.sleep(0.01)
+
+    with pytest.raises(RuntimeError, match="already running"):
+        await crew.akickoff(inputs={"case_payload": "TENANT_B_PRIVATE"})
+
+    assert "TENANT_B_PRIVATE" not in task.description
+    assert "TENANT_A_PUBLIC" in task.description
+
+    release_first.set()
+    await drain_task
+
+    stream2 = await crew.akickoff(inputs={"case_payload": "TENANT_C_NEXT"})
+    await _drain_async_stream(stream2)
+    assert "TENANT_C_NEXT" in task.description
+
+
+async def _drain_async_stream(stream: Any) -> None:
+    async for _ in stream:
+        pass
+
+
+@pytest.mark.asyncio
+async def test_akickoff_resets_execution_flag_when_llm_raises() -> None:
+    """A failed akickoff must reset _is_executing so subsequent calls do not fail."""
+    from crewai.llms.base_llm import BaseLLM
+
+    class FailOnceLLM(BaseLLM):
+        def __init__(self) -> None:
+            super().__init__(model="offline")
+            self.attempts = 0
+
+        def call(self, messages: Any, **kwargs: Any) -> Any:
+            self.attempts += 1
+            if self.attempts == 1:
+                raise ValueError("boom")
+            return "Final Answer: recovered"
+
+        async def acall(self, messages: Any, **kwargs: Any) -> Any:
+            return self.call(messages, **kwargs)
+
+    agent = Agent(
+        role="Processor",
+        goal="Process payload",
+        backstory="Test agent",
+        llm=FailOnceLLM(),
+        max_retry_limit=0,
+    )
+    task = Task(
+        description="Process {case_payload}",
+        expected_output="Result",
+        agent=agent,
+    )
+    crew = Crew(agents=[agent], tasks=[task])
+
+    with pytest.raises(ValueError, match="boom"):
+        await crew.akickoff(inputs={"case_payload": "FIRST"})
+
+    result = await crew.akickoff(inputs={"case_payload": "SECOND"})
+    assert isinstance(result.raw, str)
+    assert "recovered" in result.raw
+
+
+@pytest.mark.asyncio
+async def test_abandoned_streaming_akickoff_releases_lock_on_gc() -> None:
+    """Dropping an uniterated, unclosed streaming akickoff must release the lock on GC."""
+    import gc
+
+    from crewai.llms.base_llm import BaseLLM
+
+    class SimpleLLM(BaseLLM):
+        def __init__(self) -> None:
+            super().__init__(model="offline")
+
+        def call(self, messages: Any, **kwargs: Any) -> Any:
+            return "Final Answer: ok"
+
+        async def acall(self, messages: Any, **kwargs: Any) -> Any:
+            return "Final Answer: ok"
+
+    agent = Agent(
+        role="Processor",
+        goal="Process payload",
+        backstory="Test agent",
+        llm=SimpleLLM(),
+    )
+    task = Task(
+        description="Process {case_payload}",
+        expected_output="Result",
+        agent=agent,
+    )
+    crew = Crew(agents=[agent], tasks=[task], stream=True)
+
+    async def _start_and_drop() -> None:
+        _stream = await crew.akickoff(inputs={"case_payload": "ABANDONED"})
+
+    await _start_and_drop()
+    gc.collect()
+
+    stream2 = await crew.akickoff(inputs={"case_payload": "FRESH"})
+    await _drain_async_stream(stream2)
+    assert "FRESH" in task.description
