@@ -1,3 +1,4 @@
+import re
 from typing import Any
 from xml.etree.ElementTree import ParseError, fromstring, parse
 
@@ -32,12 +33,54 @@ class XMLLoader(BaseLoader):
 
         return self._parse_xml(content, source_ref)
 
+    # Encodings an XML declaration may legitimately name. Anything else
+    # (e.g. unicode_escape, utf-7) is rejected rather than handed to
+    # bytes.decode(), mirroring what browsers accept.
+    _DECLARED_ENCODINGS = (
+        frozenset(
+            "big5 euc-jp euc-kr gb18030 gb2312 gbk iso-2022-jp koi8-r koi8-u "
+            "macintosh shift-jis utf-16 utf-16be utf-16le utf-32 utf-8".split()
+        )
+        | {f"iso-8859-{i}" for i in range(1, 17)}
+        | {f"windows-125{i}" for i in range(9)}
+    )
+    _ENCODING_DECL_RE = re.compile(
+        rb"<\?xml[^>]*?encoding=[\"']([A-Za-z0-9._-]+)[\"']", re.IGNORECASE
+    )
+    _ENCODING_ATTR_RE = re.compile(
+        r"^(<\?xml[^>]*?)\s+encoding=[\"'][^\"']*[\"']", re.IGNORECASE
+    )
+
     @staticmethod
-    def _load_from_file(path: str) -> str:
-        with open(path, encoding="utf-8") as file:
+    def _load_from_file(path: str) -> bytes:
+        with open(path, "rb") as file:
             return file.read()
 
-    def _parse_xml(self, content: str, source_ref: str) -> LoaderResult:
+    @classmethod
+    def _decode_xml_bytes(cls, raw: bytes) -> str:
+        """Decode XML bytes honoring the encoding declaration.
+
+        ElementTree cannot do this itself for multi-byte encodings such
+        as GBK (expat raises "multi-byte encodings are not supported"),
+        so decode here and drop the declaration before parsing.
+        """
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            match = cls._ENCODING_DECL_RE.search(raw[:1024])
+            declared = (
+                match.group(1).decode("ascii").lower().replace("_", "-")
+                if match
+                else ""
+            )
+            if declared not in cls._DECLARED_ENCODINGS:
+                raise
+            text = raw.decode(declared)
+        return cls._ENCODING_ATTR_RE.sub(r"\1", text, count=1)
+
+    def _parse_xml(self, content: str | bytes, source_ref: str) -> LoaderResult:
+        if isinstance(content, bytes):
+            content = self._decode_xml_bytes(content)
         try:
             if content.lstrip("\ufeff").strip().startswith("<"):
                 root = fromstring(content)  # noqa: S314
