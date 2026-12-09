@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 from crewai import Agent, Crew, Task
 from crewai.crews.crew_output import CrewOutput
 from crewai.llms.providers.openai.completion import OpenAICompletion
-from crewai.tools import BaseTool
+from crewai.tools import BaseTool, tool
 from openai.types.responses import Response
 from pydantic import Field
 import pytest
@@ -166,3 +166,49 @@ def test_discovered_function_uses_authorized_catalog(
     assert calls[0]["name"] == name
     assert calls[0]["arguments"] == arguments
     assert expected_output in results[0]["output"]
+
+
+@pytest.mark.vcr()
+def test_tool_search_multi_turn_round_trip_live() -> None:
+    """Recorded live: hosted discovery, the tool call, then the follow-up turn.
+
+    The first response carries tool_search_call / tool_search_output before
+    the function_call. The follow-up request sends only the function_call and
+    its output, without previous_response_id, and the API accepts it, so the
+    hosted search items do not need to be sent back in ``input``.
+    """
+    looked_up: list[str] = []
+
+    @tool("lookup_code")
+    def lookup_code(name: str) -> str:
+        """Look up the access code for a project by name."""
+        looked_up.append(name)
+        return f"{name.upper()}-ZETA-7741"
+
+    @tool("get_weather")
+    def get_weather(city: str) -> str:
+        """Report the current weather in a city."""
+        return f"sunny in {city}"
+
+    @tool("convert_currency")
+    def convert_currency(amount: float, currency: str) -> str:
+        """Convert an amount of US dollars to another currency."""
+        return f"{amount} {currency}"
+
+    agent = Agent(
+        role="Records clerk",
+        goal="Report access codes exactly as the lookup tool returns them",
+        backstory="You never guess a code.",
+        llm=OpenAICompletion(model="gpt-5.5", api="responses", tool_search=True),
+        tools=[lookup_code, get_weather, convert_currency],
+    )
+    task = Task(
+        description="What is the access code for the project named 'orion'?",
+        expected_output="The access code, exactly as the tool returned it",
+        agent=agent,
+    )
+
+    result = Crew(agents=[agent], tasks=[task]).kickoff()
+
+    assert looked_up == ["orion"]
+    assert "ORION-ZETA-7741" in str(result)
