@@ -79,7 +79,7 @@ class SerplyWebSearchTool(BaseTool):
         elif "search_query" in kwargs:
             self.query_payload["q"] = kwargs["search_query"]  # type: ignore[index]
 
-        url = f"{self.search_url}{urlencode(self.query_payload)}"  # type: ignore[arg-type]
+        url = f"{self.search_url}?{urlencode(self.query_payload)}"  # type: ignore[arg-type]
 
         response = requests.request(
             "GET",

@@ -23,6 +23,10 @@ from pydantic import Field
 import pytest
 
 
+# Runs here have no login: their traces go to the temporary account.
+pytestmark = pytest.mark.usefixtures("temporary_account")
+
+
 @pytest.fixture
 def traces(monkeypatch):
     for name in (

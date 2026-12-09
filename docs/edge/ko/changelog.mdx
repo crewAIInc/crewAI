@@ -4,6 +4,173 @@ description: "CrewAI의 제품 업데이트, 개선 사항 및 버그 수정"
 icon: "clock"
 mode: "wide"
 ---
+<Update label="2026년 12월 8일">
+  ## v1.15.51
+
+  [GitHub 릴리스 보기](https://github.com/crewAIInc/crewAI/releases/tag/1.15.51)
+
+  ## 변경 사항
+
+  ### 기능
+  - 페이지네이션된 읽기 전용 sqlite 상태 기록 추가.
+
+  ### 버그 수정
+  - OpenAI 호환 제공자를 위한 제공자 자격 카탈로그 창 사용 수정.
+  - 규칙에 따른 arxiv 결과 분리 수정.
+  - 비 UTF-8 eval 토큰 파일을 평가 대기 중이 아닌 것으로 처리하는 방식 수정.
+  - 비 UTF-8 사용자 데이터 파일을 손상된 것으로 처리하되 치명적이지 않도록 수정.
+  - 물음표로 Serply 쿼리 문자열 분리 수정.
+  - Linkup, Scrapfly 및 Invoke Automation 도구가 BaseTool 옵션을 수용하도록 수정.
+
+  ## 기여자
+
+  @AustinCLieu, @Jiaming07, @Kiko0301, @Raghucharan16, @Vidit-Ostwal, @cyb3r-vishal, @joaomdmoura, @lorenzejay
+
+</Update>
+
+<Update label="2026년 12월 4일">
+  ## v1.15.50
+
+  [GitHub 릴리스 보기](https://github.com/crewAIInc/crewAI/releases/tag/1.15.50)
+
+  ## 변경 사항
+
+  ### 기능
+  - 재개된 통화의 이유를 지정하기 위해 승인 대리인 추가
+
+  ### 버그 수정
+  - 엄격한 anyof/oneof에서 모든 값 스키마의 보존 수정
+  - 다운로드에서 레거시 arxiv ID 접두사의 보존 수정
+  - 보안 권고로 인해 transformers 버전 >=5.17.0 요구
+
+  ### 성능
+  - 관리 에이전트의 상태 저장을 턴당 한 번만 발생하도록 최적화
+
+  ### 문서
+  - v1.15.49에 대한 스냅샷 및 변경 로그 업데이트
+
+  ## 기여자
+
+  @Kiko0301, @iris-clawd, @joaomdmoura, @sallyw02
+
+</Update>
+
+<Update label="2026년 12월 3일">
+  ## v1.15.49
+
+  [GitHub 릴리스 보기](https://github.com/crewAIInc/crewAI/releases/tag/1.15.49)
+
+  ## 변경 사항
+
+  ### 버그 수정
+  - 에이전트가 필드를 변경할 수 있을 때만 상태 도구를 제공하도록 수정했습니다.
+  - RAG가 소스를 다시 여는 대신 BOM 접두사가 붙은 XML 본문을 구문 분석하도록 수정했습니다.
+  - 도구가 빈 Exa 콘텐츠 옵션 사전을 유지하도록 수정했습니다.
+
+  ### 문서
+  - 누락된 사용자를 거부하는 서명자 예제를 업데이트했습니다.
+
+  ### 성능
+  - 하나의 요청에서 에이전트의 플랫폼 앱 해상도를 개선했습니다.
+
+  ## 기여자
+
+  @Kiko0301, @joaomdmoura
+
+</Update>
+
+<Update label="2026년 12월 2일">
+  ## v1.15.48
+
+  [GitHub 릴리스 보기](https://github.com/crewAIInc/crewAI/releases/tag/1.15.48)
+
+  ## 변경 사항
+
+  ### 기능
+  - 대화 턴 간 도구 호출 및 결과 유지 (#10026)
+  - 나열된 도구가 실행되기 전에 승인을 위해 대화 턴 일시 중지 (#10030)
+  - load_skill이 기술의 참조 파일을 읽도록 허용 (#10029)
+  - 각 MCP HTTP 요청에 httpx.Auth로 서명 (#10028)
+
+  ### 버그 수정
+  - 속성 이름이 밑줄로 시작하는 빌드 도구 스키마 수정 (#10138)
+  - .. 경로 세그먼트만 처리하여 탐색 문제 해결 (#10091)
+  - 도구 호출 ID의 고유 생성 수정 (#10046)
+  - 종속성 취약점을 해결하기 위해 semver를 >=3.1.3으로 업데이트 (GHSA-3qgw-g8j9-rcg4) (#10127)
+
+  ### 문서
+  - 보류 중인 도구 확인이 지속적인 흐름 저장소를 필요로 한다는 것을 문서에 업데이트 (#10108)
+
+  ## 기여자
+
+  @bballhaus, @iris-clawd, @joaomdmoura, @lorenzejay
+
+</Update>
+
+<Update label="2026년 11월 30일">
+  ## v1.15.47
+
+  [GitHub 릴리스 보기](https://github.com/crewAIInc/crewAI/releases/tag/1.15.47)
+
+  ## 변경 사항
+
+  ### 문서
+  - v1.15.46에 대한 스냅샷 및 변경 로그 업데이트
+
+  ### 기타 변경 사항
+  - v1.15.47에 대한 litellm 모델 카탈로그 업데이트
+
+  ## 기여자
+
+  @joaomdmoura
+
+</Update>
+
+<Update label="2026년 11월 30일">
+  ## v1.15.46
+
+  [GitHub 릴리스 보기](https://github.com/crewAIInc/crewAI/releases/tag/1.15.46)
+
+  ## 변경 사항
+
+  ### 기능
+  - Jev Choice 결정 도구 추가
+  - 배포 또는 평가에 로그인 필요 시 임시 계정 생성
+  - 채팅에서 인간 피드백에 응답하고 정확한 옵션에 대한 분류 건너뛰기
+  - 대화형 에이전트에 입력된 상태 부여
+  - 채팅 호출자가 나열된 상태 필드를 설정할 수 있도록 허용
+  - 저장된 로그인 갱신 또는 종료 기록
+  - 로그인 시 공유 질문 없이 평가 수행
+  - 로그인 시 브라우저가 열리는 이유 설명 및 종료 방식 기록
+  - refresh token을 사용하여 crewai 로그인 유지
+  - 지연 바인딩 백엔드를 위한 Flow.install_persistence 추가
+  - 로그아웃된 crewai 평가에 계정이 필요할 때 crewai 로그인 제공
+  - ArtifactCreatedEvent에서 흐름 메서드 이름 지정
+
+  ### 버그 수정
+  - 호출자 헤더 변형 중지 및 api_key 기록
+  - 사람이 요청받았을 때만 추적 거부 기록
+  - UsageMetrics.from_provider_dict에서 Bedrock Converse 사용 키 읽기
+  - 크루가 없을 때 대신 배포 목록 API 오류 보고
+  - API 응답이 거부될 때 비제로로 종료
+  - 요청 구성에서 seed 및 penalty 설정 전송
+  - 네이티브 제공자에서 timeout 및 max_retries 준수
+  - connection_string이 생략될 때 DB2_CONNECTION_STRING 읽기
+  - BraveSearchTool에서 문서화된 api_key 수락
+  - crewai 도구 명령이 실패할 때 1로 종료
+  - save_artifact에서 숨겨진 파일 거부
+  - artifacts 기술 섹션이 건너뛰어질 때 아티팩트 필드 숨기기
+  - 결과 열을 스키마 순서로 유지
+
+  ### 문서화
+  - URL 첨부, share_url로 사람 연결
+
+  ## 기여자
+
+  @Kiko0301, @PresetyX, @Rosman-Carino, @Vidit-Ostwal, @abhishekacharya200, @alexmarchenko-crewai, @gabemilani, @joaomdmoura, @lucasgomide, @yihongkun
+
+</Update>
+
 <Update label="2026년 11월 23일">
   ## v1.15.45
 
