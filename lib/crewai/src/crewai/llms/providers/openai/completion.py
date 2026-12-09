@@ -1561,8 +1561,9 @@ class OpenAICompletion(BaseLLM):
 
         self._raise_for_unsuccessful_streaming_response(final_response)
 
-        if function_call_started and not completed_response_seen:
-            raise self._incomplete_stream_error(final_response)
+        function_calls = self._streamed_function_calls(
+            final_response, function_call_started, completed_response_seen
+        )
 
         if self.parse_tool_outputs and final_response:
             parsed_result = self._extract_builtin_tool_outputs(final_response)
@@ -1580,14 +1581,6 @@ class OpenAICompletion(BaseLLM):
             )
 
             return parsed_result
-
-        # response.completed carries the full output, so streamed calls are
-        # read from it exactly as on the non-streaming path.
-        function_calls = (
-            self._extract_function_calls_from_response(final_response)
-            if final_response is not None
-            else []
-        )
 
         if function_calls and not available_functions:
             self._emit_call_completed_event(
@@ -1710,8 +1703,9 @@ class OpenAICompletion(BaseLLM):
 
         self._raise_for_unsuccessful_streaming_response(final_response)
 
-        if function_call_started and not completed_response_seen:
-            raise self._incomplete_stream_error(final_response)
+        function_calls = self._streamed_function_calls(
+            final_response, function_call_started, completed_response_seen
+        )
 
         if self.parse_tool_outputs and final_response:
             parsed_result = self._extract_builtin_tool_outputs(final_response)
@@ -1729,14 +1723,6 @@ class OpenAICompletion(BaseLLM):
             )
 
             return parsed_result
-
-        # response.completed carries the full output, so streamed calls are
-        # read from it exactly as on the non-streaming path.
-        function_calls = (
-            self._extract_function_calls_from_response(final_response)
-            if final_response is not None
-            else []
-        )
 
         if function_calls and not available_functions:
             self._emit_call_completed_event(
@@ -1791,6 +1777,32 @@ class OpenAICompletion(BaseLLM):
         )
 
         return full_response
+
+    def _streamed_function_calls(
+        self,
+        final_response: Response | None,
+        function_call_started: bool,
+        completed_response_seen: bool,
+    ) -> list[dict[str, Any]]:
+        """Function calls of a finished stream, read from its final response.
+
+        ``response.completed`` carries the full output, so streamed calls are
+        taken from it exactly as on the non-streaming path. A call that
+        started streaming must be in that output: if the stream never
+        completed, or completed without the call (as an OpenAI-compatible
+        server may), this raises instead of silently dropping the call.
+        """
+        if function_call_started and not completed_response_seen:
+            raise self._incomplete_stream_error(final_response)
+        if final_response is None:
+            return []
+        function_calls = self._extract_function_calls_from_response(final_response)
+        if function_call_started and not function_calls:
+            raise RuntimeError(
+                "OpenAI Responses API stream started a function call, but "
+                "response.completed carried no function calls"
+            )
+        return function_calls
 
     @staticmethod
     def _incomplete_stream_error(response: Response | None) -> RuntimeError:

@@ -256,7 +256,9 @@ def _record_events() -> tuple[_EventLog, Callable[[], None]]:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", MODES)
-async def test_fragmented_calls_match_non_streaming_path(mode: str) -> None:
+async def test_streamed_calls_are_returned_to_executor_without_available_functions(
+    mode: str,
+) -> None:
     llm = _build_llm()
     events, final_response = _completed_stream()
 
@@ -274,6 +276,8 @@ async def test_fragmented_calls_match_non_streaming_path(mode: str) -> None:
     assert len(completed) == 1
     assert completed[0].call_type is LLMCallType.TOOL_CALL
     assert completed[0].response == result
+    assert completed[0].messages == MESSAGES
+    assert completed[0].finish_reason == "completed"
     assert completed[0].response_id == "resp_1"
 
 
@@ -505,6 +509,66 @@ async def test_completed_response_output_wins_over_missing_done_event(
 
     assert result == llm._extract_function_calls_from_response(final_response)
     assert [call["id"] for call in result] == ["call_lookup", "call_weather"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", MODES)
+async def test_completed_response_without_streamed_calls_raises(mode: str) -> None:
+    """A started call missing from response.completed is an error, not ``""``."""
+    llm = _build_llm()
+    builder, _ = _stream_prefix()
+    builder.add("response.completed", response=_response([]).model_dump())
+    ran: list[dict[str, Any]] = []
+
+    def lookup(**kwargs: Any) -> str:
+        ran.append(kwargs)
+        return "value"
+
+    with crewai_event_bus.scoped_handlers():
+        log, flush = _record_events()
+        with pytest.raises(RuntimeError, match="carried no function calls"):
+            await _stream_once(
+                llm, mode, builder.events, available_functions={"lookup": lookup}
+            )
+        flush()
+
+    assert ran == []
+    assert log.of(LLMCallCompletedEvent) == []
+    assert len(log.of(LLMCallFailedEvent)) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", MODES)
+async def test_incomplete_text_stream_returns_partial_text(mode: str) -> None:
+    """Without a function call, ``incomplete`` keeps the text streamed so far."""
+    llm = _build_llm()
+    builder = _EventBuilder()
+    builder.add(
+        "response.output_text.delta",
+        item_id="msg_1",
+        output_index=0,
+        content_index=0,
+        delta="partial",
+        logprobs=[],
+    )
+    builder.add(
+        "response.incomplete",
+        response=_response(
+            [],
+            status="incomplete",
+            incomplete_details={"reason": "max_output_tokens"},
+        ).model_dump(),
+    )
+
+    with crewai_event_bus.scoped_handlers():
+        log, flush = _record_events()
+        result = await _stream_once(llm, mode, builder.events)
+        flush()
+
+    assert result == "partial"
+    completed = log.of(LLMCallCompletedEvent)
+    assert [event.response for event in completed] == ["partial"]
+    assert completed[0].call_type is LLMCallType.LLM_CALL
 
 
 @pytest.mark.asyncio
