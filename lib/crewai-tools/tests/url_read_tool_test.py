@@ -251,6 +251,20 @@ def test_html_is_stripped_to_visible_text():
     assert "color:red" not in result
 
 
+def test_html_meta_charset_decodes_legacy_chinese_pages():
+    """A meta charset is used when the response header has no charset."""
+    tool = URLReadTool()
+    body = (
+        '<html><head><meta charset="gbk"></head>'
+        "<body><p>北京今天晴天，适合出门散步</p></body></html>"
+    ).encode("gbk")
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(body, "text/html")
+        result = tool.run(url="https://example.com/page")
+
+    assert result == "北京今天晴天，适合出门散步"
+
+
 def test_binary_content_type_is_rejected():
     """An unsupported type is refused rather than returned as base64."""
     tool = URLReadTool()
