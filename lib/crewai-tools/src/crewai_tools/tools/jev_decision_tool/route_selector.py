@@ -5,14 +5,18 @@ The confidence is TypeSafe's reported confidence for the selected choice, a
 value in ``[0, 1]`` (https://docs.typesafe.ai/confidence). It is used exactly
 as supplied and is never recomputed.
 
-Example, inside a Flow (``classify`` returns a synthetic decision dict shaped
-like ``JevDecisionTool``'s result: ``{"choice": ..., "confidence": ...}``)::
+Example, inside a Flow (``classify`` returns ``JevDecisionTool``'s result: a
+``{"choice": ..., "confidence": ...}`` dict, or a ``ToolFailure`` when the call
+failed)::
 
+    from crewai.tools import ToolFailure
     from crewai_tools.tools.jev_decision_tool.route_selector import select_route
 
 
     @router(classify)
-    def route(self, decision: dict[str, Any]) -> str:
+    def route(self, decision: dict[str, Any] | ToolFailure) -> str:
+        if isinstance(decision, ToolFailure):
+            return "triage"
         return select_route(
             decision.get("choice"),
             decision.get("confidence"),

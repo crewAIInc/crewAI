@@ -9,6 +9,7 @@ import math
 from typing import Any
 
 from crewai.flow import Flow, listen, router, start
+from crewai.tools import ToolFailure
 from crewai_tools.tools.jev_decision_tool.route_selector import select_route
 import pytest
 
@@ -147,17 +148,19 @@ def test_invalid_config_raises_even_when_answer_would_fall_back(
 # --- Flow @router integration ----------------------------------------------------
 
 
-def _build_flow(decision: dict[str, Any]) -> Flow[dict[str, Any]]:
+def _build_flow(decision: dict[str, Any] | ToolFailure) -> Flow[dict[str, Any]]:
     """Build a Flow whose start step yields a synthetic Jev Choice decision."""
 
     class TicketFlow(Flow[dict[str, Any]]):
         @start()
-        def classify(self) -> dict[str, Any]:
+        def classify(self) -> dict[str, Any] | ToolFailure:
             return decision
 
         @router(classify)
-        def route(self, result: dict[str, Any]) -> str:
-            # Same keys as JevDecisionTool's result dict (PR #8076).
+        def route(self, result: dict[str, Any] | ToolFailure) -> str:
+            # JevDecisionTool returns its result dict, or a ToolFailure.
+            if isinstance(result, ToolFailure):
+                return "triage"
             return select_route(
                 result.get("choice"),
                 result.get("confidence"),
@@ -183,21 +186,21 @@ def _build_flow(decision: dict[str, Any]) -> Flow[dict[str, Any]]:
     ("decision", "expected"),
     [
         pytest.param(
-            {"success": True, "choice": "refund", "confidence": 0.88},
+            {"choice": "refund", "confidence": 0.88},
             "hit refund",
             id="confident-known-choice",
         ),
         pytest.param(
-            {
-                "success": False,
-                "error": "Choice answer did not include a selected label.",
-            },
+            ToolFailure(
+                message="TypeSafe returned no Choice answer named 'decision'.",
+                code="missing_choice_answer",
+            ),
             "hit triage",
-            id="tool-error-payload",
+            id="tool-failure",
         ),
     ],
 )
 def test_router_selects_expected_branch(
-    decision: dict[str, Any], expected: str
+    decision: dict[str, Any] | ToolFailure, expected: str
 ) -> None:
     assert _build_flow(decision).kickoff() == expected
