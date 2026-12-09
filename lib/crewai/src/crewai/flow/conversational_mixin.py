@@ -459,7 +459,9 @@ class _ConversationalMixin:
         recorded in a fresh, unrelated state. Each outermost turn starts from
         a new state, so entities from earlier turns are not checkpointed again,
         and continues the previous turn's lineage, so a conversation's
-        checkpoints form one chain.
+        checkpoints form one chain. ``Flow.from_checkpoint`` and ``fork`` set
+        the restored state as the previous lineage, so the first turn chains
+        onto that checkpoint, on the fork's branch.
         """
         from crewai.state.runtime import RuntimeState
 

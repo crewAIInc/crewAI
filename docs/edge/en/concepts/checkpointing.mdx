@@ -330,6 +330,8 @@ This walkthrough takes ~5 minutes. You will run a two-task crew, kill it midway,
     </Tabs>
 
     Restore from a `conversation_turn_completed` checkpoint. A checkpoint taken mid-turn may end with a user message that has no reply yet. `stream_turn` accepts `from_checkpoint` the same way. `Agent.from_checkpoint()` restores the agent's configuration only, not its conversation; use `handle_turn` to rewind a conversation.
+
+    To keep an alternative conversation apart from the original, fork it: `SupportChat.fork(CheckpointConfig(restore_from=...), branch="alt")`. The fork gets its own session id, and its turns are written on the `alt` branch, chained onto the checkpoint it was forked from. A flow restored with `from_checkpoint()` likewise chains its next turn onto the restored checkpoint.
   </Accordion>
 
   <Accordion title="Write a checkpoint manually" icon="code">
