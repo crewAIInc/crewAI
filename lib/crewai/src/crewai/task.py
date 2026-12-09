@@ -548,6 +548,8 @@ class Task(BaseModel):
         Left as a dict, the spec would validate as the first ``FileInput``
         type, ``AudioFile``, whatever the file holds.
         """
+        # A dict without "source" is left to pydantic: every FileInput type
+        # requires "source", so it is rejected there rather than typed wrongly.
         if not isinstance(value, dict) or "source" not in value:
             return value
 
