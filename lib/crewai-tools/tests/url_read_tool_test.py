@@ -212,14 +212,38 @@ def test_encoding_override_wins_over_html_meta_charset():
         assert tool.run(url="https://example.com/page") == "Café — ok"
 
 
-@pytest.mark.parametrize("charset", ["utf-16", "UTF-16LE", "not-a-real-codec"])
+@pytest.mark.parametrize(
+    "charset", ["utf-16", "UTF-16LE", "utf-32", "not-a-real-codec", "utf\x00-8"]
+)
 def test_unusable_html_meta_charset_reads_as_utf_8(charset):
-    """A UTF-16 or unknown <meta> charset still reads an ASCII-compatible page."""
+    """A UTF-16/32, unknown or malformed <meta> charset still reads the page."""
     tool = URLReadTool()
     body = f'<html><head><meta charset="{charset}"></head><body>Café</body></html>'
     with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
         fetch.return_value = fetch_result(body.encode("utf-8"), "text/html")
         assert tool.run(url="https://example.com/page") == "Café"
+
+
+def test_html_meta_charset_past_the_prescan_window_is_ignored():
+    """Like a browser, only the first 1024 bytes are searched for <meta>."""
+    tool = URLReadTool()
+    padding = "<!-- " + "x" * 1100 + " -->"
+    body = (
+        f'<html><head>{padding}<meta charset="windows-1252"></head>'
+        "<body>Café</body></html>"
+    )
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(body.encode("windows-1252"), "text/html")
+        assert tool.run(url="https://example.com/page") == "Caf\ufffd"
+
+
+def test_html_meta_charset_is_ignored_for_plain_text():
+    """A <meta> tag in a text/plain body is just text, not a declaration."""
+    tool = URLReadTool()
+    body = '<meta charset="windows-1252"> Café'
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(body.encode("utf-8"), "text/plain")
+        assert tool.run(url="https://example.com/f.txt") == body
 
 
 def test_undecodable_bytes_fall_back_instead_of_failing():

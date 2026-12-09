@@ -105,12 +105,12 @@ def _charset_from_html_meta(body: bytes) -> str | None:
     )
     if not charset:
         return None
-    # A UTF-16 page could not have spelled its <meta> tag in readable ASCII,
-    # so browsers treat that declaration as UTF-8.
+    # A UTF-16 or UTF-32 page could not have spelled its <meta> tag in
+    # readable ASCII, so browsers treat that declaration as UTF-8.
     try:
-        if codecs.lookup(charset).name.startswith("utf-16"):
+        if codecs.lookup(charset).name.startswith(("utf-16", "utf-32")):
             return "utf-8"
-    except LookupError:
+    except (LookupError, ValueError):
         pass
     return charset
 
@@ -359,25 +359,23 @@ class URLReadTool(BaseTool):
 
         return self._sniff(body)
 
-    def _decode(
-        self, body: bytes, content_type: str, document_charset: str | None = None
-    ) -> str:
+    def _decode(self, body: bytes, content_type: str, html: bool = False) -> str:
         """Decode *body* using the configured, declared, or default encoding.
 
-        The Content-Type charset wins over *document_charset*, the one the
-        document declares about itself. Falls back to a replacing UTF-8 decode
-        rather than failing: partially readable text is more useful to an
-        agent than an error.
+        The Content-Type charset wins over the one an HTML page declares about
+        itself in a ``<meta>`` tag, which is only looked for when *html* is set.
+        Falls back to a replacing UTF-8 decode rather than failing: partially
+        readable text is more useful to an agent than an error.
         """
         encoding = (
             self.encoding
             or _charset_from_content_type(content_type)
-            or document_charset
+            or (_charset_from_html_meta(body) if html else None)
             or "utf-8"
         )
         try:
             return body.decode(encoding)
-        except (LookupError, UnicodeDecodeError):
+        except (LookupError, ValueError):
             return body.decode("utf-8", errors="replace")
 
     @staticmethod
@@ -501,7 +499,7 @@ class URLReadTool(BaseTool):
                 "uv add beautifulsoup4"
             ) from e
 
-        text = self._decode(body, content_type, _charset_from_html_meta(body))
+        text = self._decode(body, content_type, html=True)
         soup = BeautifulSoup(text, "html.parser")
         for element in soup(["script", "style"]):
             element.decompose()
