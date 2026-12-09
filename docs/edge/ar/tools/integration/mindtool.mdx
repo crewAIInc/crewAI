@@ -1,0 +1,98 @@
+---
+title: أدوات ذاكرة MIND
+description: امنح وكلاء CrewAI ذاكرة طويلة المدى في MIND باستخدام أدوات الاستعلام والسياق والتذكّر، بالإضافة إلى واجهة تخزين MIND لذاكرة الطاقم
+icon: brain
+mode: "wide"
+---
+
+# `MIND Memory Tools`
+
+[MIND](https://m-i-n-d.ai) هي ذاكرة دائمة ورسم بياني للمعرفة لوكلاء الذكاء الاصطناعي. تربط حزمة `crewai-mind` بين CrewAI و MIND بطريقتين:
+
+- **أدوات الوكلاء**: تتيح `MindQueryTool` و `MindContextTool` و `MindRememberTool` للوكلاء البحث في الرسم البياني للمعرفة، وتحميل سياق المستخدم، وتخزين ذكريات جديدة.
+- **واجهة تخزين للذاكرة**: تطبّق `MindStorage` واجهة `StorageBackend` الخاصة بذاكرة CrewAI، لذلك يُخزَّن كل ما يحفظه الطاقم في `Memory` في MIND أيضاً.
+
+تكون الذكريات المخزّنة في MIND متاحة للوكلاء والتطبيقات الأخرى المتصلة بحساب MIND نفسه.
+
+## التثبيت
+
+```bash
+uv pip install crewai-mind
+```
+
+## المتطلبات
+
+- `crewai>=1.15`
+- مفتاح API لـ MIND (يبدأ بـ `mind_`) من [m-i-n-d.ai/developer](https://m-i-n-d.ai/developer)
+
+```bash
+export MIND_API_KEY='your-key-here'
+```
+
+## أدوات الوكلاء
+
+```python
+from crewai import Agent, Crew, Task
+from crewai_mind import mind_tools
+
+researcher = Agent(
+    role="Account researcher",
+    goal="Brief the team on a customer using what we already know",
+    backstory="You check MIND before you answer and record what you learn.",
+    tools=mind_tools(),  # MindQueryTool, MindContextTool, MindRememberTool
+)
+
+task = Task(
+    description="What do we know about Dana's renewal? Save any new decision to MIND.",
+    expected_output="A short brief",
+    agent=researcher,
+)
+
+Crew(agents=[researcher], tasks=[task]).kickoff()
+```
+
+| الأداة | الاسم | الوظيفة |
+| --- | --- | --- |
+| `MindQueryTool` | `mind_query` | تبحث في الرسم البياني للمعرفة في MIND وتعيد السياق المسترجَع |
+| `MindContextTool` | `mind_context` | تحمّل هوية المستخدم وقواعده وأولوياته ونشاطه الأخير |
+| `MindRememberTool` | `mind_remember` | تخزّن إدخالاً خاصاً في MIND |
+
+تقرأ كل أداة `MIND_API_KEY` من متغيرات البيئة، أو تقبل `api_key=` و `base_url=`.
+
+## ذاكرة الطاقم في MIND
+
+تبحث [الذاكرة](/ar/concepts/memory) في CrewAI داخل التخزين باستخدام التضمينات (embeddings). تحتفظ `MindStorage` بمخزن متجهات محلي من CrewAI (LanceDB افتراضياً) لهذه العمليات، وتكتب كل سجل محفوظ في MIND أيضاً كإدخال خاص. وتُطبَّق التحديثات وعمليات الحذف وإعادة التعيين على إدخالات MIND كذلك.
+
+```python
+from crewai import Crew
+from crewai.memory.unified_memory import Memory
+from crewai_mind import MindStorage
+
+memory = Memory(storage=MindStorage(tags=["crewai", "sales-crew"]))
+crew = Crew(agents=[...], tasks=[...], memory=memory)
+```
+
+يمكنك أيضاً تسجيلها باستخدام `set_memory_storage_factory` واختيارها بالاسم:
+
+```python
+from crewai_mind import register_mind_storage
+
+register_mind_storage()
+memory = Memory(storage="mind")
+```
+
+## المعاملات
+
+تقبل `MindStorage` المعاملات التالية:
+
+- **client** / **api_key** / **base_url**: طريقة الوصول إلى MIND. القيمة الافتراضية هي متغير البيئة `MIND_API_KEY`.
+- **local**: واجهة المتجهات المحلية. مسار لـ LanceDB، أو أي مثيل من `StorageBackend`. القيمة الافتراضية هي موقع LanceDB في CrewAI.
+- **tags**: وسوم تُضاف إلى كل إدخال في MIND. القيمة الافتراضية `["crewai"]`. تُضاف فئات السجل ونطاقه كوسوم أيضاً.
+- **folder**: مجلد MIND للإدخالات. اختياري.
+- **mirror_deletes**: يحذف إدخالات MIND عندما يحذف الطاقم الذكريات أو يحدّثها أو يعيد تعيينها. القيمة الافتراضية `True`.
+- **fail_open**: إذا تعذّر الوصول إلى MIND، يسجّل تحذيراً ويواصل تشغيل الطاقم بالذاكرة المحلية. القيمة الافتراضية `True`.
+
+## ملاحظات
+
+- تنفّذ `MindQueryTool` الاسترجاع فقط وتعيد السياق ليقرأه الوكيل
+- تتولى Astra AI، الفريق المطوّر لـ MIND، صيانة الحزمة على [github.com/theastraway/crewai-mind](https://github.com/theastraway/crewai-mind)

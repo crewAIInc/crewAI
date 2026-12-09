@@ -1,0 +1,98 @@
+---
+title: Ferramentas de Memória MIND
+description: Dê aos agentes CrewAI memória de longo prazo no MIND com ferramentas de consulta, contexto e memorização, além de um backend de armazenamento MIND para a memória da crew
+icon: brain
+mode: "wide"
+---
+
+# `MIND Memory Tools`
+
+O [MIND](https://m-i-n-d.ai) é uma memória persistente e um grafo de conhecimento para agentes de IA. O pacote `crewai-mind` conecta o CrewAI a ele de duas formas:
+
+- **Ferramentas para agentes**: `MindQueryTool`, `MindContextTool` e `MindRememberTool` permitem que os agentes pesquisem o grafo de conhecimento, carreguem o contexto do usuário e armazenem novas memórias.
+- **Um backend de armazenamento de memória**: `MindStorage` implementa o `StorageBackend` de memória do CrewAI, então tudo o que uma crew salva em `Memory` também é armazenado no MIND.
+
+As memórias armazenadas no MIND ficam disponíveis para os outros agentes e aplicativos conectados à mesma conta MIND.
+
+## Instalação
+
+```bash
+uv pip install crewai-mind
+```
+
+## Requisitos
+
+- `crewai>=1.15`
+- Uma chave de API do MIND (começa com `mind_`) em [m-i-n-d.ai/developer](https://m-i-n-d.ai/developer)
+
+```bash
+export MIND_API_KEY='your-key-here'
+```
+
+## Ferramentas para Agentes
+
+```python
+from crewai import Agent, Crew, Task
+from crewai_mind import mind_tools
+
+researcher = Agent(
+    role="Account researcher",
+    goal="Brief the team on a customer using what we already know",
+    backstory="You check MIND before you answer and record what you learn.",
+    tools=mind_tools(),  # MindQueryTool, MindContextTool, MindRememberTool
+)
+
+task = Task(
+    description="What do we know about Dana's renewal? Save any new decision to MIND.",
+    expected_output="A short brief",
+    agent=researcher,
+)
+
+Crew(agents=[researcher], tasks=[task]).kickoff()
+```
+
+| Ferramenta | Nome | O que faz |
+| --- | --- | --- |
+| `MindQueryTool` | `mind_query` | Pesquisa o grafo de conhecimento do MIND e retorna o contexto recuperado |
+| `MindContextTool` | `mind_context` | Carrega a identidade, as regras, as prioridades e a atividade recente do usuário |
+| `MindRememberTool` | `mind_remember` | Armazena uma entrada privada no MIND |
+
+Cada ferramenta lê `MIND_API_KEY` do ambiente, ou aceita `api_key=` e `base_url=`.
+
+## Memória da Crew no MIND
+
+A [Memória](/pt-BR/concepts/memory) do CrewAI pesquisa seu armazenamento por embedding. `MindStorage` mantém um armazenamento vetorial local do CrewAI (LanceDB por padrão) para essas pesquisas e grava cada registro salvo também no MIND, como uma entrada privada. Atualizações, exclusões e resets também são aplicados às entradas no MIND.
+
+```python
+from crewai import Crew
+from crewai.memory.unified_memory import Memory
+from crewai_mind import MindStorage
+
+memory = Memory(storage=MindStorage(tags=["crewai", "sales-crew"]))
+crew = Crew(agents=[...], tasks=[...], memory=memory)
+```
+
+Você também pode registrá-lo com `set_memory_storage_factory` e selecioná-lo pelo nome:
+
+```python
+from crewai_mind import register_mind_storage
+
+register_mind_storage()
+memory = Memory(storage="mind")
+```
+
+## Parâmetros
+
+`MindStorage` aceita os seguintes parâmetros:
+
+- **client** / **api_key** / **base_url**: Como acessar o MIND. O padrão é a variável de ambiente `MIND_API_KEY`.
+- **local**: O backend vetorial local. Um caminho para o LanceDB, ou qualquer instância de `StorageBackend`. O padrão é o local do LanceDB do CrewAI.
+- **tags**: Tags adicionadas a cada entrada do MIND. O padrão é `["crewai"]`. As categorias e o escopo do registro também são adicionados como tags.
+- **folder**: Pasta do MIND para as entradas. Opcional.
+- **mirror_deletes**: Remove as entradas do MIND quando a crew exclui, atualiza ou reseta memórias. O padrão é `True`.
+- **fail_open**: Se o MIND estiver inacessível, registra um aviso e mantém a crew rodando com a memória local. O padrão é `True`.
+
+## Observações
+
+- `MindQueryTool` executa apenas a recuperação e retorna o contexto para o agente ler
+- O pacote é mantido pela Astra AI, a equipe por trás do MIND, em [github.com/theastraway/crewai-mind](https://github.com/theastraway/crewai-mind)

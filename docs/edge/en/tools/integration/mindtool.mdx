@@ -1,0 +1,98 @@
+---
+title: MIND Memory Tools
+description: Give CrewAI agents long-term memory in MIND with query, context, and remember tools plus a MIND storage backend for crew memory
+icon: brain
+mode: "wide"
+---
+
+# `MIND Memory Tools`
+
+[MIND](https://m-i-n-d.ai) is a persistent memory and knowledge graph for AI agents. The `crewai-mind` package connects CrewAI to it in two ways:
+
+- **Agent tools**: `MindQueryTool`, `MindContextTool`, and `MindRememberTool` let agents search the knowledge graph, load the user's context, and store new memories.
+- **A memory storage backend**: `MindStorage` implements CrewAI's memory `StorageBackend`, so everything a crew saves to `Memory` is also stored in MIND.
+
+Memories stored in MIND are available to the other agents and apps connected to the same MIND account.
+
+## Installation
+
+```bash
+uv pip install crewai-mind
+```
+
+## Requirements
+
+- `crewai>=1.15`
+- A MIND API key (starts with `mind_`) from [m-i-n-d.ai/developer](https://m-i-n-d.ai/developer)
+
+```bash
+export MIND_API_KEY='your-key-here'
+```
+
+## Agent Tools
+
+```python
+from crewai import Agent, Crew, Task
+from crewai_mind import mind_tools
+
+researcher = Agent(
+    role="Account researcher",
+    goal="Brief the team on a customer using what we already know",
+    backstory="You check MIND before you answer and record what you learn.",
+    tools=mind_tools(),  # MindQueryTool, MindContextTool, MindRememberTool
+)
+
+task = Task(
+    description="What do we know about Dana's renewal? Save any new decision to MIND.",
+    expected_output="A short brief",
+    agent=researcher,
+)
+
+Crew(agents=[researcher], tasks=[task]).kickoff()
+```
+
+| Tool | Name | What it does |
+| --- | --- | --- |
+| `MindQueryTool` | `mind_query` | Searches the MIND knowledge graph and returns the retrieved context |
+| `MindContextTool` | `mind_context` | Loads the user's identity, rules, priorities, and recent activity |
+| `MindRememberTool` | `mind_remember` | Stores a private entry in MIND |
+
+Each tool reads `MIND_API_KEY` from the environment, or accepts `api_key=` and `base_url=`.
+
+## Crew Memory in MIND
+
+CrewAI's [Memory](/en/concepts/memory) searches its storage by embedding. `MindStorage` keeps a local CrewAI vector store (LanceDB by default) for those searches and writes every saved record through to MIND as a private entry. Updates, deletes, and resets are applied to the MIND entries too.
+
+```python
+from crewai import Crew
+from crewai.memory.unified_memory import Memory
+from crewai_mind import MindStorage
+
+memory = Memory(storage=MindStorage(tags=["crewai", "sales-crew"]))
+crew = Crew(agents=[...], tasks=[...], memory=memory)
+```
+
+You can also register it with `set_memory_storage_factory` and select it by name:
+
+```python
+from crewai_mind import register_mind_storage
+
+register_mind_storage()
+memory = Memory(storage="mind")
+```
+
+## Parameters
+
+`MindStorage` accepts the following parameters:
+
+- **client** / **api_key** / **base_url**: How to reach MIND. Defaults to the `MIND_API_KEY` environment variable.
+- **local**: The local vector backend. A path for LanceDB, or any `StorageBackend` instance. Defaults to CrewAI's LanceDB location.
+- **tags**: Tags added to every MIND entry. Defaults to `["crewai"]`. Record categories and scope are added as tags too.
+- **folder**: MIND folder for the entries. Optional.
+- **mirror_deletes**: Remove MIND entries when the crew deletes, updates, or resets memories. Defaults to `True`.
+- **fail_open**: If MIND is unreachable, log a warning and keep the crew running on local memory. Defaults to `True`.
+
+## Notes
+
+- `MindQueryTool` runs retrieval only and returns context for the agent to read
+- The package is maintained by Astra AI, the team behind MIND, at [github.com/theastraway/crewai-mind](https://github.com/theastraway/crewai-mind)
