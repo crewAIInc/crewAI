@@ -997,6 +997,36 @@ class BaseLLM(BaseModel, ABC):
             )
             return None
 
+        from crewai.hooks.tool_hooks import (
+            ToolCallHookContext,
+            run_after_tool_call_hooks,
+            run_before_tool_call_hooks,
+        )
+
+        hook_args = function_args if function_args is not None else {}
+        hook_context = ToolCallHookContext(
+            tool_name=function_name,
+            tool_input=hook_args,
+            tool=None,
+            agent=from_agent,
+            task=from_task,
+            crew=None,
+        )
+        if run_before_tool_call_hooks(hook_context):
+            blocked_message = f"Tool execution blocked by hook. Tool: {function_name}"
+            blocked_hook_context = ToolCallHookContext(
+                tool_name=function_name,
+                tool_input=hook_args,
+                tool=None,
+                agent=from_agent,
+                task=from_task,
+                crew=None,
+                tool_result=blocked_message,
+                raw_tool_result=blocked_message,
+            )
+            modified_result = run_after_tool_call_hooks(blocked_hook_context)
+            return modified_result if modified_result is not None else blocked_message
+
         try:
             started_at = datetime.now()
 
@@ -1004,14 +1034,14 @@ class BaseLLM(BaseModel, ABC):
                 self,
                 event=ToolUsageStartedEvent(
                     tool_name=function_name,
-                    tool_args=function_args,
+                    tool_args=hook_args,
                     from_agent=from_agent,
                     from_task=from_task,
                 ),
             )
 
             fn = available_functions[function_name]
-            result = fn(**function_args)
+            result = fn(**hook_args)
 
             crewai_event_bus.emit(
                 self,
