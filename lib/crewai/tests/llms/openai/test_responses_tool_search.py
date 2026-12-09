@@ -84,17 +84,15 @@ def test_single_explicitly_deferred_tool_gets_tool_search():
     assert tools[1]["defer_loading"] is True
 
 
-def test_explicitly_deferred_tool_gets_tool_search_without_config():
+def test_explicit_defer_loading_is_ignored_without_tool_search():
+    """Users who did not opt in send the same request as before the option."""
     llm = build()
     tools = [make_tool("get_weather", defer_loading=True), make_tool("get_time")]
 
     converted = llm._prepare_responses_params(MESSAGES, tools=tools)["tools"]
 
-    assert converted[0] == {"type": "tool_search"}
-    by_name = {t["name"]: t for t in converted if t["type"] == "function"}
-    assert by_name["get_weather"]["defer_loading"] is True
-    # tool_search was not enabled, so tools without the flag stay eager
-    assert "defer_loading" not in by_name["get_time"]
+    assert [t["type"] for t in converted] == ["function", "function"]
+    assert all("defer_loading" not in t for t in converted)
 
 
 def test_tool_search_not_duplicated_when_listed_as_builtin():
@@ -108,8 +106,8 @@ def test_tool_search_not_duplicated_when_listed_as_builtin():
 
 
 def test_conversion_preserves_defer_loading_metadata():
-    """Explicit flags survive conversion even when tool search is off."""
-    llm = build()
+    """Explicit flags, top-level or nested, survive conversion."""
+    llm = build(tool_search=True)
     tools = [
         make_tool("top_level", defer_loading=True),
         {
