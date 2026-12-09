@@ -2731,3 +2731,61 @@ async def test_openai_async_streaming_structured_output_keeps_the_delta_of_a_chu
 
     assert result == Greeting(name="World")
     assert llm.get_token_usage_summary().total_tokens == 15
+
+
+def test_openai_streaming_parses_llm_response_format():
+    """``LLM(response_format=Model, stream=True).call()`` returns the model, as it
+    does without streaming."""
+    from pydantic import BaseModel
+
+    class Greeting(BaseModel):
+        name: str
+
+    llm = LLM(model="openai/gpt-4o-mini", stream=True, response_format=Greeting)
+    chunks = _chunks_that_all_carry_usage('{"name": "Wor', 'ld"}')
+
+    with patch.object(
+        llm._client.chat.completions, "create", return_value=iter(chunks)
+    ) as mock_create:
+        result = llm.call(messages=[{"role": "user", "content": "Say hello"}])
+
+    assert mock_create.call_args.kwargs["response_format"]["json_schema"]["name"] == (
+        "Greeting"
+    )
+    assert result == Greeting(name="World")
+
+
+@pytest.mark.asyncio
+async def test_openai_async_streaming_parses_llm_response_format():
+    from pydantic import BaseModel
+
+    class Greeting(BaseModel):
+        name: str
+
+    llm = LLM(model="openai/gpt-4o-mini", stream=True, response_format=Greeting)
+    chunks = _chunks_that_all_carry_usage('{"name": "Wor', 'ld"}')
+
+    with patch.object(
+        llm._async_client.chat.completions, "create", side_effect=_async_create(chunks)
+    ):
+        result = await llm.acall(messages=[{"role": "user", "content": "Say hello"}])
+
+    assert result == Greeting(name="World")
+
+
+def test_openai_streaming_response_format_keeps_text_that_is_not_json():
+    from pydantic import BaseModel
+
+    class Greeting(BaseModel):
+        name: str
+
+    llm = LLM(model="openai/gpt-4o-mini", stream=True, response_format=Greeting)
+
+    with patch.object(
+        llm._client.chat.completions,
+        "create",
+        return_value=iter(_chunks_that_all_carry_usage()),
+    ):
+        result = llm.call(messages=[{"role": "user", "content": "Say hello"}])
+
+    assert result == "Hello world"
