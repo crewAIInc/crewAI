@@ -244,6 +244,19 @@ def test_description_meta_mentioning_charset_is_ignored():
         assert tool.run(url="https://example.com/") == "café"
 
 
+def test_html_meta_http_equiv_reversed_attribute_order():
+    """content before http-equiv is honored, as browsers accept either order."""
+    tool = URLReadTool()
+    body = (
+        '<html><head><meta content="text/html; charset=gbk" '
+        'http-equiv="Content-Type"></head>'
+        "<body><p>广州今天多云</p></body></html>"
+    ).encode("gbk")
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(body, "text/html", "https://example.cn/")
+        assert tool.run(url="https://example.cn/") == "广州今天多云"
+
+
 def test_undecodable_bytes_fall_back_instead_of_failing():
     """Partially readable text beats an error for the agent."""
     tool = URLReadTool()

@@ -125,7 +125,11 @@ _WHATWG_CHARSETS: Final[dict[str, str]] = {
 _META_CHARSET_PATTERN: Final[re.Pattern[bytes]] = re.compile(
     rb"<meta\s+charset\s*=\s*[\"']?([A-Za-z0-9._-]+)"
     rb"|<meta\s+http-equiv\s*=\s*[\"']?content-type[\"']?[^>]*?"
-    rb"content\s*=\s*[\"'][^\"']*?charset\s*=\s*([A-Za-z0-9._-]+)",
+    rb"content\s*=\s*[\"'][^\"']*?charset\s*=\s*([A-Za-z0-9._-]+)"
+    # Attribute order reversed: content before http-equiv, which
+    # browsers also accept and CMS-generated pages often emit.
+    rb"|<meta\s+content\s*=\s*[\"'][^\"']*?charset\s*=\s*([A-Za-z0-9._-]+)[^\"']*[\"']"
+    rb"[^>]*?http-equiv\s*=\s*[\"']?content-type",
     re.IGNORECASE,
 )
 # Browsers only prescan the first 1024 bytes for a <meta> charset.
@@ -142,7 +146,7 @@ def _charset_from_html_meta(body: bytes) -> str | None:
     match = _META_CHARSET_PATTERN.search(body[:_HTML_META_PRESCAN_BYTES])
     if not match:
         return None
-    charset = (match.group(1) or match.group(2)).decode("ascii", errors="ignore").strip().lower()
+    charset = (match.group(1) or match.group(2) or match.group(3)).decode("ascii", errors="ignore").strip().lower()
     # A UTF-16 page could not have spelled its <meta> tag in readable
     # ASCII, so browsers treat that declaration as UTF-8.
     if charset.replace("_", "-").startswith("utf-16"):
