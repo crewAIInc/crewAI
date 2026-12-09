@@ -63,3 +63,46 @@ A failed SDK call, a missing answer, an empty `choices` mapping, or a label outs
 `choices` returns a
 [`ToolFailure`](https://docs.crewai.com/concepts/tools#reporting-tool-failures)
 instead of a result, so a failed call is never mistaken for a decision.
+
+## Routing a Flow on the result
+
+`select_route` maps a result's `choice` and `confidence` onto a Flow route label. It
+returns `choice` when that label is one of `allowed_routes` and its `confidence` is at
+least `min_confidence`, and `fallback` otherwise. A `ToolFailure` has no `choice`, so
+check for it first.
+
+```python
+from typing import Any
+
+from crewai.flow import Flow, router, start
+from crewai.tools import ToolFailure
+from crewai_tools import JevDecisionTool
+from crewai_tools.tools.jev_decision_tool.route_selector import select_route
+
+
+class TicketFlow(Flow):
+    @start()
+    def classify(self) -> dict[str, Any] | ToolFailure:
+        return JevDecisionTool().run(
+            state=self.state["ticket"],
+            question="Which team should handle this request?",
+            choices={"refund": "Payments and refunds", "tech_support": "Product bugs"},
+        )
+
+    @router(classify)
+    def route(self, decision: dict[str, Any] | ToolFailure) -> str:
+        if isinstance(decision, ToolFailure):
+            return "triage"
+        return select_route(
+            decision.get("choice"),
+            decision.get("confidence"),
+            allowed_routes=("refund", "tech_support", "triage"),
+            fallback="triage",
+            min_confidence=0.8,
+        )
+
+    # Add a @listen("refund"), @listen("tech_support") and @listen("triage") step.
+```
+
+A missing or out-of-range confidence falls back; a `fallback` outside
+`allowed_routes`, or a `min_confidence` outside `[0, 1]`, raises `ValueError`.

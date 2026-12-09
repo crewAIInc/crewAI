@@ -981,6 +981,14 @@ class TestParseToolCallArgs:
         assert error is None
         assert args_dict == {"query": "hello", "options": {"limit": 10}}
 
+    @pytest.mark.parametrize("func_args", ["null", "[]", '"hello"', "42"])
+    def test_non_object_json_returns_error_dict(self, func_args: str) -> None:
+        args_dict, error = parse_tool_call_args(func_args, "run_code", "call_8")
+        assert args_dict is None
+        assert error is not None
+        assert "must be a JSON object" in error["result"]
+        assert error["tool_failure"].code == "invalid_arguments_type"
+
     def test_error_result_has_correct_keys(self) -> None:
         _, error = parse_tool_call_args("{bad json}", "tool", "call_7")
         assert error is not None
