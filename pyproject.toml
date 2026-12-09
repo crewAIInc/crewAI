@@ -212,7 +212,8 @@ exclude-newer-package = { msgpack = "2026-10-26T00:00:00Z", pydantic-settings = 
 # dictionary cloning) and GHSA-cggf-277g-3q54 (page tree memory); force 6.21.4+.
 # pypdf's exclude-newer-package date admits 6.21.4 (2026-10-28).
 # filelock <4.2.1 has GHSA-v4x8-3wr5-3wq8, GHSA-9vhv-jxww-xfm5 (SQLite-backed ReadWriteLock), and
-# GHSA-567q-5qvw-pf92 (Windows soft-lock markers). 4.2.x requires Python 3.11+, so Python 3.10
+# GHSA-567q-5qvw-pf92 (Windows soft-lock markers); <4.3.0 has 29 further GHSAs (e.g. GHSA-v72p-9mx4-gh3c,
+# GHSA-qg3h-xpfc-449f), the last of them fixed in 4.3.0; force 4.3.0+. 4.x requires Python 3.11+, so Python 3.10
 # stays on filelock 3.x, as with Pillow. unstructured (through 0.27.34) and
 # snowflake-connector-python 4.x cap filelock<4 but only use FileLock/BaseFileLock/Timeout, which
 # 4.x keeps; the 4.0 break is the SoftReadWriteLock on-disk protocol. An override replaces every
@@ -366,7 +367,7 @@ override-dependencies = [
     "msgpack>=1.2.3",
     "pydantic-settings>=2.14.2",
     "setuptools>=84.1.0", # PYSEC-2026-3447 / GHSA-xmj3-9gf7-h52w — fixed in 84.1.0
-    "filelock>=4.2.1; python_version >= '3.11'",
+    "filelock>=4.3.0; python_version >= '3.11'",
     "filelock>=3.24.2,<4; python_version < '3.11'",
     "nltk>=3.10.4",
     "h2>=4.4.1",
