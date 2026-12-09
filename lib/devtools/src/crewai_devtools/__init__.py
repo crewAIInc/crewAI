@@ -1,3 +1,3 @@
 """CrewAI development tools."""
 
-__version__ = "1.15.50"
+__version__ = "1.15.51"
