@@ -67,12 +67,11 @@ def _detect_ready(response: str) -> bool:
     """
     if not response:
         return False
-    if _READY_LEGACY_SENTENCE in response:
-        return True
     cleaned = response.replace("*", "")
     matches = list(_READY_VERDICT_LINE_RE.finditer(cleaned))
     if not matches:
-        return False
+        # the legacy sentence can also follow other text on its line
+        return _READY_LEGACY_SENTENCE in response
     return matches[-1].group(1) is None
 
 

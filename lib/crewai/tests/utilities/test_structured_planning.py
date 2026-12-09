@@ -682,6 +682,7 @@ class TestDetectReady:
         assert _detect_ready("**READY**")
         assert _detect_ready("READY.")
         assert _detect_ready("READY: I am ready to execute the task.")
+        assert _detect_ready("Plan done. READY: I am ready to execute the task.")
 
     def test_not_ready_never_counts_as_ready(self):
         """NOT READY in any formatting never counts as ready."""
@@ -707,6 +708,8 @@ class TestDetectReady:
         assert _detect_ready("Conclude with READY or NOT READY\n\nREADY") is True
         assert _detect_ready("READY then NOT READY") is False
         assert _detect_ready("READY\nSome notes\nNOT READY") is False
+        legacy_then_not = "READY: I am ready to execute the task.\nNOT READY"
+        assert _detect_ready(legacy_then_not) is False
 
     def test_parse_planning_response_uses_detector(self):
         """The planning parser delegates readiness to the detector."""
