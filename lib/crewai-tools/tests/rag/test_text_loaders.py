@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 import tempfile
 from unittest.mock import Mock, patch
@@ -89,7 +90,7 @@ class TestTextFileLoader:
             loader = TextFileLoader()
             result1 = loader.load(SourceContent(path))
             result2 = loader.load(SourceContent(path))
-            expected_id = hashlib.sha256((path + content).encode("utf-8")).hexdigest()
+            expected_id = hashlib.sha256(json.dumps([path, content]).encode("utf-8")).hexdigest()
             assert result1.doc_id == result2.doc_id == expected_id
         finally:
             cleanup_temp_file(path)
@@ -125,7 +126,8 @@ class TestTextFileLoaderURLs:
 
         assert result.content == content
         assert result.source == url
-        assert result.doc_id == hashlib.sha256((url + content).encode()).hexdigest()
+        expected_payload = json.dumps([url, content])
+        assert result.doc_id == hashlib.sha256(expected_payload.encode()).hexdigest()
         assert fetch.call_args.kwargs["headers"]["Accept"] == "text/plain"
 
     def test_custom_headers(self) -> None:
@@ -162,9 +164,9 @@ class TestTextLoader:
     def test_basic_text(self):
         content = "Raw text"
         result = TextLoader().load(SourceContent(content))
-        expected_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        expected_hash = hashlib.sha256(json.dumps(["", content]).encode("utf-8")).hexdigest()
         assert result.content == content
-        assert result.source == expected_hash
+        assert result.source == hashlib.sha256(content.encode("utf-8")).hexdigest()
         assert result.doc_id == expected_hash
 
     def test_multiline_text(self):
