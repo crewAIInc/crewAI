@@ -680,6 +680,15 @@ def test_file_sources_inherit_the_chunk_settings_guard(tmpdir) -> None:
         TextFileKnowledgeSource(file_paths=[path], chunk_size=10, chunk_overlap=50)
 
 
+def test_file_sources_check_chunk_settings_before_reading_files(tmpdir) -> None:
+    missing = Path(tmpdir.join("missing.txt"))
+
+    with pytest.raises(ValidationError, match="chunk_overlap"):
+        TextFileKnowledgeSource(
+            file_paths=[missing], chunk_size=10, chunk_overlap=50
+        )
+
+
 @pytest.mark.parametrize(
     ("chunk_size", "chunk_overlap"),
     [(1000, 200), (100, 99), (100, 0)],
@@ -689,11 +698,16 @@ def test_accepted_chunk_settings_still_produce_chunks(
 ) -> None:
     from unittest.mock import MagicMock
 
+    content = "".join(f"{index:04d}" for index in range(1250))
     source = StringKnowledgeSource(
-        content="x" * 5000, chunk_size=chunk_size, chunk_overlap=chunk_overlap
+        content=content, chunk_size=chunk_size, chunk_overlap=chunk_overlap
     )
     source.storage = MagicMock()
     source.add()
 
     assert len(source.chunks) > 1
+    reconstructed = source.chunks[0] + "".join(
+        chunk[chunk_overlap:] for chunk in source.chunks[1:]
+    )
+    assert reconstructed == content
     source.storage.save.assert_called_once_with(source.chunks)
