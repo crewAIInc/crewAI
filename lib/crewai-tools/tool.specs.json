@@ -14477,7 +14477,7 @@
       }
     },
     {
-      "description": "Asks TypeSafe's Jev model one Choice question about a state and returns the selected label, its confidence, and the probability of each label.",
+      "description": "Asks TypeSafe's Jev model one question about a state. Give choices to pick one label (returns the selected label), or levels, lowest first, to rate the state (returns the expected score, which may fall between levels). Both return a confidence and the probability of each option.",
       "env_vars": [
         {
           "default": null,
@@ -14535,7 +14535,7 @@
             "type": "string"
           }
         },
-        "description": "Answer one Choice question with TypeSafe's Jev model.\n\nCredentials and endpoint come from the SDK's own configuration\n(``TYPESAFE_API_KEY``, ``TYPESAFE_BASE_URL``), or from ``client``.",
+        "description": "Answer one Choice or Score question with TypeSafe's Jev model.\n\n``choices`` asks a Choice question, which picks one unordered label.\n``levels`` asks a Score question, which rates the state on ordered levels.\n\nCredentials and endpoint come from the SDK's own configuration\n(``TYPESAFE_API_KEY``, ``TYPESAFE_BASE_URL``), or from ``client``.",
         "properties": {
           "model": {
             "anyOf": [
@@ -14563,19 +14563,44 @@
         "description": "Input schema for JevDecisionTool.",
         "properties": {
           "choices": {
-            "additionalProperties": {
-              "anyOf": [
-                {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "For a Choice question: labels mapped to a description of when each applies, or null to let the label speak for itself. Null when levels is given.",
+            "title": "Choices"
+          },
+          "levels": {
+            "anyOf": [
+              {
+                "items": {
+                  "pattern": "\\S",
                   "type": "string"
                 },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "description": "Choice labels mapped to a description of when each applies, or null to let the label speak for itself.",
-            "title": "Choices",
-            "type": "object"
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "For a Score question: non-empty descriptions of the score levels, lowest first. Each level's position is its score, starting at 0. Null when choices is given.",
+            "title": "Levels"
           },
           "question": {
             "description": "The non-empty question or instruction to answer about the state.",
@@ -14621,8 +14646,7 @@
         },
         "required": [
           "state",
-          "question",
-          "choices"
+          "question"
         ],
         "title": "JevDecisionToolSchema",
         "type": "object"
