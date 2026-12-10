@@ -1335,6 +1335,35 @@ def flow_states(
     show_flow_states(db_path, flow_uuid, limit=limit, offset=offset, as_json=as_json)
 
 
+@flow.command(name="diff")
+@click.argument("flow_uuid")
+@click.argument("before_id", type=click.IntRange(min=1))
+@click.argument("after_id", type=click.IntRange(min=1))
+@click.option(
+    "--db",
+    "db_path",
+    type=click.Path(dir_okay=False),
+    default=None,
+    help="SQLite flow_states database. Defaults to the store "
+    "SQLiteFlowPersistence() uses for this folder.",
+)
+@click.option("--json", "as_json", is_flag=True, help="Print the diff as JSON.")
+def flow_diff(
+    flow_uuid: str,
+    before_id: int,
+    after_id: int,
+    db_path: str | None,
+    as_json: bool,
+) -> None:
+    """Compare two persisted Flow states of one flow by their record ids.
+
+    Read-only. `crewai flow states` lists the record ids of a flow.
+    """
+    from crewai_cli.flow_state_cli import diff_flow_states
+
+    diff_flow_states(db_path, flow_uuid, before_id, after_id, as_json=as_json)
+
+
 @crewai.group()
 def triggers() -> None:
     """Trigger related commands. Use 'crewai triggers list' to see available triggers, or 'crewai triggers run app_slug/trigger_slug' to execute."""
