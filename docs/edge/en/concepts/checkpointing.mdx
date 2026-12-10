@@ -69,7 +69,7 @@ These are not saved and do not run after a restore:
 - Callable guardrails. CrewAI warns when it writes the checkpoint. String guardrails are saved.
 - `@before_kickoff` and `@after_kickoff` hooks on a `@CrewBase` class.
 
-A checkpoint records the crewAI version that wrote it. Restoring a checkpoint written by a newer crewAI release raises a `ValueError`, because an older release can silently drop state it does not know about. Upgrade crewAI to restore it. Checkpoints from older releases are migrated forward.
+A checkpoint records the crewAI version that wrote it. Restoring a checkpoint written by a newer crewAI release raises a `ValueError`, because an older release can silently drop state it does not know about. Upgrade crewAI to restore it. Checkpoints from older releases are migrated forward. A checkpoint saves `on_events` only when you set it, so a restored run uses the default of the installed release.
 
 To keep a callback that cannot be saved, restore with `Crew.from_checkpoint()` and assign it again before `kickoff()`:
 
