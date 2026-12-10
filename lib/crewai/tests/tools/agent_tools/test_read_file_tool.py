@@ -4,12 +4,17 @@ import base64
 import io
 from pathlib import Path
 import re
+import struct
 import sys
+import tracemalloc
 import zipfile
+import zlib
 
+from crewai.tools.agent_tools import read_file_tool
 from crewai.tools.agent_tools.read_file_tool import ReadFileTool
 from crewai_files import File, ImageFile, PDFFile, TextFile
 from crewai_files.core.sources import FileBytes
+import openpyxl
 import pytest
 
 
@@ -211,6 +216,32 @@ def _forged_dimension_xlsx() -> bytes:
     )
 
 
+def _forged_size_package(
+    part: str, others: tuple[str, ...], real_mb: int, declared: int
+) -> bytes:
+    """A package whose *part* declares *declared* bytes, and a CRC to match.
+
+    Unpacked in one step the part is *real_mb* MB; read a chunk at a time it
+    ends, with a good CRC, after *declared* bytes.
+    """
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        with archive.open(part, "w") as member:
+            for _ in range(real_mb):
+                member.write(b"A" * (1024 * 1024))
+        for name in others:
+            archive.writestr(name, b"<x/>")
+    data = bytearray(buffer.getvalue())
+    crc = zlib.crc32(b"A" * declared)
+    local = data.find(b"PK\x03\x04")
+    struct.pack_into("<I", data, local + 14, crc)
+    struct.pack_into("<I", data, local + 22, declared)
+    central = data.find(b"PK\x01\x02")
+    struct.pack_into("<I", data, central + 16, crc)
+    struct.pack_into("<I", data, central + 24, declared)
+    return bytes(data)
+
+
 def _sent_by_a_runtime(data: bytes) -> File:
     """A file as a deployment runtime builds it: bytes named with no extension."""
     return File(source=FileBytes(data=data, filename="document_1"))
@@ -322,6 +353,71 @@ class TestReadFileToolOfficeAndCsv:
         # scan budget (charged per padded row) can have stopped the reading.
         assert "[Truncated: the workbook is too large to read in full]" in result
         assert "header" in result
+
+    @pytest.mark.parametrize(
+        ("part", "others"),
+        [
+            ("word/document.xml", ()),
+            # The first part openpyxl reads, all at once.
+            ("[Content_Types].xml", ("xl/workbook.xml",)),
+        ],
+    )
+    def test_a_forged_member_size_doesnt_unpack_the_whole_member(
+        self, part: str, others: tuple[str, ...]
+    ) -> None:
+        """Declared 1 KB with a matching CRC, holding 64 MB: read 1 KB at most."""
+        data = _forged_size_package(part, others, real_mb=64, declared=1024)
+        self.tool.set_files({"forged": _sent_by_a_runtime(data)})
+
+        tracemalloc.start()
+        try:
+            result = self.tool._run(file_name="forged")
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        assert result.startswith("Unable to read")
+        assert peak < 16 * 1024 * 1024
+
+    def test_a_package_larger_than_the_limit_unpacked_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(read_file_tool, "_MAX_EXTRACTED_BYTES", 1024)
+        self.tool.set_files({"memo": _sent_by_a_runtime(_docx_bytes("x" * 4096))})
+
+        assert "it is too large to read" in self.tool._run(file_name="memo")
+
+    def test_a_member_compressed_another_way_is_refused(self) -> None:
+        buffer = io.BytesIO(_docx_bytes("OTTER"))
+        with zipfile.ZipFile(buffer, "a") as archive:
+            archive.writestr("word/extra.xml", b"<x/>", zipfile.ZIP_BZIP2)
+        self.tool.set_files({"memo": _sent_by_a_runtime(buffer.getvalue())})
+
+        result = self.tool._run(file_name="memo")
+
+        assert "unsupported compression method" in result
+        assert "OTTER" not in result
+
+    def test_a_shared_string_in_every_cell_is_bounded_by_the_text_budget(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """One shared string, used by every cell: each cell and the total capped."""
+        monkeypatch.setattr(read_file_tool, "_MAX_TEXT_CHARS", 50_000)
+        monkeypatch.setattr(read_file_tool, "_MAX_CELL_CHARS", 1_000)
+        workbook = openpyxl.Workbook()
+        sheet = workbook.active
+        for _ in range(200):
+            sheet.append(["Z" * 5_000] * 10)
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        self.tool.set_files({"ledger": _sent_by_a_runtime(buffer.getvalue())})
+
+        result = self.tool._run(file_name="ledger")
+
+        assert len(result) < 60_000
+        assert "[Truncated: the workbook is too large to read in full]" in result
+        assert "Z" * 1_000 + "…" in result
+        assert "Z" * 1_001 not in result
 
     def test_package_claiming_to_be_word_and_excel_stays_binary(self) -> None:
         buffer = io.BytesIO()

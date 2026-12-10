@@ -7,6 +7,7 @@ import csv
 from io import BytesIO, StringIO
 from typing import TYPE_CHECKING
 import zipfile
+import zlib
 
 from pydantic import BaseModel, Field, PrivateAttr
 
@@ -25,6 +26,13 @@ _XLSX_PART = "xl/workbook.xml"
 # Text is read out of an archive only up to this size, so a small file that
 # expands enormously can't exhaust memory.
 _MAX_EXTRACTED_BYTES = 50 * 1024 * 1024
+# Office writes members stored or deflated; nothing else is unpacked.
+_COMPRESSIONS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+# The text handed back for one document or workbook, and for one cell (Excel's
+# own limit). A workbook's shared string can fill every cell it is used in, so
+# counting cells alone doesn't bound the text.
+_MAX_TEXT_CHARS = 2_000_000
+_MAX_CELL_CHARS = 32_767
 # A workbook's text is bounded twice, as in crewai-tools' URLReadTool: how many
 # cells reach the model, and how many a hostile sheet can make openpyxl visit
 # (it pads every row to the sheet's declared width, which a file can forge).
@@ -86,8 +94,50 @@ def _could_be_xml(head: bytes) -> bool:
     return head.startswith(_XML_STARTS) or head.lstrip(b" \t\r\n").startswith(b"<")
 
 
-def _declares_dtd(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
-    """Whether an archive member is XML that declares a DTD.
+class _PackageError(Exception):
+    """A Word or Excel package that won't be read, and why."""
+
+
+def _package_members(content: bytes) -> dict[str, bytes]:
+    """Every member of a Word or Excel package, unpacked a chunk at a time.
+
+    A member's declared size can be forged, and zipfile unpacks a whole member
+    in one step when asked for all of it, so nothing here asks for all of it:
+    the bytes are counted as they come out and reading stops at the limit.
+    """
+    members: dict[str, bytes] = {}
+    total = 0
+    try:
+        with zipfile.ZipFile(BytesIO(content)) as archive:
+            for info in archive.infolist():
+                if info.is_dir():
+                    continue
+                if info.compress_type not in _COMPRESSIONS:
+                    raise _PackageError("it uses an unsupported compression method")
+                chunks: list[bytes] = []
+                with archive.open(info) as member:
+                    while chunk := member.read(_XML_CHUNK_BYTES):
+                        total += len(chunk)
+                        if total > _MAX_EXTRACTED_BYTES:
+                            raise _PackageError("it is too large to read")
+                        chunks.append(chunk)
+                members[info.filename] = b"".join(chunks)
+    except (zipfile.BadZipFile, RuntimeError, EOFError, zlib.error) as exc:
+        raise _PackageError(f"it can't be unpacked ({exc})") from exc
+    return members
+
+
+def _repacked(members: dict[str, bytes]) -> bytes:
+    """A stored archive of *members*, so its sizes are the ones just read."""
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+    return buffer.getvalue()
+
+
+def _declares_dtd(data: bytes) -> bool:
+    """Whether a package member is XML that declares a DTD.
 
     The XML parser itself looks, so the member's encoding (UTF-16, UTF-32)
     can't hide the declaration. A DTD can only come before the root element,
@@ -109,32 +159,28 @@ def _declares_dtd(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
     parser.StartDoctypeDeclHandler = doctype
     parser.StartElementHandler = root
     try:
-        with archive.open(info) as member:
-            while chunk := member.read(_XML_CHUNK_BYTES):
-                parser.Parse(chunk, False)
-            parser.Parse(b"", True)
+        for start in range(0, len(data), _XML_CHUNK_BYTES):
+            parser.Parse(data[start : start + _XML_CHUNK_BYTES], False)
+        parser.Parse(b"", True)
     except _DoctypeFoundError:
         return True
     except _RootReachedError:
         return False
     except expat.ExpatError:
-        with archive.open(info) as member:
-            return _could_be_xml(member.read(64))
+        return _could_be_xml(data[:64])
     return False
 
 
-def _package_declares_dtd(content: bytes) -> bool:
-    """Whether any member of a Word or Excel package declares a DTD.
+def _checked_package(content: bytes) -> dict[str, bytes]:
+    """The members of a Word or Excel package that is safe to parse.
 
-    Refusing the DTD is what stops entity expansion: an expanded entity can
-    grow a part far past its size in the archive, which no size check bounds.
+    Refusing a DTD is what stops entity expansion: an expanded entity can grow
+    a part far past its size in the archive, which no size check bounds.
     """
-    with zipfile.ZipFile(BytesIO(content)) as archive:
-        return any(
-            _declares_dtd(archive, info)
-            for info in archive.infolist()
-            if not info.is_dir()
-        )
+    members = _package_members(content)
+    if any(_declares_dtd(data) for data in members.values()):
+        raise _PackageError("it declares a DTD")
+    return members
 
 
 def _read_docx_text(content: bytes, filename: str) -> str:
@@ -147,14 +193,10 @@ def _read_docx_text(content: bytes, filename: str) -> str:
     from xml.etree import ElementTree
 
     try:
-        with zipfile.ZipFile(BytesIO(content)) as archive:
-            info = archive.getinfo(_DOCX_PART)
-            if info.file_size > _MAX_EXTRACTED_BYTES:
-                return f"[Word document too large to read: {filename}]"
-            if _declares_dtd(archive, info):
-                return f"Unable to read Word document '{filename}': it declares a DTD"
-            xml = archive.read(info)
-    except (zipfile.BadZipFile, KeyError):
+        xml = _checked_package(content).get(_DOCX_PART)
+    except _PackageError as exc:
+        return f"Unable to read Word document '{filename}': {exc}"
+    if xml is None:
         return f"Unable to read Word document '{filename}'"
     try:
         # Safe here: a DTD, the only route to entity expansion, is refused above
@@ -175,7 +217,19 @@ def _read_docx_text(content: bytes, filename: str) -> str:
                 parts.append("\n")
         paragraphs.append("".join(parts))
     text = "\n".join(paragraphs).strip()
+    if len(text) > _MAX_TEXT_CHARS:
+        return (
+            text[:_MAX_TEXT_CHARS]
+            + "\n\n[Truncated: the document is too large to read in full]"
+        )
     return text or f"[Word document with no text: {filename}]"
+
+
+def _cell_text(value: object) -> str:
+    text = "" if value is None else str(value)
+    if len(text) > _MAX_CELL_CHARS:
+        return text[:_MAX_CELL_CHARS] + "…"
+    return text
 
 
 def _read_xlsx_text(content: bytes, filename: str) -> str:
@@ -189,21 +243,18 @@ def _read_xlsx_text(content: bytes, filename: str) -> str:
         )
 
     try:
-        with zipfile.ZipFile(BytesIO(content)) as archive:
-            extracted = sum(info.file_size for info in archive.infolist())
-        if extracted > _MAX_EXTRACTED_BYTES:
-            return f"[Excel workbook too large to read: {filename}]"
         # openpyxl parses with ElementTree unless lxml is installed, and
-        # ElementTree expands a DTD's entities.
-        if _package_declares_dtd(content):
-            return f"Unable to read Excel workbook '{filename}': it declares a DTD"
-        workbook = load_workbook(BytesIO(content), read_only=True, data_only=True)
+        # ElementTree expands a DTD's entities. It is handed the members just
+        # read, repacked, so no size it reads can be forged either.
+        package = _repacked(_checked_package(content))
+        workbook = load_workbook(BytesIO(package), read_only=True, data_only=True)
     except Exception as exc:
         return f"Unable to read Excel workbook '{filename}': {exc}"
 
     sheets: list[str] = []
     scannable = _XLSX_MAX_SCANNED_CELLS
     emittable = _XLSX_MAX_CELLS
+    writable = _MAX_TEXT_CHARS
     truncated = False
     try:
         for sheet in workbook.worksheets:
@@ -216,13 +267,15 @@ def _read_xlsx_text(content: bytes, filename: str) -> str:
                     truncated = True
                     break
                 scannable -= len(row)
-                values = ["" if value is None else str(value) for value in row]
+                values = [_cell_text(value) for value in row]
                 if not any(values):
                     continue
-                if len(values) > emittable:
+                size = sum(map(len, values)) + len(values)
+                if len(values) > emittable or size > writable:
                     truncated = True
                     break
                 emittable -= len(values)
+                writable -= size
                 writer.writerow(values)
             rows = out.getvalue().rstrip("\n")
             sheets.append(f"Sheet: {sheet.title}\n{rows}")
