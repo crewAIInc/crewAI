@@ -225,11 +225,23 @@ def _read_docx_text(content: bytes, filename: str) -> str:
     return text or f"[Word document with no text: {filename}]"
 
 
-def _cell_text(value: object) -> str:
-    text = "" if value is None else str(value)
-    if len(text) > _MAX_CELL_CHARS:
-        return text[:_MAX_CELL_CHARS] + "…"
-    return text
+def _row_text(row: tuple[object, ...], writable: int) -> list[str] | None:
+    """A row's cells as text, or None when they would pass *writable* chars.
+
+    Each cell is charged before it is copied: one shared string can fill every
+    cell of a row, and copying the row first would hold all those copies.
+    """
+    values: list[str] = []
+    size = 0
+    for value in row:
+        text = "" if value is None else str(value)
+        size += min(len(text), _MAX_CELL_CHARS)
+        if size > writable:
+            return None
+        if len(text) > _MAX_CELL_CHARS:
+            text = text[:_MAX_CELL_CHARS] + "…"
+        values.append(text)
+    return values
 
 
 def _read_xlsx_text(content: bytes, filename: str) -> str:
@@ -267,11 +279,11 @@ def _read_xlsx_text(content: bytes, filename: str) -> str:
                     truncated = True
                     break
                 scannable -= len(row)
-                values = [_cell_text(value) for value in row]
-                if not any(values):
+                values = _row_text(row, writable)
+                if values is not None and not any(values):
                     continue
-                size = sum(map(len, values)) + len(values)
-                if len(values) > emittable or size > writable:
+                size = 0 if values is None else sum(map(len, values)) + len(values)
+                if values is None or len(values) > emittable or size > writable:
                     truncated = True
                     break
                 emittable -= len(values)

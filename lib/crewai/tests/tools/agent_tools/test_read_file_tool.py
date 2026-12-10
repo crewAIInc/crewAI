@@ -419,6 +419,25 @@ class TestReadFileToolOfficeAndCsv:
         assert "Z" * 1_000 + "…" in result
         assert "Z" * 1_001 not in result
 
+    def test_a_wide_row_of_one_long_string_stops_copying_at_the_budget(
+        self,
+    ) -> None:
+        """Cells are charged before they're copied, not after the whole row.
+
+        Copying every cell first would hold 16,384 cut copies, about 1 GB.
+        """
+        row = ("Z" * 100_000,) * 16_384
+
+        tracemalloc.start()
+        try:
+            values = read_file_tool._row_text(row, read_file_tool._MAX_TEXT_CHARS)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        assert values is None
+        assert peak < 16 * 1024 * 1024
+
     def test_package_claiming_to_be_word_and_excel_stays_binary(self) -> None:
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w") as archive:
