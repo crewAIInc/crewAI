@@ -187,8 +187,6 @@ class MCPToolWrapper(BaseTool):
                 _do_mcp_call(), timeout=MCP_TOOL_EXECUTION_TIMEOUT
             )
 
-        except asyncio.CancelledError as e:
-            raise asyncio.TimeoutError("MCP operation was cancelled") from e
         except Exception as e:
             if e.__cause__ is not None:
                 raise asyncio.TimeoutError(
