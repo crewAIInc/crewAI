@@ -10,6 +10,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 import click
+from crewai_core.constants import DEFAULT_HISTORY_LIMIT, MAX_HISTORY_LIMIT
 
 # Imported first so AMP requests pin the machine's proxy and CA settings before
 # any command loads a project's .env (see crewai_core.plus_api).
@@ -18,6 +19,10 @@ from crewai_core.token_manager import TokenManager
 
 from crewai_cli.api_keys import PASTED_KEYS_ENV
 from crewai_cli.config import Settings
+from crewai_cli.flow_state_cli import (
+    MAX_HISTORY_OFFSET,
+    show_flow_states,
+)
 from crewai_cli.input_prompt import is_interactive
 from crewai_cli.user_data import (
     _load_user_data,
@@ -828,14 +833,19 @@ def eval_command(
     """Evaluate this crew through CrewAI AMP, or compare models on the project's
     deployment (--models).
 
-    It grades the project's last traced run. When there is none, or the project
-    changed since it, it runs the crew first and grades that run: the run is
-    traced and its trace sent to CrewAI AMP, which grades it. The first time
-    tracing is turned on for the project, a person at a terminal is asked
-    first; with no terminal (a coding agent, a script) nothing is asked and the
-    command says it turned tracing on, so `crewai eval` alone takes an agent
-    from a change to its verdict. A project that turned tracing off is asked
-    at a terminal, and told how to turn it on without one.
+    It grades the project's last traced run. When there is none, it asks you to
+    run your crew or flow with `crewai run` first, and turns tracing on for the
+    project so that run is traced. When the project changed since its last traced run,
+    it runs the crew again and grades that run: the run is traced and its trace
+    sent to CrewAI AMP, which grades it. The first time tracing is turned on for
+    the project, a person at a terminal who is not logged in is asked first;
+    logged in, or with no terminal (a coding agent, a script), nothing is asked
+    and the command says it turned tracing on. A project that turned tracing off is asked at a terminal, and
+    told how to turn it on without one.
+
+    After the verdict it prints the report and trace links, and where to go
+    next: when the goal gate passed, `crewai deploy` for continuous monitoring
+    and `eval.jsonc` for the criteria; when it failed, fix and evaluate again.
 
     Run by a script or coding agent (no terminal), it prints a markdown brief
     after the verdict — what failed and the change to make — so an agent can act
@@ -1263,39 +1273,66 @@ def flow_add_crew(crew_name: str) -> None:
     add_crew_to_flow(crew_name)
 
 
-@flow.group(name="state")
-def flow_state() -> None:
-    """Inspect states saved by SQLiteFlowPersistence.
-
-    These are the snapshots @persist writes to the flow_states table, not the
-    full-object checkpoints that `crewai checkpoint` browses.
-    """
-
-
-@flow_state.command(name="diff")
+@flow.command(name="state")
 @click.argument("flow_uuid")
-@click.argument("before_id", type=int)
-@click.argument("after_id", type=int)
+@click.argument("record_id", type=click.IntRange(min=1))
 @click.option(
     "--db",
     "db_path",
+    type=click.Path(dir_okay=False),
     default=None,
-    help="SQLiteFlowPersistence database. Defaults to the one @persist uses.",
+    help="SQLite flow_states database. Defaults to the store "
+    "SQLiteFlowPersistence() uses for this folder.",
 )
-@click.option("--json", "as_json", is_flag=True, help="Print the result as JSON.")
-def flow_state_diff(
-    flow_uuid: str, before_id: int, after_id: int, db_path: str | None, as_json: bool
+@click.option("--json", "as_json", is_flag=True, help="Print the record as JSON.")
+def flow_state(
+    flow_uuid: str, record_id: int, db_path: str | None, as_json: bool
 ) -> None:
-    """Compare two saved states of one flow by their record ids."""
-    from crewai_cli.flow_state_cli import default_flow_state_db, diff_flow_states
+    """Show one persisted Flow state from a SQLite flow_states database.
 
-    diff_flow_states(
-        db_path if db_path is not None else default_flow_state_db(),
-        flow_uuid,
-        before_id,
-        after_id,
-        as_json,
-    )
+    Read-only. These are per-method Flow states, not checkpoints; use
+    `crewai checkpoint` for those.
+    """
+    from crewai_cli.flow_state_cli import inspect_flow_state
+
+    inspect_flow_state(db_path, flow_uuid, record_id, as_json=as_json)
+
+
+@flow.command(name="states")
+@click.argument("flow_uuid")
+@click.option(
+    "--db",
+    "db_path",
+    type=click.Path(dir_okay=False),
+    default=None,
+    help="SQLite flow_states database. Defaults to the store "
+    "SQLiteFlowPersistence() uses for this folder.",
+)
+@click.option(
+    "--limit",
+    type=click.IntRange(min=1, max=MAX_HISTORY_LIMIT),
+    default=DEFAULT_HISTORY_LIMIT,
+    show_default=True,
+    help="Most states to list.",
+)
+@click.option(
+    "--offset",
+    type=click.IntRange(min=0, max=MAX_HISTORY_OFFSET),
+    default=0,
+    show_default=True,
+    help="States to skip, oldest first.",
+)
+@click.option("--json", "as_json", is_flag=True, help="Print the list as JSON.")
+def flow_states(
+    flow_uuid: str, db_path: str | None, limit: int, offset: int, as_json: bool
+) -> None:
+    """List the persisted Flow states of one flow, oldest first.
+
+    Read-only. Shows each state's record id, method and time; pass a record
+    id to `crewai flow state` to see that state. These are per-method Flow
+    states, not checkpoints; use `crewai checkpoint` for those.
+    """
+    show_flow_states(db_path, flow_uuid, limit=limit, offset=offset, as_json=as_json)
 
 
 @crewai.group()

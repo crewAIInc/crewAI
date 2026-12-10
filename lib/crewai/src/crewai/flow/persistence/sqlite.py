@@ -11,17 +11,13 @@ import sqlite3
 from time import monotonic, sleep
 from typing import TYPE_CHECKING, Any
 
+from crewai_core.constants import DEFAULT_HISTORY_LIMIT, MAX_HISTORY_LIMIT
 from crewai_core.lock_store import lock as store_lock
 from crewai_core.paths import db_storage_path
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 from typing_extensions import Self
 
-from crewai.flow.persistence.base import (
-    DEFAULT_HISTORY_LIMIT,
-    MAX_HISTORY_LIMIT,
-    FlowPersistence,
-    FlowStateHistoryRecord,
-)
+from crewai.flow.persistence.base import FlowPersistence, FlowStateHistoryRecord
 
 
 if TYPE_CHECKING:
