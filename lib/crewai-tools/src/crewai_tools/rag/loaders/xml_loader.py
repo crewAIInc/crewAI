@@ -1,9 +1,18 @@
+from pathlib import Path
+import re
 from typing import Any
 from xml.etree.ElementTree import ParseError, fromstring, parse
 
 from crewai_tools.rag.base_loader import BaseLoader, LoaderResult
 from crewai_tools.rag.loaders.utils import load_from_url
 from crewai_tools.rag.source_content import SourceContent
+
+
+# The encoding name sits in the ASCII XML declaration, before any text that
+# actually uses that encoding. Only that declaration is consulted.
+_XML_DECLARATION_ENCODING = re.compile(
+    rb"""encoding\s*=\s*(?P<quote>['"])(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)(?P=quote)"""
+)
 
 
 class XMLLoader(BaseLoader):
@@ -34,8 +43,8 @@ class XMLLoader(BaseLoader):
 
     @staticmethod
     def _load_from_file(path: str) -> str:
-        with open(path, encoding="utf-8") as file:
-            return file.read()
+        data = Path(path).read_bytes()
+        return data.decode(_declared_xml_encoding(data))
 
     def _parse_xml(self, content: str, source_ref: str) -> LoaderResult:
         try:
@@ -61,3 +70,26 @@ class XMLLoader(BaseLoader):
             metadata=metadata,
             doc_id=self.generate_doc_id(source_ref=source_ref, content=text),
         )
+
+
+def _declared_xml_encoding(data: bytes) -> str:
+    """Return the encoding an XML document declares, or UTF-8 when it does not.
+
+    A byte-order mark wins, because it identifies the encoding of the
+    declaration itself. Otherwise the ``encoding`` attribute of the opening
+    ``<?xml`` declaration is used. Expat rejects the raw GBK bytes, so the
+    caller decodes to ``str`` and parses that.
+    """
+    if data.startswith(b"\xef\xbb\xbf"):
+        return "utf-8-sig"
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return "utf-16"
+    prologue = data.lstrip()
+    if not prologue.startswith(b"<?xml"):
+        return "utf-8"
+    end = prologue.find(b"?>")
+    declaration = prologue if end < 0 else prologue[:end]
+    match = _XML_DECLARATION_ENCODING.search(declaration)
+    if match is None:
+        return "utf-8"
+    return match.group("name").decode("ascii")
