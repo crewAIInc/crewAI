@@ -155,7 +155,8 @@ def format_multimodal_content(
     supported_files, dropped_files = _partition_supported_files(
         processed_files, supported_types
     )
-    _warn_dropped_files(dropped_files, constraints_key)
+    if not native_files:
+        _warn_dropped_files(dropped_files, constraints_key)
 
     files_to_format = processed_files if native_files else supported_files
     if not files_to_format:
@@ -241,7 +242,8 @@ async def aformat_multimodal_content(
     supported_files, dropped_files = _partition_supported_files(
         processed_files, supported_types
     )
-    _warn_dropped_files(dropped_files, constraints_key)
+    if not native_files:
+        _warn_dropped_files(dropped_files, constraints_key)
 
     files_to_format = processed_files if native_files else supported_files
     if not files_to_format:

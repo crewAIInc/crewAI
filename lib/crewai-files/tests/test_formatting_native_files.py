@@ -79,6 +79,28 @@ def test_default_path_warns_instead_of_dropping_silently(
     ), [record.getMessage() for record in caplog.records]
 
 
+def test_native_files_does_not_warn_about_the_allow_list(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Native delivery bypasses the allow-list, so its fallback warning is wrong."""
+    file = _text_file(
+        monkeypatch,
+        b"col\n1\n",
+        "sheet.xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+    with caplog.at_level(logging.WARNING, logger="crewai_files.formatting.api"):
+        format_multimodal_content(
+            {"sheet.xlsx": file}, "gemini", native_files=True
+        )
+
+    assert not any(
+        "allow-list" in record.getMessage() for record in caplog.records
+    ), [record.getMessage() for record in caplog.records]
+
+
 def test_native_files_sends_a_type_the_table_hides(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
