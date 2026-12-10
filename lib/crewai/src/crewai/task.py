@@ -55,7 +55,6 @@ from crewai.events.types.task_events import (
     TaskStartedEvent,
 )
 from crewai.llms.base_llm import BaseLLM
-from crewai.llms.providers.openai.completion import OpenAICompletion
 from crewai.security import Fingerprint, SecurityConfig
 from crewai.tasks.output_format import OutputFormat
 from crewai.tasks.task_output import TaskOutput
@@ -82,15 +81,12 @@ from crewai.utilities.file_store import (
 
 
 try:
-    from crewai_files import FileInput, FilePath, get_supported_content_types
+    from crewai_files import FileInput, FilePath
 
     HAS_CREWAI_FILES = True
 except ImportError:
     FileInput = Any  # type: ignore[misc,assignment]
     HAS_CREWAI_FILES = False
-
-    def get_supported_content_types(provider: str, api: str | None = None) -> list[str]:
-        return []
 
 
 from crewai_core.printer import PRINTER
@@ -107,6 +103,7 @@ from crewai.utilities.guardrail_types import (
     GuardrailsType,
 )
 from crewai.utilities.i18n import I18N_DEFAULT
+from crewai.utilities.input_files import describe_input_files, split_files_for_llm
 from crewai.utilities.string_utils import interpolate_only
 
 
@@ -1065,54 +1062,11 @@ class Task(BaseModel):
         if self.agent and self.agent.crew and not isinstance(self.agent.crew, str):
             files = get_all_files(self.agent.crew.id, self.id)
             if files:
-                supported_types: list[str] = []
-                if (
-                    isinstance(self.agent.llm, BaseLLM)
-                    and self.agent.llm.supports_multimodal()
-                ):
-                    provider: str = self.agent.llm.provider or self.agent.llm.model
-                    api: str | None = (
-                        self.agent.llm.api
-                        if isinstance(self.agent.llm, OpenAICompletion)
-                        else None
-                    )
-                    supported_types = get_supported_content_types(provider, api)
-
-                def is_auto_injected(content_type: str) -> bool:
-                    return any(content_type.startswith(t) for t in supported_types)
-
-                auto_injected_files = {
-                    name: f_input
-                    for name, f_input in files.items()
-                    if is_auto_injected(f_input.content_type)
-                }
-                tool_files = {
-                    name: f_input
-                    for name, f_input in files.items()
-                    if not is_auto_injected(f_input.content_type)
-                }
-
-                file_lines: list[str] = []
-
-                if auto_injected_files:
-                    file_lines.append(
-                        "Input files (content already loaded in conversation):"
-                    )
-                    for name, file_input in auto_injected_files.items():
-                        filename = file_input.filename or name
-                        file_lines.append(f'  - "{name}" ({filename})')
-
-                if tool_files:
-                    file_lines.append(
-                        "Available input files (use the name in quotes with read_file tool):"
-                    )
-                    for name, file_input in tool_files.items():
-                        filename = file_input.filename or name
-                        content_type = file_input.content_type
-                        file_lines.append(f'  - "{name}" ({filename}, {content_type})')
-
-                if file_lines:
-                    description += "\n\n" + "\n".join(file_lines)
+                listing = describe_input_files(
+                    *split_files_for_llm(self.agent.llm, files)
+                )
+                if listing:
+                    description += "\n\n" + listing
 
         tasks_slices = [description]
 

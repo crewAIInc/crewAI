@@ -78,7 +78,7 @@ from crewai.hooks.types import (
 from crewai.tools.agent_tools.deferred_tool_result_reader import (
     DeferredToolResultReader,
 )
-from crewai.tools.base_tool import BaseTool
+from crewai.tools.base_tool import BaseTool, never_cached
 from crewai.tools.structured_tool import CrewStructuredTool
 from crewai.tools.tool_failure import (
     ToolExecutionFailedError,
@@ -2341,6 +2341,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             and self.tools_handler
             and self.tools_handler.cache
             and output_tool is not None
+            and not never_cached(output_tool)
         ):
             cached_result = self.tools_handler.cache.read(
                 tool=func_name, input=input_str

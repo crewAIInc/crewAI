@@ -504,7 +504,32 @@ records = SQLiteFlowPersistence.read_history("flows.db", flow.state.id)
 
 ### Inspecionando o Estado Persistido
 
-Use `crewai flow state` para exibir um estado salvo de um flow pela linha de comando:
+Use `crewai flow states` para listar os estados salvos de um flow, do mais antigo para o mais recente:
+
+```bash
+crewai flow states FLOW_UUID [--db PATH] [--limit N] [--offset N] [--json]
+```
+
+Ele mostra o id do registro, o nome do método e o horário de cada estado, mas não o estado em si. `--limit` define quantos estados mostrar (50 por padrão, no máximo 1000) e `--offset` quantos pular, então `--offset 50` mostra a segunda página. `--db` e `--json` funcionam como em `crewai flow state`, abaixo. Um flow sem estados salvos não lista nada.
+
+```bash
+crewai flow states 11111111-1111-4111-8111-111111111111
+```
+
+```text
+Storage:   flow state history (flow_states), not a checkpoint
+Source:    /path/to/flow_states.db
+Flow UUID: 11111111-1111-4111-8111-111111111111
+States:    2 shown (offset 0, limit 50)
+
+Record  Method  Time
+     1  draft   2026-11-15T10:00:00+00:00
+     2  review  2026-11-15T10:05:00+00:00
+
+Show one: crewai flow state 11111111-1111-4111-8111-111111111111 RECORD_ID
+```
+
+Depois, passe um desses ids de registro para `crewai flow state` para exibir esse estado salvo:
 
 ```bash
 crewai flow state FLOW_UUID RECORD_ID [--db PATH] [--json]
@@ -538,7 +563,7 @@ crewai flow state 11111111-1111-4111-8111-111111111111 2 --json
 O `@persist` salva uma linha cada vez que um método persistido termina, então estes são estados de Flow por método. Eles não são checkpoints; use `crewai checkpoint` para navegar por eles.
 </Note>
 
-O comando é somente leitura. Ele nunca cria o banco de dados nem sua pasta, não grava nele e não altera suas configurações de journal, então é seguro executá-lo enquanto um flow ainda está gravando no mesmo arquivo.
+Os dois comandos são somente leitura. Eles nunca criam o banco de dados nem sua pasta, não gravam nele e não alteram suas configurações de journal, então é seguro executá-los enquanto um flow ainda está gravando no mesmo arquivo.
 
 ### Considerações Importantes
 
