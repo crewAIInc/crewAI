@@ -125,6 +125,7 @@ from crewai_tools.tools.oracle_vector_search_tool import (
     OracleVectorSearchQueryConfig,
     OracleVectorSearchTool,
 )
+from crewai_tools.tools.oursmeme_tool.oursmeme_tool import OursMemeTool
 from crewai_tools.tools.oxylabs_amazon_product_scraper_tool.oxylabs_amazon_product_scraper_tool import (
     OxylabsAmazonProductScraperTool,
 )
@@ -294,6 +295,7 @@ __all__ = [
     "OracleVectorSearchConfig",
     "OracleVectorSearchQueryConfig",
     "OracleVectorSearchTool",
+    "OursMemeTool",
     "OxylabsAmazonProductScraperTool",
     "OxylabsAmazonSearchScraperTool",
     "OxylabsGoogleSearchScraperTool",
