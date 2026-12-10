@@ -6,7 +6,7 @@ from copy import copy as shallow_copy
 from hashlib import md5
 from pathlib import Path
 import re
-from typing import TYPE_CHECKING, Annotated, Any, Final, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, cast
 import uuid
 
 from crewai_core.platform_apps import PlatformApp
@@ -434,7 +434,7 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
         for entity in state.root:
             if isinstance(entity, cls):
                 if entity.execution_context is not None:
-                    apply_execution_context(entity.execution_context)
+                    apply_execution_context(entity._caller_execution_context())
                 entity._restore_runtime(state)
                 return entity
         raise ValueError(
@@ -458,6 +458,29 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
             raise RuntimeError("Cannot fork: no runtime state on the event bus.")
         state.fork(branch)
         return agent
+
+    def _caller_execution_context(self) -> ExecutionContext:
+        """The restored execution context, without this agent's own kickoff.
+
+        A checkpoint written during a standalone kickoff records that kickoff's
+        executor as the active flow. Restored into the caller's context, it
+        would mark the resumed kickoff, and every later one, as nested in
+        another run, which skips their execution hooks. The resumed kickoff
+        sets its own flow again.
+        """
+        ctx = cast("ExecutionContext", self.execution_context)
+        own_flow_id = (self.checkpoint_executor_state or {}).get("id")
+        if own_flow_id is None or ctx.flow_id != own_flow_id:
+            return ctx
+        return ctx.model_copy(
+            update={
+                "flow_id": None,
+                "flow_request_id": (
+                    None if ctx.flow_request_id == own_flow_id else ctx.flow_request_id
+                ),
+                "flow_method_name": "unknown",
+            }
+        )
 
     def _restore_runtime(self, state: RuntimeState) -> None:
         """Re-create runtime objects after restoring from a checkpoint.

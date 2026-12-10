@@ -202,6 +202,24 @@ class TestAgentMidRunResume:
 
         assert _TOOL_RUNS == ["hi"]
 
+    def test_restored_agent_keeps_its_execution_hooks(self, tmp_path: Path) -> None:
+        from crewai.hooks.dispatch import InterceptionPoint, clear_all, on
+
+        restored = _restore(self._checkpoint_before_second_llm_call(tmp_path))
+        started: list[object] = []
+
+        @on(InterceptionPoint.EXECUTION_START)
+        def _record(ctx: object) -> None:
+            started.append(ctx)
+
+        try:
+            restored.kickoff("please echo hi")
+            restored.kickoff("please echo hi")
+        finally:
+            clear_all()
+
+        assert len(started) == 2
+
 
 class _ReplyLLM(BaseLLM):
     def __init__(self) -> None:
