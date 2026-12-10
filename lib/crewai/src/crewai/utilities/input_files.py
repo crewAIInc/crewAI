@@ -76,12 +76,16 @@ def with_read_file_tool(
 
     taken = {sanitize_tool_name(tool.name): tool for tool in tools}
     existing = taken.get(READ_FILE)
-    if existing is None or isinstance(existing, ReadFileTool):
+    if existing is None:
         reader = ReadFileTool()
-        earlier = existing._files if isinstance(existing, ReadFileTool) else None
-        reader.set_files({**(earlier or {}), **files})
-        kept = [tool for tool in tools if tool is not existing]
-        return [*kept, reader], READ_FILE
+        reader.set_files(files)
+        return [*tools, reader], READ_FILE
+    if isinstance(existing, ReadFileTool):
+        # A copy keeps the caller's class and settings (keep_across_turns,
+        # max_usage_count), and leaves the caller's own instance unchanged.
+        reader = existing.model_copy()
+        reader.set_files({**(existing._files or {}), **files})
+        return [reader if tool is existing else tool for tool in tools], READ_FILE
 
     name, suffix = "read_input_file", 1
     while name in taken:

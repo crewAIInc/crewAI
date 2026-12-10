@@ -547,6 +547,27 @@ class TestAgentReadFileFallback:
         assert set(own._files) == {"earlier"}
         assert "with read_file tool" in inputs["input"]
 
+    def test_a_callers_read_file_tool_keeps_its_class_and_settings(
+        self, text_file: TextFile
+    ) -> None:
+        class OneShotReader(ReadFileTool):
+            pass
+
+        own = OneShotReader(keep_across_turns=False, max_usage_count=2)
+        agent = _create_analyst_agent(LLM(model="openai/gpt-4o-mini"))
+        agent.tools = [own]
+
+        _, _, agent_info, _ = agent._prepare_kickoff(
+            "Read this.", input_files={"notes": text_file}
+        )
+
+        reader = _read_file_tool(agent_info)
+        assert isinstance(reader, OneShotReader)
+        assert reader is not own
+        assert reader.keep_across_turns is False
+        assert reader.max_usage_count == 2
+        assert set(reader._files) == {"notes"}
+
     def test_a_shared_cache_never_returns_another_kickoffs_file(self) -> None:
         """Two kickoffs send different files under the same name."""
         cache = CacheHandler()
