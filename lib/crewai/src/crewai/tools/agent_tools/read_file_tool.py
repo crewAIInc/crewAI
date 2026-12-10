@@ -305,6 +305,9 @@ def _read_xlsx_text(content: bytes, filename: str) -> str:
             sheets.append(f"Sheet: {sheet.title}\n{rows}")
             if truncated:
                 break
+    except Exception as exc:
+        # In read-only mode a sheet is parsed only as its rows are read.
+        return f"Unable to read Excel workbook '{filename}': {exc}"
     finally:
         workbook.close()
     text = "\n\n".join(sheets) or f"[Excel workbook with no sheets: {filename}]"

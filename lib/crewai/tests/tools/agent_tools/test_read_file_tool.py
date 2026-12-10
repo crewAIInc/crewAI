@@ -368,6 +368,18 @@ class TestReadFileToolOfficeAndCsv:
             assert "declares a DTD" in result, name
             assert "EXPANDED" not in result
 
+    def test_a_broken_sheet_is_reported_not_raised(self) -> None:
+        """A sheet is parsed only as its rows are read; a broken one says so."""
+        broken = _rewritten(
+            _xlsx_bytes(), "xl/worksheets/sheet1.xml", lambda xml: xml[: len(xml) // 2]
+        )
+        self.tool.set_files({"ledger": _sent_by_a_runtime(broken)})
+
+        result = self.tool._run(file_name="ledger")
+
+        assert result.startswith("Unable to read Excel workbook ")
+        assert "unclosed token" in result
+
     def test_binary_parts_dont_stop_a_workbook_being_read(self) -> None:
         buffer = io.BytesIO(_xlsx_bytes())
         with zipfile.ZipFile(buffer, "a") as archive:
