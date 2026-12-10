@@ -32,3 +32,29 @@ def test_text_only_unchanged():
     assert messages_content_text(
         [{"role": "assistant", "content": "Done."}]
     ) == "[ASSISTANT]: Done."
+
+
+@pytest.mark.parametrize(
+    ("role", "prefix"),
+    [("user", "[USER]:"), ("tool", "[TOOL_RESULT (unknown)]:")],
+)
+def test_legacy_null_content_tool_calls_preserved(role, prefix):
+    messages = [
+        {
+            "role": role,
+            "content": None,
+            "tool_calls": [{"function": {"name": "lookup"}}],
+        }
+    ]
+    assert messages_content_text(messages) == f"{prefix} [Called tools: lookup]"
+
+
+def test_non_assistant_text_tool_calls_unchanged():
+    messages = [
+        {
+            "role": "user",
+            "content": "Checking.",
+            "tool_calls": [{"function": {"name": "lookup"}}],
+        }
+    ]
+    assert messages_content_text(messages) == "[USER]: Checking."
