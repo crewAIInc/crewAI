@@ -877,7 +877,7 @@ def test_get_platform_token_from_login_signs_in_then_retries(monkeypatch) -> Non
 
     assert json_crew._get_platform_token_from_login() == "integration-token"
 
-    authentication_command.login.assert_called_once_with()
+    authentication_command.login.assert_called_once_with(source="integrations")
 
 
 def test_get_platform_token_from_login_stops_when_the_login_times_out(
@@ -931,7 +931,7 @@ def test_get_platform_token_from_login_reauthenticates_an_expired_login(
 
     assert json_crew._get_platform_token_from_login() == "integration-token"
 
-    authentication_command.login.assert_called_once_with()
+    authentication_command.login.assert_called_once_with(source="integrations")
 
 
 def test_get_platform_token_from_login_reports_forbidden_organization(monkeypatch) -> None:
@@ -2677,6 +2677,10 @@ def test_scaffolded_agents_md_evaluates_logged_out_without_skipping_the_login(
     assert "`crewai eval`, logged in or out, with or without a terminal" in agents_md
     assert "start the login hand-off" in agents_md
     assert "evaluate without waiting for it" in agents_md
+    # Except the first traced run: logged out with no terminal, `crewai run` keeps
+    # its trace local and `crewai eval` has nothing to grade until `crewai login`.
+    assert "(with no terminal, `crewai login` before it)" in agents_md
+    assert "No account is needed to evaluate, except for a first run with no terminal" in agents_md
     assert "Stop when the goal gate passes or after three rounds" in agents_md
     assert "report the first and latest grades with both report links" in agents_md
 

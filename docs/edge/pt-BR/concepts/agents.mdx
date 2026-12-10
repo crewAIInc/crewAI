@@ -655,6 +655,15 @@ Tanto o REPL simples quanto a TUI transmitem respostas automaticamente; você n�
 
 Reutilize um Agent para uma conversa. O primeiro turno vincula o ID da sessão; mudar para outro ID gera `ValueError` antes que o histórico chegue ao modelo. Turnos sobrepostos no mesmo Agent geram `RuntimeError`, incluindo os turnos com streaming usados pelo REPL, TUI e pela ponte Flow gerenciada. Crie um Agent separado para cada conversa independente. Cópias de Agent em Python e Pydantic começam com histórico e proteções de sessão novos, mesmo quando feitas durante um turno ativo. Para configurar persistência avançada, `agent.as_flow()` expõe a sessão subjacente. O histórico fica na memória por padrão; recuperar após reiniciar o processo exige persistência explícita de Flow. Um ID de sessão identifica o estado; as aplicações ainda devem autorizar o acesso às sessões persistidas.
 
+Os turnos seguintes também veem as chamadas de ferramentas e os resultados que levaram a cada resposta anterior, então o Agent pode reutilizar um ID ou um valor retornado por uma ferramenta sem repeti-lo na resposta. Eles ficam no `metadata` da resposta, fora da transcrição pública, e apenas as 10 respostas mais recentes os mantêm. Só chamadas de ferramentas nativas são mantidas; um LLM sem function calling usa chamadas de ferramentas em texto, que não são mantidas. Para deixar a saída de uma ferramenta fora dos turnos seguintes, por exemplo dados confidenciais, defina `keep_across_turns=False` na ferramenta. A chamada continua mantida, e o resultado é substituído por um texto padrão:
+
+```python
+class LookupCustomer(BaseTool):
+    name: str = "lookup_customer"
+    description: str = "Fetch a customer's record."
+    keep_across_turns: bool = False
+```
+
 Agents comuns usam `conversational=False` por padrão. Chamadas diretas a `kickoff()` e `kickoff_async()` continuam sendo execuções independentes mesmo com a conversa ativada; use `handle_turn()` para manter o histórico da sessão. A execução existente de Crew/Task mantém seu comportamento atual.
 
 ## Atualizando Agentes de Versões Anteriores

@@ -2,11 +2,10 @@
 
 from typing import Any
 
-import pytest
-
 from crewai import Agent
 from crewai.llms.base_llm import BaseLLM
 from crewai.tools import BaseTool
+import pytest
 
 
 class _PlatformTool(BaseTool):
