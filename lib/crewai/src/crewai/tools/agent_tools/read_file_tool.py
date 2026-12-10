@@ -60,13 +60,41 @@ class _RootReachedError(Exception):
     pass
 
 
+# How an XML document can begin, whatever its encoding (XML 1.0, appendix F):
+# byte order marks, then "<" or "<?" in UTF-32 and UTF-16 without one, "<?xm"
+# and its EBCDIC form. A part starting any other way is XML to no parser.
+_XML_STARTS = (
+    b"\x00\x00\xfe\xff",
+    b"\xff\xfe\x00\x00",
+    b"\x00\x00\xff\xfe",
+    b"\xfe\xff\x00\x00",
+    b"\xfe\xff",
+    b"\xff\xfe",
+    b"\xef\xbb\xbf",
+    b"\x00\x00\x00<",
+    b"<\x00\x00\x00",
+    b"\x00\x00<\x00",
+    b"\x00<\x00\x00",
+    b"\x00<\x00?",
+    b"<\x00?\x00",
+    b"\x4c\x6f\xa7\x94",
+)
+
+
+def _could_be_xml(head: bytes) -> bool:
+    """Whether some XML parser could read a part that begins with *head*."""
+    return head.startswith(_XML_STARTS) or head.lstrip(b" \t\r\n").startswith(b"<")
+
+
 def _declares_dtd(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
     """Whether an archive member is XML that declares a DTD.
 
     The XML parser itself looks, so the member's encoding (UTF-16, UTF-32)
     can't hide the declaration. A DTD can only come before the root element,
-    so reading stops there. A member that isn't well-formed XML before its root
-    counts as declaring one when its name says it's XML: nothing parses it.
+    so reading stops there. A member expat can't read counts as declaring one
+    unless no XML parser could read it either (an image, say): another parser
+    may take an encoding expat refuses, such as UTF-32, and the member's name
+    doesn't decide which parts a reader opens.
     """
     from xml.parsers import expat
 
@@ -90,7 +118,8 @@ def _declares_dtd(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
     except _RootReachedError:
         return False
     except expat.ExpatError:
-        return info.filename.lower().endswith((".xml", ".rels"))
+        with archive.open(info) as member:
+            return _could_be_xml(member.read(64))
     return False
 
 

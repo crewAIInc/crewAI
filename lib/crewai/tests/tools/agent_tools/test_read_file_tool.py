@@ -279,6 +279,38 @@ class TestReadFileToolOfficeAndCsv:
             assert "declares a DTD" in result, part
             assert "EXPANDED" not in result
 
+    def test_a_part_expat_cant_read_but_another_parser_could_is_refused(
+        self,
+    ) -> None:
+        """UTF-32 fails in expat before its DTD; lxml would read it."""
+        utf32 = (
+            '<?xml version="1.0" encoding="UTF-32"?>'
+            '<!DOCTYPE d [<!ENTITY e "EXPANDED">]><d>&e;</d>'
+        ).encode("utf-32")
+        for name in ("xl/worksheets/sheet9.bin", "xl/custom.xml"):
+            buffer = io.BytesIO(_xlsx_bytes())
+            with zipfile.ZipFile(buffer, "a") as archive:
+                archive.writestr(name, utf32)
+            self.tool.set_files({"ledger": _sent_by_a_runtime(buffer.getvalue())})
+
+            result = self.tool._run(file_name="ledger")
+
+            assert "declares a DTD" in result, name
+            assert "EXPANDED" not in result
+
+    def test_binary_parts_dont_stop_a_workbook_being_read(self) -> None:
+        buffer = io.BytesIO(_xlsx_bytes())
+        with zipfile.ZipFile(buffer, "a") as archive:
+            archive.writestr("xl/media/image1.png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+            # Excel's printer settings: a DEVMODE, starting with a UTF-16 name.
+            archive.writestr(
+                "xl/printerSettings/printerSettings1.bin",
+                "Microsoft Print".encode("utf-16-le") + b"\x00" * 64,
+            )
+        self.tool.set_files({"ledger": _sent_by_a_runtime(buffer.getvalue())})
+
+        assert "first,OTTER" in self.tool._run(file_name="ledger")
+
     def test_forged_sheet_size_is_bounded_by_the_scan_budget(self) -> None:
         ledger = _forged_dimension_xlsx()
         assert len(ledger) < 10_000
