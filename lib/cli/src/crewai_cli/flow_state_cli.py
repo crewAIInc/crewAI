@@ -1,4 +1,4 @@
-"""Read-only listing and inspection of persisted Flow states.
+"""Read-only listing, inspection and comparison of persisted Flow states.
 
 Reads the ``flow_states`` table that ``SQLiteFlowPersistence`` writes: one row
 per completed flow method. These rows are not the full-object checkpoints that
@@ -21,6 +21,7 @@ from typing import Any
 
 import click
 from crewai_core.constants import DEFAULT_HISTORY_LIMIT
+from crewai_core.flow_state_diff import compare_flow_states
 from crewai_core.paths import db_storage_dir
 
 from crewai_cli.checkpoint_cli import _is_sqlite
@@ -187,6 +188,56 @@ def inspect_flow_state(
     click.echo(f"Time:      {record['timestamp']}")
     click.echo("State:")
     click.echo(json.dumps(record["state"], indent=2))
+
+
+def diff_flow_states(
+    db_path: str | None,
+    flow_uuid: str,
+    before_id: int,
+    after_id: int,
+    *,
+    as_json: bool = False,
+) -> None:
+    """Print what changed between two persisted states of one flow.
+
+    Both states are read with :func:`load_flow_state`, so a record saved by
+    another flow is reported as missing.
+    """
+    records: list[dict[str, Any]] = []
+    for record_id in (before_id, after_id):
+        record = load_flow_state(db_path, flow_uuid, record_id)
+        if record is None:
+            raise click.ClickException(
+                f"No state with record id {record_id} for flow {flow_uuid} in "
+                f"{db_path or default_db_path()}"
+            )
+        records.append(record)
+    before, after = records
+    diff = compare_flow_states(before["state"], after["state"])
+
+    if as_json:
+        summary_keys = ("record_id", "method_name", "timestamp")
+        payload = {
+            "storage": STORAGE_KIND,
+            "db": before["db"],
+            "flow_uuid": flow_uuid,
+            "before": {key: before[key] for key in summary_keys},
+            "after": {key: after[key] for key in summary_keys},
+            **diff.to_dict(),
+        }
+        click.echo(json.dumps(payload, indent=2))
+        return
+
+    click.echo("Storage:   flow state history (flow_states), not a checkpoint")
+    click.echo(f"Source:    {before['db']}")
+    click.echo(f"Flow UUID: {flow_uuid}")
+    for label, record in (("Before:", before), ("After:", after)):
+        click.echo(
+            f"{label:<11}record {record['record_id']}  "
+            f"{record['method_name']}  {record['timestamp']}"
+        )
+    click.echo()
+    click.echo(diff.render_text())
 
 
 def list_flow_states(
