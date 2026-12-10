@@ -13,12 +13,14 @@ settings.
 from __future__ import annotations
 
 from contextlib import closing
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sqlite3
 from typing import Any
 
 import click
+from crewai_core.constants import DEFAULT_HISTORY_LIMIT
 from crewai_core.paths import db_storage_dir
 
 from crewai_cli.checkpoint_cli import _is_sqlite
@@ -26,9 +28,6 @@ from crewai_cli.checkpoint_cli import _is_sqlite
 
 STORAGE_KIND = "flow_states"
 DEFAULT_DB_NAME = "flow_states.db"
-# The same bounds as ``FlowPersistence.list_state_history``.
-DEFAULT_HISTORY_LIMIT = 50
-MAX_HISTORY_LIMIT = 1000
 MAX_HISTORY_OFFSET = 2**63 - 1
 
 _SELECT_STATE = """
@@ -58,6 +57,26 @@ def _read_only_uri(db_path: str) -> str:
     path = Path(db_path).resolve()
     query = "mode=ro" if Path(f"{path}-wal").exists() else "mode=ro&immutable=1"
     return f"{path.as_uri()}?{query}"
+
+
+def _utc_timestamp(record_id: int, value: str) -> str:
+    """Return a stored timestamp in ISO 8601, reading a naive one as UTC.
+
+    Older releases wrote naive UTC timestamps; this matches how
+    ``SQLiteFlowPersistence.read_history`` normalises them.
+
+    Raises:
+        click.ClickException: If the value is not an ISO 8601 timestamp.
+    """
+    try:
+        timestamp = datetime.fromisoformat(value)
+    except (TypeError, ValueError) as exc:
+        raise click.ClickException(
+            f"Record {record_id} does not hold a valid timestamp: {value!r}"
+        ) from exc
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=timezone.utc)
+    return timestamp.isoformat()
 
 
 def default_db_path() -> str:
@@ -194,11 +213,12 @@ def list_flow_states(
     Returns:
         The storage kind, source, flow UUID, ``limit``, ``offset`` and the
         ``records``, each with its record id, method name and timestamp. A flow
-        with no saved states has no records.
+        with no saved states has no records. Timestamps are ISO 8601 in UTC.
 
     Raises:
         click.ClickException: If the file is missing, is not a SQLite database,
-            or has no readable ``flow_states`` table.
+            has no readable ``flow_states`` table, or holds an invalid
+            timestamp.
     """
     db_path = _existing_store(db_path)
 
@@ -217,7 +237,11 @@ def list_flow_states(
         "limit": limit,
         "offset": offset,
         "records": [
-            {"record_id": row_id, "method_name": method_name, "timestamp": timestamp}
+            {
+                "record_id": row_id,
+                "method_name": method_name,
+                "timestamp": _utc_timestamp(row_id, timestamp),
+            }
             for row_id, method_name, timestamp in rows
         ],
     }

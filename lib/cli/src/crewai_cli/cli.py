@@ -10,6 +10,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 import click
+from crewai_core.constants import DEFAULT_HISTORY_LIMIT, MAX_HISTORY_LIMIT
 
 # Imported first so AMP requests pin the machine's proxy and CA settings before
 # any command loads a project's .env (see crewai_core.plus_api).
@@ -19,8 +20,6 @@ from crewai_core.token_manager import TokenManager
 from crewai_cli.api_keys import PASTED_KEYS_ENV
 from crewai_cli.config import Settings
 from crewai_cli.flow_state_cli import (
-    DEFAULT_HISTORY_LIMIT,
-    MAX_HISTORY_LIMIT,
     MAX_HISTORY_OFFSET,
     show_flow_states,
 )

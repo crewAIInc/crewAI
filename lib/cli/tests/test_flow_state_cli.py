@@ -528,6 +528,13 @@ def test_states_match_list_state_history(
     persistence = sqlite_persistence.SQLiteFlowPersistence(
         str(tmp_path / "flow_states.db")
     )
+    # Older releases wrote naive UTC timestamps; both sides must read it as UTC.
+    with closing(sqlite3.connect(persistence.db_path)) as conn, conn:
+        conn.execute(
+            "INSERT INTO flow_states (flow_uuid, method_name, timestamp, state_json) "
+            "VALUES (?, ?, ?, ?)",
+            (FLOW_UUID, "legacy", "2026-11-15T09:59:00.123456", '{"step": 0}'),
+        )
     for method in ("start", "research", "write_draft", "review", "publish"):
         persistence.save_state(FLOW_UUID, method, {"id": FLOW_UUID, "step": method})
     persistence.save_state(OTHER_UUID, "start", {"id": OTHER_UUID})
@@ -551,11 +558,3 @@ def test_states_match_list_state_history(
     assert [datetime.fromisoformat(r["timestamp"]) for r in listed] == [
         record.timestamp for record in expected
     ]
-
-
-def test_paging_bounds_match_flow_persistence() -> None:
-    persistence = pytest.importorskip("crewai.flow.persistence")
-    from crewai_cli import flow_state_cli
-
-    assert flow_state_cli.DEFAULT_HISTORY_LIMIT == persistence.DEFAULT_HISTORY_LIMIT
-    assert flow_state_cli.MAX_HISTORY_LIMIT == persistence.MAX_HISTORY_LIMIT
