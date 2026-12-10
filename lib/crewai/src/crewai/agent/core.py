@@ -2048,8 +2048,15 @@ class Agent(BaseAgent):
             "tool_names": get_tool_names(parsed_tools),
             "tools": render_text_description_and_args(parsed_tools),
         }
-        if all_files:
-            inputs["files"] = all_files
+        # Only what the model takes is attached: read_file reads the rest, and a
+        # model that takes no files at all refuses any message carrying one.
+        attached = {
+            name: file
+            for name, file in all_files.items()
+            if name not in files_needing_tool
+        }
+        if attached:
+            inputs["files"] = attached
         if history:
             inputs["history"] = history
         if trailing:

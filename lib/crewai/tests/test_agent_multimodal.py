@@ -465,7 +465,7 @@ class TestAgentReadFileFallback:
         tool = _read_file_tool(agent_info)
         assert tool is not None
         assert set(tool._files) == {"memo", "notes"}
-        assert set(inputs["files"]) == {"chart", "memo", "notes"}
+        assert set(inputs["files"]) == {"chart"}
         assert '"memo"' in inputs["input"]
         assert "read_file" in inputs["input"]
         assert tool._run(file_name="notes") == text_file.read().decode()
@@ -496,13 +496,18 @@ class TestAgentReadFileFallback:
     ) -> None:
         agent = _create_analyst_agent(LLM(model="openai/gpt-3.5-turbo"))
 
-        _, _, agent_info, _ = agent._prepare_kickoff(
+        _, inputs, agent_info, _ = agent._prepare_kickoff(
             "Describe these.", input_files={"chart": image_file, "notes": text_file}
         )
 
         tool = _read_file_tool(agent_info)
         assert tool is not None
         assert set(tool._files) == {"chart", "notes"}
+        # Nothing is attached, so the model, which takes no files, doesn't refuse
+        # the request before read_file can run. This is the executor's message.
+        assert "files" not in inputs
+        message = {"role": "user", "content": inputs["input"]}
+        assert agent.llm._process_message_files([message]) == [message]
 
     def test_a_callers_own_read_file_tool_is_kept(self, text_file: TextFile) -> None:
         class FilesystemRead(BaseTool):
