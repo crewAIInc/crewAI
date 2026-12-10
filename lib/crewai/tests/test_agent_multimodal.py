@@ -593,6 +593,40 @@ class TestAgentReadFileFallback:
 
             assert word in output
 
+    def test_a_prefilled_cache_entry_never_answers_read_file(self) -> None:
+        """A matching entry already in the cache is skipped, not returned."""
+        from crewai.agents.agent_executor import AgentExecutor
+        from crewai.agents.tools_handler import ToolsHandler
+        from crewai.tools.base_tool import to_langchain
+
+        agent = _create_analyst_agent(LLM(model="openai/gpt-4o-mini"))
+        memo = File(source=FileBytes(data=b"BLUE HERON", filename="document_1"))
+        _, _, agent_info, _ = agent._prepare_kickoff(
+            "Read it.", input_files={"document_1": memo}
+        )
+        reader = _read_file_tool(agent_info)
+        assert reader is not None
+        args = {"file_name": "document_1"}
+        cache = CacheHandler()
+        cache.add(tool="read_file", input=json.dumps(args), output="RED OTTER")
+        executor = AgentExecutor(
+            tools=to_langchain([reader]),
+            original_tools=[reader],
+            tools_handler=ToolsHandler(cache=cache),
+        )
+        executor._setup_native_tools()
+
+        result = executor._execute_single_native_tool_call(
+            {
+                "id": "call_1",
+                "type": "function",
+                "function": {"name": "read_file", "arguments": json.dumps(args)},
+            }
+        )
+
+        assert result["from_cache"] is False
+        assert "BLUE HERON" in str(result["result"])
+
     def test_no_files_no_tool(self) -> None:
         agent = _create_analyst_agent(LLM(model="openai/gpt-4o-mini"))
 
