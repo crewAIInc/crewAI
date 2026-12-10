@@ -10,6 +10,7 @@ from crewai_tools.tools.vision_tool.vision_tool import (
 )
 import pytest
 
+
 IMAGE_URL = "http://example.com/image.png"
 
 
@@ -53,7 +54,9 @@ def test_model_setter_marks_model_explicit(mock_llm_cls: MagicMock) -> None:
     mock_llm_cls.assert_called_once_with(model="setter-model", stop=["STOP", "END"])
 
 
-@pytest.mark.parametrize(("complexity_level", "expected_model"), COMPLEXITY_MODEL_MAP.items())
+@pytest.mark.parametrize(
+    ("complexity_level", "expected_model"), COMPLEXITY_MODEL_MAP.items()
+)
 @patch("crewai_tools.tools.vision_tool.vision_tool.LLM")
 def test_complexity_level_selects_expected_model(
     mock_llm_cls: MagicMock, complexity_level: ComplexityLevel, expected_model: str
@@ -76,10 +79,13 @@ def test_default_uses_medium_complexity_model(mock_llm_cls: MagicMock) -> None:
     tool._run(image_path_url=IMAGE_URL)
 
     mock_llm_cls.assert_called_once_with(model=DEFAULT_MODEL, stop=["STOP", "END"])
+    assert DEFAULT_MODEL == "gpt-6-luna"
 
 
 @patch("crewai_tools.tools.vision_tool.vision_tool.LLM")
-def test_reading_llm_property_does_not_override_complexity_level(mock_llm_cls: MagicMock) -> None:
+def test_reading_llm_property_does_not_override_complexity_level(
+    mock_llm_cls: MagicMock,
+) -> None:
     """Reading the default LLM must not override later complexity selection."""
     mock_llm_cls.return_value = _llm_mock()
 
@@ -183,7 +189,10 @@ def test_model_setter_preserves_explicit_llm(mock_llm_cls: MagicMock) -> None:
 
     assert tool.model == "replacement-model"
     assert tool.llm is llm
-    assert tool._run(image_path_url=IMAGE_URL, complexity_level="hard") == "explicit answer"
+    assert (
+        tool._run(image_path_url=IMAGE_URL, complexity_level="hard")
+        == "explicit answer"
+    )
     llm.call.assert_called_once()
     mock_llm_cls.assert_not_called()
 
@@ -198,7 +207,9 @@ def test_model_setter_switches_cached_model(mock_llm_cls: MagicMock) -> None:
     assert tool.model == DEFAULT_MODEL
     assert tool._run(image_path_url=IMAGE_URL) == "default answer"
     tool.model = "custom-model"
-    assert tool._run(image_path_url=IMAGE_URL, complexity_level="hard") == "custom answer"
+    assert (
+        tool._run(image_path_url=IMAGE_URL, complexity_level="hard") == "custom answer"
+    )
     assert tool.llm is custom_llm
     tool.model = DEFAULT_MODEL
     assert tool._run(image_path_url=IMAGE_URL) == "default answer"

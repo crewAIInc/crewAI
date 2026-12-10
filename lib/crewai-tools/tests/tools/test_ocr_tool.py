@@ -1,9 +1,8 @@
 from pathlib import Path
 from unittest.mock import MagicMock
 
+from crewai_tools import OCRTool
 import pytest
-
-from crewai_tools.tools.ocr_tool.ocr_tool import OCRTool
 
 
 def test_local_image_data_uri_uses_file_media_type(
@@ -15,8 +14,7 @@ def test_local_image_data_uri_uses_file_media_type(
 
     llm = MagicMock()
     llm.call.return_value = "extracted text"
-    tool = OCRTool()
-    tool.llm = llm
+    tool = OCRTool.model_construct(llm=llm)
 
     assert tool._run(image_path_url="picture.png") == "extracted text"
 
@@ -24,3 +22,15 @@ def test_local_image_data_uri_uses_file_media_type(
         "url"
     ]
     assert sent_url.startswith("data:image/png;base64,")
+
+
+def test_without_an_llm_it_reads_with_gpt_6_luna_at_the_default_temperature(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GPT-6 Luna rejects any temperature but the default with a 400."""
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+
+    llm = OCRTool().llm
+
+    assert llm.model == "gpt-6-luna"
+    assert llm.temperature is None

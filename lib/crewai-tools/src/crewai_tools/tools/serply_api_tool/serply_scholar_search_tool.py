@@ -6,6 +6,8 @@ from crewai.tools import BaseTool, EnvVar
 from pydantic import BaseModel, Field
 import requests
 
+from crewai_tools.utilities.api_url import api_url
+
 
 class SerplyScholarSearchToolSchema(BaseModel):
     """Input for Serply Scholar Search."""
@@ -22,7 +24,11 @@ class SerplyScholarSearchTool(BaseTool):
         "A tool to perform scholarly literature search with a search_query."
     )
     args_schema: type[BaseModel] = SerplyScholarSearchToolSchema
-    search_url: str = "https://api.serply.io/v1/scholar/"
+    search_url: str = Field(
+        default_factory=lambda: api_url(
+            "SERPLY_BASE_URL", "https://api.serply.io", "/v1/scholar/"
+        )
+    )
     hl: str | None = "us"
     proxy_location: str | None = "US"
     headers: dict[str, str] | None = Field(default_factory=dict)
@@ -32,6 +38,11 @@ class SerplyScholarSearchTool(BaseTool):
                 name="SERPLY_API_KEY",
                 description="API key for Serply services",
                 required=True,
+            ),
+            EnvVar(
+                name="SERPLY_BASE_URL",
+                description="API url for Serply",
+                required=False,
             ),
         ]
     )
@@ -64,7 +75,7 @@ class SerplyScholarSearchTool(BaseTool):
         elif "search_query" in kwargs:
             query_payload["q"] = kwargs["search_query"]
 
-        url = f"{self.search_url}{urlencode(query_payload)}"
+        url = f"{self.search_url}?{urlencode(query_payload)}"
 
         response = requests.request(
             "GET",
