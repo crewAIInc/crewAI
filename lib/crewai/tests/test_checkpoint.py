@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field, TypeAdapter, model_validator
 
 from crewai.agent.core import Agent
 from crewai.agents.agent_builder.base_agent import BaseAgent
+from crewai.context import apply_execution_context, capture_execution_context
 from crewai.crew import Crew
 from crewai.crews.crew_output import CrewOutput
 from crewai.events.event_bus import crewai_event_bus
@@ -1221,7 +1222,12 @@ class TestRestoredMethodOutputTypes:
             "crewai.state.checkpoint_listener._handlers_registered", False
         )
         crewai_event_bus.reset_runtime_state()
+        # Flow.from_checkpoint applies the saved execution context (including
+        # current_flow_id) to the caller's context; put it back so later tests
+        # don't run as if inside the restored flow.
+        context = capture_execution_context()
         yield
+        apply_execution_context(context)
         crewai_event_bus.reset_runtime_state()
 
     def test_listener_receives_pydantic_output_after_restore(
