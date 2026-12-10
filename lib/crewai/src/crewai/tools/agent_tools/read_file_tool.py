@@ -25,6 +25,12 @@ _XLSX_PART = "xl/workbook.xml"
 # Text is read out of an archive only up to this size, so a small file that
 # expands enormously can't exhaust memory.
 _MAX_EXTRACTED_BYTES = 50 * 1024 * 1024
+# A workbook's text is bounded twice, as in crewai-tools' URLReadTool: how many
+# cells reach the model, and how many a hostile sheet can make openpyxl visit
+# (it pads every row to the sheet's declared width, which a file can forge).
+_XLSX_MAX_CELLS = 200_000
+_XLSX_MAX_SCANNED_CELLS = 5_000_000
+_XML_CHUNK_BYTES = 64 * 1024
 _WORD_NS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _NOT_TEXT_PREFIXES = ("image/", "audio/", "video/")
 
@@ -38,11 +44,68 @@ def _office_kind(content: bytes) -> str | None:
             names = set(archive.namelist())
     except zipfile.BadZipFile:
         return None
-    if _DOCX_PART in names:
+    # A package claiming to be both hasn't been identified, so it stays binary.
+    if _DOCX_PART in names and _XLSX_PART not in names:
         return "docx"
-    if _XLSX_PART in names:
+    if _XLSX_PART in names and _DOCX_PART not in names:
         return "xlsx"
     return None
+
+
+class _DoctypeFoundError(Exception):
+    pass
+
+
+class _RootReachedError(Exception):
+    pass
+
+
+def _declares_dtd(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bool:
+    """Whether an archive member is XML that declares a DTD.
+
+    The XML parser itself looks, so the member's encoding (UTF-16, UTF-32)
+    can't hide the declaration. A DTD can only come before the root element,
+    so reading stops there. A member that isn't well-formed XML before its root
+    counts as declaring one when its name says it's XML: nothing parses it.
+    """
+    from xml.parsers import expat
+
+    parser = expat.ParserCreate()
+
+    def doctype(*_: object) -> None:
+        raise _DoctypeFoundError
+
+    def root(*_: object) -> None:
+        raise _RootReachedError
+
+    parser.StartDoctypeDeclHandler = doctype
+    parser.StartElementHandler = root
+    try:
+        with archive.open(info) as member:
+            while chunk := member.read(_XML_CHUNK_BYTES):
+                parser.Parse(chunk, False)
+            parser.Parse(b"", True)
+    except _DoctypeFoundError:
+        return True
+    except _RootReachedError:
+        return False
+    except expat.ExpatError:
+        return info.filename.lower().endswith((".xml", ".rels"))
+    return False
+
+
+def _package_declares_dtd(content: bytes) -> bool:
+    """Whether any member of a Word or Excel package declares a DTD.
+
+    Refusing the DTD is what stops entity expansion: an expanded entity can
+    grow a part far past its size in the archive, which no size check bounds.
+    """
+    with zipfile.ZipFile(BytesIO(content)) as archive:
+        return any(
+            _declares_dtd(archive, info)
+            for info in archive.infolist()
+            if not info.is_dir()
+        )
 
 
 def _read_docx_text(content: bytes, filename: str) -> str:
@@ -59,14 +122,14 @@ def _read_docx_text(content: bytes, filename: str) -> str:
             info = archive.getinfo(_DOCX_PART)
             if info.file_size > _MAX_EXTRACTED_BYTES:
                 return f"[Word document too large to read: {filename}]"
+            if _declares_dtd(archive, info):
+                return f"Unable to read Word document '{filename}': it declares a DTD"
             xml = archive.read(info)
     except (zipfile.BadZipFile, KeyError):
         return f"Unable to read Word document '{filename}'"
-    if b"<!DOCTYPE" in xml:
-        return f"Unable to read Word document '{filename}': it declares a DTD"
     try:
-        # Safe here: a DTD, the only route to entity expansion, is refused above,
-        # and ElementTree never fetches external resources.
+        # Safe here: a DTD, the only route to entity expansion, is refused above
+        # by the parser itself, and ElementTree never fetches external resources.
         root = ElementTree.fromstring(xml)  # noqa: S314
     except ElementTree.ParseError as exc:
         return f"Unable to read Word document '{filename}': {exc}"
@@ -101,21 +164,47 @@ def _read_xlsx_text(content: bytes, filename: str) -> str:
             extracted = sum(info.file_size for info in archive.infolist())
         if extracted > _MAX_EXTRACTED_BYTES:
             return f"[Excel workbook too large to read: {filename}]"
+        # openpyxl parses with ElementTree unless lxml is installed, and
+        # ElementTree expands a DTD's entities.
+        if _package_declares_dtd(content):
+            return f"Unable to read Excel workbook '{filename}': it declares a DTD"
         workbook = load_workbook(BytesIO(content), read_only=True, data_only=True)
     except Exception as exc:
         return f"Unable to read Excel workbook '{filename}': {exc}"
 
     sheets: list[str] = []
+    scannable = _XLSX_MAX_SCANNED_CELLS
+    emittable = _XLSX_MAX_CELLS
+    truncated = False
     try:
         for sheet in workbook.worksheets:
             out = StringIO()
             writer = csv.writer(out, lineterminator="\n")
             for row in sheet.iter_rows(values_only=True):
-                writer.writerow("" if value is None else value for value in row)
-            sheets.append(f"Sheet: {sheet.title}\n{out.getvalue().rstrip()}")
+                # Charged before the row is touched: a blank row padded to a
+                # forged width costs as much to skip as to read.
+                if len(row) > scannable:
+                    truncated = True
+                    break
+                scannable -= len(row)
+                values = ["" if value is None else str(value) for value in row]
+                if not any(values):
+                    continue
+                if len(values) > emittable:
+                    truncated = True
+                    break
+                emittable -= len(values)
+                writer.writerow(values)
+            rows = out.getvalue().rstrip("\n")
+            sheets.append(f"Sheet: {sheet.title}\n{rows}")
+            if truncated:
+                break
     finally:
         workbook.close()
-    return "\n\n".join(sheets) or f"[Excel workbook with no sheets: {filename}]"
+    text = "\n\n".join(sheets) or f"[Excel workbook with no sheets: {filename}]"
+    if truncated:
+        text += "\n\n[Truncated: the workbook is too large to read in full]"
+    return text
 
 
 def _as_text(content: bytes) -> str | None:

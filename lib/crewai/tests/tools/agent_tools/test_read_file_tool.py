@@ -3,7 +3,9 @@
 import base64
 import io
 from pathlib import Path
+import re
 import sys
+import time
 import zipfile
 
 from crewai.tools.agent_tools.read_file_tool import ReadFileTool
@@ -107,11 +109,13 @@ class TestReadFileTool:
 
     def test_run_multiple_files(self) -> None:
         """Test tool can access multiple files."""
-        self.tool.set_files({
-            "file1.txt": TextFile(source=b"content 1"),
-            "file2.txt": TextFile(source=b"content 2"),
-            "file3.txt": TextFile(source=b"content 3"),
-        })
+        self.tool.set_files(
+            {
+                "file1.txt": TextFile(source=b"content 1"),
+                "file2.txt": TextFile(source=b"content 2"),
+                "file3.txt": TextFile(source=b"content 3"),
+            }
+        )
 
         assert self.tool._run(file_name="file1.txt") == "content 1"
         assert self.tool._run(file_name="file2.txt") == "content 2"
@@ -135,9 +139,7 @@ class TestReadFileTool:
 
 def _docx_bytes(*paragraphs: str, doctype: bool = False) -> bytes:
     """A minimal Word document, one paragraph per argument."""
-    body = "".join(
-        f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>" for text in paragraphs
-    )
+    body = "".join(f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>" for text in paragraphs)
     declaration = '<!DOCTYPE d [<!ENTITY e "x">]>' if doctype else ""
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
@@ -164,6 +166,50 @@ def _xlsx_bytes() -> bytes:
     buffer = io.BytesIO()
     workbook.save(buffer)
     return buffer.getvalue()
+
+
+def _rewritten(package: bytes, member: str, change) -> bytes:
+    """The package with one member's bytes passed through *change*."""
+    out = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(package)) as archive,
+        zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as output,
+    ):
+        for info in archive.infolist():
+            payload = archive.read(info.filename)
+            output.writestr(
+                info, change(payload) if info.filename == member else payload
+            )
+    return out.getvalue()
+
+
+def _with_utf16_dtd(xml: bytes) -> bytes:
+    """The same XML, as UTF-16, declaring a DTD with an entity."""
+    text = xml.decode("utf-8")
+    text = re.sub(r"^<\?xml[^>]*\?>", "", text)
+    return (
+        '<?xml version="1.0" encoding="UTF-16"?>'
+        '<!DOCTYPE d [<!ENTITY e "EXPANDED">]>' + text
+    ).encode("utf-16")
+
+
+def _forged_dimension_xlsx() -> bytes:
+    """A small workbook whose sheet declares Excel's largest size."""
+    from openpyxl import Workbook
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet["A1"] = "header"
+    sheet["B100000"] = "stray"
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return _rewritten(
+        buffer.getvalue(),
+        "xl/worksheets/sheet1.xml",
+        lambda xml: re.sub(
+            rb'<dimension ref="[^"]*"', b'<dimension ref="A1:XFD1048576"', xml
+        ),
+    )
 
 
 def _sent_by_a_runtime(data: bytes) -> File:
@@ -217,6 +263,45 @@ class TestReadFileToolOfficeAndCsv:
         )
 
         assert "declares a DTD" in self.tool._run(file_name="memo")
+
+    def test_word_document_declaring_a_dtd_in_utf16_is_refused(self) -> None:
+        memo = _rewritten(_docx_bytes("x"), "word/document.xml", _with_utf16_dtd)
+        self.tool.set_files({"memo": _sent_by_a_runtime(memo)})
+
+        assert "declares a DTD" in self.tool._run(file_name="memo")
+
+    def test_excel_workbook_declaring_a_dtd_in_any_part_is_refused(self) -> None:
+        for part in ("xl/worksheets/sheet1.xml", "xl/workbook.xml", "_rels/.rels"):
+            ledger = _rewritten(_xlsx_bytes(), part, _with_utf16_dtd)
+            self.tool.set_files({"ledger": _sent_by_a_runtime(ledger)})
+
+            result = self.tool._run(file_name="ledger")
+
+            assert "declares a DTD" in result, part
+            assert "EXPANDED" not in result
+
+    def test_forged_sheet_size_is_bounded_by_the_scan_budget(self) -> None:
+        ledger = _forged_dimension_xlsx()
+        assert len(ledger) < 10_000
+        self.tool.set_files({"ledger": _sent_by_a_runtime(ledger)})
+
+        started = time.monotonic()
+        result = self.tool._run(file_name="ledger")
+        elapsed = time.monotonic() - started
+
+        assert "[Truncated: the workbook is too large to read in full]" in result
+        assert "header" in result
+        # Unbounded, this scan took ~15s; the budget keeps it far below.
+        assert elapsed < 5, f"scan took {elapsed:.1f}s"
+
+    def test_package_claiming_to_be_word_and_excel_stays_binary(self) -> None:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("word/document.xml", "<x/>")
+            archive.writestr("xl/workbook.xml", "<x/>")
+        self.tool.set_files({"bundle": _sent_by_a_runtime(buffer.getvalue())})
+
+        assert "Base64:" in self.tool._run(file_name="bundle")
 
     def test_excel_without_openpyxl_names_the_package(
         self, monkeypatch: pytest.MonkeyPatch
