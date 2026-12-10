@@ -8,6 +8,10 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from crewai_files import FileInput
 
+    from crewai.tools.base_tool import BaseTool
+
+READ_FILE = "read_file"
+
 
 def split_files_for_llm(
     llm: Any, files: dict[str, FileInput]
@@ -57,10 +61,43 @@ def split_files_for_llm(
     return native, needs_tool
 
 
+def with_read_file_tool(
+    tools: list[BaseTool], files: dict[str, FileInput]
+) -> tuple[list[BaseTool], str]:
+    """The tools with one that reads *files*, and that tool's name.
+
+    The caller's own tools are never dropped. A ReadFileTool among them is
+    replaced by a copy that also reads *files*. Any other tool already named
+    read_file (an MCP filesystem server's, for one) keeps that name, and the
+    files get a tool under another name, which the prompt's listing gives.
+    """
+    from crewai.tools.agent_tools.read_file_tool import ReadFileTool
+    from crewai.utilities.string_utils import sanitize_tool_name
+
+    taken = {sanitize_tool_name(tool.name): tool for tool in tools}
+    existing = taken.get(READ_FILE)
+    if existing is None or isinstance(existing, ReadFileTool):
+        reader = ReadFileTool()
+        earlier = existing._files if isinstance(existing, ReadFileTool) else None
+        reader.set_files({**(earlier or {}), **files})
+        kept = [tool for tool in tools if tool is not existing]
+        return [*kept, reader], READ_FILE
+
+    name, suffix = "read_input_file", 1
+    while name in taken:
+        suffix += 1
+        name = f"read_input_file_{suffix}"
+    reader = ReadFileTool(name=name)
+    reader.set_files(files)
+    return [*tools, reader], name
+
+
 def describe_input_files(
-    native: dict[str, FileInput], needs_tool: dict[str, FileInput]
+    native: dict[str, FileInput],
+    needs_tool: dict[str, FileInput],
+    tool_name: str = READ_FILE,
 ) -> str:
-    """List input files for the prompt, saying which ones read_file reads."""
+    """List input files for the prompt, saying which tool reads the others."""
     lines: list[str] = []
     if native:
         lines.append("Input files (content already loaded in conversation):")
@@ -68,7 +105,7 @@ def describe_input_files(
             lines.append(f'  - "{name}" ({file_input.filename or name})')
     if needs_tool:
         lines.append(
-            "Available input files (use the name in quotes with read_file tool):"
+            f"Available input files (use the name in quotes with {tool_name} tool):"
         )
         for name, file_input in needs_tool.items():
             filename = file_input.filename or name

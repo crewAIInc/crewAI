@@ -110,7 +110,6 @@ from crewai.tools.agent_state import (
     _with_approval_stand_ins,
 )
 from crewai.tools.agent_tools.agent_tools import AgentTools
-from crewai.tools.agent_tools.read_file_tool import ReadFileTool
 from crewai.tools.tool_failure import (
     ToolExecutionFailedError,
     ToolFailureRecord,
@@ -137,7 +136,12 @@ from crewai.utilities.env import get_env_context
 from crewai.utilities.guardrail import process_guardrail, serialize_guardrail_for_json
 from crewai.utilities.guardrail_types import GuardrailCallable, GuardrailType
 from crewai.utilities.i18n import I18N_DEFAULT
-from crewai.utilities.input_files import describe_input_files, split_files_for_llm
+from crewai.utilities.input_files import (
+    READ_FILE,
+    describe_input_files,
+    split_files_for_llm,
+    with_read_file_tool,
+)
 from crewai.utilities.llm_utils import create_llm, overlay_llm_for
 from crewai.utilities.message_utils import message_content_text
 from crewai.utilities.prompts import Prompts, StandardPromptResult, SystemPromptResult
@@ -1921,13 +1925,11 @@ class Agent(BaseAgent):
         # The model is sent only the file types its provider takes; the rest
         # would be dropped, so the agent reads those with read_file, as in a crew.
         native_files, files_needing_tool = split_files_for_llm(self.llm, all_files)
+        read_file_name = READ_FILE
         if files_needing_tool:
-            read_file = ReadFileTool()
-            read_file.set_files(files_needing_tool)
-            raw_tools = [
-                *(t for t in raw_tools if sanitize_tool_name(t.name) != "read_file"),
-                read_file,
-            ]
+            raw_tools, read_file_name = with_read_file_tool(
+                raw_tools, files_needing_tool
+            )
         raw_tools = _with_approval_stand_ins(
             self, self._add_skill_loader_tool(raw_tools)
         )
@@ -1988,7 +1990,9 @@ class Agent(BaseAgent):
                 response_model=response_format,
             )
 
-        if files_listing := describe_input_files(native_files, files_needing_tool):
+        if files_listing := describe_input_files(
+            native_files, files_needing_tool, read_file_name
+        ):
             formatted_messages += "\n\n" + files_listing
 
         if spreadsheets.overview:

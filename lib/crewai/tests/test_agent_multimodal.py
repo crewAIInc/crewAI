@@ -12,6 +12,7 @@ import pytest
 
 from crewai import Agent, LLM
 from crewai.tools.agent_tools.read_file_tool import ReadFileTool
+from crewai.tools.base_tool import BaseTool
 from crewai_files import AudioFile, File, ImageFile, PDFFile, TextFile, VideoFile
 from crewai_files.core.sources import FileBytes
 
@@ -500,6 +501,49 @@ class TestAgentReadFileFallback:
         tool = _read_file_tool(agent_info)
         assert tool is not None
         assert set(tool._files) == {"chart", "notes"}
+
+    def test_a_callers_own_read_file_tool_is_kept(self, text_file: TextFile) -> None:
+        class FilesystemRead(BaseTool):
+            name: str = "read_file"
+            description: str = "Read a file from the workspace disk."
+
+            def _run(self, path: str) -> str:
+                return "from disk"
+
+        own = FilesystemRead()
+        agent = _create_analyst_agent(LLM(model="openai/gpt-4o-mini"))
+        agent.tools = [own]
+
+        _, inputs, agent_info, _ = agent._prepare_kickoff(
+            "Read this.", input_files={"notes": text_file}
+        )
+
+        assert own in agent_info["tools"]
+        reader = _read_file_tool(agent_info)
+        assert reader is not None
+        assert reader.name == "read_input_file"
+        assert set(reader._files) == {"notes"}
+        assert "with read_input_file tool" in inputs["input"]
+
+    def test_a_callers_read_file_tool_also_reads_the_turns_files(
+        self, pdf_file: PDFFile, text_file: TextFile
+    ) -> None:
+        own = ReadFileTool()
+        own.set_files({"earlier": pdf_file})
+        agent = _create_analyst_agent(LLM(model="openai/gpt-4o-mini"))
+        agent.tools = [own]
+
+        _, inputs, agent_info, _ = agent._prepare_kickoff(
+            "Read this.", input_files={"notes": text_file}
+        )
+
+        readers = [t for t in agent_info["tools"] if isinstance(t, ReadFileTool)]
+        assert len(readers) == 1
+        assert readers[0].name == "read_file"
+        assert set(readers[0]._files) == {"earlier", "notes"}
+        # The caller's instance isn't changed.
+        assert set(own._files) == {"earlier"}
+        assert "with read_file tool" in inputs["input"]
 
     def test_no_files_no_tool(self) -> None:
         agent = _create_analyst_agent(LLM(model="openai/gpt-4o-mini"))
