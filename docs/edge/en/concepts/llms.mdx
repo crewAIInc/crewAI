@@ -235,6 +235,7 @@ In this section, you'll find detailed examples that help you select, configure, 
     - `previous_response_id`: ID of previous response for multi-turn
     - `include`: Additional data to include in response (e.g., `["reasoning.encrypted_content"]`)
     - `builtin_tools`: List of OpenAI built-in tools: `"web_search"`, `"file_search"`, `"code_interpreter"`, `"computer_use"`
+    - `tool_search`: Set to `True` to defer function tools and let the model load them on demand through OpenAI's hosted tool search (off by default). It has no effect with `api="completions"` or with fewer than 2 function tools, unless a tool sets `defer_loading=True`
     - `parse_tool_outputs`: Return structured `ResponsesAPIResult` with parsed built-in tool outputs
     - `auto_chain`: Automatically track and use response IDs for multi-turn conversations
     - `auto_chain_reasoning`: Track encrypted reasoning items for ZDR (Zero Data Retention) compliance
@@ -1518,7 +1519,7 @@ llm = LLM(
     ANTHROPIC_API_KEY=sk-ant-...
     ```
 
-    If a provider's key is missing, or is still the `YOUR_API_KEY` placeholder that `crewai create flow` writes to `.env`, crewAI raises `MissingAPIKeyError` naming the variable to set. Add the key to your project's `.env` and run `crewai run` again. The error is a `ValueError` subclass, importable from `crewai.llms.base_llm`.
+    If a provider's key is missing, or is still the `YOUR_API_KEY` placeholder that projects created by older versions of `crewai create flow` may contain in `.env`, crewAI raises `MissingAPIKeyError` naming the variable to set. Add the key to your project's `.env` and run `crewai run` again. The error is a `ValueError` subclass, importable from `crewai.llms.base_llm`.
   </Tab>
   <Tab title="Model Names">
     <Check>
