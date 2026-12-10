@@ -104,6 +104,17 @@ def _never_cache_function(_args: Any = None, _result: Any = None) -> bool:
     return False
 
 
+def never_cached(tool: Any) -> bool:
+    """Whether a tool's results are never cached, and so never read from it.
+
+    A cache entry is keyed by tool name and arguments, so an entry another tool
+    of the same name wrote can match a call to this one. A tool that never
+    caches must not be answered from the cache either.
+    """
+    source = getattr(tool, "_original_tool", None) or tool
+    return getattr(source, "cache_function", None) is _never_cache_function
+
+
 _BUILTIN_CACHE_FUNCTIONS: dict[str, Callable[..., bool]] = {
     f"{__name__}.{function.__name__}": function
     for function in (_default_cache_function, _never_cache_function)
