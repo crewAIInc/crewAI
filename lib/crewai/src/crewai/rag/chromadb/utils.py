@@ -154,6 +154,19 @@ def _with_default_collection_metadata(
     return prepared
 
 
+def _metadata_filter_to_where(
+    metadata_filter: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Convert flat metadata conditions into Chroma's single-clause form."""
+    if not metadata_filter:
+        return None
+    if len(metadata_filter) == 1 or any(
+        field.startswith("$") for field in metadata_filter
+    ):
+        return metadata_filter
+    return {"$and": [{field: value} for field, value in metadata_filter.items()]}
+
+
 def _extract_search_params(
     kwargs: ChromaDBCollectionSearchParams,
 ) -> ExtractedSearchParams:
