@@ -110,6 +110,7 @@ from crewai.tools.agent_state import (
     _with_approval_stand_ins,
 )
 from crewai.tools.agent_tools.agent_tools import AgentTools
+from crewai.tools.agent_tools.read_file_tool import ReadFileTool
 from crewai.tools.tool_failure import (
     ToolExecutionFailedError,
     ToolFailureRecord,
@@ -136,6 +137,7 @@ from crewai.utilities.env import get_env_context
 from crewai.utilities.guardrail import process_guardrail, serialize_guardrail_for_json
 from crewai.utilities.guardrail_types import GuardrailCallable, GuardrailType
 from crewai.utilities.i18n import I18N_DEFAULT
+from crewai.utilities.input_files import describe_input_files, split_files_for_llm
 from crewai.utilities.llm_utils import create_llm, overlay_llm_for
 from crewai.utilities.message_utils import message_content_text
 from crewai.utilities.prompts import Prompts, StandardPromptResult, SystemPromptResult
@@ -1851,6 +1853,43 @@ class Agent(BaseAgent):
             spreadsheets = read_spreadsheet_inputs(kickoff_input_text(messages))
         self.reset_tool_failures()
 
+        all_files: dict[str, Any] = {}
+        history: list[LLMMessage] = []
+        trailing: list[LLMMessage] = []
+        if isinstance(messages, str):
+            formatted_messages = messages
+            recall_text = messages
+        else:
+            # A message with no text still carries meaning when it holds tool
+            # calls or is a tool result; dropping those leaves a `tool` message
+            # with no preceding `assistant` tool_calls, which providers reject.
+            carried = [msg for msg in messages if _carries_payload(msg)]
+            # The executor's prompt needs one request string, so exactly one
+            # message is promoted to it and the rest keep their roles as
+            # history. Joining them all into one string told the model the
+            # assistant's own replies were the user's.
+            request_index = _request_index(carried)
+            request = carried[request_index] if carried else None
+            formatted_messages = message_content_text(request) if request else ""
+            # Split, rather than one history list: the promoted request keeps
+            # its position in the conversation. Sending everything before it
+            # would hoist a trailing tool pair above the question it answers,
+            # which is the wrong chronology even where a provider tolerates it.
+            if request is not None:
+                history = carried[:request_index]
+                trailing = carried[request_index + 1 :]
+            recall_text = "\n".join(
+                message_content_text(msg) for msg in carried if msg.get("content")
+            )
+            # Only the request's attachments go on the current turn; a history
+            # message keeps its own, so unioning them all would send prior
+            # attachments twice.
+            if request is not None and request.get("files"):
+                all_files.update(request["files"])
+
+        if input_files:
+            all_files.update(input_files)
+
         if self.tools_handler:
             self.tools_handler.last_used_tool = None
 
@@ -1879,6 +1918,16 @@ class Agent(BaseAgent):
             )
 
         raw_tools = self._with_artifact_tool(raw_tools)
+        # The model is sent only the file types its provider takes; the rest
+        # would be dropped, so the agent reads those with read_file, as in a crew.
+        native_files, files_needing_tool = split_files_for_llm(self.llm, all_files)
+        if files_needing_tool:
+            read_file = ReadFileTool()
+            read_file.set_files(files_needing_tool)
+            raw_tools = [
+                *(t for t in raw_tools if sanitize_tool_name(t.name) != "read_file"),
+                read_file,
+            ]
         raw_tools = _with_approval_stand_ins(
             self, self._add_skill_loader_tool(raw_tools)
         )
@@ -1939,42 +1988,8 @@ class Agent(BaseAgent):
                 response_model=response_format,
             )
 
-        all_files: dict[str, Any] = {}
-        history: list[LLMMessage] = []
-        trailing: list[LLMMessage] = []
-        if isinstance(messages, str):
-            formatted_messages = messages
-            recall_text = messages
-        else:
-            # A message with no text still carries meaning when it holds tool
-            # calls or is a tool result; dropping those leaves a `tool` message
-            # with no preceding `assistant` tool_calls, which providers reject.
-            carried = [msg for msg in messages if _carries_payload(msg)]
-            # The executor's prompt needs one request string, so exactly one
-            # message is promoted to it and the rest keep their roles as
-            # history. Joining them all into one string told the model the
-            # assistant's own replies were the user's.
-            request_index = _request_index(carried)
-            request = carried[request_index] if carried else None
-            formatted_messages = message_content_text(request) if request else ""
-            # Split, rather than one history list: the promoted request keeps
-            # its position in the conversation. Sending everything before it
-            # would hoist a trailing tool pair above the question it answers,
-            # which is the wrong chronology even where a provider tolerates it.
-            if request is not None:
-                history = carried[:request_index]
-                trailing = carried[request_index + 1 :]
-            recall_text = "\n".join(
-                message_content_text(msg) for msg in carried if msg.get("content")
-            )
-            # Only the request's attachments go on the current turn; a history
-            # message keeps its own, so unioning them all would send prior
-            # attachments twice.
-            if request is not None and request.get("files"):
-                all_files.update(request["files"])
-
-        if input_files:
-            all_files.update(input_files)
+        if files_listing := describe_input_files(native_files, files_needing_tool):
+            formatted_messages += "\n\n" + files_listing
 
         if spreadsheets.overview:
             formatted_messages += "\n\n" + spreadsheets.overview

@@ -3,12 +3,17 @@
 Tests agent.kickoff(input_files={...}) across different providers and file types.
 """
 
+import io
 from pathlib import Path
+from typing import Any
+import zipfile
 
 import pytest
 
 from crewai import Agent, LLM
+from crewai.tools.agent_tools.read_file_tool import ReadFileTool
 from crewai_files import AudioFile, File, ImageFile, PDFFile, TextFile, VideoFile
+from crewai_files.core.sources import FileBytes
 
 
 TEST_FIXTURES_DIR = (
@@ -433,3 +438,131 @@ class TestAgentMultimodalAsync:
         assert result
         assert result.raw
         assert len(result.raw) > 0
+
+
+def _read_file_tool(agent_info: dict[str, Any]) -> ReadFileTool | None:
+    return next(
+        (t for t in agent_info["tools"] if isinstance(t, ReadFileTool)), None
+    )
+
+
+class TestAgentReadFileFallback:
+    """Files the model can't take reach a standalone agent through read_file."""
+
+    def test_chat_completions_reads_pdf_and_text_with_the_tool(
+        self, image_file: ImageFile, pdf_file: PDFFile, text_file: TextFile
+    ) -> None:
+        agent = _create_analyst_agent(LLM(model="openai/gpt-4o-mini"))
+
+        _, inputs, agent_info, _ = agent._prepare_kickoff(
+            "Summarize the attachments.",
+            input_files={"chart": image_file, "memo": pdf_file, "notes": text_file},
+        )
+
+        tool = _read_file_tool(agent_info)
+        assert tool is not None
+        assert set(tool._files) == {"memo", "notes"}
+        assert set(inputs["files"]) == {"chart", "memo", "notes"}
+        assert '"memo"' in inputs["input"]
+        assert "read_file" in inputs["input"]
+        assert tool._run(file_name="notes") == text_file.read().decode()
+
+    def test_request_message_files_are_covered(self, text_file: TextFile) -> None:
+        agent = _create_analyst_agent(LLM(model="openai/gpt-4o-mini"))
+
+        _, _, agent_info, _ = agent._prepare_kickoff(
+            [{"role": "user", "content": "Read this.", "files": {"notes": text_file}}]
+        )
+
+        tool = _read_file_tool(agent_info)
+        assert tool is not None
+        assert set(tool._files) == {"notes"}
+
+    def test_images_alone_need_no_tool(self, image_file: ImageFile) -> None:
+        agent = _create_analyst_agent(LLM(model="openai/gpt-4o-mini"))
+
+        _, inputs, agent_info, _ = agent._prepare_kickoff(
+            "Describe this.", input_files={"chart": image_file}
+        )
+
+        assert _read_file_tool(agent_info) is None
+        assert set(inputs["files"]) == {"chart"}
+
+    def test_model_without_files_reads_every_file_with_the_tool(
+        self, image_file: ImageFile, text_file: TextFile
+    ) -> None:
+        agent = _create_analyst_agent(LLM(model="openai/gpt-3.5-turbo"))
+
+        _, _, agent_info, _ = agent._prepare_kickoff(
+            "Describe these.", input_files={"chart": image_file, "notes": text_file}
+        )
+
+        tool = _read_file_tool(agent_info)
+        assert tool is not None
+        assert set(tool._files) == {"chart", "notes"}
+
+    def test_no_files_no_tool(self) -> None:
+        agent = _create_analyst_agent(LLM(model="openai/gpt-4o-mini"))
+
+        _, inputs, agent_info, _ = agent._prepare_kickoff("Hello.")
+
+        assert _read_file_tool(agent_info) is None
+        assert "files" not in inputs
+
+
+def _docx_bytes(text: str) -> bytes:
+    """A minimal Word document holding one paragraph."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(
+            "[Content_Types].xml",
+            '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/'
+            'package/2006/content-types"/>',
+        )
+        archive.writestr(
+            "word/document.xml",
+            '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.'
+            'org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>'
+            f"{text}</w:t></w:r></w:p></w:body></w:document>",
+        )
+    return buffer.getvalue()
+
+
+def _xlsx_bytes(text: str) -> bytes:
+    """A minimal Excel workbook holding one cell."""
+    from openpyxl import Workbook
+
+    workbook = Workbook()
+    workbook.active.append(["word", text])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def _as_sent_by_a_runtime(data: bytes) -> File:
+    """A file as a deployment runtime builds it: bytes, no extension."""
+    return File(source=FileBytes(data=data, filename="document_1"))
+
+
+class TestAgentReadFileOfficeAndCsv:
+    """Word, Excel and CSV files reach read_file on models that can't take them."""
+
+    @pytest.mark.parametrize(
+        "model", ["openai/gpt-4o-mini", "anthropic/claude-sonnet-4-20250514"]
+    )
+    def test_docx_xlsx_and_csv_go_to_read_file(self, model: str) -> None:
+        agent = _create_analyst_agent(LLM(model=model))
+        files = {
+            "memo": _as_sent_by_a_runtime(_docx_bytes("HERON")),
+            "ledger": _as_sent_by_a_runtime(_xlsx_bytes("OTTER")),
+            "rows": _as_sent_by_a_runtime(b"name,animal\nfirst,FALCON\n"),
+        }
+
+        _, _, agent_info, _ = agent._prepare_kickoff(
+            "Summarize the attachments.", input_files=files
+        )
+
+        tool = _read_file_tool(agent_info)
+        assert tool is not None
+        assert set(tool._files) == {"memo", "ledger", "rows"}
+        assert "FALCON" in tool._run(file_name="rows")
