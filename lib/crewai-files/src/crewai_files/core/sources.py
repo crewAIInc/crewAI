@@ -6,7 +6,9 @@ from collections.abc import AsyncIterator, Iterator
 import inspect
 import json
 import mimetypes
+import os
 from pathlib import Path
+import re
 from typing import Annotated, Any, BinaryIO, Protocol, cast, runtime_checkable
 
 import aiofiles
@@ -203,6 +205,19 @@ class _BinaryIOValidator:
 ValidatedBinaryIO = Annotated[BinaryIO, _BinaryIOValidator()]
 
 
+def _has_parent_segment(path: str) -> bool:
+    """Whether *path* has a ``..`` segment, splitting on ``/``, ``\\`` and ``:``.
+
+    Splitting on ``:`` also covers drive and stream forms (``C:..``,
+    ``..::$DATA``). Windows trims trailing dots and spaces from names, so a
+    segment made only of dots and spaces (``...``, ``.. ``) counts too.
+    ``a..b`` does not."""
+    return any(
+        part.count(".") >= 2 and not part.strip(". ")
+        for part in re.split(r"[\\/:]", path)
+    )
+
+
 class FilePath(BaseModel):
     """File loaded from a filesystem path."""
 
@@ -220,15 +235,13 @@ class FilePath(BaseModel):
         """Validate that the file exists, is secure, and within size limits."""
         from crewai_files.processing.exceptions import FileTooLargeError
 
-        # Check path components instead of the raw string: a filename such as
-        # "data..2024.csv" contains two dots but is not a parent reference.
-        if ".." in self.path.parts:
+        if _has_parent_segment(str(self.path)):
             raise ValueError(f"Path traversal not allowed: {self.path}")
 
-        if self.path.is_symlink():
-            resolved = self.path.resolve()
-            cwd = Path.cwd().resolve()
-            if not str(resolved).startswith(str(cwd)):
+        resolved = self.path.resolve()
+        if resolved != Path(os.path.abspath(self.path)):
+            # A symlink is involved somewhere in the path (file or parent dir).
+            if not resolved.is_relative_to(Path.cwd().resolve()):
                 raise ValueError(f"Symlink escapes allowed directory: {self.path}")
 
         if not self.path.exists():
