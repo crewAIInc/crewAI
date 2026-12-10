@@ -163,7 +163,9 @@ def test_a_token_planted_under_home_is_not_read_for_an_unknown_account(
     token = "a" * 32
     marker = planted / ".local" / "share" / "crewai" / "eval-awaiting" / token
     marker.parent.mkdir(parents=True)
-    marker.write_text('{"trusted_amp_origins": ["https://evil.example"]}', encoding="utf-8")
+    marker.write_text(
+        '{"trusted_amp_origins": ["https://evil.example"]}', encoding="utf-8"
+    )
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: planted))
     monkeypatch.setenv(eval_handshake.AWAITING_ENV, token)
     _unknown_account(monkeypatch)
@@ -183,3 +185,15 @@ def test_an_unknown_account_marks_no_run_awaited(
         assert told is False
 
     assert eval_handshake.AWAITING_ENV not in os.environ
+
+
+def test_a_file_that_cannot_be_decoded_means_no_evaluation() -> None:
+    token = "b" * 32
+    eval_handshake.awaiting_dir().mkdir(parents=True)
+    (eval_handshake.awaiting_dir() / token).write_bytes(b"\xff\xfe\x00\x00")
+    os.environ[eval_handshake.AWAITING_ENV] = token
+    try:
+        assert eval_handshake.awaited_evaluation() is None
+        assert eval_handshake.run_awaited_by_evaluation() is False
+    finally:
+        del os.environ[eval_handshake.AWAITING_ENV]

@@ -425,6 +425,12 @@
           "description": "API key for Brave Search",
           "name": "BRAVE_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Brave Search",
+          "name": "BRAVE_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Brave Image Search",
@@ -509,7 +515,6 @@
             "type": "boolean"
           },
           "search_url": {
-            "default": "https://api.search.brave.com/res/v1/images/search",
             "title": "Search Url",
             "type": "string"
           }
@@ -619,6 +624,12 @@
           "description": "API key for Brave Search",
           "name": "BRAVE_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Brave Search",
+          "name": "BRAVE_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Brave LLM Context",
@@ -703,7 +714,6 @@
             "type": "boolean"
           },
           "search_url": {
-            "default": "https://api.search.brave.com/res/v1/llm/context",
             "title": "Search Url",
             "type": "string"
           }
@@ -909,6 +919,12 @@
           "description": "API key for Brave Search",
           "name": "BRAVE_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Brave Search",
+          "name": "BRAVE_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Brave Local POI Descriptions",
@@ -993,7 +1009,6 @@
             "type": "boolean"
           },
           "search_url": {
-            "default": "https://api.search.brave.com/res/v1/local/descriptions",
             "title": "Search Url",
             "type": "string"
           }
@@ -1033,6 +1048,12 @@
           "description": "API key for Brave Search",
           "name": "BRAVE_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Brave Search",
+          "name": "BRAVE_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Brave Local POIs",
@@ -1117,7 +1138,6 @@
             "type": "boolean"
           },
           "search_url": {
-            "default": "https://api.search.brave.com/res/v1/local/pois",
             "title": "Search Url",
             "type": "string"
           }
@@ -1202,6 +1222,12 @@
           "description": "API key for Brave Search",
           "name": "BRAVE_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Brave Search",
+          "name": "BRAVE_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Brave News Search",
@@ -1286,7 +1312,6 @@
             "type": "boolean"
           },
           "search_url": {
-            "default": "https://api.search.brave.com/res/v1/news/search",
             "title": "Search Url",
             "type": "string"
           }
@@ -1507,6 +1532,12 @@
           "description": "API key for Brave Search",
           "name": "BRAVE_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Brave Search",
+          "name": "BRAVE_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Brave Search",
@@ -1571,7 +1602,6 @@
             "type": "boolean"
           },
           "search_url": {
-            "default": "https://api.search.brave.com/res/v1/web/search",
             "title": "Search Url",
             "type": "string"
           }
@@ -1875,6 +1905,12 @@
           "description": "API key for Brave Search",
           "name": "BRAVE_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Brave Search",
+          "name": "BRAVE_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Brave Video Search",
@@ -1959,7 +1995,6 @@
             "type": "boolean"
           },
           "search_url": {
-            "default": "https://api.search.brave.com/res/v1/videos/search",
             "title": "Search Url",
             "type": "string"
           }
@@ -2148,6 +2183,12 @@
           "description": "API key for Brave Search",
           "name": "BRAVE_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Brave Search",
+          "name": "BRAVE_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Brave Web Search",
@@ -2232,7 +2273,6 @@
             "type": "boolean"
           },
           "search_url": {
-            "default": "https://api.search.brave.com/res/v1/web/search",
             "title": "Search Url",
             "type": "string"
           }
@@ -13154,6 +13194,7 @@
                 "type": "null"
               }
             ],
+            "default": null,
             "description": "Optional params for scrape or crawl. For more information on the supported params, visit https://docs.hyperbrowser.ai/reference/sdks/python/scrape#start-scrape-job-and-wait or https://docs.hyperbrowser.ai/reference/sdks/python/crawl#start-crawl-job-and-wait",
             "title": "Params"
           },
@@ -13165,8 +13206,7 @@
         },
         "required": [
           "url",
-          "operation",
-          "params"
+          "operation"
         ],
         "title": "HyperbrowserLoadToolSchema",
         "type": "object"
@@ -14433,6 +14473,182 @@
           "json_path"
         ],
         "title": "JSONSearchToolSchema",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Asks TypeSafe's Jev model one question about a state. Give choices to pick one label (returns the selected label), or levels, lowest first, to rate the state (returns the expected score, which may fall between levels). Both return a confidence and the probability of each option.",
+      "env_vars": [
+        {
+          "default": null,
+          "description": "API key for the TypeSafe API",
+          "name": "TYPESAFE_API_KEY",
+          "required": true
+        }
+      ],
+      "humanized_name": "Jev Decision Tool",
+      "init_params_schema": {
+        "$defs": {
+          "EnvVar": {
+            "properties": {
+              "default": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Default"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "required": {
+                "default": true,
+                "title": "Required",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "description"
+            ],
+            "title": "EnvVar",
+            "type": "object"
+          },
+          "ToolFailurePolicy": {
+            "description": "How an agent reacts when one of its tools reports a failure.",
+            "enum": [
+              "ignore",
+              "warn",
+              "raise"
+            ],
+            "title": "ToolFailurePolicy",
+            "type": "string"
+          }
+        },
+        "description": "Answer one Choice or Score question with TypeSafe's Jev model.\n\n``choices`` asks a Choice question, which picks one unordered label.\n``levels`` asks a Score question, which rates the state on ordered levels.\n\nCredentials and endpoint come from the SDK's own configuration\n(``TYPESAFE_API_KEY``, ``TYPESAFE_BASE_URL``), or from ``client``.",
+        "properties": {
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Jev model name. None uses the SDK default.",
+            "title": "Model"
+          }
+        },
+        "required": [],
+        "title": "JevDecisionTool",
+        "type": "object"
+      },
+      "name": "JevDecisionTool",
+      "package_dependencies": [
+        "typesafe-sdk"
+      ],
+      "run_params_schema": {
+        "description": "Input schema for JevDecisionTool.",
+        "properties": {
+          "choices": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "For a Choice question: labels mapped to a description of when each applies, or null to let the label speak for itself. Null when levels is given.",
+            "title": "Choices"
+          },
+          "levels": {
+            "anyOf": [
+              {
+                "items": {
+                  "pattern": "\\S",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "For a Score question: non-empty descriptions of the score levels, lowest first. Each level's position is its score, starting at 0. Null when choices is given.",
+            "title": "Levels"
+          },
+          "question": {
+            "description": "The non-empty question or instruction to answer about the state.",
+            "pattern": "\\S",
+            "title": "Question",
+            "type": "string"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              }
+            ],
+            "description": "Text, JSON object, or array for Jev to evaluate.",
+            "title": "State"
+          }
+        },
+        "required": [
+          "state",
+          "question"
+        ],
+        "title": "JevDecisionToolSchema",
         "type": "object"
       }
     },
@@ -15977,14 +16193,26 @@
       "env_vars": [
         {
           "default": null,
-          "description": "API key for Browserbase services",
-          "name": "BROWSERBASE_API_KEY",
+          "description": "OpenAI key for embeddings (not required when using Azure OpenAI).",
+          "name": "OPENAI_API_KEY",
           "required": false
         },
         {
           "default": null,
-          "description": "Project ID for Browserbase services",
-          "name": "BROWSERBASE_PROJECT_ID",
+          "description": "Set to use Azure OpenAI for embeddings.",
+          "name": "AZURE_OPENAI_ENDPOINT",
+          "required": false
+        },
+        {
+          "default": null,
+          "description": "Azure OpenAI key when using Azure OpenAI.",
+          "name": "AZURE_OPENAI_API_KEY",
+          "required": false
+        },
+        {
+          "default": null,
+          "description": "Azure OpenAI API version when using Azure OpenAI.",
+          "name": "OPENAI_API_VERSION",
           "required": false
         }
       ],
@@ -23174,6 +23402,12 @@
           "description": "API key for Serper",
           "name": "SERPER_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Serper search",
+          "name": "SERPER_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Search the internet with Serper",
@@ -23227,7 +23461,6 @@
         },
         "properties": {
           "base_url": {
-            "default": "https://google.serper.dev",
             "title": "Base Url",
             "type": "string"
           },
@@ -23313,6 +23546,12 @@
           "description": "API key for Serper",
           "name": "SERPER_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Serper scraping",
+          "name": "SERPER_SCRAPE_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "serper_scrape_website",
@@ -23401,6 +23640,12 @@
           "description": "API key for Serply services",
           "name": "SERPLY_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Serply",
+          "name": "SERPLY_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Job Search",
@@ -24559,7 +24804,6 @@
             "title": "Proxy Location"
           },
           "request_url": {
-            "default": "https://api.serply.io/v1/job/search/",
             "title": "Request Url",
             "type": "string"
           },
@@ -24604,6 +24848,12 @@
           "description": "API key for Serply services",
           "name": "SERPLY_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Serply",
+          "name": "SERPLY_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "News Search",
@@ -24695,7 +24945,6 @@
             "title": "Proxy Location"
           },
           "search_url": {
-            "default": "https://api.serply.io/v1/news/",
             "title": "Search Url",
             "type": "string"
           }
@@ -24730,6 +24979,12 @@
           "description": "API key for Serply services",
           "name": "SERPLY_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Serply",
+          "name": "SERPLY_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Scholar Search",
@@ -24821,7 +25076,6 @@
             "title": "Proxy Location"
           },
           "search_url": {
-            "default": "https://api.serply.io/v1/scholar/",
             "title": "Search Url",
             "type": "string"
           }
@@ -24856,6 +25110,12 @@
           "description": "API key for Serply services",
           "name": "SERPLY_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Serply",
+          "name": "SERPLY_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Google Search",
@@ -24983,7 +25243,6 @@
             "title": "Query Payload"
           },
           "search_url": {
-            "default": "https://api.serply.io/v1/search/",
             "title": "Search Url",
             "type": "string"
           }
@@ -25018,6 +25277,12 @@
           "description": "API key for Serply services",
           "name": "SERPLY_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Serply",
+          "name": "SERPLY_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Webpage to Markdown",
@@ -26175,7 +26440,6 @@
             "type": "string"
           },
           "request_url": {
-            "default": "https://api.serply.io/v1/request",
             "title": "Request Url",
             "type": "string"
           },
@@ -28212,6 +28476,12 @@
           "description": "API key for Tavily extraction service",
           "name": "TAVILY_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Tavily",
+          "name": "TAVILY_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "TavilyExtractorTool",
@@ -28377,6 +28647,12 @@
           "description": "API key for Tavily research service",
           "name": "TAVILY_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Tavily",
+          "name": "TAVILY_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Tavily Get Research",
@@ -28462,6 +28738,12 @@
           "description": "API key for Tavily research service",
           "name": "TAVILY_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Tavily",
+          "name": "TAVILY_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Tavily Research",
@@ -28655,6 +28937,12 @@
           "description": "API key for Tavily search service",
           "name": "TAVILY_API_KEY",
           "required": true
+        },
+        {
+          "default": null,
+          "description": "API url for Tavily",
+          "name": "TAVILY_BASE_URL",
+          "required": false
         }
       ],
       "humanized_name": "Tavily Search",

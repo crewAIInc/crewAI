@@ -38,50 +38,23 @@ import os
 from pathlib import Path
 import re
 import secrets
-import sys
 from typing import Any
 from urllib.parse import urlparse
 
-import appdirs
+from crewai_core.paths import account_data_dir
 
 
 AWAITING_ENV = "CREWAI_EVAL_AWAITING_RUN"
 _TOKEN = re.compile(r"[0-9a-f]{32}")
 
 
-def _account_home() -> Path:
-    """This account's home from the account database, never `$HOME`.
-
-    Raises ``OSError`` when the account database has no entry for this
-    process's uid (common in containers that run an arbitrary user). Falling
-    back to ``Path.home()`` would read ``$HOME``, which a project's `.env` can
-    set, and that `.env` would then choose where the tokens are looked for.
-    """
-    if os.name == "posix":
-        try:
-            import pwd
-
-            return Path(pwd.getpwuid(os.getuid()).pw_dir)
-        except (ImportError, KeyError, OSError) as exc:
-            raise OSError(
-                "cannot determine this account's home from the account database"
-            ) from exc
-    return Path.home()
-
-
 def awaiting_dir() -> Path:
-    """Where the tokens live: this user's crewAI data directory, found from the
-    account's home in the account database. Windows reads it from the
-    known-folder API. Raises ``OSError`` when this account has no home the
-    process can trust (see ``_account_home``)."""
-    if os.name == "nt":
-        return Path(appdirs.user_data_dir("crewai", "CrewAI")) / "eval-awaiting"
-    home = _account_home()
-    if sys.platform == "darwin":
-        base = home / "Library" / "Application Support"
-    else:
-        base = home / ".local" / "share"  # XDG_DATA_HOME ignored on purpose
-    return base / "crewai" / "eval-awaiting"
+    """Where the tokens live, found from this account's trusted home.
+
+    Raises ``OSError`` rather than letting a project's ``.env`` choose the
+    directory when the account database has no entry for this uid.
+    """
+    return account_data_dir(require_account_home=True) / "crewai" / "eval-awaiting"
 
 
 def awaited_evaluation() -> dict[str, Any] | None:
@@ -94,7 +67,7 @@ def awaited_evaluation() -> dict[str, Any] | None:
         return None
     try:
         text = (awaiting_dir() / value).read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
     with contextlib.suppress(ValueError):
         said = json.loads(text)
