@@ -4,6 +4,7 @@ Tests agent.kickoff(input_files={...}) across different providers and file types
 """
 
 import io
+import json
 from pathlib import Path
 from typing import Any
 import zipfile
@@ -11,6 +12,7 @@ import zipfile
 import pytest
 
 from crewai import Agent, LLM
+from crewai.agents.cache.cache_handler import CacheHandler
 from crewai.tools.agent_tools.read_file_tool import ReadFileTool
 from crewai.tools.base_tool import BaseTool
 from crewai_files import AudioFile, File, ImageFile, PDFFile, TextFile, VideoFile
@@ -544,6 +546,26 @@ class TestAgentReadFileFallback:
         # The caller's instance isn't changed.
         assert set(own._files) == {"earlier"}
         assert "with read_file tool" in inputs["input"]
+
+    def test_a_shared_cache_never_returns_another_kickoffs_file(self) -> None:
+        """Two kickoffs send different files under the same name."""
+        cache = CacheHandler()
+        agent = _create_analyst_agent(LLM(model="openai/gpt-4o-mini"))
+        for word in ("RED OTTER", "BLUE HERON"):
+            memo = File(source=FileBytes(data=word.encode(), filename="document_1"))
+            _, _, agent_info, _ = agent._prepare_kickoff(
+                "Read it.", input_files={"document_1": memo}
+            )
+            reader = _read_file_tool(agent_info)
+            assert reader is not None
+            args = {"file_name": "document_1"}
+            # What the executor does around a tool call.
+            cached = cache.read(tool=reader.name, input=json.dumps(args))
+            output = cached if cached is not None else reader._run(**args)
+            if reader.cache_function(args, output):
+                cache.add(tool=reader.name, input=json.dumps(args), output=output)
+
+            assert word in output
 
     def test_no_files_no_tool(self) -> None:
         agent = _create_analyst_agent(LLM(model="openai/gpt-4o-mini"))
