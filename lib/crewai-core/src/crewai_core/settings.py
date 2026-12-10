@@ -76,16 +76,33 @@ def _write_secure_json(path: Path, data: dict[str, Any]) -> None:
 
 def _backup_corrupt_file(config_path: Path) -> None:
     """Backup an unreadable or non-dict config file to .json.bak before overwriting."""
+    backup_path = config_path.with_suffix(".json.bak")
+    temporary_path: Path | None = None
     try:
-        backup_path = config_path.with_suffix(".json.bak")
-        shutil.copy2(config_path, backup_path)
+        with (
+            config_path.open("rb") as source,
+            tempfile.NamedTemporaryFile(
+                dir=backup_path.parent, prefix=f".{backup_path.name}.", delete=False
+            ) as temporary,
+        ):
+            temporary_path = Path(temporary.name)
+            shutil.copyfileobj(source, temporary)
+        os.chmod(temporary_path, 0o600)
+        os.replace(temporary_path, backup_path)
+        temporary_path = None
         logger.info("Preserved corrupted settings at %s", backup_path)
-    except Exception as e:
+    except OSError as e:
         logger.warning(
             "Could not create backup of corrupted settings from %s: %s",
             config_path,
             e,
         )
+    finally:
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink(missing_ok=True)
+            except OSError as e:
+                logger.debug("Could not clean up temporary settings backup: %s", e)
 
 
 def get_writable_config_path() -> Path | None:

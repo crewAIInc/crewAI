@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
+import stat
 import threading
 
 import crewai_core.settings as settings_module
@@ -43,8 +45,10 @@ def test_corrupt_settings_file_recovers_on_dump(
 ) -> None:
     """A corrupt settings.json is logged and overwritten on dump rather than silently failing."""
     config_path = tmp_path / "settings.json"
-    corrupt_content = '{"org_name": "acme", "org_uuid": "123",}'
-    config_path.write_text(corrupt_content)
+    corrupt_content = b'{"org_name": "acme", "org_uuid": "123",}\r\n'
+    config_path.write_bytes(corrupt_content)
+    if os.name == "posix":
+        config_path.chmod(0o644)
 
     settings = settings_module.Settings(config_path=config_path)
     assert settings.org_name is None
@@ -55,8 +59,10 @@ def test_corrupt_settings_file_recovers_on_dump(
 
     # Original content is backed up
     bak_path = config_path.with_suffix(".json.bak")
-    assert bak_path.exists()
-    assert bak_path.read_text() == corrupt_content
+    assert bak_path.read_bytes() == corrupt_content
+    if os.name == "posix":
+        assert stat.S_IMODE(bak_path.stat().st_mode) == 0o600
+    assert not list(tmp_path.glob(".settings.json.bak.*"))
 
     data = json.loads(config_path.read_text())
     assert data["org_name"] == "recovered-org"
