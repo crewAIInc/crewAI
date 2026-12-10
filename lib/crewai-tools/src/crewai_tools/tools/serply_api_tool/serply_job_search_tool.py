@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 import requests
 
 from crewai_tools.tools.rag.rag_tool import RagTool
+from crewai_tools.utilities.api_url import api_url
 
 
 class SerplyJobSearchToolSchema(BaseModel):
@@ -24,7 +25,11 @@ class SerplyJobSearchTool(RagTool):
         "A tool to perform to perform a job search in the US with a search_query."
     )
     args_schema: type[BaseModel] = SerplyJobSearchToolSchema
-    request_url: str = "https://api.serply.io/v1/job/search/"
+    request_url: str = Field(
+        default_factory=lambda: api_url(
+            "SERPLY_BASE_URL", "https://api.serply.io", "/v1/job/search/"
+        )
+    )
     proxy_location: str | None = "US"
     """
         proxy_location: (str): Where to get jobs, specifically for a specific country results.
@@ -37,6 +42,11 @@ class SerplyJobSearchTool(RagTool):
                 name="SERPLY_API_KEY",
                 description="API key for Serply services",
                 required=True,
+            ),
+            EnvVar(
+                name="SERPLY_BASE_URL",
+                description="API url for Serply",
+                required=False,
             ),
         ]
     )
@@ -61,7 +71,7 @@ class SerplyJobSearchTool(RagTool):
         elif search_query is not None:
             query_payload["q"] = search_query
 
-        url = f"{self.request_url}{urlencode(query_payload)}"
+        url = f"{self.request_url}?{urlencode(query_payload)}"
 
         response = requests.request("GET", url, headers=self.headers, timeout=30)
 

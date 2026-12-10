@@ -15,6 +15,7 @@ from crewai_tools.tools.tavily_get_research_tool.tavily_get_research_tool import
 from crewai_tools.tools.tavily_research_tool.tavily_research_tool import (
     TavilyResearchTool,
 )
+import pytest
 
 
 class _FakeClient:
@@ -24,7 +25,10 @@ class _FakeClient:
         self.kwargs = kwargs
 
 
-def test_get_research_tool_honors_explicit_api_key(monkeypatch) -> None:
+@pytest.mark.parametrize("env_key", [None, "environment-key"])
+def test_get_research_tool_honors_explicit_api_key(
+    monkeypatch: pytest.MonkeyPatch, env_key: str | None
+) -> None:
     monkeypatch.setattr(
         "crewai_tools.tools.tavily_get_research_tool.tavily_get_research_tool.TavilyClient",
         _FakeClient,
@@ -34,14 +38,22 @@ def test_get_research_tool_honors_explicit_api_key(monkeypatch) -> None:
         _FakeClient,
     )
     monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    if env_key is not None:
+        monkeypatch.setenv("TAVILY_API_KEY", env_key)
+    monkeypatch.setenv("TAVILY_BASE_URL", "https://tavily.example.com")
 
     tool = TavilyGetResearchTool(api_key="explicit-key")
 
     assert tool._client.kwargs["api_key"] == "explicit-key"
     assert tool._async_client.kwargs["api_key"] == "explicit-key"
+    assert tool._client.kwargs["api_base_url"] == "https://tavily.example.com"
+    assert tool._async_client.kwargs["api_base_url"] == "https://tavily.example.com"
 
 
-def test_research_tool_honors_explicit_api_key(monkeypatch) -> None:
+@pytest.mark.parametrize("env_key", [None, "environment-key"])
+def test_research_tool_honors_explicit_api_key(
+    monkeypatch: pytest.MonkeyPatch, env_key: str | None
+) -> None:
     monkeypatch.setattr(
         "crewai_tools.tools.tavily_research_tool.tavily_research_tool.TavilyClient",
         _FakeClient,
@@ -51,8 +63,13 @@ def test_research_tool_honors_explicit_api_key(monkeypatch) -> None:
         _FakeClient,
     )
     monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    if env_key is not None:
+        monkeypatch.setenv("TAVILY_API_KEY", env_key)
+    monkeypatch.setenv("TAVILY_BASE_URL", "https://tavily.example.com")
 
     tool = TavilyResearchTool(api_key="explicit-key")
 
     assert tool._client.kwargs["api_key"] == "explicit-key"
     assert tool._async_client.kwargs["api_key"] == "explicit-key"
+    assert tool._client.kwargs["api_base_url"] == "https://tavily.example.com"
+    assert tool._async_client.kwargs["api_base_url"] == "https://tavily.example.com"

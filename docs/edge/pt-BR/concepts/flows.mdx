@@ -470,6 +470,21 @@ flow_2.kickoff(restore_from_state_id=flow_1.state.id)
 
 Se o `restore_from_state_id` informado não corresponder a nenhum estado persistido, o kickoff retorna silenciosamente ao comportamento padrão — o mesmo comportamento do `inputs["id"]` quando não encontrado. Combinar `restore_from_state_id` com `from_checkpoint` lança um `ValueError`; escolha uma única fonte de hidratação. Fixar `inputs["id"]` durante o fork compartilha uma chave de persistência com outro flow — geralmente você quer apenas `restore_from_state_id`.
 
+### Inspecionando o Histórico de Estado
+
+O `SQLiteFlowPersistence` mantém todos os snapshots que salva, enquanto `load_state` retorna apenas o mais recente. Use `list_state_history` para paginar os metadados dos snapshots de um flow — `id` da linha, `method_name` e `timestamp` — sem carregar os payloads de estado. Os registros são ordenados do mais antigo para o mais recente pelo `id` da linha; `limit` deve estar entre 1 e `MAX_HISTORY_LIMIT` (1000) e `offset` não pode ser negativo. O `id` de um registro é um ID de linha do armazenamento, não o `state.id` do flow — ele não pode ser passado para `restore_from_state_id`. Para ferramentas de inspeção como a CLI, `SQLiteFlowPersistence.read_history` abre o banco de dados somente para leitura e retorna uma lista vazia quando o arquivo do banco de dados, a tabela ou o flow não existem. Ele nunca cria o banco de dados nem suas tabelas, embora ler um banco em modo WAL possa criar ou deixar arquivos auxiliares `-wal`/`-shm` ao lado dele, e lança `sqlite3.OperationalError` se esses arquivos não puderem ser criados. Outros backends podem sobrescrever `list_state_history`; a implementação base lança `NotImplementedError`.
+
+```python
+from crewai.flow.persistence import SQLiteFlowPersistence
+
+persistence = SQLiteFlowPersistence("flows.db")
+for record in persistence.list_state_history(flow.state.id, limit=20, offset=0):
+    print(record.id, record.method_name, record.timestamp)
+
+# Read-only: never creates the database or tables, never changes schema or data
+records = SQLiteFlowPersistence.read_history("flows.db", flow.state.id)
+```
+
 ### Como Funciona
 
 1. **Identificação Única do Estado**
@@ -486,6 +501,69 @@ Se o `restore_from_state_id` informado não corresponder a nenhum estado persist
    - Mensagens de erro abrangentes para operações de banco de dados
    - Validação automática do estado ao salvar e carregar
    - Feedback claro quando houver problemas de persistência
+
+### Inspecionando o Estado Persistido
+
+Use `crewai flow states` para listar os estados salvos de um flow, do mais antigo para o mais recente:
+
+```bash
+crewai flow states FLOW_UUID [--db PATH] [--limit N] [--offset N] [--json]
+```
+
+Ele mostra o id do registro, o nome do método e o horário de cada estado, mas não o estado em si. `--limit` define quantos estados mostrar (50 por padrão, no máximo 1000) e `--offset` quantos pular, então `--offset 50` mostra a segunda página. `--db` e `--json` funcionam como em `crewai flow state`, abaixo. Um flow sem estados salvos não lista nada.
+
+```bash
+crewai flow states 11111111-1111-4111-8111-111111111111
+```
+
+```text
+Storage:   flow state history (flow_states), not a checkpoint
+Source:    /path/to/flow_states.db
+Flow UUID: 11111111-1111-4111-8111-111111111111
+States:    2 shown (offset 0, limit 50)
+
+Record  Method  Time
+     1  draft   2026-11-15T10:00:00+00:00
+     2  review  2026-11-15T10:05:00+00:00
+
+Show one: crewai flow state 11111111-1111-4111-8111-111111111111 RECORD_ID
+```
+
+Depois, passe um desses ids de registro para `crewai flow state` para exibir esse estado salvo:
+
+```bash
+crewai flow state FLOW_UUID RECORD_ID [--db PATH] [--json]
+```
+
+- `FLOW_UUID` é o `state.id` do flow.
+- `RECORD_ID` é o id da linha do estado salvo na tabela `flow_states`. Não é o `state.id` do flow.
+- `--db` é o arquivo SQLite a ser lido. Sem ele, o comando lê o arquivo em que um `SQLiteFlowPersistence()` padrão grava. Esse local depende do nome da pasta atual, ou de `CREWAI_STORAGE_DIR` quando definido, então execute o comando na pasta do projeto ou informe `--db`. Se o arquivo não existir, o erro mostra o caminho verificado.
+- `--json` imprime o registro em JSON para uso em scripts.
+
+```bash
+crewai flow state 11111111-1111-4111-8111-111111111111 2 --json
+```
+
+```json
+{
+  "storage": "flow_states",
+  "db": "/path/to/flow_states.db",
+  "flow_uuid": "11111111-1111-4111-8111-111111111111",
+  "record_id": 2,
+  "method_name": "review",
+  "timestamp": "2026-11-15T10:05:00+00:00",
+  "state": {
+    "id": "11111111-1111-4111-8111-111111111111",
+    "count": 2
+  }
+}
+```
+
+<Note>
+O `@persist` salva uma linha cada vez que um método persistido termina, então estes são estados de Flow por método. Eles não são checkpoints; use `crewai checkpoint` para navegar por eles.
+</Note>
+
+Os dois comandos são somente leitura. Eles nunca criam o banco de dados nem sua pasta, não gravam nele e não alteram suas configurações de journal, então é seguro executá-los enquanto um flow ainda está gravando no mesmo arquivo.
 
 ### Considerações Importantes
 
