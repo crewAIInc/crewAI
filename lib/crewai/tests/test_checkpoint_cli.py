@@ -122,6 +122,7 @@ def _create_sqlite_checkpoint(
             (checkpoint_id, checkpoint_id.split("_")[0], None, branch, data),
         )
         conn.commit()
+    conn.close()
     return checkpoint_id
 
 
@@ -408,6 +409,7 @@ class TestPruneSqlite:
             assert deleted == 3
             with sqlite3.connect(db_path) as conn:
                 count = conn.execute("SELECT COUNT(*) FROM checkpoints").fetchone()[0]
+            conn.close()
             assert count == 2
 
     def test_older_than(self) -> None:
@@ -419,6 +421,7 @@ class TestPruneSqlite:
             assert deleted >= 1
             with sqlite3.connect(db_path) as conn:
                 count = conn.execute("SELECT COUNT(*) FROM checkpoints").fetchone()[0]
+            conn.close()
             assert count >= 1
 
 
@@ -435,6 +438,55 @@ class TestPruneCommand:
             prune_checkpoints(d, keep=1, older_than=None, dry_run=True)
             out = capsys.readouterr().out
             assert "Would prune" in out
+
+    def test_dry_run_applies_keep_and_older_than(self, capsys: pytest.CaptureFixture[str]) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            now = time.time()
+            paths = []
+            for index in range(3):
+                path = _write_json_checkpoint(
+                    d,
+                    name=f"2026010{index + 1}T000000_aaaa111{index}_p-none.json",
+                )
+                stamp = now - index
+                os.utime(path, (stamp, stamp))
+                paths.append(path)
+
+            prune_checkpoints(d, keep=2, older_than="7d", dry_run=True)
+
+            assert "Would prune from 1 checkpoint(s)" in capsys.readouterr().out
+            assert all(os.path.exists(path) for path in paths)
+
+    def test_dry_run_sqlite_keep_leaves_rows(self, capsys: pytest.CaptureFixture[str]) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            db_path = os.path.join(d, "test.db")
+            for index in range(3):
+                _create_sqlite_checkpoint(db_path, f"2026010{index + 1}T000000_aaa{index}1111")
+
+            prune_checkpoints(db_path, keep=1, older_than=None, dry_run=True)
+
+            assert "Would prune from 2 checkpoint(s)" in capsys.readouterr().out
+            with sqlite3.connect(db_path) as conn:
+                count = conn.execute("SELECT COUNT(*) FROM checkpoints").fetchone()[0]
+            conn.close()
+            assert count == 3
+
+    def test_dry_run_sqlite_applies_age_before_keep(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            db_path = os.path.join(d, "test.db")
+            _create_sqlite_checkpoint(db_path, "20200101T000000_old01111")
+            _create_sqlite_checkpoint(db_path, "20990101T000000_mid01111")
+            _create_sqlite_checkpoint(db_path, "20990102T000000_new01111")
+
+            prune_checkpoints(db_path, keep=1, older_than="1d", dry_run=True)
+
+            assert "Would prune from 2 checkpoint(s)" in capsys.readouterr().out
+            with sqlite3.connect(db_path) as conn:
+                count = conn.execute("SELECT COUNT(*) FROM checkpoints").fetchone()[0]
+            conn.close()
+            assert count == 3
 
     def test_not_found(self, capsys: pytest.CaptureFixture[str]) -> None:
         prune_checkpoints("/nonexistent", keep=1, older_than=None)
