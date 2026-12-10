@@ -65,7 +65,7 @@ Estes itens não são salvos e não rodam após uma restauração:
 - Guardrails chamáveis. O CrewAI emite um aviso ao gravar o checkpoint. Guardrails em texto são salvos.
 - Hooks `@before_kickoff` e `@after_kickoff` em uma classe `@CrewBase`.
 
-Um checkpoint registra a versão do crewAI que o gravou. Restaurar um checkpoint gravado por uma versão mais nova do crewAI lança um `ValueError`, porque uma versão mais antiga pode descartar silenciosamente estado que não conhece. Atualize o crewAI para restaurá-lo. Checkpoints de versões mais antigas são migrados para a versão atual.
+Um checkpoint registra a versão do crewAI que o gravou. Restaurar um checkpoint gravado por uma versão mais nova do crewAI lança um `ValueError`, porque uma versão mais antiga pode descartar silenciosamente estado que não conhece. Atualize o crewAI para restaurá-lo. Checkpoints de versões mais antigas são migrados para a versão atual. Um checkpoint só salva `on_events` quando você o define, então uma execução restaurada usa o padrão da versão instalada.
 
 Para manter um callback que não pode ser salvo, restaure com `Crew.from_checkpoint()` e atribua-o novamente antes de `kickoff()`:
 

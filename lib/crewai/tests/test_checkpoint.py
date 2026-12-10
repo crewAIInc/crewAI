@@ -21,7 +21,7 @@ from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.crew import Crew
 from crewai.llms.base_llm import BaseLLM
 from crewai.flow.flow import _INITIAL_STATE_CLASS_MARKER, Flow, listen, start
-from crewai.state.checkpoint_config import CheckpointConfig
+from crewai.state.checkpoint_config import DEFAULT_CHECKPOINT_EVENTS, CheckpointConfig
 from crewai.state.checkpoint_listener import (
     _find_checkpoint,
     _resolve,
@@ -1250,6 +1250,32 @@ class TestRestoreSafety:
         )
 
         assert state.root[0].checkpoint_state["counter"] == 3
+
+    def test_default_events_are_not_saved_so_older_releases_can_read_them(
+        self, tmp_path: Path
+    ) -> None:
+        # Older releases reject event types added since, such as
+        # conversation_turn_completed in the default.
+        path = self._write_flow_checkpoint(tmp_path)
+        saved = json.loads(path.read_text())["entities"][0]["checkpoint"]
+
+        assert "on_events" not in saved
+        restored = RuntimeState.from_checkpoint(
+            CheckpointConfig(restore_from=str(path))
+        )
+        assert restored.root[0].checkpoint.on_events == list(DEFAULT_CHECKPOINT_EVENTS)
+
+    def test_chosen_events_are_saved(self, tmp_path: Path) -> None:
+        flow = _CountingFlow(
+            checkpoint=CheckpointConfig(
+                location=str(tmp_path), on_events=["method_execution_finished"]
+            )
+        )
+        flow.kickoff()
+        path = Path(_latest_checkpoint(tmp_path))
+
+        saved = json.loads(path.read_text())["entities"][0]["checkpoint"]
+        assert saved["on_events"] == ["method_execution_finished"]
 
 
 def _latest_checkpoint(directory: Path) -> str:

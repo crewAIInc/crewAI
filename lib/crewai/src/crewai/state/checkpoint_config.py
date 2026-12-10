@@ -183,6 +183,10 @@ class CheckpointConfig(BaseModel):
     )
     on_events: list[CheckpointEventType | Literal["*"]] = Field(
         default_factory=lambda: list(DEFAULT_CHECKPOINT_EVENTS),
+        # Older releases reject event types they don't know, so a saved
+        # default would make every checkpoint unreadable after a downgrade.
+        # Leaving it out lets each release apply its own default.
+        exclude_if=lambda events: list(events) == list(DEFAULT_CHECKPOINT_EVENTS),
         description="Event types that trigger a checkpoint write. The default "
         "writes one per finished crew task, flow method and conversation turn. "
         'Use ["*"] to checkpoint on every event except streamed LLM chunks.',
