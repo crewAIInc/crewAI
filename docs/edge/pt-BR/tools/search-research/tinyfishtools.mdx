@@ -1,0 +1,124 @@
+---
+title: "Ferramentas TinyFish"
+description: "Pesquise na web, leia páginas e aja em sites com TinyFish Search, Fetch, Agent e Browser."
+icon: "fish"
+mode: "wide"
+---
+
+As ferramentas TinyFish dão aos agentes do CrewAI quatro formas de trabalhar com a web por meio do [TinyFish](https://www.tinyfish.ai):
+
+| Ferramenta | Use para |
+| --- | --- |
+| `TinyFishSearchTool` | Encontrar páginas, notícias ou artigos científicos. Retorna resultados ordenados (título, url, trecho) |
+| `TinyFishFetchTool` | Ler até 10 URLs que você já tem, incluindo páginas que precisam de JavaScript, em markdown, HTML ou JSON |
+| `TinyFishAgentTool` | Concluir uma tarefa em um site: um agente web usa um navegador real para clicar, preencher formulários e percorrer fluxos de várias etapas, e retorna um resultado estruturado |
+| `TinyFishBrowserTool` | Abrir uma página em um navegador remoto do TinyFish e retornar o texto ou HTML renderizado |
+
+## Instalação
+
+```shell
+pip install 'crewai[tools]'
+```
+
+O `TinyFishBrowserTool` também precisa do Playwright. Ele se conecta ao navegador remoto, então não é preciso baixar um navegador local:
+
+```shell
+uv add playwright
+```
+
+## Variáveis de Ambiente
+
+```bash
+export TINYFISH_API_KEY='your_tinyfish_api_key'
+```
+
+Crie uma chave na [página de chaves de API do TinyFish](https://agent.tinyfish.ai/api-keys). Todas as ferramentas também aceitam `api_key=` no construtor.
+
+## Exemplo de Uso
+
+Um pesquisador que busca e depois lê as melhores fontes:
+
+```python
+from crewai import Agent, Crew, Task
+from crewai_tools import TinyFishFetchTool, TinyFishSearchTool
+
+researcher = Agent(
+    role="Research Analyst",
+    goal="Answer questions with current, sourced information from the web",
+    backstory="You search first, then read the most relevant pages before answering.",
+    tools=[TinyFishSearchTool(), TinyFishFetchTool()],
+)
+
+task = Task(
+    description="What changed in the EU AI Act timeline this year? Read at least two sources.",
+    expected_output="A short summary with the source URLs.",
+    agent=researcher,
+)
+
+print(Crew(agents=[researcher], tasks=[task]).kickoff())
+```
+
+Um agente que trabalha em um site que exige interação:
+
+```python
+from crewai import Agent, Crew, Task
+from crewai_tools import TinyFishAgentTool
+
+shopper = Agent(
+    role="Price Checker",
+    goal="Collect prices from retailer websites",
+    backstory="You hand each site to the TinyFish web agent with a precise goal.",
+    tools=[TinyFishAgentTool(browser_profile="stealth")],
+)
+
+task = Task(
+    description=(
+        "On https://scrapeme.live/shop, return the names and prices of the first "
+        "3 products as JSON."
+    ),
+    expected_output="A JSON list of products with name and price.",
+    agent=shopper,
+)
+
+print(Crew(agents=[shopper], tasks=[task]).kickoff())
+```
+
+## Argumentos das Ferramentas
+
+### TinyFishSearchTool
+
+O agente informa:
+
+- `query` (str, obrigatório): a consulta de busca.
+- `domain_type` (str, opcional): `"web"` (padrão), `"news"` ou `"research_paper"`.
+- `location` (str, opcional): código do país, como `"US"` ou `"DE"`.
+- `language` (str, opcional): código do idioma, como `"en"` ou `"de"`.
+- `include_domains` / `exclude_domains` (list[str], opcional): restringe os resultados a esses domínios ou os remove deles.
+- `recency_minutes` (int, opcional): apenas resultados dos últimos N minutos. Não pode ser combinado com os filtros de data.
+- `after_date` / `before_date` (str, opcional): janela de datas no formato `YYYY-MM-DD`.
+- `page` (int, opcional): página de resultados, começando em `0`.
+
+### TinyFishFetchTool
+
+O agente informa `urls` (até 10), `format` (`"markdown"`, `"html"` ou `"json"`) e `links` (bool). Páginas que não puderam ser lidas aparecem em `errors`. Opção do construtor: `max_content_chars` (padrão `20000`; `None` mantém as páginas completas).
+
+### TinyFishAgentTool
+
+O agente informa `url`, `goal` e um `output_schema` opcional (JSON Schema). As execuções levam de segundos a minutos; a ferramenta espera pelo resultado. Opções do construtor:
+
+- `browser_profile`: `"lite"` ou `"stealth"` (para sites com proteção contra bots).
+- `proxy_country_code`: executa por um proxy neste país, como `"US"`.
+- `use_profile` / `profile_id`: executa com um perfil de navegador salvo no TinyFish, para sites em que você está conectado.
+- `max_steps`: interrompe o agente após este número de etapas.
+- `timeout`: segundos de espera pela execução (padrão `900`).
+
+### TinyFishBrowserTool
+
+O agente informa `url`. A ferramenta cria uma sessão de navegador remoto, carrega a página, retorna a página renderizada e encerra a sessão. Opções do construtor: `output` (`"text"` ou `"html"`), `proxy_country_code`, `navigation_timeout_ms` e `max_content_chars`.
+
+Cada sessão começa com cookies e armazenamento vazios. Para sites que exigem login, use o `TinyFishAgentTool` com `use_profile=True`.
+
+## Recursos
+
+- [Documentação do TinyFish](https://docs.tinyfish.ai)
+- [Chaves de API do TinyFish](https://agent.tinyfish.ai/api-keys)

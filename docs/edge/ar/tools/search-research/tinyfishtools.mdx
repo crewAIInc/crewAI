@@ -1,0 +1,124 @@
+---
+title: "أدوات TinyFish"
+description: "ابحث في الويب واقرأ الصفحات ونفّذ مهام على المواقع باستخدام TinyFish Search وFetch وAgent وBrowser."
+icon: "fish"
+mode: "wide"
+---
+
+تمنح أدوات TinyFish وكلاء CrewAI أربع طرق للعمل مع الويب عبر [TinyFish](https://www.tinyfish.ai):
+
+| الأداة | استخدمها من أجل |
+| --- | --- |
+| `TinyFishSearchTool` | العثور على صفحات أو أخبار أو أوراق بحثية. تُرجع نتائج مرتبة (العنوان وurl والمقتطف) |
+| `TinyFishFetchTool` | قراءة ما يصل إلى 10 عناوين URL لديك بالفعل، بما فيها الصفحات التي تحتاج إلى JavaScript، بصيغة markdown أو HTML أو JSON |
+| `TinyFishAgentTool` | إنجاز مهمة على موقع: يشغّل وكيل ويب متصفحًا حقيقيًا للنقر وملء النماذج والمرور بخطوات متعددة، ثم يُرجع نتيجة منظمة |
+| `TinyFishBrowserTool` | فتح صفحة في متصفح TinyFish البعيد وإرجاع النص أو HTML بعد العرض |
+
+## التثبيت
+
+```shell
+pip install 'crewai[tools]'
+```
+
+تحتاج `TinyFishBrowserTool` أيضًا إلى Playwright. فهي تتصل بالمتصفح البعيد، لذلك لا حاجة إلى تنزيل متصفح محلي:
+
+```shell
+uv add playwright
+```
+
+## متغيرات البيئة
+
+```bash
+export TINYFISH_API_KEY='your_tinyfish_api_key'
+```
+
+أنشئ مفتاحًا من [صفحة مفاتيح API في TinyFish](https://agent.tinyfish.ai/api-keys). تقبل كل الأدوات أيضًا `api_key=` في المُنشئ.
+
+## مثال على الاستخدام
+
+باحث يبحث أولًا ثم يقرأ أفضل المصادر:
+
+```python
+from crewai import Agent, Crew, Task
+from crewai_tools import TinyFishFetchTool, TinyFishSearchTool
+
+researcher = Agent(
+    role="Research Analyst",
+    goal="Answer questions with current, sourced information from the web",
+    backstory="You search first, then read the most relevant pages before answering.",
+    tools=[TinyFishSearchTool(), TinyFishFetchTool()],
+)
+
+task = Task(
+    description="What changed in the EU AI Act timeline this year? Read at least two sources.",
+    expected_output="A short summary with the source URLs.",
+    agent=researcher,
+)
+
+print(Crew(agents=[researcher], tasks=[task]).kickoff())
+```
+
+وكيل يعمل على موقع يتطلب تفاعلًا:
+
+```python
+from crewai import Agent, Crew, Task
+from crewai_tools import TinyFishAgentTool
+
+shopper = Agent(
+    role="Price Checker",
+    goal="Collect prices from retailer websites",
+    backstory="You hand each site to the TinyFish web agent with a precise goal.",
+    tools=[TinyFishAgentTool(browser_profile="stealth")],
+)
+
+task = Task(
+    description=(
+        "On https://scrapeme.live/shop, return the names and prices of the first "
+        "3 products as JSON."
+    ),
+    expected_output="A JSON list of products with name and price.",
+    agent=shopper,
+)
+
+print(Crew(agents=[shopper], tasks=[task]).kickoff())
+```
+
+## وسائط الأدوات
+
+### TinyFishSearchTool
+
+يمرر الوكيل:
+
+- `query` (str، مطلوب): عبارة البحث.
+- `domain_type` (str، اختياري): `"web"` (الافتراضي) أو `"news"` أو `"research_paper"`.
+- `location` (str، اختياري): رمز الدولة، مثل `"US"` أو `"DE"`.
+- `language` (str، اختياري): رمز اللغة، مثل `"en"` أو `"de"`.
+- `include_domains` / `exclude_domains` (list[str]، اختياري): حصر النتائج في هذه النطاقات أو استبعادها منها.
+- `recency_minutes` (int، اختياري): نتائج آخر N دقيقة فقط. لا يمكن جمعه مع مرشحات التاريخ.
+- `after_date` / `before_date` (str، اختياري): نطاق تاريخ بصيغة `YYYY-MM-DD`.
+- `page` (int، اختياري): صفحة النتائج، بدءًا من `0`.
+
+### TinyFishFetchTool
+
+يمرر الوكيل `urls` (حتى 10) و`format` (`"markdown"` أو `"html"` أو `"json"`) و`links` (bool). تعود الصفحات التي تعذّرت قراءتها ضمن `errors`. خيار المُنشئ: `max_content_chars` (الافتراضي `20000`، و`None` يحتفظ بالصفحات كاملة).
+
+### TinyFishAgentTool
+
+يمرر الوكيل `url` و`goal` و`output_schema` اختياريًا (JSON Schema). يستغرق التشغيل من ثوانٍ إلى دقائق، وتنتظر الأداة النتيجة. خيارات المُنشئ:
+
+- `browser_profile`: `"lite"` أو `"stealth"` (للمواقع المحمية من الروبوتات).
+- `proxy_country_code`: التشغيل عبر وكيل في هذه الدولة، مثل `"US"`.
+- `use_profile` / `profile_id`: التشغيل بملف تعريف متصفح محفوظ في TinyFish، للمواقع التي سجلت الدخول إليها.
+- `max_steps`: إيقاف الوكيل بعد هذا العدد من الخطوات.
+- `timeout`: عدد الثواني لانتظار التشغيل (الافتراضي `900`).
+
+### TinyFishBrowserTool
+
+يمرر الوكيل `url`. تنشئ الأداة جلسة متصفح بعيد، وتحمّل الصفحة، وتُرجع الصفحة بعد العرض، ثم تغلق الجلسة. خيارات المُنشئ: `output` (`"text"` أو `"html"`) و`proxy_country_code` و`navigation_timeout_ms` و`max_content_chars`.
+
+تبدأ كل جلسة بملفات تعريف ارتباط وتخزين فارغة. للمواقع التي تتطلب تسجيل الدخول، استخدم `TinyFishAgentTool` مع `use_profile=True`.
+
+## الموارد
+
+- [توثيق TinyFish](https://docs.tinyfish.ai)
+- [مفاتيح API في TinyFish](https://agent.tinyfish.ai/api-keys)

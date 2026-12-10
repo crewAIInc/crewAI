@@ -29195,6 +29195,703 @@
       }
     },
     {
+      "description": "Give TinyFish a goal and a URL. A web agent runs a real browser to click, fill forms and work through multi-step flows on that site, then returns a structured result. Use it for tasks plain search or page reading cannot do: forms, filters, pagination, data behind interaction. Runs can take minutes.",
+      "env_vars": [
+        {
+          "default": null,
+          "description": "API key for TinyFish (https://agent.tinyfish.ai/api-keys)",
+          "name": "TINYFISH_API_KEY",
+          "required": true
+        }
+      ],
+      "humanized_name": "TinyFish Agent",
+      "init_params_schema": {
+        "$defs": {
+          "EnvVar": {
+            "properties": {
+              "default": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Default"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "required": {
+                "default": true,
+                "title": "Required",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "description"
+            ],
+            "title": "EnvVar",
+            "type": "object"
+          },
+          "ToolFailurePolicy": {
+            "description": "How an agent reacts when one of its tools reports a failure.",
+            "enum": [
+              "ignore",
+              "warn",
+              "raise"
+            ],
+            "title": "ToolFailurePolicy",
+            "type": "string"
+          }
+        },
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Api Key"
+          },
+          "browser_profile": {
+            "anyOf": [
+              {
+                "enum": [
+                  "lite",
+                  "stealth"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "'stealth' for sites with bot protection",
+            "title": "Browser Profile"
+          },
+          "max_steps": {
+            "anyOf": [
+              {
+                "maximum": 500,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Stop after this many agent steps",
+            "title": "Max Steps"
+          },
+          "profile_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "A specific profile to use; implies use_profile",
+            "title": "Profile Id"
+          },
+          "proxy_country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Route the run through a proxy in this country, e.g. 'US'",
+            "title": "Proxy Country Code"
+          },
+          "run_url": {
+            "default": "https://agent.tinyfish.ai/v1/automation/run",
+            "title": "Run Url",
+            "type": "string"
+          },
+          "timeout": {
+            "default": 900,
+            "title": "Timeout",
+            "type": "integer"
+          },
+          "use_profile": {
+            "default": false,
+            "description": "Run with your saved Browser Context Profile (signed-in sites)",
+            "title": "Use Profile",
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "title": "TinyFishAgentTool",
+        "type": "object"
+      },
+      "name": "TinyFishAgentTool",
+      "package_dependencies": [
+        "requests"
+      ],
+      "run_params_schema": {
+        "properties": {
+          "goal": {
+            "description": "What to do on the site, in plain language. Name the exact fields to return, e.g. 'Find the 5 cheapest flights to Lisbon on June 3 and return airline, times and price for each.'",
+            "title": "Goal",
+            "type": "string"
+          },
+          "output_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional JSON Schema object the result must follow",
+            "title": "Output Schema"
+          },
+          "url": {
+            "description": "The website the agent starts on",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "goal"
+        ],
+        "title": "TinyFishAgentInput",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Open a page in a TinyFish remote browser (a cloud Chromium with a residential proxy) and return the rendered page text. The browser session is closed afterwards. Use it when a page only renders in a real browser; TinyFish Fetch is faster for ordinary pages.",
+      "env_vars": [
+        {
+          "default": null,
+          "description": "API key for TinyFish (https://agent.tinyfish.ai/api-keys)",
+          "name": "TINYFISH_API_KEY",
+          "required": true
+        }
+      ],
+      "humanized_name": "TinyFish Browser",
+      "init_params_schema": {
+        "$defs": {
+          "EnvVar": {
+            "properties": {
+              "default": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Default"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "required": {
+                "default": true,
+                "title": "Required",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "description"
+            ],
+            "title": "EnvVar",
+            "type": "object"
+          },
+          "ToolFailurePolicy": {
+            "description": "How an agent reacts when one of its tools reports a failure.",
+            "enum": [
+              "ignore",
+              "warn",
+              "raise"
+            ],
+            "title": "ToolFailurePolicy",
+            "type": "string"
+          }
+        },
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Api Key"
+          },
+          "browser_url": {
+            "default": "https://api.browser.tinyfish.ai",
+            "title": "Browser Url",
+            "type": "string"
+          },
+          "max_content_chars": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 20000,
+            "title": "Max Content Chars"
+          },
+          "navigation_timeout_ms": {
+            "default": 60000,
+            "title": "Navigation Timeout Ms",
+            "type": "integer"
+          },
+          "output": {
+            "default": "text",
+            "enum": [
+              "text",
+              "html"
+            ],
+            "title": "Output",
+            "type": "string"
+          },
+          "proxy_country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Exit country for the session's proxy, e.g. 'DE'",
+            "title": "Proxy Country Code"
+          }
+        },
+        "required": [],
+        "title": "TinyFishBrowserTool",
+        "type": "object"
+      },
+      "name": "TinyFishBrowserTool",
+      "package_dependencies": [
+        "requests",
+        "playwright"
+      ],
+      "run_params_schema": {
+        "properties": {
+          "url": {
+            "description": "The page to open in the remote browser",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "TinyFishBrowserInput",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Read up to 10 URLs in one call with TinyFish, including pages that need JavaScript, and get each page's title and clean content as markdown, HTML or JSON. Pages that could not be read are listed under 'errors'. Use it when you already have the URLs.",
+      "env_vars": [
+        {
+          "default": null,
+          "description": "API key for TinyFish (https://agent.tinyfish.ai/api-keys)",
+          "name": "TINYFISH_API_KEY",
+          "required": true
+        }
+      ],
+      "humanized_name": "TinyFish Fetch",
+      "init_params_schema": {
+        "$defs": {
+          "EnvVar": {
+            "properties": {
+              "default": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Default"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "required": {
+                "default": true,
+                "title": "Required",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "description"
+            ],
+            "title": "EnvVar",
+            "type": "object"
+          },
+          "ToolFailurePolicy": {
+            "description": "How an agent reacts when one of its tools reports a failure.",
+            "enum": [
+              "ignore",
+              "warn",
+              "raise"
+            ],
+            "title": "ToolFailurePolicy",
+            "type": "string"
+          }
+        },
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Api Key"
+          },
+          "fetch_url": {
+            "default": "https://api.fetch.tinyfish.ai",
+            "title": "Fetch Url",
+            "type": "string"
+          },
+          "max_content_chars": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 20000,
+            "description": "Truncate each page's content to this many characters (None keeps it all)",
+            "title": "Max Content Chars"
+          },
+          "timeout": {
+            "default": 120,
+            "title": "Timeout",
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "title": "TinyFishFetchTool",
+        "type": "object"
+      },
+      "name": "TinyFishFetchTool",
+      "package_dependencies": [
+        "requests"
+      ],
+      "run_params_schema": {
+        "properties": {
+          "format": {
+            "default": "markdown",
+            "description": "Output format of each page's content",
+            "enum": [
+              "markdown",
+              "html",
+              "json"
+            ],
+            "title": "Format",
+            "type": "string"
+          },
+          "links": {
+            "default": false,
+            "description": "Also return the links found on each page",
+            "title": "Links",
+            "type": "boolean"
+          },
+          "urls": {
+            "description": "Up to 10 http(s) URLs to read",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "Urls",
+            "type": "array"
+          }
+        },
+        "required": [
+          "urls"
+        ],
+        "title": "TinyFishFetchInput",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Search the web, news or research papers with TinyFish and get ranked results (title, url, snippet) as JSON. Filter by recency, date window, country, language and domain. Use it to find pages about a topic; use TinyFish Fetch to read the pages you found.",
+      "env_vars": [
+        {
+          "default": null,
+          "description": "API key for TinyFish (https://agent.tinyfish.ai/api-keys)",
+          "name": "TINYFISH_API_KEY",
+          "required": true
+        }
+      ],
+      "humanized_name": "TinyFish Search",
+      "init_params_schema": {
+        "$defs": {
+          "EnvVar": {
+            "properties": {
+              "default": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Default"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "required": {
+                "default": true,
+                "title": "Required",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "description"
+            ],
+            "title": "EnvVar",
+            "type": "object"
+          },
+          "ToolFailurePolicy": {
+            "description": "How an agent reacts when one of its tools reports a failure.",
+            "enum": [
+              "ignore",
+              "warn",
+              "raise"
+            ],
+            "title": "ToolFailurePolicy",
+            "type": "string"
+          }
+        },
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Api Key"
+          },
+          "search_url": {
+            "default": "https://api.search.tinyfish.ai",
+            "title": "Search Url",
+            "type": "string"
+          },
+          "timeout": {
+            "default": 30,
+            "title": "Timeout",
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "title": "TinyFishSearchTool",
+        "type": "object"
+      },
+      "name": "TinyFishSearchTool",
+      "package_dependencies": [
+        "requests"
+      ],
+      "run_params_schema": {
+        "properties": {
+          "after_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only results after this date (YYYY-MM-DD)",
+            "title": "After Date"
+          },
+          "before_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only results before this date (YYYY-MM-DD)",
+            "title": "Before Date"
+          },
+          "domain_type": {
+            "default": "web",
+            "description": "'web' for web pages, 'news' for news articles, 'research_paper' for academic papers",
+            "enum": [
+              "web",
+              "news",
+              "research_paper"
+            ],
+            "title": "Domain Type",
+            "type": "string"
+          },
+          "exclude_domains": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Never return results from these domains",
+            "title": "Exclude Domains"
+          },
+          "include_domains": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only return results from these domains",
+            "title": "Include Domains"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Language code for results, e.g. 'en', 'de'",
+            "title": "Language"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Country code for geo-targeted results, e.g. 'US', 'DE'",
+            "title": "Location"
+          },
+          "page": {
+            "default": 0,
+            "description": "Result page, starting from 0",
+            "maximum": 10,
+            "minimum": 0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "query": {
+            "description": "The search query",
+            "maxLength": 2000,
+            "title": "Query",
+            "type": "string"
+          },
+          "recency_minutes": {
+            "anyOf": [
+              {
+                "maximum": 5256000,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Only results from the past N minutes. Do not combine with after_date or before_date",
+            "title": "Recency Minutes"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "title": "TinyFishSearchInput",
+        "type": "object"
+      }
+    },
+    {
       "description": "A tool that reads the content at a URL and returns it as text. To use this tool, provide a 'url' parameter with an http:// or https:// address. PDF, DOCX, XLSX, HTML, JSON, XML, CSV and plain-text responses are converted to text; other binary types are rejected. Well suited to presigned and share links from S3, Cloudflare R2, Google Drive, OneDrive and SharePoint, which serve real documents with a generic content type and no file extension; the type is detected from the response bytes. The link must already grant access, as a presigned or shared link does. URLs that resolve to private or internal network addresses are refused, as are responses over the tool's size limit. Optionally provide 'start_line' and 'line_count' to read only part of the content.",
       "env_vars": [],
       "humanized_name": "Read content from a URL",

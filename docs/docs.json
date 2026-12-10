@@ -273,6 +273,7 @@
                           "edge/en/tools/search-research/tavilysearchtool",
                           "edge/en/tools/search-research/tavilyextractortool",
                           "edge/en/tools/search-research/tavilyresearchtool",
+                          "edge/en/tools/search-research/tinyfishtools",
                           "edge/en/tools/search-research/arxivpapertool",
                           "edge/en/tools/search-research/serpapi-googlesearchtool",
                           "edge/en/tools/search-research/serpapi-googleshoppingtool",
@@ -27390,7 +27391,8 @@
                           "edge/pt-BR/tools/search-research/websitesearchtool",
                           "edge/pt-BR/tools/search-research/codedocssearchtool",
                           "edge/pt-BR/tools/search-research/youtubechannelsearchtool",
-                          "edge/pt-BR/tools/search-research/youtubevideosearchtool"
+                          "edge/pt-BR/tools/search-research/youtubevideosearchtool",
+                          "edge/pt-BR/tools/search-research/tinyfishtools"
                         ]
                       },
                       {
@@ -52194,6 +52196,7 @@
                           "edge/ko/tools/search-research/tavilysearchtool",
                           "edge/ko/tools/search-research/tavilyextractortool",
                           "edge/ko/tools/search-research/tavilyresearchtool",
+                          "edge/ko/tools/search-research/tinyfishtools",
                           "edge/ko/tools/search-research/arxivpapertool",
                           "edge/ko/tools/search-research/serpapi-googlesearchtool",
                           "edge/ko/tools/search-research/serpapi-googleshoppingtool",
@@ -77819,6 +77822,7 @@
                           "edge/ar/tools/search-research/tavilysearchtool",
                           "edge/ar/tools/search-research/tavilyextractortool",
                           "edge/ar/tools/search-research/tavilyresearchtool",
+                          "edge/ar/tools/search-research/tinyfishtools",
                           "edge/ar/tools/search-research/arxivpapertool",
                           "edge/ar/tools/search-research/serpapi-googlesearchtool",
                           "edge/ar/tools/search-research/serpapi-googleshoppingtool",
