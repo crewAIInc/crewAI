@@ -22,6 +22,7 @@ from crewai.events.types.tool_usage_events import (
     ToolValidateInputErrorEvent,
 )
 from crewai.telemetry.telemetry import Telemetry
+from crewai.tools.base_tool import never_cached
 from crewai.tools.structured_tool import CrewStructuredTool
 from crewai.tools.tool_calling import InstructorToolCalling, ToolCalling
 from crewai.tools.tool_failure import (
@@ -298,7 +299,11 @@ class ToolUsage:
         error_event_emitted = False
 
         try:
-            if self.tools_handler and self.tools_handler.cache:
+            if (
+                self.tools_handler
+                and self.tools_handler.cache
+                and not never_cached(tool)
+            ):
                 input_str = ""
                 if calling.arguments:
                     if isinstance(calling.arguments, dict):
@@ -555,7 +560,11 @@ class ToolUsage:
         error_event_emitted = False
 
         try:
-            if self.tools_handler and self.tools_handler.cache:
+            if (
+                self.tools_handler
+                and self.tools_handler.cache
+                and not never_cached(tool)
+            ):
                 input_str = ""
                 if calling.arguments:
                     if isinstance(calling.arguments, dict):

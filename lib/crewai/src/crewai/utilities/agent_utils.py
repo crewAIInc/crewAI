@@ -43,7 +43,7 @@ from crewai.llms.base_llm import (
 )
 from crewai.telemetry.telemetry import Telemetry
 from crewai.tools import BaseTool as CrewAITool
-from crewai.tools.base_tool import BaseTool
+from crewai.tools.base_tool import BaseTool, never_cached
 from crewai.tools.structured_tool import (
     CrewStructuredTool,
     strip_composite_description_prefix,
@@ -1684,6 +1684,7 @@ def execute_single_native_tool_call(
         and tools_handler
         and tools_handler.cache
         and output_tool is not None
+        and not never_cached(output_tool)
     ):
         cached_result = tools_handler.cache.read(tool=func_name, input=input_str)
         if cached_result is not None:
