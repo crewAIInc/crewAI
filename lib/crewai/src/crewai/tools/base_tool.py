@@ -212,6 +212,14 @@ class BaseTool(BaseModel, ABC):
         default=None,
         description="Maximum number of times this tool can be used. None means unlimited usage.",
     )
+    keep_across_turns: bool = Field(
+        default=True,
+        description=(
+            "Whether a conversational agent shows this tool's results again on "
+            "later chat turns. Set False for confidential output: the call is "
+            "kept and its result is replaced with a placeholder."
+        ),
+    )
     tool_failure_policy: ToolFailurePolicy | None = Field(
         default=None,
         description=(

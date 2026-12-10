@@ -470,6 +470,21 @@ flow_2.kickoff(restore_from_state_id=flow_1.state.id)
 
 제공된 `restore_from_state_id`가 어떤 영속 상태와도 일치하지 않으면, kickoff는 조용히 기본 동작으로 폴백됩니다 — 기존 `inputs["id"]`의 미발견 동작과 동일합니다. `restore_from_state_id`를 `from_checkpoint`와 결합하면 `ValueError`가 발생합니다; 하나의 하이드레이션 소스를 선택하세요. 포크 중 `inputs["id"]`를 고정하면 다른 플로우와 영속 키를 공유하게 됩니다 — 일반적으로 `restore_from_state_id`만 사용하는 것이 좋습니다.
 
+### 상태 기록 조회
+
+`SQLiteFlowPersistence`는 저장한 모든 스냅샷을 보관하지만, `load_state`는 최신 스냅샷만 반환합니다. `list_state_history`를 사용하면 상태 페이로드를 로드하지 않고 플로우 스냅샷의 메타데이터(행 `id`, `method_name`, `timestamp`)를 페이지 단위로 조회할 수 있습니다. 레코드는 행 `id` 기준으로 오래된 순서대로 정렬되며, `limit`은 1에서 `MAX_HISTORY_LIMIT`(1000) 사이여야 하고 `offset`은 음수가 아니어야 합니다. 레코드의 `id`는 저장소의 행 ID이며 플로우의 `state.id`가 아니므로 `restore_from_state_id`에 전달할 수 없습니다. CLI와 같은 조회 도구에서는 `SQLiteFlowPersistence.read_history`가 데이터베이스를 읽기 전용으로 열고, 데이터베이스 파일이나 테이블 또는 플로우가 없으면 빈 리스트를 반환합니다. 데이터베이스나 테이블을 생성하지는 않지만, WAL 모드 데이터베이스를 읽으면 옆에 `-wal`/`-shm` 사이드카 파일이 생성되거나 남을 수 있으며, 이 파일을 생성할 수 없으면 `sqlite3.OperationalError`가 발생합니다. 다른 백엔드는 `list_state_history`를 재정의할 수 있으며, 기본 구현은 `NotImplementedError`를 발생시킵니다.
+
+```python
+from crewai.flow.persistence import SQLiteFlowPersistence
+
+persistence = SQLiteFlowPersistence("flows.db")
+for record in persistence.list_state_history(flow.state.id, limit=20, offset=0):
+    print(record.id, record.method_name, record.timestamp)
+
+# Read-only: never creates the database or tables, never changes schema or data
+records = SQLiteFlowPersistence.read_history("flows.db", flow.state.id)
+```
+
 ### 작동 방식
 
 1. **고유 상태 식별**
@@ -486,6 +501,69 @@ flow_2.kickoff(restore_from_state_id=flow_1.state.id)
    - 데이터베이스 작업에 대한 포괄적인 오류 메시지가 제공됩니다.
    - 저장 및 로드 중에 상태가 자동으로 검증됩니다.
    - 지속성 작업에 문제가 발생할 경우 명확한 피드백을 제공합니다.
+
+### 영속 상태 확인하기
+
+`crewai flow states`를 사용하면 flow의 저장된 상태 목록을 오래된 순서대로 확인할 수 있습니다:
+
+```bash
+crewai flow states FLOW_UUID [--db PATH] [--limit N] [--offset N] [--json]
+```
+
+각 상태의 레코드 id, 메서드 이름, 시간을 보여 주지만 상태 자체는 보여 주지 않습니다. `--limit`은 표시할 상태 수(기본값 50, 최대 1000)를, `--offset`은 건너뛸 상태 수를 지정합니다. 예를 들어 `--offset 50`은 두 번째 페이지를 보여 줍니다. `--db`와 `--json`은 아래의 `crewai flow state`와 같은 방식으로 동작합니다. 저장된 상태가 없는 flow는 아무것도 표시하지 않습니다.
+
+```bash
+crewai flow states 11111111-1111-4111-8111-111111111111
+```
+
+```text
+Storage:   flow state history (flow_states), not a checkpoint
+Source:    /path/to/flow_states.db
+Flow UUID: 11111111-1111-4111-8111-111111111111
+States:    2 shown (offset 0, limit 50)
+
+Record  Method  Time
+     1  draft   2026-11-15T10:00:00+00:00
+     2  review  2026-11-15T10:05:00+00:00
+
+Show one: crewai flow state 11111111-1111-4111-8111-111111111111 RECORD_ID
+```
+
+그런 다음 이 레코드 id 중 하나를 `crewai flow state`에 전달하면 해당 저장 상태를 확인할 수 있습니다:
+
+```bash
+crewai flow state FLOW_UUID RECORD_ID [--db PATH] [--json]
+```
+
+- `FLOW_UUID`는 flow의 `state.id`입니다.
+- `RECORD_ID`는 `flow_states` 테이블에 저장된 상태의 행 id입니다. flow의 `state.id`가 아닙니다.
+- `--db`는 읽을 SQLite 파일입니다. 지정하지 않으면 기본 `SQLiteFlowPersistence()`가 기록하는 파일을 읽습니다. 이 위치는 현재 폴더 이름에 따라 달라지며, `CREWAI_STORAGE_DIR`가 설정되어 있으면 그 값을 따릅니다. 따라서 프로젝트 폴더에서 명령을 실행하거나 `--db`를 전달하세요. 파일이 없으면 오류 메시지에 확인한 경로가 표시됩니다.
+- `--json`은 스크립트에서 사용할 수 있도록 레코드를 JSON으로 출력합니다.
+
+```bash
+crewai flow state 11111111-1111-4111-8111-111111111111 2 --json
+```
+
+```json
+{
+  "storage": "flow_states",
+  "db": "/path/to/flow_states.db",
+  "flow_uuid": "11111111-1111-4111-8111-111111111111",
+  "record_id": 2,
+  "method_name": "review",
+  "timestamp": "2026-11-15T10:05:00+00:00",
+  "state": {
+    "id": "11111111-1111-4111-8111-111111111111",
+    "count": 2
+  }
+}
+```
+
+<Note>
+`@persist`는 영속 메서드가 끝날 때마다 행을 하나씩 저장하므로, 이것들은 메서드별 Flow 상태입니다. 체크포인트가 아니며, 체크포인트는 `crewai checkpoint`로 탐색하세요.
+</Note>
+
+두 명령 모두 읽기 전용입니다. 데이터베이스나 그 폴더를 생성하지 않고, 데이터베이스에 쓰지 않으며, 저널 설정도 변경하지 않으므로 flow가 같은 파일에 계속 쓰고 있는 중에도 안전하게 실행할 수 있습니다.
 
 ### 중요한 고려사항
 

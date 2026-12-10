@@ -477,6 +477,21 @@ flow_2.kickoff(restore_from_state_id=flow_1.state.id)
 
 إذا لم يطابق `restore_from_state_id` المقدم أي حالة مستمرة، يعود kickoff بصمت إلى السلوك الافتراضي — نفس سلوك `inputs["id"]` عند عدم العثور عليه. الجمع بين `restore_from_state_id` و `from_checkpoint` يطلق `ValueError`؛ اختر مصدر ترطيب واحدًا. تثبيت `inputs["id"]` أثناء التفرع يشارك مفتاح الاستمرارية مع تدفق آخر — عادةً ما تريد استخدام `restore_from_state_id` فقط.
 
+### فحص سجل الحالة
+
+يحتفظ `SQLiteFlowPersistence` بكل لقطة يحفظها، بينما يعيد `load_state` أحدثها فقط. استخدم `list_state_history` للتنقل بين صفحات بيانات اللقطات الوصفية للتدفق — `id` الصف و `method_name` و `timestamp` — دون تحميل حمولات الحالة. تُرتَّب السجلات من الأقدم إلى الأحدث حسب `id` الصف؛ يجب أن تكون قيمة `limit` بين 1 و `MAX_HISTORY_LIMIT` (1000) وأن تكون قيمة `offset` غير سالبة. قيمة `id` في السجل هي معرّف صف في التخزين وليست `state.id` الخاص بالتدفق — لا يمكن تمريرها إلى `restore_from_state_id`. لأدوات الفحص مثل CLI، تفتح `SQLiteFlowPersistence.read_history` قاعدة البيانات للقراءة فقط وتعيد قائمة فارغة عندما لا يكون ملف قاعدة البيانات أو الجدول أو التدفق موجودًا. لا تنشئ قاعدة البيانات أو جداولها أبدًا، لكن قراءة قاعدة بيانات بوضع WAL قد تنشئ أو تترك ملفات جانبية `-wal`/`-shm` بجوارها، ويُطلَق `sqlite3.OperationalError` إذا تعذّر إنشاء هذه الملفات. يمكن للواجهات الخلفية الأخرى تجاوز `list_state_history`؛ التنفيذ الأساسي يطلق `NotImplementedError`.
+
+```python
+from crewai.flow.persistence import SQLiteFlowPersistence
+
+persistence = SQLiteFlowPersistence("flows.db")
+for record in persistence.list_state_history(flow.state.id, limit=20, offset=0):
+    print(record.id, record.method_name, record.timestamp)
+
+# Read-only: never creates the database or tables, never changes schema or data
+records = SQLiteFlowPersistence.read_history("flows.db", flow.state.id)
+```
+
 ### كيف تعمل
 
 1. **تعريف الحالة الفريد**
@@ -493,6 +508,69 @@ flow_2.kickoff(restore_from_state_id=flow_1.state.id)
    - رسائل خطأ شاملة لعمليات قاعدة البيانات
    - تحقق تلقائي من الحالة أثناء الحفظ والتحميل
    - ملاحظات واضحة عند مواجهة مشاكل في عمليات الاستمرارية
+
+### فحص الحالة المستمرة
+
+استخدم `crewai flow states` لسرد الحالات المحفوظة لتدفق، من الأقدم إلى الأحدث:
+
+```bash
+crewai flow states FLOW_UUID [--db PATH] [--limit N] [--offset N] [--json]
+```
+
+يعرض الأمر معرّف السجل واسم الدالة والوقت لكل حالة، ولكن ليس الحالة نفسها. يحدد `--limit` عدد الحالات المعروضة (50 افتراضيًا، و1000 كحد أقصى)، ويحدد `--offset` عدد الحالات المراد تخطيها، لذا يعرض `--offset 50` الصفحة الثانية. يعمل `--db` و`--json` كما يعملان مع `crewai flow state` أدناه. إذا لم تكن للتدفق حالات محفوظة، فلا يُعرض شيء.
+
+```bash
+crewai flow states 11111111-1111-4111-8111-111111111111
+```
+
+```text
+Storage:   flow state history (flow_states), not a checkpoint
+Source:    /path/to/flow_states.db
+Flow UUID: 11111111-1111-4111-8111-111111111111
+States:    2 shown (offset 0, limit 50)
+
+Record  Method  Time
+     1  draft   2026-11-15T10:00:00+00:00
+     2  review  2026-11-15T10:05:00+00:00
+
+Show one: crewai flow state 11111111-1111-4111-8111-111111111111 RECORD_ID
+```
+
+ثم مرّر أحد معرّفات السجلات هذه إلى `crewai flow state` لعرض تلك الحالة المحفوظة:
+
+```bash
+crewai flow state FLOW_UUID RECORD_ID [--db PATH] [--json]
+```
+
+- `FLOW_UUID` هو `state.id` الخاص بالتدفق.
+- `RECORD_ID` هو معرّف الصف للحالة المحفوظة في جدول `flow_states`. وهو ليس `state.id` الخاص بالتدفق.
+- `--db` هو ملف SQLite المراد قراءته. بدونه، يقرأ الأمر الملف الذي يكتب إليه `SQLiteFlowPersistence()` الافتراضي. يعتمد هذا الموقع على اسم المجلد الحالي، أو على `CREWAI_STORAGE_DIR` عند تعيينه، لذا شغّل الأمر من مجلد المشروع أو مرّر `--db`. إذا لم يكن الملف موجودًا، تعرض رسالة الخطأ المسار الذي تم التحقق منه.
+- `--json` يطبع السجل بصيغة JSON للاستخدام في السكربتات.
+
+```bash
+crewai flow state 11111111-1111-4111-8111-111111111111 2 --json
+```
+
+```json
+{
+  "storage": "flow_states",
+  "db": "/path/to/flow_states.db",
+  "flow_uuid": "11111111-1111-4111-8111-111111111111",
+  "record_id": 2,
+  "method_name": "review",
+  "timestamp": "2026-11-15T10:05:00+00:00",
+  "state": {
+    "id": "11111111-1111-4111-8111-111111111111",
+    "count": 2
+  }
+}
+```
+
+<Note>
+يحفظ `@persist` صفًا واحدًا في كل مرة تنتهي فيها دالة مستمرة، لذا فهذه حالات Flow لكل دالة. وهي ليست نقاط تحقق (checkpoints)؛ استخدم `crewai checkpoint` لاستعراضها.
+</Note>
+
+كلا الأمرين للقراءة فقط. فهما لا ينشئان قاعدة البيانات أو مجلدها، ولا يكتبان إليها، ولا يغيّران إعدادات السجل (journal) الخاصة بها، لذا من الآمن تشغيلهما بينما لا يزال تدفق يكتب إلى الملف نفسه.
 
 ### اعتبارات مهمة
 
