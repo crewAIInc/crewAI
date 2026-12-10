@@ -18,13 +18,12 @@ import time
 from typing import Any
 from unittest.mock import patch
 
-import pytest
-
 from crewai.agent import Agent
 from crewai.crew import Crew
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.types.task_events import TaskCompletedEvent
 from crewai.task import Task, TaskCancelledError
+import pytest
 
 
 @pytest.fixture

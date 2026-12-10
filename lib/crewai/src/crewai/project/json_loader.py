@@ -14,7 +14,9 @@ import sys
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import unquote, urlparse
 
+from crewai_core.platform_apps import PlatformAppsUnavailableError
 from pydantic import BaseModel, ValidationError
+import yaml
 
 from crewai.utilities.declarative_refs import InvalidRefError, resolve_class_ref
 
@@ -210,7 +212,7 @@ def parse_jsonc(text: str, source: str | Path = "<string>") -> Any:
 def load_jsonc_file(source: str | Path) -> Any:
     """Load a JSON or JSONC file."""
     path = Path(source)
-    return parse_jsonc(path.read_text(encoding="utf-8"), source=path)
+    return parse_jsonc(path.read_text(encoding="utf-8-sig"), source=path)
 
 
 def _instantiate_agent_from_data(
@@ -237,11 +239,59 @@ def _instantiate_agent_from_data(
         raise JSONProjectError(f"{source_label}: failed to load agent: {exc}") from exc
 
 
-def load_agent(source: str | Path) -> Any:
-    """Load an existing ``Agent`` from a ``.json`` / ``.jsonc`` definition file."""
+def _read_agent_definition(path: Path) -> dict[str, Any]:
+    if path.suffix.lower() in {".yaml", ".yml"}:
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except yaml.YAMLError as exc:
+            raise JSONProjectError(f"{path}: invalid YAML: {exc}") from exc
+    else:
+        data = load_jsonc_file(path)
+    return _expect_object(data, path)
+
+
+def validate_agent_definition(source: str | Path, *, project_root: str | Path) -> None:
+    """Check a JSON/JSONC or YAML Agent without executing project Python.
+
+    Check fields, Python-reference syntax and tool declarations without importing
+    referenced classes, constructing tools, or initializing an Agent or providers.
+    """
     path = Path(source)
-    defn = _expect_object(load_jsonc_file(path), path)
-    root = path.parent.parent if path.parent.name == "agents" else path.parent
+    _agent_kwargs_from_definition(
+        _read_agent_definition(path),
+        path,
+        resolve_tools=False,
+        resolve_python_refs=False,
+        project_root=Path(project_root).resolve(),
+    )
+
+
+def load_agent(source: str | Path, *, project_root: str | Path | None = None) -> Any:
+    """Load an ``Agent`` from a JSON/JSONC or YAML constructor definition.
+
+    ``project_root`` anchors local Python references, custom tools, and skill paths. When
+    omitted, files in ``agents/`` retain their parent-project convention.
+    Definitions contain Agent fields; kickoff messages are supplied separately.
+    """
+    path = Path(source)
+    defn = _read_agent_definition(path)
+    root = (
+        Path(project_root).resolve()
+        if project_root is not None
+        else path.parent.parent
+        if path.parent.name == "agents"
+        else path.parent
+    )
+    if project_root is not None and isinstance(defn.get("skills"), list):
+        defn["skills"] = [
+            str(root / skill)
+            if isinstance(skill, str)
+            and not skill.startswith("@")
+            and not skill.lstrip().startswith(("---\n", "---\r\n"))
+            and not _is_python_ref(skill)
+            else skill
+            for skill in defn["skills"]
+        ]
     return _instantiate_agent_from_data(defn, str(path), root)
 
 
@@ -264,6 +314,8 @@ def load_agent_from_definition(
     definition_data = agent_definition.model_dump(mode="python", exclude_none=True)
     response_format_ref = definition_data.pop("response_format", None)
     definition_data.pop("input", None)
+    definition_data.pop("artifact", None)
+    definition_data.pop("input_files", None)
 
     agent = _instantiate_agent_from_data(definition_data, source_label, root)
 
@@ -1150,6 +1202,8 @@ def _field_errors(
     *,
     skip_unknown: bool = False,
 ) -> list[str]:
+    if any(not isinstance(key, str) for key in data):
+        return [f"{source}: constructor field names must be strings"]
     extra_allowed = extra_allowed or set()
     keys = set(data)
     runtime = sorted(keys & runtime_fields)
@@ -1345,6 +1399,8 @@ def _mcp_python_ref_errors(value: Any, source: str | Path) -> list[str]:
     for index, config in enumerate(value):
         if not isinstance(config, dict):
             continue
+        if "auth" in config:
+            errors.extend(_python_ref_errors(config["auth"], f"{source}[{index}].auth"))
         tool_filter = config.get("tool_filter")
         if _is_python_ref(tool_filter):
             errors.extend(
@@ -1641,10 +1697,22 @@ def _resolve_mcp_config_python_refs(
     source: str | Path,
     project_root: Path | None,
 ) -> dict[str, Any]:
+    normalized = dict(config)
+    if "auth" in config:
+        import httpx
+
+        auth = _resolve_python_ref(
+            config["auth"], f"{source}.auth", expected="any", project_root=project_root
+        )
+        if not isinstance(auth, httpx.Auth):
+            raise JSONProjectError(
+                f"{source}.auth: '{config['auth'][PYTHON_REF_KEY]}' is a "
+                f"{type(auth).__name__}, not an httpx.Auth instance"
+            )
+        normalized["auth"] = auth
     tool_filter = config.get("tool_filter")
     if tool_filter is None:
-        return config
-    normalized = dict(config)
+        return normalized
     if _is_python_ref(tool_filter):
         normalized["tool_filter"] = _resolve_python_ref(
             tool_filter,
@@ -1814,6 +1882,8 @@ def _resolve_tools(tool_defs: list[Any], project_root: Path | None = None) -> li
         raise JSONProjectError("'tools' must be a list")
 
     tools: list[Any] = []
+    platform_selectors: list[str] = []
+    platform_index = 0
     for tool_def in tool_defs:
         if isinstance(tool_def, dict):
             tool_type = tool_def.get("tool_type")
@@ -1832,7 +1902,9 @@ def _resolve_tools(tool_defs: list[Any], project_root: Path | None = None) -> li
         if not tool_def:
             continue
         if tool_def.startswith("platform:"):
-            tools.extend(_resolve_platform_tools(tool_def.removeprefix("platform:")))
+            if not platform_selectors:
+                platform_index = len(tools)
+            platform_selectors.append(tool_def.removeprefix("platform:"))
             continue
         if tool_def.startswith("custom:"):
             tools.append(_resolve_custom_tool(tool_def[7:], project_root=project_root))
@@ -1858,12 +1930,17 @@ def _resolve_tools(tool_defs: list[Any], project_root: Path | None = None) -> li
             raise JSONProjectError(
                 f"Failed to initialize tool '{tool_def}': {e}"
             ) from e
+    if platform_selectors:
+        # One resolution for all of them, placed where the first one was.
+        tools[platform_index:platform_index] = _resolve_platform_tools(
+            platform_selectors
+        )
     return tools
 
 
-def _resolve_platform_tools(selector: str) -> list[Any]:
-    """Materialize an AMP application selector into CrewAI tools."""
-    if not selector:
+def _resolve_platform_tools(selectors: list[str]) -> list[Any]:
+    """Materialize AMP application selectors into CrewAI tools in one call."""
+    if "" in selectors:
         raise JSONProjectError(
             "Invalid platform tool reference 'platform:': expected "
             "'platform:<application>'"
@@ -1878,11 +1955,20 @@ def _resolve_platform_tools(selector: str) -> list[Any]:
         ) from e
 
     try:
-        return CrewaiPlatformTools(apps=[selector])
+        return CrewaiPlatformTools(apps=selectors)
+    except PlatformAppsUnavailableError as e:
+        raise JSONProjectError(
+            f"Failed to initialize {_platform_refs(e.selectors or selectors)}: {e}"
+        ) from e
     except Exception as e:
         raise JSONProjectError(
-            f"Failed to initialize platform tool 'platform:{selector}': {e}"
+            f"Failed to initialize {_platform_refs(selectors)}: {e}"
         ) from e
+
+
+def _platform_refs(selectors: list[str]) -> str:
+    refs = ", ".join(f"'platform:{selector}'" for selector in selectors)
+    return f"platform tool{'s' if len(selectors) > 1 else ''} {refs}"
 
 
 def _resolve_tool_class(ref: str) -> type[BaseTool]:
