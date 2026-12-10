@@ -405,16 +405,24 @@ blog_task = Task(
 `DecisionGuardrail`은 결정 서비스(예: OpenAI Decisions API 어댑터)에 태스크 출력에 대한 예/아니오 질문 하나를 묻고, 반환된 확률이 사용자가 설정한 임계값 이상일 때만 출력을 승인합니다. 이 기능은 선택 사항입니다. 질문에 답하는 어댑터를 직접 제공하므로, 어댑터를 추가하지 않으면 CrewAI는 API를 호출하지 않습니다.
 
 ```python Code
+from dataclasses import dataclass
+
 from crewai import Task
-from crewai.tasks.decision_guardrail import DecisionGuardrail, PredicateAnswer
+from crewai.tasks.decision_guardrail import DecisionGuardrail, PredicateAnswerLike
+
+
+@dataclass(frozen=True)
+class Answer:
+    name: str
+    probability: float
 
 
 class MyDecider:
     """Any object with this `predicate` method works, e.g. a Decisions API adapter."""
 
-    def predicate(self, input: str, *, name: str, instructions: str) -> PredicateAnswer | None:
+    def predicate(self, input: str, *, name: str, instructions: str) -> PredicateAnswerLike | None:
         probability = ...  # ask your decision service about `input`
-        return PredicateAnswer(name=name, probability=probability)
+        return Answer(name=name, probability=probability)
 
 
 summary_task = Task(
@@ -433,9 +441,9 @@ summary_task = Task(
 
 1. 확률이 임계값 이상이면 원래 출력을 변경하지 않고 `(True, output)`을 반환합니다. 확률이 임계값과 정확히 같아도 통과합니다.
 2. 그렇지 않으면 확률과 임계값을 명시한 `(False, feedback)`을 반환하며, 다른 가드레일과 마찬가지로 에이전트가 재시도합니다.
-3. 안전하게 실패합니다: 답변 누락, 다른 질문에 대한 답변, 유효하지 않은 확률, decider 오류가 발생하면 출력을 승인하지 않고 거부합니다.
+3. 안전하게 실패합니다: 답변 누락, 다른 질문에 대한 답변, 유효하지 않은 확률이 발생하면 출력을 승인하지 않고 거부합니다. decider가 발생시킨 예외는 거부로 처리되지 않고 그대로 전파되어 작업을 종료하므로, 일시적인 서비스 장애 때문에 에이전트가 올바른 작업을 다시 수행하지 않습니다.
 
-임계값은 0과 1 사이의 숫자여야 합니다. 가장 최근의 유효한 답변은 `guardrail.last_answer`로 확인할 수 있습니다.
+임계값은 0과 1 사이의 숫자여야 합니다. decider는 `name`과 `probability` 속성을 가진 어떤 객체든 반환할 수 있으며, 이는 `PredicateAnswerLike` 프로토콜에 정의되어 있습니다.
 
 ### Guardrail 함수 요구사항
 

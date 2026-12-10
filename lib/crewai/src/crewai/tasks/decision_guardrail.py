@@ -11,31 +11,15 @@ and requires a real ``tuple[bool, Any]``, not a string.
 
 from typing import Any, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field
-
 from crewai.lite_agent_output import LiteAgentOutput
 from crewai.tasks.task_output import TaskOutput
-
-
-class PredicateAnswer(BaseModel):
-    """A typed answer to one predicate question.
-
-    Attributes:
-        name: The question name echoed back by the decider.
-        probability: Estimated probability, from 0 to 1, that the predicate holds.
-    """
-
-    model_config = ConfigDict(frozen=True)
-
-    name: str
-    probability: float = Field(ge=0.0, le=1.0)
 
 
 class PredicateAnswerLike(Protocol):
     """What :class:`DecisionGuardrail` reads from a predicate answer.
 
-    Adapters may return :class:`PredicateAnswer` or their own answer type, as
-    long as it exposes these read-only attributes.
+    Adapters may return any answer type that exposes these read-only
+    attributes.
     """
 
     @property
@@ -83,8 +67,9 @@ class DecisionGuardrail:
     """Pass a task output when a predicate's probability meets a threshold.
 
     The guardrail fails closed: a missing answer, an answer for another
-    question, a malformed probability, or any decider error rejects the output
-    rather than approving it. A ``HookAborted`` raised by the decider propagates.
+    question, or a malformed probability rejects the output rather than
+    approving it. An exception raised by the decider propagates, so a transient
+    service error ends the task instead of making the agent redo correct work.
 
     Args:
         instructions: The condition the output must satisfy.
@@ -92,10 +77,6 @@ class DecisionGuardrail:
         threshold: Minimum probability, from 0 to 1, required to pass. An answer
             exactly at the threshold passes.
         name: The question name sent to and expected back from the decider.
-
-    Attributes:
-        last_answer: The valid answer from the most recent evaluation, or None
-            when the most recent evaluation produced no valid answer.
 
     Example:
         >>> guardrail = DecisionGuardrail(
@@ -127,7 +108,6 @@ class DecisionGuardrail:
         self.decider = decider
         self.threshold = float(threshold)
         self.name = name
-        self.last_answer: PredicateAnswerLike | None = None
 
     @property
     def description(self) -> str:
@@ -156,27 +136,16 @@ class DecisionGuardrail:
             threshold, otherwise ``(False, error_message)``.
 
         Raises:
-            HookAborted: A hook denied the decider's model call.
+            Exception: Any error raised by the decider, unchanged.
         """
-        from crewai.hooks.dispatch import HookAborted
-
-        self.last_answer = None
-        try:
-            answer = self.decider.predicate(
-                task_output.raw, name=self.name, instructions=self.instructions
-            )
-        except HookAborted:
-            raise
-        except Exception as e:
-            return False, f"Decision guardrail could not evaluate the output: {e!s}"
-
+        answer = self.decider.predicate(
+            task_output.raw, name=self.name, instructions=self.instructions
+        )
         if answer is None:
             return False, f"No decision was returned for predicate {self.name!r}."
         reason = self._invalid_answer_reason(answer)
         if reason is not None:
             return False, reason
-
-        self.last_answer = answer
         if answer.probability >= self.threshold:
             return True, task_output.raw
         return False, (

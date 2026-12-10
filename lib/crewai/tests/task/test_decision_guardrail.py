@@ -16,12 +16,20 @@ from crewai.events.types.llm_guardrail_events import (
 )
 from crewai.hooks.dispatch import HookAborted
 from crewai.task import Task
-from crewai.tasks.decision_guardrail import DecisionGuardrail, PredicateAnswer
+from crewai.tasks.decision_guardrail import DecisionGuardrail
 from crewai.tasks.task_output import TaskOutput
 from crewai.utilities.guardrail import process_guardrail
 
 
 INSTRUCTIONS = "The output greets the reader"
+
+
+@dataclass(frozen=True)
+class Answer:
+    """A decider's answer; any type with ``name`` and ``probability`` works."""
+
+    name: str
+    probability: float
 
 
 class FakeDecider:
@@ -37,13 +45,13 @@ class FakeDecider:
 
     def predicate(
         self, input: str, *, name: str, instructions: str
-    ) -> PredicateAnswer | None:
+    ) -> Answer | None:
         self.calls.append({"input": input, "name": name, "instructions": instructions})
         item = self.script.pop(0) if len(self.script) > 1 else self.script[0]
         if isinstance(item, BaseException):
             raise item
         if isinstance(item, float):
-            return PredicateAnswer(name=name, probability=item)
+            return Answer(name=name, probability=item)
         return item
 
 
@@ -115,7 +123,7 @@ def test_missing_answer_fails_closed(task_output):
 
 
 def test_mismatched_answer_name_fails_closed(task_output):
-    other = PredicateAnswer(name="some_other_question", probability=1.0)
+    other = Answer(name="some_other_question", probability=1.0)
 
     success, message = make_guardrail(other)(task_output)
 
@@ -138,58 +146,22 @@ def test_mismatched_answer_name_fails_closed(task_output):
     ],
 )
 def test_malformed_probability_fails_closed(task_output, answer):
-    guardrail = make_guardrail(answer, threshold=0.0)
-
-    success, _ = guardrail(task_output)
+    success, _ = make_guardrail(answer, threshold=0.0)(task_output)
 
     assert success is False
-    assert guardrail.last_answer is None
 
 
-def test_decider_error_fails_closed(task_output):
-    success, message = make_guardrail(RuntimeError("service unavailable"))(task_output)
+@pytest.mark.parametrize(
+    "error",
+    [RuntimeError("service unavailable"), HookAborted(reason="denied by policy")],
+)
+def test_decider_error_propagates(task_output, error):
+    guardrail = make_guardrail(error)
 
-    assert success is False
-    assert "service unavailable" in message
-
-
-def test_hook_aborted_propagates(task_output):
-    guardrail = make_guardrail(HookAborted(reason="denied by policy"))
-
-    with pytest.raises(HookAborted, match="denied by policy"):
+    with pytest.raises(type(error)) as exc_info:
         guardrail(task_output)
 
-
-def test_last_answer_tracks_latest_evaluation(task_output):
-    guardrail = make_guardrail(0.9, 0.2, None, RuntimeError("boom"))
-
-    guardrail(task_output)
-    assert guardrail.last_answer == PredicateAnswer(
-        name="task_output_check", probability=0.9
-    )
-    guardrail(task_output)
-    assert guardrail.last_answer is not None
-    assert guardrail.last_answer.probability == 0.2
-    guardrail(task_output)
-    assert guardrail.last_answer is None
-    guardrail(task_output)
-    assert guardrail.last_answer is None
-
-
-@dataclass(frozen=True)
-class AdapterAnswer:
-    """An adapter's own answer type, unrelated to PredicateAnswer."""
-
-    name: str
-    probability: float
-
-
-def test_accepts_answer_types_other_than_predicate_answer(task_output):
-    answer = AdapterAnswer(name="task_output_check", probability=0.9)
-    guardrail = make_guardrail(answer)
-
-    assert guardrail(task_output) == (True, "Hello there")
-    assert guardrail.last_answer is answer
+    assert exc_info.value is error
 
 
 def test_decider_receives_raw_output_name_and_instructions(task_output):
@@ -256,8 +228,9 @@ def test_task_raises_when_retries_exhausted():
     assert len(decider.calls) == 2
 
 
-def test_task_never_approves_when_decider_keeps_failing():
+def test_task_raises_decider_error_without_retrying():
     decider = FakeDecider(RuntimeError("service unavailable"))
+    agent = mock_agent("one", "two", "three")
     task = Task(
         description="Greet",
         expected_output="A greeting",
@@ -265,10 +238,11 @@ def test_task_never_approves_when_decider_keeps_failing():
         guardrail_max_retries=2,
     )
 
-    with pytest.raises(Exception, match="service unavailable"):
-        task.execute_sync(agent=mock_agent("one", "two", "three"))
+    with pytest.raises(RuntimeError, match="service unavailable"):
+        task.execute_sync(agent=agent)
 
-    assert len(decider.calls) == 3
+    assert len(decider.calls) == 1
+    assert agent.execute_task.call_count == 1
 
 
 def test_started_event_classifies_decision_guardrail(task_output):

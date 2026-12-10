@@ -413,16 +413,24 @@ blog_task = Task(
 Um `DecisionGuardrail` faz a um serviço de decisão (por exemplo, um adaptador para a OpenAI Decisions API) uma única pergunta de sim ou não sobre a saída da tarefa, e só aceita a saída se a probabilidade retornada atingir o limiar que você definir. O recurso é opcional: você fornece o adaptador que responde à pergunta, então o CrewAI não faz chamadas de API a menos que você adicione um.
 
 ```python Code
+from dataclasses import dataclass
+
 from crewai import Task
-from crewai.tasks.decision_guardrail import DecisionGuardrail, PredicateAnswer
+from crewai.tasks.decision_guardrail import DecisionGuardrail, PredicateAnswerLike
+
+
+@dataclass(frozen=True)
+class Answer:
+    name: str
+    probability: float
 
 
 class MyDecider:
     """Any object with this `predicate` method works, e.g. a Decisions API adapter."""
 
-    def predicate(self, input: str, *, name: str, instructions: str) -> PredicateAnswer | None:
+    def predicate(self, input: str, *, name: str, instructions: str) -> PredicateAnswerLike | None:
         probability = ...  # ask your decision service about `input`
-        return PredicateAnswer(name=name, probability=probability)
+        return Answer(name=name, probability=probability)
 
 
 summary_task = Task(
@@ -441,9 +449,9 @@ O guardrail de decisão:
 
 1. Retorna `(True, output)` com a saída original inalterada quando a probabilidade é maior ou igual ao limiar. Uma probabilidade exatamente igual ao limiar é aceita.
 2. Caso contrário, retorna `(False, feedback)` informando a probabilidade e o limiar, e o agente tenta novamente como com qualquer guardrail.
-3. Falha de forma segura: uma resposta ausente, uma resposta para outra pergunta, uma probabilidade inválida ou um erro do decider rejeitam a saída em vez de aprová-la.
+3. Falha de forma segura: uma resposta ausente, uma resposta para outra pergunta ou uma probabilidade inválida rejeitam a saída em vez de aprová-la. Uma exceção lançada pelo decider não é tratada como rejeição: ela é propagada e encerra a tarefa, para que uma indisponibilidade temporária do serviço não faça o agente refazer um trabalho correto.
 
-O limiar deve ser um número entre 0 e 1. A resposta válida mais recente fica disponível em `guardrail.last_answer`.
+O limiar deve ser um número entre 0 e 1. O decider pode retornar qualquer objeto com os atributos `name` e `probability`, conforme descrito pelo protocolo `PredicateAnswerLike`.
 
 ### Requisitos da Função Guardrail
 
