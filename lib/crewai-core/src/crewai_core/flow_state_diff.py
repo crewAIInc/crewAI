@@ -1,4 +1,8 @@
-"""Deterministic comparison of two persisted flow states."""
+"""Deterministic comparison of two persisted flow states.
+
+Shared by ``crewai.flow.persistence``, which exports it, and
+``crewai flow diff``, which cannot depend on the ``crewai`` package.
+"""
 
 from __future__ import annotations
 
