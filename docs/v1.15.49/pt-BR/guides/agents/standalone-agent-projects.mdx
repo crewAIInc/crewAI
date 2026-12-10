@@ -1,0 +1,422 @@
+---
+title: "Projetos de Agent independentes (experimental)"
+description: "Crie e execute um projeto de Agent independente usando JSON, YAML ou Python."
+---
+
+<Warning>
+Os projetos de Agent independentes são experimentais. O esquema do projeto e a API de carregamento podem mudar. Esta prévia exige builds compatíveis da CLI e do SDK que incluam o recurso; implantações gerenciadas também exigem um runtime Enterprise compatível. Os exemplos não indicam que o recurso é compatível com uma versão anterior já instalada.
+</Warning>
+
+Um projeto de Agent independente define um único Agent e recebe suas mensagens no momento do kickoff. JSON é o formato padrão dos projetos criados. YAML e Python são alternativas que podem ser escolhidas explicitamente. Você não precisa de `main.py`, Crew, Flow ou função de fábrica.
+
+## Criar um projeto
+
+```shell Terminal
+crewai create agent support_agent
+cd support_agent
+cp .env.example .env
+```
+
+Defina `OPENAI_API_KEY` em `.env` para o modelo padrão `openai/gpt-6-luna` e, em seguida, instale e execute:
+
+O scaffold seleciona a Responses API (`api: responses`) para chamadas de ferramentas com esse modelo. Em projetos YAML/JSON, edite `llm.model` e `llm.api` na definição; o template Python lê `MODEL` do `.env` e seleciona a Responses API.
+
+```shell Terminal
+crewai install
+crewai run
+crewai run --inputs '{"messages":"What are the support hours?"}'
+```
+
+`crewai install` cria o arquivo `uv.lock`. Inclua-o no commit junto com o projeto. Mantenha `.env` local e use as configurações de ambiente da implantação para as credenciais do provedor.
+
+## Conversas locais
+
+O scaffold define `conversational: true`, ou `Agent(conversational=True)` em Python. Em um terminal, `crewai run` abre a interface de chat conversacional existente. Cada mensagem usa o Agent configurado e suas ferramentas com o histórico da sessão. Defina o flag como false para usar apenas kickoffs independentes.
+
+```shell Terminal
+crewai run
+```
+
+```python
+from crewai.project import load_agent_project
+
+agent = load_agent_project("./support_agent")
+agent.handle_turn("Remember that my project is Cedar Finch.")
+reply = agent.handle_turn("What is my project's name?")
+print(reply.raw)
+```
+
+O SDK experimental expõe a mesma sessão por `agent.handle_turn(...)` e `agent.as_flow()`. O histórico fica em memória por padrão; configure explicitamente a persistência do Flow para recuperação entre processos. Use uma instância separada de Agent para cada conversa independente. A opção `session_id` identifica/restaura uma sessão de Flow; ela não transforma um Agent em um servidor concorrente de várias sessões.
+
+## Estrutura do projeto
+
+```text
+support_agent/
+├── agent.json
+├── pyproject.toml
+├── uv.lock
+├── .env.example
+├── .gitignore
+├── README.md
+├── tools/
+│   ├── __init__.py
+│   ├── support_hours.py
+│   ├── lookup_plan.py
+│   └── support_checklist.py
+└── skills/
+    └── .gitkeep
+```
+
+O projeto baseado em configuração não tem um pacote de código-fonte. O scaffold inclui três ferramentas locais para um serviço de suporte fictício e um diretório de skills vazio; nenhum serviço ou credencial adicional é necessário além da chave do provedor do modelo.
+
+O arquivo `pyproject.toml` gerado seleciona a definição do Agent e inclui a configuração e quaisquer ferramentas locais no pacote:
+
+```toml
+[tool.crewai]
+type = "agent"
+definition = "agent.json"
+
+[tool.hatch.build.targets.wheel]
+only-include = ["agent.json", "tools", "skills"]
+```
+
+## Definir o Agent
+
+A identidade padrão é um Agent CrewAI de uso geral. Edite `role`, `goal` e `backstory` para especializá-lo. As ferramentas de suporte incluídas são exemplos usados apenas quando relevantes; substitua ou remova conforme o caso de uso. Nenhuma skill é instalada por padrão.
+
+Edite `agent.json`:
+
+```json
+{
+  "conversational": true,
+  "role": "General-purpose AI agent",
+  "goal": "Help users accomplish tasks accurately using the available tools and skills.",
+  "backstory": "# Identity\nYou are a general-purpose AI agent powered by CrewAI.\n\n# Customization\nYour behavior and capabilities are defined by this project's agent definition, tools, and skills. Customize these files for the user's needs. The included support tools are examples; use them only when relevant. Be clear about the capabilities available in this project and do not claim external actions without a tool result.",
+  "llm": {
+    "model": "openai/gpt-6-luna",
+    "api": "responses"
+  },
+  "tools": [
+    "custom:support_hours",
+    "custom:lookup_plan",
+    "custom:support_checklist"
+  ],
+  "skills": [
+    "./skills"
+  ],
+  "max_iter": 8
+}
+```
+
+Esses são campos do construtor de Agent. Forneça a solicitação por meio de `messages` em tempo de execução; não adicione um campo `input` fixo à definição.
+
+### Escolher YAML ou Python
+
+```shell Terminal
+crewai create agent yaml_support --format yaml
+crewai create agent python_support --format python
+```
+
+O modelo de projeto YAML cria `agent.yaml` com os mesmos campos:
+
+```yaml
+conversational: true
+role: General-purpose AI agent
+goal: Help users accomplish tasks accurately using the available tools and skills.
+backstory: |-
+  # Identity
+  You are a general-purpose AI agent powered by CrewAI.
+
+  # Customization
+  Your behavior and capabilities are defined by this project's agent definition, tools, and skills. Customize these files for the user's needs. The included support tools are examples; use them only when relevant. Be clear about the capabilities available in this project and do not claim external actions without a tool result.
+llm:
+  model: openai/gpt-6-luna
+  api: responses
+tools:
+  - custom:support_hours
+  - custom:lookup_plan
+  - custom:support_checklist
+skills:
+  - ./skills
+max_iter: 8
+```
+
+O modelo de projeto Python exporta `agent = Agent(...)` de `src/python_support/agent.py`. Use-o quando a definição do Agent exigir lógica em Python.
+
+Tanto `.yml` quanto `.yaml` são aceitos. Ao renomear ou mover uma configuração, atualize `definition` e a lista `only-include` do wheel em conjunto. Os caminhos das definições devem permanecer dentro da raiz do projeto.
+
+Sem um `definition` explícito, a descoberta aceita um único arquivo `agent.py`, `agent.json`, `agent.yml` ou `agent.yaml` na raiz, ou o caminho convencional `src/<package>/agent.py`. Se vários arquivos forem encontrados, ocorrerá um erro; defina `definition` para escolher um deles.
+
+## Adicionar ferramentas pela CLI
+
+Em um terminal, `crewai create agent` para um projeto em JSON ou YAML abre o mesmo seletor de ferramentas do `crewai create crew`, incluindo aplicações da CrewAI Platform. Execute `crewai tool add` no projeto para adicionar mais ferramentas depois, pelo seletor ou pelo nome:
+
+```shell Terminal
+crewai tool add
+crewai tool add SerperDevTool platform:gmail/send-email
+```
+
+O comando acrescenta itens à lista `tools` da definição e altera a dependência `crewai` para `crewai[tools]` quando uma ferramenta precisa dela; execute `crewai install` em seguida. As aplicações da CrewAI Platform são validadas no AMP antes de serem adicionadas, e o Enterprise Action Auth Token é salvo em `.env`. Execute `crewai tool setup` para validar as aplicações da plataforma que já estão na definição, por exemplo depois de clonar o projeto. Agents em Python são editados em `agent.py`.
+
+## Adicionar uma ferramenta personalizada
+
+Use o arquivo incluído `tools/support_hours.py` como ponto de partida para outra ferramenta:
+
+```python
+from crewai.tools import BaseTool
+
+
+class SupportHoursTool(BaseTool):
+    name: str = "support_hours"
+    description: str = "Return the fictional service's published support hours."
+
+    def _run(self) -> str:
+        return "Support is available Monday to Friday, 09:00-17:00 UTC."
+```
+
+A definição gerada registra explicitamente as ferramentas e o diretório de skills; YAML usa as mesmas listas de strings:
+
+```json
+{
+  "tools": [
+    "custom:support_hours",
+    "custom:lookup_plan",
+    "custom:support_checklist"
+  ],
+  "skills": [
+    "./skills"
+  ]
+}
+```
+
+`custom:support_hours` carrega uma subclasse de `BaseTool` a partir de `tools/support_hours.py`. Adicione as dependências da ferramenta ao `pyproject.toml` e atualize o arquivo de lock com `crewai install`. Carregue apenas código de projetos confiáveis: ferramentas personalizadas e referências Python executam código Python durante o carregamento.
+
+## Ferramentas e skills de referência
+
+Os exemplos gerados usam dados locais fictícios. Eles não consultam contas, redefinem senhas, emitem reembolsos nem criam tickets.
+
+| Ferramenta | Entrada | Resultado |
+| --- | --- | --- |
+| `support_hours` | Nenhuma | Horário de suporte publicado em UTC |
+| `lookup_plan` | `plan`: `starter` ou `pro` | Limite de assentos e canal de suporte |
+| `support_checklist` | `topic`: `sign-in` ou `billing` | Etapas de solução de problemas |
+
+O diretório `skills/` começa vazio, com apenas `.gitkeep` para preservá-lo no Git e nos pacotes gerados. Adicione `skills/<name>/SKILL.md` com `name` e `description` no frontmatter para criar uma skill. As skills adicionadas são descobertas como metadados; o Agent pode usar `load_skill` para carregar instruções relevantes sob demanda.
+
+Caminhos locais de skills em YAML/JSON são resolvidos a partir da raiz do projeto, inclusive quando `load_agent_project(path)` é chamado de outro diretório. O scaffold Python mantém `tools/` e `skills/` dentro de `src/<package>/` e ancora as skills em `agent.py`. O wheel e o arquivo de implantação incluem esses arquivos.
+
+Experimente uma solicitação que combine os recursos do exemplo:
+
+```shell Terminal
+crewai run --inputs '{"messages":"I use the Pro plan and cannot sign in. Use the available tools to explain what I should try and when support is available. Write a short customer reply."}'
+```
+
+## Passar um histórico de mensagens
+
+`messages` também aceita uma lista não vazia de mensagens com role/content:
+
+```shell Terminal
+crewai run --inputs '{"messages":[{"role":"user","content":"Use support_hours to verify the published support hours."}]}'
+```
+
+Cada kickoff cria um novo Agent e novas instâncias comuns de ferramentas locais personalizadas. Esses projetos não retêm automaticamente o histórico da conversa entre kickoffs. Referências Python arbitrárias existentes podem resolver objetos singleton no nível do módulo; o estado mutável desses objetos não é isolado pelo carregador.
+
+Para uso programático, o carregador experimental do SDK segue as mesmas regras de seleção de projeto:
+
+```python
+from crewai.project import load_agent_project
+
+agent = load_agent_project("./support_agent")
+result = agent.kickoff("What are the support hours?")
+print(result.raw)
+```
+
+## Validar e implantar a prévia
+
+```shell Terminal
+crewai deploy validate
+```
+
+A validação de YAML/JSON verifica campos, sintaxe de referências Python e declarações de ferramentas sem executar Python do projeto nem construir Agents, ferramentas ou clientes de provedores. Os pontos de entrada Python são importados e podem executar código do projeto. A validação não executa um kickoff. O pipeline normal de arquivos inclui a definição, ferramentas, skills e arquivo de lock, excluindo `.env` e `.venv`.
+
+Para uma implantação com um runtime Enterprise compatível com a prévia, use o fluxo de implantação existente descrito na [referência da CLI](/edge/pt-BR/concepts/cli). A API gerenciada aceita a mesma entrada:
+
+```json
+{"inputs": {"messages": "What are the support hours?"}}
+```
+
+## Implantações gerenciadas conversacionais
+
+Com o runtime Enterprise experimental compatível, o adaptador interno de Agent define `conversational = True`. O chat usa o Agent configurado e suas ferramentas a cada turno. Inicie uma sessão e reutilize seu `session_id` nas próximas mensagens:
+
+```http
+POST /chat/start
+Authorization: Bearer <deployment-token>
+Content-Type: application/json
+
+{}
+```
+
+```http
+POST /chat/<session_id>/message
+Authorization: Bearer <deployment-token>
+Content-Type: application/json
+
+{"message": "Remember that my project is Cedar Finch.", "stream": false}
+```
+
+```http
+GET /chat/<session_id>/history
+Authorization: Bearer <deployment-token>
+```
+
+Cada mensagem retorna um `kickoff_id` distinto; consulte `/status/<kickoff_id>` até o turno terminar antes de enviar outra mensagem. A sessão preserva o histórico de usuário/assistente e o passa para um novo Agent a cada turno. A transcrição contém a resposta pública, enquanto os resultados da execução preservam a saída estruturada do Agent e o uso. A duração e a persistência da sessão dependem da configuração de armazenamento do runtime implantado. Sessões distintas têm históricos separados.
+
+`POST /kickoff` continua disponível para execuções independentes. Localmente, `crewai run` abre o chat, enquanto `crewai run --inputs` continua sendo um único kickoff. O scaffold ativa o flag conversacional na definição do Agent; não é necessário escrever um Flow ou `main.py`.
+
+Esta prévia foi exercitada com uma API nativa e um worker Celery. Streaming de tokens, suporte a restauração/checkpoints, provisionamento nativo de Agent e compatibilidade com contêineres e versões de produção permanecem fora do escopo verificado.
+
+## Estado do agente
+
+Experimental. Um Agent conversacional pode manter um estado tipado: passe um modelo Pydantic em `state=`. O estado é salvo entre os turnos. A cada turno o agente o recebe como dados, uma linha por caminho, em uma mensagem delimitada `<application_data>` colocada logo antes da mensagem mais recente do usuário; essa mensagem é refeita a cada turno e nunca é salva na conversa. O agente também recebe duas ferramentas para alterar o estado:
+
+- `update_state` substitui campos inteiros. Tem um argumento opcional por campo que o agente pode alterar.
+- `patch_state` adiciona, substitui ou remove itens individuais em um caminho que foi mostrado ao agente, como `/todos/0/done`, ou `/todos/-` para acrescentar ao fim. Os valores são texto JSON. Cada caminho em uma chamada significa o que significava quando o agente viu o estado: as substituições são aplicadas primeiro e depois as adições e remoções, do fim para o começo.
+
+Um agente que não pode alterar nenhum campo, porque todos são ocultos ou somente leitura, não recebe nenhuma das duas ferramentas: ele lê o estado e é informado de que só a aplicação pode alterá-lo.
+
+Toda alteração é validada com o seu modelo antes de ser salva. Uma alteração recusada diz ao agente o motivo.
+
+Os campos que o agente pode alterar são entrada não confiável: um usuário pode convencer o agente a escrever qualquer coisa neles. Verifique-os nas suas ferramentas em vez de confiar neles, e mantenha os valores de que suas ferramentas dependem, como quem é o usuário, em campos ocultos ou somente leitura definidos pelo seu servidor.
+
+```python
+from pydantic import BaseModel
+
+from crewai import Agent
+
+
+class Todo(BaseModel):
+    text: str
+    done: bool = False
+
+
+class DeskState(BaseModel):
+    user_id: str | None = None
+    groups: list[str] = []
+    plan_tier: str = "free"
+    todos: list[Todo] = []
+
+
+agent = Agent(
+    role="Desk assistant",
+    goal="Keep track of what the user needs to do",
+    backstory="You are concise and accurate.",
+    conversational=True,
+    state=DeskState,
+    external_editable_state=["user_id", "groups", "plan_tier"],
+    agent_hidden_state=["user_id", "groups"],
+    agent_readonly_state=["plan_tier"],
+)
+agent.handle_turn(
+    "Add 'call Acme' to my todos.",
+    state={"user_id": "u-123", "groups": ["sales"], "plan_tier": "pro"},
+)
+print(agent.as_flow().state.todos)
+```
+
+| Configuração | O que faz |
+|---|---|
+| `agent_hidden_state` | O agente não pode ver nem alterar esses campos. Um patch que aponta para um deles recebe a mesma resposta que um caminho que não existe, e os resultados das ferramentas os omitem. |
+| `agent_readonly_state` | O agente vê esses campos, marcados como somente leitura, mas não pode alterá-los. |
+| `external_editable_state` | Quem chama um turno de chat pode definir esses campos com `handle_turn(..., state=...)`, como em um [Flow conversacional](/edge/pt-BR/guides/flows/conversational-flows). O valor de quem chama é aplicado no início de cada turno. |
+
+Cada lista deve nomear campos do estado, e o estado não pode declarar os campos da própria conversa (`messages`, `id` e o restante de `ConversationState`); o Agent levanta `ValueError` quando é declarado. O estado é salvo com a persistência de Flow, como faz `@persist`: por padrão, um arquivo SQLite. O salvamento é indexado pelo id da sessão e inclui as mensagens da conversa, então dois Agents com estado que usam o mesmo id de sessão no mesmo armazenamento compartilham uma conversa: dê a cada conversa seu próprio id de sessão. Um Agent sem `state` não salva nada entre processos, não recebe ferramentas de estado, instruções extras nem mensagem de dados. O `kickoff()` avulso e os Agents dentro de uma Crew não usam o estado.
+
+### Ler o estado nas suas ferramentas
+
+Uma ferramenta chama `current_state()` para obter uma cópia do estado da conversa em que está rodando. A cópia é lida no momento da chamada, então inclui as alterações que o agente fez antes no mesmo turno, e inclui os campos ocultos. Alterar a cópia não altera nada. Fora de um turno, levanta `RuntimeError`.
+
+```python
+from crewai.tools import BaseTool, current_state
+
+ACCOUNTS = {"sales": ["Acme Corp", "Globex"], "finance": ["Initech payroll"]}
+
+
+class ListMyAccounts(BaseTool):
+    name: str = "list_my_accounts"
+    description: str = "List the accounts the current user may see."
+
+    def _run(self) -> str:
+        state = current_state()
+        return ", ".join(a for group in state.groups for a in ACCOUNTS.get(group, []))
+```
+
+### Agents em JSON e YAML
+
+Passe `state` como um JSON Schema. As três listas usam os mesmos nomes de campo.
+
+```json agent.json
+{
+  "role": "Desk assistant",
+  "goal": "Keep track of what the user needs to do",
+  "backstory": "You are concise and accurate.",
+  "conversational": true,
+  "state": {
+    "type": "object",
+    "properties": {
+      "user_id": {"type": "string", "default": ""},
+      "todos": {"type": "array", "items": {"type": "string"}, "default": []}
+    }
+  },
+  "external_editable_state": ["user_id"],
+  "agent_hidden_state": ["user_id"]
+}
+```
+
+<Warning>
+- O estado é salvo entre os turnos e aparece nos traces, então não é lugar para segredos. Oculto não significa secreto: um campo fica oculto apenas para o agente, e quem chama continua recebendo esse campo.
+- Um campo em `external_editable_state` pode ser alterado por quem tiver o token.
+- Com AG-UI, o estado chega do navegador. O seu servidor precisa definir os campos de identidade, como `user_id`, em toda requisição que repassa; caso contrário, o navegador de um usuário final poderia enviar a identidade de outra pessoa. Quando um navegador chama o AMP diretamente com um token de usuário do AMP, nenhum servidor define o estado, então não passe identidade dessa forma.
+- Ocultar tem um efeito colateral: o agente não consegue corrigir uma afirmação falsa do usuário sobre si mesmo. Quando um usuário de vendas pediu "minhas contas de finanças", um agente listou as contas reais do usuário, mas as chamou de contas de finanças.
+</Warning>
+
+## Aprovação de ferramentas
+
+Experimental. Liste em `tools_requiring_approval` as ferramentas que só podem rodar depois que a pessoa na conversa aprova a chamada. Um nome corresponde a uma ferramenta com ou sem o prefixo do seu servidor MCP, então `crm_log_meeting` corresponde a `mcp_example_com_hubspot_crm_log_meeting`, o nome que o crewAI dá a essa ferramenta do servidor abaixo.
+
+```json agent.json
+{
+  "role": "Account assistant",
+  "goal": "Keep the CRM up to date",
+  "backstory": "You are concise.",
+  "conversational": true,
+  "mcps": ["https://mcp.example.com/hubspot"],
+  "tools_requiring_approval": ["crm_log_meeting"]
+}
+```
+
+Quando o agente chama uma ferramenta listada em um turno de conversa, nada roda e o turno pausa até que a pessoa na conversa confirme ou recuse a chamada. Ela vê a chamada pelo nome completo da ferramenta, por exemplo `{"tool": "mcp_example_com_hubspot_crm_log_meeting", "arguments": {"account": "Acme", "notes": "Renewal in May"}}`, com as opções `approve` e `reject`, e responde no chat. Fora do AMP, o turno retorna um `HumanFeedbackPending` e o seu app passa a resposta da pessoa para `resume()`, como em qualquer flow pausado.
+
+<Note>
+Uma confirmação de ferramenta não é uma revisão human-in-the-loop: só a pessoa na conversa a responde. Ela nunca vai para um provider de `@human_feedback`, então no CrewAI AMP não cria revisão na fila de revisões, não envia e-mail e nenhuma regra de aprovadores se aplica. No AMP ela funciona apenas para managed agents.
+</Note>
+
+| Resposta | O que acontece |
+|---|---|
+| `approve` | A ferramenta roda uma vez com os argumentos mostrados, pelo caminho de ferramentas usual do agente, então hooks, eventos de ferramenta e traces a veem. O agente recebe o resultado e responde. |
+| `reject`, ou nenhuma resposta | Nada roda. O agente é informado de que o usuário recusou a chamada. |
+| Qualquer outro texto | Nada roda. O agente é informado de que o usuário recusou a chamada e recebe as palavras do usuário como uma mensagem do próprio usuário, então pode propor uma chamada alterada, que pede aprovação de novo. |
+
+O agente recebe o desfecho como dados, em uma mensagem delimitada `<application_data>` depois da mensagem do usuário: a chamada e, em seguida, o resultado ou o aviso de que o usuário a recusou. As palavras com que o usuário respondeu vêm depois, como uma mensagem do próprio usuário. Até o fim do turno, cada nova execução do agente recebe essas mensagens para cada chamada respondida no turno. Elas não são salvas na conversa.
+
+O que roda é a chamada salva com a pausa, nunca uma enviada com uma mensagem. Os resultados de uma ferramenta listada nunca vão para o cache. Enquanto uma chamada espera resposta, uma nova mensagem na mesma conversa gera um erro: responda à chamada primeiro.
+
+Uma chamada à espera é salva com o turno pausado no armazenamento do flow, então a pessoa pode respondê-la depois, sem limite de tempo, mas só enquanto esse armazenamento a guardar. No CrewAI AMP, os workers do deployment precisam de um armazenamento de flow persistente que sobreviva a reinícios e redeploys, compartilhado por todos quando houver mais de um. Sem ele, uma chamada à espera se perde quando o worker reinicia, e a pessoa precisa pedir de novo.
+
+Limites:
+
+- Quando o modelo pede várias ferramentas de uma vez, as chamadas antes da primeira ferramenta listada rodam e as demais não. As chamadas que rodaram antes da pausa, nesse lote ou antes na mesma execução, chegam à próxima execução do agente como dados, então ele não as faz de novo. Ninguém as confirma e um reject não as desfaz, então liste toda ferramenta que altera algo.
+- Uma chamada com mais de 16.000 caracteres em JSON nunca vai para confirmação: o agente é informado de que precisa encurtá-la, então a pessoa sempre vê a chamada inteira. Uma chamada assim não interrompe o lote: as outras chamadas do modelo depois dela na mesma resposta são executadas.
+- Duas ferramentas listadas significam duas aprovações, uma depois da outra.
+- O resultado de uma chamada aprovada chega inteiro ao agente, mesmo um tão grande que, de outra forma, o agente o leria em partes a partir de um arquivo.
+- Fora de um turno de conversa, como em um `kickoff()` avulso, em um passo de agente em um Flow comum, em uma Crew ou em um agente que uma das ferramentas do agente executa, uma ferramenta listada nunca roda: o agente é informado de que ela precisa de aprovação.
