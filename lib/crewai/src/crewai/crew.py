@@ -43,17 +43,6 @@ if TYPE_CHECKING:
 
     from crewai.context import ExecutionContext
 
-try:
-    from crewai_files import get_supported_content_types
-
-    HAS_CREWAI_FILES = True
-except ImportError:
-    HAS_CREWAI_FILES = False
-
-    def get_supported_content_types(provider: str, api: str | None = None) -> list[str]:
-        return []
-
-
 from crewai_core.printer import PrinterColor
 
 from crewai.agent import Agent
@@ -138,6 +127,7 @@ from crewai.utilities.formatter import (
     aggregate_raw_outputs_from_tasks,
 )
 from crewai.utilities.i18n import get_i18n
+from crewai.utilities.input_files import split_files_for_llm
 from crewai.utilities.llm_utils import create_llm
 from crewai.utilities.logger import Logger
 from crewai.utilities.planning_handler import CrewPlanner
@@ -1721,28 +1711,9 @@ class Crew(FlowTrackable, BaseModel):
 
         files = get_all_files(self.id, task.id)
         if files:
-            supported_types: list[str] = []
-            if (
-                agent
-                and isinstance(agent.llm, BaseLLM)
-                and agent.llm.supports_multimodal()
-            ):
-                provider = (
-                    getattr(agent.llm, "provider", None)
-                    or getattr(agent.llm, "model", None)
-                    or "openai"
-                )
-                api = getattr(agent.llm, "api", None)
-                supported_types = get_supported_content_types(provider, api)
-
-            def is_auto_injected(content_type: str) -> bool:
-                return any(content_type.startswith(t) for t in supported_types)
-
-            files_needing_tool = {
-                name: f
-                for name, f in files.items()
-                if not is_auto_injected(f.content_type)
-            }
+            _, files_needing_tool = split_files_for_llm(
+                agent.llm if agent else None, files
+            )
             if files_needing_tool:
                 tools = self._add_file_tools(tools, files_needing_tool)
 

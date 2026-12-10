@@ -43,7 +43,7 @@ from crewai.llms.base_llm import (
 )
 from crewai.telemetry.telemetry import Telemetry
 from crewai.tools import BaseTool as CrewAITool
-from crewai.tools.base_tool import BaseTool
+from crewai.tools.base_tool import BaseTool, never_cached
 from crewai.tools.structured_tool import (
     CrewStructuredTool,
     strip_composite_description_prefix,
@@ -274,12 +274,15 @@ def convert_tools_to_openai_schema(
 
     for tool in tools:
         parameters: dict[str, Any] = {}
+        strict = True
         if hasattr(tool, "args_schema") and tool.args_schema is not None:
             try:
                 schema_output = generate_model_description(
                     tool.args_schema, strip_null_types=False
                 )
-                parameters = schema_output.get("json_schema", {}).get("schema", {})
+                json_schema = schema_output.get("json_schema", {})
+                parameters = json_schema.get("schema", {})
+                strict = json_schema.get("strict", True)
                 parameters.pop("title", None)
                 parameters.pop("description", None)
             except Exception:
@@ -306,7 +309,7 @@ def convert_tools_to_openai_schema(
                 "name": sanitized_name,
                 "description": description,
                 "parameters": parameters,
-                "strict": True,
+                "strict": strict,
             },
         }
         openai_tools.append(schema)
@@ -1684,6 +1687,7 @@ def execute_single_native_tool_call(
         and tools_handler
         and tools_handler.cache
         and output_tool is not None
+        and not never_cached(output_tool)
     ):
         cached_result = tools_handler.cache.read(tool=func_name, input=input_str)
         if cached_result is not None:

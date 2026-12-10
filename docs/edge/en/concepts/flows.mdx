@@ -514,7 +514,32 @@ records = SQLiteFlowPersistence.read_history("flows.db", flow.state.id)
 
 ### Inspecting Persisted State
 
-Use `crewai flow state` to show one saved state of a flow from the command line:
+Use `crewai flow states` to list the saved states of a flow, oldest first:
+
+```bash
+crewai flow states FLOW_UUID [--db PATH] [--limit N] [--offset N] [--json]
+```
+
+It shows each state's record id, method name and time, but not the state itself. `--limit` sets how many states to show (50 by default, at most 1000), and `--offset` how many to skip, so `--offset 50` shows the second page. `--db` and `--json` work as they do for `crewai flow state` below. A flow with no saved states lists nothing.
+
+```bash
+crewai flow states 11111111-1111-4111-8111-111111111111
+```
+
+```text
+Storage:   flow state history (flow_states), not a checkpoint
+Source:    /path/to/flow_states.db
+Flow UUID: 11111111-1111-4111-8111-111111111111
+States:    2 shown (offset 0, limit 50)
+
+Record  Method  Time
+     1  draft   2026-11-15T10:00:00+00:00
+     2  review  2026-11-15T10:05:00+00:00
+
+Show one: crewai flow state 11111111-1111-4111-8111-111111111111 RECORD_ID
+```
+
+Then pass one of those record ids to `crewai flow state` to show that saved state:
 
 ```bash
 crewai flow state FLOW_UUID RECORD_ID [--db PATH] [--json]
@@ -544,11 +569,47 @@ crewai flow state 11111111-1111-4111-8111-111111111111 2 --json
 }
 ```
 
+To see what changed between two saved states of a flow, pass two of its record ids to `crewai flow diff`:
+
+```bash
+crewai flow diff FLOW_UUID BEFORE_ID AFTER_ID [--db PATH] [--json]
+```
+
+```bash
+crewai flow diff 11111111-1111-4111-8111-111111111111 1 2
+```
+
+```text
+Storage:   flow state history (flow_states), not a checkpoint
+Source:    /path/to/flow_states.db
+Flow UUID: 11111111-1111-4111-8111-111111111111
+Before:    record 1  draft  2026-11-15T10:00:00+00:00
+After:     record 2  review  2026-11-15T10:05:00+00:00
+
+~ count: 1 -> 2
+```
+
+`+` marks an added key, `-` a removed key and `~` a changed value. Nested dictionaries are compared key by key, and a list counts as one value. `--db` and `--json` work as they do for `crewai flow state`.
+
+The same comparison is available in code:
+
+```python
+from crewai.flow.persistence import SQLiteFlowPersistence, compare_flow_states
+
+persistence = SQLiteFlowPersistence("flows.db")
+records = persistence.list_state_history(flow.state.id)
+diff = compare_flow_states(
+    persistence.load_state_from_history(flow.state.id, records[0].id),
+    persistence.load_state_from_history(flow.state.id, records[-1].id),
+)
+print(diff.render_text())
+```
+
 <Note>
 `@persist` saves one row each time a persisted method finishes, so these are per-method Flow states. They are not checkpoints; use `crewai checkpoint` to browse those.
 </Note>
 
-The command is read-only. It never creates the database or its folder, writes to it, or changes its journal settings, so it is safe to run while a flow is still writing to the same file.
+All three commands are read-only. They never create the database or its folder, write to it, or change its journal settings, so they are safe to run while a flow is still writing to the same file.
 
 ### Important Considerations
 
