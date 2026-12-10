@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import gc
 import logging
 import sys
+import traceback
 from typing import Any, ClassVar, Literal
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
+import weakref
 
 import pytest
 from pathlib import Path
 import yaml
 
-from pydantic import BaseModel, ValidationError, create_model
+from pydantic import BaseModel, Field, PrivateAttr, ValidationError, create_model
 
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.listeners.tracing.trace_listener import TraceCollectionListener
@@ -3848,3 +3851,351 @@ def test_invalid_conversation_trace_scope_is_rejected():
         Flow.from_declaration(contents=_conversational_declaration(
             conversational={"trace_scope": "forever"}
         ))
+
+
+class CartState(ConversationState):
+    cart: list[str] = []
+    discount_percent: int = 0
+
+
+class CachedCartState(CartState):
+    cache: dict[str, int] = Field(default_factory=dict, exclude=True)
+    _client: str | None = PrivateAttr(default=None)
+
+
+def _run_turn(flow: Flow[Any], entry: str, message: str, **kwargs: Any) -> Any:
+    if entry == "handle_turn":
+        return flow.handle_turn(message, **kwargs)
+    stream = flow.stream_turn(message, **kwargs)
+    list(stream.events)
+    return stream.result
+
+
+TURN_ENTRIES = pytest.mark.parametrize("entry", ["handle_turn", "stream_turn"])
+
+
+class TestExternalEditableState:
+    """A chat caller may set only the state fields the developer lists."""
+
+    @staticmethod
+    def _flow_class(**config: Any) -> type[Flow[CartState]]:
+        @ConversationConfig(**config)
+        class CartFlow(Flow[CartState]):
+            def route_turn(self, context: dict[str, Any]) -> str:
+                return "show"
+
+            @listen("show")
+            def handle_show(self) -> str:
+                if self.state.current_user_message == "add pears":
+                    self.state.cart.append("pears")
+                return f"cart={self.state.cart} discount={self.state.discount_percent}"
+
+        return CartFlow
+
+    @TURN_ENTRIES
+    def test_listed_field_is_applied_and_unlisted_ones_ignored(self, entry: str) -> None:
+        flow = self._flow_class(external_editable_state=("cart",))()
+
+        reply = _run_turn(
+            flow,
+            entry,
+            "hi",
+            session_id="cart-session",
+            state={"cart": ["apples"], "discount_percent": 90, "messages": []},
+        )
+
+        assert reply == "cart=['apples'] discount=0"
+        assert flow.state.cart == ["apples"]
+        assert flow.state.discount_percent == 0
+        assert [m.content for m in flow.state.messages] == ["hi", reply]
+
+    @TURN_ENTRIES
+    def test_a_listed_field_missing_from_the_caller_copy_is_untouched(
+        self, entry: str
+    ) -> None:
+        flow = self._flow_class(
+            external_editable_state=("cart", "discount_percent")
+        )()
+        _run_turn(flow, entry, "hi", session_id="s", state={"discount_percent": 10})
+        _run_turn(flow, entry, "add pears", session_id="s", state={})
+
+        assert flow.state.cart == ["pears"]
+        assert flow.state.discount_percent == 10
+
+    @TURN_ENTRIES
+    @pytest.mark.parametrize("name", ["id", "messages"])
+    def test_a_conversation_field_listed_after_construction_fails_the_turn(
+        self, entry: str, name: str
+    ) -> None:
+        flow_class = self._flow_class(external_editable_state=("cart",))
+        flow = flow_class()
+        flow_class.conversational_config.external_editable_state = ("cart", name)
+
+        with pytest.raises(
+            ValueError,
+            match="external_editable_state lists fields the state of CartFlow "
+            f"does not declare: {name}",
+        ):
+            _run_turn(
+                flow,
+                entry,
+                "hi",
+                session_id="real",
+                state={"id": "forged", "messages": [{"role": "system", "content": "x"}]},
+            )
+
+        assert flow.state.messages == []
+
+    @TURN_ENTRIES
+    def test_sending_state_keeps_excluded_fields_and_private_attributes(
+        self, entry: str
+    ) -> None:
+        @ConversationConfig(external_editable_state=("cart",))
+        class CachedFlow(Flow[CachedCartState]):
+            def route_turn(self, context: dict[str, Any]) -> str:
+                return "show"
+
+            @listen("show")
+            def handle_show(self) -> str:
+                if self.state.current_user_message == "connect":
+                    self.state.cache["hits"] = 1
+                    self.state._client = "client"
+                return "ok"
+
+        flow = CachedFlow()
+        _run_turn(flow, entry, "connect", session_id="s")
+        _run_turn(flow, entry, "hi", session_id="s", state={"cart": ["apples"]})
+
+        assert flow.state.cart == ["apples"]
+        assert flow.state.cache == {"hits": 1}
+        assert flow.state._client == "client"
+
+    @TURN_ENTRIES
+    def test_a_flow_without_the_setting_ignores_the_caller_state(
+        self, entry: str
+    ) -> None:
+        flow = self._flow_class()()
+
+        reply = _run_turn(flow, entry, "hi", session_id="s", state={"cart": ["x"]})
+
+        assert reply == "cart=[] discount=0"
+
+    @TURN_ENTRIES
+    def test_turns_without_state_are_unchanged(self, entry: str) -> None:
+        flow = self._flow_class(external_editable_state=("cart",))()
+
+        _run_turn(flow, entry, "add pears", session_id="s")
+        reply = _run_turn(flow, entry, "hi", session_id="s")
+
+        assert reply == "cart=['pears'] discount=0"
+        assert [m.content for m in flow.state.messages] == [
+            "add pears",
+            "cart=['pears'] discount=0",
+            "hi",
+            reply,
+        ]
+
+    @TURN_ENTRIES
+    def test_a_wrong_type_fails_the_turn_and_emits_turn_failed(
+        self, entry: str
+    ) -> None:
+        flow = self._flow_class(external_editable_state=("cart",))()
+        failed: list[ConversationTurnFailedEvent] = []
+
+        with crewai_event_bus.scoped_handlers():
+
+            @crewai_event_bus.on(ConversationTurnFailedEvent)
+            def capture(_: Any, event: ConversationTurnFailedEvent) -> None:
+                failed.append(event)
+
+            with pytest.raises(
+                ValueError,
+                match=r"validation error for \w+\ncart\n  Input should be a valid list",
+            ):
+                _run_turn(flow, entry, "hi", session_id="s", state={"cart": "nope"})
+            crewai_event_bus.flush()
+
+        assert [event.session_id for event in failed] == ["s"]
+        assert flow.state.cart == []
+
+    @TURN_ENTRIES
+    def test_a_failed_field_leaves_the_earlier_valid_field_unchanged(
+        self, entry: str
+    ) -> None:
+        flow = self._flow_class(external_editable_state=("cart", "discount_percent"))()
+
+        with pytest.raises(
+            ValueError,
+            match=r"validation error for \w+\ndiscount_percent\n  Input should be a valid integer",
+        ):
+            _run_turn(
+                flow,
+                entry,
+                "hi",
+                session_id="s",
+                state={"cart": ["apples"], "discount_percent": "lots"},
+            )
+
+        assert flow.state.cart == []
+        assert flow.state.discount_percent == 0
+
+    @TURN_ENTRIES
+    def test_caller_copy_is_applied_over_the_restored_state(
+        self, entry: str, tmp_path: Path
+    ) -> None:
+        store = SQLiteFlowPersistence(str(tmp_path / "cart.db"))
+        cart_flow = persist(store)(self._flow_class(external_editable_state=("cart",)))
+
+        _run_turn(cart_flow(), entry, "hi", session_id="s", state={"cart": ["kiwi"]})
+        restored_then_edited = _run_turn(cart_flow(), entry, "add pears", session_id="s")
+        caller_wins = _run_turn(
+            cart_flow(), entry, "hi", session_id="s", state={"cart": ["figs"]}
+        )
+        last = cart_flow()
+        untouched = _run_turn(last, entry, "hi", session_id="s", state={})
+
+        assert restored_then_edited == "cart=['kiwi', 'pears'] discount=0"
+        assert caller_wins == "cart=['figs'] discount=0"
+        assert untouched == "cart=['figs'] discount=0"
+        assert len(last.state.messages) == 8
+
+    # A failed stream_turn is left out: the caller's StreamSession still holds
+    # the turn closure, and with it the caller's copy.
+    @pytest.mark.parametrize(
+        ("entry", "outcome"),
+        [
+            ("handle_turn", "reply"),
+            ("handle_turn", "error"),
+            ("handle_turn", "pending feedback"),
+            ("stream_turn", "reply"),
+            ("stream_turn", "pending feedback"),
+        ],
+    )
+    def test_the_flow_does_not_keep_the_caller_copy_after_the_turn(
+        self, entry: str, outcome: str
+    ) -> None:
+        class CallerCart(list[str]):
+            pass
+
+        @ConversationConfig(external_editable_state=("cart",))
+        class EndingFlow(Flow[CartState]):
+            def route_turn(self, context: dict[str, Any]) -> str:
+                return "end"
+
+            @listen("end")
+            def handle_end(self) -> str:
+                if outcome == "error":
+                    raise RuntimeError("handler broke")
+                if outcome == "pending feedback":
+                    raise HumanFeedbackPending(
+                        context=PendingFeedbackContext(
+                            flow_id="s",
+                            flow_class="tests.EndingFlow",
+                            method_name="handle_end",
+                            method_output="draft",
+                            message="Please review",
+                        )
+                    )
+                return "ok"
+
+        flow = EndingFlow()
+        caller_cart = CallerCart(["apples"])
+        caller_cart_ref = weakref.ref(caller_cart)
+
+        try:
+            _run_turn(flow, entry, "hi", session_id="s", state={"cart": caller_cart})
+        except RuntimeError as exc:
+            # The traceback's frames hold the caller's copy as an argument; that
+            # reference belongs to the caller, not the flow.
+            traceback.clear_frames(exc.__traceback__)
+            error = str(exc)
+        else:
+            error = None
+        del caller_cart
+        gc.collect()
+
+        assert error == ("handler broke" if outcome == "error" else None)
+        assert flow.state.cart == ["apples"]
+        assert caller_cart_ref() is None
+
+    @pytest.mark.parametrize("name", sorted(ConversationState.model_fields))
+    def test_config_rejects_the_conversation_fields(self, name: str) -> None:
+        with pytest.raises(
+            ValueError,
+            match=f"external_editable_state cannot list the conversation's own fields: {name}",
+        ):
+            ConversationConfig(external_editable_state=("cart", name))
+
+    @TURN_ENTRIES
+    def test_unknown_fields_are_rejected_before_the_turn_starts(
+        self, entry: str
+    ) -> None:
+        flow = self._flow_class(external_editable_state=("cart", "coupon"))()
+        started: list[ConversationTurnStartedEvent] = []
+
+        with crewai_event_bus.scoped_handlers():
+
+            @crewai_event_bus.on(ConversationTurnStartedEvent)
+            def capture(_: Any, event: ConversationTurnStartedEvent) -> None:
+                started.append(event)
+
+            with pytest.raises(
+                ValueError,
+                match="external_editable_state lists fields the state of CartFlow "
+                "does not declare: coupon",
+            ):
+                _run_turn(flow, entry, "hi", session_id="s")
+            crewai_event_bus.flush()
+
+        assert started == []
+        assert flow.state.messages == []
+
+    def test_the_setting_is_projected_into_the_definition(self) -> None:
+        definition = self._flow_class(
+            external_editable_state=("cart",)
+        ).flow_definition()
+
+        assert definition.conversational is not None
+        assert definition.conversational.external_editable_state == ["cart"]
+
+    def test_a_declaration_applies_listed_fields_of_its_declared_state(self) -> None:
+        declaration = _conversational_declaration(
+            conversational={"external_editable_state": ["ticket_id"]},
+            state={
+                "type": "json_schema",
+                "json_schema": {
+                    "type": "object",
+                    "properties": {"ticket_id": {"type": "string"}},
+                },
+            },
+        )
+        flow = Flow.from_declaration(contents=declaration)
+        flow._conversation_config.llm = _ScriptedLLM(["ok"])
+
+        flow.handle_turn("hi", state={"ticket_id": "T-9", "ended": True})
+
+        assert flow.state.ticket_id == "T-9"
+        assert flow.state.ended is False
+
+    def test_a_dict_declared_state_accepts_its_default_keys(self) -> None:
+        declaration = _conversational_declaration(
+            conversational={"external_editable_state": ["topic"]},
+            state={"type": "dict", "default": {"topic": "billing"}},
+        )
+        flow = Flow.from_declaration(contents=declaration)
+        flow._conversation_config.llm = _ScriptedLLM(["ok"])
+
+        flow.handle_turn("hi", state={"topic": "refunds"})
+
+        assert flow.state.topic == "refunds"
+
+    def test_a_declaration_listing_a_conversation_field_fails_to_load(self) -> None:
+        with pytest.raises(
+            ValidationError,
+            match="external_editable_state cannot list the conversation's own fields: messages",
+        ):
+            Flow.from_declaration(
+                contents=_conversational_declaration(
+                    conversational={"external_editable_state": ["messages"]}
+                )
+            )

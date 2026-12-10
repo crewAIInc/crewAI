@@ -17,12 +17,13 @@ Import surface:
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from enum import Enum
 import json
 import logging
 from pathlib import Path
+import sys
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, Field, create_model
@@ -43,6 +44,7 @@ from crewai.flow.conversation import (
     receive_user_message as _receive_user_message,
 )
 from crewai.flow.conversational import (
+    _TOOL_MESSAGES,
     AgentMessage,
     ConversationConfig,
     ConversationEvent,
@@ -50,6 +52,8 @@ from crewai.flow.conversational import (
     ConversationState,
     RouterConfig,
     _conversational_only,
+    _forget_old_tool_messages,
+    _turn_tool_messages,
     message_to_llm_dict,
 )
 from crewai.flow.conversational_definition import (
@@ -67,6 +71,7 @@ from crewai.utilities.types import LLMMessage
 
 if TYPE_CHECKING:
     from crewai.execution import ExecutionTrace
+    from crewai.lite_agent_output import LiteAgentOutput
     from crewai.llms.base_llm import BaseLLM
 
 
@@ -160,6 +165,7 @@ def _config_from_definition(
         visible_agent_outputs=definition.visible_agent_outputs,
         defer_trace_finalization=definition.defer_trace_finalization,
         trace_scope=definition.trace_scope,
+        external_editable_state=definition.external_editable_state,
     )
 
 
@@ -278,6 +284,7 @@ class _ConversationalMixin:
         _pending_user_message: str | dict[str, Any] | None
         _pending_intents: Sequence[str] | None
         _pending_intent_llm: str | BaseLLM | None
+        _pending_state: dict[str, Any]
         _turn_classified_intent: str | None
         _assistant_reply_appended: bool
         _turn_recorded_results: list[Any]
@@ -371,7 +378,9 @@ class _ConversationalMixin:
 
     @listen("converse")
     @_conversational_only
-    def converse_turn(self) -> str:
+    def converse_turn(
+        self,
+    ) -> str | LiteAgentOutput | Awaitable[str | LiteAgentOutput]:
         """Built-in chat handler over canonical conversation history."""
         llm = self._default_conversation_llm()
         if llm is None:
@@ -430,6 +439,10 @@ class _ConversationalMixin:
         self.append_assistant_message(content)
         return content
 
+    @contextmanager
+    def _conversation_turn_scope(self, session_id: str) -> Iterator[None]:
+        yield
+
     def handle_turn(
         self,
         message: str,
@@ -437,6 +450,7 @@ class _ConversationalMixin:
         session_id: str | None = None,
         intents: Sequence[str] | None = None,
         intent_llm: str | BaseLLM | None = None,
+        state: Mapping[str, Any] | None = None,
         **kickoff_kwargs: Any,
     ) -> Any:
         """Append a user message, run one conversational turn, and return output.
@@ -454,6 +468,10 @@ class _ConversationalMixin:
         the conversation; no tracing cleanup is required in turn scope. The
         default keeps the existing deferred session lifecycle unchanged.
 
+        ``state`` is the caller's copy of the flow state. The fields listed in
+        ``ConversationConfig.external_editable_state`` are validated and set on
+        the restored state before the turn runs; the rest is ignored.
+
         Raises:
             ValueError: If the flow is not conversational. Without this the
                 turn is a silent no-op: no route handlers are registered, the
@@ -464,59 +482,62 @@ class _ConversationalMixin:
                 "Flow.handle_turn() is only available on conversational flows"
             )
 
-        state = cast(ConversationState, self.state)
-        sid = session_id or state.id
-        crewai_event_bus.emit(
-            self,
-            ConversationTurnStartedEvent(
-                type="conversation_turn_started",
-                flow_name=self.name or self.__class__.__name__,
-                session_id=sid,
-            ),
-        )
-
-        # Stash the pending turn so the kickoff extension hook picks it up
-        # after persist restore.
-        self._pending_user_message = message
-        self._pending_intents = list(intents) if intents else None
-        self._pending_intent_llm = intent_llm
-
-        failed_event: ConversationTurnFailedEvent | None = None
-        try:
-            # Each turn is a fresh execution; clear graph tracking so the second
-            # turn re-runs instead of being treated as a checkpoint restore.
-            if "from_checkpoint" not in kickoff_kwargs:
-                self._reset_turn_execution_state()
-
-            object.__setattr__(self, "_assistant_reply_appended", False)
-            object.__setattr__(self, "_turn_recorded_results", [])
-            result = self.kickoff(inputs={"id": sid}, **kickoff_kwargs)
-            if isinstance(result, HumanFeedbackPending):
-                return result
-            self._append_public_turn_result_and_persist(result)
-        except Exception as exc:
-            failed_event = ConversationTurnFailedEvent(
-                type="conversation_turn_failed",
-                flow_name=self.name or self.__class__.__name__,
-                session_id=sid,
-                error=exc,
+        editable = self._editable_external_state(state)
+        sid = session_id or self.state.id
+        with self._conversation_turn_scope(sid):
+            crewai_event_bus.emit(
+                self,
+                ConversationTurnStartedEvent(
+                    type="conversation_turn_started",
+                    flow_name=self.name or self.__class__.__name__,
+                    session_id=sid,
+                ),
             )
-            raise
-        finally:
-            self._pending_user_message = None
-            self._pending_intents = None
-            self._pending_intent_llm = None
-            if failed_event is not None:
-                self._emit_terminal_conversation_turn_event(failed_event)
 
-        self._emit_terminal_conversation_turn_event(
-            ConversationTurnCompletedEvent(
-                type="conversation_turn_completed",
-                flow_name=self.name or self.__class__.__name__,
-                session_id=sid,
-            ),
-        )
-        return result
+            # Stash the pending turn so the kickoff extension hook picks it up
+            # after persist restore.
+            self._pending_user_message = message
+            self._pending_intents = list(intents) if intents else None
+            self._pending_intent_llm = intent_llm
+            self._pending_state = editable
+
+            failed_event: ConversationTurnFailedEvent | None = None
+            try:
+                # Each turn is a fresh execution; clear graph tracking so the second
+                # turn re-runs instead of being treated as a checkpoint restore.
+                if "from_checkpoint" not in kickoff_kwargs:
+                    self._reset_turn_execution_state()
+
+                object.__setattr__(self, "_assistant_reply_appended", False)
+                object.__setattr__(self, "_turn_recorded_results", [])
+                result = self.kickoff(inputs={"id": sid}, **kickoff_kwargs)
+                if isinstance(result, HumanFeedbackPending):
+                    return result
+                self._append_public_turn_result_and_persist(result)
+            except Exception as exc:
+                failed_event = ConversationTurnFailedEvent(
+                    type="conversation_turn_failed",
+                    flow_name=self.name or self.__class__.__name__,
+                    session_id=sid,
+                    error=exc,
+                )
+                raise
+            finally:
+                self._pending_user_message = None
+                self._pending_intents = None
+                self._pending_intent_llm = None
+                self._pending_state = {}
+                if failed_event is not None:
+                    self._emit_terminal_conversation_turn_event(failed_event)
+
+            self._emit_terminal_conversation_turn_event(
+                ConversationTurnCompletedEvent(
+                    type="conversation_turn_completed",
+                    flow_name=self.name or self.__class__.__name__,
+                    session_id=sid,
+                ),
+            )
+            return result
 
     def stream_turn(
         self,
@@ -525,9 +546,16 @@ class _ConversationalMixin:
         session_id: str | None = None,
         intents: Sequence[str] | None = None,
         intent_llm: str | BaseLLM | None = None,
+        stream: bool | None = True,
+        state: Mapping[str, Any] | None = None,
         **kickoff_kwargs: Any,
     ) -> Any:
-        """Append a user message and stream one conversational turn as frames."""
+        """Stream a turn as frames, optionally controlling LLM token streaming.
+
+        ``stream=None`` enables LLM streaming unless the LLM explicitly sets
+        ``stream=False``. Frame delivery remains active when token streaming is off.
+        ``state`` is applied as in ``handle_turn``.
+        """
         if not self._is_conversational_enabled():
             raise ValueError(
                 "Flow.stream_turn() is only available on conversational flows"
@@ -539,78 +567,111 @@ class _ConversationalMixin:
             create_frame_streaming_state,
         )
 
-        state = cast(ConversationState, self.state)
-        sid = session_id or state.id
+        editable = self._editable_external_state(state)
+        sid = session_id or self.state.id
         result_holder: list[Any] = []
         frame_state = create_frame_streaming_state(result_holder, use_async=False)
         output_holder: list[StreamSession[Any]] = []
 
         def run_turn() -> Any:
-            crewai_event_bus.emit(
-                self,
-                ConversationTurnStartedEvent(
-                    type="conversation_turn_started",
-                    flow_name=self.name or self.__class__.__name__,
-                    session_id=sid,
-                ),
-            )
-
-            self._pending_user_message = message
-            self._pending_intents = list(intents) if intents else None
-            self._pending_intent_llm = intent_llm
-
-            try:
-                if "from_checkpoint" not in kickoff_kwargs:
-                    self._reset_turn_execution_state()
-
-                object.__setattr__(self, "_assistant_reply_appended", False)
-                object.__setattr__(self, "_turn_recorded_results", [])
-                original_stream = bool(getattr(self, "stream", False))
-                original_streaming_turn = getattr(
-                    self, "_streaming_conversation_turn", False
+            with self._conversation_turn_scope(sid):
+                crewai_event_bus.emit(
+                    self,
+                    ConversationTurnStartedEvent(
+                        type="conversation_turn_started",
+                        flow_name=self.name or self.__class__.__name__,
+                        session_id=sid,
+                    ),
                 )
+
+                self._pending_user_message = message
+                self._pending_intents = list(intents) if intents else None
+                self._pending_intent_llm = intent_llm
+                self._pending_state = editable
+
                 try:
-                    object.__setattr__(self, "stream", False)
-                    object.__setattr__(self, "_streaming_conversation_turn", True)
-                    result = self.kickoff(inputs={"id": sid}, **kickoff_kwargs)
-                finally:
-                    object.__setattr__(self, "stream", original_stream)
-                    object.__setattr__(
-                        self, "_streaming_conversation_turn", original_streaming_turn
-                    )
-                if isinstance(result, HumanFeedbackPending):
-                    return result
-                self._append_public_turn_result_and_persist(result)
-            except HumanFeedbackPending as exc:
-                return exc
-            except Exception as exc:
-                failed_event = ConversationTurnFailedEvent(
-                    type="conversation_turn_failed",
-                    flow_name=self.name or self.__class__.__name__,
-                    session_id=sid,
-                    error=exc,
-                )
-                self._emit_terminal_conversation_turn_event(failed_event)
-                raise
-            finally:
-                self._pending_user_message = None
-                self._pending_intents = None
-                self._pending_intent_llm = None
+                    if "from_checkpoint" not in kickoff_kwargs:
+                        self._reset_turn_execution_state()
 
-            self._emit_terminal_conversation_turn_event(
-                ConversationTurnCompletedEvent(
-                    type="conversation_turn_completed",
-                    flow_name=self.name or self.__class__.__name__,
-                    session_id=sid,
-                ),
-            )
-            return result
+                    object.__setattr__(self, "_assistant_reply_appended", False)
+                    object.__setattr__(self, "_turn_recorded_results", [])
+                    original_stream = bool(getattr(self, "stream", False))
+                    original_streaming_turn = getattr(
+                        self, "_streaming_conversation_turn", False
+                    )
+                    original_stream_mode = getattr(
+                        self, "_conversation_stream_mode", True
+                    )
+                    try:
+                        object.__setattr__(self, "stream", False)
+                        object.__setattr__(self, "_streaming_conversation_turn", True)
+                        object.__setattr__(self, "_conversation_stream_mode", stream)
+                        result = self.kickoff(inputs={"id": sid}, **kickoff_kwargs)
+                    finally:
+                        object.__setattr__(self, "stream", original_stream)
+                        object.__setattr__(
+                            self,
+                            "_streaming_conversation_turn",
+                            original_streaming_turn,
+                        )
+                        object.__setattr__(
+                            self, "_conversation_stream_mode", original_stream_mode
+                        )
+                    if isinstance(result, HumanFeedbackPending):
+                        return result
+                    self._append_public_turn_result_and_persist(result)
+                except HumanFeedbackPending as exc:
+                    return exc
+                except Exception as exc:
+                    failed_event = ConversationTurnFailedEvent(
+                        type="conversation_turn_failed",
+                        flow_name=self.name or self.__class__.__name__,
+                        session_id=sid,
+                        error=exc,
+                    )
+                    self._emit_terminal_conversation_turn_event(failed_event)
+                    raise
+                finally:
+                    self._pending_user_message = None
+                    self._pending_intents = None
+                    self._pending_intent_llm = None
+                    self._pending_state = {}
+
+                self._emit_terminal_conversation_turn_event(
+                    ConversationTurnCompletedEvent(
+                        type="conversation_turn_completed",
+                        flow_name=self.name or self.__class__.__name__,
+                        session_id=sid,
+                    ),
+                )
+                return result
 
         stream_session: StreamSession[Any] = StreamSession(
             sync_iterator=create_frame_generator(frame_state, run_turn, output_holder)
         )
         output_holder.append(stream_session)
         return stream_session
+
+    def _editable_external_state(
+        self, state: Mapping[str, Any] | None
+    ) -> dict[str, Any]:
+        config = self._conversation_config
+        editable = config.external_editable_state if config is not None else ()
+        current = cast(ConversationState, self.state)
+        # A declared dict state carries its fields as extras, not model fields.
+        declared = {
+            *type(current).model_fields,
+            *(current.model_extra or {}),
+        } - ConversationState.model_fields.keys()
+        undeclared = [name for name in editable if name not in declared]
+        if undeclared:
+            raise ValueError(
+                f"external_editable_state lists fields the state of "
+                f"{type(self).__name__} does not declare: {', '.join(undeclared)}"
+            )
+        if state is None:
+            return {}
+        return {name: state[name] for name in editable if name in state}
 
     def _emit_terminal_conversation_turn_event(
         self,
@@ -632,6 +693,8 @@ class _ConversationalMixin:
     def chat(
         self,
         *,
+        tui: bool = False,
+        stream: bool | None = None,
         session_id: str | None = None,
         prompt: str = "\nYou: ",
         assistant_prefix: str = "\nAssistant: ",
@@ -644,14 +707,48 @@ class _ConversationalMixin:
     ) -> None:
         """Run an interactive terminal chat loop for a conversational Flow.
 
-        ``chat()`` is a convenience wrapper around ``handle_turn()`` for local
-        REPLs. For web apps, tests, and custom transports, call
-        ``handle_turn()`` directly. The input/output callables are injectable so
+        ``chat()`` consumes ``stream_turn()`` for local
+        REPLs. Use ``tui=True`` for the shared terminal UI, which requires an
+        interactive terminal. Prompt formatting and input/output callables are
+        REPL-only options. Token streaming defaults on unless explicitly
+        disabled on the LLM or with ``stream=False``. Custom ``output_fn``
+        callbacks receive one completed response per turn. For custom streaming
+        transports, use ``stream_turn()``. The input/output callables are injectable so
         callers can customize prompts or exercise the loop without patching
         builtins.
         """
         if not self._is_conversational_enabled():
             raise ValueError("Flow.chat() is only available on conversational flows")
+
+        if tui:
+            from crewai_cli.input_prompt import is_interactive
+            from crewai_cli.kickoff_flow import _run_conversational_flow_tui
+
+            if not is_interactive():
+                raise ValueError(
+                    "chat(tui=True) needs an interactive terminal; use chat() "
+                    "for a plain REPL or handle_turn() for one turn"
+                )
+            if (
+                prompt != "\nYou: "
+                or assistant_prefix != "\nAssistant: "
+                or input_fn is not input
+                or output_fn is not print
+                or not skip_empty
+            ):
+                raise ValueError(
+                    "Prompt formatting, input_fn, output_fn and skip_empty "
+                    "are only configurable in the plain chat() REPL"
+                )
+            _run_conversational_flow_tui(
+                self,
+                stream=stream,
+                session_id=session_id,
+                exit_commands=exit_commands,
+                defer_trace_finalization=defer_trace_finalization,
+                **handle_turn_kwargs,
+            )
+            return
 
         exit_set = {command.lower() for command in exit_commands}
         previous_defer = getattr(self, "defer_trace_finalization", False)
@@ -671,12 +768,41 @@ class _ConversationalMixin:
                 if skip_empty and not message:
                     continue
 
-                result = self.handle_turn(
-                    message,
-                    session_id=session_id,
-                    **handle_turn_kwargs,
-                )
-                output_fn(f"{assistant_prefix}{self._stringify_result(result)}")
+                printed_chunks = False
+                public_events: set[str] = set()
+                try:
+                    with self.stream_turn(
+                        message,
+                        stream=stream,
+                        session_id=session_id,
+                        **handle_turn_kwargs,
+                    ) as turn:
+                        for frame in turn:
+                            if frame.parent_id in public_events or (
+                                frame.type == "method_execution_started"
+                                and frame.data.get("method_name")
+                                in {"converse_turn", "answer_from_history_turn"}
+                            ):
+                                public_events.add(frame.id)
+                            if (
+                                output_fn is print
+                                and frame.id in public_events
+                                and frame.type == "llm_stream_chunk"
+                                and frame.content
+                                and not frame.data.get("tool_call")
+                                and frame.data.get("call_type") != "tool_call"
+                            ):
+                                prefix = assistant_prefix if not printed_chunks else ""
+                                sys.stdout.write(prefix + frame.content)
+                                sys.stdout.flush()
+                                printed_chunks = True
+                        result = turn.result
+                    if not printed_chunks:
+                        output_fn(f"{assistant_prefix}{self._stringify_result(result)}")
+                finally:
+                    if printed_chunks:
+                        sys.stdout.write("\n")
+                        sys.stdout.flush()
         finally:
             self.finalize_session_traces()
             if defer_trace_finalization:
@@ -694,20 +820,37 @@ class _ConversationalMixin:
         }
 
     def build_agent_context(self, agent_name: str) -> list[LLMMessage]:
-        """Build canonical message context for an agent or direct LLM call."""
+        """Build canonical message context for an agent or direct LLM call.
+
+        Each entry of the agent's thread sits where it was recorded in the
+        conversation, so a result from an earlier turn comes before the
+        current user message. Each result follows the tool calls and results
+        that led to it.
+        """
         state = cast(ConversationState, self.state)
-        messages = list(self.conversation_messages)
-        thread = state.agent_threads.get(agent_name, [])
-        messages.extend(
-            cast(
-                LLMMessage,
-                {
-                    "role": msg.role,
-                    "content": self._stringify_result(msg.content),
-                },
+        conversation = self.conversation_messages
+        placed: dict[int, list[LLMMessage]] = {}
+        for msg in state.agent_threads.get(agent_name, []):
+            at = len(conversation)
+            if msg.message_count is not None:
+                at = min(msg.message_count, at)
+            placed.setdefault(at, []).extend(
+                [
+                    *msg.metadata.get(_TOOL_MESSAGES, []),
+                    cast(
+                        LLMMessage,
+                        {
+                            "role": msg.role,
+                            "content": self._stringify_result(msg.content),
+                        },
+                    ),
+                ]
             )
-            for msg in thread
-        )
+        messages: list[LLMMessage] = []
+        for index, message in enumerate(conversation):
+            messages.extend(placed.get(index, []))
+            messages.append(message)
+        messages.extend(placed.get(len(conversation), []))
         return messages
 
     def route_turn(self, context: dict[str, Any]) -> str | None:
@@ -775,8 +918,24 @@ class _ConversationalMixin:
         visibility: Literal["private", "public"] = "private",
         metadata: dict[str, Any] | None = None,
     ) -> None:
-        """Record an agent result, optionally making it visible to the user."""
+        """Record an agent result, optionally making it visible to the user.
+
+        When ``result`` is an Agent's output, the tool calls and results that
+        produced it are kept with it, and ``build_agent_context`` shows them to
+        the agent on later turns.
+        """
+        from crewai.lite_agent_output import LiteAgentOutput
+
         content = self._stringify_result(result)
+        thread_metadata = dict(metadata or {})
+        if isinstance(result, LiteAgentOutput) and (
+            tool_messages := _turn_tool_messages(
+                result.messages,
+                self.build_agent_context(agent_name),
+                result._withheld_call_ids,
+            )
+        ):
+            thread_metadata[_TOOL_MESSAGES] = tool_messages
         event_visibility = self._resolve_visibility(agent_name, visibility)
         event = ConversationEvent(
             type="agent_result",
@@ -786,9 +945,15 @@ class _ConversationalMixin:
         )
         state = cast(ConversationState, self.state)
         state.events.append(event)
-        state.agent_threads.setdefault(agent_name, []).append(
-            AgentMessage(content=content, metadata=metadata or {})
+        thread = state.agent_threads.setdefault(agent_name, [])
+        thread.append(
+            AgentMessage(
+                content=content,
+                metadata=thread_metadata,
+                message_count=len(state.messages),
+            )
         )
+        _forget_old_tool_messages(thread)
         # Remember the object itself so the end-of-turn fallback does not
         # re-publish a result the handler deliberately kept private. Identity,
         # not content: a handler that records scratch work privately and then
@@ -1013,6 +1178,8 @@ class _ConversationalMixin:
             object.__setattr__(self, "_pending_intents", None)
         if not hasattr(self, "_pending_intent_llm"):
             object.__setattr__(self, "_pending_intent_llm", None)
+        if not isinstance(getattr(self, "_pending_state", None), dict):
+            object.__setattr__(self, "_pending_state", {})
         if not hasattr(self, "_streaming_conversation_turn"):
             object.__setattr__(self, "_streaming_conversation_turn", False)
         if not hasattr(self, "_turn_classified_intent"):
@@ -1174,6 +1341,16 @@ class _ConversationalMixin:
         object.__setattr__(self, "_turn_classified_intent", None)
         if self._pending_user_message is None:
             return
+
+        # Set in place: kickoff's input merge rebuilds the state object, which
+        # drops excluded fields and private attributes and orphans references
+        # held to the old object (TurnRunner's turn records). Every field is
+        # validated on a copy first, so a failing field leaves the state unchanged.
+        state = cast(ConversationState, self.state)
+        validator = type(state).__pydantic_validator__
+        for target in (state.model_copy(), state):
+            for name, value in self._pending_state.items():
+                validator.validate_assignment(target, name, value)
 
         text = _coerce_user_message_text(self._pending_user_message)
         if not text.strip():
@@ -1639,7 +1816,13 @@ class _ConversationalMixin:
 
         from crewai.llms.base_llm import call_stream_override
 
-        with call_stream_override(llm, True):
+        stream = getattr(self, "_conversation_stream_mode", True)
+        if stream is None:
+            stream = not (
+                llm.stream is False
+                and "stream" in getattr(llm, "model_fields_set", set())
+            )
+        with call_stream_override(llm, stream):
             yield
 
     def finalize_session_traces(self, *, discard: bool = False) -> None:
