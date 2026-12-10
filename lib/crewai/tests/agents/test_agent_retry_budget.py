@@ -2,10 +2,10 @@
 
 from unittest.mock import patch
 
-import pytest
-
 from crewai import Agent, Task
+from crewai.agent.spreadsheet_inputs import SpreadsheetInputs, _trusted_urls
 from crewai.agents.agent_executor import AgentExecutor
+import pytest
 
 
 def _make_agent(max_retry_limit: int = 1) -> Agent:
@@ -64,3 +64,56 @@ def test_retry_budget_is_not_reset_by_another_task_starting() -> None:
     # Initial attempt plus the one retry ``max_retry_limit=1`` allows. Resetting
     # the budget from the other task's lifecycle would let a third attempt run.
     assert calls == 2
+
+
+@pytest.mark.asyncio
+async def test_async_retry_budget_is_per_task() -> None:
+    """The spreadsheet execution wrapper must carry the async retry count."""
+    agent = _make_agent(max_retry_limit=1)
+    tasks = [
+        Task(description=name, expected_output="output", agent=agent)
+        for name in ("first task", "second task")
+    ]
+    with patch.object(
+        Agent,
+        "_aexecute_without_timeout",
+        side_effect=RuntimeError("transient failure"),
+    ) as execute_mock:
+        for task in tasks:
+            with pytest.raises(RuntimeError, match="transient failure"):
+                await agent.aexecute_task(task)
+
+    assert execute_mock.await_count == 4
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("async_execution", [False, True])
+async def test_retries_keep_spreadsheet_trust_and_restore_the_outer_scope(
+    async_execution: bool,
+) -> None:
+    agent = _make_agent(max_retry_limit=1)
+    task = Task(description="Read the sheet", expected_output="output", agent=agent)
+    urls = frozenset({"https://example.test/input.xlsx"})
+    spreadsheets = SpreadsheetInputs(urls=urls)
+    previous_scope = _trusted_urls.get()
+    observed_urls = []
+
+    def fail(*args, **kwargs):
+        observed_urls.append(_trusted_urls.get())
+        raise RuntimeError("transient failure")
+
+    method = (
+        "_aexecute_without_timeout" if async_execution else "_execute_without_timeout"
+    )
+    with (
+        patch("crewai.agent.core.read_spreadsheet_inputs", return_value=spreadsheets),
+        patch.object(Agent, method, side_effect=fail),
+        pytest.raises(RuntimeError, match="transient failure"),
+    ):
+        if async_execution:
+            await agent.aexecute_task(task)
+        else:
+            agent.execute_task(task)
+
+    assert observed_urls == [urls, urls]
+    assert _trusted_urls.get() == previous_scope
