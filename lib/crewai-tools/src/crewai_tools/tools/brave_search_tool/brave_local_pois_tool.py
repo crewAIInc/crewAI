@@ -1,6 +1,6 @@
 from typing import Any, cast
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from crewai_tools.tools.brave_search_tool.base import BraveSearchToolBase
 from crewai_tools.tools.brave_search_tool.response_types import LocalPOIs
@@ -10,6 +10,7 @@ from crewai_tools.tools.brave_search_tool.schemas import (
     LocalPOIsHeaders,
     LocalPOIsParams,
 )
+from crewai_tools.utilities.api_url import api_url
 
 
 DayOpeningHours = LocalPOIs.DayOpeningHours
@@ -75,7 +76,11 @@ class BraveLocalPOIsTool(BraveSearchToolBase):
         "A tool that retrieves local POIs using the Brave Search API. "
         "Results are returned as structured JSON data."
     )
-    search_url: str = "https://api.search.brave.com/res/v1/local/pois"
+    search_url: str = Field(
+        default_factory=lambda: api_url(
+            "BRAVE_BASE_URL", "https://api.search.brave.com", "/res/v1/local/pois"
+        )
+    )
 
     def _refine_request_payload(self, params: dict[str, Any]) -> dict[str, Any]:
         return params
@@ -95,7 +100,13 @@ class BraveLocalPOIsDescriptionTool(BraveSearchToolBase):
         "A tool that retrieves AI-generated descriptions for local POIs using the Brave Search API. "
         "Results are returned as structured JSON data."
     )
-    search_url: str = "https://api.search.brave.com/res/v1/local/descriptions"
+    search_url: str = Field(
+        default_factory=lambda: api_url(
+            "BRAVE_BASE_URL",
+            "https://api.search.brave.com",
+            "/res/v1/local/descriptions",
+        )
+    )
 
     def _refine_request_payload(self, params: dict[str, Any]) -> dict[str, Any]:
         return params
