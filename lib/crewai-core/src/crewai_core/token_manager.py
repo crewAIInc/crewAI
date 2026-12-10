@@ -85,6 +85,7 @@ class TokenManager:
         refresh_token: str | None = None,
         token_url: str | None = None,
         keep_login_time: bool = False,
+        no_login_limits: bool = False,
     ) -> None:
         """Save the access token, its expiration time and an optional refresh token.
 
@@ -99,6 +100,8 @@ class TokenManager:
                 URL it is ever sent to. Required with ``refresh_token``.
             keep_login_time: These tokens renew the saved login, so its 30 days
                 still count from when it started. Otherwise this is a new login.
+            no_login_limits: The token is not a login: it expires only at
+                ``expires_at``, with no 72-hour idle or 30-day maximum-age limit.
 
         Raises:
             ValueError: If ``refresh_token`` is given without ``token_url``.
@@ -109,9 +112,10 @@ class TokenManager:
         data = {
             "access_token": access_token,
             "expiration": expiration_time.isoformat(),
-            "login_at": (saved or {}).get("login_at", now),
-            "last_used_at": now,
         }
+        if not no_login_limits:
+            data["login_at"] = (saved or {}).get("login_at", now)
+            data["last_used_at"] = now
         if refresh_token is not None:
             if token_url is None:
                 raise ValueError("token_url is required to save a refresh token")

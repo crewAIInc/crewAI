@@ -355,6 +355,25 @@ def test_an_expired_account_is_replaced_once(amp, project, coding_agent):
     assert saved_token() == "pat_new"
 
 
+def test_the_saved_account_outlives_72_idle_hours(amp, credentials):
+    """A temporary account lives its full 7 days, not just 72 idle hours."""
+    amp.placeholders = [created("pat_idle")]
+    placeholder_module.create_placeholder(AMP, source="deploy")
+
+    manager = TokenManager(file_path="placeholder.enc")
+    data = manager._load_tokens()
+    aged = (datetime.now(timezone.utc) - timedelta(hours=73)).isoformat()
+    if "last_used_at" in data:
+        data["last_used_at"] = aged
+    if "login_at" in data:
+        data["login_at"] = aged
+    manager._write_tokens(data)
+
+    stored = manager.get_token()
+    assert stored is not None
+    assert json.loads(stored)["token"] == "pat_idle"
+
+
 def test_an_account_amp_refuses_is_replaced_once_and_the_deploy_retried(
     amp, project, coding_agent, usage
 ):
