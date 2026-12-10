@@ -98,3 +98,16 @@ def test_add_texts_accepts_iterators(mongodb_vector_search_tool):
 
     assert len(result) == 2
     assert len(set(result)) == 2
+
+
+def test_env_vars_describe_embedding_credentials():
+    """The tool reports the credentials it actually reads, not Browserbase."""
+    env_vars = MongoDBVectorSearchTool.model_fields["env_vars"].default_factory()
+    names = {env_var.name for env_var in env_vars}
+
+    assert names == {
+        "OPENAI_API_KEY",
+        "AZURE_OPENAI_ENDPOINT",
+        "AZURE_OPENAI_API_KEY",
+        "OPENAI_API_VERSION",
+    }
