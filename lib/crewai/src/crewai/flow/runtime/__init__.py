@@ -677,7 +677,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         Returns:
             A Flow instance ready to resume.
         """
-        from crewai.context import apply_execution_context
+        from crewai.context import apply_restored_execution_context
         from crewai.events.event_bus import crewai_event_bus
         from crewai.state.runtime import RuntimeState
 
@@ -690,7 +690,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             if not isinstance(entity, Flow):
                 continue
             if entity.execution_context is not None:
-                apply_execution_context(entity.execution_context)
+                apply_restored_execution_context(entity.execution_context)
             if isinstance(entity, cls):
                 entity._restore_from_checkpoint()
                 # A conversation's next turn chains onto the restored state,

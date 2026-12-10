@@ -1286,6 +1286,71 @@ class TestRestoreSafety:
 
         assert state.root[0].checkpoint_state["counter"] == 3
 
+    @staticmethod
+    def _agent_kickoff_hook_fires() -> bool:
+        from crewai.hooks.dispatch import InterceptionPoint, clear_all, on
+
+        started: list[object] = []
+
+        @on(InterceptionPoint.EXECUTION_START)
+        def _record(ctx: object) -> None:
+            started.append(ctx)
+
+        try:
+            Agent(role="r", goal="g", backstory="b", llm=_FinalAnswerLLM()).kickoff(
+                "hi"
+            )
+        finally:
+            clear_all()
+        return len(started) == 1
+
+    def test_a_restored_flow_does_not_take_over_later_runs(
+        self, tmp_path: Path
+    ) -> None:
+        from crewai.events.event_bus import crewai_event_bus
+        from crewai.events.types.flow_events import MethodExecutionStartedEvent
+
+        path = self._write_flow_checkpoint(tmp_path)
+
+        _CountingFlow.from_checkpoint(CheckpointConfig(restore_from=str(path))).kickoff()
+
+        assert self._agent_kickoff_hook_fires()
+        started: list[MethodExecutionStartedEvent] = []
+        with crewai_event_bus.scoped_handlers():
+
+            @crewai_event_bus.on(MethodExecutionStartedEvent)
+            def _capture(_: Any, event: MethodExecutionStartedEvent) -> None:
+                started.append(event)
+
+            _CountingFlow().kickoff()
+            crewai_event_bus.flush()
+        assert started[0].triggered_by_event_id is None
+
+    def test_a_restored_crew_does_not_inherit_its_old_flow(
+        self, tmp_path: Path
+    ) -> None:
+        def _crew() -> Crew:
+            agent = Agent(role="r", goal="g", backstory="b", llm=_FinalAnswerLLM())
+            task = Task(description="t", expected_output="x", agent=agent)
+            return Crew(
+                agents=[agent],
+                tasks=[task],
+                checkpoint=CheckpointConfig(location=str(tmp_path)),
+            )
+
+        class _RunsACrew(Flow):
+            @start()
+            def run(self) -> None:
+                _crew().kickoff()
+
+        _RunsACrew().kickoff()
+
+        Crew.from_checkpoint(
+            CheckpointConfig(restore_from=_latest_checkpoint(tmp_path))
+        )
+
+        assert self._agent_kickoff_hook_fires()
+
     def test_default_events_are_not_saved_so_older_releases_can_read_them(
         self, tmp_path: Path
     ) -> None:
