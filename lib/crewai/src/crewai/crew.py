@@ -435,7 +435,7 @@ class Crew(FlowTrackable, BaseModel):
         Returns:
             A Crew instance. Call kickoff() to resume from the last completed task.
         """
-        from crewai.context import apply_execution_context
+        from crewai.context import apply_restored_execution_context
         from crewai.events.event_bus import crewai_event_bus
         from crewai.state.runtime import RuntimeState
 
@@ -444,7 +444,7 @@ class Crew(FlowTrackable, BaseModel):
         for entity in state.root:
             if isinstance(entity, cls):
                 if entity.execution_context is not None:
-                    apply_execution_context(entity.execution_context)
+                    apply_restored_execution_context(entity.execution_context)
                 entity._restore_runtime()
                 return entity
         raise ValueError(f"No Crew found in checkpoint: {config.restore_from}")

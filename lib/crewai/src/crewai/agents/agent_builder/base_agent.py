@@ -416,7 +416,7 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
         Returns:
             An Agent instance. Call kickoff() to resume execution.
         """
-        from crewai.context import apply_execution_context
+        from crewai.context import apply_restored_execution_context
         from crewai.state.runtime import RuntimeState
 
         state = RuntimeState.from_checkpoint(config, context={"from_checkpoint": True})
@@ -424,7 +424,7 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
         for entity in state.root:
             if isinstance(entity, cls):
                 if entity.execution_context is not None:
-                    apply_execution_context(entity.execution_context)
+                    apply_restored_execution_context(entity.execution_context)
                 entity._restore_runtime(state)
                 return entity
         raise ValueError(
