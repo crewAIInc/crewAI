@@ -206,23 +206,34 @@ def _read_docx_text(content: bytes, filename: str) -> str:
     except ElementTree.ParseError as exc:
         return f"Unable to read Word document '{filename}': {exc}"
 
-    paragraphs: list[str] = []
-    for paragraph in root.iter(f"{_WORD_NS}p"):
-        parts: list[str] = []
-        for node in paragraph.iter():
-            if node.tag == f"{_WORD_NS}t" and node.text:
-                parts.append(node.text)
-            elif node.tag == f"{_WORD_NS}tab":
-                parts.append("\t")
-            elif node.tag in (f"{_WORD_NS}br", f"{_WORD_NS}cr"):
-                parts.append("\n")
-        paragraphs.append("".join(parts))
-    text = "\n".join(paragraphs).strip()
-    if len(text) > _MAX_TEXT_CHARS:
-        return (
-            text[:_MAX_TEXT_CHARS]
-            + "\n\n[Truncated: the document is too large to read in full]"
-        )
+    # One walk in document order, each node once: a paragraph nested inside
+    # another (a text box, say) isn't read again for every paragraph around
+    # it, and the text stops at the budget rather than being cut afterwards.
+    parts: list[str] = []
+    remaining = _MAX_TEXT_CHARS
+    truncated = False
+    started = False
+    for node in root.iter():
+        if node.tag == f"{_WORD_NS}p":
+            piece = "\n" if started else ""
+            started = True
+        elif node.tag == f"{_WORD_NS}t":
+            piece = node.text or ""
+        elif node.tag == f"{_WORD_NS}tab":
+            piece = "\t"
+        elif node.tag in (f"{_WORD_NS}br", f"{_WORD_NS}cr"):
+            piece = "\n"
+        else:
+            continue
+        if len(piece) > remaining:
+            parts.append(piece[:remaining])
+            truncated = True
+            break
+        parts.append(piece)
+        remaining -= len(piece)
+    text = "".join(parts).strip()
+    if truncated:
+        return text + "\n\n[Truncated: the document is too large to read in full]"
     return text or f"[Word document with no text: {filename}]"
 
 

@@ -287,6 +287,45 @@ class TestReadFileToolOfficeAndCsv:
 
         assert self.tool._run(file_name="rows") == "a,b\n1,2\n"
 
+    def test_nested_paragraphs_read_their_text_once(self) -> None:
+        """300 paragraphs deep around one run: its text comes back once."""
+        ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        xml = (
+            f'<w:document xmlns:w="{ns}"><w:body>'
+            + "<w:p>" * 300
+            + "<w:r><w:t>"
+            + "Q" * 500_000
+            + "</w:t></w:r>"
+            + "</w:p>" * 300
+            + "</w:body></w:document>"
+        )
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("word/document.xml", xml)
+        self.tool.set_files({"memo": _sent_by_a_runtime(buffer.getvalue())})
+
+        tracemalloc.start()
+        try:
+            result = self.tool._run(file_name="memo")
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        assert result.count("Q") == 500_000
+        assert peak < 32 * 1024 * 1024
+
+    def test_word_text_stops_at_the_budget(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(read_file_tool, "_MAX_TEXT_CHARS", 1_000)
+        memo = _docx_bytes(*(["x" * 300] * 10))
+        self.tool.set_files({"memo": _sent_by_a_runtime(memo)})
+
+        result = self.tool._run(file_name="memo")
+
+        assert result.count("x") < 1_000
+        assert result.endswith("[Truncated: the document is too large to read in full]")
+
     def test_word_document_declaring_a_dtd_is_refused(self) -> None:
         self.tool.set_files(
             {"memo": _sent_by_a_runtime(_docx_bytes("x", doctype=True))}
