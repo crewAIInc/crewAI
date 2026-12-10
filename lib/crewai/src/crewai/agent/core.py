@@ -325,7 +325,7 @@ class Agent(BaseAgent):
     _conversation_flow: Any = PrivateAttr(default=None)
     conversational: bool = Field(
         default=False,
-        description="Experimental: enable standalone conversations through a Flow session.",
+        description="Enable standalone conversations through a Flow session.",
     )
     state: Annotated[
         type[BaseModel] | None,
@@ -339,7 +339,7 @@ class Agent(BaseAgent):
     ] = Field(
         default=None,
         description=(
-            "Experimental: the model of a conversational agent's state, saved "
+            "The model of a conversational agent's state, saved "
             "between turns, shown to the agent and changed with its state tools."
         ),
     )
@@ -2074,7 +2074,7 @@ class Agent(BaseAgent):
         return BaseModel.__deepcopy__(self.__copy__(), memo)
 
     def as_flow(self) -> Flow[Any]:
-        """Return this Agent's experimental conversational Flow session.
+        """Return this Agent's conversational Flow session.
 
         Requires ``conversational=True``. Reuse the returned Flow for multiple
         turns, or configure its persistence to restore sessions across processes.
@@ -2096,7 +2096,7 @@ class Agent(BaseAgent):
         return cast("Flow[Any]", self._conversation_flow)
 
     def handle_turn(self, message: str, **kwargs: Any) -> Any:
-        """Run a turn with the history of this experimental Agent conversation.
+        """Run a turn with the history of this Agent conversation.
 
         ``kwargs`` are forwarded to ``Flow.handle_turn``, including session and
         persistence restore options. One Agent owns one session; use a new Agent
@@ -2110,7 +2110,7 @@ class Agent(BaseAgent):
         return context.run(flow.handle_turn, message, **kwargs)
 
     def chat(self, *, tui: bool = False, **kwargs: Any) -> None:
-        """Start an experimental conversation using the same options as Flow.chat.
+        """Start a conversation using the same options as Flow.chat.
 
         Requires ``conversational=True``. Use ``tui=True`` for the terminal UI,
         or omit it for a plain REPL. Other options are forwarded to Flow.chat.
