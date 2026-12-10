@@ -982,6 +982,24 @@ class TestAllowsAdditionalProperties:
         }
         assert allows_additional_properties(schema) is False
 
+    def test_literal_data_is_not_read_as_a_schema(self) -> None:
+        data = {"type": "object", "additionalProperties": True}
+        schema = {
+            "type": "object",
+            "properties": {
+                "payload": {"type": "string", "default": data, "examples": [data]},
+                "kind": {"enum": [data], "const": data},
+            },
+        }
+        assert allows_additional_properties(schema) is False
+
+    def test_property_named_default_is_still_read(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {"default": {"type": "object", "additionalProperties": True}},
+        }
+        assert allows_additional_properties(schema) is True
+
     def test_cyclic_schema_terminates(self) -> None:
         schema: dict[str, Any] = {"type": "object", "properties": {}}
         schema["properties"]["self"] = schema

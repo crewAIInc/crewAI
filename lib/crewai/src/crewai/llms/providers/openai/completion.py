@@ -1246,6 +1246,16 @@ class OpenAICompletion(BaseLLM):
                 else:
                     responses_tool["parameters"] = dict(parameters)
 
+                # The Responses API treats a function tool as strict unless told
+                # otherwise, and strict mode cannot express a dict argument.
+                if allows_additional_properties(responses_tool["parameters"]):
+                    logging.debug(
+                        "OpenAI: strict mode off for tool %s: its schema allows "
+                        "additional properties",
+                        name,
+                    )
+                    responses_tool["strict"] = False
+
             # Without tool_search the request stays as it was before the
             # option existed, so a defer_loading flag is not sent.
             defer_loading = self._get_tool_defer_loading(tool)
@@ -2479,6 +2489,11 @@ class OpenAICompletion(BaseLLM):
                 # sanitizing would leave {} as the only value the model can
                 # send. Such tools are sent non-strict with the schema intact.
                 if allows_additional_properties(params_dict):
+                    logging.debug(
+                        "OpenAI: strict mode off for tool %s: its schema allows "
+                        "additional properties",
+                        name,
+                    )
                     openai_tool["function"]["strict"] = False
                     openai_tool["function"]["parameters"] = params_dict
                 else:

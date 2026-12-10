@@ -225,6 +225,11 @@ _SCHEMA_MAP_KEYS: Final[frozenset[str]] = frozenset(
 )
 """Keys whose value maps names to subschemas rather than being a schema itself."""
 
+_SCHEMA_DATA_KEYS: Final[frozenset[str]] = frozenset(
+    {"const", "default", "enum", "examples"}
+)
+"""Keys whose value is literal data, so it is not read as a schema."""
+
 
 def allows_additional_properties(schema: Any, _seen: set[int] | None = None) -> bool:
     """Check whether any object in a JSON schema accepts properties it does not list.
@@ -253,6 +258,8 @@ def allows_additional_properties(schema: Any, _seen: set[int] | None = None) -> 
         if additional is True or isinstance(additional, dict):
             return True
         for key, value in schema.items():
+            if key in _SCHEMA_DATA_KEYS:
+                continue
             if key in _SCHEMA_MAP_KEYS and isinstance(value, dict):
                 if any(allows_additional_properties(v, _seen) for v in value.values()):
                     return True
@@ -754,6 +761,11 @@ def generate_model_description(
     strict = not allows_additional_properties(json_schema)
     if strict:
         json_schema = force_additional_properties_false(json_schema)
+    else:
+        logger.debug(
+            "Strict mode off for %s: its schema allows additional properties",
+            model.__name__,
+        )
     json_schema = strip_unsupported_formats(json_schema)
     json_schema = ensure_type_in_schemas(json_schema)
 

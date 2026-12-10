@@ -729,12 +729,17 @@ class AnthropicCompletion(BaseLLM):
             }
 
             func_info = tool.get("function", {})
+            strict_enabled = bool(func_info.get("strict"))
             # Strict mode requires additionalProperties=false on every object,
             # so a dict-valued argument keeps the tool non-strict: closing it
             # would leave {} as the only value the model can send.
-            strict_enabled = bool(
-                func_info.get("strict")
-            ) and not allows_additional_properties(parameters)
+            if strict_enabled and allows_additional_properties(parameters):
+                logging.debug(
+                    "Anthropic: strict mode off for tool %s: its schema allows "
+                    "additional properties",
+                    name,
+                )
+                strict_enabled = False
 
             if parameters and isinstance(parameters, dict):
                 anthropic_tool["input_schema"] = (

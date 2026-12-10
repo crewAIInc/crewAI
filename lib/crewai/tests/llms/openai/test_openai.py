@@ -1091,6 +1091,48 @@ def test_openai_completions_api_tool_with_dict_argument_is_not_strict():
     assert get_weather["function"]["parameters"]["additionalProperties"] is False
 
 
+def test_openai_responses_api_tool_with_dict_argument_is_not_strict():
+    """The Responses API treats a function tool as strict unless told otherwise,
+    so a tool with a dict argument has to be sent with strict turned off."""
+    llm = OpenAICompletion(model="gpt-5", api="responses")
+
+    tools = [
+        {
+            "name": "fetch",
+            "description": "Fetch a URL",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string"},
+                    "headers": {
+                        "type": "object",
+                        "additionalProperties": {"type": "string"},
+                    },
+                },
+                "required": ["url", "headers"],
+            },
+        },
+        {
+            "name": "get_weather",
+            "description": "Get the weather for a location",
+            "parameters": {
+                "type": "object",
+                "properties": {"location": {"type": "string"}},
+                "required": ["location"],
+            },
+        },
+    ]
+
+    fetch, get_weather = llm._convert_tools_for_responses(tools)
+
+    assert fetch["strict"] is False
+    assert fetch["parameters"]["properties"]["headers"] == {
+        "type": "object",
+        "additionalProperties": {"type": "string"},
+    }
+    assert "strict" not in get_weather
+
+
 def test_openai_responses_api_structured_output_format():
     """Test that structured outputs use text.format for Responses API."""
     from pydantic import BaseModel
