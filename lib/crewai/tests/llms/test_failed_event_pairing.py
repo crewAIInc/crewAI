@@ -15,10 +15,6 @@ a spurious failure event first.
 from contextlib import contextmanager
 from types import SimpleNamespace
 
-import httpx
-import pytest
-from openai import NotFoundError
-
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.event_context import pop_event_scope, push_event_scope
 from crewai.events.types.llm_events import (
@@ -30,6 +26,9 @@ from crewai.events.types.llm_events import (
 from crewai.llms.providers.azure.completion import AzureCompletion
 from crewai.llms.providers.openai import completion as completion_module
 from crewai.llms.providers.openai.completion import OpenAICompletion
+import httpx
+from openai import NotFoundError
+import pytest
 
 
 MESSAGES = [{"role": "user", "content": "hi"}]
@@ -91,9 +90,9 @@ class Recorder:
     def assert_single_failure(self) -> None:
         assert len(self.started) == 1
         assert len(self.failed) == 1, "one failure must be reported exactly once"
-        assert (
-            self.failed[0].started_event_id == self.started[0].event_id
-        ), "the failure must pair with its own started event, not pop the "
+        assert self.failed[0].started_event_id == self.started[0].event_id, (
+            "the failure must pair with its own started event, not pop the "
+        )
         "enclosing scope"
 
 
@@ -146,7 +145,9 @@ async def test_openai_async_failure_emits_one_failed_event(monkeypatch):
     monkeypatch.setattr(
         llm,
         "_get_async_client",
-        lambda: SimpleNamespace(chat=SimpleNamespace(completions=AsyncFailingCompletions())),
+        lambda: SimpleNamespace(
+            chat=SimpleNamespace(completions=AsyncFailingCompletions())
+        ),
     )
     recorder = Recorder()
     try:
@@ -188,8 +189,7 @@ def test_azure_sync_failure_emits_one_failed_event(monkeypatch):
 
 def make_responses_only_404() -> NotFoundError:
     message = (
-        "This model is only supported in v1/responses and not in "
-        "/v1/chat/completions."
+        "This model is only supported in v1/responses and not in /v1/chat/completions."
     )
     body = {
         "error": {
@@ -230,7 +230,9 @@ def test_openai_fallback_success_emits_no_failed_event(monkeypatch):
     monkeypatch.setattr(
         llm,
         "_get_sync_client",
-        lambda: SimpleNamespace(chat=SimpleNamespace(completions=NotFoundCompletions())),
+        lambda: SimpleNamespace(
+            chat=SimpleNamespace(completions=NotFoundCompletions())
+        ),
     )
 
     def fake_handle_responses(params, available_functions=None, **kwargs):
@@ -253,6 +255,6 @@ def test_openai_fallback_success_emits_no_failed_event(monkeypatch):
     assert len(recorder.started) == 1
     assert recorder.failed == [], "a recovered call must not report a failure"
     assert len(recorder.completed) == 1
-    assert (
-        recorder.completed[0].started_event_id == recorder.started[0].event_id
-    ), "the success must pair with its own started event"
+    assert recorder.completed[0].started_event_id == recorder.started[0].event_id, (
+        "the success must pair with its own started event"
+    )

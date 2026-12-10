@@ -52,6 +52,8 @@ from crewai.llms.base_llm import (
     BaseLLM,
     JsonResponseFormat,
     LLMCallBlockedError,
+    MissingAPIKeyError,
+    _without_placeholder,
     llm_call_context,
 )
 from crewai.llms.hooks.base import BaseInterceptor
@@ -74,17 +76,24 @@ if TYPE_CHECKING:
     from crewai.tools.base_tool import BaseTool
 
 
-# Models learned at runtime to be unavailable on /v1/chat/completions, keyed by
-# the model string as configured. Populated from the 404 by
-# `_remember_responses_only_model` so the wasted round trip is paid once per model
-# per process rather than on every call.
-_LEARNED_RESPONSES_ONLY_MODELS: set[str] = set()
+# (endpoint, model) pairs learned at runtime to need the Responses API: not
+# served by /v1/chat/completions at all (a 404), or not for function tools
+# (GPT-6 Astra and GPT-6.1 Sol). Populated by `_remember_responses_only_model`
+# so the wasted round trips are paid once per model per process rather than on
+# every call. Keyed by endpoint so one gateway's answer never reroutes another.
+_LEARNED_RESPONSES_ONLY_MODELS: set[tuple[str, str]] = set()
 
 # (endpoint, model) pairs a 400 has shown to reject `reasoning_effort` in this
 # process, so the rejected call is paid once rather than on every request. Keyed
 # by endpoint as well as name because the same name on a gateway and on OpenAI
 # itself are different models, and one must not silence the other.
 _LEARNED_NO_REASONING_EFFORT_MODELS: set[tuple[str, str]] = set()
+
+# (endpoint, model) pairs whose function tools /v1/chat/completions served only
+# with `reasoning_effort="none"` (GPT-5.6, GPT-6 Luna), after rejecting the
+# server-default effort. Later tool calls send "none" up front, so each one does
+# not pay the rejected round trip again.
+_LEARNED_TOOLS_WITHOUT_REASONING_MODELS: set[tuple[str, str]] = set()
 
 # Upstream status codes carried inside a 200 body, mapped to the exception the SDK
 # raises when the same code arrives as a real HTTP status. Keeping the classes
@@ -358,6 +367,9 @@ class OpenAICompletion(BaseLLM):
             adds "reasoning.encrypted_content" to include, captures reasoning items
             from responses, and passes them back in subsequent calls to preserve
             chain-of-thought without storing data on OpenAI servers.
+        tool_search: Enable hosted tool search so function tools are deferred
+            and loaded on demand (Responses API only). Disabled by default,
+            which keeps eager loading of all function definitions.
     """
 
     llm_type: Literal["openai"] = "openai"
@@ -395,6 +407,7 @@ class OpenAICompletion(BaseLLM):
     previous_response_id: str | None = None
     include: list[str] | None = None
     builtin_tools: list[str] | None = None
+    tool_search: bool = False
     parse_tool_outputs: bool = False
     auto_chain: bool = False
     auto_chain_reasoning: bool = False
@@ -429,7 +442,10 @@ class OpenAICompletion(BaseLLM):
                 data["base_url"] = custom_base_url
         if not data.get("provider"):
             data["provider"] = "openai"
-        data["api_key"] = data.get("api_key") or os.getenv("OPENAI_API_KEY")
+        # OpenAI's own key. An OpenAI-compatible provider resolves its own, and
+        # this one must never be sent to it.
+        if data["provider"] == "openai":
+            data["api_key"] = data.get("api_key") or os.getenv("OPENAI_API_KEY")
         if "api_base" not in data:
             data["api_base"] = None
         model = data.get("model", "gpt-4o")
@@ -551,10 +567,11 @@ class OpenAICompletion(BaseLLM):
     def _get_client_params(self) -> dict[str, Any]:
         """Get OpenAI client parameters."""
 
+        self.api_key = _without_placeholder(self.api_key)
         if self.api_key is None:
-            self.api_key = os.getenv("OPENAI_API_KEY")
+            self.api_key = _without_placeholder(os.getenv("OPENAI_API_KEY"))
             if self.api_key is None:
-                raise ValueError("OPENAI_API_KEY is required")
+                raise MissingAPIKeyError("OPENAI_API_KEY", self.model)
 
         base_params = {
             "api_key": self.api_key,
@@ -735,14 +752,36 @@ class OpenAICompletion(BaseLLM):
 
             if self._rejects_reasoning_effort_with_tools(cause):
                 retry_params = self._reasoning_effort_none_params(completion_params)
-                if retry_params is not None:
+                if retry_params is not None and self._offers_reasoning_effort_none(
+                    cause
+                ):
                     logging.debug(
                         'Retrying %r with reasoning_effort="none": function tools '
                         "and reasoning effort cannot be combined on "
                         '/v1/chat/completions. Use api="responses" to keep both.',
                         self.model,
                     )
-                    return dispatch(retry_params)
+                    try:
+                        result = dispatch(retry_params)
+                    except Exception as retry_error:
+                        if not self._rejects_reasoning_effort_none(
+                            retry_error.__cause__ or retry_error
+                        ):
+                            raise
+                    else:
+                        _LEARNED_TOOLS_WITHOUT_REASONING_MODELS.add(
+                            self._reasoning_effort_key()
+                        )
+                        return result
+                self._remember_tools_need_responses()
+                return self._call_responses(
+                    messages=messages,
+                    tools=tools,
+                    available_functions=available_functions,
+                    from_task=from_task,
+                    from_agent=from_agent,
+                    response_model=response_model,
+                )
 
             if self._rejects_reasoning_effort_as_unsupported(cause):
                 retry_params = self._without_reasoning_effort(completion_params)
@@ -882,8 +921,30 @@ class OpenAICompletion(BaseLLM):
 
             if self._rejects_reasoning_effort_with_tools(cause):
                 retry_params = self._reasoning_effort_none_params(completion_params)
-                if retry_params is not None:
-                    return await dispatch(retry_params)
+                if retry_params is not None and self._offers_reasoning_effort_none(
+                    cause
+                ):
+                    try:
+                        result = await dispatch(retry_params)
+                    except Exception as retry_error:
+                        if not self._rejects_reasoning_effort_none(
+                            retry_error.__cause__ or retry_error
+                        ):
+                            raise
+                    else:
+                        _LEARNED_TOOLS_WITHOUT_REASONING_MODELS.add(
+                            self._reasoning_effort_key()
+                        )
+                        return result
+                self._remember_tools_need_responses()
+                return await self._acall_responses(
+                    messages=messages,
+                    tools=tools,
+                    available_functions=available_functions,
+                    from_task=from_task,
+                    from_agent=from_agent,
+                    response_model=response_model,
+                )
 
             if self._rejects_reasoning_effort_as_unsupported(cause):
                 retry_params = self._without_reasoning_effort(completion_params)
@@ -1064,6 +1125,14 @@ class OpenAICompletion(BaseLLM):
 
         if self.store is not None:
             params["store"] = self.store
+        elif (
+            self.api == "completions"
+            and not (self.auto_chain or self.previous_response_id)
+            and not self._on_compatible_server()
+        ):
+            # Moved here from chat completions, which stores nothing by default;
+            # unset, OpenAI would store the call. Chaining needs it stored.
+            params["store"] = False
 
         # Handle response chaining: explicit previous_response_id takes precedence
         if self.previous_response_id:
@@ -1118,7 +1187,16 @@ class OpenAICompletion(BaseLLM):
                 all_tools.append({"type": tool_type})
 
         if tools:
-            all_tools.extend(self._convert_tools_for_responses(tools))
+            function_tools = self._convert_tools_for_responses(tools)
+            # OpenAI rejects a deferred function tool unless tool_search is
+            # also present, so a single explicitly deferred tool needs it too.
+            if self.tool_search and (
+                len(function_tools) >= 2
+                or any(t.get("defer_loading") is True for t in function_tools)
+            ):
+                all_tools = self._apply_tool_search(all_tools, function_tools)
+            else:
+                all_tools.extend(function_tools)
 
         if all_tools:
             params["tools"] = all_tools
@@ -1173,9 +1251,43 @@ class OpenAICompletion(BaseLLM):
                 else:
                     responses_tool["parameters"] = dict(parameters)
 
+            # Without tool_search the request stays as it was before the
+            # option existed, so a defer_loading flag is not sent.
+            defer_loading = self._get_tool_defer_loading(tool)
+            if self.tool_search and defer_loading is not None:
+                responses_tool["defer_loading"] = defer_loading
+
             responses_tools.append(responses_tool)
 
         return responses_tools
+
+    @staticmethod
+    def _get_tool_defer_loading(tool: dict[str, Any]) -> bool | None:
+        """Return an explicit ``defer_loading`` flag set on a tool, if any."""
+        value = tool.get("defer_loading")
+        function = tool.get("function")
+        if value is None and isinstance(function, dict):
+            value = function.get("defer_loading")
+        return value if isinstance(value, bool) else None
+
+    def _apply_tool_search(
+        self,
+        other_tools: list[dict[str, Any]],
+        function_tools: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Add the hosted tool search tool and defer the function tools.
+
+        Tools that already set ``defer_loading`` keep their value, so a caller
+        can keep selected tools eagerly loaded.
+        """
+        result = list(other_tools)
+        if not any(t.get("type") == "tool_search" for t in result):
+            result.append({"type": "tool_search"})
+        for tool in function_tools:
+            if "defer_loading" not in tool:
+                tool = {**tool, "defer_loading": True}
+            result.append(tool)
+        return result
 
     def _handle_responses(
         self,
@@ -1236,25 +1348,11 @@ class OpenAICompletion(BaseLLM):
                 return function_calls
 
             if function_calls and available_functions:
-                for call in function_calls:
-                    function_name = call.get("name", "")
-                    function_args = call.get("arguments", {})
-                    if isinstance(function_args, str):
-                        try:
-                            function_args = json.loads(function_args)
-                        except json.JSONDecodeError:
-                            function_args = {}
-
-                    result = self._handle_tool_execution(
-                        function_name=function_name,
-                        function_args=function_args,
-                        available_functions=available_functions,
-                        from_task=from_task,
-                        from_agent=from_agent,
-                    )
-
-                    if result is not None:
-                        return result
+                result = self._execute_responses_function_calls(
+                    function_calls, available_functions, from_task, from_agent
+                )
+                if result is not None:
+                    return result
 
             content = response.output_text or ""
 
@@ -1374,25 +1472,11 @@ class OpenAICompletion(BaseLLM):
                 return function_calls
 
             if function_calls and available_functions:
-                for call in function_calls:
-                    function_name = call.get("name", "")
-                    function_args = call.get("arguments", {})
-                    if isinstance(function_args, str):
-                        try:
-                            function_args = json.loads(function_args)
-                        except json.JSONDecodeError:
-                            function_args = {}
-
-                    result = self._handle_tool_execution(
-                        function_name=function_name,
-                        function_args=function_args,
-                        available_functions=available_functions,
-                        from_task=from_task,
-                        from_agent=from_agent,
-                    )
-
-                    if result is not None:
-                        return result
+                result = await self._aexecute_responses_function_calls(
+                    function_calls, available_functions, from_task, from_agent
+                )
+                if result is not None:
+                    return result
 
             content = response.output_text or ""
 
@@ -1457,8 +1541,9 @@ class OpenAICompletion(BaseLLM):
     ) -> str | ResponsesAPIResult | Any:
         """Handle streaming Responses API call."""
         full_response = ""
-        function_calls: list[dict[str, Any]] = []
+        function_call_started = False
         final_response: Response | None = None
+        completed_response_seen = False
         usage: dict[str, Any] | None = None
 
         stream = self._get_sync_client().responses.create(**params)
@@ -1478,28 +1563,27 @@ class OpenAICompletion(BaseLLM):
                     response_id=response_id_stream,
                 )
 
-            elif event.type == "response.function_call_arguments.delta":
-                pass
+            elif event.type in {
+                "response.output_item.added",
+                "response.output_item.done",
+            }:
+                if event.item.type == "function_call":
+                    function_call_started = True
 
-            elif event.type == "response.output_item.done":
-                item = event.item
-                if item.type == "function_call":
-                    function_calls.append(
-                        {
-                            "id": item.call_id,
-                            "name": item.name,
-                            "arguments": item.arguments,
-                        }
-                    )
-
-            elif event.type == "response.completed":
+            elif event.type in {
+                "response.completed",
+                "response.failed",
+                "response.incomplete",
+            }:
                 final_response = event.response
-                if self.auto_chain and event.response and event.response.id:
-                    self._last_response_id = event.response.id
-                if self.auto_chain_reasoning and event.response:
-                    reasoning_items = self._extract_reasoning_items(event.response)
-                    if reasoning_items:
-                        self._last_reasoning_items = reasoning_items
+                if event.type == "response.completed":
+                    completed_response_seen = True
+                    if self.auto_chain and event.response and event.response.id:
+                        self._last_response_id = event.response.id
+                    if self.auto_chain_reasoning and event.response:
+                        reasoning_items = self._extract_reasoning_items(event.response)
+                        if reasoning_items:
+                            self._last_reasoning_items = reasoning_items
                 if event.response and event.response.usage:
                     usage = self._extract_responses_token_usage(event.response)
                     self._track_token_usage_internal(usage)
@@ -1508,6 +1592,12 @@ class OpenAICompletion(BaseLLM):
             self._extract_responses_finish_reason_and_id(final_response)
             if final_response is not None
             else (None, response_id_stream)
+        )
+
+        self._raise_for_unsuccessful_streaming_response(final_response)
+
+        function_calls = self._streamed_function_calls(
+            final_response, function_call_started, completed_response_seen
         )
 
         if self.parse_tool_outputs and final_response:
@@ -1527,26 +1617,25 @@ class OpenAICompletion(BaseLLM):
 
             return parsed_result
 
+        if function_calls and not available_functions:
+            self._emit_call_completed_event(
+                response=function_calls,
+                call_type=LLMCallType.TOOL_CALL,
+                from_task=from_task,
+                from_agent=from_agent,
+                messages=params.get("input", []),
+                usage=usage,
+                finish_reason=finish_reason,
+                response_id=response_id,
+            )
+            return function_calls
+
         if function_calls and available_functions:
-            for call in function_calls:
-                function_name = call.get("name", "")
-                function_args = call.get("arguments", {})
-                if isinstance(function_args, str):
-                    try:
-                        function_args = json.loads(function_args)
-                    except json.JSONDecodeError:
-                        function_args = {}
-
-                result = self._handle_tool_execution(
-                    function_name=function_name,
-                    function_args=function_args,
-                    available_functions=available_functions,
-                    from_task=from_task,
-                    from_agent=from_agent,
-                )
-
-                if result is not None:
-                    return result
+            result = self._execute_responses_function_calls(
+                function_calls, available_functions, from_task, from_agent
+            )
+            if result is not None:
+                return result
 
         if response_model:
             try:
@@ -1594,8 +1683,9 @@ class OpenAICompletion(BaseLLM):
     ) -> str | ResponsesAPIResult | Any:
         """Handle async streaming Responses API call."""
         full_response = ""
-        function_calls: list[dict[str, Any]] = []
+        function_call_started = False
         final_response: Response | None = None
+        completed_response_seen = False
         usage: dict[str, Any] | None = None
 
         stream = await self._get_async_client().responses.create(**params)
@@ -1615,28 +1705,27 @@ class OpenAICompletion(BaseLLM):
                     response_id=response_id_stream,
                 )
 
-            elif event.type == "response.function_call_arguments.delta":
-                pass
+            elif event.type in {
+                "response.output_item.added",
+                "response.output_item.done",
+            }:
+                if event.item.type == "function_call":
+                    function_call_started = True
 
-            elif event.type == "response.output_item.done":
-                item = event.item
-                if item.type == "function_call":
-                    function_calls.append(
-                        {
-                            "id": item.call_id,
-                            "name": item.name,
-                            "arguments": item.arguments,
-                        }
-                    )
-
-            elif event.type == "response.completed":
+            elif event.type in {
+                "response.completed",
+                "response.failed",
+                "response.incomplete",
+            }:
                 final_response = event.response
-                if self.auto_chain and event.response and event.response.id:
-                    self._last_response_id = event.response.id
-                if self.auto_chain_reasoning and event.response:
-                    reasoning_items = self._extract_reasoning_items(event.response)
-                    if reasoning_items:
-                        self._last_reasoning_items = reasoning_items
+                if event.type == "response.completed":
+                    completed_response_seen = True
+                    if self.auto_chain and event.response and event.response.id:
+                        self._last_response_id = event.response.id
+                    if self.auto_chain_reasoning and event.response:
+                        reasoning_items = self._extract_reasoning_items(event.response)
+                        if reasoning_items:
+                            self._last_reasoning_items = reasoning_items
                 if event.response and event.response.usage:
                     usage = self._extract_responses_token_usage(event.response)
                     self._track_token_usage_internal(usage)
@@ -1645,6 +1734,12 @@ class OpenAICompletion(BaseLLM):
             self._extract_responses_finish_reason_and_id(final_response)
             if final_response is not None
             else (None, response_id_stream)
+        )
+
+        self._raise_for_unsuccessful_streaming_response(final_response)
+
+        function_calls = self._streamed_function_calls(
+            final_response, function_call_started, completed_response_seen
         )
 
         if self.parse_tool_outputs and final_response:
@@ -1664,26 +1759,25 @@ class OpenAICompletion(BaseLLM):
 
             return parsed_result
 
+        if function_calls and not available_functions:
+            self._emit_call_completed_event(
+                response=function_calls,
+                call_type=LLMCallType.TOOL_CALL,
+                from_task=from_task,
+                from_agent=from_agent,
+                messages=params.get("input", []),
+                usage=usage,
+                finish_reason=finish_reason,
+                response_id=response_id,
+            )
+            return function_calls
+
         if function_calls and available_functions:
-            for call in function_calls:
-                function_name = call.get("name", "")
-                function_args = call.get("arguments", {})
-                if isinstance(function_args, str):
-                    try:
-                        function_args = json.loads(function_args)
-                    except json.JSONDecodeError:
-                        function_args = {}
-
-                result = self._handle_tool_execution(
-                    function_name=function_name,
-                    function_args=function_args,
-                    available_functions=available_functions,
-                    from_task=from_task,
-                    from_agent=from_agent,
-                )
-
-                if result is not None:
-                    return result
+            result = await self._aexecute_responses_function_calls(
+                function_calls, available_functions, from_task, from_agent
+            )
+            if result is not None:
+                return result
 
         if response_model:
             try:
@@ -1718,6 +1812,130 @@ class OpenAICompletion(BaseLLM):
         )
 
         return full_response
+
+    def _streamed_function_calls(
+        self,
+        final_response: Response | None,
+        function_call_started: bool,
+        completed_response_seen: bool,
+    ) -> list[dict[str, Any]]:
+        """Function calls of a finished stream, read from its final response.
+
+        ``response.completed`` carries the full output, so streamed calls are
+        taken from it exactly as on the non-streaming path. A call that
+        started streaming must be in that output: if the stream never
+        completed, or completed without the call (as an OpenAI-compatible
+        server may), this raises instead of silently dropping the call.
+        """
+        if function_call_started and not completed_response_seen:
+            raise self._incomplete_stream_error(final_response)
+        if final_response is None:
+            return []
+        function_calls = self._extract_function_calls_from_response(final_response)
+        if function_call_started and not function_calls:
+            raise RuntimeError(
+                "OpenAI Responses API stream started a function call, but "
+                "response.completed carried no function calls"
+            )
+        return function_calls
+
+    @staticmethod
+    def _incomplete_stream_error(response: Response | None) -> RuntimeError:
+        """Error for a stream that started a function call but never completed.
+
+        Names the terminal status and its reason when a terminal event did
+        arrive, so a ``max_output_tokens`` cut-off is distinguishable from a
+        dropped connection.
+        """
+        message = "OpenAI Responses API stream ended before response.completed"
+        status = getattr(response, "status", None)
+        if status is None:
+            return RuntimeError(f"{message} (no terminal event received)")
+        details = getattr(response, "incomplete_details", None)
+        reason = getattr(details, "reason", None)
+        suffix = f", reason: {reason}" if reason else ""
+        return RuntimeError(f"{message} (status: {status}{suffix})")
+
+    @staticmethod
+    def _raise_for_unsuccessful_streaming_response(response: Response | None) -> None:
+        """Raise when a streamed Responses API response ended unsuccessfully."""
+        status = getattr(response, "status", None)
+        if status != "failed":
+            return
+        details = getattr(response, "error", None)
+        message = getattr(details, "message", None) or str(details or status)
+        raise RuntimeError(
+            f"OpenAI Responses API stream ended with {status}: {message}"
+        )
+
+    @staticmethod
+    def _parse_responses_function_args(call: dict[str, Any]) -> dict[str, Any]:
+        """Decode a Responses function call's JSON arguments.
+
+        Malformed JSON and non-object values such as ``null`` or ``[]`` both
+        decode to ``{}`` so the call never reaches ``fn(**args)`` with
+        something that is not a mapping.
+        """
+        function_args: Any = call.get("arguments", {})
+        if isinstance(function_args, str):
+            try:
+                function_args = json.loads(function_args)
+            except json.JSONDecodeError as e:
+                logging.error(f"Failed to parse tool arguments: {e}")
+                return {}
+        if not isinstance(function_args, dict):
+            logging.error(
+                f"Tool arguments must be a JSON object, got {type(function_args).__name__}"
+            )
+            return {}
+        return function_args
+
+    def _execute_responses_function_calls(
+        self,
+        function_calls: list[dict[str, Any]],
+        available_functions: dict[str, Any],
+        from_task: Any | None,
+        from_agent: Any | None,
+    ) -> str | None:
+        """Run completed function calls against ``available_functions``.
+
+        Returns the first non-``None`` result, matching the Chat Completions
+        path. Names missing from ``available_functions`` are never executed.
+        """
+        for call in function_calls:
+            result = self._handle_tool_execution(
+                function_name=call.get("name", ""),
+                function_args=self._parse_responses_function_args(call),
+                available_functions=available_functions,
+                from_task=from_task,
+                from_agent=from_agent,
+            )
+            if result is not None:
+                return result
+        return None
+
+    async def _aexecute_responses_function_calls(
+        self,
+        function_calls: list[dict[str, Any]],
+        available_functions: dict[str, Any],
+        from_task: Any | None,
+        from_agent: Any | None,
+    ) -> str | None:
+        """Async variant of ``_execute_responses_function_calls``.
+
+        Awaits coroutine functions so async tools run to completion.
+        """
+        for call in function_calls:
+            result = await self._ahandle_tool_execution(
+                function_name=call.get("name", ""),
+                function_args=self._parse_responses_function_args(call),
+                available_functions=available_functions,
+                from_task=from_task,
+                from_agent=from_agent,
+            )
+            if result is not None:
+                return result
+        return None
 
     def _extract_function_calls_from_response(
         self, response: Response
@@ -1912,7 +2130,7 @@ class OpenAICompletion(BaseLLM):
 
     def _remember_responses_only_model(self) -> None:
         """Record that this model must use the Responses API."""
-        _LEARNED_RESPONSES_ONLY_MODELS.add(self.model)
+        _LEARNED_RESPONSES_ONLY_MODELS.add(self._reasoning_effort_key())
 
     def _model_not_found_message(self, error: Exception) -> str:
         """Build a 404 message that says what to do about it.
@@ -1955,6 +2173,57 @@ class OpenAICompletion(BaseLLM):
             return False
         message = str(source.get("message") or "").lower()
         return "function tools" in message and "reasoning_effort" in message
+
+    @staticmethod
+    def _offers_reasoning_effort_none(error: BaseException) -> bool:
+        """Whether the tools 400 offers `reasoning_effort="none"` as a way out.
+
+        Bedrock's OpenAI-compatible endpoint names only /v1/responses for GPT-6
+        Astra, and rejects "none" there, so the retry would be a wasted call:
+
+            "Function tools with reasoning_effort are not supported for
+            us.openai.gpt-6-astra in /v1/chat/completions. To use function
+            tools, use /v1/responses."
+        """
+        return "'none'" in str(error).lower()
+
+    @staticmethod
+    def _rejects_reasoning_effort_none(error: BaseException) -> bool:
+        """Whether a 400 is the model refusing the `reasoning_effort="none"` retry.
+
+        GPT-6 Astra and GPT-6.1 Sol offer "none" in the tools 400 and then
+        refuse it, so their tools are served only by /v1/responses:
+
+            {"param": "reasoning_effort", "code": "unsupported_value",
+             "message": "Unsupported value: 'reasoning_effort' does not support
+             'none' with this model. Supported values are: 'low', 'medium',
+             'high', and 'xhigh'."}
+        """
+        if not isinstance(error, BadRequestError):
+            return False
+        body = getattr(error, "body", None)
+        source = None
+        if isinstance(body, dict):
+            inner = body.get("error")
+            source = inner if isinstance(inner, dict) else body
+        if not source or source.get("param") != "reasoning_effort":
+            return False
+        return "unsupported value" in str(source.get("message") or "").lower()
+
+    def _remember_tools_need_responses(self) -> None:
+        """Send this model's later calls on this endpoint to the Responses API.
+
+        Not with ``custom_openai=True``: `_effective_api` never upgrades those,
+        since most don't implement /v1/responses, so each of their tool calls
+        pays the rejected round trip instead.
+        """
+        logging.debug(
+            "Calling %r on the Responses API: /v1/chat/completions does not serve "
+            'its function tools. Set api="responses" to skip the rejected call.',
+            self.model,
+        )
+        if not self.custom_openai:
+            self._remember_responses_only_model()
 
     def _sends_reasoning_effort(self) -> bool:
         """Whether `reasoning_effort` goes on the wire for this model.
@@ -2084,8 +2353,9 @@ class OpenAICompletion(BaseLLM):
         """Which OpenAI API to actually use for this model.
 
         Honours an explicit ``api`` setting, but upgrades to ``"responses"`` for
-        models already known -- from a previous 404 in this process -- not to be
-        served by chat completions.
+        models already known -- from a previous 404, or a tools 400 only the
+        Responses API can serve, in this process -- not to be served by chat
+        completions.
 
         Never overrides ``custom_openai=True``: an OpenAI-compatible server may
         serve any model name on /v1/chat/completions and most don't implement
@@ -2094,7 +2364,7 @@ class OpenAICompletion(BaseLLM):
         if (
             self.api == "completions"
             and not self.custom_openai
-            and self.model in _LEARNED_RESPONSES_ONLY_MODELS
+            and self._reasoning_effort_key() in _LEARNED_RESPONSES_ONLY_MODELS
         ):
             return "responses"
         return self.api
@@ -2152,6 +2422,8 @@ class OpenAICompletion(BaseLLM):
         if tools:
             params["tools"] = self._convert_tools_for_interference(tools)
             params["tool_choice"] = "auto"
+            if self._reasoning_effort_key() in _LEARNED_TOOLS_WITHOUT_REASONING_MODELS:
+                params["reasoning_effort"] = "none"
 
         crewai_specific_params = {
             "callbacks",
@@ -2357,11 +2629,13 @@ class OpenAICompletion(BaseLLM):
                 logging.error(f"Context window exceeded: {e}")
                 raise LLMContextLengthExceededError(str(e)) from e
 
-            # `_call_completions` retries these, so reporting a failed call
+            # `_call_completions` recovers these, so reporting a failed call
             # here would surface an error the caller never experiences.
-            if self._rejects_reasoning_effort_with_tools(
-                e
-            ) or self._rejects_reasoning_effort_as_unsupported(e):
+            if (
+                self._rejects_reasoning_effort_with_tools(e)
+                or self._rejects_reasoning_effort_as_unsupported(e)
+                or self._rejects_reasoning_effort_none(e)
+            ):
                 raise
 
             error_msg = f"OpenAI API call failed: {e!s}"
@@ -2552,8 +2826,9 @@ class OpenAICompletion(BaseLLM):
                 stream_response_id = response_id_stream
 
             if hasattr(completion_chunk, "usage") and completion_chunk.usage:
+                # Usage can ride on a chunk that still has a delta (vLLM sends
+                # it on every chunk with continuous_usage_stats): keep the delta.
                 usage_data = self._extract_openai_token_usage(completion_chunk)
-                continue
 
             if not completion_chunk.choices:
                 continue
@@ -2790,9 +3065,11 @@ class OpenAICompletion(BaseLLM):
 
             # `_acall_completions` retries these, so reporting a failed call
             # here would surface an error the caller never experiences.
-            if self._rejects_reasoning_effort_with_tools(
-                e
-            ) or self._rejects_reasoning_effort_as_unsupported(e):
+            if (
+                self._rejects_reasoning_effort_with_tools(e)
+                or self._rejects_reasoning_effort_as_unsupported(e)
+                or self._rejects_reasoning_effort_none(e)
+            ):
                 raise
 
             error_msg = f"OpenAI API call failed: {e!s}"
@@ -2828,8 +3105,8 @@ class OpenAICompletion(BaseLLM):
                     parsed_stream_response_id = response_id_stream
 
                 if hasattr(chunk, "usage") and chunk.usage:
+                    # A content chunk may carry usage too: keep its delta.
                     usage_data = self._extract_openai_token_usage(chunk)
-                    continue
 
                 if not chunk.choices:
                     continue
@@ -2895,8 +3172,8 @@ class OpenAICompletion(BaseLLM):
                 stream_response_id = response_id_stream
 
             if hasattr(chunk, "usage") and chunk.usage:
+                # A content chunk may carry usage too: keep its delta.
                 usage_data = self._extract_openai_token_usage(chunk)
-                continue
 
             if not chunk.choices:
                 continue
@@ -2974,7 +3251,7 @@ class OpenAICompletion(BaseLLM):
     def supports_stop_words(self) -> bool:
         """Check if the model supports stop words."""
         model_lower = self.model.lower() if self.model else ""
-        if "gpt-5" in model_lower:
+        if re.search(r"gpt-[5-9](?!\d)", model_lower):
             return False
         return not self.is_o1_model
 
@@ -2987,7 +3264,10 @@ class OpenAICompletion(BaseLLM):
         )
 
         return resolve_context_window_size(
-            self.model, OPENAI_CONTEXT_WINDOWS, default=DEFAULT_CONTEXT_WINDOW_SIZE
+            self.model,
+            OPENAI_CONTEXT_WINDOWS,
+            default=DEFAULT_CONTEXT_WINDOW_SIZE,
+            configured=self.context_window_size,
         )
 
     def _effective_max_tokens(self) -> int | float | None:
@@ -3061,7 +3341,8 @@ class OpenAICompletion(BaseLLM):
     def supports_multimodal(self) -> bool:
         """Check if the model supports multimodal inputs.
 
-        OpenAI vision-enabled models include GPT-4o, GPT-4.1, GPT-5, and o-series.
+        OpenAI vision-enabled models include GPT-4o, GPT-4.1, GPT-5, GPT-6, and
+        o-series.
 
         Returns:
             True if the model supports images.
@@ -3072,6 +3353,7 @@ class OpenAICompletion(BaseLLM):
             "gpt-4-turbo",
             "gpt-4-vision",
             "gpt-5",
+            "gpt-6",
             "o1",
             "o3",
             "o4",
