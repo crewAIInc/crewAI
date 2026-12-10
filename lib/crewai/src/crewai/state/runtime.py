@@ -225,6 +225,7 @@ class RuntimeState(RootModel):  # type: ignore[type-arg]
     _parent_id: str | None = PrivateAttr(default=None)
     _branch: str = PrivateAttr(default="main")
     _write_lock: threading.RLock = PrivateAttr(default_factory=threading.RLock)
+    _source_entity_index: int | None = PrivateAttr(default=None)
 
     @property
     def write_lock(self) -> threading.RLock:
@@ -239,6 +240,20 @@ class RuntimeState(RootModel):  # type: ignore[type-arg]
     def event_record(self) -> EventRecord:
         """The execution event record."""
         return self._event_record
+
+    def _entity_to_restore(self, entity_type: type[Any]) -> Any:
+        """Return the entity of ``entity_type`` a restore should resume.
+
+        That is the entity that wrote the checkpoint when it is of that type,
+        otherwise the first one. Inside a Flow every crew and agent shares
+        one state, so the first is often one that has already finished.
+        """
+        index = self._source_entity_index
+        if index is not None and 0 <= index < len(self.root):
+            entity = self.root[index]
+            if isinstance(entity, entity_type):
+                return entity
+        return next((e for e in self.root if isinstance(e, entity_type)), None)
 
     @model_serializer(mode="plain")
     def _serialize(self) -> dict[str, Any]:
@@ -263,6 +278,7 @@ class RuntimeState(RootModel):  # type: ignore[type-arg]
                 state._event_record = EventRecord.model_validate(record_data)
             state._parent_id = data.get("parent_id")
             state._branch = data.get("branch", "main")
+            state._source_entity_index = data.get("source_entity_index")
             return state
         return handler(data)
 

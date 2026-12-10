@@ -36,6 +36,8 @@ Checkpointing is event-driven. The runtime subscribes to events you select via `
 
 A checkpoint is written before the event's emitter moves on, so it holds the state as it was when the event fired. Writes for one run are serialized, so each checkpoint's parent is the one written just before it, even when tasks or flow methods run in parallel.
 
+Signal triggers such as `SIGTERM` write a checkpoint when the process receives that signal, whether or not telemetry is enabled. CrewAI installs its signal handlers when a checkpoint config is created or used on the main thread, the only thread Python allows it from. If your crews are built inside Flow methods, which run in worker threads, create a `CheckpointConfig` on the main thread at startup. On a signal it waits up to 10 seconds for the checkpoint to be written, then passes the signal on to the handler that was installed before. A signal does not come from a crew, flow, or agent, so the checkpoint uses the config of the most recently started one whose `on_events` includes that signal.
+
 ### Storage
 
 Two providers ship with CrewAI:
@@ -52,6 +54,10 @@ Auto-checkpoint writes (event-driven) are best-effort: a failed write is logged 
 ### Inheritance model
 
 `Crew`, `Flow`, and `Agent` all accept a `checkpoint` argument. Children inherit from their parent unless they set their own value or pass `False` to opt out. Enable checkpointing once on the crew and every agent participates, or selectively exclude one agent.
+
+### Crews and agents inside a Flow
+
+A Flow and every crew and agent it runs share one runtime state, so each checkpoint holds all of them. A checkpoint also records which crew, flow, or agent wrote it, and `Crew.from_checkpoint()`, `Agent.from_checkpoint()`, and `Flow.from_checkpoint()` restore that one. Restoring a checkpoint that the third crew of a flow wrote resumes the third crew, not the first one, which has already finished. A checkpoint that does not record its writer, such as one from an older CrewAI version or one written with `state.checkpoint()`, restores the first entity of the requested type.
 
 ### What a restore does not bring back
 
@@ -89,6 +95,10 @@ crew = Crew.from_checkpoint(
 crew.tasks[-1].callback = notifier.on_task_done
 result = crew.kickoff()
 ```
+
+A task's `output_pydantic`, `output_json`, and `response_model` are saved as the model's JSON schema and its import path. A restore uses your original class when the module that defines it is already imported, for example because the code that builds the crew ran first. CrewAI never imports a module named in a checkpoint. Otherwise the class is rebuilt from the schema: it accepts the same fields, but `isinstance(result.pydantic, MyModel)` is `False`. A class defined inside a function is always rebuilt. Import the model's module before restoring, or validate `result.pydantic.model_dump()` with your model.
+
+The structured output of a task that finished before the checkpoint is not saved: after a restore, that task's `TaskOutput.pydantic` is empty. Its `raw` text is kept, and tasks that run after the restore return structured output as usual.
 
 ## Tutorial: Resume a failing crew
 

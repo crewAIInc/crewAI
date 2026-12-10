@@ -26,10 +26,12 @@ from crewai.events.types.checkpoint_events import (
     CheckpointRestoreBaseEvent,
     CheckpointStartedEvent,
 )
+from crewai.events.types.system_events import SIGNAL_EVENT_TYPES
 from crewai.flow.flow import Flow
 from crewai.state.checkpoint_config import CheckpointConfig
 from crewai.state.runtime import RuntimeState, _prepare_entities
 from crewai.task import Task
+from crewai.telemetry.telemetry import Telemetry
 
 
 logger = logging.getLogger(__name__)
@@ -49,6 +51,7 @@ _WILDCARD_EXCLUDED_EVENTS: frozenset[str] = frozenset(
 def _ensure_handlers_registered() -> None:
     """Register checkpoint handlers on the event bus once, lazily."""
     global _handlers_registered
+    _ensure_signal_handlers()
     if _handlers_registered:
         return
     with _register_lock:
@@ -56,6 +59,17 @@ def _ensure_handlers_registered() -> None:
             return
         _register_all_handlers(crewai_event_bus)
         _handlers_registered = True
+
+
+def _ensure_signal_handlers() -> None:
+    """Install the handlers that emit signal events, even with telemetry off.
+
+    The "SIGTERM" and other signal triggers need those events. Python only
+    lets the main thread install signal handlers, so this is retried on
+    every call until one comes from the main thread.
+    """
+    if threading.current_thread() is threading.main_thread():
+        Telemetry().install_signal_handlers()
 
 
 def _resolve(value: CheckpointConfig | bool | None) -> CheckpointConfig | None | object:
@@ -116,10 +130,27 @@ def _find_checkpoint(source: Any) -> CheckpointConfig | None:
     return None
 
 
+def _owning_entity(source: Any) -> Any:
+    """Return the Flow, Crew or standalone Agent an event source belongs to."""
+    if isinstance(source, Task):
+        source = source.agent
+    if isinstance(source, BaseAgent) and isinstance(source.crew, Crew):
+        return source.crew
+    return source
+
+
 def _do_checkpoint(
-    state: RuntimeState, cfg: CheckpointConfig, event: BaseEvent | None = None
+    state: RuntimeState,
+    cfg: CheckpointConfig,
+    event: BaseEvent | None = None,
+    source: Any = None,
 ) -> None:
-    """Write a checkpoint and prune old ones if configured."""
+    """Write a checkpoint and prune old ones if configured.
+
+    The position in ``state.root`` of the entity ``source`` belongs to is
+    saved as ``source_entity_index``, so a restore picks the entity that
+    wrote the checkpoint rather than the first one of its type.
+    """
     provider_name: str = type(cfg.provider).__name__
     trigger: str | None = event.type if event is not None else None
     context: dict[str, Any] = {
@@ -150,6 +181,11 @@ def _do_checkpoint(
         payload = state.model_dump(mode="json")
         if event is not None:
             payload["trigger"] = event.type
+        owner = _owning_entity(source)
+        for index, entity in enumerate(state.root):
+            if entity is owner:
+                payload["source_entity_index"] = index
+                break
         data = json.dumps(payload)
         location = cfg.provider.checkpoint(
             data,
@@ -278,6 +314,24 @@ def _should_checkpoint(
     return None
 
 
+def _signal_checkpoint(
+    state: RuntimeState | None, event: BaseEvent
+) -> tuple[Any, CheckpointConfig] | None:
+    """Find the running entity whose config checkpoints on a signal event.
+
+    Signal events come from the process signal handler, not from an entity,
+    so the config is looked up on the entities in the runtime state, most
+    recently started first.
+    """
+    if state is None:
+        return None
+    for entity in reversed(state.root):
+        cfg = _should_checkpoint(entity, event)
+        if cfg is not None:
+            return entity, cfg
+    return None
+
+
 def _on_any_event(source: Any, event: BaseEvent, state: Any) -> None:
     """Sync handler registered on every event class."""
     if is_replaying():
@@ -290,11 +344,15 @@ def _on_any_event(source: Any, event: BaseEvent, state: Any) -> None:
     if not isinstance(state, RuntimeState):
         return
     cfg = _should_checkpoint(source, event, state)
+    if cfg is None and isinstance(event, SIGNAL_EVENT_TYPES):
+        found = _signal_checkpoint(state, event)
+        if found is not None:
+            source, cfg = found
     if cfg is None:
         return
     try:
         with state.write_lock:
-            _do_checkpoint(state, cfg, event)
+            _do_checkpoint(state, cfg, event, source)
     except Exception:
         logger.warning("Auto-checkpoint failed for event %s", event.type, exc_info=True)
 

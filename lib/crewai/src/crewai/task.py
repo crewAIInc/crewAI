@@ -12,6 +12,7 @@ import json
 import logging
 from pathlib import Path, PureWindowsPath
 import re
+import sys
 import threading
 from typing import (
     Annotated,
@@ -107,19 +108,61 @@ from crewai.utilities.input_files import describe_input_files, split_files_for_l
 from crewai.utilities.string_utils import interpolate_only
 
 
+_MODEL_CLASS_KEY = "x-crewai-class"
+
+
 def _serialize_model_class(v: type[BaseModel] | None) -> dict[str, Any] | None:
-    """Serialize a Pydantic model class reference to its JSON schema."""
-    return v.model_json_schema() if v else None
+    """Serialize a Pydantic model class reference to its JSON schema.
+
+    The schema also names the class as ``module:qualname``, so a restore can
+    return the class itself rather than a look-alike built from the schema.
+    """
+    if not v:
+        return None
+    schema = v.model_json_schema()
+    schema[_MODEL_CLASS_KEY] = f"{v.__module__}:{v.__qualname__}"
+    return schema
+
+
+def _loaded_model_class(path: Any) -> type[BaseModel] | None:
+    """Return the model class a ``module:qualname`` names, if already loaded.
+
+    Nothing is imported, and names are read from each ``__dict__`` rather
+    than looked up with ``getattr()``, so a module's ``__getattr__`` hook
+    never runs and checkpoint data cannot run module code. See
+    ``crewai.events.types.task_events._resolve_exception_class``.
+    """
+    if not isinstance(path, str):
+        return None
+    module_name, _, qualname = path.partition(":")
+    resolved: Any = sys.modules.get(module_name)
+    for attribute in qualname.split("."):
+        namespace = getattr(resolved, "__dict__", None)
+        if namespace is None:
+            return None
+        resolved = namespace.get(attribute)
+    if isinstance(resolved, type) and issubclass(resolved, BaseModel):
+        return resolved
+    return None
 
 
 def _deserialize_model_class(v: Any) -> type[BaseModel] | None:
-    """Hydrate a model class reference from checkpoint data."""
+    """Hydrate a model class reference from checkpoint data.
+
+    Returns the original class when its module is loaded. Otherwise the class
+    is rebuilt from the JSON schema: it validates the same data, but is not
+    the original class, so ``isinstance`` checks against it fail.
+    """
     if v is None or isinstance(v, type):
         return v
     if isinstance(v, dict):
+        original = _loaded_model_class(v.get(_MODEL_CLASS_KEY))
+        if original is not None:
+            return original
         from crewai.utilities.pydantic_schema_utils import create_model_from_schema
 
-        return create_model_from_schema(v)
+        schema = {k: val for k, val in v.items() if k != _MODEL_CLASS_KEY}
+        return create_model_from_schema(schema)
     return None
 
 
