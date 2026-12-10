@@ -22,9 +22,6 @@ test here only guards that the single remaining report stays paired.
 
 from contextlib import contextmanager
 
-import litellm
-import pytest
-
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.event_context import pop_event_scope, push_event_scope
 from crewai.events.types.llm_events import (
@@ -37,6 +34,8 @@ from crewai.llm import LLM
 from crewai.utilities.exceptions.context_window_exceeding_exception import (
     LLMContextLengthExceededError,
 )
+import litellm
+import pytest
 
 
 def make_llm(**kwargs) -> LLM:
@@ -159,9 +158,7 @@ def test_stop_retry_keeps_single_started_scope(monkeypatch):
     def flaky(params, **kwargs):
         attempts.append(params)
         if len(attempts) == 1:
-            raise Exception(
-                "'stop' is an Unsupported parameter for this model"
-            )
+            raise Exception("'stop' is an Unsupported parameter for this model")
         llm._emit_call_completed_event(
             response="ok",
             call_type=LLMCallType.LLM_CALL,
