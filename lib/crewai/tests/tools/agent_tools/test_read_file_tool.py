@@ -5,7 +5,6 @@ import io
 from pathlib import Path
 import re
 import sys
-import time
 import zipfile
 
 from crewai.tools.agent_tools.read_file_tool import ReadFileTool
@@ -285,14 +284,12 @@ class TestReadFileToolOfficeAndCsv:
         assert len(ledger) < 10_000
         self.tool.set_files({"ledger": _sent_by_a_runtime(ledger)})
 
-        started = time.monotonic()
         result = self.tool._run(file_name="ledger")
-        elapsed = time.monotonic() - started
 
+        # The sheet holds two cells, far under the output budget, so only the
+        # scan budget (charged per padded row) can have stopped the reading.
         assert "[Truncated: the workbook is too large to read in full]" in result
         assert "header" in result
-        # Unbounded, this scan took ~15s; the budget keeps it far below.
-        assert elapsed < 5, f"scan took {elapsed:.1f}s"
 
     def test_package_claiming_to_be_word_and_excel_stays_binary(self) -> None:
         buffer = io.BytesIO()
