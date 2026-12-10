@@ -1183,6 +1183,18 @@ class _OrderFlow(Flow):
         self.state["charged"] = quote.amount
 
 
+class _UnannotatedOrderFlow(Flow):
+    @start()
+    def price(self):  # type: ignore[no-untyped-def]
+        return _Quote(amount=42)
+
+    @listen(price)
+    def charge(self, quote: Any) -> None:
+        if _PENDING_FAILURES:
+            raise RuntimeError(_PENDING_FAILURES.pop())
+        self.state["charged"] = quote.amount
+
+
 class _QuoteReviewFlow(Flow):
     @start()
     @human_feedback(message="Approve?", provider=_ApproveProvider())
@@ -1343,6 +1355,58 @@ methods:
 
         assert _PROBE_CALLS == []
         assert restored.method_outputs == [{"amount": 42}]
+
+    def test_unannotated_listener_receives_pydantic_output_after_restore(
+        self, tmp_path: Path
+    ) -> None:
+        latest = _checkpoint_after_listener_failure(_UnannotatedOrderFlow, tmp_path)
+
+        restored = _UnannotatedOrderFlow.from_checkpoint(
+            CheckpointConfig(restore_from=latest)
+        )
+        restored.kickoff()
+
+        assert restored.state["charged"] == 42
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "crewai_tests_not_a_loaded_module:Quote",
+            "builtins:dict",
+            "pydantic.main:BaseModel",
+            f"{__name__}:_NoSchema",
+        ],
+    )
+    def test_unannotated_restore_only_builds_loaded_models(self, path: str) -> None:
+        entry = {"method": "m", "output": {"amount": 1}, "output_type": path}
+
+        rebuilt = rebuild_output_types(entry, [], resolve_loaded=True)
+
+        assert rebuilt == {"method": "m", "output": {"amount": 1}}
+
+    def test_feedback_output_that_cannot_be_set_keeps_the_result(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        feedback = HumanFeedbackResult(
+            output=_Quote(amount=1), feedback="ok", method_name="ask"
+        )
+        recorded = record_output_types({"method": "ask", "output": feedback})
+        entry = json.loads(TypeAdapter(Any).dump_json(recorded))
+
+        def frozen(*_args: Any, **_kwargs: Any) -> Any:
+            raise dataclasses.FrozenInstanceError("output")
+
+        monkeypatch.setattr("crewai.state.method_outputs.dataclasses.replace", frozen)
+
+        rebuilt = rebuild_output_types(entry, [HumanFeedbackResult, _Quote])
+
+        assert rebuilt["output"].feedback == "ok"
+        assert rebuilt["output"].output == {"amount": 1}
+
+    def test_a_dataclass_class_output_records_no_type(self) -> None:
+        recorded = record_output_types({"method": "m", "output": _Report})
+
+        assert "output_type" not in recorded
 
     def test_restore_rebuilds_a_model_whose_validator_links_parents(self) -> None:
         entry = {

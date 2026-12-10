@@ -760,9 +760,12 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 name: _return_annotation(method)
                 for name, method in self._methods.items()
             }
+            unannotated = inspect.Signature.empty
             self._method_outputs = [
                 rebuild_output_types(
-                    entry, [HumanFeedbackResult, return_types.get(entry["method"])]
+                    entry,
+                    [HumanFeedbackResult, return_types.get(entry["method"])],
+                    resolve_loaded=return_types.get(entry["method"]) is unannotated,
                 )
                 if isinstance(entry, dict) and "method" in entry and "output" in entry
                 else {"method": "", "output": entry}

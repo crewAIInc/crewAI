@@ -2,13 +2,16 @@
 
 A checkpoint stores method outputs as JSON, so a Pydantic model or dataclass
 comes back as a ``dict``. Its type is recorded next to it on write, and on
-restore the ``dict`` is validated back into that type if the flow declares it.
+restore the ``dict`` is validated back into that type if the flow declares it,
+or, for a method without a return annotation, if its module is already loaded.
+Lists and dicts of models are not recorded and restore as JSON.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import logging
+import sys
 from typing import Any, get_args, get_origin
 
 from pydantic import BaseModel, TypeAdapter
@@ -44,7 +47,25 @@ def _add_allowed_types(annotation: Any, allowed: dict[str, Any]) -> None:
 
 
 def _is_structured(value: Any) -> bool:
-    return isinstance(value, BaseModel) or dataclasses.is_dataclass(value)
+    return isinstance(value, BaseModel) or (
+        dataclasses.is_dataclass(value) and not isinstance(value, type)
+    )
+
+
+def _loaded_type(path: str) -> type | None:
+    """Return the model or dataclass at ``path`` if its module is already loaded.
+
+    Nothing is imported, so a checkpoint cannot make a module load.
+    """
+    module_name, _, qualname = path.partition(":")
+    found: Any = sys.modules.get(module_name)
+    for part in qualname.split("."):
+        found = getattr(found, part, None)
+    if not isinstance(found, type) or found is BaseModel:
+        return None
+    if issubclass(found, BaseModel) or dataclasses.is_dataclass(found):
+        return found
+    return None
 
 
 def _holds_bare_model(value: Any) -> bool:
@@ -98,17 +119,22 @@ def record_output_types(entry: Any) -> Any:
     return recorded
 
 
-def rebuild_output_types(entry: dict[str, Any], declared: list[Any]) -> dict[str, Any]:
+def rebuild_output_types(
+    entry: dict[str, Any], declared: list[Any], *, resolve_loaded: bool = False
+) -> dict[str, Any]:
     """Return a copy of a restored entry with its recorded types rebuilt.
 
-    A recorded type is rebuilt only if it appears in ``declared``, such as
-    ``Quote`` in ``Quote | None`` or ``Box`` in ``Box[Quote]``, so a checkpoint
-    cannot choose a type the flow does not declare. Any other value, or one
-    that no longer validates, is kept as its JSON value.
+    A recorded type is rebuilt if it appears in ``declared``, such as
+    ``Quote`` in ``Quote | None`` or ``Box`` in ``Box[Quote]``. For a method
+    without a return annotation, ``resolve_loaded`` also allows a recorded
+    Pydantic model or dataclass whose module is already loaded. Any other
+    value, or one that no longer validates, is kept as its JSON value.
 
     Args:
         entry: A method output entry read from a checkpoint.
         declared: The types and return annotations allowed for this entry.
+        resolve_loaded: Whether to look up undeclared recorded types among
+            already-loaded modules.
 
     Returns:
         The entry without its type paths, with each allowed value rebuilt.
@@ -125,16 +151,30 @@ def rebuild_output_types(entry: dict[str, Any], declared: list[Any]) -> dict[str
         if type_key not in rebuilt:
             continue
         path = rebuilt.pop(type_key)
-        value = _rebuild(rebuilt[key], path, allowed)
+        value = _rebuild(rebuilt[key], path, allowed, resolve_loaded)
         if feedback_output_path is not None and isinstance(value, HumanFeedbackResult):
-            value.output = _rebuild(value.output, feedback_output_path, allowed)
+            output = _rebuild(
+                value.output, feedback_output_path, allowed, resolve_loaded
+            )
+            try:
+                value = dataclasses.replace(value, output=output)
+            except Exception:
+                logger.warning(
+                    "Could not rebuild the human feedback output as %r; keeping JSON.",
+                    feedback_output_path,
+                    exc_info=True,
+                )
         rebuilt[key] = value
     return rebuilt
 
 
-def _rebuild(value: Any, path: str, allowed: dict[str, Any]) -> Any:
+def _rebuild(
+    value: Any, path: str, allowed: dict[str, Any], resolve_loaded: bool
+) -> Any:
     """Return ``value`` validated into the allowed type at ``path``, or unchanged."""
     cls = allowed.get(path)
+    if cls is None and resolve_loaded:
+        cls = _loaded_type(path)
     if cls is None:
         logger.warning(
             "Method output type %r is not a return type the flow declares; "
