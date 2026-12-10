@@ -1103,6 +1103,42 @@ In this section, you'll find detailed examples that help you select, configure, 
     ```
   </Accordion>
 
+  <Accordion title="Vercel AI Gateway">
+    Set the following environment variable in your `.env` file:
+    ```toml Code
+    VERCEL_AI_GATEWAY_API_KEY=<your-api-key>
+    ```
+
+    Example usage in your CrewAI project (using LiteLLM's native `vercel_ai_gateway/` prefix):
+    ```python Code
+    import os
+    from crewai import LLM
+
+    llm = LLM(
+        model="vercel_ai_gateway/anthropic/claude-sonnet-4.5",
+        api_key=os.environ["VERCEL_AI_GATEWAY_API_KEY"],
+    )
+    ```
+
+    Or via OpenAI-compatible Chat Completions without LiteLLM:
+    ```python Code
+    llm = LLM(
+        model="openai/anthropic/claude-sonnet-4.5",
+        base_url="https://ai-gateway.vercel.sh/v1",
+        api_key=os.environ["AI_GATEWAY_API_KEY"],
+    )
+    ```
+
+    <Info>
+      Access 100+ models from OpenAI, Anthropic, Google, DeepSeek, Z.ai, Moonshot, and more through a single endpoint with zero markup, automatic fallbacks, and spend tracking. See the [Vercel AI Gateway docs](https://vercel.com/docs/ai-gateway).
+    </Info>
+
+    **Note:** Using the `vercel_ai_gateway/` prefix uses LiteLLM. Add it as a dependency to your project:
+    ```bash
+    uv add 'crewai[litellm]'
+    ```
+  </Accordion>
+
   <Accordion title="Open Router">
     Set the following environment variables in your `.env` file:
     ```toml Code
