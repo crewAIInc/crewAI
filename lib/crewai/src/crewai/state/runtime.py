@@ -352,31 +352,39 @@ class RuntimeState(RootModel):  # type: ignore[type-arg]
         Returns:
             A location identifier for the saved checkpoint.
         """
-        provider_name, parent_id_snapshot, branch_snapshot, start = (
-            self._begin_checkpoint(location)
-        )
-        try:
-            _prepare_entities(self.root)
-            result = self._provider.checkpoint(
-                self.model_dump_json(),
-                location,
-                parent_id=parent_id_snapshot,
-                branch=branch_snapshot,
+        # Under the same lock as automatic checkpoints, so a manual write
+        # never reads the parent id another write is about to replace.
+        with self._write_lock:
+            provider_name, parent_id_snapshot, branch_snapshot, start = (
+                self._begin_checkpoint(location)
             )
-            self._chain_lineage(self._provider, result)
-        except Exception as exc:
-            self._emit_checkpoint_failed(
-                location, provider_name, branch_snapshot, parent_id_snapshot, exc
-            )
-            raise
+            try:
+                _prepare_entities(self.root)
+                result = self._provider.checkpoint(
+                    self.model_dump_json(),
+                    location,
+                    parent_id=parent_id_snapshot,
+                    branch=branch_snapshot,
+                )
+                self._chain_lineage(self._provider, result)
+            except Exception as exc:
+                self._emit_checkpoint_failed(
+                    location, provider_name, branch_snapshot, parent_id_snapshot, exc
+                )
+                raise
 
-        self._emit_checkpoint_completed(
-            result, provider_name, branch_snapshot, parent_id_snapshot, start
-        )
-        return result
+            self._emit_checkpoint_completed(
+                result, provider_name, branch_snapshot, parent_id_snapshot, start
+            )
+            return result
 
     async def acheckpoint(self, location: str) -> str:
         """Async version of :meth:`checkpoint`.
+
+        The write runs synchronously under the run's write lock, as automatic
+        checkpoints do. Awaiting while holding it would let an automatic
+        checkpoint on the same event loop thread re-enter the lock and fork
+        the lineage.
 
         Args:
             location: Storage destination. For JsonProvider this is a directory
@@ -385,28 +393,7 @@ class RuntimeState(RootModel):  # type: ignore[type-arg]
         Returns:
             A location identifier for the saved checkpoint.
         """
-        provider_name, parent_id_snapshot, branch_snapshot, start = (
-            self._begin_checkpoint(location)
-        )
-        try:
-            _prepare_entities(self.root)
-            result = await self._provider.acheckpoint(
-                self.model_dump_json(),
-                location,
-                parent_id=parent_id_snapshot,
-                branch=branch_snapshot,
-            )
-            self._chain_lineage(self._provider, result)
-        except Exception as exc:
-            self._emit_checkpoint_failed(
-                location, provider_name, branch_snapshot, parent_id_snapshot, exc
-            )
-            raise
-
-        self._emit_checkpoint_completed(
-            result, provider_name, branch_snapshot, parent_id_snapshot, start
-        )
-        return result
+        return self.checkpoint(location)
 
     def fork(self, branch: str | None = None) -> None:
         """Create a new execution branch and write an initial checkpoint.
@@ -437,7 +424,8 @@ class RuntimeState(RootModel):  # type: ignore[type-arg]
                 parent_checkpoint_id=parent_checkpoint_id,
             ),
         )
-        self._branch = new_branch
+        with self._write_lock:
+            self._branch = new_branch
         crewai_event_bus.emit(
             self,
             CheckpointForkCompletedEvent(
