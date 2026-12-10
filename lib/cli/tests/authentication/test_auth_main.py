@@ -1,14 +1,14 @@
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock, call, patch
 
-import pytest
-import httpx
 from crewai_cli.authentication.main import AuthenticationCommand
 from crewai_cli.constants import (
     CREWAI_ENTERPRISE_DEFAULT_OAUTH2_AUDIENCE,
     CREWAI_ENTERPRISE_DEFAULT_OAUTH2_CLIENT_ID,
     CREWAI_ENTERPRISE_DEFAULT_OAUTH2_DOMAIN,
 )
+import httpx
+import pytest
 
 
 class _FakeClock:
@@ -120,8 +120,12 @@ class TestAuthenticationCommand:
         self.auth_command._display_auth_instructions(device_code_data)
 
         expected_calls = [
-            call("1. Navigate to: ", "https://example.com/auth"),
-            call("2. Enter the following code: ", "123456"),
+            call(
+                "1. Open this page (your browser should open it for you):",
+                "https://example.com/auth",
+            ),
+            call("2. Check that it shows this code, already filled in:", "123456"),
+            call("The code expires in 10 minutes. Press Ctrl-C to cancel."),
         ]
         mock_console_print.assert_has_calls(expected_calls)
         mock_webbrowser.open.assert_called_once_with("https://example.com/auth")
@@ -180,14 +184,16 @@ class TestAuthenticationCommand:
             jwks_url=jwt_config["jwks_url"],
             issuer=jwt_config["issuer"],
             audience=jwt_config["audience"],
+            timeout=30,
         )
 
-        if has_expiration:
-            mock_save_tokens.assert_called_once_with(
-                "test_access_token", future_timestamp
-            )
-        else:
-            mock_save_tokens.assert_called_once_with("test_access_token", 0)
+        mock_save_tokens.assert_called_once_with(
+            "test_access_token",
+            future_timestamp if has_expiration else 0,
+            refresh_token=None,
+            token_url=f"https://{CREWAI_ENTERPRISE_DEFAULT_OAUTH2_DOMAIN}/oauth2/token",
+            keep_login_time=False,
+        )
 
     @patch("crewai_cli.tools.main.ToolCommand")
     @patch("crewai_cli.authentication.main.Settings")
@@ -270,7 +276,11 @@ class TestAuthenticationCommand:
             "https://example.com/device"
         )
         self.auth_command.oauth2_provider.get_audience.return_value = "test_audience"
-        self.auth_command.oauth2_provider.get_oauth_scopes.return_value = ["openid", "profile", "email"]
+        self.auth_command.oauth2_provider.get_oauth_scopes.return_value = [
+            "openid",
+            "profile",
+            "email",
+        ]
 
         result = self.auth_command._get_device_code()
 
@@ -386,7 +396,9 @@ class TestAuthenticationCommand:
         self, mock_plus_api, mock_get_auth_token, mock_pick, mock_settings
     ):
         response = MagicMock()
-        response.json.return_value = [{"name": "Engineering", "uuid": "org-engineering"}]
+        response.json.return_value = [
+            {"name": "Engineering", "uuid": "org-engineering"}
+        ]
         mock_plus_api.return_value.get_organizations.return_value = response
 
         self.auth_command._select_organization()
@@ -442,7 +454,9 @@ class TestAuthenticationCommand:
     def test_poll_for_token_waits_until_the_code_expires_then_exits(
         self, mock_console_print, mock_post, fake_clock
     ):
-        mock_post.return_value = _token_response(400, {"error": "authorization_pending"})
+        mock_post.return_value = _token_response(
+            400, {"error": "authorization_pending"}
+        )
 
         with pytest.raises(SystemExit) as exc_info:
             self.auth_command._poll_for_token(
@@ -462,7 +476,9 @@ class TestAuthenticationCommand:
     def test_poll_for_token_falls_back_to_ten_minutes_without_expires_in(
         self, mock_console_print, mock_post, fake_clock
     ):
-        mock_post.return_value = _token_response(400, {"error": "authorization_pending"})
+        mock_post.return_value = _token_response(
+            400, {"error": "authorization_pending"}
+        )
 
         with pytest.raises(SystemExit) as exc_info:
             self.auth_command._poll_for_token(
@@ -553,7 +569,9 @@ class TestAuthenticationCommand:
             self.auth_command._poll_for_token(device_code_data)
 
     @patch("crewai_core.auth.oauth2.httpx.post")
-    def test_poll_for_token_reports_a_rate_limit_without_an_oauth_error(self, mock_post):
+    def test_poll_for_token_reports_a_rate_limit_without_an_oauth_error(
+        self, mock_post
+    ):
         """A 429 whose body has no OAuth ``error`` is an HTTP failure, not a KeyError."""
         response = MagicMock()
         response.status_code = 429
