@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field, PrivateAttr
 
-from crewai.tools.base_tool import BaseTool
+from crewai.tools.base_tool import BaseTool, _never_cache_function
+from crewai.types.callback import SerializableCallable
 
 
 if TYPE_CHECKING:
@@ -35,6 +36,9 @@ class ReadFileTool(BaseTool):
     args_schema: type[BaseModel] = ReadFileToolSchema
 
     _files: dict[str, FileInput] | None = PrivateAttr(default=None)
+    # Never cached: a cached answer is keyed by the file's name, and another
+    # kickoff's file can have the same name (a runtime names them document_1).
+    cache_function: SerializableCallable = Field(default=_never_cache_function)
 
     def set_files(self, files: dict[str, FileInput] | None) -> None:
         """Set available input files.
