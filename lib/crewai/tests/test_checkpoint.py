@@ -1192,6 +1192,41 @@ class TestCheckpointConsistency:
         assert _should_checkpoint(wildcard, chunk) is None
         assert _should_checkpoint(named, chunk) is named.checkpoint
 
+    @pytest.mark.parametrize("use_async", [False, True], ids=["sync", "async"])
+    def test_manual_checkpoints_from_a_handler_join_the_same_lineage(
+        self, tmp_path: Path, use_async: bool
+    ) -> None:
+        # The documented pattern: an event handler writes its own checkpoint
+        # while automatic checkpoints are being written from another thread.
+        from crewai.events.event_bus import crewai_event_bus
+        from crewai.events.types.flow_events import MethodExecutionFinishedEvent
+
+        manual: list[str] = []
+        with crewai_event_bus.scoped_handlers():
+            if use_async:
+
+                @crewai_event_bus.on(MethodExecutionFinishedEvent)
+                async def _write(_: Any, __: Any) -> None:
+                    state = crewai_event_bus._runtime_state
+                    manual.append(await state.acheckpoint(str(tmp_path)))
+
+            else:
+
+                @crewai_event_bus.on(MethodExecutionFinishedEvent)
+                def _write(_: Any, __: Any) -> None:
+                    state = crewai_event_bus._runtime_state
+                    manual.append(state.checkpoint(str(tmp_path)))
+
+            flow = _CountingFlow(
+                checkpoint=CheckpointConfig(location=str(tmp_path), on_events=["*"])
+            )
+            flow.kickoff()
+            crewai_event_bus.flush()
+
+        assert len(manual) == 3
+        chain = _lineage_order(tmp_path)
+        assert len(chain) > len(manual)
+
 
 class TestJsonProviderAtomicWrite:
     def test_failed_write_leaves_no_checkpoint_file(self, tmp_path: Path) -> None:

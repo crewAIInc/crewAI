@@ -46,7 +46,7 @@ Two providers ship with CrewAI:
 Both prune oldest checkpoints when `max_checkpoints` is set.
 
 <Note>
-Auto-checkpoint writes (event-driven) are best-effort: a failed write is logged and the run continues. Manual `state.checkpoint()` and `state.acheckpoint()` calls re-raise on failure.
+Auto-checkpoint writes (event-driven) are best-effort: a failed write is logged and the run continues. Manual `state.checkpoint()` and `state.acheckpoint()` calls re-raise on failure. Manual writes take the same per-run lock as automatic ones, so a checkpoint written from an event handler joins the run's lineage instead of forking it. For the same reason, `acheckpoint()` writes synchronously.
 </Note>
 
 ### Inheritance model

@@ -46,7 +46,7 @@ Dois provedores acompanham o CrewAI:
 Ambos removem os checkpoints mais antigos quando `max_checkpoints` está definido.
 
 <Note>
-Gravações de checkpoint automáticas (acionadas por evento) são best-effort: uma falha é registrada em log e a execução continua. Chamadas manuais a `state.checkpoint()` e `state.acheckpoint()` relançam a exceção.
+Gravações de checkpoint automáticas (acionadas por evento) são best-effort: uma falha é registrada em log e a execução continua. Chamadas manuais a `state.checkpoint()` e `state.acheckpoint()` relançam a exceção. Gravações manuais usam o mesmo lock por execução das automáticas, então um checkpoint gravado a partir de um handler de evento entra na linhagem da execução em vez de bifurcá-la. Pelo mesmo motivo, `acheckpoint()` grava de forma síncrona.
 </Note>
 
 ### Modelo de herança
