@@ -20,7 +20,7 @@ from crewai.agent.core import Agent
 from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.crew import Crew
 from crewai.llms.base_llm import BaseLLM
-from crewai.flow.flow import _INITIAL_STATE_CLASS_MARKER, Flow, start
+from crewai.flow.flow import _INITIAL_STATE_CLASS_MARKER, Flow, listen, start
 from crewai.state.checkpoint_config import CheckpointConfig
 from crewai.state.checkpoint_listener import (
     _find_checkpoint,
@@ -1092,3 +1092,77 @@ class TestCallbacksAcrossRestore:
         )
         assert len(restored.kickoff().tasks_output) == 2
 
+
+class TestFlowResumedTwice:
+    """A resumed flow checkpoints itself, so a second resume continues the run."""
+
+    @pytest.fixture(autouse=True)
+    def _fresh_checkpointing(self, monkeypatch: pytest.MonkeyPatch) -> Any:
+        from crewai.context import apply_execution_context, capture_execution_context
+        from crewai.events.event_bus import crewai_event_bus
+
+        monkeypatch.setattr(
+            "crewai.state.checkpoint_listener._handlers_registered", False
+        )
+        crewai_event_bus.reset_runtime_state()
+        outer_context = capture_execution_context()
+        yield
+        # A restore applies the checkpoint's execution context, flow id
+        # included, and nothing puts the caller's context back.
+        apply_execution_context(outer_context)
+        crewai_event_bus.reset_runtime_state()
+
+    def test_second_resume_runs_only_the_method_that_failed(
+        self, tmp_path: Path
+    ) -> None:
+        from crewai.events.event_bus import crewai_event_bus
+
+        runs: list[str] = []
+        failures = {"charge": 1, "ship": 1}
+
+        class OrderFlow(Flow):
+            @start()
+            def reserve(self) -> None:
+                runs.append("reserve")
+                self.state["reserved"] = True
+
+            @listen(reserve)
+            def charge(self) -> None:
+                runs.append("charge")
+                if failures["charge"]:
+                    failures["charge"] -= 1
+                    raise RuntimeError("charge failed")
+
+            @listen(charge)
+            def ship(self) -> dict[str, Any]:
+                runs.append("ship")
+                if failures["ship"]:
+                    failures["ship"] -= 1
+                    raise RuntimeError("ship failed")
+                return {k: v for k, v in self.state.items() if k != "id"}
+
+        def config(run: str, restore_from: str | None = None) -> CheckpointConfig:
+            return CheckpointConfig(
+                location=str(tmp_path / run),
+                on_events=["method_execution_finished"],
+                restore_from=restore_from,
+            )
+
+        def checkpoint_of(run: str) -> str:
+            crewai_event_bus.flush()
+            saved = list((tmp_path / run).rglob("*.json"))
+            assert len(saved) == 1, saved
+            return str(saved[0])
+
+        with pytest.raises(RuntimeError, match="charge failed"):
+            OrderFlow(checkpoint=config("first")).kickoff(inputs={"order": 42})
+        with pytest.raises(RuntimeError, match="ship failed"):
+            OrderFlow().kickoff(
+                from_checkpoint=config("second", checkpoint_of("first"))
+            )
+        result = OrderFlow().kickoff(
+            from_checkpoint=config("third", checkpoint_of("second"))
+        )
+
+        assert runs == ["reserve", "charge", "charge", "ship", "ship"]
+        assert result == {"order": 42, "reserved": True}
