@@ -69,7 +69,7 @@ class ArxivPaperTool(BaseTool):
                         time.sleep(self.SLEEP_DURATION)
 
             results = [self._format_paper_result(p) for p in papers]
-            return "\n\n" + "-" * 80 + "\n\n".join(results)
+            return ("\n\n" + "-" * 80 + "\n\n").join(results)
 
         except Exception as e:
             logger.error(f"ArxivTool Error: {e!s}")
