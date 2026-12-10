@@ -312,6 +312,51 @@ def __init__(self, model: str, api_key: str, temperature: Optional[float] = None
 - Handle cases where content might be None
 - Add proper error handling for malformed responses
 
+
+### Runnable offline example
+
+Here is a complete `BaseLLM` that returns deterministic canned responses. You can run this end-to-end without any API key or network access — useful for verifying your extension wiring before connecting to a real provider.
+
+```python
+from crewai import BaseLLM
+
+class EchoLLM(BaseLLM):
+    """A deterministic LLM that echoes the last user message back."""
+
+    def __init__(self):
+        super().__init__(model="echo", api_key="offline", base_url="http://localhost")
+
+    def _make_api_call(self, messages, tools=None):
+        # No real API call — just grab the last user message
+        last_user = next(
+            (m["content"] for m in reversed(messages) if m["role"] == "user"),
+            "",
+        )
+        return {"choices": [{"message": {"content": f"echo: {last_user}"}}]}
+
+    def call(self, messages, tools=None, callbacks=None, available_functions=None):
+        response = self._make_api_call(messages, tools)
+        return response["choices"][0]["message"]["content"]
+
+    def supports_function_calling(self) -> bool:
+        return False
+```
+
+Try it:
+
+```python
+from crewai import Agent, Task, Crew
+
+echo = EchoLLM()
+
+agent = Agent(role="Tester", goal="Say hi", backstory="Test subject", llm=echo)
+task = Task(description="Say hi", expected_output="A greeting", agent=agent)
+crew = Crew(agents=[agent], tasks=[task])
+
+result = crew.kickoff()
+print(result)  # echo: Say hi
+```
+
 ## Testing Your Custom LLM
 
 ```python
