@@ -1,0 +1,124 @@
+---
+title: "TinyFish 도구"
+description: "TinyFish Search, Fetch, Agent, Browser로 웹을 검색하고, 페이지를 읽고, 웹사이트에서 작업을 수행합니다."
+icon: "fish"
+mode: "wide"
+---
+
+TinyFish 도구는 [TinyFish](https://www.tinyfish.ai)를 통해 CrewAI 에이전트가 웹을 다루는 네 가지 방법을 제공합니다:
+
+| 도구 | 용도 |
+| --- | --- |
+| `TinyFishSearchTool` | 웹 페이지, 뉴스, 연구 논문을 찾습니다. 순위가 매겨진 결과(제목, url, 스니펫)를 반환합니다 |
+| `TinyFishFetchTool` | 이미 알고 있는 URL을 최대 10개까지 읽습니다. JavaScript가 필요한 페이지도 markdown, HTML, JSON으로 가져옵니다 |
+| `TinyFishAgentTool` | 사이트에서 작업을 수행합니다. 웹 에이전트가 실제 브라우저로 클릭하고, 양식을 작성하고, 여러 단계의 흐름을 진행한 뒤 구조화된 결과를 반환합니다 |
+| `TinyFishBrowserTool` | TinyFish 원격 브라우저에서 페이지를 열고 렌더링된 텍스트나 HTML을 반환합니다 |
+
+## 설치
+
+```shell
+pip install 'crewai[tools]'
+```
+
+`TinyFishBrowserTool`은 Playwright도 필요합니다. 원격 브라우저에 연결하므로 로컬 브라우저를 내려받을 필요는 없습니다:
+
+```shell
+uv add playwright
+```
+
+## 환경 변수
+
+```bash
+export TINYFISH_API_KEY='your_tinyfish_api_key'
+```
+
+[TinyFish API 키 페이지](https://agent.tinyfish.ai/api-keys)에서 키를 만드세요. 모든 도구는 생성자에서 `api_key=`도 받습니다.
+
+## 사용 예시
+
+먼저 검색한 뒤 가장 좋은 출처를 읽는 리서처:
+
+```python
+from crewai import Agent, Crew, Task
+from crewai_tools import TinyFishFetchTool, TinyFishSearchTool
+
+researcher = Agent(
+    role="Research Analyst",
+    goal="Answer questions with current, sourced information from the web",
+    backstory="You search first, then read the most relevant pages before answering.",
+    tools=[TinyFishSearchTool(), TinyFishFetchTool()],
+)
+
+task = Task(
+    description="What changed in the EU AI Act timeline this year? Read at least two sources.",
+    expected_output="A short summary with the source URLs.",
+    agent=researcher,
+)
+
+print(Crew(agents=[researcher], tasks=[task]).kickoff())
+```
+
+상호작용이 필요한 사이트에서 작업하는 에이전트:
+
+```python
+from crewai import Agent, Crew, Task
+from crewai_tools import TinyFishAgentTool
+
+shopper = Agent(
+    role="Price Checker",
+    goal="Collect prices from retailer websites",
+    backstory="You hand each site to the TinyFish web agent with a precise goal.",
+    tools=[TinyFishAgentTool(browser_profile="stealth")],
+)
+
+task = Task(
+    description=(
+        "On https://scrapeme.live/shop, return the names and prices of the first "
+        "3 products as JSON."
+    ),
+    expected_output="A JSON list of products with name and price.",
+    agent=shopper,
+)
+
+print(Crew(agents=[shopper], tasks=[task]).kickoff())
+```
+
+## 도구 인자
+
+### TinyFishSearchTool
+
+에이전트가 전달하는 값:
+
+- `query` (str, 필수): 검색어.
+- `domain_type` (str, 선택): `"web"`(기본값), `"news"`, `"research_paper"`.
+- `location` (str, 선택): `"US"`, `"DE"` 같은 국가 코드.
+- `language` (str, 선택): `"en"`, `"de"` 같은 언어 코드.
+- `include_domains` / `exclude_domains` (list[str], 선택): 결과를 이 도메인으로 제한하거나 이 도메인을 제외합니다.
+- `recency_minutes` (int, 선택): 최근 N분 이내의 결과만 반환합니다. 날짜 필터와 함께 쓸 수 없습니다.
+- `after_date` / `before_date` (str, 선택): `YYYY-MM-DD` 형식의 날짜 범위.
+- `page` (int, 선택): `0`부터 시작하는 결과 페이지.
+
+### TinyFishFetchTool
+
+에이전트는 `urls`(최대 10개), `format`(`"markdown"`, `"html"`, `"json"`), `links`(bool)를 전달합니다. 읽지 못한 페이지는 `errors`에 담겨 반환됩니다. 생성자 옵션: `max_content_chars`(기본값 `20000`, `None`이면 페이지 전체를 유지).
+
+### TinyFishAgentTool
+
+에이전트는 `url`, `goal`, 선택적인 `output_schema`(JSON Schema)를 전달합니다. 실행에는 몇 초에서 몇 분이 걸리며, 도구는 결과가 나올 때까지 기다립니다. 생성자 옵션:
+
+- `browser_profile`: `"lite"` 또는 `"stealth"`(봇 차단이 있는 사이트용).
+- `proxy_country_code`: `"US"` 같은 해당 국가의 프록시를 통해 실행합니다.
+- `use_profile` / `profile_id`: 로그인되어 있는 사이트를 위해 TinyFish에 저장된 브라우저 프로필로 실행합니다.
+- `max_steps`: 이 단계 수를 넘기면 에이전트를 멈춥니다.
+- `timeout`: 실행을 기다리는 시간(초, 기본값 `900`).
+
+### TinyFishBrowserTool
+
+에이전트는 `url`을 전달합니다. 도구는 원격 브라우저 세션을 만들고, 페이지를 불러와 렌더링된 내용을 반환한 뒤 세션을 닫습니다. 생성자 옵션: `output`(`"text"` 또는 `"html"`), `proxy_country_code`, `navigation_timeout_ms`, `max_content_chars`.
+
+각 세션은 비어 있는 쿠키와 저장소로 시작합니다. 로그인이 필요한 사이트에는 `TinyFishAgentTool`을 `use_profile=True`로 사용하세요.
+
+## 참고 자료
+
+- [TinyFish 문서](https://docs.tinyfish.ai)
+- [TinyFish API 키](https://agent.tinyfish.ai/api-keys)
