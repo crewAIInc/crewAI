@@ -111,6 +111,14 @@ class TestProviderRegistry:
         assert config.base_url_env == "DEEPINFRA_BASE_URL"
         assert config.api_key_required is True
 
+    def test_groq_config(self):
+        """Test Groq provider configuration."""
+        config = OPENAI_COMPATIBLE_PROVIDERS["groq"]
+        assert config.base_url == "https://api.groq.com/openai/v1"
+        assert config.api_key_env == "GROQ_API_KEY"
+        assert config.base_url_env == "GROQ_BASE_URL"
+        assert config.api_key_required is True
+
 
 class TestNormalizeOllamaBaseUrl:
     """Tests for _normalize_ollama_base_url helper."""
@@ -455,6 +463,37 @@ class TestLLMIntegration:
             assert llm.provider == "deepinfra"
             assert llm.model == "deepseek-ai/DeepSeek-V4-Flash-0731"
 
+    def test_llm_creates_openai_compatible_for_groq(self):
+        """Test LLM factory creates OpenAICompatibleCompletion for Groq."""
+        with patch.dict(os.environ, {"GROQ_API_KEY": "test-key"}):
+            llm = LLM(model="groq/llama-3.1-70b-versatile")
+            assert isinstance(llm, OpenAICompatibleCompletion)
+            assert llm.provider == "groq"
+            assert llm.model == "llama-3.1-70b-versatile"
+            assert llm.base_url == "https://api.groq.com/openai/v1"
+
+    def test_llm_creates_openai_compatible_for_groq_with_base_url_override(self):
+        """GROQ_BASE_URL redirects Groq to a proxy or private endpoint."""
+        with patch.dict(
+            os.environ,
+            {
+                "GROQ_API_KEY": "test-key",
+                "GROQ_BASE_URL": "https://proxy.example.com/v1",
+            },
+        ):
+            llm = LLM(model="groq/llama-3.1-70b-versatile")
+            assert isinstance(llm, OpenAICompatibleCompletion)
+            assert llm.base_url == "https://proxy.example.com/v1"
+
+    def test_llm_creates_openai_compatible_for_groq_explicit_provider(self):
+        """Explicit provider="groq" routes natively without the model prefix."""
+        with patch.dict(os.environ, {"GROQ_API_KEY": "test-key"}):
+            llm = LLM(model="llama-3.1-70b-versatile", provider="groq")
+            assert isinstance(llm, OpenAICompatibleCompletion)
+            assert llm.provider == "groq"
+            assert llm.model == "llama-3.1-70b-versatile"
+            assert llm.base_url == "https://api.groq.com/openai/v1"
+
     @pytest.mark.parametrize(
         "model",
         [
@@ -548,6 +587,7 @@ KEYED_PROVIDERS = {
     "cerebras": "llama3.1-8b",
     "dashscope": "qwen-turbo",
     "deepinfra": "meta-llama/Meta-Llama-3.1-8B-Instruct",
+    "groq": "llama-3.1-70b-versatile",
 }
 
 WEATHER_TOOL = {
