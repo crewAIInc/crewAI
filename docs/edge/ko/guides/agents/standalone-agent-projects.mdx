@@ -279,6 +279,8 @@ GET /chat/<session_id>/stream/events
 Authorization: Bearer <deployment-token>
 ```
 
+토큰은 `Authorization` 헤더로 보내세요. URL은 로그에 남기 때문에, 스트림은 URL에 담긴 토큰(`?token=`)을 거부합니다.
+
 각 이벤트의 `data`는 `type`, `kickoff_id`, `session_id`, `timestamp`, `stream_id`, `data`를 가진 JSON 프레임입니다. 메시지에 `"stream": false`를 지정하지 않았다면 `token` 프레임이 작성되는 대로 답변을 전달합니다. 스트림은 `turn_completed`로 끝나며, `data.result`는 답변이고 에이전트에 [상태](#에이전트-상태)가 있으면 `data.state`에 담깁니다. 또는 `turn_failed`로 끝나며, `data.error` 또는 `data.reason`이 이유를 알려 줍니다. `?events=token,turn_completed`는 해당 프레임 유형만 보내고, `?last_event_id=<stream_id>`는 이미 받은 프레임 다음부터 이어서 읽습니다. 메시지를 보낸 직후에 연결하세요. 턴이 이미 끝났다면 이 경로는 `409`를 반환하며, 결과는 `GET /status/<kickoff_id>`에서 확인할 수 있습니다.
 
 AMP에서는 한 세션의 모든 턴이 트레이스에 같은 대화 id(`gen_ai.conversation.id`)를 담으므로, 한 대화의 턴이 함께 묶여 표시됩니다.
