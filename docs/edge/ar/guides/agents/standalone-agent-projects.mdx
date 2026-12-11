@@ -279,6 +279,8 @@ GET /chat/<session_id>/stream/events
 Authorization: Bearer <deployment-token>
 ```
 
+أرسل الرمز في ترويسة `Authorization`: يرفض البث الرمز الموجود في عنوان URL (`?token=`)، لأن عناوين URL تنتهي في السجلات.
+
 قيمة `data` في كل حدث إطار JSON يحتوي على `type` و`kickoff_id` و`session_id` و`timestamp` و`stream_id` و`data`. تحمل إطارات `token` الإجابة أثناء كتابتها، ما لم تضبط الرسالة `"stream": false`. ينتهي البث بإطار `turn_completed`، حيث `data.result` هي الإجابة و`data.state` هي [حالة](#حالة-الوكيل) الوكيل إن كانت له حالة، أو بإطار `turn_failed`، حيث يوضح `data.error` أو `data.reason` السبب. يرسل `?events=token,turn_completed` أنواع الإطارات هذه فقط، ويتابع `?last_event_id=<stream_id>` بعد إطار استلمته بالفعل. اتصل مباشرة بعد إرسال الرسالة: إذا كان الدور قد انتهى، يرد المسار بـ `409`، وتجد النتيجة في `GET /status/<kickoff_id>`.
 
 في AMP، يحمل كل دور في الجلسة معرّف المحادثة نفسه (`gen_ai.conversation.id`) في تتبّعه، فتُجمَّع أدوار المحادثة الواحدة معًا.

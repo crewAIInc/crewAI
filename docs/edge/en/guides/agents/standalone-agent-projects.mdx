@@ -279,6 +279,8 @@ GET /chat/<session_id>/stream/events
 Authorization: Bearer <deployment-token>
 ```
 
+Send the token in the `Authorization` header: the stream refuses one in the URL (`?token=`), since URLs end up in logs.
+
 Each event's `data` is a JSON frame with `type`, `kickoff_id`, `session_id`, `timestamp`, `stream_id` and `data`. `token` frames carry the answer as it is written, unless the message set `"stream": false`. The stream ends with `turn_completed`, whose `data.result` is the answer and `data.state` the agent's [state](#agent-state) when it has one, or with `turn_failed`, whose `data.error` or `data.reason` says why. `?events=token,turn_completed` sends only those frame types, and `?last_event_id=<stream_id>` picks up after a frame you already have. Connect right after sending the message: once the turn has ended, the route answers `409`, and `GET /status/<kickoff_id>` has the result.
 
 In AMP, every turn of a session carries the same conversation id (`gen_ai.conversation.id`) in its trace, so a conversation's turns are grouped together.
