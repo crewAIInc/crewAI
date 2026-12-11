@@ -88,7 +88,7 @@ class JsonSchemaInfo(TypedDict):
     """Inner structure for JSON schema metadata."""
 
     name: str
-    strict: Literal[True]
+    strict: bool
     schema: dict[str, Any]
 
 
@@ -218,6 +218,60 @@ def force_additional_properties_false(d: Any, _seen: set[int] | None = None) -> 
         for i in d:
             force_additional_properties_false(i, _seen)
     return d
+
+
+_SCHEMA_MAP_KEYS: Final[frozenset[str]] = frozenset(
+    {"$defs", "definitions", "patternProperties", "properties"}
+)
+"""Keys whose value maps names to subschemas rather than being a schema itself."""
+
+_SCHEMA_DATA_KEYS: Final[frozenset[str]] = frozenset(
+    {"const", "default", "enum", "examples"}
+)
+"""Keys whose value is literal data, so it is not read as a schema."""
+
+
+def allows_additional_properties(schema: Any, _seen: set[int] | None = None) -> bool:
+    """Check whether any object in a JSON schema accepts properties it does not list.
+
+    Pydantic emits ``dict`` and ``Mapping`` fields as an object whose
+    ``additionalProperties`` is the value schema (or ``true``). Strict mode on
+    OpenAI and Anthropic requires ``additionalProperties: false`` on every
+    object, so such a schema cannot be expressed in strict mode: closing the
+    object would leave ``{}`` as the only value the model can produce.
+    Callers use this to send the schema non-strict instead.
+
+    Args:
+        schema: A JSON schema, or any fragment of one.
+        _seen: Internal set of visited ``id()``s, used to guard cyclic schemas.
+
+    Returns:
+        True if an object anywhere in the schema allows additional properties.
+    """
+    if _seen is None:
+        _seen = set()
+    if isinstance(schema, dict):
+        if id(schema) in _seen:
+            return False
+        _seen.add(id(schema))
+        additional = schema.get("additionalProperties")
+        if additional is True or isinstance(additional, dict):
+            return True
+        for key, value in schema.items():
+            if key in _SCHEMA_DATA_KEYS:
+                continue
+            if key in _SCHEMA_MAP_KEYS and isinstance(value, dict):
+                if any(allows_additional_properties(v, _seen) for v in value.values()):
+                    return True
+            elif allows_additional_properties(value, _seen):
+                return True
+        return False
+    if isinstance(schema, list):
+        if id(schema) in _seen:
+            return False
+        _seen.add(id(schema))
+        return any(allows_additional_properties(item, _seen) for item in schema)
+    return False
 
 
 OPENAI_SUPPORTED_FORMATS: Final[
@@ -693,10 +747,25 @@ def generate_model_description(
 
     Returns:
         A ModelDescription with JSON schema representation of the model.
+        ``strict`` is False when the schema contains an object that allows
+        additional properties, such as a ``dict`` field, which strict mode
+        cannot express.
     """
     json_schema = model.model_json_schema(ref_template="#/$defs/{model}")
 
-    json_schema = force_additional_properties_false(json_schema)
+    # A dict/Mapping field is an object that accepts keys it does not list.
+    # Strict mode requires additionalProperties=false on every object, so such
+    # a schema cannot be strict: closing the field would leave {} as the only
+    # value the model can produce. Keep its value schema and mark the
+    # description non-strict instead.
+    strict = not allows_additional_properties(json_schema)
+    if strict:
+        json_schema = force_additional_properties_false(json_schema)
+    else:
+        logger.debug(
+            "Strict mode off for %s: its schema allows additional properties",
+            model.__name__,
+        )
     json_schema = strip_unsupported_formats(json_schema)
     json_schema = ensure_type_in_schemas(json_schema)
 
@@ -714,7 +783,7 @@ def generate_model_description(
         "type": "json_schema",
         "json_schema": {
             "name": model.__name__,
-            "strict": True,
+            "strict": strict,
             "schema": json_schema,
         },
     }
