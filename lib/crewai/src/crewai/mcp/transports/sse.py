@@ -2,6 +2,7 @@
 
 from typing import Any
 
+import httpx
 from typing_extensions import Self
 
 from crewai.mcp.transports.base import BaseTransport, TransportType
@@ -28,6 +29,7 @@ class SSETransport(BaseTransport):
         self,
         url: str,
         headers: dict[str, str] | None = None,
+        auth: httpx.Auth | None = None,
         **kwargs: Any,
     ) -> None:
         """Initialize SSE transport.
@@ -35,11 +37,13 @@ class SSETransport(BaseTransport):
         Args:
             url: Server URL (e.g., "https://api.example.com/mcp/sse").
             headers: Optional HTTP headers.
+            auth: Optional httpx.Auth run on every HTTP request to the server.
             **kwargs: Additional transport options.
         """
         super().__init__(**kwargs)
         self.url = url
         self.headers = headers or {}
+        self.auth = auth
         self._transport_context: Any = None
 
     @property
@@ -66,6 +70,7 @@ class SSETransport(BaseTransport):
             self._transport_context = sse_client(
                 self.url,
                 headers=self.headers if self.headers else None,
+                auth=self.auth,
             )
 
             read, write = await self._transport_context.__aenter__()
