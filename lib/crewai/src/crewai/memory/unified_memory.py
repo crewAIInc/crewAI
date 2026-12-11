@@ -55,8 +55,23 @@ def _default_embedder() -> OpenAIEmbeddingFunction:
     return build_embedder(spec)
 
 
+def _copy_param_containers(value: Any) -> Any:
+    """Copy nested dicts and lists. Leave every other object in place."""
+    if isinstance(value, dict):
+        return {key: _copy_param_containers(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_copy_param_containers(item) for item in value]
+    return value
+
+
 def _non_streaming_analysis_llm(llm: Any) -> Any:
-    """Return an isolated non-streaming LLM for internal memory analysis."""
+    """Return an isolated non-streaming LLM for internal memory analysis.
+
+    A shallow copy shares ``additional_params`` and ``_token_usage``. Copy the
+    containers analysis mutates, and leave a live client or lock in place.
+    The counters start at zero so analysis calls do not add to the caller's
+    totals. A non-LLM value is returned unchanged.
+    """
     if not isinstance(llm, BaseLLM):
         return llm
 
@@ -67,6 +82,13 @@ def _non_streaming_analysis_llm(llm: Any) -> Any:
             analysis_llm = llm.model_copy(deep=False)
         except Exception:
             return llm
+
+    params = getattr(analysis_llm, "additional_params", None)
+    if isinstance(params, (dict, list)):
+        analysis_llm.additional_params = _copy_param_containers(params)
+    usage = getattr(analysis_llm, "_token_usage", None)
+    if isinstance(usage, dict):
+        analysis_llm._token_usage = dict.fromkeys(usage, 0)
 
     with suppress(Exception):
         analysis_llm.stream = False
