@@ -67,3 +67,32 @@ def test_plain_absolute_path_outside_cwd_is_allowed(
     outside.write_text("ok")
 
     assert FilePath(path=outside).filename == "outside.txt"
+
+
+@pytest.mark.parametrize("name", ["report..v2.txt", "notes...txt", "v1..v2/report.txt"])
+def test_dots_inside_a_filename_are_allowed(project: Path, name: str) -> None:
+    (project / name).parent.mkdir(exist_ok=True)
+    (project / name).write_text("ok")
+
+    assert FilePath(path=Path(name)).filename == Path(name).name
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../outside.txt",
+        "sub/../ok.txt",
+        ".../ok.txt",
+        "sub/.. /ok.txt",
+        "..\\outside.txt",
+        "C:..\\ok.txt",
+        "\\\\server\\..\\ok.txt",
+        "sub/..::$DATA",
+    ],
+)
+def test_parent_segments_are_rejected(project: Path, path: str) -> None:
+    (project / "sub").mkdir()
+    (project / "ok.txt").write_text("ok")
+
+    with pytest.raises(ValueError, match="Path traversal not allowed"):
+        FilePath(path=Path(path))

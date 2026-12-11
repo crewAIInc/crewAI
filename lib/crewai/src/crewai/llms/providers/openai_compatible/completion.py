@@ -285,3 +285,31 @@ class OpenAICompatibleCompletion(OpenAICompletion):
             Whether the model supports function calling.
         """
         return super().supports_function_calling()
+
+    def get_context_window_size(self) -> int:
+        """Get the context window size for the model.
+
+        The catalog lists these providers' models under provider-qualified
+        ids such as ``deepinfra/meta-llama/Llama-3.3-70B-Instruct``. When that
+        exact entry exists it is used; otherwise the OpenAI lookup applies, so
+        models the catalog does not list under this provider (for example
+        self-hosted vLLM or Ollama models) keep their current window.
+
+        Returns:
+            The usable context window size in tokens.
+        """
+        from crewai.llms.context_window import (
+            DEFAULT_CONTEXT_WINDOW_SIZE,
+            LLM_CONTEXT_WINDOW_SIZES,
+            resolve_context_window_size,
+        )
+
+        provider_model = f"{self.provider}/{self.model}"
+        if provider_model not in LLM_CONTEXT_WINDOW_SIZES:
+            return super().get_context_window_size()
+        return resolve_context_window_size(
+            provider_model,
+            LLM_CONTEXT_WINDOW_SIZES,
+            default=DEFAULT_CONTEXT_WINDOW_SIZE,
+            configured=self.context_window_size,
+        )
