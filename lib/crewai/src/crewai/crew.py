@@ -2243,7 +2243,13 @@ class Crew(FlowTrackable, BaseModel):
 
         cloned_agents = [agent.copy() for agent in self.agents]
         manager_agent = self.manager_agent.copy() if self.manager_agent else None
-        manager_llm = shallow_copy(self.manager_llm) if self.manager_llm else None
+        manager_llm = (
+            self.manager_llm.isolated_copy()
+            if isinstance(self.manager_llm, BaseLLM)
+            else shallow_copy(self.manager_llm)
+            if self.manager_llm
+            else None
+        )
 
         task_mapping: dict[str, Any] = {}
 
