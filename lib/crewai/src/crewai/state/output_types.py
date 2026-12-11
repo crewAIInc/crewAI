@@ -9,9 +9,14 @@ from __future__ import annotations
 
 import dataclasses
 from enum import Enum
+import logging
+import sys
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
+
+
+logger = logging.getLogger(__name__)
 
 
 # What ``with_output_types`` writes for each kind of method output ('entry' is
@@ -82,6 +87,18 @@ def describe_output_type(value: Any) -> dict[str, str] | None:
     return {"kind": kind, "ref": f"{cls.__module__}:{cls.__qualname__}"}
 
 
+def as_entry(value: Any) -> dict[str, Any]:
+    """Return ``value`` as a ``{"method", "output"}`` entry.
+
+    A bare value, as older checkpoints and hand-built lists hold, becomes the
+    output of an unnamed method. This is the one place that decides the shape,
+    for both writing a checkpoint and restoring one.
+    """
+    if isinstance(value, dict) and "method" in value and "output" in value:
+        return value
+    return {"method": "", "output": value}
+
+
 def with_output_types(outputs: list[Any]) -> list[Any]:
     """Return copies of method output entries that carry an ``output_type``.
 
@@ -99,16 +116,83 @@ def with_output_types(outputs: list[Any]) -> list[Any]:
     checkpoint.
     """
     described: list[Any] = []
-    for entry in outputs:
-        is_entry = isinstance(entry, dict) and "method" in entry and "output" in entry
-        output = entry["output"] if is_entry else entry
-        output_type = describe_output_type(output)
-        if output_type is None:
-            described.append(entry)
-        elif is_entry:
-            described.append({**entry, OUTPUT_TYPE_KEY: output_type})
-        else:
-            described.append(
-                {"method": "", "output": entry, OUTPUT_TYPE_KEY: output_type}
-            )
+    for raw in outputs:
+        entry = as_entry(raw)
+        output_type = describe_output_type(entry["output"])
+        described.append(
+            raw if output_type is None else {**entry, OUTPUT_TYPE_KEY: output_type}
+        )
     return described
+
+
+def _resolve(ref: str) -> Any:
+    """Find the class named by ``module:Qualname`` among the loaded modules.
+
+    A checkpoint is data, so it must not decide what gets imported: a module
+    that is not already in ``sys.modules`` is not loaded here.
+    """
+    module_name, _, qualname = ref.partition(":")
+    obj: Any = sys.modules.get(module_name)
+    for part in qualname.split("."):
+        if obj is None:
+            break
+        obj = getattr(obj, part, None)
+    if not isinstance(obj, type):
+        raise LookupError(f"{ref} is not loaded")
+    return obj
+
+
+def _rebuild(value: Any, output_type: dict[str, Any]) -> Any:
+    cls = _resolve(output_type["ref"])
+    kind = output_type["kind"]
+    if kind == KIND_PYDANTIC and issubclass(cls, BaseModel):
+        return cls.model_validate(value)
+    if kind == KIND_DATACLASS and dataclasses.is_dataclass(cls):
+        return TypeAdapter(cls).validate_python(value)
+    if kind == KIND_ENUM and issubclass(cls, Enum):
+        return cls(value)
+    raise TypeError(f"{output_type['ref']} is not a {kind}")
+
+
+def restore_output_entry(raw: Any) -> dict[str, Any]:
+    """Rebuild the typed values of one method output as an entry.
+
+    ``raw`` is a ``{"method", "output"}`` entry or a bare value, which
+    ``as_entry`` wraps.
+
+    Rebuilds ``output`` from its ``output_type`` marker and ``human_feedback``
+    as a ``HumanFeedbackResult``. A value that cannot be rebuilt stays as the
+    checkpoint holds it, with a warning. The returned entry has no marker, so
+    it looks the same as one from a run that was never checkpointed.
+    """
+    entry = as_entry(raw)
+    restored = {k: v for k, v in entry.items() if k != OUTPUT_TYPE_KEY}
+
+    output_type = entry.get(OUTPUT_TYPE_KEY)
+    if output_type is not None:
+        try:
+            restored["output"] = _rebuild(entry["output"], output_type)
+        except Exception as exc:
+            logger.warning(
+                "Could not restore the output of %r as %s: %s",
+                entry.get("method"),
+                output_type.get("ref")
+                if isinstance(output_type, dict)
+                else output_type,
+                exc,
+            )
+
+    if isinstance(entry.get("human_feedback"), dict):
+        from crewai.flow.human_feedback import HumanFeedbackResult
+
+        try:
+            restored["human_feedback"] = TypeAdapter(
+                HumanFeedbackResult
+            ).validate_python(entry["human_feedback"])
+        except Exception as exc:
+            logger.warning(
+                "Could not restore the human feedback of %r: %s",
+                entry.get("method"),
+                exc,
+            )
+    return restored

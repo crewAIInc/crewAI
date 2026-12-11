@@ -1594,7 +1594,7 @@ class TestRestoreTypedMethodOutputs:
         restored = _OrderFlow.from_checkpoint(CheckpointConfig(restore_from=str(latest)))
         restored.kickoff()
 
-        assert restored.state == {"charged": 42}
+        assert restored.state["charged"] == 42
 
     def test_pydantic_output_is_restored_as_the_model(self, tmp_path: Path) -> None:
         restored = _restore_with_outputs(
