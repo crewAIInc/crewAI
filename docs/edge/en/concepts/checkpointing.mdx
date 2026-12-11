@@ -418,6 +418,8 @@ This walkthrough takes ~5 minutes. You will run a two-task crew, kill it midway,
 
     The left panel groups checkpoints by branch; forks nest under their parent. Selecting a checkpoint opens the detail panel with metadata, entity state, and task progress. **Resume** continues the run; **Fork** starts a new branch.
 
+    For a conversational flow or agent, **Resume** restores the conversation instead of re-running it: the CLI prints the messages so far, then reads your next messages from the terminal, one turn each, until you type `exit` or `quit`. **Fork** does the same on a new branch, so the new turns stay apart from the original conversation. A conversational agent is restored from the checkpoint alone. A conversational flow's checkpoint holds its state but not its class, so run the command from the flow's project, whose `kickoff` script defines the flow. A standalone agent's checkpoint continues the kickoff it was taken in; one taken while no kickoff was running has nothing to resume.
+
     <Frame caption="Overview tab — metadata, entity state, and run summary.">
       <img src="/images/checkpoint-tui-detail-overview.png" alt="Checkpoint detail overview tab" />
     </Frame>
@@ -547,3 +549,4 @@ Accepted by `Crew`, `Flow`, and `Agent`.
 | `crewai checkpoint --location <path>` | Launch the TUI against a specific location. |
 | `crewai checkpoint list <path>` | List checkpoints. |
 | `crewai checkpoint info <path>` | Inspect a checkpoint file or the latest entry in a SQLite database. |
+| `crewai checkpoint resume [<id>]` | Resume the latest checkpoint in `--location`, or the one named. A conversation continues in the terminal. |

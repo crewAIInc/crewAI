@@ -22,11 +22,14 @@ from textual.widgets import (
 )
 
 from crewai_cli.checkpoint_cli import (
+    _entity_type_from_meta,
     _format_size,
     _is_sqlite,
     _list_json,
     _list_sqlite,
     _record_checkpoint_usage,
+    continue_conversation,
+    resume_agent_kickoff,
 )
 
 
@@ -125,6 +128,7 @@ _TuiResult = (
         dict[str, Any] | None,
         dict[int, str] | None,
         Literal["crew", "flow", "agent"],
+        dict[str, Any],
     ]
     | None
 )
@@ -133,10 +137,11 @@ _TuiResult = (
 class CheckpointTUI(App[_TuiResult]):
     """TUI to browse and inspect checkpoints.
 
-    Returns ``(location, action, inputs, task_overrides, entity_type)``
+    Returns ``(location, action, inputs, task_overrides, entity_type, entry)``
     where action is ``"resume"`` or ``"fork"``, inputs is a parsed dict
-    or ``None``, and entity_type is ``"crew"`` or ``"flow"``;
-    or ``None`` if the user quit without selecting.
+    or ``None``, entity_type is ``"crew"``, ``"flow"`` or ``"agent"``, and
+    entry is the selected checkpoint's metadata; or ``None`` if the user
+    quit without selecting.
     """
 
     TITLE = "CrewAI Checkpoints"
@@ -680,12 +685,7 @@ class CheckpointTUI(App[_TuiResult]):
     def _detect_entity_type(
         self, entry: dict[str, Any]
     ) -> Literal["crew", "flow", "agent"]:
-        for ent in entry.get("entities", []):
-            if ent.get("type") == "flow":
-                return "flow"
-            if ent.get("type") == "agent":
-                return "agent"
-        return "crew"
+        return _entity_type_from_meta(entry)
 
     def _resolve_location(self, entry: dict[str, Any]) -> str:
         if "path" in entry:
@@ -711,7 +711,7 @@ class CheckpointTUI(App[_TuiResult]):
         name = self._selected_entry.get("name", "")[:30]
         self.notify(f"{action.title()}: {name}")
         _record_checkpoint_usage("tui_resume" if action == "resume" else "tui_fork")
-        self.exit((loc, action, inputs, overrides, etype))
+        self.exit((loc, action, inputs, overrides, etype, self._selected_entry))
 
     def action_resume(self) -> None:
         self._exit_with_action("resume")
@@ -773,6 +773,8 @@ def _apply_task_overrides(crew: Any, task_overrides: dict[int, str]) -> None:
 
 async def _run_checkpoint_tui_async(location: str) -> None:
     """Async implementation of the checkpoint TUI flow."""
+    import asyncio
+
     import click
 
     app = CheckpointTUI(location=location)
@@ -781,11 +783,21 @@ async def _run_checkpoint_tui_async(location: str) -> None:
     if selection is None:
         return
 
-    selected, action, inputs, task_overrides, entity_type = selection
+    selected, action, inputs, task_overrides, entity_type, entry = selection
 
     from crewai.state.checkpoint_config import CheckpointConfig
 
     config = CheckpointConfig(restore_from=selected)
+
+    conversation = entry.get("conversation")
+    if conversation is not None:
+        verb = "Forking" if action == "fork" else "Resuming"
+        click.echo(f"\n{verb} conversation from: {selected}\n")
+        # The chat loop runs turns synchronously, so off this event loop.
+        await asyncio.to_thread(
+            continue_conversation, conversation, config, fork=action == "fork"
+        )
+        return
 
     if entity_type == "flow":
         from crewai.events.event_bus import crewai_event_bus
@@ -838,8 +850,7 @@ async def _run_checkpoint_tui_async(location: str) -> None:
             agent = Agent.from_checkpoint(config)
 
         click.echo()
-        result = await agent.akickoff(messages="Resume execution.")
-        click.echo(f"\nResult: {getattr(result, 'raw', result)}")
+        await resume_agent_kickoff(agent)
         return
 
     from crewai.crew import Crew

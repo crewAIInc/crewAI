@@ -8,9 +8,13 @@ import json
 import os
 import re
 import sqlite3
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import click
+
+
+if TYPE_CHECKING:
+    from crewai.utilities.types import LLMMessage
 
 
 def _record_checkpoint_usage(
@@ -203,7 +207,35 @@ def _parse_checkpoint_json(raw: str, source: str) -> dict[str, Any]:
         "branch": branch,
         "parent_id": parent_id,
         "inputs": inputs,
+        "conversation": _conversation_kind(entities, nodes),
     }
+
+
+def _conversation_kind(
+    entities: list[dict[str, Any]], nodes: dict[str, Any]
+) -> Literal["flow", "agent"] | None:
+    """Say whether a checkpoint was taken in a conversation, and whose.
+
+    A conversation's checkpoints are written inside a turn, so their event
+    record holds that turn's start. A conversational Agent's checkpoint also
+    holds the Agent next to its conversation Flow, which is named after the
+    Agent's role. Without a turn, even a conversational Agent was kicked off
+    once, and resumes like any other kickoff.
+    """
+    if not any(
+        (node.get("event") or {}).get("type") == "conversation_turn_started"
+        for node in nodes.values()
+    ):
+        return None
+    flow_names = {e.get("name") for e in entities if e.get("entity_type") == "flow"}
+    for entity in entities:
+        if (
+            entity.get("entity_type") == "agent"
+            and entity.get("conversational")
+            and entity.get("role") in flow_names
+        ):
+            return "agent"
+    return "flow"
 
 
 def _format_size(size: int) -> str:
@@ -471,7 +503,9 @@ def _resolve_checkpoint(
     return None
 
 
-def _entity_type_from_meta(meta: dict[str, Any]) -> str:
+def _entity_type_from_meta(meta: dict[str, Any]) -> Literal["crew", "flow", "agent"]:
+    if meta.get("conversation") == "agent":
+        return "agent"
     for ent in meta.get("entities", []):
         if ent.get("type") == "flow":
             return "flow"
@@ -502,19 +536,25 @@ def resume_checkpoint(location: str, checkpoint_id: str | None) -> None:
     from crewai.state.checkpoint_config import CheckpointConfig
 
     config: CheckpointConfig = CheckpointConfig(restore_from=restore_path)
+    conversation = meta.get("conversation")
+    if conversation is not None:
+        continue_conversation(conversation, config)
+        return
+
     entity_type: str = _entity_type_from_meta(meta)
     inputs: dict[str, Any] | None = meta.get("inputs") or None
+
+    if entity_type == "agent":
+        from crewai.agent import Agent
+
+        asyncio.run(resume_agent_kickoff(Agent.from_checkpoint(config)))
+        return
 
     if entity_type == "flow":
         from crewai.flow.flow import Flow
 
         flow = Flow.from_checkpoint(config)
         result = asyncio.run(flow.kickoff_async(inputs=inputs))
-    elif entity_type == "agent":
-        from crewai.agent import Agent
-
-        agent = Agent.from_checkpoint(config)
-        result = asyncio.run(agent.akickoff(messages="Resume execution."))
     else:
         from crewai.crew import Crew
 
@@ -522,6 +562,74 @@ def resume_checkpoint(location: str, checkpoint_id: str | None) -> None:
         result = asyncio.run(crew.akickoff(inputs=inputs))
 
     click.echo(f"\nResult: {getattr(result, 'raw', result)}")
+
+
+async def resume_agent_kickoff(agent: Any) -> None:
+    """Continue the kickoff a standalone agent was running at its checkpoint.
+
+    A checkpoint taken while no kickoff was running, before one started or
+    after it finished, holds nothing to continue. Its original request is
+    not recorded either, so the agent is not run.
+    """
+    if agent.checkpoint_executor_state is None:
+        click.echo(
+            "Nothing to resume: the agent was not running a kickoff when this "
+            "checkpoint was written."
+        )
+        return
+    # A kickoff resumed mid-run continues from its own messages and ignores
+    # these; kickoff() only requires some.
+    result = await agent.akickoff(messages="Resume execution.")
+    click.echo(f"\nResult: {getattr(result, 'raw', result)}")
+
+
+def continue_conversation(
+    kind: Literal["flow", "agent"], config: Any, *, fork: bool = False
+) -> None:
+    """Restore a conversation from a checkpoint and keep chatting on stdin.
+
+    A conversational Agent is restored whole from the checkpoint. A
+    conversational Flow's checkpoint holds its state but not its class, so
+    the class comes from the project's ``kickoff`` script. Forking puts the
+    conversation's next turns on a new branch.
+    """
+    import inspect
+
+    if kind == "agent":
+        from crewai.agent import Agent
+
+        agent = Agent.fork(config) if fork else Agent.from_checkpoint(config)
+        _print_conversation(agent.as_flow())
+        agent.chat()
+        return
+
+    from crewai_cli.kickoff_flow import _find_conversational_flow_in_kickoff_script
+
+    found = _find_conversational_flow_in_kickoff_script()
+    if found is None:
+        raise click.ClickException(
+            "This checkpoint is a conversational flow. Resume it from the flow's "
+            "project, whose `kickoff` script defines the flow class."
+        )
+    flow_cls = found if inspect.isclass(found) else type(found)
+    flow = flow_cls.fork(config) if fork else flow_cls.from_checkpoint(config)
+    _print_conversation(flow)
+    flow.chat()
+
+
+def _print_conversation(flow: Any) -> None:
+    from crewai.utilities.agent_utils import message_content_text
+
+    messages = [m for m in flow.state.messages if m.role in ("user", "assistant")]
+    if not messages:
+        click.echo("No messages yet. Type `exit` to stop.")
+        return
+    click.echo("Conversation so far:")
+    for message in messages:
+        label = "You" if message.role == "user" else "Assistant"
+        text = message_content_text(cast("LLMMessage", {"content": message.content}))
+        click.echo(f"\n{label}: {text}")
+    click.echo("\nContinuing the conversation. Type `exit` to stop.")
 
 
 def _task_list_from_meta(meta: dict[str, Any]) -> list[dict[str, Any]]:
