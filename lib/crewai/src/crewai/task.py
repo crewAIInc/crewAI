@@ -589,14 +589,14 @@ class Task(BaseModel):
 
         Args:
             value: The output file path to validate.
-            allow_templates: If True, permit ``{var}`` template placeholders and
-                preserve leading slashes for template paths.  When False (the
-                default), template syntax is rejected and the path is returned
-                unchanged — this is the mode used after interpolation, where
-                the caller decides whether an absolute result is allowed.
+            allow_templates: If True, permit ``{var}`` template placeholders.
+                When False (the default), template syntax is rejected — this is
+                the mode used after interpolation, where the caller decides
+                whether an absolute result is allowed.  In both modes the path
+                is returned unchanged, so an absolute path stays absolute.
 
         Returns:
-            The validated (and potentially modified) path string.
+            The validated path string.
 
         Raises:
             ValueError: If the path contains path traversal sequences, shell
@@ -629,8 +629,6 @@ class Task(BaseModel):
                     raise ValueError(f"Invalid template variable name: {var}")
             return value
 
-        if allow_templates and value.startswith("/"):
-            return value[1:]
         return value
 
     @field_validator("artifact")
@@ -654,11 +652,11 @@ class Task(BaseModel):
 
         Args:
             value: The output file path to validate. Can be None or a string.
-                  If the path contains template variables (e.g. {var}), leading slashes are preserved.
-                  For regular paths, leading slashes are stripped.
+                  Absolute paths are kept as given, with or without template
+                  variables (e.g. {var}).
 
         Returns:
-            The validated and potentially modified path, or None if no path was provided.
+            The validated path, or None if no path was provided.
 
         Raises:
             ValueError: If the path contains invalid characters, path traversal attempts,
