@@ -759,12 +759,10 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             # Rebuild only types the flow references: any method's return
             # annotation, or a class its own module defines. Never an unrelated
             # loaded class, which could do work when it is built.
-            flow_types = [
-                annotation
-                for method in self._methods.values()
-                if (annotation := _return_annotation(method))
-                is not inspect.Signature.empty
-            ]
+            annotations = [_return_annotation(m) for m in self._methods.values()]
+            flow_types = [a for a in annotations if a is not inspect.Signature.empty]
+            # A flow built from a definition is crewai's own Flow class, so its
+            # module holds no user types.
             flow_module = type(self).__module__
             own_module = None if flow_module.split(".")[0] == "crewai" else flow_module
             self._method_outputs = [

@@ -1212,7 +1212,7 @@ class _AnyOrderFlow(Flow):
 
 class _UnannotatedOrderFlow(Flow):
     @start()
-    def price(self):  # type: ignore[no-untyped-def]
+    def price(self):  # Deliberately unannotated, like the issue's repro.
         return _Quote(amount=42)
 
     @listen(price)
@@ -1426,7 +1426,7 @@ methods:
             f"{CrewOutput.__module__}:CrewOutput",
         ],
     )
-    def test_unannotated_restore_only_builds_the_flow_modules_own_models(
+    def test_restore_only_builds_models_the_flow_module_defines(
         self, path: str
     ) -> None:
         entry = {"method": "m", "output": {"amount": 1}, "output_type": path}
@@ -1435,7 +1435,7 @@ methods:
 
         assert rebuilt == {"method": "m", "output": {"amount": 1}}
 
-    def test_unannotated_restore_builds_a_model_the_flow_module_defines(
+    def test_restore_builds_a_model_the_flow_module_defines(
         self,
     ) -> None:
         entry = {
