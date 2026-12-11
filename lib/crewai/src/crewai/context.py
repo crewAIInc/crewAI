@@ -132,3 +132,26 @@ def apply_execution_context(ctx: ExecutionContext | dict[str, Any]) -> None:
     set_emission_counter(ctx.emission_sequence)
 
     _platform_integration_token.set(ctx.platform_token)
+
+
+def apply_restored_execution_context(ctx: ExecutionContext | dict[str, Any]) -> None:
+    """Apply a checkpoint's execution context, keeping the caller's run scope.
+
+    A restored run is not running yet, and its kickoff sets its own flow ids
+    and triggering events. Written into the caller's context, the checkpoint's
+    would outlive that run: every later run there would look nested in it,
+    skipping its execution hooks, and its first event would name a trigger
+    from the restored run.
+    """
+    if isinstance(ctx, dict):
+        ctx = ExecutionContext.model_validate(ctx)
+    apply_execution_context(
+        ctx.model_copy(
+            update={
+                "flow_id": current_flow_id.get(),
+                "flow_request_id": current_flow_request_id.get(),
+                "flow_method_name": current_flow_method_name.get(),
+                "triggering_event_id": _triggering_event_id.get(),
+            }
+        )
+    )
