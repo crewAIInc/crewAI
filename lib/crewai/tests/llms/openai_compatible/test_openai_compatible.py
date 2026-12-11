@@ -111,6 +111,14 @@ class TestProviderRegistry:
         assert config.base_url_env == "DEEPINFRA_BASE_URL"
         assert config.api_key_required is True
 
+    def test_together_config(self):
+        """Test Together AI provider configuration."""
+        config = OPENAI_COMPATIBLE_PROVIDERS["together"]
+        assert config.base_url == "https://api.together.ai/v1"
+        assert config.api_key_env == "TOGETHER_API_KEY"
+        assert config.base_url_env == "TOGETHER_BASE_URL"
+        assert config.api_key_required is True
+
 
 class TestNormalizeOllamaBaseUrl:
     """Tests for _normalize_ollama_base_url helper."""
@@ -511,6 +519,53 @@ class TestLLMIntegration:
             assert isinstance(llm, OpenAICompatibleCompletion)
             assert llm.provider == "deepseek"
             assert llm.model == "deepseek-chat"
+
+    def test_llm_creates_openai_compatible_for_together(self):
+        """LLM routes together/<org>/<model> and preserves the full path."""
+        with patch.dict(os.environ, {"TOGETHER_API_KEY": "test-key"}):
+            llm = LLM(model="together/meta-llama/Llama-3.1-8B-Instruct")
+            assert isinstance(llm, OpenAICompatibleCompletion)
+            assert llm.provider == "together"
+            # The organization/model id after the together/ prefix is preserved.
+            assert llm.model == "meta-llama/Llama-3.1-8B-Instruct"
+            assert llm.base_url == "https://api.together.ai/v1"
+
+    def test_llm_creates_openai_compatible_for_together_explicit_provider(self):
+        """Explicit provider="together" routes natively without the model prefix."""
+        with patch.dict(os.environ, {"TOGETHER_API_KEY": "test-key"}):
+            llm = LLM(model="meta-llama/Llama-3.1-8B-Instruct", provider="together")
+            assert isinstance(llm, OpenAICompatibleCompletion)
+            assert llm.provider == "together"
+            assert llm.model == "meta-llama/Llama-3.1-8B-Instruct"
+
+    def test_together_missing_api_key_names_env_var(self):
+        """Together requires a key; the error names TOGETHER_API_KEY."""
+        with patch.dict(os.environ, {}, clear=True):
+            llm = OpenAICompatibleCompletion(
+                model="meta-llama/Llama-3.1-8B-Instruct", provider="together"
+            )
+            with pytest.raises(MissingAPIKeyError, match="TOGETHER_API_KEY"):
+                llm.call("Say hi")
+
+    def test_together_context_window_comes_from_the_catalog(self):
+        """together/<org>/<id> resolves under together_ai/ in the catalog."""
+        from crewai.llms.context_window import (
+            CONTEXT_WINDOW_USAGE_RATIO,
+            LLM_CONTEXT_WINDOW_SIZES,
+        )
+
+        model = "meta-llama/Meta-Llama-3.1-8B-Instruct-Turbo"
+        with patch.dict(os.environ, {"TOGETHER_API_KEY": "test-key"}):
+            llm = LLM(model=f"together/{model}")
+            expected = LLM_CONTEXT_WINDOW_SIZES[f"together_ai/{model}"]
+            assert llm.get_context_window_size() == int(
+                expected * CONTEXT_WINDOW_USAGE_RATIO
+            )
+
+            configured = LLM(model=f"together/{model}", context_window_size=4096)
+            assert configured.get_context_window_size() == int(
+                4096 * CONTEXT_WINDOW_USAGE_RATIO
+            )
 
     def test_llm_passes_kwargs_to_completion(self):
         """Test LLM passes kwargs to OpenAICompatibleCompletion."""
