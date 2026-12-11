@@ -45,7 +45,15 @@ class CrewEvaluator:
         llm: BaseLLM | str | None = None,
     ) -> None:
         self.crew = crew
-        self.llm = eval_llm
+        # ``llm`` and ``openai_model_name`` predate ``eval_llm``. They were
+        # accepted but never read, so a caller that passed either one silently
+        # got the default model instead of the evaluator it asked for.
+        if eval_llm is not None:
+            self.llm = eval_llm
+        elif llm is not None:
+            self.llm = llm
+        else:
+            self.llm = openai_model_name
         self.tasks_scores: defaultdict[int, list[float]] = defaultdict(list)
         self.run_execution_times: defaultdict[int, list[float]] = defaultdict(list)
         self.iteration: int = 0
