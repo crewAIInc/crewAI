@@ -9,6 +9,8 @@ import os
 import sqlite3
 import tempfile
 import time
+from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -1536,3 +1538,168 @@ class TestRestoreContinuity:
         entities = json.loads(resumed_final.read_text())["entities"]
         assert [e["entity_type"] for e in entities] == ["flow"]
         assert _PIPELINE_RUNS == []
+
+
+class _Quote(BaseModel):
+    amount: int
+
+
+@dataclass
+class _Receipt:
+    total: int
+
+
+class _Tier(Enum):
+    GOLD = "gold"
+
+
+_CHARGE_FAILURES: list[int] = []
+
+
+class _OrderFlow(Flow[dict[str, Any]]):
+    @start()
+    def price(self):  # type: ignore[no-untyped-def]
+        return _Quote(amount=42)
+
+    @listen(price)
+    def charge(self, quote):  # type: ignore[no-untyped-def]
+        if _CHARGE_FAILURES:
+            _CHARGE_FAILURES.pop()
+            raise RuntimeError("payment gateway down")
+        self.state["charged"] = quote.amount
+
+
+def _restore_with_outputs(tmp_path: Path, outputs: list[Any]) -> Flow[Any]:
+    flow = Flow()
+    flow._method_outputs = outputs
+    state = RuntimeState(root=[flow])
+    state._provider = JsonProvider()
+    return Flow.from_checkpoint(CheckpointConfig(restore_from=state.checkpoint(str(tmp_path))))
+
+
+@pytest.mark.usefixtures("_fresh_runtime_state")
+class TestRestoreTypedMethodOutputs:
+    """A restored method output is the same type the first run produced."""
+
+    def test_listener_receives_the_model_after_a_restore(self, tmp_path: Path) -> None:
+        _CHARGE_FAILURES[:] = [1]
+        with pytest.raises(RuntimeError, match="payment gateway down"):
+            _OrderFlow(
+                checkpoint=CheckpointConfig(
+                    location=str(tmp_path), on_events=["method_execution_finished"]
+                )
+            ).kickoff()
+
+        latest = max(tmp_path.rglob("*.json"), key=lambda p: p.stat().st_mtime_ns)
+        restored = _OrderFlow.from_checkpoint(CheckpointConfig(restore_from=str(latest)))
+        restored.kickoff()
+
+        assert restored.state == {"charged": 42}
+
+    def test_pydantic_output_is_restored_as_the_model(self, tmp_path: Path) -> None:
+        restored = _restore_with_outputs(
+            tmp_path, [{"method": "price", "output": _Quote(amount=42)}]
+        )
+
+        assert restored.method_outputs == [_Quote(amount=42)]
+
+    def test_dataclass_output_is_restored_as_the_dataclass(self, tmp_path: Path) -> None:
+        restored = _restore_with_outputs(
+            tmp_path, [{"method": "bill", "output": _Receipt(total=7)}]
+        )
+
+        assert restored.method_outputs == [_Receipt(total=7)]
+
+    def test_enum_output_is_restored_as_the_member(self, tmp_path: Path) -> None:
+        restored = _restore_with_outputs(
+            tmp_path, [{"method": "tier", "output": _Tier.GOLD}]
+        )
+
+        assert restored.method_outputs == [_Tier.GOLD]
+
+    def test_human_feedback_result_is_restored_with_its_feedback(
+        self, tmp_path: Path
+    ) -> None:
+        from crewai.flow.human_feedback import HumanFeedbackResult
+
+        result = HumanFeedbackResult(
+            output="draft", feedback="looks good", outcome="approved", method_name="review"
+        )
+        restored = _restore_with_outputs(
+            tmp_path,
+            [{"method": "review", "output": "draft", "human_feedback": result}],
+        )
+
+        (entry,) = restored._method_outputs
+        assert isinstance(entry["human_feedback"], HumanFeedbackResult)
+        assert entry["human_feedback"].feedback == "looks good"
+        assert entry["human_feedback"].outcome == "approved"
+
+    def test_plain_json_outputs_are_unchanged(self, tmp_path: Path) -> None:
+        outputs = ["text", 3, None, {"a": [1, 2]}]
+        restored = _restore_with_outputs(
+            tmp_path, [{"method": f"m{i}", "output": o} for i, o in enumerate(outputs)]
+        )
+
+        assert restored.method_outputs == outputs
+
+    def test_restored_entries_carry_no_type_marker(self, tmp_path: Path) -> None:
+        restored = _restore_with_outputs(
+            tmp_path, [{"method": "price", "output": _Quote(amount=1)}]
+        )
+
+        assert set(restored._method_outputs[0]) == {"method", "output"}
+
+    def test_checkpoint_without_type_marker_still_restores(self, tmp_path: Path) -> None:
+        flow = Flow()
+        flow._method_outputs = [{"method": "price", "output": _Quote(amount=42)}]
+        state = RuntimeState(root=[flow])
+        state._provider = JsonProvider()
+        location = Path(state.checkpoint(str(tmp_path)))
+        data = json.loads(location.read_text())
+        for entry in data["entities"][0]["checkpoint_method_outputs"]:
+            entry.pop("output_type", None)
+        location.write_text(json.dumps(data))
+
+        restored = Flow.from_checkpoint(CheckpointConfig(restore_from=str(location)))
+
+        assert restored.method_outputs == [{"amount": 42}]
+
+    def test_unresolvable_type_keeps_the_plain_output(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        flow = Flow()
+        flow._method_outputs = [{"method": "price", "output": _Quote(amount=42)}]
+        state = RuntimeState(root=[flow])
+        state._provider = JsonProvider()
+        location = Path(state.checkpoint(str(tmp_path)))
+        data = json.loads(location.read_text())
+        (entry,) = data["entities"][0]["checkpoint_method_outputs"]
+        entry["output_type"] = {"kind": "pydantic", "ref": "gone.module:Missing"}
+        location.write_text(json.dumps(data))
+
+        with caplog.at_level("WARNING"):
+            restored = Flow.from_checkpoint(CheckpointConfig(restore_from=str(location)))
+
+        assert restored.method_outputs == [{"amount": 42}]
+        assert "gone.module:Missing" in caplog.text
+
+    def test_checkpoint_cannot_import_modules_that_are_not_loaded(
+        self, tmp_path: Path
+    ) -> None:
+        import sys
+
+        flow = Flow()
+        flow._method_outputs = [{"method": "price", "output": _Quote(amount=42)}]
+        state = RuntimeState(root=[flow])
+        state._provider = JsonProvider()
+        location = Path(state.checkpoint(str(tmp_path)))
+        data = json.loads(location.read_text())
+        (entry,) = data["entities"][0]["checkpoint_method_outputs"]
+        entry["output_type"] = {"kind": "pydantic", "ref": "antigravity:anything"}
+        location.write_text(json.dumps(data))
+        sys.modules.pop("antigravity", None)
+
+        Flow.from_checkpoint(CheckpointConfig(restore_from=str(location)))
+
+        assert "antigravity" not in sys.modules
