@@ -3,11 +3,14 @@
 crewAI records a traced run in `.crewai/last_run.json` when the run's spans
 reach Wharf. This command reads that record (or takes `--run EXECUTION_ID`),
 asks AMP to evaluate the run, prints and opens the URL AMP answers with,
-waits for the verdict and prints it. With no traced run recorded, or when the
-project changed since it, it runs the crew first and evaluates that run: the
-run is traced and its trace sent to AMP without asking (running `crewai eval`
-is the request to have it graded — `crewai_core.eval_handshake`), so a coding
-agent with no terminal gets a verdict from this one command.
+waits for the verdict and prints it, the run's trace link, and where to go
+next (`crewai deploy` once the gate passed). With no traced run recorded, it
+asks for one — `crewai run` — once it has made sure that run will be traced.
+When the project changed since its last traced run, it runs the crew first and
+evaluates that run: the run is traced and its trace sent to AMP without asking
+(running `crewai eval` is the request to have it graded —
+`crewai_core.eval_handshake`), so a coding agent with no terminal gets a
+verdict from this one command.
 
 Who may evaluate what is AMP's decision: an anonymous run once without an
 account, then it needs one; a run traced while logged in for that
@@ -178,6 +181,7 @@ def _record_usage(*, logged_in: bool, target: EvalTarget) -> None:
 
 
 StopReason = Literal[
+    "no_traced_run",
     "untraced_after_run",
     "run_failed",
     "untrusted_amp",
@@ -233,12 +237,13 @@ _INTERRUPTED_EXIT_CODE = 130
 RUN_LOG_FILE = "last_run.log"
 RUN_LOG_TAIL_LINES = 40
 
-# Why `crewai eval` ran the crew before evaluating, a word from a closed list:
-# nothing traced yet, the project changed since its last traced run, or the run
-# app's Evaluate pressed on a run that was not traced.
+# Why there is no run to grade yet, a word from a closed list: nothing traced
+# yet, the project changed since its last traced run, or the run app's Evaluate
+# pressed on a run that was not traced. The first asks for a `crewai run`
+# (`_ask_for_a_traced_run`); the other two run the crew before evaluating.
 RunReason = Literal["no_traced_run", "project_changed", "run_again"]
-RUNNING_THE_CREW: dict[RunReason, str] = {
-    "no_traced_run": "No traced run of this crew yet: running it now to evaluate it.",
+CrewRunReason = Literal["project_changed", "run_again"]
+RUNNING_THE_CREW: dict[CrewRunReason, str] = {
     "project_changed": (
         "The project changed since its last traced run: running the crew again "
         "to evaluate what it does now."
@@ -249,8 +254,9 @@ RUNNING_THE_CREW: dict[RunReason, str] = {
 # a run that has not happened yet, so the person reads first what it is for.
 BEFORE_ASKING: dict[RunReason, str] = {
     "no_traced_run": (
-        "Your agentic system runs once and CrewAI AMP grades it, "
-        "then shows you what to fix."
+        "No traced run of this crew yet. Evals grade a run from its trace, so "
+        "`crewai run` has to trace this project's runs: their traces go to "
+        "CrewAI AMP, which grades them."
     ),
     "project_changed": (
         "The project changed since its last traced run. Your agentic system runs "
@@ -282,6 +288,39 @@ TRACING_OFF_UNATTENDED = (
 )
 TRACING_STAYS_OFF = "Nothing was run: tracing stays off for this project."
 TRACING_IS_ON = "Tracing is on for this project — its runs are traced to CrewAI AMP."
+# With no traced run, `crewai eval` asks for one rather than running the crew,
+# and first makes sure that `crewai run` traces it: a run without tracing leaves
+# no record, and the two commands would send the person back and forth.
+TRACED_RUN_FIRST = (
+    "Before using Evals, run your crew or flow with `crewai run`. This generates "
+    "the traces your evals will run against."
+)
+TRACE_THE_NEXT_RUN_QUESTION = (
+    "Turn tracing on for this project? Its runs' traces are sent to CrewAI AMP."
+)
+TRACING_OFF_BEFORE_A_RUN = (
+    f"Tracing is turned off for this project ({TRACING_ENV_VAR}=false), and Evals "
+    "grade a run from its trace."
+)
+TRACING_OFF_BEFORE_A_RUN_UNATTENDED = (
+    f"{TRACING_OFF_BEFORE_A_RUN} Set {TRACING_ENV_VAR}=true in the project's .env "
+    "to turn it on, run your crew or flow with `crewai run`, then run `crewai eval`."
+)
+UNTRACED_RUNS_STAY_UNTRACED = (
+    "Tracing stays off for this project, so `crewai run` leaves no run to evaluate."
+)
+# Logged out and with no terminal, a run's trace is kept on the machine: there
+# is nobody to approve its upload (`crewai.events.listeners.tracing.utils.
+# tracing_asked_for`). Logged in, it goes to the account like any traced run.
+LOG_IN_FOR_AN_UNATTENDED_RUN = (
+    "With no terminal, `crewai run` sends its trace only when logged in: run "
+    "`crewai login` first."
+)
+# After the report link: where to go from a graded run. Deploying is for a run
+# whose goal gate passed; a failed one is fixed and evaluated again first.
+DEPLOY_NEXT = "Deploy your code with `crewai deploy` for continuous monitoring."
+EDIT_CRITERIA_NEXT = "Edit your eval criteria through the generated eval.jsonc file."
+FIX_THEN_EVALUATE_NEXT = "Fix what failed, then run `crewai eval` again."
 NOT_SHARED = "Nothing was run"
 UNTRUSTED_AMP = (
     "The crew was not run: its trace would go to {url}, an AMP this machine is not "
@@ -390,9 +429,11 @@ def eval_crew(
 ) -> None:
     """Evaluate the last traced run of this project, or the run RUN_ID.
 
-    With no traced run, or when the project changed since its last one, the
-    crew runs first and that run is evaluated; RUN_AGAIN runs it whatever the
-    record says (the run app's Evaluate, pressed on a run that was not traced),
+    With no traced run it asks for one (`crewai run`), once it has made sure
+    that run will be traced. When the project changed since its last traced
+    run, the crew runs first and that run is evaluated; RUN_AGAIN runs it
+    whatever the record says (the run app's Evaluate, pressed on a run that was
+    not traced),
     with RUN_ARGS — `run_crew`'s own arguments, so the run graded is the one the
     person pressed Evaluate on (its definition, inputs and trained agents).
     TRUSTED_AMP_ORIGINS: where the saved login may go, from a caller whose
@@ -415,7 +456,9 @@ def eval_crew(
     _load_project_env()
     execution_id = run_id or record.get("execution_id")
     run_failed: SystemExit | None = None
-    if why is not None:
+    if why == "no_traced_run":
+        _ask_for_a_traced_run(trusted)
+    elif why is not None:
         # The crew runs first, and the app that runs it carries the evaluation
         # on its own screen — link, progress, verdict. It comes back with the
         # run to grade when no app got to it: a crew run without one (no
@@ -431,7 +474,7 @@ def eval_crew(
             return
         record = read_last_run() or {}
     if not execution_id:
-        # Unreachable: no run named and none recorded is a reason to run the crew.
+        # Unreachable: no run named and none recorded is a reason to ask for one.
         return
     execution_id = str(execution_id)
     if not run_id:
@@ -495,10 +538,12 @@ def eval_crew(
     if finished.get("status") == "failed":
         record_stop("evaluation_failed")
     record_finished(finished)
-    _print_verdict(finished, url)
+    _print_verdict(finished, url, trace_url=trace_url_for(execution_id))
     _print_brief(finished)
     save_evaluation(client, finished)
-    _say_where_the_criteria_live(write_eval_config(finished))
+    wrote = write_eval_config(finished)
+    _say_where_the_criteria_live(wrote)
+    _say_what_next(finished, url, wrote_criteria=wrote is not None)
     # The exit code is what a CI job reads, so it is the gate's: 0 only for a
     # run that PASSED. A failed gate, one without a verdict, and an evaluation
     # that stopped are all 1 — a pipeline that carried on past any of them would
@@ -699,6 +744,54 @@ def evaluate_run(
     if written is not None:
         finished = {**finished, "wrote_eval_config": written.name}
     return finished
+
+
+def trace_url_for(execution_id: str) -> str | None:
+    """The link to EXECUTION_ID's trace in AMP, from the project's record of its
+    last traced run — only when the record is about EXECUTION_ID, which a run
+    named with `--run`, or one another run has replaced since, need not be.
+    `crewai eval` prints it under the report link, and so does the run app's
+    exit screen."""
+    record = read_last_run() or {}
+    if not execution_id or str(record.get("execution_id") or "") != execution_id:
+        return None
+    # The AMP that granted the trace wrote it, and a project's `.env` may choose
+    # that AMP: held to the report link's rule before it is printed as a link.
+    return _report_url(record.get("trace_url"))
+
+
+def what_next(gate: Any, *, wrote_criteria: bool = False) -> str | None:
+    """Where to go from a run graded with GATE, the verdict's goal gate.
+
+    PASSED: deploy it, and edit what it was graded on — the latter only once
+    the project has the criteria file to edit, and not when this evaluation
+    just WROTE it (the line before says so already). FAILED: fix it and evaluate
+    again, never deploy — a coding agent reads the last line as its next step.
+    A gate that settled nothing (inconclusive, or none) points nowhere.
+    """
+    word = str(gate or "").lower()
+    if word == "failed":
+        return FIX_THEN_EVALUATE_NEXT
+    if word != "passed":
+        return None
+    if not wrote_criteria and (Path.cwd() / EVAL_CONFIG_FILE).is_file():
+        return f"{DEPLOY_NEXT} {EDIT_CRITERIA_NEXT}"
+    return DEPLOY_NEXT
+
+
+def _say_what_next(
+    finished: dict[str, Any], url: str | None, *, wrote_criteria: bool = False
+) -> None:
+    """After a report, the line that says what to do with it."""
+    if finished.get("status") != "done" or not url:
+        return
+    verdict = finished.get("verdict")
+    line = what_next(
+        verdict.get("gate") if isinstance(verdict, dict) else None,
+        wrote_criteria=wrote_criteria,
+    )
+    if line:
+        console.print(Text(line), style="bold")
 
 
 def _say_where_the_criteria_live(path: Path | None) -> None:
@@ -1280,8 +1373,92 @@ def _ask_to_turn_tracing_on() -> None:
     console.print(TRACING_IS_ON, style="green")
 
 
+def _ask_for_a_traced_run(trusted: set[str]) -> NoReturn:
+    """No traced run yet: ask for a `crewai run`, and stop.
+
+    `crewai run` leaves a run to evaluate only when it is traced, so first this
+    makes sure it will be (`_trace_the_next_run`) — otherwise the person goes
+    from this command to `crewai run` and back with nothing to grade. Exits 1:
+    nothing was evaluated, and a CI job must not read this as a pass.
+    """
+    _require_project()
+    _trace_the_next_run(trusted)
+    record_stop("no_traced_run")
+    console.print(Text(TRACED_RUN_FIRST), style="bold")
+    if not _at_a_terminal() and not _logged_in():
+        console.print(Text(LOG_IN_FOR_AN_UNATTENDED_RUN), style="yellow")
+    raise SystemExit(1)
+
+
+def _require_project() -> None:
+    """Stop, as `no_project`, unless this is a crewAI project's directory: the
+    crew `crewai eval` runs or asks for is the project's here."""
+    if not Path("pyproject.toml").is_file():
+        record_stop("no_project")
+        _fail(
+            "No crewAI project here (no pyproject.toml). Run `crewai eval` from the project's "
+            "directory, or name a run: `crewai eval --run EXECUTION_ID`."
+        )
+
+
+def _trace_the_next_run(trusted: set[str]) -> None:
+    """Turn tracing on for the project unless it is on, with the consent the
+    crew's own run gets (`_run_the_crew_to_evaluate`): a person at a terminal
+    who is not logged in (or whose login AMP refuses) is asked, Enter meaning
+    yes, and a no stops here; logged in, or with nobody there, the yes is
+    inferred from `crewai eval` and said — except for a project that turned
+    tracing off, which only its own yes overrules. Toward an AMP this command
+    does not trust with the login (`untrusted_amp_stop`) it stops first, even
+    when tracing is on already: that is where the asked-for run would send its
+    trace, and the login with it."""
+    stop = untrusted_amp_stop(trusted)
+    if stop is not None:
+        record_stop("untrusted_amp")
+        _fail(stop)
+    turned_off = tracing_turned_off()
+    if not turned_off and tracing_already_on():
+        return
+    if not _at_a_terminal():
+        if turned_off:
+            record_stop("tracing_off")
+            _fail(TRACING_OFF_BEFORE_A_RUN_UNATTENDED)
+        turn_tracing_on()
+        console.print(Text(TRACING_NOW_ON), style="bold")
+        return
+    if (
+        not turned_off
+        and logged_in_to_trusted_amp(trusted)
+        and _amp_accepts_the_login()
+    ):
+        _count_usage("cli_usage:eval_consent:logged_in")
+        turn_tracing_on()
+        console.print(Text(TRACING_NOW_ON), style="bold")
+        return
+    console.print(
+        Text(
+            TRACING_OFF_BEFORE_A_RUN if turned_off else BEFORE_ASKING["no_traced_run"]
+        ),
+        style="bold",
+    )
+    if not click.confirm(TRACE_THE_NEXT_RUN_QUESTION, default=True):
+        record_stop("declined")
+        console.print(UNTRACED_RUNS_STAY_UNTRACED, style="yellow")
+        raise SystemExit(0)
+    turn_tracing_on()
+    console.print(TRACING_IS_ON, style="green")
+
+
+def _logged_in() -> bool:
+    """Is there a saved `crewai login`? One that cannot be read is said where
+    it is used; here it counts as one."""
+    try:
+        return saved_login() is not None
+    except EvaluationStoppedError:
+        return True
+
+
 def _run_the_crew_to_evaluate(
-    why: RunReason,
+    why: CrewRunReason,
     *,
     trusted: set[str] | None = None,
     run_args: dict[str, Any] | None = None,
@@ -1302,12 +1479,8 @@ def _run_the_crew_to_evaluate(
     """
     run_args = dict(run_args or {})
     # A flow named by its definition runs outside a project too.
-    if not run_args.get("definition") and not Path("pyproject.toml").is_file():
-        record_stop("no_project")
-        _fail(
-            "No crewAI project here (no pyproject.toml). Run `crewai eval` from the project's "
-            "directory, or name a run: `crewai eval --run EXECUTION_ID`."
-        )
+    if not run_args.get("definition"):
+        _require_project()
     # This machine's login must never reach an AMP this command does not
     # trust, and a project's crewai older than the handshake sends it to
     # whatever AMP the project names whenever the run traces — by the
@@ -2106,6 +2279,7 @@ def eval_models(
     _print_brief(finished)
     # The criteria the comparison was graded on, for the project to edit — only
     # when it has none, exactly as after a Mode 1 evaluation.
+    # No "deploy next": a comparison runs on the project's deployment already.
     _say_where_the_criteria_live(write_eval_config(finished))
     if finished.get("status") != "done":
         raise SystemExit(1)
@@ -2448,7 +2622,9 @@ def _top_suggestions(value: Any) -> list[dict[str, Any]]:
     return items[:TOP_SUGGESTIONS]
 
 
-def _print_verdict(finished: dict[str, Any], url: str | None) -> None:
+def _print_verdict(
+    finished: dict[str, Any], url: str | None, *, trace_url: str | None = None
+) -> None:
     """Everything printed here came over the wire, so it is composed as `Text`
     and never as markup: a `Console` parses square brackets, and an area named
     `[red]tasks[/red]`, a gate, an error or a URL carrying one would restyle
@@ -2479,6 +2655,8 @@ def _print_verdict(finished: dict[str, Any], url: str | None) -> None:
     console.print(line)
     if url:
         console.print(Text(f"Full report: {url}"))
+    if trace_url:
+        console.print(Text(f"Trace: {trace_url}"))
 
 
 def nobody_watching() -> bool:
