@@ -1,5 +1,7 @@
 """Tests for async task execution."""
 
+import json
+
 import pytest
 from pydantic import BaseModel
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -423,14 +425,13 @@ class TestAsyncOutputConversion:
         mock_llm.call.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_ato_json_function_calling_does_not_block_event_loop(self) -> None:
-        """The function-calling JSON path must run via asyncio.to_thread.
-
-        ``InternalInstructor`` is sync-only; `ato_json` should offload it so the
-        event loop is not blocked.
-        """
+    async def test_ato_json_function_calling_uses_acall_with_response_model(
+        self,
+    ) -> None:
+        """The function-calling JSON path awaits ``acall`` and never blocks on ``call``."""
         mock_llm = MagicMock()
         mock_llm.supports_function_calling.return_value = True
+        mock_llm.acall = AsyncMock(return_value=_AsyncOnlyOutput(value="ok"))
 
         converter = Converter(
             llm=mock_llm,
@@ -440,18 +441,9 @@ class TestAsyncOutputConversion:
             max_attempts=1,
         )
 
-        sentinel = '{"value": "ok"}'
-        with patch.object(
-            converter, "_create_instructor"
-        ) as mock_create, patch(
-            "crewai.utilities.converter.asyncio.to_thread", new_callable=AsyncMock
-        ) as mock_to_thread:
-            instructor = MagicMock()
-            instructor.to_json = MagicMock(return_value=sentinel)
-            mock_create.return_value = instructor
-            mock_to_thread.return_value = sentinel
+        result = await converter.ato_json()
 
-            result = await converter.ato_json()
-
-        assert result == sentinel
-        mock_to_thread.assert_awaited_once_with(instructor.to_json)
+        assert json.loads(result) == {"value": "ok"}
+        mock_llm.acall.assert_awaited_once()
+        assert mock_llm.acall.await_args.kwargs["response_model"] is _AsyncOnlyOutput
+        mock_llm.call.assert_not_called()

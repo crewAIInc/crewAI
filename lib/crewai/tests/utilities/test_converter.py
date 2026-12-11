@@ -2,6 +2,7 @@ import asyncio
 from enum import Enum
 import json
 import os
+import sys
 from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
@@ -671,6 +672,18 @@ def test_generate_model_description_union_field() -> None:
     assert description["type"] == "json_schema"
     assert description["json_schema"]["name"] == "UnionModel"
     assert description["json_schema"]["strict"] is True
+
+def test_internal_instructor_without_instructor_points_to_litellm_extra(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A missing instructor package names the extra that installs it."""
+    from crewai.utilities.internal_instructor import InternalInstructor
+
+    monkeypatch.setitem(sys.modules, "instructor", None)
+
+    with pytest.raises(ImportError, match=r"crewai\[litellm\]"):
+        InternalInstructor(content="text", model=SimpleModel, llm="gpt-4o")
+
 
 def test_internal_instructor_with_openai_provider() -> None:
     """Test InternalInstructor with OpenAI provider using registry pattern."""
@@ -1347,24 +1360,12 @@ def test_convert_to_model_refits_off_schema_json_with_function_calling(
 def test_convert_to_model_refits_off_schema_json_for_output_json_with_function_calling(
     use_async: bool,
 ) -> None:
-    """With function calling, output_json is refit through Instructor, which
-    reaches the provider client directly instead of ``llm.call``."""
-    requests: list[dict[str, Any]] = []
+    """With function calling, output_json is refit through ``llm.call`` with a
+    ``response_model``, the same path as output_pydantic, without Instructor."""
+    llm = _FunctionCallingLLM(REFIT_ANSWER)
 
-    def create(**kwargs: Any) -> BaseModel:
-        requests.append(kwargs)
-        return kwargs["response_model"].model_validate_json(REFIT_ANSWER)
-
-    client = MagicMock()
-    client.chat.completions.create.side_effect = create
-    llm = _FunctionCallingLLM(OFF_SCHEMA_ANSWER)
-
-    with patch("instructor.from_provider", return_value=client):
-        output = _convert(
-            use_async, OFF_SCHEMA_ANSWER, None, OpenQuestions, _agent(llm)
-        )
+    output = _convert(use_async, OFF_SCHEMA_ANSWER, None, OpenQuestions, _agent(llm))
 
     assert isinstance(output, str)
     assert json.loads(output) == json.loads(REFIT_ANSWER)
-    assert requests[0]["messages"] == [{"role": "user", "content": OFF_SCHEMA_ANSWER}]
-    assert llm.received == []
+    assert llm.received[0][-1] == {"role": "user", "content": OFF_SCHEMA_ANSWER}
