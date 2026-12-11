@@ -6,6 +6,7 @@ from unittest import mock
 from unittest.mock import AsyncMock, MagicMock, patch
 import warnings
 
+from crewai.agent.planning_config import PlanningConfig
 from crewai.agents.parser import AgentFinish
 from crewai.constants import DEFAULT_LLM_MODEL
 from crewai.events.event_bus import crewai_event_bus
@@ -3213,3 +3214,36 @@ class TestSharedLLMStopWords:
         assert seen == [{"Original:", "Observation:"}]
         assert shared.stop == ["Original:"]
 
+
+class _CopyStubLLM(BaseLLM):
+    custom_field: str = "default"
+
+    def call(self, messages, *args, **kwargs) -> str:
+        return "Final Answer: done"
+
+
+def test_agent_copy_keeps_function_calling_and_planning_llm_types():
+    function_calling_llm = _CopyStubLLM(model="stub-tools", custom_field="tools")
+    planning_llm = _CopyStubLLM(model="stub-planner", custom_field="planning")
+    agent = Agent(
+        role="test role",
+        goal="test goal",
+        backstory="test backstory",
+        llm=_CopyStubLLM(model="stub-agent"),
+        function_calling_llm=function_calling_llm,
+        planning_config=PlanningConfig(llm=planning_llm, max_attempts=2),
+    )
+
+    agent_copy = agent.copy()
+
+    assert agent_copy.planning_config is not None
+    assert agent_copy.planning_config.max_attempts == 2
+    assert agent_copy.function_calling_llm is not function_calling_llm
+    assert agent_copy.planning_config.llm is not planning_llm
+    for copied, original in (
+        (agent_copy.function_calling_llm, function_calling_llm),
+        (agent_copy.planning_config.llm, planning_llm),
+    ):
+        assert type(copied) is _CopyStubLLM
+        assert copied.model == original.model
+        assert copied.custom_field == original.custom_field

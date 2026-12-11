@@ -5507,3 +5507,99 @@ def test_memory_remember_receives_task_content():
     assert "Researcher" in raw
     assert "Expected result:" in raw
     assert "Result:" in raw
+
+
+class _CopyStubLLM(BaseLLM):
+    custom_field: str = "default"
+    response: str = "Final Answer: done"
+    # A list so that shallow copies of the LLM record into the same place.
+    calls: list[Any] = Field(default_factory=list)
+
+    def call(self, messages: Any, *args: Any, **kwargs: Any) -> str:
+        self.calls.append(messages)
+        return self.response
+
+
+def test_crew_copy_keeps_planning_and_chat_llm_types(researcher):
+    planning_llm = _CopyStubLLM(model="stub-planner", custom_field="planning")
+    chat_llm = _CopyStubLLM(model="stub-chat", custom_field="chat")
+    crew = Crew(
+        agents=[researcher],
+        tasks=[Task(description="d", expected_output="o", agent=researcher)],
+        planning_llm=planning_llm,
+        chat_llm=chat_llm,
+    )
+
+    crew_copy = crew.copy()
+
+    assert crew_copy.planning_llm is not planning_llm
+    assert crew_copy.chat_llm is not chat_llm
+    for copied, original in (
+        (crew_copy.planning_llm, planning_llm),
+        (crew_copy.chat_llm, chat_llm),
+    ):
+        assert type(copied) is _CopyStubLLM
+        assert copied.model == original.model
+        assert copied.custom_field == original.custom_field
+
+
+def test_crew_kickoff_for_each_uses_custom_planning_llm():
+    plan = {"task_number": 1, "task": "Say hi", "plan": "Say hi politely."}
+    planning_llm = _CopyStubLLM(
+        model="stub-planner",
+        response="Final Answer: " + json.dumps({"list_of_plans_per_task": [plan]}),
+    )
+    agent = Agent(
+        role="Greeter",
+        goal="Greet",
+        backstory="Greets people.",
+        llm=_CopyStubLLM(model="stub-agent"),
+    )
+    task = Task(description="Say hi to {name}", expected_output="hi", agent=agent)
+    crew = Crew(agents=[agent], tasks=[task], planning=True, planning_llm=planning_llm)
+
+    with patch(
+        "crewai.llms.providers.openai.completion.OpenAICompletion.call",
+        side_effect=AssertionError("planning_llm was replaced by OpenAICompletion"),
+    ):
+        results = crew.kickoff_for_each(inputs=[{"name": "Ada"}, {"name": "Bob"}])
+
+    assert len(results) == 2
+    assert len(planning_llm.calls) == 2
+
+
+def test_hierarchical_crew_copy_keeps_manager_function_calling_llm(researcher):
+    manager = Agent(
+        role="Manager",
+        goal="Manage",
+        backstory="Manages the crew.",
+        llm=_CopyStubLLM(model="stub-manager"),
+        function_calling_llm=_CopyStubLLM(model="stub-tools"),
+        allow_delegation=True,
+    )
+    crew = Crew(
+        agents=[researcher],
+        tasks=[Task(description="d", expected_output="o")],
+        process=Process.hierarchical,
+        manager_agent=manager,
+    )
+
+    crew_copy = crew.copy()
+
+    assert type(crew_copy.manager_agent.function_calling_llm) is _CopyStubLLM
+    assert crew_copy.manager_agent.function_calling_llm.model == "stub-tools"
+
+
+def test_crew_copy_keeps_litellm_function_calling_llm_settings(researcher):
+    pytest.importorskip("litellm")
+    llm = LLM("groq/llama3-8b", is_litellm=True, timeout=77, context_window_size=9000)
+    crew = Crew(
+        agents=[researcher],
+        tasks=[Task(description="d", expected_output="o", agent=researcher)],
+        function_calling_llm=llm,
+    )
+
+    copied = crew.copy().function_calling_llm
+
+    assert copied.timeout == 77
+    assert copied.context_window_size == 9000
