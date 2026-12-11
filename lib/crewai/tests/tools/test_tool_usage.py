@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 
 from crewai import Agent, Task
 from crewai.agents.cache.cache_handler import CacheHandler
-from crewai.agents.parser import AgentAction
+from crewai.agents.parser import AgentAction, parse
 from crewai.agents.tools_handler import ToolsHandler
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.types.tool_usage_events import (
@@ -259,6 +259,42 @@ def test_last_raw_result_falls_back_only_until_recorded():
     tool_usage.last_raw_result = None
 
     assert tool_usage.get_last_raw_result("formatted result") is None
+
+
+@pytest.mark.parametrize(
+    "country_literal, expected_country",
+    [("None", None), ("null", None), ('"None"', "None")],
+)
+def test_react_country_argument_preserves_null_and_text(
+    country_literal: str, expected_country: str | None
+) -> None:
+    received_countries: list[str | None] = []
+
+    class CountrySearchInput(BaseModel):
+        country: str | None = None
+
+    class CountrySearchTool(BaseTool):
+        name: str = "country_search"
+        description: str = "Search with an optional country filter"
+        args_schema: type[BaseModel] = CountrySearchInput
+
+        def _run(self, country: str | None = None) -> str:
+            received_countries.append(country)
+            return "Search complete"
+
+    action = parse(
+        "Thought: Apply a country filter\nAction: country_search\n"
+        f'Action Input: {{"country": {country_literal}}}'
+    )
+    assert isinstance(action, AgentAction)
+
+    result = execute_tool_and_check_finality(
+        agent_action=action,
+        tools=[CountrySearchTool().to_structured_tool()],
+    )
+
+    assert result.result == "Search complete"
+    assert received_countries == [expected_country]
 
 
 def test_validate_tool_input_booleans_and_none():
