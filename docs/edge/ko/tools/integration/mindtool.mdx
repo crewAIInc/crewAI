@@ -1,0 +1,98 @@
+---
+title: MIND 메모리 도구
+description: 조회, 컨텍스트, 기억 도구와 크루 메모리용 MIND 스토리지 백엔드로 CrewAI 에이전트에 MIND 장기 메모리를 제공합니다
+icon: brain
+mode: "wide"
+---
+
+# `MIND Memory Tools`
+
+[MIND](https://m-i-n-d.ai)는 AI 에이전트를 위한 영구 메모리이자 지식 그래프입니다. `crewai-mind` 패키지는 CrewAI를 두 가지 방식으로 MIND에 연결합니다.
+
+- **에이전트 도구**: `MindQueryTool`, `MindContextTool`, `MindRememberTool`을 사용하면 에이전트가 지식 그래프를 검색하고, 사용자의 컨텍스트를 불러오고, 새 메모리를 저장할 수 있습니다.
+- **메모리 스토리지 백엔드**: `MindStorage`는 CrewAI의 메모리 `StorageBackend`를 구현하므로, 크루가 `Memory`에 저장하는 모든 내용이 MIND에도 저장됩니다.
+
+MIND에 저장된 메모리는 같은 MIND 계정에 연결된 다른 에이전트와 앱에서도 사용할 수 있습니다.
+
+## 설치
+
+```bash
+uv pip install crewai-mind
+```
+
+## 요구 사항
+
+- `crewai>=1.15`
+- [m-i-n-d.ai/developer](https://m-i-n-d.ai/developer)에서 발급한 MIND API 키 (`mind_`로 시작)
+
+```bash
+export MIND_API_KEY='your-key-here'
+```
+
+## 에이전트 도구
+
+```python
+from crewai import Agent, Crew, Task
+from crewai_mind import mind_tools
+
+researcher = Agent(
+    role="Account researcher",
+    goal="Brief the team on a customer using what we already know",
+    backstory="You check MIND before you answer and record what you learn.",
+    tools=mind_tools(),  # MindQueryTool, MindContextTool, MindRememberTool
+)
+
+task = Task(
+    description="What do we know about Dana's renewal? Save any new decision to MIND.",
+    expected_output="A short brief",
+    agent=researcher,
+)
+
+Crew(agents=[researcher], tasks=[task]).kickoff()
+```
+
+| 도구 | 이름 | 기능 |
+| --- | --- | --- |
+| `MindQueryTool` | `mind_query` | MIND 지식 그래프를 검색하고 검색된 컨텍스트를 반환합니다 |
+| `MindContextTool` | `mind_context` | 사용자의 정체성, 규칙, 우선순위, 최근 활동을 불러옵니다 |
+| `MindRememberTool` | `mind_remember` | MIND에 비공개 항목을 저장합니다 |
+
+각 도구는 환경 변수에서 `MIND_API_KEY`를 읽거나, `api_key=`와 `base_url=`을 인자로 받습니다.
+
+## MIND의 크루 메모리
+
+CrewAI의 [메모리](/ko/concepts/memory)는 임베딩으로 스토리지를 검색합니다. `MindStorage`는 이러한 검색을 위해 로컬 CrewAI 벡터 스토어(기본값 LanceDB)를 유지하고, 저장된 모든 레코드를 MIND에도 비공개 항목으로 기록합니다. 업데이트, 삭제, 초기화도 MIND 항목에 함께 적용됩니다.
+
+```python
+from crewai import Crew
+from crewai.memory.unified_memory import Memory
+from crewai_mind import MindStorage
+
+memory = Memory(storage=MindStorage(tags=["crewai", "sales-crew"]))
+crew = Crew(agents=[...], tasks=[...], memory=memory)
+```
+
+`set_memory_storage_factory`로 등록한 뒤 이름으로 선택할 수도 있습니다.
+
+```python
+from crewai_mind import register_mind_storage
+
+register_mind_storage()
+memory = Memory(storage="mind")
+```
+
+## 매개변수
+
+`MindStorage`는 다음 매개변수를 받습니다.
+
+- **client** / **api_key** / **base_url**: MIND에 연결하는 방법입니다. 기본값은 `MIND_API_KEY` 환경 변수입니다.
+- **local**: 로컬 벡터 백엔드입니다. LanceDB 경로나 임의의 `StorageBackend` 인스턴스를 지정합니다. 기본값은 CrewAI의 LanceDB 위치입니다.
+- **tags**: 모든 MIND 항목에 추가되는 태그입니다. 기본값은 `["crewai"]`입니다. 레코드의 카테고리와 스코프도 태그로 추가됩니다.
+- **folder**: 항목을 저장할 MIND 폴더입니다. 선택 사항입니다.
+- **mirror_deletes**: 크루가 메모리를 삭제, 업데이트, 초기화하면 MIND 항목도 제거합니다. 기본값은 `True`입니다.
+- **fail_open**: MIND에 연결할 수 없으면 경고를 기록하고 로컬 메모리로 크루를 계속 실행합니다. 기본값은 `True`입니다.
+
+## 참고 사항
+
+- `MindQueryTool`은 검색만 수행하고 에이전트가 읽을 컨텍스트를 반환합니다
+- 이 패키지는 MIND를 만든 Astra AI가 [github.com/theastraway/crewai-mind](https://github.com/theastraway/crewai-mind)에서 관리합니다
