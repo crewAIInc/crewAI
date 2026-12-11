@@ -427,8 +427,15 @@ def _get_or_create_project_id_locked(path: Path) -> str | None:
     # Verify before writing: never leave a project with unparsable TOML because
     # of this feature.
     try:
-        parse_toml(updated)
+        reparsed = parse_toml(updated)
     except (tomli.TOMLDecodeError, ValueError):
+        return None
+
+    # `_set_project_id` bounds the table lexically, so a line inside a multiline
+    # string can look like a header or an assignment and send the edit into the
+    # string. The file still parses in that case, so also check that the id
+    # actually landed in [tool.crewai].
+    if _usable_project_id(get_crewai_project_config(reparsed)) != project_id:
         return None
 
     # Checked explicitly: os.replace only needs a writable *directory*, so an
