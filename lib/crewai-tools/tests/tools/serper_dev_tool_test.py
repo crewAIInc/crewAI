@@ -108,6 +108,35 @@ def test_serper_tool_news_search(mock_post):
     assert result["news"][0]["title"] == "News Title 1"
 
 
+@pytest.mark.parametrize("search_type", ["NEWS", "News"])
+@patch("requests.post")
+def test_serper_tool_news_search_ignores_search_type_case(mock_post, search_type):
+    tool = SerperDevTool(n_results=2, search_type=search_type)
+    mock_post.return_value.json.return_value = {
+        "news": [{"title": "News Title 1", "link": "http://news1.com"}],
+    }
+    mock_post.return_value.status_code = 200
+
+    result = tool.run(search_query="test news")
+
+    assert mock_post.call_args.args[0] == "https://google.serper.dev/news"
+    assert result["news"][0]["title"] == "News Title 1"
+
+
+@pytest.mark.parametrize("search_type", ["SEARCH", "Search"])
+@patch("requests.post")
+def test_serper_tool_search_ignores_search_type_case(mock_post, search_type):
+    tool = SerperDevTool(n_results=2, search_type=search_type)
+    mock_post.return_value.json.return_value = {
+        "organic": [{"title": "Result 1", "link": "http://result1.com"}],
+    }
+    mock_post.return_value.status_code = 200
+
+    result = tool.run(search_query="test query")
+
+    assert mock_post.call_args.args[0] == "https://google.serper.dev/search"
+    assert result["organic"][0]["title"] == "Result 1"
+
 @patch("requests.post")
 def test_serper_tool_with_location_params(mock_post):
     tool = SerperDevTool(n_results=2, country="US", location="New York", locale="en")
