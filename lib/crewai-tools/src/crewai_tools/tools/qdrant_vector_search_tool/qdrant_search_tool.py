@@ -85,8 +85,11 @@ class QdrantVectorSearchTool(BaseTool):
     ) -> str:
         """Perform vector similarity search."""
 
+        # Deep-copy: a shallow pydantic copy shares ``must`` with the
+        # configured filter, so appending a per-call condition below would
+        # permanently accumulate them on the caller's QdrantConfig.
         search_filter = (
-            self.qdrant_config.filter.model_copy()
+            self.qdrant_config.filter.model_copy(deep=True)
             if self.qdrant_config.filter is not None
             else self.qdrant_package.http.models.Filter(must=[])
         )
