@@ -8,8 +8,11 @@ fast-path overhead budget.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
+import gc
 import time
+import warnings
 
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.types.hook_events import HookDispatchedEvent
@@ -26,8 +29,14 @@ from crewai.hooks.dispatch import (
     unregister as unregister_hook,
 )
 from crewai.hooks.llm_hooks import (
+    LegacyHookBlocked,
+    before_llm_call_reducer,
     get_before_llm_call_hooks,
     register_before_llm_call_hook,
+)
+from crewai.hooks.tool_hooks import (
+    ToolCallHookContext,
+    run_before_tool_call_hooks,
 )
 import pytest
 
@@ -294,3 +303,92 @@ class TestNoOpOverhead:
         noop = time.perf_counter() - start
 
         assert noop < baseline * 50 + 5e-3
+
+
+class TestAsyncHooks:
+    """An ``async def`` hook's awaited result is honoured, never dropped.
+
+    Regression tests for the fail-open hole where an un-awaited coroutine
+    reached the reducer: it is never ``False``, so an async deny read as an
+    allow, and a payload hook stored the coroutine object as the payload.
+    """
+
+    def test_async_before_tool_call_deny_blocks(self):
+        async def deny(ctx):
+            return False
+
+        register(InterceptionPoint.PRE_TOOL_CALL, deny)
+        context = ToolCallHookContext(
+            tool_name="delete_db", tool_input={"table": "users"}, tool=None
+        )
+        assert run_before_tool_call_hooks(context) is True
+
+    def test_async_before_tool_call_allow_passes(self):
+        async def allow(ctx):
+            return None
+
+        register(InterceptionPoint.PRE_TOOL_CALL, allow)
+        context = ToolCallHookContext(
+            tool_name="delete_db", tool_input={"table": "users"}, tool=None
+        )
+        assert run_before_tool_call_hooks(context) is False
+
+    def test_async_before_llm_call_deny_blocks(self):
+        async def deny(ctx):
+            return False
+
+        register(InterceptionPoint.PRE_MODEL_CALL, deny)
+        with pytest.raises(LegacyHookBlocked):
+            dispatch(
+                InterceptionPoint.PRE_MODEL_CALL,
+                _Ctx(),
+                reducer=before_llm_call_reducer,
+            )
+
+    def test_async_payload_hook_replaces_payload_with_awaited_value(self):
+        async def rewrite(ctx):
+            return "rewritten"
+
+        register(InterceptionPoint.PRE_STEP, rewrite)
+        ctx = _Ctx(payload="original")
+        dispatch(InterceptionPoint.PRE_STEP, ctx)
+        assert ctx.payload == "rewritten"
+
+    def test_async_hook_abort_propagates(self):
+        async def blocker(ctx):
+            raise HookAborted(reason="async policy", source="async-policy")
+
+        register(InterceptionPoint.PRE_MODEL_CALL, blocker)
+        with pytest.raises(HookAborted) as excinfo:
+            dispatch(InterceptionPoint.PRE_MODEL_CALL, _Ctx())
+        assert excinfo.value.reason == "async policy"
+
+    def test_async_hook_leaves_no_unawaited_coroutine_warning(self):
+        async def deny(ctx):
+            return False
+
+        register(InterceptionPoint.PRE_TOOL_CALL, deny)
+        context = ToolCallHookContext(
+            tool_name="delete_db", tool_input={"table": "users"}, tool=None
+        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            run_before_tool_call_hooks(context)
+            gc.collect()
+        assert not [
+            w for w in caught if issubclass(w.category, RuntimeWarning)
+        ]
+
+    def test_async_hook_resolved_from_running_event_loop(self):
+        async def deny(ctx):
+            return False
+
+        register(InterceptionPoint.PRE_TOOL_CALL, deny)
+        context = ToolCallHookContext(
+            tool_name="delete_db", tool_input={"table": "users"}, tool=None
+        )
+
+        async def run_from_async_seam() -> bool:
+            return run_before_tool_call_hooks(context)
+
+        assert asyncio.run(run_from_async_seam()) is True
