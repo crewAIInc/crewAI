@@ -817,6 +817,72 @@ class TestEdgeCases:
             create_model_from_schema(schema)
 
 
+class TestBooleanSubschemas:
+    """JSON Schema allows ``true`` and ``false`` wherever a subschema goes."""
+
+    def test_true_property_accepts_any_value(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {"name": {"type": "string"}, "payload": True},
+            "required": ["name", "payload"],
+        }
+        Model = create_model_from_schema(schema)
+        obj = Model(name="a", payload={"nested": [1, "two"]})
+        assert obj.payload == {"nested": [1, "two"]}
+        assert Model(name="a", payload=3).payload == 3
+
+    def test_true_property_stays_required(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {"payload": True},
+            "required": ["payload"],
+        }
+        Model = create_model_from_schema(schema)
+        with pytest.raises(Exception):
+            Model()
+
+    def test_true_items_and_any_of_member(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {
+                "values": {"type": "array", "items": True},
+                "either": {"anyOf": [{"type": "integer"}, True]},
+            },
+            "required": ["values", "either"],
+        }
+        Model = create_model_from_schema(schema)
+        obj = Model(values=[1, "a", None], either="text")
+        assert obj.values == [1, "a", None]
+        assert obj.either == "text"
+
+    def test_false_property_is_rejected(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {"name": {"type": "string"}, "legacy": False},
+            "required": ["name"],
+        }
+        Model = create_model_from_schema(schema)
+        assert "legacy" not in Model.model_fields
+        assert Model(name="a").name == "a"
+        with pytest.raises(Exception):
+            Model(name="a", legacy=1)
+
+    def test_mcp_tool_keeps_its_schema(self) -> None:
+        from crewai.mcp.tool_resolver import MCPToolResolver
+
+        schema = {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search query"},
+                "metadata": True,
+            },
+            "required": ["query"],
+        }
+        Model = MCPToolResolver._json_schema_to_pydantic("search", schema)
+        assert Model is not None
+        assert set(Model.model_fields) == {"query", "metadata"}
+
+
 # build_rich_field_description
 
 
