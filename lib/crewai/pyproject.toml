@@ -30,7 +30,6 @@ dependencies = [
     "cel-python>=0.5.0,<0.6",
     "tomli-w~=1.1.0",
     "tomli~=2.0.2",
-    "json5~=0.10.0",
     "portalocker~=2.7.0",
     "pydantic-settings>=2.14.2,<3",
     "httpx~=0.28.1",

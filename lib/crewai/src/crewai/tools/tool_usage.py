@@ -10,7 +10,6 @@ import time
 from typing import TYPE_CHECKING, Any, Literal
 
 from crewai_core.printer import PRINTER
-import json5
 from json_repair import repair_json
 
 from crewai.agents.parser import AgentAction
@@ -967,13 +966,6 @@ class ToolUsage:
             if isinstance(arguments, dict):
                 return arguments
         except (ValueError, SyntaxError):
-            repaired_input = repair_json(tool_input)
-
-        try:
-            arguments = json5.loads(tool_input)
-            if isinstance(arguments, dict):
-                return arguments
-        except (JSONDecodeError, ValueError, TypeError):
             pass
 
         try:

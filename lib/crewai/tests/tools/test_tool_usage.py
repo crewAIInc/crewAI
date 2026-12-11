@@ -394,7 +394,7 @@ def test_validate_tool_input_python_dict():
     assert arguments == expected_arguments
 
 
-def test_validate_tool_input_json5_unquoted_keys():
+def test_validate_tool_input_unquoted_keys():
     tool_usage = ToolUsage(
         tools_handler=MagicMock(),
         tools=[],
@@ -409,6 +409,29 @@ def test_validate_tool_input_json5_unquoted_keys():
 
     arguments = tool_usage._validate_tool_input(tool_input)
     assert arguments == expected_arguments
+
+
+@pytest.mark.parametrize(
+    ("tool_input", "expected"),
+    [
+        ('{"a": 1, // note\n "b": 2}', {"a": 1, "b": 2}),
+        ('{"a": 1, /* note */ "b": 2}', {"a": 1, "b": 2}),
+        ("{query: 'hello world', limit: 5}", {"query": "hello world", "limit": 5}),
+        ("{'a': [1, 2,], 'b': {'c': 'd',},}", {"a": [1, 2], "b": {"c": "d"}}),
+    ],
+    ids=["line-comment", "block-comment", "unquoted-and-single-quoted", "nested-trailing"],
+)
+def test_validate_tool_input_lenient_json(tool_input, expected):
+    tool_usage = ToolUsage(
+        tools_handler=MagicMock(),
+        tools=[],
+        task=MagicMock(),
+        function_calling_llm=None,
+        agent=MagicMock(),
+        action=MagicMock(),
+    )
+
+    assert tool_usage._validate_tool_input(tool_input) == expected
 
 
 def test_validate_tool_input_with_trailing_commas():
@@ -660,7 +683,6 @@ def test_tool_validate_input_error_event():
     with (
         patch("json.loads", side_effect=json.JSONDecodeError("Test Error", "", 0)),
         patch("ast.literal_eval", side_effect=ValueError),
-        patch("json5.loads", side_effect=json.JSONDecodeError("Test Error", "", 0)),
         patch("json_repair.repair_json", side_effect=Exception("Failed to repair")),
     ):
         received_events = []
