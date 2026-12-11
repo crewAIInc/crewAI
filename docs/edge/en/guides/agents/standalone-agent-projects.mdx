@@ -1,11 +1,7 @@
 ---
-title: "Standalone Agent Projects (Experimental)"
+title: "Standalone Agent Projects"
 description: "Create and run a standalone Agent project using JSON, YAML, or Python."
 ---
-
-<Warning>
-Standalone Agent projects are experimental. The project schema and loading API may change. This preview requires matching CLI and SDK builds that include this feature; managed deployments also require a compatible Enterprise runtime. The examples do not imply support in an older installed release.
-</Warning>
 
 A standalone Agent project defines one Agent and receives its messages at kickoff time. JSON is the default scaffold. YAML and Python are explicit alternatives. You do not need a `main.py`, a Crew, a Flow, or a factory function.
 
@@ -46,7 +42,7 @@ reply = agent.handle_turn("What is my project's name?")
 print(reply.raw)
 ```
 
-The experimental SDK exposes the same session through `agent.handle_turn(...)` and `agent.as_flow()`. History stays in memory by default; configure Flow persistence explicitly for recovery across processes. Use a separate Agent instance for each independent conversation. The `session_id` option identifies/restores a Flow session; it does not turn one Agent into a concurrent multi-session server.
+The SDK exposes the same session through `agent.handle_turn(...)` and `agent.as_flow()`. History stays in memory by default; configure Flow persistence explicitly for recovery across processes. Use a separate Agent instance for each independent conversation. The `session_id` option identifies/restores a Flow session; it does not turn one Agent into a concurrent multi-session server.
 
 ## Project structure
 
@@ -221,7 +217,7 @@ crewai run --inputs '{"messages":[{"role":"user","content":"Use support_hours to
 
 Each kickoff creates a fresh Agent and ordinary local custom-tool instances. These projects do not automatically retain conversation history between kickoffs. Existing arbitrary Python references can resolve module-level singleton objects; their mutable state is not isolated by the loader.
 
-For programmatic use, the experimental SDK loader follows the same project selection rules:
+For programmatic use, the SDK loader follows the same project selection rules:
 
 ```python
 from crewai.project import load_agent_project
@@ -231,7 +227,7 @@ result = agent.kickoff("What are the support hours?")
 print(result.raw)
 ```
 
-## Validate and deploy the preview
+## Validate and deploy
 
 ```shell Terminal
 crewai deploy validate
@@ -239,7 +235,7 @@ crewai deploy validate
 
 YAML/JSON validation checks fields, Python-reference syntax, and tool declarations without executing project Python or constructing Agents, tools, or provider clients. Python entrypoints are imported and can execute project code. Validation does not run a kickoff. The normal archive pipeline includes the definition, tools, skills, and lockfile while excluding `.env` and `.venv`.
 
-For a deployment with a compatible preview Enterprise runtime, use the existing deployment workflow described in the [CLI reference](/edge/en/concepts/cli). The managed API accepts the same input:
+To deploy, use the deployment workflow described in the [CLI reference](/edge/en/concepts/cli). The managed API accepts the same input:
 
 ```json
 {"inputs": {"messages": "What are the support hours?"}}
@@ -247,7 +243,7 @@ For a deployment with a compatible preview Enterprise runtime, use the existing 
 
 ## Conversational managed deployments
 
-With the compatible experimental Enterprise runtime, the internal Agent adapter sets `conversational = True`. Chat uses the configured Agent and its tools for every turn. Start a session, then reuse its `session_id` for subsequent messages:
+On CrewAI AMP, the internal Agent adapter sets `conversational = True`. Chat uses the configured Agent and its tools for every turn. Start a session, then reuse its `session_id` for subsequent messages:
 
 ```http
 POST /chat/start
@@ -274,11 +270,9 @@ Each message returns a distinct `kickoff_id`; poll `/status/<kickoff_id>` until 
 
 `POST /kickoff` remains available for independent executions. Local `crewai run` opens chat, while `crewai run --inputs` remains a single kickoff. The scaffold enables the conversational flag in the Agent definition; you do not need to write a Flow or `main.py`.
 
-This preview has been exercised with a native API and Celery worker. Token streaming, restore/checkpoint support, first-class Agent provisioning, and production container/release compatibility remain outside its verified scope.
-
 ## Agent state
 
-Experimental. A conversational Agent can keep a typed state: give `state=` a Pydantic model. The state is saved between turns. Each turn the agent gets it as data, one line per path, in a delimited `<application_data>` message placed just before the user's newest message; that message is rebuilt every turn and never saved to the conversation. The agent also gets two tools to change the state:
+A conversational Agent can keep a typed state: give `state=` a Pydantic model. The state is saved between turns. Each turn the agent gets it as data, one line per path, in a delimited `<application_data>` message placed just before the user's newest message; that message is rebuilt every turn and never saved to the conversation. The agent also gets two tools to change the state:
 
 - `update_state` replaces whole fields. It has one optional argument per field the agent may change.
 - `patch_state` adds, replaces or removes single items at a path the agent was shown, such as `/todos/0/done`, or `/todos/-` to append. Values are JSON text. Every path in one call means what it meant when the agent saw the state: replacements are applied first, then adds and removals from the end backwards.
@@ -382,7 +376,7 @@ Give `state` as a JSON Schema. The three lists take the same field names.
 
 ## Tool approval
 
-Experimental. List the tools that may run only after the person in the conversation approves the call in `tools_requiring_approval`. A name matches a tool with or without its MCP server prefix, so `crm_log_meeting` matches `mcp_example_com_hubspot_crm_log_meeting`, the name crewAI gives that tool from the server below.
+List the tools that may run only after the person in the conversation approves the call in `tools_requiring_approval`. A name matches a tool with or without its MCP server prefix, so `crm_log_meeting` matches `mcp_example_com_hubspot_crm_log_meeting`, the name crewAI gives that tool from the server below.
 
 ```json agent.json
 {
