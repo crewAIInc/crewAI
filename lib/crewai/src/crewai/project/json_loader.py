@@ -18,6 +18,7 @@ from crewai_core.platform_apps import PlatformAppsUnavailableError
 from pydantic import BaseModel, ValidationError
 import yaml
 
+from crewai.skills.parser import normalize_frontmatter_content
 from crewai.utilities.declarative_refs import InvalidRefError, resolve_class_ref
 
 
@@ -287,7 +288,9 @@ def load_agent(source: str | Path, *, project_root: str | Path | None = None) ->
             str(root / skill)
             if isinstance(skill, str)
             and not skill.startswith("@")
-            and not skill.lstrip().startswith(("---\n", "---\r\n"))
+            and not normalize_frontmatter_content(
+                skill, allow_leading_whitespace=True
+            ).startswith(("---\n", "---\r\n"))
             and not _is_python_ref(skill)
             else skill
             for skill in defn["skills"]
