@@ -14,6 +14,24 @@ from typing import Any
 from pydantic import BaseModel
 
 
+# Which marker each kind of method output gets. "-" means none is written.
+#
+#   Output                                   Marker (kind)  Rebuilt on restore with
+#   ---------------------------------------  -------------  --------------------------------
+#   str, int, float, bool, None              -              not needed, JSON keeps it
+#   list / dict of those                     -              not needed, JSON keeps it
+#   Pydantic BaseModel                       pydantic       Cls.model_validate(v)
+#   dataclass                                dataclass      TypeAdapter(Cls).validate_python(v)
+#   Enum                                     enum           Cls(v)
+#   HumanFeedbackResult as the output        dataclass      same as any dataclass
+#   entry with a ``human_feedback`` key      - (on that     always HumanFeedbackResult, its
+#                                            key)           class is fixed; ``output`` is
+#                                                           marked by its own type
+#   list[Quote], dict[str, Quote]            -              left as list / dict of dicts
+#   tuple, set, datetime, bytes, clients     -              left as restored
+#   class defined inside a function          -              cannot be found again by name
+#
+# The marker is a sibling of ``output`` on the entry, never part of the value.
 OUTPUT_TYPE_KEY = "output_type"
 
 KIND_PYDANTIC = "pydantic"
@@ -24,9 +42,16 @@ KIND_ENUM = "enum"
 def describe_output_type(value: Any) -> dict[str, str] | None:
     """Describe the class of ``value`` if JSON would lose it.
 
-    Returns ``None`` for values that already round-trip through JSON and for
-    classes that cannot be found again by name, such as ones defined inside a
-    function.
+    Returns ``{"kind", "ref"}`` for:
+
+    - a Pydantic model  -> ``pydantic``
+    - a dataclass (including ``HumanFeedbackResult``)  -> ``dataclass``
+    - an ``Enum`` member  -> ``enum``
+
+    Returns ``None`` for everything else: values JSON already round-trips
+    (primitives, lists and dicts of them), containers of models, tuples, sets,
+    datetimes and other objects, and classes that cannot be found again by
+    name, such as ones defined inside a function.
     """
     if isinstance(value, BaseModel):
         kind = KIND_PYDANTIC
@@ -46,9 +71,18 @@ def describe_output_type(value: Any) -> dict[str, str] | None:
 def with_output_types(outputs: list[Any]) -> list[Any]:
     """Return copies of method output entries that carry an ``output_type``.
 
+    Per entry:
+
+    - the output needs no marker  -> the entry is kept as is
+    - a ``{"method", "output"}`` entry whose output needs one  -> a copy with
+      ``output_type`` added next to ``output``
+    - a bare value that needs one  -> wrapped as ``{"method": "", "output":
+      value, "output_type": ...}``, the shape restore gives bare values
+    - the ``human_feedback`` key of an entry is never marked: its class is
+      always ``HumanFeedbackResult``, so restore rebuilds it without a marker
+
     The live entries are left untouched, so the marker only exists in the
-    checkpoint. A bare value, which restore wraps as the output of an unnamed
-    method, is wrapped the same way here when its type needs recording.
+    checkpoint.
     """
     described: list[Any] = []
     for entry in outputs:
