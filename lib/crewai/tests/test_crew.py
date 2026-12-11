@@ -4979,6 +4979,62 @@ def test_crew_copy_with_memory():
         pytest.fail(f"Copying crew raised an unexpected exception: {e}")
 
 
+def _crew_with_twin_tasks() -> Crew:
+    """Two tasks share a description and expected output; a third reads one."""
+    optimist = Agent(role="Optimist", goal="g", backstory="b")
+    pessimist = Agent(role="Pessimist", goal="g", backstory="b")
+    judge = Agent(role="Judge", goal="g", backstory="b")
+    first = Task(
+        description="Assess {idea}", expected_output="A verdict", agent=optimist
+    )
+    second = Task(
+        description="Assess {idea}", expected_output="A verdict", agent=pessimist
+    )
+    final = Task(
+        description="Pick a side",
+        expected_output="Decision",
+        agent=judge,
+        context=[first],
+    )
+    return Crew(agents=[optimist, pessimist, judge], tasks=[first, second, final])
+
+
+def test_crew_copy_keeps_context_on_tasks_with_identical_text():
+    crew = _crew_with_twin_tasks()
+
+    crew_copy = crew.copy()
+
+    assert crew_copy.tasks[2].context == [crew_copy.tasks[0]]
+    assert crew_copy.tasks[2].context[0].agent.role == "Optimist"
+
+
+def test_kickoff_for_each_passes_context_from_the_right_twin_task():
+    crew = _crew_with_twin_tasks()
+    seen_context: list[str | None] = []
+
+    def fake_execute_task(self, task, context=None, tools=None):
+        if self.role == "Judge":
+            seen_context.append(context)
+        return f"{self.role} says no"
+
+    with patch.object(Agent, "execute_task", fake_execute_task):
+        crew.kickoff_for_each(inputs=[{"idea": "a"}])
+
+    assert len(seen_context) == 1
+    assert "Optimist says no" in seen_context[0]
+    assert "Pessimist" not in seen_context[0]
+
+
+def test_task_copy_still_accepts_a_key_based_task_mapping():
+    first = Task(description="First", expected_output="Out")
+    second = Task(description="Second", expected_output="Out", context=[first])
+    first_copy = first.copy(agents=[], task_mapping={})
+
+    second_copy = second.copy(agents=[], task_mapping={first.key: first_copy})
+
+    assert second_copy.context == [first_copy]
+
+
 def test_sets_flow_context_when_using_crewbase_pattern_inside_flow():
     @CrewBase
     class TestCrew:

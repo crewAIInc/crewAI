@@ -1273,7 +1273,10 @@ Follow these guidelines:
 
         Args:
             agents: List of agents available for the task.
-            task_mapping: Dictionary mapping task IDs to Task instances.
+            task_mapping: Dictionary mapping original task IDs (``str(task.id)``)
+                to their copies. Entries keyed by ``Task.key`` are still
+                accepted, but ``key`` is not unique when two tasks share a
+                description and expected output.
 
         Returns:
             A copy of the task with the same class type as the original.
@@ -1295,10 +1298,14 @@ Follow these guidelines:
         copied_data = self.model_dump(exclude=exclude)
         copied_data = {k: v for k, v in copied_data.items() if v is not None}
 
+        def get_cloned_task(context_task: Task) -> Task:
+            cloned = task_mapping.get(str(context_task.id))
+            return cloned if cloned is not None else task_mapping[context_task.key]
+
         cloned_context = (
             self.context
             if self.context is NOT_SPECIFIED
-            else [task_mapping[context_task.key] for context_task in self.context]
+            else [get_cloned_task(context_task) for context_task in self.context]
             if isinstance(self.context, list)
             else None
         )
