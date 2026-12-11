@@ -686,41 +686,41 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             context["flow_definition"] = definition
         state = RuntimeState.from_checkpoint(config, context=context)
         crewai_event_bus.set_runtime_state(state)
-        for index, entity in enumerate(state.root):
-            if not isinstance(entity, Flow):
-                continue
-            if entity.execution_context is not None:
-                apply_restored_execution_context(entity.execution_context)
-            if isinstance(entity, cls):
-                entity._restore_from_checkpoint()
-                # A conversation's next turn chains onto the restored state,
-                # on the branch a fork gives it.
-                object.__setattr__(entity, "_last_turn_lineage", state)
-                return entity
-            instance = (
-                cls.from_declaration(contents=definition)
-                if definition is not None
-                else cls()
-            )
-            instance.checkpoint = entity.checkpoint
-            instance.checkpoint_completed_methods = entity.checkpoint_completed_methods
-            instance.checkpoint_method_outputs = entity.checkpoint_method_outputs
-            instance.checkpoint_method_counts = entity.checkpoint_method_counts
-            instance.checkpoint_state = entity.checkpoint_state
-            instance._restore_from_checkpoint()
-            # The resumed run's checkpoints must hold the live instance, in
-            # the deserialized copy's place: a later restore takes the first
-            # Flow. Creating the instance may already have registered it.
-            kept: list[Any] = [
-                instance if i == index else e
-                for i, e in enumerate(state.root)
-                if e is not instance
-            ]
-            state.root[:] = kept
-            crewai_event_bus.set_runtime_state(state)
-            object.__setattr__(instance, "_last_turn_lineage", state)
-            return instance
-        raise ValueError(f"No Flow found in checkpoint: {config.restore_from}")
+        entity = state._entity_to_restore(cls) or state._entity_to_restore(Flow)
+        if entity is None:
+            raise ValueError(f"No Flow found in checkpoint: {config.restore_from}")
+        if entity.execution_context is not None:
+            apply_restored_execution_context(entity.execution_context)
+        if isinstance(entity, cls):
+            entity._restore_from_checkpoint()
+            # A conversation's next turn chains onto the restored state,
+            # on the branch a fork gives it.
+            object.__setattr__(entity, "_last_turn_lineage", state)
+            return entity
+        index = next(i for i, e in enumerate(state.root) if e is entity)
+        instance = (
+            cls.from_declaration(contents=definition)
+            if definition is not None
+            else cls()
+        )
+        instance.checkpoint = entity.checkpoint
+        instance.checkpoint_completed_methods = entity.checkpoint_completed_methods
+        instance.checkpoint_method_outputs = entity.checkpoint_method_outputs
+        instance.checkpoint_method_counts = entity.checkpoint_method_counts
+        instance.checkpoint_state = entity.checkpoint_state
+        instance._restore_from_checkpoint()
+        # The resumed run's checkpoints must hold the live instance, in
+        # the deserialized copy's place: a later restore takes the first
+        # Flow. Creating the instance may already have registered it.
+        kept: list[Any] = [
+            instance if i == index else e
+            for i, e in enumerate(state.root)
+            if e is not instance
+        ]
+        state.root[:] = kept
+        crewai_event_bus.set_runtime_state(state)
+        object.__setattr__(instance, "_last_turn_lineage", state)
+        return instance
 
     @classmethod
     def fork(
