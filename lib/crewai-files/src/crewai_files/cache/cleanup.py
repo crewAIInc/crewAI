@@ -56,6 +56,16 @@ def _safe_delete(
         return False
 
 
+def _remove_cache_entries(
+    cache: UploadCache,
+    provider_uploads: dict[ProviderType, list[CachedUpload]],
+) -> None:
+    """Remove the given uploads from the cache without touching providers."""
+    for provider, uploads in provider_uploads.items():
+        for upload in uploads:
+            cache.remove_by_file_id(upload.file_id, provider)
+
+
 def cleanup_uploaded_files(
     cache: UploadCache,
     *,
@@ -93,8 +103,11 @@ def cleanup_uploaded_files(
             for upload in uploads:
                 if _safe_delete(uploader, upload.file_id, provider):
                     cleaned += 1
+                    cache.remove_by_file_id(upload.file_id, provider)
+    else:
+        _remove_cache_entries(cache, provider_uploads)
 
-    cache.clear()
+    cache.clear_expired()
 
     logger.info(f"Cleaned up {cleaned} uploaded files")
     return cleaned
@@ -221,6 +234,16 @@ async def _asafe_delete(
         return False
 
 
+async def _aremove_cache_entries(
+    cache: UploadCache,
+    provider_uploads: dict[ProviderType, list[CachedUpload]],
+) -> None:
+    """Async remove the given uploads from the cache without touching providers."""
+    for provider, uploads in provider_uploads.items():
+        for upload in uploads:
+            await cache.aremove_by_file_id(upload.file_id, provider)
+
+
 async def acleanup_uploaded_files(
     cache: UploadCache,
     *,
@@ -254,9 +277,12 @@ async def acleanup_uploaded_files(
         async def delete_one(file_uploader: FileUploader, cached: CachedUpload) -> bool:
             """Delete a single file with semaphore limiting."""
             async with semaphore:
-                return await _asafe_delete(
+                deleted = await _asafe_delete(
                     file_uploader, cached.file_id, cached.provider
                 )
+                if deleted:
+                    await cache.aremove_by_file_id(cached.file_id, cached.provider)
+                return deleted
 
         tasks: list[asyncio.Task[bool]] = []
         for provider, uploads in provider_uploads.items():
@@ -274,7 +300,10 @@ async def acleanup_uploaded_files(
         results = await asyncio.gather(*tasks, return_exceptions=True)
         cleaned = sum(1 for r in results if r is True)
 
-    await cache.aclear()
+    else:
+        await _aremove_cache_entries(cache, provider_uploads)
+
+    await cache.aclear_expired()
 
     logger.info(f"Cleaned up {cleaned} uploaded files")
     return cleaned
