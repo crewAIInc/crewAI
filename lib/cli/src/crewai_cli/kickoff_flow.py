@@ -192,14 +192,14 @@ def kickoff_flow() -> None:
     command = ["uv", "run", "kickoff"]
 
     try:
-        result = subprocess.run(command, capture_output=False, text=True, check=True)  # noqa: S603
-
-        if result.stderr:
-            click.echo(result.stderr, err=True)
+        # The child inherits our stdout/stderr, so there is nothing to capture or
+        # re-emit here; with capture_output=False the result's pipes are always None.
+        subprocess.run(command, capture_output=False, text=True, check=True)  # noqa: S603
 
     except subprocess.CalledProcessError as e:
         click.echo(f"An error occurred while running the flow: {e}", err=True)
-        click.echo(e.output, err=True)
+        raise SystemExit(1) from e
 
     except Exception as e:
         click.echo(f"An unexpected error occurred: {e}", err=True)
+        raise SystemExit(1) from e
