@@ -57,6 +57,10 @@ Gravações de checkpoint automáticas (acionadas por evento) são best-effort: 
 
 Uma restauração constrói a crew, o flow ou o agente a partir do arquivo de checkpoint, não do objeto em que você chama `kickoff()`. `crew.kickoff(from_checkpoint=...)` executa a crew armazenada no arquivo, então os callables definidos em `crew` não são copiados.
 
+A execução retomada continua gravando checkpoints com a configuração com que foi salva, e seus novos checkpoints ficam ao lado do que você restaurou. Os campos que você define na configuração de `from_checkpoint`, como `location`, substituem os salvos, e os demais são mantidos. A localização gravada no arquivo de checkpoint não é usada: a execução grava onde o arquivo foi lido, então um arquivo que você não criou não pode enviar checkpoints para outro lugar.
+
+Um LLM é salvo pelo nome do modelo e reconstruído como um LLM de provedor. Uma subclasse personalizada de `BaseLLM` volta como um LLM de provedor com esse nome de modelo, então defina-a novamente depois de `from_checkpoint()` e antes de `kickoff()`.
+
 Um checkpoint salva um callback como o caminho pontuado de uma função de nível de módulo, como `"my_project.hooks.on_task_done"`, e o importa novamente na restauração. Um checkpoint é dado, então o CrewAI só importa esses caminhos quando a variável de ambiente `CREWAI_DESERIALIZE_CALLBACKS=1` está definida. Sem ela, restaurar um checkpoint que nomeia um callback lança um `ValueError`. Defina-a apenas para arquivos de checkpoint em que você confia.
 
 Estes itens não são salvos e não rodam após uma restauração:
@@ -265,13 +269,25 @@ Este passo a passo leva cerca de 5 minutos. Você executará uma crew de duas ta
             role="Researcher",
             goal="Research topics",
             backstory="Expert researcher",
+            tools=[search_tool],
             checkpoint=CheckpointConfig(
                 location="./agent_cp",
-                on_events=["lite_agent_execution_completed"],
+                on_events=["llm_call_started"],
             ),
         )
         result = agent.kickoff(messages=[{"role": "user", "content": "Research AI trends"}])
         ```
+
+        `llm_call_started` grava um checkpoint antes de cada chamada ao LLM, depois que todos os resultados de ferramentas anteriores foram registrados. Se a execução falhar, retome-a no meio:
+
+        ```python
+        agent = Agent.from_checkpoint(
+            CheckpointConfig(restore_from="./agent_cp/main/<latest>.json")
+        )
+        result = agent.kickoff(messages=[{"role": "user", "content": "Research AI trends"}])
+        ```
+
+        A execução continua com a conversa do checkpoint, então as chamadas de ferramentas já feitas não se repetem; as `messages` que você passa não são usadas novamente. A etapa que estava em andamento quando o checkpoint foi gravado é executada de novo, então um checkpoint de `tool_usage_finished` repete essa chamada de ferramenta. Um checkpoint de uma execução concluída (`lite_agent_execution_completed`) restaura a configuração do agente, e `kickoff()` inicia uma nova execução. Eventos de ferramenta e de LLM gravam checkpoints por meio do agente que fez a chamada.
       </Tab>
     </Tabs>
   </Accordion>
@@ -329,7 +345,7 @@ Este passo a passo leva cerca de 5 minutos. Você executará uma crew de duas ta
       </Tab>
     </Tabs>
 
-    Restaure a partir de um checkpoint `conversation_turn_completed`. Um checkpoint feito no meio de um turno pode terminar com uma mensagem de usuário ainda sem resposta. `stream_turn` aceita `from_checkpoint` da mesma forma. `Agent.from_checkpoint()` restaura apenas a configuração do agente, não a conversa; use `handle_turn` para retroceder uma conversa.
+    Restaure a partir de um checkpoint `conversation_turn_completed`. Um checkpoint feito no meio de um turno pode terminar com uma mensagem de usuário ainda sem resposta. `stream_turn` aceita `from_checkpoint` da mesma forma. Para um agente conversacional, `Agent.from_checkpoint()` também restaura a conversa: o próximo `handle_turn` continua a partir do checkpoint, em um novo processo se necessário.
 
     Para manter uma conversa alternativa separada da original, faça um fork: `SupportChat.fork(CheckpointConfig(restore_from=...), branch="alt")`. O fork recebe seu próprio id de sessão, e seus turnos são gravados na branch `alt`, encadeados ao checkpoint de onde ele partiu. Um flow restaurado com `from_checkpoint()` também encadeia seu próximo turno ao checkpoint restaurado.
   </Accordion>

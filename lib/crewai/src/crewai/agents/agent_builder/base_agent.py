@@ -250,6 +250,11 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
     _original_backstory: str | None = PrivateAttr(default=None)
     _token_process: TokenProcess = PrivateAttr(default_factory=TokenProcess)
     _kickoff_event_id: str | None = PrivateAttr(default=None)
+    _kickoff_executor: Any = PrivateAttr(default=None)
+    # Set only by a restore: the checkpoint fields are rewritten on the live
+    # agent at every checkpoint, so reading them would resume stale runs.
+    _resume_kickoff: bool = PrivateAttr(default=False)
+    _resume_executor_state: dict[str, Any] | None = PrivateAttr(default=None)
     _tool_failures: list[ToolFailureRecord] = PrivateAttr(default_factory=list)
     id: UUID4 = Field(default_factory=uuid.uuid4, frozen=True)
     role: str = Field(description="Role of the agent")
@@ -404,6 +409,11 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
     )
     execution_context: ExecutionContext | None = Field(default=None)
     checkpoint_kickoff_event_id: str | None = Field(default=None)
+    checkpoint_executor_state: dict[str, Any] | None = Field(
+        default=None,
+        description="State of a standalone kickoff in progress when the "
+        "checkpoint was written. Restoring it lets kickoff() continue the run.",
+    )
 
     @classmethod
     def from_checkpoint(cls, config: CheckpointConfig) -> Self:
@@ -460,6 +470,8 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
             self.agent_executor._resuming = True
         if self.checkpoint_kickoff_event_id is not None:
             self._kickoff_event_id = self.checkpoint_kickoff_event_id
+            self._resume_kickoff = True
+        self._resume_executor_state = self.checkpoint_executor_state
         self._rebind_memory_view()
         self._restore_event_scope(state)
 
