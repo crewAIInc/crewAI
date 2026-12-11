@@ -22853,10 +22853,17 @@
         "description": "Input for ScrapegraphScrapeTool.",
         "properties": {
           "user_prompt": {
-            "default": "Extract the main content of the webpage",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
             "description": "Prompt to guide the extraction of content",
-            "title": "User Prompt",
-            "type": "string"
+            "title": "User Prompt"
           },
           "website_url": {
             "description": "Mandatory website url to scrape",
