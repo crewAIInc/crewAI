@@ -1,0 +1,74 @@
+---
+title: "cetra Integration"
+description: "Monitor, trace, and evaluate your CrewAI agents with cetra over OpenTelemetry"
+icon: "chart-line"
+mode: "wide"
+---
+
+# cetra Overview
+
+[cetra](https://cetra.sh) is an open-source (MIT core), OpenTelemetry-native observability and evaluation platform for LLM and AI agent applications. It runs as a single Rust binary for local or self-hosted deployments (local disk or S3) and is also available on cetra Cloud.
+
+cetra traces CrewAI crews, agents, tasks, model calls, and tool uses through the OpenInference CrewAI instrumentation, with automatic token/cost attribution, full-text search, online LLM judges, and issue clustering.
+
+<Frame caption="cetra Trace Timeline">
+  <img src="https://raw.githubusercontent.com/cetra-ai/cetra/main/assets/readme/hero-trace.png" alt="cetra trace timeline waterfall showing spans, tokens, costs, and messages" />
+</Frame>
+
+## Prerequisites
+
+1. Run cetra locally (`curl -fsSL https://cetra.sh/install.sh | sh && cetra serve`) or create a project on [cetra Cloud](https://app.cetra.sh/signup).
+2. Create an API key (`sk-cetra-...`) from your project settings.
+
+## Installation
+
+Install `cetra-sdk` with the `crewai` extra alongside `crewai`:
+
+```bash
+pip install "cetra-sdk[crewai]" crewai
+```
+
+## Configuration
+
+Set your cetra API key and model provider key as environment variables:
+
+```bash
+export CETRA_API_KEY="sk-cetra-..."
+export OPENAI_API_KEY="sk-..."
+# Optional: set when self-hosting (defaults to cetra Cloud)
+# export CETRA_BASE_URL="http://localhost:8080"
+```
+
+## Instrumenting Your Crew
+
+Call `cetra.init(instrument=["crewai"])` before running your crew and `cetra.flush()` before the script exits:
+
+```python
+import cetra
+from crewai import Agent, Crew, Task
+
+cetra.init(instrument=["crewai"])
+
+researcher = Agent(
+    role="Researcher",
+    goal="Answer the question concisely.",
+    backstory="Helpful research assistant.",
+)
+
+task = Task(
+    description="Summarize why OpenTelemetry helps debug AI agents.",
+    expected_output="Two sentences.",
+    agent=researcher,
+)
+
+crew = Crew(agents=[researcher], tasks=[task])
+crew.kickoff()
+
+cetra.flush()
+```
+
+## Resources
+
+- [cetra CrewAI integration guide](https://cetra.sh/docs/integrations/crewai/)
+- [cetra documentation](https://cetra.sh/docs/)
+- [cetra GitHub repository](https://github.com/cetra-ai/cetra)
