@@ -759,15 +759,27 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             # Rebuild only types the flow references: any method's return
             # annotation, or a class its own module defines. Never an unrelated
             # loaded class, which could do work when it is built.
-            annotations = [_return_annotation(m) for m in self._methods.values()]
-            flow_types = [a for a in annotations if a is not inspect.Signature.empty]
+            annotations = {n: _return_annotation(m) for n, m in self._methods.items()}
+            return_types: dict[str, Any] = {
+                name: annotation
+                for name, annotation in annotations.items()
+                if annotation is not inspect.Signature.empty
+            }
             # A flow built from a definition is crewai's own Flow class, so its
             # module holds no user types.
             flow_module = type(self).__module__
             own_module = None if flow_module.split(".")[0] == "crewai" else flow_module
             self._method_outputs = [
                 rebuild_output_types(
-                    entry, [HumanFeedbackResult, *flow_types], own_module=own_module
+                    entry,
+                    # The producing method's own annotation comes last so it wins
+                    # when two methods return one generic with different items.
+                    [
+                        HumanFeedbackResult,
+                        *return_types.values(),
+                        return_types.get(str(entry["method"])),
+                    ],
+                    own_module=own_module,
                 )
                 if isinstance(entry, dict) and "method" in entry and "output" in entry
                 else {"method": "", "output": entry}

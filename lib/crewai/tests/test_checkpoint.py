@@ -1186,6 +1186,21 @@ class _Box(Generic[_T]):
     item: _T
 
 
+class _Order(BaseModel):
+    amount: int
+    note: str = ""
+
+
+class _TwoBoxFlow(Flow):
+    @start()
+    def quote(self) -> _Box[_Quote]:
+        return _Box(item=_Quote(amount=1))
+
+    @listen(quote)
+    def order(self) -> _Box[_Order]:
+        return _Box(item=_Order(amount=2, note="rush"))
+
+
 class _OrderFlow(Flow):
     @start()
     def price(self) -> _Quote:
@@ -1401,6 +1416,22 @@ methods:
         restored = _AnyOrderFlow.from_checkpoint(CheckpointConfig(restore_from=latest))
 
         assert restored.method_outputs == [_Quote(amount=42)]
+
+    def test_methods_sharing_a_generic_each_restore_their_own_items(
+        self, tmp_path: Path
+    ) -> None:
+        flow = _TwoBoxFlow()
+        flow.kickoff()
+        state = RuntimeState(root=[flow])
+        state._provider = JsonProvider()
+        location = state.checkpoint(str(tmp_path))
+
+        restored = _TwoBoxFlow.from_checkpoint(CheckpointConfig(restore_from=location))
+
+        assert restored.method_outputs == [
+            _Box(item=_Quote(amount=1)),
+            _Box(item=_Order(amount=2, note="rush")),
+        ]
 
     def test_unannotated_listener_receives_pydantic_output_after_restore(
         self, tmp_path: Path
