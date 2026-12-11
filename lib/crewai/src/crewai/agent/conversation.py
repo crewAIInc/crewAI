@@ -1,4 +1,4 @@
-"""Experimental Flow bridge for conversational standalone Agents."""
+"""Flow bridge for conversational standalone Agents."""
 
 from __future__ import annotations
 

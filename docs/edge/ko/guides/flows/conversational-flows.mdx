@@ -122,6 +122,8 @@ result = stream.result
 
 `ChatState`, 레거시 `ConversationalConfig`, `crewai.flow.conversation` 헬퍼는 고급 오케스트레이션, 테스트, 커스텀 래퍼에서 계속 import할 수 있습니다. 이들은 `ConversationState` / `ConversationConfig` API와 별개이며 `Flow.kickoff()`에 `user_message=` 또는 `session_id=` 키워드 인자를 추가하지 않습니다.
 
+`crewai.experimental` 또는 `crewai.experimental.conversational`에서 `ConversationState`, `ConversationConfig` 또는 다른 대화형 타입을 import하는 기존 코드도 계속 작동합니다. 이 경로들은 `crewai.flow`의 별칭입니다. 새 코드에서는 `crewai.flow`에서 import하세요.
+
 ```python
 from crewai.flow import ChatState
 
