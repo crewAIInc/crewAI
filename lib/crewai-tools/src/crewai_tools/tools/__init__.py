@@ -190,6 +190,14 @@ from crewai_tools.tools.serply_api_tool.serply_webpage_to_markdown_tool import (
     SerplyWebpageToMarkdownTool,
 )
 from crewai_tools.tools.singlestore_search_tool import SingleStoreSearchTool
+from crewai_tools.tools.sitelas_tool.sitelas_tool import (
+    SitelasAskAssistantTool,
+    SitelasCreateSiteTool,
+    SitelasGetRequestTool,
+    SitelasListSitesTool,
+    SitelasListSubmissionsTool,
+    SitelasListTemplatesTool,
+)
 from crewai_tools.tools.snowflake_search_tool import (
     SnowflakeConfig,
     SnowflakeSearchTool,
@@ -321,6 +329,12 @@ __all__ = [
     "SerplyWebSearchTool",
     "SerplyWebpageToMarkdownTool",
     "SingleStoreSearchTool",
+    "SitelasAskAssistantTool",
+    "SitelasCreateSiteTool",
+    "SitelasGetRequestTool",
+    "SitelasListSitesTool",
+    "SitelasListSubmissionsTool",
+    "SitelasListTemplatesTool",
     "SnowflakeConfig",
     "SnowflakeSearchTool",
     "SnowflakeSearchToolInput",
