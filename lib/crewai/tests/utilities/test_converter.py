@@ -390,7 +390,26 @@ def test_generate_model_description_dict_field() -> None:
     assert isinstance(description, dict)
     assert description["type"] == "json_schema"
     assert description["json_schema"]["name"] == "ModelWithDictField"
-    assert description["json_schema"]["strict"] is True
+    # Strict mode cannot express a dict field (every object must set
+    # additionalProperties=false), so the value schema is kept and the
+    # description is marked non-strict instead of closing the field to {}.
+    assert description["json_schema"]["strict"] is False
+    attributes = description["json_schema"]["schema"]["properties"]["attributes"]
+    assert attributes["type"] == "object"
+    assert attributes["additionalProperties"] == {"type": "integer"}
+
+
+def test_generate_model_description_nested_dict_field() -> None:
+    class Inner(BaseModel):
+        meta: dict[str, str]
+
+    class Outer(BaseModel):
+        inner: Inner
+
+    description = generate_model_description(Outer)
+    assert description["json_schema"]["strict"] is False
+    inner = description["json_schema"]["schema"]["properties"]["inner"]
+    assert inner["properties"]["meta"]["additionalProperties"] == {"type": "string"}
 
 
 @pytest.mark.vcr()
