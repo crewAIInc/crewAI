@@ -1721,3 +1721,36 @@ class TestOutputTypeMarker:
         outputs = ["text", {"a": 1}, {"method": "m", "output": 3}]
 
         assert with_output_types(outputs) == outputs
+
+
+@pytest.mark.usefixtures("_fresh_runtime_state")
+class TestRestoreTypedMethodOutputsFallbacks:
+    def test_output_that_no_longer_validates_keeps_the_plain_value(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        flow = Flow()
+        flow._method_outputs = [{"method": "price", "output": _Quote(amount=42)}]
+        state = RuntimeState(root=[flow])
+        state._provider = JsonProvider()
+        location = Path(state.checkpoint(str(tmp_path)))
+        data = json.loads(location.read_text())
+        (entry,) = data["entities"][0]["checkpoint_method_outputs"]
+        entry["output"] = {"renamed_field": 42}
+        location.write_text(json.dumps(data))
+
+        with caplog.at_level("WARNING"):
+            restored = Flow.from_checkpoint(CheckpointConfig(restore_from=str(location)))
+
+        assert restored.method_outputs == [{"renamed_field": 42}]
+        assert "price" in caplog.text
+
+    def test_crew_output_is_restored_as_a_crew_output(self, tmp_path: Path) -> None:
+        from crewai.crews.crew_output import CrewOutput
+
+        restored = _restore_with_outputs(
+            tmp_path, [{"method": "run_crew", "output": CrewOutput(raw="done")}]
+        )
+
+        (output,) = restored.method_outputs
+        assert isinstance(output, CrewOutput)
+        assert output.raw == "done"
