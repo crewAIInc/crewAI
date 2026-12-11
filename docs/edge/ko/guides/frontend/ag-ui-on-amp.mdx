@@ -45,10 +45,12 @@ curl -N https://<deployment>/agui \
   -H "Authorization: Bearer $AMP_TOKEN" \
   -H "Content-Type: application/json" \
   -H "Accept: text/event-stream" \
-  -d '{"threadId": "8f0c1a52-1d7e-4f5e-9b51-3c2f6f0d9e11", "runId": "run-1", "messages": [{"id": "m1", "role": "user", "content": "Hello"}]}'
+  -d '{"threadId": "8f0c1a52-1d7e-4f5e-9b51-3c2f6f0d9e11", "runId": "run-1", "protocolVersion": "1.0", "messages": [{"id": "m1", "role": "user", "content": "Hello"}]}'
 ```
 
 가장 최근의 사용자 메시지가 그 턴의 메시지이며, 새 스레드에서는 앞선 메시지들로 대화가 시작됩니다. `threadId`와 `runId`에는 문자, 숫자, `_`, `.`, `:`, `-`를 최대 128자까지 쓸 수 있습니다. run이 시작되기 전에 거부된 요청은 HTTP 상태를 받습니다. 스레드가 답변하는 중이면 409, 플랜 한도에 도달하면 429입니다.
+
+턴의 답변 전에 멈춘 실행은 `RUN_FINISHED.outcome`에 이유를 담습니다. 승인이면 `{"type": "interrupt", "interrupts": [...]}`(아래 *채팅 내 승인* 참조)이고, 관리형 에이전트가 페이지의 프론트엔드 도구를 호출했으면 `{"type": "success", "pendingToolCallIds": ["<id>"]}`입니다. 그 도구를 실행한 뒤, 마지막 메시지가 `{"role": "tool", "toolCallId": "<id>", "content": "<result>"}`인 새 실행으로 결과를 보내세요. 그 실행이 턴의 나머지를 스트리밍합니다. 한 실행은 프론트엔드 도구 호출을 한 번에 하나만 보여 주며, 에이전트가 여러 번 호출했다면 다음 실행이 다음 호출을 보여 줍니다.
 
 ## 인증
 
@@ -201,7 +203,7 @@ export const POST = forward;
 
 - **스트리밍 텍스트, 도구 호출, 단계.** 백엔드 도구 호출은 결과와 함께 도착하고, Flow의 각 메서드가 하나의 단계입니다.
 - **크루, 에이전트, 활동, 사고 과정, 토큰 사용량.** `RunAgentInput`에 `protocolVersion` `"1.0"` 이상을 보내는 클라이언트가 받습니다(`@ag-ui/client` 1.0.5는 보냅니다). 버전을 보내지 않거나 0.x를 보내는 클라이언트는 이 이벤트 없이 스트림을 받습니다.
-  - 크루는 서브에이전트입니다. `SUBAGENT_STARTED` 다음에 `SUBAGENT_FINISHED` 또는 `SUBAGENT_ERROR`가 옵니다. 크루의 각 에이전트는 `parentSubagentRunId`로 크루에 연결된 하위 서브에이전트이며, 에이전트가 만든 메시지, 도구 호출, 활동에는 그 `subagentRunId`가 붙습니다. 관리형 에이전트나 Flow 단계 안의 `Agent.kickoff`는 서브에이전트가 아니라 실행 자체로서 말합니다. 서브에이전트 안에서 실행되는 flow는 단계가 아니라 그 서브에이전트로 표시됩니다. 열린 서브에이전트는 실행이 끝나거나 승인을 위해 일시 중지되기 전에 모두 닫힙니다.
+  - 크루는 서브에이전트입니다. `SUBAGENT_STARTED` 다음에 `SUBAGENT_FINISHED` 또는 `SUBAGENT_ERROR`가 옵니다. 크루의 각 에이전트는 `parentSubagentRunId`로 크루에 연결된 하위 서브에이전트이며, 에이전트가 만든 메시지, 도구 호출, 활동에는 그 `subagentRunId`가 붙습니다. 관리형 에이전트나 Flow 단계 안의 `Agent.kickoff`는 서브에이전트가 아니라 실행 자체로서 말합니다. 서브에이전트 안에서 실행되는 flow는 단계가 아니라 그 서브에이전트로 표시됩니다. 열린 서브에이전트는 실행이 끝나기 전에 모두 닫히며, 일시 중지될 때는 `SUBAGENT_FINISHED`에 `outcome: {"type": "suspended"}`가 담깁니다.
   - `ACTIVITY_SNAPSHOT` 이벤트는 진행 상황을 `activityType`과 함께 알려 줍니다: `task`, `guardrail`, `memory`(불러오기, 검색, 저장), `knowledge`, `mcp`(서버 연결), `integration`(실패한 통합 조회), `plan`, `plan_step`, `replan`, `blocked`(호출을 막은 훅), `tool_issue`(잘못된 도구 인수 또는 알 수 없는 도구), `context`(컨텍스트 창 요약), `skill`, `artifact`, `route`(대화가 택한 경로), `model_call`(실패한 모델 호출). 이름, 개수, 상태만 담습니다.
   - `REASONING_*` 이벤트는 에이전트 자신의 모델 호출과 Flow 단계가 하는 호출에 대해 모델의 사고 과정을 스트리밍합니다.
   - `RUN_FINISHED.usage`는 `model`별 토큰 합계를 나열합니다: `inputTokens`, `outputTokens`, `totalTokens`, 그리고 제공자가 알려 주면 `cachedInputTokens`, `reasoningTokens`, `cacheWriteInputTokens`.

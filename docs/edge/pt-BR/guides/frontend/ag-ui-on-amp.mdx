@@ -45,10 +45,12 @@ curl -N https://<deployment>/agui \
   -H "Authorization: Bearer $AMP_TOKEN" \
   -H "Content-Type: application/json" \
   -H "Accept: text/event-stream" \
-  -d '{"threadId": "8f0c1a52-1d7e-4f5e-9b51-3c2f6f0d9e11", "runId": "run-1", "messages": [{"id": "m1", "role": "user", "content": "Hello"}]}'
+  -d '{"threadId": "8f0c1a52-1d7e-4f5e-9b51-3c2f6f0d9e11", "runId": "run-1", "protocolVersion": "1.0", "messages": [{"id": "m1", "role": "user", "content": "Hello"}]}'
 ```
 
 A mensagem de usuário mais recente é a mensagem do turno; em uma thread nova, as mensagens anteriores iniciam a conversa. `threadId` e `runId` aceitam letras, dígitos, `_`, `.`, `:` e `-`, até 128 caracteres. Uma requisição recusada antes de o run começar recebe um status HTTP: 409 enquanto a thread está respondendo, 429 ao atingir um limite do plano.
+
+Um run que para antes da resposta do turno diz o motivo em `RUN_FINISHED.outcome`: `{"type": "interrupt", "interrupts": [...]}` para uma aprovação (veja *Aprovações no chat*, abaixo), ou `{"type": "success", "pendingToolCallIds": ["<id>"]}` quando um agente gerenciado chamou uma das ferramentas de frontend da página. Execute essa ferramenta e envie o resultado como um novo run cuja última mensagem é `{"role": "tool", "toolCallId": "<id>", "content": "<result>"}`; esse run transmite o restante do turno. Um run mostra uma chamada de ferramenta de frontend por vez: se o agente fez várias, o próximo run mostra a seguinte.
 
 ## Autenticação
 
@@ -201,7 +203,7 @@ Depois aponte o CopilotKit para a sua rota e remova o header: `<CopilotKitProvid
 
 - **Texto em streaming, chamadas de ferramentas e etapas.** Chamadas de ferramentas do backend chegam com seus resultados, e cada método do Flow é uma etapa.
 - **Crews, agentes, atividade, raciocínio e uso de tokens**, para um cliente que envia `protocolVersion` `"1.0"` ou posterior no `RunAgentInput` (o `@ag-ui/client` 1.0.5 envia). Um cliente que não envia versão, ou envia uma 0.x, recebe o stream sem eles.
-  - Uma crew é um subagente: `SUBAGENT_STARTED`, depois `SUBAGENT_FINISHED` ou `SUBAGENT_ERROR`. Cada agente dela é um subagente filho, ligado à crew por `parentSubagentRunId`, e as mensagens, chamadas de ferramentas e atividades que ele produz levam o seu `subagentRunId`. Um agente gerenciado, ou um `Agent.kickoff` em um passo de Flow, fala como o próprio run, não como subagente. Um flow que roda dentro de um subagente aparece como esse subagente, não como passos. Todo subagente aberto é fechado antes de o run terminar ou pausar para uma aprovação.
+  - Uma crew é um subagente: `SUBAGENT_STARTED`, depois `SUBAGENT_FINISHED` ou `SUBAGENT_ERROR`. Cada agente dela é um subagente filho, ligado à crew por `parentSubagentRunId`, e as mensagens, chamadas de ferramentas e atividades que ele produz levam o seu `subagentRunId`. Um agente gerenciado, ou um `Agent.kickoff` em um passo de Flow, fala como o próprio run, não como subagente. Um flow que roda dentro de um subagente aparece como esse subagente, não como passos. Todo subagente aberto é fechado antes de o run terminar; em uma pausa, o `SUBAGENT_FINISHED` dele traz `outcome: {"type": "suspended"}`.
   - Eventos `ACTIVITY_SNAPSHOT` informam o progresso, cada um com um `activityType`: `task`, `guardrail`, `memory` (recuperar, buscar ou salvar), `knowledge`, `mcp` (conexões com servidores), `integration` (uma busca de integração que falhou), `plan`, `plan_step` e `replan`, `blocked` (um hook que bloqueou uma chamada), `tool_issue` (argumentos de ferramenta inválidos ou ferramenta desconhecida), `context` (a janela de contexto sendo resumida), `skill`, `artifact`, `route` (a rota que uma conversa tomou) e `model_call` (uma chamada de modelo que falhou). Eles trazem só nomes, contagens e status.
   - Eventos `REASONING_*` transmitem o raciocínio do modelo, para as chamadas de modelo do próprio agente e as chamadas feitas por um passo de Flow.
   - `RUN_FINISHED.usage` lista os totais de tokens por `model`: `inputTokens`, `outputTokens` e `totalTokens`, além de `cachedInputTokens`, `reasoningTokens` e `cacheWriteInputTokens` quando o provedor os informa.

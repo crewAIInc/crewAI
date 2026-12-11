@@ -45,10 +45,12 @@ curl -N https://<deployment>/agui \
   -H "Authorization: Bearer $AMP_TOKEN" \
   -H "Content-Type: application/json" \
   -H "Accept: text/event-stream" \
-  -d '{"threadId": "8f0c1a52-1d7e-4f5e-9b51-3c2f6f0d9e11", "runId": "run-1", "messages": [{"id": "m1", "role": "user", "content": "Hello"}]}'
+  -d '{"threadId": "8f0c1a52-1d7e-4f5e-9b51-3c2f6f0d9e11", "runId": "run-1", "protocolVersion": "1.0", "messages": [{"id": "m1", "role": "user", "content": "Hello"}]}'
 ```
 
 The newest user message is the turn's message; on a new thread, the earlier messages seed the conversation. `threadId` and `runId` take letters, digits, `_`, `.`, `:` and `-`, up to 128 characters. A request refused before the run starts gets an HTTP status: 409 while the thread is answering, 429 at a plan limit.
+
+A run that stops before the turn's answer says why in `RUN_FINISHED.outcome`: `{"type": "interrupt", "interrupts": [...]}` for an approval (see *Approvals in chat* below), or `{"type": "success", "pendingToolCallIds": ["<id>"]}` when a managed agent called one of the page's frontend tools. Run that tool, then send its result as a new run whose last message is `{"role": "tool", "toolCallId": "<id>", "content": "<result>"}`; that run streams the rest of the turn. A run shows one frontend tool call at a time: if the agent made several, the next run shows the next one.
 
 ## Authentication
 
@@ -201,7 +203,7 @@ Then point CopilotKit at your route and drop the header: `<CopilotKitProvider ru
 
 - **Streamed text, tool calls and steps.** Backend tool calls arrive with their results, and each Flow method is a step.
 - **Crews, agents, activity, thinking and token usage**, for a client that sends `protocolVersion` `"1.0"` or later in `RunAgentInput` (`@ag-ui/client` 1.0.5 does). A client that sends no version, or a 0.x one, gets the stream without them.
-  - A crew is a subagent: `SUBAGENT_STARTED`, then `SUBAGENT_FINISHED` or `SUBAGENT_ERROR`. Each of its agents is a child subagent, linked to the crew by `parentSubagentRunId`, and the messages, tool calls and activity they produce carry their `subagentRunId`. A managed agent, or an `Agent.kickoff` in a Flow step, speaks as the run itself, not as a subagent. A flow that runs inside a subagent shows as that subagent, not as steps. Every open subagent is closed before the run ends or pauses for an approval.
+  - A crew is a subagent: `SUBAGENT_STARTED`, then `SUBAGENT_FINISHED` or `SUBAGENT_ERROR`. Each of its agents is a child subagent, linked to the crew by `parentSubagentRunId`, and the messages, tool calls and activity they produce carry their `subagentRunId`. A managed agent, or an `Agent.kickoff` in a Flow step, speaks as the run itself, not as a subagent. A flow that runs inside a subagent shows as that subagent, not as steps. Every open subagent is closed before the run ends; at a pause, its `SUBAGENT_FINISHED` carries `outcome: {"type": "suspended"}`.
   - `ACTIVITY_SNAPSHOT` events report progress, each with an `activityType`: `task`, `guardrail`, `memory` (recall, search or save), `knowledge`, `mcp` (server connections), `integration` (a failed integration fetch), `plan`, `plan_step` and `replan`, `blocked` (a hook that blocked a call), `tool_issue` (invalid tool arguments or an unknown tool), `context` (the context window being summarized), `skill`, `artifact`, `route` (the route a conversation took) and `model_call` (a failed model call). They carry names, counts and statuses only.
   - `REASONING_*` events stream the model's thinking, for the agent's own model calls and calls a Flow step makes.
   - `RUN_FINISHED.usage` lists token totals per `model`: `inputTokens`, `outputTokens` and `totalTokens`, plus `cachedInputTokens`, `reasoningTokens` and `cacheWriteInputTokens` when the provider reports them.
