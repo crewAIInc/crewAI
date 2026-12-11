@@ -635,6 +635,11 @@ def memory(
 
     embedder_spec: dict[str, Any] | None = None
     if embedder_config:
+        if embedder_provider or embedder_model:
+            raise click.UsageError(
+                "--embedder-config cannot be combined with --embedder-provider "
+                "or --embedder-model"
+            )
         import json as _json
 
         try:
@@ -647,6 +652,10 @@ def memory(
         if embedder_model:
             cfg["model_name"] = embedder_model
         embedder_spec = {"provider": embedder_provider, "config": cfg}
+    elif embedder_model:
+        # A model name alone does not identify the provider (the same name can
+        # belong to different providers), so refuse instead of ignoring it.
+        raise click.UsageError("--embedder-model requires --embedder-provider")
 
     app = MemoryTUI(storage_path=storage_path, embedder_config=embedder_spec)
     app.run()
