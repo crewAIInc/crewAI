@@ -118,6 +118,179 @@
       }
     },
     {
+      "description": "Run Python or shell commands, or read and write UTF-8 files, in an isolated Amber sandbox. Files and serializable Python variables persist across calls to this tool instance.",
+      "env_vars": [
+        {
+          "default": null,
+          "description": "Amber API key. The SDK can also use an existing local login.",
+          "name": "AMBER_API_KEY",
+          "required": false
+        }
+      ],
+      "humanized_name": "Amber Sandbox",
+      "init_params_schema": {
+        "$defs": {
+          "EnvVar": {
+            "properties": {
+              "default": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Default"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "required": {
+                "default": true,
+                "title": "Required",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "description"
+            ],
+            "title": "EnvVar",
+            "type": "object"
+          },
+          "ToolFailurePolicy": {
+            "description": "How an agent reacts when one of its tools reports a failure.",
+            "enum": [
+              "ignore",
+              "warn",
+              "raise"
+            ],
+            "title": "ToolFailurePolicy",
+            "type": "string"
+          }
+        },
+        "description": "Reuse a single Amber sandbox for Python, shell, and file operations.",
+        "properties": {
+          "sandbox_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Attach to an existing sandbox without taking ownership.",
+            "title": "Sandbox Id"
+          },
+          "timeout": {
+            "default": 60.0,
+            "description": "Command timeout in seconds.",
+            "exclusiveMinimum": 0,
+            "title": "Timeout",
+            "type": "number"
+          },
+          "ttl_seconds": {
+            "default": 3600,
+            "description": "Lease in seconds for a new sandbox.",
+            "maximum": 604800,
+            "minimum": 1,
+            "title": "Ttl Seconds",
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "title": "AmberSandboxTool",
+        "type": "object"
+      },
+      "name": "AmberSandboxTool",
+      "package_dependencies": [
+        "amber-sandbox",
+        "cloudpickle"
+      ],
+      "run_params_schema": {
+        "description": "Arguments for one operation on the persistent sandbox.",
+        "properties": {
+          "action": {
+            "description": "The sandbox operation to perform.",
+            "enum": [
+              "python",
+              "shell",
+              "read_file",
+              "write_file"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Python source for action='python'.",
+            "title": "Code"
+          },
+          "command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Shell command for action='shell'.",
+            "title": "Command"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "UTF-8 text for action='write_file'.",
+            "title": "Content"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Absolute sandbox path for a file operation.",
+            "title": "Path"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "AmberSandboxToolSchema",
+        "type": "object"
+      }
+    },
+    {
       "description": "Fetches metadata from Arxiv based on a search query and optionally downloads PDFs.",
       "env_vars": [],
       "humanized_name": "Arxiv Paper Fetcher and Downloader",

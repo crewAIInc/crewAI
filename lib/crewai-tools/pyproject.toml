@@ -197,6 +197,11 @@ daytona = [
     "daytona~=0.140.0",
 ]
 
+amber = [
+    "amber-sandbox>=0.2.1",
+    "cloudpickle>=3.1.1,<4",
+]
+
 e2b = [
     # wcmatch <11.2 has a ReDoS (GHSA-53pm-wgxf-c6qf); the fix needs Python
     # >=3.11 and e2b >=2.37.1, so Python 3.10 stays on the older e2b.
