@@ -276,6 +276,17 @@ def _invoke_hook(
     """
     try:
         result = hook(ctx)
+        if inspect.isawaitable(result):
+            close = getattr(result, "close", None)
+            if callable(close):
+                close()
+            raise HookAborted(
+                reason=(
+                    f"CrewAI hooks are synchronous; {source_name(hook)} "
+                    "returned an awaitable"
+                ),
+                source=hook,
+            )
         return reducer(ctx, result)
     except HookAborted as aborted:
         if aborted.source is None:
