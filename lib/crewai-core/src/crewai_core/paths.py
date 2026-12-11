@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import os
 from pathlib import Path
 import sys
@@ -34,20 +33,28 @@ def db_storage_path() -> str:
     return str(data_dir)
 
 
-def account_data_dir() -> Path:
+def account_data_dir(*, require_account_home: bool = False) -> Path:
     """The folder ``db_storage_path`` keeps each project's folder in, found for
     this account: from its home in the account database (on Windows, the
     known-folder API), never from ``HOME`` or ``XDG_DATA_HOME``, which a
-    project's ``.env`` can set.
+    project's ``.env`` can set. With ``require_account_home``, an account lookup
+    failure raises ``OSError`` instead of falling back to ``Path.home()``.
     """
     if os.name == "nt":
         return Path(appdirs.user_data_dir()) / "CrewAI"
-    home = Path.home()
     if os.name == "posix":
-        with contextlib.suppress(ImportError, KeyError, OSError):
+        try:
             import pwd
 
             home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+        except (ImportError, KeyError, OSError) as exc:
+            if require_account_home:
+                raise OSError(
+                    "cannot determine this account's home from the account database"
+                ) from exc
+            home = Path.home()
+    else:
+        home = Path.home()
     if sys.platform == "darwin":
         return home / "Library" / "Application Support"
     return home / ".local" / "share"  # XDG_DATA_HOME ignored on purpose

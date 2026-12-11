@@ -49,9 +49,12 @@ _TOKEN = re.compile(r"[0-9a-f]{32}")
 
 
 def awaiting_dir() -> Path:
-    """Where the tokens live: this user's crewAI data directory, wherever the
-    environment says home is (``crewai_core.paths.account_data_dir``)."""
-    return account_data_dir() / "crewai" / "eval-awaiting"
+    """Where the tokens live, found from this account's trusted home.
+
+    Raises ``OSError`` rather than letting a project's ``.env`` choose the
+    directory when the account database has no entry for this uid.
+    """
+    return account_data_dir(require_account_home=True) / "crewai" / "eval-awaiting"
 
 
 def awaited_evaluation() -> dict[str, Any] | None:
