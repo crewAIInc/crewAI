@@ -394,6 +394,29 @@ def test_visualization_plot_method():
     assert os.path.exists(html_file)
 
 
+def test_plot_failure_removes_temp_dir(tmp_path, monkeypatch):
+    """A failed plot must not leave a crewai_flow_* directory behind."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    flow = SimpleFlow()
+
+    with pytest.raises(OSError):
+        flow.plot(filename="", show=False)
+
+    assert list(tmp_path.glob("crewai_flow_*")) == []
+
+
+def test_visualization_serialization_failure_removes_temp_dir(tmp_path, monkeypatch):
+    """A failed render after the CSS is written must clean up the temp dir."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    structure = build_flow_structure(SimpleFlow())
+    structure["nodes"]["begin"]["trigger_condition"] = {"path": Path("x")}
+
+    with pytest.raises(TypeError):
+        visualize_flow_structure(structure, "test_flow.html", show=False)
+
+    assert list(tmp_path.glob("crewai_flow_*")) == []
+
+
 def test_router_events_to_string_conditions():
     """Test that router events correctly connect to listeners with string conditions."""
 
