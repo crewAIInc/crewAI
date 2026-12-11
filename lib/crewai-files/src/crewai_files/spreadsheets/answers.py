@@ -655,16 +655,27 @@ def _describe(table: Table, frame: pd.DataFrame, q: Query, head: str) -> list[st
     return lines
 
 
-def _keyed(series: Column) -> Column:
-    return series.map(text_of, na_action="ignore").fillna("(empty)")
+def _group_cell(value: object) -> str:
+    """Format group labels only after values have been counted or aggregated."""
+    if pd.isna(value):
+        return "(empty)"
+    if isinstance(value, (float, np.floating)) and not value.is_integer():
+        value = str(value)
+    elif isinstance(value, np.bool_):
+        value = bool(value)
+    elif value == "(empty)":
+        value = '"(empty)"'
+    return _cell(value, _GROUP_CELL)
 
 
 def _value_counts(table: Table, frame: pd.DataFrame, q: Query, head: str) -> list[str]:
     if len(q.columns) != 1:
         raise QueryError("value_counts takes exactly one column in `columns`.")
     name = find_column(table, q.columns[0])
-    keys = _keyed(frame[name])
-    counts = keys.value_counts().sort_values(ascending=q.sort == "asc", kind="stable")
+    keys = frame[name]
+    counts = keys.value_counts(dropna=False).sort_values(
+        ascending=q.sort == "asc", kind="stable"
+    )
     offset, limit, note = _limits(q)
     page = counts.iloc[offset : offset + limit]
     empty = int(frame[name].isna().sum())
@@ -676,7 +687,7 @@ def _value_counts(table: Table, frame: pd.DataFrame, q: Query, head: str) -> lis
     lines += [
         _pipe(
             [
-                _cell(value, _GROUP_CELL),
+                _group_cell(value),
                 _count(int(n)),
                 f"{int(n) / max(len(keys), 1):.1%}",
             ]
@@ -691,15 +702,13 @@ def _aggregated(
 ) -> tuple[str, Column, str]:
     """(label, one value per group, a note on values left out)."""
     if agg.fn == "count":
-        return "count", frame.groupby(keys, sort=True).size(), ""
+        return "count", frame.groupby(keys, sort=True, dropna=False).size(), ""
     if not agg.column:
         raise QueryError(f"Aggregation {agg.fn} needs a column.")
     column = find_column(table, agg.column)
     series, kind, note = frame[column], table.kinds[column], ""
     label = f"{agg.fn} {column}"
-    if agg.fn == "count_distinct":
-        series = series.map(text_of, na_action="ignore")
-    elif agg.fn in ("sum", "mean", "median") or (
+    if agg.fn in ("sum", "mean", "median") or (
         agg.fn in ("min", "max") and kind in ("integer", "number")
     ):
         if kind in ("integer", "number"):
@@ -713,9 +722,9 @@ def _aggregated(
             series = converted
         if left_out:
             note = f"{label} leaves out {_counted(left_out, 'non-numeric cell')}"
-    elif kind != "date":
+    elif kind != "date" and agg.fn != "count_distinct":
         series = series.map(text_of, na_action="ignore")
-    grouped = series.groupby(keys, sort=True)
+    grouped = series.groupby(keys, sort=True, dropna=False)
     values: Column = (
         grouped.nunique() if agg.fn == "count_distinct" else grouped.agg(agg.fn)
     )
@@ -724,7 +733,7 @@ def _aggregated(
 
 def _group_by(table: Table, frame: pd.DataFrame, q: Query, head: str) -> list[str]:
     by = [find_column(table, c) for c in q.by]
-    keys = [_keyed(frame[name]).rename(name) for name in by]
+    keys = [frame[name] for name in by]
     if not by:
         # Models reach for group_by to total a column over every row.
         keys = [pd.Series("all rows", index=frame.index, name="rows")]
@@ -752,7 +761,7 @@ def _group_by(table: Table, frame: pd.DataFrame, q: Query, head: str) -> list[st
             _count(int(v)) if str(label).startswith("count") else _cell(v, _GROUP_CELL)
             for label, v in row.items()
         ]
-        lines.append(_pipe([*(_cell(k, _GROUP_CELL) for k in parts), *cells]))
+        lines.append(_pipe([*(_group_cell(k) for k in parts), *cells]))
     return lines + [f"({n}.)" for n in notes]
 
 
