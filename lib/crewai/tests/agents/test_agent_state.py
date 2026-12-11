@@ -885,3 +885,47 @@ def test_a_state_schema_ref_outside_the_schema_is_refused(ref):
     state = {"type": "object", "properties": {"x": {"$ref": ref}}}
     with pytest.raises(ValueError, match=f"JSON Schema \\$ref '{ref}' points outside the schema"):
         make_agent(ScriptedLLM(), state=state)
+
+
+class StreamModeLLM(ScriptedLLM):
+    """Records the streaming mode in effect for each model call."""
+
+    def __init__(self, *responses, **kwargs):
+        super().__init__(*responses)
+        self.stream_modes = []
+        if "stream" in kwargs:
+            self.stream = kwargs["stream"]
+
+    def call(self, messages, tools=None, **kwargs):
+        self.stream_modes.append(self._effective_stream())
+        return super().call(messages, tools=tools, **kwargs)
+
+
+def test_stream_turn_streams_the_agent_route_llm():
+    llm = StreamModeLLM("Hello")
+    flow = agent_flow(lambda: make_agent(llm))()
+
+    stream = flow.stream_turn("Hi")
+    list(stream.events)
+
+    assert llm.stream_modes == [True]
+    assert llm.stream is None
+
+
+def test_stream_turn_respects_stream_false_on_the_agent_route_llm():
+    llm = StreamModeLLM("Hello", stream=False)
+    flow = agent_flow(lambda: make_agent(llm))()
+
+    stream = flow.stream_turn("Hi", stream=None)
+    list(stream.events)
+
+    assert llm.stream_modes == [False]
+
+
+def test_handle_turn_leaves_the_agent_route_llm_unstreamed():
+    llm = StreamModeLLM("Hello")
+    flow = agent_flow(lambda: make_agent(llm))()
+
+    flow.handle_turn("Hi")
+
+    assert llm.stream_modes == [None]

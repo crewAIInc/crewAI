@@ -221,6 +221,132 @@ class TestConversationalFlow:
             if frame.type == "llm_stream_chunk"
         ] == ["po", "ng"]
 
+    def test_stream_turn_streams_custom_route_llm_without_wrapper(self) -> None:
+        class FakeLLM(BaseLLM):
+            stream_values: ClassVar[list[bool | None]] = []
+
+            def call(self, messages: Any, *args: Any, **kwargs: Any) -> str:
+                self.stream_values.append(self._effective_stream())
+                return "custom"
+
+        FakeLLM.stream_values = []
+        route_llm = FakeLLM(model="gpt-4o-mini")
+
+        class CustomRouteFlow(ConversationalFlow):
+            def route_turn(self, context: dict[str, Any]) -> str | None:
+                return "research"
+
+            @listen("research")
+            def run_research(self) -> str:
+                return route_llm.call([])
+
+        flow = CustomRouteFlow()
+        stream = flow.stream_turn("ping", session_id="session-1")
+        list(stream.events)
+
+        assert stream.result == "custom"
+        assert FakeLLM.stream_values == [True]
+        assert route_llm.stream is None
+
+    def test_stream_turn_streams_async_custom_route_llm(self) -> None:
+        class FakeLLM(BaseLLM):
+            stream_values: ClassVar[list[bool | None]] = []
+
+            def call(self, messages: Any, *args: Any, **kwargs: Any) -> str:
+                self.stream_values.append(self._effective_stream())
+                return "custom"
+
+        FakeLLM.stream_values = []
+        route_llm = FakeLLM(model="gpt-4o-mini")
+
+        class AsyncRouteFlow(ConversationalFlow):
+            def route_turn(self, context: dict[str, Any]) -> str | None:
+                return "research"
+
+            @listen("research")
+            async def run_research(self) -> str:
+                return route_llm.call([])
+
+        stream = AsyncRouteFlow().stream_turn("ping", session_id="session-1")
+        list(stream.events)
+
+        assert FakeLLM.stream_values == [True]
+
+    def test_stream_turn_does_not_stream_router_llm_calls(self) -> None:
+        class FakeLLM(BaseLLM):
+            stream_values: ClassVar[list[tuple[str, bool | None]]] = []
+
+            def call(self, messages: Any, *args: Any, **kwargs: Any) -> str:
+                self.stream_values.append((self.model, self._effective_stream()))
+                return "ok"
+
+        FakeLLM.stream_values = []
+        router_llm = FakeLLM(model="router")
+        reply_llm = FakeLLM(model="reply")
+
+        class RoutedFlow(ConversationalFlow):
+            def route_turn(self, context: dict[str, Any]) -> str | None:
+                router_llm.call([])
+                return "research"
+
+            @listen("research")
+            def run_research(self) -> str:
+                return reply_llm.call([])
+
+        stream = RoutedFlow().stream_turn("ping", session_id="session-1")
+        list(stream.events)
+
+        assert FakeLLM.stream_values == [("router", None), ("reply", True)]
+
+    def test_stream_turn_false_disables_custom_route_streaming(self) -> None:
+        class FakeLLM(BaseLLM):
+            stream_values: ClassVar[list[bool | None]] = []
+
+            def call(self, messages: Any, *args: Any, **kwargs: Any) -> str:
+                self.stream_values.append(self._effective_stream())
+                return "custom"
+
+        FakeLLM.stream_values = []
+        route_llm = FakeLLM(model="gpt-4o-mini", stream=True)
+
+        class CustomRouteFlow(ConversationalFlow):
+            def route_turn(self, context: dict[str, Any]) -> str | None:
+                return "research"
+
+            @listen("research")
+            def run_research(self) -> str:
+                return route_llm.call([])
+
+        stream = CustomRouteFlow().stream_turn(
+            "ping", session_id="session-1", stream=False
+        )
+        list(stream.events)
+
+        assert FakeLLM.stream_values == [False]
+
+    def test_custom_route_llm_is_not_streamed_outside_stream_turn(self) -> None:
+        class FakeLLM(BaseLLM):
+            stream_values: ClassVar[list[bool | None]] = []
+
+            def call(self, messages: Any, *args: Any, **kwargs: Any) -> str:
+                self.stream_values.append(self._effective_stream())
+                return "custom"
+
+        FakeLLM.stream_values = []
+        route_llm = FakeLLM(model="gpt-4o-mini")
+
+        class CustomRouteFlow(ConversationalFlow):
+            def route_turn(self, context: dict[str, Any]) -> str | None:
+                return "research"
+
+            @listen("research")
+            def run_research(self) -> str:
+                return route_llm.call([])
+
+        CustomRouteFlow().handle_turn("ping", session_id="session-1")
+
+        assert FakeLLM.stream_values == [None]
+
     def test_stream_turn_returns_pending_feedback_without_failure_event(self) -> None:
         flow = ConversationalFlow()
         pending = HumanFeedbackPending(
@@ -1101,6 +1227,40 @@ class TestConversationalFlow:
         ]
         mock_finalize.assert_called_once_with()
         assert flow.defer_trace_finalization is False
+
+    def test_chat_prints_streamed_chunks_from_custom_routes(self, capsys) -> None:
+        class MyChat(ConversationalFlow):
+            def route_turn(self, context: dict[str, Any]) -> str | None:
+                crewai_event_bus.emit(
+                    self,
+                    LLMStreamChunkEvent(
+                        type="llm_stream_chunk", chunk="ROUTING", call_id="router"
+                    ),
+                )
+                return "work"
+
+            @listen("work")
+            def do_work(self) -> str:
+                for chunk in ("wor", "ked"):
+                    crewai_event_bus.emit(
+                        self,
+                        LLMStreamChunkEvent(
+                            type="llm_stream_chunk", chunk=chunk, call_id="work"
+                        ),
+                    )
+                return "final result"
+
+        flow = MyChat()
+        inputs = iter(["first", "quit"])
+
+        with patch.object(flow, "finalize_session_traces"):
+            flow.chat(input_fn=lambda _: next(inputs), output_fn=print)
+
+        out = capsys.readouterr().out
+        # Streamed chunks are printed instead of the final return value.
+        assert "\nAssistant: worked\n" in out
+        assert "final result" not in out
+        assert "ROUTING" not in out
 
     def test_chat_stringifies_repl_output_like_conversation_helpers(self) -> None:
         class RawResult:

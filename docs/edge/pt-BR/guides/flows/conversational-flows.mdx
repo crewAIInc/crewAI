@@ -95,11 +95,17 @@ stream = flow.stream_turn("Where is my order?", session_id=session_id)
 
 with stream:
     for frame in stream.events:
-        if frame.channel == "llm" and frame.type == "llm_stream_chunk":
+        if (
+            frame.channel == "llm"
+            and frame.type == "llm_stream_chunk"
+            and not frame.data.get("tool_call")
+        ):
             print(frame.content, end="", flush=True)
 
 result = stream.result
 ```
+
+Toda chamada de modelo que uma rota faz durante o turno é transmitida, incluindo rotas `@listen` personalizadas. Você não precisa envolver essas chamadas nem ativar `stream` nos LLMs delas. A chamada de classificação do router não é transmitida. Para exibir apenas o texto da resposta, ignore os chunks de raciocínio (`frame.type == "llm_thinking_chunk"`) e os chunks de chamada de ferramenta (`frame.data.get("tool_call")` ou `frame.data.get("call_type") == "tool_call"`).
 
 Para o contrato completo dos frames e a lista de canais, consulte [Contrato do Runtime de Streaming](/edge/pt-BR/learn/streaming-runtime-contract).
 
@@ -294,7 +300,7 @@ def kickoff() -> None:
 
 `chat(tui=True)` abre a mesma interface de terminal usada por `crewai run` e requer um terminal interativo. Preserva `session_id`, `exit_commands`, o adiamento dos traces e as opções encaminhadas a `handle_turn()`. Prompts personalizados, funções de entrada/saída e `skip_empty` são exclusivos do REPL e são rejeitados no modo TUI. Agents conversacionais expõem os mesmos métodos `agent.chat()` e `agent.chat(tui=True)`.
 
-O streaming de tokens fica ativado por padrão no REPL simples e na TUI quando o LLM não o desativa explicitamente. Use `flow.chat(stream=False)` (também aceito com `tui=True`) ou `LLM(stream=False)` para desativá-lo; um `stream=True` explícito no chat tem precedência. Ambos os modos consomem frames de `stream_turn()` e preservam o resultado completo do turno. As substituições de streaming se aplicam apenas ao turno e não alteram as configurações compartilhadas do LLM. Para transportes personalizados, `stream_turn(message, stream=None)` aplica o mesmo padrão automático; seu padrão existente `stream=True` continua solicitando streaming de tokens explicitamente. `stream=False` mantém os frames de ciclo de vida e mensagens enquanto desativa os chunks de tokens do LLM. O REPL simples imprime os chunks de texto conforme chegam, excluindo os de raciocínio e argumentos de chamadas de ferramentas. Um `output_fn` personalizado continua recebendo uma resposta completa por turno. O texto ao vivo vem dos métodos de resposta `converse_turn` e `answer_from_history_turn`; os demais handlers exibem seu resultado público completo.
+O streaming de tokens fica ativado por padrão no REPL simples e na TUI quando o LLM não o desativa explicitamente. Use `flow.chat(stream=False)` (também aceito com `tui=True`) ou `LLM(stream=False)` para desativá-lo; um `stream=True` explícito no chat tem precedência. Ambos os modos consomem frames de `stream_turn()` e preservam o resultado completo do turno. As substituições de streaming se aplicam apenas ao turno e não alteram as configurações compartilhadas do LLM. Para transportes personalizados, `stream_turn(message, stream=None)` aplica o mesmo padrão automático; seu padrão existente `stream=True` continua solicitando streaming de tokens explicitamente. `stream=False` mantém os frames de ciclo de vida e mensagens enquanto desativa os chunks de tokens do LLM. O REPL simples imprime os chunks de texto conforme chegam, excluindo os de raciocínio e argumentos de chamadas de ferramentas. Um `output_fn` personalizado continua recebendo uma resposta completa por turno. O texto ao vivo vem de todos os métodos de rota, exceto o router, então rotas `@listen` personalizadas também fazem streaming. Uma rota que não transmite texto exibe seu resultado público completo.
 
 ### `ConversationConfig`
 

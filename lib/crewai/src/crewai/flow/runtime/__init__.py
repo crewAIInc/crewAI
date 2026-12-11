@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import AbstractContextManager, nullcontext
 import contextvars
 import copy
 from datetime import datetime, timezone
@@ -2966,6 +2967,12 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
 
         return enhanced_method
 
+    def _method_execution_scope(
+        self, method_name: FlowMethodName
+    ) -> AbstractContextManager[None]:
+        """Context entered around every flow method call. No-op by default."""
+        return nullcontext()
+
     async def _execute_method(
         self,
         method_name: FlowMethodName,
@@ -3040,13 +3047,17 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
 
             method_name_token = current_flow_method_name.set(method_name)
             try:
-                if asyncio.iscoroutinefunction(method):
-                    result = await method(*args, **kwargs)
-                else:
-                    # Run sync methods in thread pool for isolation
-                    # This allows Agent.kickoff() to work synchronously inside Flow methods
-                    ctx = contextvars.copy_context()
-                    result = await asyncio.to_thread(ctx.run, method, *args, **kwargs)
+                # Entered before copy_context() so it reaches sync methods too.
+                with self._method_execution_scope(method_name):
+                    if asyncio.iscoroutinefunction(method):
+                        result = await method(*args, **kwargs)
+                    else:
+                        # Run sync methods in thread pool for isolation
+                        # This allows Agent.kickoff() to work synchronously inside Flow methods
+                        ctx = contextvars.copy_context()
+                        result = await asyncio.to_thread(
+                            ctx.run, method, *args, **kwargs
+                        )
             finally:
                 current_flow_method_name.reset(method_name_token)
 
