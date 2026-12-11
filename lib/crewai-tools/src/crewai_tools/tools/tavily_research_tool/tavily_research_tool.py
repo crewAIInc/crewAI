@@ -9,6 +9,8 @@ from crewai.tools import BaseTool, EnvVar
 from dotenv import load_dotenv
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
+from crewai_tools.utilities.api_url import base_url_override
+
 
 load_dotenv()
 try:
@@ -29,20 +31,20 @@ class TavilyResearchToolSchema(BaseModel):
         ...,
         description="The research task or question to investigate.",
     )
-    model: Literal["mini", "pro", "auto"] = Field(
-        default="auto",
+    model: Literal["mini", "pro", "auto"] | None = Field(
+        default=None,
         description="The model used by the Tavily research agent.",
     )
     output_schema: dict[str, Any] | None = Field(
         default=None,
         description="Optional JSON Schema that structures the research output.",
     )
-    stream: bool = Field(
-        default=False,
+    stream: bool | None = Field(
+        default=None,
         description="Whether to stream research progress and results as SSE chunks.",
     )
-    citation_format: Literal["numbered", "mla", "apa", "chicago"] = Field(
-        default="numbered",
+    citation_format: Literal["numbered", "mla", "apa", "chicago"] | None = Field(
+        default=None,
         description="Citation format for the research report.",
     )
 
@@ -83,6 +85,11 @@ class TavilyResearchTool(BaseTool):
                 description="API key for Tavily research service",
                 required=True,
             ),
+            EnvVar(
+                name="TAVILY_BASE_URL",
+                description="API url for Tavily",
+                required=False,
+            ),
         ]
     )
 
@@ -90,9 +97,15 @@ class TavilyResearchTool(BaseTool):
         super().__init__(**kwargs)
         if TAVILY_AVAILABLE:
             api_key = os.getenv("TAVILY_API_KEY")
-            self._client = TavilyClient(api_key=api_key, client_name="crewai")
+            self._client = TavilyClient(
+                api_key=api_key,
+                client_name="crewai",
+                api_base_url=base_url_override("TAVILY_BASE_URL"),
+            )
             self._async_client = AsyncTavilyClient(
-                api_key=api_key, client_name="crewai"
+                api_key=api_key,
+                client_name="crewai",
+                api_base_url=base_url_override("TAVILY_BASE_URL"),
             )
         else:
             try:

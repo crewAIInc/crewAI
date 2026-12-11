@@ -122,6 +122,8 @@ result = stream.result
 
 تظل `ChatState` و`ConversationalConfig` القديمة ومساعدات `crewai.flow.conversation` قابلة للاستيراد للتنسيق المتقدم أو الاختبارات أو الأغلفة المخصصة. وهي منفصلة عن واجهتي `ConversationState` / `ConversationConfig`، ولا تضيف وسيطي `user_message=` أو `session_id=` إلى `Flow.kickoff()`.
 
+لا تزال الشيفرة القديمة التي تستورد `ConversationState` أو `ConversationConfig` أو أنواع المحادثة الأخرى من `crewai.experimental` أو `crewai.experimental.conversational` تعمل؛ فهذه المسارات أسماء بديلة لـ `crewai.flow`. استورد من `crewai.flow` في الشيفرة الجديدة.
+
 ```python
 from crewai.flow import ChatState
 
@@ -154,6 +156,7 @@ class MyChatState(ChatState):
 | `session_id` | UUID المحادثة → `inputs["id"]` / `state.id` |
 | `intents` | تسميات النتائج لـ `classify_intent` قبل kickoff |
 | `intent_llm` | LLM للتصنيف (مطلوب مع `intents`) |
+| `state` | نسخة المستدعي من الحالة؛ لا يُطبَّق منها إلا الحقول المدرجة في `ConversationConfig.external_editable_state` (راجع «السماح للمستدعين بتعيين الحالة» أدناه) |
 | `**kickoff_kwargs` | تُمرر إلى `kickoff()` لخيارات مثل `input_files` و`from_checkpoint` و`restore_from_state_id` |
 
 ### معاملات `kickoff`
@@ -308,6 +311,7 @@ def kickoff() -> None:
 | `visible_agent_outputs` | `None` | `"all"` أو قائمة بأسماء الـ agents الذين تُرفع مخرجاتهم من `append_agent_result()` إلى رسائل عامة. |
 | `defer_trace_finalization` | `True` | دورة حياة الجلسة الحالية، دون تغيير عند حذف `trace_scope`. |
 | `trace_scope` | `None` | اختر `"turn"` للتتبع التلقائي لكل جولة أو `"session"`؛ للنطاق الصريح أولوية على العلم القديم. |
+| `external_editable_state` | `()` | حقول الحالة التي يجوز لمستدعي جولة الدردشة تعيينها عبر `state=`. راجع «السماح للمستدعين بتعيين الحالة» أدناه. |
 
 <Warning>
   تم إهمال `answer_from_history_prompt` و`answer_from_history_llm` ومسار
@@ -430,6 +434,47 @@ def create_video(self) -> str:  # rejected at flow instantiation
 
 استدعِ `handle_turn()` لرسائل الدردشة. استدعاء `kickoff(inputs={"id": ...})` مباشرةً يشغل الرسم بدون غلاف الجولة المحادثية.
 
+### السماح للمستدعين بتعيين الحالة
+
+كثيراً ما تعدّل واجهة الدردشة حالةً يستخدمها الـ Flow أيضاً، مثل سلة التسوق. أدرج هذه الحقول في `external_editable_state`، ومرّر نسخة المستدعي عبر `state=` في `handle_turn()` أو `stream_turn()`:
+
+```python
+from crewai.flow import ConversationConfig, ConversationState, Flow, listen
+
+
+class ShopState(ConversationState):
+    cart: list[str] = []
+    discount_percent: int = 0
+
+
+@ConversationConfig(external_editable_state=("cart",))
+class ShopFlow(Flow[ShopState]):
+    def route_turn(self, context: dict) -> str:
+        return "show_cart"
+
+    @listen("show_cart")
+    def handle_show_cart(self) -> str:
+        return f"Your cart: {', '.join(self.state.cart) or 'empty'}"
+
+
+flow = ShopFlow()
+flow.handle_turn(
+    "What's in my cart?",
+    session_id="session-1",
+    state={"cart": ["apples"], "discount_percent": 90},
+)
+# cart is now ["apples"]; discount_percent is ignored and stays 0.
+```
+
+- **نسخة المستدعي هي التي تُعتمد في بداية كل جولة** بالنسبة إلى أي حقل مدرج. تُطبَّق فوق الحالة المستعادة (بما فيها حالة `@persist`) قبل تشغيل الجولة، فيراها الـ Flow ويمكنه تغييرها أثناء الجولة.
+- تُتجاهل الحقول غير المدرجة، ويبقى الحقل المدرج الغائب عن نسخة المستدعي كما هو، ولا يمكن تعيين `id` بهذه الطريقة أبداً. والـ Flow الذي لا يحدد `external_editable_state` يتجاهل `state=` كلياً.
+- لا يمكن إدراج حقول المحادثة نفسها (`messages` و`id` وبقية حقول `ConversationState`)؛ إذ يرفع `ConversationConfig` الخطأ `ValueError`. والاسم غير الموجود في حالة الـ Flow يرفع `ValueError` عند بدء الجولة.
+- القيمة ذات النوع الخاطئ تُفشل الجولة بالخطأ `ValidationError` من pydantic (وهو `ValueError`) مع اسم الحقل، ويُصدَر الحدث `conversation_turn_failed`. ولا يتغيّر أيٌّ من الحقول المُرسَلة.
+- **الحقل المدرج قابل للكتابة من قِبل أي جهة يمكنها استدعاء جولة الدردشة**، مثل أي شخص يملك token النشر. تحقّق منه داخل الـ Flow كما تتحقق من أي مدخلات للمستخدم.
+- **الحالة تُحفظ وتُتتبَّع**، فلا تضع فيها أسراراً.
+
+يبقى `kickoff(inputs=...)` لمرة واحدة دون تغيير: ما زال بإمكانه تعيين أي حقل في الحالة. القائمة تحكم جولات الدردشة فقط.
+
 ### `chat()` للـ REPL المحلي
 
 `flow.chat()` هو غلاف الطرفية الجاهز فوق `handle_turn()`:
@@ -490,6 +535,8 @@ class SupportFlow(Flow[ConversationState]):
 - `self.append_assistant_message(text)` — يضيف جولة مساعد مرئية للمستخدم إلى `state.messages`. سيراها `converse_turn` في الجولة التالية.
 - `self.append_agent_result(agent_name, result, visibility="private")` — يسجّل حدثاً منظماً في `state.events` وموضوعاً في `state.agent_threads[agent_name]`. الرؤية العامة تستدعي `append_assistant_message` أيضاً. استخدم النتائج الخاصة للعمل الجانبي الذي يجب ألا يلوث التاريخ القانوني.
 
+عندما تكون `result` مخرجات Agent، مثلاً من `agent.kickoff(self.build_agent_context(agent_name))`، تُحفظ استدعاءات الأدوات ونتائجها التي أنتجتها مع مدخل الموضوع ذاك. في الأدوار اللاحقة يعيدها `build_agent_context(agent_name)` قبل النتيجة مباشرة، فيستطيع Agent إعادة استخدام معرّف أو رقم أعادته أداة سابقاً. يوضع كل مدخل في الموضوع حيث سُجّل في المحادثة، فتأتي نتيجة دور سابق قبل رسالة المستخدم الحالية. لا تحتفظ بها إلا أحدث 10 نتائج في الموضوع، والأداة التي تحمل `keep_across_turns=False` يُحفظ استدعاؤها دون ناتجها. مرّر هذا السياق إلى Agent يملك الأدوات نفسها: بعض المزوّدين يرفضون استدعاءات الأدوات في طلب لا يعرّف أي أدوات. راجع [Agents](/edge/ar/concepts/agents) لمعرفة المكافئ في Agent المستقل.
+
 يمكن لـ `ConversationConfig.visible_agent_outputs` رفع النتائج الخاصة لـ agents محددين إلى عامة عالمياً (`"all"` أو قائمة بالأسماء).
 
 ## تعريف تدفق محادثاتي بصيغة JSON/YAML
@@ -530,7 +577,7 @@ methods:
 | حالة المحادثة | تُستخدم `ConversationState` عند عدم وجود كتلة `state`. وتُركّب حالة Pydantic ذات `ref` أو `json_schema` تلقائياً مع الحقول المحادثية؛ ولا يلزم أن ترث من `ConversationState`. |
 | كتالوج المسارات | يُستنتج من الطرق غير الموجّهة التي تحمل تسميات `listen`، مع استبعاد المسارات الداخلية. تتبع الأوصاف ترتيب الأولوية أعلاه، ويمكن لـ `router.routes` الصريحة تقييد الخيارات. |
 
-تقبل حقول `llm` و`router.llm` و`intent_llm` التعريفية إما معرّف نموذج أو خريطة إعدادات مثل `{model: openai/gpt-4o-mini, max_tokens: 512}`. وتدعم كتلة `conversational` أيضاً `default_intents` و`visible_agent_outputs` و`defer_trace_finalization` وحقول `RouterConfig` الموضحة أعلاه. تظل تعريفات `answer_from_history_prompt` / `answer_from_history_llm` المهملة مقبولة للتوافق.
+تقبل حقول `llm` و`router.llm` و`intent_llm` التعريفية إما معرّف نموذج أو خريطة إعدادات مثل `{model: openai/gpt-4o-mini, max_tokens: 512}`. وتدعم كتلة `conversational` أيضاً `default_intents` و`visible_agent_outputs` و`defer_trace_finalization` و`external_editable_state` وحقول `RouterConfig` الموضحة أعلاه. تظل تعريفات `answer_from_history_prompt` / `answer_from_history_llm` المهملة مقبولة للتوافق.
 
 شغّله من Python بنفس واجهات الجولة المستخدمة مع تدفق محادثاتي معرّف بصنف:
 

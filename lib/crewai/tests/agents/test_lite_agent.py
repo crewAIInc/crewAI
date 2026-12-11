@@ -269,7 +269,7 @@ async def test_lite_agent_returns_usage_metrics_async():
     assert result.usage_metrics["total_tokens"] > 0
 
 
-class TestFlow(Flow):
+class FlowStub(Flow):
     """A test flow that creates and runs an agent."""
 
     def __init__(self, llm, tools):
@@ -933,6 +933,17 @@ def test_agent_kickoff_with_files_parameter():
     assert result is not None
 
 
+def _turn_files(inputs: dict, agent_info: dict) -> dict:
+    """A turn's files: attached for the model, or read with read_file."""
+    from crewai.tools.agent_tools.read_file_tool import ReadFileTool
+
+    files = dict(inputs.get("files") or {})
+    for tool in agent_info["tools"]:
+        if isinstance(tool, ReadFileTool):
+            files.update(tool._files or {})
+    return files
+
+
 def test_prepare_kickoff_extracts_files_from_messages():
     """Test that _prepare_kickoff extracts files from messages."""
     from unittest.mock import Mock
@@ -969,9 +980,8 @@ def test_prepare_kickoff_extracts_files_from_messages():
 
     executor, inputs, agent_info, parsed_tools = agent._prepare_kickoff(messages=messages)
 
-    assert "files" in inputs
-    assert "img.png" in inputs["files"]
-    assert inputs["files"]["img.png"] is test_file
+    files = _turn_files(inputs, agent_info)
+    assert files["img.png"] is test_file
 
 
 def test_prepare_kickoff_merges_files_from_messages_and_parameter():
@@ -1014,11 +1024,9 @@ def test_prepare_kickoff_merges_files_from_messages_and_parameter():
         messages=messages, input_files=input_files
     )
 
-    assert "files" in inputs
-    assert "from_msg.png" in inputs["files"]
-    assert "from_param.pdf" in inputs["files"]
-    assert inputs["files"]["from_msg.png"] is msg_file
-    assert inputs["files"]["from_param.pdf"] is param_file
+    files = _turn_files(inputs, agent_info)
+    assert files["from_msg.png"] is msg_file
+    assert files["from_param.pdf"] is param_file
 
 
 def test_prepare_kickoff_param_files_override_message_files():
@@ -1061,8 +1069,7 @@ def test_prepare_kickoff_param_files_override_message_files():
         messages=messages, input_files=input_files
     )
 
-    assert "files" in inputs
-    assert inputs["files"]["same.png"] is param_file
+    assert _turn_files(inputs, agent_info)["same.png"] is param_file
 
 
 def test_lite_agent_verbose_false_suppresses_printer_output():

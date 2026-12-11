@@ -1,15 +1,13 @@
 name: Update Test Durations
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - 'tests/**/*.py'
+  schedule:
+    - cron: '0 3 * * 0'  # weekly refresh so durations don't go stale
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: write  # needed to delete the previous durations cache entry
 
 jobs:
   update-durations:
@@ -47,17 +45,49 @@ jobs:
       - name: Install the project
         run: uv sync --all-groups --all-extras
 
-      - name: Run all tests and store durations
+      # One durations file per suite and Python version. Each suite is run the
+      # same way (directory and paths) as in tests.yml so pytest-split node IDs
+      # match, and serially (no xdist) so per-test timings are not distorted.
+      - name: Store durations (crewai)
         run: |
-          PYTHON_VERSION_SAFE=$(echo "${{ matrix.python-version }}" | tr '.' '_')
-          uv run pytest --store-durations --durations-path=.test_durations_py${PYTHON_VERSION_SAFE} -n auto
+          PY=$(echo "${{ matrix.python-version }}" | tr '.' '_')
+          cd lib/crewai && uv run pytest --store-durations \
+            --durations-path=../../.test_durations_crewai_py${PY}
         continue-on-error: true
+
+      - name: Store durations (crewai-tools)
+        run: |
+          PY=$(echo "${{ matrix.python-version }}" | tr '.' '_')
+          cd lib/crewai-tools && uv run pytest --store-durations \
+            --durations-path=../../.test_durations_tools_py${PY}
+        continue-on-error: true
+
+      - name: Store durations (cli, core, files)
+        run: |
+          PY=$(echo "${{ matrix.python-version }}" | tr '.' '_')
+          uv run pytest lib/cli/tests lib/crewai-core/tests lib/crewai-files/tests \
+            --store-durations --durations-path=.test_durations_misc_py${PY}
+        continue-on-error: true
+
+      # Cache entries are immutable, so "overwrite" by deleting the old entry
+      # first. Skipped when no durations were produced, so a failed run keeps
+      # the previous cache instead of leaving none.
+      - name: Delete previous durations cache
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ls .test_durations_* >/dev/null 2>&1; then
+            gh cache delete "test-durations-py${{ matrix.python-version }}" \
+              --repo "${{ github.repository }}" || true
+          fi
 
       - name: Save durations to cache
         if: always()
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
-          path: .test_durations_py*
+          path: .test_durations_*
+          # Fixed key per Python version; tests.yml restores it by exact match.
           key: test-durations-py${{ matrix.python-version }}
 
       - name: Save uv caches

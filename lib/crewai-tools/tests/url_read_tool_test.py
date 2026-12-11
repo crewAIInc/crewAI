@@ -6,6 +6,7 @@ import zipfile
 import pytest
 import re
 import requests
+from crewai.tools.tool_failure import ToolFailure, ToolFailureReason
 
 from crewai_tools import URLReadTool
 from crewai_tools.security.safe_requests import safe_get_bounded
@@ -60,12 +61,8 @@ def build_pdf(text: str = "Quarterly revenue was 42") -> bytes:
         document.close()
 
 
-PRESIGNED_URL = (
-    "https://temp.4d4f16c61d89ec64e760039c4ec50717.r2.cloudflarestorage.com/"
-    "668641/share_point/SHARE_POINT_DOWNLOAD_FILE_BY_SERVER_RELATIVE_URL/"
-    "response/34e077085d293bdb832a6b7c93b9e222"
-    "?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=1954b3d4"
-)
+# Extensionless on purpose: these cases sniff the body, not a path suffix.
+PRESIGNED_URL = "https://example.com/file?X-Amz-Signature=test"
 
 
 def build_docx(text: str = "Signed and delivered") -> bytes:
@@ -173,6 +170,80 @@ def test_encoding_override_wins_over_server_charset():
             "café".encode("latin-1"), "text/plain; charset=utf-8"
         )
         assert tool.run(url="https://example.com/f.txt") == "café"
+
+
+@pytest.mark.parametrize(
+    ("meta", "text", "encoding"),
+    [
+        ('<meta charset="windows-1252">', "Café “naïve”", "cp1252"),
+        (
+            '<meta http-equiv="Content-Type" content="text/html; charset=Shift_JIS">',
+            "日本語",
+            "shift_jis",
+        ),
+    ],
+)
+def test_html_meta_charset_is_honored_when_the_header_has_none(meta, text, encoding):
+    """A page's own <meta> charset decodes it when Content-Type names none."""
+    tool = URLReadTool()
+    body = f"<html><head>{meta}</head><body><p>{text}</p></body></html>"
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(body.encode(encoding), "text/html")
+        assert tool.run(url="https://example.com/page") == text
+
+
+def test_header_charset_wins_over_html_meta_charset():
+    """The Content-Type charset beats a conflicting <meta> declaration."""
+    tool = URLReadTool()
+    body = '<html><head><meta charset="windows-1252"></head><body>Café — ok</body></html>'
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(
+            body.encode("utf-8"), "text/html; charset=utf-8"
+        )
+        assert tool.run(url="https://example.com/page") == "Café — ok"
+
+
+def test_encoding_override_wins_over_html_meta_charset():
+    """An explicit encoding beats a <meta> declaration."""
+    tool = URLReadTool(encoding="utf-8")
+    body = '<html><head><meta charset="windows-1252"></head><body>Café — ok</body></html>'
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(body.encode("utf-8"), "text/html")
+        assert tool.run(url="https://example.com/page") == "Café — ok"
+
+
+@pytest.mark.parametrize(
+    "charset", ["utf-16", "UTF-16LE", "utf-32", "not-a-real-codec", "utf\x00-8"]
+)
+def test_unusable_html_meta_charset_reads_as_utf_8(charset):
+    """A UTF-16/32, unknown or malformed <meta> charset still reads the page."""
+    tool = URLReadTool()
+    body = f'<html><head><meta charset="{charset}"></head><body>Café</body></html>'
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(body.encode("utf-8"), "text/html")
+        assert tool.run(url="https://example.com/page") == "Café"
+
+
+def test_html_meta_charset_past_the_prescan_window_is_ignored():
+    """Like a browser, only the first 1024 bytes are searched for <meta>."""
+    tool = URLReadTool()
+    padding = "<!-- " + "x" * 1100 + " -->"
+    body = (
+        f'<html><head>{padding}<meta charset="windows-1252"></head>'
+        "<body>Café</body></html>"
+    )
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(body.encode("windows-1252"), "text/html")
+        assert tool.run(url="https://example.com/page") == "Caf\ufffd"
+
+
+def test_html_meta_charset_is_ignored_for_plain_text():
+    """A <meta> tag in a text/plain body is just text, not a declaration."""
+    tool = URLReadTool()
+    body = '<meta charset="windows-1252"> Café'
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(body.encode("utf-8"), "text/plain")
+        assert tool.run(url="https://example.com/f.txt") == body
 
 
 def test_undecodable_bytes_fall_back_instead_of_failing():
@@ -326,7 +397,7 @@ def test_octet_stream_with_unknown_extension_is_rejected():
 
 
 def test_validation_failure_is_returned_as_error():
-    """An SSRF rejection reaches the agent as an error string, not an exception."""
+    """An SSRF rejection reaches the agent as a structured tool failure."""
     tool = URLReadTool()
     with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
         fetch.side_effect = ValueError(
@@ -334,8 +405,10 @@ def test_validation_failure_is_returned_as_error():
         )
         result = tool.run(url="http://169.254.169.254/")
 
-    assert result.startswith("Error:")
-    assert "private/reserved IP" in result
+    assert isinstance(result, ToolFailure)
+    assert result.reason is ToolFailureReason.TOOL_REPORTED
+    assert result.message.startswith("Error:")
+    assert "private/reserved IP" in result.message
 
 
 def test_request_failure_is_returned_as_error():
@@ -345,7 +418,9 @@ def test_request_failure_is_returned_as_error():
         fetch.side_effect = requests.ConnectionError("connection refused")
         result = tool.run(url="https://example.com/f.txt")
 
-    assert result.startswith("Error: Failed to fetch")
+    assert isinstance(result, ToolFailure)
+    assert result.reason is ToolFailureReason.TOOL_REPORTED
+    assert result.message.startswith("Error: Failed to fetch")
 
 
 def test_custom_headers_are_merged_over_defaults():
