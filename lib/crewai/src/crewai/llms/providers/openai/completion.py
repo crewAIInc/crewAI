@@ -2700,7 +2700,7 @@ class OpenAICompletion(BaseLLM):
         from_agent: Any | None = None,
         finish_reason: str | None = None,
         response_id: str | None = None,
-    ) -> str | list[dict[str, Any]]:
+    ) -> str | list[dict[str, Any]] | BaseModel:
         """Finalize a streaming response with usage tracking, tool call handling, and events.
 
         Args:
@@ -2718,6 +2718,7 @@ class OpenAICompletion(BaseLLM):
         Returns:
             Tool calls list when tools were invoked without available_functions,
             tool execution result when available_functions is provided,
+            the parsed ``response_format`` model when one is set,
             or the text response string.
         """
         if usage_data:
@@ -2778,6 +2779,25 @@ class OpenAICompletion(BaseLLM):
 
                 if result is not None:
                     return result
+
+        if self.response_format and isinstance(self.response_format, type):
+            try:
+                structured_result = self._validate_structured_output(
+                    full_response, self.response_format
+                )
+                self._emit_call_completed_event(
+                    response=structured_result,
+                    call_type=LLMCallType.LLM_CALL,
+                    from_task=from_task,
+                    from_agent=from_agent,
+                    messages=params["messages"],
+                    usage=usage_data,
+                    finish_reason=finish_reason,
+                    response_id=response_id,
+                )
+                return structured_result
+            except ValueError as e:
+                logging.warning(f"Structured output validation failed: {e}")
 
         full_response = self._apply_stop_words(full_response)
 
