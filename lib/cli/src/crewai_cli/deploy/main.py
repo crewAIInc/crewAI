@@ -360,7 +360,8 @@ class DeployCommand(BaseCommand, PlusAPIMixin):
         """
         for log_message in log_messages:
             console.print(
-                f"{log_message['timestamp']} - {log_message['level']}: {log_message['message']}"
+                f"{log_message['timestamp']} - {log_message['level']}: {log_message['message']}",
+                markup=False,
             )
 
     def _open_deployment_page(self, json_response: dict[str, Any]) -> None:
