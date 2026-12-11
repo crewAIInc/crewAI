@@ -1315,6 +1315,13 @@ Follow these guidelines:
             agent=cloned_agent,
             tools=cloned_tools,
         )
+        # model_dump() omits private attributes, so a copy would keep this
+        # task's interpolated text without the template it was built from and
+        # could never re-interpolate with new inputs. Carry the templates.
+        copied._original_description = self._original_description
+        copied._original_expected_output = self._original_expected_output
+        copied._original_output_file = self._original_output_file
+        copied._original_artifact_path = self._original_artifact_path
         copied._input_description = self._input_description
         return copied
 
