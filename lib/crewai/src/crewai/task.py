@@ -855,23 +855,9 @@ class Task(BaseModel):
                 tool_failures=list(execution_failures),
             )
 
-            if self._guardrails:
-                for idx, guardrail in enumerate(self._guardrails):
-                    task_output = await self._ainvoke_guardrail_function(
-                        task_output=task_output,
-                        agent=agent,
-                        tools=tools,
-                        guardrail=guardrail,
-                        guardrail_index=idx,
-                    )
-
-            if self._guardrail:
-                task_output = await self._ainvoke_guardrail_function(
-                    task_output=task_output,
-                    agent=agent,
-                    tools=tools,
-                    guardrail=self._guardrail,
-                )
+            task_output = await self._ainvoke_guardrails(
+                task_output=task_output, agent=agent, tools=tools
+            )
 
             post_step_ctx = StepContext(
                 kind="task",
@@ -1009,23 +995,9 @@ class Task(BaseModel):
                 tool_failures=list(execution_failures),
             )
 
-            if self._guardrails:
-                for idx, guardrail in enumerate(self._guardrails):
-                    task_output = self._invoke_guardrail_function(
-                        task_output=task_output,
-                        agent=agent,
-                        tools=tools,
-                        guardrail=guardrail,
-                        guardrail_index=idx,
-                    )
-
-            if self._guardrail:
-                task_output = self._invoke_guardrail_function(
-                    task_output=task_output,
-                    agent=agent,
-                    tools=tools,
-                    guardrail=self._guardrail,
-                )
+            task_output = self._invoke_guardrails(
+                task_output=task_output, agent=agent, tools=tools
+            )
 
             post_step_ctx = StepContext(
                 kind="task",
@@ -1515,39 +1487,54 @@ Follow these guidelines:
             return task_output, result
         return task_output, None
 
-    def _invoke_guardrail_function(
+    def _guardrail_chain(self) -> list[tuple[int | None, GuardrailCallable]]:
+        """Return the guardrails to run in order with their list index.
+
+        A single ``guardrail`` is a one-element chain without an index.
+        """
+        if self._guardrails:
+            return list(enumerate(self._guardrails))
+        return [(None, self._guardrail)] if self._guardrail else []
+
+    def _invoke_guardrails(
         self,
         task_output: TaskOutput,
         agent: BaseAgent,
         tools: list[BaseTool],
-        guardrail: GuardrailCallable | None,
-        guardrail_index: int | None = None,
     ) -> TaskOutput:
-        if not guardrail:
-            return task_output
+        """Run the guardrail chain, regenerating the output until all pass.
 
-        if guardrail_index is not None:
-            current_retry_count = self._guardrail_retry_counts.get(guardrail_index, 0)
-        else:
-            current_retry_count = self.retry_count
-
+        Each pass starts from the latest agent output, so earlier guardrails
+        also validate a regenerated output and no transform is applied twice.
+        Every guardrail keeps its own retry budget.
+        """
+        chain = self._guardrail_chain()
+        failures: dict[int | None, int] = {}
         max_attempts = self.guardrail_max_retries + 1
 
         # Each retry resets the agent's failure list, so accumulate to keep
         # failures from blocked attempts on the final output.
         accumulated_failures: list[ToolFailureRecord] = list(task_output.tool_failures)
+        agent_output = task_output
 
-        for attempt in range(max_attempts):
-            guardrail_result = process_guardrail(
-                output=task_output,
-                guardrail=guardrail,
-                retry_count=current_retry_count,
-                event_source=self,
-                from_task=self,
-                from_agent=agent,
-            )
-
-            if guardrail_result.success:
+        while chain:
+            task_output = agent_output.model_copy()
+            for guardrail_index, guardrail in chain:
+                current_retry_count = (
+                    self.retry_count
+                    if guardrail_index is None
+                    else self._guardrail_retry_counts.get(guardrail_index, 0)
+                )
+                guardrail_result = process_guardrail(
+                    output=task_output,
+                    guardrail=guardrail,
+                    retry_count=current_retry_count,
+                    event_source=self,
+                    from_task=self,
+                    from_agent=agent,
+                )
+                if not guardrail_result.success:
+                    break
                 if guardrail_result.result is None:
                     raise Exception(
                         "Task guardrail returned None as result. This is not allowed."
@@ -1560,9 +1547,10 @@ Follow these guidelines:
                     pydantic_output, json_output = self._export_output(to_export)
                     task_output.pydantic = pydantic_output
                     task_output.json_dict = json_output
-
+            else:
                 return task_output
 
+            attempt = failures.get(guardrail_index, 0)
             if attempt >= self.guardrail_max_retries:
                 guardrail_name = (
                     f"guardrail {guardrail_index}"
@@ -1573,13 +1561,12 @@ Follow these guidelines:
                     f"Task failed {guardrail_name} validation after {self.guardrail_max_retries} retries. "
                     f"Last error: {guardrail_result.error}"
                 )
+            failures[guardrail_index] = attempt + 1
 
             if guardrail_index is not None:
-                current_retry_count += 1
-                self._guardrail_retry_counts[guardrail_index] = current_retry_count
+                self._guardrail_retry_counts[guardrail_index] = current_retry_count + 1
             else:
                 self.retry_count += 1
-                current_retry_count = self.retry_count
 
             context = I18N_DEFAULT.errors("validation_error").format(
                 guardrail_result_error=guardrail_result.error,
@@ -1612,7 +1599,7 @@ Follow these guidelines:
                 raw = result
                 pydantic_output, json_output = self._export_output(result)
 
-            task_output = TaskOutput(
+            agent_output = TaskOutput(
                 name=self.name or self.description,
                 description=self.description,
                 expected_output=self.expected_output,
@@ -1624,44 +1611,44 @@ Follow these guidelines:
                 messages=agent.last_messages,  # type: ignore[attr-defined]
                 tool_failures=merge_tool_failures(accumulated_failures, retry_failures),
             )
-            accumulated_failures = list(task_output.tool_failures)
+            accumulated_failures = list(agent_output.tool_failures)
 
         return task_output
 
-    async def _ainvoke_guardrail_function(
+    async def _ainvoke_guardrails(
         self,
         task_output: TaskOutput,
         agent: BaseAgent,
         tools: list[BaseTool],
-        guardrail: GuardrailCallable | None,
-        guardrail_index: int | None = None,
     ) -> TaskOutput:
-        """Invoke the guardrail function asynchronously."""
-        if not guardrail:
-            return task_output
-
-        if guardrail_index is not None:
-            current_retry_count = self._guardrail_retry_counts.get(guardrail_index, 0)
-        else:
-            current_retry_count = self.retry_count
-
+        """Async equivalent of ``_invoke_guardrails``."""
+        chain = self._guardrail_chain()
+        failures: dict[int | None, int] = {}
         max_attempts = self.guardrail_max_retries + 1
 
         # Each retry resets the agent's failure list, so accumulate to keep
         # failures from blocked attempts on the final output.
         accumulated_failures: list[ToolFailureRecord] = list(task_output.tool_failures)
+        agent_output = task_output
 
-        for attempt in range(max_attempts):
-            guardrail_result = process_guardrail(
-                output=task_output,
-                guardrail=guardrail,
-                retry_count=current_retry_count,
-                event_source=self,
-                from_task=self,
-                from_agent=agent,
-            )
-
-            if guardrail_result.success:
+        while chain:
+            task_output = agent_output.model_copy()
+            for guardrail_index, guardrail in chain:
+                current_retry_count = (
+                    self.retry_count
+                    if guardrail_index is None
+                    else self._guardrail_retry_counts.get(guardrail_index, 0)
+                )
+                guardrail_result = process_guardrail(
+                    output=task_output,
+                    guardrail=guardrail,
+                    retry_count=current_retry_count,
+                    event_source=self,
+                    from_task=self,
+                    from_agent=agent,
+                )
+                if not guardrail_result.success:
+                    break
                 if guardrail_result.result is None:
                     raise Exception(
                         "Task guardrail returned None as result. This is not allowed."
@@ -1674,9 +1661,10 @@ Follow these guidelines:
                     pydantic_output, json_output = await self._aexport_output(to_export)
                     task_output.pydantic = pydantic_output
                     task_output.json_dict = json_output
-
+            else:
                 return task_output
 
+            attempt = failures.get(guardrail_index, 0)
             if attempt >= self.guardrail_max_retries:
                 guardrail_name = (
                     f"guardrail {guardrail_index}"
@@ -1687,13 +1675,12 @@ Follow these guidelines:
                     f"Task failed {guardrail_name} validation after {self.guardrail_max_retries} retries. "
                     f"Last error: {guardrail_result.error}"
                 )
+            failures[guardrail_index] = attempt + 1
 
             if guardrail_index is not None:
-                current_retry_count += 1
-                self._guardrail_retry_counts[guardrail_index] = current_retry_count
+                self._guardrail_retry_counts[guardrail_index] = current_retry_count + 1
             else:
                 self.retry_count += 1
-                current_retry_count = self.retry_count
 
             context = I18N_DEFAULT.errors("validation_error").format(
                 guardrail_result_error=guardrail_result.error,
@@ -1726,7 +1713,7 @@ Follow these guidelines:
                 raw = result
                 pydantic_output, json_output = await self._aexport_output(result)
 
-            task_output = TaskOutput(
+            agent_output = TaskOutput(
                 name=self.name or self.description,
                 description=self.description,
                 expected_output=self.expected_output,
@@ -1738,7 +1725,7 @@ Follow these guidelines:
                 messages=agent.last_messages,  # type: ignore[attr-defined]
                 tool_failures=merge_tool_failures(accumulated_failures, retry_failures),
             )
-            accumulated_failures = list(task_output.tool_failures)
+            accumulated_failures = list(agent_output.tool_failures)
 
         return task_output
 
