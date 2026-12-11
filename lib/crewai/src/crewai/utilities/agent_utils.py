@@ -1679,7 +1679,24 @@ def execute_single_native_tool_call(
         task=task,
         crew=crew,
     )
-    hook_blocked = run_before_tool_call_hooks(before_hook_context)
+    guard_session = getattr(crew, "swarm_guard_session", None) if crew else None
+    if guard_session is not None:
+        from crewai.security.exceptions import SwarmGuardError
+
+        try:
+            guard_session.evaluate_tool_call(
+                tool_name=func_name,
+                tool_arguments=args_dict,
+                agent_id=getattr(agent, "role", None) if agent else None,
+                task_id=str(getattr(task, "id", "")) if task else None,
+                crew_id=str(getattr(crew, "id", "")) if crew else None,
+            )
+        except SwarmGuardError:
+            hook_blocked = True
+        else:
+            hook_blocked = run_before_tool_call_hooks(before_hook_context)
+    else:
+        hook_blocked = run_before_tool_call_hooks(before_hook_context)
 
     input_str = json.dumps(args_dict) if args_dict else ""
     if (
