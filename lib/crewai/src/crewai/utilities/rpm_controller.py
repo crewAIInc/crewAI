@@ -21,6 +21,7 @@ class RPMController(BaseModel):
     _timer: "threading.Timer | None" = PrivateAttr(default=None)
     _lock: "threading.Lock | None" = PrivateAttr(default=None)
     _shutdown_flag: bool = PrivateAttr(default=False)
+    _window_started_at: float = PrivateAttr(default=0.0)
 
     @model_validator(mode="after")
     def reset_counter(self) -> Self:
@@ -34,6 +35,25 @@ class RPMController(BaseModel):
                 self._lock = threading.Lock()
                 self._reset_request_count()
         return self
+
+    def _ensure_timer_running(self) -> None:
+        """Ensure the reset timer is running while preserving the current window."""
+        if not self._shutdown_flag:
+            return
+
+        now = time.monotonic()
+        elapsed = now - self._window_started_at
+        if elapsed >= 60.0:
+            self._current_rpm = 0
+            self._window_started_at = now
+            delay = 60.0
+        else:
+            delay = 60.0 - elapsed
+
+        self._shutdown_flag = False
+        self._timer = threading.Timer(delay, self._reset_request_count)
+        self._timer.daemon = True
+        self._timer.start()
 
     def check_or_wait(self) -> bool:
         """Checks if a new request can be made based on the RPM limit.
@@ -59,24 +79,35 @@ class RPMController(BaseModel):
 
         if self._lock:
             with self._lock:
+                self._ensure_timer_running()
                 return _check_and_increment()
         else:
             return _check_and_increment()
 
     def stop_rpm_counter(self) -> None:
         """Stops the RPM counter and cancels any active timers."""
-        self._shutdown_flag = True
-        if self._timer:
-            self._timer.cancel()
-            self._timer = None
+
+        def _stop() -> None:
+            self._shutdown_flag = True
+            if self._timer:
+                self._timer.cancel()
+                self._timer = None
+
+        if self._lock:
+            with self._lock:
+                _stop()
+        else:
+            _stop()
 
     def _wait_for_next_minute(self) -> None:
         time.sleep(60)
         self._current_rpm = 0
+        self._window_started_at = time.monotonic()
 
     def _reset_request_count(self) -> None:
         def _reset() -> None:
             self._current_rpm = 0
+            self._window_started_at = time.monotonic()
             if not self._shutdown_flag:
                 self._timer = threading.Timer(60.0, self._reset_request_count)
                 self._timer.daemon = True
