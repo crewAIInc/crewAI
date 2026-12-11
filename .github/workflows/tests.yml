@@ -109,12 +109,12 @@ jobs:
             --durations=10 \
             --maxfail=3
 
-      - name: Run CLI, core and files tests (group ${{ matrix.group }} of 8)
+      - name: Run CLI, core, files and devtools tests (group ${{ matrix.group }} of 8)
         run: |
           PY=$(echo "${{ matrix.python-version }}" | tr '.' '_')
           DURATIONS_ARG=""
           [ -f ".test_durations_misc_py${PY}" ] && DURATIONS_ARG="--durations-path=.test_durations_misc_py${PY}"
-          uv run pytest lib/cli/tests lib/crewai-core/tests lib/crewai-files/tests \
+          uv run pytest lib/cli/tests lib/crewai-core/tests lib/crewai-files/tests lib/devtools/tests \
             -vv \
             --splits 8 \
             --splitting-algorithm least_duration \
