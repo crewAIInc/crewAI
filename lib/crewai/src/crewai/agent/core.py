@@ -164,6 +164,7 @@ if TYPE_CHECKING:
     from crewai.agents.agent_builder.base_agent import PlatformAppOrAction
     from crewai.flow.flow import Flow
     from crewai.mcp.tool_resolver import MCPToolResolver
+    from crewai.state.runtime import RuntimeState
     from crewai.task import Task
     from crewai.tools.base_tool import BaseTool
     from crewai.tools.structured_tool import CrewStructuredTool
@@ -323,6 +324,8 @@ class Agent(BaseAgent):
     _mcp_resolver: MCPToolResolver | None = PrivateAttr(default=None)
     _last_messages: list[LLMMessage] = PrivateAttr(default_factory=list)
     _conversation_flow: Any = PrivateAttr(default=None)
+    _restored_conversation_state: dict[str, Any] | None = PrivateAttr(default=None)
+    _restored_conversation_lineage: RuntimeState | None = PrivateAttr(default=None)
     conversational: bool = Field(
         default=False,
         description="Enable standalone conversations through a Flow session.",
@@ -1990,6 +1993,11 @@ class Agent(BaseAgent):
                 response_model=response_format,
             )
 
+        if self._resume_executor_state is not None:
+            executor.resume_from_state(self._resume_executor_state)
+            self._resume_executor_state = None
+        self._kickoff_executor = executor
+
         if files_listing := describe_input_files(
             native_files, files_needing_tool, read_file_name
         ):
@@ -2067,11 +2075,46 @@ class Agent(BaseAgent):
     def __copy__(self) -> Self:
         copied = super().__copy__()
         copied._conversation_flow = None
+        # A copy starts idle; it does not share a kickoff that is running.
+        copied._kickoff_executor = None
         return copied
 
     def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Self:
         # Sessions contain locks and a loader bound to their original Agent.
         return BaseModel.__deepcopy__(self.__copy__(), memo)
+
+    def _restore_runtime(self, state: RuntimeState) -> None:
+        """Re-create runtime objects, and a conversation, after a restore.
+
+        A conversational Agent's history lives in its conversation Flow, which
+        the checkpoint stores next to the Agent under the Agent's role. It is
+        applied when ``as_flow()`` builds the Flow, so the next turn continues
+        that conversation. Its turns, not a half-finished kickoff, are what
+        the conversation resumes from.
+
+        Args:
+            state: The restored RuntimeState.
+        """
+        from crewai.flow.flow import Flow
+        from crewai.state.runtime import RuntimeState
+
+        super()._restore_runtime(state)
+        if not self.conversational:
+            return
+        self._resume_executor_state = None
+        lineage = RuntimeState(root=[])
+        lineage.continue_lineage_from(state)
+        self._restored_conversation_lineage = lineage
+        self._restored_conversation_state = next(
+            (
+                entity.checkpoint_state
+                for entity in state.root
+                if isinstance(entity, Flow)
+                and entity.name == self.role
+                and entity.checkpoint_state is not None
+            ),
+            None,
+        )
 
     def as_flow(self) -> Flow[Any]:
         """Return this Agent's conversational Flow session.
@@ -2086,13 +2129,36 @@ class Agent(BaseAgent):
             if self._conversation_flow is None:
                 from crewai.agent.conversation import agent_flow
 
-                self._conversation_flow = agent_flow(
+                flow_cls = agent_flow(
                     lambda: self,
                     name=self.role,
                     state=self.state,
                     external_editable_state=self.external_editable_state,
                     approvals=bool(self.tools_requiring_approval),
-                )()
+                )
+
+                def _build() -> Flow[Any]:
+                    # The Flow registers itself in the current runtime state
+                    # when created. Each turn runs in its own state, so keep
+                    # it out of the caller's, where a later unrelated kickoff
+                    # would checkpoint it.
+                    crewai_event_bus.reset_runtime_state()
+                    return flow_cls(checkpoint=self.checkpoint)
+
+                self._conversation_flow = contextvars.copy_context().run(_build)
+                if self._restored_conversation_state is not None:
+                    self._conversation_flow._restore_state(
+                        self._restored_conversation_state
+                    )
+                    self._restored_conversation_state = None
+                if self._restored_conversation_lineage is not None:
+                    # The next turn's checkpoints chain onto the restored one.
+                    object.__setattr__(
+                        self._conversation_flow,
+                        "_last_turn_lineage",
+                        self._restored_conversation_lineage,
+                    )
+                    self._restored_conversation_lineage = None
         return cast("Flow[Any]", self._conversation_flow)
 
     def handle_turn(self, message: str, **kwargs: Any) -> Any:
@@ -2195,9 +2261,8 @@ class Agent(BaseAgent):
             )
 
             try:
-                if self.checkpoint_kickoff_event_id is not None:
-                    self._kickoff_event_id = self.checkpoint_kickoff_event_id
-                    self.checkpoint_kickoff_event_id = None
+                if self._resume_kickoff:
+                    self._resume_kickoff = False
                 else:
                     started_event = LiteAgentExecutionStartedEvent(
                         agent_info=agent_info,
@@ -2225,6 +2290,7 @@ class Agent(BaseAgent):
             except Exception as e:
                 self._emit_kickoff_error(agent_info, e)
         finally:
+            self._kickoff_executor = None
             exit_spreadsheet_scope(scope)
             end_execution(execution_token)
 
@@ -2668,9 +2734,8 @@ class Agent(BaseAgent):
             )
 
             try:
-                if self.checkpoint_kickoff_event_id is not None:
-                    self._kickoff_event_id = self.checkpoint_kickoff_event_id
-                    self.checkpoint_kickoff_event_id = None
+                if self._resume_kickoff:
+                    self._resume_kickoff = False
                 else:
                     started_event = LiteAgentExecutionStartedEvent(
                         agent_info=agent_info,
@@ -2712,6 +2777,7 @@ class Agent(BaseAgent):
             except Exception as e:
                 self._emit_kickoff_error(agent_info, e)
         finally:
+            self._kickoff_executor = None
             exit_spreadsheet_scope(scope)
             end_execution(execution_token)
 
