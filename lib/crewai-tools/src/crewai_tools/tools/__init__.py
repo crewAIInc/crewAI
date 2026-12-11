@@ -26,6 +26,13 @@ from crewai_tools.tools.brightdata_tool import (
 from crewai_tools.tools.browserbase_load_tool.browserbase_load_tool import (
     BrowserbaseLoadTool,
 )
+from crewai_tools.tools.battle_training_tool import (
+    BotReportTool,
+    CoachingReportTool,
+    LadderTool,
+    StarterTool,
+    UploadVersionTool,
+)
 from crewai_tools.tools.code_docs_search_tool.code_docs_search_tool import (
     CodeDocsSearchTool,
 )
@@ -242,6 +249,11 @@ __all__ = [
     "BrightDataSearchTool",
     "BrightDataWebUnlockerTool",
     "BrowserbaseLoadTool",
+    "BotReportTool",
+    "CoachingReportTool",
+    "LadderTool",
+    "StarterTool",
+    "UploadVersionTool",
     "CSVSearchTool",
     "CodeDocsSearchTool",
     "ComposioTool",
