@@ -220,7 +220,12 @@ def get_provider_data() -> dict[str, list[str]] | None:
 
     provider_models = defaultdict(list)
     for model_name, properties in data.items():
-        provider = properties.get("litellm_provider", "").strip().lower()
+        # The catalog feed can carry a present-but-null `litellm_provider`, and
+        # a few entries are not mappings at all; coerce before string ops so
+        # those are skipped rather than raising AttributeError.
+        if not isinstance(properties, dict):
+            continue
+        provider = (properties.get("litellm_provider") or "").strip().lower()
         if "http" in provider or provider == "other":
             continue
         if provider:
