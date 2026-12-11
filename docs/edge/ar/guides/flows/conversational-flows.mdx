@@ -122,6 +122,8 @@ result = stream.result
 
 تظل `ChatState` و`ConversationalConfig` القديمة ومساعدات `crewai.flow.conversation` قابلة للاستيراد للتنسيق المتقدم أو الاختبارات أو الأغلفة المخصصة. وهي منفصلة عن واجهتي `ConversationState` / `ConversationConfig`، ولا تضيف وسيطي `user_message=` أو `session_id=` إلى `Flow.kickoff()`.
 
+لا تزال الشيفرة القديمة التي تستورد `ConversationState` أو `ConversationConfig` أو أنواع المحادثة الأخرى من `crewai.experimental` أو `crewai.experimental.conversational` تعمل؛ فهذه المسارات أسماء بديلة لـ `crewai.flow`. استورد من `crewai.flow` في الشيفرة الجديدة.
+
 ```python
 from crewai.flow import ChatState
 
