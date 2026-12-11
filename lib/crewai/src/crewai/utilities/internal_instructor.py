@@ -122,9 +122,10 @@ class InternalInstructor(Generic[T]):
             return self.llm.provider
 
         if isinstance(self.llm, str):
-            return self.llm.partition("/")[0] or "openai"
+            return self.llm.partition("/")[0] if "/" in self.llm else "openai"
         if self.llm is not None and hasattr(self.llm, "model"):
-            return self.llm.model.partition("/")[0] or "openai"
+            model = self.llm.model
+            return model.partition("/")[0] if "/" in model else "openai"
         return "openai"
 
     def to_json(self) -> str:
