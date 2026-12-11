@@ -47,15 +47,20 @@ def with_output_types(outputs: list[Any]) -> list[Any]:
     """Return copies of method output entries that carry an ``output_type``.
 
     The live entries are left untouched, so the marker only exists in the
-    checkpoint.
+    checkpoint. A bare value, which restore wraps as the output of an unnamed
+    method, is wrapped the same way here when its type needs recording.
     """
     described: list[Any] = []
     for entry in outputs:
-        if not (isinstance(entry, dict) and "output" in entry):
+        is_entry = isinstance(entry, dict) and "method" in entry and "output" in entry
+        output = entry["output"] if is_entry else entry
+        output_type = describe_output_type(output)
+        if output_type is None:
             described.append(entry)
-            continue
-        output_type = describe_output_type(entry["output"])
-        described.append(
-            entry if output_type is None else {**entry, OUTPUT_TYPE_KEY: output_type}
-        )
+        elif is_entry:
+            described.append({**entry, OUTPUT_TYPE_KEY: output_type})
+        else:
+            described.append(
+                {"method": "", "output": entry, OUTPUT_TYPE_KEY: output_type}
+            )
     return described

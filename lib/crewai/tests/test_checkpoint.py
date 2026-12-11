@@ -1703,3 +1703,21 @@ class TestRestoreTypedMethodOutputs:
         Flow.from_checkpoint(CheckpointConfig(restore_from=str(location)))
 
         assert "antigravity" not in sys.modules
+
+
+class TestOutputTypeMarker:
+    def test_bare_value_outputs_are_described_like_named_ones(self) -> None:
+        from crewai.state.output_types import with_output_types
+
+        (entry,) = with_output_types([_Quote(amount=1)])
+
+        assert entry["method"] == ""
+        assert entry["output"] == _Quote(amount=1)
+        assert entry["output_type"]["kind"] == "pydantic"
+
+    def test_values_json_keeps_are_left_alone(self) -> None:
+        from crewai.state.output_types import with_output_types
+
+        outputs = ["text", {"a": 1}, {"method": "m", "output": 3}]
+
+        assert with_output_types(outputs) == outputs
