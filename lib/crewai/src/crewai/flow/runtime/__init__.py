@@ -756,16 +756,20 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             }
             self._restored_from_checkpoint = True
         if self.checkpoint_method_outputs is not None:
-            return_types = {
-                name: _return_annotation(method)
-                for name, method in self._methods.items()
-            }
-            unannotated = inspect.Signature.empty
+            # Rebuild only types the flow references: any method's return
+            # annotation, or a class its own module defines. Never an unrelated
+            # loaded class, which could do work when it is built.
+            flow_types = [
+                annotation
+                for method in self._methods.values()
+                if (annotation := _return_annotation(method))
+                is not inspect.Signature.empty
+            ]
+            flow_module = type(self).__module__
+            own_module = None if flow_module.split(".")[0] == "crewai" else flow_module
             self._method_outputs = [
                 rebuild_output_types(
-                    entry,
-                    [HumanFeedbackResult, return_types.get(entry["method"])],
-                    resolve_loaded=return_types.get(entry["method"]) is unannotated,
+                    entry, [HumanFeedbackResult, *flow_types], own_module=own_module
                 )
                 if isinstance(entry, dict) and "method" in entry and "output" in entry
                 else {"method": "", "output": entry}

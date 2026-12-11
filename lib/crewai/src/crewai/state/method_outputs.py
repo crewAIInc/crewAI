@@ -2,8 +2,8 @@
 
 A checkpoint stores method outputs as JSON, so a Pydantic model or dataclass
 comes back as a ``dict``. Its type is recorded next to it on write, and on
-restore the ``dict`` is validated back into that type if the flow declares it,
-or, for a method without a return annotation, if its module is already loaded.
+restore the ``dict`` is validated back into that type if the flow references it:
+in any method's return annotation, or as a class its own module defines.
 Lists and dicts of models are not recorded and restore as JSON.
 """
 
@@ -52,16 +52,19 @@ def _is_structured(value: Any) -> bool:
     )
 
 
-def _loaded_type(path: str) -> type | None:
-    """Return the model or dataclass at ``path`` if its module is already loaded.
+def _own_module_type(path: str, own_module: str) -> type | None:
+    """Return the model or dataclass at ``path`` if ``own_module`` defines it.
 
-    Nothing is imported, so a checkpoint cannot make a module load.
+    Nothing is imported, and a class the module only imports is refused, so a
+    checkpoint cannot pick an unrelated class that does work when it is built.
     """
     module_name, _, qualname = path.partition(":")
+    if module_name != own_module:
+        return None
     found: Any = sys.modules.get(module_name)
     for part in qualname.split("."):
         found = getattr(found, part, None)
-    if not isinstance(found, type) or found is BaseModel:
+    if not isinstance(found, type) or found.__module__ != own_module:
         return None
     if issubclass(found, BaseModel) or dataclasses.is_dataclass(found):
         return found
@@ -120,21 +123,20 @@ def record_output_types(entry: Any) -> Any:
 
 
 def rebuild_output_types(
-    entry: dict[str, Any], declared: list[Any], *, resolve_loaded: bool = False
+    entry: dict[str, Any], declared: list[Any], *, own_module: str | None = None
 ) -> dict[str, Any]:
     """Return a copy of a restored entry with its recorded types rebuilt.
 
     A recorded type is rebuilt if it appears in ``declared``, such as
-    ``Quote`` in ``Quote | None`` or ``Box`` in ``Box[Quote]``. For a method
-    without a return annotation, ``resolve_loaded`` also allows a recorded
-    Pydantic model or dataclass whose module is already loaded. Any other
-    value, or one that no longer validates, is kept as its JSON value.
+    ``Quote`` in ``Quote | None`` or ``Box`` in ``Box[Quote]``, or if it is a
+    Pydantic model or dataclass defined in ``own_module``. Any other value, or
+    one that no longer validates, is kept as its JSON value.
 
     Args:
         entry: A method output entry read from a checkpoint.
         declared: The types and return annotations allowed for this entry.
-        resolve_loaded: Whether to look up undeclared recorded types among
-            already-loaded modules.
+        own_module: A module whose own classes are also allowed, such as the
+            module that defines the flow.
 
     Returns:
         The entry without its type paths, with each allowed value rebuilt.
@@ -151,11 +153,9 @@ def rebuild_output_types(
         if type_key not in rebuilt:
             continue
         path = rebuilt.pop(type_key)
-        value = _rebuild(rebuilt[key], path, allowed, resolve_loaded)
+        value = _rebuild(rebuilt[key], path, allowed, own_module)
         if feedback_output_path is not None and isinstance(value, HumanFeedbackResult):
-            output = _rebuild(
-                value.output, feedback_output_path, allowed, resolve_loaded
-            )
+            output = _rebuild(value.output, feedback_output_path, allowed, own_module)
             try:
                 value = dataclasses.replace(value, output=output)
             except Exception:
@@ -169,16 +169,17 @@ def rebuild_output_types(
 
 
 def _rebuild(
-    value: Any, path: str, allowed: dict[str, Any], resolve_loaded: bool
+    value: Any, path: str, allowed: dict[str, Any], own_module: str | None
 ) -> Any:
     """Return ``value`` validated into the allowed type at ``path``, or unchanged."""
     cls = allowed.get(path)
-    if cls is None and resolve_loaded:
-        cls = _loaded_type(path)
+    if cls is None and own_module is not None:
+        cls = _own_module_type(path, own_module)
     if cls is None:
         logger.warning(
-            "Method output type %r is not a return type the flow declares; "
-            "keeping JSON. Annotate the method's return type to restore it.",
+            "Method output type %r is not declared by the flow or defined in its "
+            "module; keeping JSON. Name it in a method's return annotation to "
+            "restore it.",
             path,
         )
         return value

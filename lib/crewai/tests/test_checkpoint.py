@@ -8,8 +8,10 @@ import dataclasses
 import json
 import os
 import sqlite3
+import sys
 import tempfile
 import time
+import types
 from pathlib import Path
 from typing import Annotated, Any, Generic, TypeVar
 from unittest.mock import MagicMock, patch
@@ -1123,6 +1125,19 @@ class _Probe(BaseModel):
         return data
 
 
+class _ForeignProbe(BaseModel):
+    """A model that reports being built from a module the flows don't use."""
+
+    __module__ = "crewai_tests_foreign_models"
+    amount: int
+
+    @model_validator(mode="before")
+    @classmethod
+    def _record(cls, data: Any) -> Any:
+        _PROBE_CALLS.append(data)
+        return data
+
+
 class _NoSchema:
     pass
 
@@ -1183,6 +1198,18 @@ class _OrderFlow(Flow):
         self.state["charged"] = quote.amount
 
 
+class _AnyOrderFlow(Flow):
+    @start()
+    def price(self) -> Any:
+        return _Quote(amount=42)
+
+    @listen(price)
+    def charge(self, quote: Any) -> None:
+        if _PENDING_FAILURES:
+            raise RuntimeError(_PENDING_FAILURES.pop())
+        self.state["charged"] = quote.amount
+
+
 class _UnannotatedOrderFlow(Flow):
     @start()
     def price(self):  # type: ignore[no-untyped-def]
@@ -1210,17 +1237,18 @@ class _QuoteReviewFlow(Flow):
 
 
 def _checkpoint_after_listener_failure(flow_cls: type[Flow], directory: Path) -> str:
-    """Run ``flow_cls`` once with its listener failing; return the last checkpoint."""
+    """Run ``flow_cls`` once with its listener failing; checkpoint what it kept.
+
+    The checkpoint is written after the run rather than by an automatic
+    checkpoint, which can race the failing listener and save nothing.
+    """
     _PENDING_FAILURES[:] = ["listener failed once"]
-    flow = flow_cls(
-        checkpoint=CheckpointConfig(
-            location=str(directory), on_events=["method_execution_finished"]
-        )
-    )
+    flow = flow_cls()
     with pytest.raises(RuntimeError, match="listener failed once"):
         flow.kickoff()
-    crewai_event_bus.flush()
-    return str(max(directory.rglob("*.json"), key=lambda p: p.stat().st_mtime))
+    state = RuntimeState(root=[flow])
+    state._provider = JsonProvider()
+    return state.checkpoint(str(directory))
 
 
 class TestRestoredMethodOutputTypes:
@@ -1342,19 +1370,37 @@ methods:
 
         assert rebuilt["output"] == value
 
-    def test_restore_never_builds_a_type_the_flow_does_not_declare(
-        self, tmp_path: Path
+    @pytest.mark.parametrize("flow_cls", [_OrderFlow, _UnannotatedOrderFlow])
+    def test_restore_never_builds_a_type_the_flow_does_not_reference(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flow_cls: type[Flow]
     ) -> None:
-        latest = _checkpoint_after_listener_failure(_OrderFlow, tmp_path)
+        # A loaded model from another module that the flow never names.
+        foreign = types.ModuleType(_ForeignProbe.__module__)
+        foreign._ForeignProbe = _ForeignProbe  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, _ForeignProbe.__module__, foreign)
+        latest = _checkpoint_after_listener_failure(flow_cls, tmp_path)
+        quote_path = f"{_Quote.__module__}:{_Quote.__qualname__}"
         raw = Path(latest).read_text()
-        assert "_Quote" in raw
-        Path(latest).write_text(raw.replace("_Quote", "_Probe"))
+        assert quote_path in raw
+        Path(latest).write_text(
+            raw.replace(quote_path, f"{_ForeignProbe.__module__}:_ForeignProbe")
+        )
         _PROBE_CALLS.clear()
 
-        restored = _OrderFlow.from_checkpoint(CheckpointConfig(restore_from=latest))
+        restored = flow_cls.from_checkpoint(CheckpointConfig(restore_from=latest))
 
         assert _PROBE_CALLS == []
         assert restored.method_outputs == [{"amount": 42}]
+
+    def test_annotated_methods_also_rebuild_types_the_flow_references(
+        self, tmp_path: Path
+    ) -> None:
+        # -> Any declares nothing useful; _Quote is still the flow module's own.
+        latest = _checkpoint_after_listener_failure(_AnyOrderFlow, tmp_path)
+
+        restored = _AnyOrderFlow.from_checkpoint(CheckpointConfig(restore_from=latest))
+
+        assert restored.method_outputs == [_Quote(amount=42)]
 
     def test_unannotated_listener_receives_pydantic_output_after_restore(
         self, tmp_path: Path
@@ -1375,14 +1421,56 @@ methods:
             "builtins:dict",
             "pydantic.main:BaseModel",
             f"{__name__}:_NoSchema",
+            # Imported into the flow's module, not defined there.
+            f"{__name__}:CrewOutput",
+            f"{CrewOutput.__module__}:CrewOutput",
         ],
     )
-    def test_unannotated_restore_only_builds_loaded_models(self, path: str) -> None:
+    def test_unannotated_restore_only_builds_the_flow_modules_own_models(
+        self, path: str
+    ) -> None:
         entry = {"method": "m", "output": {"amount": 1}, "output_type": path}
 
-        rebuilt = rebuild_output_types(entry, [], resolve_loaded=True)
+        rebuilt = rebuild_output_types(entry, [], own_module=__name__)
 
         assert rebuilt == {"method": "m", "output": {"amount": 1}}
+
+    def test_unannotated_restore_builds_a_model_the_flow_module_defines(
+        self,
+    ) -> None:
+        entry = {
+            "method": "m",
+            "output": {"amount": 1},
+            "output_type": f"{_Quote.__module__}:{_Quote.__qualname__}",
+        }
+
+        assert rebuild_output_types(entry, [], own_module=__name__)["output"] == (
+            _Quote(amount=1)
+        )
+        assert rebuild_output_types(entry, [])["output"] == {"amount": 1}
+
+    @pytest.mark.parametrize("flow_cls", [_OrderFlow, _UnannotatedOrderFlow])
+    def test_tampered_checkpoint_cannot_read_files(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flow_cls: type[Flow]
+    ) -> None:
+        (tmp_path / "secret.txt").write_text("checkpoint-secret")
+        (tmp_path / "project" / "knowledge").mkdir(parents=True)
+        monkeypatch.chdir(tmp_path / "project")
+        latest = _checkpoint_after_listener_failure(flow_cls, tmp_path / "checkpoints")
+        data = json.loads(Path(latest).read_text())
+        quote_path = f"{_Quote.__module__}:{_Quote.__qualname__}"
+        knowledge_path = (
+            "crewai.knowledge.source.text_file_knowledge_source:TextFileKnowledgeSource"
+        )
+        raw = json.dumps(data).replace(quote_path, knowledge_path)
+        raw = raw.replace('{"amount": 42}', '{"file_paths": ["../../secret.txt"]}')
+        assert knowledge_path in raw and "file_paths" in raw
+        Path(latest).write_text(raw)
+
+        restored = flow_cls.from_checkpoint(CheckpointConfig(restore_from=latest))
+
+        assert restored.method_outputs == [{"file_paths": ["../../secret.txt"]}]
+        assert "checkpoint-secret" not in repr(restored.method_outputs)
 
     def test_feedback_output_that_cannot_be_set_keeps_the_result(
         self, monkeypatch: pytest.MonkeyPatch
