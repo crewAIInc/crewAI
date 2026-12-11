@@ -8,6 +8,7 @@ from hashlib import md5
 import json
 from pathlib import Path
 import re
+import threading
 from typing import (
     TYPE_CHECKING,
     Annotated,
@@ -17,6 +18,7 @@ from typing import (
 )
 import uuid
 import warnings
+import weakref
 
 from opentelemetry import baggage
 from opentelemetry.context import attach, detach
@@ -133,6 +135,7 @@ from crewai.utilities.logger import Logger
 from crewai.utilities.planning_handler import CrewPlanner
 from crewai.utilities.rpm_controller import RPMController
 from crewai.utilities.streaming import (
+    _unregister_handler,
     create_async_chunk_generator,
     create_chunk_generator,
     register_cleanup,
@@ -219,6 +222,9 @@ class Crew(FlowTrackable, BaseModel):
     _kickoff_event_id: str | None = PrivateAttr(default=None)
     _execution_start_dispatched: bool = PrivateAttr(default=False)
     _execution_end_dispatched: bool = PrivateAttr(default=False)
+    _execution_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
+    _is_executing: bool = PrivateAttr(default=False)
+    _execution_token: object | None = PrivateAttr(default=None)
 
     name: str | None = Field(default="crew")
     cache: bool = Field(
@@ -1019,41 +1025,53 @@ class Crew(FlowTrackable, BaseModel):
         if restored is not None:
             return restored.kickoff(inputs=inputs, input_files=input_files)  # type: ignore[no-any-return]
         get_env_context()
+        run_token = self._acquire_execution_lock()
         if self.stream:
-            enable_agent_streaming(self.agents)
-            ctx = StreamingContext()
+            try:
+                enable_agent_streaming(self.agents)
+                ctx = StreamingContext()
 
-            def run_crew() -> None:
-                """Execute the crew and capture the result."""
-                try:
-                    self.stream = False
-                    crew_result = self.kickoff(inputs=inputs, input_files=input_files)
-                    if isinstance(crew_result, CrewOutput):
-                        ctx.result_holder.append(crew_result)
-                except Exception as exc:
-                    signal_error(ctx.state, exc)
-                finally:
-                    self.stream = True
-                    signal_end(ctx.state)
+                def run_crew() -> None:
+                    """Execute the crew and capture the result."""
+                    try:
+                        self.stream = False
+                        crew_result = self._execute_kickoff(inputs, input_files)
+                        if isinstance(crew_result, CrewOutput):
+                            ctx.result_holder.append(crew_result)
+                    except Exception as exc:
+                        signal_error(ctx.state, exc)
+                    finally:
+                        self.stream = True
+                        signal_end(ctx.state)
 
-            streaming_output = CrewStreamingOutput(
-                sync_iterator=create_chunk_generator(
-                    ctx.state, run_crew, ctx.output_holder
+                streaming_output = CrewStreamingOutput(
+                    sync_iterator=create_chunk_generator(
+                        ctx.state, run_crew, ctx.output_holder
+                    )
                 )
-            )
-            register_cleanup(streaming_output, ctx.state)
-            ctx.output_holder.append(streaming_output)
-            return streaming_output
+                register_cleanup(streaming_output, ctx.state)
+                ctx.output_holder.append(streaming_output)
+                return streaming_output
+            except BaseException:
+                self._release_execution_lock(run_token)
+                raise
 
-        baggage_ctx = baggage.set_baggage(
-            "crew_context", CrewContext(id=str(self.id), key=self.key)
-        )
-        token = attach(baggage_ctx)
+        return self._execute_kickoff(inputs, input_files)
 
+    def _execute_kickoff(
+        self,
+        inputs: dict[str, Any] | None = None,
+        input_files: dict[str, FileInput] | None = None,
+    ) -> CrewOutput:
+        token = None
         execution_token = None
-
-        runtime_scope = crewai_event_bus._enter_runtime_scope()
+        runtime_scope = None
         try:
+            baggage_ctx = baggage.set_baggage(
+                "crew_context", CrewContext(id=str(self.id), key=self.key)
+            )
+            token = attach(baggage_ctx)
+            runtime_scope = crewai_event_bus._enter_runtime_scope()
             execution_token = begin_execution(tracing=self.tracing)
             inputs = prepare_kickoff(self, inputs, input_files)
 
@@ -1094,9 +1112,64 @@ class Crew(FlowTrackable, BaseModel):
             # drained in _create_crew_output before emitting completion.
             self._drain_memory_writes()
             clear_files(self.id)
-            detach(token)
-            end_execution(execution_token)
-            crewai_event_bus._exit_runtime_scope(runtime_scope)
+            if token is not None:
+                detach(token)
+            if execution_token is not None:
+                end_execution(execution_token)
+            if runtime_scope is not None:
+                crewai_event_bus._exit_runtime_scope(runtime_scope)
+            self._release_execution_lock()
+
+    def _chain_stream_lock_release(
+        self,
+        streaming_output: CrewStreamingOutput,
+        has_started: Callable[[], bool],
+        run_token: object,
+        finalizer: weakref.finalize[Any, Any],
+    ) -> None:
+        """Release the execution lock if an async stream is closed before starting."""
+        prev_cleanup = streaming_output._on_cleanup
+
+        def _release_on_cleanup() -> None:
+            finalizer.detach()
+            if prev_cleanup is not None:
+                prev_cleanup()
+            if not has_started():
+                self._release_execution_lock(run_token)
+
+        streaming_output._on_cleanup = _release_on_cleanup
+
+    @staticmethod
+    def _release_abandoned_stream(
+        crew_ref: weakref.ref[Crew],
+        run_token: object,
+        handler: Callable[[Any, Any], None],
+    ) -> None:
+        """Clean up an abandoned async stream without holding strong references."""
+        _unregister_handler(handler)
+        crew = crew_ref()
+        if crew is not None:
+            crew._release_execution_lock(run_token)
+
+    def _acquire_execution_lock(self) -> object:
+        """Prevent concurrent kickoff/akickoff calls on the same Crew instance."""
+        with self._execution_lock:
+            if self._is_executing:
+                raise RuntimeError(
+                    "Crew is already running. "
+                    "Cannot invoke the same crew instance concurrently."
+                )
+            token = object()
+            self._is_executing = True
+            self._execution_token = token
+            return token
+
+    def _release_execution_lock(self, token: object | None = None) -> None:
+        """Release the execution lock, optionally scoped to a specific run token."""
+        with self._execution_lock:
+            if token is None or self._execution_token is token:
+                self._is_executing = False
+                self._execution_token = None
 
     def _post_kickoff(self, result: CrewOutput) -> CrewOutput:
         return result
@@ -1241,41 +1314,69 @@ class Crew(FlowTrackable, BaseModel):
         restored = apply_checkpoint(self, from_checkpoint)
         if restored is not None:
             return await restored.akickoff(inputs=inputs, input_files=input_files)  # type: ignore[no-any-return]
+        run_token = self._acquire_execution_lock()
         if self.stream:
-            enable_agent_streaming(self.agents)
-            ctx = StreamingContext(use_async=True)
+            try:
+                enable_agent_streaming(self.agents)
+                ctx = StreamingContext(use_async=True)
+                stream_started = False
+                finalizer: weakref.finalize[Any, Any] | None = None
 
-            async def run_crew() -> None:
-                try:
-                    self.stream = False
-                    inner_result = await self.akickoff(inputs, input_files)
-                    if isinstance(inner_result, CrewOutput):
-                        ctx.result_holder.append(inner_result)
-                except Exception as exc:
-                    signal_error(ctx.state, exc, is_async=True)
-                finally:
-                    self.stream = True
-                    signal_end(ctx.state, is_async=True)
+                async def run_crew() -> None:
+                    nonlocal stream_started
+                    stream_started = True
+                    if finalizer is not None:
+                        finalizer.detach()
+                    try:
+                        self.stream = False
+                        inner_result = await self._aexecute_kickoff(inputs, input_files)
+                        if isinstance(inner_result, CrewOutput):
+                            ctx.result_holder.append(inner_result)
+                    except Exception as exc:
+                        signal_error(ctx.state, exc, is_async=True)
+                    finally:
+                        self.stream = True
+                        signal_end(ctx.state, is_async=True)
 
-            streaming_output = CrewStreamingOutput(
-                async_iterator=create_async_chunk_generator(
-                    ctx.state, run_crew, ctx.output_holder
+                streaming_output = CrewStreamingOutput(
+                    async_iterator=create_async_chunk_generator(
+                        ctx.state, run_crew, ctx.output_holder
+                    )
                 )
-            )
-            register_cleanup(streaming_output, ctx.state)
-            ctx.output_holder.append(streaming_output)
+                register_cleanup(streaming_output, ctx.state)
+                finalizer = weakref.finalize(
+                    streaming_output,
+                    Crew._release_abandoned_stream,
+                    weakref.ref(self),
+                    run_token,
+                    ctx.state.handler,
+                )
+                self._chain_stream_lock_release(
+                    streaming_output, lambda: stream_started, run_token, finalizer
+                )
+                ctx.output_holder.append(streaming_output)
 
-            return streaming_output
+                return streaming_output
+            except BaseException:
+                self._release_execution_lock(run_token)
+                raise
 
-        baggage_ctx = baggage.set_baggage(
-            "crew_context", CrewContext(id=str(self.id), key=self.key)
-        )
-        token = attach(baggage_ctx)
+        return await self._aexecute_kickoff(inputs, input_files)
 
+    async def _aexecute_kickoff(
+        self,
+        inputs: dict[str, Any] | None = None,
+        input_files: dict[str, FileInput] | None = None,
+    ) -> CrewOutput:
+        token = None
         execution_token = None
-
-        runtime_scope = crewai_event_bus._enter_runtime_scope()
+        runtime_scope = None
         try:
+            baggage_ctx = baggage.set_baggage(
+                "crew_context", CrewContext(id=str(self.id), key=self.key)
+            )
+            token = attach(baggage_ctx)
+            runtime_scope = crewai_event_bus._enter_runtime_scope()
             execution_token = begin_execution(tracing=self.tracing)
             inputs = prepare_kickoff(self, inputs, input_files)
 
@@ -1316,9 +1417,13 @@ class Crew(FlowTrackable, BaseModel):
             # drained in _create_crew_output before emitting completion.
             self._drain_memory_writes()
             clear_files(self.id)
-            detach(token)
-            end_execution(execution_token)
-            crewai_event_bus._exit_runtime_scope(runtime_scope)
+            if token is not None:
+                detach(token)
+            if execution_token is not None:
+                end_execution(execution_token)
+            if runtime_scope is not None:
+                crewai_event_bus._exit_runtime_scope(runtime_scope)
+            self._release_execution_lock()
 
     async def akickoff_for_each(
         self,
