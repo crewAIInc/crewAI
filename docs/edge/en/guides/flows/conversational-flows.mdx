@@ -122,6 +122,8 @@ Decorating a `Flow` subclass with `ConversationConfig` both attaches the chat de
 
 `ChatState`, the legacy `ConversationalConfig`, and `crewai.flow.conversation` helpers are still importable for advanced orchestration, tests, or custom wrappers. They are separate from the `ConversationState` / `ConversationConfig` API and do not add `user_message=` or `session_id=` keyword arguments to `Flow.kickoff()`.
 
+Older code that imports `ConversationState`, `ConversationConfig`, or the other conversational types from `crewai.experimental` or `crewai.experimental.conversational` still works; those paths alias `crewai.flow`. New code should import from `crewai.flow`.
+
 ```python
 from crewai.flow import ChatState
 
