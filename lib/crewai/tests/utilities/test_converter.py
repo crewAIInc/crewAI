@@ -2,6 +2,7 @@ import asyncio
 from enum import Enum
 import json
 import os
+import sys
 from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
@@ -671,6 +672,18 @@ def test_generate_model_description_union_field() -> None:
     assert description["type"] == "json_schema"
     assert description["json_schema"]["name"] == "UnionModel"
     assert description["json_schema"]["strict"] is True
+
+def test_internal_instructor_without_instructor_points_to_litellm_extra(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A missing instructor package names the extra that installs it."""
+    from crewai.utilities.internal_instructor import InternalInstructor
+
+    monkeypatch.setitem(sys.modules, "instructor", None)
+
+    with pytest.raises(ImportError, match=r"crewai\[litellm\]"):
+        InternalInstructor(content="text", model=SimpleModel, llm="gpt-4o")
+
 
 def test_internal_instructor_with_openai_provider() -> None:
     """Test InternalInstructor with OpenAI provider using registry pattern."""
