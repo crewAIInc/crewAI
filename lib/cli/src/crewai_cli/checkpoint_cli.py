@@ -64,8 +64,6 @@ DELETE FROM checkpoints WHERE rowid NOT IN (
 )
 """
 
-_COUNT_CHECKPOINTS = "SELECT COUNT(*) FROM checkpoints"
-
 _SELECT_LIKE = """
 SELECT id, created_at, json(data)
 FROM checkpoints
@@ -646,19 +644,21 @@ def _parse_duration(value: str) -> timedelta:
     return timedelta(minutes=amount)
 
 
-def _prune_json(location: str, keep: int | None, older_than: timedelta | None) -> int:
+def _json_prune_paths(
+    location: str, keep: int | None, older_than: timedelta | None
+) -> set[str]:
+    """Return JSON checkpoint paths a prune would remove.
+
+    ``keep`` retains the newest files by mtime. ``older_than`` selects files
+    last modified before that age. A path matched by both is returned once.
+    """
     pattern: str = os.path.join(glob.escape(location), "**", "*.json")
     files: list[str] = sorted(
         glob.glob(pattern, recursive=True), key=os.path.getmtime, reverse=True
     )
-    if not files:
-        return 0
-
     to_delete: set[str] = set()
-
     if keep is not None and len(files) > keep:
         to_delete.update(files[keep:])
-
     if older_than is not None:
         cutoff: datetime = datetime.now(timezone.utc) - older_than
         for path in files:
@@ -667,7 +667,11 @@ def _prune_json(location: str, keep: int | None, older_than: timedelta | None) -
             )
             if mtime < cutoff:
                 to_delete.add(path)
+    return to_delete
 
+
+def _prune_json(location: str, keep: int | None, older_than: timedelta | None) -> int:
+    to_delete: set[str] = _json_prune_paths(location, keep, older_than)
     deleted: int = 0
     for path in to_delete:
         try:
@@ -686,6 +690,53 @@ def _prune_json(location: str, keep: int | None, older_than: timedelta | None) -
     return deleted
 
 
+def _count_sqlite_prunes(
+    db_path: str, keep: int | None, older_than: timedelta | None
+) -> int:
+    """Return how many SQLite rows a prune would remove, without writing.
+
+    Age is applied first, then ``keep`` is applied to the rows that would
+    remain, matching ``_prune_sqlite``.
+    """
+    with sqlite3.connect(db_path) as conn:
+        deleted: int = 0
+        cutoff: str | None = None
+        if older_than is not None:
+            cutoff = (datetime.now(timezone.utc) - older_than).strftime("%Y%m%dT%H%M%S")
+            deleted += conn.execute(
+                "SELECT COUNT(*) FROM checkpoints WHERE created_at < ?",
+                (cutoff,),
+            ).fetchone()[0]
+        if keep is not None and cutoff is not None:
+            deleted += conn.execute(
+                """
+                SELECT COUNT(*) FROM checkpoints
+                WHERE created_at >= ?
+                  AND rowid NOT IN (
+                    SELECT rowid FROM checkpoints
+                    WHERE created_at >= ?
+                    ORDER BY rowid DESC
+                    LIMIT ?
+                  )
+                """,
+                (cutoff, cutoff, keep),
+            ).fetchone()[0]
+        elif keep is not None:
+            deleted += conn.execute(
+                """
+                SELECT COUNT(*) FROM checkpoints
+                WHERE rowid NOT IN (
+                    SELECT rowid FROM checkpoints
+                    ORDER BY rowid DESC
+                    LIMIT ?
+                )
+                """,
+                (keep,),
+            ).fetchone()[0]
+    conn.close()
+    return deleted
+
+
 def _prune_sqlite(db_path: str, keep: int | None, older_than: timedelta | None) -> int:
     deleted: int = 0
     with sqlite3.connect(db_path) as conn:
@@ -693,14 +744,13 @@ def _prune_sqlite(db_path: str, keep: int | None, older_than: timedelta | None) 
             cutoff: str = (datetime.now(timezone.utc) - older_than).strftime(
                 "%Y%m%dT%H%M%S"
             )
-            cursor: sqlite3.Cursor = conn.execute(_DELETE_OLDER_THAN, (cutoff,))
-            deleted += cursor.rowcount
+            deleted += conn.execute(_DELETE_OLDER_THAN, (cutoff,)).rowcount
 
         if keep is not None:
-            cursor = conn.execute(_DELETE_KEEP_N, (keep,))
-            deleted += cursor.rowcount
+            deleted += conn.execute(_DELETE_KEEP_N, (keep,)).rowcount
 
         conn.commit()
+    conn.close()
     return deleted
 
 
@@ -717,17 +767,14 @@ def prune_checkpoints(
     deleted: int
     if _is_sqlite(location):
         if dry_run:
-            with sqlite3.connect(location) as conn:
-                total: int = conn.execute(_COUNT_CHECKPOINTS).fetchone()[0]
-            click.echo(f"Would prune from {total} checkpoint(s) in {location}")
+            matched: int = _count_sqlite_prunes(location, keep, duration)
+            click.echo(f"Would prune from {matched} checkpoint(s) in {location}")
             return
         deleted = _prune_sqlite(location, keep, duration)
     elif os.path.isdir(location):
         if dry_run:
-            files: list[str] = glob.glob(
-                os.path.join(glob.escape(location), "**", "*.json"), recursive=True
-            )
-            click.echo(f"Would prune from {len(files)} checkpoint(s) in {location}")
+            matched = len(_json_prune_paths(location, keep, duration))
+            click.echo(f"Would prune from {matched} checkpoint(s) in {location}")
             return
         deleted = _prune_json(location, keep, duration)
     else:
