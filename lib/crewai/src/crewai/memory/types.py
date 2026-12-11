@@ -331,8 +331,12 @@ def embed_texts(embedder: Any, texts: list[str]) -> list[list[float]]:
         return [[] for _ in texts]
 
     result = embedder([t for _, t in valid])
+    if len(result) != len(valid):
+        raise ValueError(
+            f"Embedder returned {len(result)} embeddings for {len(valid)} texts"
+        )
     embeddings: list[list[float]] = [[] for _ in texts]
-    for (orig_idx, _), emb in zip(valid, result, strict=False):
+    for (orig_idx, _), emb in zip(valid, result, strict=True):
         if hasattr(emb, "tolist"):
             embeddings[orig_idx] = emb.tolist()
         elif isinstance(emb, list):
