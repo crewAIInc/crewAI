@@ -377,3 +377,76 @@ def test_handoff_attestation_and_swarm_guard_end_to_end() -> None:
 
     assert guard.verify_trail() is True
     assert len(guard.receipts) == 3
+
+
+def test_cumulative_usage_delta_and_identical_agent_roles() -> None:
+    cfg = SwarmGuardConfig(
+        enabled=True,
+        max_cumulative_spend=Decimal("1.00"),
+        model_pricing={
+            "gpt-4o": ModelPricing(
+                prompt_cost_per_1k=Decimal("0.010"),
+                completion_cost_per_1k=Decimal("0.020"),
+            )
+        },
+    )
+    guard = SwarmGuard(cfg)
+
+    # First snapshot for agent-uuid-1: 1000 prompt, 500 completion -> 0.010 + 0.010 = 0.020
+    rec1 = guard.record_cumulative_usage(
+        source_id="agent-uuid-1",
+        model="gpt-4o",
+        usage={"prompt_tokens": 1000, "completion_tokens": 500},
+        agent_id="researcher",
+    )
+    assert rec1 is not None
+    assert rec1.cost == Decimal("0.020")
+
+    # Repeated identical snapshot must be a no-op
+    assert (
+        guard.record_cumulative_usage(
+            source_id="agent-uuid-1",
+            model="gpt-4o",
+            usage={"prompt_tokens": 1000, "completion_tokens": 500},
+            agent_id="researcher",
+        )
+        is None
+    )
+
+    # Updated cumulative snapshot (1500 prompt, 500 completion) charges only delta (500 prompt -> 0.005)
+    rec2 = guard.record_cumulative_usage(
+        source_id="agent-uuid-1",
+        model="gpt-4o",
+        usage={"prompt_tokens": 1500, "completion_tokens": 500},
+        agent_id="researcher",
+    )
+    assert rec2 is not None
+    assert rec2.cost == Decimal("0.005")
+
+    # Second agent with identical role "researcher" but distinct source_id "agent-uuid-2"
+    rec3 = guard.record_cumulative_usage(
+        source_id="agent-uuid-2",
+        model="gpt-4o",
+        usage={"prompt_tokens": 1000, "completion_tokens": 0},
+        agent_id="researcher",
+    )
+    assert rec3 is not None
+    assert rec3.cost == Decimal("0.010")
+    assert guard.governor.spend.cumulative_spend == Decimal("0.035")
+
+
+def test_handoff_attempted_decision_distinction() -> None:
+    priv, _ = AttestationEngine.generate_keypair()
+    cfg = SwarmGuardConfig(
+        enabled=True,
+        attestation_enabled=True,
+        signing_key_bytes=priv,
+    )
+    guard = SwarmGuard(cfg)
+    h = guard.record_handoff(
+        sending_agent_id="manager",
+        receiving_agent_id="worker",
+        decision="handoff_attempted",
+    )
+    assert h.decision == "handoff_attempted"
+    assert guard.verify_trail() is True

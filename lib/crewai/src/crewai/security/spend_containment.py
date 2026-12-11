@@ -54,6 +54,7 @@ class SpendContainment:
         self._reservations: dict[str, _BudgetReservation] = {}
         self._seen_record_ids: set[str] = set()
         self._records: list[SpendRecord] = []
+        self._last_cumulative_by_source: dict[str, tuple[int, int, int]] = {}
 
     @property
     def cumulative_spend(self) -> Decimal:
@@ -89,6 +90,7 @@ class SpendContainment:
             self._reservations.clear()
             self._seen_record_ids.clear()
             self._records.clear()
+            self._last_cumulative_by_source.clear()
 
     def _check_ceilings(
         self,
@@ -268,3 +270,60 @@ class SpendContainment:
             # Enforce ceilings after recording so the overage is visible in records.
             self._check_ceilings(Decimal("0"), agent_id=agent_id, task_id=task_id)
             return record
+
+    def record_cumulative_usage(
+        self,
+        *,
+        source_id: str,
+        model: str,
+        usage: Any,
+        agent_id: str | None = None,
+        task_id: str | None = None,
+        is_estimated: bool = True,
+    ) -> SpendRecord | None:
+        """Record a cumulative usage snapshot by charging only the delta since the last snapshot for ``source_id``."""
+        if usage is None:
+            if self._config.require_known_pricing:
+                raise MissingUsageError(
+                    f"Usage metrics unavailable for model '{model}' (source_id={source_id})."
+                )
+            return None
+
+        if isinstance(usage, dict):
+            prompt_tokens = int(usage.get("prompt_tokens", 0) or 0)
+            completion_tokens = int(usage.get("completion_tokens", 0) or 0)
+            cached_prompt_tokens = int(usage.get("cached_prompt_tokens", 0) or 0)
+        else:
+            prompt_tokens = int(getattr(usage, "prompt_tokens", 0) or 0)
+            completion_tokens = int(getattr(usage, "completion_tokens", 0) or 0)
+            cached_prompt_tokens = int(getattr(usage, "cached_prompt_tokens", 0) or 0)
+
+        with self._lock:
+            prev_p, prev_c, prev_cached = self._last_cumulative_by_source.get(
+                source_id, (0, 0, 0)
+            )
+            delta_p = max(0, prompt_tokens - prev_p)
+            delta_c = max(0, completion_tokens - prev_c)
+            delta_cached = max(0, cached_prompt_tokens - prev_cached)
+
+            if delta_p == 0 and delta_c == 0 and delta_cached == 0:
+                return None
+
+            self._last_cumulative_by_source[source_id] = (
+                max(prev_p, prompt_tokens),
+                max(prev_c, completion_tokens),
+                max(prev_cached, cached_prompt_tokens),
+            )
+            rec_id = f"cum:{source_id}:{prompt_tokens}:{completion_tokens}:{cached_prompt_tokens}"
+            return self.record_usage(
+                record_id=rec_id,
+                model=model,
+                usage={
+                    "prompt_tokens": delta_p,
+                    "completion_tokens": delta_c,
+                    "cached_prompt_tokens": delta_cached,
+                },
+                agent_id=agent_id,
+                task_id=task_id,
+                is_estimated=is_estimated,
+            )

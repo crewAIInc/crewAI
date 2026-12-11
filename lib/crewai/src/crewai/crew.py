@@ -2341,9 +2341,9 @@ class Crew(FlowTrackable, BaseModel):
 
             if self._swarm_guard_instance is not None and agent_usage is not None:
                 model_name = getattr(agent.llm, "model", None) or "unknown"
-                rec_id = f"agent:{agent.role}:{agent_usage.total_tokens}:{agent_usage.successful_requests}"
-                self._swarm_guard_instance.record_usage(
-                    record_id=rec_id,
+                source_id = str(getattr(agent, "id", agent.role))
+                self._swarm_guard_instance.record_cumulative_usage(
+                    source_id=source_id,
                     model=str(model_name),
                     usage=agent_usage,
                     agent_id=agent.role,

@@ -1290,6 +1290,7 @@ def track_delegation_if_needed(
                 parent_task_id=str(getattr(task, "id", "")),
                 crew_id=str(getattr(crew_obj, "id", "")),
                 metadata={"tool_name": sanitize_tool_name(tool_name)},
+                decision="handoff_attempted",
             )
 
 

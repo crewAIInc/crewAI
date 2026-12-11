@@ -147,6 +147,7 @@ class SwarmGuard:
         crew_id: str | None = None,
         parent_receipt_id: str | None = None,
         metadata: dict[str, Any] | None = None,
+        decision: str = "handoff",
     ) -> HandoffReceipt:
         """Record and optionally sign an agent-to-agent handoff receipt."""
         with self._lock:
@@ -161,6 +162,7 @@ class SwarmGuard:
                 metadata=metadata,
                 sign=False,
             )
+            receipt.decision = decision
             return self._record_receipt(receipt)  # type: ignore[return-value]
 
     def record_usage(
@@ -176,6 +178,26 @@ class SwarmGuard:
         """Record LLM token usage and enforce spend ceilings."""
         return self._governor.spend.record_usage(
             record_id=record_id,
+            model=model,
+            usage=usage,
+            agent_id=agent_id,
+            task_id=task_id,
+            is_estimated=is_estimated,
+        )
+
+    def record_cumulative_usage(
+        self,
+        *,
+        source_id: str,
+        model: str,
+        usage: Any,
+        agent_id: str | None = None,
+        task_id: str | None = None,
+        is_estimated: bool = True,
+    ) -> SpendRecord | None:
+        """Record a cumulative usage snapshot, charging only the delta since the last snapshot."""
+        return self._governor.spend.record_cumulative_usage(
+            source_id=source_id,
             model=model,
             usage=usage,
             agent_id=agent_id,
