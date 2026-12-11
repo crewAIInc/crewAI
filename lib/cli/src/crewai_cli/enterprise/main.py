@@ -101,16 +101,16 @@ class EnterpriseConfigureCommand(BaseCommand):
         missing_basic_fields = [
             field for field in required_fields if field not in oauth_config
         ]
-        missing_provider_specific_fields = [
-            field
-            for field in self._get_provider_specific_fields(oauth_config["provider"])
-            if field not in oauth_config.get("extra", {})
-        ]
-
         if missing_basic_fields:
             raise ValueError(
                 f"Missing required fields in OAuth2 configuration: [{', '.join(missing_basic_fields)}]"
             )
+
+        missing_provider_specific_fields = [
+            field
+            for field in self._get_provider_specific_fields(oauth_config["provider"])
+            if field not in oauth_config["extra"]
+        ]
 
         if missing_provider_specific_fields:
             raise ValueError(
