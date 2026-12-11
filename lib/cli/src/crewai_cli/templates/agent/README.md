@@ -1,8 +1,7 @@
 # {{package_name}}
 
-An experimental general-purpose CrewAI Agent with three local example tools and an empty skills directory.
+A general-purpose CrewAI Agent with three local example tools and an empty skills directory.
 The example describes a fictional service and does not access real accounts or external systems.
-Standalone agent project formats and CLI support may change. Use matching preview CLI and SDK builds that include this feature.
 
 Create this Python layout with `crewai create agent {{package_name}} --format python`.
 The default command creates a JSON definition instead.

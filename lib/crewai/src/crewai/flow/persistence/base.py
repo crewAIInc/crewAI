@@ -6,6 +6,7 @@ from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+from crewai_core.constants import DEFAULT_HISTORY_LIMIT
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -14,9 +15,6 @@ if TYPE_CHECKING:
 
 
 _persistence_registry: dict[str, type[FlowPersistence]] = {}
-
-DEFAULT_HISTORY_LIMIT = 50
-MAX_HISTORY_LIMIT = 1000
 
 
 class FlowStateHistoryRecord(BaseModel):
