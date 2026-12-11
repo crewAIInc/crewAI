@@ -389,6 +389,7 @@ class Task(BaseModel):
     _input_description: str | None = PrivateAttr(default=None)
     _original_expected_output: str | None = PrivateAttr(default=None)
     _original_output_file: str | None = PrivateAttr(default=None)
+    _plan_appended: str | None = PrivateAttr(default=None)
     _original_artifact_path: str | None = PrivateAttr(default=None)
     checkpoint_original_description: str | None = Field(default=None, exclude=False)
     checkpoint_original_expected_output: str | None = Field(default=None, exclude=False)
@@ -1245,6 +1246,24 @@ Follow these guidelines:
                 f"\n\n{conversation_instruction}\n\n{conversation_history}"
             )
 
+    def clear_plan(self) -> None:
+        """Remove the plan a previous kickoff appended to the description.
+
+        ``Crew._handle_crew_planning`` appends this kickoff's plan to
+        ``description``; without removing the previous one first, repeated
+        kickoffs (and the planner's own task summary) accumulate every plan
+        ever produced. An interpolation rebuild replaced the description with
+        a plan-free one, in which case there is nothing to strip.
+        """
+        if self._plan_appended and self.description.endswith(self._plan_appended):
+            self.description = self.description[: -len(self._plan_appended)]
+        self._plan_appended = None
+
+    def apply_plan(self, plan: str) -> None:
+        """Append this kickoff's planning step to the description."""
+        self._append_model_text(plan)
+        self._plan_appended = plan
+
     def _record_input_description(self) -> None:
         """Keep the description as the caller wrote it, before crewAI adds text a
         caller didn't write: the agent reads spreadsheet URLs from this text only."""
@@ -1315,6 +1334,7 @@ Follow these guidelines:
             agent=cloned_agent,
             tools=cloned_tools,
         )
+        copied._plan_appended = self._plan_appended
         copied._input_description = self._input_description
         return copied
 
