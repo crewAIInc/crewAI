@@ -1,6 +1,6 @@
 ---
 title: Jev Decision Tool
-description: O `JevDecisionTool` faz uma pergunta de escolha (Choice) ao modelo Jev da TypeSafe e retorna o rótulo selecionado com sua confiança.
+description: O `JevDecisionTool` faz uma pergunta Choice ou Score ao modelo Jev da TypeSafe e retorna a resposta com sua confiança.
 icon: list-check
 mode: "wide"
 ---
@@ -9,9 +9,12 @@ mode: "wide"
 
 ## Descrição
 
-O `JevDecisionTool` faz uma pergunta de escolha (Choice) ao modelo [Jev](https://docs.typesafe.ai/introduction) da TypeSafe sobre um estado e retorna o rótulo selecionado como dados estruturados. Ele é síncrono e usa o [SDK Python oficial da TypeSafe](https://docs.typesafe.ai/sdk/python/).
+O `JevDecisionTool` faz uma pergunta ao modelo [Jev](https://docs.typesafe.ai/introduction) da TypeSafe sobre um estado e retorna a resposta como dados estruturados. Ele usa o [SDK Python oficial da TypeSafe](https://docs.typesafe.ai/sdk/python/) para execução síncrona e assíncrona.
 
-Use-o quando uma etapa precisar escolher uma opção de um conjunto fixo de rótulos, como encaminhar uma solicitação de suporte para a equipe certa.
+Ele faz um de dois tipos de pergunta:
+
+- **Choice** (passe `choices`): escolhe um rótulo de um conjunto sem ordem, como qual equipe deve tratar um ticket.
+- **Score** (passe `levels`): avalia o estado em níveis ordenados, como gravidade ou qualidade, e retorna a pontuação esperada.
 
 ## Instalação
 
@@ -29,7 +32,7 @@ Criar a ferramenta sem o SDK instalado gera um `ImportError` com o comando de in
 
 O SDK também lê `TYPESAFE_BASE_URL` e `TYPESAFE_DEFAULT_MODEL`.
 
-## Exemplo
+## Exemplo de Choice
 
 ```python Code
 from crewai.tools import ToolFailure
@@ -53,35 +56,112 @@ else:
     print(result["choice"], result["confidence"])
 ```
 
+## Exemplo de Score
+
+Use Score quando as opções são graduadas, ou seja, quando importa "quanto" e não apenas "qual". Este exemplo avalia a gravidade de um incidente, da menor para a maior:
+
+```python Code
+result = tool.run(
+    state="Checkout fails for some customers in the EU since the last deploy.",
+    question="How severe is this incident?",
+    levels=[
+        "Cosmetic: nobody is blocked",
+        "Degraded: a workaround exists",
+        "Partial outage: some customers are blocked",
+        "Full outage: every customer is blocked",
+    ],
+)
+
+if not isinstance(result, ToolFailure) and result["score"] >= 1.5:
+    print("Escalate:", result["score"])  # your threshold, not the tool's
+```
+
+Uma pontuação de `2.1` aqui significa "interrupção parcial, tendendo a total". Choice só pode retornar um dos rótulos, então não indica o quanto a resposta está próxima do próximo nível. Com Score, você pode ordenar incidentes e escolher seu próprio limite de escalonamento.
+
+## Execução assíncrona
+
+Chame `await tool.arun(...)` com os mesmos argumentos para executar a ferramenta de forma assíncrona. Ele valida os argumentos da mesma forma que `run(...)`.
+
+```python Code
+result = await tool.arun(
+    state="I was charged twice and want a refund.",
+    question="Which team should handle this request?",
+    choices={"billing": "Payments, invoices and refunds", "technical": None},
+)
+```
+
 ## Parâmetros
 
 O construtor aceita:
 
 - **model**: Opcional. O nome do modelo Jev. O padrão é `None`, que usa o padrão do SDK.
-- **client**: Opcional. Um `TypeSafeClient` configurado para reutilizar. Você mantém a posse dele e o fecha. Quando omitido, cada chamada cria e fecha o próprio cliente.
+- **client**: Opcional. Um `TypeSafeClient` configurado para reutilizar em chamadas síncronas. Você mantém a posse dele e o fecha. Quando omitido, cada chamada cria e fecha o próprio cliente.
+- **async_client**: Opcional. Um `AsyncTypeSafeClient` configurado para reutilizar em chamadas assíncronas. Você mantém a posse dele e o fecha. Quando omitido, a ferramenta cria e fecha um cliente para cada chamada assíncrona, inclusive quando a requisição falha ou é cancelada.
 
 A ferramenta recebe estes argumentos ao ser executada:
 
 - **state**: Texto, um objeto JSON ou um array para o Jev avaliar.
 - **question**: A pergunta ou instrução, não vazia, a ser respondida sobre o estado.
-- **choices**: Rótulos mapeados para uma descrição de quando cada um se aplica, ou `None`.
+- **choices**: Para uma pergunta Choice, rótulos mapeados para uma descrição de quando cada um se aplica, ou `None`.
+- **levels**: Para uma pergunta Score, descrições não vazias dos níveis, do menor para o maior. A posição de cada nível é sua pontuação, começando em 0.
 
-Passe os argumentos por palavra-chave. `run(...)` os valida contra um schema estrito e gera `ValueError` antes de enviar qualquer requisição, então um valor de tipo errado é rejeitado em vez de convertido.
+Passe exatamente um entre `choices` e `levels`, por palavra-chave. `run(...)` e `arun(...)` validam os argumentos contra um schema estrito e geram `ValueError` antes de enviar qualquer requisição, então um valor de tipo errado é rejeitado em vez de convertido.
 
 ## Resultado
 
-Uma chamada bem-sucedida retorna um dict com estas chaves. Um agente recebe os mesmos campos como JSON.
+Uma chamada direta retorna um dict com os campos do tipo de pergunta feita. Um agente recebe JSON com todos os campos, e os campos do outro tipo de pergunta são `null`.
 
 | Chave | Valor |
 | :-- | :-- |
-| `choice` | O rótulo selecionado, sempre um dos `choices` fornecidos |
-| `confidence` | A [confiança](https://docs.typesafe.ai/confidence) da TypeSafe na seleção, exatamente como reportada |
-| `probabilities` | As probabilidades reportadas pela TypeSafe, por rótulo |
+| `choice` | Choice: o rótulo selecionado, sempre um dos `choices` fornecidos |
+| `score` | Score: a média dos níveis ponderada pelas probabilidades, exatamente como reportada. Pode ficar entre níveis e não é um veredito de aprovação/reprovação |
+| `legend` | Score: a descrição de cada nível, por nível |
+| `confidence` | A [confiança](https://docs.typesafe.ai/confidence) da TypeSafe na resposta, exatamente como reportada |
+| `probabilities` | As probabilidades reportadas pela TypeSafe, por rótulo (Choice) ou nível (Score) |
 | `model` | O modelo que respondeu |
 | `usage` | Contagem de tokens da requisição |
 | `request_id` | O id da requisição na TypeSafe, ou `None` quando a resposta não tem um |
 
-Uma chamada ao SDK que falha (por exemplo, sem chave de API ou com erro de rede), um mapeamento `choices` vazio, uma resposta sem resposta de Choice ou um rótulo fora de `choices` retorna um [`ToolFailure`](/en/concepts/tools#reporting-tool-failures) em vez de um resultado. A ferramenta nunca inventa uma escolha.
+A ferramenta retorna um [`ToolFailure`](/en/concepts/tools#reporting-tool-failures) em vez de um resultado quando a chamada ao SDK falha (por exemplo, sem chave de API ou com erro de rede), a resposta não traz resposta, `choices` ou `levels` está vazio, o rótulo está fora de `choices` ou as probabilidades se referem a níveis diferentes dos fornecidos. A ferramenta nunca inventa uma resposta.
+
+## Roteando um Flow pelo resultado
+
+`select_route` mapeia o `choice` e a `confidence` de um resultado Choice para um rótulo de rota de um Flow. Ele retorna `choice` quando esse rótulo está em `allowed_routes` e sua `confidence` é pelo menos `min_confidence`. Caso contrário, retorna `fallback`. Um `ToolFailure` não tem `choice`, então verifique-o primeiro.
+
+```python Code
+from typing import Any
+
+from crewai.flow import Flow, router, start
+from crewai.tools import ToolFailure
+from crewai_tools import JevDecisionTool
+from crewai_tools.tools.jev_decision_tool.route_selector import select_route
+
+
+class TicketFlow(Flow):
+    @start()
+    def classify(self) -> dict[str, Any] | ToolFailure:
+        return JevDecisionTool().run(
+            state=self.state["ticket"],
+            question="Which team should handle this request?",
+            choices={"refund": "Payments and refunds", "tech_support": "Product bugs"},
+        )
+
+    @router(classify)
+    def route(self, decision: dict[str, Any] | ToolFailure) -> str:
+        if isinstance(decision, ToolFailure):
+            return "triage"
+        return select_route(
+            decision.get("choice"),
+            decision.get("confidence"),
+            allowed_routes=("refund", "tech_support", "triage"),
+            fallback="triage",
+            min_confidence=0.8,
+        )
+
+    # Add a @listen("refund"), @listen("tech_support") and @listen("triage") step.
+```
+
+Uma confiança ausente ou fora do intervalo retorna `fallback`. `select_route` gera `ValueError` quando `allowed_routes` é uma única string, `fallback` não está em `allowed_routes` ou `min_confidence` está fora de `[0, 1]`.
 
 ## Usando a ferramenta com agentes
 
