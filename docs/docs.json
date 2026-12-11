@@ -253,7 +253,8 @@
                           "edge/en/tools/web-scraping/firecrawlscrapewebsitetool",
                           "edge/en/tools/web-scraping/oxylabsscraperstool",
                           "edge/en/tools/web-scraping/brightdata-tools",
-                          "edge/en/tools/web-scraping/youai-contents"
+                          "edge/en/tools/web-scraping/youai-contents",
+                          "edge/en/tools/web-scraping/geonode"
                         ]
                       },
                       {
