@@ -24,4 +24,6 @@ Pass the same tool instance in an agent's `tools` list. The available operations
 - `read_file` takes an absolute guest `path` and returns its text.
 - `write_file` takes an absolute guest `path` and UTF-8 `content`. Create the parent directory first.
 
-New sandboxes start on first use with egress disabled and a one-hour lease by default. The context manager deletes an owned sandbox on exit. Call `close()` when managing lifetime yourself. Use `AmberSandboxTool(sandbox_id=...)` to attach to an existing sandbox. Closing an attached tool removes its private Python state and releases its client. The attached sandbox stays available.
+New sandboxes start on first use with egress disabled and a one-hour lease by default. Set `network="public"` for internet access, such as when installing packages with pip. Use `size` and `template` to choose the compute size and guest template.
+
+The context manager deletes an owned sandbox on exit. Call `close()` when managing lifetime yourself. Use `AmberSandboxTool(sandbox_id=...)` to attach to an existing sandbox. Closing an attached tool removes its private Python state and releases its client. The attached sandbox stays available.

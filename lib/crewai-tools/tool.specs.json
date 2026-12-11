@@ -122,9 +122,9 @@
       "env_vars": [
         {
           "default": null,
-          "description": "Amber API key. The SDK can also use an existing local login.",
+          "description": "Amber API key for hosted tools. Local tools can use an existing Amber CLI login.",
           "name": "AMBER_API_KEY",
-          "required": false
+          "required": true
         }
       ],
       "humanized_name": "Amber Sandbox",
@@ -178,6 +178,16 @@
         },
         "description": "Reuse a single Amber sandbox for Python, shell, and file operations.",
         "properties": {
+          "network": {
+            "default": "none",
+            "description": "Outbound network access for a new sandbox.",
+            "enum": [
+              "none",
+              "public"
+            ],
+            "title": "Network",
+            "type": "string"
+          },
           "sandbox_id": {
             "anyOf": [
               {
@@ -190,6 +200,31 @@
             "default": null,
             "description": "Attach to an existing sandbox without taking ownership.",
             "title": "Sandbox Id"
+          },
+          "size": {
+            "default": "mu",
+            "description": "Compute size for a new sandbox.",
+            "enum": [
+              "mu",
+              "s",
+              "m",
+              "l"
+            ],
+            "title": "Size",
+            "type": "string"
+          },
+          "template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional Amber template for a new sandbox.",
+            "title": "Template"
           },
           "timeout": {
             "default": 60.0,

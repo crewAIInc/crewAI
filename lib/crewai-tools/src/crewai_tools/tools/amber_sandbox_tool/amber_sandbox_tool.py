@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 from importlib.resources import files
 from io import BytesIO
 from threading import Lock
@@ -124,8 +125,8 @@ class AmberSandboxTool(BaseTool):
         default_factory=lambda: [
             EnvVar(
                 name="AMBER_API_KEY",
-                description="Amber API key. The SDK can also use an existing local login.",
-                required=False,
+                description="Amber API key for hosted tools. Local tools can use an existing Amber CLI login.",
+                required=True,
             )
         ]
     )
@@ -137,6 +138,15 @@ class AmberSandboxTool(BaseTool):
         default=None,
         description="Attach to an existing sandbox without taking ownership.",
     )
+    network: Literal["none", "public"] = Field(
+        default="none", description="Outbound network access for a new sandbox."
+    )
+    size: Literal["mu", "s", "m", "l"] = Field(
+        default="mu", description="Compute size for a new sandbox."
+    )
+    template: str | None = Field(
+        default=None, description="Optional Amber template for a new sandbox."
+    )
     ttl_seconds: int = Field(
         default=3600,
         strict=True,
@@ -146,6 +156,7 @@ class AmberSandboxTool(BaseTool):
     )
     timeout: float = Field(
         default=60.0,
+        strict=True,
         gt=0,
         allow_inf_nan=False,
         description="Command timeout in seconds.",
@@ -170,14 +181,17 @@ class AmberSandboxTool(BaseTool):
                 self._client = client_type(api_key=key, browser_login=False)
             if self.sandbox_id is None:
                 self._sandbox = self._client.create(
-                    network="none", ttl_seconds=self.ttl_seconds
+                    size=self.size,
+                    network=self.network,
+                    template=self.template,
+                    ttl_seconds=self.ttl_seconds,
                 )
                 self._owns_sandbox = True
             else:
                 self._sandbox = self._client.sandbox_handle(self.sandbox_id)
         return self._sandbox
 
-    def _python_directory(self, sandbox: Sandbox) -> str:
+    def _python_directory(self, sandbox: Sandbox, archive: bytes | None) -> str:
         if self._state_dir is None:
             # mkdir reserves a random guest directory and fails if it already exists.
             directory = f"/tmp/crewai-amber-{uuid4().hex}"  # noqa: S108
@@ -187,9 +201,9 @@ class AmberSandboxTool(BaseTool):
                 check=True,
             )
             self._state_dir = directory
-        if not self._python_ready:
+        if archive is not None:
             sandbox.upload_bytes(
-                f"{self._state_dir}/cloudpickle.zip", _cloudpickle_archive(), mode=0o600
+                f"{self._state_dir}/cloudpickle.zip", archive, mode=0o600
             )
             self._python_ready = True
         return self._state_dir
@@ -220,10 +234,15 @@ class AmberSandboxTool(BaseTool):
                     "AmberSandboxTool requires amber-sandbox. Install it with "
                     "uv add amber-sandbox or pip install 'crewai-tools[amber]'."
                 ) from None
+            archive = (
+                _cloudpickle_archive()
+                if args.action == "python" and not self._python_ready
+                else None
+            )
             try:
                 sandbox = self._get_sandbox(AmberClient)
                 if args.action == "python":
-                    directory = self._python_directory(sandbox)
+                    directory = self._python_directory(sandbox, archive)
                     result = sandbox.exec(
                         ["python3", "-c", _PYTHON_CELL, directory],
                         stdin=args.code,
@@ -267,14 +286,17 @@ class AmberSandboxTool(BaseTool):
             self._closed = True
             try:
                 if self._sandbox is not None:
-                    if self._owns_sandbox:
-                        self._sandbox.delete()
-                    elif self._state_dir is not None:
-                        self._sandbox.exec(
-                            ["rm", "-rf", self._state_dir],
-                            timeout=self.timeout,
-                            check=True,
-                        )
+                    from amber_sdk import AmberNotFoundError
+
+                    with suppress(AmberNotFoundError):
+                        if self._owns_sandbox:
+                            self._sandbox.delete()
+                        elif self._state_dir is not None:
+                            self._sandbox.exec(
+                                ["rm", "-rf", self._state_dir],
+                                timeout=self.timeout,
+                                check=True,
+                            )
                     self._sandbox = None
                 if self._client is not None:
                     self._client.close()

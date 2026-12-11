@@ -9,6 +9,7 @@ import pytest
 
 from crewai.tools.base_tool import never_cached
 from crewai_tools import AmberSandboxTool
+from crewai_tools.tools.amber_sandbox_tool import amber_sandbox_tool
 
 
 amber_sdk = pytest.importorskip("amber_sdk", reason="crewai-tools[amber]")
@@ -51,6 +52,20 @@ def test_missing_sdk_guidance(monkeypatch: pytest.MonkeyPatch) -> None:
     tool.close()
 
 
+def test_missing_cloudpickle_fails_before_allocating(
+    monkeypatch: pytest.MonkeyPatch, sdk: tuple[Mock, Mock, Mock]
+) -> None:
+    factory, client, _ = sdk
+    monkeypatch.setattr(
+        amber_sandbox_tool, "files", Mock(side_effect=ModuleNotFoundError("cloudpickle"))
+    )
+    with AmberSandboxTool() as tool:
+        with pytest.raises(ImportError, match="Python state requires cloudpickle"):
+            tool.run(action="python", code="print(1)")
+    factory.assert_not_called()
+    client.create.assert_not_called()
+
+
 def test_creates_once_reuses_and_deletes_owned_sandbox(sdk: tuple[Mock, Mock, Mock]) -> None:
     factory, client, sandbox = sdk
     with AmberSandboxTool(api_key="test-token", ttl_seconds=120, timeout=10) as tool:
@@ -76,13 +91,36 @@ def test_creates_once_reuses_and_deletes_owned_sandbox(sdk: tuple[Mock, Mock, Mo
         }
         sandbox.download_bytes.assert_called_once_with("/tmp/a; b")
         factory.assert_called_once_with(api_key="test-token", browser_login=False)
-        client.create.assert_called_once_with(network="none", ttl_seconds=120)
+        client.create.assert_called_once_with(
+            size="mu", network="none", template=None, ttl_seconds=120
+        )
 
     tool.close()
     sandbox.delete.assert_called_once()
     client.close.assert_called_once()
     with pytest.raises(RuntimeError, match="tool is closed"):
         tool.run(action="shell", command="true")
+
+
+def test_forwards_create_options(sdk: tuple[Mock, Mock, Mock]) -> None:
+    _, client, _ = sdk
+    with AmberSandboxTool(network="public", size="m", template="ubuntu-24-04") as tool:
+        tool.run(action="shell", command="true")
+    client.create.assert_called_once_with(
+        size="m", network="public", template="ubuntu-24-04", ttl_seconds=3600
+    )
+
+
+@pytest.mark.parametrize("timeout", [True, "60"])
+def test_timeout_rejects_coercion(timeout: object) -> None:
+    with pytest.raises(ValueError, match="timeout"):
+        AmberSandboxTool.model_validate({"timeout": timeout})
+
+
+def test_hosted_api_key_is_required() -> None:
+    [env_var] = AmberSandboxTool().env_vars
+    assert env_var.name == "AMBER_API_KEY"
+    assert env_var.required is True
 
 
 def test_attached_sandbox_remains_available(sdk: tuple[Mock, Mock, Mock]) -> None:
@@ -100,6 +138,29 @@ def test_attached_sandbox_remains_available(sdk: tuple[Mock, Mock, Mock]) -> Non
         ["rm", "-rf", sandbox_location], timeout=60.0, check=True
     )
     client.close.assert_called_once()
+
+
+@pytest.mark.parametrize("attached", [False, True], ids=["owned", "attached"])
+def test_close_releases_client_when_sandbox_is_already_gone(
+    sdk: tuple[Mock, Mock, Mock], attached: bool
+) -> None:
+    _, client, sandbox = sdk
+    tool = AmberSandboxTool(sandbox_id="box_abcdefghijklmnop" if attached else None)
+    tool.run(action="python", code="x = 1")
+
+    cleanup = sandbox.exec if attached else sandbox.delete
+    calls_before_close = cleanup.call_count
+    cleanup.side_effect = amber_sdk.AmberNotFoundError(
+        status=404, code="not_found", message="Sandbox is gone"
+    )
+
+    tool.close()
+    tool.close()
+
+    assert cleanup.call_count == calls_before_close + 1
+    client.close.assert_called_once()
+    if attached:
+        sandbox.delete.assert_not_called()
 
 
 def test_crewai_structured_tool_invokes_the_same_sandbox(
