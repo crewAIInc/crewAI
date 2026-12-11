@@ -75,6 +75,8 @@ These are not saved and do not run after a restore:
 - Callable guardrails. CrewAI warns when it writes the checkpoint. String guardrails are saved.
 - `@before_kickoff` and `@after_kickoff` hooks on a `@CrewBase` class.
 
+A tool made with `@tool` is saved with the import path of its function. A restore uses that function when its module is already imported, and never imports the module unless `CREWAI_DESERIALIZE_CALLBACKS=1` is set. A tool whose function is not found, or whose function is a lambda or is defined inside another function, is restored but raises a `RuntimeError` when called. Import the module that defines your tools before restoring, or assign `agent.tools` again after `Agent.from_checkpoint()`. Tools that subclass `BaseTool` are restored from their class, as before.
+
 A checkpoint records the crewAI version that wrote it. Restoring a checkpoint written by a newer crewAI release raises a `ValueError`, because an older release can silently drop state it does not know about. Upgrade crewAI to restore it. Checkpoints from older releases are migrated forward. A checkpoint saves `on_events` only when you set it, so a restored run uses the default of the installed release.
 
 To keep a callback that cannot be saved, restore with `Crew.from_checkpoint()` and assign it again before `kickoff()`:
@@ -297,7 +299,7 @@ This walkthrough takes ~5 minutes. You will run a two-task crew, kill it midway,
         result = agent.kickoff(messages=[{"role": "user", "content": "Research AI trends"}])
         ```
 
-        The run continues with the checkpoint's conversation, so the tool calls it already made are not repeated; the `messages` you pass are not used again. The step that was in flight when the checkpoint was written runs again, so a checkpoint from `tool_usage_finished` repeats that tool call. A checkpoint from a finished run (`lite_agent_execution_completed`) restores the agent's configuration, and `kickoff()` starts a new run. Tool and LLM events checkpoint through the agent that made the call.
+        The run continues with the checkpoint's conversation, so the tool calls it already made are not repeated; the `messages` you pass are not used again. What was in flight is settled: a tool call that finished gets its saved result, even from a `tool_usage_finished` checkpoint written before the result reached the model, so it is not run again. A tool call that started but did not finish is reported to the model as interrupted, and a model call that had not returned is made again. With planning on, the plan and finished steps are kept, and a step that was running starts over. A checkpoint from a finished run (`lite_agent_execution_completed`) restores the agent's configuration, and `kickoff()` starts a new run. Tool and LLM events checkpoint through the agent that made the call.
       </Tab>
     </Tabs>
   </Accordion>

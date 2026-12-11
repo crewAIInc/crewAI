@@ -13,6 +13,7 @@ from crewai_core.printer import PRINTER
 import json5
 from json_repair import repair_json
 
+from crewai.agents.parser import AgentAction
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.types.tool_usage_events import (
     ToolSelectionErrorEvent,
@@ -1064,6 +1065,10 @@ class ToolUsage:
         if self.task:
             event_data["task_id"] = str(self.task.id)
             event_data["task_name"] = self.task.name or self.task.description
+        if isinstance(self.action, AgentAction):
+            # The executor's state holds this action, so a checkpoint written
+            # for the event below keeps the result and a resume uses it.
+            self.action.result = str(result)
         crewai_event_bus.emit(self, ToolUsageFinishedEvent(**event_data))
 
     def _prepare_event_data(

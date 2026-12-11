@@ -75,6 +75,8 @@ Estes itens não são salvos e não rodam após uma restauração:
 - Guardrails chamáveis. O CrewAI emite um aviso ao gravar o checkpoint. Guardrails em texto são salvos.
 - Hooks `@before_kickoff` e `@after_kickoff` em uma classe `@CrewBase`.
 
+Uma ferramenta criada com `@tool` é salva com o caminho de importação da sua função. Uma restauração usa essa função quando o módulo dela já está importado, e nunca importa o módulo a menos que `CREWAI_DESERIALIZE_CALLBACKS=1` esteja definido. Uma ferramenta cuja função não é encontrada, ou cuja função é uma lambda ou está definida dentro de outra função, é restaurada, mas lança um `RuntimeError` quando chamada. Importe o módulo que define suas ferramentas antes de restaurar, ou atribua `agent.tools` novamente depois de `Agent.from_checkpoint()`. Ferramentas que herdam de `BaseTool` são restauradas a partir da sua classe, como antes.
+
 Um checkpoint registra a versão do crewAI que o gravou. Restaurar um checkpoint gravado por uma versão mais nova do crewAI lança um `ValueError`, porque uma versão mais antiga pode descartar silenciosamente estado que não conhece. Atualize o crewAI para restaurá-lo. Checkpoints de versões mais antigas são migrados para a versão atual. Um checkpoint só salva `on_events` quando você o define, então uma execução restaurada usa o padrão da versão instalada.
 
 Para manter um callback que não pode ser salvo, restaure com `Crew.from_checkpoint()` e atribua-o novamente antes de `kickoff()`:
@@ -297,7 +299,7 @@ Este passo a passo leva cerca de 5 minutos. Você executará uma crew de duas ta
         result = agent.kickoff(messages=[{"role": "user", "content": "Research AI trends"}])
         ```
 
-        A execução continua com a conversa do checkpoint, então as chamadas de ferramentas já feitas não se repetem; as `messages` que você passa não são usadas novamente. A etapa que estava em andamento quando o checkpoint foi gravado é executada de novo, então um checkpoint de `tool_usage_finished` repete essa chamada de ferramenta. Um checkpoint de uma execução concluída (`lite_agent_execution_completed`) restaura a configuração do agente, e `kickoff()` inicia uma nova execução. Eventos de ferramenta e de LLM gravam checkpoints por meio do agente que fez a chamada.
+        A execução continua com a conversa do checkpoint, então as chamadas de ferramentas já feitas não se repetem; as `messages` que você passa não são usadas novamente. O que estava em andamento é resolvido: uma chamada de ferramenta concluída recebe o resultado salvo, mesmo de um checkpoint de `tool_usage_finished` gravado antes de o resultado chegar ao modelo, então ela não é executada de novo. Uma chamada de ferramenta que começou mas não terminou é informada ao modelo como interrompida, e uma chamada ao modelo que não retornou é feita de novo. Com o planejamento ativado, o plano e as etapas concluídas são mantidos, e uma etapa que estava em execução começa de novo. Um checkpoint de uma execução concluída (`lite_agent_execution_completed`) restaura a configuração do agente, e `kickoff()` inicia uma nova execução. Eventos de ferramenta e de LLM gravam checkpoints por meio do agente que fez a chamada.
       </Tab>
     </Tabs>
   </Accordion>

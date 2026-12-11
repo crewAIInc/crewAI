@@ -5,6 +5,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 import importlib
 from inspect import Parameter, signature
+import sys
 import threading
 from typing import (
     Any,
@@ -39,7 +40,11 @@ from crewai.tools.structured_tool import (
     format_description_for_llm,
 )
 from crewai.tools.tool_failure import ToolFailure, ToolFailurePolicy, ToolFailureReason
-from crewai.types.callback import SerializableCallable, _trusted_deserialize
+from crewai.types.callback import (
+    SerializableCallable,
+    _trusted_deserialize,
+    callable_to_string,
+)
 from crewai.utilities.string_utils import sanitize_tool_name
 
 
@@ -119,6 +124,66 @@ _BUILTIN_CACHE_FUNCTIONS: dict[str, Callable[..., bool]] = {
     f"{__name__}.{function.__name__}": function
     for function in (_default_cache_function, _never_cache_function)
 }
+
+
+# Set on the stand-in for a tool function a restore could not find, so the
+# next checkpoint still names the original function.
+_FUNCTION_PATH_ATTR = "__crewai_tool_function__"
+
+
+def _tool_function_path(func: Callable[..., Any]) -> str | None:
+    """Name a tool function as ``module:qualname`` for a checkpoint.
+
+    ``None`` for a function no restore could find again: a lambda, a nested
+    function or a callable object.
+    """
+    saved = getattr(func, _FUNCTION_PATH_ATTR, None)
+    if saved is not None:
+        return str(saved)
+    if callable_to_string(func) is None:
+        return None
+    return f"{func.__module__}:{func.__qualname__}"
+
+
+def _loaded_tool_function(path: str) -> Callable[..., Any] | None:
+    """Return the function ``path`` names, if its module is already loaded.
+
+    Nothing is imported unless ``CREWAI_DESERIALIZE_CALLBACKS`` allows it,
+    and names are read from each ``__dict__``, so a module's ``__getattr__``
+    hook never runs. A name bound to an ``@tool`` gives its function.
+    """
+    module_name, _, qualname = path.partition(":")
+    if module_name not in sys.modules and _trusted_deserialize():
+        try:
+            importlib.import_module(module_name)
+        except ImportError:
+            return None
+    resolved: Any = sys.modules.get(module_name)
+    for attribute in qualname.split("."):
+        namespace = getattr(resolved, "__dict__", None)
+        if namespace is None:
+            return None
+        resolved = namespace.get(attribute)
+    if isinstance(resolved, Tool):
+        resolved = resolved.func
+    return resolved if callable(resolved) else None
+
+
+def _unavailable_tool_function(path: str | None) -> Callable[..., Any]:
+    """Stand in for a tool function a restore could not find."""
+    reason = (
+        f"its module was not imported before the restore ({path})"
+        if path
+        else "it is a lambda, a nested function or a callable object"
+    )
+
+    def unavailable(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError(
+            f"This tool's function was not restored from the checkpoint: {reason}."
+        )
+
+    setattr(unavailable, _FUNCTION_PATH_ATTR, path)
+    return unavailable
 
 
 def _is_async_callable(func: Callable[..., Any]) -> bool:
@@ -574,6 +639,19 @@ class Tool(BaseTool, Generic[P, R]):
     """
 
     func: Callable[P, R | Awaitable[R]]
+
+    @field_validator("func", mode="before")
+    @classmethod
+    def _restore_func(cls, value: Any) -> Any:
+        """Find a checkpointed function again by its saved name."""
+        if value is None or isinstance(value, str):
+            found = _loaded_tool_function(value) if value else None
+            return found or _unavailable_tool_function(value)
+        return value
+
+    @field_serializer("func", when_used="json")
+    def _serialize_func(self, func: Callable[..., Any]) -> str | None:
+        return _tool_function_path(func)
 
     def run(self, *args: P.args, **kwargs: P.kwargs) -> R:
         """Executes the tool synchronously.

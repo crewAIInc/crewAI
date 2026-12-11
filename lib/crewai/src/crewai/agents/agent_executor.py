@@ -162,6 +162,12 @@ def _fit_response_model(model: type[BaseModel], text: str) -> BaseModel | None:
         return None
 
 
+_INTERRUPTED_TOOL_CALL = (
+    "This tool call was interrupted before it finished and has no result. "
+    "Call the tool again if you still need it."
+)
+
+
 class AgentExecutorState(BaseModel):
     """Structured state for agent executor flow.
 
@@ -177,6 +183,14 @@ class AgentExecutorState(BaseModel):
     ask_for_human_input: bool = Field(default=False)
     use_native_tools: bool = Field(default=False)
     pending_tool_calls: list[Any] = Field(default_factory=list)
+    finished_tool_results: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "Results of the current batch's native tool calls by call id, kept "
+            "until they are in messages so a checkpoint written between the two "
+            "can resume without running the tool again"
+        ),
+    )
     plan: str | None = Field(default=None, description="Generated execution plan")
     plan_ready: bool = Field(
         default=False, description="Whether agent is ready to execute"
@@ -586,6 +600,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         if self._is_feedback_iteration:
             return
         if not getattr(self.agent, "planning_enabled", False):
+            return
+        if self.state.plan is not None:
+            # Resumed from a checkpoint: keep the plan and its todo statuses.
             return
 
         try:
@@ -2030,6 +2047,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
         pending_tool_calls = list(self.state.pending_tool_calls)
         self.state.pending_tool_calls.clear()
+        self.state.finished_tool_results.clear()
 
         # Group all tool calls into a single assistant message
         tool_calls_to_report = []
@@ -2428,6 +2446,8 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         modified_result = run_after_tool_call_hooks(after_hook_context)
         if modified_result is not None:
             result = modified_result
+
+        self.state.finished_tool_results[call_id] = str(result)
 
         if not error_event_emitted:
             crewai_event_bus.emit(
@@ -3148,6 +3168,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             stored_state: The executor state recorded in the checkpoint.
         """
         self._restore_state(stored_state)
+        self._settle_interrupted_work()
         # A checkpoint is written mid-run, never holding an answer still to
         # act on, so these come only from an edited file. Resuming calls the
         # model again instead of running a tool call the file names.
@@ -3155,6 +3176,64 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         self.state.current_answer = None
         self.state.pending_tool_calls = []
         self._resume_pending = True
+
+    def _settle_interrupted_work(self) -> None:
+        """Settle the work a checkpoint caught in flight.
+
+        A tool call whose result was recorded gets it in the messages, even
+        when the checkpoint was written before the result reached them, so
+        the tool does not run again. One that never finished is reported as
+        interrupted, and a todo that was running runs again.
+        """
+        self._observe_finished_action()
+        self._answer_open_tool_calls()
+        self.state.finished_tool_results = {}
+        for todo in self.state.todos.items:
+            if todo.status == "running":
+                todo.status = "pending"
+
+    def _observe_finished_action(self) -> None:
+        """Add a text-mode tool result that finished but is not in messages."""
+        action = self.state.current_answer
+        if (
+            not isinstance(action, AgentAction)
+            or action.result is None
+            or "\nObservation:" in action.text
+        ):
+            return
+        action.text += f"\nObservation: {action.result}"
+        self._append_message_to_state(action.text)
+        self.state.messages.append(
+            {"role": "user", "content": I18N_DEFAULT.slice("post_tool_reasoning")}
+        )
+
+    def _answer_open_tool_calls(self) -> None:
+        """Give every tool call in the last assistant message a result.
+
+        Providers reject a tool call with no result after it.
+        """
+        messages = self.state.messages
+        for index in range(len(messages) - 1, -1, -1):
+            if messages[index].get("role") == "assistant":
+                break
+        else:
+            return
+        tool_calls = messages[index].get("tool_calls") or []
+        answered = {message.get("tool_call_id") for message in messages[index + 1 :]}
+        for tool_call in tool_calls:
+            call_id = tool_call.get("id")
+            if not call_id or call_id in answered:
+                continue
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call_id,
+                    "name": tool_call.get("function", {}).get("name", ""),
+                    "content": self.state.finished_tool_results.get(
+                        call_id, _INTERRUPTED_TOOL_CALL
+                    ),
+                }
+            )
 
     def _begin_invocation(self, inputs: dict[str, Any]) -> bool:
         """Prepare per-invocation state, resuming restored state when staged.
@@ -3192,6 +3271,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         self.state.is_finished = False
         self.state.use_native_tools = False
         self.state.pending_tool_calls = []
+        self.state.finished_tool_results = {}
         self.state.plan = None
         self.state.plan_ready = False
         self.state.todos = TodoList()
