@@ -235,3 +235,48 @@ def test_connect_timeout_passed_to_mcpadapt(mock_mcpadapt):
     MCPServerAdapter(serverparams, connect_timeout=5)
     mock_mcpadapt.assert_called_once()
     assert mock_mcpadapt.call_args[0][2] == 5
+
+
+def _run_adapted_tool(result):
+    from crewai_tools.adapters.mcp_adapter import CrewAIToolAdapter
+    from mcp.types import Tool
+
+    mcp_tool = Tool(
+        name="get_weather",
+        description="Get the weather",
+        inputSchema={"type": "object", "properties": {}},
+    )
+    return CrewAIToolAdapter().adapt(lambda _: result, mcp_tool).run()
+
+
+def test_adapted_tool_returns_structured_content_as_json():
+    from mcp.types import CallToolResult
+
+    result = CallToolResult(
+        content=[], structuredContent={"city": "Paris", "temp": 21}
+    )
+
+    assert _run_adapted_tool(result) == '{"city": "Paris", "temp": 21}'
+
+
+def test_adapted_tool_joins_multiple_text_blocks():
+    from mcp.types import CallToolResult, TextContent
+
+    result = CallToolResult(
+        content=[
+            TextContent(type="text", text="a"),
+            TextContent(type="text", text="b"),
+        ]
+    )
+
+    assert _run_adapted_tool(result) == "a\nb"
+
+
+def test_adapted_tool_describes_image_block_without_its_data():
+    from mcp.types import CallToolResult, ImageContent
+
+    result = CallToolResult(
+        content=[ImageContent(type="image", data="aGVsbG8=", mimeType="image/png")]
+    )
+
+    assert _run_adapted_tool(result) == "[image: image/png]"
