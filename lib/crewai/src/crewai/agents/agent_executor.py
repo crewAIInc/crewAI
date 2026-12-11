@@ -3148,6 +3148,12 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             stored_state: The executor state recorded in the checkpoint.
         """
         self._restore_state(stored_state)
+        # A checkpoint is written mid-run, never holding an answer still to
+        # act on, so these come only from an edited file. Resuming calls the
+        # model again instead of running a tool call the file names.
+        self.state.is_finished = False
+        self.state.current_answer = None
+        self.state.pending_tool_calls = []
         self._resume_pending = True
 
     def _begin_invocation(self, inputs: dict[str, Any]) -> bool:

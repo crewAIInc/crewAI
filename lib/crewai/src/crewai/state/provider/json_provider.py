@@ -20,17 +20,18 @@ logger = logging.getLogger(__name__)
 
 
 def _safe_branch(base: str, branch: str) -> None:
-    """Validate that a branch name doesn't escape the base directory.
+    """Validate that a branch name is a folder inside the base directory.
+
+    A branch that resolves to the base directory itself would make pruning
+    delete every ``*.json`` file there, not just checkpoints.
 
     Raises:
-        ValueError: If the branch resolves outside the base directory.
+        ValueError: If the branch resolves outside the base directory, or to
+            the base directory itself.
     """
     base_resolved = str(Path(base).resolve())
     target_resolved = str((Path(base) / branch).resolve())
-    if (
-        not target_resolved.startswith(base_resolved + os.sep)
-        and target_resolved != base_resolved
-    ):
+    if not target_resolved.startswith(base_resolved + os.sep):
         raise ValueError(f"Branch name escapes checkpoint directory: {branch!r}")
 
 

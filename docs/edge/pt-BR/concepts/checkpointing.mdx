@@ -57,7 +57,7 @@ Gravações de checkpoint automáticas (acionadas por evento) são best-effort: 
 
 Uma restauração constrói a crew, o flow ou o agente a partir do arquivo de checkpoint, não do objeto em que você chama `kickoff()`. `crew.kickoff(from_checkpoint=...)` executa a crew armazenada no arquivo, então os callables definidos em `crew` não são copiados.
 
-A execução retomada continua gravando checkpoints com a configuração com que foi salva, então seus novos checkpoints ficam ao lado dos antigos. Para mudar isso, defina outros campos na configuração de `from_checkpoint`, como `location`.
+A execução retomada continua gravando checkpoints com a configuração com que foi salva, e seus novos checkpoints ficam ao lado do que você restaurou. Os campos que você define na configuração de `from_checkpoint`, como `location`, substituem os salvos, e os demais são mantidos. A localização gravada no arquivo de checkpoint não é usada: a execução grava onde o arquivo foi lido, então um arquivo que você não criou não pode enviar checkpoints para outro lugar.
 
 Um LLM é salvo pelo nome do modelo e reconstruído como um LLM de provedor. Uma subclasse personalizada de `BaseLLM` volta como um LLM de provedor com esse nome de modelo, então defina-a novamente depois de `from_checkpoint()` e antes de `kickoff()`.
 

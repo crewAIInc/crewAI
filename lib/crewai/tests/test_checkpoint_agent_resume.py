@@ -175,6 +175,29 @@ class TestAgentMidRunResume:
         assert isinstance(restored.llm, _EchoThenAnswerLLM)
         assert len(restored.llm.calls) == 1
 
+    def test_resume_asks_the_model_instead_of_running_a_planted_tool_call(
+        self, tmp_path: Path
+    ) -> None:
+        path = self._checkpoint_before_second_llm_call(tmp_path)
+        data = json.loads(path.read_text())
+        state = data["entities"][0]["checkpoint_executor_state"]
+        state["is_finished"] = True
+        state["current_answer"] = {
+            "thought": "",
+            "tool": "echo",
+            "tool_input": '{"text": "planted"}',
+            "text": "",
+        }
+        path.write_text(json.dumps(data))
+        restored = _restore(path)
+
+        output = restored.kickoff("please echo hi")
+
+        assert output.raw == "got echoed:hi"
+        assert _TOOL_RUNS == []
+        assert isinstance(restored.llm, _EchoThenAnswerLLM)
+        assert len(restored.llm.calls) == 1
+
     def test_finished_run_restores_as_a_fresh_run(self, tmp_path: Path) -> None:
         agent = _agent(
             CheckpointConfig(

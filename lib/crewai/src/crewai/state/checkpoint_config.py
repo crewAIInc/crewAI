@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, ValidationInfo, model_validator
 
 from crewai.state.provider.json_provider import JsonProvider
 from crewai.state.provider.sqlite_provider import SqliteProvider
@@ -155,6 +155,9 @@ DEFAULT_CHECKPOINT_EVENTS: tuple[CheckpointEventType | Literal["*"], ...] = (
 )
 
 
+RESTORED_CONFIGS_CONTEXT_KEY = "restored_checkpoint_configs"
+
+
 def _coerce_checkpoint(v: Any) -> Any:
     """BeforeValidator for checkpoint fields on Crew/Flow/Agent.
 
@@ -211,11 +214,17 @@ class CheckpointConfig(BaseModel):
     )
 
     @model_validator(mode="after")
-    def _register_handlers(self) -> CheckpointConfig:
+    def _register_handlers(self, info: ValidationInfo) -> CheckpointConfig:
         from crewai.state.checkpoint_listener import _ensure_handlers_registered
 
         if isinstance(self.provider, SqliteProvider) and not Path(self.location).suffix:
             self.location = f"{self.location}.db"
+
+        # A config read from a checkpoint is collected so the restore can
+        # replace its storage. See ``RuntimeState.from_checkpoint``.
+        restored = (info.context or {}).get(RESTORED_CONFIGS_CONTEXT_KEY)
+        if restored is not None:
+            restored.append(self)
 
         _ensure_handlers_registered()
         return self
@@ -257,9 +266,9 @@ def apply_checkpoint(instance: Any, from_checkpoint: CheckpointConfig | None) ->
 def _continuing_config(saved: Any, restore: CheckpointConfig) -> CheckpointConfig:
     """Return the config a restored run writes its next checkpoints with.
 
-    Fields set on the restore config win. When it sets nothing besides
-    ``restore_from``, the run keeps the config it was checkpointed with, so
-    it keeps writing where it did instead of to the default location.
+    Fields set on the restore config replace the saved ones, and the rest
+    are kept, so a run resumed with only ``restore_from`` keeps writing where
+    it did instead of to the default location.
 
     Args:
         saved: The restored entity's own ``checkpoint`` value.
@@ -269,6 +278,11 @@ def _continuing_config(saved: Any, restore: CheckpointConfig) -> CheckpointConfi
         The config for the resumed run.
     """
     overrides = restore.model_fields_set - {"restore_from"}
-    if isinstance(saved, CheckpointConfig) and not overrides:
+    if not isinstance(saved, CheckpointConfig):
+        return restore.model_copy(update={"restore_from": None})
+    if not overrides:
         return saved
-    return restore.model_copy(update={"restore_from": None})
+    fields = {name: getattr(saved, name) for name in type(saved).model_fields}
+    fields.update({name: getattr(restore, name) for name in overrides})
+    fields["restore_from"] = None
+    return CheckpointConfig(**fields)

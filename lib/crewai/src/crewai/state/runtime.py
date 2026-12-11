@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextvars
 import logging
+from pathlib import Path
 import threading
 import time
 from typing import TYPE_CHECKING, Any, cast
@@ -38,10 +39,14 @@ from crewai.events.types.checkpoint_events import (
     CheckpointRestoreStartedEvent,
     CheckpointStartedEvent,
 )
-from crewai.state.checkpoint_config import CheckpointConfig
+from crewai.state.checkpoint_config import (
+    RESTORED_CONFIGS_CONTEXT_KEY,
+    CheckpointConfig,
+)
 from crewai.state.event_record import EventRecord
 from crewai.state.provider.core import BaseProvider
 from crewai.state.provider.json_provider import JsonProvider
+from crewai.state.provider.sqlite_provider import SqliteProvider
 
 
 logger = logging.getLogger(__name__)
@@ -457,7 +462,7 @@ class RuntimeState(RootModel):  # type: ignore[type-arg]
             provider = _restore_provider(config, location)
             provider_name = type(provider).__name__
             raw = provider.from_checkpoint(location)
-            state = cls.model_validate_json(raw, **kwargs)
+            state = _load_state(cls, raw, provider, location, kwargs)
             state._provider = provider
             checkpoint_id = provider.extract_id(location)
             state._checkpoint_id = checkpoint_id
@@ -510,7 +515,7 @@ class RuntimeState(RootModel):  # type: ignore[type-arg]
             provider = _restore_provider(config, location)
             provider_name = type(provider).__name__
             raw = await provider.afrom_checkpoint(location)
-            state = cls.model_validate_json(raw, **kwargs)
+            state = _load_state(cls, raw, provider, location, kwargs)
             state._provider = provider
             checkpoint_id = provider.extract_id(location)
             state._checkpoint_id = checkpoint_id
@@ -538,6 +543,70 @@ class RuntimeState(RootModel):  # type: ignore[type-arg]
             ),
         )
         return state
+
+
+def _load_state(
+    cls: type[RuntimeState],
+    raw: str,
+    provider: BaseProvider,
+    location: str,
+    kwargs: dict[str, Any],
+) -> RuntimeState:
+    """Validate a checkpoint and point its checkpoint configs at its storage.
+
+    A checkpoint file is data the caller may not have written, so the
+    configs in it don't choose where the resumed run writes: that would let
+    the file send later snapshots, which hold the live run, anywhere, and
+    prune files there. Each one keeps its other settings but writes with the
+    provider that read the checkpoint, next to it.
+
+    Args:
+        cls: The state class to validate into.
+        raw: The serialized checkpoint.
+        provider: The provider that read *raw*.
+        location: Where *raw* was read from.
+        kwargs: Passed to ``model_validate_json``.
+
+    Returns:
+        The validated state.
+    """
+    restored: list[CheckpointConfig] = []
+    context = {
+        **(kwargs.pop("context", None) or {}),
+        RESTORED_CONFIGS_CONTEXT_KEY: restored,
+    }
+    state = cls.model_validate_json(raw, context=context, **kwargs)
+    storage = _checkpoint_storage(provider, location, state._branch)
+    if storage is not None:
+        for config in restored:
+            config.location, config.provider = storage
+    return state
+
+
+def _checkpoint_storage(
+    provider: BaseProvider, location: str, branch: str
+) -> tuple[str, JsonProvider | SqliteProvider] | None:
+    """Return the storage holding the checkpoint at *location*.
+
+    Args:
+        provider: The provider that read the checkpoint.
+        location: The checkpoint's location, as passed to ``restore_from``.
+        branch: The branch the checkpoint was written on.
+
+    Returns:
+        The location and provider to keep writing with: the SQLite database,
+        or the directory a JSON checkpoint's branch folder sits in (its own
+        folder if it is not in one). None for other providers.
+    """
+    if isinstance(provider, SqliteProvider):
+        return location.rsplit("#", 1)[0], provider
+    if not isinstance(provider, JsonProvider):
+        return None
+    directory = Path(location).parent
+    branch_parts = Path(branch).parts
+    if branch_parts and directory.parts[-len(branch_parts) :] == branch_parts:
+        directory = directory.parents[len(branch_parts) - 1]
+    return str(directory), provider
 
 
 def _restore_provider(config: CheckpointConfig, location: str) -> BaseProvider:

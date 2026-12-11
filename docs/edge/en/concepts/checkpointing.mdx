@@ -57,7 +57,7 @@ Auto-checkpoint writes (event-driven) are best-effort: a failed write is logged 
 
 A restore builds the crew, flow, or agent from the checkpoint file, not from the object you call `kickoff()` on. `crew.kickoff(from_checkpoint=...)` runs the crew stored in the file, so callables you set on `crew` are not copied over.
 
-The resumed run keeps checkpointing with the config it was saved with, so its new checkpoints land next to the old ones. Set other fields on the `from_checkpoint` config, such as `location`, to change that.
+The resumed run keeps checkpointing with the config it was saved with, and its new checkpoints land next to the one you restored. Fields you set on the `from_checkpoint` config, such as `location`, replace the saved ones, and the rest are kept. A location stored in the checkpoint file is not used: the run writes where the file was read from, so a file you did not create can't send checkpoints elsewhere.
 
 An LLM is saved by its model name and rebuilt as a provider LLM. A custom `BaseLLM` subclass comes back as a provider LLM with that model name, so set it again after `from_checkpoint()` and before `kickoff()`.
 
