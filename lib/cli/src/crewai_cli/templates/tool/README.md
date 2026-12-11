@@ -27,18 +27,18 @@ Collaborate by sharing tools within your organization, or publish them publicly
 to contribute with the community.
 
 ```bash
-crewai tool publish {{tool_name}}
+crewai tool publish {{folder_name}}
 ```
 
 Others may install your tool in their crews running:
 
 ```bash
-crewai tool install {{tool_name}}
+crewai tool install {{folder_name}}
 ```
 
 ## Support
 
-For support, questions, or feedback regarding the {{crew_name}} tool or CrewAI.
+For support, questions, or feedback regarding the {{folder_name}} tool or CrewAI.
 
 - Visit our [documentation](https://docs.crewai.com)
 - Reach out to us through our [GitHub repository](https://github.com/joaomdmoura/crewai)
