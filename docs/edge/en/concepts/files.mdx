@@ -249,6 +249,40 @@ pdf = PDFFile(source="large.pdf", mode="chunk")
 When CrewAI needs to read an image's dimensions, resize it, or compress it, it only opens PNG, JPEG, GIF, and WEBP images. The format is detected from the file contents, not the declared content type. Any other image raises `UnsupportedImageFormatError` (a subclass of `UnsupportedFileTypeError`) in every mode, including `warn` and `auto`. When several files are sent together, only that image is left out and an error is logged.
 </Note>
 
+## Choosing Native Delivery Per File
+
+By default CrewAI decides from its own table of accepted types for each provider whether a file goes to the model as a native content block. A file whose type is not in that table is not sent to the model: an agent reads it with the `read_file` tool instead, and CrewAI logs a warning that names the file and its type.
+
+The table can lag behind what a provider accepts. Set `native` on a file to choose for that file:
+
+```python
+from crewai_files import File, TextFile
+
+# Send it to the model as a native content block, whatever the table says.
+report = File(source="report.docx", native=True)
+
+# Never send it natively; the agent reads it with read_file.
+notes = TextFile(source="notes.txt", native=False)
+
+# Default: follow the table.
+data = TextFile(source="data.csv")
+```
+
+| `native` | The file is | If the provider cannot take it |
+|:---------|:------------|:-------------------------------|
+| `None` (default) | Sent natively when the provider's table lists its type; otherwise read with `read_file` and a warning is logged | Not applicable |
+| `True` | Sent natively whatever the table says | The provider's own error comes back, unless its API has no content block for the type (see below) |
+| `False` | Always read with `read_file` | Not applicable |
+
+With `native=True`, CrewAI raises `UnsupportedFileTypeError` (naming the file and its type) only when the provider's API has no content block for that type. The error is raised before any file is uploaded, and it applies to the whole request: the file is not silently dropped. Today those types are:
+
+- **OpenAI** (completions API): anything but images.
+- **OpenAI** (responses API) and **Anthropic**: anything but images and PDFs.
+- **AWS Bedrock**: types outside images, the video formats Converse takes, and PDF, Word, Excel and text documents.
+- **Google Gemini**: none; it forwards the file's own type and returns its own error for one it does not accept.
+
+If the model does not take files at all, `native=True` has no effect and the agent reads the file with `read_file`.
+
 ## Provider Constraints
 
 Each provider has specific limits for file sizes and dimensions:
