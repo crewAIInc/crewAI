@@ -207,7 +207,7 @@ def uv(uv_args: tuple[str, ...]) -> None:
     type=click.Choice(["python", "json", "yaml"]),
     default=None,
     show_default="json",
-    help="Experimental agent projects only: definition format.",
+    help="Agent projects only: definition format.",
 )
 @click.option(
     "--declarative",
@@ -243,7 +243,7 @@ def create(
 ) -> None:
     """Create a new crew, flow, agent, tool, skill, or template.
 
-    Standalone agent support is experimental. Agents use JSON by default.
+    Standalone agents use JSON by default.
     """
     if deprecated_skip_provider:
         warn_deprecated(kind="flag", old="--skip_provider", new="--skip-provider")
@@ -264,7 +264,7 @@ def create(
                 "flow",
                 "A deterministic workflow with full control over agents and crews",
             ),
-            ("agent", "An experimental standalone agent with tools"),
+            ("agent", "A standalone agent with tools"),
             ("tool", "A custom tool for the CrewAI Tool Repository"),
             ("skill", "An agent skill with instructions and optional assets"),
             ("template", "A remote project template from the CrewAI gallery"),
@@ -1333,6 +1333,35 @@ def flow_states(
     states, not checkpoints; use `crewai checkpoint` for those.
     """
     show_flow_states(db_path, flow_uuid, limit=limit, offset=offset, as_json=as_json)
+
+
+@flow.command(name="diff")
+@click.argument("flow_uuid")
+@click.argument("before_id", type=click.IntRange(min=1))
+@click.argument("after_id", type=click.IntRange(min=1))
+@click.option(
+    "--db",
+    "db_path",
+    type=click.Path(dir_okay=False),
+    default=None,
+    help="SQLite flow_states database. Defaults to the store "
+    "SQLiteFlowPersistence() uses for this folder.",
+)
+@click.option("--json", "as_json", is_flag=True, help="Print the diff as JSON.")
+def flow_diff(
+    flow_uuid: str,
+    before_id: int,
+    after_id: int,
+    db_path: str | None,
+    as_json: bool,
+) -> None:
+    """Compare two persisted Flow states of one flow by their record ids.
+
+    Read-only. `crewai flow states` lists the record ids of a flow.
+    """
+    from crewai_cli.flow_state_cli import diff_flow_states
+
+    diff_flow_states(db_path, flow_uuid, before_id, after_id, as_json=as_json)
 
 
 @crewai.group()
