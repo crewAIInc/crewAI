@@ -373,6 +373,9 @@ class TestAuthenticationCommand:
         mock_plus_api.assert_called_once_with(
             api_key="token", base_url="https://app.crewai.com"
         )
+        # Called with no extra headers: neither X-Crewai-Login-Source nor
+        # X-Crewai-Ref is sent outside the `_post_login` flow.
+        mock_plus_api.return_value.headers.update.assert_not_called()
         response.raise_for_status.assert_called_once()
         mock_pick.assert_called_once_with(
             "Select an organization (Name / ID):",
@@ -383,6 +386,72 @@ class TestAuthenticationCommand:
         assert settings.org_name == "Research"
         assert settings.org_uuid == "org-research"
         settings.dump.assert_called_once()
+
+    @pytest.mark.parametrize(
+        "ref",
+        [
+            None,  # unset
+            "not-a-ref",  # malformed
+            "ga1:12345.1234567890:1234567890" + "0" * 40,  # over 64 chars
+        ],
+    )
+    def test_login_headers_omits_ref_when_invalid_or_unset(self, ref, monkeypatch):
+        if ref is None:
+            monkeypatch.delenv("CREWAI_REF", raising=False)
+        else:
+            monkeypatch.setenv("CREWAI_REF", ref)
+        self.auth_command._login_source = "deploy"
+
+        headers = self.auth_command._login_headers()
+
+        assert headers == {"X-Crewai-Login-Source": "deploy"}
+
+    def test_login_headers_includes_a_valid_ref(self, monkeypatch):
+        monkeypatch.setenv("CREWAI_REF", "ga1:12345.1234567890:1234567890")
+        self.auth_command._login_source = "deploy"
+
+        headers = self.auth_command._login_headers()
+
+        assert headers == {
+            "X-Crewai-Login-Source": "deploy",
+            "X-Crewai-Ref": "ga1:12345.1234567890:1234567890",
+        }
+
+    @patch("crewai_cli.tools.main.ToolCommand")
+    @patch("crewai_cli.authentication.main.forget_placeholder")
+    @patch("crewai_core.auth.oauth2.console.print")
+    @patch("crewai_cli.authentication.main.Settings")
+    @patch("crewai_cli.authentication.main.get_auth_token", return_value="token")
+    @patch("crewai_cli.authentication.main.PlusAPI")
+    def test_post_login_sends_login_source_and_ref_to_both_clients(
+        self,
+        mock_plus_api,
+        mock_get_auth_token,
+        mock_settings,
+        mock_console_print,
+        mock_forget_placeholder,
+        mock_tool_command,
+        monkeypatch,
+    ):
+        monkeypatch.setenv("CREWAI_REF", "ga1:12345.1234567890:1234567890")
+        mock_settings.return_value.enterprise_base_url = "https://app.crewai.com"
+        mock_plus_api.return_value.get_organizations.return_value.json.return_value = (
+            []
+        )
+        self.auth_command._login_source = "deploy"
+
+        self.auth_command._post_login()
+
+        expected_headers = {
+            "X-Crewai-Login-Source": "deploy",
+            "X-Crewai-Ref": "ga1:12345.1234567890:1234567890",
+        }
+        mock_plus_api.return_value.headers.update.assert_called_once_with(
+            expected_headers
+        )
+        mock_tool_command.return_value.plus_api_client.headers.update.assert_called_once_with(
+            expected_headers
+        )
 
     @patch("crewai_cli.authentication.main.Settings")
     @patch("crewai_cli.authentication.main.pick", return_value=None)
