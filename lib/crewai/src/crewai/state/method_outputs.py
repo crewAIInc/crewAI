@@ -47,9 +47,7 @@ def _add_allowed_types(annotation: Any, allowed: dict[str, Any]) -> None:
 
 
 def _is_structured(value: Any) -> bool:
-    return isinstance(value, BaseModel) or (
-        dataclasses.is_dataclass(value) and not isinstance(value, type)
-    )
+    return isinstance(value, BaseModel) or dataclasses.is_dataclass(value)
 
 
 def _own_module_type(path: str, own_module: str) -> type | None:
@@ -69,33 +67,6 @@ def _own_module_type(path: str, own_module: str) -> type | None:
     if issubclass(found, BaseModel) or dataclasses.is_dataclass(found):
         return found
     return None
-
-
-def _holds_bare_model(value: Any) -> bool:
-    """Whether ``value`` contains a bare ``BaseModel`` instance.
-
-    Pydantic builds one for a field typed ``BaseModel``, such as
-    ``CrewOutput.pydantic``. It holds no data and fails on attribute access.
-    Validators can link objects into cycles, so each object is visited once.
-    """
-    pending: list[Any] = [value]
-    seen: set[int] = set()
-    while pending:
-        item = pending.pop()
-        if id(item) in seen:
-            continue
-        seen.add(id(item))
-        if type(item) is BaseModel:
-            return True
-        if isinstance(item, BaseModel):
-            pending.extend(item.__dict__.values())
-        elif dataclasses.is_dataclass(item):
-            pending.extend(getattr(item, f.name) for f in dataclasses.fields(item))
-        elif isinstance(item, dict):
-            pending.extend(item.values())
-        elif isinstance(item, (list, tuple, set)):
-            pending.extend(item)
-    return False
 
 
 def record_output_types(entry: Any) -> Any:
@@ -156,14 +127,7 @@ def rebuild_output_types(
         value = _rebuild(rebuilt[key], path, allowed, own_module)
         if feedback_output_path is not None and isinstance(value, HumanFeedbackResult):
             output = _rebuild(value.output, feedback_output_path, allowed, own_module)
-            try:
-                value = dataclasses.replace(value, output=output)
-            except Exception:
-                logger.warning(
-                    "Could not rebuild the human feedback output as %r; keeping JSON.",
-                    feedback_output_path,
-                    exc_info=True,
-                )
+            value = dataclasses.replace(value, output=output)
         rebuilt[key] = value
     return rebuilt
 
@@ -184,8 +148,7 @@ def _rebuild(
         )
         return value
     try:
-        result = TypeAdapter(cls).validate_python(value)
-        holds_bare_model = _holds_bare_model(result)
+        return TypeAdapter(cls).validate_python(value)
     except Exception:
         logger.warning(
             "Could not rebuild method output as %r; keeping JSON.",
@@ -193,11 +156,3 @@ def _rebuild(
             exc_info=True,
         )
         return value
-    if holds_bare_model:
-        logger.warning(
-            "Method output %r would contain a bare BaseModel, whose data "
-            "the checkpoint does not keep; keeping JSON.",
-            path,
-        )
-        return value
-    return result

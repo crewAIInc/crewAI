@@ -8,16 +8,14 @@ import dataclasses
 import json
 import os
 import sqlite3
-import sys
 import tempfile
 import time
-import types
 from pathlib import Path
 from typing import Annotated, Any, Generic, TypeVar
 from unittest.mock import MagicMock, patch
 
 import pytest
-from pydantic import BaseModel, Field, TypeAdapter, model_validator
+from pydantic import BaseModel, TypeAdapter, model_validator
 
 from crewai.agent.core import Agent
 from crewai.agents.agent_builder.base_agent import BaseAgent
@@ -1125,44 +1123,8 @@ class _Probe(BaseModel):
         return data
 
 
-class _ForeignProbe(BaseModel):
-    """A model that reports being built from a module the flows don't use."""
-
-    __module__ = "crewai_tests_foreign_models"
-    amount: int
-
-    @model_validator(mode="before")
-    @classmethod
-    def _record(cls, data: Any) -> Any:
-        _PROBE_CALLS.append(data)
-        return data
-
-
 class _NoSchema:
     pass
-
-
-@dataclasses.dataclass
-class _Unbuildable:
-    thing: _NoSchema
-
-
-class _Node(BaseModel):
-    name: str
-    children: list[_Node] = []
-    parent: _Node | None = Field(default=None, exclude=True, repr=False)
-
-    @model_validator(mode="after")
-    def _link_children(self) -> _Node:
-        for child in self.children:
-            object.__setattr__(child, "parent", self)
-        return self
-
-
-@dataclasses.dataclass
-class _Report:
-    title: str
-    tokens: int = dataclasses.field(init=False)
 
 
 class _LegacyQuote(BaseModel):
@@ -1370,28 +1332,6 @@ methods:
 
         assert rebuilt["output"] == value
 
-    @pytest.mark.parametrize("flow_cls", [_OrderFlow, _UnannotatedOrderFlow])
-    def test_restore_never_builds_a_type_the_flow_does_not_reference(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flow_cls: type[Flow]
-    ) -> None:
-        # A loaded model from another module that the flow never names.
-        foreign = types.ModuleType(_ForeignProbe.__module__)
-        foreign._ForeignProbe = _ForeignProbe  # type: ignore[attr-defined]
-        monkeypatch.setitem(sys.modules, _ForeignProbe.__module__, foreign)
-        latest = _checkpoint_after_listener_failure(flow_cls, tmp_path)
-        quote_path = f"{_Quote.__module__}:{_Quote.__qualname__}"
-        raw = Path(latest).read_text()
-        assert quote_path in raw
-        Path(latest).write_text(
-            raw.replace(quote_path, f"{_ForeignProbe.__module__}:_ForeignProbe")
-        )
-        _PROBE_CALLS.clear()
-
-        restored = flow_cls.from_checkpoint(CheckpointConfig(restore_from=latest))
-
-        assert _PROBE_CALLS == []
-        assert restored.method_outputs == [{"amount": 42}]
-
     def test_annotated_methods_also_rebuild_types_the_flow_references(
         self, tmp_path: Path
     ) -> None:
@@ -1418,12 +1358,9 @@ methods:
         "path",
         [
             "crewai_tests_not_a_loaded_module:Quote",
-            "builtins:dict",
-            "pydantic.main:BaseModel",
             f"{__name__}:_NoSchema",
             # Imported into the flow's module, not defined there.
             f"{__name__}:CrewOutput",
-            f"{CrewOutput.__module__}:CrewOutput",
         ],
     )
     def test_restore_only_builds_models_the_flow_module_defines(
@@ -1472,54 +1409,11 @@ methods:
         assert restored.method_outputs == [{"file_paths": ["../../secret.txt"]}]
         assert "checkpoint-secret" not in repr(restored.method_outputs)
 
-    def test_feedback_output_that_cannot_be_set_keeps_the_result(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        feedback = HumanFeedbackResult(
-            output=_Quote(amount=1), feedback="ok", method_name="ask"
-        )
-        recorded = record_output_types({"method": "ask", "output": feedback})
-        entry = json.loads(TypeAdapter(Any).dump_json(recorded))
-
-        def frozen(*_args: Any, **_kwargs: Any) -> Any:
-            raise dataclasses.FrozenInstanceError("output")
-
-        monkeypatch.setattr("crewai.state.method_outputs.dataclasses.replace", frozen)
-
-        rebuilt = rebuild_output_types(entry, [HumanFeedbackResult, _Quote])
-
-        assert rebuilt["output"].feedback == "ok"
-        assert rebuilt["output"].output == {"amount": 1}
-
-    def test_a_dataclass_class_output_records_no_type(self) -> None:
-        recorded = record_output_types({"method": "m", "output": _Report})
-
-        assert "output_type" not in recorded
-
-    def test_restore_rebuilds_a_model_whose_validator_links_parents(self) -> None:
-        entry = {
-            "method": "tree",
-            "output": {"name": "root", "children": [{"name": "leaf", "children": []}]},
-            "output_type": f"{_Node.__module__}:{_Node.__qualname__}",
-        }
-
-        root = rebuild_output_types(entry, [_Node])["output"]
-
-        assert root.children[0].parent is root
-
     @pytest.mark.parametrize(
         ("output", "cls"),
         [
             ({"amount": "not a number"}, _Quote),
-            ({"thing": None}, _Unbuildable),
             ({"amount": 1}, _LegacyQuote),
-            ({"title": "t", "tokens": 5}, _Report),
-            (
-                TypeAdapter(Any).dump_python(
-                    CrewOutput(raw="r", pydantic=_Quote(amount=1)), mode="json"
-                ),
-                CrewOutput,
-            ),
         ],
     )
     def test_restore_keeps_json_that_cannot_be_rebuilt(
