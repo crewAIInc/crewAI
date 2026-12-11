@@ -126,7 +126,7 @@ class MCPToolWrapper(BaseTool):
         except ImportError:
             return (
                 None,
-                "MCP library not available. Please install with: pip install mcp",
+                "MCP library not available. Please install with: pip install 'crewai[mcp]'",
                 False,
             )
 

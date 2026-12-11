@@ -1671,7 +1671,6 @@ dependencies = [
     { name = "json5" },
     { name = "jsonref" },
     { name = "lancedb" },
-    { name = "mcp" },
     { name = "oauthlib" },
     { name = "openai" },
     { name = "openpyxl" },
@@ -1732,6 +1731,9 @@ google-genai = [
 ]
 litellm = [
     { name = "litellm" },
+]
+mcp = [
+    { name = "mcp" },
 ]
 mem0 = [
     { name = "mem0ai" },
@@ -1803,7 +1805,7 @@ requires-dist = [
     { name = "lancedb", specifier = ">=0.33.0,<1.0.0" },
     { name = "litellm", marker = "extra == 'litellm'", specifier = ">=1.105.3,<1.105.4" },
     { name = "markdown-it-py", marker = "extra == 'pdf'", specifier = ">=3.0.0,<5" },
-    { name = "mcp", specifier = ">=1.30.0,<2" },
+    { name = "mcp", marker = "extra == 'mcp'", specifier = ">=1.30.0,<2" },
     { name = "mem0ai", marker = "extra == 'mem0'", specifier = ">=2.0.0,<3" },
     { name = "oauthlib", specifier = ">=4.0.0,<5" },
     { name = "openai", specifier = ">=2.30.0,<3" },
@@ -1831,7 +1833,7 @@ requires-dist = [
     { name = "voyageai", marker = "extra == 'voyageai'", specifier = "~=0.3.5" },
     { name = "weasyprint", marker = "extra == 'pdf'", specifier = "~=70.0" },
 ]
-provides-extras = ["a2a", "anthropic", "aws", "azure-ai-inference", "bedrock", "chromadb", "docling", "embeddings", "file-processing", "google-genai", "litellm", "mem0", "openpyxl", "pandas", "pdf", "qdrant", "qdrant-edge", "spreadsheets", "tools", "voyageai", "watson"]
+provides-extras = ["a2a", "anthropic", "aws", "azure-ai-inference", "bedrock", "chromadb", "docling", "embeddings", "file-processing", "google-genai", "litellm", "mcp", "mem0", "openpyxl", "pandas", "pdf", "qdrant", "qdrant-edge", "spreadsheets", "tools", "voyageai", "watson"]
 
 [[package]]
 name = "crewai-cli"

@@ -113,7 +113,7 @@ class StdioTransport(BaseTransport):
 
         except ImportError as e:
             raise ImportError(
-                "MCP library not available. Please install with: pip install mcp"
+                "MCP library not available. Please install with: pip install 'crewai[mcp]'"
             ) from e
         except Exception as e:
             self._clear_streams()

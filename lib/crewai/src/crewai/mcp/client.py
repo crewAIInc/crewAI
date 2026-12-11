@@ -229,9 +229,7 @@ class MCPClient:
             return self
         except ImportError as e:
             await self._cleanup_on_error()
-            error_msg = (
-                "MCP library not available. Please install with: pip install mcp"
-            )
+            error_msg = "MCP library not available. Please install with: pip install 'crewai[mcp]'"
             self._emit_connection_failed(
                 server_name,
                 server_url,

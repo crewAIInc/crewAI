@@ -59,6 +59,14 @@ Assista a este tutorial em vídeo para um guia abrangente sobre a integração d
 
 Antes de começar a usar MCP com `crewai-tools`, é necessário instalar a dependência extra `mcp` do `crewai-tools` com o seguinte comando:
 
+Para a integração DSL simples (campo `mcps`), o SDK `mcp` não é instalado por padrão e requer a dependência extra `mcp` do `crewai`:
+
+```shell
+uv add 'crewai[mcp]'
+```
+
+Para usar o adaptador do `crewai-tools`:
+
 ```shell
 uv pip install 'crewai-tools[mcp]'
 ```

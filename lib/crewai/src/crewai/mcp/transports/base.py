@@ -2,15 +2,18 @@
 
 from abc import ABC, abstractmethod
 from enum import Enum
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypeAlias
 
-from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStream
-from mcp.shared.message import SessionMessage
 from typing_extensions import Self
 
 
-MCPReadStream = MemoryObjectReceiveStream[SessionMessage | Exception]
-MCPWriteStream = MemoryObjectSendStream[SessionMessage]
+if TYPE_CHECKING:
+    from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStream
+    from mcp.shared.message import SessionMessage
+
+# Quoted so importing this module does not require the optional ``mcp`` SDK.
+MCPReadStream: TypeAlias = "MemoryObjectReceiveStream[SessionMessage | Exception]"
+MCPWriteStream: TypeAlias = "MemoryObjectSendStream[SessionMessage]"
 
 
 class TransportType(str, Enum):
