@@ -183,6 +183,15 @@ _SLUG_RE: Final[re.Pattern[str]] = re.compile(
 PlatformAppOrAction = PlatformApp | str
 
 
+def _copy_param_containers(value: Any) -> Any:
+    """Copy nested dicts and lists. Leave every other object in place."""
+    if isinstance(value, dict):
+        return {key: _copy_param_containers(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_copy_param_containers(item) for item in value]
+    return value
+
+
 class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
     """Abstract Base Class for all third party agents compatible with CrewAI.
 
@@ -743,6 +752,17 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
         }
 
         existing_llm = shallow_copy(self._llm_for_copy())
+        # copy.copy shares the LLM's mutable fields. Copy the containers a
+        # copied agent mutates in place, and leave other objects alone.
+        # deepcopy would try to pickle a live client or lock and raise.
+        if getattr(existing_llm, "additional_params", None) is not None:
+            existing_llm.additional_params = _copy_param_containers(
+                existing_llm.additional_params
+            )
+        if getattr(existing_llm, "_token_usage", None) is not None:
+            # A copy starts a new run. kickoff_for_each sums each copy's
+            # lifetime totals, so carried-over counts would be added once per input.
+            existing_llm._token_usage = dict.fromkeys(existing_llm._token_usage, 0)
         copied_knowledge = shallow_copy(self.knowledge)
         copied_knowledge_storage = shallow_copy(self.knowledge_storage)
         existing_knowledge_sources = None
