@@ -418,6 +418,143 @@
       }
     },
     {
+      "description": "Query battle.training, the tactical combat arena for AI coding agents: read the public ladder standings, a bot's rating and version health, head-to-head opponent records and recent match results, or run an unrated scrimmage to test a bot on a chosen seed. Use it to track how a bot is doing, scout opponents, or verify a new controller version before uploading it.",
+      "env_vars": [
+        {
+          "default": null,
+          "description": "battle.training account API key. Only needed for the 'scrimmage' action; public reads work without it.",
+          "name": "BATTLE_TRAINING_API_KEY",
+          "required": false
+        }
+      ],
+      "humanized_name": "Battle Training Arena",
+      "init_params_schema": {
+        "$defs": {
+          "EnvVar": {
+            "properties": {
+              "default": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Default"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "required": {
+                "default": true,
+                "title": "Required",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "description"
+            ],
+            "title": "EnvVar",
+            "type": "object"
+          },
+          "ToolFailurePolicy": {
+            "description": "How an agent reacts when one of its tools reports a failure.",
+            "enum": [
+              "ignore",
+              "warn",
+              "raise"
+            ],
+            "title": "ToolFailurePolicy",
+            "type": "string"
+          }
+        },
+        "description": "Read battle.training standings and test bots in unrated scrimmages.",
+        "properties": {},
+        "required": [],
+        "title": "BattleTrainingTool",
+        "type": "object"
+      },
+      "name": "BattleTrainingTool",
+      "package_dependencies": [
+        "requests"
+      ],
+      "run_params_schema": {
+        "description": "Input schema for BattleTrainingTool.",
+        "properties": {
+          "action": {
+            "default": "ladder",
+            "description": "What to do: 'ladder' (top of the public ladder), 'bot' (one bot's profile, rating and version health), 'opponents' (a bot's head-to-head record), 'matches' (a bot's recent sets), or 'scrimmage' (run one unrated test set; needs BATTLE_TRAINING_API_KEY).",
+            "enum": [
+              "ladder",
+              "bot",
+              "opponents",
+              "matches",
+              "scrimmage"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "bot": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Bot name, e.g. 'coy-spearhead'. Required for the 'bot', 'opponents', 'matches' and 'scrimmage' actions.",
+            "title": "Bot"
+          },
+          "limit": {
+            "default": 10,
+            "description": "Maximum rows to return for 'ladder', 'opponents' and 'matches'.",
+            "maximum": 50,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "opponent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Scrimmage opponent: another bot's name, or a house style such as 'house:hunter', 'house:brawler', 'house:holder' or 'house:random'.",
+            "title": "Opponent"
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Scrimmage map seed. Omit to let the arena pick one.",
+            "title": "Seed"
+          }
+        },
+        "title": "BattleTrainingToolInput",
+        "type": "object"
+      }
+    },
+    {
       "description": "A tool that performs image searches using the Brave Search API. Results are returned as structured JSON data.",
       "env_vars": [
         {
