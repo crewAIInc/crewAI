@@ -19,7 +19,6 @@ dependencies = [
     "opentelemetry-exporter-otlp-proto-http>=1.45.2,<2",
     # Data Handling
     "qdrant-client~=1.14.3",
-    "openpyxl~=3.1.5",
     # Authentication and Security
     "python-dotenv>=1.2.2,<2",
     "pyjwt>=2.15.0,<3",
