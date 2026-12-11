@@ -252,6 +252,17 @@ def test_load_env_vars_reads_a_utf8_env_file(tmp_path, ascii_default_encoding):
     }
 
 
+def test_load_env_vars_strips_export_prefix(tmp_path, ascii_default_encoding):
+    (tmp_path / ".env").write_bytes(
+        b"export OPENAI_API_KEY=sk-test\nEXPORT NOTE=cafe\n"
+    )
+
+    assert utils.load_env_vars(tmp_path) == {
+        "OPENAI_API_KEY": "sk-test",
+        "NOTE": "cafe",
+    }
+
+
 def test_fetch_and_json_env_file_reads_a_utf8_env_file(tmp_path, ascii_default_encoding):
     env_file = tmp_path / ".env"
     env_file.write_bytes("# 项目配置\nOPENAI_API_KEY=sk-test\nNOTE=café\n".encode())
