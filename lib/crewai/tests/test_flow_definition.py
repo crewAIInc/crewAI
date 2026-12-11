@@ -1450,7 +1450,7 @@ def test_flow_definition_cache_is_not_reused_by_subclasses():
     assert parent_definition.name == "ParentFlow"
     assert child_definition.name == "ChildFlow"
     assert child_definition is not parent_definition
-    assert set(child_definition.methods) == {"child_step"}
+    assert set(child_definition.methods) == {"begin", "child_step"}
 
 
 def test_flow_definition_allows_router_without_trigger(caplog):
