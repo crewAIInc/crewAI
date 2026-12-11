@@ -24,12 +24,19 @@ import os
 from pathlib import Path
 import sys
 import time
+import subprocess
 root = Path(sys.argv[1])
 (root / 'pid').write_text(str(os.getpid()))
-sys.stdin.read()
-(root / 'closing').touch()
-while not (root / 'release').exists():
-    time.sleep(0.01)
+child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])
+(root / 'child_pid').write_text(str(child.pid))
+try:
+    sys.stdin.read()
+    (root / 'closing').touch()
+    while not (root / 'release').exists():
+        time.sleep(0.01)
+finally:
+    child.terminate()
+    child.wait(timeout=5)
 (root / 'finished').touch()
 """
     # Hold the graceful-exit phase with a file barrier, not a race against a
@@ -49,20 +56,23 @@ while not (root / 'release').exists():
     try:
         await asyncio.wait_for(wait_for_closing(), timeout=5)
         pid = int(pid_path.read_text())
+        child_pid = int((tmp_path / "child_pid").read_text())
         assert transport.connected
         task.cancel()
         # Cancellation must not kill the server before it can finish its
         # graceful shutdown (and reap any children it owns).
         await asyncio.sleep(0.1)
         os.kill(pid, 0)
+        os.kill(child_pid, 0)
         assert not task.done()
         release.touch()
         with pytest.raises(asyncio.CancelledError):
             await asyncio.wait_for(task, timeout=5)
         assert finished.exists()
         assert not transport.connected
-        with pytest.raises(ProcessLookupError):
-            os.kill(pid, 0)
+        for reaped_pid in (pid, child_pid):
+            with pytest.raises(ProcessLookupError):
+                os.kill(reaped_pid, 0)
     finally:
         # Even a failed assertion must allow the synthetic process to exit.
         release.touch()
