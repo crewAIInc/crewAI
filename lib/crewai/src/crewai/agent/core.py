@@ -729,7 +729,12 @@ class Agent(BaseAgent):
             self.set_cache_handler(self.cache_handler)
 
     def set_knowledge(self, crew_embedder: EmbedderConfig | None = None) -> None:
-        """Initialize knowledge sources with the agent or crew embedder config."""
+        """Initialize knowledge sources with the agent or crew embedder config.
+
+        Kickoff calls this every time, and ``add()`` appends to ``chunks``.
+        Clear the chunks first so a later call reloads the sources once,
+        including after ``knowledge.reset()``.
+        """
         try:
             if self.embedder is None and crew_embedder:
                 self.embedder = crew_embedder
@@ -738,6 +743,8 @@ class Agent(BaseAgent):
                 if isinstance(self.knowledge_sources, list) and all(
                     isinstance(k, BaseKnowledgeSource) for k in self.knowledge_sources
                 ):
+                    for source in self.knowledge_sources:
+                        source.chunks.clear()
                     self.knowledge = Knowledge(
                         sources=self.knowledge_sources,
                         embedder=self.embedder,
