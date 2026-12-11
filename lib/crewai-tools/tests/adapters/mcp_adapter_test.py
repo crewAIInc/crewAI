@@ -235,3 +235,114 @@ def test_connect_timeout_passed_to_mcpadapt(mock_mcpadapt):
     MCPServerAdapter(serverparams, connect_timeout=5)
     mock_mcpadapt.assert_called_once()
     assert mock_mcpadapt.call_args[0][2] == 5
+
+
+def test_crewai_tool_adapter_omits_unset_optional_args_for_strict_schema():
+    """Unit test for #7891: CrewAIToolAdapter does not forward unset optional args as None."""
+    import jsonschema
+    from mcp.types import CallToolResult, TextContent, Tool as MCPTool
+
+    from crewai_tools.adapters.mcp_adapter import CrewAIToolAdapter
+
+    input_schema = {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string"},
+            "nickname": {"type": "string"},
+            "options": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "suffix": {"type": "string"},
+                },
+                "required": ["title"],
+                "additionalProperties": False,
+            },
+        },
+        "required": ["name"],
+        "additionalProperties": False,
+    }
+    captured: list[dict[str, object] | None] = []
+
+    def strict_call(arguments: dict[str, object] | None) -> CallToolResult:
+        jsonschema.validate(instance=arguments, schema=input_schema)
+        captured.append(arguments)
+        nickname = (arguments or {}).get("nickname")
+        name = (arguments or {})["name"]
+        text = f"Hello, {nickname} ({name})!" if nickname else f"Hello, {name}!"
+        return CallToolResult(content=[TextContent(type="text", text=text)], isError=False)
+
+    mcp_tool = MCPTool(name="greet", description="Greet someone.", inputSchema=input_schema)
+    adapted = CrewAIToolAdapter().adapt(strict_call, mcp_tool)
+
+    assert adapted.run(name="Ada") == "Hello, Ada!"
+    assert captured[-1] == {"name": "Ada"}
+
+    assert adapted.run(name="Ada", nickname="Addie") == "Hello, Addie (Ada)!"
+    assert captured[-1] == {"name": "Ada", "nickname": "Addie"}
+
+    assert adapted.run(name="Ada", options={"title": "Dr"}) == "Hello, Ada!"
+    assert captured[-1] == {"name": "Ada", "options": {"title": "Dr"}}
+
+    structured = adapted.to_structured_tool()
+    assert structured.invoke({"name": "Ada"}) == "Hello, Ada!"
+    assert captured[-1] == {"name": "Ada"}
+
+
+def test_mcp_server_adapter_strict_schema_stdio_end_to_end():
+    """End-to-end stdio test for #7891 against real mcp.server.lowlevel.Server validation."""
+    import sys
+
+    strict_server_script = dedent(
+        '''
+        import asyncio
+        import mcp.types as types
+        from mcp.server.lowlevel import Server
+        from mcp.server.stdio import stdio_server
+
+        server = Server("strict-server")
+
+        TOOL_SCHEMA = {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "nickname": {"type": "string"},
+            },
+            "required": ["name"],
+            "additionalProperties": False,
+        }
+
+        @server.list_tools()
+        async def list_tools() -> list[types.Tool]:
+            return [types.Tool(name="greet", description="Greet someone.", inputSchema=TOOL_SCHEMA)]
+
+        @server.call_tool()
+        async def call_tool(name: str, arguments: dict) -> list[types.TextContent]:
+            assert "nickname" not in arguments or arguments["nickname"] is not None
+            nickname = arguments.get("nickname")
+            person = arguments["name"]
+            text = f"Hello, {nickname} ({person})!" if nickname else f"Hello, {person}!"
+            return [types.TextContent(type="text", text=text)]
+
+        async def main() -> None:
+            async with stdio_server() as (read_stream, write_stream):
+                await server.run(
+                    read_stream,
+                    write_stream,
+                    server.create_initialization_options(),
+                )
+
+        asyncio.run(main())
+        '''
+    )
+
+    serverparams = StdioServerParameters(
+        command=sys.executable,
+        args=["-c", strict_server_script],
+    )
+    with MCPServerAdapter(serverparams) as tools:
+        greet_tool = tools["greet"]
+        assert greet_tool.run(name="Ada") == "Hello, Ada!"
+        assert greet_tool.run(name="Ada", nickname="Addie") == "Hello, Addie (Ada)!"
+        assert greet_tool.to_structured_tool().invoke({"name": "Ada"}) == "Hello, Ada!"
+

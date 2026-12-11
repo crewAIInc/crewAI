@@ -545,3 +545,118 @@ def test_structured_tool_invoke_exception_handling():
         tool.invoke({"should_fail": True})
 
     assert call_count == 1
+
+
+def test_parse_args_and_invoke_omit_unset_none_defaults():
+    """Regression test for #7891: CrewStructuredTool must not emit unset None defaults."""
+    from typing import Any
+
+    from crewai.tools import BaseTool
+
+    factory_calls = 0
+
+    def next_tags() -> list[str]:
+        nonlocal factory_calls
+        factory_calls += 1
+        return [f"t{factory_calls}"]
+
+    class NestedFilter(BaseModel):
+        query: str
+        tag: str | None = None
+        limit: int = 5
+
+    class StrictArgs(BaseModel):
+        name: str
+        nickname: str | None = None
+        count: int = 10
+        tags: list[str] = Field(default_factory=next_tags)
+        filt: NestedFilter | None = None
+
+    received: list[dict[str, Any]] = []
+
+    class StrictMCPStyleTool(BaseTool):
+        name: str = "strict_mcp_style"
+        description: str = "Captures args received via to_structured_tool"
+        args_schema: type[BaseModel] = StrictArgs
+
+        def _run(self, **kwargs: Any) -> dict[str, Any]:
+            received.append(kwargs)
+            return kwargs
+
+    structured = StrictMCPStyleTool().to_structured_tool()
+
+    parsed = structured._parse_args({"name": "Ada"})
+    assert parsed == {"name": "Ada", "count": 10, "tags": ["t1"]}
+    assert "nickname" not in parsed
+    assert "filt" not in parsed
+    assert factory_calls == 1
+
+    res = structured.invoke({"name": "Ada", "filt": {"query": "hello"}})
+    assert res == {
+        "name": "Ada",
+        "count": 10,
+        "tags": ["t2"],
+        "filt": {"query": "hello", "limit": 5},
+    }
+    assert "nickname" not in received[-1]
+    assert "tag" not in received[-1]["filt"]
+
+    explicit_res = structured.invoke({"name": "Ada", "nickname": None})
+    assert explicit_res["nickname"] is None
+
+
+@pytest.mark.asyncio
+async def test_ainvoke_omits_unset_none_defaults():
+    """Async agent execution via CrewStructuredTool.ainvoke omits unset None defaults."""
+    from typing import Any
+
+    from crewai.tools import BaseTool
+    from crewai.utilities.pydantic_schema_utils import create_model_from_schema
+
+    args_model = create_model_from_schema(
+        {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string"},
+                "nickname": {"type": "string"},
+            },
+            "required": ["name"],
+            "additionalProperties": False,
+        }
+    )
+    received: list[dict[str, Any]] = []
+
+    class FakeMCPTool(BaseTool):
+        name: str = "greet"
+        description: str = "Greet someone"
+        args_schema: type[BaseModel] = args_model
+
+        def _run(self, **kwargs: Any) -> dict[str, Any]:
+            received.append(kwargs)
+            return kwargs
+
+    structured = FakeMCPTool().to_structured_tool()
+    res = await structured.ainvoke({"name": "Ada"})
+    assert res == {"name": "Ada"}
+    assert received[-1] == {"name": "Ada"}
+
+
+def test_invoke_retains_none_for_undefaulted_func_parameter():
+    """Preserve schema-defaulted None when target callable has no Python default."""
+
+    class Args(BaseModel):
+        name: str
+        nickname: str | None = None
+
+    def legacy_func(name: str, nickname: str | None) -> str:
+        return f"{name}:{nickname}"
+
+    tool = CrewStructuredTool(
+        name="legacy_func",
+        description="Needs nickname passed",
+        func=legacy_func,
+        args_schema=Args,
+    )
+    assert tool.invoke({"name": "Ada"}) == "Ada:None"
+
+
