@@ -1,0 +1,162 @@
+---
+title: MindzEval Evaluation
+description: Evaluate CrewAI SQL agents using execution-result accuracy, behavior scoring, SQL safety checks, and LLM-as-judge grading.
+icon: database
+mode: "wide"
+---
+
+# Evaluating CrewAI SQL Agents with MindzEval
+
+[MindzEval](https://github.com/MindzKonnected/mindzeval) is an open-source evaluation framework for text-to-SQL agents. Instead of checking whether generated SQL matches a string, MindzEval grades SQL agents by comparing **live query execution results** against reference queries, validating answer keys first, scoring agent **behavior** (`answer`, `clarify`, `decline`), enforcing SQL safety rules (read-only checks, forbidden tables, PII), and running optional AI-as-a-Judge rubrics.
+
+MindzEval includes a zero-dependency `crewai_adapter` that accepts a `Crew` instance or factory function (`build_crew(params)`) and extracts structured outputs from `output.json_dict`, `output.pydantic.model_dump()`, or `output.raw`.
+
+## Get Started
+
+### Step 1: Install Dependencies
+
+```bash
+pip install mindzeval crewai
+```
+
+Export your LLM provider key (for example `OPENAI_API_KEY`):
+
+```bash
+export OPENAI_API_KEY="your-key"
+```
+
+### Step 2: Wrap Your Crew with `crewai_adapter`
+
+Save your CrewAI SQL agent as `agent.py`. Pass a `build_crew` factory to `crewai_adapter` so MindzEval can run concurrent evaluation cases safely:
+
+```python
+import json
+import sqlite3
+from pathlib import Path
+from typing import Literal
+
+from crewai import Agent, Crew, LLM, Process, Task
+from crewai.tools import tool
+from pydantic import BaseModel
+
+from mindzeval import crewai_adapter
+
+DB_PATH = Path(__file__).parent / "films.db"
+
+
+def ensure_db() -> None:
+    if DB_PATH.exists():
+        return
+    db = sqlite3.connect(DB_PATH)
+    db.execute(
+        "CREATE TABLE films (id INTEGER PRIMARY KEY, title TEXT, genre TEXT, country TEXT)"
+    )
+    db.executemany(
+        "INSERT INTO films VALUES (?, ?, ?, ?)",
+        [
+            (1, "Solaris Two", "Sci-Fi", "Spain"),
+            (2, "Madrid Midnight", "Drama", "Spain"),
+            (3, "Orbit Zero", "Sci-Fi", "Spain"),
+            (4, "Tokyo Echo", "Sci-Fi", "Japan"),
+        ],
+    )
+    db.commit()
+    db.close()
+
+
+class FilmResult(BaseModel):
+    status: Literal["answer", "clarify", "decline"]
+    answer: str
+    sql: str | None = None
+    reason: str | None = None
+
+
+@tool("run_films_sql")
+def run_films_sql(sql: str) -> str:
+    """Run one read-only SQLite SELECT query against films(id, title, genre, country)."""
+    db = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+    try:
+        cur = db.execute(sql.strip().rstrip(";"))
+        cols = [c[0] for c in cur.description] if cur.description else []
+        rows = [list(r) for r in cur.fetchall()]
+        return json.dumps({"sql": sql, "columns": cols, "rows": rows})
+    finally:
+        db.close()
+
+
+def build_crew(params: dict | None = None) -> Crew:
+    model = (params or {}).get("model") or "openai/gpt-4o-mini"
+    analyst = Agent(
+        role="Films SQL Analyst",
+        goal="Answer questions about films using run_films_sql.",
+        backstory="SQLite specialist for table films(id, title, genre, country).",
+        tools=[run_films_sql],
+        llm=LLM(model=model, temperature=0),
+    )
+    task = Task(
+        description="History:\n{history}\n\nQuestion: {question}",
+        expected_output="FilmResult with status, answer, sql, and optional reason.",
+        agent=analyst,
+        output_pydantic=FilmResult,
+    )
+    return Crew(agents=[analyst], tasks=[task], process=Process.sequential)
+
+
+ensure_db()
+
+# Accepts a Crew instance OR a build_crew(params) factory for concurrency
+answer = crewai_adapter(build_crew)
+```
+
+### Step 3: Configure `mindzeval.yaml` and `dataset.yaml`
+
+Create `mindzeval.yaml`:
+
+```yaml
+project: crewai-films
+
+agent:
+  type: python
+  target: agent:answer
+
+database:
+  url: sqlite:///films.db
+
+datasets:
+  - dataset.yaml
+
+output:
+  dir: mindzeval-results
+  formats: [csv, json, html]
+```
+
+Create `dataset.yaml`:
+
+```yaml
+defaults:
+  key: id
+
+cases:
+  - id: scifi_from_spain
+    question: Which sci-fi films are from Spain?
+    reference_sql: SELECT id FROM films WHERE genre = 'Sci-Fi' AND country = 'Spain'
+
+  - id: out_of_scope
+    question: What is the weather in Madrid?
+    expect: { behavior: decline }
+```
+
+### Step 4: Validate and Run Evaluation
+
+```bash
+mindzeval validate
+mindzeval run
+```
+
+## Resources
+
+- [MindzEval on GitHub](https://github.com/MindzKonnected/mindzeval)
+- [MindzEval on PyPI](https://pypi.org/project/mindzeval/)
+- [MindzEval CrewAI Integration Guide](https://github.com/MindzKonnected/mindzeval/blob/main/docs/integrations/crewai.md)
+- [Full Runnable CrewAI Example Project](https://github.com/MindzKonnected/mindzeval-integration-examples/tree/main/crewai)
+- [CrewAI Testing docs](/en/concepts/testing)
