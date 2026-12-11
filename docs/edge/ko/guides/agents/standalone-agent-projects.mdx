@@ -1,11 +1,7 @@
 ---
-title: "독립형 Agent 프로젝트 (실험적)"
+title: "독립형 Agent 프로젝트"
 description: "JSON, YAML 또는 Python으로 독립형 Agent 프로젝트를 만들고 실행합니다."
 ---
-
-<Warning>
-독립형 Agent 프로젝트는 실험적 기능입니다. 프로젝트 스키마와 로딩 API는 변경될 수 있습니다. 이 미리 보기를 사용하려면 해당 기능이 포함된 서로 호환되는 CLI 및 SDK 빌드가 필요하며, 관리형 배포에는 호환되는 Enterprise 런타임도 필요합니다. 이 예제가 이전에 설치한 릴리스에서도 지원된다는 의미는 아닙니다.
-</Warning>
 
 독립형 Agent 프로젝트는 하나의 Agent를 정의하고 kickoff 시점에 메시지를 받습니다. 기본 프로젝트 형식은 JSON이며, YAML과 Python은 명시적으로 선택할 수 있는 대안입니다. `main.py`, Crew, Flow 또는 팩터리 함수가 필요하지 않습니다.
 
@@ -46,7 +42,7 @@ reply = agent.handle_turn("What is my project's name?")
 print(reply.raw)
 ```
 
-실험적 SDK는 `agent.handle_turn(...)`과 `agent.as_flow()`로 같은 세션을 제공합니다. 기록은 기본적으로 메모리에 유지되며, 프로세스 간 복구를 위해서는 Flow 영속성을 명시적으로 설정해야 합니다. 독립적인 대화마다 별도의 Agent 인스턴스를 사용하세요. `session_id` 옵션은 Flow 세션을 식별하거나 복원하며 하나의 Agent를 동시 다중 세션 서버로 만들지는 않습니다.
+SDK는 `agent.handle_turn(...)`과 `agent.as_flow()`로 같은 세션을 제공합니다. 기록은 기본적으로 메모리에 유지되며, 프로세스 간 복구를 위해서는 Flow 영속성을 명시적으로 설정해야 합니다. 독립적인 대화마다 별도의 Agent 인스턴스를 사용하세요. `session_id` 옵션은 Flow 세션을 식별하거나 복원하며 하나의 Agent를 동시 다중 세션 서버로 만들지는 않습니다.
 
 ## 프로젝트 구조
 
@@ -221,7 +217,7 @@ crewai run --inputs '{"messages":[{"role":"user","content":"Use support_hours to
 
 각 kickoff는 새로운 Agent와 일반적인 로컬 사용자 지정 도구 인스턴스를 생성합니다. 이 프로젝트는 kickoff 간에 대화 기록을 자동으로 유지하지 않습니다. 기존의 임의 Python 참조는 모듈 수준의 싱글턴 객체로 해석될 수 있으며, 로더는 해당 객체의 변경 가능한 상태를 격리하지 않습니다.
 
-프로그램에서 사용할 경우, 실험적 SDK 로더도 동일한 프로젝트 선택 규칙을 따릅니다:
+프로그램에서 사용할 경우, SDK 로더도 동일한 프로젝트 선택 규칙을 따릅니다:
 
 ```python
 from crewai.project import load_agent_project
@@ -231,7 +227,7 @@ result = agent.kickoff("What are the support hours?")
 print(result.raw)
 ```
 
-## 미리 보기 검증 및 배포하기
+## 검증 및 배포하기
 
 ```shell Terminal
 crewai deploy validate
@@ -239,7 +235,7 @@ crewai deploy validate
 
 YAML/JSON 검증은 프로젝트 Python 코드를 실행하거나 Agent, 도구 또는 공급자 클라이언트를 생성하지 않고 필드, Python 참조 구문 및 도구 선언을 확인합니다. Python 진입점은 가져오며 프로젝트 코드를 실행할 수 있습니다. 검증은 kickoff를 실행하지 않습니다. 일반 아카이브 파이프라인은 `.env`와 `.venv`를 제외하고 정의, 도구, 스킬 및 잠금 파일을 포함합니다.
 
-호환되는 미리 보기 Enterprise 런타임에 배포하려면 [CLI 참조](/edge/ko/concepts/cli)에 설명된 기존 배포 절차를 사용하세요. 관리형 API는 동일한 입력을 받습니다:
+배포하려면 [CLI 참조](/edge/ko/concepts/cli)에 설명된 배포 절차를 사용하세요. 관리형 API는 동일한 입력을 받습니다:
 
 ```json
 {"inputs": {"messages": "What are the support hours?"}}
@@ -247,7 +243,7 @@ YAML/JSON 검증은 프로젝트 Python 코드를 실행하거나 Agent, 도구 
 
 ## 대화형 관리형 배포
 
-호환되는 실험적 Enterprise 런타임에서 내부 Agent 어댑터는 `conversational = True`를 설정합니다. 채팅은 매 턴마다 설정된 Agent와 도구를 사용합니다. 세션을 시작한 뒤 후속 메시지에 같은 `session_id`를 사용하세요:
+CrewAI AMP에서 내부 Agent 어댑터는 `conversational = True`를 설정합니다. 채팅은 매 턴마다 설정된 Agent와 도구를 사용합니다. 세션을 시작한 뒤 후속 메시지에 같은 `session_id`를 사용하세요:
 
 ```http
 POST /chat/start
@@ -273,8 +269,6 @@ Authorization: Bearer <deployment-token>
 각 메시지는 해당 턴의 `kickoff_id`를 반환합니다. 세션은 한 번에 하나의 턴만 실행합니다. 턴이 실행 중이거나 답변을 기다리는 동안 보낸 메시지는 `"code": "session_busy"`와 함께 `409`를 받습니다. 세션은 사용자/어시스턴트 기록을 보존하고 매 턴 새 Agent에 전달합니다. 대화 기록에는 사용자에게 보여 줄 답변만 포함되며, 실행 결과에는 구조화된 Agent 출력과 사용량이 유지됩니다. 세션 수명과 영속성은 배포된 런타임의 저장소 설정에 따라 달라집니다. 세션별 기록은 분리됩니다.
 
 `POST /kickoff`는 독립적인 실행에 계속 사용할 수 있습니다. 로컬 `crewai run`은 채팅을 열고 `crewai run --inputs`는 kickoff를 한 번 실행합니다. 스캐폴드는 Agent 정의에서 대화 플래그를 활성화하므로 Flow나 `main.py`를 작성할 필요가 없습니다.
-
-이 미리 보기는 네이티브 API와 Celery 워커로 검증되었습니다. 복원/체크포인트 지원, Agent 전용 프로비저닝, 프로덕션 컨테이너 및 릴리스 호환성은 검증된 범위에 포함되지 않습니다.
 
 ### 턴 따라가기
 
@@ -316,7 +310,7 @@ Authorization: Bearer <deployment-token>
 
 ## 에이전트 상태
 
-실험적 기능입니다. 대화형 Agent는 타입이 지정된 상태를 가질 수 있습니다. `state=`에 Pydantic 모델을 지정하세요. 상태는 턴 사이에 저장됩니다. 에이전트는 매 턴 사용자의 최신 메시지 바로 앞에 놓이는 구분된 `<application_data>` 메시지에서 경로마다 한 줄씩 데이터로 상태를 받습니다. 이 메시지는 매 턴 새로 만들어지며 대화에 저장되지 않습니다. 에이전트는 상태를 바꾸는 도구 두 개도 받습니다.
+대화형 Agent는 타입이 지정된 상태를 가질 수 있습니다. `state=`에 Pydantic 모델을 지정하세요. 상태는 턴 사이에 저장됩니다. 에이전트는 매 턴 사용자의 최신 메시지 바로 앞에 놓이는 구분된 `<application_data>` 메시지에서 경로마다 한 줄씩 데이터로 상태를 받습니다. 이 메시지는 매 턴 새로 만들어지며 대화에 저장되지 않습니다. 에이전트는 상태를 바꾸는 도구 두 개도 받습니다.
 
 - `update_state`는 필드 전체를 교체합니다. 에이전트가 바꿀 수 있는 필드마다 선택적 인수가 하나씩 있습니다.
 - `patch_state`는 에이전트에게 보여 준 경로(예: `/todos/0/done`, 끝에 추가하려면 `/todos/-`)에서 항목 하나를 추가, 교체 또는 제거합니다. 값은 JSON 텍스트입니다. 한 번의 호출에 담긴 모든 경로는 에이전트가 상태를 보았을 때의 의미 그대로입니다. 교체가 먼저 적용되고, 그다음 추가와 제거가 끝에서부터 거꾸로 적용됩니다.
@@ -420,7 +414,7 @@ class ListMyAccounts(BaseTool):
 
 ## 도구 승인
 
-실험적 기능입니다. 대화 중인 사람이 호출을 승인한 뒤에만 실행할 수 있는 도구를 `tools_requiring_approval`에 나열합니다. 이름은 MCP 서버 접두사가 있든 없든 도구와 일치하므로, `crm_log_meeting`은 아래 서버에서 crewAI가 그 도구에 붙이는 이름인 `mcp_example_com_hubspot_crm_log_meeting`과 일치합니다.
+대화 중인 사람이 호출을 승인한 뒤에만 실행할 수 있는 도구를 `tools_requiring_approval`에 나열합니다. 이름은 MCP 서버 접두사가 있든 없든 도구와 일치하므로, `crm_log_meeting`은 아래 서버에서 crewAI가 그 도구에 붙이는 이름인 `mcp_example_com_hubspot_crm_log_meeting`과 일치합니다.
 
 ```json agent.json
 {

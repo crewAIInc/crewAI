@@ -4,6 +4,57 @@ description: "Atualizações de produto, melhorias e correções do CrewAI"
 icon: "clock"
 mode: "wide"
 ---
+<Update label="08 dez 2026">
+  ## v1.15.51
+
+  [Ver release no GitHub](https://github.com/crewAIInc/crewAI/releases/tag/1.15.51)
+
+  ## O que Mudou
+
+  ### Recursos
+  - Adicionar histórico de estado em sqlite somente leitura com paginação.
+
+  ### Correções de Bugs
+  - Corrigir uso de janelas de catálogo qualificadas por provedor para provedores compatíveis com OpenAI.
+  - Corrigir separação de resultados do arxiv com a regra.
+  - Corrigir tratamento de arquivos de token de avaliação não-UTF-8 como sem avaliação pendente.
+  - Corrigir tratamento de arquivos de dados de usuário não-UTF-8 como corrompidos, não fatais.
+  - Corrigir separação da string de consulta do Serply com um ponto de interrogação.
+  - Corrigir Linkup, Scrapfly e ferramentas de Automação Invoke para aceitar opções BaseTool.
+
+  ## Contribuidores
+
+  @AustinCLieu, @Jiaming07, @Kiko0301, @Raghucharan16, @Vidit-Ostwal, @cyb3r-vishal, @joaomdmoura, @lorenzejay
+
+</Update>
+
+<Update label="04 dez 2026">
+  ## v1.15.50
+
+  [Ver release no GitHub](https://github.com/crewAIInc/crewAI/releases/tag/1.15.50)
+
+  ## O que Mudou
+
+  ### Funcionalidades
+  - Adicionar substituto de aprovação para especificar o motivo da chamada retomada
+
+  ### Correções de Bugs
+  - Corrigir a preservação de esquemas de qualquer valor em strict anyof/oneof
+  - Corrigir a preservação de prefixos de ID arxiv legados em downloads
+  - Exigir versão do transformers >=5.17.0 devido a aviso de segurança
+
+  ### Desempenho
+  - Otimizar a salvaguarda do estado do agente gerenciado para ocorrer uma vez por turno
+
+  ### Documentação
+  - Atualizar snapshot e changelog para v1.15.49
+
+  ## Contribuidores
+
+  @Kiko0301, @iris-clawd, @joaomdmoura, @sallyw02
+
+</Update>
+
 <Update label="03 dez 2026">
   ## v1.15.49
 

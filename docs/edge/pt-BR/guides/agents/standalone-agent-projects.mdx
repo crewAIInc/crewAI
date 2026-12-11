@@ -1,11 +1,7 @@
 ---
-title: "Projetos de Agent independentes (experimental)"
+title: "Projetos de Agent independentes"
 description: "Crie e execute um projeto de Agent independente usando JSON, YAML ou Python."
 ---
-
-<Warning>
-Os projetos de Agent independentes são experimentais. O esquema do projeto e a API de carregamento podem mudar. Esta prévia exige builds compatíveis da CLI e do SDK que incluam o recurso; implantações gerenciadas também exigem um runtime Enterprise compatível. Os exemplos não indicam que o recurso é compatível com uma versão anterior já instalada.
-</Warning>
 
 Um projeto de Agent independente define um único Agent e recebe suas mensagens no momento do kickoff. JSON é o formato padrão dos projetos criados. YAML e Python são alternativas que podem ser escolhidas explicitamente. Você não precisa de `main.py`, Crew, Flow ou função de fábrica.
 
@@ -46,7 +42,7 @@ reply = agent.handle_turn("What is my project's name?")
 print(reply.raw)
 ```
 
-O SDK experimental expõe a mesma sessão por `agent.handle_turn(...)` e `agent.as_flow()`. O histórico fica em memória por padrão; configure explicitamente a persistência do Flow para recuperação entre processos. Use uma instância separada de Agent para cada conversa independente. A opção `session_id` identifica/restaura uma sessão de Flow; ela não transforma um Agent em um servidor concorrente de várias sessões.
+O SDK expõe a mesma sessão por `agent.handle_turn(...)` e `agent.as_flow()`. O histórico fica em memória por padrão; configure explicitamente a persistência do Flow para recuperação entre processos. Use uma instância separada de Agent para cada conversa independente. A opção `session_id` identifica/restaura uma sessão de Flow; ela não transforma um Agent em um servidor concorrente de várias sessões.
 
 ## Estrutura do projeto
 
@@ -221,7 +217,7 @@ crewai run --inputs '{"messages":[{"role":"user","content":"Use support_hours to
 
 Cada kickoff cria um novo Agent e novas instâncias comuns de ferramentas locais personalizadas. Esses projetos não retêm automaticamente o histórico da conversa entre kickoffs. Referências Python arbitrárias existentes podem resolver objetos singleton no nível do módulo; o estado mutável desses objetos não é isolado pelo carregador.
 
-Para uso programático, o carregador experimental do SDK segue as mesmas regras de seleção de projeto:
+Para uso programático, o carregador do SDK segue as mesmas regras de seleção de projeto:
 
 ```python
 from crewai.project import load_agent_project
@@ -231,7 +227,7 @@ result = agent.kickoff("What are the support hours?")
 print(result.raw)
 ```
 
-## Validar e implantar a prévia
+## Validar e implantar
 
 ```shell Terminal
 crewai deploy validate
@@ -239,7 +235,7 @@ crewai deploy validate
 
 A validação de YAML/JSON verifica campos, sintaxe de referências Python e declarações de ferramentas sem executar Python do projeto nem construir Agents, ferramentas ou clientes de provedores. Os pontos de entrada Python são importados e podem executar código do projeto. A validação não executa um kickoff. O pipeline normal de arquivos inclui a definição, ferramentas, skills e arquivo de lock, excluindo `.env` e `.venv`.
 
-Para uma implantação com um runtime Enterprise compatível com a prévia, use o fluxo de implantação existente descrito na [referência da CLI](/edge/pt-BR/concepts/cli). A API gerenciada aceita a mesma entrada:
+Para implantar, use o fluxo de implantação descrito na [referência da CLI](/edge/pt-BR/concepts/cli). A API gerenciada aceita a mesma entrada:
 
 ```json
 {"inputs": {"messages": "What are the support hours?"}}
@@ -247,7 +243,7 @@ Para uma implantação com um runtime Enterprise compatível com a prévia, use 
 
 ## Implantações gerenciadas conversacionais
 
-Com o runtime Enterprise experimental compatível, o adaptador interno de Agent define `conversational = True`. O chat usa o Agent configurado e suas ferramentas a cada turno. Inicie uma sessão e reutilize seu `session_id` nas próximas mensagens:
+No CrewAI AMP, o adaptador interno de Agent define `conversational = True`. O chat usa o Agent configurado e suas ferramentas a cada turno. Inicie uma sessão e reutilize seu `session_id` nas próximas mensagens:
 
 ```http
 POST /chat/start
@@ -273,8 +269,6 @@ Authorization: Bearer <deployment-token>
 Cada mensagem retorna o `kickoff_id` do seu turno. Uma sessão executa um turno por vez: enquanto um turno roda ou aguarda uma resposta, outra mensagem recebe `409` com `"code": "session_busy"`. A sessão preserva o histórico de usuário/assistente e o passa para um novo Agent a cada turno. A transcrição contém a resposta pública, enquanto os resultados da execução preservam a saída estruturada do Agent e o uso. A duração e a persistência da sessão dependem da configuração de armazenamento do runtime implantado. Sessões distintas têm históricos separados.
 
 `POST /kickoff` continua disponível para execuções independentes. Localmente, `crewai run` abre o chat, enquanto `crewai run --inputs` continua sendo um único kickoff. O scaffold ativa o flag conversacional na definição do Agent; não é necessário escrever um Flow ou `main.py`.
-
-Esta prévia foi exercitada com uma API nativa e um worker Celery. Suporte a restauração/checkpoints, provisionamento nativo de Agent e compatibilidade com contêineres e versões de produção permanecem fora do escopo verificado.
 
 ### Acompanhar um turno
 
@@ -316,7 +310,7 @@ Isso para o turno em andamento. O stream dele termina com `turn_failed` e `data.
 
 ## Estado do agente
 
-Experimental. Um Agent conversacional pode manter um estado tipado: passe um modelo Pydantic em `state=`. O estado é salvo entre os turnos. A cada turno o agente o recebe como dados, uma linha por caminho, em uma mensagem delimitada `<application_data>` colocada logo antes da mensagem mais recente do usuário; essa mensagem é refeita a cada turno e nunca é salva na conversa. O agente também recebe duas ferramentas para alterar o estado:
+Um Agent conversacional pode manter um estado tipado: passe um modelo Pydantic em `state=`. O estado é salvo entre os turnos. A cada turno o agente o recebe como dados, uma linha por caminho, em uma mensagem delimitada `<application_data>` colocada logo antes da mensagem mais recente do usuário; essa mensagem é refeita a cada turno e nunca é salva na conversa. O agente também recebe duas ferramentas para alterar o estado:
 
 - `update_state` substitui campos inteiros. Tem um argumento opcional por campo que o agente pode alterar.
 - `patch_state` adiciona, substitui ou remove itens individuais em um caminho que foi mostrado ao agente, como `/todos/0/done`, ou `/todos/-` para acrescentar ao fim. Os valores são texto JSON. Cada caminho em uma chamada significa o que significava quando o agente viu o estado: as substituições são aplicadas primeiro e depois as adições e remoções, do fim para o começo.
@@ -420,7 +414,7 @@ Passe `state` como um JSON Schema. As três listas usam os mesmos nomes de campo
 
 ## Aprovação de ferramentas
 
-Experimental. Liste em `tools_requiring_approval` as ferramentas que só podem rodar depois que a pessoa na conversa aprova a chamada. Um nome corresponde a uma ferramenta com ou sem o prefixo do seu servidor MCP, então `crm_log_meeting` corresponde a `mcp_example_com_hubspot_crm_log_meeting`, o nome que o crewAI dá a essa ferramenta do servidor abaixo.
+Liste em `tools_requiring_approval` as ferramentas que só podem rodar depois que a pessoa na conversa aprova a chamada. Um nome corresponde a uma ferramenta com ou sem o prefixo do seu servidor MCP, então `crm_log_meeting` corresponde a `mcp_example_com_hubspot_crm_log_meeting`, o nome que o crewAI dá a essa ferramenta do servidor abaixo.
 
 ```json agent.json
 {
