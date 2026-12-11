@@ -459,6 +459,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
     __hash__ = object.__hash__
 
     _flow_definition: ClassVar[FlowDefinition | None] = None
+    _flow_definition_lock: ClassVar[threading.RLock] = threading.RLock()
 
     entity_type: Literal["flow"] = "flow"
 
@@ -545,8 +546,11 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         """Return the static Flow Definition built from this Flow class."""
         flow_definition = cls.__dict__.get("_flow_definition")
         if flow_definition is None:
-            flow_definition = build_flow_definition(cls)
-            cls._flow_definition = flow_definition
+            with cls._flow_definition_lock:
+                flow_definition = cls.__dict__.get("_flow_definition")
+                if flow_definition is None:
+                    flow_definition = build_flow_definition(cls)
+                    cls._flow_definition = flow_definition
         return flow_definition
 
     @classmethod
