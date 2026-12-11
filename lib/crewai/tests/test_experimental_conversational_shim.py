@@ -1,7 +1,11 @@
 """The former experimental conversational imports remain compatible."""
 
 from importlib import import_module
+import os
 from pydoc import locate
+import subprocess
+import sys
+import textwrap
 
 from crewai.flow import (
     AgentMessage,
@@ -59,3 +63,38 @@ def test_legacy_declarative_references_still_resolve() -> None:
         locate("crewai.experimental.conversational.ConversationState")
         is ConversationState
     )
+
+
+def test_conversational_agent_runs_without_experimental_modules() -> None:
+    # A fresh interpreter: other tests in this process import the shims.
+    script = textwrap.dedent(
+        """
+        import sys
+
+        from crewai import Agent
+
+        agent = Agent(
+            role="Assistant",
+            goal="Help.",
+            backstory="Helpful.",
+            llm="openai/gpt-4o-mini",
+            conversational=True,
+        )
+        agent.as_flow()
+        print(sorted(m for m in sys.modules if m.startswith("crewai.experimental")))
+        """
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={
+            **os.environ,
+            "OPENAI_API_KEY": "sk-test",
+            "CREWAI_DISABLE_TELEMETRY": "true",
+            "CREWAI_TRACING_ENABLED": "false",
+        },
+    )
+
+    assert result.stdout.strip().splitlines()[-1] == "[]"
