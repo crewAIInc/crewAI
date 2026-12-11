@@ -2421,9 +2421,9 @@ class Agent(BaseAgent):
     def _save_kickoff_to_memory(
         self, messages: str | list[LLMMessage], output_text: str
     ) -> None:
-        """Save kickoff result to memory. No-op if agent has no memory."""
+        """Save kickoff result to memory. No-op without memory or if it is read-only."""
         agent_memory = getattr(self, "memory", None)
-        if agent_memory is None:
+        if agent_memory is None or agent_memory.read_only:
             return
         try:
             if isinstance(messages, str):
