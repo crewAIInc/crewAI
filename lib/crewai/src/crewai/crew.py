@@ -2331,14 +2331,23 @@ class Crew(FlowTrackable, BaseModel):
         total_usage_metrics = UsageMetrics()
 
         for agent in self.agents:
+            agent_usage: UsageMetrics | None = None
             if isinstance(agent.llm, BaseLLM):
-                llm_usage = agent.llm.get_token_usage_summary()
+                agent_usage = agent.llm.get_token_usage_summary()
+                total_usage_metrics.add_usage_metrics(agent_usage)
+            elif hasattr(agent, "_token_process"):
+                agent_usage = agent._token_process.get_summary()
+                total_usage_metrics.add_usage_metrics(agent_usage)
 
-                total_usage_metrics.add_usage_metrics(llm_usage)
-            else:
-                if hasattr(agent, "_token_process"):
-                    token_sum = agent._token_process.get_summary()
-                    total_usage_metrics.add_usage_metrics(token_sum)
+            if self._swarm_guard_instance is not None and agent_usage is not None:
+                model_name = getattr(agent.llm, "model", None) or "unknown"
+                rec_id = f"agent:{agent.role}:{agent_usage.total_tokens}:{agent_usage.successful_requests}"
+                self._swarm_guard_instance.record_usage(
+                    record_id=rec_id,
+                    model=str(model_name),
+                    usage=agent_usage,
+                    agent_id=agent.role,
+                )
 
         if self.manager_agent and hasattr(self.manager_agent, "_token_process"):
             token_sum = self.manager_agent._token_process.get_summary()

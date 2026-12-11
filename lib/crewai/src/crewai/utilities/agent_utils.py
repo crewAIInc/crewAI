@@ -1280,6 +1280,17 @@ def track_delegation_if_needed(
     if sanitize_tool_name(tool_name) in DELEGATION_TOOL_NAMES and task is not None:
         coworker = tool_args.get("coworker")
         task.increment_delegations(coworker)
+        agent_obj = getattr(task, "agent", None)
+        crew_obj = getattr(agent_obj, "crew", None) if agent_obj is not None else None
+        guard_session = getattr(crew_obj, "swarm_guard_session", None) if crew_obj is not None else None
+        if guard_session is not None and coworker:
+            guard_session.record_handoff(
+                sending_agent_id=str(getattr(agent_obj, "role", "unknown")),
+                receiving_agent_id=str(coworker),
+                parent_task_id=str(getattr(task, "id", "")),
+                crew_id=str(getattr(crew_obj, "id", "")),
+                metadata={"tool_name": sanitize_tool_name(tool_name)},
+            )
 
 
 def generate_tool_call_id() -> str:
