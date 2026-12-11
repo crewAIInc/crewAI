@@ -13,8 +13,6 @@ dependencies = [
     # Core Dependencies
     "pydantic>=2.11.9,<2.13",
     "openai>=2.30.0,<3",
-    # Text Processing
-    "regex~=2026.1.15",
     # Telemetry and Monitoring
     "opentelemetry-api>=1.45.2,<2",
     "opentelemetry-sdk>=1.45.2,<2",
@@ -25,7 +23,6 @@ dependencies = [
     # Authentication and Security
     "python-dotenv>=1.2.2,<2",
     "pyjwt>=2.15.0,<3",
-    "oauthlib>=4.0.0,<5",
     # Configuration and Utils
     "click>=8.1.7,<9",
     "appdirs~=1.4.4",
