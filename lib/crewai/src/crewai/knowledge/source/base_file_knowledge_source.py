@@ -43,6 +43,7 @@ class BaseFileKnowledgeSource(BaseKnowledgeSource, ABC):
 
     def model_post_init(self, _: Any) -> None:
         """Post-initialization method to load content."""
+        self._validate_chunk_settings()
         self.safe_file_paths = self._process_file_paths()
         self.validate_content()
         self.content = self.load_content()
