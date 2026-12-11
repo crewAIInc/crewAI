@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import json
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -60,18 +61,19 @@ try:
 
                 def _run(self, **kwargs: Any) -> Any:
                     result = func(kwargs)
-                    if len(result.content) == 1:
-                        first_content = result.content[0]
-                        if isinstance(first_content, TextContent):
-                            return first_content.text
-                        return str(first_content)
-                    return str(
-                        [
+                    if result.content:
+                        return "\n".join(
                             content.text
-                            for content in result.content
                             if isinstance(content, TextContent)
-                        ]
-                    )
+                            else f"[{getattr(content, 'type', 'content')}]"
+                            for content in result.content
+                        )
+                    structured = getattr(result, "structuredContent", None)
+                    if structured is not None:
+                        return json.dumps(
+                            structured, ensure_ascii=False, default=str
+                        )
+                    return ""
 
                 def _generate_description(self) -> None:
                     schema = self.args_schema.model_json_schema()
