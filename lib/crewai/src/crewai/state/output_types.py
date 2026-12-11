@@ -14,22 +14,46 @@ from typing import Any
 from pydantic import BaseModel
 
 
-# Which marker each kind of method output gets. "-" means none is written.
+# What ``with_output_types`` writes for each kind of method output, and how a
+# restore rebuilds it. "-" means no marker.
 #
-#   Output                                   Marker (kind)  Rebuilt on restore with
-#   ---------------------------------------  -------------  --------------------------------
-#   str, int, float, bool, None              -              not needed, JSON keeps it
-#   list / dict of those                     -              not needed, JSON keeps it
-#   Pydantic BaseModel                       pydantic       Cls.model_validate(v)
-#   dataclass                                dataclass      TypeAdapter(Cls).validate_python(v)
-#   Enum                                     enum           Cls(v)
-#   HumanFeedbackResult as the output        dataclass      same as any dataclass
-#   entry with a ``human_feedback`` key      - (on that     always HumanFeedbackResult, its
-#                                            key)           class is fixed; ``output`` is
-#                                                           marked by its own type
-#   list[Quote], dict[str, Quote]            -              left as list / dict of dicts
-#   tuple, set, datetime, bytes, clients     -              left as restored
-#   class defined inside a function          -              cannot be found again by name
+# Output (as an entry {"method": "m", "output": X})
+#   marker kind      -> what with_output_types returns for the entry
+#   rebuilt on restore with
+#
+# str, int, float, bool, None / list or dict of those
+#   -                -> the entry as is
+#   not needed, JSON keeps it
+# Pydantic BaseModel
+#   pydantic         -> {"method": "m", "output": X, "output_type": {pydantic}}
+#   Cls.model_validate(v)
+# dataclass
+#   dataclass        -> {"method": "m", "output": X, "output_type": {dataclass}}
+#   TypeAdapter(Cls).validate_python(v)
+# Enum
+#   enum             -> {"method": "m", "output": X, "output_type": {enum}}
+#   Cls(v)
+# HumanFeedbackResult as the output
+#   dataclass        -> same as any dataclass
+#   TypeAdapter(HumanFeedbackResult).validate_python(v)
+# entry with a "human_feedback" key
+#   - on that key    -> the entry gets a marker only if its "output" needs one
+#   "human_feedback" is always HumanFeedbackResult, so its class is fixed
+# list[Quote], dict[str, Quote]
+#   -                -> the entry as is
+#   left as a list or dict of dicts
+# tuple, set, datetime, bytes, clients, generators
+#   -                -> the entry as is
+#   left as restored
+# class defined inside a function
+#   -                -> the entry as is (it cannot be found again by name)
+#   left as restored
+# bare value that is a model, dataclass or enum (not a {"method", "output"} entry)
+#   as above         -> {"method": "", "output": value, "output_type": {...}}
+#   as above, after restore wraps it the same way
+# bare value of any other kind
+#   -                -> the value as is
+#   restore wraps it as {"method": "", "output": value}
 #
 # The marker is a sibling of ``output`` on the entry, never part of the value.
 OUTPUT_TYPE_KEY = "output_type"
