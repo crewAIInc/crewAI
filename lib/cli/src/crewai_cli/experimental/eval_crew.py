@@ -598,7 +598,7 @@ def project_eval_config(*, note: Callable[[str], None] = _note) -> str | None:
         if not path.is_file():
             return None
         text = path.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
 
     if len(text.encode("utf-8")) > MAX_EVAL_CONFIG_BYTES:
