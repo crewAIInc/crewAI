@@ -195,6 +195,29 @@ def test_handle_partial_json_with_valid_partial() -> None:
     assert output.age == 35
 
 
+def test_handle_partial_json_ignores_trailing_json_object() -> None:
+    """A second JSON object after the answer must not swallow the first."""
+    result = 'Answer: {"name": "Charlie", "age": 35} Example: {"name": "x"}'
+    output = handle_partial_json(result, SimpleModel, False, None)
+    assert isinstance(output, SimpleModel)
+    assert output.name == "Charlie"
+    assert output.age == 35
+
+
+def test_handle_partial_json_ignores_trailing_brace_in_prose() -> None:
+    result = '{"name": "Charlie", "age": 35} (see the } above)'
+    output = handle_partial_json(result, SimpleModel, False, None)
+    assert isinstance(output, SimpleModel)
+    assert output.name == "Charlie"
+
+
+def test_handle_partial_json_brace_inside_string_with_trailing_object() -> None:
+    result = 'x {"name": "a } b", "age": 35} y {"other": 1}'
+    output = handle_partial_json(result, SimpleModel, False, None)
+    assert isinstance(output, SimpleModel)
+    assert output.name == "a } b"
+
+
 def test_handle_partial_json_with_invalid_partial(mock_agent: Mock) -> None:
     result = "No valid JSON here"
     with patch("crewai.utilities.converter.convert_with_instructions") as mock_convert:
