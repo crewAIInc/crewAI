@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 import contextvars
+import math
 import random
 import time
 from typing import Any, Final, TypeVar, cast
@@ -206,20 +207,33 @@ async def arun_with_rate_limit_retry(
 
 
 def _retry_after_seconds(error: BaseException) -> float | None:
-    """Read a numeric ``Retry-After`` hint from common SDK response shapes."""
+    """Read a numeric ``Retry-After`` hint from common SDK response shapes.
+
+    Headers may sit on the error or on its ``response``, and SDK header
+    containers (``httpx.Headers``, ``requests``' ``CaseInsensitiveDict``)
+    are mappings rather than plain dicts, with no guaranteed casing.
+    """
     for candidate in _ThrottlingErrorClassifier.iter_error_chain(error):
-        headers = getattr(candidate, "headers", None)
         response = getattr(candidate, "response", None)
-        if headers is None and isinstance(response, dict):
+        header_sources: list[Any] = [getattr(candidate, "headers", None)]
+        if isinstance(response, dict):
             metadata = response.get("ResponseMetadata") or {}
-            headers = metadata.get("HTTPHeaders") or response.get("headers")
-        if not isinstance(headers, dict):
-            continue
-        retry_after = headers.get("retry-after") or headers.get("Retry-After")
-        if retry_after is None:
-            continue
-        try:
-            return max(0.0, float(retry_after))
-        except (TypeError, ValueError):
-            continue
+            if isinstance(metadata, Mapping):
+                header_sources.append(metadata.get("HTTPHeaders"))
+            header_sources.append(response.get("headers"))
+        else:
+            header_sources.append(getattr(response, "headers", None))
+
+        for headers in header_sources:
+            if not isinstance(headers, Mapping):
+                continue
+            for name, retry_after in headers.items():
+                if not isinstance(name, str) or name.lower() != "retry-after":
+                    continue
+                try:
+                    seconds = float(retry_after)
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(seconds):
+                    return max(0.0, seconds)
     return None
