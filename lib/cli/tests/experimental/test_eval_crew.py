@@ -1204,6 +1204,14 @@ def test_an_oversized_config_is_said_once_and_through_the_callers_note(
     assert [n for n in notes if "larger than" in n] == [notes[0]]
 
 
+def test_a_config_that_is_not_utf8_is_treated_as_absent(project):
+    """A ``eval.jsonc`` in another encoding is "could not read", not a crash."""
+    directory, _ = project
+    (directory / "eval.jsonc").write_bytes(b'{"criterion": "caf\xe9"}\n')
+
+    assert eval_module.project_eval_config() is None
+
+
 def test_the_fallback_grades_only_a_run_recorded_after_it_began(
     project, monkeypatch, capsys
 ):
