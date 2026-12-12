@@ -60,7 +60,9 @@ def guess_kind(content: str) -> ArtifactKind:
     return "markdown"
 
 
-_OUTER_FENCE = re.compile(r"\s*```([\w+-]*)[^\n]*\n(.*?)\n?```\s*", re.DOTALL)
+_OUTER_FENCE = re.compile(
+    r"\s*(`{3,}|~{3,})([\w+-]*)[^\n]*\n(.*?)\n?\1(?:`+|~+)?\s*", re.DOTALL
+)
 
 _FENCE_KINDS: dict[str, ArtifactKind] = {
     "html": "html",
@@ -80,9 +82,14 @@ def unwrap_fence(content: str) -> tuple[str, str | None]:
     Content that only contains code blocks, like a markdown doc, is unchanged.
     """
     match = _OUTER_FENCE.fullmatch(content)
-    if match is None or "```" in match.group(2):
+    if match is None:
         return content, None
-    return match.group(2), match.group(1).lower() or None
+    fence, language, body = match.groups()
+    # A fence cannot wrap a body that itself contains the same fence; a
+    # longer fence (or ~~~) exists precisely so the body may contain ```.
+    if fence in body:
+        return content, None
+    return body, language.lower() or None
 
 
 def resolve_artifact(
