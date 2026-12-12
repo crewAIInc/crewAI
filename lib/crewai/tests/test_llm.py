@@ -243,30 +243,33 @@ def test_validate_call_params_supported():
     class DummyResponse(BaseModel):
         a: int
 
-    # Patch supports_response_schema to simulate a supported model.
-    with patch("crewai.llm.supports_response_schema", return_value=True):
-        llm = LLM(
-            model="openrouter/deepseek/deepseek-chat",
-            response_format=DummyResponse,
-            is_litellm=True,
-        )
+    # First construction initializes LiteLLM helpers; patch after that import.
+    llm = LLM(
+        model="openrouter/deepseek/deepseek-chat",
+        response_format=DummyResponse,
+        is_litellm=True,
+    )
+    with patch("crewai.llm.supports_response_schema", return_value=True) as supports:
         llm._validate_call_params()
+        supports.assert_called_once_with(
+            model=llm.model, custom_llm_provider="openrouter"
+        )
 
 
 def test_validate_call_params_not_supported():
     class DummyResponse(BaseModel):
         a: int
 
-    # Patch supports_response_schema to simulate an unsupported model.
-    with patch("crewai.llm.supports_response_schema", return_value=False):
-        llm = LLM(
-            model="gemini/gemini-1.5-pro",
-            response_format=DummyResponse,
-            is_litellm=True,
-        )
+    llm = LLM(
+        model="gemini/gemini-1.5-pro",
+        response_format=DummyResponse,
+        is_litellm=True,
+    )
+    with patch("crewai.llm.supports_response_schema", return_value=False) as supports:
         with pytest.raises(ValueError) as excinfo:
             llm._validate_call_params()
         assert "does not support response_format" in str(excinfo.value)
+        supports.assert_called_once_with(model=llm.model, custom_llm_provider="gemini")
 
 
 def test_validate_call_params_no_response_format():
