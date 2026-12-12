@@ -292,6 +292,10 @@ class _ConversationalMixin:
         _assistant_reply_appended: bool
         _turn_recorded_results: list[Any]
         _resolved_conversation_config: ConversationConfig | None
+        _state: Any
+
+        def _create_initial_state(self) -> Any:
+            pass
 
         def _clear_or_listeners(self) -> None:
             pass
@@ -447,6 +451,16 @@ class _ConversationalMixin:
 
     @contextmanager
     def _conversation_turn_scope(self, session_id: str) -> Iterator[None]:
+        """Start a turn of ``session_id`` from that session's own state.
+
+        Kickoff restores a persisted session by id, but for an id with
+        nothing stored it only relabels the current state, so a flow reused
+        for a new session would show the model, and save, the previous
+        session's conversation. Such a turn starts from a fresh state instead.
+        """
+        state = cast(ConversationState, self.state)
+        if session_id != state.id and state.messages:
+            self._state = self._create_initial_state()
         yield
 
     @contextmanager
