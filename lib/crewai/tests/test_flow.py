@@ -2459,3 +2459,110 @@ def test_flow_drains_pending_memory_saves_before_finished_event(tmp_path):
         assert finished.wait(timeout=5)
 
     assert order.index("save-done") < order.index("flow-finished")
+
+
+def test_kickoff_inside_running_event_loop_propagates_runtime_error() -> None:
+    """RuntimeError from a flow step must not be masked by asyncio.run() fallback."""
+    import gc
+    import warnings
+
+    calls = 0
+
+    class FailingFlow(Flow):
+        @start()
+        def fail_step(self) -> None:
+            nonlocal calls
+            calls += 1
+            raise RuntimeError("downstream service unavailable")
+
+    flow = FailingFlow()
+
+    async def invoke_from_running_loop() -> None:
+        flow.kickoff()
+
+    gc.collect()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", RuntimeWarning)
+        with pytest.raises(
+            RuntimeError, match="downstream service unavailable"
+        ) as exc_info:
+            asyncio.run(invoke_from_running_loop())
+        gc.collect()
+
+    assert calls == 1
+    assert exc_info.value.__context__ is None
+    unawaited = [
+        w
+        for w in caught
+        if issubclass(w.category, RuntimeWarning)
+        and "_run_flow" in str(w.message)
+        and "was never awaited" in str(w.message)
+    ]
+    assert unawaited == []
+
+
+def test_kickoff_inside_running_event_loop_propagates_runtime_error_subclass() -> None:
+    """Subclasses of RuntimeError (e.g. NotImplementedError) propagate unchanged."""
+    calls = 0
+
+    class AsyncFailingFlow(Flow):
+        @start()
+        async def fail_step(self) -> None:
+            nonlocal calls
+            calls += 1
+            raise NotImplementedError("unsupported operation")
+
+    flow = AsyncFailingFlow()
+
+    async def invoke_from_running_loop() -> None:
+        flow.kickoff()
+
+    with pytest.raises(NotImplementedError, match="unsupported operation") as exc_info:
+        asyncio.run(invoke_from_running_loop())
+
+    assert calls == 1
+    assert exc_info.value.__context__ is None
+
+
+def test_kickoff_outside_running_event_loop_propagates_runtime_error_cleanly() -> None:
+    """Outside a running loop, RuntimeError must propagate without spurious loop context."""
+
+    class FailingFlow(Flow):
+        @start()
+        def fail_step(self) -> None:
+            raise RuntimeError("boom outside loop")
+
+    flow = FailingFlow()
+
+    with pytest.raises(RuntimeError, match="boom outside loop") as exc_info:
+        flow.kickoff()
+
+    assert exc_info.value.__context__ is None
+
+
+def test_kickoff_inside_running_event_loop_preserves_contextvars() -> None:
+    """Flow.kickoff() inside a running loop still succeeds and copies contextvars."""
+    import contextvars
+
+    marker: contextvars.ContextVar[str] = contextvars.ContextVar(
+        "marker", default="unset"
+    )
+    observed: list[str] = []
+
+    class ContextFlow(Flow):
+        @start()
+        def read_marker(self) -> str:
+            value = marker.get()
+            observed.append(value)
+            return value
+
+    async def invoke_from_running_loop() -> str:
+        token = marker.set("active-request")
+        try:
+            return ContextFlow().kickoff()
+        finally:
+            marker.reset(token)
+
+    result = asyncio.run(invoke_from_running_loop())
+    assert result == "active-request"
+    assert observed == ["active-request"]
