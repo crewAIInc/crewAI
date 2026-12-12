@@ -1,0 +1,168 @@
+---
+title: Jev Decision Tool
+description: The `JevDecisionTool` asks TypeSafe's Jev model one Choice or Score question and returns the answer with its confidence.
+icon: list-check
+mode: "wide"
+---
+
+# `JevDecisionTool`
+
+## Description
+
+The `JevDecisionTool` asks TypeSafe's [Jev](https://docs.typesafe.ai/introduction) model one question about a state and returns the answer as structured data. It uses the official [TypeSafe Python SDK](https://docs.typesafe.ai/sdk/python/) for both synchronous and asynchronous execution.
+
+It asks one of two question types:
+
+- **Choice** (pass `choices`): picks one label from a set with no order, such as which team should handle a ticket.
+- **Score** (pass `levels`): rates the state on levels with an order, such as severity or quality, and returns the expected score.
+
+## Installation
+
+Install the tool with the `typesafe-sdk` extra:
+
+```shell
+uv add 'crewai-tools[typesafe-sdk]'
+```
+
+Creating the tool without the SDK installed raises `ImportError` with the install command.
+
+## Environment variables
+
+- `TYPESAFE_API_KEY` (required): your TypeSafe API key.
+
+The SDK also reads `TYPESAFE_BASE_URL` and `TYPESAFE_DEFAULT_MODEL`.
+
+## Choice example
+
+```python Code
+from crewai.tools import ToolFailure
+from crewai_tools import JevDecisionTool
+
+tool = JevDecisionTool()
+
+result = tool.run(
+    state="I was charged twice and want a refund.",
+    question="Which team should handle this request?",
+    choices={
+        "billing": "Payments, invoices and refunds",
+        "technical": "Product bugs and integration problems",
+        "support": None,  # no description: the label speaks for itself
+    },
+)
+
+if isinstance(result, ToolFailure):
+    print(result.message)
+else:
+    print(result["choice"], result["confidence"])
+```
+
+## Score example
+
+Use Score when the options are graded, so "how much" matters and not only "which one". This example rates how severe an incident is, from lowest to highest:
+
+```python Code
+result = tool.run(
+    state="Checkout fails for some customers in the EU since the last deploy.",
+    question="How severe is this incident?",
+    levels=[
+        "Cosmetic: nobody is blocked",
+        "Degraded: a workaround exists",
+        "Partial outage: some customers are blocked",
+        "Full outage: every customer is blocked",
+    ],
+)
+
+if not isinstance(result, ToolFailure) and result["score"] >= 1.5:
+    print("Escalate:", result["score"])  # your threshold, not the tool's
+```
+
+A score of `2.1` here means "partial outage, leaning towards full". Choice can only return one of the labels, so it cannot say how close the answer sits to the next level. With Score, you can rank incidents and pick your own escalation threshold.
+
+## Async execution
+
+Call `await tool.arun(...)` with the same arguments to run the tool asynchronously. It validates the arguments the same way as `run(...)`.
+
+```python Code
+result = await tool.arun(
+    state="I was charged twice and want a refund.",
+    question="Which team should handle this request?",
+    choices={"billing": "Payments, invoices and refunds", "technical": None},
+)
+```
+
+## Parameters
+
+The constructor accepts:
+
+- **model**: Optional. The Jev model name. Defaults to `None`, which uses the SDK default.
+- **client**: Optional. A configured `TypeSafeClient` to reuse for synchronous calls. You keep ownership and close it yourself. When omitted, each call creates and closes its own client.
+- **async_client**: Optional. A configured `AsyncTypeSafeClient` to reuse for async calls. You keep ownership and close it yourself. When omitted, the tool creates and closes a client for each async call, including when the request fails or is cancelled.
+
+The tool takes these arguments when it runs:
+
+- **state**: Text, a JSON object, or an array for Jev to evaluate.
+- **question**: The non-empty question or instruction to answer about the state.
+- **choices**: For a Choice question, labels mapped to a description of when each applies, or `None`.
+- **levels**: For a Score question, non-empty descriptions of the levels, lowest first. Each level's position is its score, starting at 0.
+
+Pass exactly one of `choices` and `levels`, by keyword. `run(...)` and `arun(...)` validate the arguments against a strict schema and raise `ValueError` before any request is sent, so a value of the wrong type is rejected instead of coerced.
+
+## Result
+
+A direct call returns a dict with the fields for the question type asked. An agent receives JSON with every field, and the other question type's fields are `null`.
+
+| Key | Value |
+| :-- | :-- |
+| `choice` | Choice: the selected label, always one of the supplied `choices` |
+| `score` | Score: the probability-weighted average of the levels, exactly as reported. It may fall between levels and is not a pass/fail verdict |
+| `legend` | Score: the description of each level, keyed by level |
+| `confidence` | TypeSafe's [confidence](https://docs.typesafe.ai/confidence) in the answer, exactly as reported |
+| `probabilities` | The probabilities TypeSafe reports, keyed by label (Choice) or level (Score) |
+| `model` | The model that answered |
+| `usage` | Token counts for the request |
+| `request_id` | The TypeSafe request id, or `None` when the response has none |
+
+The tool returns a [`ToolFailure`](/en/concepts/tools#reporting-tool-failures) instead of a result when the SDK call fails (for example a missing API key or a network error), the response has no answer, `choices` or `levels` is empty, the label is outside `choices`, or the probabilities are for levels other than the supplied ones. The tool never makes up an answer.
+
+## Routing a Flow on the result
+
+`select_route` maps a Choice result's `choice` and `confidence` onto a Flow route label. It returns `choice` when that label is one of `allowed_routes` and its `confidence` is at least `min_confidence`. Otherwise it returns `fallback`. A `ToolFailure` has no `choice`, so check for it first.
+
+```python Code
+from typing import Any
+
+from crewai.flow import Flow, router, start
+from crewai.tools import ToolFailure
+from crewai_tools import JevDecisionTool
+from crewai_tools.tools.jev_decision_tool.route_selector import select_route
+
+
+class TicketFlow(Flow):
+    @start()
+    def classify(self) -> dict[str, Any] | ToolFailure:
+        return JevDecisionTool().run(
+            state=self.state["ticket"],
+            question="Which team should handle this request?",
+            choices={"refund": "Payments and refunds", "tech_support": "Product bugs"},
+        )
+
+    @router(classify)
+    def route(self, decision: dict[str, Any] | ToolFailure) -> str:
+        if isinstance(decision, ToolFailure):
+            return "triage"
+        return select_route(
+            decision.get("choice"),
+            decision.get("confidence"),
+            allowed_routes=("refund", "tech_support", "triage"),
+            fallback="triage",
+            min_confidence=0.8,
+        )
+
+    # Add a @listen("refund"), @listen("tech_support") and @listen("triage") step.
+```
+
+A missing or out-of-range confidence returns `fallback`. `select_route` raises `ValueError` when `allowed_routes` is a single string, `fallback` is not one of `allowed_routes`, or `min_confidence` is outside `[0, 1]`.
+
+## Using the tool with agents
+
+The tool is designed for direct calls, such as `tool.run(...)` from a Flow step. With strict function calling, CrewAI closes free-form objects in tool schemas, so a model cannot fill in the `choices` mapping when an agent calls the tool.
