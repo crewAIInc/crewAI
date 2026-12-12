@@ -1572,8 +1572,30 @@ class Crew(FlowTrackable, BaseModel):
     def _get_execution_start_index(self, tasks: list[Task]) -> int | None:
         if self.checkpoint_kickoff_event_id is None:
             return None
+        started_task_ids: set[str] = set()
+        state = crewai_event_bus._runtime_state
+        if state is not None:
+            for node in state.event_record.nodes.values():
+                if node.event.type == "task_started" and node.event.task_id:
+                    started_task_ids.add(node.event.task_id)
+        # A skipped conditional task never starts and gets no output, and the
+        # tasks after it start only once it is skipped. So a sync task without
+        # an output is left to run if it started, or if no later task started
+        # or finished. An async task may not have started when a later one did.
+        last_reached = max(
+            (
+                i
+                for i, task in enumerate(tasks)
+                if task.output is not None or str(task.id) in started_task_ids
+            ),
+            default=-1,
+        )
         for i, task in enumerate(tasks):
-            if task.output is None:
+            if task.output is None and (
+                task.async_execution
+                or str(task.id) in started_task_ids
+                or i > last_reached
+            ):
                 return i
         return len(tasks) if tasks else None
 
