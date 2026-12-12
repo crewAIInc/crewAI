@@ -187,8 +187,24 @@ Google Gemini models support all file types including video (up to 1 hour, 2GB).
 </Note>
 
 <Note type="warning" title="Unsupported File Types">
-If you pass a file type that the provider doesn't support (e.g., video to OpenAI), you'll receive an `UnsupportedFileTypeError`. Choose your provider based on the file types you need to process.
+In a crew, a task or `agent.kickoff()`, a file type the provider doesn't support (e.g., video to OpenAI) is not sent to the model. The agent reads it with the `read_file` tool instead, as described below. File validation in `strict` mode raises `UnsupportedFileTypeError` for a type the provider doesn't support. Choose your provider based on the file types the model needs to see directly.
 </Note>
+
+### Files the Model Can't Read
+
+When the agent's model doesn't accept a file's type, CrewAI leaves the file out of the request and gives the agent a `read_file` tool. This applies to files passed to a crew, a task or `agent.kickoff()`. The prompt lists the input files by name and says which ones to read with the tool.
+
+`read_file` returns:
+
+- PDFs as extracted text
+- Word (`.docx`) documents as text, one paragraph per line
+- Excel (`.xlsx`) workbooks as comma-separated rows, sheet by sheet
+- Any other file that is UTF-8 text, such as a CSV, as text, even when its declared type is `application/octet-stream`
+- Other binary files as base64
+
+Word and Excel files are recognized by their contents, not their declared type, so a file passed as bytes without an extension still reads as text.
+
+If the agent already has a different tool named `read_file`, such as one from an MCP filesystem server, it keeps that tool and the input files get a reader named `read_input_file`.
 
 ## How Files Are Sent
 
