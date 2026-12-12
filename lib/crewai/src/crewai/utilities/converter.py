@@ -3,8 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
-from typing import TYPE_CHECKING, Any, Final, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from crewai_core.printer import PRINTER
 from pydantic import BaseModel, ValidationError
@@ -22,7 +21,6 @@ if TYPE_CHECKING:
     from crewai.llm import LLM
     from crewai.llms.base_llm import BaseLLM
 
-_JSON_PATTERN: Final[re.Pattern[str]] = re.compile(r"({.*})", re.DOTALL)
 _I18N = I18N_DEFAULT
 
 logger = logging.getLogger(__name__)
@@ -302,6 +300,29 @@ def validate_model(
     return exported_result
 
 
+def _first_json_object(result: str) -> dict[str, Any] | None:
+    """The first parseable JSON object embedded in ``result``, if any.
+
+    Scans each ``{`` with the JSON decoder instead of matching braces with a
+    greedy regex: text after the object (a second object, a stray ``}`` in
+    prose) must not be swallowed into the match, and a ``}`` inside a string
+    value must not end it early. Lenient parsing (``strict=False``) matches
+    the rest of this module.
+    """
+    decoder = json.JSONDecoder(strict=False)
+    index = result.find("{")
+    while index != -1:
+        try:
+            parsed, _ = decoder.raw_decode(result, index)
+        except json.JSONDecodeError:
+            index = result.find("{", index + 1)
+            continue
+        if isinstance(parsed, dict):
+            return parsed
+        index = result.find("{", index + 1)
+    return None
+
+
 def handle_partial_json(
     result: str,
     model: type[BaseModel],
@@ -321,19 +342,8 @@ def handle_partial_json(
     Returns:
         The converted result as a dict, BaseModel, or original string.
     """
-    match = _JSON_PATTERN.search(result)
-    if match:
-        try:
-            parsed = json.loads(match.group(), strict=False)
-        except json.JSONDecodeError:
-            return convert_with_instructions(
-                result=result,
-                model=model,
-                is_json_output=is_json_output,
-                agent=agent,
-                converter_cls=converter_cls,
-            )
-
+    parsed = _first_json_object(result)
+    if parsed is not None:
         try:
             exported_result = model.model_validate(parsed)
             if is_json_output:
@@ -495,19 +505,8 @@ async def async_handle_partial_json(
     converter_cls: type[Converter] | None = None,
 ) -> dict[str, Any] | BaseModel | str:
     """Async equivalent of ``handle_partial_json`` — defers LLM fallback to ``acall``."""
-    match = _JSON_PATTERN.search(result)
-    if match:
-        try:
-            parsed = json.loads(match.group(), strict=False)
-        except json.JSONDecodeError:
-            return await async_convert_with_instructions(
-                result=result,
-                model=model,
-                is_json_output=is_json_output,
-                agent=agent,
-                converter_cls=converter_cls,
-            )
-
+    parsed = _first_json_object(result)
+    if parsed is not None:
         try:
             exported_result = model.model_validate(parsed)
             if is_json_output:
