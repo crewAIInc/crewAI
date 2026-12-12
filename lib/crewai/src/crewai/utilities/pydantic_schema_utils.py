@@ -320,6 +320,29 @@ def strip_unsupported_formats(d: Any, _seen: set[int] | None = None) -> Any:
     return d
 
 
+def _infer_type_from_structure(schema: dict[str, Any]) -> str | None:
+    """Infer a missing 'type' from unambiguous structural keywords.
+
+    JSON Schema does not require 'type', but a schema with 'items' can only
+    describe an array and one with 'properties' can only describe an object.
+    A schema carrying both is contradictory rather than unambiguous, so it
+    is left untyped instead of guessing.
+
+    Args:
+        schema: A schema dict with no 'type' key.
+
+    Returns:
+        The inferred type, or None if the shape is genuinely ambiguous.
+    """
+    has_items = "items" in schema
+    has_properties = "properties" in schema
+    if has_items and not has_properties:
+        return "array"
+    if has_properties and not has_items:
+        return "object"
+    return None
+
+
 _ANY_VALUE_TYPES: Final[tuple[str, ...]] = (
     "string",
     "number",
@@ -336,7 +359,9 @@ def ensure_type_in_schemas(d: Any, _seen: set[int] | None = None) -> Any:
     schema {} (any value, e.g. from ``Any``) in anyOf/oneOf is replaced by one
     branch per type in ``_ANY_VALUE_TYPES``, spliced into the parent list and
     skipping types already present. Arrays are left out because strict mode
-    requires ``items``, and "integer" is covered by "number".
+    requires ``items``, and "integer" is covered by "number". Non-empty schemas
+    missing 'type' get one inferred from structural keywords (see
+    :func:`_infer_type_from_structure`) when possible.
 
     Args:
         d: The dictionary/list to modify.
@@ -354,6 +379,11 @@ def ensure_type_in_schemas(d: Any, _seen: set[int] | None = None) -> Any:
         for key in ("anyOf", "oneOf"):
             if key in d:
                 schema_list = d[key]
+                for schema in schema_list:
+                    if isinstance(schema, dict) and schema and "type" not in schema:
+                        inferred = _infer_type_from_structure(schema)
+                        if inferred is not None:
+                            schema["type"] = inferred
                 present: set[str] = set()
                 for schema in schema_list:
                     if isinstance(schema, dict):
@@ -1405,6 +1435,13 @@ def _json_schema_to_pydantic_type(
         )
 
     type_ = json_schema.get("type")
+
+    if type_ is None:
+        # JSON Schema does not require "type" (some MCP servers omit it),
+        # but the shape is unambiguous when structural keywords are present.
+        # Without this, such fields silently degrade to `Any`, losing
+        # validation and, on schema round-trip, their real shape.
+        type_ = _infer_type_from_structure(json_schema)
 
     if isinstance(type_, list):
         # JSON Schema also allows "type" to be an array, e.g.
