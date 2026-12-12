@@ -8,6 +8,7 @@ import contextvars
 from datetime import datetime
 import inspect
 import json
+import re
 import threading
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypeVar, cast
 from uuid import uuid4
@@ -212,6 +213,20 @@ class AgentExecutorState(BaseModel):
         default_factory=list,
         description="Audit trail for debugging (NOT used for LLM calls)",
     )
+
+
+# Han ideographs and kana. Chinese and Japanese are written without spaces, so
+# each of these characters counts as a word; Korean separates words with spaces.
+_CJK_WORD_CHARS = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+
+
+def _count_words(text: str) -> int:
+    """Count words, treating each Chinese or Japanese character as one word."""
+    count = 0
+    for token in text.split():
+        cjk = len(_CJK_WORD_CHARS.findall(token))
+        count += cjk if cjk else 1
+    return count
 
 
 class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
@@ -2787,8 +2802,12 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         ):
             return False
 
-        word_count = len(last_result.split())
-        has_sentence_punctuation = any(ch in last_result for ch in ".!?")
+        word_count = _count_words(last_result)
+        # Chinese and Japanese end sentences with full-width marks
+        # (\u3002 \uff01 \uff1f), so ASCII ".!?" alone misses them.
+        has_sentence_punctuation = any(
+            ch in last_result for ch in ".!?\u3002\uff01\uff1f"
+        )
         return (
             len(last_result) >= 200 or word_count >= 30
         ) and has_sentence_punctuation
