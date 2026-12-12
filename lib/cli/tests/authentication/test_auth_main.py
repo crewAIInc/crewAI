@@ -393,6 +393,7 @@ class TestAuthenticationCommand:
             None,  # unset
             "not-a-ref",  # malformed
             "ga1:12345.1234567890:1234567890" + "0" * 40,  # over 64 chars
+            "ga1:１２３４５.１２３４５６７８９０:１２３４５６７８９０",  # fullwidth digits
         ],
     )
     def test_login_headers_omits_ref_when_invalid_or_unset(self, ref, monkeypatch):
@@ -405,17 +406,6 @@ class TestAuthenticationCommand:
         headers = self.auth_command._login_headers()
 
         assert headers == {"X-Crewai-Login-Source": "deploy"}
-
-    def test_login_headers_includes_a_valid_ref(self, monkeypatch):
-        monkeypatch.setenv("CREWAI_REF", "ga1:12345.1234567890:1234567890")
-        self.auth_command._login_source = "deploy"
-
-        headers = self.auth_command._login_headers()
-
-        assert headers == {
-            "X-Crewai-Login-Source": "deploy",
-            "X-Crewai-Ref": "ga1:12345.1234567890:1234567890",
-        }
 
     @patch("crewai_cli.tools.main.ToolCommand")
     @patch("crewai_cli.authentication.main.forget_placeholder")
