@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Callable, Coroutine
 from typing import Any
 
-from crewai.mcp.content import content_blocks_to_text
+from crewai.mcp.content import tool_result_to_text
 from crewai.tools import BaseTool
 
 
@@ -179,9 +179,7 @@ class MCPToolWrapper(BaseTool):
                             self.original_tool_name, kwargs
                         )
 
-                        if result.content:
-                            return content_blocks_to_text(result.content)
-                        return str(result)
+                        return tool_result_to_text(result)
 
             return await asyncio.wait_for(
                 _do_mcp_call(), timeout=MCP_TOOL_EXECUTION_TIMEOUT

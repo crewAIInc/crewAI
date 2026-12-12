@@ -10,7 +10,7 @@ from collections.abc import Callable
 import contextvars
 from typing import Any
 
-from crewai.mcp.content import content_blocks_to_text
+from crewai.mcp.content import tool_result_to_text
 from crewai.tools import BaseTool
 from crewai.tools.tool_failure import ToolFailure, ToolFailureReason
 
@@ -153,7 +153,4 @@ class MCPNativeTool(BaseTool):
         if isinstance(result, str):
             return result
 
-        if hasattr(result, "content") and result.content:
-            return content_blocks_to_text(result.content)
-
-        return str(result)
+        return tool_result_to_text(result)
