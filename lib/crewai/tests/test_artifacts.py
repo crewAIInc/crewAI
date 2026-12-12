@@ -411,6 +411,16 @@ def test_kickoff_artifact_failure_does_not_fail_kickoff(store):
         ("[1, 2]", "json"),
         ("# Title\n\nText", "markdown"),
         ("plain words", "markdown"),
+        ("\ufeff<!DOCTYPE html><html></html>", "html"),
+        ("<!-- Q3 report -->\n<html><body>x</body></html>", "html"),
+        ('<!-- chart -->\n<svg xmlns="http://www.w3.org/2000/svg"></svg>', "svg"),
+        (
+            '<?xml version="1.0"?><!-- generated -->'
+            '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+            "svg",
+        ),
+        ('\ufeff{"a": 1}', "json"),
+        ("<!-- note -->\n# Title", "markdown"),
     ],
 )
 def test_guess_kind(content, kind):
