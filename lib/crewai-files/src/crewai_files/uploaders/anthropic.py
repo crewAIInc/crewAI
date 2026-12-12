@@ -148,7 +148,7 @@ class AnthropicFileUploader(FileUploader):
             return {
                 "id": file_info.id,
                 "filename": file_info.filename,
-                "purpose": file_info.purpose,
+                "mime_type": file_info.mime_type,
                 "size_bytes": file_info.size_bytes,
                 "created_at": file_info.created_at,
             }
@@ -169,7 +169,7 @@ class AnthropicFileUploader(FileUploader):
                 {
                     "id": f.id,
                     "filename": f.filename,
-                    "purpose": f.purpose,
+                    "mime_type": f.mime_type,
                     "size_bytes": f.size_bytes,
                     "created_at": f.created_at,
                 }
