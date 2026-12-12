@@ -205,6 +205,9 @@ e2b = [
     "wcmatch>=11.2; python_version >= '3.11'",
     "e2b-code-interpreter~=2.6.0",
 ]
+instabox = [
+    "instabox-sdk>=0.5.15,<1",
+]
 
 
 [tool.uv]
