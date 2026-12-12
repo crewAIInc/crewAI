@@ -47,7 +47,9 @@ class FileReadToolSchema(BaseModel):
         1, description="Line number to start reading from (1-indexed)"
     )
     line_count: int | None = Field(
-        None, description="Number of lines to read. If None, reads the entire file"
+        None,
+        ge=1,
+        description="Number of lines to read. If None, reads the entire file",
     )
 
 
@@ -179,7 +181,8 @@ class FileReadTool(BaseTool):
     ) -> str:
         """Read a file, or a window of its lines, as text."""
         start_line = start_line or 1
-        line_count = line_count or None
+        if line_count is not None and line_count < 1:
+            return "Error: line_count must be a positive integer."
 
         if file_path is None:
             if self._declared_realpath is None:
