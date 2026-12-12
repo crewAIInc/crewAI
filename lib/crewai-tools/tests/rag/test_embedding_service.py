@@ -104,6 +104,20 @@ class TestEmbeddingService:
         assert call_args["config"]["model_name"] == "text-embedding-3-small"
 
     @patch('crewai.rag.embeddings.factory.build_embedder')
+    def test_watsonx_passes_the_model_as_model_id(self, mock_build_embedder):
+        """The WatsonX provider field is model_id, not model_name."""
+        EmbeddingService(
+            provider="watsonx",
+            model="ibm/slate-125m-english-rtrvr",
+            api_key="test-key",
+        )
+
+        config = mock_build_embedder.call_args[0][0]
+        assert config["provider"] == "watsonx"
+        assert config["config"]["model_id"] == "ibm/slate-125m-english-rtrvr"
+        assert "model_name" not in config["config"]
+
+    @patch('crewai.rag.embeddings.factory.build_embedder')
     def test_initialization_import_error(self, mock_build_embedder):
         """Test initialization with import error."""
         mock_build_embedder.side_effect = ImportError("CrewAI not installed")
