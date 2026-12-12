@@ -730,6 +730,9 @@ class Agent(BaseAgent):
 
     def set_knowledge(self, crew_embedder: EmbedderConfig | None = None) -> None:
         """Initialize knowledge sources with the agent or crew embedder config."""
+        if self.knowledge is not None:
+            return
+
         try:
             if self.embedder is None and crew_embedder:
                 self.embedder = crew_embedder
