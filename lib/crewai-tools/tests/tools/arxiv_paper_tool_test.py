@@ -128,3 +128,25 @@ def test_run_with_max_results(mock_fetch, tool):
 
     result = tool._run(search_query="test", max_results=100)
     assert result.count("Title:") == 100
+
+
+@patch.object(ArxivPaperTool, "fetch_arxiv_data")
+def test_run_separates_results_with_the_rule(mock_fetch, tool):
+    mock_fetch.return_value = [
+        {
+            "arxiv_id": f"test_{title}",
+            "title": title,
+            "summary": "Summary",
+            "authors": ["Author"],
+            "published_date": "2023-01-01",
+            "pdf_url": None,
+        }
+        for title in ("First", "Second")
+    ]
+
+    result = tool._run(search_query="test", max_results=2)
+
+    rule = "-" * 80
+    between = result.split("Title: First")[1].split("Title: Second")[0]
+    assert rule in between
+    assert rule + "Title: First" not in result

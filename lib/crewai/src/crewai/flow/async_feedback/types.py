@@ -46,6 +46,9 @@ class PendingFeedbackContext:
         method_outputs: Outputs of the steps that ran before the pause, so
             ``outputs.<step>`` still resolves after resume. ``None`` for
             pending rows persisted before this field existed.
+        answer_in_chat: Whether a chat client may answer this review (AG-UI
+            chat on CrewAI AMP). ``False`` for pending rows persisted before
+            this field existed.
 
     Example:
         ```python
@@ -74,6 +77,7 @@ class PendingFeedbackContext:
     execution_uuid: str | None = None
     trace_context: tuple[int, int] | None = None
     method_outputs: list[Any] | None = None
+    answer_in_chat: bool = False
 
     @staticmethod
     def _make_json_safe(value: Any) -> Any:
@@ -121,6 +125,7 @@ class PendingFeedbackContext:
             "execution_uuid": self.execution_uuid,
             "trace_context": list(self.trace_context) if self.trace_context else None,
             "method_outputs": self._make_json_safe(self.method_outputs),
+            "answer_in_chat": self.answer_in_chat,
         }
 
     @classmethod
@@ -163,6 +168,7 @@ class PendingFeedbackContext:
             if trace_context
             else None,
             method_outputs=data.get("method_outputs"),
+            answer_in_chat=data.get("answer_in_chat", False),
         )
 
 
