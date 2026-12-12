@@ -50,6 +50,7 @@ O `RagTool` pode ser utilizado com uma grande variedade de fontes de dados, incl
 - 📊 Arquivos CSV
 - 📃 Arquivos JSON
 - Arquivos JSONL (`.jsonl` e `.ndjson`)
+- Notebooks Jupyter (`.ipynb`)
 - 📝 Texto
 - 📁 Diretórios/Pastas
 - 🌐 Páginas web em HTML
@@ -102,10 +103,18 @@ rag_tool.add(data_type="jsonl", path="path/to/your/records.jsonl")
 
 # Auto-detect a local JSONL file by its extension
 rag_tool.add(path="path/to/your/records.ndjson")
+
+# Add a local Jupyter notebook (auto-detected by its .ipynb extension)
+rag_tool.add(path="path/to/your/analysis.ipynb")
 ```
 
 Arquivos JSONL contêm um valor JSON por linha. O carregador JSONL suporta arquivos locais;
 reconhecer uma URL JSONL não busca seu conteúdo.
+
+Notebooks Jupyter são indexados pelo código-fonte das células, cada uma precedida por um
+marcador `[cell N: type]`. Os notebooks nunca são executados e as saídas das células não são
+indexadas. O carregador de notebooks suporta arquivos locais; reconhecer uma URL de notebook
+não busca seu conteúdo. Use `data_type="notebook"` para selecioná-lo explicitamente.
 
 ## Exemplo de Integração com Agente
 
@@ -130,6 +139,14 @@ def knowledge_expert(self) -> Agent:
         tools=[rag_tool]
     )
 ```
+
+## Banco Vetorial
+
+O `RagTool` armazena o conteúdo em um banco Qdrant local por padrão, usando o `text-embedding-3-small` da OpenAI como embedder. Para usar o ChromaDB, instale-o com `pip install "crewai[chromadb]"` e defina `"provider": "chromadb"` na configuração `vectordb`.
+
+<Note>
+O conteúdo que uma versão anterior armazenou no ChromaDB não é lido pelo padrão Qdrant. Adicione-o novamente ou defina o provedor `chromadb`.
+</Note>
 
 ## Configuração Avançada
 
@@ -177,6 +194,10 @@ O parâmetro `embedding_model` aceita um dicionário `crewai.rag.embeddings.type
 ```
 
 ### Provedores Suportados
+
+<Note>
+Estes provedores usam o ChromaDB e exigem `pip install "crewai[chromadb]"`: `bedrock`, `cohere`, `google-generativeai`, `huggingface`, `instructor`, `jina`, `ollama`, `onnx`, `openclip`, `roboflow`, `sentence-transformer`, `text2vec`. Os demais (como `openai`, `azure`, `openrouter`, `google-vertex`, `voyageai`, `watsonx`, `oracle` e `custom`) funcionam sem ele.
+</Note>
 
 <AccordionGroup>
   <Accordion title="OpenAI">

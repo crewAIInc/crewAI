@@ -13,6 +13,7 @@ from crewai_core.printer import PRINTER
 import json5
 from json_repair import repair_json
 
+from crewai.agents.parser import AgentAction
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.types.tool_usage_events import (
     ToolSelectionErrorEvent,
@@ -22,6 +23,7 @@ from crewai.events.types.tool_usage_events import (
     ToolValidateInputErrorEvent,
 )
 from crewai.telemetry.telemetry import Telemetry
+from crewai.tools.base_tool import never_cached
 from crewai.tools.structured_tool import CrewStructuredTool
 from crewai.tools.tool_calling import InstructorToolCalling, ToolCalling
 from crewai.tools.tool_failure import (
@@ -298,7 +300,11 @@ class ToolUsage:
         error_event_emitted = False
 
         try:
-            if self.tools_handler and self.tools_handler.cache:
+            if (
+                self.tools_handler
+                and self.tools_handler.cache
+                and not never_cached(tool)
+            ):
                 input_str = ""
                 if calling.arguments:
                     if isinstance(calling.arguments, dict):
@@ -419,34 +425,17 @@ class ToolUsage:
                     if self.agent and hasattr(self.agent, "tools_results"):
                         self.agent.tools_results.append(data)
 
-                    if available_tool and hasattr(
-                        available_tool, "_increment_usage_count"
+                    # tool.ainvoke() already counted this call toward max_usage_count.
+                    if (
+                        available_tool
+                        and getattr(available_tool, "max_usage_count", None) is not None
+                        and self.agent
+                        and self.agent.verbose
                     ):
-                        available_tool._increment_usage_count()
-                        if (
-                            hasattr(available_tool, "max_usage_count")
-                            and available_tool.max_usage_count is not None
-                            and self.agent
-                            and self.agent.verbose
-                        ):
-                            PRINTER.print(
-                                content=f"Tool '{sanitize_tool_name(available_tool.name)}' usage: {available_tool.current_usage_count}/{available_tool.max_usage_count}",
-                                color="blue",
-                            )
-                    elif available_tool and hasattr(
-                        available_tool, "current_usage_count"
-                    ):
-                        available_tool.current_usage_count += 1
-                        if (
-                            hasattr(available_tool, "max_usage_count")
-                            and available_tool.max_usage_count is not None
-                            and self.agent
-                            and self.agent.verbose
-                        ):
-                            PRINTER.print(
-                                content=f"Tool '{sanitize_tool_name(available_tool.name)}' usage: {available_tool.current_usage_count}/{available_tool.max_usage_count}",
-                                color="blue",
-                            )
+                        PRINTER.print(
+                            content=f"Tool '{sanitize_tool_name(available_tool.name)}' usage: {available_tool.current_usage_count}/{available_tool.max_usage_count}",
+                            color="blue",
+                        )
 
                 except Exception as e:
                     self.on_tool_error(tool=tool, tool_calling=calling, e=e)
@@ -555,7 +544,11 @@ class ToolUsage:
         error_event_emitted = False
 
         try:
-            if self.tools_handler and self.tools_handler.cache:
+            if (
+                self.tools_handler
+                and self.tools_handler.cache
+                and not never_cached(tool)
+            ):
                 input_str = ""
                 if calling.arguments:
                     if isinstance(calling.arguments, dict):
@@ -676,34 +669,17 @@ class ToolUsage:
                     if self.agent and hasattr(self.agent, "tools_results"):
                         self.agent.tools_results.append(data)
 
-                    if available_tool and hasattr(
-                        available_tool, "_increment_usage_count"
+                    # tool.invoke() already counted this call toward max_usage_count.
+                    if (
+                        available_tool
+                        and getattr(available_tool, "max_usage_count", None) is not None
+                        and self.agent
+                        and self.agent.verbose
                     ):
-                        available_tool._increment_usage_count()
-                        if (
-                            hasattr(available_tool, "max_usage_count")
-                            and available_tool.max_usage_count is not None
-                            and self.agent
-                            and self.agent.verbose
-                        ):
-                            PRINTER.print(
-                                content=f"Tool '{sanitize_tool_name(available_tool.name)}' usage: {available_tool.current_usage_count}/{available_tool.max_usage_count}",
-                                color="blue",
-                            )
-                    elif available_tool and hasattr(
-                        available_tool, "current_usage_count"
-                    ):
-                        available_tool.current_usage_count += 1
-                        if (
-                            hasattr(available_tool, "max_usage_count")
-                            and available_tool.max_usage_count is not None
-                            and self.agent
-                            and self.agent.verbose
-                        ):
-                            PRINTER.print(
-                                content=f"Tool '{sanitize_tool_name(available_tool.name)}' usage: {available_tool.current_usage_count}/{available_tool.max_usage_count}",
-                                color="blue",
-                            )
+                        PRINTER.print(
+                            content=f"Tool '{sanitize_tool_name(available_tool.name)}' usage: {available_tool.current_usage_count}/{available_tool.max_usage_count}",
+                            color="blue",
+                        )
 
                 except Exception as e:
                     self.on_tool_error(tool=tool, tool_calling=calling, e=e)
@@ -1055,6 +1031,10 @@ class ToolUsage:
         if self.task:
             event_data["task_id"] = str(self.task.id)
             event_data["task_name"] = self.task.name or self.task.description
+        if isinstance(self.action, AgentAction):
+            # The executor's state holds this action, so a checkpoint written
+            # for the event below keeps the result and a resume uses it.
+            self.action.result = str(result)
         crewai_event_bus.emit(self, ToolUsageFinishedEvent(**event_data))
 
     def _prepare_event_data(
