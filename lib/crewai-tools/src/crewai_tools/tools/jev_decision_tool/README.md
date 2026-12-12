@@ -3,8 +3,9 @@
 ## Description
 
 `JevDecisionTool` asks TypeSafe's [Jev](https://docs.typesafe.ai/introduction) model one
-question about a state and returns the answer as structured data. It is synchronous and
-calls the official [TypeSafe Python SDK](https://docs.typesafe.ai/sdk/python/).
+question about a state and returns the answer as structured data. It uses the official
+[TypeSafe Python SDK](https://docs.typesafe.ai/sdk/python/) for both synchronous
+and asynchronous execution.
 
 It asks one of two question types:
 
@@ -79,8 +80,12 @@ level, and you cannot rank incidents by it or pick your own escalation threshold
 - `levels`: for a Score question, non-empty descriptions of the levels, lowest first.
   Each level's position is its score, starting at 0.
 
-Give exactly one of `choices` and `levels`. Pass them by keyword: `run(...)` validates
-keyword arguments and raises `ValueError` before anything is sent.
+Pass exactly one of `choices` and `levels` by keyword. Both `run(...)` and
+`await tool.arun(...)` validate the arguments before sending a request.
+
+For async calls, pass `async_client=` to `JevDecisionTool` to reuse an
+`AsyncTypeSafeClient` that you manage. Otherwise, the tool creates and closes
+a client for each async call, including when the request fails or is cancelled.
 
 ## Result
 
