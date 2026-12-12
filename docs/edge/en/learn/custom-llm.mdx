@@ -216,11 +216,13 @@ def call(self, messages, tools=None, callbacks=None, available_functions=None):
     response = self._make_api_call(messages, tools)
     content = response["choices"][0]["message"]["content"]
     
-    # Manually truncate at stop words
-    if self.stop:
-        for stop_word in self.stop:
-            if stop_word in content:
-                content = content.split(stop_word)[0]
+    # Manually truncate at the earliest stop-word match in the content
+        earliest_idx = len(content)
+            idx = content.find(stop_word)
+            if idx != -1 and idx < earliest_idx:
+                earliest_idx = idx
+        if earliest_idx < len(content):
+            content = content[:earliest_idx]nt = content.split(stop_word)[0]
                 break
     
     return content
