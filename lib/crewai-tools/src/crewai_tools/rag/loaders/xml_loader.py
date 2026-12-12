@@ -35,11 +35,13 @@ class XMLLoader(BaseLoader):
 
     # Encodings an XML declaration may legitimately name. Anything else
     # (e.g. unicode_escape, utf-7) is rejected rather than handed to
-    # bytes.decode(), mirroring what browsers accept.
+    # bytes.decode(), mirroring what browsers accept. UTF-16/32 are
+    # omitted: their declaration bytes are not ASCII, so the regex below
+    # can never match them.
     _DECLARED_ENCODINGS = (
         frozenset(
             "big5 euc-jp euc-kr gb18030 gb2312 gbk iso-2022-jp koi8-r koi8-u "
-            "macintosh shift-jis utf-16 utf-16be utf-16le utf-32 utf-8".split()
+            "macintosh shift-jis utf-8".split()
         )
         | {f"iso-8859-{i}" for i in range(1, 17)}
         | {f"windows-125{i}" for i in range(9)}
