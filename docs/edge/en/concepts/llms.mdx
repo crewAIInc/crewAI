@@ -1189,6 +1189,35 @@ In this section, you'll find detailed examples that help you select, configure, 
     [model catalog curated for CrewAI](https://api.deepinfra.com/v1/openai/models?filter=with_meta&sort_by=crewai),
     which is public and needs no authentication, for current ids, context lengths and pricing.
   </Accordion>
+  <Accordion title="Vuto 2">
+    Connect CrewAI to [Vuto 2](https://vuto.ai/developers) through its OpenAI-compatible API endpoint at `https://vuto.ai/v2`.
+    Create an API key in the [Vuto Console](https://vuto.ai/console/keys).
+
+    Set the following environment variables in your `.env` file:
+    ```toml Code
+    # Required
+    VUTO_API_KEY=<your-vuto-api-key>
+    ```
+
+    Example usage in your CrewAI project:
+    ```python Code
+    import os
+    from crewai import LLM
+
+    llm = LLM(
+        model="openai/vuto-2",
+        base_url="https://vuto.ai/v2",
+        api_key=os.environ["VUTO_API_KEY"],
+    )
+    ```
+
+    <Info>
+      Vuto 2 features:
+      - 524,288 token context window and 16,384 max output tokens
+      - Native tool calling, image input, and prompt caching
+      - Full specifications and pricing at [vuto.ai/developers](https://vuto.ai/developers) and [vuto.ai/pricing](https://vuto.ai/pricing)
+    </Info>
+  </Accordion>
 </AccordionGroup>
 
 ## Streaming Responses
