@@ -213,6 +213,7 @@ def create_placeholder(base_url: str, *, source: PlaceholderSource) -> Placehold
             }
         ),
         int(placeholder.expires_at.timestamp()),
+        no_login_limits=True,
     )
     Telemetry().feature_usage_span(f"placeholder:created:{source}")
     return placeholder
