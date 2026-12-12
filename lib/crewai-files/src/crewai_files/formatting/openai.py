@@ -24,6 +24,18 @@ class OpenAIResponsesFormatter:
     """
 
     @staticmethod
+    def supports_content_type(content_type: str) -> bool:
+        """Return whether ``format_block`` can build a block for a MIME type.
+
+        Args:
+            content_type: MIME type of the file.
+
+        Returns:
+            True for images and PDFs; any other type raises in ``format_block``.
+        """
+        return content_type.startswith("image/") or content_type == "application/pdf"
+
+    @staticmethod
     def format_text_content(text: str) -> dict[str, Any]:
         """Format text as an OpenAI Responses API content block.
 
@@ -120,6 +132,21 @@ class OpenAIResponsesFormatter:
 
 class OpenAIFormatter:
     """Formats resolved files into OpenAI content blocks."""
+
+    @staticmethod
+    def supports_content_type(content_type: str) -> bool:
+        """Return whether Chat Completions has a content block for a MIME type.
+
+        ``format_block`` builds an ``image_url`` block whatever the type, so
+        anything else would be sent as an image the API cannot decode.
+
+        Args:
+            content_type: MIME type of the file.
+
+        Returns:
+            True for images only.
+        """
+        return content_type.startswith("image/")
 
     @staticmethod
     def format_block(resolved: ResolvedFileType) -> dict[str, Any]:
