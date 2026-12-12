@@ -35,7 +35,7 @@ LoginSource = Literal["crewai_login", "deploy", "eval", "integrations"]
 LoginStopReason = Literal["abandoned", "timed_out", "failed"]
 
 # A GA4 client id and session id, read from CREWAI_REF, so a sign-up started by
-# `crewai login` can be tied to the website visit that sent the person there.
+# a CLI login can be tied to the website visit that sent the person there.
 _REF_PATTERN = re.compile(r"ga1:\d{1,20}\.\d{10}:\d{10}", re.ASCII)
 
 BROWSER_WILL_OPEN = "Your browser will open: sign in or sign up, then come back here."
