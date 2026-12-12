@@ -124,6 +124,7 @@
                         "icon": "browser",
                         "pages": [
                           "edge/en/guides/frontend/overview",
+                          "edge/en/guides/frontend/ag-ui-on-amp",
                           "edge/en/guides/frontend/conversational-flows",
                           "edge/en/guides/frontend/generative-ui",
                           "edge/en/guides/frontend/tool-based-generative-ui",
@@ -27672,6 +27673,7 @@
                         "icon": "browser",
                         "pages": [
                           "edge/pt-BR/guides/frontend/overview",
+                          "edge/pt-BR/guides/frontend/ag-ui-on-amp",
                           "edge/pt-BR/guides/frontend/channels"
                         ]
                       },
@@ -52837,6 +52839,7 @@
                         "icon": "browser",
                         "pages": [
                           "edge/ko/guides/frontend/overview",
+                          "edge/ko/guides/frontend/ag-ui-on-amp",
                           "edge/ko/guides/frontend/channels"
                         ]
                       },
@@ -78842,6 +78845,7 @@
                         "icon": "browser",
                         "pages": [
                           "edge/ar/guides/frontend/overview",
+                          "edge/ar/guides/frontend/ag-ui-on-amp",
                           "edge/ar/guides/frontend/channels"
                         ]
                       },

@@ -258,7 +258,7 @@ POST /chat/<session_id>/message
 Authorization: Bearer <deployment-token>
 Content-Type: application/json
 
-{"message": "Remember that my project is Cedar Finch.", "stream": false}
+{"message": "Remember that my project is Cedar Finch."}
 ```
 
 ```http
@@ -266,9 +266,49 @@ GET /chat/<session_id>/history
 Authorization: Bearer <deployment-token>
 ```
 
-Cada mensagem retorna um `kickoff_id` distinto; consulte `/status/<kickoff_id>` até o turno terminar antes de enviar outra mensagem. A sessão preserva o histórico de usuário/assistente e o passa para um novo Agent a cada turno. A transcrição contém a resposta pública, enquanto os resultados da execução preservam a saída estruturada do Agent e o uso. A duração e a persistência da sessão dependem da configuração de armazenamento do runtime implantado. Sessões distintas têm históricos separados.
+Cada mensagem retorna o `kickoff_id` do seu turno. Uma sessão executa um turno por vez: enquanto um turno roda ou aguarda uma resposta, outra mensagem recebe `409` com `"code": "session_busy"`. A sessão preserva o histórico de usuário/assistente e o passa para um novo Agent a cada turno. A transcrição contém a resposta pública, enquanto os resultados da execução preservam a saída estruturada do Agent e o uso. A duração e a persistência da sessão dependem da configuração de armazenamento do runtime implantado. Sessões distintas têm históricos separados.
 
 `POST /kickoff` continua disponível para execuções independentes. Localmente, `crewai run` abre o chat, enquanto `crewai run --inputs` continua sendo um único kickoff. O scaffold ativa o flag conversacional na definição do Agent; não é necessário escrever um Flow ou `main.py`.
+
+### Acompanhar um turno
+
+Leia o turno em andamento como server-sent events:
+
+```http
+GET /chat/<session_id>/stream/events
+Authorization: Bearer <deployment-token>
+```
+
+Envie o token no cabeçalho `Authorization`: o stream recusa um token na URL (`?token=`), já que URLs acabam em logs.
+
+O `data` de cada evento é um frame JSON com `type`, `kickoff_id`, `session_id`, `timestamp`, `stream_id` e `data`. Frames `token` trazem a resposta conforme ela é escrita, a menos que a mensagem tenha enviado `"stream": false`. O stream termina com `turn_completed`, cujo `data.result` é a resposta e `data.state` o [estado](#estado-do-agente) do agente, quando ele tem um, ou com `turn_failed`, cujo `data.error` ou `data.reason` diz o motivo. `?events=token,turn_completed` envia só esses tipos de frame, e `?last_event_id=<stream_id>` retoma depois de um frame que você já recebeu. Conecte logo depois de enviar a mensagem: quando o turno já terminou, a rota responde `409`, e `GET /status/<kickoff_id>` traz o resultado.
+
+No AMP, todo turno de uma sessão leva o mesmo id de conversa (`gen_ai.conversation.id`) no seu trace, então os turnos de uma conversa aparecem agrupados.
+
+### Responder a uma aprovação de ferramenta
+
+Quando o turno chega a uma chamada de uma das `tools_requiring_approval` do agente (veja *Aprovação de ferramentas*, abaixo), ele pausa e o stream envia um frame `turn_paused`. Seu `data` traz `review_id`, a `message` a mostrar, `output` (a chamada, como texto JSON: `{"tool": ..., "arguments": ...}`), as opções de `emit` (`approve` e `reject`), `confirmation: true` e o `state` do agente, se ele tiver um. O stream continua aberto. Responda com:
+
+```http
+POST /chat/<session_id>/review
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{"review_id": "<review_id>", "answer": "approve"}
+```
+
+A rota retorna `204`, e o restante do turno chega pelo mesmo stream. Qualquer resposta diferente de `approve` recusa a chamada e passa as palavras do usuário ao agente. A primeira resposta vence; `409` significa que o turno não está pausado nessa revisão. Uma confirmação de ferramenta é respondida só no chat, aqui ou via [AG-UI](/edge/pt-BR/guides/frontend/ag-ui-on-amp); ela nunca chega ao AMP.
+
+Os passos `@human_feedback(..., answer_in_chat=True)` de um Flow conversacional pausam do mesmo jeito, sem `confirmation`, e esta rota envia a resposta ao AMP. Com o token de um usuário do AMP, o AMP registra essa pessoa como quem respondeu e recusa a resposta com `403` (a revisão continua aberta) se ela não puder responder a essa revisão. Com o token do deployment, o AMP não registra ninguém.
+
+### Parar um turno
+
+```http
+POST /stop/<kickoff_id>
+Authorization: Bearer <deployment-token>
+```
+
+Isso para o turno em andamento. O stream dele termina com `turn_failed` e `data.reason` igual a `"stopped"`, e a sessão aceita a próxima mensagem na hora.
 
 ## Estado do agente
 

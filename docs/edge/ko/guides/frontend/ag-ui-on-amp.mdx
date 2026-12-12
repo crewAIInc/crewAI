@@ -1,0 +1,234 @@
+---
+title: CrewAI AMP의 AG-UI
+description: 에이전트 서버나 CopilotKit 런타임을 직접 실행하지 않고 CopilotKit 또는 모든 AG-UI 클라이언트를 CrewAI AMP 배포에 연결하세요.
+icon: cloud
+mode: "wide"
+---
+
+## 개요
+
+채팅이 있는 모든 CrewAI AMP 배포(대화형 Flow와 관리형 에이전트)는 `<deployment URL>/agui`에서 [AG-UI](https://docs.ag-ui.com) 1.0을 제공합니다. [Frontend 개요](/edge/ko/guides/frontend/overview)의 에이전트 서버나 CopilotKit 런타임을 실행할 필요가 없습니다. 프론트엔드가 배포와 직접 통신합니다.
+
+AMP의 배포 페이지에 정확한 주소가 표시됩니다. 자체 호스팅(Factory) 설치에서는 배포에 자체 공개 주소가 없어 AMP가 AG-UI를 대신 중계하며, 표시되는 주소는 `https://<your AMP host>/crewai_plus/api/v1/crew/<deployment uuid>/agui`입니다. 이 페이지의 모든 내용은 이 주소를 통해서도 똑같이 동작합니다. AMP의 각 웹 프로세스는 동시에 중계하는 AG-UI 스트림 수가 제한되어 있으며, 가득 차면 새 메시지는 429를 받으니 잠시 후 다시 시도하세요.
+
+`POST /agui`는 턴을 실행하고 AG-UI 이벤트를 스트리밍하며, 모든 AG-UI 클라이언트용입니다. CopilotKit은 AG-UI의 일부가 아닌 자체 엔드포인트를 사용합니다. `GET /agui/info`, 그리고 `/agui/agent/default/` 아래의 `run`, `connect`(페이지를 새로 고친 뒤의 대화와 최신 상태), `stop/{threadId}`입니다. CopilotKit 1.90으로 테스트했습니다. 채팅이 없는 배포에서는 이 경로들이 404를 반환합니다.
+
+## CopilotKit 연결
+
+`runtimeUrl`을 배포의 `/agui`로 지정하세요:
+
+```tsx
+"use client";
+import { CopilotChat, CopilotKitProvider } from "@copilotkit/react-core/v2";
+import "@copilotkit/react-core/v2/styles.css";
+
+export function Chat({ threadId, token }: { threadId: string; token: string }) {
+  return (
+    <CopilotKitProvider
+      runtimeUrl="https://<deployment>/agui"
+      headers={{ Authorization: `Bearer ${token}` }}
+    >
+      <CopilotChat threadId={threadId} />
+    </CopilotKitProvider>
+  );
+}
+```
+
+에이전트 id는 CopilotKit 자체의 기본값인 `default`이므로 `agentId`는 생략하세요. 대화마다 `threadId`를 하나씩 유지하세요. 없으면 CopilotKit이 페이지를 불러올 때마다 새 스레드를 시작하고 기록이 복원되지 않습니다. 브라우저에서 `token`은 AMP 사용자 토큰입니다. 고객용 앱은 아래 예제 프록시처럼 자체 서버를 거칩니다.
+
+## 모든 AG-UI 클라이언트
+
+`RunAgentInput`을 `/agui`로 POST하고 server-sent events를 읽으세요:
+
+```bash
+curl -N https://<deployment>/agui \
+  -H "Authorization: Bearer $AMP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: text/event-stream" \
+  -d '{"threadId": "8f0c1a52-1d7e-4f5e-9b51-3c2f6f0d9e11", "runId": "run-1", "protocolVersion": "1.0", "messages": [{"id": "m1", "role": "user", "content": "Hello"}]}'
+```
+
+가장 최근의 사용자 메시지가 그 턴의 메시지이며, 새 스레드에서는 앞선 메시지들로 대화가 시작됩니다. `threadId`와 `runId`에는 문자, 숫자, `_`, `.`, `:`, `-`를 최대 128자까지 쓸 수 있습니다. run이 시작되기 전에 거부된 요청은 HTTP 상태를 받습니다. 스레드가 답변하는 중이면 409, 플랜 한도에 도달하면 429입니다.
+
+턴의 답변 전에 멈춘 실행은 `RUN_FINISHED.outcome`에 이유를 담습니다. 승인이면 `{"type": "interrupt", "interrupts": [...]}`(아래 *채팅 내 승인* 참조)이고, 관리형 에이전트가 페이지의 프론트엔드 도구를 호출했으면 `{"type": "success", "pendingToolCallIds": ["<id>"]}`입니다. 그 도구를 실행한 뒤, 마지막 메시지가 `{"role": "tool", "toolCallId": "<id>", "content": "<result>"}`인 새 실행으로 결과를 보내세요. 그 실행이 턴의 나머지를 스트리밍합니다. 한 실행은 프론트엔드 도구 호출을 한 번에 하나만 보여 주며, 에이전트가 여러 번 호출했다면 다음 실행이 다음 호출을 보여 줍니다.
+
+## 인증
+
+모든 요청에는 `Authorization: Bearer <token>`이 필요합니다.
+
+- **고객용 앱:** 배포의 Bearer Token을 사용하고 서버에만 보관하세요. 브라우저는 여러분의 서버를 호출하고, 서버가 AMP로 전달합니다.
+- **내부 도구:** 브라우저가 각 사용자의 AMP 사용자 토큰으로 `/agui`를 직접 호출할 수 있습니다. 단, AMP가 그 토큰으로 사용자를 식별할 수 있어야 합니다(그렇지 않으면 `/agui`는 403을 반환합니다). 이 경우 각 사용자는 자신의 스레드만 봅니다. 이 경로에서는 어떤 서버도 상태를 설정하지 않으므로, 신원 정보를 이 경로로 전달하지 마세요.
+
+### 예제 프록시 (Next.js)
+
+이 경로는 CopilotKit의 요청을 배포로 전달하고, 토큰을 추가하고, 각 스레드를 로그인한 사용자에게 묶으며, 모든 요청마다 앱 자체 세션에서 가져온 신원 필드를 상태에 설정합니다. 턴이 이 필드들을 적용하도록 상태에 선언하고 `external_editable_state`에 나열하세요. 상태가 있는 에이전트라면 이 필드들을 `agent_hidden_state`에도 나열하세요(에이전트가 봐야 한다면 `agent_readonly_state`에). 그렇지 않으면 도구가 `current_state()`로 읽기 전에 에이전트가 턴 도중 값을 바꿀 수 있습니다. 승인 후 재개되는 턴은 일시 중지될 때의 상태를 유지하며, 답하는 요청에 담긴 상태는 적용되지 않습니다. 따라서 사용자 권한에 따라 동작하는 도구는 실행될 때 여러분의 시스템에서 권한을 다시 확인해야 합니다. 승인을 기다리는 동안 권한이 바뀌었을 수 있기 때문입니다.
+
+```python
+from pydantic import BaseModel
+
+from crewai import Agent
+
+
+class DeskState(BaseModel):
+    user_id: str | None = None
+    groups: list[str] = []
+
+
+agent = Agent(
+    role="Desk assistant",
+    goal="Help the signed-in user",
+    backstory="You are concise.",
+    conversational=True,
+    state=DeskState,
+    external_editable_state=["user_id", "groups"],  # set by your server
+    agent_hidden_state=["user_id", "groups"],  # the agent can't see or change them
+)
+```
+
+경로:
+
+```ts
+// app/api/agui/[[...path]]/route.ts
+import { createHmac } from "node:crypto";
+import type { NextRequest } from "next/server";
+import { getSession } from "@/lib/session"; // your app's own auth
+
+const AMP_URL = process.env.AMP_DEPLOYMENT_URL!; // https://<deployment>
+const AMP_TOKEN = process.env.AMP_DEPLOYMENT_TOKEN!; // never sent to the browser
+const THREAD_KEY = process.env.AGUI_THREAD_KEY!; // a long random secret, server-only
+
+// The thread id AMP sees is derived from the signed-in user, so one user
+// can't reach another user's thread by sending its id.
+function ampThreadId(userId: string, threadId: string) {
+  return createHmac("sha256", THREAD_KEY)
+    .update(JSON.stringify([userId, threadId]))
+    .digest("hex");
+}
+
+// Replaces `from` with `to` in a stream, a line at a time, so a match split
+// across chunks is still found.
+function replaceInStream(from: string, to: string) {
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  let rest = "";
+  return new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, out) {
+      const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
+      rest = lines.pop()!;
+      if (lines.length) {
+        out.enqueue(encoder.encode(lines.join("\n").replaceAll(from, to) + "\n"));
+      }
+    },
+    flush(out) {
+      out.enqueue(encoder.encode((rest + decoder.decode()).replaceAll(from, to)));
+    },
+  });
+}
+
+async function forward(
+  req: NextRequest,
+  { params }: { params: Promise<{ path?: string[] }> },
+) {
+  const session = await getSession(req);
+  if (!session) return new Response("Unauthorized", { status: 401 });
+
+  let route = ((await params).path ?? []).join("/");
+  const stop = route.match(/^agent\/default\/stop\/([\w.:-]+)$/);
+  if (stop) {
+    route = `agent/default/stop/${ampThreadId(session.userId, stop[1])}`;
+  } else if (!/^(info|agent\/default\/(run|connect))?$/.test(route)) {
+    return new Response("Not found", { status: 404 });
+  }
+
+  let body = req.method === "POST" ? await req.text() : undefined;
+  let restoreThreadId: TransformStream<Uint8Array, Uint8Array> | undefined;
+  if (body && !stop) {
+    let input;
+    try {
+      input = JSON.parse(body);
+    } catch {
+      return new Response("Invalid JSON", { status: 400 });
+    }
+    // AMP's id grammar. It also keeps "$" patterns out of the replacement
+    // string replaceInStream passes to replaceAll.
+    if (
+      typeof input?.threadId !== "string" ||
+      !/^[\w.:-]{1,128}$/.test(input.threadId)
+    ) {
+      return new Response("Invalid threadId", { status: 400 });
+    }
+    const threadId = ampThreadId(session.userId, input.threadId);
+    // AMP's events carry the thread id it saw; give the browser its own back.
+    restoreThreadId = replaceInStream(
+      JSON.stringify(threadId),
+      JSON.stringify(input.threadId),
+    );
+    input.threadId = threadId;
+    // Identity fields come from your session, never from the browser.
+    input.state = { ...input.state, user_id: session.userId, groups: session.groups };
+    body = JSON.stringify(input);
+  }
+
+  const upstream = await fetch(`${AMP_URL}/agui${route && `/${route}`}`, {
+    method: req.method,
+    headers: {
+      Authorization: `Bearer ${AMP_TOKEN}`,
+      "Content-Type": "application/json",
+      Accept: req.headers.get("accept") ?? "text/event-stream",
+    },
+    body,
+    signal: req.signal,
+  });
+  const stream =
+    restoreThreadId && upstream.body
+      ? upstream.body.pipeThrough(restoreThreadId)
+      : upstream.body;
+  return new Response(stream, {
+    status: upstream.status,
+    headers: {
+      "Content-Type": upstream.headers.get("content-type") ?? "application/json",
+      "Cache-Control": "no-cache, no-transform", // keep the stream unbuffered
+      "X-Accel-Buffering": "no",
+    },
+  });
+}
+
+export const GET = forward;
+export const POST = forward;
+```
+
+그런 다음 CopilotKit을 이 경로로 지정하고 헤더를 제거하세요: `<CopilotKitProvider runtimeUrl="/api/agui">`. `external_editable_state`에 있지만 서버가 설정하지 않는 필드는 브라우저가 보내는 값이 그대로 쓰입니다. `AGUI_THREAD_KEY`는 바꾸지 마세요. 바꾸면 모든 사용자가 새 스레드에서 시작합니다. AMP가 스트리밍하는 이벤트에는 AMP가 본 스레드 ID가 들어 있습니다. CopilotKit은 이벤트의 ID로 승인을 스레드에 연결하므로, 이 경로는 브라우저 자신의 ID로 되돌려 줍니다.
+
+## 지원되는 기능
+
+- **스트리밍 텍스트, 도구 호출, 단계.** 백엔드 도구 호출은 결과와 함께 도착하고, Flow의 각 메서드가 하나의 단계입니다.
+- **크루, 에이전트, 활동, 사고 과정, 토큰 사용량.** `RunAgentInput`에 `protocolVersion` `"1.0"` 이상을 보내는 클라이언트가 받습니다(`@ag-ui/client` 1.0.5는 보냅니다). 버전을 보내지 않거나 0.x를 보내는 클라이언트는 이 이벤트 없이 스트림을 받습니다.
+  - 크루는 서브에이전트입니다. `SUBAGENT_STARTED` 다음에 `SUBAGENT_FINISHED` 또는 `SUBAGENT_ERROR`가 옵니다. 크루의 각 에이전트는 `parentSubagentRunId`로 크루에 연결된 하위 서브에이전트이며, 에이전트가 만든 메시지, 도구 호출, 활동에는 그 `subagentRunId`가 붙습니다. 관리형 에이전트나 Flow 단계 안의 `Agent.kickoff`는 서브에이전트가 아니라 실행 자체로서 말합니다. 서브에이전트 안에서 실행되는 flow는 단계가 아니라 그 서브에이전트로 표시됩니다. 열린 서브에이전트는 실행이 끝나기 전에 모두 닫히며, 일시 중지될 때는 `SUBAGENT_FINISHED`에 `outcome: {"type": "suspended"}`가 담깁니다.
+  - `ACTIVITY_SNAPSHOT` 이벤트는 진행 상황을 `activityType`과 함께 알려 줍니다: `task`, `guardrail`, `memory`(불러오기, 검색, 저장), `knowledge`, `mcp`(서버 연결), `integration`(실패한 통합 조회), `plan`, `plan_step`, `replan`, `blocked`(호출을 막은 훅), `tool_issue`(잘못된 도구 인수 또는 알 수 없는 도구), `context`(컨텍스트 창 요약), `skill`, `artifact`, `route`(대화가 택한 경로), `model_call`(실패한 모델 호출). 이름, 개수, 상태만 담습니다.
+  - `REASONING_*` 이벤트는 에이전트 자신의 모델 호출과 Flow 단계가 하는 호출에 대해 모델의 사고 과정을 스트리밍합니다.
+  - `RUN_FINISHED.usage`는 `model`별 토큰 합계를 나열합니다: `inputTokens`, `outputTokens`, `totalTokens`, 그리고 제공자가 알려 주면 `cachedInputTokens`, `reasoningTokens`, `cacheWriteInputTokens`.
+  - `TOOL_CALL_RESULT.metadata`에는 `failed`, `fromCache`, `attempts`, `mcpServer`(서버의 호스트 이름 또는 프로그램 이름만)가 들어갈 수 있습니다.
+- **스트림에서 빠지는 것.** crewAI 내부 모델 호출의 텍스트는 스트리밍되지 않습니다: 컨텍스트 요약, 가드레일 검사, 계획, 메모리와 knowledge 조회, 대화 라우터, 리뷰 답변을 처리하는 호출. 활동과 서브에이전트 이벤트에는 프롬프트, 메모리나 knowledge 내용, 가드레일 소스 코드, URL, 원본 오류 텍스트가 담기지 않습니다. 실패한 서브에이전트는 오류 대신 고정된 메시지를 담고, 실패한 도구 호출의 결과는 "The tool failed."입니다. 도구 결과는 100,000자로 제한됩니다.
+- 가장 최근 사용자 메시지에 포함된 **이미지와 문서**, URL 또는 인라인 방식.
+- **중지.** CopilotKit의 Stop 버튼이 실행 중인 턴을 중지합니다.
+- **페이지를 새로 고친 뒤의 기록**, 텍스트만.
+- **채팅 내 승인.** `@human_feedback(..., answer_in_chat=True)`가 있는 단계에서([Flow에서 인간 피드백](/edge/ko/learn/human-feedback-in-flows) 참고), 그리고 관리형 에이전트에서는 `tools_requiring_approval`에 있는 도구 호출이 실행되기 전에([도구 승인](/edge/ko/guides/agents/standalone-agent-projects) 참고) run이 AG-UI 인터럽트로 끝납니다. 인터럽트의 `message`에는 프롬프트가, `metadata.output`에는 검토 대상(도구라면 호출 `{"tool": ..., "arguments": ...}`)이, `responseSchema`의 enum에는 `emit` 옵션(도구라면 `approve`와 `reject`)이 담깁니다. `resume: [{"interruptId": "<id>", "status": "resolved", "payload": "approve"}]`가 있는 run이 이에 답하고 턴의 나머지를 스트리밍합니다. `payload`는 문자열로, 옵션 중 하나이거나 자유 텍스트입니다. `cancelled`는 답하지 않은 상태로 둡니다. 먼저 온 답이 적용됩니다. `@human_feedback` 검토는 AMP에서도 답할 수 있습니다. 사용자가 AMP 사용자 토큰으로 채팅에서 답하면 AMP는 그 사용자를 답한 사람으로 기록하고, 그 사용자가 해당 검토에 답할 수 없으면 답을 거부합니다(403, 검토는 열린 상태로 남음). 배포 토큰으로 답하면 AMP는 아무도 기록하지 않습니다. 도구 확인은 채팅에서만 답할 수 있습니다. AMP에 전달되지 않으므로 검토, 이메일, 승인자 규칙이 없으며, `approve`가 아닌 답은 모두 호출을 거절하고 사용자의 말을 에이전트에게 전달합니다. `answer_in_chat`이 없는 단계는 메시지가 CrewAI AMP에서 검토를 기다리고 있다고 답합니다. 배포가 반드시 사람이 결정하도록 해야 할 때는 이러한 승인(CopilotKit의 `useInterrupt`로 표시)을 사용하세요. CopilotKit의 `useHumanInTheLoop` 프론트엔드 도구도 페이지가 답할 때까지 턴이 일시 중지되므로 사람을 기다리지만, 이 경우 누군가에게 물을지는 배포가 아니라 페이지가 정합니다.
+- **공유 상태.** 각 턴이 끝나면 `STATE_SNAPSHOT`이 여러분이 선언한 상태 필드를 전달하며, 대화 자체의 필드는 절대 포함하지 않습니다. 클라이언트의 `state`는 `external_editable_state`에 나열된 필드만 설정합니다 ([대화형 Flow](/edge/ko/guides/flows/conversational-flows) 참고). 코드로 배포한 에이전트는 `Agent(state=...)`로 상태를 선언합니다 ([독립형 Agent 프로젝트](/edge/ko/guides/agents/standalone-agent-projects) 참고). 에이전트는 매 턴 상태를 지침이 아니라 사용자 메시지 바로 앞의 구분된 데이터로 받습니다.
+- **관리형 에이전트 전용:** 프론트엔드 도구(예: CopilotKit의 `useFrontendTool`)는 브라우저에서 실행되고, 에이전트는 같은 턴에서 실제 결과를 받습니다. 페이지가 5초 안에 결과를 반환하지 않으면, 도구 확인과 마찬가지로 턴이 일시 중지되고 워커가 해제됩니다. 결과가 도착하면 언제든 턴이 재개되며, 페이지를 다시 불러오면 그 호출이 다시 제공됩니다. (저장된 상태 없이 채팅 기록만 보관하는 배포는 여전히 턴마다 30초를 기다린 뒤 앱이 아무것도 반환하지 않았다고 에이전트에게 알립니다.) 에이전트 자체 도구와 같은 이름의 프론트엔드 도구(상태가 있는 에이전트에서는 `update_state`/`patch_state`도)는 제외됩니다. 앱이 보내는 `context` 항목은 그 턴에만, 지침이 아니라 사용자 메시지 바로 앞의 구분된 데이터로(상태가 있으면 상태와 함께) 에이전트에게 전달됩니다. 이 항목들은 저장되지 않지만, 턴이 도구 확인이나 프론트엔드 도구의 결과를 기다리며 일시 중지된 동안은 예외입니다. 그 턴의 앱 컨텍스트, 프론트엔드 도구 정의, 메시지 파일 링크가 답을 받을 때까지 일시 중지와 함께 저장되므로, 재개된 턴도 이를 갖습니다. 여기에 비밀 정보를 넣지 마세요.
+- **모델이 GPT-6 Luna 또는 GPT-5.6인 관리형 에이전트에서는 Responses API를 유지하세요.** 브라우저 도구는 함수 도구(function tool)로 에이전트에 전달되는데, Chat Completions에서 이 모델들은 `reasoning_effort="none"`일 때만 함수 도구를 호출합니다. crewAI는 워커 프로세스마다 한 번 거절된 요청으로 이를 학습한 뒤, 이후 모든 도구 호출을 추론 없이 보냅니다. `crewai create agent`가 생성하는 `LLM(model="openai/gpt-6-luna", api="responses")`(`agent.json` 또는 `agent.yaml`의 `"api": "responses"`)는 도구를 호출하고 그 결과를 읽는 동안 모델의 기본 추론을 유지합니다.
+
+## 제한 사항
+
+- **스레드당 한 번에 메시지 하나.** 답변 중에 보낸 메시지는 CopilotKit이 대기열에 넣습니다. 다른 클라이언트는 409를 받고 턴이 끝난 뒤 다시 시도해야 합니다.
+- **답변 도중 페이지를 새로 고치면** 답변이 끝났을 때 전체 답변이 표시되며, 토큰 단위로 이어지지 않습니다.
+- **아직 표시되지 않는 것:** `Flow.ask()`와 스트리밍되는 에이전트 간(A2A) 위임. 활동은 스레드 기록에 남지 않으므로 페이지를 새로 고치면 다시 나타나지 않습니다.
+- **승인이나 프론트엔드 도구의 결과가 대기 중인 동안** 스레드는 답을 받을 때까지 새 메시지를 거부합니다(409). AMP에서 답한 검토는 다음에 페이지를 불러올 때 채팅에 표시됩니다. 도구 확인이나 프론트엔드 도구 호출은 턴이 저장된 저장소를 워커가 읽을 수 있는 동안 계속 기다리며, 페이지를 다시 불러오면 다시 표시됩니다. 파드가 재시작되면 그 저장소를 잃을 수 있고, 파드끼리 저장소를 공유하지 않는 Factory 설치도 마찬가지이며, 그러면 다음 메시지가 새 턴을 시작합니다. `@human_feedback` 검토는 일시 중지 후 약 한 시간 동안 다시 불러올 때 표시됩니다. 그 후에는 새 메시지가 새 턴을 시작하며, 그 메시지 전까지는 인터럽트를 보관한 클라이언트가 여전히 답할 수 있습니다(채팅에서 최대 하루, 그 후에는 AMP에서).
+- **Flow는 `@persist`가 있을 때만 턴 사이에 상태를 유지하며**, 배포의 pod가 교체되면 상태가 초기화됩니다.
+- **프론트엔드 도구와 앱 컨텍스트**는 관리형 에이전트에서만, 그리고 AG-UI 경로에서만 동작합니다. `/chat`은 둘 다 받지 않습니다.
+- **`$ref`가 있는 도구 스키마**는 거부됩니다(422).
+- **이미지만 있는 메시지**는 거부됩니다(400). 텍스트를 추가하세요.
+- **상태는 비밀을 두는 곳이 아닙니다.** 상태는 저장되고 트레이스에 나타나며, 호출하는 쪽은 에이전트에게 숨긴 필드를 포함해 선언된 모든 필드를 봅니다.
+- **상태는 500,000자로 제한됩니다** (JSON 기준). 호출하는 쪽이 보낸 더 큰 상태는 422로 거부되며, 턴이 끝날 때 상태가 더 크면 스냅샷 대신 오류로 실행이 끝나고 답변은 그대로 저장됩니다.
+- **신원은 서버가 설정해야 합니다.** 서버가 전달하는 모든 요청마다 설정하세요. 새 스레드에서는 클라이언트의 이전 사용자·어시스턴트 메시지로 대화가 시작되고(시스템 메시지는 무시됩니다), 앱 컨텍스트는 관리형 에이전트에게 데이터로 전달됩니다. 신원이나 권한을 둘 중 어느 것에도 의존하지 마세요.
+- **에이전트가 바꿀 수 있는 상태와 앱 컨텍스트는 신뢰할 수 없는 입력입니다.** 사용자는 에이전트를 설득해 에이전트가 바꿀 수 있는 필드에 무엇이든 쓰게 할 수 있고, 어떤 컨텍스트를 보낼지는 브라우저가 정합니다. 도구에서는 이를 믿지 말고 확인하세요.
+- **배포 토큰을 쓰면 AMP는 사용자를 구분할 수 없습니다.** 스레드는 그 id를 아는 사람의 것입니다. 예제 프록시는 AMP가 보는 id를 로그인한 사용자로부터 만들어 냅니다. 직접 작성하는 서버도 똑같이 하거나, 스레드가 그 사용자의 것인지 확인해야 합니다.

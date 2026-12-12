@@ -41,7 +41,7 @@ React app  ──►  CopilotKit runtime (/api/copilotkit)  ──►  CrewAI se
 ```
 
 <Note>
-يغطي هذا الدليل المسار **الذاتي الاستضافة**: تشغّل خادم وكيل CrewAI بنفسك باستخدام `ag-ui-crewai`، ويعمل محليًا دون أي خدمة مُدارة. يقدّم CopilotKit أيضًا مسارًا **مُدارًا** (CopilotKit Cloud / Enterprise Intelligence) بخيوط مستضافة وأداة فحص — راجع [دليل البدء السريع لـ CopilotKit مع CrewAI](https://docs.copilotkit.ai/crewai-crews/quickstart) إن أردت ذلك بدلًا منه. كود الواجهة الأمامية في هذا القسم هو نفسه في الحالتين؛ الاختلاف فقط في كيفية استضافة الوكيل وتسجيله.
+يغطي هذا الدليل المسار **الذاتي الاستضافة**: تشغّل خادم وكيل CrewAI بنفسك باستخدام `ag-ui-crewai`، ويعمل محليًا دون أي خدمة مُدارة. إذا كنت تنشر على CrewAI AMP، فلن تحتاج إلى خادم الوكيل ولا إلى بيئة تشغيل CopilotKit: كل نشر يتضمن المحادثة يقدّم AG-UI على `<deployment URL>/agui`. راجع [AG-UI على CrewAI AMP](/edge/ar/guides/frontend/ag-ui-on-amp). على AMP، يجب أن يكون الوكيل Flow محادثة أو وكيلًا مُدارًا، ومعرّفه هو `default`، فاحذف `agentId`.
 </Note>
 
 <Note>

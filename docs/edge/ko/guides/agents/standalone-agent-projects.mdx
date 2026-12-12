@@ -258,7 +258,7 @@ POST /chat/<session_id>/message
 Authorization: Bearer <deployment-token>
 Content-Type: application/json
 
-{"message": "Remember that my project is Cedar Finch.", "stream": false}
+{"message": "Remember that my project is Cedar Finch."}
 ```
 
 ```http
@@ -266,9 +266,49 @@ GET /chat/<session_id>/history
 Authorization: Bearer <deployment-token>
 ```
 
-각 메시지는 서로 다른 `kickoff_id`를 반환합니다. 다음 메시지를 보내기 전에 `/status/<kickoff_id>`를 조회하여 턴이 완료될 때까지 기다리세요. 세션은 사용자/어시스턴트 기록을 보존하고 매 턴 새 Agent에 전달합니다. 대화 기록에는 사용자에게 보여 줄 답변만 포함되며, 실행 결과에는 구조화된 Agent 출력과 사용량이 유지됩니다. 세션 수명과 영속성은 배포된 런타임의 저장소 설정에 따라 달라집니다. 세션별 기록은 분리됩니다.
+각 메시지는 해당 턴의 `kickoff_id`를 반환합니다. 세션은 한 번에 하나의 턴만 실행합니다. 턴이 실행 중이거나 답변을 기다리는 동안 보낸 메시지는 `"code": "session_busy"`와 함께 `409`를 받습니다. 세션은 사용자/어시스턴트 기록을 보존하고 매 턴 새 Agent에 전달합니다. 대화 기록에는 사용자에게 보여 줄 답변만 포함되며, 실행 결과에는 구조화된 Agent 출력과 사용량이 유지됩니다. 세션 수명과 영속성은 배포된 런타임의 저장소 설정에 따라 달라집니다. 세션별 기록은 분리됩니다.
 
 `POST /kickoff`는 독립적인 실행에 계속 사용할 수 있습니다. 로컬 `crewai run`은 채팅을 열고 `crewai run --inputs`는 kickoff를 한 번 실행합니다. 스캐폴드는 Agent 정의에서 대화 플래그를 활성화하므로 Flow나 `main.py`를 작성할 필요가 없습니다.
+
+### 턴 따라가기
+
+실행 중인 턴을 server-sent events로 읽습니다:
+
+```http
+GET /chat/<session_id>/stream/events
+Authorization: Bearer <deployment-token>
+```
+
+토큰은 `Authorization` 헤더로 보내세요. URL은 로그에 남기 때문에, 스트림은 URL에 담긴 토큰(`?token=`)을 거부합니다.
+
+각 이벤트의 `data`는 `type`, `kickoff_id`, `session_id`, `timestamp`, `stream_id`, `data`를 가진 JSON 프레임입니다. 메시지에 `"stream": false`를 지정하지 않았다면 `token` 프레임이 작성되는 대로 답변을 전달합니다. 스트림은 `turn_completed`로 끝나며, `data.result`는 답변이고 에이전트에 [상태](#에이전트-상태)가 있으면 `data.state`에 담깁니다. 또는 `turn_failed`로 끝나며, `data.error` 또는 `data.reason`이 이유를 알려 줍니다. `?events=token,turn_completed`는 해당 프레임 유형만 보내고, `?last_event_id=<stream_id>`는 이미 받은 프레임 다음부터 이어서 읽습니다. 메시지를 보낸 직후에 연결하세요. 턴이 이미 끝났다면 이 경로는 `409`를 반환하며, 결과는 `GET /status/<kickoff_id>`에서 확인할 수 있습니다.
+
+AMP에서는 한 세션의 모든 턴이 트레이스에 같은 대화 id(`gen_ai.conversation.id`)를 담으므로, 한 대화의 턴이 함께 묶여 표시됩니다.
+
+### 도구 승인에 답하기
+
+턴이 에이전트의 `tools_requiring_approval` 중 하나를 호출하려고 하면([도구 승인](#도구-승인) 참조) 턴이 일시 중지되고 스트림이 `turn_paused` 프레임을 보냅니다. 이 프레임의 `data`에는 `review_id`, 보여 줄 `message`, `output`(JSON 텍스트로 된 호출: `{"tool": ..., "arguments": ...}`), `emit` 선택지(`approve`와 `reject`), `confirmation: true`, 그리고 에이전트에 상태가 있으면 `state`가 들어 있습니다. 스트림은 열린 상태로 유지됩니다. 다음과 같이 답합니다:
+
+```http
+POST /chat/<session_id>/review
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{"review_id": "<review_id>", "answer": "approve"}
+```
+
+`204`를 반환하며, 턴의 나머지는 같은 스트림으로 전달됩니다. `approve`가 아닌 답변은 호출을 거절하고 사용자의 말을 에이전트에 전달합니다. 먼저 도착한 답변이 적용되며, `409`는 턴이 해당 리뷰에서 일시 중지된 상태가 아니라는 뜻입니다. 도구 확인은 채팅에서만, 즉 이 경로나 [AG-UI](/edge/ko/guides/frontend/ag-ui-on-amp)로만 답할 수 있으며 AMP에는 전달되지 않습니다.
+
+대화형 Flow의 `@human_feedback(..., answer_in_chat=True)` 단계도 `confirmation` 없이 같은 방식으로 일시 중지되며, 이 경로는 답변을 AMP로 보냅니다. AMP 사용자 토큰으로 보내면 AMP는 그 사용자를 답변한 사람으로 기록하고, 그 사용자가 해당 리뷰에 답할 수 없으면 `403`으로 거부합니다(리뷰는 열린 상태로 남습니다). 배포 토큰으로 보내면 AMP는 아무도 기록하지 않습니다.
+
+### 턴 중지하기
+
+```http
+POST /stop/<kickoff_id>
+Authorization: Bearer <deployment-token>
+```
+
+실행 중인 턴을 중지합니다. 해당 스트림은 `data.reason`이 `"stopped"`인 `turn_failed`로 끝나며, 세션은 바로 다음 메시지를 받을 수 있습니다.
 
 ## 에이전트 상태
 
