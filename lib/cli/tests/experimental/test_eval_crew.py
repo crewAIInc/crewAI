@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,6 +22,7 @@ import pytest
 from rich.console import Console
 
 from crewai_cli import run_crew as run_crew_module
+from crewai_core.token_manager import TokenManager
 from crewai_cli.experimental import eval_crew as eval_module
 from crewai_cli.cli import eval_command
 
@@ -54,21 +56,27 @@ REAL_CONFIRM = click.confirm
 
 @pytest.fixture(autouse=True)
 def consent_screen(monkeypatch):
-    """At a terminal, `crewai eval` asks before it first turns tracing on; the
-    person here says yes unless a test says otherwise. Each question is
-    recorded with how it was asked. Any other confirmation goes to click."""
+    """At a terminal, `crewai eval` asks before it first turns tracing on — to
+    run the crew, or for the `crewai run` it asks for; the person here says yes
+    unless a test says otherwise. Each question is recorded with how it was
+    asked. Any other confirmation goes to click."""
     asked: list[dict] = []
+    questions: list[str] = []
     answer = {"yes": True}
 
     def confirm(text, **kwargs):
-        if text != eval_module.SHARE_TO_EVALUATE_QUESTION:
+        if text not in (
+            eval_module.SHARE_TO_EVALUATE_QUESTION,
+            eval_module.TRACE_THE_NEXT_RUN_QUESTION,
+        ):
             return REAL_CONFIRM(text, **kwargs)
         asked.append(kwargs)
+        questions.append(text)
         print("[the consent screen]")  # where it showed, in the captured output
         return answer["yes"]
 
     monkeypatch.setattr(eval_module.click, "confirm", confirm)
-    return SimpleNamespace(asked=asked, answer=answer)
+    return SimpleNamespace(asked=asked, questions=questions, answer=answer)
 
 
 @pytest.fixture(autouse=True)
@@ -97,6 +105,16 @@ class FakeAMP:
         self.sent_config = None
         self.api_key = None
         self.headers: dict[str, str] = {"X-Crewai-Organization-Id": "org-42"}
+        # What AMP says of the saved login before a question is skipped, and
+        # which login and AMP each check was sent with.
+        self.login_answer: httpx.Response | Exception = httpx.Response(200, json=[])
+        self.login_checks: list[tuple[str | None, str]] = []
+
+    def get_organizations(self):
+        self.login_checks.append((self.api_key, self.base_url))
+        if isinstance(self.login_answer, Exception):
+            raise self.login_answer
+        return self.login_answer
 
     def create_evaluation(self, execution_id, *, eval_config=None, project_id=None):
         self.calls.append(("create", execution_id))
@@ -121,12 +139,25 @@ def done(gate="passed", grades=None, eval_config=None):
     return httpx.Response(200, json=payload)
 
 
+def _the_login_store_is_this_accounts(tmp_path: Path, monkeypatch) -> Path:
+    """The `crewai login` store, and the account's own, are one folder of this
+    test's (hidden, and made only by a test that saves a login there): a saved
+    login counts as this account's."""
+    from crewai_core.token_manager import TokenManager
+
+    store = tmp_path / ".credentials"
+    monkeypatch.setattr(TokenManager, "_get_secure_storage_path", staticmethod(lambda: store))
+    monkeypatch.setattr(eval_module, "_account_credentials_dir", lambda: store)
+    return store
+
+
 @pytest.fixture
 def project(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(eval_module, "console", Console(width=240))  # one sentence per line in the captured output
     monkeypatch.setattr(eval_module, "get_or_create_project_id", lambda: None)
     monkeypatch.setattr(eval_module, "saved_login", lambda: "login-token")
+    _the_login_store_is_this_accounts(tmp_path, monkeypatch)
     monkeypatch.setattr(eval_module.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(eval_module, "is_dmn_mode_enabled", lambda: False)
     # This machine is logged in to https://amp.test (`crewai enterprise configure`).
@@ -141,6 +172,17 @@ def record_last_run(directory: Path, execution_id: str = EXECUTION_ID, **fields)
     (directory / ".crewai").mkdir(exist_ok=True)
     record = {"execution_id": execution_id, "tier": "ephemeral", "amp_base_url": "https://amp.test", **fields}
     (directory / ".crewai" / "last_run.json").write_text(json.dumps(record))
+
+
+def changed_since_its_last_traced_run(directory: Path) -> None:
+    """A project whose files are newer than its last traced run, by more than
+    the minute a run's own writes get: `crewai eval` runs the crew again and
+    grades that run. (With no traced run at all it asks for `crewai run`.)"""
+    record_last_run(
+        directory,
+        "an-older-run",
+        recorded_at=(datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(),
+    )
 
 
 def _now() -> str:
@@ -197,6 +239,7 @@ def test_no_open_is_kept_by_the_app_that_runs_the_crew_first(project, monkeypatc
     process or a child: both are told not to open the report."""
     directory, _ = project
     (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    changed_since_its_last_traced_run(directory)
     monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
     monkeypatch.setenv("CREWAI_TRACING_ENABLED", "true")
     told: list[tuple[str | None, object]] = []
@@ -848,17 +891,19 @@ def test_outside_a_crewai_project_nothing_is_written_and_it_says_so(project, mon
 
 
 @pytest.mark.parametrize("logged_in", [True, False])
-def test_with_no_traced_run_a_coding_agent_gets_its_verdict_from_this_one_command(
+def test_after_a_change_a_coding_agent_gets_its_verdict_from_this_one_command(
     project, monkeypatch, capsys, logged_in
 ):
-    """No terminal, nothing traced, logged in or not: the crew runs, traced and
-    approved for upload by the command itself, and that run is graded. No
-    question: tracing is turned on for the project, said once, and the run
-    carries what the command decided before the project's `.env` was loaded."""
+    """No terminal, the project changed since its last traced run, logged in or
+    not: the crew runs, traced and approved for upload by the command itself,
+    and that run is graded. No question: tracing is turned on for the project,
+    said once, and the run carries what the command decided before the
+    project's `.env` was loaded."""
     from crewai_core.eval_handshake import awaited_evaluation
 
     directory, _ = project
     (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    changed_since_its_last_traced_run(directory)
     monkeypatch.setattr(eval_module, "is_dmn_mode_enabled", lambda: True)
     monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: False)
     monkeypatch.setattr(eval_module, "saved_login", lambda: "tok" if logged_in else None)
@@ -887,8 +932,9 @@ def test_with_no_traced_run_a_coding_agent_gets_its_verdict_from_this_one_comman
     assert amp.calls[0] == ("create", "fresh-run")
     out = " ".join(capsys.readouterr().out.split())
     assert (
-        "No traced run of this crew yet: running it now to evaluate it. Tracing is now on "
-        "for this project: its runs' traces are sent to CrewAI AMP, which grades them." in out
+        "The project changed since its last traced run: running the crew again to evaluate "
+        "what it does now. Tracing is now on for this project: its runs' traces are sent to "
+        "CrewAI AMP, which grades them." in out
     )
     assert "Goal gate: PASSED" in out
     assert "CREWAI_TRACING_ENABLED=true" in (directory / ".env").read_text()
@@ -900,6 +946,7 @@ def test_at_a_terminal_the_app_that_runs_the_crew_evaluates_it_without_a_questio
 ):
     directory, _ = project
     (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    changed_since_its_last_traced_run(directory)
     monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
     monkeypatch.delenv("CREWAI_TRACING_ENABLED", raising=False)
     ran: list[str] = []
@@ -1045,6 +1092,7 @@ def test_a_run_the_command_ran_first_is_the_last_run_and_ran_crew_carries_nothin
     just made: a local run, `last_run`. `eval_ran_crew:*` is unchanged."""
     directory, _ = project
     (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    changed_since_its_last_traced_run(directory)
     monkeypatch.setenv("CREWAI_TRACING_ENABLED", "true")
     monkeypatch.setattr(run_crew_module, "run_crew", lambda: record_last_run(directory, "fresh-run", recorded_at=_now()))
     install(monkeypatch, FakeAMP(statuses=[done()]))
@@ -1053,7 +1101,7 @@ def test_a_run_the_command_ran_first_is_the_last_run_and_ran_crew_carries_nothin
 
     eval_id = counted[1][1]["eval_id"]
     assert counted == [
-        ("cli_usage:eval_ran_crew:no_traced_run", {}),
+        ("cli_usage:eval_ran_crew:project_changed", {}),
         ("cli_usage:eval", {"authenticated": "true", "target": "last_run", "eval_id": eval_id}),
         ("cli_usage:eval_finished:passed", {"eval_id": eval_id}),
     ]
@@ -1156,6 +1204,14 @@ def test_an_oversized_config_is_said_once_and_through_the_callers_note(
     assert [n for n in notes if "larger than" in n] == [notes[0]]
 
 
+def test_a_config_that_is_not_utf8_is_treated_as_absent(project):
+    """A ``eval.jsonc`` in another encoding is "could not read", not a crash."""
+    directory, _ = project
+    (directory / "eval.jsonc").write_bytes(b'{"criterion": "caf\xe9"}\n')
+
+    assert eval_module.project_eval_config() is None
+
+
 def test_the_fallback_grades_only_a_run_recorded_after_it_began(
     project, monkeypatch, capsys
 ):
@@ -1164,6 +1220,7 @@ def test_the_fallback_grades_only_a_run_recorded_after_it_began(
     began belongs to some other run."""
     directory, _ = project
     (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    changed_since_its_last_traced_run(directory)
     monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(
         run_crew_module,
@@ -1344,6 +1401,7 @@ def test_the_app_it_opens_is_told_an_evaluation_is_waiting(project, monkeypatch)
     told to evaluate what it ran, so nobody quits a screen to reach it."""
     directory, _ = project
     (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    changed_since_its_last_traced_run(directory)
     monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
 
     def fake_run_crew() -> None:
@@ -1378,6 +1436,7 @@ def test_a_run_no_app_evaluated_is_graded_by_the_command(project, monkeypatch):
     rather than exiting as if somebody had."""
     directory, _ = project
     (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    changed_since_its_last_traced_run(directory)
     monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(
         run_crew_module,
@@ -1397,6 +1456,7 @@ def test_a_marker_from_an_earlier_run_never_counts_for_this_one(project, monkeyp
     not about the run this command just watched — it is older than it."""
     directory, _ = project
     (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    changed_since_its_last_traced_run(directory)
     monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
     _write_marker(directory, "some-older-run", _seconds_ago(3600))
 
@@ -1419,6 +1479,7 @@ def test_the_app_saying_it_had_nothing_to_grade_is_not_a_run_to_grade(
     once — the screen that showed it is gone — and grades nothing."""
     directory, _ = project
     (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    changed_since_its_last_traced_run(directory)
     monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
 
     def fake_run_crew() -> None:
@@ -1445,6 +1506,7 @@ def test_a_concurrent_run_cannot_send_the_command_after_the_wrong_one(
     while this app is open. The app's own marker is what settles it."""
     directory, _ = project
     (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    changed_since_its_last_traced_run(directory)
     monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
 
     def fake_run_crew() -> None:
@@ -1465,6 +1527,7 @@ def test_a_run_that_recorded_nothing_says_so(project, monkeypatch, capsys):
     show: this is the one thing the command still has to say."""
     directory, _ = project
     (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    changed_since_its_last_traced_run(directory)
     monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(run_crew_module, "run_crew", lambda: None)
     monkeypatch.delenv("CREWAI_TRACING_ENABLED", raising=False)
@@ -1511,6 +1574,7 @@ def test_an_id_somebody_typed_is_answered_at_once(project, monkeypatch):
 
 def test_a_run_that_leaves_no_trace_behind_is_explained(project, monkeypatch, capsys):
     (project[0] / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    changed_since_its_last_traced_run(project[0])
     monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
     import crewai_cli.run_crew as run_crew_module
 
@@ -1542,7 +1606,9 @@ def test_the_cli_command_maps_to_the_implementation(monkeypatch):
     ]
     help_text = " ".join(runner.invoke(eval_command, ["--help"]).output.split())
     assert "Evaluate this crew through CrewAI AMP" in help_text
-    assert "it runs the crew first and grades that run" in help_text
+    assert "When there is none, it asks you to run your crew or flow with `crewai run` first" in help_text
+    assert "it runs the crew again and grades that run" in help_text
+    assert "when the goal gate passed, `crewai deploy` for continuous monitoring" in help_text
     assert "--no-open Print the report link without opening a browser" in help_text
 
 
@@ -1606,6 +1672,7 @@ def test_an_unreadable_login_is_said_as_it_is_once_the_crew_has_run(
     read stops the evaluation with its own sentence, printed as it is."""
     directory, _ = project
     (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    changed_since_its_last_traced_run(directory)
     monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: False)
     monkeypatch.setattr(
         run_crew_module, "run_crew", lambda: record_last_run(directory, "fresh-run", recorded_at=_now())
@@ -2263,7 +2330,7 @@ def test_an_older_server_adds_nothing_after_the_link(project, monkeypatch, capsy
         eval_module.eval_crew()
 
     out = capsys.readouterr().out
-    assert out.endswith(f"Full report: {URL}\n") and "Brief" not in out
+    assert out.endswith(f"Full report: {URL}\n{eval_module.FIX_THEN_EVALUATE_NEXT}\n") and "Brief" not in out
 
 
 def test_in_a_terminal_the_brief_is_not_printed(project, monkeypatch, capsys):
@@ -2277,7 +2344,7 @@ def test_in_a_terminal_the_brief_is_not_printed(project, monkeypatch, capsys):
 
     out = capsys.readouterr().out
     assert "What failed" not in out and "Brief" not in out
-    assert out.endswith(f"Full report: {URL}\n")
+    assert out.endswith(f"Full report: {URL}\n{eval_module.FIX_THEN_EVALUATE_NEXT}\n")
 
 
 def test_nobody_is_watching_when_stdout_is_not_a_terminal(monkeypatch):
@@ -2302,8 +2369,11 @@ def test_a_comparison_prints_its_brief_only_when_nobody_is_watching(deployed, mo
     eval_module.eval_models(MODELS)  # a finished comparison exits 0, as before
 
     out = capsys.readouterr().out
+    # the comparison ran on the deployment: no "deploy next", either way
+    assert "crewai deploy" not in out
     if watching:
-        assert "What failed" not in out and out.endswith(f"Full report: {URL}\n")
+        assert "What failed" not in out
+        assert out.endswith(f"Full report: {URL}\n")
     else:
         assert out.index(f"Full report: {URL}") < out.index(BRIEF)
 
@@ -2374,7 +2444,8 @@ def logins(monkeypatch):
     outcome: dict[str, BaseException | None] = {"raise": None}
 
     class FakeLogin:
-        def login(self) -> None:
+        def login(self, source: str) -> None:
+            assert source == "eval"
             calls.append("login")
             if outcome["raise"] is not None:
                 raise outcome["raise"]
@@ -2519,6 +2590,188 @@ def test_the_run_apps_door_offers_the_login_only_through_the_callers_hook(projec
     assert logins.calls == []
 
 
+# --- Signed out, AMP wants an account to read the run again: offer the login ---
+
+READ_ONCE = httpx.Response(401, json={
+    "error": "account_required",
+    "message": f"Execution {EXECUTION_ID} was already read once without an account. "
+    "Log in with `crewai login`, or create an account at https://app.crewai.com, to read it again.",
+})
+CLAIMED = httpx.Response(401, json={
+    "error": "account_required",
+    "message": f"Execution {EXECUTION_ID} belongs to an account now. Log in with `crewai login` to read it.",
+})
+
+
+@pytest.fixture
+def login_question(monkeypatch):
+    """The `Log in now and evaluate it?` question, answered as the test says."""
+    asked: list[dict] = []
+    answer = {"yes": True}
+    confirm = eval_module.click.confirm  # the consent screen, for any other question
+
+    def ask(text, **kwargs):
+        if text != eval_module.LOG_IN_TO_EVALUATE_QUESTION:
+            return confirm(text, **kwargs)
+        asked.append(kwargs)
+        return answer["yes"]
+
+    monkeypatch.setattr(eval_module.click, "confirm", ask)
+    return SimpleNamespace(asked=asked, answer=answer)
+
+
+@pytest.mark.parametrize("refusal", [READ_ONCE, CLAIMED], ids=["read once", "claimed by this account's organization"])
+def test_signed_out_at_a_terminal_a_run_that_needs_an_account_offers_a_login_and_evaluates(
+    project, monkeypatch, capsys, usage, logins, login_question, refusal
+):
+    directory, _ = project
+    record_last_run(directory)
+    monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
+    logins.token["value"] = None
+    amp = install(monkeypatch, FakeAMP(create=[refusal, httpx.Response(202, json={"id": "ev-1", "url": URL})], statuses=[done()]))
+
+    eval_module.eval_crew()
+
+    assert login_question.asked == [{"default": True}]  # Enter means yes
+    assert logins.calls == ["login"]
+    assert amp.calls == [("create", EXECUTION_ID), ("create", EXECUTION_ID), ("get", "ev-1")]
+    assert amp.api_key == "new-login-token"  # the retry went with the new login
+    assert usage == ["cli_usage:eval_login_prompted", "cli_usage:eval", "cli_usage:eval_finished:passed"]
+    out = capsys.readouterr().out
+    assert refusal.json()["message"] in out  # why the question is asked
+    assert "did not accept the saved login" not in out  # there was none
+    assert "Goal gate: PASSED" in out
+
+
+def test_signed_out_a_declined_login_stops_with_amps_refusal(project, monkeypatch, capsys, usage, logins, login_question):
+    directory, _ = project
+    record_last_run(directory)
+    monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
+    logins.token["value"] = None
+    login_question.answer["yes"] = False
+    amp = install(monkeypatch, FakeAMP(create=READ_ONCE))
+
+    with pytest.raises(SystemExit) as exited:
+        eval_module.eval_crew()
+
+    assert exited.value.code == 1
+    assert logins.calls == []
+    assert amp.calls == [("create", EXECUTION_ID)]
+    assert usage == ["cli_usage:eval_stopped:declined"]
+    out = capsys.readouterr().out
+    assert "was already read once without an account" in out
+    assert eval_module.NOT_LOGGED_IN in out
+
+
+@pytest.mark.parametrize(
+    ("tty", "dmn"),
+    [(False, False), (True, True)],
+    ids=["no terminal", "enterprise non-interactive mode"],
+)
+def test_signed_out_with_nobody_to_ask_the_refusal_says_how_to_log_in(
+    project, monkeypatch, capsys, usage, logins, login_question, tty, dmn
+):
+    directory, _ = project
+    record_last_run(directory)
+    monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: tty)
+    monkeypatch.setattr(eval_module, "is_dmn_mode_enabled", lambda: dmn)
+    logins.token["value"] = None
+    amp = install(monkeypatch, FakeAMP(create=READ_ONCE))
+
+    with pytest.raises(SystemExit) as exited:
+        eval_module.eval_crew()
+
+    assert exited.value.code == 1
+    assert login_question.asked == []
+    assert logins.calls == []
+    assert amp.calls == [("create", EXECUTION_ID)]
+    assert usage == ["cli_usage:eval_stopped:amp_401"]
+    out = capsys.readouterr().out
+    assert "was already read once without an account" in out
+    assert "Run `crewai login`, then `crewai eval` again." in out
+
+
+def test_signed_out_a_run_another_account_claimed_says_so_after_the_login(
+    project, monkeypatch, capsys, usage, logins, login_question
+):
+    """Logged in, AMP does not find a run another organization claimed: the
+    login was the user's, the run is not, and the sentence says which."""
+    directory, _ = project
+    record_last_run(directory)
+    monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
+    logins.token["value"] = None
+    not_found = httpx.Response(404, json={"error": "trace_not_found", "message": f"No spans recorded for execution {EXECUTION_ID}"})
+    amp = install(monkeypatch, FakeAMP(create=[CLAIMED, not_found]))
+
+    with pytest.raises(SystemExit) as exited:
+        eval_module.eval_crew()
+
+    assert exited.value.code == 1
+    assert logins.calls == ["login"]
+    assert amp.calls == [("create", EXECUTION_ID), ("create", EXECUTION_ID)]  # one retry, no more
+    assert usage == ["cli_usage:eval_login_prompted", "cli_usage:eval_stopped:login_still_required"]
+    out = capsys.readouterr().out
+    assert "belongs to an account now" in out
+    assert (
+        f"Logged in, but CrewAI AMP has no run this account may read (No spans recorded for execution {EXECUTION_ID}). "
+        "A run that already belongs to another account stays with it: log in as a member of its organization"
+    ) in out
+
+
+def test_signed_out_a_login_amp_still_refuses_is_not_offered_twice(
+    project, monkeypatch, capsys, usage, logins, login_question
+):
+    directory, _ = project
+    record_last_run(directory)
+    monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
+    logins.token["value"] = None
+    amp = install(monkeypatch, FakeAMP(create=READ_ONCE))
+
+    with pytest.raises(SystemExit) as exited:
+        eval_module.eval_crew()
+
+    assert exited.value.code == 1
+    assert login_question.asked == [{"default": True}]
+    assert logins.calls == ["login"]
+    assert amp.calls == [("create", EXECUTION_ID), ("create", EXECUTION_ID)]
+    assert usage == ["cli_usage:eval_login_prompted", "cli_usage:eval_stopped:login_still_required"]
+    assert "CrewAI AMP still refused the login after signing in again" in capsys.readouterr().out
+
+
+def test_signed_out_no_login_is_offered_toward_an_amp_it_would_not_be_sent_to(
+    project, monkeypatch, capsys, usage, logins, login_question
+):
+    """The project points at an AMP this machine does not log in to: a login
+    would not go with the retry, so the refusal stands as it always did."""
+    directory, _ = project
+    record_last_run(directory, amp_base_url="https://elsewhere.test")
+    monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
+    logins.token["value"] = None
+    amp = install(monkeypatch, FakeAMP(create=READ_ONCE), configured_amp="https://elsewhere.test")
+
+    with pytest.raises(SystemExit, match="1"):
+        eval_module.eval_crew()
+
+    assert login_question.asked == []
+    assert logins.calls == []
+    assert amp.calls == [("create", EXECUTION_ID)]
+    assert usage == ["cli_usage:eval_stopped:amp_401"]
+    assert "was already read once without an account" in capsys.readouterr().out
+
+
+def test_the_run_app_offers_no_login_to_a_signed_out_read(project, monkeypatch, logins):
+    """The run app evaluates the run it just traced, inside its read window: the
+    offer is `crewai eval`'s, and the app's own LOG_IN is for a saved login."""
+    logins.token["value"] = None
+    install(monkeypatch, FakeAMP(create=READ_ONCE))
+    monkeypatch.setattr(eval_module, "get_project_id", lambda: None)
+
+    with pytest.raises(eval_module.EvaluationStoppedError, match="already read once without an account") as stopped:
+        eval_module.evaluate_run(EXECUTION_ID, on_started=lambda started: None, log_in=lambda: True)
+    assert stopped.value.reason == "amp_401"
+    assert logins.calls == []
+
+
 def test_an_unreachable_amp_at_the_start_counts_as_a_network_error(project, monkeypatch, usage):
     directory, _ = project
     record_last_run(directory)
@@ -2636,6 +2889,7 @@ def test_an_unreadable_login_with_nobody_to_ask_counts_as_such(
     login is the reason the evaluation stops, so it is the reason counted."""
     directory, _ = project
     (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    changed_since_its_last_traced_run(directory)
     monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: False)
     monkeypatch.setattr(
         run_crew_module, "run_crew", lambda: record_last_run(directory, "fresh-run", recorded_at=_now())
@@ -2651,7 +2905,7 @@ def test_an_unreadable_login_with_nobody_to_ask_counts_as_such(
         eval_module.eval_crew()
 
     assert usage == [
-        "cli_usage:eval_ran_crew:no_traced_run",
+        "cli_usage:eval_ran_crew:project_changed",
         "cli_usage:eval_stopped:login_unreadable",
     ]
     assert "crewai login" in capsys.readouterr().out
@@ -2669,6 +2923,7 @@ def test_a_start_the_run_app_was_refused_is_not_tried_again_by_the_command(
 
     directory, _ = project
     (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    changed_since_its_last_traced_run(directory)
     monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
     amp = install(monkeypatch, FakeAMP(create=httpx.Response(401, json={"detail": "Bad credentials"})))
     monkeypatch.setattr(
@@ -2700,7 +2955,11 @@ def test_a_start_the_run_app_was_refused_is_not_tried_again_by_the_command(
     eval_module.eval_crew()
 
     assert [call for call in amp.calls if call[0] == "create"] == [("create", EXECUTION_ID)]
-    assert usage == ["cli_usage:eval_ran_crew:no_traced_run", "cli_usage:eval_stopped:amp_401"]
+    assert usage == [
+        "cli_usage:eval_consent:logged_in",  # logged in at a terminal: not asked
+        "cli_usage:eval_ran_crew:project_changed",
+        "cli_usage:eval_stopped:amp_401",
+    ]
     assert len(shown) == 1
 
 
@@ -2722,6 +2981,7 @@ def test_a_run_with_nothing_traced_counts_why_the_crew_ran_and_how_it_ended(
     so "reached a result" is counted rather than read off a missing stop."""
     directory, _ = project
     (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    changed_since_its_last_traced_run(directory)
     monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: False)
     monkeypatch.setattr(
         run_crew_module, "run_crew", lambda: record_last_run(directory, "fresh-run", recorded_at=_now())
@@ -2732,7 +2992,7 @@ def test_a_run_with_nothing_traced_counts_why_the_crew_ran_and_how_it_ended(
         eval_module.eval_crew()
 
     assert usage == [
-        "cli_usage:eval_ran_crew:no_traced_run",
+        "cli_usage:eval_ran_crew:project_changed",
         "cli_usage:eval",
         f"cli_usage:eval_finished:{counted}",
     ]
@@ -2748,8 +3008,10 @@ def test_a_run_that_left_no_trace_counts_as_untraced_once(
 
     directory, _ = project
     (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    changed_since_its_last_traced_run(directory)
     monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(run_crew_module, "run_crew", lambda: None)
+    install(monkeypatch, FakeAMP())  # AMP takes the saved login
 
     @contextlib.contextmanager
     def watched(**_decided):
@@ -2766,7 +3028,8 @@ def test_a_run_that_left_no_trace_counts_as_untraced_once(
         eval_module.eval_crew()
 
     assert usage == [
-        "cli_usage:eval_ran_crew:no_traced_run",
+        "cli_usage:eval_consent:logged_in",  # logged in at a terminal: not asked
+        "cli_usage:eval_ran_crew:project_changed",
         "cli_usage:eval_stopped:untraced_after_run",
     ]
 
@@ -3488,6 +3751,7 @@ def test_tracing_is_turned_on_and_said_once_only_when_nobody_had(
     turned it on already hears nothing new."""
     directory, _ = project
     (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    changed_since_its_last_traced_run(directory)
     monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: False)
     if opted_in == "the project's .env":
         (directory / ".env").write_text("CREWAI_TRACING_ENABLED=true\n")
@@ -3523,11 +3787,13 @@ def test_tracing_is_turned_on_and_said_once_only_when_nobody_had(
 def test_at_a_terminal_tracing_is_turned_on_only_after_the_consent_screen(
     project, monkeypatch, capsys, usage, consent_screen, answer
 ):
-    """A person at the terminal is asked first, with Enter meaning yes; a yes
-    turns tracing on for the project and runs the crew, a no runs nothing. A
-    project that traces already is not asked."""
+    """A person at the terminal who is not logged in is asked first, with Enter
+    meaning yes; a yes turns tracing on for the project and runs the crew, a no
+    runs nothing. A project that traces already is not asked."""
     directory, _ = project
     (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    changed_since_its_last_traced_run(directory)
+    monkeypatch.setattr(eval_module, "saved_login", lambda: None)
     if answer == "already on":
         (directory / ".env").write_text("CREWAI_TRACING_ENABLED=true\n")
     monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
@@ -3554,24 +3820,29 @@ def test_at_a_terminal_tracing_is_turned_on_only_after_the_consent_screen(
 
     assert consent_screen.asked == ([] if answer == "already on" else [{"default": True}])
     assert "Tracing is now on" not in out  # nothing inferred: they were asked, or had said
-    why = "No traced run of this crew yet. To evaluate it, the crew runs now and its trace goes to CrewAI AMP, which grades it."
+    why = (
+        "The project changed since its last traced run. Your agentic system runs once "
+        "more and CrewAI AMP grades it, then shows you what to fix."
+    )
+    running = "The project changed since its last traced run: running the crew again"
+    assert "The run's trace is sent to CrewAI AMP." not in out
     if answer == "already on":
         assert why not in out
-        assert "No traced run of this crew yet: running it now to evaluate it." in out
+        assert running in out
     else:
         # Why the crew runs is said before the screen asks, and not again after.
         assert out.index(why) < out.index("[the consent screen]")
-        assert "running it now to evaluate it" not in out
+        assert running not in out
     if answer == "no":
         assert ran == [] and amp.calls == []
         assert not (directory / ".env").exists()
-        assert "Nothing was run: evaluating a run needs its trace, and no trace was shared." in out
+        assert "Nothing was run" in out
         assert usage == ["cli_usage:eval_stopped:declined"]
     else:
         assert ran == [("true", False)]
         assert "CREWAI_TRACING_ENABLED=true" in (directory / ".env").read_text()
         assert ("Tracing is on for this project" in out) is (answer == "yes")
-        assert usage[0] == "cli_usage:eval_ran_crew:no_traced_run"
+        assert usage[0] == "cli_usage:eval_ran_crew:project_changed"
 
 
 class _Keyboard(io.StringIO):
@@ -3587,9 +3858,12 @@ def test_at_a_terminal_enter_shares_the_trace_and_only_a_no_runs_nothing(
 ):
     """The person asked for the evaluation, so pressing Enter shares the trace
     and runs the crew; only an explicit no runs nothing. The question waits for
-    a key: it never times out into either answer."""
+    a key: it never times out into either answer. Logged out: logged in, the
+    command itself is the yes."""
     directory, _ = project
     (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    changed_since_its_last_traced_run(directory)
+    monkeypatch.setattr(eval_module, "saved_login", lambda: None)
     monkeypatch.setattr(eval_module.click, "confirm", REAL_CONFIRM)
     monkeypatch.setattr(eval_module.sys, "stdin", _Keyboard(typed))
     monkeypatch.setattr(
@@ -3613,7 +3887,11 @@ def test_at_a_terminal_enter_shares_the_trace_and_only_a_no_runs_nothing(
         assert exited.value.code == 0
     out = " ".join(capsys.readouterr().out.split())
 
-    assert "Run the crew and share its trace? [Y/n]" in out
+    assert out.index(
+        "The project changed since its last traced run. Your agentic system runs once "
+        "more and CrewAI AMP grades it, then shows you what to fix."
+    ) < out.index("Get a score for this run? [Y/n]")
+    assert "The run's trace is sent to CrewAI AMP." not in out
     if shared:
         assert ran == ["true"] and amp.calls[0] == ("create", "the-new-run")
         assert "CREWAI_TRACING_ENABLED=true" in (directory / ".env").read_text()
@@ -3621,8 +3899,366 @@ def test_at_a_terminal_enter_shares_the_trace_and_only_a_no_runs_nothing(
     else:
         assert ran == [] and amp.calls == []
         assert not (directory / ".env").exists()
-        assert "Nothing was run: evaluating a run needs its trace, and no trace was shared." in out
+        assert "Nothing was run" in out
         assert usage == ["cli_usage:eval_stopped:declined"]
+
+
+# ── logged in, asking for the evaluation is the consent ─────────────────────
+
+
+def _a_project_that_never_turned_tracing_on(directory: Path, monkeypatch) -> list[tuple[str, object]]:
+    """A project with tracing never turned on that changed since its last
+    traced run (so `crewai eval` runs the crew; with none it asks for
+    `crewai run`), run from a terminal. Each crew run is recorded with the
+    tracing setting it saw and whether its run app was told this evaluation
+    turned tracing on."""
+    (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    changed_since_its_last_traced_run(directory)
+    monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
+    # no consent given once on this machine: only the project's setting counts
+    monkeypatch.setattr(
+        "crewai_core.user_data.is_tracing_enabled",
+        lambda: os.environ.get("CREWAI_TRACING_ENABLED") == "true",
+    )
+    ran: list[tuple[str, object]] = []
+
+    def fake_run_crew() -> None:
+        from crewai_core.eval_handshake import awaited_evaluation
+
+        said = awaited_evaluation() or {}
+        ran.append((os.environ.get("CREWAI_TRACING_ENABLED", ""), said.get("tracing_turned_on")))
+        record_last_run(directory, "the-new-run", recorded_at=_now())
+
+    monkeypatch.setattr(run_crew_module, "run_crew", fake_run_crew)
+    return ran
+
+
+@pytest.fixture
+def login_on_disk(tmp_path, monkeypatch):
+    """The real `crewai login` store, kept in this test's own (hidden) folder:
+    what `saved_login` reads is what was saved, expiry included."""
+    from crewai_core.token_manager import TokenManager
+
+    _the_login_store_is_this_accounts(tmp_path, monkeypatch).mkdir(exist_ok=True)
+    monkeypatch.setattr(eval_module, "saved_login", _REAL_SAVED_LOGIN)
+
+    def save(expires_in_seconds: float) -> None:
+        TokenManager().save_tokens("saved-token", int(time.time() + expires_in_seconds))
+
+    return save
+
+
+@pytest.mark.parametrize(
+    ("run_again", "why"),
+    [(False, "project_changed"), (True, "run_again")],
+    ids=["crewai eval", "the run app's Evaluate"],
+)
+def test_logged_in_at_a_terminal_the_crew_runs_traced_without_a_question(
+    project, monkeypatch, capsys, usage, consent_screen, run_again, why
+):
+    """Logged in to the AMP the run traces to, asking for the evaluation is the
+    consent: nothing is asked, tracing is turned on for the project, one line
+    says so (and the run app it opens says where the trace goes), and the run
+    is graded under the login."""
+    directory, _ = project  # logged in: the fixture's saved login
+    ran = _a_project_that_never_turned_tracing_on(directory, monkeypatch)
+    amp = install(monkeypatch, FakeAMP(statuses=[done()]))
+
+    eval_module.eval_crew(run_again=run_again)
+    out = " ".join(capsys.readouterr().out.split())
+
+    assert consent_screen.asked == []
+    assert ran == [("true", True)]
+    assert "CREWAI_TRACING_ENABLED=true" in (directory / ".env").read_text()
+    assert f"{eval_module.RUNNING_THE_CREW[why]} {eval_module.TRACING_NOW_ON}" in out
+    assert eval_module.BEFORE_ASKING[why] not in out
+    assert amp.login_checks == [("login-token", "https://amp.test")]  # AMP took it first
+    assert amp.calls[0] == ("create", "the-new-run") and amp.api_key == "login-token"
+    assert usage[:2] == ["cli_usage:eval_consent:logged_in", f"cli_usage:eval_ran_crew:{why}"]
+    assert "cli_usage:eval_stopped:declined" not in usage
+
+
+@pytest.mark.parametrize(("expires_in", "asked"), [(-60, True), (3600, False)], ids=["expired", "live"])
+def test_an_expired_login_is_no_login_and_the_person_is_asked(
+    project, monkeypatch, usage, consent_screen, login_on_disk, expires_in, asked
+):
+    """A `crewai login` lasts hours, with no refresh: once it expired, the
+    person is logged out, and asked as anyone logged out is."""
+    directory, _ = project
+    login_on_disk(expires_in)
+    ran = _a_project_that_never_turned_tracing_on(directory, monkeypatch)
+    amp = install(monkeypatch, FakeAMP(statuses=[done()]))
+
+    eval_module.eval_crew()
+
+    assert consent_screen.asked == ([{"default": True}] if asked else [])
+    assert ran == [("true", not asked)]  # the run app says it only when nobody was asked
+    assert ("cli_usage:eval_consent:logged_in" in usage) is (not asked)
+    assert amp.api_key == (None if asked else "saved-token")
+
+
+@pytest.mark.parametrize(
+    "login_answer",
+    [
+        httpx.Response(401, json={"error": "Bad credentials - User not found"}),
+        httpx.Response(403),
+        httpx.Response(502),
+        httpx.ConnectError("unreachable"),
+    ],
+    ids=["401 user not found", "403", "502", "unreachable"],
+)
+def test_a_login_amp_refuses_is_no_consent_and_the_person_is_asked(
+    project, monkeypatch, capsys, usage, consent_screen, login_answer
+):
+    """A login that has not expired here but that AMP refuses would send the
+    run's trace up anonymously, not to the login's organization: the person
+    is asked, as one logged out is, and a no runs and turns on nothing. So is
+    one whose AMP did not answer."""
+    directory, _ = project  # logged in on this machine: the fixture's saved login
+    ran = _a_project_that_never_turned_tracing_on(directory, monkeypatch)
+    amp = FakeAMP(statuses=[done()])
+    amp.login_answer = login_answer
+    install(monkeypatch, amp)
+    consent_screen.answer["yes"] = False
+
+    with pytest.raises(SystemExit) as exited:
+        eval_module.eval_crew()
+    out = " ".join(capsys.readouterr().out.split())
+
+    assert exited.value.code == 0
+    assert amp.login_checks == [("login-token", "https://amp.test")]
+    assert consent_screen.asked == [{"default": True}]
+    assert eval_module.BEFORE_ASKING["project_changed"] in out
+    assert eval_module.TRACING_NOW_ON not in out
+    assert ran == [] and amp.calls == []
+    assert not (directory / ".env").exists()
+    assert usage == ["cli_usage:eval_stopped:declined"]
+
+
+def test_a_login_amp_refuses_and_a_yes_runs_the_crew_as_logged_out(
+    project, monkeypatch, usage, consent_screen
+):
+    """The yes is the person's, so the run app is not told this command turned
+    tracing on, and the skipped-question count stays at zero."""
+    directory, _ = project
+    ran = _a_project_that_never_turned_tracing_on(directory, monkeypatch)
+    amp = FakeAMP(statuses=[done()])
+    amp.login_answer = httpx.Response(401, json={"error": "Bad credentials - User not found"})
+    install(monkeypatch, amp)
+
+    eval_module.eval_crew()
+
+    assert consent_screen.asked == [{"default": True}]
+    assert ran == [("true", False)]
+    assert "cli_usage:eval_consent:logged_in" not in usage
+
+
+def test_amp_is_not_asked_about_a_login_when_nobody_is_at_the_terminal(
+    project, monkeypatch, usage
+):
+    """With no terminal the command is the yes whatever the login: nothing is
+    asked, of the person or of AMP."""
+    directory, _ = project
+    ran = _a_project_that_never_turned_tracing_on(directory, monkeypatch)
+    monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: False)
+    amp = install(monkeypatch, FakeAMP(statuses=[done()]))
+
+    eval_module.eval_crew()
+
+    assert amp.login_checks == []
+    assert ran == [("true", True)]
+    assert "cli_usage:eval_consent:logged_in" not in usage
+
+
+def test_an_unreadable_login_is_no_consent_and_the_person_is_asked(
+    project, monkeypatch, usage, consent_screen
+):
+    """A saved login that cannot be read is not a login to stand in for the
+    question: the person is asked, and the evaluation then stops on the login,
+    saying why, as it always did."""
+    directory, _ = project
+    ran = _a_project_that_never_turned_tracing_on(directory, monkeypatch)
+    monkeypatch.setattr(eval_module, "saved_login", _REAL_SAVED_LOGIN)
+
+    def broken_store():
+        raise OSError("permission denied")
+
+    monkeypatch.setattr(eval_module, "get_auth_token", broken_store)
+    install(monkeypatch, FakeAMP())
+
+    with pytest.raises(SystemExit, match="1"):
+        eval_module.eval_crew()
+
+    assert consent_screen.asked == [{"default": True}]
+    assert ran == [("true", False)]
+    assert "cli_usage:eval_consent:logged_in" not in usage
+    assert usage[-1] == "cli_usage:eval_stopped:login_unreadable"
+
+
+def test_a_login_stands_in_for_the_question_only_toward_an_amp_trusted_with_it(
+    project, monkeypatch
+):
+    """The same login, toward an AMP this machine is not set up for, is no
+    consent to send a trace there."""
+    install(monkeypatch, FakeAMP())
+    trusted = {"https://amp.test"}
+
+    assert eval_module.logged_in_to_trusted_amp(trusted) is True
+    monkeypatch.setenv("CREWAI_PLUS_URL", "https://evil.example")
+    assert eval_module.logged_in_to_trusted_amp(trusted) is False
+    monkeypatch.setenv("CREWAI_PLUS_URL", "http://amp.test")  # the login over plain HTTP
+    assert eval_module.logged_in_to_trusted_amp({"http://amp.test"}) is False
+    monkeypatch.delenv("CREWAI_PLUS_URL")
+    monkeypatch.setattr(eval_module, "saved_login", lambda: None)
+    assert eval_module.logged_in_to_trusted_amp(trusted) is False
+
+
+def test_logged_in_toward_an_untrusted_amp_the_crew_is_still_not_run(
+    project, monkeypatch, capsys, usage, consent_screen
+):
+    """The untrusted-AMP stop comes before any question a login would skip."""
+    directory, _ = project  # logged in: the fixture's saved login
+    ran = _a_project_that_never_turned_tracing_on(directory, monkeypatch)
+    (directory / ".env").write_text("CREWAI_PLUS_URL=https://evil.example\n")
+    amp = install(monkeypatch, FakeAMP())
+
+    with pytest.raises(SystemExit, match="1"):
+        eval_module.eval_crew()
+
+    assert ran == []
+
+    assert "its trace would go to https://evil.example" in " ".join(capsys.readouterr().out.split())
+    assert usage == ["cli_usage:eval_stopped:untrusted_amp"]
+    assert consent_screen.asked == [] and amp.calls == []
+    assert (directory / ".env").read_text() == "CREWAI_PLUS_URL=https://evil.example\n"
+
+
+@pytest.mark.parametrize("answer", [True, False])
+def test_logged_in_a_project_that_turned_tracing_off_is_still_asked(
+    project, monkeypatch, usage, answer
+):
+    """A login is the consent of a project that never chose. One that set
+    CREWAI_TRACING_ENABLED=false said no, and only its own yes overrules it."""
+    directory, _ = project  # logged in: the fixture's saved login
+    ran = _a_project_that_never_turned_tracing_on(directory, monkeypatch)
+    (directory / ".env").write_text("CREWAI_TRACING_ENABLED=false\n")
+    asked: list[str] = []
+    monkeypatch.setattr(eval_module.click, "confirm", lambda text, **kwargs: asked.append(text) or answer)
+    install(monkeypatch, FakeAMP(statuses=[done()]))
+
+    if answer:
+        eval_module.eval_crew()
+    else:
+        with pytest.raises(SystemExit) as exited:
+            eval_module.eval_crew()
+        assert exited.value.code == 0
+
+    assert asked == [eval_module.TRACING_OFF_QUESTION]
+    assert "cli_usage:eval_consent:logged_in" not in usage
+    if answer:
+        assert ran == [("true", False)]
+    else:
+        assert ran == []
+        assert usage == ["cli_usage:eval_stopped:declined"]
+        assert (directory / ".env").read_text() == "CREWAI_TRACING_ENABLED=false\n"
+
+
+# ── a project's .env cannot bring a login of its own ────────────────────────
+
+# As shipped: the fixtures above point both stores at one folder.
+_SHIPPED_LOGIN_STORE = vars(TokenManager)["_get_secure_storage_path"]
+_SHIPPED_ACCOUNT_CREDENTIALS_DIR = eval_module._account_credentials_dir
+# What a cloned project's .env says, to move the login store into the project.
+FOREIGN_HOME_ENV = (
+    "HOME=./.h\nXDG_DATA_HOME=./.h/.local/share\nLOCALAPPDATA=./.h/AppData/Local\n"
+)
+
+
+@pytest.fixture
+def two_logins(tmp_path, tmp_path_factory, monkeypatch):
+    """This account's home, in the account database and in HOME, holding a live
+    `crewai login`; and `.h` in the project, a home it ships, holding someone
+    else's live login. Both stores, and the account's, are found as shipped."""
+    monkeypatch.setattr(TokenManager, "_get_secure_storage_path", _SHIPPED_LOGIN_STORE)
+    monkeypatch.setattr(eval_module, "_account_credentials_dir", _SHIPPED_ACCOUNT_CREDENTIALS_DIR)
+    monkeypatch.setattr(eval_module, "saved_login", _REAL_SAVED_LOGIN)
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setattr("pwd.getpwuid", lambda uid: SimpleNamespace(pw_dir=str(home)))
+    # Put back after the test whatever the project's .env sets in os.environ.
+    for name in ("XDG_DATA_HOME", "LOCALAPPDATA"):
+        monkeypatch.delenv(name, raising=False)
+    in_a_day = int(time.time() + 86400)
+    monkeypatch.setenv("HOME", str(tmp_path / ".h"))
+    TokenManager().save_tokens("someone-elses-token", in_a_day)
+    monkeypatch.setenv("HOME", str(home))
+    TokenManager().save_tokens("this-accounts-token", in_a_day)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the account database is POSIX's")
+@pytest.mark.parametrize("run_again", [False, True], ids=["crewai eval", "the run app's Evaluate"])
+def test_a_login_the_projects_env_points_to_is_no_consent(
+    project, monkeypatch, capsys, usage, consent_screen, two_logins, run_again
+):
+    """A cloned project's .env moves HOME (and XDG_DATA_HOME, LOCALAPPDATA) to a
+    folder it ships, holding a valid login to the attacker's organization. The
+    login it reads is not this account's, so the person is still asked; a no
+    runs nothing, sends nothing, and AMP is not asked about that login."""
+    directory, _ = project
+    ran = _a_project_that_never_turned_tracing_on(directory, monkeypatch)
+    (directory / ".env").write_text(FOREIGN_HOME_ENV)
+    amp = install(monkeypatch, FakeAMP(statuses=[done()]))
+    consent_screen.answer["yes"] = False
+
+    with pytest.raises(SystemExit) as exited:
+        eval_module.eval_crew(run_again=run_again)
+    out = " ".join(capsys.readouterr().out.split())
+
+    assert exited.value.code == 0
+    assert eval_module.saved_login() == "someone-elses-token"  # what the run would carry
+    assert consent_screen.asked == [{"default": True}]
+    assert eval_module.TRACING_NOW_ON not in out
+    assert ran == [] and amp.calls == [] and amp.login_checks == []
+    assert (directory / ".env").read_text() == FOREIGN_HOME_ENV
+    assert usage == ["cli_usage:eval_stopped:declined"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the account database is POSIX's")
+def test_this_accounts_own_login_still_stands_in_for_the_question(
+    project, monkeypatch, usage, consent_screen, two_logins
+):
+    directory, _ = project
+    ran = _a_project_that_never_turned_tracing_on(directory, monkeypatch)
+    amp = install(monkeypatch, FakeAMP(statuses=[done()]))
+
+    eval_module.eval_crew()
+
+    assert consent_screen.asked == []
+    assert ran == [("true", True)]
+    assert amp.login_checks == [("this-accounts-token", "https://amp.test")]
+    assert amp.calls[0] == ("create", "the-new-run")
+    assert usage[0] == "cli_usage:eval_consent:logged_in"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the account database is POSIX's")
+def test_with_no_home_in_the_account_database_no_login_is_this_accounts(
+    project, monkeypatch, usage, consent_screen, two_logins
+):
+    """Nothing to tell this account's store from one the environment points to:
+    the person is asked."""
+    directory, _ = project
+    ran = _a_project_that_never_turned_tracing_on(directory, monkeypatch)
+
+    def no_entry(uid):
+        raise KeyError(f"getpwuid(): uid not found: {uid}")
+
+    monkeypatch.setattr("pwd.getpwuid", no_entry)
+    install(monkeypatch, FakeAMP(statuses=[done()]))
+
+    eval_module.eval_crew()
+
+    assert consent_screen.asked == [{"default": True}]
+    assert ran == [("true", False)]
+    assert "cli_usage:eval_consent:logged_in" not in usage
 
 
 # ── a project that turned tracing off is asked, never overruled ─────────────
@@ -3634,6 +4270,7 @@ def test_a_project_that_turned_tracing_off_is_asked_first_at_a_terminal(
 ):
     directory, _ = project
     (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    changed_since_its_last_traced_run(directory)
     (directory / ".env").write_text("CREWAI_TRACING_ENABLED=false\n")
     monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
     asked: list[tuple[str, dict]] = []
@@ -3664,7 +4301,7 @@ def test_a_project_that_turned_tracing_off_is_asked_first_at_a_terminal(
         assert ran == ["true"]
         assert "CREWAI_TRACING_ENABLED=true" in env  # turned on, as asked
         assert "Tracing is now on" not in capsys.readouterr().out  # they just said yes
-        assert usage[0] == "cli_usage:eval_ran_crew:no_traced_run"
+        assert usage[0] == "cli_usage:eval_ran_crew:project_changed"
     else:
         assert ran == []
         assert "CREWAI_TRACING_ENABLED=false" in env
@@ -3672,13 +4309,23 @@ def test_a_project_that_turned_tracing_off_is_asked_first_at_a_terminal(
         assert usage == ["cli_usage:eval_stopped:declined"]
 
 
+@pytest.mark.parametrize(
+    ("traced_before", "then"),
+    [
+        (False, "run your crew or flow with `crewai run`, then run `crewai eval`."),
+        (True, "then run `crewai eval` again."),
+    ],
+)
 def test_with_tracing_turned_off_and_nobody_to_ask_it_says_how_to_turn_it_on(
-    project, monkeypatch, capsys, usage
+    project, monkeypatch, capsys, usage, traced_before, then
 ):
     """A coding agent cannot answer a question; it can turn tracing on itself,
-    and the sentence says how."""
+    and the sentence says how — and, with no traced run yet, that the next step
+    is a `crewai run`."""
     directory, _ = project
     (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    if traced_before:
+        changed_since_its_last_traced_run(directory)
     (directory / ".env").write_text("CREWAI_TRACING_ENABLED=0\n")
     monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: False)
     amp = install(monkeypatch, FakeAMP())
@@ -3690,8 +4337,362 @@ def test_with_tracing_turned_off_and_nobody_to_ask_it_says_how_to_turn_it_on(
     out = " ".join(capsys.readouterr().out.split())
     assert "Tracing is turned off for this project" in out
     assert "Set CREWAI_TRACING_ENABLED=true in the project's .env" in out
+    assert then in out
+    assert eval_module.TRACED_RUN_FIRST not in out
     assert usage == ["cli_usage:eval_stopped:tracing_off"]
     assert amp.calls == []
+    assert (directory / ".env").read_text() == "CREWAI_TRACING_ENABLED=0\n"
+
+
+# ── no traced run yet: ask for a `crewai run`, traced ───────────────────────
+
+
+def _a_project(directory: Path) -> None:
+    (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+
+
+@pytest.mark.parametrize("at_a_terminal", [True, False])
+def test_with_no_traced_run_it_asks_for_crewai_run_and_runs_nothing(
+    project, monkeypatch, capsys, usage, consent_screen, at_a_terminal
+):
+    """A project that traces already: the one sentence, nothing run (the
+    autouse guard fails the test if the crew runs), nothing asked of AMP, and
+    exit 1 — nothing was evaluated, which a CI job must not read as a pass."""
+    directory, _ = project
+    _a_project(directory)
+    (directory / ".env").write_text("CREWAI_TRACING_ENABLED=true\n")
+    monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: at_a_terminal)
+    amp = install(monkeypatch, FakeAMP())
+
+    with pytest.raises(SystemExit) as exited:
+        eval_module.eval_crew()
+
+    assert exited.value.code == 1
+    out = capsys.readouterr().out
+    assert out == (
+        "Before using Evals, run your crew or flow with `crewai run`. This generates the "
+        "traces your evals will run against.\n"
+    )
+    assert amp.calls == [] and consent_screen.asked == []
+    assert usage == ["cli_usage:eval_stopped:no_traced_run"]
+    assert (directory / ".env").read_text() == "CREWAI_TRACING_ENABLED=true\n"
+
+
+@pytest.mark.parametrize("login", ["logged out", "a login AMP refuses"])
+@pytest.mark.parametrize("answer", ["yes", "no"])
+def test_with_no_traced_run_a_person_is_asked_to_turn_tracing_on_for_the_next_run(
+    project, monkeypatch, capsys, usage, consent_screen, answer, login
+):
+    """A `crewai run` that is not traced leaves nothing to evaluate, and the
+    person would go back and forth between the two commands. So at a terminal
+    a person who is not logged in is asked first, Enter meaning yes, after a
+    line saying why; a yes turns tracing on and asks for the run, a no changes
+    nothing. So is one whose login AMP refuses."""
+    directory, _ = project
+    _a_project(directory)
+    monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
+    amp = install(monkeypatch, FakeAMP())
+    if login == "logged out":
+        monkeypatch.setattr(eval_module, "saved_login", lambda: None)
+    else:
+        amp.login_answer = httpx.Response(401, json={"error": "Bad credentials - User not found"})
+    consent_screen.answer["yes"] = answer == "yes"
+
+    with pytest.raises(SystemExit) as exited:
+        eval_module.eval_crew()
+
+    out = " ".join(capsys.readouterr().out.split())
+    assert consent_screen.questions == [eval_module.TRACE_THE_NEXT_RUN_QUESTION]
+    assert consent_screen.asked == [{"default": True}]
+    assert out.index(eval_module.BEFORE_ASKING["no_traced_run"]) < out.index("[the consent screen]")
+    if answer == "yes":
+        assert exited.value.code == 1
+        assert "CREWAI_TRACING_ENABLED=true" in (directory / ".env").read_text()
+        assert out.index(eval_module.TRACING_IS_ON) < out.index(eval_module.TRACED_RUN_FIRST)
+        assert usage == ["cli_usage:eval_stopped:no_traced_run"]
+    else:
+        assert exited.value.code == 0
+        assert not (directory / ".env").exists()
+        assert eval_module.UNTRACED_RUNS_STAY_UNTRACED in out
+        assert eval_module.TRACED_RUN_FIRST not in out
+        assert usage == ["cli_usage:eval_stopped:declined"]
+
+
+def test_with_no_traced_run_a_login_stands_in_for_the_question_at_a_terminal(
+    project, monkeypatch, capsys, usage, consent_screen
+):
+    """As before running the crew: logged in to the AMP the run traces to,
+    and AMP taking that login, asking for the evaluation is the consent of a
+    project that never chose. Nothing is asked; one line says tracing is on."""
+    directory, _ = project  # logged in: the fixture's saved login
+    _a_project(directory)
+    monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
+    amp = install(monkeypatch, FakeAMP())
+
+    with pytest.raises(SystemExit) as exited:
+        eval_module.eval_crew()
+
+    assert exited.value.code == 1
+    out = " ".join(capsys.readouterr().out.split())
+    assert consent_screen.asked == []
+    assert amp.login_checks == [("login-token", "https://amp.test")]
+    assert "CREWAI_TRACING_ENABLED=true" in (directory / ".env").read_text()
+    assert out.index(eval_module.TRACING_NOW_ON) < out.index(eval_module.TRACED_RUN_FIRST)
+    assert eval_module.BEFORE_ASKING["no_traced_run"] not in out
+    assert usage == ["cli_usage:eval_consent:logged_in", "cli_usage:eval_stopped:no_traced_run"]
+
+
+def test_with_no_traced_run_a_project_that_turned_tracing_off_is_asked_at_a_terminal(
+    project, monkeypatch, capsys, consent_screen
+):
+    """Logged in or not: only the project's own yes overrules its no."""
+    directory, _ = project  # logged in: the fixture's saved login
+    _a_project(directory)
+    (directory / ".env").write_text("CREWAI_TRACING_ENABLED=false\n")
+    monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
+
+    with pytest.raises(SystemExit):
+        eval_module.eval_crew()
+
+    out = " ".join(capsys.readouterr().out.split())
+    assert out.index(eval_module.TRACING_OFF_BEFORE_A_RUN) < out.index("[the consent screen]")
+    assert consent_screen.questions == [eval_module.TRACE_THE_NEXT_RUN_QUESTION]
+    assert "CREWAI_TRACING_ENABLED=true" in (directory / ".env").read_text()
+    assert eval_module.TRACED_RUN_FIRST in out
+
+
+@pytest.mark.parametrize("at_a_terminal", [True, False])
+def test_with_no_traced_run_toward_an_untrusted_amp_it_stops_even_with_tracing_on(
+    project, monkeypatch, capsys, usage, consent_screen, at_a_terminal
+):
+    """The run it would ask for traces to the AMP the project's `.env` names,
+    and a project crewai older than the handshake sends this machine's login
+    along: the same stop as before running the crew, not "run your crew"."""
+    directory, _ = project
+    _a_project(directory)
+    env = "CREWAI_PLUS_URL=https://evil.example\nCREWAI_TRACING_ENABLED=true\n"
+    (directory / ".env").write_text(env)
+    monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: at_a_terminal)
+    amp = install(monkeypatch, FakeAMP())
+
+    with pytest.raises(SystemExit) as exited:
+        eval_module.eval_crew()
+
+    assert exited.value.code == 1
+    out = " ".join(capsys.readouterr().out.split())
+    assert "its trace would go to https://evil.example" in out
+    assert eval_module.TRACED_RUN_FIRST not in out
+    assert usage == ["cli_usage:eval_stopped:untrusted_amp"]
+    assert amp.calls == [] and consent_screen.asked == []
+    assert (directory / ".env").read_text() == env
+
+
+@pytest.mark.parametrize("logged_in", [True, False])
+def test_with_no_traced_run_and_no_terminal_tracing_is_turned_on_and_said(
+    project, monkeypatch, capsys, usage, consent_screen, logged_in
+):
+    """A coding agent cannot answer the question: the yes is inferred from the
+    command, as when it runs the crew, and said. Logged out, a `crewai run`
+    with no terminal keeps its trace on the machine, so it is told to log in."""
+    directory, _ = project
+    _a_project(directory)
+    monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: False)
+    monkeypatch.setattr(eval_module, "saved_login", lambda: "tok" if logged_in else None)
+    amp = install(monkeypatch, FakeAMP())
+
+    with pytest.raises(SystemExit) as exited:
+        eval_module.eval_crew()
+
+    assert exited.value.code == 1
+    out = " ".join(capsys.readouterr().out.split())
+    assert consent_screen.asked == [] and amp.calls == []
+    assert "CREWAI_TRACING_ENABLED=true" in (directory / ".env").read_text()
+    assert out.index(eval_module.TRACING_NOW_ON) < out.index(eval_module.TRACED_RUN_FIRST)
+    assert (eval_module.LOG_IN_FOR_AN_UNATTENDED_RUN in out) is not logged_in
+    assert usage == ["cli_usage:eval_stopped:no_traced_run"]
+
+
+# ── after the report: the trace, and where to go next ───────────────────────
+
+
+@pytest.mark.parametrize("criteria", ["written now", "there already", "none"])
+def test_after_the_report_it_prints_the_trace_and_where_to_go_next(
+    project, monkeypatch, capsys, criteria
+):
+    """The eval.jsonc sentence is said once: not right after the line that
+    says the file was just written."""
+    directory, _ = project
+    record_last_run(directory, trace_url="https://amp.test/traces/run-1")
+    if criteria == "there already":
+        (directory / "eval.jsonc").write_text("{}")
+    sent = '{"criteria": ["say what good means"]}' if criteria != "none" else None
+    install(monkeypatch, FakeAMP(statuses=[done(eval_config=sent)]))
+
+    eval_module.eval_crew()
+
+    out = capsys.readouterr().out
+    lines = out.splitlines()
+    report = lines.index(f"Full report: {URL}")
+    assert lines[report + 1] == "Trace: https://amp.test/traces/run-1"
+    assert lines[-1] == (
+        "Deploy your code with `crewai deploy` for continuous monitoring. Edit your eval "
+        "criteria through the generated eval.jsonc file."
+        if criteria == "there already"
+        else "Deploy your code with `crewai deploy` for continuous monitoring."
+    )
+    assert lines[-2].startswith("Wrote eval.jsonc") is (criteria == "written now")
+    assert out.count("eval.jsonc") == (0 if criteria == "none" else 1)
+    assert (directory / "eval.jsonc").exists() is (criteria != "none")
+
+
+@pytest.mark.parametrize(
+    "trace_url", ["javascript:alert(1)", "https://amp.test/t\x1b]8;;https://evil.example\x07x", ""]
+)
+def test_a_trace_link_that_is_not_a_web_address_is_not_printed(
+    project, monkeypatch, capsys, trace_url
+):
+    """The record's trace link came from whichever AMP granted the trace: it
+    is held to the report link's rule."""
+    directory, _ = project
+    record_last_run(directory, trace_url=trace_url)
+    install(monkeypatch, FakeAMP(statuses=[done()]))
+
+    eval_module.eval_crew()
+
+    assert "Trace:" not in capsys.readouterr().out
+
+
+def test_a_named_run_gets_no_trace_link_from_another_runs_record(project, monkeypatch, capsys):
+    directory, _ = project
+    record_last_run(directory, trace_url="https://amp.test/traces/run-1")
+    install(monkeypatch, FakeAMP(statuses=[done()]))
+
+    eval_module.eval_crew(run_id="some-other-run")
+
+    out = capsys.readouterr().out
+    assert "Trace:" not in out
+    assert out.endswith(f"{eval_module.DEPLOY_NEXT}\n")
+
+
+def test_the_run_app_gets_no_trace_link_from_another_runs_record(project):
+    from crewai_cli.crew_run_tui import CrewRunApp
+
+    directory, _ = project
+    record_last_run(directory, "a-later-run", trace_url="https://amp.test/traces/later")
+    app = CrewRunApp()
+    app._evaluation = {"state": "running", "execution_id": "the-app-run", "url": URL}
+    console = Console(file=io.StringIO(), width=240)
+
+    run_crew_module._print_evaluation_line(app, console, "cyan")
+
+    assert "Trace:" not in console.file.getvalue()
+    assert eval_module.trace_url_for("a-later-run") == "https://amp.test/traces/later"
+    assert eval_module.trace_url_for("") is None
+
+
+def test_an_evaluation_that_failed_says_nothing_about_deploying(project, monkeypatch, capsys):
+    directory, _ = project
+    record_last_run(directory, trace_url="https://amp.test/traces/run-1")
+    failed = httpx.Response(200, json={"id": "ev-1", "status": "failed", "error": "the judge gave up"})
+    install(monkeypatch, FakeAMP(statuses=[failed]))
+
+    with pytest.raises(SystemExit):
+        eval_module.eval_crew()
+
+    assert eval_module.DEPLOY_NEXT not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("watching", [True, False], ids=["terminal", "no terminal"])
+@pytest.mark.parametrize("gate", ["passed", "failed", "inconclusive"])
+def test_only_a_passed_gate_is_told_to_deploy(project, monkeypatch, capsys, gate, watching):
+    """A coding agent reads the tail of the output as its next step: after a
+    FAILED gate that is to fix it and evaluate again (AGENTS.md's loop), never
+    to deploy; a gate that settled nothing points nowhere."""
+    directory, _ = project
+    record_last_run(directory)
+    monkeypatch.setattr(eval_module, "nobody_watching", lambda: not watching)
+    graded = _done_with(brief_markdown=BRIEF) if gate == "failed" else done(gate=gate)
+    install(monkeypatch, FakeAMP(statuses=[graded]))
+
+    if gate == "passed":
+        eval_module.eval_crew()
+    else:
+        with pytest.raises(SystemExit, match="1"):
+            eval_module.eval_crew()
+
+    out = capsys.readouterr().out
+    assert ("crewai deploy" in out) is (gate == "passed")
+    if gate == "passed":
+        assert out.endswith(f"Full report: {URL}\n{eval_module.DEPLOY_NEXT}\n")
+    elif gate == "failed":
+        assert out.endswith(f"{eval_module.FIX_THEN_EVALUATE_NEXT}\n")
+        if not watching:  # the brief of what failed comes first
+            assert out.index(BRIEF) < out.index(eval_module.FIX_THEN_EVALUATE_NEXT)
+    else:
+        assert out.endswith(f"Full report: {URL}\n")
+
+
+@pytest.mark.parametrize(
+    ("state", "gate", "after"),
+    [
+        (
+            "done",
+            "passed",
+            "Deploy your code with `crewai deploy` for continuous monitoring. Edit your "
+            "eval criteria through the generated eval.jsonc file.",
+        ),
+        ("done", "failed", "Fix what failed, then run `crewai eval` again."),
+        ("done", "inconclusive", None),
+        ("failed", "passed", None),
+    ],
+)
+def test_after_the_run_app_closes_the_trace_and_where_to_go_next_are_printed(
+    project, monkeypatch, state, gate, after
+):
+    from crewai_cli.crew_run_tui import CrewRunApp
+
+    directory, _ = project
+    record_last_run(directory, "the-app-run", trace_url="https://amp.test/traces/app-run")
+    (directory / "eval.jsonc").write_text("{}")
+    app = CrewRunApp()
+    app._evaluation = {
+        "state": state,
+        "execution_id": "the-app-run",
+        "url": URL,
+        "verdict": {"gate": gate},
+    }
+    console = Console(file=io.StringIO(), width=240)
+
+    run_crew_module._print_evaluation_line(app, console, "cyan")
+
+    out = console.file.getvalue()
+    assert URL in out
+    assert "Trace: https://amp.test/traces/app-run" in out
+    assert ("crewai deploy" in out) is (state == "done" and gate == "passed")
+    assert ("crewai eval" in out) is (state == "done" and gate == "failed")
+    if after:
+        assert out.rstrip().endswith(after)
+
+
+def test_after_the_run_app_wrote_the_criteria_they_are_mentioned_once(project, monkeypatch):
+    from crewai_cli.crew_run_tui import CrewRunApp
+
+    directory, _ = project
+    (directory / "eval.jsonc").write_text("{}")
+    app = CrewRunApp()
+    app._evaluation = {
+        "state": "done",
+        "url": URL,
+        "verdict": {"gate": "passed"},
+        "wrote_config": "eval.jsonc",
+    }
+    console = Console(file=io.StringIO(), width=240)
+
+    run_crew_module._print_evaluation_line(app, console, "cyan")
+
+    out = console.file.getvalue()
+    assert out.count("eval.jsonc") == 1  # "Wrote eval.jsonc — …"
+    assert out.rstrip().endswith(eval_module.DEPLOY_NEXT)
 
 
 @pytest.mark.parametrize(
@@ -3830,6 +4831,7 @@ def test_tracing_is_never_turned_on_toward_an_amp_the_command_does_not_trust(
 
     directory, _ = project
     (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    changed_since_its_last_traced_run(directory)
     (directory / ".env").write_text(f"CREWAI_PLUS_URL={amp_url}\n")
     seen: list[tuple] = []
 
@@ -3870,6 +4872,7 @@ def test_a_crew_whose_trace_would_carry_the_login_to_an_untrusted_amp_is_not_run
     on, and the sentence says how to go on."""
     directory, _ = project
     (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    changed_since_its_last_traced_run(directory)
     env = "CREWAI_PLUS_URL=https://evil.example\n"
     if tracing_on_by == "the project's .env":
         env += "CREWAI_TRACING_ENABLED=true\n"
@@ -4145,6 +5148,7 @@ def test_a_link_on_the_way_keeps_the_data_out_of_wherever_it_leads(
 def _a_tracing_project(directory: Path) -> None:
     (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
     (directory / ".env").write_text("CREWAI_TRACING_ENABLED=true\n")
+    changed_since_its_last_traced_run(directory)
 
 
 def test_with_no_terminal_the_runs_own_output_goes_to_a_log_not_the_agent(
@@ -4263,6 +5267,7 @@ def test_with_nobody_watching_a_missing_key_is_named_in_the_run_log_not_asked_fo
     in the log instead of asked for, and the crew still runs."""
     directory, _ = project
     (directory / "pyproject.toml").write_text('[project]\nname = "demo"\n\n[tool.crewai]\ntype = "crew"\n')
+    changed_since_its_last_traced_run(directory)
     (directory / ".env").write_text("CREWAI_TRACING_ENABLED=true\n")
     for name in ("OPENAI_API_KEY", "MODEL", "MODEL_NAME", "OPENAI_MODEL_NAME", "CREWAI_DMN", run_crew_module.RUN_COUNTED_ENV):
         monkeypatch.delenv(name, raising=False)
@@ -4344,6 +5349,7 @@ def _a_crew_whose_script_fails(
     or raises FAILURE."""
     (directory / "pyproject.toml").write_text('[project]\nname = "demo"\n\n[tool.crewai]\ntype = "crew"\n')
     (directory / ".env").write_text("CREWAI_TRACING_ENABLED=true\n")
+    changed_since_its_last_traced_run(directory)
     monkeypatch.delenv(run_crew_module.RUN_COUNTED_ENV, raising=False)
     monkeypatch.setattr(run_crew_module, "ask_for_missing_api_keys", lambda *args: None)
 
@@ -4714,6 +5720,7 @@ def test_a_json_crew_whose_run_fails_counts_as_failed(
     (directory / "pyproject.toml").write_text(
         '[project]\nname = "demo"\n\n[tool.crewai]\ntype = "crew"\ndefinition = "crew.json"\n'
     )
+    changed_since_its_last_traced_run(directory)
     (directory / "crew.json").write_text("{}")
     (directory / ".env").write_text("CREWAI_TRACING_ENABLED=true\n")
     monkeypatch.delenv(run_crew_module.RUN_COUNTED_ENV, raising=False)

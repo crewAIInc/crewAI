@@ -1,6 +1,7 @@
 """Crewai Enterprise Tools."""
 
 import json
+import logging
 from typing import Any
 
 from crewai.tools import BaseTool
@@ -14,6 +15,9 @@ from crewai_tools.tools.crewai_platform_tools.integrations_client import (
     ToolExecutionFailure,
     ToolInfo,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 class CrewAIPlatformActionTool(BaseTool):
@@ -36,7 +40,14 @@ class CrewAIPlatformActionTool(BaseTool):
                 if "type" not in parameters:
                     parameters = {**parameters, "type": "object"}
                 args_schema = create_model_from_schema(parameters)
-            except Exception:
+            except Exception as e:
+                logger.warning(
+                    "Tool %s: could not build its argument schema (%s). The tool "
+                    "runs without one; its arguments are not described to the "
+                    "model or validated.",
+                    tool_info.qualified_name,
+                    e,
+                )
                 args_schema = create_model(schema_name)
         else:
             args_schema = create_model(schema_name)

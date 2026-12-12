@@ -19,13 +19,17 @@ from crewai.llms.base_llm import (
 )
 from crewai.llms.hooks.base import BaseInterceptor
 from crewai.llms.hooks.transport import AsyncHTTPTransport, HTTPTransport
-from crewai.llms.providers.utils.common import safe_tool_conversion
+from crewai.llms.providers.utils.common import (
+    claude_supports_vision,
+    safe_tool_conversion,
+)
 from crewai.types.usage_metrics import _coerce_int
 from crewai.utilities.agent_utils import is_context_length_exceeded
 from crewai.utilities.exceptions.context_window_exceeding_exception import (
     LLMContextLengthExceededError,
 )
 from crewai.utilities.pydantic_schema_utils import (
+    allows_additional_properties,
     sanitize_tool_params_for_anthropic_strict,
 )
 from crewai.utilities.types import LLMMessage
@@ -726,6 +730,16 @@ class AnthropicCompletion(BaseLLM):
 
             func_info = tool.get("function", {})
             strict_enabled = bool(func_info.get("strict"))
+            # Strict mode requires additionalProperties=false on every object,
+            # so a dict-valued argument keeps the tool non-strict: closing it
+            # would leave {} as the only value the model can send.
+            if strict_enabled and allows_additional_properties(parameters):
+                logging.debug(
+                    "Anthropic: strict mode off for tool %s: its schema allows "
+                    "additional properties",
+                    name,
+                )
+                strict_enabled = False
 
             if parameters and isinstance(parameters, dict):
                 anthropic_tool["input_schema"] = (
@@ -2155,14 +2169,7 @@ class AnthropicCompletion(BaseLLM):
         Returns:
             True if the model supports images and PDFs.
         """
-        model_lower = self.model.lower()
-        return (
-            "claude-3" in model_lower
-            or "claude-4" in model_lower
-            or "claude-sonnet-4" in model_lower
-            or "claude-opus-4" in model_lower
-            or "claude-haiku-4" in model_lower
-        )
+        return claude_supports_vision(self.model)
 
     def get_file_uploader(self) -> Any:
         """Get an Anthropic file uploader using this LLM's clients.

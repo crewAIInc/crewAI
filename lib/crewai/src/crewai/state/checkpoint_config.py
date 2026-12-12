@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, ValidationInfo, model_validator
 
 from crewai.state.provider.json_provider import JsonProvider
 from crewai.state.provider.sqlite_provider import SqliteProvider
@@ -48,6 +48,11 @@ CheckpointEventType = Literal[
     "human_feedback_received",
     "flow_input_requested",
     "flow_input_received",
+    "conversation_turn_started",
+    "conversation_turn_completed",
+    "conversation_turn_failed",
+    "conversation_message_added",
+    "conversation_route_selected",
     "llm_call_started",
     "llm_call_completed",
     "llm_call_failed",
@@ -143,6 +148,16 @@ CheckpointEventType = Literal[
 ]
 
 
+DEFAULT_CHECKPOINT_EVENTS: tuple[CheckpointEventType | Literal["*"], ...] = (
+    "task_completed",
+    "method_execution_finished",
+    "conversation_turn_completed",
+)
+
+
+RESTORED_CONFIGS_CONTEXT_KEY = "restored_checkpoint_configs"
+
+
 def _coerce_checkpoint(v: Any) -> Any:
     """BeforeValidator for checkpoint fields on Crew/Flow/Agent.
 
@@ -170,9 +185,14 @@ class CheckpointConfig(BaseModel):
         "path; for SqliteProvider it is a database file path.",
     )
     on_events: list[CheckpointEventType | Literal["*"]] = Field(
-        default=["task_completed"],
-        description="Event types that trigger a checkpoint write. "
-        'Use ["*"] to checkpoint on every event.',
+        default_factory=lambda: list(DEFAULT_CHECKPOINT_EVENTS),
+        # Older releases reject event types they don't know, so a saved
+        # default would make every checkpoint unreadable after a downgrade.
+        # Leaving it out lets each release apply its own default.
+        exclude_if=lambda events: list(events) == list(DEFAULT_CHECKPOINT_EVENTS),
+        description="Event types that trigger a checkpoint write. The default "
+        "writes one per finished crew task, flow method and conversation turn. "
+        'Use ["*"] to checkpoint on every event except streamed LLM chunks.',
     )
     provider: Annotated[
         JsonProvider | SqliteProvider,
@@ -194,11 +214,17 @@ class CheckpointConfig(BaseModel):
     )
 
     @model_validator(mode="after")
-    def _register_handlers(self) -> CheckpointConfig:
+    def _register_handlers(self, info: ValidationInfo) -> CheckpointConfig:
         from crewai.state.checkpoint_listener import _ensure_handlers_registered
 
         if isinstance(self.provider, SqliteProvider) and not Path(self.location).suffix:
             self.location = f"{self.location}.db"
+
+        # A config read from a checkpoint is collected so the restore can
+        # replace its storage. See ``RuntimeState.from_checkpoint``.
+        restored = (info.context or {}).get(RESTORED_CONFIGS_CONTEXT_KEY)
+        if restored is not None:
+            restored.append(self)
 
         _ensure_handlers_registered()
         return self
@@ -216,7 +242,8 @@ def apply_checkpoint(instance: Any, from_checkpoint: CheckpointConfig | None) ->
     """Handle checkpoint config for a kickoff method.
 
     If *from_checkpoint* carries a ``restore_from`` path, builds and returns a
-    restored instance (with ``restore_from`` cleared).  The caller should
+    restored instance. It keeps checkpointing with its saved config unless
+    *from_checkpoint* sets other fields, which then replace it.  The caller should
     dispatch into its own kickoff variant on that restored instance.
 
     If *from_checkpoint* is present but has no ``restore_from``, sets
@@ -228,7 +255,34 @@ def apply_checkpoint(instance: Any, from_checkpoint: CheckpointConfig | None) ->
         return None
     if from_checkpoint.restore_from is not None:
         restored = type(instance).from_checkpoint(from_checkpoint)
-        restored.checkpoint = from_checkpoint.model_copy(update={"restore_from": None})
+        restored.checkpoint = _continuing_config(
+            getattr(restored, "checkpoint", None), from_checkpoint
+        )
         return restored
     instance.checkpoint = from_checkpoint
     return None
+
+
+def _continuing_config(saved: Any, restore: CheckpointConfig) -> CheckpointConfig:
+    """Return the config a restored run writes its next checkpoints with.
+
+    Fields set on the restore config replace the saved ones, and the rest
+    are kept, so a run resumed with only ``restore_from`` keeps writing where
+    it did instead of to the default location.
+
+    Args:
+        saved: The restored entity's own ``checkpoint`` value.
+        restore: The config passed as ``from_checkpoint``.
+
+    Returns:
+        The config for the resumed run.
+    """
+    overrides = restore.model_fields_set - {"restore_from"}
+    if not isinstance(saved, CheckpointConfig):
+        return restore.model_copy(update={"restore_from": None})
+    if not overrides:
+        return saved
+    fields = {name: getattr(saved, name) for name in type(saved).model_fields}
+    fields.update({name: getattr(restore, name) for name in overrides})
+    fields["restore_from"] = None
+    return CheckpointConfig(**fields)
