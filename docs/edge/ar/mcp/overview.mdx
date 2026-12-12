@@ -101,11 +101,11 @@ agent = Agent(
 
 ## التثبيت
 
-يتطلب تكامل CrewAI MCP مكتبة `mcp`:
+يتطلب تكامل CrewAI MCP مكتبة `mcp`، وهي متوفرة كإضافة `mcp` لحزمة `crewai` ولا يتم تثبيتها افتراضيًا:
 
 ```shell
 # For Simple DSL Integration (Recommended)
-uv add mcp
+uv add 'crewai[mcp]'
 
 # For Advanced MCPServerAdapter usage
 uv pip install 'crewai-tools[mcp]'

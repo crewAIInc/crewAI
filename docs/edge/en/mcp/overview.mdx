@@ -101,11 +101,11 @@ Watch this video tutorial for a comprehensive guide on MCP integration with Crew
 
 ## Installation
 
-CrewAI MCP integration requires the `mcp` library:
+CrewAI MCP integration requires the `mcp` library, which ships as the `mcp` extra of `crewai` and is not installed by default:
 
 ```shell
 # For Simple DSL Integration (Recommended)
-uv add mcp
+uv add 'crewai[mcp]'
 
 # For Advanced MCPServerAdapter usage
 uv pip install 'crewai-tools[mcp]'

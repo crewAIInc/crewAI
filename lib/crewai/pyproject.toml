@@ -43,7 +43,6 @@ dependencies = [
     "portalocker~=2.7.0",
     "pydantic-settings>=2.14.2,<3",
     "httpx~=0.28.1",
-    "mcp>=1.30.0,<2",
     "aiosqlite~=0.21.0",
     "pyyaml~=6.0",
     "aiofiles~=24.1.0",
@@ -81,6 +80,9 @@ docling = [
     # docling-slim 2.132 requires docling-core>=2.98,<3. The root uv override
     # replaces that requirement, so the floor has to live here too.
     "docling-core[chunking]>=2.98.0,<3",
+]
+mcp = [
+    "mcp>=1.30.0,<2",
 ]
 chromadb = [
     "chromadb~=1.5.9",

@@ -59,6 +59,14 @@ CrewAI와 MCP 통합에 대한 종합적인 안내를 위해 이 비디오 튜�
 
 `crewai-tools`와 함께 MCP를 사용하기 전에, 아래 명령어를 통해 `mcp` 추가 `crewai-tools` 종속성을 설치해야 합니다:
 
+간단한 DSL 통합(`mcps` 필드)에는 `mcp` SDK가 기본으로 설치되지 않으므로 `crewai`의 `mcp` 추가 종속성이 필요합니다:
+
+```shell
+uv add 'crewai[mcp]'
+```
+
+`crewai-tools`의 어댑터를 사용하는 경우:
+
 ```shell
 uv pip install 'crewai-tools[mcp]'
 ```
