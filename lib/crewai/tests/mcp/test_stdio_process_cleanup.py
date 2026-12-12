@@ -82,3 +82,61 @@ finally:
             except asyncio.CancelledError:
                 pass
         await transport.disconnect()
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX termination signals")
+async def test_task_cancel_waits_for_forced_server_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = """
+import os
+from pathlib import Path
+import signal
+import sys
+import time
+root = Path(sys.argv[1])
+signal.alarm(30)
+signal.signal(signal.SIGTERM, lambda *_: (root / 'terminated').touch())
+(root / 'pid').write_text(str(os.getpid()))
+sys.stdin.read()
+(root / 'closing').touch()
+while True:
+    time.sleep(0.01)
+"""
+    # This server deliberately survives EOF and SIGTERM. Exercise the SDK's
+    # real timeout/escalation path, without mocking its process or teardown.
+    monkeypatch.setattr(sdk, "PROCESS_TERMINATION_TIMEOUT", 0.5)
+    transport = StdioTransport(sys.executable, ["-u", "-c", script, str(tmp_path)])
+
+    async def lifecycle() -> None:
+        await transport.connect()
+        await transport.disconnect()
+
+    async def wait_for_marker(name: str) -> None:
+        while not (tmp_path / name).exists():  # noqa: ASYNC110 - process barrier
+            await asyncio.sleep(0.01)
+
+    task = asyncio.create_task(lifecycle())
+    try:
+        await asyncio.wait_for(wait_for_marker("closing"), timeout=5)
+        pid = int((tmp_path / "pid").read_text())
+        task.cancel()
+        await asyncio.wait_for(wait_for_marker("terminated"), timeout=5)
+        # A second cancellation during SIGTERM's grace period must still wait
+        # for SIGKILL and process reaping, rather than losing the exit stack.
+        task.cancel()
+        os.kill(pid, 0)
+        assert not task.done()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=5)
+        assert not transport.connected
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+    finally:
+        if not task.done():
+            try:
+                await asyncio.wait_for(task, timeout=10)
+            except asyncio.CancelledError:
+                pass
+        await transport.disconnect()
