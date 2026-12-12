@@ -58,6 +58,7 @@ class PostgresLoader(BaseLoader):
                         content = "No data found in the table"
                         return LoaderResult(
                             content=content,
+                            source=source.source_ref,
                             metadata={"source": query, "row_count": 0},
                             doc_id=self.generate_doc_id(
                                 source_ref=query, content=content
@@ -85,6 +86,7 @@ class PostgresLoader(BaseLoader):
 
                     return LoaderResult(
                         content=content,
+                        source=source.source_ref,
                         metadata={
                             "source": query,
                             "database": connection_params["database"],
