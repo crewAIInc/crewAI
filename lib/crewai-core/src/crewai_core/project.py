@@ -315,7 +315,7 @@ def get_project_id(pyproject_path: str | Path = "pyproject.toml") -> str | None:
     """
     try:
         pyproject_data = read_toml(pyproject_path)
-    except (OSError, tomli.TOMLDecodeError):
+    except (OSError, UnicodeDecodeError, tomli.TOMLDecodeError):
         return None
 
     return _usable_project_id(get_crewai_project_config(pyproject_data))
@@ -393,7 +393,7 @@ def _get_or_create_project_id_locked(path: Path) -> str | None:
     """
     try:
         content = _read_preserving_newlines(path)
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
 
     # Parse here rather than relying on get_project_id, which reports malformed
