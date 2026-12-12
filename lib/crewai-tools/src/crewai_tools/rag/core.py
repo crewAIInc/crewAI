@@ -148,7 +148,7 @@ class RAG(Adapter):
                     "doc_id": doc_id,
                 }
             )
-            metadatas.append(doc_metadata)
+            metadatas.append(sanitize_metadata_for_chromadb(doc_metadata))
 
         with store_lock(self._lock_name):
             existing_doc = self._collection.get(
