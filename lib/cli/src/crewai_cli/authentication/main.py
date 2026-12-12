@@ -6,7 +6,9 @@ Re-exports the OAuth2 primitives from ``crewai_core.auth`` and overrides the
 
 from __future__ import annotations
 
-from typing import Literal
+import os
+import re
+from typing import Literal, cast
 
 from crewai_core.auth.oauth2 import (
     AuthenticationCommand as _BaseAuthenticationCommand,
@@ -31,6 +33,10 @@ __all__ = ["AuthenticationCommand", "Oauth2Settings", "ProviderFactory"]
 # a `Feature Usage` span's feature string and drops its other attributes.
 LoginSource = Literal["crewai_login", "deploy", "eval", "integrations"]
 LoginStopReason = Literal["abandoned", "timed_out", "failed"]
+
+# A GA4 client id and session id, read from CREWAI_REF, so a sign-up started by
+# a CLI login can be tied to the website visit that sent the person there.
+_REF_PATTERN = re.compile(r"ga1:\d{1,20}\.\d{10}:\d{10}", re.ASCII)
 
 BROWSER_WILL_OPEN = "Your browser will open: sign in or sign up, then come back here."
 WHY_LOG_IN: dict[LoginSource, str] = {
@@ -82,6 +88,19 @@ class AuthenticationCommand(_BaseAuthenticationCommand):
 
         _count_usage(f"cli_usage:login_stopped:{reason}:{self._login_source}")
 
+    def _login_headers(self) -> dict[str, str]:
+        """What started this login, and the website ref that sent the person to it.
+
+        `X-Crewai-Ref` is only sent when `CREWAI_REF` fully matches the GA4 ref
+        pattern; anything else (unset, malformed, too long) is dropped silently
+        rather than failing the login.
+        """
+        headers: dict[str, str] = {"X-Crewai-Login-Source": self._login_source}
+        ref = os.getenv("CREWAI_REF")
+        if ref and _REF_PATTERN.fullmatch(ref):
+            headers["X-Crewai-Ref"] = ref
+        return headers
+
     def _post_login(self) -> None:
         from crewai_cli.run_crew import _count_usage
 
@@ -90,17 +109,21 @@ class AuthenticationCommand(_BaseAuthenticationCommand):
         # A real login replaces the temporary account `crewai deploy` or
         # `crewai eval --models` may have created; its claim link still works.
         forget_placeholder()
-        self._select_organization()
-        self._login_to_tool_repository()
+        headers = self._login_headers()
+        self._select_organization(headers)
+        self._login_to_tool_repository(headers)
 
-    def _select_organization(self) -> None:
+    def _select_organization(self, extra_headers: dict[str, str] | None = None) -> None:
         """Let the user choose the organization for this CLI login."""
         try:
             settings = Settings()
-            response = PlusAPI(
+            client = PlusAPI(
                 api_key=get_auth_token(),
                 base_url=settings.enterprise_base_url or DEFAULT_CREWAI_ENTERPRISE_URL,
-            ).get_organizations()
+            )
+            if extra_headers:
+                cast(dict[str, str], client.headers).update(extra_headers)
+            response = client.get_organizations()
             response.raise_for_status()
             organizations = response.json()
         except Exception as error:
@@ -142,7 +165,9 @@ class AuthenticationCommand(_BaseAuthenticationCommand):
         settings.org_uuid = organization["uuid"]
         settings.dump()
 
-    def _login_to_tool_repository(self) -> None:
+    def _login_to_tool_repository(
+        self, extra_headers: dict[str, str] | None = None
+    ) -> None:
         from crewai_cli.tools.main import ToolCommand
 
         try:
@@ -153,9 +178,14 @@ class AuthenticationCommand(_BaseAuthenticationCommand):
             )
 
             settings = Settings()
-            ToolCommand(
+            tool_command = ToolCommand(
                 base_url=settings.enterprise_base_url or DEFAULT_CREWAI_ENTERPRISE_URL
-            ).login()
+            )
+            if extra_headers:
+                cast(dict[str, str], tool_command.plus_api_client.headers).update(
+                    extra_headers
+                )
+            tool_command.login()
 
             console.print(
                 "Success!\n",
