@@ -71,6 +71,8 @@ if TYPE_CHECKING:
     from crewai.execution import ExecutionTrace
     from crewai.lite_agent_output import LiteAgentOutput
     from crewai.llms.base_llm import BaseLLM
+    from crewai.state.checkpoint_config import CheckpointConfig
+    from crewai.state.runtime import RuntimeState
 
 
 logger = logging.getLogger(__name__)
@@ -272,6 +274,7 @@ class _ConversationalMixin:
         state: Any
         name: str | None
         tracing: bool | None
+        checkpoint: CheckpointConfig | bool | None
         _completed_methods: set[Any]
         _method_outputs: list[Any]
         _pending_events: dict[Any, Any]
@@ -283,12 +286,21 @@ class _ConversationalMixin:
         _pending_intents: Sequence[str] | None
         _pending_intent_llm: str | BaseLLM | None
         _pending_state: dict[str, Any]
+        _pending_checkpoint_state: dict[str, Any] | None
+        _last_turn_lineage: RuntimeState | None
         _turn_classified_intent: str | None
         _assistant_reply_appended: bool
         _turn_recorded_results: list[Any]
         _resolved_conversation_config: ConversationConfig | None
+        _state: Any
+
+        def _create_initial_state(self) -> Any:
+            pass
 
         def _clear_or_listeners(self) -> None:
+            pass
+
+        def _restore_state(self, stored_state: dict[str, Any]) -> None:
             pass
 
         def _collapse_to_outcome(
@@ -439,7 +451,95 @@ class _ConversationalMixin:
 
     @contextmanager
     def _conversation_turn_scope(self, session_id: str) -> Iterator[None]:
+        """Start a turn of ``session_id`` from that session's own state.
+
+        Kickoff restores a persisted session by id, but for an id with
+        nothing stored it only relabels the current state, so a flow reused
+        for a new session would show the model, and save, the previous
+        session's conversation. Such a turn starts from a fresh state instead.
+        """
+        state = cast(ConversationState, self.state)
+        if session_id != state.id and state.messages:
+            self._state = self._create_initial_state()
         yield
+
+    @contextmanager
+    def _turn_runtime_scope(self, kickoff_kwargs: dict[str, Any]) -> Iterator[None]:
+        """Give one turn its own runtime state and stage any checkpoint restore.
+
+        The scope spans the turn's start and terminal events as well as its
+        kickoff, so all of a turn's checkpoints share one lineage. Without it,
+        kickoff's own scope ends first and ``conversation_turn_completed`` is
+        recorded in a fresh, unrelated state. Each outermost turn starts from
+        a new state, so entities from earlier turns are not checkpointed again,
+        and continues the previous turn's lineage, so a conversation's
+        checkpoints form one chain. ``Flow.from_checkpoint`` and ``fork`` set
+        the restored state as the previous lineage, so the first turn chains
+        onto that checkpoint, on the fork's branch.
+        """
+        from crewai.state.runtime import RuntimeState
+
+        outermost = crewai_event_bus._enter_runtime_scope(fresh=True)
+        current = crewai_event_bus.runtime_state
+        try:
+            previous = getattr(self, "_last_turn_lineage", None)
+            if outermost and current is not None and previous is not None:
+                current.continue_lineage_from(previous)
+            self._stage_turn_checkpoint(kickoff_kwargs)
+            yield
+        finally:
+            if outermost and current is not None:
+                lineage = RuntimeState(root=[])
+                lineage.continue_lineage_from(current)
+                object.__setattr__(self, "_last_turn_lineage", lineage)
+            crewai_event_bus._exit_runtime_scope(outermost)
+
+    def _stage_turn_checkpoint(self, kickoff_kwargs: dict[str, Any]) -> None:
+        """Take ``from_checkpoint`` out of the kickoff kwargs and stage it.
+
+        Restoring in a turn rewinds this flow's conversation to the
+        checkpoint's flow state and runs the message as a new turn on this
+        instance, under this turn's session id. The flow keeps its own
+        checkpoint config, so later turns write where earlier ones did; the
+        restore config is adopted only when the flow has none. A config
+        without ``restore_from`` only enables checkpointing, as in ``kickoff``.
+        """
+        object.__setattr__(self, "_pending_checkpoint_state", None)
+        config = kickoff_kwargs.pop("from_checkpoint", None)
+        if config is None:
+            return
+        if kickoff_kwargs.get("restore_from_state_id") is not None:
+            raise ValueError(
+                "Cannot combine `from_checkpoint` and `restore_from_state_id`. "
+                "These parameters target different state systems "
+                "(Checkpointing and @persist) and cannot be used together."
+            )
+        if config.restore_from is None:
+            self.checkpoint = config
+            return
+
+        from crewai.flow.flow import Flow
+        from crewai.state.runtime import load_checkpoint_isolated
+
+        restored = load_checkpoint_isolated(config)
+        flow_state = next(
+            (
+                entity.checkpoint_state
+                for entity in restored.root
+                if isinstance(entity, Flow) and entity.checkpoint_state is not None
+            ),
+            None,
+        )
+        if flow_state is None:
+            raise ValueError(
+                f"No Flow state found in checkpoint: {config.restore_from}"
+            )
+        if not self.checkpoint:
+            self.checkpoint = config.model_copy(update={"restore_from": None})
+        object.__setattr__(self, "_pending_checkpoint_state", flow_state)
+        current = crewai_event_bus.runtime_state
+        if current is not None:
+            current.continue_lineage_from(restored)
 
     def handle_turn(
         self,
@@ -482,7 +582,10 @@ class _ConversationalMixin:
 
         editable = self._editable_external_state(state)
         sid = session_id or self.state.id
-        with self._conversation_turn_scope(sid):
+        with (
+            self._turn_runtime_scope(kickoff_kwargs),
+            self._conversation_turn_scope(sid),
+        ):
             crewai_event_bus.emit(
                 self,
                 ConversationTurnStartedEvent(
@@ -503,8 +606,7 @@ class _ConversationalMixin:
             try:
                 # Each turn is a fresh execution; clear graph tracking so the second
                 # turn re-runs instead of being treated as a checkpoint restore.
-                if "from_checkpoint" not in kickoff_kwargs:
-                    self._reset_turn_execution_state()
+                self._reset_turn_execution_state()
 
                 object.__setattr__(self, "_assistant_reply_appended", False)
                 object.__setattr__(self, "_turn_recorded_results", [])
@@ -572,7 +674,10 @@ class _ConversationalMixin:
         output_holder: list[StreamSession[Any]] = []
 
         def run_turn() -> Any:
-            with self._conversation_turn_scope(sid):
+            with (
+                self._turn_runtime_scope(kickoff_kwargs),
+                self._conversation_turn_scope(sid),
+            ):
                 crewai_event_bus.emit(
                     self,
                     ConversationTurnStartedEvent(
@@ -588,8 +693,7 @@ class _ConversationalMixin:
                 self._pending_state = editable
 
                 try:
-                    if "from_checkpoint" not in kickoff_kwargs:
-                        self._reset_turn_execution_state()
+                    self._reset_turn_execution_state()
 
                     object.__setattr__(self, "_assistant_reply_appended", False)
                     object.__setattr__(self, "_turn_recorded_results", [])
@@ -1339,6 +1443,11 @@ class _ConversationalMixin:
         object.__setattr__(self, "_turn_classified_intent", None)
         if self._pending_user_message is None:
             return
+
+        checkpoint_state = getattr(self, "_pending_checkpoint_state", None)
+        if checkpoint_state is not None:
+            object.__setattr__(self, "_pending_checkpoint_state", None)
+            self._restore_state({**checkpoint_state, "id": self.state.id})
 
         # Set in place: kickoff's input merge rebuilds the state object, which
         # drops excluded fields and private attributes and orphans references

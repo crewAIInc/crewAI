@@ -4,6 +4,102 @@ description: "Atualizações de produto, melhorias e correções do CrewAI"
 icon: "clock"
 mode: "wide"
 ---
+<Update label="12 dez 2026">
+  ## v1.15.52
+
+  [Ver release no GitHub](https://github.com/crewAIInc/crewAI/releases/tag/1.15.52)
+
+  ## O que Mudou
+
+  ### Recursos
+  - Adicionar execução assíncrona nativa ao JevDecisionTool
+  - Conectar notebooks à descoberta de tipo de dados rag
+  - Graduar agentes conversacionais e projetos de agentes de experimental
+  - Adicionar guarda de predicado de decisão
+  - Adicionar comparação determinística de estados de fluxo persistidos
+  - Adicionar `crewai flow states` para listar os estados persistidos de um fluxo
+  - Adicionar perguntas sobre Jev Score
+  - Adicionar seletor de rota ciente de confiança para resultados de Jev Choice
+  - Adicionar pesquisa de ferramenta hospedada com execução assíncrona de ferramenta em Respostas
+  - Adicionar inspeção somente leitura de um estado de fluxo persistido
+  - Ler URL base para serper, brave, serply e tavily do ambiente
+
+  ### Correções de Bugs
+  - Iniciar uma nova sessão de conversa a partir de seu próprio estado
+  - Tratar uma configuração de avaliação não-UTF-8 como ausente, não fatal
+  - Contar cada chamada de ferramenta ReAct uma vez em relação ao max_usage_count
+  - Recuar para esquemas não estritos para campos com valores de dicionário
+  - Ler arquivo retorna texto para Word, Excel e arquivos de texto rotulados incorretamente
+  - Dar a um Agente autônomo read_file para arquivos que seu modelo não pode aceitar
+  - Respeitar o meta charset de uma página HTML no URLReadTool
+  - Preservar o estado de limpeza e propagar falhas de redefinição de memória de fluxo
+  - Preservar metadados do carregador durante a ingestão
+  - Reforçar chamadas de função de Respostas transmitidas
+  - Garantir instantâneas consistentes e suporte a ponto de verificação conversacional
+
+  ### Refatoração
+  - Remover duplicação de remoção apenas em cache na limpeza de upload
+
+  ### Documentação
+  - Corrigir exemplos em Python que falham ao analisar
+
+  ## Contribuidores
+
+  @AustinCLieu, @Bmohmand, @Jiaming07, @Kiko0301, @Rosman-Carino, @Vidit-Ostwal, @YAfe27, @adityasingh2400, @alanhuang05, @alanisnc, @alexmarchenko-crewai, @aryansahai22, @chang-amy, @github-actions[bot], @joaomdmoura, @keyiyu0331, @lorenzejay, @namupta-max, @sallyw02, @syahra712, @varun-projects, @willnhansen
+
+</Update>
+
+<Update label="08 dez 2026">
+  ## v1.15.51
+
+  [Ver release no GitHub](https://github.com/crewAIInc/crewAI/releases/tag/1.15.51)
+
+  ## O que Mudou
+
+  ### Recursos
+  - Adicionar histórico de estado em sqlite somente leitura com paginação.
+
+  ### Correções de Bugs
+  - Corrigir uso de janelas de catálogo qualificadas por provedor para provedores compatíveis com OpenAI.
+  - Corrigir separação de resultados do arxiv com a regra.
+  - Corrigir tratamento de arquivos de token de avaliação não-UTF-8 como sem avaliação pendente.
+  - Corrigir tratamento de arquivos de dados de usuário não-UTF-8 como corrompidos, não fatais.
+  - Corrigir separação da string de consulta do Serply com um ponto de interrogação.
+  - Corrigir Linkup, Scrapfly e ferramentas de Automação Invoke para aceitar opções BaseTool.
+
+  ## Contribuidores
+
+  @AustinCLieu, @Jiaming07, @Kiko0301, @Raghucharan16, @Vidit-Ostwal, @cyb3r-vishal, @joaomdmoura, @lorenzejay
+
+</Update>
+
+<Update label="04 dez 2026">
+  ## v1.15.50
+
+  [Ver release no GitHub](https://github.com/crewAIInc/crewAI/releases/tag/1.15.50)
+
+  ## O que Mudou
+
+  ### Funcionalidades
+  - Adicionar substituto de aprovação para especificar o motivo da chamada retomada
+
+  ### Correções de Bugs
+  - Corrigir a preservação de esquemas de qualquer valor em strict anyof/oneof
+  - Corrigir a preservação de prefixos de ID arxiv legados em downloads
+  - Exigir versão do transformers >=5.17.0 devido a aviso de segurança
+
+  ### Desempenho
+  - Otimizar a salvaguarda do estado do agente gerenciado para ocorrer uma vez por turno
+
+  ### Documentação
+  - Atualizar snapshot e changelog para v1.15.49
+
+  ## Contribuidores
+
+  @Kiko0301, @iris-clawd, @joaomdmoura, @sallyw02
+
+</Update>
+
 <Update label="03 dez 2026">
   ## v1.15.49
 

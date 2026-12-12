@@ -1,4 +1,4 @@
-"""Experimental Flow bridge for conversational standalone Agents."""
+"""Flow bridge for conversational standalone Agents."""
 
 from __future__ import annotations
 
@@ -42,6 +42,7 @@ from crewai.flow.conversational import (
     message_to_llm_dict,
 )
 from crewai.flow.persistence import persist
+from crewai.flow.types import FlowMethodName
 from crewai.lite_agent_output import LiteAgentOutput
 from crewai.tools.agent_state import (
     _DATA_TAG,
@@ -412,6 +413,13 @@ def agent_flow(
                 yield
             finally:
                 self._turn_lock.release()
+
+        def _persist_method_completion(self, method_name: FlowMethodName) -> None:
+            # Only these steps change the state; saving after the router and
+            # the steps that only return a value wrote the same state again.
+            # A pause saves on its own.
+            if method_name in ("converse_turn", "continue_turn"):
+                super()._persist_method_completion(method_name)
 
         def chat(self, *, session_id: str | None = None, **kwargs: Any) -> None:
             with self._conversation_turn_scope(session_id or self.state.id):
