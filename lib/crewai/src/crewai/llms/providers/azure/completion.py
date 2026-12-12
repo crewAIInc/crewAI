@@ -13,7 +13,10 @@ from typing_extensions import Self
 from crewai.hooks.dispatch import HookAborted
 from crewai.llms._finish_reason_utils import extract_choices_finish_reason_and_id
 from crewai.llms.hooks.base import BaseInterceptor
-from crewai.utilities.agent_utils import is_context_length_exceeded
+from crewai.utilities.agent_utils import (
+    generate_tool_call_id,
+    is_context_length_exceeded,
+)
 from crewai.utilities.exceptions.context_window_exceeding_exception import (
     LLMContextLengthExceededError,
 )
@@ -1120,14 +1123,14 @@ class AzureCompletion(BaseLLM):
         if tool_calls and not available_functions:
             formatted_tool_calls = [
                 {
-                    "id": call_data.get("id", f"call_{idx}"),
+                    "id": call_data.get("id") or generate_tool_call_id(),
                     "type": "function",
                     "function": {
                         "name": call_data["name"],
                         "arguments": call_data["arguments"],
                     },
                 }
-                for idx, call_data in tool_calls.items()
+                for call_data in tool_calls.values()
             ]
             self._emit_call_completed_event(
                 response=formatted_tool_calls,
@@ -1203,13 +1206,15 @@ class AzureCompletion(BaseLLM):
                     stream_response_id = chunk_id
 
                 if update.usage:
+                    # Usage can ride on a chunk that still has a delta (vLLM
+                    # sends it on every chunk with continuous_usage_stats):
+                    # keep the delta.
                     usage = update.usage
                     usage_data = {
                         "prompt_tokens": usage.prompt_tokens,
                         "completion_tokens": usage.completion_tokens,
                         "total_tokens": usage.total_tokens,
                     }
-                    continue
 
                 full_response = self._process_streaming_update(
                     update=update,
@@ -1282,13 +1287,13 @@ class AzureCompletion(BaseLLM):
                     stream_response_id = chunk_id
 
                 if hasattr(update, "usage") and update.usage:
+                    # A content chunk may carry usage too: keep its delta.
                     usage = update.usage
                     usage_data = {
                         "prompt_tokens": getattr(usage, "prompt_tokens", 0),
                         "completion_tokens": getattr(usage, "completion_tokens", 0),
                         "total_tokens": getattr(usage, "total_tokens", 0),
                     }
-                    continue
 
                 full_response = self._process_streaming_update(
                     update=update,

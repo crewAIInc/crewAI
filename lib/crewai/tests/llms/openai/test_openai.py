@@ -1047,6 +1047,92 @@ def test_openai_completions_api_tool_format():
     assert tool["function"]["description"] == "Get the weather for a location"
 
 
+def test_openai_completions_api_tool_with_dict_argument_is_not_strict():
+    """A dict-valued argument cannot be expressed in strict mode, so the tool
+    is sent non-strict with its value schema intact instead of as a closed
+    empty object the model could only fill with {}."""
+    llm = OpenAICompletion(model="gpt-4o", api="completions")
+
+    tools = [
+        {
+            "name": "fetch",
+            "description": "Fetch a URL",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string"},
+                    "headers": {
+                        "type": "object",
+                        "additionalProperties": {"type": "string"},
+                    },
+                },
+                "required": ["url", "headers"],
+            },
+        },
+        {
+            "name": "get_weather",
+            "description": "Get the weather for a location",
+            "parameters": {
+                "type": "object",
+                "properties": {"location": {"type": "string"}},
+                "required": ["location"],
+            },
+        },
+    ]
+
+    fetch, get_weather = llm._convert_tools_for_interference(tools)
+
+    assert fetch["function"]["strict"] is False
+    assert fetch["function"]["parameters"]["properties"]["headers"] == {
+        "type": "object",
+        "additionalProperties": {"type": "string"},
+    }
+    assert get_weather["function"]["strict"] is True
+    assert get_weather["function"]["parameters"]["additionalProperties"] is False
+
+
+def test_openai_responses_api_tool_with_dict_argument_is_not_strict():
+    """The Responses API treats a function tool as strict unless told otherwise,
+    so a tool with a dict argument has to be sent with strict turned off."""
+    llm = OpenAICompletion(model="gpt-5", api="responses")
+
+    tools = [
+        {
+            "name": "fetch",
+            "description": "Fetch a URL",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string"},
+                    "headers": {
+                        "type": "object",
+                        "additionalProperties": {"type": "string"},
+                    },
+                },
+                "required": ["url", "headers"],
+            },
+        },
+        {
+            "name": "get_weather",
+            "description": "Get the weather for a location",
+            "parameters": {
+                "type": "object",
+                "properties": {"location": {"type": "string"}},
+                "required": ["location"],
+            },
+        },
+    ]
+
+    fetch, get_weather = llm._convert_tools_for_responses(tools)
+
+    assert fetch["strict"] is False
+    assert fetch["parameters"]["properties"]["headers"] == {
+        "type": "object",
+        "additionalProperties": {"type": "string"},
+    }
+    assert "strict" not in get_weather
+
+
 def test_openai_responses_api_structured_output_format():
     """Test that structured outputs use text.format for Responses API."""
     from pydantic import BaseModel
@@ -2563,3 +2649,171 @@ def test_openai_no_detail_fields_omitted():
     assert usage["completion_tokens"] == 30
     assert "cached_prompt_tokens" not in usage
     assert "reasoning_tokens" not in usage
+
+
+def _usage(prompt_tokens: int, completion_tokens: int) -> MagicMock:
+    return MagicMock(
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        total_tokens=prompt_tokens + completion_tokens,
+        prompt_tokens_details=None,
+        completion_tokens_details=None,
+    )
+
+
+def _stream_chunk(
+    content: str | None,
+    *,
+    usage: Any = None,
+    finish_reason: str | None = None,
+    choices: bool = True,
+    tool_call: tuple[str | None, str | None, str] | None = None,
+) -> MagicMock:
+    """Build a streamed chunk; ``tool_call`` is (id, name, arguments fragment)."""
+    chunk = MagicMock()
+    chunk.id = "chatcmpl-1"
+    chunk.usage = usage
+    if not choices:
+        chunk.choices = []
+        return chunk
+    chunk.choices = [MagicMock()]
+    chunk.choices[0].delta = MagicMock()
+    chunk.choices[0].delta.content = content
+    chunk.choices[0].delta.tool_calls = None
+    chunk.choices[0].finish_reason = finish_reason
+    if tool_call is not None:
+        call = MagicMock()
+        call.index = 0
+        call.id, call.function.name, call.function.arguments = tool_call
+        chunk.choices[0].delta.tool_calls = [call]
+    return chunk
+
+
+def _chunks_that_all_carry_usage(
+    first: str = "Hello", last: str = " world"
+) -> list[MagicMock]:
+    """OpenAI reports usage only on a final chunk with empty choices. A vLLM
+    server asked for ``continuous_usage_stats`` attaches the running totals to
+    every chunk, so a delta must not be dropped for carrying usage."""
+    return [
+        _stream_chunk(first, usage=_usage(10, 2)),
+        _stream_chunk(last, finish_reason="stop", usage=_usage(10, 5)),
+        _stream_chunk(None, usage=_usage(10, 5), choices=False),
+    ]
+
+
+def _async_create(chunks: list[MagicMock]) -> Any:
+    async def mock_create(**kwargs: Any) -> Any:
+        async def stream() -> Any:
+            for chunk in chunks:
+                yield chunk
+
+        return stream()
+
+    return mock_create
+
+
+def test_openai_streaming_keeps_the_delta_of_a_chunk_that_also_carries_usage():
+    llm = LLM(model="openai/gpt-4o-mini", stream=True)
+
+    with patch.object(
+        llm._client.chat.completions,
+        "create",
+        return_value=iter(_chunks_that_all_carry_usage()),
+    ):
+        result = llm.call(messages=[{"role": "user", "content": "Say hello"}])
+
+    assert result == "Hello world"
+    usage = llm.get_token_usage_summary()
+    assert (usage.prompt_tokens, usage.completion_tokens, usage.total_tokens) == (
+        10,
+        5,
+        15,
+    )
+
+
+def test_openai_streaming_keeps_a_tool_call_whose_chunks_also_carry_usage():
+    llm = LLM(model="openai/gpt-4o-mini", stream=True)
+    chunks = [
+        _stream_chunk(
+            None,
+            tool_call=("call_abc123", "calculator", '{"expr'),
+            usage=_usage(10, 2),
+        ),
+        _stream_chunk(
+            None,
+            tool_call=(None, None, 'ession": "1+1"}'),
+            finish_reason="tool_calls",
+            usage=_usage(10, 5),
+        ),
+        _stream_chunk(None, usage=_usage(10, 5), choices=False),
+    ]
+
+    with patch.object(
+        llm._client.chat.completions, "create", return_value=iter(chunks)
+    ):
+        result = llm.call(
+            messages=[{"role": "user", "content": "Calculate 1+1"}],
+            tools=[
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "calculator",
+                        "description": "Calculate expression",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {"expression": {"type": "string"}},
+                        },
+                    },
+                }
+            ],
+            available_functions=None,
+        )
+
+    assert isinstance(result, list)
+    assert [call["id"] for call in result] == ["call_abc123"]
+    assert result[0]["function"]["name"] == "calculator"
+    assert result[0]["function"]["arguments"] == '{"expression": "1+1"}'
+    assert llm.get_token_usage_summary().total_tokens == 15
+
+
+@pytest.mark.asyncio
+async def test_openai_async_streaming_keeps_the_delta_of_a_chunk_that_also_carries_usage():
+    llm = LLM(model="openai/gpt-4o-mini", stream=True)
+
+    with patch.object(
+        llm._async_client.chat.completions,
+        "create",
+        side_effect=_async_create(_chunks_that_all_carry_usage()),
+    ):
+        result = await llm.acall(messages=[{"role": "user", "content": "Say hello"}])
+
+    assert result == "Hello world"
+    usage = llm.get_token_usage_summary()
+    assert (usage.prompt_tokens, usage.completion_tokens, usage.total_tokens) == (
+        10,
+        5,
+        15,
+    )
+
+
+@pytest.mark.asyncio
+async def test_openai_async_streaming_structured_output_keeps_the_delta_of_a_chunk_that_also_carries_usage():
+    from pydantic import BaseModel
+
+    class Greeting(BaseModel):
+        name: str
+
+    llm = LLM(model="openai/gpt-4o-mini", stream=True)
+    chunks = _chunks_that_all_carry_usage('{"name": "Wor', 'ld"}')
+
+    with patch.object(
+        llm._async_client.chat.completions, "create", side_effect=_async_create(chunks)
+    ):
+        result = await llm.acall(
+            messages=[{"role": "user", "content": "Say hello"}],
+            response_model=Greeting,
+        )
+
+    assert result == Greeting(name="World")
+    assert llm.get_token_usage_summary().total_tokens == 15
