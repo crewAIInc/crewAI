@@ -119,6 +119,12 @@ def test_result_with_no_content_is_empty_text(call_tool: Any) -> None:
     assert call_tool(mcp_types.CallToolResult(content=[])) == ""
 
 
+@pytest.mark.parametrize("value", [None, {"a": 1}, ["a"]])
+def test_native_tool_extract_still_accepts_other_inputs(value: Any) -> None:
+    """Inputs that are not a CallToolResult become text instead of raising."""
+    assert MCPNativeTool._extract_content(value) == str(value)
+
+
 def test_remaining_block_types() -> None:
     """Audio and resource links get placeholders; embedded text is kept."""
     blocks = [

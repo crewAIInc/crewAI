@@ -150,7 +150,10 @@ class MCPNativeTool(BaseTool):
     @staticmethod
     def _extract_content(result: Any) -> str:
         """Flatten an MCP result payload into the text the agent sees."""
+        from mcp.types import CallToolResult
+
         if isinstance(result, str):
             return result
-
-        return tool_result_to_text(result)
+        if isinstance(result, CallToolResult):
+            return tool_result_to_text(result)
+        return str(result)
