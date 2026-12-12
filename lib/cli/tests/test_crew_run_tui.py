@@ -892,6 +892,24 @@ def test_a_project_env_cannot_say_an_evaluation_is_waiting(monkeypatch, value) -
     assert crew_run_tui._an_evaluation_is_waiting() is None
 
 
+def test_a_non_utf8_token_file_says_no_evaluation_is_waiting(
+    monkeypatch, tmp_path
+) -> None:
+    """A token file we cannot decode carries no handshake: the child reports no
+    evaluation waiting instead of crashing, and a readable file still counts."""
+    monkeypatch.setattr(crew_run_tui, "_awaiting_dir", lambda: tmp_path)
+    token = "a" * 32
+    (tmp_path / token).write_bytes(b'{"tracing_turned_on": "caf\xe9"}')
+    monkeypatch.setenv("CREWAI_EVAL_AWAITING_RUN", token)
+
+    assert crew_run_tui._an_evaluation_is_waiting() is None
+
+    (tmp_path / token).write_text('{"tracing_turned_on": true}', encoding="utf-8")
+    said = crew_run_tui._an_evaluation_is_waiting()
+    assert said is not None
+    assert said["tracing_turned_on"] == "true"
+
+
 def test_the_token_stops_counting_when_the_command_is_done(monkeypatch) -> None:
     with crew_run_tui.evaluating_after_run():
         passed = crew_run_tui.os.environ["CREWAI_EVAL_AWAITING_RUN"]
