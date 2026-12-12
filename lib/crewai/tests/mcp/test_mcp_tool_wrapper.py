@@ -89,9 +89,14 @@ async def test_timeout_still_retries_and_succeeds() -> None:
     with (
         patch("crewai.tools.mcp_tool_wrapper.MCP_TOOL_EXECUTION_TIMEOUT", 0.01),
         patch("crewai.tools.mcp_tool_wrapper.MCP_MAX_RETRIES", 2),
+        patch(
+            "crewai.tools.mcp_tool_wrapper.asyncio.sleep",
+            new_callable=AsyncMock,
+        ) as sleep_mock,
         _patch_mcp_session(slow_then_ok_call_tool),
     ):
         result = await tool._run_async(query="test")
 
     assert result == "ok"
     assert attempts == 2
+    sleep_mock.assert_awaited_once_with(1)
