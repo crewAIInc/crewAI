@@ -111,6 +111,8 @@ class MCPServerSSE(BaseModel):
         ```
     """
 
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
     url: str = Field(
         ...,
         description="Server URL (e.g., 'https://api.example.com/mcp/sse').",
@@ -118,6 +120,12 @@ class MCPServerSSE(BaseModel):
     headers: dict[str, str] | None = Field(
         default=None,
         description="Optional HTTP headers for authentication or other purposes.",
+    )
+    auth: httpx.Auth | None = Field(
+        default=None,
+        exclude=True,
+        repr=False,
+        description="Optional httpx.Auth run on every HTTP request to the server.",
     )
     tool_filter: ToolFilter | None = Field(
         default=None,
