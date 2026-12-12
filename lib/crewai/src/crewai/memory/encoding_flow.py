@@ -10,6 +10,7 @@ Orchestrates the encoding side of memory in a single Flow with 5 steps:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 import contextvars
 from datetime import datetime
@@ -94,6 +95,7 @@ class EncodingFlow(Flow[EncodingState]):
         llm: Any,
         embedder: Any,
         config: MemoryConfig | None = None,
+        memory_guard: Callable[[str], bool] | None = None,
     ) -> None:
         """Initialize the encoding flow.
 
@@ -102,12 +104,63 @@ class EncodingFlow(Flow[EncodingState]):
             llm: LLM instance for analysis.
             embedder: Embedder for generating vectors.
             config: Optional memory configuration.
+            memory_guard: Optional fail-closed content validator applied to LLM-derived
+                fields (categories, metadata, scope, consolidation new_content) before storage.
         """
         super().__init__(suppress_flow_events=True)
         self._storage = storage
         self._llm = llm
         self._embedder = embedder
         self._config = config or MemoryConfig()
+        self._memory_guard = memory_guard
+
+    def _guard_allows_str(self, value: str) -> bool:
+        """Fail-closed check for any string produced or transformed before persistence."""
+        if self._memory_guard is None:
+            return True
+        try:
+            return bool(self._memory_guard(value))
+        except Exception:
+            logger.warning(
+                "memory_guard raised while validating derived content; blocking write",
+                exc_info=True,
+            )
+            return False
+
+    def _guard_filter_metadata(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Drop any LLM-extracted metadata entries whose string keys or values are blocked."""
+        if self._memory_guard is None:
+            return data
+
+        def _filter_value(val: Any) -> tuple[bool, Any]:
+            if isinstance(val, str):
+                return self._guard_allows_str(val), val
+            if isinstance(val, list):
+                kept = []
+                for elem in val:
+                    ok, filtered = _filter_value(elem)
+                    if ok:
+                        kept.append(filtered)
+                return True, kept
+            if isinstance(val, dict):
+                out: dict[str, Any] = {}
+                for dk, dv in val.items():
+                    if not self._guard_allows_str(str(dk)):
+                        continue
+                    ok, filtered = _filter_value(dv)
+                    if ok:
+                        out[dk] = filtered
+                return True, out
+            return True, val
+
+        cleaned: dict[str, Any] = {}
+        for k, v in data.items():
+            if not self._guard_allows_str(str(k)):
+                continue
+            ok, filtered = _filter_value(v)
+            if ok:
+                cleaned[k] = filtered
+        return cleaned
 
     @start()
     def batch_embed(self) -> None:
@@ -328,28 +381,39 @@ class EncodingFlow(Flow[EncodingState]):
             for i, future in save_futures.items():
                 analysis = future.result()
                 item = items[i]
-                inner_scope = item.scope or analysis.suggested_scope or "/"
+                suggested_scope = analysis.suggested_scope
+                if (
+                    suggested_scope is not None
+                    and not self._guard_allows_str(suggested_scope)
+                ):
+                    logger.warning("memory_guard blocked LLM-suggested scope")
+                    suggested_scope = "/"
+                inner_scope = item.scope or suggested_scope or "/"
                 if item.root_scope:
                     item.resolved_scope = join_scope_paths(item.root_scope, inner_scope)
                 else:
                     item.resolved_scope = inner_scope
-                item.resolved_categories = (
+                raw_categories = (
                     item.categories
                     if item.categories is not None
                     else analysis.categories
                 )
+                item.resolved_categories = [
+                    cat for cat in raw_categories if self._guard_allows_str(cat)
+                ]
                 item.resolved_importance = (
                     item.importance
                     if item.importance is not None
                     else analysis.importance
                 )
+                extracted = (
+                    analysis.extracted_metadata.model_dump()
+                    if analysis.extracted_metadata
+                    else {}
+                )
                 item.resolved_metadata = dict(
                     item.metadata or {},
-                    **(
-                        analysis.extracted_metadata.model_dump()
-                        if analysis.extracted_metadata
-                        else {}
-                    ),
+                    **self._guard_filter_metadata(extracted),
                 )
                 item.resolved_source = item.source
                 item.resolved_private = item.private
@@ -374,8 +438,10 @@ class EncodingFlow(Flow[EncodingState]):
         else:
             item.resolved_scope = inner_scope if inner_scope != "/" else "/"
 
-        item.resolved_categories = item.categories or []
-        item.resolved_metadata = item.metadata or {}
+        item.resolved_categories = [
+            cat for cat in (item.categories or []) if self._guard_allows_str(cat)
+        ]
+        item.resolved_metadata = self._guard_filter_metadata(item.metadata or {})
         item.resolved_importance = (
             item.importance
             if item.importance is not None
@@ -425,6 +491,12 @@ class EncodingFlow(Flow[EncodingState]):
                     and rid not in dedup_deletes
                     and rid not in dedup_updates
                 ):
+                    if not self._guard_allows_str(action.new_content):
+                        logger.warning(
+                            "memory_guard blocked consolidation new_content for record %s; leaving record unchanged",
+                            rid,
+                        )
+                        continue
                     dedup_updates[rid] = (i, action.new_content)
 
         update_list = list(

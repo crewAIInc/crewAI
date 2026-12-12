@@ -259,6 +259,17 @@ class Crew(FlowTrackable, BaseModel):
             "or a Memory/MemoryScope/MemorySlice instance for custom configuration."
         ),
     )
+    memory_guard: Callable[[str], bool] | None = Field(
+        default=None,
+        description=(
+            "Optional write guard for crew memory. When memory is enabled, "
+            "content the guard rejects is not persisted to shared memory. "
+            "The guard receives the raw content string and returns True to "
+            "allow the write, False to block it. Only applies when the crew "
+            "builds its own Memory (memory=True); when a Memory instance is "
+            "passed directly, set the guard on that instance instead."
+        ),
+    )
     artifacts: bool = Field(
         default=False,
         description="Give every agent a save_artifact tool for files the user can view and share.",
@@ -682,6 +693,8 @@ class Crew(FlowTrackable, BaseModel):
                 "embedder": embedder,
                 "root_scope": crew_root_scope,
             }
+            if self.memory_guard is not None:
+                memory_kwargs["memory_guard"] = self.memory_guard
             memory_llm = self._memory_llm()
             if memory_llm is not None:
                 memory_kwargs["llm"] = memory_llm
