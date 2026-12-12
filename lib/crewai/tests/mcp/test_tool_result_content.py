@@ -108,3 +108,22 @@ def test_remaining_block_types() -> None:
     assert content_blocks_to_text(blocks) == (
         "[audio: audio/wav]\n[resource_link: file:///notes.md]\ninline text"
     )
+
+
+STRUCTURED_ONLY = mcp_types.CallToolResult(
+    content=[], structuredContent={"city": "Pune", "temp_c": 22}
+)
+
+EMPTY_RESULT = mcp_types.CallToolResult(content=[])
+
+
+@CALL_PATHS
+def test_structured_content_only_result_reaches_the_agent(call_tool: Any) -> None:
+    """Empty content with structuredContent must not become a Python repr."""
+    assert call_tool(STRUCTURED_ONLY) == '{"city": "Pune", "temp_c": 22}'
+
+
+@CALL_PATHS
+def test_empty_result_is_empty_text_not_a_repr(call_tool: Any) -> None:
+    """Neither content nor structuredContent yields empty text."""
+    assert call_tool(EMPTY_RESULT) == ""

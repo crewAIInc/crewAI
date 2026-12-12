@@ -1,5 +1,6 @@
 """Flatten MCP tool result content into the text an agent sees."""
 
+import json
 from typing import Any
 
 
@@ -46,3 +47,21 @@ def content_blocks_to_text(content: Any) -> str:
         else:
             parts.append(str(block))
     return "\n".join(parts)
+
+
+def call_tool_result_to_text(result: Any) -> str:
+    """Flatten a whole MCP ``CallToolResult`` into agent-facing text.
+
+    Content blocks win when present. Servers may legally return only
+    ``structuredContent`` with an empty ``content`` list (the text copy is
+    a SHOULD in the MCP spec), so fall back to its JSON form. A result
+    with neither yields an empty string; the Python repr of the result
+    object must never reach the model.
+    """
+    content = getattr(result, "content", None)
+    if content:
+        return content_blocks_to_text(content)
+    structured = getattr(result, "structuredContent", None)
+    if structured is not None:
+        return json.dumps(structured, ensure_ascii=False, default=str)
+    return ""
