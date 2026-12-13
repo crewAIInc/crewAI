@@ -1,6 +1,9 @@
 import contextvars
 from datetime import datetime, timezone
 import json
+import os
+from pathlib import Path
+import sys
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -49,7 +52,9 @@ from crewai_cli.crew_run_tui import (
 import httpx
 import pytest
 from rich.text import Text
+from textual.app import App
 from textual.pilot import Pilot
+from textual.widgets import Button, Static
 
 
 @pytest.fixture(autouse=True)
@@ -110,7 +115,8 @@ def test_chain_deploy_skips_validation_after_auth_retry(monkeypatch) -> None:
                 raise AuthenticationRequiredError
 
     class FakeAuthenticationCommand:
-        def login(self) -> None:
+        def login(self, source: str) -> None:
+            assert source == "deploy"
             login_calls.append(True)
 
     monkeypatch.setattr("crewai_cli.deploy.main.DeployCommand", FakeDeployCommand)
@@ -138,7 +144,8 @@ def test_chain_deploy_does_not_login_for_deploy_exit(monkeypatch, capsys) -> Non
             raise SystemExit(42)
 
     class FakeAuthenticationCommand:
-        def login(self) -> None:
+        def login(self, source: str) -> None:
+            assert source == "deploy"
             login_calls.append(True)
 
     monkeypatch.setattr("crewai_cli.deploy.main.DeployCommand", FakeDeployCommand)
@@ -204,6 +211,194 @@ def test_view_traces_says_which_of_the_two_reasons_there_is_no_link(
     app.on_button_pressed(SimpleNamespace(button=SimpleNamespace(id="btn-traces")))
 
     assert said in notices[0]
+
+
+_AMP = "https://amp.test"
+_SIGN_IN_URL = f"{_AMP}/trace_sign_in?code=one-time"
+_EXPIRES = datetime(2030, 1, 8, tzinfo=timezone.utc)
+_EXECUTION_ID = "11111111-1111-1111-1111-111111111111"
+
+
+@pytest.fixture
+def amp_store(tmp_path, monkeypatch):
+    """CrewAI AMP at _AMP, with this machine's credentials in tmp_path."""
+    from crewai_core.token_manager import TokenManager
+
+    store = tmp_path / "account" / "crewai" / "credentials"
+    store.mkdir(parents=True)
+    monkeypatch.setattr(
+        TokenManager, "_get_secure_storage_path", staticmethod(lambda: store)
+    )
+    monkeypatch.setattr(
+        "crewai_core.token_manager.account_data_dir", lambda: tmp_path / "account"
+    )
+    monkeypatch.setenv("CREWAI_PLUS_URL", _AMP)
+
+
+def _save_placeholder(token: str):
+    from crewai_core.auth.placeholder import Placeholder
+    from crewai_core.token_manager import TokenManager
+
+    placeholder = Placeholder(
+        token=token,
+        organization_uuid="org-uuid",
+        expires_at=_EXPIRES,
+        claim_url=f"{_AMP}/claim?code=for-{token}",
+        origin=_AMP,
+    )
+    TokenManager(file_path="placeholder.enc").save_tokens(
+        json.dumps(
+            {
+                "token": token,
+                "organization_uuid": placeholder.organization_uuid,
+                "expires_at": _EXPIRES.isoformat(),
+                "claim_url": placeholder.claim_url,
+                "origin": _AMP,
+            }
+        ),
+        int(_EXPIRES.timestamp()),
+    )
+    return placeholder
+
+
+async def _run_that_uploads(app: CrewRunApp, upload) -> list[str]:
+    """A run whose trace upload the app is asked about, then UPLOAD (what
+    crewAI's upload leaves behind), then the run's end; what the app said."""
+    notices: list[str] = []
+    app.notify = lambda message, **kwargs: notices.append(message)  # type: ignore[method-assign]
+    app._tracing_was_asked_for = lambda: True  # type: ignore[method-assign]
+    async with app.run_test(size=(100, 40)) as pilot:
+        assert app._request_trace_consent() is True
+        upload()
+        app._on_crew_done("final output")
+        await pilot.pause()
+    return notices
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("amp_store")
+async def test_an_account_the_upload_created_is_announced_in_the_app() -> None:
+    """crewAI's own announcement is silenced under the app, so the app shows it,
+    in the same words, with the claim link."""
+    notices = await _run_that_uploads(
+        CrewRunApp(), lambda: _save_placeholder("pat_new")
+    )
+
+    assert notices == [
+        "Created a temporary CrewAI account for this project; it expires on "
+        "2030-01-08.\nKeep it by signing up at "
+        "https://amp.test/claim?code=for-pat_new, or run `crewai login` to use "
+        "your own account instead."
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("amp_store")
+async def test_an_account_saved_before_the_upload_is_not_announced() -> None:
+    _save_placeholder("pat_saved")
+
+    notices = await _run_that_uploads(CrewRunApp(), lambda: None)
+
+    assert notices == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("amp_store")
+async def test_a_run_whose_upload_was_never_asked_about_announces_nothing() -> None:
+    """A logged-in run's trace is not buffered, so nobody asks about it."""
+    app = CrewRunApp()
+    notices: list[str] = []
+    app.notify = lambda message, **kwargs: notices.append(message)  # type: ignore[method-assign]
+    async with app.run_test(size=(100, 40)) as pilot:
+        _save_placeholder("pat_other")
+        app._on_crew_done("final output")
+        await pilot.pause()
+
+    assert notices == []
+
+
+@pytest.mark.parametrize(
+    ("account", "opened_url"),
+    [
+        ("temporary", _SIGN_IN_URL),
+        ("login", f"{_AMP}/crewai_plus/otel_traces/{_EXECUTION_ID}"),
+    ],
+)
+@pytest.mark.usefixtures("amp_store")
+def test_view_traces_opens_the_sign_in_link_for_a_temporary_account(
+    monkeypatch, tmp_path, account, opened_url
+) -> None:
+    """crewAI uploads the run as the app runs it (messages silenced) and records
+    it; the button then opens a temporary account's one-time sign-in link, and
+    a login's own trace page."""
+    from crewai.events.listeners.tracing.utils import (
+        set_suppress_tracing_messages,
+        set_tui_mode,
+    )
+    from crewai.telemetry.tracing import last_run
+    from crewai.telemetry.tracing.grants import (
+        GrantSpanExporter,
+        PlaceholderGrantClient,
+        TraceGrantClient,
+    )
+    from crewai_core.plus_api import PlusAPI
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+        InMemorySpanExporter,
+    )
+
+    def amp(self, method, endpoint, *, json=None, timeout=None, **kwargs):
+        if endpoint.endswith("/sign_in_links"):
+            return httpx.Response(201, json={"url": _SIGN_IN_URL})
+        return httpx.Response(
+            200,
+            json={
+                "token": "grant-token",
+                "collector_url": "https://collector.test/v1/traces",
+                "execution_uuid": _EXECUTION_ID,
+                "tier": "authenticated",
+                "expires_at": "2099-01-01T00:00:00+00:00",
+                "trace_url": f"{_AMP}/crewai_plus/otel_traces/{_EXECUTION_ID}",
+            },
+        )
+
+    monkeypatch.setattr(PlusAPI, "_make_request", amp)
+    monkeypatch.setattr(
+        GrantSpanExporter,
+        "_exporter",
+        staticmethod(lambda grant: InMemorySpanExporter()),
+    )
+    monkeypatch.setattr(last_run, "project_dir", lambda: tmp_path)
+    monkeypatch.setattr(last_run, "recording_enabled", lambda: True)
+    client = (
+        PlaceholderGrantClient(_save_placeholder("pat_new"), _AMP)
+        if account == "temporary"
+        else TraceGrantClient("login-token", base_url=_AMP)
+    )
+    exporter = GrantSpanExporter(client, client.create(_EXECUTION_ID))
+    monkeypatch.setenv("OTEL_SDK_DISABLED", "false")
+    span = TracerProvider().get_tracer("test").start_span("execute flow")
+    span.end()
+    set_tui_mode(True)
+    set_suppress_tracing_messages(True)
+    try:
+        exporter.export([span])
+        exporter.record_export()
+    finally:
+        set_suppress_tracing_messages(False)
+        set_tui_mode(False)
+
+    app = CrewRunApp()
+    app._status = "completed"
+    app._telemetry = Mock()
+    app._execution_uuid = _EXECUTION_ID
+    opened: list[str] = []
+    monkeypatch.setattr(CrewRunApp, "_open_report", lambda self, url: opened.append(url))
+    monkeypatch.setattr(app, "notify", Mock())
+
+    app.action_view_traces()
+
+    assert opened == [opened_url]
 
 
 def test_deploy_button_click_records_telemetry() -> None:
@@ -274,6 +469,45 @@ def test_the_button_spins_while_it_evaluates_and_still_opens_the_report(
     app._evaluation_started({"id": "ev-1", "url": "https://optimize.example/e/1"})
     app._evaluation_finished({"status": "done", "verdict": {"gate": "passed"}})
     assert str(button.label) == "Open eval report"
+
+
+@pytest.mark.parametrize("process", ["this process", "a child process"])
+@pytest.mark.parametrize("open_report", [True, False])
+def test_the_app_opens_the_report_unless_crewai_eval_said_no_open(
+    monkeypatch, process, open_report
+) -> None:
+    """`crewai eval --no-open` with nothing traced: the app that runs the crew
+    and evaluates it leaves the browser alone, in this process or in a child
+    that only has the token file; without the flag it opens the report."""
+    opened: list[str] = []
+    monkeypatch.setattr(CrewRunApp, "_open_report", lambda self, url: opened.append(url))
+    monkeypatch.setattr(CrewRunApp, "_refresh_eval_button", lambda self: None)
+
+    with crew_run_tui.evaluating_after_run(open_report=open_report):
+        token = crew_run_tui._AUTO_EVAL.set(None) if process == "a child process" else None
+        try:
+            app = CrewRunApp()
+        finally:
+            if token is not None:
+                crew_run_tui._AUTO_EVAL.reset(token)
+    app._evaluation = {"state": "starting", "execution_id": "run-this-app"}
+    app._evaluation_started({"id": "ev-1", "url": "https://optimize.example/e/1"})
+
+    assert opened == (["https://optimize.example/e/1"] if open_report else [])
+    assert app._evaluation["url"] == "https://optimize.example/e/1"  # still on screen
+
+
+def test_an_app_nobody_opened_for_an_evaluation_opens_the_report(monkeypatch) -> None:
+    """The run app's own Evaluate, after `crewai run`: unchanged."""
+    opened: list[str] = []
+    monkeypatch.setattr(CrewRunApp, "_open_report", lambda self, url: opened.append(url))
+    monkeypatch.setattr(CrewRunApp, "_refresh_eval_button", lambda self: None)
+    app = CrewRunApp()
+    app._evaluation = {"state": "starting", "execution_id": "run-this-app"}
+
+    app._evaluation_started({"id": "ev-1", "url": "https://optimize.example/e/1"})
+
+    assert opened == ["https://optimize.example/e/1"]
 
 
 def test_pressing_evaluate_again_opens_the_report_it_already_made(monkeypatch) -> None:
@@ -478,6 +712,7 @@ def test_the_token_this_app_sets_is_the_one_crewais_tracing_reads(
         assert eval_handshake.awaited_evaluation() == {
             "trusted_amp_origins": ["https://app.crewai.com"],
             "tracing_turned_on": True,
+            "open_report": True,
         }
     assert eval_handshake.run_awaited_by_evaluation() is False
 
@@ -749,31 +984,52 @@ def test_conversation_turn_done_records_assistant_message() -> None:
 
 
 @pytest.mark.asyncio
-async def test_conversation_input_submits_turn() -> None:
-    class FakeFlow:
-        defer_trace_finalization = False
+@pytest.mark.parametrize("defer_trace_finalization", [False, True])
+async def test_conversation_input_submits_turn(defer_trace_finalization) -> None:
+    from crewai.flow import ConversationState, Flow, listen
 
-        def handle_turn(self, message: str) -> str:
-            return f"reply: {message}"
+    calls = []
 
-        def finalize_session_traces(self) -> None:
-            pass
+    class FakeFlow(Flow[ConversationState]):
+        conversational = True
+
+        def stream_turn(self, message: str, **kwargs):
+            calls.append((message, kwargs))
+            return super().stream_turn(message, **kwargs)
+
+        @listen("converse")
+        def converse_turn(self) -> str:
+            return f"reply: {self.state.current_user_message}"
 
     app = CrewRunApp(crew_name="Demo", conversational=True)
     app._flow = FakeFlow()
+    app._conversation_defer_trace_finalization = defer_trace_finalization
+    app._conversation_turn_kwargs = {"session_id": "session-1"}
+    app._conversation_exit_commands = {"bye"}
 
     async with app.run_test() as pilot:
-        await pilot.click("#conversation-input")
-        await pilot.press("h", "i", "enter")
-        for _ in range(50):
-            await pilot.pause(0.05)
-            if app._conversation_messages[-1:] == [("assistant", "reply: hi")]:
-                break
+        assert app._flow.defer_trace_finalization is defer_trace_finalization
+        for message in ("hi", "again"):
+            app.query_one("#conversation-input").value = message
+            await pilot.press("enter")
+            for _ in range(50):
+                await pilot.pause(0.05)
+                if app._conversation_messages[-1:] == [("assistant", f"reply: {message}")]:
+                    break
+        app.query_one("#conversation-input").value = "bye"
+        await pilot.press("enter")
 
     assert app._conversation_messages == [
         ("user", "hi"),
         ("assistant", "reply: hi"),
+        ("user", "again"),
+        ("assistant", "reply: again"),
     ]
+    assert calls == [
+        ("hi", {"session_id": "session-1", "stream": None}),
+        ("again", {"session_id": "session-1", "stream": None}),
+    ]
+    assert app._flow.defer_trace_finalization is False
 
 
 def test_plan_step_status_updates_only_the_explicit_step() -> None:
@@ -1721,6 +1977,32 @@ async def test_crew_done_waits_for_queued_memory_save_events(
 
 
 @pytest.mark.asyncio
+async def test_a_failed_kickoff_keeps_what_it_raised_beside_its_message() -> None:
+    """`crewai run` reads the error itself once the app closes, to ask for an
+    API key the crew failed without."""
+    from crewai.llms.base_llm import MissingAPIKeyError
+
+    error = MissingAPIKeyError("OPENAI_API_KEY", "gpt-4.1-mini")
+
+    class KeylessCrew:
+        def kickoff(self, inputs: Any) -> None:
+            raise error
+
+    app = CrewRunApp(crew_name="Demo")
+    app._crew = KeylessCrew()
+
+    async with app.run_test(size=(100, 40)) as pilot:
+        for _ in range(100):
+            if app._status == "failed":
+                break
+            await pilot.pause(0.02)
+
+    assert app._status == "failed"
+    assert app._failure is error
+    assert app._error == str(error)
+
+
+@pytest.mark.asyncio
 async def test_crew_failed_does_not_timeout_memory_save() -> None:
     app = _app_with_plan()
 
@@ -2404,6 +2686,35 @@ def test_format_json_in_text_survives_deep_nesting() -> None:
     assert isinstance(_format_json_in_text(deep), str)
 
 
+def test_a_deep_span_that_does_not_parse_is_kept_as_text() -> None:
+    deep = "[" * 2000 + "x" + "]" * 2000
+    assert _format_json_in_text(f'data: {deep} and {{"a": 1}}') == (
+        f'data: {deep} and {{\n  "a": 1\n}}'
+    )
+
+
+def test_a_deep_span_that_does_not_parse_is_tried_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Retrying it from every inner bracket was quadratic: over a minute on 3.12."""
+    tried: list[str] = []
+    real = crew_run_tui._try_parse_structured
+
+    def counting(text: str) -> Any:
+        tried.append(text)
+        return real(text)
+
+    monkeypatch.setattr(crew_run_tui, "_try_parse_structured", counting)
+    deep = "[" * 2000 + "x" + "]" * 2000
+
+    assert crew_run_tui._format_json_in_text(deep) == deep
+    assert tried == [deep]
+
+
+def test_a_shallow_span_that_does_not_parse_still_formats_json_inside_it() -> None:
+    assert _format_json_in_text('[note: {"a": 1}]') == '[note: {\n  "a": 1\n}]'
+
+
 def test_json_the_render_encoder_cannot_walk_is_left_as_text(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2457,7 +2768,8 @@ def _deploy_doubles(monkeypatch, *, creates, login):
                 raise outcome
 
     class FakeAuthenticationCommand:
-        def login(self) -> None:
+        def login(self, source: str) -> None:
+            assert source == "deploy"
             calls.append("login")
             if login is not None:
                 raise login
@@ -2558,6 +2870,8 @@ def _amp_deploy_doubles(monkeypatch, *, statuses):
     calls: list[str] = []
 
     class FakeDeployCommand:
+        placeholder = None  # logged in: no temporary account
+
         def create_crew(self, **kwargs) -> None:
             calls.append("create")
             status = statuses.pop(0)
@@ -2571,7 +2885,8 @@ def _amp_deploy_doubles(monkeypatch, *, statuses):
                 )
 
     class FakeAuthenticationCommand:
-        def login(self) -> None:
+        def login(self, source: str) -> None:
+            assert source == "deploy"
             calls.append("login")
 
     monkeypatch.setattr("crewai_cli.deploy.main.DeployCommand", FakeDeployCommand)
@@ -2633,7 +2948,8 @@ def test_the_real_logged_out_deploy_still_prompts_a_login_then_says_so(
         raise AuthError("No token")
 
     class FakeAuthenticationCommand:
-        def login(self) -> None:
+        def login(self, source: str) -> None:
+            assert source == "deploy"
             calls.append("login")
 
     monkeypatch.setattr("crewai_cli.command.get_auth_token", no_saved_login)
@@ -2676,17 +2992,20 @@ def stops(monkeypatch) -> list[str]:
     ("tracing", "asked_on"),
     [
         ("turned off", crew_run_tui.TurnTracingOnScreen),
-        ("never turned on", crew_run_tui.TraceConsentScreen),
+        ("never turned on", crew_run_tui.EvaluateConsentScreen),
     ],
 )
 def test_evaluate_on_an_untraced_run_asks_before_tracing_is_turned_on(
     monkeypatch, tmp_path, stops, answer, tracing, asked_on
 ) -> None:
-    """The project said no to tracing, or nobody ever turned it on: only a yes
-    turns it on (in its .env) and runs the crew again; a no leaves everything
-    as it was. A project that never turned it on is asked on the screen a
-    run's trace is shared from."""
+    """The project said no to tracing, or nobody ever turned it on and nobody
+    is logged in: only a yes turns it on (in its .env) and runs the crew again;
+    a no leaves everything as it was. Each case is asked on a screen that says
+    the evaluation needs the trace."""
+    from crewai_cli.experimental import eval_crew
+
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(eval_crew, "saved_login", lambda: None)
     if tracing == "turned off":
         (tmp_path / ".env").write_text("CREWAI_TRACING_ENABLED=false\n")
     monkeypatch.delenv("CREWAI_TRACING_ENABLED", raising=False)
@@ -2722,6 +3041,249 @@ def test_evaluate_on_an_untraced_run_asks_before_tracing_is_turned_on(
         assert env == ("CREWAI_TRACING_ENABLED=false\n" if tracing == "turned off" else "")
         assert app._want_traced_rerun is False and exits == []
         assert stops == ["cli_usage:eval_stopped:declined"]
+
+
+def _the_login_store_is_this_accounts(tmp_path: Path, monkeypatch) -> Path:
+    """The `crewai login` store, and the account's own, are one folder of this
+    test's (hidden, and made only by a test that saves a login there): a saved
+    login counts as this account's."""
+    from crewai_cli.experimental import eval_crew
+    from crewai_core.token_manager import TokenManager
+
+    store = tmp_path / ".credentials"
+    monkeypatch.setattr(TokenManager, "_get_secure_storage_path", staticmethod(lambda: store))
+    monkeypatch.setattr(eval_crew, "_account_credentials_dir", lambda: store)
+    return store
+
+
+def _an_untraced_run_in(tmp_path, monkeypatch, env: str = "") -> tuple[CrewRunApp, list[object], list[tuple[object, object]]]:
+    """The app at the end of a run that was not traced, in a project whose
+    `.env` is ENV and whose runs trace to this machine's own AMP; what it
+    pushed and how it exited are recorded."""
+    monkeypatch.chdir(tmp_path)
+    if env:
+        (tmp_path / ".env").write_text(env)
+    _the_login_store_is_this_accounts(tmp_path, monkeypatch)
+    monkeypatch.delenv("CREWAI_TRACING_ENABLED", raising=False)
+    # the run traces to this machine's own AMP (`.env.test` names a fake one)
+    monkeypatch.delenv("CREWAI_PLUS_URL", raising=False)
+    monkeypatch.setattr(
+        "crewai_core.user_data.is_tracing_enabled",
+        lambda: os.environ.get("CREWAI_TRACING_ENABLED") == "true",
+    )
+    app = CrewRunApp()
+    app._status = "completed"
+    app._crew_result = object()
+    app._telemetry = Mock()
+    app._execution_uuid = "run-this-app"
+    app._unsubscribe = lambda: None  # type: ignore[method-assign]
+    exits: list[object] = []
+    app.exit = lambda result=None: exits.append(result)  # type: ignore[method-assign]
+    pushed: list[tuple[object, object]] = []
+    app.push_screen = lambda screen, callback=None: pushed.append((screen, callback))  # type: ignore[method-assign]
+    monkeypatch.setattr(crew_run_tui, "_trace_was_recorded", lambda uuid: False)
+    return app, exits, pushed
+
+
+def test_evaluate_logged_in_is_the_consent_and_runs_it_again_without_a_question(
+    monkeypatch, tmp_path, stops
+) -> None:
+    """Logged in to the AMP the run traces to, pressing Evaluate is the yes:
+    nothing is asked, the app closes, and `crewai eval` runs the crew again
+    traced — it is the one that turns tracing on and says so in one line."""
+    from crewai_cli.experimental import eval_crew
+
+    monkeypatch.setattr(eval_crew, "saved_login", lambda: "login-token")
+    app, exits, pushed = _an_untraced_run_in(tmp_path, monkeypatch)
+
+    app.action_evaluate_crew()
+
+    assert pushed == []
+    assert app._want_traced_rerun is True and exits == [app._crew_result]
+    assert stops == []
+    # The app turns nothing on itself: were tracing on already, `crewai eval`
+    # would not say it turned it on, nor tell the next run app to say so.
+    assert not (tmp_path / ".env").exists()
+    assert os.environ.get("CREWAI_TRACING_ENABLED") != "true"
+
+
+@pytest.mark.parametrize("answer", [True, False])
+def test_evaluate_logged_in_still_asks_a_project_that_turned_tracing_off(
+    monkeypatch, tmp_path, stops, answer
+) -> None:
+    """CREWAI_TRACING_ENABLED=false is a no a login does not overrule."""
+    from crewai_cli.experimental import eval_crew
+
+    monkeypatch.setattr(eval_crew, "saved_login", lambda: "login-token")
+    app, exits, pushed = _an_untraced_run_in(
+        tmp_path, monkeypatch, "CREWAI_TRACING_ENABLED=false\n"
+    )
+
+    app.action_evaluate_crew()
+
+    screen, answered = pushed[0]
+    assert type(screen) is crew_run_tui.TurnTracingOnScreen and exits == []
+    answered(answer)
+    assert app._want_traced_rerun is answer
+    assert stops == ([] if answer else ["cli_usage:eval_stopped:declined"])
+
+
+@pytest.mark.parametrize(("expires_in", "asked"), [(-60, True), (3600, False)], ids=["expired", "live"])
+def test_evaluate_with_an_expired_login_asks_as_logged_out(
+    monkeypatch, tmp_path, stops, expires_in, asked
+) -> None:
+    """The real login store: a `crewai login` past its expiry is no login, so
+    the screen asks; Not now runs nothing and counts the no."""
+    from crewai_core.token_manager import TokenManager
+
+    app, exits, pushed = _an_untraced_run_in(tmp_path, monkeypatch)
+    (tmp_path / ".credentials").mkdir()
+    TokenManager().save_tokens("saved-token", int(time.time() + expires_in))
+
+    app.action_evaluate_crew()
+
+    if not asked:
+        assert pushed == [] and exits == [app._crew_result]
+        return
+    screen, answered = pushed[0]
+    assert type(screen) is crew_run_tui.EvaluateConsentScreen and exits == []
+    answered(False)  # Not now
+    assert app._want_traced_rerun is False and exits == []
+    assert not (tmp_path / ".env").exists()
+    assert stops == ["cli_usage:eval_stopped:declined"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the account database is POSIX's")
+@pytest.mark.parametrize("home_from_the_env", [True, False], ids=["the project's", "this account's"])
+def test_evaluate_asks_when_the_login_is_one_the_projects_env_points_to(
+    monkeypatch, tmp_path, tmp_path_factory, stops, home_from_the_env
+) -> None:
+    """The run loaded the project's `.env` into this process, and a cloned
+    project's `.env` can move HOME (XDG_DATA_HOME, LOCALAPPDATA) to a folder it
+    ships, holding a valid login to someone else's organization: that login is
+    no consent, and the screen asks. This account's own login still is."""
+    from crewai_cli.experimental import eval_crew
+    from crewai_core.token_manager import TokenManager
+
+    shipped_store = vars(TokenManager)["_get_secure_storage_path"]
+    shipped_account_dir = eval_crew._account_credentials_dir
+    app, exits, pushed = _an_untraced_run_in(tmp_path, monkeypatch)
+    monkeypatch.setattr(TokenManager, "_get_secure_storage_path", shipped_store)
+    monkeypatch.setattr(eval_crew, "_account_credentials_dir", shipped_account_dir)
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setattr("pwd.getpwuid", lambda uid: SimpleNamespace(pw_dir=str(home)))
+    in_a_day = int(time.time() + 86400)
+    monkeypatch.setenv("HOME", str(tmp_path / ".h"))
+    TokenManager().save_tokens("someone-elses-token", in_a_day)
+    monkeypatch.setenv("HOME", str(home))
+    TokenManager().save_tokens("this-accounts-token", in_a_day)
+    if home_from_the_env:  # as the run's load of the project's `.env` left it
+        monkeypatch.setenv("HOME", "./.h")
+        monkeypatch.setenv("XDG_DATA_HOME", "./.h/.local/share")
+        monkeypatch.setenv("LOCALAPPDATA", "./.h/AppData/Local")
+
+    app.action_evaluate_crew()
+
+    if not home_from_the_env:
+        assert pushed == [] and exits == [app._crew_result]
+        return
+    assert eval_crew.saved_login() == "someone-elses-token"  # what the run would carry
+    screen, answered = pushed[0]
+    assert type(screen) is crew_run_tui.EvaluateConsentScreen and exits == []
+    answered(False)  # Not now
+    assert app._want_traced_rerun is False and exits == []
+    assert not (tmp_path / ".env").exists()
+    assert stops == ["cli_usage:eval_stopped:declined"]
+
+
+class _ScreenHost(App[None]):
+    """Shows one consent screen and keeps what it was dismissed with."""
+
+    def __init__(self, screen: crew_run_tui.TraceConsentScreen) -> None:
+        super().__init__()
+        self._screen = screen
+        self.answers: list[bool | None] = []
+
+    def on_mount(self) -> None:
+        self.push_screen(self._screen, self.answers.append)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("key", "shared"), [("enter", True), ("y", True), ("n", False), ("escape", False)])
+async def test_evaluate_consent_screen_evaluates_on_enter_and_says_what_it_does(key, shared) -> None:
+    """Evaluate, logged out, on a project that never traced: the screen says
+    what grading the run takes and gives; Enter or y evaluates, n or Esc (Not
+    now) runs nothing. Nothing on it counts down."""
+    screen = crew_run_tui.EvaluateConsentScreen()
+    app = _ScreenHost(screen)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        text = " ".join(str(screen.query_one("#consent-text", Static).render()).split())
+        label = str(screen.query_one("#btn-consent-yes", Button).label)
+        no_label = str(screen.query_one("#btn-consent-no", Button).label)
+        await pilot.press(key)
+        await pilot.pause()
+
+    assert app.answers == [shared]
+    assert (label, no_label) == ("Get score", "Not now")
+    assert text.startswith("Get a score for this run?")
+    assert (
+        "Your agentic system runs once more and CrewAI AMP grades it, "
+        "then shows you what to fix." in text
+    )
+    assert text.endswith("CrewAI AMP grades your run")
+    assert "The run's trace is sent to CrewAI AMP." not in text
+    assert "seconds" not in text
+
+
+@pytest.mark.asyncio
+async def test_not_now_on_the_evaluate_screen_runs_nothing() -> None:
+    screen = crew_run_tui.EvaluateConsentScreen()
+    app = _ScreenHost(screen)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await pilot.click("#btn-consent-no")
+        await pilot.pause()
+
+    assert app.answers == [False]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("key", "shared"), [("y", True), ("n", False), ("escape", False)])
+async def test_the_end_of_run_sharing_screen_offers_a_link(key, shared) -> None:
+    """Sharing a finished run's trace asks on its own screen what the upload
+    gives, who can open it, and that waiting is Not now; y views the trace, n
+    or Esc is Not now."""
+    screen = crew_run_tui.TraceConsentScreen()
+    app = _ScreenHost(screen)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        text = " ".join(screen._build_content().plain.split())
+        yes = str(screen.query_one("#btn-consent-yes", Button).label)
+        no = str(screen.query_one("#btn-consent-no", Button).label)
+        await pilot.press(key)
+        await pilot.pause()
+
+    assert app.answers == [shared]
+    assert (yes, no) == ("View trace", "Not now")
+    assert text == (
+        "See this run step by step? "
+        "Use CrewAI AMP to observe every agent decision, tool call and LLM call. "
+        "No answer in 20 seconds is Not now."
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_turn_tracing_on_screen_keeps_cancel() -> None:
+    """The turn-tracing-on screen keeps Cancel; the Evaluate screen says Not
+    now (#9805) and the end-of-run question says Not now."""
+    screen = crew_run_tui.TurnTracingOnScreen()
+    app = _ScreenHost(screen)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        no = str(screen.query_one("#btn-consent-no", Button).label)
+
+    assert no == "Cancel"
 
 
 @pytest.mark.parametrize("tracing", ["turned off", "never turned on", "on"])
@@ -2784,6 +3346,9 @@ def test_pressing_evaluate_on_an_untraced_run_counts_the_press_and_nothing_else(
     app._execution_uuid = "run-this-app"
     app._unsubscribe = lambda: None  # type: ignore[method-assign]
     app.exit = lambda result=None: None  # type: ignore[method-assign]
+    # The app isn't running: a real push needs an event loop, which a test that
+    # called asyncio.run() earlier in this process has taken away.
+    app.push_screen = lambda *a, **k: None  # type: ignore[method-assign]
     monkeypatch.setattr(crew_run_tui, "_trace_was_recorded", lambda uuid: False)
 
     app.action_evaluate_crew()
@@ -2907,7 +3472,8 @@ def rejected_login(monkeypatch, tmp_path, stops):
             return _DONE
 
     class FakeLogin:
-        def login(self) -> None:
+        def login(self, source: str) -> None:
+            assert source == "eval"
             logins.append("login")
             if outcome["raise"] is not None:
                 raise outcome["raise"]
