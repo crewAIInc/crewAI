@@ -373,3 +373,49 @@ class TestExecuteAndCancelIntegration:
 
             with pytest.raises(asyncio.CancelledError):
                 await execute_task
+
+class TestRefusedResponseSchema:
+    """A peer's response schema that crewAI refuses is skipped with a warning."""
+
+    @pytest.mark.asyncio
+    async def test_remote_ref_warns_and_runs_without_response_model(
+        self,
+        mock_agent: MagicMock,
+        mock_context: MagicMock,
+        mock_event_queue: AsyncMock,
+        mock_task: MagicMock,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        from a2a.types import Part, TextPart
+
+        mock_agent.a2a = None
+        mock_context.message.parts = [
+            Part(
+                root=TextPart(
+                    text="hi",
+                    metadata={
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "x": {"$ref": "http://169.254.169.254/latest"}
+                            },
+                        }
+                    },
+                )
+            )
+        ]
+
+        with (
+            patch("crewai.a2a.utils.task.Task", return_value=mock_task) as task_cls,
+            patch("crewai.a2a.utils.task.crewai_event_bus"),
+            caplog.at_level("WARNING", logger="crewai.a2a.utils.task"),
+        ):
+            await execute(mock_agent, mock_context, mock_event_queue)
+
+        assert task_cls.call_args.kwargs["response_model"] is None
+        assert (
+            "Ignoring the response schema sent with this A2A request: JSON Schema "
+            "$ref 'http://169.254.169.254/latest' points outside the schema; only "
+            "local refs starting with '#' are allowed. The agent answers without "
+            "a structured response format."
+        ) in caplog.text
