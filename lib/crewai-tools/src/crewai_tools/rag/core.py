@@ -118,7 +118,10 @@ class RAG(Adapter):
             doc_metadata = {**base_metadata, "chunk_index": i}
             documents.append(
                 Document(
-                    id=compute_sha256(chunk),
+                    # Include doc_id and index: identical chunk text (repeated
+                    # within a document or shared across documents) must not
+                    # collide on the ChromaDB primary key.
+                    id=compute_sha256(f"{doc_id}:{i}:{chunk}"),
                     content=chunk,
                     metadata=doc_metadata,
                     data_type=data_type,
