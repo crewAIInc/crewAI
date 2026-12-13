@@ -12,6 +12,7 @@ from typing import (
     Generic,
     ParamSpec,
     TypeVar,
+    cast,
     overload,
 )
 
@@ -731,7 +732,7 @@ class Tool(BaseTool, Generic[P, R]):
         Raises:
             TypeError: If the wrapped function does not return an awaitable.
         """
-        return await self.func(*args, **kwargs)
+        return await cast(Awaitable[R], self.func(*args, **kwargs))
 
     @classmethod
     def from_langchain(cls, tool: Any) -> Tool[..., Any]:
