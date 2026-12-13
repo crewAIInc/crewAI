@@ -2459,3 +2459,170 @@ def test_flow_drains_pending_memory_saves_before_finished_event(tmp_path):
         assert finished.wait(timeout=5)
 
     assert order.index("save-done") < order.index("flow-finished")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("failing_step", "expected_error"),
+    [
+        ("drain_memory_writes", "drain_memory_writes boom"),
+        ("event_bus_flush", "event_bus.flush boom"),
+    ],
+)
+async def test_kickoff_async_finally_cleanup_survives_cleanup_exception(
+    monkeypatch, failing_step: str, expected_error: str
+):
+    """If _drain_memory_writes() or crewai_event_bus.flush() raises during
+    kickoff_async cleanup, the exception must propagate while all remaining
+    cleanup steps (listener detach, ContextVar resets, OTel detach, trace end,
+    and runtime scope exit) still execute."""
+    from opentelemetry import baggage
+
+    import crewai.flow.runtime as flow_runtime
+    from crewai.flow.flow_context import (
+        current_flow_defer_trace_finalization,
+        current_flow_id,
+        current_flow_name,
+        current_flow_request_id,
+    )
+
+    class SimpleFlow(Flow):
+        @start()
+        def step_1(self) -> str:
+            return "ok"
+
+    flow = SimpleFlow()
+
+    prev_flow_id = current_flow_id.get()
+    prev_flow_name = current_flow_name.get()
+    prev_request_id = current_flow_request_id.get()
+    prev_defer = current_flow_defer_trace_finalization.get()
+    prev_flow_inputs = baggage.get_baggage("flow_inputs")
+
+    detach_listener_calls = 0
+    orig_detach_listener = flow._detach_usage_aggregation_listener
+
+    def spy_detach_listener() -> None:
+        nonlocal detach_listener_calls
+        detach_listener_calls += 1
+        orig_detach_listener()
+
+    otel_detach_calls = 0
+    orig_otel_detach = flow_runtime.detach
+
+    def spy_otel_detach(token) -> None:
+        nonlocal otel_detach_calls
+        otel_detach_calls += 1
+        orig_otel_detach(token)
+
+    end_trace_calls = 0
+    orig_end_trace = flow._end_trace_execution
+
+    def spy_end_trace(token) -> None:
+        nonlocal end_trace_calls
+        end_trace_calls += 1
+        orig_end_trace(token)
+
+    exit_scope_calls = 0
+    orig_exit_scope = crewai_event_bus._exit_runtime_scope
+
+    def spy_exit_scope(scope) -> None:
+        nonlocal exit_scope_calls
+        exit_scope_calls += 1
+        orig_exit_scope(scope)
+
+    monkeypatch.setattr(
+        flow, "_detach_usage_aggregation_listener", spy_detach_listener
+    )
+    monkeypatch.setattr(flow_runtime, "detach", spy_otel_detach)
+    monkeypatch.setattr(flow, "_end_trace_execution", spy_end_trace)
+    monkeypatch.setattr(crewai_event_bus, "_exit_runtime_scope", spy_exit_scope)
+
+    def _raise_cleanup_error(*_args, **_kwargs) -> None:
+        raise RuntimeError(expected_error)
+
+    if failing_step == "drain_memory_writes":
+        monkeypatch.setattr(flow, "_drain_memory_writes", _raise_cleanup_error)
+    else:
+        monkeypatch.setattr(crewai_event_bus, "flush", _raise_cleanup_error)
+
+    with pytest.raises(RuntimeError, match=expected_error):
+        await flow.kickoff_async(inputs={"key": "value"})
+
+    assert current_flow_id.get() == prev_flow_id
+    assert current_flow_name.get() == prev_flow_name
+    assert current_flow_request_id.get() == prev_request_id
+    assert current_flow_defer_trace_finalization.get() == prev_defer
+    assert baggage.get_baggage("flow_inputs") == prev_flow_inputs
+
+    assert detach_listener_calls == 1
+    assert flow._usage_aggregation_handler is None
+    assert otel_detach_calls == 2
+    assert end_trace_calls == 1
+    assert exit_scope_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_resume_async_finally_cleanup_survives_flush_exception(monkeypatch):
+    """If crewai_event_bus.flush() raises during resume_async cleanup, the
+    exception must propagate while listener detach, current_flow_id reset,
+    and trace execution teardown still execute."""
+    from crewai.flow.async_feedback.types import PendingFeedbackContext
+    from crewai.flow.flow_context import current_flow_id
+
+    class SimpleFlow(Flow):
+        @start()
+        def step_1(self) -> str:
+            return "ok"
+
+    flow = SimpleFlow()
+    flow._flow_match_id = flow.flow_id
+    flow._pending_feedback_context = PendingFeedbackContext(
+        flow_id=flow.flow_id,
+        flow_class="SimpleFlow",
+        method_name="step_1",
+        method_output="draft",
+        message="review",
+    )
+
+    async def fake_resume_body(
+        _feedback: str = "", _hook_state: dict[str, bool] | None = None
+    ) -> str:
+        return "resumed"
+
+    monkeypatch.setattr(flow, "_resume_async_body", fake_resume_body)
+
+    prev_flow_id = current_flow_id.get()
+
+    detach_listener_calls = 0
+    orig_detach_listener = flow._detach_usage_aggregation_listener
+
+    def spy_detach_listener() -> None:
+        nonlocal detach_listener_calls
+        detach_listener_calls += 1
+        orig_detach_listener()
+
+    end_trace_calls = 0
+    orig_end_trace = flow._end_trace_execution
+
+    def spy_end_trace(token) -> None:
+        nonlocal end_trace_calls
+        end_trace_calls += 1
+        orig_end_trace(token)
+
+    def _raise_flush(*_args, **_kwargs) -> None:
+        raise RuntimeError("resume flush boom")
+
+    monkeypatch.setattr(
+        flow, "_detach_usage_aggregation_listener", spy_detach_listener
+    )
+    monkeypatch.setattr(flow, "_end_trace_execution", spy_end_trace)
+    monkeypatch.setattr(crewai_event_bus, "flush", _raise_flush)
+
+    with pytest.raises(RuntimeError, match="resume flush boom"):
+        await flow.resume_async("approved")
+
+    assert current_flow_id.get() == prev_flow_id
+    assert detach_listener_calls == 1
+    assert flow._usage_aggregation_handler is None
+    assert end_trace_calls == 1

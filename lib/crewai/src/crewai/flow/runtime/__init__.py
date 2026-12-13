@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import ExitStack
 import contextvars
 import copy
 from datetime import datetime, timezone
@@ -1482,14 +1483,18 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             await self._emit_flow_failed(e)
             raise
         finally:
-            # Match kickoff_async: drain pending handlers so the resumed
-            # phase's LLM events all hit `_aggregated_usage_metrics`
-            # before the listener is detached.
-            crewai_event_bus.flush()
-            self._detach_usage_aggregation_listener()
-            if flow_id_token is not None:
-                current_flow_id.reset(flow_id_token)
-            self._end_trace_execution(execution_token)
+            # Register in reverse order so ExitStack's LIFO teardown preserves
+            # the exact cleanup order while guaranteeing every step runs even
+            # if crewai_event_bus.flush() raises.
+            with ExitStack() as cleanup:
+                cleanup.callback(self._end_trace_execution, execution_token)
+                if flow_id_token is not None:
+                    cleanup.callback(current_flow_id.reset, flow_id_token)
+                cleanup.callback(self._detach_usage_aggregation_listener)
+                # Match kickoff_async: drain pending handlers so the resumed
+                # phase's LLM events all hit `_aggregated_usage_metrics`
+                # before the listener is detached.
+                cleanup.callback(crewai_event_bus.flush)
 
     async def _resume_async_body(
         self, feedback: str = "", hook_state: dict[str, bool] | None = None
@@ -2627,32 +2632,37 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 await self._emit_flow_failed(e)
             raise
         finally:
-            # Safety net for the exception path; the success path already
-            # drained before emitting FlowFinishedEvent.
-            self._drain_memory_writes()
-            # Drain pending LLMCallCompletedEvent handlers before
-            # detaching so `flow.usage_metrics` reflects every call
-            # emitted during this kickoff — mirrors `Crew.kickoff()`,
-            # which flushes before reporting `token_usage`. Resume paths
-            # re-attach a fresh listener via `resume_async`.
-            if owns_usage_aggregation:
-                crewai_event_bus.flush()
-                self._detach_usage_aggregation_listener()
-            if request_id_token is not None:
-                current_flow_request_id.reset(request_id_token)
-            if flow_defer_trace_finalization_token is not None:
-                current_flow_defer_trace_finalization.reset(
-                    flow_defer_trace_finalization_token
-                )
-            if flow_name_token is not None:
-                current_flow_name.reset(flow_name_token)
-            if flow_id_token is not None:
-                current_flow_id.reset(flow_id_token)
-            if flow_inputs_token is not None:
-                detach(flow_inputs_token)
-            self._end_trace_execution(execution_token)
-            detach(flow_token)
-            crewai_event_bus._exit_runtime_scope(runtime_scope)
+            # Register in reverse order so ExitStack's LIFO teardown preserves
+            # the exact cleanup order while guaranteeing every step runs even
+            # if an earlier step (e.g. _drain_memory_writes or flush) raises.
+            with ExitStack() as cleanup:
+                cleanup.callback(crewai_event_bus._exit_runtime_scope, runtime_scope)
+                cleanup.callback(detach, flow_token)
+                cleanup.callback(self._end_trace_execution, execution_token)
+                if flow_inputs_token is not None:
+                    cleanup.callback(detach, flow_inputs_token)
+                if flow_id_token is not None:
+                    cleanup.callback(current_flow_id.reset, flow_id_token)
+                if flow_name_token is not None:
+                    cleanup.callback(current_flow_name.reset, flow_name_token)
+                if flow_defer_trace_finalization_token is not None:
+                    cleanup.callback(
+                        current_flow_defer_trace_finalization.reset,
+                        flow_defer_trace_finalization_token,
+                    )
+                if request_id_token is not None:
+                    cleanup.callback(current_flow_request_id.reset, request_id_token)
+                # Drain pending LLMCallCompletedEvent handlers before
+                # detaching so `flow.usage_metrics` reflects every call
+                # emitted during this kickoff — mirrors `Crew.kickoff()`,
+                # which flushes before reporting `token_usage`. Resume paths
+                # re-attach a fresh listener via `resume_async`.
+                if owns_usage_aggregation:
+                    cleanup.callback(self._detach_usage_aggregation_listener)
+                    cleanup.callback(crewai_event_bus.flush)
+                # Safety net for the exception path; the success path already
+                # drained before emitting FlowFinishedEvent.
+                cleanup.callback(self._drain_memory_writes)
 
     def _skip_interception(self, point: InterceptionPoint) -> bool:
         """Whether ``point`` must not be dispatched for this flow.
