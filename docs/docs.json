@@ -308,6 +308,7 @@
                           "edge/en/tools/ai-ml/langchaintool",
                           "edge/en/tools/ai-ml/ragtool",
                           "edge/en/tools/ai-ml/codeinterpretertool",
+                          "edge/en/tools/ai-ml/bead",
                           "edge/en/tools/ai-ml/daytona",
                           "edge/en/tools/ai-ml/e2bsandboxtools"
                         ]

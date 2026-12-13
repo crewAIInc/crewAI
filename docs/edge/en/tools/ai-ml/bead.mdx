@@ -1,0 +1,42 @@
+---
+title: bead Sandbox Tools
+description: Run shell commands and manage files in bead sandboxes.
+icon: box
+mode: "wide"
+---
+
+# bead Sandbox Tools
+
+[bead](https://bead.run) runs Linux sandboxes for agents. Use
+`BeadExecTool` to run shell commands and `BeadFileTool` to read, write,
+append, list, inspect, or delete files.
+
+## Installation
+
+Install the tools on Python 3.11 or later. Set `BEAD_API_KEY` to your
+[bead API key](https://docs.bead.run/api-key).
+
+```shell
+pip install "crewai-tools[bead]"
+export BEAD_API_KEY="<your bead API key>"
+```
+
+## Run a command
+
+```python
+from crewai_tools import BeadExecTool
+
+tool = BeadExecTool()
+result = tool.run(command="python3 --version")
+print(result["stdout"])
+```
+
+Each tool call creates a fresh sandbox by default and deletes it when the
+call finishes. With `persistent=True`, reuse the sandbox across calls to
+the same tool instance and call `close()` when done. To use both tools on
+a sandbox you already own, pass its `sandbox_id` to both. You manage the
+lifetime of that sandbox.
+
+`BeadExecTool` can run scripts through `python3`. This is a shell command
+that returns an exit code and output. See the
+[bead sandbox docs](https://docs.bead.run) for available templates and sizing.

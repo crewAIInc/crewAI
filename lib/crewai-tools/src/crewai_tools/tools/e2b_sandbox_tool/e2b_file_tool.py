@@ -154,11 +154,13 @@ class E2BFileTool(E2BBaseTool):
     def _append(
         self, sandbox: Any, path: str, content: str, *, binary: bool
     ) -> dict[str, Any]:
+        from e2b.exceptions import NotFoundException
+
         chunk: bytes = base64.b64decode(content) if binary else content.encode("utf-8")
         self._ensure_parent_dir(sandbox, path)
         try:
-            existing: bytes = sandbox.files.read(path, format="bytes")
-        except Exception:
+            existing = bytes(sandbox.files.read(path, format="bytes"))
+        except NotFoundException:
             existing = b""
         payload = existing + chunk
         sandbox.files.write(path, payload)

@@ -6,6 +6,7 @@ from crewai_tools.tools.azure_documentdb_vector_search_tool import (
     AzureDocumentDBVectorSearchConfig,
     AzureDocumentDBVectorSearchTool,
 )
+from crewai_tools.tools.bead_sandbox_tool import BeadExecTool, BeadFileTool
 from crewai_tools.tools.brave_search_tool.brave_image_tool import BraveImageSearchTool
 from crewai_tools.tools.brave_search_tool.brave_llm_context_tool import (
     BraveLLMContextTool,
@@ -230,6 +231,8 @@ __all__ = [
     "AzureDocumentDBToolSchema",
     "AzureDocumentDBVectorSearchConfig",
     "AzureDocumentDBVectorSearchTool",
+    "BeadExecTool",
+    "BeadFileTool",
     "BraveImageSearchTool",
     "BraveLLMContextTool",
     "BraveLocalPOIsDescriptionTool",
