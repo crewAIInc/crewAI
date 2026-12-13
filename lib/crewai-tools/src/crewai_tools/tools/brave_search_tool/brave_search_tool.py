@@ -141,6 +141,20 @@ class BraveSearchTool(BaseTool):
             if operators is not None:
                 payload["operators"] = operators
 
+            # Remaining WebSearchParams fields this tool advertises in its
+            # args_schema; without forwarding them they are silently dropped.
+            for field in (
+                "ui_lang",
+                "units",
+                "goggles",
+                "summary",
+                "enable_rich_callback",
+                "include_fetch_metadata",
+            ):
+                value = kwargs.get(field)
+                if value is not None and value != [] and value != "":
+                    payload[field] = value
+
             # Limit the result types to "web" since there is presently no
             # "news", "videos", or "locations".
             payload["result_filter"] = "web"

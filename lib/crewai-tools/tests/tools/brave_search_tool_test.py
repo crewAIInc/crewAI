@@ -838,3 +838,44 @@ class TestLegacyBraveSearchToolApiKey:
             tool._run(q="test")
 
         assert captured["X-Subscription-Token"] == "explicit-key"
+
+
+class TestLegacyBraveSearchToolForwardedParams:
+    """WebSearchParams fields advertised by BraveSearchTool must reach the API."""
+
+    def test_schema_params_are_forwarded(self):
+        from crewai_tools.tools.brave_search_tool.brave_search_tool import (
+            BraveSearchTool,
+        )
+
+        captured: dict = {}
+
+        def fake_get(url, headers=None, params=None, timeout=None):
+            captured.update(params or {})
+            response = MagicMock()
+            response.json.return_value = {"web": {"results": []}}
+            return response
+
+        with patch.dict(os.environ, {"BRAVE_API_KEY": "env-key"}):
+            tool = BraveSearchTool()
+
+        with patch(
+            "crewai_tools.tools.brave_search_tool.brave_search_tool.requests.get",
+            fake_get,
+        ):
+            tool._run(
+                q="test",
+                ui_lang="es-AR",
+                units="imperial",
+                goggles=["goggle1", "goggle2"],
+                summary=True,
+                enable_rich_callback=True,
+                include_fetch_metadata=False,
+            )
+
+        assert captured["ui_lang"] == "es-AR"
+        assert captured["units"] == "imperial"
+        assert captured["goggles"] == ["goggle1", "goggle2"]
+        assert captured["summary"] is True
+        assert captured["enable_rich_callback"] is True
+        assert captured["include_fetch_metadata"] is False
