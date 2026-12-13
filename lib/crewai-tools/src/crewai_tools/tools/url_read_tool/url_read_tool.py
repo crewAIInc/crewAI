@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+from html.parser import HTMLParser
 from io import BytesIO, StringIO
 from itertools import islice
 import re
@@ -78,15 +79,6 @@ _HTML_PREFIX_LEN: Final[int] = max(len(prefix) for prefix in _HTML_PREFIXES)
 
 _SPACES_PATTERN: Final[re.Pattern[str]] = re.compile(r"[ \t]+")
 _NEWLINE_PATTERN: Final[re.Pattern[str]] = re.compile(r"\s+\n\s+")
-_META_CHARSET_PATTERNS: Final[tuple[re.Pattern[bytes], ...]] = (
-    re.compile(rb"<meta\b[^>]*\bcharset\s*=\s*['\"]?\s*([^\s\"'/>;]+)", re.IGNORECASE),
-    re.compile(
-        rb"<meta\b[^>]*\bcontent\s*=\s*['\"][^'\"]*?\bcharset\s*=\s*([^\s\"'/>;]+)",
-        re.IGNORECASE,
-    ),
-)
-
-
 def _charset_from_content_type(content_type: str) -> str | None:
     """Return the charset parameter of a Content-Type header, if it has one."""
     for parameter in content_type.split(";")[1:]:
@@ -98,12 +90,22 @@ def _charset_from_content_type(content_type: str) -> str | None:
 
 def _charset_from_html_meta(body: bytes) -> str | None:
     """Return an HTML meta charset declared near the start of *body*."""
-    prefix = body[:1024]
-    for pattern in _META_CHARSET_PATTERNS:
-        match = pattern.search(prefix)
-        if match is not None:
-            return match.group(1).decode("ascii", errors="ignore") or None
-    return None
+    class MetaCharsetParser(HTMLParser):
+        charset: str | None = None
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            if tag != "meta" or self.charset is not None:
+                return
+            attributes = dict(attrs)
+            declared = attributes.get("charset")
+            if declared:
+                self.charset = declared.strip()
+            elif (attributes.get("http-equiv") or "").lower() == "content-type":
+                self.charset = _charset_from_content_type(attributes.get("content") or "")
+
+    parser = MetaCharsetParser()
+    parser.feed(body[:1024].decode("ascii", errors="ignore"))
+    return parser.charset
 
 
 class URLReadToolSchema(BaseModel):

@@ -265,6 +265,20 @@ def test_html_meta_charset_decodes_legacy_chinese_pages():
     assert result == "北京今天晴天，适合出门散步"
 
 
+def test_html_meta_charset_ignores_description_and_comments():
+    tool = URLReadTool()
+    body = (
+        '<html><head><meta name="description" content="charset=gbk is discussed">'
+        '<!-- <meta charset="gbk"> --><meta charset="utf-8"></head>'
+        '<body><p>Résumé</p></body></html>'
+    ).encode("utf-8")
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(body, "text/html")
+        result = tool.run(url="https://example.com/page")
+
+    assert result == "Résumé"
+
+
 def test_binary_content_type_is_rejected():
     """An unsupported type is refused rather than returned as base64."""
     tool = URLReadTool()
