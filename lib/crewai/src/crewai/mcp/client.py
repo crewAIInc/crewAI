@@ -566,7 +566,7 @@ class MCPClient:
             raise
 
     def _clean_tool_arguments(self, arguments: dict[str, Any]) -> dict[str, Any]:
-        """Clean tool arguments by removing None values and fixing formats.
+        """Clean tool arguments by removing None values.
 
         Args:
             arguments: Raw tool arguments.
@@ -578,20 +578,6 @@ class MCPClient:
 
         for key, value in arguments.items():
             if value is None:
-                continue
-
-            # Normalize sources from ["web"] to [{"type": "web"}]
-            if key == "sources" and isinstance(value, list):
-                fixed_sources = []
-                for item in value:
-                    if isinstance(item, str):
-                        fixed_sources.append({"type": item})
-                    elif isinstance(item, dict):
-                        fixed_sources.append(item)
-                    else:
-                        fixed_sources.append(item)
-                if fixed_sources:
-                    cleaned[key] = fixed_sources
                 continue
 
             if isinstance(value, dict):
