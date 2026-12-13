@@ -13,7 +13,10 @@ from crewai.rag.embeddings.providers.openai.embedding_callable import (
 
 def _fake_create(**kwargs):
     return MagicMock(
-        data=[MagicMock(embedding=[0.25, -0.5, 1.0]) for _ in kwargs["input"]]
+        data=[
+            MagicMock(index=i, embedding=[0.25, -0.5, 1.0])
+            for i, _ in enumerate(kwargs["input"])
+        ]
     )
 
 
@@ -41,6 +44,26 @@ def test_returns_float32_vectors_in_input_order(openai_mock):
     np.testing.assert_array_equal(result[0], np.array([0.25, -0.5, 1.0]))
     create = openai_mock.return_value.embeddings.create
     create.assert_called_once_with(model="text-embedding-3-small", input=["a", "b"])
+
+
+def test_restores_input_order_using_response_indices(openai_mock):
+    ef = OpenAIEmbeddingFunction(api_key="key")
+
+    openai_mock.return_value.embeddings.create.side_effect = None
+
+    openai_mock.return_value.embeddings.create.return_value = MagicMock(
+        data=[
+            MagicMock(index=2, embedding=[2, 1]),
+            MagicMock(index=0, embedding=[0, 1]),
+            MagicMock(index=1, embedding=[1, 1]),
+        ]
+    )
+
+    result = ef(["first", "second", "third"])
+
+    np.testing.assert_array_equal(result[0], [0, 1])
+    np.testing.assert_array_equal(result[1], [1, 1])
+    np.testing.assert_array_equal(result[2], [2, 1])
 
 
 def test_client_receives_connection_settings(openai_mock):
@@ -216,3 +239,5 @@ def test_azure_matches_chromadb_openai_function(azure_mock):
     assert create.call_args == native_request
     assert azure_mock.call_args == native_client_args
     np.testing.assert_array_equal(native_vectors[0], reference_vectors[0])
+
+
