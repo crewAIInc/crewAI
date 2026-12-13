@@ -7,7 +7,9 @@ from pydantic import BaseModel, ValidationError
 from crewai.utilities.converter import Converter, ConverterError
 
 
-_FLOAT_PATTERN: Final[re.Pattern[str]] = re.compile(r"(\d+(?:\.\d+)?)")
+_FLOAT_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)"
+)
 
 
 class TrainingConverter(Converter):

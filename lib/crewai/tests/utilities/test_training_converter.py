@@ -95,3 +95,16 @@ class TestTrainingConverter:
         response = "The quality score is 8.5 out of 10"
         result = self.converter._process_field_value(response, float)
         assert result == 8.5
+
+    def test_process_field_value_float_keeps_sign_and_exponent(self):
+        cases = {
+            "-3.5": -3.5,
+            "temperature is -12.25 degrees": -12.25,
+            "+4.5": 4.5,
+            ".5": 0.5,
+            "1e5": 100000.0,
+            "2.5e-3": 0.0025,
+        }
+        for response, expected in cases.items():
+            result = self.converter._process_field_value(response, float)
+            assert result == expected, response
