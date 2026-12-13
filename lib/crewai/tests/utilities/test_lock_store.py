@@ -74,6 +74,9 @@ def test_uses_redis_lock_when_redis_available(monkeypatch):
     kwargs = mock_redis_lock.call_args.kwargs
     assert kwargs["channel"].startswith("crewai:")
     assert kwargs["connection"] is fake_conn
+    # Release waits up to this long for the lock's thread; the 0.1 s default
+    # added that much to every flow state save.
+    assert kwargs["thread_sleep_time"] == 0.01
 
 
 # custom backend

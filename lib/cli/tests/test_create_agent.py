@@ -40,7 +40,7 @@ def test_create_agent_exports_installable_agent(
     assert config["project"]["dependencies"]
     assert "scripts" not in config["project"]
     readme = (agent_project / "README.md").read_text()
-    assert "experimental" in readme
+    assert "experimental" not in readme.lower()
     assert "--format python" in readme
     package = agent_project / "src" / "support_agent"
     assert not (package / "main.py").exists()
@@ -388,7 +388,7 @@ def test_create_agent_defaults_to_json_config(
     monkeypatch.chdir(tmp_path)
     result = CliRunner().invoke(crewai, ["create", "agent", "Default-Agent"])
     assert result.exit_code == 0, result.output
-    assert "Experimental: standalone agent support may change." in result.output
+    assert "Experimental" not in result.output
     root = tmp_path / "default_agent"
     config = tomli.loads((root / "pyproject.toml").read_text())
     assert config["tool"]["crewai"]["definition"] == "agent.json"
@@ -396,7 +396,7 @@ def test_create_agent_defaults_to_json_config(
     assert not (root / "agent.yaml").exists()
     assert not (root / "src").exists()
     readme = (root / "README.md").read_text()
-    assert "experimental" in readme
+    assert "experimental" not in readme.lower()
     assert "JSON is the default" in readme
     assert "--format yaml" in readme
     assert "--format python" in readme
@@ -414,15 +414,13 @@ def test_programmatic_create_agent_defaults_to_json_config(
     assert config["tool"]["crewai"]["definition"] == "agent.json"
     assert (root / "agent.json").is_file()
     assert not (root / "src").exists()
-    assert (
-        "Experimental: standalone agent support may change." in capsys.readouterr().out
-    )
+    assert "Experimental" not in capsys.readouterr().out
 
 
-def test_create_help_marks_agent_support_experimental_and_json_default() -> None:
+def test_create_help_shows_agent_json_default() -> None:
     result = CliRunner().invoke(crewai, ["create", "--help"])
     assert result.exit_code == 0
-    assert "Standalone agent support is experimental" in result.output
+    assert "experimental" not in result.output.lower()
     assert "[default: (json)]" in result.output
 
 

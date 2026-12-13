@@ -1258,6 +1258,67 @@ def test_output_file_path_traversal_via_interpolation():
     assert ".." not in task2.output_file
 
 
+@pytest.mark.parametrize(
+    "path", ["reports/summary..v2.md", "notes...txt", "v1..v2/output.txt"]
+)
+def test_output_file_allows_dots_inside_a_name(path):
+    """Only a ``..`` path segment is traversal, not ``..`` inside a filename."""
+    task = Task(description="d", expected_output="o", output_file=path)
+
+    assert task.output_file == path
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "..",
+        "folder/..",
+        "..\\output.txt",
+        "folder\\..\\output.txt",
+        "C:..\\output.txt",
+        "\\\\server\\share\\..\\output.txt",
+        "\\\\server\\..\\output.txt",
+        "//server/../output.txt",
+        "folder/..::$DATA",
+        ".../output.txt",
+        "folder/.. /output.txt",
+    ],
+)
+def test_output_file_rejects_parent_segments(path):
+    """Every ``..`` segment is rejected, including Windows separators and the
+    dot-and-space names that Windows trims to ``..``."""
+    with pytest.raises(ValueError, match="Path traversal"):
+        Task(description="d", expected_output="o", output_file=path)
+
+
+def test_output_file_interpolation_allows_input_ending_in_ellipsis():
+    """An ordinary input like "What comes next..." must not fail the run."""
+    task = Task(
+        description="Write report for {topic}",
+        expected_output="A report",
+        output_file="reports/{topic}.md",
+    )
+
+    task.interpolate_inputs_and_add_conversation_history(
+        {"topic": "What comes next..."}
+    )
+
+    assert task.output_file == "reports/What comes next....md"
+
+
+@pytest.mark.parametrize("injected", ["..\\..\\etc", "...", ".. "])
+def test_output_file_windows_parent_segment_via_interpolation(injected):
+    """Inputs cannot add a Windows-style ``..`` segment either."""
+    task = Task(
+        description="Write report for {topic}",
+        expected_output="A report",
+        output_file="reports/{topic}/output.txt",
+    )
+
+    with pytest.raises(ValueError, match="Path traversal"):
+        task.interpolate_inputs_and_add_conversation_history({"topic": injected})
+
+
 def test_output_file_shell_injection_via_interpolation():
     """Test that shell special chars injected through interpolation are caught."""
     task = Task(

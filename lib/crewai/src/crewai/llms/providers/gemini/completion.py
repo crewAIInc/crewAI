@@ -19,7 +19,10 @@ from crewai.llms.base_llm import (
     llm_call_context,
 )
 from crewai.llms.hooks.base import BaseInterceptor
-from crewai.utilities.agent_utils import is_context_length_exceeded
+from crewai.utilities.agent_utils import (
+    generate_tool_call_id,
+    is_context_length_exceeded,
+)
 from crewai.utilities.exceptions.context_window_exceeding_exception import (
     LLMContextLengthExceededError,
 )
@@ -1111,7 +1114,11 @@ class GeminiCompletion(BaseLLM):
                 for part in candidate.content.parts:
                     if part.function_call:
                         call_index = len(function_calls)
-                        call_id = f"call_{call_index}"
+                        # Stamp the ID on the part so the executor, which reads
+                        # it from the returned raw part, records the same ID
+                        # this chunk event carries.
+                        call_id = part.function_call.id or generate_tool_call_id()
+                        part.function_call.id = call_id
                         args_dict = (
                             dict(part.function_call.args)
                             if part.function_call.args
