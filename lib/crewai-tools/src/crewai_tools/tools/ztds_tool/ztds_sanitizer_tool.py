@@ -187,7 +187,7 @@ class ZTDSSanitizerTool(BaseTool):
             session_id: Ephemeral session identifier whose mapping tables to use. Defaults to 'crew-default'.
             allowed_tokens: Optional explicit set of authorized tokens to restore.
                 If None, defaults to tokens emitted in this session.
-            auto_zeroize: If True, automatically zeroizes the session mappings after restoration.
+            auto_zeroize: If True, clears and removes the session mappings after restoration.
 
         Returns:
             Restored text string with surrogate tokens replaced by original values.
@@ -213,13 +213,15 @@ class ZTDSSanitizerTool(BaseTool):
         return restored
 
     def zeroize(self, session_id: str = "crew-default") -> None:
-        """Execute Theorem 2 RAM zeroization by clearing and removing session mappings.
+        """Clear and remove ephemeral session mapping references from the in-memory registry.
 
-        Physically clears all token and entity dictionaries for the specified session
-        and deletes the session keys from the tool's mapping registry.
+        Clears all token and entity dictionaries for the specified session and deletes
+        the session keys so references are released for garbage collection. Note that in
+        CPython, ``dict.clear()`` and ``del`` drop dictionary references rather than
+        physically overwriting immutable ``str`` buffers in memory.
 
         Args:
-            session_id: Ephemeral session identifier to purge from volatile RAM. Defaults to 'crew-default'.
+            session_id: Ephemeral session identifier to clear from the in-memory registry. Defaults to 'crew-default'.
         """
         if session_id in self._session_maps:
             self._session_maps[session_id].clear()
