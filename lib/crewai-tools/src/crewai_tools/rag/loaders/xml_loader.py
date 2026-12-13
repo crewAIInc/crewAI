@@ -1,9 +1,14 @@
+import re
 from typing import Any
 from xml.etree.ElementTree import ParseError, fromstring, parse
 
 from crewai_tools.rag.base_loader import BaseLoader, LoaderResult
 from crewai_tools.rag.loaders.utils import load_from_url
 from crewai_tools.rag.source_content import SourceContent
+
+_XML_ENCODING_RE = re.compile(
+    rb"""<\?xml[^?]*\bencoding\s*=\s*["']([^"']+)["']""", re.ASCII
+)
 
 
 class XMLLoader(BaseLoader):
@@ -34,8 +39,10 @@ class XMLLoader(BaseLoader):
 
     @staticmethod
     def _load_from_file(path: str) -> str:
-        with open(path, encoding="utf-8") as file:
-            return file.read()
+        raw = open(path, "rb").read()  # noqa: SIM115
+        m = _XML_ENCODING_RE.match(raw[:200])
+        encoding = m.group(1).decode("ascii") if m else "utf-8"
+        return raw.decode(encoding)
 
     def _parse_xml(self, content: str, source_ref: str) -> LoaderResult:
         try:
