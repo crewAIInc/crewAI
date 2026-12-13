@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import base64
 import os
 from typing import Any, Literal
 
 from crewai.tools import EnvVar
+from e2b.exceptions import NotFoundException
 from pydantic import BaseModel, Field, SecretStr
 
 from crewai_tools.tools.e2b_sandbox_tool import E2BExecTool, E2BFileTool
@@ -73,3 +75,21 @@ class BeadFileTool(BeadBaseTool, E2BFileTool):
         "Read, write, append, list, delete, or inspect files in a bead sandbox. "
         "You can also create directories and check whether a path exists."
     )
+
+    def _append(
+        self, sandbox: Any, path: str, content: str, *, binary: bool
+    ) -> dict[str, Any]:
+        chunk = base64.b64decode(content) if binary else content.encode("utf-8")
+        self._ensure_parent_dir(sandbox, path)
+        try:
+            existing = bytes(sandbox.files.read(path, format="bytes"))
+        except NotFoundException:
+            existing = b""
+        payload = existing + chunk
+        sandbox.files.write(path, payload)
+        return {
+            "status": "appended",
+            "path": path,
+            "appended_bytes": len(chunk),
+            "total_bytes": len(payload),
+        }
