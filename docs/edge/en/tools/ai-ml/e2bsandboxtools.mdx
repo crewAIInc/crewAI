@@ -104,6 +104,17 @@ All three tools accept the same connection / lifecycle parameters:
 - `envs: dict[str, str] | None` — Environment variables injected at sandbox creation.
 - `metadata: dict[str, str] | None` — Metadata attached at sandbox creation.
 
+### E2B-compatible providers
+
+The tools use the official `e2b` SDK, so they also work with clouds that implement the E2B API. Set `domain` (or `E2B_DOMAIN`) to the provider's domain and use that provider's API key. For example, with [bead](https://bead.run):
+
+```shell
+export E2B_API_KEY="<your bead organization key>"
+export E2B_DOMAIN="bead.run"
+```
+
+`E2BExecTool` and `E2BFileTool` work this way. `E2BPythonTool` needs E2B's code interpreter template, so check that the provider offers it. bead doesn't ([E2B compatibility](https://docs.bead.run/e2b-compatibility)).
+
 ## Sandbox modes
 
 | Mode | How to activate | Sandbox lifetime |
