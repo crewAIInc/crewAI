@@ -5,7 +5,6 @@ import os
 from typing import Any, Literal
 
 from crewai.tools import EnvVar
-from e2b.exceptions import NotFoundException
 from pydantic import BaseModel, Field, SecretStr
 
 from crewai_tools.tools.e2b_sandbox_tool import E2BExecTool, E2BFileTool
@@ -79,6 +78,8 @@ class BeadFileTool(BeadBaseTool, E2BFileTool):
     def _append(
         self, sandbox: Any, path: str, content: str, *, binary: bool
     ) -> dict[str, Any]:
+        from e2b.exceptions import NotFoundException
+
         chunk = base64.b64decode(content) if binary else content.encode("utf-8")
         self._ensure_parent_dir(sandbox, path)
         try:
