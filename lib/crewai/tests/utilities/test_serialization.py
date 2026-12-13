@@ -227,6 +227,22 @@ def test_exclude_keys():
     }
 
 
+def test_exclude_keys_reach_nested_models_and_dicts():
+    class Inner(BaseModel):
+        api_key: str = "sk-inner"
+        name: str = "inner"
+
+    class Outer(BaseModel):
+        inner: Inner = Inner()
+        meta: dict[str, Any] = {"api_key": "sk-meta", "ok": 1}
+        api_key: str = "sk-top"
+
+    result = to_serializable(Outer(), exclude={"api_key"})
+
+    assert result == {"inner": {"name": "inner"}, "meta": {"ok": 1}}
+    assert "sk-" not in str(result)
+
+
 def test_a_model_that_cannot_be_dumped_still_leaves_out_its_excluded_fields():
     def callback() -> None:
         pass
