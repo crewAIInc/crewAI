@@ -36,13 +36,13 @@ crewai [COMMAND] [OPTIONS] [ARGUMENTS]
 
 ### 1. إنشاء
 
-إنشاء مشروع crew أو flow أو Agent مستقل (تجريبي) أو tool أو skill أو template.
+إنشاء مشروع crew أو flow أو Agent مستقل أو tool أو skill أو template.
 
 ```shell Terminal
 crewai create [OPTIONS] TYPE NAME
 ```
 
-- `TYPE`: `crew` أو `flow` أو `agent` (تجريبي) أو `tool` أو `skill` أو `template`
+- `TYPE`: `crew` أو `flow` أو `agent` أو `tool` أو `skill` أو `template`
 - `NAME`: اسم الطاقم أو التدفق
 
 مثال:
@@ -93,7 +93,7 @@ crewai create flow my_new_flow
 
 لا يطرح `crewai create` هذا السؤال مع `CREWAI_DMN=true`، أو عندما لا يكون stdin أو stdout طرفية، كما يحدث عندما يشغّله وكيل برمجة أو مهمة CI. ولا يطرحه أبدًا عند إنشاء أداة أو مهارة أو قالب.
 
-#### Agent مستقل (تجريبي)
+#### Agent مستقل
 
 ```shell Terminal
 crewai create agent support_agent
@@ -101,7 +101,7 @@ crewai create agent yaml_support --format yaml
 crewai create agent python_support --format python
 ```
 
-تستخدم مشاريع Agent المستقلة الملف `agent.json` افتراضيًا. استخدم `--format yaml` لتهيئة YAML أو `--format python` لتصدير Agent بلغة Python. قد يتغير عقد المشروع والتحميل التجريبي هذا، ويتطلب إصدارات معاينة متوافقة من CLI وSDK. راجع [مشاريع Agent المستقلة](/edge/ar/guides/agents/standalone-agent-projects) للإعداد والأدوات ومدخلات التشغيل وحدود النشر.
+تستخدم مشاريع Agent المستقلة الملف `agent.json` افتراضيًا. استخدم `--format yaml` لتهيئة YAML أو `--format python` لتصدير Agent بلغة Python. راجع [مشاريع Agent المستقلة](/edge/ar/guides/agents/standalone-agent-projects) للإعداد والأدوات ومدخلات التشغيل وحدود النشر.
 
 في الطرفية، تفتح Agents بصيغتي JSON وYAML منتقي الأدوات نفسه الذي يفتحه `crewai create crew`. أضف الأدوات إلى مشروع Agent موجود لاحقًا باستخدام `crewai tool add`:
 

@@ -64,7 +64,7 @@ def awaited_evaluation() -> dict[str, Any] | None:
         return None
     try:
         text = (awaiting_dir() / value).read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
     with contextlib.suppress(ValueError):
         said = json.loads(text)
