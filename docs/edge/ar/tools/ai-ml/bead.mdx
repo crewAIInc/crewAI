@@ -1,0 +1,41 @@
+---
+title: أدوات بيئات bead المعزولة
+description: شغّل أوامر الطرفية وأدِر الملفات في بيئات bead المعزولة.
+icon: box
+mode: "wide"
+---
+
+# أدوات بيئات bead المعزولة
+
+يوفّر [bead](https://bead.run) بيئات Linux معزولة للوكلاء. استخدم
+`BeadExecTool` لتشغيل أوامر الطرفية و`BeadFileTool` لقراءة الملفات أو كتابتها
+أو إلحاق محتوى بها أو سردها أو فحصها أو حذفها.
+
+## التثبيت
+
+ثبّت الأدوات باستخدام Python‏ 3.11 أو أحدث. اضبط `BEAD_API_KEY` على
+[مفتاح API الخاص بك في bead](https://docs.bead.run/api-key).
+
+```shell
+pip install "crewai-tools[bead]"
+export BEAD_API_KEY="<your bead API key>"
+```
+
+## تشغيل أمر
+
+```python
+from crewai_tools import BeadExecTool
+
+tool = BeadExecTool()
+result = tool.run(command="python3 --version")
+print(result["stdout"])
+```
+
+ينشئ كل استدعاء للأداة بيئة معزولة جديدة افتراضيًا ويحذفها عند انتهاء الاستدعاء.
+عند ضبط `persistent=True`، يعاد استخدام البيئة في استدعاءات مثيل الأداة نفسه.
+استدعِ `close()` عند الانتهاء. لاستخدام الأداتين مع بيئة تملكها بالفعل،
+مرّر معرّفها `sandbox_id` إلى كلتيهما. أنت تدير دورة حياة تلك البيئة.
+
+يمكن لـ `BeadExecTool` تشغيل البرامج النصية عبر `python3`. يُشغّل البرنامج
+النصي كأمر في الطرفية ويعيد رمز الخروج والمخرجات. راجع
+[وثائق bead](https://docs.bead.run) لمعرفة القوالب والأحجام المتاحة.

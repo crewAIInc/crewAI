@@ -1,0 +1,42 @@
+---
+title: Ferramentas de sandbox do bead
+description: Execute comandos de shell e gerencie arquivos em sandboxes do bead.
+icon: box
+mode: "wide"
+---
+
+# Ferramentas de sandbox do bead
+
+O [bead](https://bead.run) oferece sandboxes Linux para agentes. Use
+`BeadExecTool` para executar comandos de shell e `BeadFileTool` para ler,
+gravar, acrescentar conteúdo, listar, inspecionar ou excluir arquivos.
+
+## Instalação
+
+Instale as ferramentas no Python 3.11 ou posterior. Defina `BEAD_API_KEY`
+com sua [chave de API do bead](https://docs.bead.run/api-key).
+
+```shell
+pip install "crewai-tools[bead]"
+export BEAD_API_KEY="<your bead API key>"
+```
+
+## Executar um comando
+
+```python
+from crewai_tools import BeadExecTool
+
+tool = BeadExecTool()
+result = tool.run(command="python3 --version")
+print(result["stdout"])
+```
+
+Por padrão, cada chamada cria um sandbox e o exclui quando termina. Com
+`persistent=True`, a mesma instância da ferramenta reutiliza o sandbox entre
+chamadas. Chame `close()` quando terminar. Para usar as duas ferramentas com um
+sandbox que você já possui, passe o `sandbox_id` para ambas. Você gerencia o
+ciclo de vida desse sandbox.
+
+A ferramenta `BeadExecTool` pode executar scripts via `python3`. O comando de
+shell retorna o código de saída e a saída do programa. Consulte a
+[documentação do bead](https://docs.bead.run) para ver os modelos e tamanhos disponíveis.
