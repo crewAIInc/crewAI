@@ -3185,27 +3185,23 @@ class TestExecutorStateReset:
     """invoke() and invoke_async() must reset all execution state
     (including _finalize_called) so re-invocations work correctly."""
 
-    def test_finalize_called_reset_in_invoke(self):
+    def test_finalize_called_reset_before_state_reset(self):
         import inspect
         from crewai.agents.agent_executor import AgentExecutor
 
-        source = inspect.getsource(AgentExecutor.invoke)
+        source = inspect.getsource(AgentExecutor._begin_invocation)
         finalize_idx = source.index("self._finalize_called = False")
         messages_idx = source.index("self.state.messages.clear()")
         assert finalize_idx < messages_idx, (
             "_finalize_called must be reset before state reset"
         )
 
-    def test_finalize_called_reset_in_invoke_async(self):
+    def test_invoke_paths_share_the_state_reset(self):
         import inspect
         from crewai.agents.agent_executor import AgentExecutor
 
-        source = inspect.getsource(AgentExecutor.invoke_async)
-        finalize_idx = source.index("self._finalize_called = False")
-        messages_idx = source.index("self.state.messages.clear()")
-        assert finalize_idx < messages_idx, (
-            "_finalize_called must be reset before state reset in async path"
-        )
+        for method in (AgentExecutor.invoke, AgentExecutor.invoke_async):
+            assert "self._begin_invocation(inputs)" in inspect.getsource(method)
 
 
 # Plan Generation Isolation

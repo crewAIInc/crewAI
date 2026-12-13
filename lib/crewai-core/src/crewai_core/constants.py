@@ -11,6 +11,11 @@ TRAINED_AGENTS_DATA_FILE: Final[str] = "trained_agents_data.pkl"
 KNOWLEDGE_DIRECTORY: Final[str] = "knowledge"
 MAX_FILE_NAME_LENGTH: Final[int] = 255
 
+# Paging bounds for a flow's persisted state history, shared by
+# ``FlowPersistence.list_state_history`` and ``crewai flow states``.
+DEFAULT_HISTORY_LIMIT: Final[int] = 50
+MAX_HISTORY_LIMIT: Final[int] = 1000
+
 DEFAULT_CREWAI_ENTERPRISE_URL: Final[str] = "https://app.crewai.com"
 CREWAI_ENTERPRISE_DEFAULT_OAUTH2_PROVIDER: Final[str] = "workos"
 CREWAI_ENTERPRISE_DEFAULT_OAUTH2_AUDIENCE: Final[str] = (

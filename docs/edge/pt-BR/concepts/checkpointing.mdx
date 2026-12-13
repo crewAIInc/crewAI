@@ -32,28 +32,40 @@ Restaurar reconstrói esse estado e continua. Tarefas concluídas são puladas, 
 
 ### Quando os checkpoints são gravados
 
-O checkpointing é orientado a eventos. O runtime se inscreve nos eventos selecionados em `on_events` e grava um checkpoint sempre que um é disparado. O padrão `task_completed` produz um checkpoint por tarefa finalizada — um equilíbrio razoável entre granularidade e uso de disco. Eventos de alta frequência como `llm_call_completed` estão disponíveis para recuperação mais granular, mas gravam muito mais arquivos.
+O checkpointing é orientado a eventos. O runtime se inscreve nos eventos selecionados em `on_events` e grava um checkpoint sempre que um é disparado. O padrão grava um checkpoint por tarefa de Crew finalizada (`task_completed`), método de Flow finalizado (`method_execution_finished`) e turno de conversa concluído (`conversation_turn_completed`), um equilíbrio razoável entre granularidade e uso de disco. Eventos de alta frequência como `llm_call_completed` estão disponíveis para recuperação mais granular, mas gravam muito mais arquivos.
+
+Um checkpoint é gravado antes que o emissor do evento siga adiante, então ele guarda o estado como estava quando o evento foi disparado. As gravações de uma mesma execução são serializadas, então o pai de cada checkpoint é aquele gravado logo antes dele, mesmo quando tarefas ou métodos de Flow rodam em paralelo.
+
+Gatilhos de sinal como `SIGTERM` gravam um checkpoint quando o processo recebe esse sinal, com a telemetria ativada ou não. O CrewAI instala seus handlers de sinal quando uma configuração de checkpoint é criada ou usada na thread principal, a única em que o Python permite isso. Se suas crews são montadas dentro de métodos do Flow, que rodam em threads de trabalho, crie um `CheckpointConfig` na thread principal ao iniciar. Ao receber um sinal, ele espera até 10 segundos pela gravação do checkpoint e depois repassa o sinal ao handler que estava instalado antes. Um sinal não vem de uma crew, flow ou agente, então o checkpoint usa a configuração do mais recente iniciado cujo `on_events` inclui esse sinal.
 
 ### Armazenamento
 
 Dois provedores acompanham o CrewAI:
 
-- `JsonProvider` grava um arquivo por checkpoint. Legível e fácil de inspecionar.
+- `JsonProvider` grava um arquivo por checkpoint. Legível e fácil de inspecionar. Cada arquivo é gravado com um nome temporário e depois renomeado, então uma falha nunca deixa um checkpoint truncado para trás.
 - `SqliteProvider` grava em um único banco SQLite. Melhor para checkpointing de alta frequência.
 
 Ambos removem os checkpoints mais antigos quando `max_checkpoints` está definido.
 
 <Note>
-Gravações de checkpoint automáticas (acionadas por evento) são best-effort: uma falha é registrada em log e a execução continua. Chamadas manuais a `state.checkpoint()` e `state.acheckpoint()` relançam a exceção.
+Gravações de checkpoint automáticas (acionadas por evento) são best-effort: uma falha é registrada em log e a execução continua. Chamadas manuais a `state.checkpoint()` e `state.acheckpoint()` relançam a exceção. Gravações manuais usam o mesmo lock por execução das automáticas, então um checkpoint gravado a partir de um handler de evento entra na linhagem da execução em vez de bifurcá-la. Pelo mesmo motivo, `acheckpoint()` grava de forma síncrona.
 </Note>
 
 ### Modelo de herança
 
 `Crew`, `Flow` e `Agent` aceitam um argumento `checkpoint`. Filhos herdam do pai a menos que definam seu próprio valor ou passem `False` para desativar. Ative o checkpointing uma vez na crew e todos os agentes participam, ou exclua um agente seletivamente.
 
+### Crews e agentes dentro de um Flow
+
+Um Flow e todas as crews e agentes que ele executa compartilham um único estado de runtime, então cada checkpoint contém todos eles. O checkpoint também registra qual crew, flow ou agente o gravou, e `Crew.from_checkpoint()`, `Agent.from_checkpoint()` e `Flow.from_checkpoint()` restauram exatamente esse. Restaurar um checkpoint gravado pela terceira crew de um flow retoma a terceira crew, não a primeira, que já terminou. Um checkpoint que não registra quem o gravou, como um de uma versão mais antiga do CrewAI ou um gravado com `state.checkpoint()`, restaura a primeira entidade do tipo solicitado.
+
 ### O que uma restauração não traz de volta
 
 Uma restauração constrói a crew, o flow ou o agente a partir do arquivo de checkpoint, não do objeto em que você chama `kickoff()`. `crew.kickoff(from_checkpoint=...)` executa a crew armazenada no arquivo, então os callables definidos em `crew` não são copiados.
+
+A execução retomada continua gravando checkpoints com a configuração com que foi salva, e seus novos checkpoints ficam ao lado do que você restaurou. Os campos que você define na configuração de `from_checkpoint`, como `location`, substituem os salvos, e os demais são mantidos. A localização gravada no arquivo de checkpoint não é usada: a execução grava onde o arquivo foi lido, então um arquivo que você não criou não pode enviar checkpoints para outro lugar.
+
+Um LLM é salvo pelo nome do modelo e reconstruído como um LLM de provedor. Uma subclasse personalizada de `BaseLLM` volta como um LLM de provedor com esse nome de modelo, então defina-a novamente depois de `from_checkpoint()` e antes de `kickoff()`.
 
 Um checkpoint salva um callback como o caminho pontuado de uma função de nível de módulo, como `"my_project.hooks.on_task_done"`, e o importa novamente na restauração. Um checkpoint é dado, então o CrewAI só importa esses caminhos quando a variável de ambiente `CREWAI_DESERIALIZE_CALLBACKS=1` está definida. Sem ela, restaurar um checkpoint que nomeia um callback lança um `ValueError`. Defina-a apenas para arquivos de checkpoint em que você confia.
 
@@ -62,6 +74,10 @@ Estes itens não são salvos e não rodam após uma restauração:
 - Lambdas, closures, métodos vinculados como `notifier.on_task_done`, objetos `functools.partial` e instâncias chamáveis. O CrewAI emite o aviso `A ... callback cannot be saved in a checkpoint` quando você passa um deles para uma `Task`, um `Agent`, uma `Crew` ou uma ferramenta; definir o atributo depois não emite aviso. Uma `cache_function` de ferramenta desse tipo é restaurada como uma função que nunca guarda em cache.
 - Guardrails chamáveis. O CrewAI emite um aviso ao gravar o checkpoint. Guardrails em texto são salvos.
 - Hooks `@before_kickoff` e `@after_kickoff` em uma classe `@CrewBase`.
+
+Uma ferramenta criada com `@tool` é salva com o caminho de importação da sua função. Uma restauração usa essa função quando o módulo dela já está importado, e nunca importa o módulo a menos que `CREWAI_DESERIALIZE_CALLBACKS=1` esteja definido. Uma ferramenta cuja função não é encontrada, ou cuja função é uma lambda ou está definida dentro de outra função, é restaurada, mas lança um `RuntimeError` quando chamada. Importe o módulo que define suas ferramentas antes de restaurar, ou atribua `agent.tools` novamente depois de `Agent.from_checkpoint()`. Ferramentas que herdam de `BaseTool` são restauradas a partir da sua classe, como antes.
+
+Um checkpoint registra a versão do crewAI que o gravou. Restaurar um checkpoint gravado por uma versão mais nova do crewAI lança um `ValueError`, porque uma versão mais antiga pode descartar silenciosamente estado que não conhece. Atualize o crewAI para restaurá-lo. Checkpoints de versões mais antigas são migrados para a versão atual. Um checkpoint só salva `on_events` quando você o define, então uma execução restaurada usa o padrão da versão instalada.
 
 Para manter um callback que não pode ser salvo, restaure com `Crew.from_checkpoint()` e atribua-o novamente antes de `kickoff()`:
 
@@ -81,6 +97,10 @@ crew = Crew.from_checkpoint(
 crew.tasks[-1].callback = notifier.on_task_done
 result = crew.kickoff()
 ```
+
+Os campos `output_pydantic`, `output_json` e `response_model` de uma tarefa são salvos como o JSON schema do modelo e seu caminho de importação. A restauração usa sua classe original quando o módulo que a define já está importado, por exemplo porque o código que monta a crew rodou antes. O CrewAI nunca importa um módulo citado em um checkpoint. Caso contrário, a classe é reconstruída a partir do schema: aceita os mesmos campos, mas `isinstance(result.pydantic, MyModel)` é `False`. Uma classe definida dentro de uma função é sempre reconstruída. Importe o módulo do modelo antes de restaurar, ou valide `result.pydantic.model_dump()` com o seu modelo.
+
+A saída estruturada de uma tarefa que terminou antes do checkpoint não é salva: após uma restauração, o `TaskOutput.pydantic` dessa tarefa fica vazio. O texto `raw` é mantido, e as tarefas que rodam após a restauração retornam saída estruturada normalmente.
 
 ## Tutorial: Retomar uma crew com falha
 
@@ -261,15 +281,85 @@ Este passo a passo leva cerca de 5 minutos. Você executará uma crew de duas ta
             role="Researcher",
             goal="Research topics",
             backstory="Expert researcher",
+            tools=[search_tool],
             checkpoint=CheckpointConfig(
                 location="./agent_cp",
-                on_events=["lite_agent_execution_completed"],
+                on_events=["llm_call_started"],
             ),
         )
         result = agent.kickoff(messages=[{"role": "user", "content": "Research AI trends"}])
         ```
+
+        `llm_call_started` grava um checkpoint antes de cada chamada ao LLM, depois que todos os resultados de ferramentas anteriores foram registrados. Se a execução falhar, retome-a no meio:
+
+        ```python
+        agent = Agent.from_checkpoint(
+            CheckpointConfig(restore_from="./agent_cp/main/<latest>.json")
+        )
+        result = agent.kickoff(messages=[{"role": "user", "content": "Research AI trends"}])
+        ```
+
+        A execução continua com a conversa do checkpoint, então as chamadas de ferramentas já feitas não se repetem; as `messages` que você passa não são usadas novamente. O que estava em andamento é resolvido: uma chamada de ferramenta concluída recebe o resultado salvo, mesmo de um checkpoint de `tool_usage_finished` gravado antes de o resultado chegar ao modelo, então ela não é executada de novo. Uma chamada de ferramenta que começou mas não terminou é informada ao modelo como interrompida, e uma chamada ao modelo que não retornou é feita de novo. Com o planejamento ativado, o plano e as etapas concluídas são mantidos, e uma etapa que estava em execução começa de novo. Um checkpoint de uma execução concluída (`lite_agent_execution_completed`) restaura a configuração do agente, e `kickoff()` inicia uma nova execução. Eventos de ferramenta e de LLM gravam checkpoints por meio do agente que fez a chamada.
       </Tab>
     </Tabs>
+  </Accordion>
+
+  <Accordion title="Fazer checkpoint e retroceder uma conversa" icon="comments">
+    Flows conversacionais e agentes conversacionais gravam um checkpoint por turno por padrão. Cada checkpoint guarda as mensagens e o estado da conversa ao final do turno.
+
+    Para retroceder, passe o checkpoint para `handle_turn`. A conversa é redefinida para o estado do checkpoint, e a mensagem roda como um novo turno na mesma instância, sob o ID de sessão dessa instância. Os turnos posteriores são descartados da conversa.
+
+    <Tabs>
+      <Tab title="Conversational Flow">
+        ```python
+        from crewai import CheckpointConfig
+        from crewai.flow import ConversationConfig, ConversationState, Flow
+
+
+        @ConversationConfig(llm="gpt-4o")
+        class SupportChat(Flow[ConversationState]):
+            conversational = True
+
+
+        chat = SupportChat(checkpoint=CheckpointConfig(location="./chat_cp"))
+        chat.handle_turn("My order has not arrived.")
+        chat.handle_turn("It was order 1234.")
+
+        # Rewind to the end of the first turn and answer differently.
+        chat.handle_turn(
+            "Actually, it was order 5678.",
+            from_checkpoint=CheckpointConfig(
+                restore_from="./chat_cp/main/<turn-one-checkpoint>.json"
+            ),
+        )
+        ```
+      </Tab>
+      <Tab title="Conversational Agent">
+        ```python
+        from crewai import Agent, CheckpointConfig
+
+        agent = Agent(
+            role="Support agent",
+            goal="Resolve customer issues",
+            backstory="Patient and precise",
+            conversational=True,
+            checkpoint=CheckpointConfig(location="./agent_chat_cp"),
+        )
+        agent.handle_turn("My order has not arrived.")
+
+        agent.handle_turn(
+            "Start over: my order arrived damaged.",
+            from_checkpoint=CheckpointConfig(
+                restore_from="./agent_chat_cp/main/<checkpoint>.json"
+            ),
+        )
+        ```
+      </Tab>
+    </Tabs>
+
+    Restaure a partir de um checkpoint `conversation_turn_completed`. Um checkpoint feito no meio de um turno pode terminar com uma mensagem de usuário ainda sem resposta. `stream_turn` aceita `from_checkpoint` da mesma forma. Para um agente conversacional, `Agent.from_checkpoint()` também restaura a conversa: o próximo `handle_turn` continua a partir do checkpoint, em um novo processo se necessário.
+
+    Para manter uma conversa alternativa separada da original, faça um fork: `SupportChat.fork(CheckpointConfig(restore_from=...), branch="alt")`. O fork recebe seu próprio id de sessão, e seus turnos são gravados na branch `alt`, encadeados ao checkpoint de onde ele partiu. Um flow restaurado com `from_checkpoint()` também encadeia seu próximo turno ao checkpoint restaurado.
   </Accordion>
 
   <Accordion title="Gravar um checkpoint manualmente" icon="code">
@@ -372,12 +462,12 @@ Este passo a passo leva cerca de 5 minutos. Você executará uma crew de duas ta
   Destino do armazenamento. Diretório para `JsonProvider`, caminho de arquivo de banco para `SqliteProvider`.
 </ParamField>
 
-<ParamField path="on_events" type='list[CheckpointEventType | Literal["*"]]' default='["task_completed"]'>
+<ParamField path="on_events" type='list[CheckpointEventType | Literal["*"]]' default='["task_completed", "method_execution_finished", "conversation_turn_completed"]'>
   Tipos de evento que disparam um checkpoint. `CheckpointEventType` é um `Literal` — seu type checker autocompleta e rejeita valores não suportados. Veja [tipos de evento](#tipos-de-evento) para a lista completa.
 </ParamField>
 
 <ParamField path="provider" type="BaseProvider" default="JsonProvider()">
-  Backend de armazenamento. `JsonProvider` ou `SqliteProvider`.
+  Backend de armazenamento. `JsonProvider` ou `SqliteProvider`. Na restauração, um provedor definido explicitamente na configuração lê o checkpoint; caso contrário, o provedor é detectado a partir do arquivo em `restore_from`.
 </ParamField>
 
 <ParamField path="max_checkpoints" type="int | None" default="None">
@@ -410,7 +500,7 @@ Aceito por `Crew`, `Flow` e `Agent`.
 
 ### Tipos de evento
 
-`on_events` aceita qualquer combinação de valores `CheckpointEventType`. O padrão `["task_completed"]` grava um checkpoint por tarefa finalizada; `["*"]` corresponde a todos os eventos.
+`on_events` aceita qualquer combinação de valores `CheckpointEventType`. O padrão grava um checkpoint por tarefa, método de Flow e turno de conversa finalizados; `["*"]` corresponde a todos os eventos, exceto os eventos por token `llm_stream_chunk` e `llm_thinking_chunk`. Declare-os explicitamente para gravar checkpoints neles.
 
 <Warning>
 `["*"]` e eventos de alta frequência como `llm_call_completed` gravam muitos checkpoints e podem degradar o desempenho. Combine com `max_checkpoints`.
@@ -422,6 +512,7 @@ Aceito por `Crew`, `Flow` e `Agent`.
 - **Crew** — `crew_kickoff_started`, `crew_kickoff_completed`, `crew_kickoff_failed`, `crew_train_started`, `crew_train_completed`, `crew_train_failed`, `crew_test_started`, `crew_test_completed`, `crew_test_failed`, `crew_test_result`
 - **Agent** — `agent_execution_started`, `agent_execution_completed`, `agent_execution_error`, `lite_agent_execution_started`, `lite_agent_execution_completed`, `lite_agent_execution_error`, `agent_evaluation_started`, `agent_evaluation_completed`, `agent_evaluation_failed`
 - **Flow** — `flow_created`, `flow_started`, `flow_finished`, `flow_paused`, `method_execution_started`, `method_execution_finished`, `method_execution_failed`, `method_execution_paused`, `human_feedback_requested`, `human_feedback_received`, `flow_input_requested`, `flow_input_received`
+- **Conversation** — `conversation_turn_started`, `conversation_turn_completed`, `conversation_turn_failed`, `conversation_message_added`, `conversation_route_selected`
 - **LLM** — `llm_call_started`, `llm_call_completed`, `llm_call_failed`, `llm_stream_chunk`, `llm_thinking_chunk`
 - **LLM Guardrail** — `llm_guardrail_started`, `llm_guardrail_completed`, `llm_guardrail_failed`
 - **Tool** — `tool_usage_started`, `tool_usage_finished`, `tool_usage_error`, `tool_validate_input_error`, `tool_selection_error`, `tool_execution_error`
@@ -434,14 +525,14 @@ Aceito por `Crew`, `Flow` e `Agent`.
 - **Logging** — `agent_logs_started`, `agent_logs_execution`
 - **A2A** — `a2a_delegation_started`, `a2a_delegation_completed`, `a2a_conversation_started`, `a2a_conversation_completed`, `a2a_message_sent`, `a2a_response_received`, `a2a_polling_started`, `a2a_polling_status`, `a2a_push_notification_registered`, `a2a_push_notification_received`, `a2a_push_notification_sent`, `a2a_push_notification_timeout`, `a2a_streaming_started`, `a2a_streaming_chunk`, `a2a_agent_card_fetched`, `a2a_authentication_failed`, `a2a_artifact_received`, `a2a_connection_error`, `a2a_server_task_started`, `a2a_server_task_completed`, `a2a_server_task_canceled`, `a2a_server_task_failed`, `a2a_parallel_delegation_started`, `a2a_parallel_delegation_completed`, `a2a_transport_negotiated`, `a2a_content_type_negotiated`, `a2a_context_created`, `a2a_context_expired`, `a2a_context_idle`, `a2a_context_completed`, `a2a_context_pruned`
 - **Sinais de sistema** — `SIGTERM`, `SIGINT`, `SIGHUP`, `SIGTSTP`, `SIGCONT`
-- **Wildcard** — `"*"` corresponde a todos os eventos.
+- **Wildcard** — `"*"` corresponde a todos os eventos, exceto `llm_stream_chunk` e `llm_thinking_chunk`.
 
 </Expandable>
 
 ### Provedores de armazenamento
 
 <ParamField path="JsonProvider" type="provider">
-  Um arquivo por checkpoint, nomeado `<timestamp>_<uuid>.json` dentro de `location`.
+  Um arquivo por checkpoint, nomeado `<timestamp>_<uuid>.json` dentro de `location`. Gravado de forma atômica.
 </ParamField>
 
 <ParamField path="SqliteProvider" type="provider">

@@ -12,6 +12,7 @@ import json
 import logging
 from pathlib import Path, PureWindowsPath
 import re
+import sys
 import threading
 from typing import (
     Annotated,
@@ -55,7 +56,6 @@ from crewai.events.types.task_events import (
     TaskStartedEvent,
 )
 from crewai.llms.base_llm import BaseLLM
-from crewai.llms.providers.openai.completion import OpenAICompletion
 from crewai.security import Fingerprint, SecurityConfig
 from crewai.tasks.output_format import OutputFormat
 from crewai.tasks.task_output import TaskOutput
@@ -82,15 +82,12 @@ from crewai.utilities.file_store import (
 
 
 try:
-    from crewai_files import FileInput, FilePath, get_supported_content_types
+    from crewai_files import FileInput, FilePath
 
     HAS_CREWAI_FILES = True
 except ImportError:
     FileInput = Any  # type: ignore[misc,assignment]
     HAS_CREWAI_FILES = False
-
-    def get_supported_content_types(provider: str, api: str | None = None) -> list[str]:
-        return []
 
 
 from crewai_core.printer import PRINTER
@@ -107,22 +104,65 @@ from crewai.utilities.guardrail_types import (
     GuardrailsType,
 )
 from crewai.utilities.i18n import I18N_DEFAULT
+from crewai.utilities.input_files import describe_input_files, split_files_for_llm
 from crewai.utilities.string_utils import interpolate_only
 
 
+_MODEL_CLASS_KEY = "x-crewai-class"
+
+
 def _serialize_model_class(v: type[BaseModel] | None) -> dict[str, Any] | None:
-    """Serialize a Pydantic model class reference to its JSON schema."""
-    return v.model_json_schema() if v else None
+    """Serialize a Pydantic model class reference to its JSON schema.
+
+    The schema also names the class as ``module:qualname``, so a restore can
+    return the class itself rather than a look-alike built from the schema.
+    """
+    if not v:
+        return None
+    schema = v.model_json_schema()
+    schema[_MODEL_CLASS_KEY] = f"{v.__module__}:{v.__qualname__}"
+    return schema
+
+
+def _loaded_model_class(path: Any) -> type[BaseModel] | None:
+    """Return the model class a ``module:qualname`` names, if already loaded.
+
+    Nothing is imported, and names are read from each ``__dict__`` rather
+    than looked up with ``getattr()``, so a module's ``__getattr__`` hook
+    never runs and checkpoint data cannot run module code. See
+    ``crewai.events.types.task_events._resolve_exception_class``.
+    """
+    if not isinstance(path, str):
+        return None
+    module_name, _, qualname = path.partition(":")
+    resolved: Any = sys.modules.get(module_name)
+    for attribute in qualname.split("."):
+        namespace = getattr(resolved, "__dict__", None)
+        if namespace is None:
+            return None
+        resolved = namespace.get(attribute)
+    if isinstance(resolved, type) and issubclass(resolved, BaseModel):
+        return resolved
+    return None
 
 
 def _deserialize_model_class(v: Any) -> type[BaseModel] | None:
-    """Hydrate a model class reference from checkpoint data."""
+    """Hydrate a model class reference from checkpoint data.
+
+    Returns the original class when its module is loaded. Otherwise the class
+    is rebuilt from the JSON schema: it validates the same data, but is not
+    the original class, so ``isinstance`` checks against it fail.
+    """
     if v is None or isinstance(v, type):
         return v
     if isinstance(v, dict):
+        original = _loaded_model_class(v.get(_MODEL_CLASS_KEY))
+        if original is not None:
+            return original
         from crewai.utilities.pydantic_schema_utils import create_model_from_schema
 
-        return create_model_from_schema(v)
+        schema = {k: val for k, val in v.items() if k != _MODEL_CLASS_KEY}
+        return create_model_from_schema(schema)
     return None
 
 
@@ -1065,54 +1105,11 @@ class Task(BaseModel):
         if self.agent and self.agent.crew and not isinstance(self.agent.crew, str):
             files = get_all_files(self.agent.crew.id, self.id)
             if files:
-                supported_types: list[str] = []
-                if (
-                    isinstance(self.agent.llm, BaseLLM)
-                    and self.agent.llm.supports_multimodal()
-                ):
-                    provider: str = self.agent.llm.provider or self.agent.llm.model
-                    api: str | None = (
-                        self.agent.llm.api
-                        if isinstance(self.agent.llm, OpenAICompletion)
-                        else None
-                    )
-                    supported_types = get_supported_content_types(provider, api)
-
-                def is_auto_injected(content_type: str) -> bool:
-                    return any(content_type.startswith(t) for t in supported_types)
-
-                auto_injected_files = {
-                    name: f_input
-                    for name, f_input in files.items()
-                    if is_auto_injected(f_input.content_type)
-                }
-                tool_files = {
-                    name: f_input
-                    for name, f_input in files.items()
-                    if not is_auto_injected(f_input.content_type)
-                }
-
-                file_lines: list[str] = []
-
-                if auto_injected_files:
-                    file_lines.append(
-                        "Input files (content already loaded in conversation):"
-                    )
-                    for name, file_input in auto_injected_files.items():
-                        filename = file_input.filename or name
-                        file_lines.append(f'  - "{name}" ({filename})')
-
-                if tool_files:
-                    file_lines.append(
-                        "Available input files (use the name in quotes with read_file tool):"
-                    )
-                    for name, file_input in tool_files.items():
-                        filename = file_input.filename or name
-                        content_type = file_input.content_type
-                        file_lines.append(f'  - "{name}" ({filename}, {content_type})')
-
-                if file_lines:
-                    description += "\n\n" + "\n".join(file_lines)
+                listing = describe_input_files(
+                    *split_files_for_llm(self.agent.llm, files)
+                )
+                if listing:
+                    description += "\n\n" + listing
 
         tasks_slices = [description]
 

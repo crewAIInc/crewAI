@@ -125,5 +125,3 @@ def test_handle_tool_execution_before_hook_allows_and_mutates_input() -> None:
 
     assert received == [99]
     assert result == "val=99"
-
-

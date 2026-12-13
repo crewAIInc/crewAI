@@ -1130,6 +1130,15 @@ def _print_evaluation_line(app: CrewRunApp, console: Any, teal: str) -> None:
     line.append(url, style=f"{teal} underline")
     console.print(line)
 
+    from crewai_cli.experimental.eval_crew import trace_url_for, what_next
+
+    trace_url = trace_url_for(str(evaluation.get("execution_id") or ""))
+    if trace_url:
+        trace = Text("  ")
+        trace.append("Trace: ", style="dim")
+        trace.append(trace_url, style=f"{teal} underline")
+        console.print(trace)
+
     wrote = evaluation.get("wrote_config")
     if wrote:
         note = Text("  ")
@@ -1139,6 +1148,17 @@ def _print_evaluation_line(app: CrewRunApp, console: Any, teal: str) -> None:
             style="dim",
         )
         console.print(note)
+
+    # Deploy only a run whose goal gate passed; a failed one is fixed first.
+    after = (
+        what_next(
+            (evaluation.get("verdict") or {}).get("gate"), wrote_criteria=bool(wrote)
+        )
+        if state == "done"
+        else None
+    )
+    if after:
+        console.print(Text(f"  {after}", style="bold"))
 
 
 def run_crew(

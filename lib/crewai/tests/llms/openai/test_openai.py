@@ -1047,6 +1047,92 @@ def test_openai_completions_api_tool_format():
     assert tool["function"]["description"] == "Get the weather for a location"
 
 
+def test_openai_completions_api_tool_with_dict_argument_is_not_strict():
+    """A dict-valued argument cannot be expressed in strict mode, so the tool
+    is sent non-strict with its value schema intact instead of as a closed
+    empty object the model could only fill with {}."""
+    llm = OpenAICompletion(model="gpt-4o", api="completions")
+
+    tools = [
+        {
+            "name": "fetch",
+            "description": "Fetch a URL",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string"},
+                    "headers": {
+                        "type": "object",
+                        "additionalProperties": {"type": "string"},
+                    },
+                },
+                "required": ["url", "headers"],
+            },
+        },
+        {
+            "name": "get_weather",
+            "description": "Get the weather for a location",
+            "parameters": {
+                "type": "object",
+                "properties": {"location": {"type": "string"}},
+                "required": ["location"],
+            },
+        },
+    ]
+
+    fetch, get_weather = llm._convert_tools_for_interference(tools)
+
+    assert fetch["function"]["strict"] is False
+    assert fetch["function"]["parameters"]["properties"]["headers"] == {
+        "type": "object",
+        "additionalProperties": {"type": "string"},
+    }
+    assert get_weather["function"]["strict"] is True
+    assert get_weather["function"]["parameters"]["additionalProperties"] is False
+
+
+def test_openai_responses_api_tool_with_dict_argument_is_not_strict():
+    """The Responses API treats a function tool as strict unless told otherwise,
+    so a tool with a dict argument has to be sent with strict turned off."""
+    llm = OpenAICompletion(model="gpt-5", api="responses")
+
+    tools = [
+        {
+            "name": "fetch",
+            "description": "Fetch a URL",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string"},
+                    "headers": {
+                        "type": "object",
+                        "additionalProperties": {"type": "string"},
+                    },
+                },
+                "required": ["url", "headers"],
+            },
+        },
+        {
+            "name": "get_weather",
+            "description": "Get the weather for a location",
+            "parameters": {
+                "type": "object",
+                "properties": {"location": {"type": "string"}},
+                "required": ["location"],
+            },
+        },
+    ]
+
+    fetch, get_weather = llm._convert_tools_for_responses(tools)
+
+    assert fetch["strict"] is False
+    assert fetch["parameters"]["properties"]["headers"] == {
+        "type": "object",
+        "additionalProperties": {"type": "string"},
+    }
+    assert "strict" not in get_weather
+
+
 def test_openai_responses_api_structured_output_format():
     """Test that structured outputs use text.format for Responses API."""
     from pydantic import BaseModel

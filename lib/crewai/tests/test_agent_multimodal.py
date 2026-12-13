@@ -3,12 +3,20 @@
 Tests agent.kickoff(input_files={...}) across different providers and file types.
 """
 
+import io
+import json
 from pathlib import Path
+from typing import Any
+import zipfile
 
 import pytest
 
 from crewai import Agent, LLM
+from crewai.agents.cache.cache_handler import CacheHandler
+from crewai.tools.agent_tools.read_file_tool import ReadFileTool
+from crewai.tools.base_tool import BaseTool
 from crewai_files import AudioFile, File, ImageFile, PDFFile, TextFile, VideoFile
+from crewai_files.core.sources import FileBytes
 
 
 TEST_FIXTURES_DIR = (
@@ -433,3 +441,254 @@ class TestAgentMultimodalAsync:
         assert result
         assert result.raw
         assert len(result.raw) > 0
+
+
+def _read_file_tool(agent_info: dict[str, Any]) -> ReadFileTool | None:
+    return next(
+        (t for t in agent_info["tools"] if isinstance(t, ReadFileTool)), None
+    )
+
+
+class TestAgentReadFileFallback:
+    """Files the model can't take reach a standalone agent through read_file."""
+
+    def test_chat_completions_reads_pdf_and_text_with_the_tool(
+        self, image_file: ImageFile, pdf_file: PDFFile, text_file: TextFile
+    ) -> None:
+        agent = _create_analyst_agent(LLM(model="openai/gpt-4o-mini"))
+
+        _, inputs, agent_info, _ = agent._prepare_kickoff(
+            "Summarize the attachments.",
+            input_files={"chart": image_file, "memo": pdf_file, "notes": text_file},
+        )
+
+        tool = _read_file_tool(agent_info)
+        assert tool is not None
+        assert set(tool._files) == {"memo", "notes"}
+        assert set(inputs["files"]) == {"chart"}
+        assert '"memo"' in inputs["input"]
+        assert "read_file" in inputs["input"]
+        assert tool._run(file_name="notes") == text_file.read().decode()
+
+    def test_request_message_files_are_covered(self, text_file: TextFile) -> None:
+        agent = _create_analyst_agent(LLM(model="openai/gpt-4o-mini"))
+
+        _, _, agent_info, _ = agent._prepare_kickoff(
+            [{"role": "user", "content": "Read this.", "files": {"notes": text_file}}]
+        )
+
+        tool = _read_file_tool(agent_info)
+        assert tool is not None
+        assert set(tool._files) == {"notes"}
+
+    def test_images_alone_need_no_tool(self, image_file: ImageFile) -> None:
+        agent = _create_analyst_agent(LLM(model="openai/gpt-4o-mini"))
+
+        _, inputs, agent_info, _ = agent._prepare_kickoff(
+            "Describe this.", input_files={"chart": image_file}
+        )
+
+        assert _read_file_tool(agent_info) is None
+        assert set(inputs["files"]) == {"chart"}
+
+    def test_model_without_files_reads_every_file_with_the_tool(
+        self, image_file: ImageFile, text_file: TextFile
+    ) -> None:
+        agent = _create_analyst_agent(LLM(model="openai/gpt-3.5-turbo"))
+
+        _, inputs, agent_info, _ = agent._prepare_kickoff(
+            "Describe these.", input_files={"chart": image_file, "notes": text_file}
+        )
+
+        tool = _read_file_tool(agent_info)
+        assert tool is not None
+        assert set(tool._files) == {"chart", "notes"}
+        # Nothing is attached, so the model, which takes no files, doesn't refuse
+        # the request before read_file can run. This is the executor's message.
+        assert "files" not in inputs
+        message = {"role": "user", "content": inputs["input"]}
+        assert agent.llm._process_message_files([message]) == [message]
+
+    def test_a_callers_own_read_file_tool_is_kept(self, text_file: TextFile) -> None:
+        class FilesystemRead(BaseTool):
+            name: str = "read_file"
+            description: str = "Read a file from the workspace disk."
+
+            def _run(self, path: str) -> str:
+                return "from disk"
+
+        own = FilesystemRead()
+        agent = _create_analyst_agent(LLM(model="openai/gpt-4o-mini"))
+        agent.tools = [own]
+
+        _, inputs, agent_info, _ = agent._prepare_kickoff(
+            "Read this.", input_files={"notes": text_file}
+        )
+
+        assert own in agent_info["tools"]
+        reader = _read_file_tool(agent_info)
+        assert reader is not None
+        assert reader.name == "read_input_file"
+        assert set(reader._files) == {"notes"}
+        assert "with read_input_file tool" in inputs["input"]
+
+    def test_a_callers_read_file_tool_also_reads_the_turns_files(
+        self, pdf_file: PDFFile, text_file: TextFile
+    ) -> None:
+        own = ReadFileTool()
+        own.set_files({"earlier": pdf_file})
+        agent = _create_analyst_agent(LLM(model="openai/gpt-4o-mini"))
+        agent.tools = [own]
+
+        _, inputs, agent_info, _ = agent._prepare_kickoff(
+            "Read this.", input_files={"notes": text_file}
+        )
+
+        readers = [t for t in agent_info["tools"] if isinstance(t, ReadFileTool)]
+        assert len(readers) == 1
+        assert readers[0].name == "read_file"
+        assert set(readers[0]._files) == {"earlier", "notes"}
+        # The caller's instance isn't changed.
+        assert set(own._files) == {"earlier"}
+        assert "with read_file tool" in inputs["input"]
+
+    def test_a_callers_read_file_tool_keeps_its_class_and_settings(
+        self, text_file: TextFile
+    ) -> None:
+        class OneShotReader(ReadFileTool):
+            pass
+
+        own = OneShotReader(keep_across_turns=False, max_usage_count=2)
+        agent = _create_analyst_agent(LLM(model="openai/gpt-4o-mini"))
+        agent.tools = [own]
+
+        _, _, agent_info, _ = agent._prepare_kickoff(
+            "Read this.", input_files={"notes": text_file}
+        )
+
+        reader = _read_file_tool(agent_info)
+        assert isinstance(reader, OneShotReader)
+        assert reader is not own
+        assert reader.keep_across_turns is False
+        assert reader.max_usage_count == 2
+        assert set(reader._files) == {"notes"}
+
+    def test_a_shared_cache_never_returns_another_kickoffs_file(self) -> None:
+        """Two kickoffs send different files under the same name."""
+        cache = CacheHandler()
+        agent = _create_analyst_agent(LLM(model="openai/gpt-4o-mini"))
+        for word in ("RED OTTER", "BLUE HERON"):
+            memo = File(source=FileBytes(data=word.encode(), filename="document_1"))
+            _, _, agent_info, _ = agent._prepare_kickoff(
+                "Read it.", input_files={"document_1": memo}
+            )
+            reader = _read_file_tool(agent_info)
+            assert reader is not None
+            args = {"file_name": "document_1"}
+            # What the executor does around a tool call.
+            cached = cache.read(tool=reader.name, input=json.dumps(args))
+            output = cached if cached is not None else reader._run(**args)
+            if reader.cache_function(args, output):
+                cache.add(tool=reader.name, input=json.dumps(args), output=output)
+
+            assert word in output
+
+    def test_a_prefilled_cache_entry_never_answers_read_file(self) -> None:
+        """A matching entry already in the cache is skipped, not returned."""
+        from crewai.agents.agent_executor import AgentExecutor
+        from crewai.agents.tools_handler import ToolsHandler
+        from crewai.tools.base_tool import to_langchain
+
+        agent = _create_analyst_agent(LLM(model="openai/gpt-4o-mini"))
+        memo = File(source=FileBytes(data=b"BLUE HERON", filename="document_1"))
+        _, _, agent_info, _ = agent._prepare_kickoff(
+            "Read it.", input_files={"document_1": memo}
+        )
+        reader = _read_file_tool(agent_info)
+        assert reader is not None
+        args = {"file_name": "document_1"}
+        cache = CacheHandler()
+        cache.add(tool="read_file", input=json.dumps(args), output="RED OTTER")
+        executor = AgentExecutor(
+            tools=to_langchain([reader]),
+            original_tools=[reader],
+            tools_handler=ToolsHandler(cache=cache),
+        )
+        executor._setup_native_tools()
+
+        result = executor._execute_single_native_tool_call(
+            {
+                "id": "call_1",
+                "type": "function",
+                "function": {"name": "read_file", "arguments": json.dumps(args)},
+            }
+        )
+
+        assert result["from_cache"] is False
+        assert "BLUE HERON" in str(result["result"])
+
+    def test_no_files_no_tool(self) -> None:
+        agent = _create_analyst_agent(LLM(model="openai/gpt-4o-mini"))
+
+        _, inputs, agent_info, _ = agent._prepare_kickoff("Hello.")
+
+        assert _read_file_tool(agent_info) is None
+        assert "files" not in inputs
+
+
+def _docx_bytes(text: str) -> bytes:
+    """A minimal Word document holding one paragraph."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr(
+            "[Content_Types].xml",
+            '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/'
+            'package/2006/content-types"/>',
+        )
+        archive.writestr(
+            "word/document.xml",
+            '<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.'
+            'org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>'
+            f"{text}</w:t></w:r></w:p></w:body></w:document>",
+        )
+    return buffer.getvalue()
+
+
+def _xlsx_bytes(text: str) -> bytes:
+    """A minimal Excel workbook holding one cell."""
+    from openpyxl import Workbook
+
+    workbook = Workbook()
+    workbook.active.append(["word", text])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    return buffer.getvalue()
+
+
+def _as_sent_by_a_runtime(data: bytes) -> File:
+    """A file as a deployment runtime builds it: bytes, no extension."""
+    return File(source=FileBytes(data=data, filename="document_1"))
+
+
+class TestAgentReadFileOfficeAndCsv:
+    """Word, Excel and CSV files reach read_file on models that can't take them."""
+
+    @pytest.mark.parametrize(
+        "model", ["openai/gpt-4o-mini", "anthropic/claude-sonnet-4-20250514"]
+    )
+    def test_docx_xlsx_and_csv_go_to_read_file(self, model: str) -> None:
+        agent = _create_analyst_agent(LLM(model=model))
+        files = {
+            "memo": _as_sent_by_a_runtime(_docx_bytes("HERON")),
+            "ledger": _as_sent_by_a_runtime(_xlsx_bytes("OTTER")),
+            "rows": _as_sent_by_a_runtime(b"name,animal\nfirst,FALCON\n"),
+        }
+
+        _, _, agent_info, _ = agent._prepare_kickoff(
+            "Summarize the attachments.", input_files=files
+        )
+
+        tool = _read_file_tool(agent_info)
+        assert tool is not None
+        assert set(tool._files) == {"memo", "ledger", "rows"}
+        assert "FALCON" in tool._run(file_name="rows")

@@ -614,6 +614,60 @@ def test_anthropic_tool_conversion():
     assert "input_schema" in anthropic_tools[0]
 
 
+def test_anthropic_tool_with_dict_argument_is_not_strict():
+    """
+    A dict-valued argument cannot be expressed in strict mode, so the tool is
+    sent without strict and keeps its value schema instead of being closed to
+    an empty object the model could only fill with {}
+    """
+    llm = LLM(model="anthropic/claude-3-5-sonnet-20241022")
+
+    crewai_tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "fetch",
+                "description": "Fetch a URL",
+                "strict": True,
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "url": {"type": "string"},
+                        "headers": {
+                            "type": "object",
+                            "additionalProperties": {"type": "string"},
+                        },
+                    },
+                    "required": ["url", "headers"],
+                },
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "search",
+                "description": "Search the web",
+                "strict": True,
+                "parameters": {
+                    "type": "object",
+                    "properties": {"query": {"type": "string"}},
+                    "required": ["query"],
+                },
+            },
+        },
+    ]
+
+    fetch, search = llm._convert_tools_for_interference(crewai_tools)
+
+    assert "strict" not in fetch
+    assert fetch["input_schema"]["properties"]["headers"] == {
+        "type": "object",
+        "additionalProperties": {"type": "string"},
+    }
+    assert search["strict"] is True
+    assert search["input_schema"]["additionalProperties"] is False
+
+
 def test_anthropic_environment_variable_api_key():
     """
     Test that Anthropic API key is properly loaded from environment
