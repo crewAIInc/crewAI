@@ -103,6 +103,14 @@ class TestProviderRegistry:
         assert config.api_key_env == "DASHSCOPE_API_KEY"
         assert config.api_key_required is True
 
+    def test_wowrouter_config(self):
+        """Test WowRouter provider configuration."""
+        config = OPENAI_COMPATIBLE_PROVIDERS["wowrouter"]
+        assert config.base_url == "https://api.wowrouter.org/v1"
+        assert config.api_key_env == "WOWROUTER_API_KEY"
+        assert config.base_url_env == "WOWROUTER_BASE_URL"
+        assert config.api_key_required is True
+
     def test_deepinfra_config(self):
         """Test DeepInfra provider configuration."""
         config = OPENAI_COMPATIBLE_PROVIDERS["deepinfra"]
@@ -446,6 +454,44 @@ class TestLLMIntegration:
             llm = LLM(model="deepinfra/meta-llama/Llama-4-Scout-17B-16E-Instruct")
             assert isinstance(llm, OpenAICompatibleCompletion)
             assert llm.base_url == "https://proxy.example.com/v1/openai"
+
+    def test_llm_creates_openai_compatible_for_wowrouter(self):
+        """LLM factory routes wowrouter/<author>/<model> natively."""
+        with patch.dict(os.environ, {"WOWROUTER_API_KEY": "test-key"}):
+            llm = LLM(model="wowrouter/deepseek/deepseek-v4.1-flash-free")
+            assert llm.provider == "wowrouter"
+            # The author/name id after the provider prefix reaches the API unchanged.
+            assert llm.model == "deepseek/deepseek-v4.1-flash-free"
+            assert llm.base_url == "https://api.wowrouter.org/v1"
+
+    def test_wowrouter_base_url_env_override(self):
+        """WOWROUTER_BASE_URL redirects WowRouter to a proxy endpoint."""
+        env = {
+            "WOWROUTER_API_KEY": "test-key",
+            "WOWROUTER_BASE_URL": "https://proxy.example.com/v1",
+        }
+        with patch.dict(os.environ, env):
+            llm = LLM(model="wowrouter/anthropic/claude-sonnet-5.5")
+            assert llm.base_url == "https://proxy.example.com/v1"
+
+    def test_llm_creates_openai_compatible_for_wowrouter_explicit_provider(self):
+        """Explicit provider="wowrouter" routes natively without the prefix."""
+        with patch.dict(os.environ, {"WOWROUTER_API_KEY": "test-key"}):
+            llm = LLM(
+                model="moonshotai/kimi-k3.1-pro:free", provider="wowrouter"
+            )
+            assert llm.provider == "wowrouter"
+            assert llm.model == "moonshotai/kimi-k3.1-pro:free"
+            assert llm.base_url == "https://api.wowrouter.org/v1"
+
+    def test_wowrouter_missing_api_key_names_env_var(self):
+        """WowRouter requires a key; the error names the env var to set."""
+        with patch.dict(os.environ, {}, clear=True):
+            llm = OpenAICompatibleCompletion(
+                model="deepseek/deepseek-v4.1-flash-free", provider="wowrouter"
+            )
+            with pytest.raises(MissingAPIKeyError, match="WOWROUTER_API_KEY"):
+                llm.call("Say hi")
 
     def test_llm_creates_openai_compatible_for_deepinfra_explicit_provider(self):
         """Explicit provider="deepinfra" routes natively without the model prefix."""

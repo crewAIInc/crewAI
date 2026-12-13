@@ -789,6 +789,39 @@ CrewAI는 고유한 기능, 인증 방법, 모델 역량을 제공하는 다양�
     인증 없이 공개된 [CrewAI용으로 선별된 모델 카탈로그](https://api.deepinfra.com/v1/openai/models?filter=with_meta&sort_by=crewai)를
     참조하세요.
   </Accordion>
+
+  <Accordion title="WowRouter">
+    CrewAI는 네이티브 OpenAI 클라이언트로 WowRouter에 연결하므로 LiteLLM 설치가 필요하지 않습니다. [WowRouter](https://wowrouter.org)는 카드 없이 사용할 수 있는 무료 모델이 많은 OpenAI 호환 라우터입니다.
+
+    `.env` 파일에 다음 환경 변수를 설정하십시오:
+    ```toml Code
+    # Required
+    WOWROUTER_API_KEY=your-wowrouter-api-key
+
+    # Optional, point at a proxy or a private deployment endpoint
+    WOWROUTER_BASE_URL=https://api.wowrouter.org/v1
+    ```
+
+    CrewAI 프로젝트에서의 예시 사용법:
+    ```python Code
+    llm = LLM(
+        model="wowrouter/deepseek/deepseek-v4.1-flash-free",
+        temperature=0.7
+    )
+    ```
+
+    <Info>
+      WowRouter 특징:
+      - `deepseek/deepseek-v4.1-flash-free` 같은 무료 모델을 포함해 여러 연구소의 모델을 하나의 OpenAI 호환 API로 제공
+      - 도구 호출 및 스트리밍 지원
+      - 모델 카탈로그에 공개된 토큰 단위 가격과 컨텍스트 길이
+    </Info>
+
+    모델 ID는 이미 `author/name` 형식이므로 전체 참조는 세 개의 세그먼트로 구성됩니다.
+    예: `wowrouter/anthropic/claude-sonnet-5.5`. 현재 ID, 컨텍스트 길이, 가격은
+    인증 없이 공개된 [모델 카탈로그](https://api.wowrouter.org/v1/models)를
+    참조하세요.
+  </Accordion>
 </AccordionGroup>
 
 ## 스트리밍 응답

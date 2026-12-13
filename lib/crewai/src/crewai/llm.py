@@ -217,6 +217,7 @@ SUPPORTED_NATIVE_PROVIDERS: Final[list[str]] = [
     "dashscope",
     "snowflake",
     "deepinfra",
+    "wowrouter",
 ]
 
 
@@ -242,6 +243,7 @@ PROVIDER_ALIASES: Final[dict[str, str]] = {
     "dashscope": "dashscope",
     "snowflake": "snowflake",
     "deepinfra": "deepinfra",
+    "wowrouter": "wowrouter",
 }
 
 
@@ -469,6 +471,11 @@ class LLM(BaseLLM):
             # deepinfra/<org>/<model>: one slash with both parts non-empty.
             parts = model_lower.split("/")
             return len(parts) == 2 and all(parts)
+
+        if provider == "wowrouter":
+            # WowRouter model ids are author/name (with optional :free-style
+            # suffixes), like OpenRouter; accept any of them.
+            return True
 
         if provider == "snowflake":
             return True
@@ -698,6 +705,7 @@ class LLM(BaseLLM):
             "cerebras",
             "dashscope",
             "deepinfra",
+            "wowrouter",
         }
         if provider in openai_compatible_providers:
             from crewai.llms.providers.openai_compatible.completion import (

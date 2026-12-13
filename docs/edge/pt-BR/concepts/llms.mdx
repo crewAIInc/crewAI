@@ -762,6 +762,39 @@ Nesta seção, você encontrará exemplos detalhados que ajudam a selecionar, co
     [catálogo de modelos selecionado para o CrewAI](https://api.deepinfra.com/v1/openai/models?filter=with_meta&sort_by=crewai),
     que é público e não exige autenticação, para obter os IDs atuais, tamanhos de contexto e preços.
   </Accordion>
+
+  <Accordion title="WowRouter">
+    O CrewAI se comunica com o WowRouter pelo cliente OpenAI nativo, então não é necessário instalar o LiteLLM. O [WowRouter](https://wowrouter.org) é um roteador compatível com OpenAI com muitos modelos gratuitos que não exigem cartão.
+
+    Defina as seguintes variáveis de ambiente no seu arquivo `.env`:
+    ```toml Code
+    # Required
+    WOWROUTER_API_KEY=your-wowrouter-api-key
+
+    # Optional, point at a proxy or a private deployment endpoint
+    WOWROUTER_BASE_URL=https://api.wowrouter.org/v1
+    ```
+
+    Exemplo de uso em seu projeto CrewAI:
+    ```python Code
+    llm = LLM(
+        model="wowrouter/deepseek/deepseek-v4.1-flash-free",
+        temperature=0.7
+    )
+    ```
+
+    <Info>
+      Recursos do WowRouter:
+      - Modelos de vários laboratórios por trás de uma única API compatível com OpenAI, incluindo modelos gratuitos como `deepseek/deepseek-v4.1-flash-free`
+      - Chamada de ferramentas e streaming
+      - Preço por token e tamanho de contexto publicados no catálogo de modelos
+    </Info>
+
+    Os IDs dos modelos já estão no formato `author/name`, então uma referência completa tem três segmentos,
+    por exemplo `wowrouter/anthropic/claude-sonnet-5.5`. Consulte o
+    [catálogo público de modelos](https://api.wowrouter.org/v1/models),
+    que não exige autenticação, para obter os IDs atuais, tamanhos de contexto e preços.
+  </Accordion>
 </AccordionGroup>
 
 ## Respostas em streaming
