@@ -31,6 +31,19 @@ class TestDataTypeChunkers:
 
         assert splitter.split_text("a\nb\nc\nd") == ["a\nb\nc", "\nc\nd"]
 
+    def test_overlap_never_exceeds_chunk_size(self) -> None:
+        splitter = RecursiveCharacterTextSplitter(
+            chunk_size=10,
+            chunk_overlap=9,
+            separators=["|"],
+            keep_separator=False,
+        )
+
+        chunks = splitter.split_text("123456789|abcdefghi")
+
+        assert chunks == ["123456789", "abcdefghi"]
+        assert all(len(chunk) <= 10 for chunk in chunks)
+
     @pytest.mark.parametrize("separator", ["\n", "\n\n", ", ", " "])
     def test_removed_separators_are_reinserted(self, separator: str) -> None:
         splitter = RecursiveCharacterTextSplitter(
