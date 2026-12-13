@@ -1693,7 +1693,9 @@ def test_openai_responses_api_params_do_not_include_seed():
     params = llm._prepare_responses_params([{"role": "user", "content": "hi"}])
 
     assert "seed" not in params
-    allowed = set(inspect.signature(openai.resources.responses.Responses.create).parameters)
+    from openai.resources.responses import Responses
+
+    allowed = set(inspect.signature(Responses.create).parameters)
     assert set(params) <= allowed
 
 
