@@ -741,12 +741,13 @@ class Agent(BaseAgent):
                 if isinstance(self.knowledge_sources, list) and all(
                     isinstance(k, BaseKnowledgeSource) for k in self.knowledge_sources
                 ):
-                    self.knowledge = Knowledge(
+                    knowledge = Knowledge(
                         sources=self.knowledge_sources,
                         embedder=self.embedder,
                         collection_name=self.role,
                     )
-                    self.knowledge.add_sources()
+                    knowledge.add_sources()
+                    self.knowledge = knowledge
         except (TypeError, ValueError) as e:
             raise ValueError(f"Invalid Knowledge Configuration: {e!s}") from e
 
