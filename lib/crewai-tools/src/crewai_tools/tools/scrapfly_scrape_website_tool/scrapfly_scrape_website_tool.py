@@ -43,7 +43,7 @@ class ScrapflyScrapeWebsiteTool(BaseTool):
         ]
     )
 
-    def __init__(self, api_key: str, **kwargs: Any) -> None:
+    def __init__(self, api_key: str | None = None, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         try:
             from scrapfly import ScrapflyClient  # type: ignore[import-untyped]
@@ -56,6 +56,7 @@ class ScrapflyScrapeWebsiteTool(BaseTool):
                 import subprocess
 
                 subprocess.run(["uv", "add", "scrapfly-sdk"], check=True)  # noqa: S607
+                from scrapfly import ScrapflyClient  # type: ignore[import-untyped]
             else:
                 raise ImportError(
                     "`scrapfly-sdk` package not found, please run `uv add scrapfly-sdk`"
