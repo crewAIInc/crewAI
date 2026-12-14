@@ -1,0 +1,165 @@
+---
+title: تشغيل CrewAI على Databricks
+description: أنشئ crew تعمل بنماذج Databricks Unity Gateway، وشغّلها في دفتر Databricks، ثم انشرها كتطبيق Databricks App.
+icon: database
+mode: "wide"
+---
+
+## نظرة عامة
+
+يستدعي المزوّد الأصلي `databricks` في CrewAI النماذج عبر **Databricks Unity Gateway**. مرِّر اسم model service كنموذج: إمّا `system.ai.<model>` الذي توفّره Databricks، أو خدمتك الخاصة `<catalog>.<schema>.<service>`. يتولّى المزوّد المصادقة ويختار الواجهة البرمجية المناسبة لكل نموذج.
+
+ينشئ هذا الدليل crew صغيرة ثم يشغّلها بثلاث طرق:
+- محليًا
+- في دفتر Databricks
+- كتطبيق Databricks App يمكن لشيفرة أخرى استدعاؤه
+
+لخيارات المزوّد (طرق المصادقة و `api=` والأذونات والشبكة)، راجع قسم Databricks في [نماذج LLM](/ar/concepts/llms).
+
+## التثبيت
+
+```bash
+uv add "crewai[databricks]"
+```
+
+## المصادقة
+
+يستخدم المزوّد المصادقة الموحّدة في Databricks، لذا لا تحتاج الشيفرة إلى رموز وصول. اضبط طريقة واحدة:
+
+| الطريقة | الإعداد |
+|---|---|
+| OAuth M2M (حساب خدمة) | `DATABRICKS_HOST` و `DATABRICKS_CLIENT_ID` و `DATABRICKS_CLIENT_SECRET` |
+| OAuth U2M / ملف تعريف CLI | `databricks auth login` ثم `DATABRICKS_CONFIG_PROFILE=<profile>` أو `LLM(..., profile="<profile>")` |
+| رمز وصول شخصي | `DATABRICKS_HOST` و `DATABRICKS_TOKEN` |
+
+داخل دفتر Databricks أو تطبيق Databricks App، تُلتقط بيانات الاعتماد تلقائيًا.
+
+## إنشاء crew
+
+يأخذ كل وكيل هنا نموذجه من متغير البيئة `MODEL`، وهو الإعداد الافتراضي في CrewAI. يمكنك أيضًا تمرير `llm=LLM(model="databricks/...")` لكل وكيل.
+
+```python crew.py
+import os
+
+from crewai import Agent, Crew, Process, Task
+
+os.environ.setdefault("MODEL", "databricks/system.ai.claude-sonnet-4-5")
+
+engineer = Agent(
+    role="Senior Python Engineer",
+    goal="Write a complete, working Python program for the requested game.",
+    backstory="You write clear, idiomatic code that runs on the first try.",
+)
+reviewer = Agent(
+    role="Python QA Engineer",
+    goal="Find and fix every defect in the game's code.",
+    backstory="You review code line by line and return a corrected version.",
+)
+
+write = Task(
+    description="Write a Python program for this game: {game}",
+    expected_output="Only the complete Python code.",
+    agent=engineer,
+)
+review = Task(
+    description="Review and fix the code for this game: {game}",
+    expected_output="Only the corrected, complete Python code.",
+    agent=reviewer,
+)
+
+crew = Crew(agents=[engineer, reviewer], tasks=[write, review], process=Process.sequential)
+
+if __name__ == "__main__":
+    game = "A command-line number-guessing game using only the standard library, under 40 lines."
+    print(crew.kickoff(inputs={"game": game}).raw)
+```
+
+```bash
+uv run python crew.py
+```
+
+## التشغيل في دفتر Databricks
+
+ثبّت الحزمة، ثم شغّل الـ crew باستخدام `kickoff_async`: فشيفرة الدفتر تعمل أصلًا داخل حلقة أحداث.
+
+```python
+%pip install -q "crewai[databricks]"
+dbutils.library.restartPython()
+```
+
+```python
+import os
+
+os.environ["MODEL"] = "databricks/system.ai.claude-sonnet-4-5"
+
+from crew import crew  # or define the crew in the notebook
+
+result = await crew.kickoff_async(inputs={"game": "A rock-paper-scissors game, under 40 lines."})
+print(result.raw)
+```
+
+## النشر كتطبيق Databricks App
+
+يمكن لتطبيق Databricks App أن يقدّم الـ crew خلف نقطة نهاية HTTP. يستخدم هذا المثال خادم الوكلاء في MLflow، الذي يوفّر `POST /invocations`.
+
+```python agent_server.py
+import asyncio
+
+from mlflow.genai.agent_server import AgentServer, invoke
+
+from crew import crew
+
+
+@invoke()
+async def run_crew(data: dict) -> dict:
+    result = await asyncio.to_thread(crew.kickoff, inputs={"game": data["game"]})
+    return {"code": result.raw}
+
+
+agent_server = AgentServer()
+app = agent_server.app
+
+if __name__ == "__main__":
+    agent_server.run(app_import_string="agent_server:app")
+```
+
+```yaml app.yaml
+command: ["python", "agent_server.py"]
+env:
+  - name: MODEL
+    value: "databricks/system.ai.claude-sonnet-4-5"
+```
+
+```text requirements.txt
+crewai[databricks]
+mlflow>=3.9
+```
+
+انشره باستخدام Databricks CLI (راجع [Deploy a Databricks app](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/deploy)):
+
+```bash
+databricks apps create crewai-game-builder
+databricks sync . /Workspace/Users/<you>/crewai-game-builder
+databricks apps deploy crewai-game-builder --source-code-path /Workspace/Users/<you>/crewai-game-builder
+```
+
+يعمل التطبيق بحساب الخدمة الخاص به، ويستخدم المزوّد بيانات الاعتماد التي تضبطها Databricks في بيئة التطبيق (راجع [Databricks Apps authorization](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/auth)). امنح حساب الخدمة هذا صلاحية الوصول إلى الـ model services التي يستدعيها: بالنسبة لخدمة قمت بتهيئتها، `EXECUTE` عليها بالإضافة إلى `USE CATALOG` و `USE SCHEMA` (راجع [Grant access to a model service](https://docs.databricks.com/aws/en/ai-gateway/create-model-services)).
+
+## استدعاء التطبيق
+
+تقبل تطبيقات Databricks Apps رموز OAuth. من جهازك، استخدم رمزًا من CLI:
+
+```bash
+TOKEN=$(databricks auth token | jq -r .access_token)
+curl -X POST "https://<app-url>/invocations" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"game": "A tic-tac-toe game, under 40 lines."}'
+```
+
+يحتاج من يستدعي التطبيق إلى صلاحية **CAN USE** عليه. لاستدعائه من دفتر Databricks، استبدل رمز الدفتر برمز مخصّص للتطبيق، كما هو موضّح في [Connect to a Databricks app](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/connect-local).
+
+## لمعرفة المزيد
+
+- [نماذج LLM: Databricks](/ar/concepts/llms): خيارات المزوّد والتوجيه والمصادقة
+- [الاستعلام عن model services](https://docs.databricks.com/aws/en/ai-gateway/query-model-services) في Databricks Unity Gateway
+- [Databricks Apps](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/)

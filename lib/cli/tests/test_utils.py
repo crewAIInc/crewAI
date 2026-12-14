@@ -156,6 +156,28 @@ def test_missing_provider_keys_names_each_required_value_left_unset(
 
 
 @pytest.mark.usefixtures("no_provider_keys")
+@pytest.mark.parametrize(
+    ("env_vars", "expected"),
+    [
+        ({}, ["DATABRICKS_HOST"]),
+        ({"DATABRICKS_CONFIG_PROFILE": "dev"}, []),
+        ({"DATABRICKS_HOST": "https://dbc-1.cloud.databricks.com"}, []),
+    ],
+)
+def test_a_databricks_profile_needs_no_host(monkeypatch, env_vars, expected):
+    for name in ("DATABRICKS_HOST", "DATABRICKS_CONFIG_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+
+    assert utils.missing_provider_keys("databricks", env_vars) == expected
+
+
+def test_a_databricks_profile_in_the_environment_needs_no_host(monkeypatch):
+    monkeypatch.delenv("DATABRICKS_HOST", raising=False)
+    monkeypatch.setenv("DATABRICKS_CONFIG_PROFILE", "dev")
+
+    assert utils.missing_provider_keys("databricks", {}) == []
+
+
 def test_missing_provider_keys_skips_a_key_set_in_the_environment(monkeypatch):
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIA-from-shell")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "")

@@ -44,6 +44,8 @@ PASTED_KEYS_ENV = "CREWAI_PASTED_API_KEYS"
 # GOOGLE_CLOUD_PROJECT it can use Vertex AI credentials instead of a key.
 _ALTERNATIVE_KEYS: dict[str, tuple[str, ...]] = {
     "GEMINI_API_KEY": ("GOOGLE_API_KEY", "GOOGLE_CLOUD_PROJECT"),
+    # A Databricks CLI profile has the workspace URL.
+    "DATABRICKS_HOST": ("DATABRICKS_CONFIG_PROFILE",),
 }
 # Where crewAI reads the model of an agent that sets none, in its order
 # (crewai/utilities/llm_utils.py); DEFAULT_LLM_MODEL when none is set.

@@ -22,7 +22,7 @@ from crewai_core.tool_credentials import (
 )
 from rich.console import Console
 
-from crewai_cli.constants import required_key_names
+from crewai_cli.constants import ENV_VARS, required_key_names
 from crewai_cli.version import get_crewai_tools_dependency
 
 
@@ -295,10 +295,20 @@ def missing_provider_keys(provider: str, env_vars: Mapping[str, object]) -> list
     """Return the names ``provider`` needs that neither ``env_vars`` nor the
     environment sets. Entries with a runtime default are not needed."""
     saved = {key.upper() for key, value in env_vars.items() if value}
+
+    def is_set(name: str) -> bool:
+        return name in saved or bool(os.environ.get(name))
+
+    alternatives = {
+        str(details["key_name"]).upper(): str(details["unless_set"]).upper()
+        for details in ENV_VARS.get(provider, [])
+        if "key_name" in details and "unless_set" in details
+    }
     return [
         name
         for name in required_key_names(provider)
-        if name not in saved and not os.environ.get(name)
+        if not is_set(name)
+        and not (name in alternatives and is_set(alternatives[name]))
     ]
 
 
