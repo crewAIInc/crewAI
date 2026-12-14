@@ -15,6 +15,7 @@ from __future__ import annotations
 from contextlib import closing
 from datetime import datetime, timezone
 import json
+import math
 from pathlib import Path
 import sqlite3
 from typing import Any
@@ -181,18 +182,52 @@ def load_flow_state(
     }
 
 
+def _replace_non_finite(
+    value: Any, path: str, replacements: list[tuple[str, str]]
+) -> Any:
+    """Copy a JSON payload, recording non-finite numbers replaced with null."""
+    if isinstance(value, dict):
+        sanitized = {}
+        for key, item in value.items():
+            if isinstance(key, str) and key.isidentifier():
+                child_path = f"{path}.{key}" if path else key
+            else:
+                child_path = f"{path}[{json.dumps(key)}]"
+            sanitized[key] = _replace_non_finite(item, child_path, replacements)
+        return sanitized
+    if isinstance(value, (list, tuple)):
+        return [
+            _replace_non_finite(item, f"{path}[{index}]", replacements)
+            for index, item in enumerate(value)
+        ]
+    if isinstance(value, float) and not math.isfinite(value):
+        token = (
+            "NaN" if math.isnan(value) else ("-Infinity" if value < 0 else "Infinity")
+        )
+        replacements.append((path, token))
+        return None
+    return value
+
+
 def _echo_flow_json(payload: dict[str, Any]) -> None:
     """Print a Flow state or diff as strict JSON."""
+    replacements: list[tuple[str, str]] = []
     try:
-        output = json.dumps(payload, indent=2, allow_nan=False)
-    except ValueError:
-        click.echo(
-            "Error: Cannot write JSON because the saved Flow state contains a "
-            "non-finite number (NaN or infinity). Rerun without --json to inspect it.",
-            err=True,
-        )
+        try:
+            output = json.dumps(payload, indent=2, allow_nan=False)
+        except ValueError:
+            sanitized = _replace_non_finite(payload, "", replacements)
+            if not replacements:
+                raise
+            output = json.dumps(sanitized, indent=2, allow_nan=False)
+    except (ValueError, TypeError, RecursionError) as exc:
+        click.echo(f"Error: Cannot write Flow JSON: {exc}", err=True)
         return
     click.echo(output)
+    for path, token in replacements:
+        click.echo(
+            f"Warning: Replaced {token} at {path} with null in JSON output.", err=True
+        )
 
 
 def inspect_flow_state(

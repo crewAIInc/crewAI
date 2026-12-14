@@ -7,6 +7,7 @@ from pathlib import Path
 import sqlite3
 
 from click.testing import CliRunner
+from crewai_cli import flow_state_cli
 from crewai_cli.cli import crewai, flow_state, flow_states
 import pytest
 
@@ -102,13 +103,26 @@ def value_store(tmp_path: Path, value: object) -> Path:
 
 
 @pytest.mark.parametrize(
-    "value",
+    "value, expected, warnings",
     [
-        pytest.param(float("nan"), id="nan"),
-        pytest.param(float("inf"), id="positive-infinity"),
-        pytest.param(-float("inf"), id="negative-infinity"),
-        pytest.param({"nested": {"score": float("nan")}}, id="nested-dict"),
-        pytest.param([0, [float("inf")]], id="nested-list"),
+        pytest.param(float("nan"), None, [("", "NaN")], id="nan"),
+        pytest.param(float("inf"), None, [("", "Infinity")], id="positive-infinity"),
+        pytest.param(-float("inf"), None, [("", "-Infinity")], id="negative-infinity"),
+        pytest.param(
+            {"nested": {"score": float("nan")}},
+            {"nested": {"score": None}},
+            [(".nested.score", "NaN")],
+            id="nested-dict",
+        ),
+        pytest.param(
+            [0, [float("inf")]], [0, [None]], [("[1][0]", "Infinity")], id="nested-list"
+        ),
+        pytest.param(
+            {"a.b": [float("nan"), None, "NaN"], "x[0]": -float("inf")},
+            {"a.b": [None, None, "NaN"], "x[0]": None},
+            [('["a.b"][0]', "NaN"), ('["x[0]"]', "-Infinity")],
+            id="multiple-values-and-literal-keys",
+        ),
     ],
 )
 @pytest.mark.parametrize(
@@ -119,8 +133,12 @@ def value_store(tmp_path: Path, value: object) -> Path:
         pytest.param("diff", ("1", "2"), id="diff-after"),
     ],
 )
-def test_json_rejects_non_finite_state_values(
-    value_store: Path, command: str, record_ids: tuple[str, ...]
+def test_json_replaces_non_finite_state_values(
+    value_store: Path,
+    command: str,
+    record_ids: tuple[str, ...],
+    expected: object,
+    warnings: list[tuple[str, str]],
 ) -> None:
     before = value_store.read_bytes()
     result = CliRunner().invoke(
@@ -131,16 +149,79 @@ def test_json_rejects_non_finite_state_values(
 
     assert result.exit_code == 0, result.output
     assert result.exception is None
-    assert result.stdout == ""
-    assert result.stderr.startswith("Error:")
-    assert "non-finite" in result.stderr
-    assert "without --json" in result.stderr
-    assert "Traceback" not in result.stderr
+    output = json.loads(result.stdout, parse_constant=_reject_json_constant)
+    if command == "state":
+        assert output["record_id"] == 2
+        assert output["state"] == {"value": expected}
+        path = "state.value"
+    else:
+        side = "before" if record_ids[0] == "2" else "after"
+        other_side = "after" if side == "before" else "before"
+        assert output[side]["record_id"] == 2
+        assert output["identical"] is False
+        assert output["changes"] == [
+            {"path": ["value"], "kind": "changed", side: expected, other_side: 0}
+        ]
+        path = f"changes[0].{side}"
+    assert result.stderr.splitlines() == [
+        f"Warning: Replaced {token} at {path}{suffix} with null in JSON output."
+        for suffix, token in warnings
+    ]
     assert value_store.read_bytes() == before
 
 
 def _reject_json_constant(token: str) -> None:
     pytest.fail(f"Unexpected non-JSON constant: {token}")
+
+
+def test_flow_json_fallback_does_not_mutate_payload(
+    capsys: pytest.CaptureFixture,
+) -> None:
+    payload = {"state": [float("nan"), {"score": float("inf")}]}
+    original = json.dumps(payload)
+
+    flow_state_cli._echo_flow_json(payload)
+
+    assert json.dumps(payload) == original
+    assert (
+        capsys.readouterr().out
+        == '{\n  "state": [\n    null,\n    {\n      "score": null\n    }\n  ]\n}\n'
+    )
+
+
+def test_flow_json_skips_fallback_for_valid_payload(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    def unexpected_walk(*args: object) -> None:
+        pytest.fail("Valid output should not use the fallback")
+
+    monkeypatch.setattr(
+        flow_state_cli, "_replace_non_finite", unexpected_walk, raising=False
+    )
+    payload = {"state": [1, None, "NaN"]}
+
+    flow_state_cli._echo_flow_json(payload)
+
+    captured = capsys.readouterr()
+    assert captured.out == json.dumps(payload, indent=2, allow_nan=False) + "\n"
+    assert captured.err == ""
+
+
+@pytest.mark.parametrize(
+    "failure", [TypeError("unsupported object"), ValueError("unrelated error")]
+)
+def test_flow_json_reports_unrelated_serialization_failure(
+    failure: Exception, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    def fail(*args: object, **kwargs: object) -> str:
+        raise failure
+
+    monkeypatch.setattr(flow_state_cli.json, "dumps", fail)
+    flow_state_cli._echo_flow_json({"state": [1]})
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == f"Error: Cannot write Flow JSON: {failure}\n"
 
 
 @pytest.mark.parametrize("value", [17, 3.5, None, "NaN or Infinity"])
