@@ -19,7 +19,7 @@ class XMLLoader(BaseLoader):
             LoaderResult: The result of loading and parsing the XML content.
         """
         source_ref = source_content.source_ref
-        content = source_content.source
+        content: str | bytes = source_content.source
 
         if source_content.is_url():
             content = load_from_url(
