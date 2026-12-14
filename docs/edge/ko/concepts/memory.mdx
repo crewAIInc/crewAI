@@ -798,7 +798,7 @@ memory.list_records(scope="/project/alpha", limit=20)  # scope의 레코드, 최
 | 이벤트 | 설명 | 주요 속성 |
 | :---- | :---------- | :------------- |
 | **MemoryQueryStartedEvent** | 쿼리 시작 | `query`, `limit` |
-| **MemoryQueryCompletedEvent** | 쿼리 성공 | `query`, `results`, `query_time_ms` |
+| **MemoryQueryCompletedEvent** | 쿼리 성공 | `query`, `results`, `limit`, `score_threshold`, `query_time_ms` |
 | **MemoryQueryFailedEvent** | 쿼리 실패 | `query`, `error` |
 | **MemorySaveStartedEvent** | 저장 시작 | `value`, `metadata` |
 | **MemorySaveCompletedEvent** | 저장 성공 | `value`, `save_time_ms` |

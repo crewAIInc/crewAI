@@ -352,6 +352,10 @@ agent = Agent(
 )
 ```
 
+`discover_skills` levanta `FileNotFoundError` se o caminho não for um diretório existente. Se o carregamento de um diretório de skill falhar, ele registra um aviso e continua, de modo que essa skill fica ausente da lista retornada. Se você passar o argumento opcional `source`, ele emite um `SkillDiscoveryStartedEvent` no barramento de eventos.
+
+Quando você passa `source` para `activate_skill`, ele emite um `SkillActivatedEvent` com o nome da skill, o caminho e o nível de divulgação. Uma skill que já está no nível `INSTRUCTIONS` ou acima é retornada sem alterações, e nenhum evento é emitido.
+
 ---
 
 ## Como as Skills São Carregadas

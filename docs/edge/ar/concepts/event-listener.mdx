@@ -99,7 +99,7 @@ class MyCustomCrew:
 
 ### أحداث الطاقم
 
-- **CrewKickoffStartedEvent**: يُرسل عند بدء تنفيذ الطاقم
+- **CrewKickoffStartedEvent**: يُرسل عند بدء تنفيذ الطاقم، بما في ذلك إعادة التشغيل. يحتوي على اسم الطاقم والمدخلات. لا يُرسل عند استئناف الطاقم من نقطة حفظ لديها بالفعل معرّف حدث بدء تشغيل.
 - **CrewKickoffCompletedEvent**: يُرسل عند اكتمال تنفيذ الطاقم
 - **CrewKickoffFailedEvent**: يُرسل عند فشل تنفيذ الطاقم
 - **CrewTestStartedEvent**: يُرسل عند بدء اختبار الطاقم
@@ -112,7 +112,7 @@ class MyCustomCrew:
 ### أحداث الوكيل
 
 - **AgentExecutionStartedEvent**: يُرسل عند بدء تنفيذ وكيل لمهمة
-- **AgentExecutionCompletedEvent**: يُرسل عند اكتمال تنفيذ وكيل لمهمة
+- **AgentExecutionCompletedEvent**: يُرسل عند اكتمال تنفيذ وكيل لمهمة. عندما يكون لدى الوكيل بصمة أمان، يتم تعيين `source_fingerprint` و`source_type` (`"agent"`) و`fingerprint_metadata` (إذا كانت للبصمة بيانات وصفية) منها.
 - **AgentExecutionErrorEvent**: يُرسل عند مواجهة وكيل لخطأ أثناء التنفيذ
 - **LiteAgentExecutionStartedEvent**: يُرسل عند بدء تنفيذ LiteAgent
 - **LiteAgentExecutionCompletedEvent**: يُرسل عند اكتمال تنفيذ LiteAgent
@@ -140,7 +140,7 @@ class MyCustomCrew:
 
 ### أحداث المعرفة
 
-- **KnowledgeRetrievalStartedEvent**: يُرسل عند بدء استرجاع المعرفة
+- **KnowledgeRetrievalStartedEvent**: يُرسل عند بدء استرجاع المعرفة، فقط إذا كان لدى الوكيل أو طاقمه معرفة مهيأة
 - **KnowledgeRetrievalCompletedEvent**: يُرسل عند اكتمال استرجاع المعرفة
 - **KnowledgeQueryStartedEvent**: يُرسل عند بدء استعلام المعرفة
 - **KnowledgeQueryCompletedEvent**: يُرسل عند اكتمال استعلام المعرفة
@@ -149,8 +149,7 @@ class MyCustomCrew:
 ### أحداث حواجز LLM
 
 - **LLMGuardrailStartedEvent**: يُرسل عند بدء التحقق من الحاجز
-- **LLMGuardrailCompletedEvent**: يُرسل عند اكتمال التحقق من الحاجز
-- **LLMGuardrailFailedEvent**: يُرسل عند فشل التحقق من الحاجز
+- **LLMGuardrailCompletedEvent**: يُرسل عند اكتمال التحقق من الحاجز. يحتوي على تفاصيل حول نجاح التحقق أو فشله، والنتائج، ورسائل الخطأ إن وجدت، وعدد مرات إعادة المحاولة. يُبلَّغ عن التحقق الفاشل هنا مع `success=False` ورسالة خطأ.
 
 ### أحداث التدفق
 
@@ -163,7 +162,7 @@ class MyCustomCrew:
 ### أحداث LLM
 
 - **LLMCallStartedEvent**: يُرسل عند بدء استدعاء LLM
-- **LLMCallCompletedEvent**: يُرسل عند اكتمال استدعاء LLM
+- **LLMCallCompletedEvent**: يُرسل عند اكتمال استدعاء LLM. يحتوي على الاستجابة ونوع الاستدعاء والرسائل والاستخدام وسبب الإنهاء ومعرّف الاستجابة. يتم تعيين `finish_reason` و`response_id` إلى `None` إذا أُعطيت قيمة غير نصية
 - **LLMCallFailedEvent**: يُرسل عند فشل استدعاء LLM
 - **LLMStreamChunkEvent**: يُرسل لكل جزء مستلم أثناء بث استجابات LLM
 
@@ -215,6 +214,12 @@ with crewai_event_bus.scoped_handlers():
 
 # خارج السياق، يتم إزالة المعالج المؤقت
 ```
+
+## إزالة المعالجات وتبعيات المعالجات
+
+لإزالة معالج، استدعِ `crewai_event_bus.off(event_type, handler)`. يزيل المعالج من المعالجات المتزامنة والمعالجات غير المتزامنة والتبعيات لنوع الحدث هذا.
+
+يقبل المزخرف `on()` أيضًا معاملًا اختياريًا `depends_on`. يتم تخزينه كقائمة `Depends` للمعالج المسجل.
 
 ## حالات الاستخدام
 

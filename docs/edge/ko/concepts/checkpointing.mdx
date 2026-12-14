@@ -236,7 +236,7 @@ result = crew.kickoff()
     result = crew.kickoff(inputs={"strategy": "aggressive"})
     ```
 
-    `branch` 레이블은 선택 사항이며, 생략하면 자동 생성됩니다.
+    `branch` 레이블은 선택 사항이며, 생략하면 `fork/`로 시작하는 이름으로 자동 생성됩니다.
   </Accordion>
 
   <Accordion title="Crew, Flow, Agent 체크포인트" icon="cubes">
@@ -475,7 +475,7 @@ result = crew.kickoff()
 </ParamField>
 
 <ParamField path="restore_from" type="Path | str | None" default="None">
-  `from_checkpoint`를 통해 전달될 때 복원할 체크포인트.
+  `from_checkpoint`를 통해 전달될 때 복원할 체크포인트. 값이 `None`이면 `from_checkpoint`는 인스턴스의 `checkpoint`를 해당 구성으로 설정하고 실행은 정상적으로 진행됩니다.
 </ParamField>
 
 ### `checkpoint` 필드 값
@@ -536,7 +536,7 @@ result = crew.kickoff()
 </ParamField>
 
 <ParamField path="SqliteProvider" type="provider">
-  WAL 저널링이 있는 `location`의 단일 데이터베이스 파일.
+  WAL 저널링이 있는 `location`의 단일 데이터베이스 파일. `checkpoint()`와 `acheckpoint()`는 연결하기 전에 `location`의 상위 디렉토리를 생성하고, 행에 저장되는 `parent_id`와 `branch`(기본값 `"main"`) 키워드 인수를 받으며, `<location>#<checkpoint_id>` 문자열을 반환합니다. `from_checkpoint()`는 데이터베이스에서 체크포인트 ID를 찾을 수 없으면 `ValueError`를 발생시킵니다.
 </ParamField>
 
 ### CLI

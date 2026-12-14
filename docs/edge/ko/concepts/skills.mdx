@@ -352,6 +352,10 @@ agent = Agent(
 )
 ```
 
+`discover_skills`는 경로가 존재하는 디렉터리가 아니면 `FileNotFoundError`를 발생시킵니다. 스킬 디렉터리 로드에 실패하면 경고를 로깅하고 계속 진행하므로, 해당 스킬은 반환된 목록에서 빠집니다. 선택적 `source` 인수를 전달하면 이벤트 버스에 `SkillDiscoveryStartedEvent`를 내보냅니다.
+
+`activate_skill`에 `source`를 전달하면 스킬 이름, 경로, 공개 수준이 담긴 `SkillActivatedEvent`를 내보냅니다. 이미 `INSTRUCTIONS` 수준 이상인 스킬은 그대로 반환되며 이벤트는 발생하지 않습니다.
+
 ---
 
 ## 스킬 로드 방식

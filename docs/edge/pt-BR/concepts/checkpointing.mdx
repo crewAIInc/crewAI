@@ -236,7 +236,7 @@ Este passo a passo leva cerca de 5 minutos. Você executará uma crew de duas ta
     result = crew.kickoff(inputs={"strategy": "aggressive"})
     ```
 
-    O label `branch` é opcional; um é gerado se omitido.
+    O label `branch` é opcional; um é gerado se omitido, como um nome que começa com `fork/`.
   </Accordion>
 
   <Accordion title="Checkpoint em Crew, Flow ou Agent" icon="cubes">
@@ -475,7 +475,7 @@ Este passo a passo leva cerca de 5 minutos. Você executará uma crew de duas ta
 </ParamField>
 
 <ParamField path="restore_from" type="Path | str | None" default="None">
-  Checkpoint a restaurar quando passado via `from_checkpoint`.
+  Checkpoint a restaurar quando passado via `from_checkpoint`. Se for `None`, `from_checkpoint` define o `checkpoint` da instância com essa configuração e a execução prossegue normalmente.
 </ParamField>
 
 ### Valores do campo `checkpoint`
@@ -536,7 +536,7 @@ Aceito por `Crew`, `Flow` e `Agent`.
 </ParamField>
 
 <ParamField path="SqliteProvider" type="provider">
-  Arquivo de banco único em `location` com journaling WAL.
+  Arquivo de banco único em `location` com journaling WAL. `checkpoint()` e `acheckpoint()` criam o diretório pai de `location` antes de conectar, aceitam os argumentos nomeados `parent_id` e `branch` (padrão `"main"`), que são armazenados na linha, e retornam uma string `<location>#<checkpoint_id>`. `from_checkpoint()` lança um `ValueError` quando o ID do checkpoint não é encontrado no banco de dados.
 </ParamField>
 
 ### CLI

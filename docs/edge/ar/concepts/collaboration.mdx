@@ -209,6 +209,8 @@ crew = Crew(
 )
 ```
 
+إذا كان لدى وكيل `allow_delegation=True` في طاقم هرمي لا يحتوي على وكيل مدير، يرفع الطاقم الاستثناء `ValueError("Manager agent is required for hierarchical process.")`.
+
 ## أفضل ممارسات التعاون
 
 ### 1. **تحديد الأدوار بوضوح**

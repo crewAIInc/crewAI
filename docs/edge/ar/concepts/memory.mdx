@@ -798,7 +798,7 @@ memory.list_records(scope="/project/alpha", limit=20)  # Records in a scope, new
 | الحدث | الوصف | الخصائص الرئيسية |
 | :---- | :---------- | :------------- |
 | **MemoryQueryStartedEvent** | بداية الاستعلام | `query`, `limit` |
-| **MemoryQueryCompletedEvent** | نجاح الاستعلام | `query`, `results`, `query_time_ms` |
+| **MemoryQueryCompletedEvent** | نجاح الاستعلام | `query`, `results`, `limit`, `score_threshold`, `query_time_ms` |
 | **MemoryQueryFailedEvent** | فشل الاستعلام | `query`, `error` |
 | **MemorySaveStartedEvent** | بداية الحفظ | `value`, `metadata` |
 | **MemorySaveCompletedEvent** | نجاح الحفظ | `value`, `save_time_ms` |
