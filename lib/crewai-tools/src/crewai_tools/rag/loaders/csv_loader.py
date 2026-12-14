@@ -31,18 +31,32 @@ class CSVLoader(BaseLoader):
 
     def _parse_csv(self, content: str, source_ref: str) -> LoaderResult:
         try:
-            csv_reader = csv.DictReader(StringIO(content, newline=""))
+            # csv.reader (not DictReader): duplicate header names are legal
+            # in real-world CSVs, and a dict keyed by header silently drops
+            # every earlier column sharing a name.
+            csv_reader = csv.reader(StringIO(content, newline=""))
 
             text_parts = []
-            headers = csv_reader.fieldnames
+            headers = next(csv_reader, None)
 
             if headers:
                 text_parts.append("Headers: " + " | ".join(headers))
                 text_parts.append("-" * 50)
 
-                for row_num, row in enumerate(csv_reader, 1):
-                    row_text = " | ".join([f"{k}: {v}" for k, v in row.items() if v])
-                    text_parts.append(f"Row {row_num}: {row_text}")
+                row_num = 0
+                for row in csv_reader:
+                    if not row:
+                        continue
+                    row_num += 1
+                    cells = [
+                        f"{header}: {value}"
+                        for header, value in zip(headers, row, strict=False)
+                        if value
+                    ]
+                    # Values beyond the header count have no column name;
+                    # keep them rather than rendering a None key.
+                    cells.extend(value for value in row[len(headers) :] if value)
+                    text_parts.append(f"Row {row_num}: {' | '.join(cells)}")
 
             text = "\n".join(text_parts)
 
