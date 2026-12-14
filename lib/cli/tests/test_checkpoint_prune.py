@@ -66,6 +66,18 @@ def test_prune_rejects_negative_keep(checkpoint_location: Path, dry_run: bool) -
     record_usage.assert_not_called()
 
 
+def test_prune_fails_for_missing_location(tmp_path: Path) -> None:
+    location = tmp_path / "missing"
+
+    result = CliRunner().invoke(
+        crewai,
+        ["checkpoint", "--location", str(location), "prune", "--keep", "1"],
+    )
+
+    assert result.exit_code == 1
+    assert f"Not a directory or SQLite database: {location}" in result.output
+
+
 @pytest.mark.parametrize("keep", [0, 2])
 def test_prune_keeps_most_recent_checkpoints(
     checkpoint_location: Path, keep: int

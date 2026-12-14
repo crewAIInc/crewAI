@@ -730,6 +730,5 @@ def prune_checkpoints(
             return
         deleted = _prune_json(location, keep, duration)
     else:
-        click.echo(f"Not a directory or SQLite database: {location}")
-        return
+        raise click.ClickException(f"Not a directory or SQLite database: {location}")
     click.echo(f"Pruned {deleted} checkpoint(s) from {location}")
