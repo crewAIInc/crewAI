@@ -20,15 +20,15 @@ def process_config(
         return values
 
     for key, value in config.items():
-        if key not in model_class.model_fields or values.get(key) is not None:
+        if key not in model_class.model_fields:
             continue
 
-        if isinstance(value, dict):
-            if isinstance(values.get(key), dict):
-                values[key].update(value)
-            else:
-                values[key] = value
-        else:
+        existing = values.get(key)
+        if isinstance(value, dict) and isinstance(existing, dict):
+            # Merge nested config under explicitly provided keys: explicit
+            # values win, config supplies the keys they leave unset.
+            values[key] = {**value, **existing}
+        elif existing is None:
             values[key] = value
 
     values.pop("config", None)
