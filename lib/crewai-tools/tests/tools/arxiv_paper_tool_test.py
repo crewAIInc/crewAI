@@ -150,3 +150,87 @@ def test_run_separates_results_with_the_rule(mock_fetch, tool):
     between = result.split("Title: First")[1].split("Title: Second")[0]
     assert rule in between
     assert rule + "Title: First" not in result
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "A " * 200,
+        "é" * 150,
+        "Исследование мультиагентных систем " * 12,
+    ],
+)
+def test_long_title_pdf_filename_fits_utf8_byte_budget_and_writes(tmp_path, title):
+    tool = ArxivPaperTool(
+        download_pdfs=True,
+        use_title_as_filename=True,
+        save_dir=str(tmp_path),
+    )
+    papers = [
+        {
+            "arxiv_id": "2501_12345",
+            "title": title,
+            "summary": "Summary",
+            "authors": ["Author"],
+            "published_date": "2025-01-01",
+            "pdf_url": "http://arxiv.org/pdf/2501.12345.pdf",
+        }
+    ]
+
+    def fake_download(pdf_url: str, save_path: Path) -> None:
+        save_path.write_bytes(b"%PDF-1.4\n")
+
+    with (
+        patch.object(ArxivPaperTool, "fetch_arxiv_data", return_value=papers),
+        patch.object(ArxivPaperTool, "download_pdf", side_effect=fake_download),
+        patch("time.sleep"),
+    ):
+        output = tool._run("agents", max_results=1)
+
+    assert "Failed to fetch or download Arxiv papers" not in output
+    saved_files = list(tmp_path.iterdir())
+    assert len(saved_files) == 1
+    filename = saved_files[0].name
+    assert len(filename.encode("utf-8")) <= 255
+    assert filename.endswith("_2501_12345.pdf")
+
+
+def test_truncated_titles_with_shared_prefix_preserve_distinct_arxiv_ids(tmp_path):
+    tool = ArxivPaperTool(
+        download_pdfs=True,
+        use_title_as_filename=True,
+        save_dir=str(tmp_path),
+    )
+    shared_prefix = "Scaling Multi-Agent Tool Calling Benchmarks " * 8
+    papers = [
+        {
+            "arxiv_id": "2501_00001",
+            "title": f"{shared_prefix} Part 1",
+            "summary": "Summary 1",
+            "authors": ["Author"],
+            "published_date": "2025-01-01",
+            "pdf_url": "http://arxiv.org/pdf/2501.00001.pdf",
+        },
+        {
+            "arxiv_id": "2501_00002",
+            "title": f"{shared_prefix} Part 2",
+            "summary": "Summary 2",
+            "authors": ["Author"],
+            "published_date": "2025-01-02",
+            "pdf_url": "http://arxiv.org/pdf/2501.00002.pdf",
+        },
+    ]
+
+    with (
+        patch.object(ArxivPaperTool, "fetch_arxiv_data", return_value=papers),
+        patch.object(ArxivPaperTool, "download_pdf") as mock_download,
+        patch("time.sleep"),
+    ):
+        tool._run("agents", max_results=2)
+
+    paths = [call.args[1] for call in mock_download.call_args_list]
+    assert len(paths) == 2
+    assert paths[0] != paths[1]
+    assert all(len(p.name.encode("utf-8")) <= 255 for p in paths)
+    assert paths[0].name.endswith("_2501_00001.pdf")
+    assert paths[1].name.endswith("_2501_00002.pdf")

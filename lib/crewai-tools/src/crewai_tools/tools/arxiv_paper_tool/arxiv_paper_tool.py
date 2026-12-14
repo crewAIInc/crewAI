@@ -28,6 +28,7 @@ class ArxivPaperTool(BaseTool):
     BASE_API_URL: ClassVar[str] = "http://export.arxiv.org/api/query"
     SLEEP_DURATION: ClassVar[int] = 1
     SUMMARY_TRUNCATE_LENGTH: ClassVar[int] = 300
+    MAX_FILENAME_BYTES: ClassVar[int] = 255
     ATOM_NAMESPACE: ClassVar[str] = "{http://www.w3.org/2005/Atom}"
     REQUEST_TIMEOUT: ClassVar[int] = 10
     name: str = "Arxiv Paper Fetcher and Downloader"
@@ -55,14 +56,7 @@ class ArxivPaperTool(BaseTool):
                 save_dir = self._validate_save_path(self.save_dir)
                 for paper in papers:
                     if paper["pdf_url"]:
-                        if self.use_title_as_filename:
-                            safe_title = re.sub(
-                                r'[\\/*?:"<>|]', "_", paper["title"]
-                            ).strip()
-                            filename_base = safe_title or paper["arxiv_id"]
-                        else:
-                            filename_base = paper["arxiv_id"]
-                        filename = f"{filename_base[:500]}.pdf"
+                        filename = self._build_pdf_filename(paper)
                         save_path = Path(save_dir) / filename
 
                         self.download_pdf(paper["pdf_url"], save_path)  # type: ignore[arg-type]
@@ -156,6 +150,44 @@ class ArxivPaperTool(BaseTool):
             f"PDF: {paper['pdf_url'] or 'N/A'}\n"
             f"Summary: {summary}"
         )
+
+    @staticmethod
+    def _truncate_utf8_bytes(text: str, max_bytes: int) -> str:
+        if max_bytes <= 0:
+            return ""
+        encoded = text.encode("utf-8")
+        if len(encoded) <= max_bytes:
+            return text
+        return encoded[:max_bytes].decode("utf-8", errors="ignore")
+
+    def _build_pdf_filename(self, paper: dict[str, Any]) -> str:
+        ext = ".pdf"
+        max_stem_bytes = self.MAX_FILENAME_BYTES - len(ext.encode("utf-8"))
+        arxiv_id = paper["arxiv_id"]
+
+        if not self.use_title_as_filename:
+            return f"{self._truncate_utf8_bytes(arxiv_id, max_stem_bytes)}{ext}"
+
+        safe_title = re.sub(r'[\\/*?:"<>|]', "_", paper["title"]).strip()
+        if not safe_title:
+            return f"{self._truncate_utf8_bytes(arxiv_id, max_stem_bytes)}{ext}"
+
+        if len(safe_title.encode("utf-8")) <= max_stem_bytes:
+            return f"{safe_title}{ext}"
+
+        suffix = f"_{arxiv_id}"
+        suffix_bytes = len(suffix.encode("utf-8"))
+        if suffix_bytes >= max_stem_bytes:
+            return f"{self._truncate_utf8_bytes(arxiv_id, max_stem_bytes)}{ext}"
+
+        prefix_budget = max_stem_bytes - suffix_bytes
+        truncated = self._truncate_utf8_bytes(safe_title, prefix_budget).rstrip(" ._")
+        stem = (
+            f"{truncated}{suffix}"
+            if truncated
+            else self._truncate_utf8_bytes(arxiv_id, max_stem_bytes)
+        )
+        return f"{stem}{ext}"
 
     @staticmethod
     def _validate_save_path(path: str) -> Path:
