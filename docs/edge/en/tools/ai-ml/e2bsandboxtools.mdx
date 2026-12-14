@@ -53,6 +53,8 @@ Runs shell commands inside the sandbox via `sandbox.commands.run`.
 }
 ```
 
+Each key is read from the result object of the command. A key the result does not have is returned as `null`.
+
 ### `E2BPythonTool`
 
 Runs Python code in a Jupyter-style code interpreter using the `e2b_code_interpreter` SDK.
@@ -79,16 +81,18 @@ Runs Python code in a Jupyter-style code interpreter using the `e2b_code_interpr
 
 `results` can include charts, dataframes, HTML, SVG, and PNG output produced by the cell.
 
+`error` is `null` or an object with `name`, `value`, and `traceback`.
+
 ### `E2BFileTool`
 
-Performs filesystem operations inside the sandbox. Auto-creates parent directories on write and handles binary content via base64.
+Performs filesystem operations inside the sandbox. Auto-creates parent directories on write and handles binary content via base64. In the default ephemeral mode each call uses a fresh sandbox, so files may not carry across calls. Use `persistent=True` or `sandbox_id` to keep them.
 
 **Arguments**
 
 - `action: "read" | "write" | "append" | "list" | "delete" | "mkdir" | "info" | "exists"` — Required.
 - `path: str` — Required. Target path inside the sandbox.
-- `content: str | None` — Optional. Content for `write` / `append`. Base64-encoded when `binary=True`.
-- `binary: bool` — Optional. Treat `content` as binary (base64). Default `False`.
+- `content: str | None` — Optional. Content for `write` / `append`. Base64-encoded when `binary=True`. `append` requires `content`, reads the existing file (treated as empty if the read fails) and rewrites the whole file.
+- `binary: bool` — Optional. Treat `content` as binary (base64). With `read`, returns the file contents base64-encoded. Without it, a non-UTF-8 file is returned as base64 with a note. Default `False`.
 - `depth: int` — Optional. Recursion depth for `list`.
 
 ## Shared parameters (`E2BBaseTool`)
@@ -108,9 +112,9 @@ All three tools accept the same connection / lifecycle parameters:
 
 | Mode | How to activate | Sandbox lifetime |
 | --- | --- | --- |
-| Ephemeral (default) | `persistent=False` | A new sandbox is created and killed for every `_run` call. |
+| Ephemeral (default) | `persistent=False` | A new sandbox is created and killed for every `_run` call. If the kill raises an exception, it is logged at debug level and not raised, so the sandbox may remain running. |
 | Persistent | `persistent=True` | A sandbox is lazily created on the first call and killed at process exit via `atexit`. |
-| Attach | `sandbox_id="sbx_..."` | The tool attaches to an existing sandbox and never kills it. |
+| Attach | `sandbox_id="sbx_..."` | The tool attaches to an existing sandbox and never kills it. If `persistent=True` is also set, `sandbox_id` takes precedence and no persistent sandbox is created. |
 
 Use ephemeral mode for one-off tasks — it minimizes blast radius. Use persistent mode when an agent needs to keep state across multiple tool calls (e.g. a shell session plus filesystem ops on the same files). Use attach mode when an outside system manages the sandbox lifecycle.
 
@@ -134,7 +138,7 @@ exec_tool = E2BExecTool(persistent=True)
 file_tool = E2BFileTool(persistent=True)
 ```
 
-When the process exits, both tools clean up the sandbox via `atexit`.
+When the process exits, both tools clean up the sandbox via `atexit`. You can also call `close()` on a tool to kill its cached persistent sandbox.
 
 ### Attach to an existing sandbox
 

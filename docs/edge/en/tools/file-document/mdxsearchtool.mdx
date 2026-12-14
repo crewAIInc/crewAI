@@ -41,11 +41,13 @@ tool = MDXSearchTool(mdx='path/to/your/document.mdx')
 
 ## Parameters
 
-- mdx: **Optional**. Specifies the MDX file path for the search. It can be provided during initialization.
+- mdx: **Optional**. Specifies the MDX file path for the search. It can be provided during initialization. If you omit it at initialization, you must supply it when the tool is called. `http`, `https` and `file` URLs are validated, and an unsafe URL raises a `ValueError` (`Blocked unsafe URL`).
+- similarity_threshold: **Optional**. Passed at call time to override the tool's `similarity_threshold` for that search.
+- limit: **Optional**. Passed at call time to override the tool's `limit` for that search.
 
 ## Customization of Model and Embeddings
 
-The tool defaults to using OpenAI for embeddings and summarization. For customization, utilize a configuration dictionary as shown below:
+The tool defaults to using OpenAI for embeddings. Summarization is off by default (`summarize=False`). For customization, utilize a configuration dictionary as shown below:
 
 ```python Code
 from chromadb.config import Settings

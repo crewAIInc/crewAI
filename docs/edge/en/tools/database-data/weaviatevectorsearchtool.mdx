@@ -66,8 +66,9 @@ The `WeaviateVectorSearchTool` accepts the following parameters:
 - **weaviate_api_key**: Required. The API key for the Weaviate cluster.
 - **limit**: Optional. The number of results to return. Default is `3`.
 - **alpha**: Optional. Controls the weighting between vector and keyword (BM25) search. alpha = 0 -> BM25 only, alpha = 1 -> vector search only. Default is `0.75`.
-- **vectorizer**: Optional. The vectorizer to use. If not provided, it will use `text2vec_openai` with the `nomic-embed-text` model.
-- **generative_model**: Optional. The generative model to use. If not provided, it will use OpenAI's `gpt-4o`.
+- **vectorizer**: Optional. The vectorizer to use. If not provided, it will use `text2vec_openai` with the `nomic-embed-text` model. It is used only when the tool creates the collection.
+- **generative_model**: Optional. The generative model to use. If not provided, it will use OpenAI's `gpt-4o`. It is used only when the tool creates the collection.
+- **headers**: Optional. A dictionary of headers sent when connecting to Weaviate. If provided, the tool skips the `OPENAI_API_KEY` environment variable check.
 
 ## Advanced Configuration
 

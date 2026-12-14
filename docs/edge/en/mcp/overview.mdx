@@ -382,7 +382,9 @@ All transport types support:
 - **`tool_filter`**: Filter function to control which tools are available. Can be:
   - `None` (default): All tools are available
   - Static filter: Created with `create_static_tool_filter()` for allow/block lists
-  - Dynamic filter: Created with `create_dynamic_tool_filter()` for context-aware filtering
+    - A tool in `blocked_tool_names` is always excluded, even if it is also in `allowed_tool_names`
+    - An empty `allowed_tool_names` list is treated as no allow list, so only the block list applies
+  - Dynamic filter: Created with `create_dynamic_tool_filter()` for context-aware filtering. It takes a callable that receives a `ToolFilterContext` and a tool dictionary and returns a `bool`, and it returns that same callable unchanged
 - **`cache_tools_list`**: When `True`, caches the tool list after first discovery to improve performance on subsequent connections
 
 ### Per-request authentication
@@ -655,7 +657,7 @@ def another_agent(self):
     )
 ```
 
-The timeout configuration applies to all MCP tool calls within the crew:
+The `mcp_connect_timeout` value is passed to `MCPServerAdapter` as `connect_timeout` when the crew creates its shared adapter:
 
 ```python
 @CrewBase

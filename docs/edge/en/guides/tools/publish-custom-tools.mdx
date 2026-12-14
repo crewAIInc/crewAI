@@ -163,7 +163,7 @@ class GeolocateTool(BaseTool):
         return f"Latitude {result.latitude}, longitude {result.longitude}"
 ```
 
-The override only changes what the agent sees. Direct users of your package still receive the normal value from `tool.run(...)`.
+The override only changes what the agent sees. Direct users of your package still receive the normal value from `tool.run(...)`, until the tool's `max_usage_count` is reached. After that, `tool.run(...)` returns a `ToolFailure`.
 
 ### Optional: Environment Variables
 
@@ -187,6 +187,8 @@ class GeolocateTool(BaseTool):
     def _run(self, address: str) -> str:
         ...
 ```
+
+Each `EnvVar` takes a `name` and a `description`. `required` is a `bool` that defaults to `True`. `default` is an optional `str` that defaults to `None`. `env_vars` defaults to an empty list.
 
 ## Package Structure
 

@@ -64,7 +64,7 @@ Use the `#` syntax to select specific tools from a server:
 
 ### Connected MCP Integrations
 
-Connect MCP servers from the CrewAI catalog or bring your own. Once connected in your account, reference them by slug:
+Connect MCP servers from the CrewAI catalog or bring your own. Once connected in your account, reference them by slug. A string in `mcps` must start with `https://` or be a slug, otherwise a `ValueError` is raised:
 
 ```python
 # Connected MCP with all tools

@@ -112,10 +112,10 @@ Every Brave Search tool accepts the following parameters at initialization:
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `api_key` | `str \| None` | `None` | Brave API key. Falls back to the `BRAVE_API_KEY` environment variable. |
+| `api_key` | `str \| None` | `None` | Brave API key. Falls back to the `BRAVE_API_KEY` environment variable. Raises `ValueError` if neither is set. |
 | `headers` | `dict \| None` | `None` | Additional HTTP headers to send with every request (e.g., `api-version`, geolocation headers). |
 | `requests_per_second` | `float` | `1.0` | Maximum request rate. The tool will sleep between calls to stay within this limit. |
-| `save_file` | `bool` | `False` | When `True`, each response is written to a timestamped `.txt` file. |
+| `save_file` | `bool` | `False` | When `True`, each response is written as JSON to a timestamped `search_results_*.txt` file in the current directory. |
 | `raw` | `bool` | `False` | When `True`, the full API JSON response is returned without any refinement. |
 | `timeout` | `int` | `30` | HTTP request timeout in seconds. |
 | `country` | `str \| None` | `None` | Legacy shorthand for geo-targeting (e.g., `"US"`). Prefer using the `country` query parameter directly. |
@@ -201,7 +201,7 @@ For the complete parameter and header reference, see [Brave Local POIs API docum
 
 | Parameter | Description |
 | --- | --- |
-| `ids` | **(required)** A list of unique identifiers for the desired locations. |
+| `ids` | **(required)** A list of unique identifiers for the desired locations (1–20 entries). |
 
 For the complete parameter and header reference, see [Brave POI Descriptions API documentation](https://api-dashboard.search.brave.com/api-reference/web/poi_descriptions).
 
