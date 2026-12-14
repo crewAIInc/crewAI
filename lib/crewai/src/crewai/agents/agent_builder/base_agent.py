@@ -747,18 +747,16 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
         copied_knowledge_storage = shallow_copy(self.knowledge_storage)
         existing_knowledge_sources = None
         if self.knowledge_sources:
-            shared_storage = (
-                self.knowledge_sources[0].storage if self.knowledge_sources else None
-            )
-
             existing_knowledge_sources = []
             for source in self.knowledge_sources:
-                copied_source = (
-                    source.model_copy()
-                    if hasattr(source, "model_copy")
-                    else shallow_copy(source)
-                )
-                copied_source.storage = shared_storage
+                if hasattr(source, "model_copy"):
+                    # Null out storage before deep-copy so unpickleable handles
+                    # (e.g. threading.Lock) don't cause TypeError, then restore
+                    # a shallow copy of the original storage on the clone.
+                    copied_source = source.model_copy(update={"storage": None}).model_copy(deep=True)
+                    copied_source.storage = shallow_copy(source.storage)
+                else:
+                    copied_source = shallow_copy(source)
                 existing_knowledge_sources.append(copied_source)
 
         copied_data = self.model_dump(exclude=exclude)
