@@ -1347,6 +1347,40 @@ def test_openai_responses_api_defaults_missing_tool_call_arguments():
     assert params["input"][1]["arguments"] == "{}"
 
 
+def test_openai_chat_completions_sends_stop_sequences():
+    llm = OpenAICompletion(model="gpt-4o", stop=["\nObservation:"])
+
+    params = llm._prepare_completion_params([{"role": "user", "content": "hi"}])
+
+    assert params["stop"] == ["\nObservation:"]
+
+
+def test_openai_chat_completions_omits_stop_when_none_configured():
+    llm = OpenAICompletion(model="gpt-4o")
+
+    params = llm._prepare_completion_params([{"role": "user", "content": "hi"}])
+
+    assert "stop" not in params
+
+
+@pytest.mark.parametrize("model", ["gpt-5", "gpt-6-luna", "o1"])
+def test_openai_chat_completions_omits_stop_for_unsupported_models(model):
+    llm = OpenAICompletion(model=model, stop=["\nObservation:"])
+    assert llm.supports_stop_words() is False
+
+    params = llm._prepare_completion_params([{"role": "user", "content": "hi"}])
+
+    assert "stop" not in params
+
+
+def test_openai_responses_api_does_not_send_stop():
+    llm = OpenAICompletion(model="gpt-4o", api="responses", stop=["\nObservation:"])
+
+    params = llm._prepare_responses_params([{"role": "user", "content": "hi"}])
+
+    assert "stop" not in params
+
+
 def test_openai_responses_api_converts_tool_result_message():
     """Regression: tool-role messages (Chat-Completions shape) must become
     function_call_output input items for the Responses API.
