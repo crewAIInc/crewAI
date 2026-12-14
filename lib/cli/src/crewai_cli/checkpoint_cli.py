@@ -346,8 +346,7 @@ def list_checkpoints(location: str) -> None:
         entries = _list_json(location)
         label = location
     else:
-        click.echo(f"Not a directory or SQLite database: {location}")
-        return
+        raise click.ClickException(f"Not a directory or SQLite database: {location}")
 
     if not entries:
         click.echo(f"No checkpoints found in {label}")
