@@ -1,0 +1,75 @@
+name: Debug Test Durations
+
+on: [pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  debug:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      OPENAI_API_KEY: fake-api-key
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+
+      - name: Restore test durations
+        id: restore
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .test_durations_*
+          key: test-durations-py3.12
+
+      - name: Inspect restored files
+        run: |
+          echo "cache-hit=${{ steps.restore.outputs.cache-hit }}"
+          pwd
+          ls -la .test_durations_* || echo "NO DURATION FILES"
+          python3 - <<'PY'
+          import glob, json
+          for f in sorted(glob.glob(".test_durations_*")):
+              d = json.load(open(f))
+              ks = list(d)
+              print(f"{f}: {len(ks)} entries, total={sum(d.values()):.1f}s, max={max(d.values(), default=0):.2f}s")
+              for k in ks[:3]:
+                  print("   sample key:", k)
+          PY
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          version: "0.13.4"
+          python-version: "3.12"
+          enable-cache: false
+
+      - name: Install the project
+        run: uv sync --all-groups --all-extras
+
+      - name: Compare stored keys with collected node IDs (crewai)
+        run: |
+          cd lib/crewai
+          F=../../.test_durations_crewai_py3_12
+          [ -f "$F" ] && echo "-f check: found" || echo "-f check: MISSING"
+          uv run pytest --collect-only -q -n0 -p no:randomly > /tmp/collected.txt || true
+          grep "::" /tmp/collected.txt | sed 's/ .*//' > /tmp/ids.txt
+          python3 - <<'PY'
+          import json
+          ids = set(open("/tmp/ids.txt").read().split())
+          keys = set(json.load(open("../../.test_durations_crewai_py3_12")))
+          print("collected:", len(ids), "stored:", len(keys), "matched:", len(ids & keys))
+          print("sample collected:", sorted(ids)[:2])
+          print("sample stored:   ", sorted(keys)[:2])
+          print("collected-not-stored sample:", sorted(ids - keys)[:3])
+          PY
+
+      - name: Show split estimate per group (serial, so the plugin prints)
+        run: |
+          cd lib/crewai
+          for g in 1 2 3 4 5 6 7 8; do
+            uv run pytest --collect-only -q -n0 -p no:randomly \
+              --splits 8 --group $g --splitting-algorithm least_duration \
+              --durations-path=../../.test_durations_crewai_py3_12 2>&1 \
+              | grep -E "Running group|collected|selected|deselected|No test durations" | tr '\n' ' '
+            echo
+          done
