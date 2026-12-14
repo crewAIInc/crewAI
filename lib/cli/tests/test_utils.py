@@ -269,6 +269,10 @@ _ENV_FILE_WITH_SHELL_SYNTAX = (
     " SPACED = value \n"
     "MALFORMED LINE\n"
     "GOOD=1\n"
+    'QUOTED="sk-quoted"\n'
+    "SINGLE='single'\n"
+    'EMPTY_QUOTED=""\n'
+    "MISMATCHED=\"oops'\n"
 )
 
 _EXPECTED_ENV_VARS = {
@@ -276,6 +280,13 @@ _EXPECTED_ENV_VARS = {
     "EMPTY": "",
     "SPACED": "value",
     "GOOD": "1",
+    # Matching quotes are .env syntax, not part of the value (the same
+    # file loaded through python-dotenv by `crewai run` drops them);
+    # mismatched quotes are literal.
+    "QUOTED": "sk-quoted",
+    "SINGLE": "single",
+    "EMPTY_QUOTED": "",
+    "MISMATCHED": "\"oops'",
 }
 
 

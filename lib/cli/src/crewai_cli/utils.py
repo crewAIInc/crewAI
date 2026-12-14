@@ -202,6 +202,10 @@ def _parse_env_line(line: str) -> tuple[str, str] | None:
     without ``=`` carry no variable. A leading ``export`` and whitespace
     around the key/value are shell syntax, not part of the name or value.
     An explicitly empty value (``KEY=``) is still a set variable.
+    Matching single or double quotes around the value are syntax, not
+    part of it — ``crewai run`` loads the same file through
+    python-dotenv, which drops them, so keeping them here would push
+    literal quotes to deploy/create flows.
     """
     stripped = line.strip()
     if not stripped or stripped.startswith("#"):
@@ -212,7 +216,10 @@ def _parse_env_line(line: str) -> tuple[str, str] | None:
     key = key.strip()
     if not separator or not key:
         return None
-    return key, value.strip()
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1]
+    return key, value
 
 
 def fetch_and_json_env_file(env_file_path: str = ".env") -> dict[str, Any]:
