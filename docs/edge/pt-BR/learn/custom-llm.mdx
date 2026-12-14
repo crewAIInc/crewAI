@@ -27,7 +27,7 @@ Aqui está uma implementação mínima de LLM personalizada:
 
 ### Construtor: `__init__()`
 
-**Crítico**: Você deve chamar `super().__init__(model, temperature)` com os parâmetros necessários:
+**Crítico**: Você deve chamar `super().__init__(model=model)`. Apenas `model` é obrigatório; `temperature` é opcional e o padrão é `None`:
 
 ```python
 # (não traduzir blocos de código)

@@ -45,7 +45,7 @@ class GeolocateTool(BaseTool):
 
 ### 옵션 2: `@tool` 데코레이터 사용
 
-간단한 도구의 경우, `@tool` 데코레이터로 함수를 CrewAI 도구로 변환할 수 있습니다. 함수에는 반드시 독스트링(도구 설명으로 사용됨)과 타입 어노테이션이 있어야 합니다.
+간단한 도구의 경우, `@tool` 데코레이터로 함수를 CrewAI 도구로 변환할 수 있습니다. 함수에는 반드시 독스트링(도구 설명으로 사용됨)이 있어야 하며, 없으면 `ValueError`가 발생합니다. 타입 어노테이션은 권장되지만 강제되지는 않으며, 어노테이션이 없는 매개변수는 `Any` 타입으로 처리됩니다. 또한 이 데코레이터는 선택적 키워드 인자 `result_as_answer`와 `max_usage_count`를 받으며, 키워드 옵션만으로도 사용할 수 있습니다(예: `@tool(result_as_answer=True)`). 이 경우 도구 이름은 함수 이름을 따릅니다.
 
 ```python
 from crewai.tools import tool

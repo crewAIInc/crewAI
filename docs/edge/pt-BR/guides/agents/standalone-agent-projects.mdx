@@ -141,7 +141,7 @@ O modelo de projeto Python exporta `agent = Agent(...)` de `src/python_support/a
 
 Tanto `.yml` quanto `.yaml` são aceitos. Ao renomear ou mover uma configuração, atualize `definition` e a lista `only-include` do wheel em conjunto. Os caminhos das definições devem permanecer dentro da raiz do projeto.
 
-Sem um `definition` explícito, a descoberta aceita um único arquivo `agent.py`, `agent.json`, `agent.yml` ou `agent.yaml` na raiz, ou o caminho convencional `src/<package>/agent.py`. Se vários arquivos forem encontrados, ocorrerá um erro; defina `definition` para escolher um deles.
+Sem um `definition` explícito, a descoberta aceita um único arquivo `agent.py`, `agent.json`, `agent.yml` ou `agent.yaml` na raiz, ou o caminho convencional `src/<package>/agent.py` quando o nome do pacote corresponde ao argumento `project_name` de `load_agent_project` ou ao `[project].name` do pyproject. Se vários arquivos forem encontrados, ocorrerá um erro; defina `definition` para escolher um deles.
 
 ## Adicionar ferramentas pela CLI
 

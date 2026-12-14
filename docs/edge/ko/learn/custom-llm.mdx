@@ -110,7 +110,7 @@ result = crew.kickoff()
 
 ### 생성자: `__init__()`
 
-**중요**: 반드시 필수 매개변수와 함께 `super().__init__(model, temperature)`을 호출해야 합니다:
+**중요**: 반드시 `super().__init__(model=model)`을 호출해야 합니다. `model`만 필수이며, `temperature`는 선택 사항으로 기본값은 `None`입니다:
 
 ```python
 def __init__(self, model: str, api_key: str, temperature: Optional[float] = None):
