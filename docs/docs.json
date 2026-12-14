@@ -359,6 +359,7 @@
                       "edge/en/observability/langfuse",
                       "edge/en/observability/langtrace",
                       "edge/en/observability/maxim",
+                      "edge/en/observability/mindzeval",
                       "edge/en/observability/mlflow",
                       "edge/en/observability/neatlogs",
                       "edge/en/observability/openlit",
