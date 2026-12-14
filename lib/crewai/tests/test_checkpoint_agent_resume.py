@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from crewai import Agent
+from crewai.agent.conversation import agent_flow
 from crewai.events.event_bus import crewai_event_bus
 from crewai.llms.base_llm import BaseLLM
 from crewai.state.checkpoint_config import CheckpointConfig
@@ -242,6 +243,66 @@ class TestAgentMidRunResume:
             clear_all()
 
         assert len(started) == 2
+
+
+class TestAgentFlowMidRunResume:
+    """A Flow from ``agent_flow`` restored mid-run continues its Agent's run."""
+
+    def _checkpointed_run(
+        self, tmp_path: Path, conversational: bool
+    ) -> tuple[Any, Path, list[_EchoThenAnswerLLM]]:
+        llms: list[_EchoThenAnswerLLM] = []
+
+        def load() -> Agent:
+            llms.append(_EchoThenAnswerLLM())
+            return Agent(
+                role="echoer",
+                goal="echo",
+                backstory="b",
+                llm=llms[-1],
+                tools=[_EchoTool()],
+                conversational=conversational,
+                checkpoint=CheckpointConfig(
+                    location=str(tmp_path), on_events=["llm_call_started"]
+                ),
+            )
+
+        flow_class = agent_flow(load, conversational=conversational)
+        if conversational:
+            flow_class().handle_turn("please echo hi")
+        else:
+            flow_class().kickoff(inputs={"messages": "please echo hi"})
+        llms.clear()
+        _TOOL_RUNS.clear()
+        return flow_class, _checkpoints(tmp_path)[-1][0], llms
+
+    @pytest.mark.parametrize(
+        "conversational", [True, False], ids=["conversational", "one_shot"]
+    )
+    def test_resume_continues_without_repeating_the_tool_call(
+        self, tmp_path: Path, conversational: bool
+    ) -> None:
+        flow_class, path, llms = self._checkpointed_run(tmp_path, conversational)
+        restored = flow_class.from_checkpoint(CheckpointConfig(restore_from=str(path)))
+
+        output = restored.kickoff()
+
+        assert output.raw == "got echoed:hi"
+        assert _TOOL_RUNS == []
+        assert [len(llm.calls) for llm in llms] == [1]
+        if conversational:
+            assert [m.content for m in restored.state.messages] == [
+                "please echo hi",
+                "got echoed:hi",
+            ]
+
+    def test_new_message_after_restore_starts_a_new_run(self, tmp_path: Path) -> None:
+        flow_class, path, _ = self._checkpointed_run(tmp_path, conversational=True)
+        restored = flow_class.from_checkpoint(CheckpointConfig(restore_from=str(path)))
+
+        restored.handle_turn("please echo hi again")
+
+        assert _TOOL_RUNS == ["hi"]
 
 
 class _ReplyLLM(BaseLLM):
