@@ -60,20 +60,42 @@ class LinkupSearchTool(BaseTool):
         output_type: Literal[
             "searchResults", "sourcedAnswer", "structured"
         ] = "searchResults",
+        structured_output_schema: str | None = None,
     ) -> dict[str, Any]:
         """Executes a search using the Linkup API.
 
         :param query: The query to search for.
         :param depth: Search depth (default is "standard").
         :param output_type: Desired result type (default is "searchResults").
+        :param structured_output_schema: JSON schema (as a string) describing
+            the desired output. Required when ``output_type`` is
+            ``"structured"``; the Linkup API rejects structured searches
+            without it.
         :return: ``{"success": True, "results": [...]}`` for ``searchResults``,
             ``{"success": True, "answer": ..., "sources": [...]}`` for
-            ``sourcedAnswer``, or ``{"success": False, "error": ...}``.
+            ``sourcedAnswer``, ``{"success": True, "data": ...}`` for
+            ``structured``, or ``{"success": False, "error": ...}``.
         """
+        if output_type == "structured" and not structured_output_schema:
+            return {
+                "success": False,
+                "error": (
+                    "structured_output_schema is required when "
+                    "output_type='structured'"
+                ),
+            }
         try:
             response = self._client.search(
-                query=query, depth=depth, output_type=output_type
+                query=query,
+                depth=depth,
+                output_type=output_type,
+                structured_output_schema=structured_output_schema,
             )
+            if output_type == "structured":
+                data = getattr(response, "data", response)
+                if hasattr(data, "model_dump"):
+                    data = data.model_dump()
+                return {"success": True, "data": data}
             if output_type == "sourcedAnswer":
                 return {
                     "success": True,
