@@ -31,7 +31,7 @@ spreadsheets = [
     # before calamine opens them. Raise both floors once a release bundles >=0.38.
     "python-calamine==0.8.3; python_version < '3.11'",
     "python-calamine>=0.9.0,<1; python_version >= '3.11'",
-    "charset-normalizer>=3.4",
+    "charset-normalizer>=3.5.3",
 ]
 
 [tool.uv]
