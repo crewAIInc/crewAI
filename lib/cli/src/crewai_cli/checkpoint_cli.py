@@ -204,6 +204,10 @@ def _parse_checkpoint_json(raw: str, source: str) -> dict[str, Any]:
         "parent_id": parent_id,
         "inputs": inputs,
         "conversation": _conversation_kind(entities, nodes),
+        "turn_finished": any(
+            (node.get("event") or {}).get("type") == "conversation_turn_completed"
+            for node in nodes.values()
+        ),
     }
 
 
@@ -521,21 +525,19 @@ def resume_checkpoint(location: str, checkpoint_id: str | None) -> None:
             click.echo(f"No checkpoints found in {location}")
         return
 
-    restore_path: str = meta.get("path") or meta.get("source", "")
-    if meta.get("db"):
-        restore_path = f"{meta['db']}#{meta['name']}"
+    restore_path = _restore_path(meta)
 
     click.echo(f"Resuming from: {meta.get('name', restore_path)}")
     _print_info(meta)
     click.echo()
 
+    if meta.get("conversation") is not None:
+        resume_conversation(location, meta)
+        return
+
     from crewai.state.checkpoint_config import CheckpointConfig
 
     config: CheckpointConfig = CheckpointConfig(restore_from=restore_path)
-    conversation = meta.get("conversation")
-    if conversation is not None:
-        continue_conversation(conversation, config)
-        return
 
     entity_type: str = _entity_type_from_meta(meta)
     inputs: dict[str, Any] | None = meta.get("inputs") or None
@@ -577,6 +579,54 @@ async def resume_agent_kickoff(agent: Any) -> None:
     # these; kickoff() only requires some.
     result = await agent.akickoff(messages="Resume execution.")
     click.echo(f"\nResult: {getattr(result, 'raw', result)}")
+
+
+def _restore_path(meta: dict[str, Any]) -> str:
+    if meta.get("db"):
+        return f"{meta['db']}#{meta['name']}"
+    return str(meta.get("path") or meta.get("source", ""))
+
+
+def _last_finished_turn(location: str, meta: dict[str, Any]) -> dict[str, Any] | None:
+    """Return ``meta`` if its turn finished, else its nearest ancestor that
+    finished one, else None."""
+    while not meta.get("turn_finished"):
+        parent_id = meta.get("parent_id")
+        if not parent_id or not (os.path.isdir(location) or _is_sqlite(location)):
+            return None
+        parent = _resolve_checkpoint(location, parent_id)
+        if parent is None:
+            return None
+        meta = parent
+    return meta
+
+
+def resume_conversation(
+    location: str, meta: dict[str, Any], *, fork: bool = False
+) -> None:
+    """Continue the conversation a checkpoint in ``location`` was taken in.
+
+    A turn that did not finish, because its process was stopped mid-message,
+    cannot be continued, so it is dropped and the conversation continues
+    from the last turn that finished.
+    """
+    from crewai.state.checkpoint_config import CheckpointConfig
+
+    finished = _last_finished_turn(location, meta)
+    if finished is None:
+        click.echo(
+            "Nothing to resume: the conversation stopped before its first turn "
+            "finished."
+        )
+        return
+    if finished is not meta:
+        click.echo(
+            "This checkpoint was written during a turn that did not finish, so "
+            "that turn is dropped. Continuing from the last finished turn: "
+            f"{finished.get('name')}\n"
+        )
+    config = CheckpointConfig(restore_from=_restore_path(finished))
+    continue_conversation(finished["conversation"], config, fork=fork)
 
 
 def continue_conversation(

@@ -491,11 +491,15 @@ class TestDiscoverabilityMessage:
 
 
 class _StubLLM(BaseLLM):
-    """Answers each call with a numbered reply and records what it was sent."""
+    """Answers each call with a numbered reply and records what it was sent.
 
-    def __init__(self, reply: str = "reply") -> None:
+    Call number ``stop_at`` raises KeyboardInterrupt, as Ctrl+C mid-message.
+    """
+
+    def __init__(self, reply: str = "reply", stop_at: int | None = None) -> None:
         super().__init__(model="stub")
         self.reply = reply
+        self.stop_at = stop_at
         self.calls: list[Any] = []
 
     def call(self, messages: Any, *args: Any, **kwargs: Any) -> str:
@@ -505,6 +509,8 @@ class _StubLLM(BaseLLM):
             from_task=kwargs.get("from_task"),
         )
         self.calls.append(messages)
+        if len(self.calls) == self.stop_at:
+            raise KeyboardInterrupt
         return f"Final Answer: {self.reply}#{len(self.calls)}"
 
     def supports_function_calling(self) -> bool:
@@ -602,7 +608,7 @@ def restored_agents_use(monkeypatch: pytest.MonkeyPatch) -> Any:
     return use
 
 
-def _conversational_agent(location: Path) -> Any:
+def _conversational_agent(location: Path, llm: BaseLLM | None = None) -> Any:
     from crewai import Agent
     from crewai.state.checkpoint_config import CheckpointConfig
 
@@ -610,7 +616,7 @@ def _conversational_agent(location: Path) -> Any:
         role="helper",
         goal="help",
         backstory="b",
-        llm=_StubLLM(),
+        llm=llm or _StubLLM(),
         conversational=True,
         checkpoint=CheckpointConfig(location=str(location)),
     )
@@ -701,6 +707,42 @@ class TestResumeConversation:
         assert [_conversation(data) for data in new_turns] == [
             ["hi", "reply#1", "more", "resumed#1"]
         ]
+
+    def test_turn_stopped_mid_message_resumes_from_the_last_finished_turn(
+        self, tmp_path: Path, restored_agents_use: Any
+    ) -> None:
+        location = tmp_path / "cp"
+        agent = _conversational_agent(location, _StubLLM(stop_at=2))
+        agent.handle_turn("hi")
+        with pytest.raises(KeyboardInterrupt):
+            agent.handle_turn("write an essay")
+        stopped = _written(location)[-1][0]
+        before = {path for path, _ in _written(location)}
+        restored_agents_use(_StubLLM(reply="restored"))
+
+        result = _resume(location, _checkpoint_id(stopped), "other\nexit\n")
+
+        assert result.exit_code == 0, result.output
+        assert "turn that did not finish" in result.output
+        new_turns = [data for path, data in _turns(location) if path not in before]
+        assert [_conversation(data) for data in new_turns] == [
+            ["hi", "reply#1", "other", "restored#1"]
+        ]
+
+    def test_conversation_stopped_in_its_first_turn_has_nothing_to_resume(
+        self, tmp_path: Path
+    ) -> None:
+        location = tmp_path / "cp"
+        agent = _conversational_agent(location, _StubLLM(stop_at=1))
+        with pytest.raises(KeyboardInterrupt):
+            agent.handle_turn("hi")
+        before = [path for path, _ in _written(location)]
+
+        result = _resume(location, None, "")
+
+        assert before
+        assert "Nothing to resume" in result.output
+        assert [path for path, _ in _written(location)] == before
 
     def test_tui_fork_continues_the_conversation_on_the_fork_branch(
         self,

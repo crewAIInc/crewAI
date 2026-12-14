@@ -28,8 +28,8 @@ from crewai_cli.checkpoint_cli import (
     _list_json,
     _list_sqlite,
     _record_checkpoint_usage,
-    continue_conversation,
     resume_agent_kickoff,
+    resume_conversation,
 )
 
 
@@ -804,7 +804,7 @@ async def _run_checkpoint_tui_async(location: str) -> None:
         click.echo(f"\n{verb} conversation from: {selected}\n")
         # The chat loop runs turns synchronously, so off this event loop.
         await asyncio.to_thread(
-            continue_conversation, conversation, config, fork=action == "fork"
+            resume_conversation, location, entry, fork=action == "fork"
         )
         return
 
