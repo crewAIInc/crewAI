@@ -532,7 +532,7 @@ result = crew.kickoff()
 ### مزودات التخزين
 
 <ParamField path="JsonProvider" type="provider">
-  ملف واحد لكل نقطة حفظ بصيغة `<timestamp>_<uuid>.json` داخل `location`. يُكتب بشكل ذري.
+  ملف واحد لكل نقطة حفظ بصيغة `<YYYYMMDDTHHMMSS>_<8-hex-uuid>_p-<parent-id-or-none>.json` داخل `<location>/<branch>/` (الفرع الافتراضي هو `main`). يُكتب بشكل ذري.
 </ParamField>
 
 <ParamField path="SqliteProvider" type="provider">

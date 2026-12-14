@@ -532,7 +532,7 @@ Aceito por `Crew`, `Flow` e `Agent`.
 ### Provedores de armazenamento
 
 <ParamField path="JsonProvider" type="provider">
-  Um arquivo por checkpoint, nomeado `<timestamp>_<uuid>.json` dentro de `location`. Gravado de forma atômica.
+  Um arquivo por checkpoint, nomeado `<YYYYMMDDTHHMMSS>_<8-hex-uuid>_p-<parent-id-or-none>.json` dentro de `<location>/<branch>/` (a branch padrão é `main`). Gravado de forma atômica.
 </ParamField>
 
 <ParamField path="SqliteProvider" type="provider">
