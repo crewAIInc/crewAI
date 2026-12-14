@@ -88,3 +88,11 @@ crew = Crew(
 result = crew.kickoff()
 print("results", result)
 ```
+
+## 규칙 및 동작
+
+- **첫 번째 작업이 될 수 없습니다.** 첫 번째 작업이 `ConditionalTask`인 crew는 `The first task cannot be a ConditionalTask.` 오류와 함께 거부됩니다.
+- **비동기일 수 없습니다.** `async_execution`이 `True`로 설정된 `ConditionalTask`는 거부됩니다.
+- **모든 작업이 조건부 작업일 수는 없습니다.** 모든 작업이 `ConditionalTask`인 crew는 거부됩니다.
+- **조건이 필요합니다.** `condition`이 설정되지 않은 경우, 작업을 확인할 때 `ValueError`가 발생합니다.
+- **건너뛴 작업의 출력은 비어 있습니다.** 조건이 `False`를 반환하면 작업을 건너뛰며, 해당 `TaskOutput`의 `raw` 문자열은 비어 있습니다.

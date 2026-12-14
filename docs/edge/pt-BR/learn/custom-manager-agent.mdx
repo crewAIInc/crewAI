@@ -16,6 +16,8 @@ Esse recurso possibilita a personalização do papel gerencial para se adequar m
 
 O atributo `manager_agent` permite que você defina um agente personalizado para gerenciar a crew. Este agente supervisionará todo o processo, garantindo que as tarefas sejam concluídas de forma eficiente e com o mais alto padrão de qualidade.
 
+Com o processo hierarchical, não inclua o agente gerente na lista `agents` da crew; a validação gera um erro se você incluir. O agente gerente só pode ter ferramentas de delegação (`BaseAgentTool`). Se ele tiver qualquer outra ferramenta, o CrewAI limpa suas ferramentas e gera uma exceção ("Manager agent should not have tools").
+
 ### Exemplo
 
 ```python Code

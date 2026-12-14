@@ -40,7 +40,7 @@ Veja como implementar seu adaptador customizado:
     ```
 
 2. **Implementar `__init__`**:
-    O construtor deve chamar o construtor da classe pai `super().__init__(**kwargs)` e executar qualquer inicialização específica do seu agente externo. Você pode usar o dicionário opcional `agent_config` passado durante a inicialização do `Agent` do CrewAI para configurar seu adaptador e o agente subjacente.
+    O construtor deve chamar o construtor da classe pai `super().__init__(**kwargs)` e executar qualquer inicialização específica do seu agente externo. Você pode usar o dicionário opcional `agent_config` passado durante a inicialização do `Agent` do CrewAI para configurar seu adaptador e o agente subjacente. `BaseAgentAdapter.__init__` aceita `agent_config` e o armazena no atributo privado `_agent_config`.
 
     ```python
     def __init__(self, agent_config: Optional[Dict[str, Any]] = None, **kwargs: Any):
@@ -101,7 +101,7 @@ Veja como implementar seu adaptador de ferramentas personalizado:
     ```
 
 2. **Implementar `configure_tools`**:
-    Este é o método abstrato principal que você deve implementar. Ele recebe uma lista de instâncias de `BaseTool` fornecidas ao agente. Sua tarefa é iterar por essa lista, adaptar cada `BaseTool` para o formato esperado pelo seu framework externo e armazenar as ferramentas convertidas na lista `self.converted_tools` (inicializada no construtor da classe base).
+    Este é o método abstrato principal que você deve implementar. Ele recebe uma lista de instâncias de `BaseTool` fornecidas ao agente. Sua tarefa é iterar por essa lista, adaptar cada `BaseTool` para o formato esperado pelo seu framework externo e armazenar as ferramentas convertidas na lista `self.converted_tools` (inicializada no construtor da classe base). O construtor também armazena em `self.original_tools` a lista opcional de ferramentas que você passar, ou uma lista vazia caso você não passe nenhuma.
 
     ```python
     def configure_tools(self, tools: List[BaseTool]) -> None:
@@ -193,9 +193,9 @@ Ao criar um `BaseToolAdapter`, você desacopla a lógica de conversão de ferram
 O `BaseConverterAdapter` desempenha um papel crucial quando uma `Task` do CrewAI exige que um agente retorne sua saída final em um formato estruturado específico, como JSON ou um modelo Pydantic. Ele faz a ponte entre os requisitos de saída estruturada do CrewAI e as capacidades do seu agente externo.
 
 Suas responsabilidades principais são:
-1. **Configurar o Agente para Saída Estruturada:** Com base nos requisitos da `Task` (`output_json` ou `output_pydantic`), ele instrui o `BaseAgentAdapter` associado (e indiretamente, o agente externo) sobre qual formato é esperado.
+1. **Configurar o Agente para Saída Estruturada:** Com base nos requisitos da `Task` (`output_json` ou `output_pydantic`), ele instrui o `BaseAgentAdapter` associado (e indiretamente, o agente externo) sobre qual formato é esperado. O método auxiliar `_configure_format_from_task` da classe base retorna uma tupla `(format, schema)`: `"json"` quando `output_json` está definido, `"pydantic"` quando `output_pydantic` está definido e `(None, None)` quando nenhum dos dois está definido.
 2. **Apriorar o Prompt do Sistema:** Ele modifica o prompt do sistema do agente para incluir instruções claras sobre *como* gerar a saída na estrutura exigida.
-3. **Pós-processamento do Resultado:** Pega a saída bruta do agente e tenta fazer parsing, validar e formatar conforme a estrutura requerida, retornando por fim uma representação em string (por exemplo, uma string JSON).
+3. **Pós-processamento do Resultado:** Pega a saída bruta do agente e tenta fazer parsing, validar e formatar conforme a estrutura requerida, retornando por fim uma representação em string (por exemplo, uma string JSON). Na classe base, `post_process_result` retorna o resultado inalterado quando nenhum formato de saída está configurado. Caso contrário, retorna o primeiro JSON válido que encontrar no texto (o texto inteiro, um bloco de código markdown ou uma correspondência de chaves embutida, nessa ordem) e retorna o resultado original se nenhum for válido.
 
 Veja como implementar seu adaptador de conversão customizado:
 
@@ -320,6 +320,14 @@ Implementando esses métodos, seu `MyCustomConverterAdapter` assegurará que as 
 Fornecemos adapters prontos para uso para os seguintes frameworks:
 1. LangGraph
 2. Agentes OpenAI
+
+`LangGraphAgentAdapter` fornece `get_delegation_tools`, que constrói ferramentas de delegação a partir dos outros agentes que você passar, usando `AgentTools`.
+
+`OpenAIAgentAdapter` aceita estas opções:
+
+- **`model`**: Se você não o passar, o adaptador usa `gpt-6-luna`.
+- **`agent_config`**: O adaptador passa este dicionário ao construtor `Agent` da OpenAI como argumentos nomeados extras.
+- **`verbose`**: Quando `True`, o adaptador chama `enable_verbose_stdout_logging()` ao executar uma tarefa.
 
 ## Iniciando uma crew com agentes adaptados:
 
