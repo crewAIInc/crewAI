@@ -38,7 +38,7 @@ class MySQLLoader(BaseLoader):
         # urlparse leaves percent-escapes in place; credentials with
         # special characters must be encoded in a URI, so decode them
         # before handing them to the driver or auth always fails.
-        connection_params = {
+        connection_params: dict[str, Any] = {
             "host": parsed.hostname or "localhost",
             "port": parsed.port or 3306,
             "user": unquote(parsed.username) if parsed.username else None,
