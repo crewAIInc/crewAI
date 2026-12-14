@@ -5,11 +5,15 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
+from typing import Any
 
 import pytest
 
 from crewai import Agent, Task
+from crewai.agents.agent_executor import AgentExecutor
 from crewai.lite_agent_output import LiteAgentOutput
+from crewai.llms.base_llm import BaseLLM
+from crewai.tools import BaseTool
 
 
 def test_timeout_is_raised_at_the_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -80,3 +84,75 @@ async def test_agent_kickoff_async_enforces_max_execution_time(
     elapsed = time.monotonic() - started
 
     assert elapsed < 1.5
+
+
+def test_agent_kickoff_stops_further_calls_after_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After TimeoutError, the worker thread must not start more LLM or tool calls."""
+    release = threading.Event()
+    invoke_done = threading.Event()
+    tool_calls = 0
+
+    class _SlowTool(BaseTool):
+        name: str = "slow_tool"
+        description: str = "A tool that should not run after timeout."
+
+        def _run(self, **kwargs: Any) -> str:
+            nonlocal tool_calls
+            tool_calls += 1
+            return "tool output"
+
+    class _DelayedActionLLM(BaseLLM):
+        def __init__(self) -> None:
+            super().__init__(model="delayed")
+            object.__setattr__(self, "calls", 0)
+
+        def call(self, messages: Any, **kwargs: Any) -> str:
+            self.calls += 1
+            release.wait(2)
+            return "Thought: need tool\nAction: slow_tool\nAction Input: {}"
+
+        async def acall(self, messages: Any, **kwargs: Any) -> str:
+            return self.call(messages, **kwargs)
+
+        def supports_function_calling(self) -> bool:
+            return False
+
+        def supports_stop_words(self) -> bool:
+            return False
+
+        def get_context_window_size(self) -> int:
+            return 8192
+
+    orig_invoke = AgentExecutor.invoke
+
+    def tracked_invoke(
+        self: AgentExecutor, inputs: dict[str, Any]
+    ) -> dict[str, Any]:
+        try:
+            result = orig_invoke(self, inputs)
+            assert isinstance(result, dict)
+            return result
+        finally:
+            invoke_done.set()
+
+    monkeypatch.setattr(AgentExecutor, "invoke", tracked_invoke)
+
+    llm = _DelayedActionLLM()
+    agent = Agent(
+        role="Researcher",
+        goal="Test",
+        backstory="Test",
+        llm=llm,
+        tools=[_SlowTool()],
+        max_execution_time=1,
+    )
+
+    with pytest.raises(TimeoutError, match="execution timed out after 1 seconds"):
+        agent.kickoff("hello")
+
+    release.set()
+    assert invoke_done.wait(timeout=2.0)
+    assert llm.calls == 1
+    assert tool_calls == 0

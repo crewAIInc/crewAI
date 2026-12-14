@@ -2023,6 +2023,11 @@ class Agent(BaseAgent):
 
         Note:
             For explicit async usage outside of Flow, use kickoff_async() directly.
+            If ``max_execution_time`` is set, synchronous execution bounds the
+            caller's wait: once the deadline expires, ``request_stop()`` prevents
+            new LLM or tool calls from starting and ``TimeoutError`` is raised to
+            the caller immediately, though any already in-flight blocking worker
+            call cannot be preempted in Python and finishes in the background.
         """
         restored = apply_checkpoint(self, from_checkpoint)
         if restored is not None:
@@ -2366,7 +2371,12 @@ class Agent(BaseAgent):
         usage_baseline: UsageMetrics | None,
         timeout: int,
     ) -> LiteAgentOutput:
-        """Execute the agent synchronously with a timeout."""
+        """Execute the agent synchronously while bounding the caller's wait.
+
+        Signals ``executor.request_stop()`` on timeout so no further LLM or
+        tool calls are started, and raises ``TimeoutError`` without waiting for
+        an already in-flight blocking worker call to return.
+        """
         ctx = contextvars.copy_context()
         pool = concurrent.futures.ThreadPoolExecutor()
         try:
@@ -2381,15 +2391,18 @@ class Agent(BaseAgent):
             try:
                 return future.result(timeout=timeout)
             except concurrent.futures.TimeoutError as e:
+                executor.request_stop()
                 future.cancel()
                 raise TimeoutError(
                     f"Agent '{self.role}' execution timed out after {timeout} seconds. "
                     "Consider increasing max_execution_time or optimizing the agent."
                 ) from e
             except _passthrough_exceptions:
+                executor.request_stop()
                 future.cancel()
                 raise
             except Exception as e:
+                executor.request_stop()
                 future.cancel()
                 raise RuntimeError(f"Agent execution failed: {e!s}") from e
         finally:
@@ -2575,6 +2588,7 @@ class Agent(BaseAgent):
                             timeout=self.max_execution_time,
                         )
                     except asyncio.TimeoutError as e:
+                        executor.request_stop()
                         raise TimeoutError(
                             f"Agent '{self.role}' execution timed out after {self.max_execution_time} seconds. "
                             "Consider increasing max_execution_time or optimizing the agent."

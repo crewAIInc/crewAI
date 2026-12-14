@@ -254,6 +254,12 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
     _tool_call_counts: dict[int, int] = PrivateAttr(default_factory=dict)
     _execution_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
     _finalize_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
+    _stop_requested: threading.Event = PrivateAttr(default_factory=threading.Event)
+
+    def request_stop(self) -> None:
+        """Signal the executor to stop before starting further LLM or tool calls."""
+        self._stop_requested.set()
+
     _finalize_called: bool = PrivateAttr(default=False)
     _is_executing: bool = PrivateAttr(default=False)
     _has_been_invoked: bool = PrivateAttr(default=False)
@@ -1622,7 +1628,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         # "initialized" label is emitted by both initialize_reasoning and
         # increment_and_continue in the same listener pass. Skip the extra LLM
         # round-trip once we've already produced a forced final answer.
-        if self.state.is_finished:
+        if self.state.is_finished or self._stop_requested.is_set():
             return "agent_finished"
 
         formatted_answer = handle_max_iterations_exceeded(
@@ -1645,7 +1651,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
         Returns routing decision based on parsing result.
         """
-        if self.state.is_finished:
+        if self.state.is_finished or self._stop_requested.is_set():
             return "parsed"
 
         try:
@@ -1740,7 +1746,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
         Returns routing decision based on whether tool calls or final answer.
         """
-        if self.state.is_finished:
+        if self.state.is_finished or self._stop_requested.is_set():
             return "native_finished"
 
         try:
@@ -1863,7 +1869,8 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             not produce one.
         """
         if (
-            self.response_model is None
+            self._stop_requested.is_set()
+            or self.response_model is None
             or not self.original_tools
             or _fit_response_model(self.response_model, answer) is not None
         ):
@@ -1911,6 +1918,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         When todos are active and the LLM produces a final answer, we treat it
         as completing the current todo rather than finishing the entire task.
         """
+        if self._stop_requested.is_set():
+            return "agent_finished"
+
         if isinstance(self.state.current_answer, AgentAction):
             return "execute_tool"
 
@@ -1919,6 +1929,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
     @router("execute_tool")
     def execute_tool_action(self) -> Literal["tool_completed", "tool_result_is_final"]:
         """Execute the tool action and handle the result."""
+        if self._stop_requested.is_set():
+            self.state.is_finished = True
+            return "tool_result_is_final"
 
         action = cast(AgentAction, self.state.current_answer)
 
@@ -2019,6 +2032,10 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             "native_tool_completed" normally, or "tool_result_is_final" if
             a tool with result_as_answer=True was executed.
         """
+        if self._stop_requested.is_set():
+            self.state.is_finished = True
+            return "tool_result_is_final"
+
         if not self.state.pending_tool_calls:
             return "native_tool_completed"
 
@@ -2112,6 +2129,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             # Execute sequentially so result_as_answer tools can short-circuit
             # immediately without running remaining calls.
             for tool_call in runnable_tool_calls:
+                if self._stop_requested.is_set():
+                    self.state.is_finished = True
+                    return "tool_result_is_final"
                 execution_result = self._execute_single_native_tool_call(tool_call)
                 call_id = cast(str, execution_result["call_id"])
                 func_name = cast(str, execution_result["func_name"])
@@ -2677,6 +2697,10 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                 return "completed"
             self._finalize_called = True
 
+        if self._stop_requested.is_set():
+            self.state.is_finished = True
+            return "skipped"
+
         if self.agent.verbose:
             PRINTER.print(
                 content=f"[Finalize] todos_count={len(self.state.todos.items)}, todos_with_results={sum(1 for t in self.state.todos.items if t.result)}",
@@ -3194,7 +3218,11 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             )
 
             with _llm_stop_words_applied(self.llm, self):
+                self._stop_requested.clear()
                 self.kickoff()
+
+                if self._stop_requested.is_set():
+                    return {"output": ""}
 
                 formatted_answer = self.state.current_answer
 
@@ -3285,7 +3313,11 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             )
 
             with _llm_stop_words_applied(self.llm, self):
+                self._stop_requested.clear()
                 await self.kickoff_async()
+
+                if self._stop_requested.is_set():
+                    return {"output": ""}
 
                 formatted_answer = self.state.current_answer
 
