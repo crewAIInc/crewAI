@@ -1143,6 +1143,7 @@ class OpenAICompletion(BaseLLM):
             params["include"] = include_items
 
         params.update(self.additional_params)
+        params.pop("seed", None)
 
         if self.temperature is not None:
             params["temperature"] = self.temperature

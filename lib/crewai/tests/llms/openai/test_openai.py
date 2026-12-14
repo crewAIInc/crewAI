@@ -1699,6 +1699,17 @@ def test_openai_responses_api_params_do_not_include_seed():
     assert set(params) <= allowed
 
 
+def test_openai_responses_api_params_drop_seed_from_additional_params():
+    """seed passed via additional_params must not reach the Responses API."""
+    llm = OpenAICompletion(
+        model="gpt-4o-mini", api="responses", additional_params={"seed": 42}
+    )
+
+    params = llm._prepare_responses_params([{"role": "user", "content": "hi"}])
+
+    assert "seed" not in params
+
+
 def test_openai_chat_completions_params_include_seed():
     """Chat Completions supports seed and must keep sending it."""
     llm = OpenAICompletion(model="gpt-4o-mini", seed=42)
