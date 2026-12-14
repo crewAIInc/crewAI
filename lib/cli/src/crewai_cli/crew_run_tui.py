@@ -515,7 +515,7 @@ def _an_evaluation_is_waiting() -> dict[str, str | None] | None:
         return None
     try:
         text = (_awaiting_dir() / value).read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
     said: Any = {}
     with contextlib.suppress(ValueError):
