@@ -29,6 +29,7 @@ import pytest
 
 from tests.memory.test_storage_backend_contract import (
     BASE_TIME,
+    CHROMA,
     LANCEDB,
     QDRANT_EDGE,
     VECTOR_DIM,
@@ -52,6 +53,15 @@ def _open_storage(
     """Open a backend of kind ``backend`` rooted at ``path``."""
     if backend == "lancedb":
         return LanceDBStorage(path=str(path), vector_dim=vector_dim)
+
+    if backend == "chroma":
+        import chromadb
+
+        from crewai.memory.storage.chroma_storage import ChromaStorage
+
+        return ChromaStorage(
+            client=chromadb.PersistentClient(path=str(path)), vector_dim=vector_dim
+        )
 
     from crewai.memory.storage.qdrant_edge_storage import QdrantEdgeStorage
 
@@ -103,7 +113,7 @@ def _search_scores(results: list[tuple[MemoryRecord, float]]) -> list[float]:
     return [score for _, score in results]
 
 
-@pytest.fixture(params=[LANCEDB, QDRANT_EDGE])
+@pytest.fixture(params=[LANCEDB, QDRANT_EDGE, CHROMA])
 def backend(request: pytest.FixtureRequest) -> str:
     return str(request.param)
 

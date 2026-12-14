@@ -49,7 +49,11 @@ def test_importing_crewai_does_not_load_chromadb():
 
 @pytest.mark.parametrize(
     "module",
-    ["crewai.rag.chromadb.config", "crewai.rag.chromadb.factory"],
+    [
+        "crewai.rag.chromadb.config",
+        "crewai.rag.chromadb.factory",
+        "crewai.memory.storage.chroma_storage",
+    ],
 )
 def test_chromadb_provider_modules_explain_the_missing_extra(module):
     result = _run(

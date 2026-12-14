@@ -32,13 +32,30 @@ QDRANT_EDGE = pytest.param(
         reason="qdrant-edge-py not installed",
     ),
 )
+CHROMA = pytest.param(
+    "chroma",
+    id="chroma",
+    marks=pytest.mark.skipif(
+        importlib.util.find_spec("chromadb") is None,
+        reason="chromadb not installed",
+    ),
+)
 
 
-@pytest.fixture(params=[LANCEDB, QDRANT_EDGE])
+@pytest.fixture(params=[LANCEDB, QDRANT_EDGE, CHROMA])
 def storage(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[StorageBackend]:
     """Yield an empty storage backend rooted in a temporary directory."""
     if request.param == "lancedb":
         yield LanceDBStorage(path=str(tmp_path / "lancedb"), vector_dim=VECTOR_DIM)
+        return
+
+    if request.param == "chroma":
+        import chromadb
+
+        from crewai.memory.storage.chroma_storage import ChromaStorage
+
+        client = chromadb.PersistentClient(path=str(tmp_path / "chroma"))
+        yield ChromaStorage(client=client, vector_dim=VECTOR_DIM)
         return
 
     from crewai.memory.storage.qdrant_edge_storage import QdrantEdgeStorage
