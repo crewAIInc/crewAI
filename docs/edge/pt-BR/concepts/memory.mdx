@@ -873,6 +873,6 @@ Toda a configuração é passada como argumentos nomeados para `Memory(...)`. Ca
 | `batch_dedup_threshold` | `0.98` | Similaridade de cosseno para descartar quase-duplicatas dentro de um batch `remember_many()`. |
 | `confidence_threshold_high` | `0.8` | Confiança de recall acima da qual resultados são retornados diretamente. |
 | `confidence_threshold_low` | `0.5` | Confiança de recall abaixo da qual exploração mais profunda é ativada. |
-| `complex_query_threshold` | `0.7` | Para consultas complexas, explorar mais profundamente abaixo desta confiança. |
+| `complex_query_threshold` | `0.7` | Para consultas complexas, explorar mais profundamente abaixo desta confiança. Aplica-se somente quando a análise LLM foi executada; consultas que a pulam são tratadas como simples. |
 | `exploration_budget` | `1` | Número de rodadas de exploração por LLM durante recall profundo. |
 | `query_analysis_threshold` | `200` | Consultas menores que isso (em caracteres) pulam análise LLM durante recall profundo. |

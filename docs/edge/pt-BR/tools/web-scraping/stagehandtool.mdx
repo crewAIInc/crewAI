@@ -37,7 +37,7 @@ Antes de utilizar esta ferramenta, certifique-se de que você possui:
 Instale a dependência necessária:
 
 ```bash
-pip install stagehand-py
+uv add stagehand
 ```
 
 ## Uso
@@ -136,7 +136,7 @@ finally:
 
 ## Tipos de Comando
 
-A StagehandTool suporta três tipos diferentes de comando para tarefas específicas de automação web:
+A StagehandTool suporta quatro tipos diferentes de comando (`act`, `navigate`, `extract` e `observe`) para tarefas específicas de automação web:
 
 ### 1. Comando Act
 
@@ -173,8 +173,7 @@ result = stagehand_tool.run(
 result = stagehand_tool.run(
     instruction="Extract the main article title and content", 
     url="https://example.com/blog/article",
-    command_type="extract",
-    selector=".article-container"  # Optional CSS selector
+    command_type="extract"
 )
 ```
 
@@ -194,8 +193,7 @@ result = stagehand_tool.run(
 result = stagehand_tool.run(
     instruction="Identify all the input fields in the registration form", 
     url="https://example.com/register",
-    command_type="observe",
-    selector="#registration-form"
+    command_type="observe"
 )
 ```
 
@@ -210,7 +208,6 @@ stagehand_tool = StagehandTool(
     model_api_key="your-llm-api-key",
     model_name=AvailableModel.CLAUDE_3_7_SONNET_LATEST,
     dom_settle_timeout_ms=5000,  # Wait longer for DOM to settle
-    headless=True,  # Run browser in headless mode
     self_heal=True,  # Attempt to recover from errors
     wait_for_captcha_solves=True,  # Wait for CAPTCHA solving
     verbose=1,  # Control logging verbosity (0-3)

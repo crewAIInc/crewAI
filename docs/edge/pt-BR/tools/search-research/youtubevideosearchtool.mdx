@@ -15,8 +15,8 @@ mode: "wide"
 
 Esta ferramenta faz parte do pacote `crewai_tools` e foi projetada para realizar buscas semânticas dentro do conteúdo de vídeos do Youtube, utilizando técnicas de Geração Auxiliada por Recuperação (RAG).
 É uma das diversas ferramentas de "Pesquisa" do pacote que aproveitam RAG para diferentes fontes.
-O YoutubeVideoSearchTool permite flexibilidade nas buscas: usuários podem pesquisar em qualquer conteúdo de vídeo do Youtube sem especificar uma URL,
-ou podem direcionar sua busca para um vídeo específico fornecendo sua URL.
+O YoutubeVideoSearchTool permite flexibilidade nas buscas: usuários podem fornecer a URL do vídeo ao criar a ferramenta,
+ou informá-la a cada busca.
 
 ## Instalação
 
@@ -84,7 +84,6 @@ O `YoutubeVideoSearchTool` aceita os seguintes parâmetros:
 
 - **youtube_video_url**: Opcional. A URL do vídeo do YouTube para pesquisa. Se fornecida durante a inicialização, o agente não precisará especificar ao utilizar a ferramenta.
 - **config**: Opcional. Configuração para o sistema RAG subjacente, incluindo definições de LLM e embedder.
-- **summarize**: Opcional. Indica se o conteúdo recuperado deve ser resumido. O padrão é `False`.
 
 Ao usar a ferramenta com um agente, é necessário fornecer:
 

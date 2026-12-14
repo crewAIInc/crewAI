@@ -37,7 +37,7 @@ StagehandTool은 Stagehand Python SDK를 감싸 CrewAI 에이전트에게 세 �
 필수 종속성을 설치하세요:
 
 ```bash
-pip install stagehand-py
+uv add stagehand
 ```
 
 ## 사용법
@@ -136,7 +136,7 @@ finally:
 
 ## 명령 유형
 
-StagehandTool은 특정 웹 자동화 작업을 위한 세 가지 명령 유형을 지원합니다.
+StagehandTool은 특정 웹 자동화 작업을 위한 네 가지 명령 유형(`act`, `navigate`, `extract`, `observe`)을 지원합니다.
 
 ### 1. Act 명령어
 
@@ -173,8 +173,7 @@ result = stagehand_tool.run(
 result = stagehand_tool.run(
     instruction="Extract the main article title and content", 
     url="https://example.com/blog/article",
-    command_type="extract",
-    selector=".article-container"  # 선택적 CSS 선택자
+    command_type="extract"
 )
 ```
 
@@ -194,8 +193,7 @@ result = stagehand_tool.run(
 result = stagehand_tool.run(
     instruction="Identify all the input fields in the registration form", 
     url="https://example.com/register",
-    command_type="observe",
-    selector="#registration-form"
+    command_type="observe"
 )
 ```
 
@@ -210,7 +208,6 @@ stagehand_tool = StagehandTool(
     model_api_key="your-llm-api-key",
     model_name=AvailableModel.CLAUDE_3_7_SONNET_LATEST,
     dom_settle_timeout_ms=5000,  # DOM이 안정될 때까지 더 오래 대기
-    headless=True,  # 브라우저를 헤드리스 모드로 실행
     self_heal=True,  # 오류에서 복구를 시도
     wait_for_captcha_solves=True,  # CAPTCHA 해결을 기다림
     verbose=1,  # 로깅 상세 수준 제어 (0-3)
