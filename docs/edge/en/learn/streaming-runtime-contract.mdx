@@ -22,7 +22,7 @@ frame.id           # unique frame id
 frame.seq          # execution-local order, when available
 frame.type         # source event type, such as "flow_started"
 frame.channel      # "llm", "flow", "tools", "messages", "lifecycle", or "custom"
-frame.namespace    # source/runtime namespace
+frame.namespace    # channel name, then flow_name, method_name, session_id, call_id, tool_name, agent_role, task_name when set
 frame.timestamp    # event timestamp
 frame.parent_id    # parent event id, when available
 frame.previous_id  # previous event id, when available
@@ -39,8 +39,8 @@ The `channel` field is the fastest way to route frames in consumers:
 | `flow` | Flow lifecycle, method execution, routing, and pause/resume events |
 | `tools` | Tool usage events |
 | `messages` | Conversation transcript events |
-| `lifecycle` | Runtime lifecycle events that are not specific to another channel |
-| `custom` | Events that do not map to a built-in channel |
+| `lifecycle` | Events that are not specific to another channel and whose type contains `error` or `failed` |
+| `custom` | All other events that do not map to a built-in channel |
 
 `frame.type` preserves the source event type, so consumers can handle specific events inside a channel.
 

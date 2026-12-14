@@ -88,3 +88,11 @@ crew = Crew(
 result = crew.kickoff()
 print("results", result)
 ```
+
+## Rules and behavior
+
+- **Not the first task.** A crew whose first task is a `ConditionalTask` is rejected with the error `The first task cannot be a ConditionalTask.`
+- **Not async.** A `ConditionalTask` with `async_execution` set to `True` is rejected.
+- **Not the only kind of task.** A crew whose tasks are all `ConditionalTask`s is rejected.
+- **A condition is required.** If no `condition` is set, checking the task raises a `ValueError`.
+- **Skipped tasks have empty output.** When the condition returns `False`, the task is skipped and its `TaskOutput` has an empty `raw` string.

@@ -56,8 +56,12 @@ A hook may do any of four things:
 
 ## Registering hooks
 
-Use `@on` for global hooks. It accepts `agents=` / `tools=` filters to scope a
-hook to specific agent roles or tool names:
+Use `@on` for global hooks. A method whose first parameter is `self` (with at
+least two parameters) is not registered globally by `@on`. It accepts
+`agents=` / `tools=` filters to scope a hook to specific agent roles or tool
+names. Names in `tools=` are passed through `sanitize_tool_name` before
+matching. The hook still runs when the context has no tool name or no agent
+role:
 
 ```python
 from crewai.hooks import on, InterceptionPoint
@@ -210,7 +214,9 @@ aborts — the reason and source. The no-op fast path emits nothing.
 
 ## Managing hooks in tests
 
-Global hooks persist for the lifetime of the process. Reset them between tests:
+Global hooks persist for the lifetime of the process. Reset them between tests.
+`clear_all_hooks()` clears only the global hooks at every point; it does not
+touch execution-scoped hooks:
 
 ```python
 import pytest

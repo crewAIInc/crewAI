@@ -53,6 +53,10 @@ agent = Agent(
   Whether to accept inline catalog definitions from clients in addition to named catalogs.
 </ParamField>
 
+<ParamField path="version" type="str" default="v0.8">
+  A2UI protocol version, `"v0.8"` or `"v0.9"`. Set `"v0.9"` to use the v0.9 extension URI and the v0.9 extractor and validator.
+</ParamField>
+
 ## Client Setup
 
 Add `A2UIClientExtension` to your `A2AClientConfig` to enable A2UI rendering:
@@ -317,6 +321,8 @@ try:
 except A2UIValidationError as exc:
     print(exc.errors)
 ```
+
+Pass `validate_catalog=True` to `validate_a2ui_message` to also validate `surfaceUpdate` component properties against the standard catalog. Components whose type is not in the catalog are skipped. `validate_catalog` is keyword-only and defaults to `False`.
 
 ## Best Practices
 

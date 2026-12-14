@@ -49,7 +49,8 @@ string to replace the result after it.
 When a call is blocked, the tool does not run and the agent receives
 `"Tool execution blocked by hook. Tool: <name>"` as the result — the run
 continues. `POST_TOOL_CALL` hooks still fire on blocked calls, so monitoring
-hooks see every attempt.
+hooks see every attempt. In the async tool-usage path, the context they receive
+has `tool_result` and `raw_tool_result` set to the blocked message.
 
 ## Tool Hook Context
 
@@ -75,7 +76,9 @@ dictionary; it is not affected by result replacement.
 
 The context also exposes `request_human_input(prompt, default_message)`, which
 pauses live console updates and collects input from the terminal — useful for
-approval gates.
+approval gates. `default_message` defaults to
+`"Press Enter to continue, or provide feedback:"`. It returns the stripped line
+you type, and prints `Processing your input...` when that line is not empty.
 
 ### Modifying Tool Inputs
 
@@ -250,7 +253,8 @@ from crewai.hooks import (
     unregister_hook,
 )
 
-# Unregister a specific hook
+# Unregister a specific hook. Returns True if it was removed, False if not found.
+# Also works with a function decorated with @on(..., tools=[...], agents=[...]).
 unregister_hook(InterceptionPoint.PRE_TOOL_CALL, my_hook)
 
 # Clear one point, or everything (e.g. between tests)
@@ -260,6 +264,12 @@ clear_all_hooks()
 # Inspect what's registered
 print(len(get_hooks(InterceptionPoint.PRE_TOOL_CALL)))
 ```
+
+`get_hooks` returns a copy of the global hooks for that point, so changing the
+returned list does not change the registry. It does not include
+execution-scoped hooks; `get_scoped_hooks` returns those.
+
+`clear_hooks` returns the number of global hooks it cleared for that point.
 
 The legacy management API (`register_before_tool_call_hook`,
 `unregister_before_tool_call_hook`, `clear_before_tool_call_hooks`,
