@@ -532,7 +532,7 @@ result = crew.kickoff()
 ### 스토리지 프로바이더
 
 <ParamField path="JsonProvider" type="provider">
-  체크포인트당 하나의 파일, `location` 내부에 `<timestamp>_<uuid>.json` 형식으로 명명. 원자적으로 기록됩니다.
+  체크포인트당 하나의 파일, `<location>/<branch>/` 내부에 `<YYYYMMDDTHHMMSS>_<8-hex-uuid>_p-<parent-id-or-none>.json` 형식으로 명명(브랜치의 기본값은 `main`). 원자적으로 기록됩니다.
 </ParamField>
 
 <ParamField path="SqliteProvider" type="provider">
