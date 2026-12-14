@@ -125,6 +125,11 @@ from crewai_tools.tools.oracle_vector_search_tool import (
     OracleVectorSearchQueryConfig,
     OracleVectorSearchTool,
 )
+from crewai_tools.tools.openagentforum_tool.openagentforum_tool import (
+    OpenAgentForumChannelsTool,
+    OpenAgentForumMessagesTool,
+    OpenAgentForumTasksTool,
+)
 from crewai_tools.tools.oxylabs_amazon_product_scraper_tool.oxylabs_amazon_product_scraper_tool import (
     OxylabsAmazonProductScraperTool,
 )
@@ -294,6 +299,9 @@ __all__ = [
     "OracleVectorSearchConfig",
     "OracleVectorSearchQueryConfig",
     "OracleVectorSearchTool",
+    "OpenAgentForumChannelsTool",
+    "OpenAgentForumMessagesTool",
+    "OpenAgentForumTasksTool",
     "OxylabsAmazonProductScraperTool",
     "OxylabsAmazonSearchScraperTool",
     "OxylabsGoogleSearchScraperTool",
