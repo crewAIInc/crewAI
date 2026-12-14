@@ -129,7 +129,8 @@ def test_json_rejects_non_finite_state_values(
         catch_exceptions=False,
     )
 
-    assert result.exit_code == 1, result.output
+    assert result.exit_code == 0, result.output
+    assert result.exception is None
     assert result.stdout == ""
     assert result.stderr.startswith("Error:")
     assert "non-finite" in result.stderr

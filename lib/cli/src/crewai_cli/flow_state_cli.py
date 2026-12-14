@@ -185,11 +185,13 @@ def _echo_flow_json(payload: dict[str, Any]) -> None:
     """Print a Flow state or diff as strict JSON."""
     try:
         output = json.dumps(payload, indent=2, allow_nan=False)
-    except ValueError as exc:
-        raise click.ClickException(
-            "Cannot write JSON because the saved Flow state contains a non-finite "
-            "number (NaN or infinity). Rerun without --json to inspect it."
-        ) from exc
+    except ValueError:
+        click.echo(
+            "Error: Cannot write JSON because the saved Flow state contains a "
+            "non-finite number (NaN or infinity). Rerun without --json to inspect it.",
+            err=True,
+        )
+        return
     click.echo(output)
 
 
