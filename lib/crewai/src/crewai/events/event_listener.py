@@ -101,6 +101,7 @@ from crewai.events.types.mcp_events import (
 from crewai.events.types.memory_events import (
     MemoryQueryCompletedEvent,
     MemoryRetrievalCompletedEvent,
+    MemoryRetrievalFailedEvent,
     MemorySaveCompletedEvent,
 )
 from crewai.events.types.observation_events import (
@@ -1014,6 +1015,16 @@ class EventListener(BaseEventListener):
             _: Any, event: MemoryRetrievalCompletedEvent
         ) -> None:
             self._telemetry.feature_usage_span("memory:retrieval")
+
+        @crewai_event_bus.on(MemoryRetrievalFailedEvent)
+        def on_memory_retrieval_failed(
+            _: Any, event: MemoryRetrievalFailedEvent
+        ) -> None:
+            self.formatter.handle_memory_retrieval_failed(
+                event.agent_role,
+                event.error,
+            )
+            self._telemetry.feature_usage_span("memory:retrieval_failed")
 
         # Replayed checkpoint events describe past operations, not new usage.
         @crewai_event_bus.on(CheckpointCompletedEvent)
