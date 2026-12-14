@@ -532,7 +532,7 @@ Accepted by `Crew`, `Flow`, and `Agent`.
 ### Storage providers
 
 <ParamField path="JsonProvider" type="provider">
-  One file per checkpoint, named `<timestamp>_<uuid>.json` inside `location`. Written atomically.
+  One file per checkpoint, named `<YYYYMMDDTHHMMSS>_<8-hex-uuid>_p-<parent-id-or-none>.json` inside `<location>/<branch>/` (branch defaults to `main`). Written atomically.
 </ParamField>
 
 <ParamField path="SqliteProvider" type="provider">

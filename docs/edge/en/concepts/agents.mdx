@@ -780,7 +780,7 @@ When an agent calls the same tool with the same arguments and gets the same resu
 
 ### How the Context Window Size Is Chosen
 
-Deferral and summarization are both measured against the context window CrewAI uses for the model: 85% of the window listed in its bundled LiteLLM model catalog. A model missing from the catalog falls back to a provider default. For OpenAI, Azure, Bedrock, OpenAI-compatible (such as OpenRouter), and LiteLLM-routed models that default is 8,192 tokens, so CrewAI uses 6,963 after the 85% ratio, and both features start far earlier than the model's real window warrants. A custom `BaseLLM` subclass that does not override `get_context_window_size()` uses 4,096. To see the size CrewAI uses, call `get_context_window_size()` on the LLM. The LLM is built as it would be for a run, so the provider's API key must be set:
+Deferral and summarization are both measured against the context window CrewAI uses for the model: 85% of the window listed in its bundled LiteLLM model catalog. A model missing from the catalog falls back to a provider default. For OpenAI, Azure, Bedrock, OpenAI-compatible (such as OpenRouter), and LiteLLM-routed models that default is 8,192 tokens, so CrewAI uses 6,963 after the 85% ratio, and both features start far earlier than the model's real window warrants. A custom `BaseLLM` subclass that does not override `get_context_window_size()` uses 85% of its `context_window_size` field when that is set, and 4,096 otherwise. To see the size CrewAI uses, call `get_context_window_size()` on the LLM. The LLM is built as it would be for a run, so the provider's API key must be set:
 
 ```python Code
 from crewai import LLM
