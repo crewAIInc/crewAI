@@ -58,10 +58,10 @@ The `LLMCallHookContext` object provides comprehensive access to execution state
 class LLMCallHookContext:
     executor: AgentExecutor | LiteAgent | None  # Executor (None for direct LLM calls)
     messages: list               # Mutable message list
-    agent: Agent | None          # Current agent (None for direct LLM calls)
+    agent: Agent | None          # Current agent (from from_agent on direct LLM calls, may be None)
     task: Task | None            # Current task (None for direct calls or LiteAgent)
     crew: Crew | None            # Crew instance (None for direct calls or LiteAgent)
-    llm: BaseLLM | None          # LLM instance
+    llm: BaseLLM | None | str | Any  # LLM instance
     iterations: int              # Current iteration count (0 for direct calls)
     response: str | None         # LLM response (POST_MODEL_CALL only)
 ```

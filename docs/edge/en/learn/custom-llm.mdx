@@ -110,7 +110,7 @@ result = crew.kickoff()
 
 ### Constructor: `__init__()`
 
-**Critical**: You must call `super().__init__(model, temperature)` with the required parameters:
+**Critical**: You must call `super().__init__(model=model)`. Only `model` is required; `temperature` is optional and defaults to `None`:
 
 ```python
 def __init__(self, model: str, api_key: str, temperature: Optional[float] = None):

@@ -259,7 +259,9 @@ Differences from `@on`:
 
 - They cover **only** the four model/tool points — no execution boundaries, no
   steps.
-- Blocking is `return False`, with no abort reason or source attached.
+- Blocking is `return False`. For `@before_tool_call`, this is converted to a
+  `HookAborted` with the reason `before_tool_call hook returned False` and the
+  hook as its source, both recorded in telemetry.
 - They receive the same rich contexts — `LLMCallHookContext` (with full
   executor access) and `ToolCallHookContext` — that `@on` hooks receive at the
   model/tool points.
