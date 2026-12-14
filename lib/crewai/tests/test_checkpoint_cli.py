@@ -732,6 +732,38 @@ class TestResumeConversation:
         assert _conversation(forked[0]) == ["hi", "reply#1", "other", "forked#1"]
 
 
+    def test_tui_shows_each_conversation_checkpoint(self, tmp_path: Path) -> None:
+        import asyncio
+
+        from crewai_cli.checkpoint_tui import CheckpointTUI
+        from textual.widgets import Static, Tree
+
+        location = tmp_path / "cp"
+        _conversational_agent(location).handle_turn("hi")
+
+        async def select_each_checkpoint() -> list[str]:
+            app = CheckpointTUI(location=str(location))
+            details: list[str] = []
+            async with app.run_test() as pilot:
+                tree: Tree[Any] = app.query_one(Tree)
+                pending = list(tree.root.children)
+                while pending:
+                    node = pending.pop(0)
+                    node.expand()
+                    pending.extend(node.children)
+                    if node.data is None:
+                        continue
+                    tree.select_node(node)
+                    await pilot.pause()
+                    details.append(" ".join(str(s.content) for s in app.query(Static)))
+            return details
+
+        details = asyncio.run(select_each_checkpoint())
+
+        assert len(details) == len(_written(location))
+        assert any("messages" in detail for detail in details)
+
+
 @pytest.mark.usefixtures("fresh_runtime_state")
 class TestResumeAgentKickoff:
     def _kickoff(self, location: Path, events: list[str]) -> None:

@@ -115,6 +115,15 @@ def _build_progress_bar(completed: int, total: int, width: int = 20) -> str:
     return f"{bar}  {completed}/{total} ({pct}%)"
 
 
+def _literal(text: str) -> str:
+    """Escape ``text`` so Textual markup shows it as is.
+
+    Textual's own ``escape`` leaves ``[{`` alone, which a list or dict repr
+    starts with, and the parser then fails on the next closing tag.
+    """
+    return text.replace("[", r"\[")
+
+
 def _entity_icon(etype: str) -> str:
     icon = _ENTITY_ICONS.get(etype, _ENTITY_ICONS["unknown"])
     color = _ENTITY_COLORS.get(etype, _DIM)
@@ -549,7 +558,7 @@ class CheckpointTUI(App[_TuiResult]):
                         sv = str(v)
                         if len(sv) > 40:
                             sv = sv[:37] + "..."
-                        state_parts.append(f"[{_DIM}]{k}[/]={sv}")
+                        state_parts.append(f"[{_DIM}]{_literal(k)}[/]={_literal(sv)}")
                     await scroll.mount(
                         Static(
                             f"  [bold]State[/]    {', '.join(state_parts)}",
