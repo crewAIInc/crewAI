@@ -19,6 +19,10 @@ class RecursiveCharacterTextSplitter:
             separators: List of separators to use for splitting (in order of preference)
             keep_separator: Whether to keep the separator in the split text
         """
+        if chunk_size <= 0:
+            raise ValueError(f"Chunk size ({chunk_size}) must be positive")
+        if chunk_overlap < 0:
+            raise ValueError(f"Chunk overlap ({chunk_overlap}) cannot be negative")
         if chunk_overlap >= chunk_size:
             raise ValueError(
                 f"Chunk overlap ({chunk_overlap}) cannot be >= chunk size ({chunk_size})"
@@ -121,11 +125,18 @@ class RecursiveCharacterTextSplitter:
                 if doc:
                     docs.append(doc)
 
-                # Handle overlap by keeping some of the previous content
-                while total > self._chunk_overlap and len(current_doc) > 1:
+                # Handle overlap by keeping some of the previous content.
+                # Retained overlap must also leave room for the incoming
+                # split: keeping a single large split whole (the old
+                # len > 1 floor) let the next chunk grow to nearly
+                # 2x chunk_size when overlap was a large fraction of it.
+                while current_doc and (
+                    total > self._chunk_overlap
+                    or total + len(separator) + split_len > self._chunk_size
+                ):
                     removed = current_doc.pop(0)
                     total -= len(removed)
-                    if separator != "":
+                    if current_doc and separator != "":
                         total -= len(separator)
 
             current_doc.append(split)
