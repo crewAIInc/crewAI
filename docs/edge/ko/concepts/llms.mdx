@@ -789,6 +789,37 @@ CrewAI는 고유한 기능, 인증 방법, 모델 역량을 제공하는 다양�
     인증 없이 공개된 [CrewAI용으로 선별된 모델 카탈로그](https://api.deepinfra.com/v1/openai/models?filter=with_meta&sort_by=crewai)를
     참조하세요.
   </Accordion>
+
+  <Accordion title="Hopscotch">
+    CrewAI는 네이티브 OpenAI 클라이언트로 Hopscotch에 연결하므로 LiteLLM 설치가 필요하지 않습니다.
+
+    `.env` 파일에 다음 환경 변수를 설정하십시오:
+    ```toml Code
+    # Required
+    HOPSCOTCH_API_KEY=<your-api-key>
+
+    # Optional, point at a proxy
+    HOPSCOTCH_BASE_URL=https://api.hopscotchlabs.ai/v1
+    ```
+
+    CrewAI 프로젝트에서의 예시 사용법:
+    ```python Code
+    llm = LLM(
+        model="hopscotch/z-ai/glm-5.3",
+        max_tokens=4096
+    )
+    ```
+
+    <Info>
+      Hopscotch 특징:
+      - 하나의 API 키로 500개 이상의 모델을 제공하는 OpenAI 호환 LLM 라우터
+      - chat completions를 통한 도구 호출과 스트리밍
+    </Info>
+
+    모델 ID에는 모델을 제공하는 프로바이더 이름이 포함되므로 전체 참조는 세 개의 세그먼트로 구성됩니다.
+    예: `hopscotch/anthropic/claude-sonnet-5-5`. Hopscotch는 embeddings를 제공하지 않으므로
+    메모리와 지식 embeddings에는 다른 프로바이더를 설정하세요. [Hopscotch 통합 문서](https://docs.hopscotchlabs.ai/integrations/overview)를 참조하세요.
+  </Accordion>
 </AccordionGroup>
 
 ## 스트리밍 응답

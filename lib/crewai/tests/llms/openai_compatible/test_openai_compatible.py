@@ -111,6 +111,14 @@ class TestProviderRegistry:
         assert config.base_url_env == "DEEPINFRA_BASE_URL"
         assert config.api_key_required is True
 
+    def test_hopscotch_config(self):
+        """Test Hopscotch provider configuration."""
+        config = OPENAI_COMPATIBLE_PROVIDERS["hopscotch"]
+        assert config.base_url == "https://api.hopscotchlabs.ai/v1"
+        assert config.api_key_env == "HOPSCOTCH_API_KEY"
+        assert config.base_url_env == "HOPSCOTCH_BASE_URL"
+        assert config.api_key_required is True
+
 
 class TestNormalizeOllamaBaseUrl:
     """Tests for _normalize_ollama_base_url helper."""
@@ -486,6 +494,17 @@ class TestLLMIntegration:
             assert isinstance(llm, OpenAICompatibleCompletion)
             assert llm.base_url == "https://proxy.example.com/v1/openai"
 
+    def test_llm_creates_openai_compatible_for_hopscotch(self):
+        """Test LLM factory creates OpenAICompatibleCompletion for Hopscotch."""
+        with patch.dict(os.environ, {"HOPSCOTCH_API_KEY": "test-key"}):
+            llm = LLM(model="hopscotch/z-ai/glm-5.3")
+            assert isinstance(llm, OpenAICompatibleCompletion)
+            assert llm.provider == "hopscotch"
+            # Hopscotch ids name the serving provider, so the part after the
+            # prefix keeps its own slash when it reaches the API.
+            assert llm.model == "z-ai/glm-5.3"
+            assert llm.base_url == "https://api.hopscotchlabs.ai/v1"
+
     def test_llm_creates_openai_compatible_for_deepinfra_explicit_provider(self):
         """Explicit provider="deepinfra" routes natively without the model prefix."""
         with patch.dict(os.environ, {"DEEPINFRA_API_KEY": "test-key"}):
@@ -587,6 +606,7 @@ KEYED_PROVIDERS = {
     "cerebras": "llama3.1-8b",
     "dashscope": "qwen-turbo",
     "deepinfra": "meta-llama/Meta-Llama-3.1-8B-Instruct",
+    "hopscotch": "z-ai/glm-5.3",
 }
 
 WEATHER_TOOL = {

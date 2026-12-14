@@ -217,6 +217,7 @@ SUPPORTED_NATIVE_PROVIDERS: Final[list[str]] = [
     "dashscope",
     "snowflake",
     "deepinfra",
+    "hopscotch",
 ]
 
 
@@ -242,6 +243,7 @@ PROVIDER_ALIASES: Final[dict[str, str]] = {
     "dashscope": "dashscope",
     "snowflake": "snowflake",
     "deepinfra": "deepinfra",
+    "hopscotch": "hopscotch",
 }
 
 
@@ -473,6 +475,11 @@ class LLM(BaseLLM):
         if provider == "snowflake":
             return True
 
+        if provider == "hopscotch":
+            # Hopscotch ids name the serving provider (z-ai/glm-5.3) and the
+            # API explains an unknown or bare id itself.
+            return True
+
         return False
 
     @classmethod
@@ -698,6 +705,7 @@ class LLM(BaseLLM):
             "cerebras",
             "dashscope",
             "deepinfra",
+            "hopscotch",
         }
         if provider in openai_compatible_providers:
             from crewai.llms.providers.openai_compatible.completion import (
