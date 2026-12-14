@@ -397,6 +397,10 @@ agent = Agent(
 )
 ```
 
+`discover_skills` raises `FileNotFoundError` if the path is not an existing directory. If a skill directory fails to load, it logs a warning and continues, so that skill is missing from the returned list. If you pass the optional `source` argument, it emits a `SkillDiscoveryStartedEvent` on the event bus.
+
+When you pass `source` to `activate_skill`, it emits a `SkillActivatedEvent` with the skill name, path and disclosure level. A skill already at `INSTRUCTIONS` level or above is returned unchanged, and no event is emitted.
+
 ---
 
 ## How Skills Are Loaded

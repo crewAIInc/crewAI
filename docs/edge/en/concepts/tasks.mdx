@@ -56,10 +56,10 @@ crew = Crew(
 | **Async Execution** _(optional)_       | `async_execution`       | `Optional[bool]`            | Whether the task should be executed asynchronously. Defaults to False.                                          |
 | **Human Input** _(optional)_           | `human_input`           | `Optional[bool]`            | Whether the task should have a human review the final answer of the agent. Defaults to False.                   |
 | **Markdown** _(optional)_              | `markdown`              | `Optional[bool]`            | Whether the task should instruct the agent to return the final answer formatted in Markdown. Defaults to False. |
-| **Config** _(optional)_                | `config`                | `Optional[Dict[str, Any]]`  | Task-specific configuration parameters.                                                                         |
-| **Output File** _(optional)_           | `output_file`           | `Optional[str]`             | File path for storing the task output.                                                                          |
+| **Config** _(optional)_                | `config`                | `Optional[Dict[str, Any]]`  | Task-specific configuration parameters. Each key is set as an attribute on the task.                            |
+| **Output File** _(optional)_           | `output_file`           | `Optional[str]`             | File path for storing the task output. Paths that start with `~` or `$` are rejected with a `ValueError`.      |
 | **Create Directory** _(optional)_      | `create_directory`      | `Optional[bool]`            | Whether to create the directory for output_file if it doesn't exist. Defaults to True.                          |
-| **Output JSON** _(optional)_           | `output_json`           | `Optional[Type[BaseModel]]` | A Pydantic model to structure the JSON output.                                                                  |
+| **Output JSON** _(optional)_           | `output_json`           | `Optional[Type[BaseModel]]` | A Pydantic model to structure the JSON output. Setting both `output_json` and `output_pydantic` raises a validation error. |
 | **Output Pydantic** _(optional)_       | `output_pydantic`       | `Optional[Type[BaseModel]]` | A Pydantic model for task output.                                                                               |
 | **Callback** _(optional)_              | `callback`              | `Optional[Any]`             | Function/object to be executed after task completion.                                                           |
 | **Guardrail** _(optional)_             | `guardrail`             | `Optional[Callable]`        | Function to validate task output before proceeding to next task.                                                |
@@ -69,7 +69,7 @@ crew = Crew(
 <Note type="warning" title="Deprecated: max_retries">
   The task attribute `max_retries` is deprecated and will be removed in v1.0.0.
   Use `guardrail_max_retries` instead to control retry attempts when a guardrail
-  fails.
+  fails. When `max_retries` is set, its value overwrites `guardrail_max_retries`.
 </Note>
 
 ## Creating Tasks
@@ -117,7 +117,7 @@ Here's an example `crew.jsonc` with two ordered tasks:
 
 Each task must include `description` and `expected_output`. The `agent` value should match an agent name listed in `agents`. `context` is a list of prior task names; forward references are rejected so sequential context stays explicit.
 
-Task entries support any public `Task` field. Common fields include `name`, `agent`, `context`, `output_file`, `tools`, `human_input`, `async_execution`, `guardrail`, `guardrails`, `guardrail_max_retries`, `markdown`, `input_files`, `output_json`, `output_pydantic`, `response_model`, and `converter_cls`. Use `"type": "ConditionalTask"` with a `condition` field for conditional tasks.
+Task entries support any public `Task` field. Common fields include `name`, `agent`, `context`, `output_file`, `tools`, `human_input`, `async_execution`, `guardrail`, `guardrails`, `guardrail_max_retries`, `markdown`, `input_files`, `output_json`, `output_pydantic`, `response_model`, and `converter_cls`. Use `"type": "ConditionalTask"` with a `condition` field for conditional tasks. The `type` value can also be `conditional`, `conditional_task`, or `crewai.tasks.conditional_task.ConditionalTask`.
 
 ### Classic YAML Configuration
 
@@ -186,9 +186,10 @@ By default, the `TaskOutput` will only include the `raw` output. A `TaskOutput` 
 
 | Method/Property | Description                                                                                       |
 | :-------------- | :------------------------------------------------------------------------------------------------ |
-| **json**        | Returns the JSON string representation of the task output if the output format is JSON, or `None` if the output could not be converted. |
+| **json**        | Returns the JSON string representation of the task output if the output format is JSON, or `None` if the output could not be converted. Raises `ValueError` if the output format is not JSON. |
 | **to_dict**     | Converts the JSON and Pydantic outputs to a dictionary.                                           |
 | **str**         | Returns the string representation of the task output, prioritizing Pydantic, then JSON, then raw. |
+| **has_tool_failures** | Returns `True` if the task recorded any tool failures, otherwise `False`.                   |
 
 ### Accessing Task Outputs
 
@@ -339,7 +340,7 @@ blog_task = Task(
 
 ### LLM-Based Guardrails (String Descriptions)
 
-Instead of writing custom validation functions, you can use string descriptions that leverage LLM-based validation. When you provide a string to the `guardrail` or `guardrails` parameter, CrewAI automatically creates an `LLMGuardrail` that uses the agent's LLM to validate the output based on your description.
+Instead of writing custom validation functions, you can use string descriptions that leverage LLM-based validation. When you provide a string to the `guardrail` or `guardrails` parameter, CrewAI automatically creates an `LLMGuardrail` that uses the agent's LLM to validate the output based on your description. If the task has no agent, a `ValueError` is raised.
 
 **Requirements**:
 
@@ -369,6 +370,8 @@ The LLM guardrail will:
 1. Analyze the task output against your description
 2. Return `(True, output)` if the output complies with the criteria
 3. Return `(False, feedback)` with specific feedback if validation fails
+
+If the validation call itself raises an exception, the guardrail returns `(False, "Error while validating the task output: ...")` instead of raising. `HookAborted` is re-raised.
 
 **Example with detailed validation criteria**:
 
@@ -1052,7 +1055,7 @@ audit_task:
 
 ### Error Handling
 
-When `create_directory=False` and the directory doesn't exist, CrewAI will raise a `RuntimeError`:
+When `create_directory=False` and the directory doesn't exist, CrewAI will raise a `RuntimeError`. A failed write to `output_file` also raises a `RuntimeError`, with a "Failed to save output file" message:
 
 ```python Code
 try:
