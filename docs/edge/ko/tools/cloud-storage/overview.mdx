@@ -41,7 +41,10 @@ from crewai_tools import S3ReaderTool, S3WriterTool, BedrockInvokeAgentTool
 # Create cloud tools
 s3_reader = S3ReaderTool()
 s3_writer = S3WriterTool()
-bedrock_agent = BedrockInvokeAgentTool()
+bedrock_agent = BedrockInvokeAgentTool(
+    agent_id="your-agent-id",
+    agent_alias_id="your-agent-alias-id"
+)
 
 # Add to your agent
 agent = Agent(

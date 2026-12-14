@@ -33,6 +33,8 @@ result = tool.run(query="AAAAABBBBCC")
 print(result)
 ```
 
+환경 변수를 설정하는 대신 생성자에 `username`과 `password`를 전달할 수 있습니다. 응답에 결과가 없으면 도구는 예외를 발생시키지 않고 `ToolFailure`를 반환합니다. `oxylabs` 패키지가 설치되어 있지 않으면 도구가 설치 여부를 묻고, 동의하면 `uv add oxylabs`를 실행합니다.
+
 ### 매개변수
 
 - `query` - 10자리 ASIN 코드.
@@ -136,10 +138,12 @@ result = tool.run(query="iPhone 16")
 print(result)
 ```
 
+`username`과 `password`를 모두 전달하지 않으면 도구는 환경 변수에서 `OXYLABS_USERNAME`과 `OXYLABS_PASSWORD`를 읽습니다. SDK 응답에 결과가 없으면 도구는 콘텐츠를 반환하는 대신 `ToolFailure`를 생성합니다.
+
 ### 파라미터
 
 - `query` - 검색 키워드.
-- `domain` - Google의 도메인 현지화.
+- `domain` - 검색 결과를 제한할 도메인.
 - `start_page` - 시작 페이지 번호.
 - `pages` - 가져올 페이지 수.
 - `limit` - 각 페이지에서 가져올 결과 수.
@@ -196,6 +200,12 @@ print(result)
 - `context` - 특수 요구 사항을 위한 추가 고급 설정 및 제어 옵션입니다.
 - `parse` - 제출된 URL의 페이지 유형에 대한 전용 파서가 존재할 경우 `true`로 설정하면 파싱된 데이터를 반환합니다.
 - `parsing_instructions` - HTML 스크래핑 결과에서 실행될 자체 파싱 및 데이터 변환 로직을 정의합니다.
+
+`run`에는 `url`만 전달합니다. 나머지 옵션은 아래 고급 예제처럼 `config` dict로 전달하세요.
+
+생성자는 `username`과 `password`도 받습니다. 둘 중 하나라도 설정하지 않으면 도구는 환경 변수에서 `OXYLABS_USERNAME`과 `OXYLABS_PASSWORD`를 읽으며, 둘 중 하나라도 없거나 비어 있으면 `ValueError`를 발생시킵니다.
+
+`oxylabs` 패키지가 없으면 도구가 설치 여부를 묻고, 확인하면 `uv add oxylabs`를 실행합니다.
 
 ### 고급 예제
 

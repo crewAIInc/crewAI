@@ -43,7 +43,7 @@ uv add crewai-tools --extra mongodb
 - `embedding_key` (str، الافتراضي: `embedding`): اختياري. اسم حقل المستند الذي يُخزَّن فيه التضمين المتجهي.
 - `dimensions` (int، الافتراضي: `1536`): اختياري. عدد أبعاد نموذج التضمين (يجب أن يطابق نموذجك).
 - `query_config` (MongoDBVectorSearchConfig): اختياري. كائن `MongoDBVectorSearchConfig` لإعدادات الاستعلام
-  المتقدمة، مثل `limit` و `oversampling_factor`.
+  المتقدمة، مثل `limit` (int، الافتراضي: `4`) و `oversampling_factor` (int، الافتراضي: `10`). كما يقبل `pre_filter` (يُضاف كمرشح `$vectorSearch` عند تعيينه) و`post_filter_pipeline` (مراحل تُضاف بعد البحث) و`include_embeddings` (الافتراضي: `False`، مما يزيل مفتاح التضمين من النتائج). إذا أثار البحث خطأً، على سبيل المثال عندما تكون قيمة `limit` هي `None`، فإن الأداة تسجّل الخطأ وتُعيد سلسلة فارغة.
 
 ## طرق MongoDBVectorSearchTool
 

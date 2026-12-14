@@ -20,6 +20,8 @@ uv add crewai-tools requests aiohttp
 - `BRIGHT_DATA_API_KEY` (required)
 - `BRIGHT_DATA_ZONE` (for SERP/Web Unlocker)
 
+`BrightDataWebUnlockerTool` raises `ValueError` unless both `BRIGHT_DATA_API_KEY` and `BRIGHT_DATA_ZONE` are set.
+
 Create credentials at https://brightdata.com/ (sign up, then create an API token and zone).
 See their docs: https://developers.brightdata.com/
 
@@ -44,6 +46,11 @@ tool = BrightDataSearchTool(
 print(tool.run())
 ```
 
+`BrightDataSearchTool` also accepts these options:
+
+- `search_type`: `"jobs"` adds `ibp=htl;jobs` to the search URL. Any other non-empty value adds `tbm=<search_type>`.
+- `parse_results`: when truthy, adds `brd_json=1` to the search URL.
+
 ### Web Unlocker
 
 ```python Code
@@ -51,7 +58,7 @@ from crewai_tools import BrightDataWebUnlockerTool
 
 tool = BrightDataWebUnlockerTool(
     url="https://example.com",
-    format="markdown",
+    data_format="markdown",
 )
 
 print(tool.run(url="https://example.com"))
@@ -70,10 +77,18 @@ tool = BrightDataDatasetTool(
 print(tool.run())
 ```
 
+- `dataset_type` must match the id of one of the built-in datasets.
+- `format`: `json` (default), `ndjson`, `jsonl` or `csv`. Other values raise a `ValueError`.
+- `zipcode` and `additional_params` are added to the request payload sent to Bright Data.
+- Errors during the run, such as an unknown `dataset_type`, a timeout or a non-200 API response, are returned as strings instead of being raised.
+
 ## Troubleshooting
 
 - 401/403: verify `BRIGHT_DATA_API_KEY` and `BRIGHT_DATA_ZONE`.
 - Empty/blocked content: enable rendering or try a different zone.
+- `ValueError` when creating `BrightDataSearchTool`: `BRIGHT_DATA_API_KEY` or `BRIGHT_DATA_ZONE` is empty or unset. Set both.
+- If the HTTP request fails, `BrightDataSearchTool` returns an error message string instead of raising.
+- HTTP request failure: `BrightDataWebUnlockerTool` returns an error string instead of raising an exception.
 
 ## Example
 

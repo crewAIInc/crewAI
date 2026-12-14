@@ -250,7 +250,7 @@ def another_agent(self):
     )
 ```
 
-타임아웃 구성은 crew 내의 모든 MCP 도구 호출에 적용됩니다:
+`mcp_connect_timeout` 값은 crew가 공유 어댑터를 생성할 때 `MCPServerAdapter`에 `connect_timeout`으로 전달됩니다:
 
 ```python
 @CrewBase

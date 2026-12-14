@@ -41,11 +41,13 @@ tool = MDXSearchTool(mdx='path/to/your/document.mdx')
 
 ## 매개변수
 
-- mdx: **선택 사항**. 검색에 사용할 MDX 파일 경로를 지정합니다. 초기화 시 제공할 수 있습니다.
+- mdx: **선택 사항**. 검색에 사용할 MDX 파일 경로를 지정합니다. 초기화 시 제공할 수 있습니다. 초기화 시 생략하면 도구를 호출할 때 반드시 제공해야 합니다. `http`, `https`, `file` URL은 검증되며, 안전하지 않은 URL은 `ValueError`(`Blocked unsafe URL`)를 발생시킵니다.
+- similarity_threshold: **선택 사항**. 호출 시 전달하여 해당 검색에 대해 도구의 `similarity_threshold`를 재정의합니다.
+- limit: **선택 사항**. 호출 시 전달하여 해당 검색에 대해 도구의 `limit`을 재정의합니다.
 
 ## 모델 및 임베딩 커스터마이징
 
-이 도구는 기본적으로 임베딩과 요약을 위해 OpenAI를 사용합니다. 커스터마이징을 위해 아래와 같이 설정 딕셔너리를 사용할 수 있습니다.
+이 도구는 기본적으로 임베딩에 OpenAI를 사용합니다. 요약은 기본적으로 꺼져 있습니다(`summarize=False`). 커스터마이징을 위해 아래와 같이 설정 딕셔너리를 사용할 수 있습니다.
 
 ```python Code
 from chromadb.config import Settings

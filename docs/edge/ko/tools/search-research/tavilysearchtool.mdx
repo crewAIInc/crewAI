@@ -15,6 +15,8 @@ mode: "wide"
 uv add 'crewai[tools]' tavily-python
 ```
 
+`tavily-python`이 설치되어 있지 않으면 도구가 터미널에서 확인을 요청합니다. 동의하면 `uv add tavily-python`을 실행한 후 다시 시작하라는 `ImportError`를 발생시킵니다.
+
 ## 환경 변수
 
 Tavily API 키가 환경 변수로 설정되어 있는지 확인하세요:
@@ -85,6 +87,7 @@ print(result)
 - `include_raw_content` (bool, 선택): 검색된 페이지의 원시 HTML 콘텐츠를 포함할지 여부입니다. 기본값은 `False`입니다.
 - `include_images` (bool, 선택): 이미지 결과를 포함할지 여부입니다. 기본값은 `False`입니다.
 - `timeout` (int, 선택): 요청의 타임아웃(초)입니다. 기본값은 `60`입니다.
+- `proxies` (선택): 프록시 설정으로, Tavily 클라이언트와 비동기 Tavily 클라이언트 모두에 전달됩니다.
 
 ## 고급 사용법
 

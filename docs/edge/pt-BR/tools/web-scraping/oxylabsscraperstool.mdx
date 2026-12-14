@@ -33,6 +33,8 @@ result = tool.run(query="AAAAABBBBCC")
 print(result)
 ```
 
+Você pode passar `username` e `password` ao construtor em vez de definir as variáveis de ambiente. Se a resposta não tiver resultados, a ferramenta retorna um `ToolFailure` em vez de lançar uma exceção. Se o pacote `oxylabs` não estiver instalado, a ferramenta pergunta se deve instalá-lo e executa `uv add oxylabs` se você concordar.
+
 ### Parâmetros
 
 - `query` - código ASIN de 10 caracteres.
@@ -136,10 +138,12 @@ result = tool.run(query="iPhone 16")
 print(result)
 ```
 
+Se você não passar `username` e `password` juntos, a ferramenta lê `OXYLABS_USERNAME` e `OXYLABS_PASSWORD` do ambiente. Quando a resposta do SDK não tem resultados, a ferramenta cria um `ToolFailure` em vez de retornar conteúdo.
+
 ### Parâmetros
 
 - `query` - palavra-chave de busca.
-- `domain` - domínio de localização do Google.
+- `domain` - o domínio ao qual limitar os resultados da busca.
 - `start_page` - número da página inicial.
 - `pages` - número de páginas a ser recuperado.
 - `limit` - quantidade de resultados a ser recuperada em cada página.
@@ -196,6 +200,12 @@ print(result)
 - `context` - Configurações avançadas adicionais e controles para requisitos especializados.
 - `parse` - retorna os dados já processados quando definido como `true`, desde que exista um parser dedicado para o tipo de página da URL fornecida.
 - `parsing_instructions` - defina sua própria lógica de parsing e transformação de dados que será executada no resultado de scraping HTML.
+
+Apenas `url` é passado para `run`. Passe as demais opções no dict `config`, como no exemplo avançado abaixo.
+
+O construtor também aceita `username` e `password`. Quando algum dos dois não for definido, a ferramenta lê `OXYLABS_USERNAME` e `OXYLABS_PASSWORD` do ambiente e lança `ValueError` se algum estiver ausente ou vazio.
+
+Se o pacote `oxylabs` estiver ausente, a ferramenta pergunta se deve instalá-lo e, após a confirmação, executa `uv add oxylabs`.
 
 ### Exemplo avançado
 

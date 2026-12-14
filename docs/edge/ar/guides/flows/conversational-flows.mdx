@@ -146,7 +146,7 @@ class MyChatState(ChatState):
 
 `ConversationalInputs` هو `TypedDict` لمفاتيح `kickoff(inputs={...})` الاصطلاحية: `id` و`user_message` و`last_intent`.
 
-تخزن `ConversationState` رسائل `messages` ككائنات `ConversationMessage`، وتوفر أيضاً `current_user_message` و`ended` و`events` و`agent_threads`. استخدم `conversation_messages` عند تمرير سجلها القانوني إلى LLM.
+تخزن `ConversationState` رسائل `messages` ككائنات `ConversationMessage`، وتوفر أيضاً `current_user_message` و`ended` و`events` و`agent_threads`. كما تعلن `id` (سلسلة UUID جديدة افتراضياً) و`last_user_message` و`last_intent` و`session_ready` (الافتراضي `False`). استخدم `conversation_messages` عند تمرير سجلها القانوني إلى LLM.
 
 ## API المحادثة على `Flow`
 
@@ -196,7 +196,7 @@ class MyChatState(ChatState):
 | `normalize_kickoff_inputs(inputs, user_message=..., session_id=...)` | دمج وسائط المحادثة في `inputs` |
 | `get_conversation_messages(flow)` | قراءة الرسائل من الحالة أو المخزن |
 | `append_message(flow, role, content, **extra)` | مثل طريقة المثيل |
-| `prepare_conversational_turn(flow, user_message=..., intents=..., intent_llm=..., config=...)` | ترطيب الجولة منخفض المستوى للأغلفة المخصصة |
+| `prepare_conversational_turn(flow, user_message=..., intents=..., intent_llm=..., config=...)` | ترطيب الجولة منخفض المستوى للأغلفة المخصصة. عند حذف `user_message` تقرؤه من حالة الـ Flow؛ ولا تنفذ أي شيء إذا كانت الرسالة مفقودة أو فارغة. إذا لم تُمرَّر `intents` و`intent_llm` فتُستخدم `config.default_intents` و`config.intent_llm`. ترفع الخطأ `ValueError` إذا حُددت intents ولم يُحدد `intent_llm`. |
 | `receive_user_message(flow, text, ...)` | مثل طريقة المثيل |
 | `set_state_field(flow, name, value)` | تعيين حقل dict أو Pydantic |
 | `get_conversational_config(flow)` | قراءة `conversational_config` |
@@ -312,7 +312,7 @@ def kickoff() -> None:
 | `default_intents` | `None` | تسميات النتائج للتصنيف المسبق القديم. |
 | `visible_agent_outputs` | `None` | `"all"` أو قائمة بأسماء الـ agents الذين تُرفع مخرجاتهم من `append_agent_result()` إلى رسائل عامة. |
 | `defer_trace_finalization` | `True` | دورة حياة الجلسة الحالية، دون تغيير عند حذف `trace_scope`. |
-| `trace_scope` | `None` | اختر `"turn"` للتتبع التلقائي لكل جولة أو `"session"`؛ للنطاق الصريح أولوية على العلم القديم. |
+| `trace_scope` | `None` | اختر `"turn"` للتتبع التلقائي لكل جولة أو `"session"`؛ للنطاق الصريح أولوية على العلم القديم. أي قيمة أخرى ترفع الخطأ `ValueError`. |
 | `external_editable_state` | `()` | حقول الحالة التي يجوز لمستدعي جولة الدردشة تعيينها عبر `state=`. راجع «السماح للمستدعين بتعيين الحالة» أدناه. |
 
 <Warning>
@@ -320,7 +320,7 @@ def kickoff() -> None:
   `answer_from_history`، وستُزال في إصدار مستقبلي. فهي تكرر `converse`، الذي
   يتولى بالفعل السجل القانوني، وتضيف استدعاء LLM للتحقق من أهلية الإجابة،
   ويجري تجاوزها عندما يعيد الموجّه التلقائي المعتاد مساراً. تظل الإعدادات
-  الحالية تعمل وتُصدر `DeprecationWarning`.
+  الحالية تعمل وتُصدر `DeprecationWarning` عند إنشاء `ConversationConfig` مع تعيين `answer_from_history_prompt` أو `answer_from_history_llm`.
 </Warning>
 
 عند عدم وجود مسارات مخصصة، تسقط الجولات إلى `converse`. ومع وجود مسارات مخصصة وLLM للمحادثة/الموجّه، ينشئ الإطار `RouterConfig` افتراضية؛ لا توفر واحدة صراحةً إلا لتخصيص المطالبة أو قائمة المسارات أو الأوصاف أو سلوك fallback. أما ضبط `default_intents` فيستخدم مسار التصنيف المسبق القديم.
@@ -715,7 +715,7 @@ from crewai.flow import (
 
 توفر `JobRecord` و`JobState` و`JobUpdate` و`JobWorkState` و`JobWorkFlow` و`JobRunner` عقدًا اختياريًا للـ jobs داخل الذاكرة. تحتفظ conversational Flows الحالية بسلوكها. لكل job هوية مستقلة ودور منشئ ومراجعة ومحاولة تنفيذ وحالة ومرحلة حالية ومراحل مكتملة وخطأ. تضيف التطبيقات مدخلات ومخرجات ذات أنواع محددة؛ ولا يلزم إنشاء فئة منفصلة للـ artifacts.
 
-عرّف حقول النتائج القابلة للكتابة في `output_fields`. لا يستطيع worker تغيير حقول المدخلات أو الملكية أو دورة الحياة عبر payload المخرجات. يُتحقق من السجل المرشح بالكامل قبل commit؛ ولا تغير التحديثات غير الصالحة أو التابعة لمالك آخر أو القديمة أو المكررة أو اللاحقة للانتهاء الحالة المقبولة.
+عرّف حقول النتائج القابلة للكتابة في `output_fields`. يجب أن يكون كل اسم أيضاً حقلاً معرّفاً في صنفك الفرعي من `JobRecord`؛ ولا تُقبل حقول `JobRecord` نفسها مخرجات في تحديث `stage_completed`. يرفض `JobRecord` الحقول الإضافية غير المعروفة. لا يستطيع worker تغيير حقول المدخلات أو الملكية أو دورة الحياة عبر payload المخرجات. يُتحقق من السجل المرشح بالكامل قبل commit؛ ولا تغير التحديثات غير الصالحة أو التابعة لمالك آخر أو القديمة أو المكررة أو اللاحقة للانتهاء الحالة المقبولة.
 
 ```python
 import asyncio
@@ -887,7 +887,7 @@ async def try_delivery():
 
 سلسل enqueue وclaim وإعداد النص وتغييرات التغطية وتسليم المخرجات باستخدام `JobRunner.state_lock` نفسه المستخدم للأدوار والتحديثات. يحمي `ReplyQueue` أوامره بقفل إضافي لمنع استحواذ claim متزامنين على دور الكلام. تقرأ `prepare()` نسخًا من **المخرجات الحالية المقبولة**، لا نصًا محفوظًا عند enqueue، وتصدر أحداث `started`/`text`/`completed` العامة مع هوية الأصل وjob. لا تنفذ LLM أو تضيف تاريخًا أو تجدول TTS؛ يختار التطبيق النص العام والتاريخ ومهام التسليم والنقل.
 
-تحجز `set_foreground(True)` البوابة خلال التوليد والتصفية في المقدمة، بما في ذلك طلبات المستخدم المنتظرة؛ حررها بعد الاستقرار. تقبل `observe_client(ClientActivity(...))` الجلسة المالكة وتسلسل client المتزايد فقط، وقيمًا منطقية صارمة لـ `recording` و`playback` و`muted`. يجب أن يكون التشغيل المحدد تابعًا لـ Flow؛ ولا يمسح توقف قديم لرد مختلف تشغيلًا أحدث. تسمح `delivery_id` الفارغة بإقرار صوتي محلي محفوظ. يمنع التسجيل أو التشغيل أو الكتم أو الدور الجاري أو إغلاق الجلسة أو تسليم نشط `claim()`. إذا بدأ التسجيل/الكتم أو وصل طلب مستخدم أثناء الإعلان، فعلى adapter مقاطعة التسليم وإيقافه ثم تحديث النشاط وإيقاظ الجدولة.
+تحجز `set_foreground(True)` البوابة خلال التوليد والتصفية في المقدمة، بما في ذلك طلبات المستخدم المنتظرة؛ حررها بعد الاستقرار. تقبل `observe_client(ClientActivity(...))` الجلسة المالكة وتسلسل client المتزايد فقط، وقيمًا منطقية صارمة لـ `recording` و`playback` و`muted`. يجب أن يكون التشغيل المحدد تابعًا لـ Flow؛ ولا يمسح توقف قديم لرد مختلف تشغيلًا أحدث. تعيد `observe_client()` القيمة `False` عندما ترفض تحديثًا، بما في ذلك عندما يكون دور الكلام مغلقًا أو عندما لا يطابق `delivery_id` المقدَّم أي رد. تسمح `delivery_id` الفارغة بإقرار صوتي محلي محفوظ. يمنع التسجيل أو التشغيل أو الكتم أو الدور الجاري أو إغلاق الجلسة أو تسليم نشط `claim()`. إذا بدأ التسجيل/الكتم أو وصل طلب مستخدم أثناء الإعلان، فعلى adapter مقاطعة التسليم وإيقافه ثم تحديث النشاط وإيقاظ الجدولة.
 
 تغير `claim()` تسليمًا مؤهلًا واحدًا ذريًا من `pending` إلى `scheduled`. قبل الإعداد و**كل** تسليم، تحقق عبر `accepts_output(delivery_id)` واقبل أحداث النص بواسطة `turns.accept_event(event)`. تغيّر الهوية/الإصدار أو غياب jobs أو عدم نجاحها أو انتهاء الجلسة أو تغطية التحديث أو سياسة `is_relevant(job)` يبطل الإعلان. يجب أن تكون callback بلا آثار جانبية؛ استخدمها لسياسة الإلغاء والاستبدال الخاصة بالتطبيق خارج عقد jobs الحالي. أيقظ مهمة التسليم عند تغير النشاط أو الصلة. لا تحذف التجاوزات المخرجات المحفوظة.
 

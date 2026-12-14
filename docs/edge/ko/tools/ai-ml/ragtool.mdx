@@ -670,8 +670,9 @@ rag_tool = RagTool(config=config, summarize=True)
 
     **구성 옵션:**
     - `embedding_callable` (type[EmbeddingFunction]): 사용자 지정 임베딩 함수 클래스
+    - 추가 키도 허용되며 키워드 인자로 사용자 지정 프로바이더에 전달됩니다.
 
-    **참고:** 사용자 지정 임베딩 함수는 `crewai.rag.core.base_embeddings_callable`에 정의된 `EmbeddingFunction` 프로토콜을 구현해야 합니다. `__call__` 메서드는 입력 데이터를 받아 numpy 배열 목록(또는 정규화할 수 있는 호환 형식)으로 임베딩을 반환해야 합니다. 반환된 임베딩은 자동으로 정규화되고 검증됩니다.
+    **참고:** 사용자 지정 임베딩 함수는 `crewai.rag.core.base_embeddings_callable`에 정의된 `EmbeddingFunction` 프로토콜을 구현해야 합니다. `__call__` 메서드는 입력 데이터를 받아 numpy 배열 목록(또는 정규화할 수 있는 호환 형식)으로 임베딩을 반환해야 합니다. 클래스가 `EmbeddingFunction`을 상속하면 반환된 임베딩은 자동으로 정규화되고 검증되며, `__call__`이 `None`을 반환하거나 결과가 정규화 또는 검증에 실패하면 `ValueError`가 발생합니다. `EmbeddingFunction`은 `self.__call__(input=input)`을 호출하고 그 결과를 반환하는 `embed_query` 메서드도 정의합니다.
   </Accordion>
 </AccordionGroup>
 

@@ -146,7 +146,7 @@ class MyChatState(ChatState):
 
 `ConversationalInputs` é um `TypedDict` para as chaves convencionais de `kickoff(inputs={...})`: `id`, `user_message`, `last_intent`.
 
-O `ConversationState` armazena `messages` como objetos `ConversationMessage` e também fornece `current_user_message`, `ended`, `events` e `agent_threads`. Use `conversation_messages` ao passar seu histórico canônico para um LLM.
+O `ConversationState` armazena `messages` como objetos `ConversationMessage` e também fornece `current_user_message`, `ended`, `events` e `agent_threads`. Ele também declara `id` (uma nova string UUID por padrão), `last_user_message`, `last_intent` e `session_ready` (padrão `False`). Use `conversation_messages` ao passar seu histórico canônico para um LLM.
 
 ## API conversacional em `Flow`
 
@@ -196,7 +196,7 @@ Importáveis de `crewai.flow.conversation` para testes ou orquestração customi
 | `normalize_kickoff_inputs(inputs, user_message=..., session_id=...)` | Mescla kwargs conversacionais em `inputs` |
 | `get_conversation_messages(flow)` | Lê mensagens do estado ou buffer interno |
 | `append_message(flow, role, content, **extra)` | Igual ao método de instância |
-| `prepare_conversational_turn(flow, user_message=..., intents=..., intent_llm=..., config=...)` | Hidratação de turno de mais baixo nível para wrappers customizados |
+| `prepare_conversational_turn(flow, user_message=..., intents=..., intent_llm=..., config=...)` | Hidratação de turno de mais baixo nível para wrappers customizados. Quando `user_message` é omitido, lê-o do estado do flow; retorna sem fazer nada se a mensagem estiver ausente ou em branco. `intents` e `intent_llm` recorrem a `config.default_intents` e `config.intent_llm`. Lança `ValueError` se intents forem resolvidos, mas nenhum `intent_llm` for. |
 | `receive_user_message(flow, text, ...)` | Igual ao método de instância |
 | `set_state_field(flow, name, value)` | Define campo em estado dict ou Pydantic |
 | `get_conversational_config(flow)` | Lê `conversational_config` da classe |
@@ -312,7 +312,7 @@ Decorador de classe que anexa os defaults de chat por classe.
 | `default_intents` | `None` | Labels de outcome para pré-classificação legada. |
 | `visible_agent_outputs` | `None` | `"all"` ou lista de nomes de agentes cujos `append_agent_result()` devem virar mensagens públicas. |
 | `defer_trace_finalization` | `True` | Ciclo atual da sessão inteira, inalterado quando `trace_scope` é omitido. |
-| `trace_scope` | `None` | Opte por `"turn"` para tracing automático por turno ou escolha `"session"`; o escopo explícito prevalece sobre a flag antiga. |
+| `trace_scope` | `None` | Opte por `"turn"` para tracing automático por turno ou escolha `"session"`; o escopo explícito prevalece sobre a flag antiga. Qualquer outro valor lança `ValueError`. |
 | `external_editable_state` | `()` | Campos do estado que o chamador de um turno de chat pode definir com `state=`. Veja "Permitindo que chamadores definam o estado" abaixo. |
 
 <Warning>
@@ -321,7 +321,7 @@ Decorador de classe que anexa os defaults de chat por classe.
   futura. Eles duplicam `converse`, que já recebe o histórico canônico,
   adicionam uma chamada de LLM para verificar elegibilidade e são ignorados
   quando o auto-router normal retorna uma rota. As configurações existentes
-  continuam funcionando e emitem `DeprecationWarning`.
+  continuam funcionando e emitem `DeprecationWarning` quando você constrói `ConversationConfig` com `answer_from_history_prompt` ou `answer_from_history_llm` definido.
 </Warning>
 
 Sem rotas customizadas, os turnos caem em `converse`. Com rotas customizadas e um LLM de conversa/router, o framework sintetiza um `RouterConfig` padrão; forneça um explicitamente apenas para customizar seu prompt, lista de rotas, descrições ou comportamento de fallback. Definir `default_intents` usa o caminho legado de pré-classificação.
@@ -716,7 +716,7 @@ Esta API é experimental e pode mudar. Importe-a explicitamente de `crewai.exper
 
 `JobRecord`, `JobState`, `JobUpdate`, `JobWorkState`, `JobWorkFlow` e `JobRunner` oferecem um contrato opcional de jobs em memória. Os Flows conversacionais existentes mantêm seu comportamento. Um job possui identidade própria, turno de origem, revisão, tentativa de execução, status, etapa atual, etapas concluídas e erro. As aplicações adicionam entradas e saídas tipadas; não é necessária uma classe separada de artefatos.
 
-Declare os campos de resultado graváveis em `output_fields`. Updates do worker não podem alterar campos de entrada, propriedade ou ciclo de vida por meio do payload de saída. O registro candidato completo é validado antes do commit; updates inválidos, de outro proprietário, obsoletos, duplicados ou posteriores ao término não alteram o estado aceito.
+Declare os campos de resultado graváveis em `output_fields`. Cada nome também deve ser um campo declarado na sua subclasse de `JobRecord`; os campos do próprio `JobRecord` nunca são aceitos como saídas em um update `stage_completed`. `JobRecord` rejeita campos extras desconhecidos. Updates do worker não podem alterar campos de entrada, propriedade ou ciclo de vida por meio do payload de saída. O registro candidato completo é validado antes do commit; updates inválidos, de outro proprietário, obsoletos, duplicados ou posteriores ao término não alteram o estado aceito.
 
 ```python
 import asyncio
@@ -888,7 +888,7 @@ async def try_delivery():
 
 Serialize enqueue, claim, preparação, alterações de coverage e envio de saída com o mesmo `JobRunner.state_lock` usado por turnos e commits de jobs. `ReplyQueue` protege seus controles com outro lock para que dois claims não adquiram a vez de falar. `prepare()` lê cópias dos **resultados atuais aceitos**, em vez de texto guardado no enqueue, e emite os eventos públicos compartilhados `started`/`text`/`completed` com origem e identidade do job. Não executa LLM, adiciona histórico ou agenda TTS. A aplicação escolhe texto público, histórico, tarefas de entrega e transporte.
 
-`set_foreground(True)` mantém o bloqueio durante geração e encerramento em primeiro plano, incluindo pedidos pendentes do usuário; libere após o trabalho terminar. `observe_client(ClientActivity(...))` aceita apenas a sessão dona e sequência crescente do client, com booleanos estritos `recording`, `playback` e `muted`. Playback identificado deve pertencer ao Flow; um stop antigo de outra resposta não pode liberar playback mais recente. `delivery_id` nulo permite acknowledgment local em cache. Gravação, playback, mute, turno em execução, sessão encerrada ou entrega já ativa bloqueiam `claim()`. Se gravação/mute ou um novo pedido chegar durante um anúncio, o adapter deve interromper e parar a entrega ativa, atualizar atividade e acordar o agendamento.
+`set_foreground(True)` mantém o bloqueio durante geração e encerramento em primeiro plano, incluindo pedidos pendentes do usuário; libere após o trabalho terminar. `observe_client(ClientActivity(...))` aceita apenas a sessão dona e sequência crescente do client, com booleanos estritos `recording`, `playback` e `muted`. Playback identificado deve pertencer ao Flow; um stop antigo de outra resposta não pode liberar playback mais recente. `observe_client()` retorna `False` quando rejeita um update, inclusive quando a vez de falar está fechada ou um `delivery_id` informado não corresponde a nenhuma resposta. `delivery_id` nulo permite acknowledgment local em cache. Gravação, playback, mute, turno em execução, sessão encerrada ou entrega já ativa bloqueiam `claim()`. Se gravação/mute ou um novo pedido chegar durante um anúncio, o adapter deve interromper e parar a entrega ativa, atualizar atividade e acordar o agendamento.
 
 `claim()` muda atomicamente uma entrega elegível de `pending` para `scheduled`. Antes da preparação e de **cada** envio, confira relevância com `accepts_output(delivery_id)` e aceite eventos de texto com `turns.accept_event(event)`. Mudanças de identidade/versão, jobs ausentes, trabalho sem sucesso, sessões encerradas, atualizações já cobertas e a política `is_relevant(job)` invalidam anúncios. O callback deve ser livre de efeitos colaterais; use-o para cancelamento/substituição da aplicação além do contrato atual de jobs. Acorde a tarefa quando atividade ou relevância mudar. Pular anúncios nunca remove resultados retidos.
 

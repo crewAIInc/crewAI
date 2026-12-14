@@ -40,6 +40,8 @@ tool = DirectorySearchTool(directory='/path/to/directory')
 ## المعاملات
 
 - `directory`: معامل نصي يحدد مجلد البحث. هذا اختياري أثناء التهيئة لكنه مطلوب لعمليات البحث إذا لم يتم تعيينه مبدئياً.
+- `similarity_threshold`: عدد عشري يمكن تمريره مع كل عملية بحث. إذا لم يُحدد، يُستخدم حقل `similarity_threshold` الخاص بالأداة (القيمة الافتراضية `0.6`).
+- `limit`: عدد صحيح يمكن تمريره مع كل عملية بحث. إذا لم يُحدد، يُستخدم حقل `limit` الخاص بالأداة (القيمة الافتراضية `5`).
 
 ## النموذج والتضمينات المخصصة
 
@@ -80,3 +82,5 @@ tool = DirectorySearchTool(
 ```shell
 CREWAI_TOOLS_ALLOW_UNSAFE_PATHS=true
 ```
+
+إذا كان `CREWAI_TOOLS_FORCE_SAFE_PATHS` مفعّلاً أيضاً، فإن التحقق من مجلد العمل يظل مطبقاً.

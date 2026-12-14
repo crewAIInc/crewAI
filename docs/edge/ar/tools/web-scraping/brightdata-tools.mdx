@@ -20,6 +20,8 @@ uv add crewai-tools requests aiohttp
 - `BRIGHT_DATA_API_KEY` (مطلوب)
 - `BRIGHT_DATA_ZONE` (لـ SERP/Web Unlocker)
 
+تُطلق `BrightDataWebUnlockerTool` الخطأ `ValueError` ما لم يتم تعيين كل من `BRIGHT_DATA_API_KEY` و `BRIGHT_DATA_ZONE`.
+
 أنشئ بيانات الاعتماد على https://brightdata.com/ (سجّل، ثم أنشئ رمز API ومنطقة).
 راجع التوثيق: https://developers.brightdata.com/
 
@@ -44,6 +46,11 @@ tool = BrightDataSearchTool(
 print(tool.run())
 ```
 
+تقبل `BrightDataSearchTool` أيضًا هذه الخيارات:
+
+- `search_type`: القيمة `"jobs"` تضيف `ibp=htl;jobs` إلى عنوان URL للبحث. أي قيمة أخرى غير فارغة تضيف `tbm=<search_type>`.
+- `parse_results`: عند تفعيلها (قيمة صحيحة truthy)، تضيف `brd_json=1` إلى عنوان URL للبحث.
+
 ### Web Unlocker
 
 ```python Code
@@ -51,7 +58,7 @@ from crewai_tools import BrightDataWebUnlockerTool
 
 tool = BrightDataWebUnlockerTool(
     url="https://example.com",
-    format="markdown",
+    data_format="markdown",
 )
 
 print(tool.run(url="https://example.com"))
@@ -70,10 +77,18 @@ tool = BrightDataDatasetTool(
 print(tool.run())
 ```
 
+- يجب أن يطابق `dataset_type` معرّف إحدى مجموعات البيانات المضمنة.
+- `format`: `json` (الافتراضي) أو `ndjson` أو `jsonl` أو `csv`. أي قيمة أخرى تطلق `ValueError`.
+- تتم إضافة `zipcode` و `additional_params` إلى حمولة الطلب المرسلة إلى Bright Data.
+- الأخطاء التي تحدث أثناء التشغيل، مثل `dataset_type` غير معروف أو انتهاء المهلة أو استجابة API بحالة غير 200، تُعاد كنصوص بدلًا من إطلاقها.
+
 ## استكشاف الأخطاء وإصلاحها
 
 - 401/403: تحقق من `BRIGHT_DATA_API_KEY` و `BRIGHT_DATA_ZONE`.
 - محتوى فارغ/محظور: فعّل التصيير أو جرّب منطقة مختلفة.
+- `ValueError` عند إنشاء `BrightDataSearchTool`: إما أن `BRIGHT_DATA_API_KEY` أو `BRIGHT_DATA_ZONE` فارغ أو غير معيّن. عيّن كليهما.
+- إذا فشل طلب HTTP، تعيد `BrightDataSearchTool` نص رسالة خطأ بدلًا من إطلاق استثناء.
+- فشل طلب HTTP: تعيد `BrightDataWebUnlockerTool` نص خطأ بدلًا من إطلاق استثناء.
 
 ## مثال
 

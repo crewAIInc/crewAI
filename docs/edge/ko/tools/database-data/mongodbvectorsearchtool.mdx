@@ -42,8 +42,8 @@ uv add crewai-tools --extra mongodb
 - `text_key` (str, 기본값: `text`): 선택. 원본 텍스트가 저장되는 문서 필드명입니다.
 - `embedding_key` (str, 기본값: `embedding`): 선택. 벡터 임베딩이 저장되는 문서 필드명입니다.
 - `dimensions` (int, 기본값: `1536`): 선택. 임베딩 모델의 차원 수입니다(사용하는 모델과 일치해야 합니다).
-- `query_config` (MongoDBVectorSearchConfig): 선택. `limit`, `oversampling_factor` 등 고급 쿼리 설정을 위한
-  `MongoDBVectorSearchConfig` 객체입니다.
+- `query_config` (MongoDBVectorSearchConfig): 선택. `limit` (int, 기본값: `4`), `oversampling_factor` (int, 기본값: `10`) 등 고급 쿼리 설정을 위한
+  `MongoDBVectorSearchConfig` 객체입니다. 또한 `pre_filter`(설정하면 `$vectorSearch` 필터로 추가됨), `post_filter_pipeline`(검색 후에 추가되는 스테이지), `include_embeddings`(기본값: `False`이며, 결과에서 임베딩 키를 제거함)도 받습니다. 검색 중 오류가 발생하면(예: `limit`이 `None`인 경우) 도구는 오류를 로그에 기록하고 빈 문자열을 반환합니다.
 
 ## MongoDBVectorSearchTool 메서드
 
