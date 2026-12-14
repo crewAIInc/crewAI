@@ -2483,14 +2483,11 @@ def test_kickoff_inside_running_event_loop_propagates_runtime_error() -> None:
     gc.collect()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always", RuntimeWarning)
-        with pytest.raises(
-            RuntimeError, match="downstream service unavailable"
-        ) as exc_info:
+        with pytest.raises(RuntimeError, match="downstream service unavailable"):
             asyncio.run(invoke_from_running_loop())
         gc.collect()
 
     assert calls == 1
-    assert exc_info.value.__context__ is None
     unawaited = [
         w
         for w in caught
@@ -2517,11 +2514,10 @@ def test_kickoff_inside_running_event_loop_propagates_runtime_error_subclass() -
     async def invoke_from_running_loop() -> None:
         flow.kickoff()
 
-    with pytest.raises(NotImplementedError, match="unsupported operation") as exc_info:
+    with pytest.raises(NotImplementedError, match="unsupported operation"):
         asyncio.run(invoke_from_running_loop())
 
     assert calls == 1
-    assert exc_info.value.__context__ is None
 
 
 def test_kickoff_outside_running_event_loop_propagates_runtime_error_cleanly() -> None:

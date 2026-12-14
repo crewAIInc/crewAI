@@ -2219,6 +2219,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 has_running_loop = False
 
             if has_running_loop:
+                # Single submit only; any retry must call copy_context() per attempt.
                 ctx = contextvars.copy_context()
                 with ThreadPoolExecutor(max_workers=1) as pool:
                     return pool.submit(
