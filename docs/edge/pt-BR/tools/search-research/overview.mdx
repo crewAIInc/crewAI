@@ -56,11 +56,11 @@ Essas ferramentas permitem que seus agentes pesquisem na web, explorem tópicos 
 - **Pesquisa Acadêmica**: Encontre artigos científicos e trabalhos técnicos
 
 ```python
-from crewai_tools import SerperDevTool, GitHubSearchTool, YoutubeVideoSearchTool
+from crewai_tools import SerperDevTool, GithubSearchTool, YoutubeVideoSearchTool
 
 # Create research tools
 web_search = SerperDevTool()
-code_search = GitHubSearchTool()
+code_search = GithubSearchTool(gh_token='your_github_personal_access_token')
 video_research = YoutubeVideoSearchTool()
 
 # Add to your agent

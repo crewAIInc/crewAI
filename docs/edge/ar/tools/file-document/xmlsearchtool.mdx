@@ -37,7 +37,7 @@ tool = XMLSearchTool()
 # OR
 
 # Initialize the tool with a specific XML file path
-#for exclusive search within that document
+#to add that document to the tool's collection
 tool = XMLSearchTool(xml='path/to/your/xmlfile.xml')
 ```
 
@@ -47,7 +47,7 @@ tool = XMLSearchTool(xml='path/to/your/xmlfile.xml')
 
 ## النموذج والتضمينات المخصصة
 
-بشكل افتراضي، تستخدم الأداة OpenAI لكل من التضمينات والتلخيص. لتخصيص النموذج، يمكنك استخدام قاموس تكوين كما يلي:
+بشكل افتراضي، تستخدم الأداة OpenAI (`text-embedding-3-small`) للتضمينات، والتلخيص معطّل (القيمة الافتراضية لـ `summarize` هي `False`). لتخصيص النموذج، يمكنك استخدام قاموس تكوين كما يلي:
 
 ```python Code
 from chromadb.config import Settings

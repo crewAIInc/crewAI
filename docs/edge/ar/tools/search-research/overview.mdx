@@ -76,11 +76,11 @@ mode: "wide"
 - **البحث الأكاديمي**: العثور على مقالات علمية وأوراق تقنية
 
 ```python
-from crewai_tools import SerperDevTool, GitHubSearchTool, YoutubeVideoSearchTool, TavilySearchTool, TavilyExtractorTool
+from crewai_tools import SerperDevTool, GithubSearchTool, YoutubeVideoSearchTool, TavilyGetResearchTool, TavilySearchTool, TavilyExtractorTool
 
 # Create research tools
 web_search = SerperDevTool()
-code_search = GitHubSearchTool()
+code_search = GithubSearchTool(gh_token='your_github_personal_access_token')
 video_research = YoutubeVideoSearchTool()
 tavily_search = TavilySearchTool()
 content_extractor = TavilyExtractorTool()

@@ -96,13 +96,13 @@ snowflake_tool = SnowflakeSearchTool(
 
 `SnowflakeConfig` 클래스는 다음과 같은 매개변수를 받습니다:
 
-- **account**: 필수. Snowflake 계정 식별자.
+- **account**: 필수. Snowflake 계정 식별자. `^[a-zA-Z0-9\-_]+$`와 일치해야 합니다.
 - **user**: 필수. Snowflake 사용자명.
 - **password**: 선택 사항*. Snowflake 비밀번호.
-- **private_key_path**: 선택 사항*. 비공개 키 파일 경로(비밀번호의 대안).
-- **warehouse**: 필수. Snowflake 웨어하우스 이름.
-- **database**: 필수. 기본 데이터베이스.
-- **snowflake_schema**: 필수. 기본 스키마.
+- **private_key_path**: 선택 사항*. 비공개 키 파일 경로(비밀번호의 대안). 이 파일은 패스프레이즈(passphrase) 없는 PEM 비공개 키로 로드되며, `SnowflakeConfig`에는 패스프레이즈 필드가 없습니다.
+- **warehouse**: 선택 사항. Snowflake 웨어하우스 이름.
+- **database**: 선택 사항. 기본 데이터베이스.
+- **snowflake_schema**: 선택 사항. 기본 스키마.
 - **role**: 선택 사항. Snowflake 역할.
 - **session_parameters**: 선택 사항. 딕셔너리 형태의 사용자 지정 세션 파라미터.
 
