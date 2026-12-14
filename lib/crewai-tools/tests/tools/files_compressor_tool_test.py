@@ -1,6 +1,10 @@
+import tarfile
 from unittest.mock import patch
+import zipfile
 
-from crewai_tools.tools.files_compressor_tool import FileCompressorTool
+from crewai_tools.tools.files_compressor_tool.files_compressor_tool import (
+    FileCompressorTool,
+)
 import pytest
 
 
@@ -119,6 +123,50 @@ def test_general_exception_during_zip(mock_zip, _, tool):
         input_path="file.txt", output_path="file.zip", format="zip", overwrite=True
     )
     assert "unexpected error" in result
+
+
+def test_zip_output_inside_input_directory_is_not_archived_into_itself(
+    tool, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "a.txt").write_text("hello" * 100)
+
+    result = tool._run("data", "data/out.zip", overwrite=True, format="zip")
+
+    assert "Successfully compressed" in result
+    with zipfile.ZipFile(data / "out.zip") as archive:
+        assert archive.namelist() == ["a.txt"]
+        assert archive.read("a.txt") == b"hello" * 100
+
+
+def test_tar_output_inside_input_directory_is_not_archived_into_itself(
+    tool, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "a.txt").write_text("hello" * 100)
+
+    result = tool._run("data", "data/out.tar.gz", overwrite=True, format="tar.gz")
+
+    assert "Successfully compressed" in result
+    with tarfile.open(data / "out.tar.gz") as archive:
+        assert archive.getnames() == ["data", "data/a.txt"]
+
+
+def test_output_same_as_input_file_is_rejected_without_destroying_it(
+    tool, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    original = b"ORIGINAL-CONTENT" * 100
+    (tmp_path / "b.zip").write_bytes(original)
+
+    result = tool._run("b.zip", "b.zip", overwrite=True, format="zip")
+
+    assert "same file as the input" in result
+    assert (tmp_path / "b.zip").read_bytes() == original
 
 
 # Test: Output directory is created when missing

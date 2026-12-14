@@ -63,6 +63,11 @@ class FileCompressorTool(BaseTool):
             return f"Compression format '{format}' is not supported. Allowed formats: {', '.join(format_extension.keys())}"
         if not output_path.endswith(format_extension[format]):
             return f"Error: If '{format}' format is chosen, output file must have a '{format_extension[format]}' extension."
+        if self._is_same_file(input_path, output_path):
+            return (
+                f"Error: Output '{output_path}' is the same file as the input; "
+                "compressing it onto itself would destroy the input."
+            )
         if not self._prepare_output(output_path, overwrite):
             return (
                 f"Output '{output_path}' already exists and overwrite is set to False."
@@ -109,8 +114,19 @@ class FileCompressorTool(BaseTool):
         return True
 
     @staticmethod
+    def _is_same_file(first: str, second: str) -> bool:
+        """True when both paths name the same file (path or hard-link alias)."""
+        if os.path.realpath(first) == os.path.realpath(second):
+            return True
+        try:
+            return os.path.samefile(first, second)
+        except OSError:
+            return False
+
+    @staticmethod
     def _compress_zip(input_path: str, output_path: str) -> None:
         """Compresses input into a zip archive."""
+        output_real = os.path.realpath(output_path)
         with zipfile.ZipFile(output_path, "w", zipfile.ZIP_DEFLATED) as zipf:
             if os.path.isfile(input_path):
                 zipf.write(input_path, os.path.basename(input_path))
@@ -118,6 +134,11 @@ class FileCompressorTool(BaseTool):
                 for root, _, files in os.walk(input_path):
                     for file in files:
                         full_path = os.path.join(root, file)
+                        # The archive is created before the walk, so without
+                        # this skip an output inside the input directory is
+                        # added to itself as a bogus empty entry.
+                        if os.path.realpath(full_path) == output_real:
+                            continue
                         arcname = os.path.relpath(full_path, start=input_path)
                         zipf.write(full_path, arcname)
 
@@ -136,6 +157,24 @@ class FileCompressorTool(BaseTool):
 
         mode = format_mode[format]
 
+        # Same self-inclusion guard as the zip path: tarfile creates the
+        # output before recursing, so an output inside the input directory
+        # would otherwise be archived into itself.
+        excluded_arcname: str | None = None
+        if os.path.isdir(input_path):
+            rel_output = os.path.relpath(
+                os.path.realpath(output_path), os.path.realpath(input_path)
+            )
+            if not rel_output.startswith(os.pardir + os.sep) and rel_output != os.pardir:
+                excluded_arcname = os.path.join(
+                    os.path.basename(os.path.normpath(input_path)), rel_output
+                ).replace(os.sep, "/")
+
+        def _exclude_output(tarinfo: tarfile.TarInfo) -> tarfile.TarInfo | None:
+            if excluded_arcname is not None and tarinfo.name == excluded_arcname:
+                return None
+            return tarinfo
+
         with tarfile.open(output_path, mode) as tarf:  # type: ignore[call-overload]
             arcname = os.path.basename(input_path)
-            tarf.add(input_path, arcname=arcname)
+            tarf.add(input_path, arcname=arcname, filter=_exclude_output)
