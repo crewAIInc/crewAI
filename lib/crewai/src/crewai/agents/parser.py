@@ -104,11 +104,9 @@ def parse(text: str) -> AgentAction | AgentFinish:
     # Only a line-anchored "Final Answer:" before the Action Input value
     # terminates the turn. An occurrence inside the Action Input value (or
     # anywhere else mid-line) belongs to the action, not to a final answer.
-    includes_answer = final_answer_match is not None and (
+    if final_answer_match is not None and (
         action_match is None or final_answer_match.start() < action_match.start(2)
-    )
-
-    if includes_answer:
+    ):
         # Take the text after the first line-anchored match, so an answer
         # that itself contains the phrase is not cut at a later occurrence.
         final_answer = text[final_answer_match.end() :].strip()
