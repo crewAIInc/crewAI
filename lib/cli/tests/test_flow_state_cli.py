@@ -7,9 +7,8 @@ from pathlib import Path
 import sqlite3
 
 from click.testing import CliRunner
+from crewai_cli.cli import crewai, flow_state, flow_states
 import pytest
-
-from crewai_cli.cli import flow_state, flow_states
 
 
 FLOW_UUID = "11111111-1111-4111-8111-111111111111"
@@ -84,6 +83,139 @@ def test_json_output_is_the_stored_record(store: Path) -> None:
         "timestamp": "2026-11-15T10:00:00+00:00",
         "state": {"id": FLOW_UUID, "topic": "café", "count": 1},
     }
+
+
+@pytest.fixture
+def value_store(tmp_path: Path, value: object) -> Path:
+    return _create_store(
+        tmp_path / "flow_states.db",
+        [
+            (FLOW_UUID, "draft", "2026-11-15T10:00:00+00:00", '{"value": 0}'),
+            (
+                FLOW_UUID,
+                "review",
+                "2026-11-15T10:05:00+00:00",
+                json.dumps({"value": value}),
+            ),
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(float("nan"), id="nan"),
+        pytest.param(float("inf"), id="positive-infinity"),
+        pytest.param(-float("inf"), id="negative-infinity"),
+        pytest.param({"nested": {"score": float("nan")}}, id="nested-dict"),
+        pytest.param([0, [float("inf")]], id="nested-list"),
+    ],
+)
+@pytest.mark.parametrize(
+    "command, record_ids",
+    [
+        pytest.param("state", ("2",), id="state"),
+        pytest.param("diff", ("2", "1"), id="diff-before"),
+        pytest.param("diff", ("1", "2"), id="diff-after"),
+    ],
+)
+def test_json_rejects_non_finite_state_values(
+    value_store: Path, command: str, record_ids: tuple[str, ...]
+) -> None:
+    before = value_store.read_bytes()
+    result = CliRunner().invoke(
+        crewai,
+        ["flow", command, FLOW_UUID, *record_ids, "--db", str(value_store), "--json"],
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 1, result.output
+    assert result.stdout == ""
+    assert result.stderr.startswith("Error:")
+    assert "non-finite" in result.stderr
+    assert "without --json" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert value_store.read_bytes() == before
+
+
+def _reject_json_constant(token: str) -> None:
+    pytest.fail(f"Unexpected non-JSON constant: {token}")
+
+
+@pytest.mark.parametrize("value", [17, 3.5, None, "NaN or Infinity"])
+@pytest.mark.parametrize("command", ["state", "diff"])
+def test_json_preserves_valid_state_values(
+    value_store: Path, value: object, command: str
+) -> None:
+    record_ids = ["2"] if command == "state" else ["1", "2"]
+    result = CliRunner().invoke(
+        crewai,
+        ["flow", command, FLOW_UUID, *record_ids, "--db", str(value_store), "--json"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr == ""
+    output = json.loads(result.stdout, parse_constant=_reject_json_constant)
+    common = {
+        "storage": "flow_states",
+        "db": str(value_store),
+        "flow_uuid": FLOW_UUID,
+    }
+    review = {
+        "record_id": 2,
+        "method_name": "review",
+        "timestamp": "2026-11-15T10:05:00+00:00",
+    }
+    if command == "state":
+        assert output == {**common, **review, "state": {"value": value}}
+    else:
+        assert output == {
+            **common,
+            "before": {
+                "record_id": 1,
+                "method_name": "draft",
+                "timestamp": "2026-11-15T10:00:00+00:00",
+            },
+            "after": review,
+            "identical": False,
+            "changes": [
+                {"path": ["value"], "kind": "changed", "before": 0, "after": value}
+            ],
+        }
+
+
+@pytest.mark.parametrize("value", [float("nan")], ids=["nan"])
+def test_json_diff_omits_unchanged_non_finite_values(value_store: Path) -> None:
+    result = CliRunner().invoke(
+        crewai,
+        ["flow", "diff", FLOW_UUID, "2", "2", "--db", str(value_store), "--json"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr == ""
+    output = json.loads(result.stdout, parse_constant=_reject_json_constant)
+    assert output["identical"] is True
+    assert output["changes"] == []
+
+
+@pytest.mark.parametrize("value", [float("nan")], ids=["nan"])
+@pytest.mark.parametrize(
+    "command, record_ids, expected",
+    [
+        ("state", ("2",), '"value": NaN'),
+        ("diff", ("1", "2"), "~ value: 0 -> NaN"),
+    ],
+)
+def test_text_still_displays_non_finite_state_values(
+    value_store: Path, command: str, record_ids: tuple[str, ...], expected: str
+) -> None:
+    result = CliRunner().invoke(
+        crewai, ["flow", command, FLOW_UUID, *record_ids, "--db", str(value_store)]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr == ""
+    assert expected in result.stdout
 
 
 def test_text_output_names_the_storage_kind_and_the_record(store: Path) -> None:
