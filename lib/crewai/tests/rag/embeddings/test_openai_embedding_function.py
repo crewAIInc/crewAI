@@ -66,6 +66,30 @@ def test_restores_input_order_using_response_indices(openai_mock):
     np.testing.assert_array_equal(result[2], [2, 1])
 
 
+@pytest.mark.parametrize(
+    "indices",
+    [
+        [0, 0, 2],  # Duplicate index
+        [0, 2, 3],  # Missing index 1
+        [0, 1],     # Short response
+        [0, 1, 3],  # Unexpected index
+    ],
+)
+def test_rejects_invalid_response_indices(openai_mock, indices):
+    ef = OpenAIEmbeddingFunction(api_key="key")
+
+    openai_mock.return_value.embeddings.create.side_effect = None
+    openai_mock.return_value.embeddings.create.return_value = MagicMock(
+        data=[
+            MagicMock(index=i, embedding=[i, 1])
+            for i in indices
+        ]
+    )
+
+    with pytest.raises(ValueError, match="invalid indices"):
+        ef(["first", "second", "third"])
+
+
 def test_client_receives_connection_settings(openai_mock):
     OpenAIEmbeddingFunction(
         api_key="key",
@@ -239,5 +263,3 @@ def test_azure_matches_chromadb_openai_function(azure_mock):
     assert create.call_args == native_request
     assert azure_mock.call_args == native_client_args
     np.testing.assert_array_equal(native_vectors[0], reference_vectors[0])
-
-
