@@ -8,13 +8,9 @@ import json
 import os
 import re
 import sqlite3
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import Any, Literal
 
 import click
-
-
-if TYPE_CHECKING:
-    from crewai.utilities.types import LLMMessage
 
 
 def _record_checkpoint_usage(
@@ -627,7 +623,7 @@ def _print_conversation(flow: Any) -> None:
     click.echo("Conversation so far:")
     for message in messages:
         label = "You" if message.role == "user" else "Assistant"
-        text = message_content_text(cast("LLMMessage", {"content": message.content}))
+        text = message_content_text({"role": message.role, "content": message.content})
         click.echo(f"\n{label}: {text}")
     click.echo("\nContinuing the conversation. Type `exit` to stop.")
 
