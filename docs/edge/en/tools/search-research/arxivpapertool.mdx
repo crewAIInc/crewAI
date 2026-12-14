@@ -25,7 +25,7 @@ No API key is required. This tool uses the public arXiv Atom API.
 
 1. Initialize the tool.
 2. Provide a `search_query` (e.g., "transformer neural network").
-3. Optionally set `max_results` (1–100) and enable PDF downloads in the constructor.
+3. Optionally enable PDF downloads in the constructor and set `max_results` (1–100) when running the tool.
 
 ## Example
 
@@ -86,10 +86,12 @@ print(tool.run(search_query="mixture of experts", max_results=3))
 
 The tool returns a human‑readable list of papers with:
 - Title
-- Link (abs page)
+- Authors
+- Published date
+- PDF URL (or `N/A`)
 - Snippet/summary (truncated)
 
-When `download_pdfs=True`, PDFs are saved to disk and the summary mentions saved files.
+When `download_pdfs=True`, PDFs are saved to disk.
 
 ## Usage Notes
 
@@ -109,5 +111,6 @@ When `download_pdfs=True`, PDFs are saved to disk and the summary mentions saved
 ## Error Handling
 
 - Network issues, invalid XML, and OS errors are handled with informative messages.
+- If any step fails, including a PDF download, the tool returns a single message beginning `Failed to fetch or download Arxiv papers:` instead of paper results.
 
 
