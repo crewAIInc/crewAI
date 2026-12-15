@@ -2,6 +2,7 @@ from copy import copy, deepcopy
 from itertools import count
 import json
 import re
+import sqlite3
 import threading
 import time
 from unittest.mock import MagicMock
@@ -318,6 +319,19 @@ def test_state_and_history_carry_across_fresh_flow_instances(db):
     assert "Add buy milk" in users[0] and "What is on my list?" in users[-1]
     assert saved(db).todos == [Todo(text="buy milk")]
     assert "application_data" not in json.dumps(db.load_state("s1")["messages"])
+
+
+def test_a_turn_saves_the_state_once_with_the_tool_changes_and_the_reply(db):
+    llm = ScriptedLLM(patch(("add", "/todos/-", '{"text": "buy milk"}')), "Added.")
+    run_turn(llm, db, "Add buy milk")
+
+    with sqlite3.connect(db.db_path) as conn:
+        steps = conn.execute(
+            "SELECT method_name FROM flow_states WHERE flow_uuid = 's1'"
+        ).fetchall()
+    assert steps == [("converse_turn",)]
+    assert saved(db).todos == [Todo(text="buy milk")]
+    assert [m["content"] for m in db.load_state("s1")["messages"]] == ["Add buy milk", "Added."]
 
 
 def test_state_reaches_the_agent_as_data_before_the_newest_user_message(db):

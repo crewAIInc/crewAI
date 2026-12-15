@@ -107,6 +107,14 @@ class _ApprovalStandIn(BaseTool):
         run.requested.append(call)
         return f"Waiting for the user to approve this call to {self.name}."
 
+    def approved(self, result: str) -> str:
+        """What the agent is told once the approved call ran.
+
+        A stand-in that pauses the turn for something other than a person's
+        approval, such as a result from an app, says that instead.
+        """
+        return f"The user approved this call. Its result:\n{result}"
+
 
 def _with_approval_stand_ins(agent: Any, tools: list[BaseTool]) -> list[BaseTool]:
     """The tools, with a stand-in for each one the agent lists, with or without its MCP server prefix."""
@@ -194,6 +202,8 @@ def _answered_call_messages(
             if isinstance(tool, _ApprovalStandIn) and tool.name == call["tool"]
         ]
         result = f"No single tool needing approval is named {name}, so it did not run."
+        # A hook or an error can stop it; the result says so.
+        outcome = f"The user approved this call. Its result:\n{result}"
         if len(keys) == 1:
             stand_in = executor._tool_name_mapping[keys[0]]
             # Still mapped to the stand-in, so this call can't write the cache either.
@@ -201,8 +211,7 @@ def _answered_call_messages(
             result = executor._execute_single_native_tool_call(
                 {"name": keys[0], "arguments": call["arguments"]}
             )["result"]
-        # A hook or an error can stop it; the result says so.
-        outcome = f"The user approved this call. Its result:\n{result}"
+            outcome = stand_in.approved(result)  # type: ignore[union-attr]
     else:
         outcome = "The user declined this call, so it did not run."
         if said:

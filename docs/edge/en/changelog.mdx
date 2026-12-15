@@ -4,6 +4,102 @@ description: "Product updates, improvements, and bug fixes for CrewAI"
 icon: "clock"
 mode: "wide"
 ---
+<Update label="Dec 12, 2026">
+  ## v1.15.52
+
+  [View release on GitHub](https://github.com/crewAIInc/crewAI/releases/tag/1.15.52)
+
+  ## What's Changed
+
+  ### Features
+  - Add native async execution to JevDecisionTool
+  - Wire notebooks into rag data type discovery
+  - Graduate conversational agents and agent projects from experimental
+  - Add decision predicate guardrail
+  - Add deterministic comparison of persisted flow states
+  - Add `crewai flow states` to list a flow's persisted states
+  - Add Jev Score questions
+  - Add confidence-aware route selector for Jev Choice results
+  - Add hosted tool search with async tool execution on Responses
+  - Add read-only inspection of a persisted flow state
+  - Read base URL for serper, brave, serply, and tavily from the environment
+
+  ### Bug Fixes
+  - Start a new conversation session from its own state
+  - Treat a non-UTF-8 eval config as absent, not fatal
+  - Count each ReAct tool call once toward max_usage_count
+  - Fall back to non-strict schemas for dict-valued fields
+  - Read file returns text for Word, Excel, and mislabeled text files
+  - Give a standalone Agent read_file for files its model can't take
+  - Honor an HTML page's meta charset in URLReadTool
+  - Preserve cleanup state and propagate flow memory reset failures
+  - Preserve loader metadata during ingestion
+  - Harden streamed Responses function calls
+  - Ensure consistent snapshots and conversational checkpoint support
+
+  ### Refactoring
+  - Deduplicate cache-only removal in upload cleanup
+
+  ### Documentation
+  - Fix Python examples that fail to parse
+
+  ## Contributors
+
+  @AustinCLieu, @Bmohmand, @Jiaming07, @Kiko0301, @Rosman-Carino, @Vidit-Ostwal, @YAfe27, @adityasingh2400, @alanhuang05, @alanisnc, @alexmarchenko-crewai, @aryansahai22, @chang-amy, @github-actions[bot], @joaomdmoura, @keyiyu0331, @lorenzejay, @namupta-max, @sallyw02, @syahra712, @varun-projects, @willnhansen
+
+</Update>
+
+<Update label="Dec 08, 2026">
+  ## v1.15.51
+
+  [View release on GitHub](https://github.com/crewAIInc/crewAI/releases/tag/1.15.51)
+
+  ## What's Changed
+
+  ### Features
+  - Add paginated read-only sqlite state history.
+
+  ### Bug Fixes
+  - Fix usage of provider-qualified catalog windows for OpenAI-compatible providers.
+  - Fix separation of arxiv results with the rule.
+  - Fix handling of non-UTF-8 eval token files as no evaluation pending.
+  - Fix handling of non-UTF-8 user data files as corrupt, not fatal.
+  - Fix separation of Serply query string with a question mark.
+  - Fix Linkup, Scrapfly and Invoke Automation tools to accept BaseTool options.
+
+  ## Contributors
+
+  @AustinCLieu, @Jiaming07, @Kiko0301, @Raghucharan16, @Vidit-Ostwal, @cyb3r-vishal, @joaomdmoura, @lorenzejay
+
+</Update>
+
+<Update label="Dec 04, 2026">
+  ## v1.15.50
+
+  [View release on GitHub](https://github.com/crewAIInc/crewAI/releases/tag/1.15.50)
+
+  ## What's Changed
+
+  ### Features
+  - Add approval stand-in to specify reason for resumed call
+
+  ### Bug Fixes
+  - Fix preservation of any-value schemas in strict anyof/oneof
+  - Fix preservation of legacy arxiv ID prefixes in downloads
+  - Require transformers version >=5.17.0 due to security advisory
+
+  ### Performance
+  - Optimize managed agent's state saving to occur once per turn
+
+  ### Documentation
+  - Update snapshot and changelog for v1.15.49
+
+  ## Contributors
+
+  @Kiko0301, @iris-clawd, @joaomdmoura, @sallyw02
+
+</Update>
+
 <Update label="Dec 03, 2026">
   ## v1.15.49
 
