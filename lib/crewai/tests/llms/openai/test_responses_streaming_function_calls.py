@@ -482,6 +482,47 @@ async def test_unfinished_stream_never_runs_calls(
     assert log.of(LLMCallCompletedEvent) == []
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize(
+    "arguments", ['{"city": "Par', '{"city": "Paris"}'], ids=["truncated", "valid"]
+)
+async def test_incomplete_non_streaming_response_never_runs_calls(
+    mode: str, arguments: str
+) -> None:
+    llm = _build_llm(stream=False)
+    response = _response(
+        [_function_call("fc_1", "call_weather", "weather", arguments, "incomplete")],
+        status="incomplete",
+        incomplete_details={"reason": "max_output_tokens"},
+    )
+
+    async def acreate(**_kwargs: Any) -> Response:
+        return response
+
+    llm._client = SimpleNamespace(
+        responses=SimpleNamespace(create=lambda **_kwargs: response)
+    )
+    llm._async_client = SimpleNamespace(responses=SimpleNamespace(create=acreate))
+    ran: list[str] = []
+    available = {"weather": lambda city="London": ran.append(city)}
+
+    with crewai_event_bus.scoped_handlers():
+        log, flush = _record_events()
+        with pytest.raises(
+            RuntimeError, match="status: incomplete, reason: max_output_tokens"
+        ):
+            if mode == "sync":
+                llm.call(MESSAGES, available_functions=available)
+            else:
+                await llm.acall(MESSAGES, available_functions=available)
+        flush()
+
+    assert ran == []
+    assert log.of(ToolUsageStartedEvent) == []
+    assert log.of(LLMCallCompletedEvent) == []
+
+
 class LookupTool(BaseTool):
     name: str = "lookup"
     description: str = "Look up a value."

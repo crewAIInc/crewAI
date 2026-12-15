@@ -1321,6 +1321,9 @@ class OpenAICompletion(BaseLLM):
                 response
             )
 
+            function_calls = self._extract_function_calls_from_response(response)
+            self._raise_for_incomplete_function_calls(response, function_calls)
+
             if self.parse_tool_outputs:
                 parsed_result = self._extract_builtin_tool_outputs(response)
                 parsed_result.text = self._apply_stop_words(parsed_result.text)
@@ -1338,7 +1341,6 @@ class OpenAICompletion(BaseLLM):
 
                 return parsed_result
 
-            function_calls = self._extract_function_calls_from_response(response)
             if function_calls and not available_functions:
                 self._emit_call_completed_event(
                     response=function_calls,
@@ -1454,6 +1456,9 @@ class OpenAICompletion(BaseLLM):
                 response
             )
 
+            function_calls = self._extract_function_calls_from_response(response)
+            self._raise_for_incomplete_function_calls(response, function_calls)
+
             if self.parse_tool_outputs:
                 parsed_result = self._extract_builtin_tool_outputs(response)
                 parsed_result.text = self._apply_stop_words(parsed_result.text)
@@ -1471,7 +1476,6 @@ class OpenAICompletion(BaseLLM):
 
                 return parsed_result
 
-            function_calls = self._extract_function_calls_from_response(response)
             if function_calls and not available_functions:
                 self._emit_call_completed_event(
                     response=function_calls,
@@ -1878,6 +1882,26 @@ class OpenAICompletion(BaseLLM):
         reason = getattr(details, "reason", None)
         suffix = f", reason: {reason}" if reason else ""
         return RuntimeError(f"{message} (status: {status}{suffix})")
+
+    @staticmethod
+    def _raise_for_incomplete_function_calls(
+        response: Response, function_calls: list[dict[str, Any]]
+    ) -> None:
+        """Refuse function calls from a response that did not complete.
+
+        A ``max_output_tokens`` cut-off can truncate the arguments, and running
+        the call anyway would silently fall back to the tool's defaults. The
+        streaming path rejects the same response in ``_streamed_function_calls``.
+        """
+        if not function_calls or response.status != "incomplete":
+            return
+        details = getattr(response, "incomplete_details", None)
+        reason = getattr(details, "reason", None)
+        suffix = f", reason: {reason}" if reason else ""
+        raise RuntimeError(
+            "OpenAI Responses API response ended with an unfinished function "
+            f"call (status: incomplete{suffix})"
+        )
 
     @staticmethod
     def _raise_for_unsuccessful_streaming_response(response: Response | None) -> None:
