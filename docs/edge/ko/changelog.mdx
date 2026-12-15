@@ -4,6 +4,51 @@ description: "CrewAI의 제품 업데이트, 개선 사항 및 버그 수정"
 icon: "clock"
 mode: "wide"
 ---
+<Update label="2026년 12월 12일">
+  ## v1.15.52
+
+  [GitHub 릴리스 보기](https://github.com/crewAIInc/crewAI/releases/tag/1.15.52)
+
+  ## 변경 사항
+
+  ### 기능
+  - JevDecisionTool에 네이티브 비동기 실행 추가
+  - 노트북을 래그 데이터 유형 발견에 연결
+  - 대화형 에이전트 및 에이전트 프로젝트를 실험에서 졸업
+  - 결정 술어 가드레일 추가
+  - 지속된 흐름 상태의 결정론적 비교 추가
+  - 흐름의 지속된 상태를 나열하기 위해 `crewai flow states` 추가
+  - Jev Score 질문 추가
+  - Jev Choice 결과에 대한 신뢰도 인식 경로 선택기 추가
+  - 응답에서 비동기 도구 실행으로 호스팅 도구 검색 추가
+  - 지속된 흐름 상태의 읽기 전용 검사 추가
+  - serper, brave, serply 및 tavily의 기본 URL을 환경에서 읽기
+
+  ### 버그 수정
+  - 자신의 상태에서 새로운 대화 세션 시작
+  - 비 UTF-8 평가 구성은 결함이 아닌 부재로 처리
+  - 각 ReAct 도구 호출을 max_usage_count에 대해 한 번만 계산
+  - dict 값 필드에 대해 비엄격 스키마로 대체
+  - 파일 읽기에서 Word, Excel 및 잘못 레이블이 붙은 텍스트 파일에 대해 텍스트 반환
+  - 모델이 처리할 수 없는 파일에 대해 독립형 에이전트에 read_file 제공
+  - URLReadTool에서 HTML 페이지의 메타 문자 집합 존중
+  - 정리 상태를 보존하고 흐름 메모리 재설정 실패 전파
+  - 수집 중 로더 메타데이터 보존
+  - 스트리밍된 Responses 함수 호출 강화
+  - 일관된 스냅샷 및 대화형 체크포인트 지원 보장
+
+  ### 리팩토링
+  - 업로드 정리에서 캐시 전용 제거 중복 제거
+
+  ### 문서
+  - 구문 분석에 실패하는 Python 예제 수정
+
+  ## 기여자
+
+  @AustinCLieu, @Bmohmand, @Jiaming07, @Kiko0301, @Rosman-Carino, @Vidit-Ostwal, @YAfe27, @adityasingh2400, @alanhuang05, @alanisnc, @alexmarchenko-crewai, @aryansahai22, @chang-amy, @github-actions[bot], @joaomdmoura, @keyiyu0331, @lorenzejay, @namupta-max, @sallyw02, @syahra712, @varun-projects, @willnhansen
+
+</Update>
+
 <Update label="2026년 12월 8일">
   ## v1.15.51
 

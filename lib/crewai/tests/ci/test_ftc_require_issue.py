@@ -70,6 +70,7 @@ def _run_gate(
         "PR_NUMBER": "99",
         "AUTHOR_LOGIN": "maintainer",
         "ACTOR_LOGIN": "org-member",
+        "EVENT_NAME": "pull_request_target",
         "EVENT_ACTION": event_action,
         "AUTHOR_ASSOCIATION": "FIRST_TIME_CONTRIBUTOR",
     }
