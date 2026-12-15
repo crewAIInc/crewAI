@@ -96,3 +96,48 @@ def test_multimodal_input_with_no_text_blocks_keeps_empty_part():
     assert to_input_messages(messages) == [
         {"role": "user", "parts": [{"type": "text", "content": ""}]},
     ]
+
+
+def test_multimodal_input_records_responses_style_input_text_blocks():
+    messages = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "input_text", "text": "Describe this image"},
+                {
+                    "type": "input_image",
+                    "image_url": "data:image/png;base64,abc",
+                },
+            ],
+        },
+    ]
+
+    assert to_input_messages(messages) == [
+        {
+            "role": "user",
+            "parts": [{"type": "text", "content": "Describe this image"}],
+        },
+    ]
+
+
+def test_multimodal_input_skips_empty_text_and_falls_back_to_content():
+    messages = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": ""},  # empty text is skipped
+                {"type": "text", "text": None, "content": "Fallback"},
+                {"type": "input_text", "text": "Kept"},
+            ],
+        },
+    ]
+
+    assert to_input_messages(messages) == [
+        {
+            "role": "user",
+            "parts": [
+                {"type": "text", "content": "Fallback"},
+                {"type": "text", "content": "Kept"},
+            ],
+        },
+    ]
