@@ -706,3 +706,245 @@ async def test_async_non_streaming_responses_awaits_discovered_tool() -> None:
     result = await llm.acall(MESSAGES, available_functions={"lookup": lookup})
 
     assert result == "value:hello"
+
+
+async def _call_non_streaming(
+    llm: OpenAICompletion,
+    mode: str,
+    response: Response,
+    *,
+    available_functions: dict[str, Any] | None = None,
+) -> Any:
+    if mode == "sync":
+        llm._client = SimpleNamespace(
+            responses=SimpleNamespace(create=lambda **_kwargs: response)
+        )
+        return llm.call(MESSAGES, available_functions=available_functions)
+
+    async def create(**_kwargs: Any) -> Response:
+        return response
+
+    llm._async_client = SimpleNamespace(responses=SimpleNamespace(create=create))
+    return await llm.acall(MESSAGES, available_functions=available_functions)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize(
+    ("response_status", "item_status", "arguments", "incomplete_details", "error"),
+    [
+        (
+            "incomplete",
+            "incomplete",
+            '{"city":"Par',
+            {"reason": "max_output_tokens"},
+            "status: incomplete, reason: max_output_tokens",
+        ),
+        (
+            "incomplete",
+            "incomplete",
+            '{"city":"Paris"}',
+            {"reason": "max_output_tokens"},
+            "status: incomplete, reason: max_output_tokens",
+        ),
+        (
+            "incomplete",
+            "completed",
+            '{"city":"Paris"}',
+            {"reason": "max_output_tokens"},
+            "status: incomplete, reason: max_output_tokens",
+        ),
+        (
+            "completed",
+            "incomplete",
+            '{"city":"Par',
+            None,
+            "function call 'forecast' did not complete.*status: incomplete",
+        ),
+        (
+            "completed",
+            "in_progress",
+            '{"city":"Paris"}',
+            None,
+            "function call 'forecast' did not complete.*status: in_progress",
+        ),
+    ],
+    ids=[
+        "cutoff-args",
+        "incomplete-valid-json",
+        "incomplete-response-after-completed-call",
+        "incomplete-item-in-completed-response",
+        "in-progress-item-in-completed-response",
+    ],
+)
+async def test_non_streaming_incomplete_function_call_never_executes(
+    mode: str,
+    response_status: str,
+    item_status: str,
+    arguments: str,
+    incomplete_details: dict[str, str] | None,
+    error: str,
+) -> None:
+    llm = _build_llm(stream=False)
+    llm.auto_chain = True
+    llm._last_response_id = "resp_prev"
+    ran: list[str] = []
+
+    def forecast(city: str = "London") -> str:
+        ran.append(city)
+        return f"forecast for {city}"
+
+    response = _response(
+        [_function_call("fc_1", "call_1", "forecast", arguments, item_status)],
+        response_id="resp_incomplete",
+        status=response_status,
+        incomplete_details=incomplete_details,
+    )
+
+    with crewai_event_bus.scoped_handlers():
+        log, flush = _record_events()
+        with pytest.raises(RuntimeError, match=error):
+            await _call_non_streaming(
+                llm, mode, response, available_functions={"forecast": forecast}
+            )
+        flush()
+
+    assert ran == []
+    assert llm._last_response_id == "resp_prev"
+    assert log.of(ToolUsageStartedEvent) == []
+    assert log.of(LLMCallCompletedEvent) == []
+    assert log.of(LLMCallFailedEvent)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", MODES)
+async def test_non_streaming_incomplete_function_call_raises_without_available_functions(
+    mode: str,
+) -> None:
+    llm = _build_llm(stream=False)
+    response = _response(
+        [_function_call("fc_1", "call_1", "forecast", '{"city":"Par', "incomplete")],
+        status="incomplete",
+        incomplete_details={"reason": "max_output_tokens"},
+    )
+
+    with crewai_event_bus.scoped_handlers():
+        log, flush = _record_events()
+        with pytest.raises(
+            RuntimeError, match="status: incomplete, reason: max_output_tokens"
+        ):
+            await _call_non_streaming(llm, mode, response)
+        flush()
+
+    assert log.of(LLMCallCompletedEvent) == []
+    assert log.of(LLMCallFailedEvent)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", MODES)
+async def test_non_streaming_parse_tool_outputs_does_not_bypass_incomplete_check(
+    mode: str,
+) -> None:
+    llm = OpenAICompletion(
+        model="gpt-5.5",
+        api="responses",
+        api_key="sk-test",
+        stream=False,
+        parse_tool_outputs=True,
+    )
+    response = _response(
+        [_function_call("fc_1", "call_1", "forecast", '{"city":"Par', "incomplete")],
+        status="incomplete",
+        incomplete_details={"reason": "max_output_tokens"},
+    )
+
+    with crewai_event_bus.scoped_handlers():
+        log, flush = _record_events()
+        with pytest.raises(
+            RuntimeError, match="status: incomplete, reason: max_output_tokens"
+        ):
+            await _call_non_streaming(llm, mode, response)
+        flush()
+
+    assert log.of(LLMCallCompletedEvent) == []
+    assert log.of(LLMCallFailedEvent)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", MODES)
+async def test_non_streaming_completed_function_call_executes(mode: str) -> None:
+    llm = _build_llm(stream=False)
+
+    def forecast(city: str = "London") -> str:
+        return f"forecast for {city}"
+
+    response = _response(
+        [
+            _function_call(
+                "fc_1", "call_1", "forecast", '{"city":"Paris"}', "completed"
+            )
+        ],
+        status="completed",
+    )
+
+    result = await _call_non_streaming(
+        llm, mode, response, available_functions={"forecast": forecast}
+    )
+
+    assert result == "forecast for Paris"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", MODES)
+async def test_non_streaming_incomplete_text_response_returns_partial_text(
+    mode: str,
+) -> None:
+    llm = _build_llm(stream=False)
+    response = _response(
+        [_message("partial answer")],
+        status="incomplete",
+        incomplete_details={"reason": "max_output_tokens"},
+    )
+
+    result = await _call_non_streaming(llm, mode, response)
+
+    assert result == "partial answer"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", MODES)
+async def test_streamed_completed_response_with_incomplete_call_item_raises(
+    mode: str,
+) -> None:
+    llm = _build_llm()
+    builder = _EventBuilder()
+    incomplete_call = _function_call(
+        "fc_1", "call_1", "forecast", '{"city":"Par', "incomplete"
+    )
+    builder.add(
+        "response.created",
+        response=_response([], status="in_progress").model_dump(),
+    )
+    builder.add(
+        "response.output_item.added",
+        output_index=0,
+        item=_function_call("fc_1", "call_1", "forecast", "", "in_progress"),
+    )
+    builder.add(
+        "response.completed",
+        response=_response([incomplete_call], status="completed").model_dump(),
+    )
+    ran: list[str] = []
+
+    def forecast(city: str = "London") -> str:
+        ran.append(city)
+        return f"forecast for {city}"
+
+    with pytest.raises(
+        RuntimeError, match="function call 'forecast' did not complete"
+    ):
+        await _stream_once(
+            llm, mode, builder.events, available_functions={"forecast": forecast}
+        )
+
+    assert ran == []
