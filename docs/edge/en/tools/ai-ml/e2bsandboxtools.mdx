@@ -114,6 +114,33 @@ All three tools accept the same connection / lifecycle parameters:
 
 Use ephemeral mode for one-off tasks — it minimizes blast radius. Use persistent mode when an agent needs to keep state across multiple tool calls (e.g. a shell session plus filesystem ops on the same files). Use attach mode when an outside system manages the sandbox lifecycle.
 
+## E2B-compatible clouds
+
+By default, the E2B tools connect to E2B's own cloud. Because they are built on the official `e2b` SDK, they can also connect to any other cloud that implements the E2B API. This is useful if you want to run your sandboxes on a different provider.
+
+To switch providers:
+
+1. Set `domain` (or the `E2B_DOMAIN` environment variable) to the provider's domain.
+2. Set `E2B_API_KEY` (or pass `api_key`) to the API key from that provider. An E2B key will not work on another provider's cloud.
+
+```shell
+export E2B_DOMAIN="sandbox.example.com"
+export E2B_API_KEY="<your provider's API key>"
+```
+
+You can also pass the domain directly in code:
+
+```python Code
+from crewai_tools import E2BExecTool, E2BFileTool
+
+exec_tool = E2BExecTool(domain="sandbox.example.com")
+file_tool = E2BFileTool(domain="sandbox.example.com")
+```
+
+<Note>
+`E2BPythonTool` runs code through E2B's code interpreter template. A provider that implements the E2B API may not offer that template, in which case `E2BPythonTool` will not work against it. `E2BExecTool` and `E2BFileTool` use the base `e2b` SDK and do not need it.
+</Note>
+
 ## Examples
 
 ### One-shot Python (ephemeral)
