@@ -203,7 +203,10 @@ e2b = [
     "e2b~=2.20.0; python_version < '3.11'",
     "e2b~=2.64.0; python_version >= '3.11'",
     "wcmatch>=11.2; python_version >= '3.11'",
-    "e2b-code-interpreter~=2.6.0",
+    # 2.6 reads Sandbox._transport, which e2b 2.64 removed. 2.11+ matches that
+    # SDK and requires Python >=3.11 (e2b>=2.55.1,<3), so 3.10 stays on 2.6.
+    "e2b-code-interpreter~=2.6.0; python_version < '3.11'",
+    "e2b-code-interpreter>=2.11,<3; python_version >= '3.11'",
 ]
 
 
