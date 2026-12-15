@@ -1688,7 +1688,7 @@ dependencies = [
     { name = "qdrant-client" },
     { name = "regex" },
     { name = "tokenizers" },
-    { name = "tomli" },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
     { name = "tomli-w" },
 ]
 
@@ -1826,7 +1826,7 @@ requires-dist = [
     { name = "regex", specifier = "~=2026.1.15" },
     { name = "tiktoken", marker = "extra == 'embeddings'", specifier = ">=0.8.0,<0.13" },
     { name = "tokenizers", specifier = ">=0.21,<1" },
-    { name = "tomli", specifier = "~=2.0.2" },
+    { name = "tomli", marker = "python_full_version < '3.11'", specifier = "~=2.0.2" },
     { name = "tomli-w", specifier = "~=1.1.0" },
     { name = "voyageai", marker = "extra == 'voyageai'", specifier = "~=0.3.5" },
     { name = "weasyprint", marker = "extra == 'pdf'", specifier = "~=70.0" },
@@ -1850,7 +1850,7 @@ dependencies = [
     { name = "python-dotenv" },
     { name = "rich" },
     { name = "textual" },
-    { name = "tomli" },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
     { name = "tomli-w" },
     { name = "uv" },
 ]
@@ -1870,7 +1870,7 @@ requires-dist = [
     { name = "python-dotenv", specifier = ">=1.2.2,<2" },
     { name = "rich", specifier = ">=13.7.1" },
     { name = "textual", specifier = ">=7.5.0" },
-    { name = "tomli", specifier = "~=2.0.2" },
+    { name = "tomli", marker = "python_full_version < '3.11'", specifier = "~=2.0.2" },
     { name = "tomli-w", specifier = "~=1.1.0" },
     { name = "uv", specifier = ">=0.13.4,<1" },
 ]
@@ -1890,7 +1890,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "pyjwt" },
     { name = "rich" },
-    { name = "tomli" },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
 ]
 
 [package.metadata]
@@ -1906,7 +1906,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.11.9,<2.13" },
     { name = "pyjwt", specifier = ">=2.15.0,<3" },
     { name = "rich", specifier = ">=13.7.1" },
-    { name = "tomli", specifier = "~=2.0.2" },
+    { name = "tomli", marker = "python_full_version < '3.11'", specifier = "~=2.0.2" },
 ]
 
 [[package]]
@@ -1990,7 +1990,6 @@ dependencies = [
     { name = "requests" },
     { name = "soupsieve", version = "2.10", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11.5'" },
     { name = "soupsieve", version = "4.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11.5'" },
-    { name = "tiktoken" },
     { name = "youtube-transcript-api" },
 ]
 
@@ -2197,7 +2196,6 @@ requires-dist = [
     { name = "sqlalchemy", marker = "extra == 'sqlalchemy'", specifier = ">=2.0.35" },
     { name = "stagehand", marker = "extra == 'stagehand'", specifier = ">=0.4.1" },
     { name = "tavily-python", marker = "extra == 'tavily-python'", specifier = "~=0.7.14" },
-    { name = "tiktoken", specifier = ">=0.8.0,<0.13" },
     { name = "typesafe-sdk", marker = "extra == 'typesafe-sdk'", specifier = ">=0.7.5" },
     { name = "unstructured", extras = ["all-docs", "local-inference"], marker = "python_full_version >= '3.11' and extra == 'xml'", specifier = ">=0.24.0" },
     { name = "unstructured", extras = ["all-docs", "local-inference"], marker = "python_full_version < '3.11' and extra == 'xml'", specifier = ">=0.17.2" },
