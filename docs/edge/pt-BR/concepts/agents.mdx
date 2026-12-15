@@ -618,13 +618,9 @@ print(result.raw)
 O agente só abre URLs que aparecem na sua própria entrada, nunca uma que um modelo ou uma ferramenta produza. A entrada é o que o seu código passa ao agente, então a saída de um modelo que você coloca nela, como o resultado de uma etapa anterior do flow, conta como entrada e as URLs de planilhas nela são lidas. Os downloads recusam endereços de redes privadas e internas, e um arquivo pode ter até 50 MB e 10 milhões de células. O agente lê até 10 planilhas por execução, e os downloads delas compartilham um limite de 60 segundos que não faz parte de `max_execution_time`. Arquivos `.xls` legados, OpenDocument `.ods` e pastas de trabalho protegidas por senha não podem ser lidos, e o agente é avisado disso. Sem o extra, a URL de uma planilha é só texto na entrada.
 </Note>
 
-## Agents conversacionais (experimental)
+## Agents conversacionais
 
 Ative `conversational=True` para dar a um Agent usado diretamente uma sessão conversacional de Flow. `handle_turn()` passa o histórico de usuário/assistente da sessão para o Agent configurado e suas ferramentas a cada turno e retorna a saída usual do Agent.
-
-<Warning>
-Esta API é experimental e requer um build compatível do SDK. Seu contrato pode mudar antes do lançamento.
-</Warning>
 
 ```python
 from crewai import Agent, LLM
@@ -649,11 +645,20 @@ agent.chat()          # Plain terminal REPL
 agent.chat(tui=True)  # Full terminal UI
 ```
 
-`tui=True` requer um terminal interativo e um build compatível da CLI. Os dois modos aceitam `session_id`, `exit_commands` e opções encaminhadas a `handle_turn()`. Prompts personalizados, funções de entrada/saída e `skip_empty` são opções exclusivas do REPL. Não é necessário criar nem passar um Flow para começar a conversar.
+`tui=True` requer um terminal interativo. Os dois modos aceitam `session_id`, `exit_commands` e opções encaminhadas a `handle_turn()`. Prompts personalizados, funções de entrada/saída e `skip_empty` são opções exclusivas do REPL. Não é necessário criar nem passar um Flow para começar a conversar.
 
 Tanto o REPL simples quanto a TUI transmitem respostas automaticamente; você não precisa de `LLM(stream=True)`. Desative o streaming de tokens com `agent.chat(stream=False)` (também aceito com `tui=True`) ou com `LLM(stream=False)` explícito. Um `stream=True` explícito no chat tem precedência sobre a configuração do LLM. O streaming se aplica a cada turno e não altera a configuração do LLM nem o comportamento independente de `kickoff()`. Um `output_fn` personalizado recebe uma resposta completa por turno; use `stream_turn()` para transportes personalizados com streaming.
 
 Reutilize um Agent para uma conversa. O primeiro turno vincula o ID da sessão; mudar para outro ID gera `ValueError` antes que o histórico chegue ao modelo. Turnos sobrepostos no mesmo Agent geram `RuntimeError`, incluindo os turnos com streaming usados pelo REPL, TUI e pela ponte Flow gerenciada. Crie um Agent separado para cada conversa independente. Cópias de Agent em Python e Pydantic começam com histórico e proteções de sessão novos, mesmo quando feitas durante um turno ativo. Para configurar persistência avançada, `agent.as_flow()` expõe a sessão subjacente. O histórico fica na memória por padrão; recuperar após reiniciar o processo exige persistência explícita de Flow. Um ID de sessão identifica o estado; as aplicações ainda devem autorizar o acesso às sessões persistidas.
+
+Os turnos seguintes também veem as chamadas de ferramentas e os resultados que levaram a cada resposta anterior, então o Agent pode reutilizar um ID ou um valor retornado por uma ferramenta sem repeti-lo na resposta. Eles ficam no `metadata` da resposta, fora da transcrição pública, e apenas as 10 respostas mais recentes os mantêm. Só chamadas de ferramentas nativas são mantidas; um LLM sem function calling usa chamadas de ferramentas em texto, que não são mantidas. Para deixar a saída de uma ferramenta fora dos turnos seguintes, por exemplo dados confidenciais, defina `keep_across_turns=False` na ferramenta. A chamada continua mantida, e o resultado é substituído por um texto padrão:
+
+```python
+class LookupCustomer(BaseTool):
+    name: str = "lookup_customer"
+    description: str = "Fetch a customer's record."
+    keep_across_turns: bool = False
+```
 
 Agents comuns usam `conversational=False` por padrão. Chamadas diretas a `kickoff()` e `kickoff_async()` continuam sendo execuções independentes mesmo com a conversa ativada; use `handle_turn()` para manter o histórico da sessão. A execução existente de Crew/Task mantém seu comportamento atual.
 

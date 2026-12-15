@@ -1313,6 +1313,66 @@ def test_bedrock_groups_three_tool_results():
     ]
 
 
+def _sent_messages(llm, messages):
+    """The messages of the Converse request llm.call builds for ``messages``."""
+    response = {
+        "output": {"message": {"role": "assistant", "content": [{"text": "Ok."}]}},
+        "usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2},
+    }
+    with patch.object(llm._client, "converse", return_value=response) as converse:
+        assert llm.call(messages) == "Ok."
+    return converse.call_args.kwargs["messages"]
+
+
+def test_bedrock_merges_consecutive_user_messages_in_order():
+    """Converse requires alternating roles, e.g. a data message before the user's."""
+    llm = LLM(model="bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0")
+
+    sent = _sent_messages(
+        llm,
+        [
+            {"role": "user", "content": "Hi"},
+            {"role": "assistant", "content": "Hello"},
+            {"role": "user", "content": "<application_data>\n/todos: []\n</application_data>"},
+            {"role": "user", "content": "What is on my list?"},
+        ],
+    )
+
+    assert sent == [
+        {"role": "user", "content": [{"text": "Hi"}]},
+        {"role": "assistant", "content": [{"text": "Hello"}]},
+        {
+            "role": "user",
+            "content": [
+                {"text": "<application_data>\n/todos: []\n</application_data>"},
+                {"text": "What is on my list?"},
+            ],
+        },
+    ]
+
+
+def test_bedrock_merge_leaves_a_tool_round_trip_as_it_was():
+    llm = LLM(model="bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0")
+    call = {"id": "tool-1", "type": "function", "function": {"name": "lookup", "arguments": '{"q": "x"}'}}
+    round_trip = [
+        {"role": "user", "content": "Look it up"},
+        {"role": "assistant", "content": "", "tool_calls": [call]},
+        {"role": "tool", "tool_call_id": "tool-1", "content": "found"},
+    ]
+    tool_use = {"toolUse": {"toolUseId": "tool-1", "name": "lookup", "input": {"q": "x"}}}
+    tool_result = {"toolResult": {"toolUseId": "tool-1", "content": [{"text": "found"}]}}
+
+    assert _sent_messages(llm, round_trip) == [
+        {"role": "user", "content": [{"text": "Look it up"}]},
+        {"role": "assistant", "content": [tool_use]},
+        {"role": "user", "content": [tool_result]},
+    ]
+    # A user message after the results joins them, results first.
+    sent = _sent_messages(llm, [*round_trip, {"role": "user", "content": "And now?"}])
+    assert sent[2] == {"role": "user", "content": [tool_result, {"text": "And now?"}]}
+    assert [m["role"] for m in sent] == ["user", "assistant", "user"]
+
+
 def test_bedrock_parallel_tool_results_grouped():
     """Regression test for issue #4749.
 
@@ -1530,3 +1590,72 @@ def test_bedrock_no_cache_tokens_defaults_to_zero():
 
         llm.call("Hello")
         assert llm._token_usage['cached_prompt_tokens'] == 0
+
+
+def test_bedrock_passes_timeout_and_max_retries_to_client(bedrock_mocks):
+    """User timeout and max_retries must configure the boto3 client."""
+    mock_session_class, _ = bedrock_mocks
+
+    llm = LLM(
+        model="bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0",
+        timeout=30,
+        max_retries=5,
+    )
+
+    config = mock_session_class.return_value.client.call_args.kwargs["config"]
+    assert config.read_timeout == 30
+    assert config.retries == {"max_attempts": 6, "mode": "adaptive"}
+    assert "timeout" not in llm.additional_params
+    assert "max_retries" not in llm.additional_params
+
+
+def test_bedrock_client_config_defaults_when_timeout_and_retries_unset(bedrock_mocks):
+    """Without user values the client keeps the previous defaults."""
+    mock_session_class, _ = bedrock_mocks
+
+    LLM(model="bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0")
+
+    config = mock_session_class.return_value.client.call_args.kwargs["config"]
+    assert config.read_timeout == 300
+    assert config.retries == {"max_attempts": 3, "mode": "adaptive"}
+
+
+def test_bedrock_to_config_dict_keeps_timeout_and_max_retries():
+    llm = LLM(
+        model="bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0",
+        timeout=30,
+        max_retries=5,
+    )
+
+    config = llm.to_config_dict()
+    assert config["timeout"] == 30
+    assert config["max_retries"] == 5
+
+    default_config = LLM(
+        model="bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0"
+    ).to_config_dict()
+    assert "timeout" not in default_config
+    assert "max_retries" not in default_config
+
+
+@pytest.mark.asyncio
+async def test_bedrock_async_client_uses_timeout_and_max_retries(monkeypatch):
+    """The aiobotocore client must get the same config as the sync client."""
+    monkeypatch.setattr(bedrock_completion, "AIOBOTOCORE_AVAILABLE", True)
+    mock_aio_session = MagicMock()
+    monkeypatch.setattr(
+        bedrock_completion,
+        "get_aiobotocore_session",
+        MagicMock(return_value=mock_aio_session),
+    )
+    llm = LLM(
+        model="bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0",
+        timeout=30,
+        max_retries=5,
+    )
+
+    await llm._ensure_async_client()
+
+    config = mock_aio_session.create_client.call_args.kwargs["config"]
+    assert config.read_timeout == 30
+    assert config.retries == {"max_attempts": 6, "mode": "adaptive"}

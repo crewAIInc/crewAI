@@ -685,13 +685,9 @@ print(result.raw)
 The agent opens only URLs that appear in its own input, never one a model or a tool produces. Its input is whatever your code passes it, so model output you put there, such as an earlier flow step's result, counts as input and its spreadsheet URLs are read. Downloads refuse private and internal network addresses, and a file can be up to 50 MB and 10 million cells. The agent reads up to 10 spreadsheets per run, and their downloads share a 60-second limit that isn't part of `max_execution_time`. Legacy `.xls`, OpenDocument `.ods` and password-protected workbooks can't be read, and the agent is told so. Without the extra, a spreadsheet URL is just text in the input.
 </Note>
 
-## Conversational Agents (Experimental)
+## Conversational Agents
 
 Enable `conversational=True` to give a directly used Agent a conversational Flow session. `handle_turn()` passes the session's user/assistant history to the configured Agent and tools on each turn and returns the usual Agent output.
-
-<Warning>
-This API is experimental and requires a matching SDK build. Its contract may change before release.
-</Warning>
 
 ```python
 from crewai import Agent, LLM
@@ -716,11 +712,20 @@ agent.chat()          # Plain terminal REPL
 agent.chat(tui=True)  # Full terminal UI
 ```
 
-`tui=True` requires an interactive terminal and a matching CLI build. Both modes accept `session_id`, `exit_commands`, and options forwarded to `handle_turn()`. Custom prompts, input/output callables, and `skip_empty` are REPL-only options. You do not need to create or pass a Flow to start chatting.
+`tui=True` requires an interactive terminal. Both modes accept `session_id`, `exit_commands`, and options forwarded to `handle_turn()`. Custom prompts, input/output callables, and `skip_empty` are REPL-only options. You do not need to create or pass a Flow to start chatting.
 
 Both the plain REPL and TUI stream responses automatically; you do not need `LLM(stream=True)`. Disable token streaming with `agent.chat(stream=False)` (also supported with `tui=True`) or an explicit `LLM(stream=False)`. An explicit chat `stream=True` overrides the LLM setting. Streaming is scoped to each turn and does not change the LLM configuration or independent `kickoff()` behavior. A custom `output_fn` receives one completed response per turn; use `stream_turn()` for custom streaming transports.
 
 Reuse one Agent for one conversation. The first turn binds its session ID; switching to another ID raises `ValueError` before history reaches the model. Overlapping turns on that Agent raise `RuntimeError`, including streamed turns used by the REPL, TUI and managed Flow bridge. Create a separate Agent for each independent conversation. Python and Pydantic Agent copies start with fresh history and session guards, even when copied during an active turn. For advanced persistence configuration, `agent.as_flow()` exposes the underlying session. History is in memory by default; process recovery requires explicit Flow persistence. A session ID identifies state; applications must still authorize access to persisted sessions.
+
+Later turns also see the tool calls and results that led to each earlier reply, so the Agent can reuse an ID or a figure a tool returned without repeating it in its answer. They are stored in the reply's `metadata`, outside the public transcript, and only the 10 most recent replies keep them. Only native tool calls are kept; an LLM without function calling uses text-based tool calls, which are not. To keep a tool's output out of later turns, for example confidential data, set `keep_across_turns=False` on the tool. The call is still kept, and its result is replaced with a placeholder:
+
+```python
+class LookupCustomer(BaseTool):
+    name: str = "lookup_customer"
+    description: str = "Fetch a customer's record."
+    keep_across_turns: bool = False
+```
 
 Ordinary Agents default to `conversational=False`. Direct `kickoff()` and `kickoff_async()` calls remain independent executions even when conversation is enabled; use `handle_turn()` to retain the session history. Existing Crew/Task execution keeps its current behavior.
 

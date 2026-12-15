@@ -41,12 +41,6 @@ def to_serializable(
     Returns:
         Serializable: A JSON-compatible structure.
     """
-    if exclude is None:
-        exclude = set()
-
-    if _ancestors is None:
-        _ancestors = set()
-
     if isinstance(obj, enum.Enum):
         # Unwrapping is not nesting: the value keeps the current depth so a
         # member at the depth limit still serializes to its native form.
@@ -68,15 +62,22 @@ def to_serializable(
             _ancestors=_ancestors,
         )
 
-    if max_depth > 0 and _current_depth >= max_depth:
-        return repr(obj)
-
     if isinstance(obj, (str, int, float, bool, type(None))):
         return obj
     if isinstance(obj, uuid.UUID):
         return str(obj)
     if isinstance(obj, (date, datetime)):
         return obj.isoformat()
+
+    # Only containers are cut off: a scalar at the limit is already its value.
+    if max_depth > 0 and _current_depth >= max_depth:
+        return repr(obj)
+
+    if exclude is None:
+        exclude = set()
+
+    if _ancestors is None:
+        _ancestors = set()
 
     object_id = id(obj)
     if object_id in _ancestors:
@@ -137,6 +138,7 @@ def to_serializable(
                     )
                     for k, v in obj.__dict__.items()
                     if k not in (exclude or set())
+                    and not getattr(type(obj).model_fields.get(k), "exclude", False)
                 }
             except Exception:
                 return repr(obj)
