@@ -1620,3 +1620,42 @@ def test_azure_credential_scopes_in_to_config_dict():
         )
         config = llm.to_config_dict()
         assert config["credential_scopes"] == scopes
+
+
+def _azure_chat_params(**kwargs):
+    with patch.dict(os.environ, {}, clear=True):
+        llm = LLM(
+            model="azure/gpt-5-nano",
+            api_key="test-key",
+            endpoint="https://test.openai.azure.com/openai/deployments/gpt-5-nano",
+            **kwargs,
+        )
+        return llm._prepare_completion_params(
+            messages=[{"role": "user", "content": "test"}]
+        )
+
+
+def test_azure_chat_params_send_max_completion_tokens_and_reasoning_effort():
+    params = _azure_chat_params(max_completion_tokens=500, reasoning_effort="low")
+    assert params["model_extras"]["max_completion_tokens"] == 500
+    assert params["model_extras"]["reasoning_effort"] == "low"
+    assert "max_tokens" not in params
+
+
+def test_azure_chat_params_prefer_max_completion_tokens_over_max_tokens():
+    params = _azure_chat_params(max_tokens=100, max_completion_tokens=500)
+    assert params["model_extras"]["max_completion_tokens"] == 500
+    assert "max_tokens" not in params
+
+
+def test_azure_chat_params_keep_max_tokens_when_alone():
+    params = _azure_chat_params(max_tokens=100)
+    assert params["max_tokens"] == 100
+    assert "max_completion_tokens" not in params.get("model_extras", {})
+
+
+def test_azure_chat_params_omit_unset_reasoning_settings():
+    params = _azure_chat_params()
+    extras = params.get("model_extras", {})
+    assert "max_completion_tokens" not in extras
+    assert "reasoning_effort" not in extras

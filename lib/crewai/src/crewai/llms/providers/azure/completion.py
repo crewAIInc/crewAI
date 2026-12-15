@@ -720,8 +720,15 @@ class AzureCompletion(BaseLLM):
             params["frequency_penalty"] = self.frequency_penalty
         if self.presence_penalty is not None:
             params["presence_penalty"] = self.presence_penalty
-        if self.max_tokens is not None:
+        # The SDK has no max_completion_tokens/reasoning_effort kwargs, so they
+        # travel in model_extras. Azure rejects max_tokens next to
+        # max_completion_tokens, so only one of the two is sent.
+        if self.max_completion_tokens is not None:
+            model_extras["max_completion_tokens"] = self.max_completion_tokens
+        elif self.max_tokens is not None:
             params["max_tokens"] = self.max_tokens
+        if self.reasoning_effort is not None:
+            model_extras["reasoning_effort"] = self.reasoning_effort
         stops = self.stop_sequences
         if stops and self.supports_stop_words():
             params["stop"] = stops
