@@ -160,7 +160,11 @@ def _to_serializable_key(key: Any) -> str:
         return key.isoformat()
     if isinstance(key, (tuple, list)):
         # Deterministic for value tuples: no object id, unlike opaque objects.
-        return repr(list(key))
+        # Elements go through the value serializer first (Enum/UUID/date
+        # collapse to their native forms, nested tuples recurse), then render
+        # as JSON, so equivalent elements share one key instead of diverging
+        # on repr (<Status.OK: 'ok'> vs 'ok', UUID('...') vs the bare string).
+        return json.dumps([to_serializable(v) for v in key])
     return f"key_{id(key)}_{key!r}"
 
 
