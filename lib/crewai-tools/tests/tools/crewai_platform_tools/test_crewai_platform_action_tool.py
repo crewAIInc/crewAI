@@ -1,3 +1,4 @@
+import json
 import os
 from typing import cast
 from unittest.mock import Mock, patch
@@ -195,6 +196,35 @@ class TestCrewAIPlatformActionToolBaseModelAttributeNames:
             "name": "Launch plan",
             "schema": {"columns": ["owner", "due"]},
         }
+
+
+
+def test_run_sends_date_and_date_time_arguments_as_json_text():
+    """Validation turns a `date-time` string into a datetime; it must reach the API as the text it was."""
+    tool_info = ToolInfo(
+        app="zoom",
+        action="create_a_meeting",
+        connection_id=None,
+        description="Create a Zoom meeting",
+        parameters={
+            "properties": {
+                "topic": {"type": "string"},
+                "start_time": {"type": "string", "format": "date-time"},
+                "day": {"type": "string", "format": "date"},
+            },
+            "required": ["topic"],
+        },
+    )
+    client = Mock(spec=IntegrationsClient)
+    client.execute_action.return_value = ToolExecutionSuccess(output={"id": 1})
+    tool = CrewAIPlatformActionTool(tool_info, client=cast(IntegrationsClient, client))
+
+    result = tool.run(topic="Intro", start_time="2026-12-15T18:00:00Z", day="2026-12-15")
+
+    assert result == '{\n  "id": 1\n}'
+    sent = client.execute_action.call_args.args[1]
+    assert sent == {"topic": "Intro", "start_time": "2026-12-15T18:00:00Z", "day": "2026-12-15"}
+    json.dumps(sent)
 
 
 def test_refused_schema_warns_and_falls_back_to_unvalidated_arguments(caplog):
