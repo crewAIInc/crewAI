@@ -9,6 +9,7 @@ from crewai.hooks.tool_hooks import (
     run_after_tool_call_hooks,
     run_before_tool_call_hooks,
 )
+from crewai.security.exceptions import SwarmGuardError
 from crewai.security.fingerprint import Fingerprint
 from crewai.tools.structured_tool import CrewStructuredTool
 from crewai.tools.tool_failure import (
@@ -119,6 +120,22 @@ async def aexecute_tool_and_check_finality(
             task=task,
             crew=crew,
         )
+
+        guard_session = getattr(crew, "swarm_guard_session", None) if crew else None
+        if guard_session is not None:
+            try:
+                guard_session.evaluate_tool_call(
+                    tool_name=sanitized_tool_name,
+                    tool_arguments=tool_input,
+                    agent_id=getattr(agent, "role", None) if agent else None,
+                    task_id=str(getattr(task, "id", "")) if task else None,
+                    crew_id=str(getattr(crew, "id", "")) if crew else None,
+                )
+            except SwarmGuardError as exc:
+                blocked_message = (
+                    f"Tool execution blocked by Swarm Guard: {exc}"
+                )
+                return ToolResult(result=blocked_message, result_as_answer=False)
 
         if run_before_tool_call_hooks(hook_context):
             blocked_message = (
@@ -283,6 +300,22 @@ def execute_tool_and_check_finality(
             task=task,
             crew=crew,
         )
+
+        guard_session = getattr(crew, "swarm_guard_session", None) if crew else None
+        if guard_session is not None:
+            try:
+                guard_session.evaluate_tool_call(
+                    tool_name=sanitized_tool_name,
+                    tool_arguments=tool_input,
+                    agent_id=getattr(agent, "role", None) if agent else None,
+                    task_id=str(getattr(task, "id", "")) if task else None,
+                    crew_id=str(getattr(crew, "id", "")) if crew else None,
+                )
+            except SwarmGuardError as exc:
+                blocked_message = (
+                    f"Tool execution blocked by Swarm Guard: {exc}"
+                )
+                return ToolResult(result=blocked_message, result_as_answer=False)
 
         if run_before_tool_call_hooks(hook_context):
             blocked_message = (

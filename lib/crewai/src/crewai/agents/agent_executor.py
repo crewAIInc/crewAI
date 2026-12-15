@@ -2352,7 +2352,24 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             task=self.task,
             crew=self.crew,
         )
-        hook_blocked = run_before_tool_call_hooks(before_hook_context)
+        guard_session = getattr(self.crew, "swarm_guard_session", None) if self.crew else None
+        if guard_session is not None:
+            from crewai.security.exceptions import SwarmGuardError
+
+            try:
+                guard_session.evaluate_tool_call(
+                    tool_name=func_name,
+                    tool_arguments=args_dict,
+                    agent_id=getattr(self.agent, "role", None) if self.agent else None,
+                    task_id=str(getattr(self.task, "id", "")) if self.task else None,
+                    crew_id=str(getattr(self.crew, "id", "")) if self.crew else None,
+                )
+            except SwarmGuardError:
+                hook_blocked = True
+            else:
+                hook_blocked = run_before_tool_call_hooks(before_hook_context)
+        else:
+            hook_blocked = run_before_tool_call_hooks(before_hook_context)
 
         input_str = json.dumps(args_dict) if args_dict else ""
         if (

@@ -98,6 +98,8 @@ from crewai.rag.embeddings.types import EmbedderConfig
 from crewai.rag.types import SearchResult
 from crewai.security.fingerprint import Fingerprint
 from crewai.security.security_config import SecurityConfig
+from crewai.security.swarm_guard import SwarmGuard
+from crewai.security.swarm_guard_config import SwarmGuardConfig
 from crewai.skills.models import Skill
 from crewai.state.checkpoint_config import (
     CheckpointConfig,
@@ -393,6 +395,11 @@ class Crew(FlowTrackable, BaseModel):
         default_factory=SecurityConfig,
         description="Security configuration for the crew, including fingerprinting.",
     )
+    swarm_guard: SwarmGuardConfig | None = Field(
+        default=None,
+        description="Optional Swarm Guard configuration for pre-flight governance, spend containment, and attestation.",
+    )
+    _swarm_guard_instance: SwarmGuard | None = PrivateAttr(default=None)
     checkpoint: Annotated[
         CheckpointConfig | bool | None,
         BeforeValidator(_coerce_checkpoint),
@@ -904,6 +911,19 @@ class Crew(FlowTrackable, BaseModel):
         """
         return self.security_config.fingerprint
 
+    @property
+    def swarm_guard_session(self) -> SwarmGuard | None:
+        """Return the active SwarmGuard session for the current execution, if enabled."""
+        return self._swarm_guard_instance
+
+    def _init_swarm_guard(self) -> SwarmGuard | None:
+        """Initialize a fresh per-execution SwarmGuard session when enabled."""
+        if self.swarm_guard is not None and self.swarm_guard.enabled:
+            self._swarm_guard_instance = SwarmGuard(self.swarm_guard)
+        else:
+            self._swarm_guard_instance = None
+        return self._swarm_guard_instance
+
     def _setup_from_config(self) -> None:
         """Initializes agents and tasks from the provided config."""
         if self.config is None:
@@ -1053,6 +1073,7 @@ class Crew(FlowTrackable, BaseModel):
         execution_token = None
 
         runtime_scope = crewai_event_bus._enter_runtime_scope()
+        self._init_swarm_guard()
         try:
             execution_token = begin_execution(tracing=self.tracing)
             inputs = prepare_kickoff(self, inputs, input_files)
@@ -1275,6 +1296,7 @@ class Crew(FlowTrackable, BaseModel):
         execution_token = None
 
         runtime_scope = crewai_event_bus._enter_runtime_scope()
+        self._init_swarm_guard()
         try:
             execution_token = begin_execution(tracing=self.tracing)
             inputs = prepare_kickoff(self, inputs, input_files)
@@ -2309,14 +2331,23 @@ class Crew(FlowTrackable, BaseModel):
         total_usage_metrics = UsageMetrics()
 
         for agent in self.agents:
+            agent_usage: UsageMetrics | None = None
             if isinstance(agent.llm, BaseLLM):
-                llm_usage = agent.llm.get_token_usage_summary()
+                agent_usage = agent.llm.get_token_usage_summary()
+                total_usage_metrics.add_usage_metrics(agent_usage)
+            elif hasattr(agent, "_token_process"):
+                agent_usage = agent._token_process.get_summary()
+                total_usage_metrics.add_usage_metrics(agent_usage)
 
-                total_usage_metrics.add_usage_metrics(llm_usage)
-            else:
-                if hasattr(agent, "_token_process"):
-                    token_sum = agent._token_process.get_summary()
-                    total_usage_metrics.add_usage_metrics(token_sum)
+            if self._swarm_guard_instance is not None and agent_usage is not None:
+                model_name = getattr(agent.llm, "model", None) or "unknown"
+                source_id = str(getattr(agent, "id", agent.role))
+                self._swarm_guard_instance.record_cumulative_usage(
+                    source_id=source_id,
+                    model=str(model_name),
+                    usage=agent_usage,
+                    agent_id=agent.role,
+                )
 
         if self.manager_agent and hasattr(self.manager_agent, "_token_process"):
             token_sum = self.manager_agent._token_process.get_summary()
