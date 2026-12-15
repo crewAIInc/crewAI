@@ -121,9 +121,7 @@ class FileCompressorTool(BaseTool):
                 for root, _, files in os.walk(input_path):
                     for file in files:
                         full_path = os.path.join(root, file)
-                        if os.path.realpath(full_path) == os.path.realpath(
-                            output_path
-                        ):
+                        if os.path.realpath(full_path) == os.path.realpath(output_path):
                             continue
                         arcname = os.path.relpath(full_path, start=input_path)
                         zipf.write(full_path, arcname)
