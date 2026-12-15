@@ -46,7 +46,7 @@ class ScrapflyScrapeWebsiteTool(BaseTool):
     def __init__(self, api_key: str, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         try:
-            from scrapfly import ScrapflyClient  # type: ignore[import-untyped]
+            from scrapfly import ScrapflyClient
         except ImportError:
             import click
 
