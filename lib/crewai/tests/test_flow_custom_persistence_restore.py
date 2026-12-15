@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from pydantic import BaseModel
 
 from crewai.flow.flow import Flow, listen, start
@@ -48,3 +49,12 @@ def test_custom_persistence_survives_serialization_round_trip() -> None:
     restored = OrderFlow.model_validate(dumped)
 
     assert isinstance(restored.persistence, DictPersistence)
+
+
+def test_restore_with_unregistered_persistence_type_fails_clearly() -> None:
+    dumped = {
+        "persistence": {"persistence_type": "NotRegisteredPersistence", "states": {}}
+    }
+
+    with pytest.raises(ValueError, match="NotRegisteredPersistence"):
+        OrderFlow.model_validate(dumped)
