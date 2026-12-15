@@ -233,6 +233,12 @@ class GeminiCompletion(BaseLLM):
             config["top_k"] = self.top_k
         if self.max_output_tokens is not None:
             config["max_output_tokens"] = self.max_output_tokens
+        if self.seed is not None:
+            config["seed"] = self.seed
+        if self.frequency_penalty is not None:
+            config["frequency_penalty"] = self.frequency_penalty
+        if self.presence_penalty is not None:
+            config["presence_penalty"] = self.presence_penalty
         if self.safety_settings:
             config["safety_settings"] = [
                 {"category": str(s.category), "threshold": str(s.threshold)}
