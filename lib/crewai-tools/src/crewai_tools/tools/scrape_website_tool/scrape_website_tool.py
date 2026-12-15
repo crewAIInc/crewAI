@@ -22,7 +22,7 @@ def _link_destination(href: str, base_url: str) -> str | None:
     """Resolve a web link without fetching it or changing its URL semantics."""
     # urlsplit silently removes some controls; reject them before parsing.
     if not href or any(
-        char.isspace() or not char.isprintable() or char in '\\<>"' for char in href
+        char.isspace() or not char.isprintable() or char in '\\<>"`|' for char in href
     ):
         return None
     if re.search(r"%(?![0-9a-fA-F]{2})", href):
@@ -40,6 +40,8 @@ def _link_destination(href: str, base_url: str) -> str | None:
         if (
             parsed.scheme not in {"http", "https"}
             or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
             or any(char in parsed.hostname for char in '\\%<>"')
         ):
             return None
