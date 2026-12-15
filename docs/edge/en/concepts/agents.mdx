@@ -56,11 +56,11 @@ The Visual Agent Builder enables:
 | **System Template** _(optional)_        | `system_template`        | `Optional[str]`                       | Custom system prompt template for the agent.                                                             |
 | **Prompt Template** _(optional)_        | `prompt_template`        | `Optional[str]`                       | Custom prompt template for the agent.                                                                    |
 | **Response Template** _(optional)_      | `response_template`      | `Optional[str]`                       | Custom response template for the agent.                                                                  |
-| **Allow Code Execution** _(optional)_   | `allow_code_execution`   | `Optional[bool]`                      | Enable code execution for the agent. Default is False.                                                   |
+| **Allow Code Execution** _(optional)_   | `allow_code_execution`   | `Optional[bool]`                      | Deprecated and has no effect. Default is False.                                                   |
 | **Max Retry Limit** _(optional)_        | `max_retry_limit`        | `int`                                 | Maximum number of retries when an error occurs. Default is 2.                                            |
 | **Respect Context Window** _(optional)_ | `respect_context_window` | `bool`                                | Keep messages under context window size by summarizing. Default is True.                                 |
 | **Use Better Compaction** _(optional)_  | `use_better_compaction`  | `bool`                                | Defer oversized native tool results to temporary files the agent reads in sections. Default is True.     |
-| **Code Execution Mode** _(optional)_    | `code_execution_mode`    | `Literal["safe", "unsafe"]`           | Mode for code execution: 'safe' (using Docker) or 'unsafe' (direct). Default is 'safe'.                  |
+| **Code Execution Mode** _(optional)_    | `code_execution_mode`    | `Literal["safe", "unsafe"]`           | Deprecated and has no effect. Default is 'safe'.                  |
 | **Multimodal** _(optional)_             | `multimodal`             | `bool`                                | Whether the agent supports multimodal capabilities. Default is False.                                    |
 | **Inject Date** _(optional)_            | `inject_date`            | `bool`                                | Whether to automatically inject the current date into the agent's prompt. Default is False.              |
 | **Date Format** _(optional)_            | `date_format`            | `str`                                 | Format string for date when inject_date is enabled. Default is "%Y-%m-%d" (ISO format).                  |
@@ -193,8 +193,6 @@ dev_agent = Agent(
     role="Senior Python Developer",
     goal="Write and debug Python code",
     backstory="Expert Python developer with 10 years of experience",
-    allow_code_execution=True,
-    code_execution_mode="safe",
     max_execution_time=300,  # 5-minute timeout
     max_retry_limit=3  # More retries for complex code tasks
 )
@@ -857,7 +855,7 @@ print(llm.get_context_window_size())
 
 3. **Code Execution Issues**: If code execution fails:
 
-   - Verify Docker is installed for safe mode
+   - `allow_code_execution` and `code_execution_mode` no longer run code; use a dedicated sandbox service such as [E2B](https://e2b.dev) or [Modal](https://modal.com)
    - Check execution permissions
    - Review code sandbox settings
 

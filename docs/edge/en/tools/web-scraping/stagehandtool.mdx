@@ -21,11 +21,12 @@ Stagehand is a powerful browser automation framework built by Browserbase that a
 - Observe and identify elements
 - Perform complex workflows
 
-The StagehandTool wraps the Stagehand Python SDK to provide CrewAI agents with browser control capabilities through three core primitives:
+The StagehandTool wraps the Stagehand Python SDK to provide CrewAI agents with browser control capabilities through four commands:
 
 1. **Act**: Perform actions like clicking, typing, or navigating
 2. **Extract**: Extract structured data from web pages
 3. **Observe**: Identify and analyze elements on the page
+4. **Navigate**: Go to a URL
 
 ## Prerequisites
 
@@ -170,7 +171,7 @@ result = stagehand_tool.run(
     command_type="extract"
 )
 
-# Extract specific information with a selector
+# Extract specific information from a page
 result = stagehand_tool.run(
     instruction="Extract the main article title and content", 
     url="https://example.com/blog/article",
@@ -219,9 +220,8 @@ stagehand_tool = StagehandTool(
 
 1. **Be Specific**: Provide detailed instructions for better results
 2. **Choose Appropriate Command Type**: Select the right command type for your task
-3. **Use Selectors**: Leverage CSS selectors to improve accuracy
-4. **Break Down Complex Tasks**: Split complex workflows into multiple tool calls
-5. **Implement Error Handling**: Add error handling for potential issues
+3. **Break Down Complex Tasks**: Split complex workflows into multiple tool calls
+4. **Implement Error Handling**: Add error handling for potential issues
 
 ## Troubleshooting
 
@@ -231,7 +231,7 @@ Common issues and solutions:
 - **Session Issues**: Verify API keys for both Browserbase and LLM provider
 - **Element Not Found**: Increase `dom_settle_timeout_ms` for slower pages
 - **Action Failures**: Use `observe` to identify correct elements first
-- **Incomplete Data**: Refine instructions or provide specific selectors
+- **Incomplete Data**: Refine instructions to be more specific
 
 
 ## Additional Resources

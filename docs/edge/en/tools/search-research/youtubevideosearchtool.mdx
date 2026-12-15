@@ -82,13 +82,13 @@ video_researcher = Agent(
 
 The `YoutubeVideoSearchTool` accepts the following parameters:
 
-- **youtube_video_url**: Optional. The URL of the YouTube video to search within. If provided during initialization, the agent won't need to specify it when using the tool.
+- **youtube_video_url**: Optional. The URL of a YouTube video to add to the tool's collection. If provided during initialization, the agent won't need to specify it when using the tool. The video is added to the tool's shared collection (`collection_name`, default `rag_tool_collection`); the search is not restricted to that video.
 - **config**: Optional. Configuration for the underlying RAG system, including LLM and embedder settings.
 
 When using the tool with an agent, the agent will need to provide:
 
 - **search_query**: Required. The search query to find relevant information in the video content.
-- **youtube_video_url**: Required only if not provided during initialization. The URL of the YouTube video to search within.
+- **youtube_video_url**: Required only if not provided during initialization. The URL of a YouTube video to add to the collection before searching.
 
 ## Custom Model and Embeddings
 

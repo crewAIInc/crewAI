@@ -56,11 +56,11 @@ O Construtor Visual de Agentes permite:
 | **System Template** _(opcional)_        | `system_template`        | `Optional[str]`                       | Template personalizado de prompt de sistema para o agente.                                                |
 | **Prompt Template** _(opcional)_        | `prompt_template`        | `Optional[str]`                       | Template de prompt personalizado para o agente.                                                           |
 | **Response Template** _(opcional)_      | `response_template`      | `Optional[str]`                       | Template de resposta personalizado para o agente.                                                         |
-| **Allow Code Execution** _(opcional)_   | `allow_code_execution`   | `Optional[bool]`                      | Ativa execução de código pelo agente. Padrão: False.                                                      |
+| **Allow Code Execution** _(opcional)_   | `allow_code_execution`   | `Optional[bool]`                      | Depreciado e sem efeito. Padrão: False.                                                      |
 | **Max Retry Limit** _(opcional)_        | `max_retry_limit`        | `int`                                 | Número máximo de tentativas (retries) em caso de erro. Padrão: 2.                                         |
 | **Respect Context Window** _(opcional)_ | `respect_context_window` | `bool`                                | Mantém as mensagens dentro do tamanho da janela de contexto, resumindo quando necessário. Padrão: True.   |
 | **Use Better Compaction** _(opcional)_  | `use_better_compaction`  | `bool`                                | Adia resultados nativos de ferramentas grandes demais para arquivos temporários que o agente lê em partes. Padrão: True. |
-| **Code Execution Mode** _(opcional)_    | `code_execution_mode`    | `Literal["safe", "unsafe"]`           | Modo de execução de código: 'safe' (usando Docker) ou 'unsafe' (direto). Padrão: 'safe'.                  |
+| **Code Execution Mode** _(opcional)_    | `code_execution_mode`    | `Literal["safe", "unsafe"]`           | Depreciado e sem efeito. Padrão: 'safe'.                  |
 | **Multimodal** _(opcional)_             | `multimodal`             | `bool`                                | Se o agente suporta capacidades multimodais. Padrão: False.                                               |
 | **Inject Date** _(opcional)_            | `inject_date`            | `bool`                                | Se deve injetar automaticamente a data atual no prompt do agente. Padrão: False.                          |
 | **Date Format** _(opcional)_            | `date_format`            | `str`                                 | Formato de data utilizado quando `inject_date` está ativo. Padrão: "%Y-%m-%d" (formato ISO).              |
@@ -234,8 +234,6 @@ dev_agent = Agent(
     role="Desenvolvedor Python Sênior",
     goal="Escrever e depurar códigos Python",
     backstory="Desenvolvedor Python especialista com 10 anos de experiência",
-    allow_code_execution=True,
-    code_execution_mode="safe",
     max_execution_time=300,  # Limite de 5 minutos
     max_retry_limit=3  # Mais tentativas para tarefas complexas
 )
@@ -790,7 +788,7 @@ print(llm.get_context_window_size())
 
 3. **Problemas de Execução de Código**: Se a execução de código falhar:
 
-   - Verifique se o Docker está instalado para o modo seguro
+   - `allow_code_execution` e `code_execution_mode` não executam mais código; use um serviço de sandbox dedicado como [E2B](https://e2b.dev) ou [Modal](https://modal.com)
    - Cheque permissões de execução
    - Revise as configurações do sandbox de código
 
