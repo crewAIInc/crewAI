@@ -8,7 +8,7 @@ from crewai.utilities.converter import Converter, ConverterError
 
 
 _FLOAT_PATTERN: Final[re.Pattern[str]] = re.compile(
-    r"([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)"
+    r"(?<![A-Za-z0-9_.-])([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)"
 )
 
 

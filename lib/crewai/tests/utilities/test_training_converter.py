@@ -108,3 +108,13 @@ class TestTrainingConverter:
         for response, expected in cases.items():
             result = self.converter._process_field_value(response, float)
             assert result == expected, response
+
+    def test_process_field_value_float_ignores_hyphenated_identifiers(self):
+        cases = {
+            "gpt-4o scored 8.5": 8.5,
+            "top-3 score is 8.5": 8.5,
+            "llama-3.3 score: 9.2": 9.2,
+        }
+        for response, expected in cases.items():
+            result = self.converter._process_field_value(response, float)
+            assert result == expected, response
