@@ -1078,7 +1078,7 @@ class BaseLLM(BaseModel, ABC):
         started_at: datetime,
         from_task: Task | None,
         from_agent: BaseAgent | None,
-    ) -> str:
+    ) -> str | None:
         """Emit tool-finished and LLM tool-call completion events for a result."""
         crewai_event_bus.emit(
             self,
@@ -1100,7 +1100,9 @@ class BaseLLM(BaseModel, ABC):
             from_agent=from_agent,
         )
 
-        return str(result) if not isinstance(result, str) else result
+        if result is None:
+            return None
+        return result if isinstance(result, str) else str(result)
 
     def _fail_tool_execution(
         self,
