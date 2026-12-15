@@ -2424,6 +2424,9 @@ class OpenAICompletion(BaseLLM):
             params["logprobs"] = self.logprobs
         if self.top_logprobs is not None:
             params["top_logprobs"] = self.top_logprobs
+        stops = self.stop_sequences
+        if stops and self.supports_stop_words():
+            params["stop"] = stops
 
         # Not gated on `is_o1_model`: that is a literal "o1" substring test, so
         # gpt-5, o3 and o4-mini failed it and silently thought at the server
