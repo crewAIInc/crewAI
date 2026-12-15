@@ -5,7 +5,8 @@ Covers:
   nested objects, arrays, unions, allOf, $ref, model_name, enrich_descriptions
 - Schema transformation helpers: resolve_refs, force_additional_properties_false,
   strip_unsupported_formats, ensure_type_in_schemas, convert_oneof_to_anyof,
-  ensure_all_properties_required, strip_null_from_types, build_rich_field_description
+  ensure_all_properties_required, strip_null_from_types, build_rich_field_description,
+  allows_additional_properties
 - End-to-end MCP tool schema conversion
 """
 
@@ -22,6 +23,7 @@ import pytest
 from pydantic import BaseModel
 
 from crewai.utilities.pydantic_schema_utils import (
+    allows_additional_properties,
     build_rich_field_description,
     convert_oneof_to_anyof,
     create_model_from_schema,
@@ -916,6 +918,92 @@ class TestResolveRefs:
         }
         resolved = resolve_refs(schema)
         assert resolved == schema
+
+
+class TestAllowsAdditionalProperties:
+    def test_closed_object_is_not_open(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {"name": {"type": "string"}},
+            "required": ["name"],
+        }
+        assert allows_additional_properties(schema) is False
+
+    def test_explicit_false_is_not_open(self) -> None:
+        schema = {"type": "object", "properties": {}, "additionalProperties": False}
+        assert allows_additional_properties(schema) is False
+
+    def test_dict_field_value_schema_is_open(self) -> None:
+        class Args(BaseModel):
+            headers: dict[str, str]
+
+        schema = Args.model_json_schema()
+        assert schema["properties"]["headers"]["additionalProperties"] == {
+            "type": "string"
+        }
+        assert allows_additional_properties(schema) is True
+
+    def test_dict_field_with_any_values_is_open(self) -> None:
+        class Args(BaseModel):
+            params: dict[str, Any]
+
+        schema = Args.model_json_schema()
+        assert schema["properties"]["params"]["additionalProperties"] is True
+        assert allows_additional_properties(schema) is True
+
+    def test_optional_dict_field_inside_anyof(self) -> None:
+        class Args(BaseModel):
+            headers: dict[str, str] | None = None
+
+        assert allows_additional_properties(Args.model_json_schema()) is True
+
+    def test_dict_in_array_items(self) -> None:
+        class Args(BaseModel):
+            rows: list[dict[str, int]]
+
+        assert allows_additional_properties(Args.model_json_schema()) is True
+
+    def test_dict_behind_a_ref(self) -> None:
+        class Inner(BaseModel):
+            meta: dict[str, str]
+
+        class Args(BaseModel):
+            inner: Inner
+
+        schema = Args.model_json_schema()
+        assert "$ref" in schema["properties"]["inner"]
+        assert allows_additional_properties(schema) is True
+
+    def test_property_named_additional_properties_is_not_open(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {"additionalProperties": {"type": "string"}},
+            "required": ["additionalProperties"],
+        }
+        assert allows_additional_properties(schema) is False
+
+    def test_literal_data_is_not_read_as_a_schema(self) -> None:
+        data = {"type": "object", "additionalProperties": True}
+        schema = {
+            "type": "object",
+            "properties": {
+                "payload": {"type": "string", "default": data, "examples": [data]},
+                "kind": {"enum": [data], "const": data},
+            },
+        }
+        assert allows_additional_properties(schema) is False
+
+    def test_property_named_default_is_still_read(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {"default": {"type": "object", "additionalProperties": True}},
+        }
+        assert allows_additional_properties(schema) is True
+
+    def test_cyclic_schema_terminates(self) -> None:
+        schema: dict[str, Any] = {"type": "object", "properties": {}}
+        schema["properties"]["self"] = schema
+        assert allows_additional_properties(schema) is False
 
 
 class TestForceAdditionalPropertiesFalse:
