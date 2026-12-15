@@ -1,3 +1,4 @@
+import ntpath
 import os
 from pathlib import Path
 
@@ -47,3 +48,24 @@ def test_empty_directory_lists_no_files(tmp_path: Path, monkeypatch) -> None:
     result = DirectoryReadTool()._run(directory=str(empty))
 
     assert result == "File paths: \n"
+
+
+def test_windows_drive_root_is_not_stripped_to_drive(monkeypatch) -> None:
+    walked: list[str] = []
+
+    def fake_walk(directory: str):
+        walked.append(directory)
+        yield directory, [], ["sentinel.txt"]
+
+    monkeypatch.setattr(
+        directory_read_tool, "validate_directory_path", lambda path: path
+    )
+    monkeypatch.setattr(directory_read_tool.os, "sep", "\\")
+    monkeypatch.setattr(
+        directory_read_tool.os.path, "splitdrive", ntpath.splitdrive
+    )
+    monkeypatch.setattr(directory_read_tool.os, "walk", fake_walk)
+
+    DirectoryReadTool()._run(directory="C:\\")
+
+    assert walked == ["C:\\"]
