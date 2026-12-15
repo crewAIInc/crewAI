@@ -15,6 +15,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import datetime
 import json
+import threading
 import time
 from typing import TYPE_CHECKING, Any, cast
 
@@ -105,6 +106,7 @@ class StepExecutor:
         function_calling_llm: BaseLLM | None = None,
         request_within_rpm_limit: Callable[[], bool] | None = None,
         callbacks: list[Any] | None = None,
+        stop_event: threading.Event | None = None,
     ) -> None:
         self.llm = llm
         self.tools = tools
@@ -116,6 +118,7 @@ class StepExecutor:
         self.function_calling_llm = function_calling_llm
         self.request_within_rpm_limit = request_within_rpm_limit
         self.callbacks = callbacks or []
+        self._stop_event = stop_event
 
         self._use_native_tools = check_native_tool_support(
             self.llm, self.original_tools
@@ -128,6 +131,10 @@ class StepExecutor:
                 self._available_functions,
                 _,
             ) = setup_native_tools(self.original_tools)
+
+    def _is_stopped(self) -> bool:
+        """Return True when cooperative cancellation has been requested."""
+        return self._stop_event is not None and self._stop_event.is_set()
 
     def execute(
         self,
@@ -157,6 +164,14 @@ class StepExecutor:
         tool_call_counts: dict[int, int] = {}
 
         try:
+            if self._is_stopped():
+                return StepResult(
+                    success=False,
+                    result="",
+                    error="Execution stopped after timeout",
+                    tool_calls_made=tool_calls_made,
+                    execution_time=time.monotonic() - start_time,
+                )
             enforce_rpm_limit(self.request_within_rpm_limit)
             messages = self._build_isolated_messages(todo, context)
 
@@ -196,6 +211,14 @@ class StepExecutor:
 
         except Exception as e:
             if self._use_native_tools and is_native_tool_calling_unsupported_error(e):
+                if self._is_stopped():
+                    return StepResult(
+                        success=False,
+                        result="",
+                        error="Execution stopped after timeout",
+                        tool_calls_made=tool_calls_made,
+                        execution_time=time.monotonic() - start_time,
+                    )
                 try:
                     self._use_native_tools = False
                     self._openai_tools = []
@@ -357,6 +380,8 @@ class StepExecutor:
             tool_call_counts = {}
 
         for _ in range(max_step_iterations):
+            if self._is_stopped():
+                return last_tool_result
             if step_timeout and start_time:
                 elapsed = time.monotonic() - start_time
                 if elapsed >= step_timeout:
@@ -383,6 +408,8 @@ class StepExecutor:
                 )
 
             if isinstance(formatted, AgentAction):
+                if self._is_stopped():
+                    return last_tool_result
                 tool_calls_made.append(formatted.tool)
                 executed = self._execute_text_tool_with_events(formatted, todo)
                 tool_result = str(executed.result)
@@ -595,6 +622,8 @@ class StepExecutor:
             tool_call_counts = {}
 
         for _ in range(max_step_iterations):
+            if self._is_stopped():
+                return "\n".join(filter(None, accumulated_results))
             if step_timeout and start_time:
                 elapsed = time.monotonic() - start_time
                 if elapsed >= step_timeout:
@@ -620,6 +649,8 @@ class StepExecutor:
                 return answer.model_dump_json()
 
             if isinstance(answer, list) and answer and is_tool_call_list(answer):
+                if self._is_stopped():
+                    return "\n".join(filter(None, accumulated_results))
                 result = self._execute_native_tool_calls(
                     answer, messages, todo, tool_calls_made, tool_call_counts
                 )
@@ -656,6 +687,8 @@ class StepExecutor:
 
         tool_results: list[str] = []
         for tool_call in tool_calls:
+            if self._is_stopped():
+                break
             call_result = execute_single_native_tool_call(
                 tool_call,
                 available_functions=self._available_functions,

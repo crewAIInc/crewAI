@@ -11,7 +11,7 @@ import json
 import logging
 import os
 from pathlib import Path
-from threading import Lock
+from threading import Event, Lock
 import time
 from typing import (
     TYPE_CHECKING,
@@ -313,6 +313,8 @@ class Agent(BaseAgent):
     model_config = ConfigDict()
 
     _times_executed: int = PrivateAttr(default=0)
+    _kickoff_worker_done: Event | None = PrivateAttr(default=None)
+    _active_kickoff_executor: AgentExecutor | None = PrivateAttr(default=None)
     # The construction-time ``llm_overlay`` read happened; see post_init_setup.
     _overlay_read: bool = PrivateAttr(default=False)
     # The llm the agent was declared with, resolved before any overlay read: what
@@ -2234,6 +2236,11 @@ class Agent(BaseAgent):
 
         Note:
             For explicit async usage outside of Flow, use kickoff_async() directly.
+            If ``max_execution_time`` is set, synchronous execution bounds the
+            caller's wait: once the deadline expires, ``request_stop()`` prevents
+            new LLM or tool calls from starting and ``TimeoutError`` is raised to
+            the caller immediately, though any already in-flight blocking worker
+            call cannot be preempted in Python and finishes in the background.
         """
         restored = apply_checkpoint(self, from_checkpoint)
         if restored is not None:
@@ -2250,6 +2257,8 @@ class Agent(BaseAgent):
             return self.kickoff_async(
                 messages, response_format, input_files, artifact=artifact
             )
+
+        self._ensure_no_active_kickoff_worker()
 
         spreadsheets = read_spreadsheet_inputs(kickoff_input_text(messages))
         execution_token = begin_execution()
@@ -2272,9 +2281,19 @@ class Agent(BaseAgent):
                     self._kickoff_event_id = started_event.event_id
 
                 usage_baseline = self._current_usage_summary()
-                output = self._execute_and_build_output(
-                    executor, inputs, response_format, usage_baseline
-                )
+                validate_max_execution_time(self.max_execution_time)
+                if self.max_execution_time is not None:
+                    output = self._execute_and_build_output_with_timeout(
+                        executor,
+                        inputs,
+                        response_format,
+                        usage_baseline,
+                        self.max_execution_time,
+                    )
+                else:
+                    output = self._execute_and_build_output(
+                        executor, inputs, response_format, usage_baseline
+                    )
                 return self._finalize_kickoff(
                     output,
                     executor,
@@ -2576,6 +2595,79 @@ class Agent(BaseAgent):
             result, executor, response_format, usage_baseline, kickoff_failures
         )
 
+    def _ensure_no_active_kickoff_worker(self) -> None:
+        """Refuse a new kickoff while an abandoned timed-out worker is still active."""
+        if (
+            self._kickoff_worker_done is not None
+            and not self._kickoff_worker_done.is_set()
+        ) or (
+            self._active_kickoff_executor is not None
+            and self._active_kickoff_executor.has_active_execution()
+        ):
+            raise RuntimeError(
+                f"Agent '{self.role}' still has an active execution unwinding after a timeout. "
+                "Wait for it to stop before starting another kickoff."
+            )
+        self._kickoff_worker_done = None
+        self._active_kickoff_executor = None
+
+    def _execute_and_build_output_with_timeout(
+        self,
+        executor: AgentExecutor,
+        inputs: dict[str, str],
+        response_format: type[Any] | None,
+        usage_baseline: UsageMetrics | None,
+        timeout: int,
+    ) -> LiteAgentOutput:
+        """Execute the agent synchronously while bounding the caller's wait.
+
+        Signals ``executor.request_stop()`` on timeout so no further LLM or
+        tool calls are started, and raises ``TimeoutError`` without waiting for
+        an already in-flight blocking worker call to return.
+        """
+        ctx = contextvars.copy_context()
+        worker_done = Event()
+        self._kickoff_worker_done = worker_done
+        self._active_kickoff_executor = executor
+
+        def _run_worker() -> LiteAgentOutput:
+            try:
+                return ctx.run(
+                    self._execute_and_build_output,
+                    executor=executor,
+                    inputs=inputs,
+                    response_format=response_format,
+                    usage_baseline=usage_baseline,
+                )
+            finally:
+                worker_done.set()
+
+        pool = concurrent.futures.ThreadPoolExecutor()
+        try:
+            future = pool.submit(_run_worker)
+            try:
+                output = future.result(timeout=timeout)
+                self._kickoff_worker_done = None
+                self._active_kickoff_executor = None
+                return output
+            except concurrent.futures.TimeoutError as e:
+                executor.request_stop()
+                future.cancel()
+                raise TimeoutError(
+                    f"Agent '{self.role}' execution timed out after {timeout} seconds. "
+                    "Consider increasing max_execution_time or optimizing the agent."
+                ) from e
+            except _passthrough_exceptions:
+                executor.request_stop()
+                future.cancel()
+                raise
+            except Exception as e:
+                executor.request_stop()
+                future.cancel()
+                raise RuntimeError(f"Agent execution failed: {e!s}") from e
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+
     async def _execute_and_build_output_async(
         self,
         executor: AgentExecutor,
@@ -2721,6 +2813,8 @@ class Agent(BaseAgent):
         if isinstance(artifact, Artifact):
             check_artifact_source(artifact)
 
+        self._ensure_no_active_kickoff_worker()
+
         # Downloading and parsing block, so they stay off the event loop.
         spreadsheets = await asyncio.to_thread(
             read_spreadsheet_inputs, kickoff_input_text(messages)
@@ -2759,9 +2853,27 @@ class Agent(BaseAgent):
                     inputs["trailing"] = [*inputs.get("trailing", []), *run.told]
 
                 usage_baseline = self._current_usage_summary()
-                output = await self._execute_and_build_output_async(
-                    executor, inputs, response_format, usage_baseline
-                )
+                validate_max_execution_time(self.max_execution_time)
+                if self.max_execution_time is not None:
+                    self._active_kickoff_executor = executor
+                    try:
+                        output = await asyncio.wait_for(
+                            self._execute_and_build_output_async(
+                                executor, inputs, response_format, usage_baseline
+                            ),
+                            timeout=self.max_execution_time,
+                        )
+                        self._active_kickoff_executor = None
+                    except asyncio.TimeoutError as e:
+                        executor.request_stop()
+                        raise TimeoutError(
+                            f"Agent '{self.role}' execution timed out after {self.max_execution_time} seconds. "
+                            "Consider increasing max_execution_time or optimizing the agent."
+                        ) from e
+                else:
+                    output = await self._execute_and_build_output_async(
+                        executor, inputs, response_format, usage_baseline
+                    )
                 return await self._afinalize_kickoff(
                     output,
                     executor,

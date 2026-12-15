@@ -268,6 +268,19 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
     _tool_call_counts: dict[int, int] = PrivateAttr(default_factory=dict)
     _execution_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
     _finalize_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
+    _stop_requested: threading.Event = PrivateAttr(default_factory=threading.Event)
+    _parallel_step_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
+    _active_parallel_steps: int = PrivateAttr(default=0)
+
+    def request_stop(self) -> None:
+        """Signal the executor to stop before starting further LLM or tool calls."""
+        self._stop_requested.set()
+
+    def has_active_execution(self) -> bool:
+        """Return True while the executor or any parallel step worker is still running."""
+        with self._parallel_step_lock:
+            return self._is_executing or self._active_parallel_steps > 0
+
     _finalize_called: bool = PrivateAttr(default=False)
     _is_executing: bool = PrivateAttr(default=False)
     _has_been_invoked: bool = PrivateAttr(default=False)
@@ -597,7 +610,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         enabled on the agent, it generates a plan before execution begins.
         The plan is stored in state and todos are created from the steps.
         """
-        if self._is_feedback_iteration:
+        if self._is_feedback_iteration or self._stop_requested.is_set():
             return
         if not getattr(self.agent, "planning_enabled", False):
             return
@@ -750,6 +763,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                 function_calling_llm=self.function_calling_llm,
                 request_within_rpm_limit=self.request_within_rpm_limit,
                 callbacks=self.callbacks,
+                stop_event=self._stop_requested,
             )
         return self._step_executor
 
@@ -893,7 +907,12 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
     @router("step_executed")
     def observe_step_result(
         self,
-    ) -> Literal["step_observed_low", "step_observed_medium", "step_observed_high"]:
+    ) -> Literal[
+        "step_observed_low",
+        "step_observed_medium",
+        "step_observed_high",
+        "all_todos_complete",
+    ]:
         """Observe step result and route based on reasoning_effort level.
 
         Runs PlannerObserver LLM observation when enabled (medium/high by
@@ -906,6 +925,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
         Based on PLAN-AND-ACT Section 3.3.
         """
+        if self._stop_requested.is_set():
+            return "all_todos_complete"
+
         current_todo = self.state.todos.current_todo
         effort = self._get_reasoning_effort()
 
@@ -1266,6 +1288,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
         Preserves completed todo results and replaces only pending steps.
         """
+        if self._stop_requested.is_set():
+            return "all_todos_complete"
+
         max_replans = self._get_max_replans()
 
         if self.state.replan_count >= max_replans:
@@ -1303,12 +1328,14 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
     @router(generate_plan)
     def check_todos_available(
         self,
-    ) -> Literal["has_todos", "no_todos", "planning_disabled"]:
+    ) -> Literal["has_todos", "no_todos", "planning_disabled", "all_todos_complete"]:
         """Check if todos were created from planning.
 
         Routes to todo-driven execution if todos exist, otherwise falls back
         to standard execution flow.
         """
+        if self._stop_requested.is_set():
+            return "all_todos_complete"
         if not getattr(self.agent, "planning_enabled", False):
             return "planning_disabled"
         if not self.state.todos.items:
@@ -1329,6 +1356,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         Determines if we can execute a single todo sequentially or multiple
         todos in parallel.
         """
+        if self._stop_requested.is_set():
+            return "all_todos_complete"
+
         ready = self.state.todos.get_ready_todos()
 
         if not ready:
@@ -1353,7 +1383,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
     @router("single_todo_ready")
     def execute_todo_sequential(
         self,
-    ) -> Literal["step_executed", "todo_injected"]:
+    ) -> Literal["step_executed", "todo_injected", "all_todos_complete"]:
         """Execute a single todo using StepExecutor (Plan-and-Execute mode)
         or fall back to the old ReAct injection (legacy mode).
 
@@ -1363,6 +1393,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         In legacy mode: injects context into the shared message list and
         routes to the ReAct loop.
         """
+        if self._stop_requested.is_set():
+            return "all_todos_complete"
+
         current = self.state.todos.current_todo
         if not current:
             return "todo_injected"  # Fall through to legacy
@@ -1468,7 +1501,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         return "\n".join(parts)
 
     @router("multiple_todos_ready")
-    async def execute_todos_parallel(self) -> Literal["parallel_todos_complete"]:
+    async def execute_todos_parallel(
+        self,
+    ) -> Literal["parallel_todos_complete", "all_todos_complete"]:
         """Execute multiple independent todos concurrently via StepExecutor.
 
         Uses the same StepExecutor path as sequential execution so that
@@ -1478,6 +1513,8 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         After all steps complete, each result is observed sequentially
         through PlannerObserver so the planning system stays informed.
         """
+        if self._stop_requested.is_set():
+            return "all_todos_complete"
 
         ready = self.state.todos.get_ready_todos()
 
@@ -1486,11 +1523,35 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             self._mark_todo_running(todo)
 
         # Build context and executor for each todo, then run in parallel
+        def _execute_step_sync(
+            step_executor: Any,
+            todo: TodoItem,
+            context: StepExecutionContext,
+            max_step_iterations: int,
+            step_timeout: int | None,
+        ) -> StepResult:
+            with self._parallel_step_lock:
+                self._active_parallel_steps += 1
+            try:
+                return cast(
+                    StepResult,
+                    step_executor.execute(
+                        todo,
+                        context,
+                        max_step_iterations,
+                        step_timeout,
+                    ),
+                )
+            finally:
+                with self._parallel_step_lock:
+                    self._active_parallel_steps -= 1
+
         async def _run_step(todo: TodoItem) -> tuple[TodoItem, object]:
             step_executor = self._ensure_step_executor()
             context = self._build_context_for_todo(todo)
             result = await asyncio.to_thread(
-                step_executor.execute,
+                _execute_step_sync,
+                step_executor,
                 todo,
                 context,
                 self._get_max_step_iterations(),
@@ -1558,6 +1619,8 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         effort = self._get_reasoning_effort()
 
         for todo, step_result in step_results:
+            if self._stop_requested.is_set():
+                return "all_todos_complete"
             all_completed = self.state.todos.get_completed_todos()
             remaining = self.state.todos.get_pending_todos()
 
@@ -1613,6 +1676,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
         Also checks if replanning is needed based on execution results.
         """
+        if self._stop_requested.is_set():
+            return "all_todos_complete"
+
         # Check if replanning is needed before continuing
         should_replan, reason = self._should_replan()
         if should_replan:
@@ -1645,7 +1711,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         # "initialized" label is emitted by both initialize_reasoning and
         # increment_and_continue in the same listener pass. Skip the extra LLM
         # round-trip once we've already produced a forced final answer.
-        if self.state.is_finished:
+        if self.state.is_finished or self._stop_requested.is_set():
             return "agent_finished"
 
         formatted_answer = handle_max_iterations_exceeded(
@@ -1668,7 +1734,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
         Returns routing decision based on parsing result.
         """
-        if self.state.is_finished:
+        if self.state.is_finished or self._stop_requested.is_set():
             return "parsed"
 
         try:
@@ -1763,7 +1829,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
         Returns routing decision based on whether tool calls or final answer.
         """
-        if self.state.is_finished:
+        if self.state.is_finished or self._stop_requested.is_set():
             return "native_finished"
 
         try:
@@ -1886,7 +1952,8 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             not produce one.
         """
         if (
-            self.response_model is None
+            self._stop_requested.is_set()
+            or self.response_model is None
             or not self.original_tools
             or _fit_response_model(self.response_model, answer) is not None
         ):
@@ -1934,6 +2001,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         When todos are active and the LLM produces a final answer, we treat it
         as completing the current todo rather than finishing the entire task.
         """
+        if self._stop_requested.is_set():
+            return "agent_finished"
+
         if isinstance(self.state.current_answer, AgentAction):
             return "execute_tool"
 
@@ -1942,6 +2012,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
     @router("execute_tool")
     def execute_tool_action(self) -> Literal["tool_completed", "tool_result_is_final"]:
         """Execute the tool action and handle the result."""
+        if self._stop_requested.is_set():
+            self.state.is_finished = True
+            return "tool_result_is_final"
 
         action = cast(AgentAction, self.state.current_answer)
 
@@ -2042,6 +2115,10 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             "native_tool_completed" normally, or "tool_result_is_final" if
             a tool with result_as_answer=True was executed.
         """
+        if self._stop_requested.is_set():
+            self.state.is_finished = True
+            return "tool_result_is_final"
+
         if not self.state.pending_tool_calls:
             return "native_tool_completed"
 
@@ -2136,6 +2213,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             # Execute sequentially so result_as_answer tools can short-circuit
             # immediately without running remaining calls.
             for tool_call in runnable_tool_calls:
+                if self._stop_requested.is_set():
+                    self.state.is_finished = True
+                    return "tool_result_is_final"
                 execution_result = self._execute_single_native_tool_call(tool_call)
                 call_id = cast(str, execution_result["call_id"])
                 func_name = cast(str, execution_result["func_name"])
@@ -2659,6 +2739,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
         Also checks if replanning is needed based on execution results.
         """
+        if self._stop_requested.is_set():
+            return "all_todos_complete"
+
         # Check if replanning is needed before continuing
         should_replan, reason = self._should_replan()
         if should_replan:
@@ -2704,6 +2787,10 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             if self._finalize_called:
                 return "completed"
             self._finalize_called = True
+
+        if self._stop_requested.is_set():
+            self.state.is_finished = True
+            return "skipped"
 
         if self.agent.verbose:
             PRINTER.print(
@@ -3100,6 +3187,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         Called when dynamic replanning is triggered. Regenerates the plan
         and routes back to todo-driven execution.
         """
+        if self._stop_requested.is_set():
+            return "no_todos"
+
         max_replans = self._get_max_replans()
 
         if self.state.replan_count >= max_replans:
@@ -3315,7 +3405,11 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                 self._inject_files_from_inputs(inputs)
 
             with _llm_stop_words_applied(self.llm, self):
+                self._stop_requested.clear()
                 self.kickoff()
+
+                if self._stop_requested.is_set():
+                    return {"output": ""}
 
                 formatted_answer = self.state.current_answer
 
@@ -3374,7 +3468,11 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                 await self._ainject_files_from_inputs(inputs)
 
             with _llm_stop_words_applied(self.llm, self):
+                self._stop_requested.clear()
                 await self.kickoff_async()
+
+                if self._stop_requested.is_set():
+                    return {"output": ""}
 
                 formatted_answer = self.state.current_answer
 
