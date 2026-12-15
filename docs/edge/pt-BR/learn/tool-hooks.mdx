@@ -345,6 +345,56 @@ def debug_tool_result(context: ToolCallHookContext) -> None:
     return None
 ```
 
+
+### 7. Permissões por Agente
+
+Os hooks veem o agente que faz a chamada, então um único hook pode dar a cada agente suas próprias ferramentas e limites de argumentos, e recusar todo o resto:
+
+```python
+import os
+
+from crewai.hooks import on, HookAborted, InterceptionPoint, ToolCallHookContext
+
+# Tools each agent may call, with limits on their arguments.
+# An agent or tool that isn't listed is refused.
+PERMISSIONS = {
+    "Researcher": {"web_search": {}, "read_file": {"path_prefix": "data/"}},
+    "Payments Clerk": {"make_purchase": {"max_amount": 5000}},  # minor units
+}
+
+def refusal(ctx: ToolCallHookContext) -> str | None:
+    """Why the call is refused, or None if it's allowed."""
+    role = getattr(ctx.agent, "role", None)
+    limits = PERMISSIONS.get(role, {}).get(ctx.tool_name)
+    if limits is None:
+        return f"{role!r} may not call {ctx.tool_name}"
+    if "path_prefix" in limits:
+        path = os.path.normpath(ctx.tool_input["path"])  # "data/../x" becomes "x"
+        if not path.startswith(limits["path_prefix"]):
+            return f"path {path!r} is outside {limits['path_prefix']}"
+    if "max_amount" in limits and int(ctx.tool_input["amount"]) > limits["max_amount"]:
+        return f"amount over {limits['max_amount']}"
+    return None
+
+@on(InterceptionPoint.PRE_TOOL_CALL)
+def enforce_permissions(ctx: ToolCallHookContext) -> None:
+    try:
+        reason = refusal(ctx)
+    except Exception as error:
+        # Hooks fail open: any exception other than HookAborted is swallowed
+        # and the tool runs. Turn a failed check into a refusal instead.
+        reason = f"permission check failed: {error!r}"
+    if reason:
+        raise HookAborted(reason=reason, source="permissions")
+```
+
+Duas coisas sustentam isso:
+
+- **Negar por padrão.** Um agente ou ferramenta ausente de `PERMISSIONS` é recusado, então uma ferramenta adicionada depois continua fechada até alguém concedê-la.
+- **Falhar fechado.** Um hook que lança qualquer exceção que não seja `HookAborted` é ignorado e a ferramenta roda. Sem o `try`/`except`, um argumento `amount` ausente (um `KeyError`) deixaria a compra passar. Capture os erros da verificação e recuse.
+
+A verificação usa `agent.role`, um rótulo definido no código, no mesmo processo. Permissões que precisam valer quando o trabalho é delegado a outro agente ou processo exigem uma identidade que o agente não consegue alterar, verificada fora dele.
+
 ## Gerenciamento de Hooks
 
 ### Desregistrando Hooks

@@ -345,6 +345,56 @@ def debug_tool_result(context: ToolCallHookContext) -> None:
     return None
 ```
 
+
+### 7. 에이전트별 권한
+
+훅은 호출하는 에이전트를 볼 수 있으므로, 하나의 훅으로 각 에이전트에 고유한 도구와 인자 제한을 부여하고 나머지는 모두 거부할 수 있습니다:
+
+```python
+import os
+
+from crewai.hooks import on, HookAborted, InterceptionPoint, ToolCallHookContext
+
+# Tools each agent may call, with limits on their arguments.
+# An agent or tool that isn't listed is refused.
+PERMISSIONS = {
+    "Researcher": {"web_search": {}, "read_file": {"path_prefix": "data/"}},
+    "Payments Clerk": {"make_purchase": {"max_amount": 5000}},  # minor units
+}
+
+def refusal(ctx: ToolCallHookContext) -> str | None:
+    """Why the call is refused, or None if it's allowed."""
+    role = getattr(ctx.agent, "role", None)
+    limits = PERMISSIONS.get(role, {}).get(ctx.tool_name)
+    if limits is None:
+        return f"{role!r} may not call {ctx.tool_name}"
+    if "path_prefix" in limits:
+        path = os.path.normpath(ctx.tool_input["path"])  # "data/../x" becomes "x"
+        if not path.startswith(limits["path_prefix"]):
+            return f"path {path!r} is outside {limits['path_prefix']}"
+    if "max_amount" in limits and int(ctx.tool_input["amount"]) > limits["max_amount"]:
+        return f"amount over {limits['max_amount']}"
+    return None
+
+@on(InterceptionPoint.PRE_TOOL_CALL)
+def enforce_permissions(ctx: ToolCallHookContext) -> None:
+    try:
+        reason = refusal(ctx)
+    except Exception as error:
+        # Hooks fail open: any exception other than HookAborted is swallowed
+        # and the tool runs. Turn a failed check into a refusal instead.
+        reason = f"permission check failed: {error!r}"
+    if reason:
+        raise HookAborted(reason=reason, source="permissions")
+```
+
+이것이 유지되려면 두 가지가 필요합니다:
+
+- **기본 거부.** `PERMISSIONS`에 없는 에이전트나 도구는 거부되므로, 나중에 추가된 도구는 누군가 허용할 때까지 닫힌 상태로 남습니다.
+- **실패 시 차단.** `HookAborted` 이외의 예외를 발생시키는 훅은 건너뛰어지고 도구가 실행됩니다. `try`/`except`가 없으면 `amount` 인자가 없을 때(`KeyError`) 구매가 그대로 통과합니다. 검사 중 오류를 잡아서 거부하세요.
+
+이 검사는 같은 프로세스의 코드에서 설정한 레이블인 `agent.role`을 기준으로 합니다. 작업이 다른 에이전트나 프로세스로 위임될 때도 유지되어야 하는 권한에는 에이전트가 바꿀 수 없고 에이전트 외부에서 검사되는 신원이 필요합니다.
+
 ## 훅 관리
 
 ### 훅 등록 해제

@@ -365,6 +365,56 @@ def debug_tool_result(context: ToolCallHookContext) -> None:
     return None
 ```
 
+
+### 7. صلاحيات لكل وكيل
+
+ترى الخطافات الوكيل الذي يجري الاستدعاء، لذا يمكن لخطاف واحد أن يمنح كل وكيل أدواته وحدود وسائطه الخاصة ويرفض كل ما عدا ذلك:
+
+```python
+import os
+
+from crewai.hooks import on, HookAborted, InterceptionPoint, ToolCallHookContext
+
+# Tools each agent may call, with limits on their arguments.
+# An agent or tool that isn't listed is refused.
+PERMISSIONS = {
+    "Researcher": {"web_search": {}, "read_file": {"path_prefix": "data/"}},
+    "Payments Clerk": {"make_purchase": {"max_amount": 5000}},  # minor units
+}
+
+def refusal(ctx: ToolCallHookContext) -> str | None:
+    """Why the call is refused, or None if it's allowed."""
+    role = getattr(ctx.agent, "role", None)
+    limits = PERMISSIONS.get(role, {}).get(ctx.tool_name)
+    if limits is None:
+        return f"{role!r} may not call {ctx.tool_name}"
+    if "path_prefix" in limits:
+        path = os.path.normpath(ctx.tool_input["path"])  # "data/../x" becomes "x"
+        if not path.startswith(limits["path_prefix"]):
+            return f"path {path!r} is outside {limits['path_prefix']}"
+    if "max_amount" in limits and int(ctx.tool_input["amount"]) > limits["max_amount"]:
+        return f"amount over {limits['max_amount']}"
+    return None
+
+@on(InterceptionPoint.PRE_TOOL_CALL)
+def enforce_permissions(ctx: ToolCallHookContext) -> None:
+    try:
+        reason = refusal(ctx)
+    except Exception as error:
+        # Hooks fail open: any exception other than HookAborted is swallowed
+        # and the tool runs. Turn a failed check into a refusal instead.
+        reason = f"permission check failed: {error!r}"
+    if reason:
+        raise HookAborted(reason=reason, source="permissions")
+```
+
+يعتمد ذلك على أمرين:
+
+- **الرفض افتراضيًا.** يُرفض أي وكيل أو أداة غير موجودة في `PERMISSIONS`، فتبقى الأداة المضافة لاحقًا مغلقة حتى يمنحها أحد.
+- **الإغلاق عند الفشل.** يُتجاوز الخطاف الذي يرفع أي استثناء غير `HookAborted` وتُنفَّذ الأداة. بدون `try`/`except`، يؤدي غياب الوسيط `amount` (خطأ `KeyError`) إلى تمرير عملية الشراء. التقط أخطاء الفحص وارفض الاستدعاء.
+
+يعتمد الفحص على `agent.role`، وهو تسمية تُحدَّد في الشيفرة داخل العملية نفسها. الصلاحيات التي يجب أن تصمد عند تفويض العمل إلى وكيل أو عملية أخرى تحتاج إلى هوية لا يستطيع الوكيل تغييرها، ويُتحقق منها خارجه.
+
 ## إدارة الخطافات
 
 ### إلغاء تسجيل الخطافات
