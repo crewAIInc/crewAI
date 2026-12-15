@@ -14,7 +14,8 @@ class RPMController(BaseModel):
 
     max_rpm: int | None = Field(
         default=None,
-        description="Maximum requests per minute. If None, no limit is applied.",
+        ge=0,
+        description="Maximum requests per minute. If None or 0, no limit is applied.",
     )
     logger: Logger = Field(default_factory=lambda: Logger(verbose=False))
     _current_rpm: int = PrivateAttr(default=0)
@@ -29,10 +30,9 @@ class RPMController(BaseModel):
         Returns:
             The instance of the RPMController.
         """
-        if self.max_rpm is not None:
-            if not self._shutdown_flag:
-                self._lock = threading.Lock()
-                self._reset_request_count()
+        if self.max_rpm and not self._shutdown_flag:
+            self._lock = threading.Lock()
+            self._reset_request_count()
         return self
 
     def check_or_wait(self) -> bool:
@@ -41,7 +41,7 @@ class RPMController(BaseModel):
         Returns:
             True if a new request can be made, False otherwise.
         """
-        if self.max_rpm is None:
+        if not self.max_rpm:
             return True
 
         def _check_and_increment() -> bool:
