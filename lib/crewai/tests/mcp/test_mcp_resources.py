@@ -1,0 +1,590 @@
+"""Tests for MCP resources support across client, filters, resolver, and Agent."""
+
+import asyncio
+from contextlib import asynccontextmanager
+import subprocess
+import sys
+import threading
+import time
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import httpx
+from mcp.server.fastmcp import FastMCP
+from mcp.shared.exceptions import McpError
+from mcp.shared.memory import create_connected_server_and_client_session
+import mcp.types as mcp_types
+from pydantic import AnyUrl
+import pytest
+import uvicorn
+
+from crewai import Agent, BaseLLM, Crew, Task
+from crewai.mcp import (
+    MCPClient,
+    MCPServerHTTP,
+    MCPServerSSE,
+    MCPServerStdio,
+    StaticResourceFilter,
+    create_dynamic_tool_filter,
+    create_static_resource_filter,
+)
+from crewai.mcp.client import _mcp_schema_cache
+from crewai.mcp.content import resource_contents_to_text
+from crewai.mcp.exceptions import MCPAuthenticationError
+from crewai.mcp.tool_resolver import MCPToolResolver
+from crewai.mcp.transports.base import BaseTransport, TransportType
+from crewai.mcp.transports.http import HTTPTransport
+from crewai.tools.tool_failure import ToolFailure, ToolFailureReason
+from crewai.utilities.string_utils import sanitize_tool_name
+
+
+pytestmark = pytest.mark.block_network(allowed_hosts=[r"^127\.0\.0\.1$"])
+
+
+class _DummyTransport(BaseTransport):
+    def __init__(self, auth: Any = None, headers: dict[str, str] | None = None) -> None:
+        super().__init__()
+        self.url = "https://mcp.example.com/api"
+        self.auth = auth
+        self.headers = headers or {}
+
+    @property
+    def transport_type(self) -> TransportType:
+        return TransportType.STREAMABLE_HTTP
+
+    async def connect(self) -> "_DummyTransport":
+        self._connected = True
+        return self
+
+    async def disconnect(self) -> None:
+        self._connected = False
+
+    async def __aenter__(self) -> "_DummyTransport":
+        return await self.connect()
+
+    async def __aexit__(self, *args: object) -> None:
+        await self.disconnect()
+
+
+@pytest.fixture(autouse=True)
+def _clear_mcp_cache_and_tracing(monkeypatch: pytest.MonkeyPatch) -> None:
+    _mcp_schema_cache.clear()
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+
+
+class TestResourceContentsToText:
+    def test_joins_text_resources(self) -> None:
+        contents = [
+            mcp_types.TextResourceContents(
+                uri=AnyUrl("docs://a"), mimeType="text/plain", text="alpha"
+            ),
+            mcp_types.TextResourceContents(
+                uri=AnyUrl("docs://b"), mimeType="text/markdown", text="beta"
+            ),
+        ]
+        assert resource_contents_to_text(contents) == "alpha\nbeta"
+
+    def test_replaces_blob_with_placeholder_without_leaking_base64(self) -> None:
+        contents = [
+            mcp_types.TextResourceContents(
+                uri=AnyUrl("docs://readme"), mimeType="text/plain", text="summary"
+            ),
+            mcp_types.BlobResourceContents(
+                uri=AnyUrl("file:///diagram.png"),
+                mimeType="image/png",
+                blob="SECRETBASE64DATA",
+            ),
+        ]
+        rendered = resource_contents_to_text(contents)
+        assert "summary" in rendered
+        assert "[blob: image/png, file:///diagram.png]" in rendered
+        assert "SECRETBASE64DATA" not in rendered
+
+
+class TestMCPClientResources:
+    def test_list_resources_paginates_and_normalizes(self) -> None:
+        transport = _DummyTransport()
+        transport._connected = True
+        client = MCPClient(transport)
+        client._initialized = True
+
+        page1 = mcp_types.ListResourcesResult(
+            resources=[
+                mcp_types.Resource(
+                    name="cfg",
+                    title="Config",
+                    uri=AnyUrl("config://app"),
+                    description="App settings",
+                    mimeType="application/json",
+                )
+            ],
+            nextCursor="page2",
+        )
+        page2 = mcp_types.ListResourcesResult(
+            resources=[
+                mcp_types.Resource(
+                    name="notes",
+                    uri=AnyUrl("docs://notes"),
+                    description="Notes",
+                    mimeType="text/markdown",
+                )
+            ],
+            nextCursor=None,
+        )
+        session = MagicMock()
+        session.get_server_capabilities.return_value = mcp_types.ServerCapabilities(
+            resources=mcp_types.ResourcesCapability()
+        )
+        session.list_resources = AsyncMock(side_effect=[page1, page2])
+        client._session = session
+
+        items = asyncio.run(client.list_resources())
+
+        assert [item["uri"] for item in items] == ["config://app", "docs://notes"]
+        assert items[0]["title"] == "Config"
+        assert items[0]["mimeType"] == "application/json"
+        assert session.list_resources.await_count == 2
+        assert session.list_resources.await_args_list[0].kwargs == {"cursor": None}
+        assert session.list_resources.await_args_list[1].kwargs == {"cursor": "page2"}
+
+    def test_list_resources_returns_empty_when_capability_absent(self) -> None:
+        transport = _DummyTransport()
+        transport._connected = True
+        client = MCPClient(transport)
+        client._initialized = True
+        session = MagicMock()
+        session.get_server_capabilities.return_value = mcp_types.ServerCapabilities(
+            tools=mcp_types.ToolsCapability(),
+            resources=None,
+        )
+        session.list_resources = AsyncMock()
+        client._session = session
+
+        assert asyncio.run(client.list_resources()) == []
+        session.list_resources.assert_not_awaited()
+
+    def test_list_resource_templates_handles_method_not_found(self) -> None:
+        transport = _DummyTransport()
+        transport._connected = True
+        client = MCPClient(transport)
+        client._initialized = True
+        session = MagicMock()
+        session.get_server_capabilities.return_value = mcp_types.ServerCapabilities(
+            resources=mcp_types.ResourcesCapability()
+        )
+        session.list_resource_templates = AsyncMock(
+            side_effect=McpError(
+                mcp_types.ErrorData(code=-32601, message="Method not found")
+            )
+        )
+        client._session = session
+
+        assert asyncio.run(client.list_resource_templates()) == []
+
+    def test_list_resources_cache_bypassed_when_auth_set(self) -> None:
+        transport = HTTPTransport(
+            url="https://mcp.example.com/api", auth=MagicMock()
+        )
+        transport._connected = True
+        client = MCPClient(transport, cache_tools_list=True)
+        client._initialized = True
+        session = MagicMock()
+        session.get_server_capabilities.return_value = mcp_types.ServerCapabilities(
+            resources=mcp_types.ResourcesCapability()
+        )
+        session.list_resources = AsyncMock(
+            return_value=mcp_types.ListResourcesResult(resources=[])
+        )
+        client._session = session
+
+        asyncio.run(client.list_resources())
+        asyncio.run(client.list_resources())
+        assert session.list_resources.await_count == 2
+
+    def test_list_resources_uses_cache_without_auth(self) -> None:
+        transport = HTTPTransport(url="https://mcp.example.com/api")
+        transport._connected = True
+        client = MCPClient(transport, cache_tools_list=True)
+        client._initialized = True
+        session = MagicMock()
+        session.get_server_capabilities.return_value = mcp_types.ServerCapabilities(
+            resources=mcp_types.ResourcesCapability()
+        )
+        session.list_resources = AsyncMock(
+            return_value=mcp_types.ListResourcesResult(
+                resources=[
+                    mcp_types.Resource(name="cfg", uri=AnyUrl("config://app"))
+                ]
+            )
+        )
+        client._session = session
+
+        first = asyncio.run(client.list_resources())
+        second = asyncio.run(client.list_resources())
+        assert first == second
+        assert session.list_resources.await_count == 1
+
+    @pytest.mark.parametrize("bad_uri", ["", "   ", "relative/path", "not a uri"])
+    def test_read_resource_rejects_invalid_uri_before_connecting(
+        self, bad_uri: str
+    ) -> None:
+        transport = _DummyTransport()
+        client = MCPClient(transport)
+        client.connect = AsyncMock()  # type: ignore[method-assign]
+
+        with pytest.raises(ValueError, match="Invalid MCP resource URI"):
+            asyncio.run(client.read_resource(bad_uri))
+        client.connect.assert_not_awaited()
+
+    def test_read_resource_propagates_auth_error(self) -> None:
+        transport = _DummyTransport()
+        transport._connected = True
+        client = MCPClient(transport, max_retries=2)
+        client._initialized = True
+
+        with (
+            patch.object(
+                client,
+                "_retry_operation",
+                AsyncMock(side_effect=MCPAuthenticationError(401)),
+            ),
+            pytest.raises(MCPAuthenticationError),
+        ):
+            asyncio.run(client.read_resource("docs://secret"))
+
+    def test_in_memory_fastmcp_session_reads_static_and_template_resources(
+        self,
+    ) -> None:
+        server = FastMCP("mem-res")
+
+        @server.resource("config://app")
+        def app_config() -> str:
+            return '{"env": "prod"}'
+
+        @server.resource("docs://{slug}")
+        def doc_page(slug: str) -> str:
+            return f"# {slug}"
+
+        @server.resource("blob://asset", mime_type="application/octet-stream")
+        def binary_asset() -> bytes:
+            return b"\x89PNG\r\n\x1a\n"
+
+        async def _run() -> None:
+            async with create_connected_server_and_client_session(
+                server._mcp_server
+            ) as session:
+                client = MCPClient(_DummyTransport())
+                client.transport._connected = True
+                client._session = session
+                client._initialized = True
+
+                resources = await client.list_resources()
+                templates = await client.list_resource_templates()
+                read_static = await client.read_resource("config://app")
+                read_tmpl = await client.read_resource("docs://architecture")
+                read_blob = await client.read_resource("blob://asset")
+
+                assert [r["uri"] for r in resources] == ["config://app", "blob://asset"]
+                assert [t["uriTemplate"] for t in templates] == ["docs://{slug}"]
+                assert read_static["text"] == '{"env": "prod"}'
+                assert read_tmpl["text"] == "# architecture"
+                assert read_blob["text"] == "[blob: application/octet-stream, blob://asset]"
+                assert "blob" in read_blob["contents"][0]
+
+        asyncio.run(_run())
+
+
+class TestStaticResourceFilter:
+    def test_scheme_and_allow_block_precedence(self) -> None:
+        explicit_allow = create_static_resource_filter(
+            allowed_schemes=["docs", "config"],
+            allowed_uris=[
+                "docs://public",
+                "docs://{slug}",
+                "config://secret",
+                "file:///etc/passwd",
+            ],
+            blocked_uris=["config://secret"],
+        )
+        assert isinstance(explicit_allow, StaticResourceFilter)
+        assert explicit_allow({"uri": "docs://public"}) is True
+        assert explicit_allow({"uri": "config://secret"}) is False
+        assert explicit_allow({"uri": "file:///etc/passwd"}) is False
+        assert explicit_allow({"uriTemplate": "docs://{slug}"}) is True
+        assert explicit_allow({"uri": "docs://unlisted"}) is False
+
+        scheme_only = create_static_resource_filter(
+            allowed_schemes=["docs"],
+            blocked_uris=["docs://private"],
+        )
+        assert scheme_only({"uri": "docs://anything"}) is True
+        assert scheme_only({"uri": "docs://private"}) is False
+        assert scheme_only({"uriTemplate": "http://{host}/x"}) is False
+
+
+class TestMCPToolResolverResources:
+    def test_include_resources_defaults_to_false_and_preserves_behavior(self) -> None:
+        config = MCPServerHTTP(url="https://mcp.example.com/api")
+        assert config.include_resources is False
+
+        mock_client = AsyncMock()
+        mock_client.connected = False
+        mock_client.connect = AsyncMock()
+        mock_client.disconnect = AsyncMock()
+        mock_client.list_tools = AsyncMock(
+            return_value=[{"name": "ping", "description": "Ping"}]
+        )
+        mock_client.list_resources = AsyncMock()
+        mock_client.list_resource_templates = AsyncMock()
+
+        agent = Agent(role="R", goal="G", backstory="B")
+        resolver = MCPToolResolver(agent=agent, logger=agent._logger)
+        with patch("crewai.mcp.tool_resolver.MCPClient", return_value=mock_client):
+            tools, _ = resolver._resolve_native(config)
+
+        assert len(tools) == 1
+        mock_client.list_resources.assert_not_awaited()
+        mock_client.list_resource_templates.assert_not_awaited()
+
+    def test_resolves_resource_only_server_and_enforces_filter_at_read_time(
+        self,
+    ) -> None:
+        config = MCPServerStdio(
+            command="python",
+            args=["srv.py"],
+            include_resources=True,
+            resource_filter=create_static_resource_filter(
+                allowed_schemes=["docs"],
+                blocked_uris=["docs://private"],
+            ),
+        )
+
+        clients_created: list[Any] = []
+
+        def _make_client(**_kwargs: Any) -> Any:
+            client = AsyncMock()
+            client.connected = False
+            client.connect = AsyncMock()
+            client.disconnect = AsyncMock()
+            client.list_tools = AsyncMock(return_value=[])
+            client.list_resources = AsyncMock(
+                return_value=[
+                    {"uri": "docs://guide", "name": "guide", "description": "Guide"},
+                    {"uri": "docs://private", "name": "priv", "description": "Secret"},
+                    {"uri": "file:///etc/passwd", "name": "pw", "description": "PW"},
+                ]
+            )
+            client.list_resource_templates = AsyncMock(
+                return_value=[
+                    {
+                        "uriTemplate": "docs://{topic}",
+                        "name": "topic",
+                        "description": "Topic",
+                    }
+                ]
+            )
+            client.read_resource = AsyncMock(
+                return_value={
+                    "uri": "docs://guide",
+                    "text": "hello resource",
+                    "contents": [],
+                }
+            )
+            clients_created.append(client)
+            return client
+
+        agent = Agent(role="R", goal="G", backstory="B")
+        resolver = MCPToolResolver(agent=agent, logger=agent._logger)
+
+        with patch("crewai.mcp.tool_resolver.MCPClient", side_effect=_make_client):
+            tools, _ = resolver._resolve_native(config)
+
+            tool_map = {t.name: t for t in tools}
+            expected_prefix = "python_srv.py"
+            assert f"{expected_prefix}_list_mcp_resources" in tool_map
+            assert f"{expected_prefix}_read_mcp_resource" in tool_map
+
+            read_tool = tool_map[f"{expected_prefix}_read_mcp_resource"]
+            assert "docs://guide" in read_tool.description
+            assert "docs://private" not in read_tool.description
+            assert "file:///etc/passwd" not in read_tool.description
+
+            # Allowed read opens a fresh client and returns content.
+            ok_result = read_tool.run(uri="docs://guide")
+            assert ok_result == "hello resource"
+            assert len(clients_created) == 2
+
+            # Disallowed scheme or blocked URI is rejected BEFORE connecting.
+            blocked_res = read_tool.run(uri="docs://private")
+            assert isinstance(blocked_res, ToolFailure)
+            assert blocked_res.reason == ToolFailureReason.TOOL_REPORTED
+            assert blocked_res.code == "resource_access_denied"
+
+            invalid_res = read_tool.run(uri="not a valid uri")
+            assert isinstance(invalid_res, ToolFailure)
+            assert invalid_res.reason == ToolFailureReason.INVALID_INPUT
+            assert invalid_res.code == "invalid_resource_uri"
+
+            scheme_res = read_tool.run(uri="file:///etc/passwd")
+            assert isinstance(scheme_res, ToolFailure)
+            assert scheme_res.code == "resource_access_denied"
+
+            # No additional client was opened for blocked reads.
+            assert len(clients_created) == 2
+
+            # list_mcp_resources filters at runtime too.
+            listed = tool_map[f"{expected_prefix}_list_mcp_resources"].run()
+            assert "docs://guide" in listed
+            assert "docs://private" not in listed
+            assert "file:///etc/passwd" not in listed
+
+    def test_auth_disables_caching_on_resource_tools(self) -> None:
+        config = MCPServerHTTP(
+            url="https://mcp.example.com/api",
+            auth=httpx.BasicAuth("user", "secret"),
+            include_resources=True,
+        )
+        mock_client = AsyncMock()
+        mock_client.connected = False
+        mock_client.connect = AsyncMock()
+        mock_client.disconnect = AsyncMock()
+        mock_client.list_tools = AsyncMock(return_value=[])
+        mock_client.list_resources = AsyncMock(
+            return_value=[{"uri": "docs://guide", "name": "guide", "description": ""}]
+        )
+        mock_client.list_resource_templates = AsyncMock(return_value=[])
+
+        agent = Agent(role="R", goal="G", backstory="B")
+        resolver = MCPToolResolver(agent=agent, logger=agent._logger)
+        with patch("crewai.mcp.tool_resolver.MCPClient", return_value=mock_client):
+            tools, _ = resolver._resolve_native(config)
+
+        assert len(tools) == 2
+        for tool in tools:
+            assert tool.cache_function({}, "{}") is False
+
+    def test_dynamic_filter_receives_context(self) -> None:
+        config = MCPServerSSE(
+            url="https://mcp.example.com/sse",
+            include_resources=True,
+            resource_filter=create_dynamic_tool_filter(
+                lambda ctx, item: ctx.agent.role == "Reviewer"
+                and item.get("uri", item.get("uriTemplate", "")).startswith("docs://")
+            ),
+        )
+        mock_client = AsyncMock()
+        mock_client.connected = False
+        mock_client.connect = AsyncMock()
+        mock_client.disconnect = AsyncMock()
+        mock_client.list_tools = AsyncMock(return_value=[])
+        mock_client.list_resources = AsyncMock(
+            return_value=[{"uri": "docs://a", "name": "a", "description": ""}]
+        )
+        mock_client.list_resource_templates = AsyncMock(return_value=[])
+        mock_client.read_resource = AsyncMock(
+            return_value={"uri": "docs://a", "text": "doc A", "contents": []}
+        )
+
+        reviewer = Agent(role="Reviewer", goal="G", backstory="B")
+        with patch("crewai.mcp.tool_resolver.MCPClient", return_value=mock_client):
+            tools, _ = MCPToolResolver(agent=reviewer, logger=reviewer._logger)._resolve_native(
+                config
+            )
+        assert len(tools) == 2
+
+
+class _ScriptedLLM(BaseLLM):
+    def __init__(self, *responses: Any) -> None:
+        super().__init__(model="scripted")
+        self.responses = list(responses)
+        self.received: list[list[Any]] = []
+
+    def supports_function_calling(self) -> bool:
+        return True
+
+    def call(self, messages: list[Any], tools: list[Any] | None = None, **kwargs: Any) -> Any:
+        self.received.append(list(messages))
+        return self.responses.pop(0)
+
+    async def acall(self, messages: list[Any], **kwargs: Any) -> Any:
+        return self.call(messages, **kwargs)
+
+
+def test_agent_crew_end_to_end_reads_mcp_resource_over_http() -> None:
+    server = FastMCP("docs-srv", stateless_http=True, json_response=True)
+
+    @server.resource("docs://policy")
+    def policy_doc() -> str:
+        return "Deploy freezes start Friday 17:00 UTC."
+
+    app = server.streamable_http_app()
+    uvicorn_cfg = uvicorn.Config(app, host="127.0.0.1", port=0, log_level="error")
+    uv_server = uvicorn.Server(uvicorn_cfg)
+    thread = threading.Thread(target=uv_server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not uv_server.started:
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    port = uv_server.servers[0].sockets[0].getsockname()[1]
+    url = f"http://127.0.0.1:{port}/mcp"
+
+    try:
+        server_prefix = MCPToolResolver._extract_server_name(url)
+        read_tool_name = sanitize_tool_name(f"{server_prefix}_read_mcp_resource")
+        llm = _ScriptedLLM(
+            [
+                {
+                    "id": "call_read",
+                    "type": "function",
+                    "function": {
+                        "name": read_tool_name,
+                        "arguments": '{"uri": "docs://policy"}',
+                    },
+                }
+            ],
+            "Deploy freezes begin Friday 17:00 UTC.",
+        )
+        agent = Agent(
+            role="Release Engineer",
+            goal="Check policy",
+            backstory="Concise",
+            llm=llm,
+            max_retry_limit=0,
+            mcps=[MCPServerHTTP(url=url, include_resources=True)],
+        )
+        task = Task(
+            description="Read the deploy policy from MCP resources.",
+            expected_output="Freeze schedule",
+            agent=agent,
+        )
+        result = Crew(agents=[agent], tasks=[task]).kickoff()
+
+        assert "Friday 17:00 UTC" in result.raw
+        tool_messages = [
+            msg
+            for turn in llm.received
+            for msg in turn
+            if isinstance(msg, dict) and msg.get("role") == "tool"
+        ]
+        assert any("Deploy freezes start Friday 17:00 UTC." in str(m) for m in tool_messages)
+    finally:
+        uv_server.should_exit = True
+        thread.join(timeout=10)
+
+
+def test_mcp_imports_keep_mcp_sdk_lazy() -> None:
+    """Importing resource filters/configs/content must not eagerly load mcp SDK."""
+    code = (
+        "import sys; "
+        "import crewai.mcp, crewai.mcp.content, crewai.mcp.config, crewai.mcp.filters; "
+        "assert 'mcp' not in sys.modules"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr

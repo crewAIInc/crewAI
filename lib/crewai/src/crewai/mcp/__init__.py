@@ -20,10 +20,13 @@ from crewai.mcp.config import (
     MCPServerStdio,
 )
 from crewai.mcp.filters import (
+    ResourceFilter,
+    StaticResourceFilter,
     StaticToolFilter,
     ToolFilter,
     ToolFilterContext,
     create_dynamic_tool_filter,
+    create_static_resource_filter,
     create_static_tool_filter,
 )
 
@@ -59,10 +62,13 @@ __all__ = [
     "MCPServerSSE",
     "MCPServerStdio",
     "MCPToolResolver",
+    "ResourceFilter",
+    "StaticResourceFilter",
     "StaticToolFilter",
     "ToolFilter",
     "ToolFilterContext",
     "TransportType",
     "create_dynamic_tool_filter",
+    "create_static_resource_filter",
     "create_static_tool_filter",
 ]

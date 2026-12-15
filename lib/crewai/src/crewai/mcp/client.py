@@ -12,6 +12,7 @@ import time
 from typing import Any, NamedTuple, TypeVar
 from urllib.parse import urlparse
 
+from pydantic import AnyUrl
 from typing_extensions import Self
 
 
@@ -29,7 +30,11 @@ from crewai.events.types.mcp_events import (
     MCPToolExecutionFailedEvent,
     MCPToolExecutionStartedEvent,
 )
-from crewai.mcp.content import content_blocks_to_text
+from crewai.mcp.content import (
+    content_blocks_to_text,
+    resource_contents_to_text,
+    validate_resource_uri,
+)
 from crewai.mcp.exceptions import (
     MCPConnectionError,
     error_for_status,
@@ -56,6 +61,7 @@ MCP_CONNECTION_TIMEOUT = 30  # Increased for slow servers
 MCP_TOOL_EXECUTION_TIMEOUT = 30
 MCP_DISCOVERY_TIMEOUT = 30  # Increased for slow servers
 MCP_MAX_RETRIES = 3
+_MAX_LIST_PAGES = 100
 
 _T = TypeVar("_T")
 
@@ -413,29 +419,37 @@ class MCPClient:
         Returns:
             List of tool definitions with name, description, and inputSchema.
         """
+        return await self._list_cached("tools", self._list_tools_impl, use_cache)
+
+    async def _list_cached(
+        self,
+        resource_type: str,
+        fetcher: Callable[[], Coroutine[Any, Any, list[dict[str, Any]]]],
+        use_cache: bool | None = None,
+    ) -> list[dict[str, Any]]:
         if not self.connected:
             await self.connect()
 
-        use_cache = use_cache if use_cache is not None else self.cache_tools_list
-        # The cache is keyed by URL, so a per-request signer's tools must not be shared.
-        use_cache = use_cache and getattr(self.transport, "auth", None) is None
-        if use_cache:
-            cache_key = self._get_cache_key("tools")
+        should_cache = use_cache if use_cache is not None else self.cache_tools_list
+        # The cache is keyed by URL, so a per-request signer's listings must not be shared.
+        should_cache = should_cache and getattr(self.transport, "auth", None) is None
+        if should_cache:
+            cache_key = self._get_cache_key(resource_type)
             if cache_key in _mcp_schema_cache:
                 cached_data, cache_time = _mcp_schema_cache[cache_key]
                 if time.time() - cache_time < _cache_ttl:
                     return cached_data
 
-        tools = await self._retry_operation(
-            self._list_tools_impl,
+        items = await self._retry_operation(
+            fetcher,
             timeout=self.discovery_timeout,
         )
 
-        if use_cache:
-            cache_key = self._get_cache_key("tools")
-            _mcp_schema_cache[cache_key] = (tools, time.time())
+        if should_cache:
+            cache_key = self._get_cache_key(resource_type)
+            _mcp_schema_cache[cache_key] = (items, time.time())
 
-        return tools
+        return items
 
     async def _list_tools_impl(self) -> list[dict[str, Any]]:
         """Internal implementation of list_tools."""
@@ -701,6 +715,166 @@ class MCPClient:
                 for msg in result.messages
             ],
             "arguments": arguments,
+        }
+
+    def _supports_resources_capability(self) -> bool:
+        """Return False when the server explicitly advertised no resources support."""
+        if not hasattr(self.session, "get_server_capabilities"):
+            return True
+        from mcp.types import ServerCapabilities
+
+        caps = self.session.get_server_capabilities()
+        if isinstance(caps, ServerCapabilities) and caps.resources is None:
+            return False
+        return True
+
+    async def _paginate_resources(
+        self,
+        rpc_call: Callable[..., Coroutine[Any, Any, Any]],
+        attr_name: str,
+    ) -> list[Any]:
+        """Collect all pages for an MCP resource or template listing RPC."""
+        if not self._supports_resources_capability():
+            return []
+
+        from mcp.shared.exceptions import McpError
+
+        collected: list[Any] = []
+        cursor: str | None = None
+        seen_cursors: set[str] = set()
+
+        for _ in range(_MAX_LIST_PAGES):
+            try:
+                page = await asyncio.wait_for(
+                    rpc_call(cursor=cursor),
+                    timeout=self.discovery_timeout,
+                )
+            except McpError as e:
+                if e.error.code == -32601:
+                    return collected
+                raise
+
+            collected.extend(getattr(page, attr_name, []) or [])
+            next_cursor = getattr(page, "nextCursor", None)
+            if not next_cursor or next_cursor in seen_cursors:
+                break
+            seen_cursors.add(next_cursor)
+            cursor = next_cursor
+
+        return collected
+
+    async def list_resources(
+        self, use_cache: bool | None = None
+    ) -> list[dict[str, Any]]:
+        """List available resources from the MCP server.
+
+        Args:
+            use_cache: Whether to use cached results. Defaults to
+                ``self.cache_tools_list`` and is always disabled when per-request
+                transport ``auth`` is configured.
+
+        Returns:
+            List of normalized resource descriptors containing ``uri``,
+            ``name``, ``title``, ``description``, ``mimeType``, and ``size``.
+        """
+        return await self._list_cached(
+            "resources", self._list_resources_impl, use_cache
+        )
+
+    async def _list_resources_impl(self) -> list[dict[str, Any]]:
+        """Internal implementation of list_resources."""
+        resources = await self._paginate_resources(
+            self.session.list_resources, "resources"
+        )
+        return [
+            {
+                "uri": str(resource.uri),
+                "name": resource.name,
+                "title": getattr(resource, "title", None),
+                "description": getattr(resource, "description", "") or "",
+                "mimeType": getattr(resource, "mimeType", None),
+                "size": getattr(resource, "size", None),
+            }
+            for resource in resources
+        ]
+
+    async def list_resource_templates(
+        self, use_cache: bool | None = None
+    ) -> list[dict[str, Any]]:
+        """List available URI resource templates from the MCP server.
+
+        Args:
+            use_cache: Whether to use cached results. Defaults to
+                ``self.cache_tools_list`` and is always disabled when per-request
+                transport ``auth`` is configured.
+
+        Returns:
+            List of normalized resource template descriptors containing
+            ``uriTemplate``, ``name``, ``title``, ``description``, and ``mimeType``.
+        """
+        return await self._list_cached(
+            "resource_templates", self._list_resource_templates_impl, use_cache
+        )
+
+    async def _list_resource_templates_impl(self) -> list[dict[str, Any]]:
+        """Internal implementation of list_resource_templates."""
+        templates = await self._paginate_resources(
+            self.session.list_resource_templates, "resourceTemplates"
+        )
+        return [
+            {
+                "uriTemplate": template.uriTemplate,
+                "name": template.name,
+                "title": getattr(template, "title", None),
+                "description": getattr(template, "description", "") or "",
+                "mimeType": getattr(template, "mimeType", None),
+            }
+            for template in templates
+        ]
+
+    async def read_resource(self, uri: str) -> dict[str, Any]:
+        """Read a resource by URI from the MCP server.
+
+        Args:
+            uri: Resource URI to read (must be a valid URI with a scheme).
+
+        Returns:
+            Dictionary with ``uri``, flattened ``text`` (with binary blobs
+            replaced by placeholders), and raw normalized ``contents`` entries.
+        """
+        parsed_uri = validate_resource_uri(uri)
+
+        if not self.connected:
+            await self.connect()
+
+        return await self._retry_operation(
+            lambda: self._read_resource_impl(parsed_uri),
+            timeout=self.execution_timeout,
+        )
+
+    async def _read_resource_impl(self, uri: AnyUrl) -> dict[str, Any]:
+        """Internal implementation of read_resource."""
+        result = await asyncio.wait_for(
+            self.session.read_resource(uri),
+            timeout=self.execution_timeout,
+        )
+        contents = list(getattr(result, "contents", []) or [])
+        normalized_contents: list[dict[str, Any]] = []
+        for item in contents:
+            entry: dict[str, Any] = {
+                "uri": str(getattr(item, "uri", uri)),
+                "mimeType": getattr(item, "mimeType", None),
+            }
+            if hasattr(item, "text"):
+                entry["text"] = item.text
+            else:
+                entry["blob"] = getattr(item, "blob", "")
+            normalized_contents.append(entry)
+
+        return {
+            "uri": str(uri),
+            "text": resource_contents_to_text(contents),
+            "contents": normalized_contents,
         }
 
     async def _retry_operation(
