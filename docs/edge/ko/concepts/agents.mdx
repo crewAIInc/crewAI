@@ -51,11 +51,11 @@ CrewAI AOP에는 코드를 작성하지 않고도 에이전트 생성 및 구성
 | **시스템 템플릿** _(옵션)_               | `system_template`        | `Optional[str]`               | 에이전트 맞춤형 시스템 프롬프트 템플릿입니다.                                                                         |
 | **프롬프트 템플릿** _(옵션)_             | `prompt_template`        | `Optional[str]`               | 에이전트 맞춤형 프롬프트 템플릿입니다.                                                                                |
 | **응답 템플릿** _(옵션)_                 | `response_template`      | `Optional[str]`               | 에이전트 맞춤형 응답 템플릿입니다.                                                                                    |
-| **코드 실행 허용** _(옵션)_              | `allow_code_execution`   | `Optional[bool]`              | 에이전트의 코드 실행 활성화 여부입니다. 기본값은 False입니다.                                                          |
+| **코드 실행 허용** _(옵션)_              | `allow_code_execution`   | `Optional[bool]`              | 지원 중단되었으며 아무 효과가 없습니다. 기본값은 False입니다.                                                          |
 | **최대 재시도 횟수** _(옵션)_            | `max_retry_limit`        | `int`                         | 오류 발생 시 최대 재시도 횟수입니다. 기본값은 2입니다.                                                                 |
 | **컨텍스트 윈도우 준수** _(옵션)_         | `respect_context_window` | `bool`                        | 메시지를 컨텍스트 윈도우 크기 내로 유지하기 위하여 요약 기능을 사용합니다. 기본값은 True입니다.                         |
 | **향상된 압축 사용** _(옵션)_           | `use_better_compaction`  | `bool`                        | 너무 큰 네이티브 도구 결과를 임시 파일로 미루고 에이전트가 이를 나누어 읽습니다. 기본값은 True입니다.                     |
-| **코드 실행 모드** _(옵션)_              | `code_execution_mode`    | `Literal["safe", "unsafe"]`   | 코드 실행 모드: 'safe'(Docker 사용) 또는 'unsafe'(직접 실행). 기본값은 'safe'입니다.                                   |
+| **코드 실행 모드** _(옵션)_              | `code_execution_mode`    | `Literal["safe", "unsafe"]`   | 지원 중단되었으며 아무 효과가 없습니다. 기본값은 'safe'입니다.                                   |
 | **멀티모달** _(옵션)_                    | `multimodal`             | `bool`                        | 에이전트가 멀티모달 기능을 지원하는지 여부입니다. 기본값은 False입니다.                                                |
 | **날짜 자동 삽입** _(옵션)_              | `inject_date`            | `bool`                        | 에이전트 프롬프트에 현재 날짜를 자동으로 삽입할지 여부입니다. 기본값은 False입니다.                                     |
 | **날짜 형식** _(옵션)_                   | `date_format`            | `str`                         | inject_date 활성화 시 날짜 표시 형식 문자열입니다. 기본값은 "%Y-%m-%d"(ISO 포맷)입니다.                                 |
@@ -227,8 +227,6 @@ dev_agent = Agent(
     role="Senior Python Developer",
     goal="Write and debug Python code",
     backstory="Expert Python developer with 10 years of experience",
-    allow_code_execution=True,
-    code_execution_mode="safe",  # Uses Docker for safety
     max_execution_time=300,  # 5-minute timeout
     max_retry_limit=3  # More retries for complex code tasks
 )
@@ -852,7 +850,7 @@ print(llm.get_context_window_size())
    - 주기적으로 에이전트 메모리 정리
 
 3. **Code Execution Issues(코드 실행 문제)**: 코드 실행이 실패하는 경우:
-   - 안전 모드를 위해 Docker 설치 여부 확인
+   - `allow_code_execution`과 `code_execution_mode`는 더 이상 코드를 실행하지 않으므로 [E2B](https://e2b.dev) 또는 [Modal](https://modal.com) 같은 전용 샌드박스 서비스 사용
    - 실행 권한 확인
    - 코드 샌드박스 설정 검토
 

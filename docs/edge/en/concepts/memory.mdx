@@ -880,6 +880,6 @@ All configuration is passed as keyword arguments to `Memory(...)`. Every paramet
 | `batch_dedup_threshold` | `0.98` | Cosine similarity for dropping near-duplicates within a `remember_many()` batch. |
 | `confidence_threshold_high` | `0.8` | Recall confidence above which results are returned directly. |
 | `confidence_threshold_low` | `0.5` | Recall confidence below which deeper exploration is triggered. |
-| `complex_query_threshold` | `0.7` | For complex queries, explore deeper below this confidence. |
+| `complex_query_threshold` | `0.7` | For complex queries, explore deeper below this confidence. Applies only when LLM analysis ran; queries that skip it are treated as simple. |
 | `exploration_budget` | `1` | Number of LLM-driven exploration rounds during deep recall. |
 | `query_analysis_threshold` | `200` | Queries shorter than this (in characters) skip LLM analysis during deep recall. |
