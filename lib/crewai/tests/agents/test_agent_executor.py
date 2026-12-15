@@ -696,6 +696,41 @@ class TestAgentExecutor:
             mock_synthesize.assert_not_called()
             mock_show_logs.assert_called_once()
 
+    @pytest.mark.parametrize(
+        "final_text",
+        [
+            # Chinese: "We recommend a phased rollout ..." (full-width full stops)
+            "\u6211\u4eec\u5efa\u8bae\u91c7\u7528\u5206\u9636\u6bb5\u4e0a\u7ebf\u7684\u65b9\u6848\u3002" * 12,
+            # Japanese: "Roll out in stages and check weekly." (full-width full stops)
+            "\u6bb5\u968e\u7684\u306b\u5c0e\u5165\u3057\u3001\u6bce\u9031\u78ba\u8a8d\u3057\u307e\u3059\u3002" * 12,
+        ],
+        ids=["chinese", "japanese"],
+    )
+    def test_finalize_skips_synthesis_for_strong_cjk_last_todo_result(
+        self, mock_dependencies, final_text
+    ):
+        """A complete Chinese or Japanese answer ends sentences with full-width marks."""
+        with patch.object(AgentExecutor, "_show_logs"):
+            executor = _build_executor(**mock_dependencies)
+            executor.state.todos.items = [
+                TodoItem(
+                    step_number=1,
+                    description="Write final response",
+                    tool_to_use=None,
+                    status="completed",
+                    result=final_text,
+                ),
+            ]
+
+            with patch.object(
+                executor, "_synthesize_final_answer_from_todos"
+            ) as mock_synthesize:
+                result = executor.finalize()
+
+            assert result == "completed"
+            assert executor.state.current_answer.output == final_text
+            mock_synthesize.assert_not_called()
+
     def test_finalize_keeps_synthesis_when_response_model_is_set(
         self, mock_dependencies
     ):
