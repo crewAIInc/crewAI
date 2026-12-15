@@ -6,6 +6,7 @@ including static allow/block lists and dynamic context-aware filtering.
 
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field
 
@@ -161,3 +162,102 @@ def create_dynamic_tool_filter(
         ```
     """
     return filter_func
+
+
+ResourceFilter = (
+    Callable[[ToolFilterContext, dict[str, Any]], bool]
+    | Callable[[dict[str, Any]], bool]
+)
+
+
+class StaticResourceFilter:
+    """Static resource filter enforcing scheme and URI allow/block lists.
+
+    Evaluated both when discovering resources/templates and before executing
+    ``read_resource`` calls so runtime URI arguments cannot bypass policy.
+    """
+
+    def __init__(
+        self,
+        allowed_uris: list[str] | None = None,
+        blocked_uris: list[str] | None = None,
+        allowed_schemes: list[str] | None = None,
+    ) -> None:
+        """Initialize static resource filter.
+
+        Args:
+            allowed_uris: Exact URIs or URI templates to allow. If None,
+                all URIs not explicitly blocked (and matching ``allowed_schemes``)
+                are permitted.
+            blocked_uris: Exact URIs or URI templates to block. Takes precedence
+                over ``allowed_uris``.
+            allowed_schemes: Optional URI schemes to allow (e.g. ``["docs", "config"]``).
+        """
+        self.allowed_uris = set(allowed_uris or [])
+        self.blocked_uris = set(blocked_uris or [])
+        self.allowed_schemes: set[str] | None = (
+            {scheme.lower() for scheme in allowed_schemes}
+            if allowed_schemes is not None
+            else None
+        )
+
+    def __call__(self, resource: dict[str, Any]) -> bool:
+        """Return whether a resource, template, or read target URI is allowed."""
+        uri = str(resource.get("uri") or resource.get("uriTemplate") or "")
+
+        if self.blocked_uris and uri in self.blocked_uris:
+            return False
+
+        if self.allowed_schemes is not None:
+            scheme = urlparse(uri).scheme.lower()
+            if scheme not in self.allowed_schemes:
+                return False
+
+        if self.allowed_uris:
+            return uri in self.allowed_uris
+
+        return True
+
+
+def create_static_resource_filter(
+    allowed_uris: list[str] | None = None,
+    blocked_uris: list[str] | None = None,
+    allowed_schemes: list[str] | None = None,
+) -> StaticResourceFilter:
+    """Create a static filter for MCP resources and URI templates.
+
+    Args:
+        allowed_uris: Exact URIs or URI templates to allow.
+        blocked_uris: Exact URIs or URI templates to block (takes precedence).
+        allowed_schemes: Permitted URI schemes (e.g. ``["docs", "config"]``).
+
+    Returns:
+        Callable filter compatible with ``resource_filter``.
+    """
+    return StaticResourceFilter(
+        allowed_uris=allowed_uris,
+        blocked_uris=blocked_uris,
+        allowed_schemes=allowed_schemes,
+    )
+
+
+def apply_mcp_filter(
+    filter_fn: ToolFilter | ResourceFilter | None,
+    item: dict[str, Any],
+    agent: Any,
+    server_name: str,
+    run_context: dict[str, Any] | None = None,
+) -> bool:
+    """Evaluate a static or dynamic MCP filter against a tool or resource descriptor."""
+    if not callable(filter_fn):
+        return True
+
+    try:
+        context = ToolFilterContext(
+            agent=agent,
+            server_name=server_name,
+            run_context=run_context,
+        )
+        return bool(filter_fn(context, item))  # type: ignore[call-arg, arg-type]
+    except (TypeError, AttributeError):
+        return bool(filter_fn(item))  # type: ignore[call-arg, arg-type]
