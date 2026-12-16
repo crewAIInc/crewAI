@@ -414,7 +414,8 @@ class BaseLLM(BaseModel, ABC):
         extras = {k: v for k, v in data.items() if k not in known_fields}
         for k in extras:
             data.pop(k)
-        existing = data.get("additional_params") or {}
+        # Copy so the caller's additional_params dict is not modified.
+        existing = dict(data.get("additional_params") or {})
         existing.update(extras)
         data["additional_params"] = existing
 
