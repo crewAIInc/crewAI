@@ -15,10 +15,12 @@ import pytest
 class FakeLoader(BaseLoader):
     """Return a fixed result so its metadata can be inspected after ingestion."""
 
-    def __init__(self, metadata: dict[str, Any]) -> None:
+    def __init__(
+        self, metadata: dict[str, Any], content: str = "first\n\nsecond"
+    ) -> None:
         super().__init__()
         self.result = LoaderResult(
-            content="first\n\nsecond",
+            content=content,
             source="loader-source",
             metadata=metadata,
             doc_id="loader-doc-id",
@@ -46,6 +48,7 @@ class FakeCollection:
     """Capture stored metadata without starting ChromaDB."""
 
     def __init__(self) -> None:
+        self.ids: list[str] = []
         self.metadatas: list[dict[str, Any]] = []
 
     def get(self, *, where: dict[str, Any], limit: int) -> dict[str, Any]:
@@ -59,6 +62,7 @@ class FakeCollection:
         documents: list[str],
         metadatas: list[dict[str, Any]],
     ) -> None:
+        self.ids.extend(ids)
         self.metadatas.extend(metadatas)
 
 
@@ -168,3 +172,16 @@ def test_unsupported_loader_values_are_sanitized_for_storage(
     assert metadata["info"] == "{'k': 1}"
     assert metadata["score"] == 0.5
     assert "missing" not in metadata
+
+
+def test_identical_chunks_get_unique_ids(
+    rag: tuple[RAG, FakeCollection],
+) -> None:
+    """Repeated chunk text must not produce duplicate ChromaDB ids."""
+    instance, collection = rag
+    loader = FakeLoader({}, content="same\n\nsame")
+
+    instance.add("ignored", loader=loader, chunker=FakeChunker())
+
+    assert len(collection.ids) == 2
+    assert len(set(collection.ids)) == 2
