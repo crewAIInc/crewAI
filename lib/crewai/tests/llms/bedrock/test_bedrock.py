@@ -1659,3 +1659,31 @@ async def test_bedrock_async_client_uses_timeout_and_max_retries(monkeypatch):
     config = mock_aio_session.create_client.call_args.kwargs["config"]
     assert config.read_timeout == 30
     assert config.retries == {"max_attempts": 6, "mode": "adaptive"}
+
+
+def test_bedrock_system_messages_flatten_list_content():
+    llm = LLM(model="bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0")
+
+    _, system_message = llm._format_messages_for_converse(
+        [
+            {"role": "system", "content": "A"},
+            {"role": "system", "content": [{"type": "text", "text": "B"}]},
+            {"role": "user", "content": "Hello"},
+        ]
+    )
+
+    assert system_message == "A\n\nB"
+
+
+def test_bedrock_single_list_system_message_is_flattened_to_text():
+    llm = LLM(model="bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0")
+
+    _, system_message = llm._format_messages_for_converse(
+        [
+            {"role": "system", "content": [{"type": "text", "text": "B"}]},
+            {"role": "user", "content": "Hello"},
+        ]
+    )
+
+    assert system_message == "B"
+    assert [{"text": system_message}] == [{"text": "B"}]
