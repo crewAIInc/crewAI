@@ -1130,6 +1130,15 @@ def _print_evaluation_line(app: CrewRunApp, console: Any, teal: str) -> None:
     line.append(url, style=f"{teal} underline")
     console.print(line)
 
+    from crewai_cli.experimental.eval_crew import trace_url_for, what_next
+
+    trace_url = trace_url_for(str(evaluation.get("execution_id") or ""))
+    if trace_url:
+        trace = Text("  ")
+        trace.append("Trace: ", style="dim")
+        trace.append(trace_url, style=f"{teal} underline")
+        console.print(trace)
+
     wrote = evaluation.get("wrote_config")
     if wrote:
         note = Text("  ")
@@ -1139,6 +1148,17 @@ def _print_evaluation_line(app: CrewRunApp, console: Any, teal: str) -> None:
             style="dim",
         )
         console.print(note)
+
+    # Deploy only a run whose goal gate passed; a failed one is fixed first.
+    after = (
+        what_next(
+            (evaluation.get("verdict") or {}).get("gate"), wrote_criteria=bool(wrote)
+        )
+        if state == "done"
+        else None
+    )
+    if after:
+        console.print(Text(f"  {after}", style="bold"))
 
 
 def run_crew(
@@ -1153,10 +1173,10 @@ def run_crew(
     else named with the line to add; the run starts either way.
 
     Args:
-        trained_agents_file: Optional path to a trained-agents pickle produced
+        trained_agents_file: Optional path to trained-agents JSON data produced
             by ``crewai train -f``. When set, exported as
             ``CREWAI_TRAINED_AGENTS_FILE`` so agents load suggestions from this
-            file instead of the default ``trained_agents_data.pkl``.
+            file instead of the default ``trained_agents_data.json``.
         definition: Optional path to a declarative Flow definition.
         inputs: Optional JSON object of runtime inputs for an agent, declarative
             flow or declarative (JSON) crew. Agent projects require ``messages``.
@@ -1363,7 +1383,7 @@ def _execute_uv_script(
     Args:
         script_name: The project script to run.
         entity_type: The user-facing entity being run.
-        trained_agents_file: Optional trained-agents pickle path forwarded to
+        trained_agents_file: Optional trained-agents JSON path forwarded to
             the subprocess via the ``CREWAI_TRAINED_AGENTS_FILE`` env var.
 
     Raises:

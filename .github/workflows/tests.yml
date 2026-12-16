@@ -70,10 +70,8 @@ jobs:
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: .test_durations_*
-          # Never an exact hit; restore-keys picks the newest saved durations.
-          key: test-durations-py${{ matrix.python-version }}-${{ github.run_id }}
-          restore-keys: |
-            test-durations-py${{ matrix.python-version }}-
+          # Fixed key, overwritten weekly by update-test-durations.yml.
+          key: test-durations-py${{ matrix.python-version }}
 
       # pytest-randomly shuffles before pytest-split slices, so every group job must
       # share one seed; per-job seeds make the 8 groups overlap and skip about a third.

@@ -84,6 +84,8 @@ flow.handle_turn("Where is my order?", session_id=session_id)
 flow.handle_turn("What about returns?", session_id=session_id)
 ```
 
+Um turno de um `session_id` diferente nunca vê a conversa da sessão anterior. Ele começa a partir do estado `@persist` dessa sessão, ou de um estado novo quando nada foi salvo para ela; por isso, sem persistence, uma instância de Flow mantém uma conversa por vez.
+
 ## Streaming de um turno
 
 Use `stream_turn()` quando uma UI ou um runtime precisar de eventos estruturados para um turno de chat. Ele retorna uma sessão de stream com frames ordenados para roteamento do Flow, chunks do LLM, atividade de tools e mensagens da conversa.
@@ -121,6 +123,8 @@ Decorar uma subclasse de `Flow` com `ConversationConfig` anexa os padrões de ch
 ## Helpers `ChatState` de mais baixo nível
 
 `ChatState`, o `ConversationalConfig` legado e os helpers de `crewai.flow.conversation` continuam disponíveis para importação em orquestração avançada, testes ou wrappers customizados. Eles são separados da API `ConversationState` / `ConversationConfig` e não adicionam os argumentos nomeados `user_message=` ou `session_id=` a `Flow.kickoff()`.
+
+Código antigo que importa `ConversationState`, `ConversationConfig` ou os outros tipos conversacionais de `crewai.experimental` ou `crewai.experimental.conversational` continua funcionando; esses caminhos são aliases de `crewai.flow`. Em código novo, importe de `crewai.flow`.
 
 ```python
 from crewai.flow import ChatState
@@ -533,6 +537,8 @@ Dentro de um handler `@listen(label)`, escolha:
 
 - `self.append_assistant_message(text)` — adiciona um turno de assistente visível ao usuário em `state.messages`. O `converse_turn` do próximo turno vai vê-lo.
 - `self.append_agent_result(agent_name, result, visibility="private")` — registra um evento estruturado em `state.events` e uma thread em `state.agent_threads[agent_name]`. Visibilidade pública também chama `append_assistant_message` automaticamente. Use resultados privados para trabalho de bastidor que não deve poluir o histórico canônico.
+
+Quando `result` é a saída de um Agent, por exemplo de `agent.kickoff(self.build_agent_context(agent_name))`, as chamadas de ferramentas e os resultados que a produziram ficam guardados com essa entrada da thread. Nos turnos seguintes, `build_agent_context(agent_name)` os coloca de volta logo antes do resultado, então o Agent pode reutilizar um ID ou um valor que uma ferramenta retornou antes. Cada entrada da thread fica onde foi registrada na conversa, então um resultado de um turno anterior vem antes da mensagem atual do usuário. Apenas os 10 resultados mais recentes de uma thread os mantêm, e uma ferramenta com `keep_across_turns=False` mantém a chamada, mas não o resultado. Passe esse contexto para um Agent com as mesmas ferramentas: alguns provedores rejeitam chamadas de ferramentas em uma requisição que não define ferramentas. Veja [Agents](/edge/pt-BR/concepts/agents) para o equivalente no Agent standalone.
 
 `ConversationConfig.visible_agent_outputs` pode promover globalmente os resultados privados de agentes específicos para públicos (`"all"` ou lista de nomes).
 

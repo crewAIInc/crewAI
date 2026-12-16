@@ -757,7 +757,8 @@ memory = Memory(
 
 ## 스토리지 백엔드
 
-- **기본값**: LanceDB, `./.crewai/memory` 아래에 저장 (또는 환경 변수가 설정된 경우 `$CREWAI_STORAGE_DIR/memory`, 또는 `storage="path/to/dir"`로 전달한 경로).
+- **기본값**: LanceDB, 환경 변수가 설정된 경우 `$CREWAI_STORAGE_DIR/memory` 아래에 저장하고, 설정되지 않은 경우 플랫폼 사용자 데이터 디렉터리의 `memory` 아래에 저장 (또는 `storage="path/to/dir"`로 전달한 경로).
+- **문자열 사양**: `storage`로 전달된 문자열은 먼저 등록된 스토리지 팩토리에 전달됩니다. 처리하는 팩토리가 없으면 `"qdrant-edge"`는 `QdrantEdgeStorage`를 선택하고, `"lancedb"`는 기본 LanceDB 스토리지를 선택하며, 그 밖의 문자열은 LanceDB 경로로 사용됩니다.
 - **사용자 정의 백엔드**: `StorageBackend` 프로토콜을 구현하고(`crewai.memory.storage.backend` 참조) `Memory(storage=your_backend)`에 인스턴스를 전달합니다. 프로덕션 배포의 경우 `crewai-mongodb-memory` 패키지의 `MongoDBStorageBackend`를 사용할 수 있습니다. 자세한 내용은 [MongoDB 구현 튜토리얼](https://www.mongodb.com/docs/atlas/ai-integrations/crewai/agent-memory/)을 참고하세요.
 
 
@@ -823,7 +824,7 @@ class MemoryMonitor(BaseEventListener):
 ## 문제 해결
 
 **메모리가 유지되지 않나요?**
-- 저장 경로에 쓰기 권한이 있는지 확인하세요(기본값 `./.crewai/memory`). 다른 디렉터리를 사용하려면 `storage="./your_path"`를 전달하거나 `CREWAI_STORAGE_DIR` 환경 변수를 설정하세요.
+- 저장 경로에 쓰기 권한이 있는지 확인하세요(기본값: 설정된 경우 `$CREWAI_STORAGE_DIR/memory`, 그렇지 않으면 플랫폼 사용자 데이터 디렉터리의 `memory`). 다른 디렉터리를 사용하려면 `storage="./your_path"`를 전달하거나 `CREWAI_STORAGE_DIR` 환경 변수를 설정하세요.
 - crew 사용 시 `memory=True` 또는 `memory=Memory(...)`가 설정되었는지 확인하세요.
 
 **recall이 느린가요?**
@@ -873,6 +874,6 @@ memory.reset(scope="/project/old")  # 해당 하위 트리만
 | `batch_dedup_threshold` | `0.98` | `remember_many()` 배치 내 거의 중복 삭제를 위한 코사인 유사도. |
 | `confidence_threshold_high` | `0.8` | recall 신뢰도가 이 값 이상이면 결과를 직접 반환. |
 | `confidence_threshold_low` | `0.5` | recall 신뢰도가 이 값 미만이면 더 깊은 탐색 트리거. |
-| `complex_query_threshold` | `0.7` | 복잡한 쿼리의 경우 이 신뢰도 미만에서 더 깊이 탐색. |
+| `complex_query_threshold` | `0.7` | 복잡한 쿼리의 경우 이 신뢰도 미만에서 더 깊이 탐색. LLM 분석이 실행된 경우에만 적용되며, 분석을 건너뛰는 쿼리는 단순 쿼리로 처리됨. |
 | `exploration_budget` | `1` | 딥 recall 중 LLM 기반 탐색 라운드 수. |
 | `query_analysis_threshold` | `200` | 이 길이(문자 수)보다 짧은 쿼리는 딥 recall 중 LLM 분석을 건너뜀. |

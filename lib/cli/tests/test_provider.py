@@ -1,24 +1,35 @@
-"""Tests for reading the provider catalog that backs ``crewai create``."""
+"""Tests for the provider catalog and cache used by model selection."""
+
+from __future__ import annotations
 
 from pathlib import Path
 
+import crewai_cli.provider as provider
 import pytest
 
-from crewai_cli import provider as provider_module
+
+def test_read_cache_file_returns_none_for_a_non_utf8_cache(tmp_path):
+    cache = tmp_path / "provider_cache.json"
+    cache.write_bytes(b'{"openai": ["caf\xe9-model"]}')
+
+    assert provider.read_cache_file(cache) is None
+
+
+def test_load_provider_data_refetches_a_non_utf8_cache(tmp_path, monkeypatch):
+    cache = tmp_path / "provider_cache.json"
+    cache.write_bytes(b'{"openai": ["caf\xe9-model"]}')
+    fetched = {"openai": ["gpt-4o"]}
+    monkeypatch.setattr(provider, "fetch_provider_data", lambda _: fetched)
+
+    assert provider.load_provider_data(cache, cache_expiry=3600) == fetched
 
 
 def test_get_provider_data_skips_entries_with_a_null_litellm_provider(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The LiteLLM feed can carry ``litellm_provider: null``.
-
-    ``dict.get("litellm_provider", "")`` returns ``None`` when the key is
-    present but null, so calling ``.strip()`` on it raised ``AttributeError``
-    and aborted ``crewai create crew``. Such an entry must be skipped instead.
-    """
     monkeypatch.setattr(Path, "home", staticmethod(lambda: tmp_path))
     monkeypatch.setattr(
-        provider_module,
+        provider,
         "load_provider_data",
         lambda *_args, **_kwargs: {
             "openai/gpt-4o": {"litellm_provider": None, "mode": "chat"},
@@ -27,6 +38,4 @@ def test_get_provider_data_skips_entries_with_a_null_litellm_provider(
         },
     )
 
-    data = provider_module.get_provider_data()
-
-    assert data == {"anthropic": ["anthropic/claude-3"]}
+    assert provider.get_provider_data() == {"anthropic": ["anthropic/claude-3"]}
