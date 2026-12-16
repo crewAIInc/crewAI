@@ -104,3 +104,14 @@ def test_crew_accepts_non_negative_max_rpm(valid_max_rpm: int | None) -> None:
             assert crew._rpm_controller._timer is None
     finally:
         crew._rpm_controller.stop_rpm_counter()
+
+
+def test_rpm_controller_post_construction_negative_mutation_does_not_sleep() -> None:
+    controller = RPMController(max_rpm=10)
+    try:
+        controller.max_rpm = -1
+        with patch("crewai.utilities.rpm_controller.time.sleep") as mock_sleep:
+            assert controller.check_or_wait() is True
+            mock_sleep.assert_not_called()
+    finally:
+        controller.stop_rpm_counter()

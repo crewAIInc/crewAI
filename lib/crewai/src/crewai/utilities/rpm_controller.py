@@ -30,7 +30,7 @@ class RPMController(BaseModel):
         Returns:
             The instance of the RPMController.
         """
-        if self.max_rpm and not self._shutdown_flag:
+        if self.max_rpm is not None and self.max_rpm > 0 and not self._shutdown_flag:
             self._lock = threading.Lock()
             self._reset_request_count()
         return self
@@ -41,7 +41,7 @@ class RPMController(BaseModel):
         Returns:
             True if a new request can be made, False otherwise.
         """
-        if not self.max_rpm:
+        if self.max_rpm is None or self.max_rpm <= 0:
             return True
 
         def _check_and_increment() -> bool:

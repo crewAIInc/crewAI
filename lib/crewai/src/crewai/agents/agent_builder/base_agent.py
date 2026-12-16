@@ -279,7 +279,10 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
     max_rpm: int | None = Field(
         default=None,
         ge=0,
-        description="Maximum number of requests per minute for the agent execution to be respected.",
+        description=(
+            "Maximum number of requests per minute for the agent execution "
+            "to be respected. If None or 0, no limit is applied."
+        ),
     )
     allow_delegation: bool = Field(
         default=False,

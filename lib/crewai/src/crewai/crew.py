@@ -323,7 +323,7 @@ class Crew(FlowTrackable, BaseModel):
         ge=0,
         description=(
             "Maximum number of requests per minute for the crew execution "
-            "to be respected."
+            "to be respected. If None or 0, no limit is applied."
         ),
     )
     prompt_file: str | None = Field(
