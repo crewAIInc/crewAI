@@ -206,3 +206,23 @@ Final text.
             phrase not in result.content
             for phrase in ["import {", "export {", "<Component>"]
         )
+
+    def test_strips_utf8_bom_from_file_and_cleans_first_line_import(self, tmp_path):
+        mdx_file = tmp_path / "bom.mdx"
+        mdx_file.write_bytes(b"\xef\xbb\xbfimport A from './a'\n# Title\n\nBody")
+        result = MDXLoader().load(SourceContent(str(mdx_file)))
+        assert result.content == "# Title\n\nBody"
+
+    def test_strips_utf8_bom_from_inline_content(self):
+        content = "\ufeffexport const meta = { title: 'Test' }\n# Inline BOM\n\nBody"
+        result = MDXLoader().load(SourceContent(content))
+        assert result.content == "# Inline BOM\n\nBody"
+
+    @patch("crewai_tools.security.safe_requests._raw_get")
+    def test_strips_utf8_bom_from_url_content(self, mock_get):
+        mock_get.return_value = Mock(
+            text="\ufeffimport X from './x'\n# URL BOM\n\nBody",
+            raise_for_status=lambda: None,
+        )
+        result = MDXLoader().load(SourceContent("https://example.com/bom.mdx"))
+        assert result.content == "# URL BOM\n\nBody"
