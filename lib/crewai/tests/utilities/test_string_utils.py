@@ -184,3 +184,28 @@ class TestInterpolateOnly:
             interpolate_only(template, inputs)
 
         assert "inputs dictionary cannot be empty" in str(excinfo.value).lower()
+
+
+class TestSlugify:
+    """slugify must not eat valid characters that match the separator."""
+
+    def test_default_separator(self):
+        from crewai.utilities.string_utils import slugify
+
+        assert slugify("Hello, World!") == "hello_world"
+
+    def test_alphanumeric_separator_preserves_edge_characters(self):
+        from crewai.utilities.string_utils import slugify
+
+        assert slugify("xhello worldx", separator="x") == "xhelloxworldx"
+
+    def test_multi_character_separator(self):
+        from crewai.utilities.string_utils import slugify
+
+        assert slugify(" hello world ", separator="--") == "hello--world"
+        assert slugify("hello--world", separator="--") == "hello--world"
+
+    def test_empty_separator_joins_words(self):
+        from crewai.utilities.string_utils import slugify
+
+        assert slugify("hello world", separator="") == "helloworld"
