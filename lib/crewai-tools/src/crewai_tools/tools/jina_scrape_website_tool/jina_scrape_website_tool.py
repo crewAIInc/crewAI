@@ -34,11 +34,14 @@ class JinaScrapeWebsiteTool(BaseTool):
             self.description = f"A tool that can be used to read {website_url}'s content and return markdown content."
             self._generate_description()
 
+        # Copy so the Authorization header added below never leaks into the
+        # dict the caller passed in (or into a dict shared with another tool).
         if custom_headers is not None:
-            self.headers = custom_headers
+            self.headers = dict(custom_headers)
 
         if api_key is not None:
-            self.headers["Authorization"] = f"Bearer {api_key}"
+            self.api_key = api_key
+            self.headers = {**self.headers, "Authorization": f"Bearer {api_key}"}
 
     def _run(self, website_url: str | None = None) -> str:
         url = website_url or self.website_url
