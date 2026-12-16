@@ -1689,7 +1689,6 @@ def test_preprocess_structured_data_preserves_signed_and_decimal_items(
     assert result["numbers"] == expected
 
 
-
 def _bedrock_tool_use_response(name, tool_input):
     return {
         "output": {
@@ -1721,7 +1720,7 @@ def _bedrock_text_response(text):
     }
 
 
-def test_bedrock_user_tool_named_structured_output_executes_without_response_model():
+def test_bedrock_user_tool_named_structured_output_executes():
     """A user tool normalizing to "structured_output" is an ordinary tool
     when no response model is configured (#10746)."""
     llm = LLM(model="bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0")
@@ -1747,7 +1746,7 @@ def test_bedrock_user_tool_named_structured_output_executes_without_response_mod
     assert result == "done"
 
 
-def test_bedrock_user_tool_named_structured_output_returned_without_available_functions():
+def test_bedrock_user_tool_named_structured_output_returned():
     """Without available_functions the tool use is returned to the executor
     instead of being silently dropped (#10746)."""
     llm = LLM(model="bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0")
@@ -1766,7 +1765,7 @@ def test_bedrock_user_tool_named_structured_output_returned_without_available_fu
 
 
 @pytest.mark.asyncio
-async def test_bedrock_async_user_tool_named_structured_output_executes_without_response_model():
+async def test_bedrock_async_user_tool_named_structured_output_executes():
     """Async converse path: same user-tool name collision (#10746)."""
     llm = LLM(model="bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0")
     mock_client = MagicMock()
