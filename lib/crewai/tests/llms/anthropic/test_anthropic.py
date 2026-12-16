@@ -2470,3 +2470,17 @@ def test_tool_fallback_after_tool_calls_still_forces_the_structured_output_tool(
     kwargs = mock_client.messages.create.call_args.kwargs
     assert [tool["name"] for tool in kwargs["tools"]] == ["structured_output"]
     assert kwargs["tool_choice"] == {"type": "tool", "name": "structured_output"}
+
+
+def test_anthropic_system_messages_flatten_list_content():
+    llm = LLM(model="anthropic/claude-3-5-sonnet-20241022")
+
+    _, system_message = llm._format_messages_for_anthropic(
+        [
+            {"role": "system", "content": "A"},
+            {"role": "system", "content": [{"type": "text", "text": "B"}]},
+            {"role": "user", "content": "Hello"},
+        ]
+    )
+
+    assert system_message == "A\n\nB"
