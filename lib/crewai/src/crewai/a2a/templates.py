@@ -1,5 +1,6 @@
 """String templates for A2A (Agent-to-Agent) protocol messaging and status."""
 
+import re
 from string import Template
 from typing import Final
 
@@ -53,3 +54,52 @@ Report what the remote agent told you in THIRD PERSON (e.g., "The remote agent s
 Do NOT address the remote agent directly or use "you" to refer to them.
 </REMOTE_AGENT_STATUS>
 """
+
+A2A_CONTROL_TAGS: Final[tuple[str, ...]] = (
+    "AVAILABLE_A2A_AGENTS",
+    "PREVIOUS_A2A_CONVERSATION",
+    "CONVERSATION_PROGRESS",
+    "A2A_AGENTS_STATUS",
+    "REMOTE_AGENT_STATUS",
+)
+_A2A_TAG_ALTS: Final[str] = "|".join(re.escape(tag) for tag in A2A_CONTROL_TAGS)
+_A2A_CLOSING_TAG_RE: Final[re.Pattern[str]] = re.compile(
+    rf"<\s*/\s*(?:{_A2A_TAG_ALTS})\s*>",
+    re.IGNORECASE,
+)
+_A2A_OPENING_TAG_RE: Final[re.Pattern[str]] = re.compile(
+    rf"<\s*(?:{_A2A_TAG_ALTS})(?:\s+[^<>]*?|\s*/?)>",
+    re.IGNORECASE | re.DOTALL,
+)
+_A2A_UNCLOSED_TAG_RE: Final[re.Pattern[str]] = re.compile(
+    rf"<\s*/?\s*(?:{_A2A_TAG_ALTS})(?=[\s/>]|$)",
+    re.IGNORECASE,
+)
+
+
+def sanitize_a2a_text(text: str) -> str:
+    """Neutralize A2A XML control tags in untrusted remote strings."""
+    if "<" not in text:
+        return text
+    escaped = _A2A_CLOSING_TAG_RE.sub(
+        lambda m: m.group(0).replace("<", "&lt;").replace(">", "&gt;"),
+        text,
+    )
+    escaped = _A2A_OPENING_TAG_RE.sub(
+        lambda m: m.group(0).replace("<", "&lt;").replace(">", "&gt;"),
+        escaped,
+    )
+    return _A2A_UNCLOSED_TAG_RE.sub(
+        lambda m: m.group(0).replace("<", "&lt;"),
+        escaped,
+    )
+
+
+def sanitize_a2a_comment(text: str) -> str:
+    """Neutralize HTML comment delimiters and A2A control tags inside comments."""
+    escaped = sanitize_a2a_text(text)
+    return (
+        escaped.replace("-->", "--&gt;")
+        .replace("--!>", "--!&gt;")
+        .replace("<!--", "&lt;!--")
+    )

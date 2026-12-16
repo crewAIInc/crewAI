@@ -12,6 +12,8 @@ this class single-purpose and fast.
 
 from __future__ import annotations
 
+import base64
+import binascii
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
@@ -83,6 +85,11 @@ def _tool_messages(
     """The step's own native tool calls and results, without the earlier turns'."""
     own = messages[1 + len(context.earlier_messages) :]
     return [m for m in own if m.get("tool_calls") or m.get("role") == "tool"]
+
+
+ALLOWED_VISION_IMAGE_MEDIA_TYPES: frozenset[str] = frozenset(
+    {"image/png", "image/jpeg", "image/webp", "image/gif"}
+)
 
 
 class StepExecutor:
@@ -577,7 +584,7 @@ class StepExecutor:
 
     @staticmethod
     def _parse_vision_sentinel(raw: str) -> tuple[str, str] | None:
-        """Parse a VISION_IMAGE sentinel into (media_type, base64_data), or None."""
+        """Parse and validate a VISION_IMAGE sentinel into (media_type, base64_data), or None."""
         prefix = "VISION_IMAGE:"
         if not raw.startswith(prefix):
             return None
@@ -585,7 +592,19 @@ class StepExecutor:
         sep = rest.find(":")
         if sep <= 0:
             return None
-        return rest[:sep], rest[sep + 1 :]
+        media_type = rest[:sep].strip().lower()
+        if media_type not in ALLOWED_VISION_IMAGE_MEDIA_TYPES:
+            return None
+        payload = rest[sep + 1 :].strip()
+        if not payload:
+            return None
+        try:
+            decoded = base64.b64decode(payload, validate=True)
+        except (binascii.Error, ValueError):
+            return None
+        if not decoded:
+            return None
+        return media_type, payload
 
     @staticmethod
     def _build_observation_message(tool_result: str) -> LLMMessage:
