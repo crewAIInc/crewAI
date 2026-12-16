@@ -30,6 +30,8 @@ from crewai.a2a.templates import (
     PREVIOUS_A2A_CONVERSATION_TEMPLATE,
     REMOTE_AGENT_RESPONSE_NOTICE,
     UNAVAILABLE_AGENTS_NOTICE_TEMPLATE,
+    sanitize_a2a_comment,
+    sanitize_a2a_text,
 )
 from crewai.a2a.types import AgentResponseProtocol
 from crewai.a2a.utils.agent_card import (
@@ -349,7 +351,9 @@ def _execute_task_with_a2a(
     if not agent_cards and a2a_agents and failed_agents:
         unavailable_agents_text = ""
         for endpoint, error in failed_agents.items():
-            unavailable_agents_text += f"  - {endpoint}: {error}\n"
+            safe_endpoint = sanitize_a2a_text(str(endpoint))
+            safe_error = sanitize_a2a_text(str(error))
+            unavailable_agents_text += f"  - {safe_endpoint}: {safe_error}\n"
 
         notice = UNAVAILABLE_AGENTS_NOTICE_TEMPLATE.substitute(
             unavailable_agents=unavailable_agents_text
@@ -716,15 +720,22 @@ def _augment_prompt_with_a2a(
                     for k, v in card.items()
                     if k in {"description", "url", "skills"} and v is not None
                 }
-                agents_text += f"\n{json.dumps(filtered, indent=2)}\n"
+                card_json = json.dumps(filtered, indent=2)
             else:
-                agents_text += f"\n{card.model_dump_json(indent=2, exclude_none=True, include={'description', 'url', 'skills'})}\n"
+                card_json = card.model_dump_json(
+                    indent=2,
+                    exclude_none=True,
+                    include={"description", "url", "skills"},
+                )
+            agents_text += f"\n{sanitize_a2a_text(card_json)}\n"
 
     failed_agents = failed_agents or {}
     if failed_agents:
         agents_text += "\n<!-- Unavailable Agents -->\n"
         for endpoint, error in failed_agents.items():
-            agents_text += f"\n<!-- Agent: {endpoint}\n     Status: Unavailable\n     Error: {error} -->\n"
+            safe_endpoint = sanitize_a2a_comment(str(endpoint))
+            safe_error = sanitize_a2a_comment(str(error))
+            agents_text += f"\n<!-- Agent: {safe_endpoint}\n     Status: Unavailable\n     Error: {safe_error} -->\n"
 
     agents_text = AVAILABLE_AGENTS_TEMPLATE.substitute(available_a2a_agents=agents_text)
 
@@ -732,7 +743,10 @@ def _augment_prompt_with_a2a(
 
     if conversation_history:
         for msg in conversation_history:
-            history_text += f"\n{msg.model_dump_json(indent=2, exclude_none=True, exclude={'message_id'})}\n"
+            msg_json = msg.model_dump_json(
+                indent=2, exclude_none=True, exclude={"message_id"}
+            )
+            history_text += f"\n{sanitize_a2a_text(msg_json)}\n"
 
     history_text = PREVIOUS_A2A_CONVERSATION_TEMPLATE.substitute(
         previous_a2a_conversation=history_text
@@ -1520,7 +1534,9 @@ async def _aexecute_task_with_a2a(
     if not agent_cards and a2a_agents and failed_agents:
         unavailable_agents_text = ""
         for endpoint, error in failed_agents.items():
-            unavailable_agents_text += f"  - {endpoint}: {error}\n"
+            safe_endpoint = sanitize_a2a_text(str(endpoint))
+            safe_error = sanitize_a2a_text(str(error))
+            unavailable_agents_text += f"  - {safe_endpoint}: {safe_error}\n"
 
         notice = UNAVAILABLE_AGENTS_NOTICE_TEMPLATE.substitute(
             unavailable_agents=unavailable_agents_text
