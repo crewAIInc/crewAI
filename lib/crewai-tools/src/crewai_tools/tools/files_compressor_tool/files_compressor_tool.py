@@ -50,8 +50,9 @@ class FileCompressorTool(BaseTool):
             output_path = self._generate_output_path(input_path, format)
 
         output_path = validate_file_path(output_path)
-        if os.path.realpath(output_path) == os.path.realpath(input_path):
-            return "Error: input and output paths must be different."
+
+        if os.path.realpath(input_path) == os.path.realpath(output_path):
+            return "Error: Output path must not be the same as the input path."
 
         format_extension = {
             "zip": ".zip",

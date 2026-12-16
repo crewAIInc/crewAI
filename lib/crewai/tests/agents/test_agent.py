@@ -1,5 +1,6 @@
 """Test Agent creation and execution basic functionality."""
 
+import json
 import os
 import threading
 from unittest import mock
@@ -1139,7 +1140,7 @@ def test_agent_training_handler(crew_training_handler):
     assert result == "What is 1 + 1?\n\nYou MUST follow these instructions: \n good"
 
     crew_training_handler.assert_has_calls(
-        [mock.call("training_data.pkl"), mock.call().load()]
+        [mock.call("training_data.json"), mock.call().load()]
     )
 
 
@@ -1168,13 +1169,11 @@ def test_agent_use_trained_data(crew_training_handler):
         " - The result of the math operation must be right.\n - Result must be better than 1."
     )
     crew_training_handler.assert_has_calls(
-        [mock.call("trained_agents_data.pkl"), mock.call().load()]
+        [mock.call("trained_agents_data.json"), mock.call().load()]
     )
-
-
 @patch("crewai.agent.core.CrewTrainingHandler")
 def test_agent_use_trained_data_honors_env_var(crew_training_handler, monkeypatch):
-    monkeypatch.setenv("CREWAI_TRAINED_AGENTS_FILE", "my_custom_trained.pkl")
+    monkeypatch.setenv("CREWAI_TRAINED_AGENTS_FILE", "my_custom_trained.json")
     agent = Agent(
         role="researcher",
         goal="test goal",
@@ -1185,7 +1184,7 @@ def test_agent_use_trained_data_honors_env_var(crew_training_handler, monkeypatc
     agent._use_trained_data(task_prompt="What is 1 + 1?")
 
     crew_training_handler.assert_has_calls(
-        [mock.call("my_custom_trained.pkl"), mock.call().load()]
+        [mock.call("my_custom_trained.json"), mock.call().load()]
     )
 
 
@@ -1193,7 +1192,7 @@ def test_agent_use_trained_data_honors_env_var(crew_training_handler, monkeypatc
 def test_agent_use_trained_data_prefers_crew_trained_agents_file(
     crew_training_handler, monkeypatch
 ):
-    monkeypatch.setenv("CREWAI_TRAINED_AGENTS_FILE", "env_trained.pkl")
+    monkeypatch.setenv("CREWAI_TRAINED_AGENTS_FILE", "env_trained.json")
     agent = Agent(
         role="researcher",
         goal="test goal",
@@ -1204,14 +1203,14 @@ def test_agent_use_trained_data_prefers_crew_trained_agents_file(
         expected_output="A short report",
         agent=agent,
     )
-    crew = Crew(agents=[agent], tasks=[task], trained_agents_file="crew_trained.pkl")
+    crew = Crew(agents=[agent], tasks=[task], trained_agents_file="crew_trained.json")
     agent.crew = crew
     crew_training_handler.return_value.load.return_value = {}
 
     agent._use_trained_data(task_prompt="What is 1 + 1?")
 
     crew_training_handler.assert_has_calls(
-        [mock.call("crew_trained.pkl"), mock.call().load()]
+        [mock.call("crew_trained.json"), mock.call().load()]
     )
 
 
@@ -1229,7 +1228,7 @@ def test_agent_use_trained_data_accepts_crew_trained_agents_file_path(
         expected_output="A short report",
         agent=agent,
     )
-    trained_agents_file = tmp_path / "crew_trained.pkl"
+    trained_agents_file = tmp_path / "crew_trained.json"
     crew = Crew(
         agents=[agent],
         tasks=[task],
@@ -1247,7 +1246,7 @@ def test_agent_use_trained_data_accepts_crew_trained_agents_file_path(
 
 def test_agent_use_trained_data_skips_load_when_file_missing(tmp_path, monkeypatch):
     monkeypatch.setenv(
-        "CREWAI_TRAINED_AGENTS_FILE", str(tmp_path / "does_not_exist.pkl")
+        "CREWAI_TRAINED_AGENTS_FILE", str(tmp_path / "does_not_exist.json")
     )
     agent = Agent(role="researcher", goal="test goal", backstory="test backstory")
 
@@ -1258,6 +1257,45 @@ def test_agent_use_trained_data_skips_load_when_file_missing(tmp_path, monkeypat
         result = agent._use_trained_data(task_prompt="What is 1 + 1?")
 
     assert result == "What is 1 + 1?"
+
+
+@pytest.mark.parametrize("bad_entry", [{"suggestions": "do x"}, {"quality": 1}, ["x"]])
+def test_agent_use_trained_data_rejects_malformed_suggestions(
+    tmp_path, monkeypatch, bad_entry
+):
+    trained_file = tmp_path / "trained.json"
+    trained_file.write_text(json.dumps({"researcher": bad_entry}), encoding="utf-8")
+    monkeypatch.setenv("CREWAI_TRAINED_AGENTS_FILE", str(trained_file))
+    agent = Agent(role="researcher", goal="test goal", backstory="test backstory")
+
+    with pytest.raises(ValueError, match="list of string suggestions"):
+        agent._use_trained_data(task_prompt="What is 1 + 1?")
+
+
+def test_agent_use_trained_data_warns_about_legacy_pickle_file(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("CREWAI_TRAINED_AGENTS_FILE", raising=False)
+    (tmp_path / "trained_agents_data.pkl").write_bytes(b"not loaded")
+    agent = Agent(role="researcher", goal="test goal", backstory="test backstory")
+
+    with pytest.warns(UserWarning, match="pickle format.*Re-run `crewai train"):
+        result = agent._use_trained_data(task_prompt="What is 1 + 1?")
+
+    assert result == "What is 1 + 1?"
+
+
+def test_agent_use_trained_data_no_warning_without_legacy_pickle_file(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("CREWAI_TRAINED_AGENTS_FILE", raising=False)
+    agent = Agent(role="researcher", goal="test goal", backstory="test backstory")
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        agent._use_trained_data(task_prompt="What is 1 + 1?")
 
 
 def test_agent_max_retry_limit():
@@ -1731,15 +1769,15 @@ def test_agent_with_knowledge_sources_with_query_limit_and_score_threshold():
         patch(
             "crewai.knowledge.source.base_knowledge_source.KnowledgeStorage"
         ) as mock_base_knowledge_storage,
-        patch("crewai.rag.chromadb.client.ChromaDBClient") as mock_chromadb,
+        patch("crewai.rag.qdrant.factory.QdrantClient") as mock_vector_client,
     ):
         mock_storage_instance = mock_knowledge_storage.return_value
         mock_storage_instance.sources = [string_source]
         mock_storage_instance.query.return_value = [{"content": content}]
         mock_storage_instance.save.return_value = None
 
-        mock_chromadb_instance = mock_chromadb.return_value
-        mock_chromadb_instance.add_documents.return_value = None
+        mock_vector_client_instance = mock_vector_client.return_value
+        mock_vector_client_instance.add_documents.return_value = None
 
         mock_base_knowledge_storage.return_value = mock_storage_instance
 
@@ -1780,15 +1818,15 @@ def test_agent_with_knowledge_sources_with_query_limit_and_score_threshold_defau
         patch(
             "crewai.knowledge.source.base_knowledge_source.KnowledgeStorage"
         ) as mock_base_knowledge_storage,
-        patch("crewai.rag.chromadb.client.ChromaDBClient") as mock_chromadb,
+        patch("crewai.rag.qdrant.factory.QdrantClient") as mock_vector_client,
     ):
         mock_storage_instance = mock_knowledge_storage.return_value
         mock_storage_instance.sources = [string_source]
         mock_storage_instance.query.return_value = [{"content": content}]
         mock_storage_instance.save.return_value = None
 
-        mock_chromadb_instance = mock_chromadb.return_value
-        mock_chromadb_instance.add_documents.return_value = None
+        mock_vector_client_instance = mock_vector_client.return_value
+        mock_vector_client_instance.add_documents.return_value = None
 
         mock_base_knowledge_storage.return_value = mock_storage_instance
 
@@ -1822,15 +1860,17 @@ def test_agent_with_knowledge_sources_extensive_role():
     string_source = StringKnowledgeSource(content=content)
 
     with (
-        patch("crewai.knowledge") as mock_knowledge,
         patch(
             "crewai.knowledge.storage.knowledge_storage.KnowledgeStorage.save"
         ) as mock_save,
+        patch(
+            "crewai.knowledge.storage.knowledge_storage.KnowledgeStorage.search"
+        ) as mock_search,
     ):
-        mock_knowledge_instance = mock_knowledge.return_value
-        mock_knowledge_instance.sources = [string_source]
-        mock_knowledge_instance.query.return_value = [{"content": content}]
         mock_save.return_value = None
+        mock_search.return_value = [
+            {"id": "1", "content": content, "metadata": {}, "score": 0.9}
+        ]
 
         agent = Agent(
             role="Information Agent with extensive role description that is longer than 80 characters",
@@ -1925,7 +1965,7 @@ def test_agent_with_knowledge_sources_generate_search_query():
         patch(
             "crewai.knowledge.source.base_knowledge_source.KnowledgeStorage"
         ) as mock_base_knowledge_storage,
-        patch("crewai.rag.chromadb.client.ChromaDBClient") as mock_chromadb,
+        patch("crewai.rag.qdrant.factory.QdrantClient") as mock_vector_client,
     ):
         mock_knowledge_instance = mock_knowledge.return_value
         mock_knowledge_instance.sources = [string_source]
@@ -1936,8 +1976,8 @@ def test_agent_with_knowledge_sources_generate_search_query():
         mock_storage_instance.query.return_value = [{"content": content}]
         mock_storage_instance.save.return_value = None
 
-        mock_chromadb_instance = mock_chromadb.return_value
-        mock_chromadb_instance.add_documents.return_value = None
+        mock_vector_client_instance = mock_vector_client.return_value
+        mock_vector_client_instance.add_documents.return_value = None
 
         mock_base_knowledge_storage.return_value = mock_storage_instance
 
@@ -2138,7 +2178,7 @@ def test_get_knowledge_search_query():
         patch(
             "crewai.knowledge.source.base_knowledge_source.KnowledgeStorage"
         ) as mock_base_knowledge_storage,
-        patch("crewai.rag.chromadb.client.ChromaDBClient") as mock_chromadb,
+        patch("crewai.rag.qdrant.factory.QdrantClient") as mock_vector_client,
         patch.object(agent, "_get_knowledge_search_query") as mock_get_query,
     ):
         mock_storage_instance = mock_knowledge_storage.return_value
@@ -2146,8 +2186,8 @@ def test_get_knowledge_search_query():
         mock_storage_instance.query.return_value = [{"content": content}]
         mock_storage_instance.save.return_value = None
 
-        mock_chromadb_instance = mock_chromadb.return_value
-        mock_chromadb_instance.add_documents.return_value = None
+        mock_vector_client_instance = mock_vector_client.return_value
+        mock_vector_client_instance.add_documents.return_value = None
 
         mock_base_knowledge_storage.return_value = mock_storage_instance
 
@@ -2564,6 +2604,10 @@ def test_agent_from_repository_in_config_requires_login(mock_get_agent):
 
     with (
         patch("crewai_core.token_manager.TokenManager.get_token", return_value=None),
+        patch(
+            "crewai_core.token_manager.TokenManager.get_refresh_token",
+            return_value=None,
+        ),
         pytest.raises(AuthError, match="No token found, make sure you are logged in"),
     ):
         Agent(

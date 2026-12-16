@@ -757,7 +757,8 @@ memory = Memory(
 
 ## واجهة التخزين
 
-- **الافتراضي**: LanceDB، مخزّن تحت `./.crewai/memory` (أو `$CREWAI_STORAGE_DIR/memory` إذا تم تعيين متغير البيئة، أو المسار الذي تمرره كـ `storage="path/to/dir"`).
+- **الافتراضي**: LanceDB، مخزّن تحت `$CREWAI_STORAGE_DIR/memory` إذا تم تعيين متغير البيئة، وإلا تحت `memory` في مجلد بيانات المستخدم الخاص بالنظام الأساسي (أو المسار الذي تمرره كـ `storage="path/to/dir"`).
+- **مواصفات السلاسل النصية**: تُعرض السلسلة النصية الممررة كـ `storage` أولًا على مصنع تخزين مسجّل. إذا لم يتعامل معها أي مصنع، فإن `"qdrant-edge"` يختار `QdrantEdgeStorage`، و`"lancedb"` يختار تخزين LanceDB الافتراضي، وتُستخدم أي سلسلة أخرى كمسار LanceDB.
 - **واجهة مخصصة**: نفّذ بروتوكول `StorageBackend` (انظر `crewai.memory.storage.backend`) ومرّر مثيلًا إلى `Memory(storage=your_backend)`. لعمليات النشر الإنتاجية، يمكنك استخدام `MongoDBStorageBackend` من حزمة `crewai-mongodb-memory`. لمعرفة المزيد، راجع [دليل تطبيق MongoDB](https://www.mongodb.com/docs/atlas/ai-integrations/crewai/agent-memory/).
 
 
@@ -823,7 +824,7 @@ class MemoryMonitor(BaseEventListener):
 ## استكشاف المشاكل
 
 **الذاكرة لا تستمر؟**
-- تأكد من أن مسار التخزين قابل للكتابة (الافتراضي `./.crewai/memory`). مرّر `storage="./your_path"` لاستخدام مجلد مختلف، أو عيّن متغير البيئة `CREWAI_STORAGE_DIR`.
+- تأكد من أن مسار التخزين قابل للكتابة (الافتراضي `$CREWAI_STORAGE_DIR/memory` إذا تم تعيينه، وإلا `memory` في مجلد بيانات المستخدم الخاص بالنظام الأساسي). مرّر `storage="./your_path"` لاستخدام مجلد مختلف، أو عيّن متغير البيئة `CREWAI_STORAGE_DIR`.
 - عند استخدام فريق، تأكد من تعيين `memory=True` أو `memory=Memory(...)`.
 
 **الاسترجاع بطيء؟**
@@ -873,6 +874,6 @@ memory.reset(scope="/project/old")  # Only that subtree
 | `batch_dedup_threshold` | `0.98` | تشابه جيب التمام لإسقاط النسخ شبه المكررة داخل دفعة `remember_many()`. |
 | `confidence_threshold_high` | `0.8` | ثقة الاسترجاع التي تُعاد فوقها النتائج مباشرة. |
 | `confidence_threshold_low` | `0.5` | ثقة الاسترجاع التي يُشغّل تحتها استكشاف أعمق. |
-| `complex_query_threshold` | `0.7` | للاستعلامات المعقدة، استكشف أعمق تحت هذه الثقة. |
+| `complex_query_threshold` | `0.7` | للاستعلامات المعقدة، استكشف أعمق تحت هذه الثقة. يُطبَّق فقط عند تشغيل تحليل LLM؛ أما الاستعلامات التي تتخطاه فتُعامل على أنها بسيطة. |
 | `exploration_budget` | `1` | عدد جولات الاستكشاف المدفوعة بـ LLM أثناء الاسترجاع العميق. |
 | `query_analysis_threshold` | `200` | الاستعلامات الأقصر من هذا (بالأحرف) تتخطى تحليل LLM أثناء الاسترجاع العميق. |

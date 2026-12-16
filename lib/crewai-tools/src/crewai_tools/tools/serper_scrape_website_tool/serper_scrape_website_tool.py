@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 import requests
 
 from crewai_tools.security.safe_path import validate_url
+from crewai_tools.utilities.api_url import api_url
 
 
 class SerperScrapeWebsiteInput(BaseModel):
@@ -31,6 +32,11 @@ class SerperScrapeWebsiteTool(BaseTool):
             EnvVar(
                 name="SERPER_API_KEY", description="API key for Serper", required=True
             ),
+            EnvVar(
+                name="SERPER_SCRAPE_BASE_URL",
+                description="API url for Serper scraping",
+                required=False,
+            ),
         ]
     )
 
@@ -46,9 +52,9 @@ class SerperScrapeWebsiteTool(BaseTool):
         """
         validate_url(url)
         try:
-            # Serper API endpoint
-            api_url = "https://scrape.serper.dev"
-
+            endpoint = api_url(
+                "SERPER_SCRAPE_BASE_URL", "https://scrape.serper.dev", "/"
+            )
             api_key = os.getenv("SERPER_API_KEY")
 
             payload = json.dumps({"url": url, "includeMarkdown": include_markdown})
@@ -57,7 +63,7 @@ class SerperScrapeWebsiteTool(BaseTool):
             headers = {"X-API-KEY": api_key or "", "Content-Type": "application/json"}
 
             response = requests.post(
-                api_url,
+                endpoint,
                 headers=headers,
                 data=payload,
                 timeout=30,

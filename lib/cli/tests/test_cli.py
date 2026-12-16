@@ -2,6 +2,7 @@ import io
 from pathlib import Path
 import subprocess
 import sys
+import time
 from unittest import mock
 
 import click
@@ -29,11 +30,17 @@ from crewai_cli.cli import (
     reset_memories,
     run,
     test,
+    traces_disable,
+    traces_enable,
     traces_status,
     train,
     version,
 )
-from crewai_core.user_data import update_user_data
+from crewai_core.user_data import (
+    _load_user_data,
+    has_user_declined_tracing,
+    update_user_data,
+)
 
 
 @pytest.fixture
@@ -45,7 +52,7 @@ def runner():
 def test_train_default_iterations(train_crew, runner):
     result = runner.invoke(train)
 
-    train_crew.assert_called_once_with(5, "trained_agents_data.pkl")
+    train_crew.assert_called_once_with(5, "trained_agents_data.json")
     assert result.exit_code == 0
     assert "Training the Crew for 5 iterations" in result.output
 
@@ -54,7 +61,7 @@ def test_train_default_iterations(train_crew, runner):
 def test_train_custom_iterations(train_crew, runner):
     result = runner.invoke(train, ["--n-iterations", "10"])
 
-    train_crew.assert_called_once_with(10, "trained_agents_data.pkl")
+    train_crew.assert_called_once_with(10, "trained_agents_data.json")
     assert result.exit_code == 0
     assert "Training the Crew for 10 iterations" in result.output
 
@@ -63,7 +70,7 @@ def test_train_custom_iterations(train_crew, runner):
 def test_train_custom_iterations_snake_case_alias(train_crew, runner):
     result = runner.invoke(train, ["--n_iterations", "10"])
 
-    train_crew.assert_called_once_with(10, "trained_agents_data.pkl")
+    train_crew.assert_called_once_with(10, "trained_agents_data.json")
     assert result.exit_code == 0
     assert "Training the Crew for 10 iterations" in result.output
     assert (
@@ -286,7 +293,7 @@ def test_run_inputs_without_definition_calls_run_crew(run_crew, runner):
 
 @mock.patch("crewai_cli.cli.run_crew")
 def test_run_rejects_filename_with_definition(run_crew, runner):
-    result = runner.invoke(run, ["--definition", "flow.yaml", "--filename", "x.pkl"])
+    result = runner.invoke(run, ["--definition", "flow.yaml", "--filename", "x.json"])
 
     assert result.exit_code == 2
     assert "Error: --filename can only be used when running crews" in result.output
@@ -295,11 +302,11 @@ def test_run_rejects_filename_with_definition(run_crew, runner):
 
 @mock.patch("crewai_cli.cli.run_crew")
 def test_run_passes_filename_to_project_runner(run_crew, runner):
-    result = runner.invoke(run, ["--filename", "trained.pkl"])
+    result = runner.invoke(run, ["--filename", "trained.json"])
 
     assert result.exit_code == 0
     run_crew.assert_called_once_with(
-        trained_agents_file="trained.pkl",
+        trained_agents_file="trained.json",
         definition=None,
         inputs=None,
     )
@@ -1013,6 +1020,85 @@ def test_traces_status_shows_disabled_when_env_false_overrides_consent(
     assert "DISABLED" not in unset.output
 
 
+@pytest.fixture
+def isolated_user_data(tmp_path, monkeypatch):
+    monkeypatch.setenv("CREWAI_STORAGE_DIR", "crewai_cli_trace_consent")
+    monkeypatch.setattr(
+        "crewai_core.paths.appdirs.user_data_dir",
+        lambda app, author: str(tmp_path / app),
+    )
+    monkeypatch.delenv("CREWAI_TRACING_ENABLED", raising=False)
+
+
+@pytest.mark.usefixtures("isolated_user_data")
+@pytest.mark.parametrize(
+    ("recorded", "says"),
+    [
+        (None, "Not set (first-time user)"),
+        (
+            {
+                "trace_consent": False,
+                "first_execution_done": True,
+                "trace_consent_asked": True,
+            },
+            "Disabled (user declined)",
+        ),
+        # Written by older versions for runs where nobody could be asked too:
+        # not a decline, so the next terminal run asks.
+        (
+            {"trace_consent": False, "first_execution_done": True},
+            "Not set (first-time user)",
+        ),
+        (
+            {"trace_consent": True, "first_execution_done": True},
+            "Enabled (user consented)",
+        ),
+    ],
+)
+def test_traces_status_says_declined_only_when_someone_was_asked(
+    runner, recorded, says
+):
+    if recorded is not None:
+        update_user_data(recorded)
+
+    result = runner.invoke(traces_status)
+
+    assert result.exit_code == 0
+    assert says in result.output
+    assert "DISABLED" in result.output or "Enabled" in says
+
+
+@pytest.mark.usefixtures("isolated_user_data")
+def test_traces_disable_is_a_final_answer(runner):
+    update_user_data({"trace_consent": False, "first_execution_done": True})
+
+    result = runner.invoke(traces_disable)
+
+    assert result.exit_code == 0
+    assert _load_user_data()["trace_consent_asked"] is True
+    assert has_user_declined_tracing() is True
+    assert "Disabled (user declined)" in runner.invoke(traces_status).output
+
+
+@pytest.mark.usefixtures("isolated_user_data")
+def test_traces_enable_is_a_final_answer(runner, tmp_path, monkeypatch):
+    # What a coding agent's run leaves behind: told how, but nothing answered.
+    update_user_data({"trace_consent_agent_hint_shown": True})
+    monkeypatch.chdir(tmp_path)
+
+    result = runner.invoke(traces_enable)
+
+    assert result.exit_code == 0
+    assert _load_user_data() == {
+        "trace_consent_agent_hint_shown": True,
+        "trace_consent": True,
+        "first_execution_done": True,
+        "trace_consent_asked": True,
+        "trace_consent_asked_at": pytest.approx(time.time(), abs=3600),
+    }
+    assert "Enabled (user consented)" in runner.invoke(traces_status).output
+
+
 @mock.patch("crewai_cli.task_outputs.load_task_outputs")
 def test_log_tasks_outputs_plain_output(mock_load, runner):
     mock_load.return_value = [
@@ -1069,3 +1155,18 @@ def test_crewai_drops_a_paste_marker_it_inherited(monkeypatch):
     CliRunner().invoke(crewai, ["version"])
 
     assert "CREWAI_PASTED_API_KEYS" not in os.environ
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["replay", "-t", "abc", "-f", "old.pkl"],
+        ["run", "-f", "old.pkl"],
+        ["test", "-f", "old.pkl"],
+    ],
+)
+def test_trained_agents_file_rejects_pickle(runner, args):
+    result = runner.invoke(crewai, args)
+
+    assert result.exit_code != 0
+    assert "pickle format" in result.output
