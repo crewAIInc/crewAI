@@ -12,7 +12,7 @@ from crewai_cli.cli import crewai
 from crewai_cli.deploy.archive import create_project_zip
 from crewai_cli.deploy.validate import DeployValidator
 import pytest
-import tomli
+from crewai_core.project import parse_toml
 
 
 @pytest.fixture
@@ -32,7 +32,7 @@ def test_create_agent_exports_installable_agent(
     from crewai import Agent
     from crewai.project import load_agent_project
 
-    config = tomli.loads((agent_project / "pyproject.toml").read_text())
+    config = parse_toml((agent_project / "pyproject.toml").read_text())
     assert config["project"]["name"] == "support_agent"
     assert config["tool"]["crewai"]["type"] == "agent"
     assert config["tool"]["crewai"]["project_id"]
@@ -213,7 +213,7 @@ def test_create_config_agent_loads_and_archives_without_source_package(
     )
     assert result.exit_code == 0, result.output
     root = tmp_path / "config_agent"
-    config = tomli.loads((root / "pyproject.toml").read_text())
+    config = parse_toml((root / "pyproject.toml").read_text())
     definition = f"agent.{format}"
     assert config["tool"]["crewai"]["definition"] == definition
     assert config["tool"]["hatch"]["build"]["targets"]["wheel"]["only-include"] == [
@@ -390,7 +390,7 @@ def test_create_agent_defaults_to_json_config(
     assert result.exit_code == 0, result.output
     assert "Experimental" not in result.output
     root = tmp_path / "default_agent"
-    config = tomli.loads((root / "pyproject.toml").read_text())
+    config = parse_toml((root / "pyproject.toml").read_text())
     assert config["tool"]["crewai"]["definition"] == "agent.json"
     assert (root / "agent.json").is_file()
     assert not (root / "agent.yaml").exists()
@@ -410,7 +410,7 @@ def test_programmatic_create_agent_defaults_to_json_config(
     monkeypatch.chdir(tmp_path)
     create_agent("Default-Agent")
     root = tmp_path / "default_agent"
-    config = tomli.loads((root / "pyproject.toml").read_text())
+    config = parse_toml((root / "pyproject.toml").read_text())
     assert config["tool"]["crewai"]["definition"] == "agent.json"
     assert (root / "agent.json").is_file()
     assert not (root / "src").exists()
