@@ -9,6 +9,11 @@ from crewai_tools.rag.base_loader import BaseLoader, LoaderResult
 from crewai_tools.rag.source_content import SourceContent
 
 
+# GitHub returns pull requests in the issues listing and paginates 30 per page.
+# Two pages bound the scan on repositories whose listing is mostly pull requests.
+_MAX_ISSUE_LISTING_ITEMS = 60
+
+
 class GithubLoader(BaseLoader):
     """Loader for GitHub repository content."""
 
@@ -88,7 +93,13 @@ class GithubLoader(BaseLoader):
 
         if "issue" in content_types:
             issues = repo.get_issues(state="open")
-            issue_list = list(islice((i for i in issues if not i.pull_request), 5))
+            issue_list = []
+            for issue in islice(issues, _MAX_ISSUE_LISTING_ITEMS):
+                if issue.pull_request:
+                    continue
+                issue_list.append(issue)
+                if len(issue_list) == 5:
+                    break
             if issue_list:
                 all_content.append("Recent Issues:")
                 for issue in issue_list:

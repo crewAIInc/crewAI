@@ -28,7 +28,7 @@ mode: "wide"
 ```python Code
 from crewai_tools import OCRTool
 
-print(OCRTool().run(image_path_url="/tmp/receipt.png"))
+print(OCRTool().run(image_path_url="receipt.png"))
 ```
 
 ### 에이전트와 함께
@@ -59,6 +59,8 @@ result = crew.kickoff()
 
 - 선택한 LLM이 이미지 입력을 지원하는지 확인하세요.
 - 큰 이미지는 토큰 사용량을 줄이기 위해 다운스케일링을 고려하세요.
+- `llm`이 제공되지 않으면 도구는 기본적으로 `LLM(model="gpt-6-luna")`을 사용합니다.
+- 로컬 파일은 실제 이미지 유형과 관계없이 항상 `data:image/jpeg;base64`로 전송됩니다.
  - 필요하다면 README 지침에 맞게 특정 LLM 인스턴스(예: `LLM(model="gpt-4o")`)를 도구에 전달할 수 있습니다.
 
 ## 예시

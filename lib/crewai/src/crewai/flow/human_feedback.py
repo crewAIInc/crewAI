@@ -207,6 +207,8 @@ class HumanFeedbackConfig:
         default_outcome: The outcome to use when no feedback is provided.
         metadata: Optional metadata for enterprise integrations.
         provider: Optional custom feedback provider for async workflows.
+        answer_in_chat: Whether a chat client may answer this review (AG-UI
+            chat on CrewAI AMP). crewAI itself does not act on it.
     """
 
     message: str
@@ -218,6 +220,7 @@ class HumanFeedbackConfig:
     learn: bool = False
     learn_source: str = "hitl"
     learn_strict: bool = False
+    answer_in_chat: bool = False
 
 
 class PreReviewResult(BaseModel):
@@ -460,6 +463,7 @@ def human_feedback(
     learn: bool = False,
     learn_source: str = "hitl",
     learn_strict: bool = False,
+    answer_in_chat: bool = False,
 ) -> Callable[[F], F]:
     """Compatibility import path for the Flow human-feedback DSL decorator."""
     from crewai.flow.dsl._human_feedback import human_feedback as dsl_human_feedback
@@ -474,4 +478,5 @@ def human_feedback(
         learn=learn,
         learn_source=learn_source,
         learn_strict=learn_strict,
+        answer_in_chat=answer_in_chat,
     )

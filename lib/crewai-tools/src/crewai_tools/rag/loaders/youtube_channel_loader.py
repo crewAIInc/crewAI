@@ -2,6 +2,7 @@
 
 import re
 from typing import Any
+from urllib.parse import urlparse
 
 from crewai_tools.rag.base_loader import BaseLoader, LoaderResult
 from crewai_tools.rag.source_content import SourceContent
@@ -23,25 +24,17 @@ class YoutubeChannelLoader(BaseLoader):
             ImportError: If required YouTube libraries aren't installed
             ValueError: If the URL is not a valid YouTube channel URL
         """
+        channel_url = source.source
+
+        if not self._is_valid_channel_url(channel_url):
+            raise ValueError(f"Invalid YouTube channel URL: {channel_url}")
+
         try:
             from pytube import Channel  # type: ignore[import-untyped]
         except ImportError as e:
             raise ImportError(
                 "YouTube channel support requires pytube. Install with: uv add pytube"
             ) from e
-
-        channel_url = source.source
-
-        if not any(
-            pattern in channel_url
-            for pattern in [
-                "youtube.com/channel/",
-                "youtube.com/c/",
-                "youtube.com/@",
-                "youtube.com/user/",
-            ]
-        ):
-            raise ValueError(f"Invalid YouTube channel URL: {channel_url}")
 
         metadata: dict[str, Any] = {
             "source": channel_url,
@@ -145,6 +138,24 @@ class YoutubeChannelLoader(BaseLoader):
             source=channel_url,
             metadata=metadata,
             doc_id=self.generate_doc_id(source_ref=channel_url, content=content),
+        )
+
+    @staticmethod
+    def _is_valid_channel_url(url: str) -> bool:
+        """Return True only for channel paths on a real YouTube host.
+
+        A substring check would also accept lookalike hosts such as
+        ``notyoutube.com/@handle`` or a ``youtube.com/@handle`` path
+        embedded in another site's URL.
+        """
+        candidate = url if "://" in url else f"https://{url}"
+        parsed = urlparse(candidate)
+        hostname = (parsed.hostname or "").lower()
+        if hostname != "youtube.com" and not hostname.endswith(".youtube.com"):
+            return False
+        return any(
+            parsed.path.startswith(prefix) and len(parsed.path) > len(prefix)
+            for prefix in ("/channel/", "/c/", "/@", "/user/")
         )
 
     @staticmethod
