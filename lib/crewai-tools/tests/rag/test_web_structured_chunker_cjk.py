@@ -39,3 +39,40 @@ def test_spaced_text_still_splits_at_latin_sentence_ends(chunker_class):
 
     assert len(chunks) > 1
     assert all(len(chunk) <= 60 for chunk in chunks)
+
+
+@pytest.mark.parametrize("chunker_class", [WebsiteChunker, XmlChunker])
+@pytest.mark.parametrize(
+    "text, tail",
+    [
+        ("これは文章です。", "これは文章です"),
+        ("おはようございます！", "おはようございます"),
+        ("元気ですか？", "元気ですか"),
+    ],
+)
+def test_last_chunk_matches_the_text_chunkers_punctuation_behavior(
+    chunker_class, text, tail
+):
+    """The full-width separators route short text through the separator split,
+    which drops a trailing delimiter when the last split part is empty. The
+    text chunkers behave the same way after #10372, so this pins the shared
+    behavior rather than asserting on the last chunk the sentence-boundary
+    test skips."""
+    chunks = chunker_class().chunk(text)
+
+    assert chunks == [tail]
+
+
+@pytest.mark.parametrize("chunker_class", [WebsiteChunker, XmlChunker])
+def test_cjk_pieces_merge_to_the_text_chunkers_chunk_lengths(chunker_class):
+    """Two CJK pieces that fit separately but not together merge with overlap
+    the same way the text chunkers do after #10372, whose merge keeps the last
+    piece even when it pushes the chunk past ``chunk_size``. Pins the shared
+    behavior; the shared splitter's overlap eviction is the piece to fix."""
+    text = "甲" * 40 + "。" + "乙" * 40
+
+    chunks = chunker_class(chunk_size=60, chunk_overlap=10).chunk(text)
+
+    assert [len(chunk) for chunk in chunks] == [40, 81]
+    assert chunks[0] == "甲" * 40
+    assert chunks[1] == text
