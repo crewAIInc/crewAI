@@ -82,7 +82,7 @@ from crewai.utilities.file_store import (
 
 
 try:
-    from crewai_files import FileInput, FilePath
+    from crewai_files import FileInput, FilePath, FileUrl, wrap_file_source
 
     HAS_CREWAI_FILES = True
 except ImportError:
@@ -566,7 +566,7 @@ class Task(BaseModel):
     @field_validator("input_files", mode="before")
     @classmethod
     def _normalize_input_files(cls, v: dict[str, Any]) -> dict[str, Any]:
-        """Convert string paths to FilePath objects."""
+        """Wrap path and URL strings, and Path objects, in typed file inputs."""
         if not v:
             return v
 
@@ -575,8 +575,10 @@ class Task(BaseModel):
 
         result = {}
         for key, value in v.items():
-            if isinstance(value, str):
-                result[key] = FilePath(path=Path(value))
+            if isinstance(value, str) and value.startswith(("http://", "https://")):
+                result[key] = wrap_file_source(FileUrl(url=value))
+            elif isinstance(value, (str, Path)):
+                result[key] = wrap_file_source(FilePath(path=Path(value)))
             else:
                 result[key] = value
         return result
