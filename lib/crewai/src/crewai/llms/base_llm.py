@@ -441,6 +441,12 @@ class BaseLLM(BaseModel, ABC):
             config["stop"] = self.stop
         if self.context_window_size is not None:
             config["context_window_size"] = self.context_window_size
+        if self.seed is not None:
+            config["seed"] = self.seed
+        if self.frequency_penalty is not None:
+            config["frequency_penalty"] = self.frequency_penalty
+        if self.presence_penalty is not None:
+            config["presence_penalty"] = self.presence_penalty
 
         return config
 
