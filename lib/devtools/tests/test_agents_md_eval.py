@@ -385,7 +385,7 @@ def test_the_workflow_runs_the_default_models():
     assert job["strategy"]["matrix"]["model"] == list(ev.MODELS)
 
 
-def test_the_eval_runs_on_pull_requests_against_main_from_this_repository_only():
+def test_the_eval_runs_on_pull_requests_against_main_from_organization_members_only():
     workflow = _eval_workflow()
     triggers = workflow[True]  # PyYAML reads the key `on` as the boolean true
     assert list(triggers) == ["pull_request_target"]
@@ -394,9 +394,11 @@ def test_the_eval_runs_on_pull_requests_against_main_from_this_repository_only()
         "lib/cli/src/crewai_cli/templates/AGENTS.md",
         "lib/cli/src/crewai_cli/templates/CLAUDE.md",
     ]
-    assert (
-        workflow["jobs"]["eval"]["if"]
-        == "github.event.pull_request.head.repo.full_name == github.repository"
+    # The condition is a folded YAML scalar, so compare it without line breaks.
+    assert workflow["jobs"]["eval"]["if"].strip() == (
+        "github.event.pull_request.head.repo.full_name == github.repository && "
+        'contains(fromJSON(\'["MEMBER","OWNER"]\'), '
+        "github.event.pull_request.author_association)"
     )
 
 

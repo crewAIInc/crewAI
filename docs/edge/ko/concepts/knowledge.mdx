@@ -425,8 +425,8 @@ agent = Agent(
 ```
 
 <Tip>
-  `results_limit`: 반환할 관련 문서의 개수입니다. 기본값은 3입니다.
-  `score_threshold`: 문서가 관련성이 있다고 간주되기 위한 최소 점수입니다. 기본값은 0.35입니다.
+  `results_limit`: 반환할 관련 문서의 개수입니다. 기본값은 5입니다.
+  `score_threshold`: 문서가 관련성이 있다고 간주되기 위한 최소 점수입니다. 기본값은 0.6입니다. ChromaDB에서는 임계값이 0이 아닐 때만 적용되므로, `score_threshold=0`은 ChromaDB에서 결과를 필터링하지 않습니다.
   점수는 Qdrant와 ChromaDB 모두 0에서 1 사이이며(코사인 유사도를 `(cosine + 1) / 2`로 변환), 따라서 동일한 임계값이 어느 쪽에서든 같은 의미를 가집니다.
 </Tip>
 
@@ -701,7 +701,7 @@ CrewAI는 지식 검색을 최적화하기 위해 지능형 쿼리 리라이팅 
 #### 쿼리 재작성 방식
 
 1. 에이전트가 knowledge 소스를 사용할 수 있을 때 작업을 실행하면 `_get_knowledge_search_query` 메서드가 트리거됩니다.
-2. 에이전트의 LLM을 사용하여 원래 작업 프롬프트를 최적화된 검색 쿼리로 변환합니다.
+2. 에이전트의 LLM을 사용하여 원래 작업 프롬프트를 최적화된 검색 쿼리로 변환하지만, LLM이 `BaseLLM` 인스턴스일 때만 그렇습니다. 그렇지 않으면 검색 쿼리가 생성되지 않으며 knowledge도 검색되지 않습니다.
 3. 이 최적화된 쿼리는 knowledge 소스에서 관련 정보를 검색하는 데 사용됩니다.
 
 #### 쿼리 리라이트(Query Rewriting)의 이점
@@ -763,7 +763,7 @@ class KnowledgeMonitorListener(BaseEventListener):
         def on_knowledge_retrieval_completed(source, event):
             print(f"Agent '{event.agent.role}' completed knowledge retrieval")
             print(f"Query: {event.query}")
-            print(f"Retrieved {len(event.retrieved_knowledge)} knowledge chunks")
+            print(f"Retrieved {len(event.retrieved_knowledge)} characters of knowledge")
 
 # Create an instance of your listener
 knowledge_monitor = KnowledgeMonitorListener()

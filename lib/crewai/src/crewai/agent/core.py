@@ -2096,15 +2096,14 @@ class Agent(BaseAgent):
             state: The restored RuntimeState.
         """
         from crewai.flow.flow import Flow
-        from crewai.state.runtime import RuntimeState
 
         super()._restore_runtime(state)
         if not self.conversational:
             return
         self._resume_executor_state = None
-        lineage = RuntimeState(root=[])
-        lineage.continue_lineage_from(state)
-        self._restored_conversation_lineage = lineage
+        # The restored state itself, not a copy of its lineage, so the
+        # branch ``fork`` gives it after the restore applies to the next turn.
+        self._restored_conversation_lineage = state
         self._restored_conversation_state = next(
             (
                 entity.checkpoint_state

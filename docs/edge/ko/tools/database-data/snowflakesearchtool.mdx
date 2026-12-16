@@ -1,6 +1,6 @@
 ---
 title: Snowflake 검색 도구
-description: SnowflakeSearchTool은 CrewAI 에이전트가 Snowflake 데이터 웨어하우스에서 SQL 쿼리를 실행하고 시맨틱 검색을 수행할 수 있도록 합니다.
+description: SnowflakeSearchTool은 CrewAI 에이전트가 Snowflake 데이터 웨어하우스에서 SQL 쿼리를 실행할 수 있도록 합니다.
 icon: snowflake
 mode: "wide"
 ---
@@ -162,7 +162,7 @@ result = crew.kickoff()
 
 ### 커넥션 풀링
 
-`SnowflakeSearchTool`은 데이터베이스 커넥션을 재사용하여 성능을 향상시키기 위해 커넥션 풀링을 구현합니다. `pool_size` 매개변수를 통해 풀의 크기를 조절할 수 있습니다.
+`SnowflakeSearchTool`은 데이터베이스 커넥션을 재사용하여 성능을 향상시키기 위해 커넥션 풀링을 구현합니다. `pool_size` 매개변수는 커넥션을 생성하는 데 사용되는 워커 스레드의 수를 설정하며, 풀에 유지되는 커넥션의 수를 제한하지는 않습니다.
 
 ### 자동 재시도
 

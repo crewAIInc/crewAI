@@ -1,6 +1,6 @@
 ---
 title: أداة بحث Snowflake
-description: تتيح `SnowflakeSearchTool` لوكلاء CrewAI تنفيذ استعلامات SQL وإجراء بحث دلالي على مستودعات بيانات Snowflake.
+description: تتيح `SnowflakeSearchTool` لوكلاء CrewAI تنفيذ استعلامات SQL على مستودعات بيانات Snowflake.
 icon: snowflake
 mode: "wide"
 ---
@@ -162,7 +162,7 @@ result = crew.kickoff()
 
 ### تجميع الاتصالات
 
-تُطبّق `SnowflakeSearchTool` تجميع الاتصالات لتحسين الأداء من خلال إعادة استخدام اتصالات قاعدة البيانات. يمكنك التحكم في حجم المجمع بمعامل `pool_size`.
+تُطبّق `SnowflakeSearchTool` تجميع الاتصالات لتحسين الأداء من خلال إعادة استخدام اتصالات قاعدة البيانات. يحدد معامل `pool_size` عدد خيوط العمل المستخدمة لإنشاء الاتصالات، ولا يحدد عدد الاتصالات المحتفظ بها في المجمع.
 
 ### إعادة المحاولة التلقائية
 
