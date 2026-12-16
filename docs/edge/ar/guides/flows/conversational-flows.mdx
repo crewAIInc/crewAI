@@ -773,15 +773,15 @@ async def run_job():
 
 ```
 
-أنشئ `JobRunner(state, make_work, on_update=publish_snapshot)` داخل asyncio loop يعمل بالفعل. تعيد `make_work(job, inputs, publish)` كائن `JobWorkFlow` غير متدفق، بحالة ذات أنواع محددة ونسخ من job والمدخلات، مع `publish=publish`. الدالة `on_update` هي async callback تتلقى snapshots متوافقة مع JSON (`session_id`, `seq`, `jobs`)؛ اربطها بوسيلة النقل الموجودة. يمكن لـ `format_error` حذف تفاصيل provider الحساسة، وتراقب `on_worker_event` بدء worker وانتهاءه.
+أنشئ `JobRunner(state, make_work, on_update=publish_snapshot)` داخل asyncio loop يعمل بالفعل. تعيد `make_work(job, inputs, publish)` كائن `JobWorkFlow` غير متدفق، بحالة ذات أنواع محددة ونسخ من job والمدخلات، مع `publish=publish`. إذا رفعت `make_work` استثناءً أو أعادت أي شيء آخر أو أعادت worker تختلف هوية job فيه عن job المقبول، فيُثبَّت job على أنه فاشل. الدالة `on_update` هي async callback تتلقى snapshots متوافقة مع JSON (`session_id`, `seq`, `jobs`)؛ اربطها بوسيلة النقل الموجودة. تبني `format_error` (الافتراضي `str`) نص الخطأ لتحديث فاشل ويمكنها حذف تفاصيل provider الحساسة، وتُستدعى `on_worker_event` مع `"started"` و`"settled"` و job حول تشغيل كل worker.
 
-استخدم `runner.state_lock` مع **كل** دور في المقدمة وتسجيل job وتعديل لحالة الأب. سجّل بواسطة `add_job(state, job)` ثم استدعِ `runner.submit(job, inputs)`. شغّل الأدوار المتزامنة في worker thread مع الاحتفاظ بالقفل؛ ولا تشغّل دورين بالتوازي على Flow واحد. تعمل `publish_update()` أيضًا خارج event loop الخاص بالـ runner وتنتظر قبول commit قبل المرحلة التالية. يتطلب تحديث `stage_started` تثبيت المرحلة السابقة؛ ويحفظ `stage_completed` المخرجات ذات الأنواع المحددة قبل الإكمال الناجح. يحافظ الفشل اللاحق على المخرجات السابقة.
+استخدم `runner.state_lock` مع **كل** دور في المقدمة وقبول job وتعديل لحالة الأب. سجّل بواسطة `add_job(state, job)` ثم استدعِ `runner.submit(job, inputs)`، التي تجدول قبول job على loop الخاص بالـ runner وترفع الخطأ `RuntimeError` إذا كان الـ runner مغلقًا. شغّل الأدوار المتزامنة في worker thread مع الاحتفاظ بالقفل؛ ولا تشغّل دورين بالتوازي على Flow واحد. تعمل `publish_update()` أيضًا خارج event loop الخاص بالـ runner وتنتظر قبول commit قبل المرحلة التالية. يتطلب تحديث `stage_started` تثبيت المرحلة السابقة؛ ويحفظ `stage_completed` المخرجات ذات الأنواع المحددة قبل الإكمال الناجح. يحافظ الفشل اللاحق على المخرجات السابقة.
 
 قدّم حالة job ومخرجاته ذات الصلة عبر `build_router_context()` و`build_agent_context()`. لا تتحول snapshots تلقائيًا إلى رسائل محادثة عامة أو ردود صوتية. يبقى تفسير المجال وحدود قبول العمل من سياسات التطبيق.
 
 عند إغلاق الجلسة، استدعِ `runner.request_close()` على loop المالك قبل انتظار انتهاء التنفيذ في المقدمة، ثم `await runner.aclose()`. يؤدي ذلك إلى إغلاق قبول العمل والنشر وإرسال إشارة إلى كل worker وتحرير publishers المنتظرين وانتظار tasks المملوكة. يجب أن تستدعي طرق العمل `check_open()` عند حدود المراحل. لا تُجهض عملية provider قيد التنفيذ. يغلق فشل subscriber الـ runner بدل ترك publishers معلقين. لا ينبغي أن يؤدي إيقاف الكلام وحده إلى إغلاق runner.
 
-دورة الحياة الأولية هي `queued → running → completed/failed`. لا تتوفر pause/resume أو الاستبدال أو تسليم الردود تلقائيًا أو الاستعادة الموزعة. يمكن تسلسل السجلات باستخدام إمكانات الحالة الموجودة، لكن استعادتها لا تعيد إنشاء workers نشطين ولا تضمن تنفيذ الآثار الخارجية مرة واحدة بالضبط.
+دورة الحياة الأولية هي `queued → running → completed/failed`. يضبط تحديث `failed` الحالة `failed` لأي job ليس `completed` أو `failed` بالفعل، بما في ذلك job في الحالة `queued`، ويخزّن خطأ التحديث أو `Job failed.` إذا لم يتضمن خطأً. لا تتوفر pause/resume أو الاستبدال أو تسليم الردود تلقائيًا أو الاستعادة الموزعة. يمكن تسلسل السجلات باستخدام إمكانات الحالة الموجودة، لكن استعادتها لا تعيد إنشاء workers نشطين ولا تضمن تنفيذ الآثار الخارجية مرة واحدة بالضبط.
 
 ## هويات الأدوار والردود العامة التجريبية
 
