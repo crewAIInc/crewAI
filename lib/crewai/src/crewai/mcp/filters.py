@@ -5,6 +5,7 @@ including static allow/block lists and dynamic context-aware filtering.
 """
 
 from collections.abc import Callable
+import re
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
@@ -170,6 +171,55 @@ ResourceFilter = (
 )
 
 
+_URI_TEMPLATE_EXPR_RE = re.compile(r"\{(\+?[A-Za-z0-9_.,:*%]+)\}")
+
+
+def _compile_uri_entry(entry: str) -> re.Pattern[str] | None:
+    """Compile an RFC 6570 URI template into a fullmatch regex, or None for exact URIs."""
+    matches = list(_URI_TEMPLATE_EXPR_RE.finditer(entry))
+    if not matches:
+        return None
+
+    parts: list[str] = []
+    pos = 0
+    for match in matches:
+        parts.append(re.escape(entry[pos : match.start()]))
+        expr = match.group(1)
+        if expr.startswith("+"):
+            parts.append(r"[^?#]+")
+        else:
+            parts.append(r"[^/?#]+")
+        pos = match.end()
+    parts.append(re.escape(entry[pos:]))
+    return re.compile("".join(parts))
+
+
+def _split_uri_matchers(
+    uris: set[str],
+) -> tuple[set[str], tuple[re.Pattern[str], ...]]:
+    """Separate literal URIs from compiled URI-template regex patterns."""
+    exact: set[str] = set()
+    patterns: list[re.Pattern[str]] = []
+    for entry in uris:
+        compiled = _compile_uri_entry(entry)
+        if compiled is None:
+            exact.add(entry)
+        else:
+            patterns.append(compiled)
+    return exact, tuple(patterns)
+
+
+def _matches_any_uri(
+    uri: str,
+    exact: set[str],
+    patterns: tuple[re.Pattern[str], ...],
+) -> bool:
+    """Return True if uri matches any exact rule or compiled template pattern."""
+    if uri in exact:
+        return True
+    return any(pattern.fullmatch(uri) is not None for pattern in patterns)
+
+
 class StaticResourceFilter:
     """Static resource filter enforcing scheme and URI allow/block lists.
 
@@ -186,15 +236,21 @@ class StaticResourceFilter:
         """Initialize static resource filter.
 
         Args:
-            allowed_uris: Exact URIs or URI templates to allow. If None,
+            allowed_uris: Exact URIs or RFC 6570 URI templates to allow. If None,
                 all URIs not explicitly blocked (and matching ``allowed_schemes``)
                 are permitted.
-            blocked_uris: Exact URIs or URI templates to block. Takes precedence
-                over ``allowed_uris``.
+            blocked_uris: Exact URIs or RFC 6570 URI templates to block. Takes
+                precedence over ``allowed_uris``.
             allowed_schemes: Optional URI schemes to allow (e.g. ``["docs", "config"]``).
         """
         self.allowed_uris = set(allowed_uris or [])
         self.blocked_uris = set(blocked_uris or [])
+        self._exact_allowed, self._allowed_patterns = _split_uri_matchers(
+            self.allowed_uris
+        )
+        self._exact_blocked, self._blocked_patterns = _split_uri_matchers(
+            self.blocked_uris
+        )
         self.allowed_schemes: set[str] | None = (
             {scheme.lower() for scheme in allowed_schemes}
             if allowed_schemes is not None
@@ -205,8 +261,15 @@ class StaticResourceFilter:
         """Return whether a resource, template, or read target URI is allowed."""
         uri = str(resource.get("uri") or resource.get("uriTemplate") or "")
 
-        if self.blocked_uris and uri in self.blocked_uris:
-            return False
+        if self.blocked_uris:
+            base_uri = uri.split("#", 1)[0].split("?", 1)[0]
+            if _matches_any_uri(uri, self._exact_blocked, self._blocked_patterns) or (
+                base_uri != uri
+                and _matches_any_uri(
+                    base_uri, self._exact_blocked, self._blocked_patterns
+                )
+            ):
+                return False
 
         if self.allowed_schemes is not None:
             scheme = urlparse(uri).scheme.lower()
@@ -214,7 +277,7 @@ class StaticResourceFilter:
                 return False
 
         if self.allowed_uris:
-            return uri in self.allowed_uris
+            return _matches_any_uri(uri, self._exact_allowed, self._allowed_patterns)
 
         return True
 
