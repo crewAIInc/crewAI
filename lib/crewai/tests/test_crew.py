@@ -4909,6 +4909,35 @@ def test_crew_with_knowledge_sources_works_with_copy(researcher, writer):
     assert len(crew_copy.tasks) == len(crew.tasks)
 
 
+def test_crew_copy_isolates_manager_llm_mutable_state():
+    lock = threading.Lock()
+    manager = LLM(model="gpt-4o-mini", my_lock=lock)
+    manager.additional_params["bucket"] = []
+    manager._token_usage["total_tokens"] = 10
+    worker = Agent(
+        role="worker", goal="work", backstory="works", llm=LLM(model="gpt-4o-mini")
+    )
+    task = Task(description="Do the work.", expected_output="Done.", agent=worker)
+    crew = Crew(
+        agents=[worker],
+        tasks=[task],
+        process=Process.hierarchical,
+        manager_llm=manager,
+    )
+
+    copied = crew.copy()
+    copied.manager_llm.additional_params["bucket"].append(1)
+    copied.manager_llm._token_usage["total_tokens"] += 5
+
+    assert copied.manager_llm is not crew.manager_llm
+    assert copied.manager_llm.additional_params is not manager.additional_params
+    assert copied.manager_llm._token_usage is not manager._token_usage
+    assert copied.manager_llm.additional_params["my_lock"] is lock
+    assert manager.additional_params["bucket"] == []
+    assert manager._token_usage["total_tokens"] == 10
+    assert copied.manager_llm._token_usage["total_tokens"] == 5
+
+
 def test_crew_kickoff_for_each_works_with_manager_agent_copy():
     researcher = Agent(
         role="Researcher",
