@@ -799,6 +799,13 @@ async def test_non_streaming_incomplete_function_call_never_executes(
         response_id="resp_incomplete",
         status=response_status,
         incomplete_details=incomplete_details,
+        usage={
+            "input_tokens": 11,
+            "input_tokens_details": {"cached_tokens": 0},
+            "output_tokens": 7,
+            "output_tokens_details": {"reasoning_tokens": 0},
+            "total_tokens": 18,
+        },
     )
 
     with crewai_event_bus.scoped_handlers():
@@ -811,6 +818,11 @@ async def test_non_streaming_incomplete_function_call_never_executes(
 
     assert ran == []
     assert llm._last_response_id == "resp_prev"
+    usage = llm.get_token_usage_summary()
+    assert usage.prompt_tokens == 11
+    assert usage.completion_tokens == 7
+    assert usage.total_tokens == 18
+    assert usage.successful_requests == 1
     assert log.of(ToolUsageStartedEvent) == []
     assert log.of(LLMCallCompletedEvent) == []
     assert log.of(LLMCallFailedEvent)
@@ -879,11 +891,7 @@ async def test_non_streaming_completed_function_call_executes(mode: str) -> None
         return f"forecast for {city}"
 
     response = _response(
-        [
-            _function_call(
-                "fc_1", "call_1", "forecast", '{"city":"Paris"}', "completed"
-            )
-        ],
+        [_function_call("fc_1", "call_1", "forecast", '{"city":"Paris"}', "completed")],
         status="completed",
     )
 
@@ -940,9 +948,7 @@ async def test_streamed_completed_response_with_incomplete_call_item_raises(
         ran.append(city)
         return f"forecast for {city}"
 
-    with pytest.raises(
-        RuntimeError, match="function call 'forecast' did not complete"
-    ):
+    with pytest.raises(RuntimeError, match="function call 'forecast' did not complete"):
         await _stream_once(
             llm, mode, builder.events, available_functions={"forecast": forecast}
         )
