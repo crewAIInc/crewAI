@@ -250,3 +250,18 @@ class TestConversationalAgentCheckpoint:
         )
 
         assert _messages(agent.as_flow()) == ["one", "reply#1", "two again", "reply#3"]
+
+    def test_agent_turns_after_fork_are_written_on_the_fork_branch(
+        self, tmp_path: Path
+    ) -> None:
+        agent = _conversational_agent(CheckpointConfig(location=str(tmp_path)))
+        agent.handle_turn("one")
+        after_one = _turn_checkpoints(tmp_path)[0]
+
+        forked = Agent.fork(CheckpointConfig(restore_from=str(after_one)), branch="alt")
+        forked.llm = _ReplyLLM()
+        forked.handle_turn("other")
+
+        assert len(_turn_checkpoints(tmp_path / "alt")) == 1
+        assert len(_turn_checkpoints(tmp_path / "main")) == 1
+        assert _messages(forked.as_flow())[:3] == ["one", "reply#1", "other"]
