@@ -57,6 +57,7 @@ except Exception as e:
   - Arquivos `.pkl` existentes são ignorados. Se `trained_agents_data.pkl` existir e `trained_agents_data.json` não existir, os agentes são executados sem as sugestões treinadas e um aviso é registrado.
   - Passar um arquivo `.pkl` para `crewai train -f`, `--trained-agents-file`, `CREWAI_TRAINED_AGENTS_FILE` ou `Crew(trained_agents_file=...)` gera um erro.
   - Para migrar, execute novamente `crewai train -n <n_iterations> -f trained_agents_data.json`. Não carregue arquivos pickle de fontes não confiáveis.
+  - Atualize juntos a CLI `crewai` e a dependência `crewai` do seu projeto. Uma CLI mais nova com um projeto mais antigo grava um arquivo `.pkl` que o projeto antigo carrega, e uma CLI mais antiga não consegue treinar para um projeto mais novo, então os agentes podem rodar silenciosamente sem as sugestões de treinamento.
 </Warning>
 
 ### Pontos Importantes

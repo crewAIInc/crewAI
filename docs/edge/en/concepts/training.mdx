@@ -187,6 +187,7 @@ flowchart TD
   - Existing `.pkl` files are ignored. If a `trained_agents_data.pkl` is found and no `trained_agents_data.json` exists, agents run without trained suggestions and a warning is logged.
   - Passing a `.pkl` file to `crewai train -f`, `--trained-agents-file`, `CREWAI_TRAINED_AGENTS_FILE` or `Crew(trained_agents_file=...)` raises an error.
   - To migrate, re-run `crewai train -n <n_iterations> -f trained_agents_data.json`. Do not load pickle files from sources you do not trust.
+  - Upgrade both the `crewai` CLI and your project's `crewai` dependency together. A newer CLI with an older project writes a `.pkl` file that the older project loads, and an older CLI cannot train for a newer project, so agents can silently run without trained suggestions.
 </Warning>
 
 ### Key Points to Note

@@ -187,6 +187,7 @@ flowchart TD
   - يتم تجاهل ملفات `.pkl` الموجودة. إذا وُجد `trained_agents_data.pkl` ولم يوجد `trained_agents_data.json`، يعمل الوكلاء بدون الاقتراحات المدربة ويُسجَّل تحذير.
   - تمرير ملف `.pkl` إلى `crewai train -f` أو `--trained-agents-file` أو `CREWAI_TRAINED_AGENTS_FILE` أو `Crew(trained_agents_file=...)` يؤدي إلى خطأ.
   - للانتقال، أعد تشغيل `crewai train -n <n_iterations> -f trained_agents_data.json`. لا تحمّل ملفات pickle من مصادر لا تثق بها.
+  - قم بترقية أداة `crewai` CLI واعتمادية `crewai` في مشروعك معًا. أداة CLI أحدث مع مشروع أقدم تكتب ملف `.pkl` يحمّله المشروع الأقدم، كما أن أداة CLI أقدم لا يمكنها التدريب لمشروع أحدث، لذلك قد تعمل الوكلاء بصمت دون اقتراحات التدريب.
 </Warning>
 
 ### نقاط مهمة يجب ملاحظتها

@@ -13,7 +13,9 @@ PICKLE_UNSUPPORTED_MESSAGE: Final[str] = (
     "Loading a pickle file can execute arbitrary code, so CrewAI now stores "
     "training data as JSON. Re-run `crewai train -n <iterations> -f "
     "trained_agents_data.json` to regenerate it, and do not load pickle files "
-    "from sources you do not trust."
+    "from sources you do not trust. Upgrade both the crewai CLI and the "
+    "project's crewai dependency to the same version, since older versions "
+    "still read and write pickle files."
 )
 KNOWLEDGE_DIRECTORY: Final[str] = "knowledge"
 MAX_FILE_NAME_LENGTH: Final[int] = 255
