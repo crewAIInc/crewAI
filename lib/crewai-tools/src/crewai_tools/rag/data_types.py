@@ -132,8 +132,11 @@ class DataTypes:
                 ".xml": DataType.XML,
                 ".txt": DataType.TEXT_FILE,
             }
+            # Extensions are case-insensitive in practice (REPORT.PDF,
+            # data.CSV from Windows tools); match on the lowered path.
+            lowered = path.lower()
             for ext, dtype in mapping.items():
-                if path.endswith(ext):
+                if lowered.endswith(ext):
                     return dtype
             return None
 
