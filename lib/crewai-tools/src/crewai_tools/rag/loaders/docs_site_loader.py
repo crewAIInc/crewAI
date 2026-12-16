@@ -82,6 +82,8 @@ class DocsSiteLoader(BaseLoader):
         text_parts.extend(lines)
 
         nav_links = []
+        seen_nav_links: set[str] = set()
+        docs_netloc = urlparse(docs_url).netloc.lower()
         for nav_selector in ["nav", ".sidebar", ".toc", ".navigation"]:
             nav = soup.select_one(nav_selector)
             if nav:
@@ -90,11 +92,30 @@ class DocsSiteLoader(BaseLoader):
                     if not isinstance(link, Tag):
                         continue
                     href = link.get("href", "")
-                    if isinstance(href, str) and not href.startswith(
-                        ("http://", "https://", "mailto:", "#")
-                    ):
-                        full_url = urljoin(docs_url, href)
-                        nav_links.append(f"- {link.get_text(strip=True)}: {full_url}")
+                    if not isinstance(href, str):
+                        continue
+                    href = href.strip()
+                    if not href or href.startswith(("#", "mailto:", "tel:")):
+                        continue
+                    # Documentation navs commonly use absolute URLs for
+                    # same-site pages; resolving every href with urljoin
+                    # keeps those, while the netloc check still leaves
+                    # external links out of the related-pages list.
+                    full_url = urljoin(docs_url, href)
+                    parsed = urlparse(full_url)
+                    if parsed.scheme not in ("http", "https"):
+                        continue
+                    if parsed.netloc.lower() != docs_netloc:
+                        continue
+                    # One nav element can match several selectors above
+                    # (e.g. <nav class="sidebar">), and navs often repeat
+                    # a page under different labels, so dedupe by URL.
+                    if full_url in seen_nav_links:
+                        continue
+                    seen_nav_links.add(full_url)
+                    nav_links.append(
+                        f"- {link.get_text(strip=True)}: {full_url}"
+                    )
 
         if nav_links:
             text_parts.append("")
