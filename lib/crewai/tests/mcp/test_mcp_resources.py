@@ -1,23 +1,12 @@
 """Tests for MCP resources support across client, filters, resolver, and Agent."""
 
 import asyncio
-from contextlib import asynccontextmanager
 import subprocess
 import sys
 import threading
 import time
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
-
-import httpx
-from mcp.server.fastmcp import FastMCP
-from mcp.shared.exceptions import McpError
-from mcp.shared.memory import create_connected_server_and_client_session
-import mcp.types as mcp_types
-from pydantic import AnyUrl
-import pytest
-import uvicorn
 
 from crewai import Agent, BaseLLM, Crew, Task
 from crewai.mcp import (
@@ -37,6 +26,14 @@ from crewai.mcp.transports.base import BaseTransport, TransportType
 from crewai.mcp.transports.http import HTTPTransport
 from crewai.tools.tool_failure import ToolFailure, ToolFailureReason
 from crewai.utilities.string_utils import sanitize_tool_name
+import httpx
+from mcp.server.fastmcp import FastMCP
+from mcp.shared.exceptions import McpError
+from mcp.shared.memory import create_connected_server_and_client_session
+import mcp.types as mcp_types
+from pydantic import AnyUrl
+import pytest
+import uvicorn
 
 
 pytestmark = pytest.mark.block_network(allowed_hosts=[r"^127\.0\.0\.1$"])
@@ -183,9 +180,7 @@ class TestMCPClientResources:
         assert asyncio.run(client.list_resource_templates()) == []
 
     def test_list_resources_cache_bypassed_when_auth_set(self) -> None:
-        transport = HTTPTransport(
-            url="https://mcp.example.com/api", auth=MagicMock()
-        )
+        transport = HTTPTransport(url="https://mcp.example.com/api", auth=MagicMock())
         transport._connected = True
         client = MCPClient(transport, cache_tools_list=True)
         client._initialized = True
@@ -213,9 +208,7 @@ class TestMCPClientResources:
         )
         session.list_resources = AsyncMock(
             return_value=mcp_types.ListResourcesResult(
-                resources=[
-                    mcp_types.Resource(name="cfg", uri=AnyUrl("config://app"))
-                ]
+                resources=[mcp_types.Resource(name="cfg", uri=AnyUrl("config://app"))]
             )
         )
         client._session = session
@@ -289,7 +282,10 @@ class TestMCPClientResources:
                 assert [t["uriTemplate"] for t in templates] == ["docs://{slug}"]
                 assert read_static["text"] == '{"env": "prod"}'
                 assert read_tmpl["text"] == "# architecture"
-                assert read_blob["text"] == "[blob: application/octet-stream, blob://asset]"
+                assert (
+                    read_blob["text"]
+                    == "[blob: application/octet-stream, blob://asset]"
+                )
                 assert "blob" in read_blob["contents"][0]
 
         asyncio.run(_run())
@@ -301,7 +297,7 @@ class TestStaticResourceFilter:
             allowed_schemes=["docs", "config"],
             allowed_uris=[
                 "docs://public",
-                "docs://{slug}",
+                "docs://guide/{slug}",
                 "config://secret",
                 "file:///etc/passwd",
             ],
@@ -311,7 +307,8 @@ class TestStaticResourceFilter:
         assert explicit_allow({"uri": "docs://public"}) is True
         assert explicit_allow({"uri": "config://secret"}) is False
         assert explicit_allow({"uri": "file:///etc/passwd"}) is False
-        assert explicit_allow({"uriTemplate": "docs://{slug}"}) is True
+        assert explicit_allow({"uriTemplate": "docs://guide/{slug}"}) is True
+        assert explicit_allow({"uri": "docs://guide/getting-started"}) is True
         assert explicit_allow({"uri": "docs://unlisted"}) is False
 
         scheme_only = create_static_resource_filter(
@@ -321,6 +318,94 @@ class TestStaticResourceFilter:
         assert scheme_only({"uri": "docs://anything"}) is True
         assert scheme_only({"uri": "docs://private"}) is False
         assert scheme_only({"uriTemplate": "http://{host}/x"}) is False
+
+    def test_uri_template_allow_block_and_exact_matching(self) -> None:
+        template_allow = create_static_resource_filter(
+            allowed_uris=["docs://{id}", "docs://v1.0/literal+path"]
+        )
+        # Template allow + expanded single-segment read allowed
+        assert template_allow({"uriTemplate": "docs://{id}"}) is True
+        assert template_allow({"uri": "docs://123"}) is True
+        # Non-matching expanded URIs stay denied under allow-list
+        assert template_allow({"uri": "docs://"}) is False
+        assert template_allow({"uri": "docs://123/nested"}) is False
+        assert template_allow({"uri": "docs://123?query=1"}) is False
+        assert template_allow({"uri": "other://123"}) is False
+        # Concrete URI regex metacharacters are matched literally
+        assert template_allow({"uri": "docs://v1.0/literal+path"}) is True
+        assert template_allow({"uri": "docs://v1X0/literal+path"}) is False
+
+        template_block = create_static_resource_filter(
+            allowed_uris=["docs://{bucket}/{id}"],
+            blocked_uris=["docs://secret/{id}"],
+        )
+        # Template block overrides allow-list for both template and expanded reads
+        assert template_block({"uriTemplate": "docs://secret/{id}"}) is False
+        assert template_block({"uri": "docs://secret/1"}) is False
+        assert template_block({"uri": "docs://secret/1?bypass=1"}) is False
+        assert template_block({"uri": "docs://public/1"}) is True
+        assert template_block({"uri": "docs://public/1/extra"}) is False
+
+        reserved_template = create_static_resource_filter(
+            allowed_uris=["repo://docs/{+path}"],
+            blocked_uris=["repo://docs/private/{+path}"],
+        )
+        assert reserved_template({"uri": "repo://docs/guide/intro.md"}) is True
+        assert reserved_template({"uri": "repo://docs/private/keys/prod.md"}) is False
+        assert reserved_template({"uri": "repo://other/guide.md"}) is False
+
+    def test_runtime_read_tool_enforces_template_allow_and_block(self) -> None:
+        config = MCPServerStdio(
+            command="python",
+            args=["srv.py"],
+            include_resources=True,
+            resource_filter=create_static_resource_filter(
+                allowed_uris=["docs://{bucket}/{id}"],
+                blocked_uris=["docs://secret/{id}"],
+            ),
+        )
+
+        mock_client = AsyncMock()
+        mock_client.connected = False
+        mock_client.connect = AsyncMock()
+        mock_client.disconnect = AsyncMock()
+        mock_client.list_tools = AsyncMock(return_value=[])
+        mock_client.list_resources = AsyncMock(return_value=[])
+        mock_client.list_resource_templates = AsyncMock(
+            return_value=[
+                {
+                    "uriTemplate": "docs://{bucket}/{id}",
+                    "name": "doc_item",
+                    "description": "Doc item",
+                }
+            ]
+        )
+        mock_client.read_resource = AsyncMock(
+            return_value={
+                "uri": "docs://public/42",
+                "text": "public doc content",
+                "contents": [],
+            }
+        )
+
+        agent = Agent(role="R", goal="G", backstory="B")
+        resolver = MCPToolResolver(agent=agent, logger=agent._logger)
+        with patch("crewai.mcp.tool_resolver.MCPClient", return_value=mock_client):
+            tools, _ = resolver._resolve_native(config)
+            read_tool = next(t for t in tools if t.name.endswith("_read_mcp_resource"))
+
+            allowed_out = read_tool.run(uri="docs://public/42")
+            assert allowed_out == "public doc content"
+
+            blocked_out = read_tool.run(uri="docs://secret/42")
+            assert isinstance(blocked_out, ToolFailure)
+            assert blocked_out.code == "resource_access_denied"
+
+            unmatched_out = read_tool.run(uri="docs://onlyone")
+            assert isinstance(unmatched_out, ToolFailure)
+            assert unmatched_out.code == "resource_access_denied"
+
+        mock_client.read_resource.assert_awaited_once_with("docs://public/42")
 
 
 class TestMCPToolResolverResources:
@@ -469,8 +554,12 @@ class TestMCPToolResolverResources:
             url="https://mcp.example.com/sse",
             include_resources=True,
             resource_filter=create_dynamic_tool_filter(
-                lambda ctx, item: ctx.agent.role == "Reviewer"
-                and item.get("uri", item.get("uriTemplate", "")).startswith("docs://")
+                lambda ctx, item: (
+                    ctx.agent.role == "Reviewer"
+                    and item.get("uri", item.get("uriTemplate", "")).startswith(
+                        "docs://"
+                    )
+                )
             ),
         )
         mock_client = AsyncMock()
@@ -488,9 +577,9 @@ class TestMCPToolResolverResources:
 
         reviewer = Agent(role="Reviewer", goal="G", backstory="B")
         with patch("crewai.mcp.tool_resolver.MCPClient", return_value=mock_client):
-            tools, _ = MCPToolResolver(agent=reviewer, logger=reviewer._logger)._resolve_native(
-                config
-            )
+            tools, _ = MCPToolResolver(
+                agent=reviewer, logger=reviewer._logger
+            )._resolve_native(config)
         assert len(tools) == 2
 
 
@@ -503,7 +592,9 @@ class _ScriptedLLM(BaseLLM):
     def supports_function_calling(self) -> bool:
         return True
 
-    def call(self, messages: list[Any], tools: list[Any] | None = None, **kwargs: Any) -> Any:
+    def call(
+        self, messages: list[Any], tools: list[Any] | None = None, **kwargs: Any
+    ) -> Any:
         self.received.append(list(messages))
         return self.responses.pop(0)
 
@@ -568,7 +659,9 @@ def test_agent_crew_end_to_end_reads_mcp_resource_over_http() -> None:
             for msg in turn
             if isinstance(msg, dict) and msg.get("role") == "tool"
         ]
-        assert any("Deploy freezes start Friday 17:00 UTC." in str(m) for m in tool_messages)
+        assert any(
+            "Deploy freezes start Friday 17:00 UTC." in str(m) for m in tool_messages
+        )
     finally:
         uv_server.should_exit = True
         thread.join(timeout=10)
