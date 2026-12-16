@@ -163,6 +163,23 @@ class TestAnthropicCacheStamping:
         text_block = next(b for b in content if isinstance(b, dict) and b.get("type") == "text")
         assert text_block.get("cache_control") == {"type": "ephemeral"}
 
+    def test_stamps_marked_user_when_earlier_user_has_same_text(self) -> None:
+        llm = AnthropicCompletion(model="claude-sonnet-4-5")
+        messages = [
+            {"role": "user", "content": "Continue"},
+            {"role": "assistant", "content": "Here is part two."},
+            mark_cache_breakpoint({"role": "user", "content": "Continue"}),
+        ]
+        formatted, _system = llm._format_messages_for_anthropic(messages)
+        assert formatted[0] == {"role": "user", "content": "Continue"}
+        assert formatted[2]["content"] == [
+            {
+                "type": "text",
+                "text": "Continue",
+                "cache_control": {"type": "ephemeral"},
+            }
+        ]
+
     def test_unmarked_messages_get_no_cache_control(self) -> None:
         llm = AnthropicCompletion(model="claude-sonnet-4-5")
         messages = [
