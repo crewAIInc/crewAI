@@ -1687,3 +1687,109 @@ def test_preprocess_structured_data_preserves_signed_and_decimal_items(
     )
 
     assert result["numbers"] == expected
+
+
+
+def _bedrock_tool_use_response(name, tool_input):
+    return {
+        "output": {
+            "message": {
+                "role": "assistant",
+                "content": [
+                    {
+                        "toolUse": {
+                            "toolUseId": "tool-1",
+                            "name": name,
+                            "input": tool_input,
+                        }
+                    }
+                ],
+            }
+        },
+        "stopReason": "tool_use",
+        "usage": {"inputTokens": 10, "outputTokens": 5, "totalTokens": 15},
+    }
+
+
+def _bedrock_text_response(text):
+    return {
+        "output": {
+            "message": {"role": "assistant", "content": [{"text": text}]}
+        },
+        "stopReason": "end_turn",
+        "usage": {"inputTokens": 10, "outputTokens": 5, "totalTokens": 15},
+    }
+
+
+def test_bedrock_user_tool_named_structured_output_executes_without_response_model():
+    """A user tool normalizing to "structured_output" is an ordinary tool
+    when no response model is configured (#10746)."""
+    llm = LLM(model="bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0")
+    mock_client = MagicMock()
+    mock_client.converse.side_effect = [
+        _bedrock_tool_use_response("structured_output", {"city": "Tokyo"}),
+        _bedrock_text_response("done"),
+    ]
+    calls = []
+
+    def formatter(city: str) -> str:
+        calls.append(city)
+        return f"formatted {city}"
+
+    with patch.object(llm, "_get_sync_client", return_value=mock_client):
+        result = llm._handle_converse(
+            messages=[{"role": "user", "content": [{"text": "format Tokyo"}]}],
+            body={},
+            available_functions={"structured_output": formatter},
+        )
+
+    assert calls == ["Tokyo"]
+    assert result == "done"
+
+
+def test_bedrock_user_tool_named_structured_output_returned_without_available_functions():
+    """Without available_functions the tool use is returned to the executor
+    instead of being silently dropped (#10746)."""
+    llm = LLM(model="bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0")
+    mock_client = MagicMock()
+    mock_client.converse.return_value = _bedrock_tool_use_response(
+        "structured_output", {"city": "Tokyo"}
+    )
+
+    with patch.object(llm, "_get_sync_client", return_value=mock_client):
+        result = llm._handle_converse(
+            messages=[{"role": "user", "content": [{"text": "format Tokyo"}]}],
+            body={},
+        )
+
+    assert [tu["name"] for tu in result] == ["structured_output"]
+
+
+@pytest.mark.asyncio
+async def test_bedrock_async_user_tool_named_structured_output_executes_without_response_model():
+    """Async converse path: same user-tool name collision (#10746)."""
+    llm = LLM(model="bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0")
+    mock_client = MagicMock()
+    mock_client.converse = AsyncMock(
+        side_effect=[
+            _bedrock_tool_use_response("structured_output", {"city": "Tokyo"}),
+            _bedrock_text_response("done"),
+        ]
+    )
+    calls = []
+
+    def formatter(city: str) -> str:
+        calls.append(city)
+        return f"formatted {city}"
+
+    with patch.object(
+        llm, "_ensure_async_client", new=AsyncMock(return_value=mock_client)
+    ):
+        result = await llm._ahandle_converse(
+            messages=[{"role": "user", "content": [{"text": "format Tokyo"}]}],
+            body={},
+            available_functions={"structured_output": formatter},
+        )
+
+    assert calls == ["Tokyo"]
+    assert result == "done"
