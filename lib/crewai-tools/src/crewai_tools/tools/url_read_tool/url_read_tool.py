@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import codecs
+from collections.abc import Iterator
 import csv
 from io import BytesIO, StringIO
 from itertools import islice
 import re
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlparse
 import zipfile
 
@@ -17,6 +18,11 @@ import requests
 
 from crewai_tools.security.safe_path import format_error_for_display
 from crewai_tools.security.safe_requests import safe_get_bounded
+
+
+if TYPE_CHECKING:
+    from docx.document import Document as DocxDocument
+    from docx.table import _Cell as DocxCell
 
 
 _DEFAULT_MAX_BYTES: Final[int] = 5 * 1024 * 1024
@@ -68,6 +74,7 @@ _EXTENSION_TYPES: Final[dict[str, str]] = {
 _PDF_MAGIC: Final[bytes] = b"%PDF-"
 _ZIP_MAGIC: Final[bytes] = b"PK\x03\x04"
 _DOCX_ZIP_ENTRY: Final[str] = "word/document.xml"
+_DOCX_MAX_TABLE_DEPTH: Final[int] = 10
 _XLSX_ZIP_ENTRY: Final[str] = "xl/workbook.xml"
 # A workbook is bounded by max_bytes on the wire but not by what it expands
 # into. Two separate ceilings: how much is handed to an agent, and how much
@@ -81,6 +88,41 @@ _HTML_META_PRESCAN_BYTES: Final[int] = 1024
 
 _SPACES_PATTERN: Final[re.Pattern[str]] = re.compile(r"[ \t]+")
 _NEWLINE_PATTERN: Final[re.Pattern[str]] = re.compile(r"\s+\n\s+")
+
+
+def _iter_docx_lines(
+    container: DocxDocument | DocxCell, depth: int = 0
+) -> Iterator[str]:
+    """Yield non-empty paragraph and table row lines in document order."""
+    from docx.table import Table
+
+    for block in container.iter_inner_content():
+        if isinstance(block, Table):
+            if depth >= _DOCX_MAX_TABLE_DEPTH:
+                continue
+            seen_tcs: set[object] = set()
+            for row in block.rows:
+                row_tcs: set[object] = set()
+                cells: list[str] = []
+                for cell in row.cells:
+                    tc = cell._tc
+                    if tc in row_tcs:
+                        continue
+                    row_tcs.add(tc)
+                    if tc in seen_tcs:
+                        cells.append("")
+                        continue
+                    seen_tcs.add(tc)
+                    cell_text = " ".join(
+                        part
+                        for line in _iter_docx_lines(cell, depth + 1)
+                        if (part := " ".join(line.split()))
+                    )
+                    cells.append(cell_text)
+                if any(cells):
+                    yield "\t".join(cells)
+        elif block.text.strip():
+            yield block.text
 
 
 def _charset_from_content_type(content_type: str) -> str | None:
@@ -406,7 +448,7 @@ class URLReadTool(BaseTool):
 
     @staticmethod
     def _extract_docx(body: bytes) -> str:
-        """Extract paragraph text from DOCX bytes."""
+        """Extract paragraph and table text from DOCX bytes in document order."""
         try:
             from docx import Document
         except ImportError as e:
@@ -416,11 +458,7 @@ class URLReadTool(BaseTool):
             ) from e
 
         document = Document(BytesIO(body))
-        return "\n".join(
-            paragraph.text
-            for paragraph in document.paragraphs
-            if paragraph.text.strip()
-        )
+        return "\n".join(_iter_docx_lines(document))
 
     @staticmethod
     def _extract_xlsx(body: bytes) -> str:

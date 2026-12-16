@@ -499,6 +499,116 @@ def test_presigned_octet_stream_docx_is_read_from_its_bytes():
     assert result == "Countersigned on Tuesday"
 
 
+def test_docx_tables_are_extracted_in_document_order():
+    """Table cells appear between the paragraphs that surround the table."""
+    from docx import Document
+
+    document = Document()
+    document.add_paragraph("Quarterly Summary")
+    table = document.add_table(rows=3, cols=2)
+    table.cell(0, 0).text = "Region"
+    table.cell(0, 1).text = "Revenue"
+    # Middle row intentionally left blank and should be skipped.
+    table.cell(2, 0).text = "North America"
+    table.cell(2, 1).text = "$4.2M"
+    document.add_paragraph("Closing note")
+    buffer = BytesIO()
+    document.save(buffer)
+
+    tool = URLReadTool()
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(
+            buffer.getvalue(),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "https://example.com/report.docx",
+        )
+        result = tool.run(url="https://example.com/report.docx")
+
+    assert result == (
+        "Quarterly Summary\nRegion\tRevenue\nNorth America\t$4.2M\nClosing note"
+    )
+
+
+def test_table_only_docx_extracts_cell_text():
+    """A DOCX containing only a table (no top-level paragraphs) still yields text."""
+    from docx import Document
+
+    document = Document()
+    table = document.add_table(rows=1, cols=2)
+    table.cell(0, 0).text = "Invoice"
+    table.cell(0, 1).text = "INV-1042"
+    buffer = BytesIO()
+    document.save(buffer)
+
+    tool = URLReadTool()
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(
+            buffer.getvalue(),
+            "application/octet-stream",
+            PRESIGNED_URL,
+        )
+        result = tool.run(url=PRESIGNED_URL)
+
+    assert result == "Invoice\tINV-1042"
+
+
+def test_docx_merged_cells_are_not_duplicated():
+    """Horizontally and vertically merged cells emit their text once."""
+    from docx import Document
+
+    document = Document()
+    table = document.add_table(rows=3, cols=3)
+    table.cell(0, 0).merge(table.cell(0, 2))
+    table.cell(0, 0).text = "Regional Breakdown"
+    table.cell(1, 0).merge(table.cell(2, 0))
+    table.cell(1, 0).text = "EMEA"
+    table.cell(1, 1).text = "Q1"
+    table.cell(1, 2).text = "100"
+    table.cell(2, 1).text = "Q2"
+    table.cell(2, 2).text = "120"
+    buffer = BytesIO()
+    document.save(buffer)
+
+    tool = URLReadTool()
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(
+            buffer.getvalue(),
+            "application/octet-stream",
+            PRESIGNED_URL,
+        )
+        result = tool.run(url=PRESIGNED_URL)
+
+    assert result == "Regional Breakdown\nEMEA\tQ1\t100\n\tQ2\t120"
+
+
+def test_docx_nested_table_inside_cell_is_extracted():
+    """Multi-paragraph cells and nested tables keep their inner text."""
+    from docx import Document
+
+    document = Document()
+    outer = document.add_table(rows=1, cols=2)
+    outer.cell(0, 0).text = "Spec"
+    right = outer.cell(0, 1)
+    right.text = "Header"
+    right.add_paragraph("Note")
+    inner = right.add_table(rows=1, cols=2)
+    inner.cell(0, 0).text = "CPU"
+    inner.cell(0, 1).text = "8 cores"
+    buffer = BytesIO()
+    document.save(buffer)
+
+    tool = URLReadTool()
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(
+            buffer.getvalue(),
+            "application/octet-stream",
+            PRESIGNED_URL,
+        )
+        result = tool.run(url=PRESIGNED_URL)
+
+    assert result == "Spec\tHeader Note CPU 8 cores"
+
+
 def test_octet_stream_html_is_sniffed_and_stripped():
     """HTML bytes behind an unhelpful header still lose their markup."""
     tool = URLReadTool()
