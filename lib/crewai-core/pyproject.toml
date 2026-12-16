@@ -19,7 +19,7 @@ dependencies = [
     "opentelemetry-api>=1.45.2,<2",
     "opentelemetry-sdk>=1.45.2,<2",
     "opentelemetry-exporter-otlp-proto-http>=1.45.2,<2",
-    "tomli~=2.0.2",
+    "tomli~=2.0.2; python_version < '3.11'",
 ]
 
 [project.urls]

@@ -165,3 +165,25 @@ class TestWebPageLoader:
             mock_bs.return_value = self.setup_mock_soup("Content")
             result = WebPageLoader().load(SourceContent("https://example.com"))
             assert result.metadata["content_type"] == ctype
+
+    @patch("crewai_tools.security.safe_requests._raw_get")
+    @patch("crewai_tools.rag.loaders.webpage_loader.BeautifulSoup")
+    def test_http_error_page_is_not_ingested(self, mock_bs, mock_get):
+        """A 404/500 error page must raise instead of becoming a document."""
+        import requests
+
+        response = self.setup_mock_response(
+            "<html><head><title>Not Found</title></head>"
+            "<body>404 page</body></html>",
+            status_code=404,
+        )
+        response.raise_for_status.side_effect = requests.HTTPError(
+            "404 Client Error: Not Found"
+        )
+        mock_get.return_value = response
+
+        with pytest.raises(ValueError, match="Error loading webpage"):
+            WebPageLoader().load(SourceContent("https://example.com/missing"))
+
+        response.raise_for_status.assert_called_once_with()
+        mock_bs.assert_not_called()
