@@ -88,6 +88,7 @@ class ScrapeElementFromWebsiteTool(BaseTool):
             cookies=self.cookies if self.cookies else {},
             timeout=30,
         )
+        page.raise_for_status()
         parsed = BeautifulSoup(page.content, "html.parser")
         elements = parsed.select(css_element)
         return "\n".join([element.get_text() for element in elements])
