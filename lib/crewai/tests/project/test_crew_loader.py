@@ -689,6 +689,46 @@ class TestLoadCrew:
         assert _input_file_path(input_files["brief"]) == brief_path
         assert _input_file_path(input_files["spec"]) == spec_path
 
+    def test_crew_types_input_files_by_their_content(self, tmp_path: Path):
+        from crewai_files import ImageFile, TextFile
+
+        agents_dir = tmp_path / "agents"
+        agents_dir.mkdir()
+        _write_agent(agents_dir, "reader")
+        (tmp_path / "brief.txt").write_text("brief")
+        (tmp_path / "chart.png").write_bytes(
+            bytes.fromhex(
+                "89504e470d0a1a0a0000000d494844520000000100000001080600"
+                "00001f15c4890000000d4944415478da63f8cfc0f01f0005000201"
+                "a5f0c0a90000000049454e44ae426082"
+            )
+        )
+
+        crew_def = {
+            "name": "typed_input_files_crew",
+            "agents": ["reader"],
+            "tasks": [
+                {
+                    "name": "read",
+                    "description": "Read files",
+                    "expected_output": "File summary",
+                    "agent": "reader",
+                    "input_files": {
+                        "brief": "brief.txt",
+                        "chart": {"source": "chart.png", "mode": "strict"},
+                    },
+                }
+            ],
+        }
+        crew_file = _write_crew(tmp_path, crew_def)
+
+        crew, _ = load_crew(crew_file)
+        input_files = crew.tasks[0].input_files
+
+        assert isinstance(input_files["brief"], TextFile)
+        assert isinstance(input_files["chart"], ImageFile)
+        assert input_files["chart"].mode == "strict"
+
     def test_crew_rejects_relative_input_file_outside_project(self, tmp_path: Path):
         agents_dir = tmp_path / "agents"
         agents_dir.mkdir()

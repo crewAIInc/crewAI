@@ -578,8 +578,26 @@ class Task(BaseModel):
             if isinstance(value, str):
                 result[key] = FilePath(path=Path(value))
             else:
-                result[key] = value
+                result[key] = cls._file_from_spec(value)
         return result
+
+    @staticmethod
+    def _file_from_spec(value: Any) -> Any:
+        """Build the file type that matches a ``{"source": ...}`` spec's content.
+
+        Left as a dict, the spec would validate as the first ``FileInput``
+        type, ``AudioFile``, whatever the file holds.
+        """
+        # A dict without "source" is left to pydantic: every FileInput type
+        # requires "source", so it is rejected there rather than typed wrongly.
+        if not isinstance(value, dict) or "source" not in value:
+            return value
+
+        from crewai_files import File, wrap_file_source
+
+        spec = File.model_validate(value)
+        file_type = type(wrap_file_source(spec._file_source))
+        return file_type.model_validate({**value, "source": spec.source})
 
     @staticmethod
     def _validate_output_file_path(
