@@ -20,6 +20,7 @@ class TestWebPageLoader:
         soup.get_text.return_value = text
         soup.title = Mock(string=title) if title is not None else None
         soup.return_value = script_style_elements or []
+        soup.select.return_value = []
         return soup
 
     @patch("crewai_tools.security.safe_requests._raw_get")
@@ -187,3 +188,24 @@ class TestWebPageLoader:
 
         response.raise_for_status.assert_called_once_with()
         mock_bs.assert_not_called()
+
+    @patch("crewai_tools.rag.loaders.webpage_loader.safe_get")
+    def test_hidden_content_is_not_ingested(self, mock_get):
+        """noscript/template/hidden/aria-hidden text is not visible page text."""
+        mock_get.return_value = self.setup_mock_response(
+            "<html><head><title>Page</title></head><body>"
+            "<p>Visible body text</p>"
+            "<noscript>Noscript fallback text</noscript>"
+            "<template><p>Template placeholder text</p></template>"
+            "<div hidden><p>Hidden attribute text</p></div>"
+            '<div aria-hidden="true"><span><p>Aria hidden text</p></span></div>'
+            "</body></html>"
+        )
+
+        result = WebPageLoader().load(SourceContent("https://example.com/page"))
+
+        assert "Visible body text" in result.content
+        assert "Noscript fallback" not in result.content
+        assert "Template placeholder" not in result.content
+        assert "Hidden attribute" not in result.content
+        assert "Aria hidden" not in result.content
