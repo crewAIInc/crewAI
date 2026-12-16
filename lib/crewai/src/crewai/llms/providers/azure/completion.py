@@ -752,6 +752,10 @@ class AzureCompletion(BaseLLM):
             for drop_param in additional_drop_params:
                 if isinstance(drop_param, str):
                     params.pop(drop_param, None)  # type: ignore[misc]
+                    # max_completion_tokens and reasoning_effort are sent in model_extras
+                    model_extras.pop(drop_param, None)
+            if not model_extras:
+                params.pop("model_extras", None)
 
         return params
 

@@ -1659,3 +1659,15 @@ def test_azure_chat_params_omit_unset_reasoning_settings():
     extras = params.get("model_extras", {})
     assert "max_completion_tokens" not in extras
     assert "reasoning_effort" not in extras
+
+
+def test_azure_chat_params_drop_params_removes_model_extras_settings():
+    params = _azure_chat_params(
+        max_completion_tokens=500,
+        reasoning_effort="low",
+        drop_params=True,
+        additional_drop_params=["max_completion_tokens", "reasoning_effort"],
+    )
+    extras = params.get("model_extras", {})
+    assert "max_completion_tokens" not in extras
+    assert "reasoning_effort" not in extras
