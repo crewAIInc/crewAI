@@ -30,13 +30,10 @@ class CSVLoader(BaseLoader):
             return file.read()
 
     def _parse_csv(self, content: str, source_ref: str) -> LoaderResult:
-        # Excel and other Windows tools prefix UTF-8 CSVs with a BOM; left in
-        # place it becomes part of the first header name.
-        content = content.removeprefix("\ufeff")
         try:
             # csv.reader (not DictReader): duplicate header names are legal
-            # in exported CSVs, and a dict row would silently keep only the
-            # last column sharing a name.
+            # in real-world CSVs, and a dict keyed by header silently drops
+            # every earlier column sharing a name.
             csv_reader = csv.reader(StringIO(content, newline=""))
 
             text_parts = []
@@ -57,7 +54,7 @@ class CSVLoader(BaseLoader):
                         if value
                     ]
                     # Values beyond the header count have no column name;
-                    # keep them rather than dropping or labelling them None.
+                    # keep them rather than rendering a None key.
                     cells.extend(value for value in row[len(headers) :] if value)
                     text_parts.append(f"Row {row_num}: {' | '.join(cells)}")
 
