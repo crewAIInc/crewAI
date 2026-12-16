@@ -1,6 +1,6 @@
 ---
 title: Snowflake Search Tool
-description: The `SnowflakeSearchTool` enables CrewAI agents to execute SQL queries and perform semantic search on Snowflake data warehouses.
+description: The `SnowflakeSearchTool` enables CrewAI agents to execute SQL queries on Snowflake data warehouses.
 icon: snowflake
 mode: "wide"
 ---
@@ -162,7 +162,7 @@ result = crew.kickoff()
 
 ### Connection Pooling
 
-The `SnowflakeSearchTool` implements connection pooling to improve performance by reusing database connections. You can control the pool size with the `pool_size` parameter.
+The `SnowflakeSearchTool` implements connection pooling to improve performance by reusing database connections. The `pool_size` parameter sets the number of worker threads used to create connections; it does not limit how many connections are kept in the pool.
 
 ### Automatic Retries
 

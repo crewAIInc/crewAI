@@ -757,7 +757,8 @@ memory = Memory(
 
 ## Backend de Armazenamento
 
-- **Padrão**: LanceDB, armazenado em `./.crewai/memory` (ou `$CREWAI_STORAGE_DIR/memory` se a variável de ambiente estiver definida, ou o caminho que você passar como `storage="path/to/dir"`).
+- **Padrão**: LanceDB, armazenado em `$CREWAI_STORAGE_DIR/memory` se a variável de ambiente estiver definida, caso contrário em `memory` no diretório de dados do usuário da plataforma (ou o caminho que você passar como `storage="path/to/dir"`).
+- **Especificações em string**: Uma string passada como `storage` é oferecida primeiro a uma factory de armazenamento registrada. Se nenhuma a tratar, `"qdrant-edge"` seleciona `QdrantEdgeStorage`, `"lancedb"` seleciona o armazenamento LanceDB padrão, e qualquer outra string é usada como o caminho do LanceDB.
 - **Backend customizado**: Implemente o protocolo `StorageBackend` (veja `crewai.memory.storage.backend`) e passe uma instância para `Memory(storage=your_backend)`. Para implantações em produção, você pode usar o `MongoDBStorageBackend` do pacote `crewai-mongodb-memory`. Para saber mais, veja o [tutorial de implementação do MongoDB](https://www.mongodb.com/docs/atlas/ai-integrations/crewai/agent-memory/).
 
 
@@ -823,7 +824,7 @@ class MemoryMonitor(BaseEventListener):
 ## Solução de Problemas
 
 **Memória não persiste?**
-- Garanta que o caminho de armazenamento seja gravável (padrão `./.crewai/memory`). Passe `storage="./your_path"` para usar outro diretório, ou defina a variável de ambiente `CREWAI_STORAGE_DIR`.
+- Garanta que o caminho de armazenamento seja gravável (padrão `$CREWAI_STORAGE_DIR/memory` se definida, caso contrário `memory` no diretório de dados do usuário da plataforma). Passe `storage="./your_path"` para usar outro diretório, ou defina a variável de ambiente `CREWAI_STORAGE_DIR`.
 - Ao usar uma crew, confirme que `memory=True` ou `memory=Memory(...)` está definido.
 
 **Recall lento?**
@@ -873,6 +874,6 @@ Toda a configuração é passada como argumentos nomeados para `Memory(...)`. Ca
 | `batch_dedup_threshold` | `0.98` | Similaridade de cosseno para descartar quase-duplicatas dentro de um batch `remember_many()`. |
 | `confidence_threshold_high` | `0.8` | Confiança de recall acima da qual resultados são retornados diretamente. |
 | `confidence_threshold_low` | `0.5` | Confiança de recall abaixo da qual exploração mais profunda é ativada. |
-| `complex_query_threshold` | `0.7` | Para consultas complexas, explorar mais profundamente abaixo desta confiança. |
+| `complex_query_threshold` | `0.7` | Para consultas complexas, explorar mais profundamente abaixo desta confiança. Aplica-se somente quando a análise LLM foi executada; consultas que a pulam são tratadas como simples. |
 | `exploration_budget` | `1` | Número de rodadas de exploração por LLM durante recall profundo. |
 | `query_analysis_threshold` | `200` | Consultas menores que isso (em caracteres) pulam análise LLM durante recall profundo. |
