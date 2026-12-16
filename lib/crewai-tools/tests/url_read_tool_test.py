@@ -609,6 +609,30 @@ def test_docx_nested_table_inside_cell_is_extracted():
     assert result == "Spec\tHeader Note CPU 8 cores"
 
 
+def test_docx_huge_grid_span_is_bounded():
+    """A tiny gridSpan must not make the reader allocate one cell per column."""
+    from docx import Document
+
+    document = Document()
+    table = document.add_table(rows=1, cols=1)
+    table.cell(0, 0).text = "Header"
+    tc = table.cell(0, 0)._tc
+    tc.get_or_add_tcPr().get_or_add_gridSpan().val = 2_000_000_000
+    buffer = BytesIO()
+    document.save(buffer)
+
+    tool = URLReadTool()
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(
+            buffer.getvalue(),
+            "application/octet-stream",
+            PRESIGNED_URL,
+        )
+        result = tool.run(url=PRESIGNED_URL)
+
+    assert "[Truncated: document tables are too large to read in full]" in result
+
+
 def test_octet_stream_html_is_sniffed_and_stripped():
     """HTML bytes behind an unhelpful header still lose their markup."""
     tool = URLReadTool()
