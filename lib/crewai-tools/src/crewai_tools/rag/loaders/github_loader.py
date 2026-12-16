@@ -39,7 +39,7 @@ class GithubLoader(BaseLoader):
         if len(parts) < 2:
             raise ValueError(f"Invalid GitHub repository URL: {repo_url}")
 
-        repo_name = f"{parts[0]}/{parts[1]}"
+        repo_name = f"{parts[0]}/{parts[1].removesuffix('.git')}"
 
         g = Github(gh_token) if gh_token else Github()
 
