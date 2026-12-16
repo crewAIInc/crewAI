@@ -26,9 +26,7 @@ class SourceContent:
             # other schemes with a netloc (ftp://, mysql://, file://host/)
             # must not be routed to the URL fetch path. This matches
             # DataTypes.from_content and PDFLoader._is_url.
-            return bool(
-                parsed_url.scheme in ("http", "https") and parsed_url.netloc
-            )
+            return bool(parsed_url.scheme in ("http", "https") and parsed_url.netloc)
         except Exception:
             return False
 
