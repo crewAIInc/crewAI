@@ -1501,3 +1501,33 @@ def test_gemini_no_thinking_tokens_defaults_to_zero():
     usage = llm._extract_token_usage(mock_response)
     assert usage["reasoning_tokens"] == 0
     assert usage["cached_prompt_tokens"] == 0
+
+
+@pytest.mark.parametrize("use_async", [False, True])
+def test_gemini_completion_preserves_sdk_exception_cause(use_async):
+    """SDK errors are re-raised with their original cause, not as their own cause."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    llm = LLM(model="gemini/gemini-2.0-flash-001", api_key="test-key")
+    root = ValueError("root cause")
+    try:
+        raise RuntimeError("sdk failure") from root
+    except RuntimeError as exc:
+        error = exc
+
+    client = MagicMock()
+    client.models.generate_content.side_effect = error
+    client.aio.models.generate_content = AsyncMock(side_effect=error)
+
+    with patch.object(llm, "_get_sync_client", return_value=client), patch.object(
+        llm, "_get_async_client", return_value=client
+    ):
+        with pytest.raises(RuntimeError) as exc_info:
+            if use_async:
+                asyncio.run(llm.acall("Hello"))
+            else:
+                llm.call("Hello")
+
+    assert exc_info.value is error
+    assert exc_info.value.__cause__ is root
