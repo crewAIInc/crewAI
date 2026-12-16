@@ -80,6 +80,7 @@ class ScrapeWebsiteTool(BaseTool):
             headers=self.headers,
             cookies=self.cookies if self.cookies else {},
         )
+        page.raise_for_status()
 
         page.encoding = page.apparent_encoding
         parsed = BeautifulSoup(page.text, "html.parser")
