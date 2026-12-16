@@ -164,7 +164,10 @@ Final content.
     @patch("crewai_tools.security.safe_requests._raw_get")
     def test_mdx_url_fetch_error(self, mock_get):
         mock_get.side_effect = Exception("Network error")
-        with pytest.raises(ValueError, match="Error fetching content from URL https://example.com: Network error"):
+        with pytest.raises(
+            ValueError,
+            match="Error fetching content from URL https://example.com: Network error",
+        ):
             MDXLoader().load(SourceContent("https://example.com"))
 
     def test_load_inline_mdx_text(self):
@@ -206,3 +209,44 @@ Final text.
             phrase not in result.content
             for phrase in ["import {", "export {", "<Component>"]
         )
+
+
+class TestMDXLoaderUtf8Bom:
+    def test_bom_file_does_not_leak_into_content(self):
+        path = self._write_temp_bytes(b"\xef\xbb\xbf# Title\n\nBody")
+        try:
+            result = MDXLoader().load(SourceContent(path))
+
+            assert result.content == "# Title\n\nBody"
+        finally:
+            os.unlink(path)
+
+    def test_inline_bom_is_stripped_before_import_cleanup(self):
+        # A BOM in front of an import line hides it from the line-anchored
+        # import pattern, so the import would survive into the content.
+        result = MDXLoader().load(SourceContent("\ufeffimport A from './a'\n\n# T"))
+
+        assert "import" not in result.content
+        assert result.content.startswith("# T")
+
+    def test_url_bom_is_stripped(self):
+        with patch(
+            "crewai_tools.rag.loaders.mdx_loader.load_from_url",
+            return_value="\ufeffimport A from './a'\n\n# T",
+        ):
+            result = MDXLoader().load(SourceContent("https://example.com/doc.mdx"))
+
+        assert "import" not in result.content
+        assert result.content.startswith("# T")
+
+    def test_no_bom_content_is_unchanged(self):
+        result = MDXLoader().load(SourceContent("# Title\n\nBody"))
+
+        assert result.content == "# Title\n\nBody"
+
+    @staticmethod
+    def _write_temp_bytes(data: bytes) -> str:
+        f = tempfile.NamedTemporaryFile(mode="wb", suffix=".mdx", delete=False)
+        f.write(data)
+        f.close()
+        return f.name
