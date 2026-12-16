@@ -19,7 +19,7 @@ from uuid import UUID
 import click
 import httpx
 import pytest
-import tomli
+from crewai_core.project import parse_toml
 from click.testing import CliRunner
 from crewai_core.platform_apps import PLATFORM_APP_CATEGORIES, PLATFORM_APPS
 from packaging.requirements import Requirement
@@ -1374,7 +1374,7 @@ def test_json_create_provider_preselects_default_model(tmp_path, monkeypatch):
     )
     assert not any(path.startswith("src/") for path in generated_paths)
 
-    pyproject = tomli.loads((tmp_path / "json_crew" / "pyproject.toml").read_text())
+    pyproject = parse_toml((tmp_path / "json_crew" / "pyproject.toml").read_text())
     dependency = pyproject["project"]["dependencies"][0]
     assert dependency == get_crewai_tools_dependency()
     current = Version(crewai_cli_version)
@@ -2235,7 +2235,7 @@ def test_classic_create_reads_a_piped_key_from_stdin(
 
 
 def _crewai_dependency(project_root: Path) -> str:
-    pyproject = tomli.loads((project_root / "pyproject.toml").read_text())
+    pyproject = parse_toml((project_root / "pyproject.toml").read_text())
     dependencies = pyproject["project"]["dependencies"]
     assert len(dependencies) == 1
     return dependencies[0]
