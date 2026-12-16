@@ -81,20 +81,15 @@ class RecursiveCharacterTextSplitter:
 
         if self._keep_separator and separator in text:
             parts = text.split(separator)
-            splits = []
+            splits: list[str] = []
 
             for i, part in enumerate(parts):
                 if i == 0:
                     splits.append(part)
-                elif i == len(parts) - 1:
-                    if part:
-                        splits.append(separator + part)
-                else:
-                    if part:
-                        splits.append(separator + part)
-                    else:
-                        if splits:
-                            splits[-1] += separator
+                elif part:
+                    splits.append(separator + part)
+                elif splits:
+                    splits[-1] += separator
 
             return [s for s in splits if s]
         return text.split(separator)
@@ -108,6 +103,7 @@ class RecursiveCharacterTextSplitter:
     def _merge_splits(self, splits: list[str], separator: str) -> list[str]:
         """Merge splits into chunks with proper overlap."""
         separator = "" if self._keep_separator else separator
+        sep_len = len(separator)
         docs: list[str] = []
         current_doc: list[str] = []
         total = 0
@@ -115,23 +111,24 @@ class RecursiveCharacterTextSplitter:
         for split in splits:
             split_len = len(split)
 
-            if total + split_len > self._chunk_size and current_doc:
+            if current_doc and total + split_len + sep_len > self._chunk_size:
                 doc = separator.join(current_doc)
 
                 if doc:
                     docs.append(doc)
 
-                # Handle overlap by keeping some of the previous content
-                while total > self._chunk_overlap and len(current_doc) > 1:
+                # Evict leading pieces until remaining overlap fits both
+                # chunk_overlap and the budget left before appending split.
+                while current_doc and (
+                    total > self._chunk_overlap
+                    or self._chunk_overlap == 0
+                    or total + split_len + sep_len > self._chunk_size
+                ):
                     removed = current_doc.pop(0)
-                    total -= len(removed)
-                    if separator != "":
-                        total -= len(separator)
+                    total -= len(removed) + (sep_len if current_doc else 0)
 
             current_doc.append(split)
-            total += split_len
-            if separator != "" and len(current_doc) > 1:
-                total += len(separator)
+            total += split_len + (sep_len if len(current_doc) > 1 else 0)
 
         if current_doc:
             doc = separator.join(current_doc)
