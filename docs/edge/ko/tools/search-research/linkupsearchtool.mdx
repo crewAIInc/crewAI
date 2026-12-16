@@ -61,8 +61,9 @@ def researcher(self) -> Agent:
 
 ### 실행 매개변수
 - **query**: 필수입니다. 검색어 또는 구문입니다.
-- **depth**: 선택 사항입니다. 검색 깊이입니다. 기본값은 "standard"입니다.
-- **output_type**: 선택 사항입니다. 출력 유형입니다. 기본값은 "searchResults"입니다.
+- **depth**: 선택 사항입니다. 검색 깊이로, "standard" 또는 "deep"입니다. 기본값은 "standard"입니다.
+- **output_type**: 선택 사항입니다. 출력 유형으로, "searchResults", "sourcedAnswer" 또는 "structured"입니다. 기본값은 "searchResults"입니다.
+- **structured_output_schema**: 선택 사항입니다. 결과의 형태를 정하는 object JSON 스키마로, dict 또는 JSON 문자열입니다. `output_type`이 "structured"일 때 필수입니다.
 
 ## 고급 사용법
 
@@ -74,6 +75,21 @@ results = linkup_tool.run(
     query="Women Nobel Prize Physics",
     depth="deep",
     output_type="searchResults"
+)
+```
+
+직접 정의한 JSON 스키마에 맞춘 결과를 받으려면 `output_type`을 "structured"로 설정하고 `structured_output_schema`를 전달하세요:
+
+```python Code
+results = linkup_tool.run(
+    query="Women Nobel Prize Physics",
+    output_type="structured",
+    structured_output_schema={
+        "type": "object",
+        "properties": {
+            "laureates": {"type": "array", "items": {"type": "string"}}
+        },
+    },
 )
 ```
 
@@ -92,6 +108,33 @@ results = linkup_tool.run(
     },
     // Additional results...
   ]
+}
+```
+
+`output_type="sourcedAnswer"`를 사용하면 도구는 답변과 그 출처를 반환합니다:
+
+```json
+{
+  "success": true,
+  "answer": "Answer text...",
+  "sources": [
+    {
+      "name": "Source Title",
+      "url": "https://example.com/source",
+      "snippet": "Relevant excerpt..."
+    }
+  ]
+}
+```
+
+`output_type="structured"`를 사용하면 `results`에 스키마에 따라 Linkup이 반환한 객체가 담깁니다:
+
+```json
+{
+  "success": true,
+  "results": {
+    "laureates": ["Marie Curie", "Maria Goeppert Mayer"]
+  }
 }
 ```
 

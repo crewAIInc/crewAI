@@ -51,3 +51,37 @@ def pesquisador(self) -> Agent:
         tools=[linkup_ferramenta]
     )
 ```
+
+## Parâmetros
+
+### Parâmetros de execução
+- **query**: Obrigatório. O termo ou frase de busca.
+- **depth**: Opcional. A profundidade da busca: "standard" ou "deep". O padrão é "standard".
+- **output_type**: Opcional. O tipo de saída: "searchResults", "sourcedAnswer" ou "structured". O padrão é "searchResults".
+- **structured_output_schema**: Opcional. Um JSON schema do tipo object, como dict ou string JSON, que define o formato do resultado. Obrigatório quando `output_type` é "structured".
+
+Para obter um resultado no formato definido pelo seu próprio JSON schema, defina `output_type` como "structured" e passe `structured_output_schema`:
+
+```python Code
+results = linkup_tool.run(
+    query="Women Nobel Prize Physics",
+    output_type="structured",
+    structured_output_schema={
+        "type": "object",
+        "properties": {
+            "laureates": {"type": "array", "items": {"type": "string"}}
+        },
+    },
+)
+```
+
+Com `output_type="structured"`, `results` contém o objeto que o Linkup retorna para o seu schema:
+
+```json
+{
+  "success": true,
+  "results": {
+    "laureates": ["Marie Curie", "Maria Goeppert Mayer"]
+  }
+}
+```

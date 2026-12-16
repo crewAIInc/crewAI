@@ -61,8 +61,9 @@ def researcher(self) -> Agent:
 
 ### معاملات التشغيل
 - **query**: مطلوب. مصطلح أو عبارة البحث.
-- **depth**: اختياري. عمق البحث. الافتراضي هو "standard".
-- **output_type**: اختياري. نوع المخرجات. الافتراضي هو "searchResults".
+- **depth**: اختياري. عمق البحث: "standard" أو "deep". الافتراضي هو "standard".
+- **output_type**: اختياري. نوع المخرجات: "searchResults" أو "sourcedAnswer" أو "structured". الافتراضي هو "searchResults".
+- **structured_output_schema**: اختياري. مخطط JSON من نوع object، كقاموس أو كسلسلة JSON، يحدد شكل النتيجة. مطلوب عندما تكون قيمة `output_type` هي "structured".
 
 ## الاستخدام المتقدم
 
@@ -74,6 +75,21 @@ results = linkup_tool.run(
     query="Women Nobel Prize Physics",
     depth="deep",
     output_type="searchResults"
+)
+```
+
+للحصول على نتيجة بالشكل الذي يحدده مخطط JSON الخاص بك، اضبط `output_type` على "structured" ومرّر `structured_output_schema`:
+
+```python Code
+results = linkup_tool.run(
+    query="Women Nobel Prize Physics",
+    output_type="structured",
+    structured_output_schema={
+        "type": "object",
+        "properties": {
+            "laureates": {"type": "array", "items": {"type": "string"}}
+        },
+    },
 )
 ```
 
@@ -92,6 +108,33 @@ results = linkup_tool.run(
     },
     // Additional results...
   ]
+}
+```
+
+مع `output_type="sourcedAnswer"`، تُرجع الأداة إجابة ومصادرها:
+
+```json
+{
+  "success": true,
+  "answer": "Answer text...",
+  "sources": [
+    {
+      "name": "Source Title",
+      "url": "https://example.com/source",
+      "snippet": "Relevant excerpt..."
+    }
+  ]
+}
+```
+
+مع `output_type="structured"`، يحتوي `results` على الكائن الذي يُرجعه Linkup وفق مخططك:
+
+```json
+{
+  "success": true,
+  "results": {
+    "laureates": ["Marie Curie", "Maria Goeppert Mayer"]
+  }
 }
 ```
 
