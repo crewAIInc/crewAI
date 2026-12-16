@@ -239,6 +239,62 @@ def rate_limit_tools(ctx: ToolCallHookContext) -> None:
     history.append(now)
 ```
 
+
+### 7. Per-Agent Permissions
+
+Hooks see the agent making the call, so one hook can give each agent its own tools and argument limits and refuse everything else:
+
+```python
+from pathlib import Path
+
+from crewai.hooks import on, HookAborted, InterceptionPoint, ToolCallHookContext
+
+# Tools each agent may call, with limits on their arguments.
+# An agent or tool that isn't listed is refused.
+PERMISSIONS = {
+    "Researcher": {"web_search": {}, "read_file": {"path_under": "data"}},
+    "Payments Clerk": {"make_purchase": {"max_amount": 5000}},  # minor units
+}
+
+def refusal(ctx: ToolCallHookContext) -> str | None:
+    """Why the call is refused, or None if it's allowed."""
+    role = getattr(ctx.agent, "role", None)
+    limits = PERMISSIONS.get(role, {}).get(ctx.tool_name)
+    if limits is None:
+        return f"{role!r} may not call {ctx.tool_name}"
+    if "path_under" in limits:
+        # resolve() follows ".." and symlinks, so "data/link -> ../secret" is caught.
+        base = Path(limits["path_under"]).resolve()
+        path = Path(ctx.tool_input["path"]).resolve()
+        if not path.is_relative_to(base):
+            return f"path {str(path)!r} is outside {str(base)!r}"
+    if "max_amount" in limits:
+        amount = ctx.tool_input["amount"]
+        # Whole minor units only: int(5000.99) is 5000, and True is an int.
+        if type(amount) is not int or not 0 <= amount <= limits["max_amount"]:
+            return f"amount {amount!r} is not a whole number from 0 to {limits['max_amount']}"
+    return None
+
+@on(InterceptionPoint.PRE_TOOL_CALL)
+def enforce_permissions(ctx: ToolCallHookContext) -> None:
+    try:
+        reason = refusal(ctx)
+    except Exception as error:
+        # Hooks fail open: any exception other than HookAborted is swallowed
+        # and the tool runs. Turn a failed check into a refusal instead.
+        reason = f"permission check failed: {error!r}"
+    if reason:
+        raise HookAborted(reason=reason, source="permissions")
+```
+
+Three things make this hold:
+
+- **Deny by default.** An agent or tool missing from `PERMISSIONS` is refused, so a tool added later stays closed until someone grants it.
+- **Fail closed.** A hook that raises anything other than `HookAborted` is skipped and the tool runs. Without the `try`/`except`, a missing `amount` argument (a `KeyError`) would let the purchase through. Catch errors in the check and refuse.
+- **Check what the call will do, not how it looks.** Resolve a path before comparing it: `resolve()` follows `..` and symlinks, while a string prefix check passes `data/link` even when it points outside `data/`. Accept an amount only as the exact type you limit, since `int(5000.99)` is `5000`. A link created or changed after the check still gets past it, so if agents can write inside `data/`, the tool that reads must stay inside it too.
+
+The check keys on `agent.role`, a label set in code in the same process. Permissions that must hold when work is delegated to another agent or process need an identity the agent can't change, checked outside it.
+
 ## Hook Management
 
 ```python

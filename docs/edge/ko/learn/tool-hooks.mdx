@@ -345,6 +345,62 @@ def debug_tool_result(context: ToolCallHookContext) -> None:
     return None
 ```
 
+
+### 7. 에이전트별 권한
+
+훅은 호출하는 에이전트를 볼 수 있으므로, 하나의 훅으로 각 에이전트에 고유한 도구와 인자 제한을 부여하고 나머지는 모두 거부할 수 있습니다:
+
+```python
+from pathlib import Path
+
+from crewai.hooks import on, HookAborted, InterceptionPoint, ToolCallHookContext
+
+# Tools each agent may call, with limits on their arguments.
+# An agent or tool that isn't listed is refused.
+PERMISSIONS = {
+    "Researcher": {"web_search": {}, "read_file": {"path_under": "data"}},
+    "Payments Clerk": {"make_purchase": {"max_amount": 5000}},  # minor units
+}
+
+def refusal(ctx: ToolCallHookContext) -> str | None:
+    """Why the call is refused, or None if it's allowed."""
+    role = getattr(ctx.agent, "role", None)
+    limits = PERMISSIONS.get(role, {}).get(ctx.tool_name)
+    if limits is None:
+        return f"{role!r} may not call {ctx.tool_name}"
+    if "path_under" in limits:
+        # resolve() follows ".." and symlinks, so "data/link -> ../secret" is caught.
+        base = Path(limits["path_under"]).resolve()
+        path = Path(ctx.tool_input["path"]).resolve()
+        if not path.is_relative_to(base):
+            return f"path {str(path)!r} is outside {str(base)!r}"
+    if "max_amount" in limits:
+        amount = ctx.tool_input["amount"]
+        # Whole minor units only: int(5000.99) is 5000, and True is an int.
+        if type(amount) is not int or not 0 <= amount <= limits["max_amount"]:
+            return f"amount {amount!r} is not a whole number from 0 to {limits['max_amount']}"
+    return None
+
+@on(InterceptionPoint.PRE_TOOL_CALL)
+def enforce_permissions(ctx: ToolCallHookContext) -> None:
+    try:
+        reason = refusal(ctx)
+    except Exception as error:
+        # Hooks fail open: any exception other than HookAborted is swallowed
+        # and the tool runs. Turn a failed check into a refusal instead.
+        reason = f"permission check failed: {error!r}"
+    if reason:
+        raise HookAborted(reason=reason, source="permissions")
+```
+
+이것이 유지되려면 세 가지가 필요합니다:
+
+- **기본 거부.** `PERMISSIONS`에 없는 에이전트나 도구는 거부되므로, 나중에 추가된 도구는 누군가 허용할 때까지 닫힌 상태로 남습니다.
+- **실패 시 차단.** `HookAborted` 이외의 예외를 발생시키는 훅은 건너뛰어지고 도구가 실행됩니다. `try`/`except`가 없으면 `amount` 인자가 없을 때(`KeyError`) 구매가 그대로 통과합니다. 검사 중 오류를 잡아서 거부하세요.
+- **겉모습이 아니라 호출이 실제로 할 일을 검사.** 경로는 비교하기 전에 해석하세요. `resolve()`는 `..`와 심볼릭 링크를 따라가지만, 문자열 접두사 검사는 `data/link`가 `data/` 밖을 가리켜도 통과시킵니다. 금액은 제한하는 정확한 타입일 때만 받으세요. `int(5000.99)`는 `5000`입니다. 검사 후에 만들어지거나 바뀐 링크는 여전히 검사를 통과하므로, 에이전트가 `data/` 안에 쓸 수 있다면 읽는 도구도 그 안에 머물러야 합니다.
+
+이 검사는 같은 프로세스의 코드에서 설정한 레이블인 `agent.role`을 기준으로 합니다. 작업이 다른 에이전트나 프로세스로 위임될 때도 유지되어야 하는 권한에는 에이전트가 바꿀 수 없고 에이전트 외부에서 검사되는 신원이 필요합니다.
+
 ## 훅 관리
 
 ### 훅 등록 해제
