@@ -84,6 +84,36 @@ def _normalize_litellm_bedrock_kwargs(data: dict[str, Any]) -> dict[str, Any]:
     return normalized_data
 
 
+def _parse_streamed_tool_input(
+    accumulated_tool_input: str,
+    function_name: str,
+    finish_reason: str | None = None,
+) -> dict[str, Any]:
+    """Parse and validate accumulated JSON tool arguments from a Bedrock stream."""
+    if finish_reason == "max_tokens":
+        raise ValueError(
+            f"Streaming tool call '{function_name}' was truncated due to max_tokens"
+        )
+
+    if accumulated_tool_input == "":
+        return {}
+
+    try:
+        parsed_input = json.loads(accumulated_tool_input)
+    except (json.JSONDecodeError, ValueError, TypeError) as e:
+        raise ValueError(
+            f"Failed to parse tool arguments for '{function_name}' as JSON: {e}"
+        ) from e
+
+    if not isinstance(parsed_input, dict):
+        raise ValueError(  # noqa: TRY004
+            f"Invalid tool arguments for '{function_name}': expected JSON object, "
+            f"got {type(parsed_input).__name__}"
+        )
+
+    return parsed_input
+
+
 def _preprocess_structured_data(
     data: dict[str, Any], response_model: type[BaseModel]
 ) -> dict[str, Any]:
@@ -1093,6 +1123,7 @@ class BedrockCompletion(BaseLLM):
         tool_use_id: str | None = None
         tool_use_index = 0
         accumulated_tool_input = ""
+        pending_tool_use: tuple[dict[str, Any], str | None, str] | None = None
         usage_data: dict[str, Any] | None = None
 
         try:
@@ -1182,100 +1213,15 @@ class BedrockCompletion(BaseLLM):
                     elif "contentBlockStop" in event:
                         logging.debug("Content block stopped in stream")
                         if current_tool_use:
-                            function_name = current_tool_use["name"]
-                            # Streamed tool input arrives as JSON string deltas in
-                            # accumulated_tool_input; fold it back into the tool-use
-                            # block so function_args (and the message history below)
-                            # carry the real arguments instead of an empty input.
-                            try:
-                                parsed_input = json.loads(accumulated_tool_input)
-                                current_tool_use["input"] = (
-                                    parsed_input
-                                    if isinstance(parsed_input, dict)
-                                    else {}
+                            if pending_tool_use is None:
+                                pending_tool_use = (
+                                    current_tool_use,
+                                    tool_use_id,
+                                    accumulated_tool_input,
                                 )
-                            except (json.JSONDecodeError, ValueError, TypeError):
-                                current_tool_use["input"] = {}
-                            function_args = cast(
-                                dict[str, Any], current_tool_use.get("input", {})
-                            )
-
-                            # Check if this is the structured_output tool
-                            if (
-                                function_name == STRUCTURED_OUTPUT_TOOL_NAME
-                                and response_model
-                            ):
-                                function_args = _preprocess_structured_data(
-                                    function_args, response_model
-                                )
-                                try:
-                                    result = response_model.model_validate(
-                                        function_args
-                                    )
-                                    # contentBlockStop fires before messageStop sets
-                                    # stream_finish_reason; structured output always
-                                    # completes via the tool-call path.
-                                    self._emit_call_completed_event(
-                                        response=result.model_dump_json(),
-                                        call_type=LLMCallType.LLM_CALL,
-                                        from_task=from_task,
-                                        from_agent=from_agent,
-                                        messages=messages,
-                                        usage=usage_data,
-                                        finish_reason=stream_finish_reason
-                                        or "tool_use",
-                                        response_id=response_id,
-                                    )
-                                    return result  # type: ignore[return-value]
-                                except Exception as e:
-                                    error_msg = (
-                                        f"Failed to validate {STRUCTURED_OUTPUT_TOOL_NAME} tool response "
-                                        f"with model {response_model.__name__}: {e}"
-                                    )
-                                    logging.error(error_msg)
-                                    raise ValueError(error_msg) from e
-
-                            # Handle regular tool execution
-                            if available_functions:
-                                tool_result = self._handle_tool_execution(
-                                    function_name=function_name,
-                                    function_args=function_args,
-                                    available_functions=available_functions,
-                                    from_task=from_task,
-                                    from_agent=from_agent,
-                                )
-                                if tool_result is not None and tool_use_id:
-                                    messages.append(
-                                        {
-                                            "role": "assistant",
-                                            "content": [{"toolUse": current_tool_use}],
-                                        }
-                                    )
-                                    messages.append(
-                                        {
-                                            "role": "user",
-                                            "content": [
-                                                {
-                                                    "toolResult": {
-                                                        "toolUseId": tool_use_id,
-                                                        "content": [
-                                                            {"text": str(tool_result)}
-                                                        ],
-                                                    }
-                                                }
-                                            ],
-                                        }
-                                    )
-                                    return self._handle_converse(
-                                        messages,
-                                        body,
-                                        available_functions,
-                                        from_task,
-                                        from_agent,
-                                        response_model,
-                                    )
                             current_tool_use = None
                             tool_use_id = None
+                            accumulated_tool_input = ""
                     elif "messageStop" in event:
                         stop_reason = event["messageStop"].get("stopReason")
                         stream_finish_reason = stop_reason
@@ -1308,6 +1254,93 @@ class BedrockCompletion(BaseLLM):
             error_msg = f"Bedrock streaming connection error: {e}"
             logging.error(error_msg)
             raise ConnectionError(error_msg) from e
+
+        if pending_tool_use is None and current_tool_use is not None:
+            pending_tool_use = (
+                current_tool_use,
+                tool_use_id,
+                accumulated_tool_input,
+            )
+
+        if pending_tool_use is not None:
+            pending_block, pending_tool_use_id, pending_raw_input = pending_tool_use
+            function_name = pending_block["name"]
+
+            # Check if this is the structured_output tool
+            if function_name == STRUCTURED_OUTPUT_TOOL_NAME and response_model:
+                function_args = _parse_streamed_tool_input(
+                    pending_raw_input,
+                    function_name,
+                    finish_reason=stream_finish_reason,
+                )
+                pending_block["input"] = function_args
+                function_args = _preprocess_structured_data(
+                    function_args, response_model
+                )
+                try:
+                    result = response_model.model_validate(function_args)
+                    self._emit_call_completed_event(
+                        response=result.model_dump_json(),
+                        call_type=LLMCallType.LLM_CALL,
+                        from_task=from_task,
+                        from_agent=from_agent,
+                        messages=messages,
+                        usage=usage_data,
+                        finish_reason=stream_finish_reason or "tool_use",
+                        response_id=response_id,
+                    )
+                    return result  # type: ignore[return-value]
+                except Exception as e:
+                    error_msg = (
+                        f"Failed to validate {STRUCTURED_OUTPUT_TOOL_NAME} tool response "
+                        f"with model {response_model.__name__}: {e}"
+                    )
+                    logging.error(error_msg)
+                    raise ValueError(error_msg) from e
+
+            # Handle regular tool execution
+            if available_functions:
+                function_args = _parse_streamed_tool_input(
+                    pending_raw_input,
+                    function_name,
+                    finish_reason=stream_finish_reason,
+                )
+                pending_block["input"] = function_args
+                tool_result = self._handle_tool_execution(
+                    function_name=function_name,
+                    function_args=function_args,
+                    available_functions=available_functions,
+                    from_task=from_task,
+                    from_agent=from_agent,
+                )
+                if tool_result is not None and pending_tool_use_id:
+                    messages.append(
+                        {
+                            "role": "assistant",
+                            "content": [{"toolUse": pending_block}],
+                        }
+                    )
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "toolResult": {
+                                        "toolUseId": pending_tool_use_id,
+                                        "content": [{"text": str(tool_result)}],
+                                    }
+                                }
+                            ],
+                        }
+                    )
+                    return self._handle_converse(
+                        messages,
+                        body,
+                        available_functions,
+                        from_task,
+                        from_agent,
+                        response_model,
+                    )
 
         full_response = self._apply_stop_words(full_response)
 
@@ -1703,6 +1736,7 @@ class BedrockCompletion(BaseLLM):
         tool_use_id: str | None = None
         tool_use_index = 0
         accumulated_tool_input = ""
+        pending_tool_use: tuple[dict[str, Any], str | None, str] | None = None
         usage_data: dict[str, Any] | None = None
 
         try:
@@ -1794,103 +1828,15 @@ class BedrockCompletion(BaseLLM):
                     elif "contentBlockStop" in event:
                         logging.debug("Content block stopped in stream")
                         if current_tool_use:
-                            function_name = current_tool_use["name"]
-                            # Streamed tool input arrives as JSON string deltas in
-                            # accumulated_tool_input; fold it back into the tool-use
-                            # block so function_args (and the message history below)
-                            # carry the real arguments instead of an empty input.
-                            try:
-                                parsed_input = json.loads(accumulated_tool_input)
-                                current_tool_use["input"] = (
-                                    parsed_input
-                                    if isinstance(parsed_input, dict)
-                                    else {}
+                            if pending_tool_use is None:
+                                pending_tool_use = (
+                                    current_tool_use,
+                                    tool_use_id,
+                                    accumulated_tool_input,
                                 )
-                            except (json.JSONDecodeError, ValueError, TypeError):
-                                current_tool_use["input"] = {}
-                            function_args = cast(
-                                dict[str, Any], current_tool_use.get("input", {})
-                            )
-
-                            # Check if this is the structured_output tool
-                            if (
-                                function_name == STRUCTURED_OUTPUT_TOOL_NAME
-                                and response_model
-                            ):
-                                function_args = _preprocess_structured_data(
-                                    function_args, response_model
-                                )
-                                try:
-                                    result = response_model.model_validate(
-                                        function_args
-                                    )
-                                    # contentBlockStop fires before messageStop sets
-                                    # stream_finish_reason; structured output always
-                                    # completes via the tool-call path.
-                                    self._emit_call_completed_event(
-                                        response=result.model_dump_json(),
-                                        call_type=LLMCallType.LLM_CALL,
-                                        from_task=from_task,
-                                        from_agent=from_agent,
-                                        messages=messages,
-                                        usage=usage_data,
-                                        finish_reason=stream_finish_reason
-                                        or "tool_use",
-                                        response_id=response_id,
-                                    )
-                                    return result  # type: ignore[return-value]
-                                except Exception as e:
-                                    error_msg = (
-                                        f"Failed to validate {STRUCTURED_OUTPUT_TOOL_NAME} tool response "
-                                        f"with model {response_model.__name__}: {e}"
-                                    )
-                                    logging.error(error_msg)
-                                    raise ValueError(error_msg) from e
-
-                            # Handle regular tool execution
-                            if available_functions:
-                                tool_result = self._handle_tool_execution(
-                                    function_name=function_name,
-                                    function_args=function_args,
-                                    available_functions=available_functions,
-                                    from_task=from_task,
-                                    from_agent=from_agent,
-                                )
-
-                                if tool_result is not None and tool_use_id:
-                                    messages.append(
-                                        {
-                                            "role": "assistant",
-                                            "content": [{"toolUse": current_tool_use}],
-                                        }
-                                    )
-
-                                    messages.append(
-                                        {
-                                            "role": "user",
-                                            "content": [
-                                                {
-                                                    "toolResult": {
-                                                        "toolUseId": tool_use_id,
-                                                        "content": [
-                                                            {"text": str(tool_result)}
-                                                        ],
-                                                    }
-                                                }
-                                            ],
-                                        }
-                                    )
-
-                                    return await self._ahandle_converse(
-                                        messages,
-                                        body,
-                                        available_functions,
-                                        from_task,
-                                        from_agent,
-                                        response_model,
-                                    )
                             current_tool_use = None
                             tool_use_id = None
+                            accumulated_tool_input = ""
 
                     elif "messageStop" in event:
                         stop_reason = event["messageStop"].get("stopReason")
@@ -1925,6 +1871,96 @@ class BedrockCompletion(BaseLLM):
             error_msg = f"Bedrock streaming connection error: {e}"
             logging.error(error_msg)
             raise ConnectionError(error_msg) from e
+
+        if pending_tool_use is None and current_tool_use is not None:
+            pending_tool_use = (
+                current_tool_use,
+                tool_use_id,
+                accumulated_tool_input,
+            )
+
+        if pending_tool_use is not None:
+            pending_block, pending_tool_use_id, pending_raw_input = pending_tool_use
+            function_name = pending_block["name"]
+
+            # Check if this is the structured_output tool
+            if function_name == STRUCTURED_OUTPUT_TOOL_NAME and response_model:
+                function_args = _parse_streamed_tool_input(
+                    pending_raw_input,
+                    function_name,
+                    finish_reason=stream_finish_reason,
+                )
+                pending_block["input"] = function_args
+                function_args = _preprocess_structured_data(
+                    function_args, response_model
+                )
+                try:
+                    result = response_model.model_validate(function_args)
+                    self._emit_call_completed_event(
+                        response=result.model_dump_json(),
+                        call_type=LLMCallType.LLM_CALL,
+                        from_task=from_task,
+                        from_agent=from_agent,
+                        messages=messages,
+                        usage=usage_data,
+                        finish_reason=stream_finish_reason or "tool_use",
+                        response_id=response_id,
+                    )
+                    return result  # type: ignore[return-value]
+                except Exception as e:
+                    error_msg = (
+                        f"Failed to validate {STRUCTURED_OUTPUT_TOOL_NAME} tool response "
+                        f"with model {response_model.__name__}: {e}"
+                    )
+                    logging.error(error_msg)
+                    raise ValueError(error_msg) from e
+
+            # Handle regular tool execution
+            if available_functions:
+                function_args = _parse_streamed_tool_input(
+                    pending_raw_input,
+                    function_name,
+                    finish_reason=stream_finish_reason,
+                )
+                pending_block["input"] = function_args
+                tool_result = self._handle_tool_execution(
+                    function_name=function_name,
+                    function_args=function_args,
+                    available_functions=available_functions,
+                    from_task=from_task,
+                    from_agent=from_agent,
+                )
+
+                if tool_result is not None and pending_tool_use_id:
+                    messages.append(
+                        {
+                            "role": "assistant",
+                            "content": [{"toolUse": pending_block}],
+                        }
+                    )
+
+                    messages.append(
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "toolResult": {
+                                        "toolUseId": pending_tool_use_id,
+                                        "content": [{"text": str(tool_result)}],
+                                    }
+                                }
+                            ],
+                        }
+                    )
+
+                    return await self._ahandle_converse(
+                        messages,
+                        body,
+                        available_functions,
+                        from_task,
+                        from_agent,
+                        response_model,
+                    )
 
         full_response = self._apply_stop_words(full_response)
 
