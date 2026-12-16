@@ -113,9 +113,7 @@ class DocsSiteLoader(BaseLoader):
                     if full_url in seen_nav_links:
                         continue
                     seen_nav_links.add(full_url)
-                    nav_links.append(
-                        f"- {link.get_text(strip=True)}: {full_url}"
-                    )
+                    nav_links.append(f"- {link.get_text(strip=True)}: {full_url}")
 
         if nav_links:
             text_parts.append("")
