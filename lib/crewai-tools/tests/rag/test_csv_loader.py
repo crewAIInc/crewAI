@@ -51,19 +51,6 @@ class TestCSVLoader:
         assert "Row 2: age: 30" in result.content
         assert result.metadata["rows"] == 2
 
-    def test_load_csv_duplicate_headers_keep_all_columns(self):
-        # Duplicate header names must not drop earlier columns: a dict
-        # keyed by header keeps only the last "value" column.
-        result = CSVLoader().load(
-            SourceContent("value,value,unit\n1,2,kg\n3,4,lb,extra\n")
-        )
-
-        assert "Headers: value | value | unit" in result.content
-        assert "Row 1: value: 1 | value: 2 | unit: kg" in result.content
-        assert "Row 2: value: 3 | value: 4 | unit: lb | extra" in result.content
-        assert result.metadata["columns"] == ["value", "value", "unit"]
-        assert result.metadata["rows"] == 2
-
     def test_load_csv_malformed(self, temp_csv_file):
         path = temp_csv_file('invalid,csv\nunclosed quote "missing')
         result = CSVLoader().load(SourceContent(path))
@@ -141,3 +128,32 @@ class TestCSVLoader:
 
         with pytest.raises(ValueError, match="Error fetching content from URL"):
             loader.load(SourceContent("https://example.com/notfound.csv"))
+
+
+class TestCSVLoaderUtf8Bom:
+    def test_bom_does_not_pollute_first_header(self):
+        result = CSVLoader().load(
+            SourceContent(source="\ufeffname,age\nalice,30")
+        )
+
+        assert result.metadata["columns"] == ["name", "age"]
+        assert "Headers: name | age" in result.content
+        assert "Row 1: name: alice | age: 30" in result.content
+        assert "\ufeff" not in result.content
+
+
+class TestCSVLoaderDuplicateHeaders:
+    def test_duplicate_header_columns_are_kept(self):
+        result = CSVLoader().load(SourceContent("score,score\n10,20\n30,40"))
+
+        assert "Headers: score | score" in result.content
+        assert "Row 1: score: 10 | score: 20" in result.content
+        assert "Row 2: score: 30 | score: 40" in result.content
+        assert result.metadata["columns"] == ["score", "score"]
+        assert result.metadata["rows"] == 2
+
+    def test_values_beyond_header_count_are_kept(self):
+        result = CSVLoader().load(SourceContent("a,b\n1,2,3"))
+
+        assert "Row 1: a: 1 | b: 2 | 3" in result.content
+        assert "None" not in result.content
