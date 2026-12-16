@@ -8,8 +8,10 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable
+import html
 import logging
 from pathlib import Path
+import re
 from typing import TYPE_CHECKING
 
 from crewai.events.event_bus import crewai_event_bus
@@ -39,6 +41,36 @@ if TYPE_CHECKING:
     from crewai.agents.agent_builder.base_agent import BaseAgent
 
 _logger = logging.getLogger(__name__)
+
+_SKILL_FRAMING_TAGS = ("skill", "skills", "available_skills")
+_SKILL_TAG_ALTS = "|".join(re.escape(tag) for tag in _SKILL_FRAMING_TAGS)
+_SKILL_CLOSING_TAG_RE = re.compile(rf"<\s*/\s*(?:{_SKILL_TAG_ALTS})\s*>", re.IGNORECASE)
+_SKILL_OPENING_TAG_RE = re.compile(
+    rf"<\s*(?:{_SKILL_TAG_ALTS})(?:\s+[^<>]*?|\s*/?)>",
+    re.IGNORECASE | re.DOTALL,
+)
+_SKILL_UNCLOSED_TAG_RE = re.compile(
+    rf"<\s*/\s*(?:{_SKILL_TAG_ALTS})(?=[\s/>]|$)",
+    re.IGNORECASE,
+)
+
+
+def _escape_skill_framing_tags(text: str) -> str:
+    """Neutralize <skill>, <skills>, and <available_skills> framing tags."""
+    if "<" not in text:
+        return text
+    escaped = _SKILL_CLOSING_TAG_RE.sub(
+        lambda m: m.group(0).replace("<", "&lt;").replace(">", "&gt;"),
+        text,
+    )
+    escaped = _SKILL_OPENING_TAG_RE.sub(
+        lambda m: m.group(0).replace("<", "&lt;").replace(">", "&gt;"),
+        escaped,
+    )
+    return _SKILL_UNCLOSED_TAG_RE.sub(
+        lambda m: m.group(0).replace("<", "&lt;"),
+        escaped,
+    )
 
 
 def discover_skills(
@@ -307,20 +339,24 @@ def format_skill_context(skill: Skill, *, label: str | None = None) -> str:
     Returns:
         Formatted skill context string.
     """
-    name = label or skill.name
+    name = html.escape(label or skill.name, quote=True)
+    description = _escape_skill_framing_tags(skill.description)
     if skill.disclosure_level >= INSTRUCTIONS and skill.instructions:
+        instructions = _escape_skill_framing_tags(skill.instructions)
         parts = [
             f'<skill name="{name}">',
-            skill.description,
+            description,
             "",
-            skill.instructions,
+            instructions,
         ]
         if skill.disclosure_level >= RESOURCES and skill.resource_files:
             parts.append("")
             parts.append("### Available Resources")
             for dir_name, files in sorted(skill.resource_files.items()):
                 if files:
-                    parts.append(f"- **{dir_name}/**: {', '.join(files)}")
+                    safe_dir = _escape_skill_framing_tags(dir_name)
+                    safe_files = [_escape_skill_framing_tags(f) for f in files]
+                    parts.append(f"- **{safe_dir}/**: {', '.join(safe_files)}")
         parts.append("</skill>")
         return "\n".join(parts)
-    return f'<skill name="{name}">\n{skill.description}\n</skill>'
+    return f'<skill name="{name}">\n{description}\n</skill>'
