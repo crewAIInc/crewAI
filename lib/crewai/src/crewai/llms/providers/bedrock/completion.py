@@ -885,8 +885,7 @@ class BedrockCompletion(BaseLLM):
                 tu
                 for tu in tool_uses
                 if not (
-                    response_model
-                    and tu.get("name") == STRUCTURED_OUTPUT_TOOL_NAME
+                    response_model and tu.get("name") == STRUCTURED_OUTPUT_TOOL_NAME
                 )
             ]
 
@@ -915,10 +914,7 @@ class BedrockCompletion(BaseLLM):
                     function_name = tool_use_block["name"]
                     function_args = tool_use_block.get("input", {})
 
-                    if (
-                        function_name == STRUCTURED_OUTPUT_TOOL_NAME
-                        and response_model
-                    ):
+                    if function_name == STRUCTURED_OUTPUT_TOOL_NAME and response_model:
                         continue
 
                     logging.debug(
@@ -1512,8 +1508,7 @@ class BedrockCompletion(BaseLLM):
                 tu
                 for tu in tool_uses
                 if not (
-                    response_model
-                    and tu.get("name") == STRUCTURED_OUTPUT_TOOL_NAME
+                    response_model and tu.get("name") == STRUCTURED_OUTPUT_TOOL_NAME
                 )
             ]
 
@@ -1545,10 +1540,7 @@ class BedrockCompletion(BaseLLM):
                     # Skip the internal structured_output tool - it's
                     # handled above. Without a response model this name is
                     # an ordinary user tool and must execute (#10746).
-                    if (
-                        function_name == STRUCTURED_OUTPUT_TOOL_NAME
-                        and response_model
-                    ):
+                    if function_name == STRUCTURED_OUTPUT_TOOL_NAME and response_model:
                         continue
 
                     logging.debug(
