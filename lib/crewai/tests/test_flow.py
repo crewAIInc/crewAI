@@ -2562,3 +2562,33 @@ def test_kickoff_inside_running_event_loop_preserves_contextvars() -> None:
     result = asyncio.run(invoke_from_running_loop())
     assert result == "active-request"
     assert observed == ["active-request"]
+
+
+def test_subclass_runs_inherited_flow_methods_and_honors_undecorated_override():
+    """Inherited @start/@listen methods run; an undecorated override opts out."""
+    calls = []
+
+    class BaseFlow(Flow):
+        @start()
+        def begin(self):
+            calls.append("begin")
+
+        @listen(begin)
+        def middle(self):
+            calls.append("middle")
+
+        @listen(begin)
+        def optional(self):
+            calls.append("optional")
+
+    class ChildFlow(BaseFlow):
+        def optional(self):
+            calls.append("child optional")
+
+        @listen("middle")
+        def finish(self):
+            calls.append("finish")
+
+    ChildFlow().kickoff()
+
+    assert calls == ["begin", "middle", "finish"]
