@@ -24,8 +24,11 @@ jobs:
   eval:
     name: AGENTS.md eval (${{ matrix.model }})
     # pull_request_target passes the keys to pull requests from forks too, and every run
-    # spends them, so only this repository's branches are evaluated.
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    # spends them, so only this repository's branches are evaluated, and only when the
+    # author belongs to the organization (author_association needs no extra token scope).
+    if: >
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(fromJSON('["MEMBER","OWNER"]'), github.event.pull_request.author_association)
     runs-on: ubuntu-latest
     timeout-minutes: 90
     # The keys belong to this environment, where a maintainer can also require approval.
