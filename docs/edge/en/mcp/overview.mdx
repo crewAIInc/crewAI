@@ -267,7 +267,7 @@ mcps=[
         streamable=True,
         cache_tools_list=True,
     ),
-    # Standard HTTP
+    # streamable=False (only changes the reported transport type; connect still uses the streamable HTTP client)
     MCPServerHTTP(
         url="https://api.example.com/mcp",
         headers={"Authorization": "Bearer your_token"},
@@ -363,7 +363,7 @@ Each transport type supports specific configuration options:
 
 - **`url`** (required): Server URL (e.g., `"https://api.example.com/mcp"`)
 - **`headers`** (optional): Dictionary of HTTP headers for authentication or other purposes
-- **`streamable`** (optional): Whether to use streamable HTTP transport (default: `True`)
+- **`streamable`** (optional): Whether the transport is reported as streamable HTTP (default: `True`). Setting it to `False` only changes the reported transport type; the connection still uses the streamable HTTP client
 - **`auth`** (optional): An `httpx.Auth` object run on every HTTP request to the server. See [Per-request authentication](#per-request-authentication)
 - **`tool_filter`** (optional): Tool filter function for filtering available tools
 - **`cache_tools_list`** (optional): Whether to cache the tool list for faster subsequent access (default: `False`)
