@@ -54,7 +54,7 @@ from crewai.tools.agent_tools.add_image_tool import AddImageTool
 from crewai.types.usage_metrics import UsageMetrics
 from crewai.utilities.rpm_controller import RPMController
 from crewai.utilities.task_output_storage_handler import TaskOutputStorageHandler
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, HttpUrl
 import pydantic_core
 import pytest
 
@@ -3004,7 +3004,7 @@ def test_crew_train_success(researcher, writer, monkeypatch):
     monkeypatch.setattr("sys.stdin", mock_inputs)
 
     crew.train(
-        n_iterations=2, inputs={"topic": "AI"}, filename="trained_agents_data.pkl"
+        n_iterations=2, inputs={"topic": "AI"}, filename="trained_agents_data.json"
     )
 
     with condition:
@@ -3036,6 +3036,33 @@ def test_crew_train_error(researcher, writer):
         )
 
 
+def test_crew_train_logs_deprecation_warning(researcher, writer, caplog):
+    task = Task(
+        description="Come up with a list of 5 interesting ideas to explore for an article",
+        expected_output="5 bullet points with a paragraph for each idea.",
+        agent=researcher,
+    )
+    crew = Crew(agents=[researcher, writer], tasks=[task])
+
+    with caplog.at_level("WARNING", logger="crewai.crew"), pytest.raises(ValueError):
+        crew.train(n_iterations=1, filename="trained_agents_data.pkl")
+
+    assert "removed in crewai 2.0.0" in caplog.text
+    assert "crewai eval" in caplog.text
+
+
+def test_crew_train_rejects_pickle_filename_with_original_error(researcher, writer):
+    task = Task(
+        description="Come up with a list of 5 interesting ideas to explore for an article",
+        expected_output="5 bullet points with a paragraph for each idea.",
+        agent=researcher,
+    )
+    crew = Crew(agents=[researcher, writer], tasks=[task])
+
+    with pytest.raises(ValueError, match="pickle format.*Re-run `crewai train"):
+        crew.train(n_iterations=1, filename="trained_agents_data.pkl")
+
+
 def test__setup_for_training(researcher, writer):
     researcher.allow_delegation = True
     writer.allow_delegation = True
@@ -3057,7 +3084,7 @@ def test__setup_for_training(researcher, writer):
     for agent in agents:
         assert agent.allow_delegation is True
 
-    crew._setup_for_training("trained_agents_data.pkl")
+    crew._setup_for_training("trained_agents_data.json")
 
     assert crew._train is True
     assert task.human_input is True
@@ -3075,12 +3102,12 @@ def test_crew_trained_agents_file_is_preserved_on_copy(researcher):
     crew = Crew(
         agents=[researcher],
         tasks=[task],
-        trained_agents_file="custom_trained_agents.pkl",
+        trained_agents_file="custom_trained_agents.json",
     )
 
     cloned_crew = crew.copy()
 
-    assert cloned_crew.trained_agents_file == "custom_trained_agents.pkl"
+    assert cloned_crew.trained_agents_file == "custom_trained_agents.json"
 
 
 @pytest.mark.vcr()
@@ -3558,6 +3585,30 @@ def test_crew_task_db_init():
             assert True  # If we reach this point, no exception was raised
         except Exception as e:
             pytest.fail(f"An exception was raised: {e!s}")
+
+
+@pytest.mark.parametrize("output_field", ["output_pydantic", "output_json"])
+def test_kickoff_saves_a_task_output_with_a_url_field(researcher, output_field):
+    class Source(BaseModel):
+        title: str
+        url: HttpUrl
+
+    task = Task(
+        description="Find a source about AI agents",
+        expected_output="A source",
+        agent=researcher,
+        **{output_field: Source},
+    )
+    crew = Crew(agents=[researcher], tasks=[task])
+
+    with patch.object(
+        Agent,
+        "execute_task",
+        return_value='{"title": "AI agents", "url": "https://example.com/a"}',
+    ):
+        result = crew.kickoff()
+
+    assert str(result["url"]) == "https://example.com/a"
 
 
 @pytest.mark.vcr()

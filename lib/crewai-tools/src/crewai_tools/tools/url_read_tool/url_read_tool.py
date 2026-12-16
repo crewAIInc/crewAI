@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import codecs
 import csv
 from io import BytesIO, StringIO
 from itertools import islice
@@ -10,7 +11,7 @@ from typing import Any, Final
 from urllib.parse import urlparse
 import zipfile
 
-from crewai.tools import BaseTool
+from crewai.tools import BaseTool, ToolFailure, ToolFailureReason
 from pydantic import BaseModel, Field
 import requests
 
@@ -75,6 +76,8 @@ _XLSX_MAX_CELLS: Final[int] = 200_000
 _XLSX_MAX_SCANNED_CELLS: Final[int] = 5_000_000
 _HTML_PREFIXES: Final[tuple[str, ...]] = ("<!doctype html", "<html")
 _HTML_PREFIX_LEN: Final[int] = max(len(prefix) for prefix in _HTML_PREFIXES)
+# Browsers look for a <meta> charset only this far into a document.
+_HTML_META_PRESCAN_BYTES: Final[int] = 1024
 
 _SPACES_PATTERN: Final[re.Pattern[str]] = re.compile(r"[ \t]+")
 _NEWLINE_PATTERN: Final[re.Pattern[str]] = re.compile(r"\s+\n\s+")
@@ -87,6 +90,29 @@ def _charset_from_content_type(content_type: str) -> str | None:
         if name.strip().lower() == "charset":
             return value.strip().strip('"') or None
     return None
+
+
+def _charset_from_html_meta(body: bytes) -> str | None:
+    """Return the charset an HTML body declares in a ``<meta>`` tag, if any.
+
+    Only the first bytes are scanned, as browsers do, which also keeps the
+    search cheap on a large or hostile page.
+    """
+    from bs4.dammit import EncodingDetector
+
+    charset = EncodingDetector.find_declared_encoding(
+        body[:_HTML_META_PRESCAN_BYTES], is_html=True, search_entire_document=True
+    )
+    if not charset:
+        return None
+    # A UTF-16 or UTF-32 page could not have spelled its <meta> tag in
+    # readable ASCII, so browsers treat that declaration as UTF-8.
+    try:
+        if codecs.lookup(charset).name.startswith(("utf-16", "utf-32")):
+            return "utf-8"
+    except (LookupError, ValueError):
+        pass
+    return charset
 
 
 class URLReadToolSchema(BaseModel):
@@ -146,10 +172,18 @@ class URLReadTool(BaseTool):
 
         The fetch pins TCP to the IP that passed validation unless
         ``CREWAI_TOOLS_ALLOW_UNSAFE_PATHS`` is set without
-        ``CREWAI_TOOLS_FORCE_SAFE_PATHS``. The returned text is still
-        untrusted remote content flowing into an agent's context -- a
-        fetched page can attempt to instruct the agent. Network egress
-        policy and prompt-level handling cover that.
+        ``CREWAI_TOOLS_FORCE_SAFE_PATHS``.
+
+        An administrator can approve internal hosts by setting
+        ``CREWAI_TOOLS_ALLOWED_PRIVATE_HOSTS`` to a comma-separated list of
+        hosts (a bare hostname, ``host:port`` or a URL; matched on the exact
+        hostname, with no wildcards and no IP addresses). It is ignored while
+        ``CREWAI_TOOLS_FORCE_SAFE_PATHS`` is set, and it applies to every
+        crewai-tools tool that uses the safe request helpers, not just this one.
+
+        The returned text is still untrusted remote content flowing into an
+        agent's context -- a fetched page can attempt to instruct the agent.
+        Network egress policy and prompt-level handling cover that.
 
     Args:
         max_bytes (int): Largest response body to accept, in decoded bytes.
@@ -325,16 +359,23 @@ class URLReadTool(BaseTool):
 
         return self._sniff(body)
 
-    def _decode(self, body: bytes, content_type: str) -> str:
+    def _decode(self, body: bytes, content_type: str, html: bool = False) -> str:
         """Decode *body* using the configured, declared, or default encoding.
 
+        The Content-Type charset wins over the one an HTML page declares about
+        itself in a ``<meta>`` tag, which is only looked for when *html* is set.
         Falls back to a replacing UTF-8 decode rather than failing: partially
         readable text is more useful to an agent than an error.
         """
-        encoding = self.encoding or _charset_from_content_type(content_type) or "utf-8"
+        encoding = (
+            self.encoding
+            or _charset_from_content_type(content_type)
+            or (_charset_from_html_meta(body) if html else None)
+            or "utf-8"
+        )
         try:
             return body.decode(encoding)
-        except (LookupError, UnicodeDecodeError):
+        except (LookupError, ValueError):
             return body.decode("utf-8", errors="replace")
 
     @staticmethod
@@ -458,7 +499,8 @@ class URLReadTool(BaseTool):
                 "uv add beautifulsoup4"
             ) from e
 
-        soup = BeautifulSoup(self._decode(body, content_type), "html.parser")
+        text = self._decode(body, content_type, html=True)
+        soup = BeautifulSoup(text, "html.parser")
         for element in soup(["script", "style"]):
             element.decompose()
 
@@ -507,7 +549,7 @@ class URLReadTool(BaseTool):
         url: str,
         start_line: int | None = 1,
         line_count: int | None = None,
-    ) -> str:
+    ) -> str | ToolFailure:
         """Fetch a URL and return its content, or a window of it, as text."""
         start_line = start_line or 1
         line_count = line_count or None
@@ -520,9 +562,17 @@ class URLReadTool(BaseTool):
                 headers=self._request_headers(),
             )
         except ValueError as e:
-            return f"Error: {e}"
+            return ToolFailure(
+                message=f"Error: {e}",
+                reason=ToolFailureReason.TOOL_REPORTED,
+                code="ValueError",
+            )
         except requests.RequestException as e:
-            return f"Error: Failed to fetch '{url}'. {format_error_for_display(e)}"
+            return ToolFailure(
+                message=f"Error: Failed to fetch '{url}'. {format_error_for_display(e)}",
+                reason=ToolFailureReason.TOOL_REPORTED,
+                code=type(e).__name__,
+            )
 
         kind = self._resolve_kind(body, content_type, final_url, url)
         if kind is None:

@@ -17,6 +17,7 @@ from pydantic import (
     BaseModel,
     Field,
     PrivateAttr,
+    ValidationError,
     model_validator,
 )
 from rich.console import Console
@@ -33,6 +34,7 @@ from crewai.agents.parser import (
 from crewai.core.providers.human_input import (
     AsyncExecutorContext,
     ExecutorContext,
+    HumanInputProvider,
     get_provider,
 )
 from crewai.events.event_bus import crewai_event_bus
@@ -77,7 +79,7 @@ from crewai.hooks.types import (
 from crewai.tools.agent_tools.deferred_tool_result_reader import (
     DeferredToolResultReader,
 )
-from crewai.tools.base_tool import BaseTool
+from crewai.tools.base_tool import BaseTool, never_cached
 from crewai.tools.structured_tool import CrewStructuredTool
 from crewai.tools.tool_failure import (
     ToolExecutionFailedError,
@@ -111,6 +113,7 @@ from crewai.utilities.agent_utils import (
     parse_tool_call_args,
     process_llm_response,
     render_text_description_and_args,
+    repeated_tool_call_limit_reached,
     setup_native_tools,
     track_delegation_if_needed,
 )
@@ -146,6 +149,26 @@ if TYPE_CHECKING:
 _RouteT = TypeVar("_RouteT", bound=str)
 
 
+def _fit_response_model(model: type[BaseModel], text: str) -> BaseModel | None:
+    """Return ``text``, or the JSON object inside it, as ``model`` if it fits."""
+    stripped = text.strip()
+    candidate = (
+        stripped
+        if stripped.startswith(("{", "["))
+        else text[text.find("{") : text.rfind("}") + 1]
+    )
+    try:
+        return model.model_validate(json.loads(candidate, strict=False))
+    except (json.JSONDecodeError, ValidationError):
+        return None
+
+
+_INTERRUPTED_TOOL_CALL = (
+    "This tool call was interrupted before it finished and has no result. "
+    "Call the tool again if you still need it."
+)
+
+
 class AgentExecutorState(BaseModel):
     """Structured state for agent executor flow.
 
@@ -161,6 +184,14 @@ class AgentExecutorState(BaseModel):
     ask_for_human_input: bool = Field(default=False)
     use_native_tools: bool = Field(default=False)
     pending_tool_calls: list[Any] = Field(default_factory=list)
+    finished_tool_results: dict[str, str] = Field(
+        default_factory=dict,
+        description=(
+            "Results of the current batch's native tool calls by call id, kept "
+            "until they are in messages so a checkpoint written between the two "
+            "can resume without running the tool again"
+        ),
+    )
     plan: str | None = Field(default=None, description="Generated execution plan")
     plan_ready: bool = Field(
         default=False, description="Whether agent is ready to execute"
@@ -245,12 +276,16 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
     _step_executor: Any = PrivateAttr(default=None)
     _planner_observer: PlannerObserver | None = PrivateAttr(default=None)
     _is_feedback_iteration: bool = PrivateAttr(default=False)
+    _resume_pending: bool = PrivateAttr(default=False)
     _tool_result_artifact_store: ToolResultArtifactStore | None = PrivateAttr(
         default=None
     )
     _deferred_file_reader: Any = PrivateAttr(default=None)
     _deferred_file_reader_added_by_executor: bool = PrivateAttr(default=False)
     _deferred_file_aliases: list[str] = PrivateAttr(default_factory=list)
+    # Deferred artifacts holding a keep_across_turns=False tool's result. Kept
+    # past cleanup so the kickoff output can withhold reads of them.
+    _withheld_artifact_aliases: set[str] = PrivateAttr(default_factory=set)
 
     @model_validator(mode="after")
     def _setup_executor(self) -> Self:
@@ -341,6 +376,8 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         self._deferred_file_reader = reader
         reader.allow_file(str(artifact.file_path), artifact.relative_path.as_posix())
         self._deferred_file_aliases.append(artifact.relative_path.as_posix())
+        if not getattr(original_tool, "keep_across_turns", True):
+            self._withheld_artifact_aliases.add(artifact.relative_path.as_posix())
         reader_name = next(
             name for name, tool in self._tool_name_mapping.items() if tool is reader
         )
@@ -388,7 +425,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             f"{preview_suffix}\n---\n\nUse `{reader_name}` to read it in bounded sections. For a "
             f"roughly {read_target_tokens:,}-token read, request about "
             f"{recommended_line_count} lines, for example with `start_line=1` and "
-            f"`line_count={recommended_line_count}`."
+            f"`line_count={recommended_line_count}`.\n\nThe artifact is deleted when "
+            "this run ends, so do not cite its path in your final answer; include "
+            "the content you need instead."
         )
         if self.agent and self.agent.verbose:
             self._console.print(
@@ -562,6 +601,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         if self._is_feedback_iteration:
             return
         if not getattr(self.agent, "planning_enabled", False):
+            return
+        if self.state.plan is not None:
+            # Resumed from a checkpoint: keep the plan and its todo statuses.
             return
 
         try:
@@ -1613,6 +1655,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             llm=self.llm,
             callbacks=self.callbacks,
             verbose=self.agent.verbose,
+            request_within_rpm_limit=self.request_within_rpm_limit,
         )
 
         self.state.current_answer = formatted_answer
@@ -1659,6 +1702,14 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
             # Parse the LLM response
             formatted_answer = process_llm_response(answer, self.use_stop_words)
+            if (
+                isinstance(formatted_answer, AgentFinish)
+                and isinstance(formatted_answer.output, str)
+                and self._route_finish_with_todos("agent_finished") == "agent_finished"
+            ):
+                formatted_answer.output = self._structured_final_answer(
+                    formatted_answer.output
+                )
 
             self.state.current_answer = formatted_answer
 
@@ -1746,6 +1797,13 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                 self.state.pending_tool_calls = list(answer)
                 return "native_tool_calls"
 
+            if (
+                isinstance(answer, str)
+                and self._route_finish_with_todos("native_finished")
+                == "native_finished"
+            ):
+                answer = self._structured_final_answer(answer)
+
             if isinstance(answer, BaseModel):
                 self.state.current_answer = AgentFinish(
                     thought="",
@@ -1810,6 +1868,63 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             if current_todo:
                 return "todo_satisfied"
         return default_route
+
+    def _structured_final_answer(self, answer: str) -> str | BaseModel:
+        """Ask once more for the response model when tools left the answer free-form.
+
+        Requests that offer tools carry no response schema, so a tool-using
+        agent's final answer is whatever text the model wrote. Repeating the
+        request over the same conversation, with the schema and without tools,
+        keeps the exact values from tool results that converting the prose
+        afterwards would lose.
+
+        Args:
+            answer: The final answer the model gave with tools available.
+
+        Returns:
+            ``answer`` when no response model applies or it already fits;
+            otherwise the structured answer, or ``answer`` if the model could
+            not produce one.
+        """
+        if (
+            self.response_model is None
+            or not self.original_tools
+            or _fit_response_model(self.response_model, answer) is not None
+        ):
+            return answer
+
+        enforce_rpm_limit(self.request_within_rpm_limit)
+        try:
+            structured = get_llm_response(
+                llm=self.llm,
+                messages=list(self.state.messages),
+                callbacks=self.callbacks,
+                printer=PRINTER,
+                from_task=self.task,
+                from_agent=self.agent,
+                response_model=self.response_model,
+                executor_context=self,
+                verbose=self.agent.verbose,
+            )
+        except HookAborted:
+            raise
+        # The run already has its answer, so no failure of this optional request
+        # may fail it: a reply that does not fit the schema, or a provider that
+        # rejects the request shape, keeps the text answer, which is converted
+        # afterwards as before. The provider logs and emits the failure itself.
+        except Exception as e:
+            if self.agent.verbose:
+                PRINTER.print(
+                    content=f"Structured final answer failed ({type(e).__name__}: {e}), keeping the text answer",
+                    color="yellow",
+                )
+            return answer
+
+        # The LiteLLM fallback returns the instance as JSON text, and a provider
+        # without structured output returns plain text, which is discarded.
+        if isinstance(structured, str):
+            structured = _fit_response_model(self.response_model, structured)
+        return structured if isinstance(structured, BaseModel) else answer
 
     @router(call_llm_and_parse)
     def route_by_answer_type(
@@ -1884,13 +1999,15 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
             return "tool_completed"
 
-        check_repeated_tool_call(
+        tool_result.result += check_repeated_tool_call(
             self._tool_call_counts,
             tool_name=action.tool,
             tool_args=action.tool_input,
-            result=tool_result.result,
+            # Raw: ToolUsage periodically appends a format reminder to the result.
+            result=tool_result.raw_result,
             agent=self.agent,
             task=self.task,
+            crew=self.crew,
         )
         result = self._handle_agent_action(action, tool_result)
         self.state.current_answer = result
@@ -1931,6 +2048,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
         pending_tool_calls = list(self.state.pending_tool_calls)
         self.state.pending_tool_calls.clear()
+        self.state.finished_tool_results.clear()
 
         # Group all tool calls into a single assistant message
         tool_calls_to_report = []
@@ -2023,6 +2141,15 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                 call_id = cast(str, execution_result["call_id"])
                 func_name = cast(str, execution_result["func_name"])
                 result = self._prepare_tool_result_for_context(execution_result)
+                result += check_repeated_tool_call(
+                    self._tool_call_counts,
+                    tool_name=func_name,
+                    tool_args=execution_result.get("tool_args"),
+                    result=execution_result["result"],
+                    agent=self.agent,
+                    task=self.task,
+                    crew=self.crew,
+                )
                 original_tool = execution_result["original_tool"]
 
                 tool_message: LLMMessage = {
@@ -2054,6 +2181,17 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             call_id = cast(str, execution_result["call_id"])
             func_name = cast(str, execution_result["func_name"])
             result = self._prepare_tool_result_for_context(execution_result)
+            # Here rather than in the worker threads, so the streak follows the
+            # order the model made the calls in, not the order they finished.
+            result += check_repeated_tool_call(
+                self._tool_call_counts,
+                tool_name=func_name,
+                tool_args=execution_result.get("tool_args"),
+                result=execution_result["result"],
+                agent=self.agent,
+                task=self.task,
+                crew=self.crew,
+            )
             original_tool = execution_result["original_tool"]
 
             tool_message = {
@@ -2223,6 +2361,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             and self.tools_handler
             and self.tools_handler.cache
             and output_tool is not None
+            and not never_cached(output_tool)
         ):
             cached_result = self.tools_handler.cache.read(
                 tool=func_name, input=input_str
@@ -2309,6 +2448,8 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         if modified_result is not None:
             result = modified_result
 
+        self.state.finished_tool_results[call_id] = str(result)
+
         if not error_event_emitted:
             crewai_event_bus.emit(
                 self,
@@ -2321,6 +2462,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                     agent_key=agent_key,
                     started_at=started_at,
                     finished_at=datetime.now(),
+                    from_cache=from_cache,
                     failure=reportable_failure(
                         tool_failure,
                         tool=structured_tool,
@@ -2343,15 +2485,6 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                 task=self.task,
                 crew=self.crew,
             )
-
-        check_repeated_tool_call(
-            self._tool_call_counts,
-            tool_name=func_name,
-            tool_args=args_dict,
-            result=result,
-            agent=self.agent,
-            task=self.task,
-        )
 
         return {
             "call_id": call_id,
@@ -2419,7 +2552,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         "force_final_answer", "continue_reasoning", "continue_reasoning_native"
     ]:
         """Check if max iterations reached before proceeding with reasoning."""
-        if has_reached_max_iterations(self.state.iterations, self.max_iter):
+        if has_reached_max_iterations(
+            self.state.iterations, self.max_iter
+        ) or repeated_tool_call_limit_reached(self._tool_call_counts):
             return "force_final_answer"
         if self.state.use_native_tools:
             return "continue_reasoning_native"
@@ -3023,6 +3158,131 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
         return "initialized"
 
+    def resume_from_state(self, stored_state: dict[str, Any]) -> None:
+        """Load a checkpointed run's state so the next invocation continues it.
+
+        The next ``invoke`` keeps these messages and iterations instead of
+        starting over, and the loop picks up after the last step that
+        completed before the checkpoint was written.
+
+        Args:
+            stored_state: The executor state recorded in the checkpoint.
+        """
+        self._restore_state(stored_state)
+        self._settle_interrupted_work()
+        # A checkpoint is written mid-run, never holding an answer still to
+        # act on, so these come only from an edited file. Resuming calls the
+        # model again instead of running a tool call the file names.
+        self.state.is_finished = False
+        self.state.current_answer = None
+        self.state.pending_tool_calls = []
+        self._resume_pending = True
+
+    def _settle_interrupted_work(self) -> None:
+        """Settle the work a checkpoint caught in flight.
+
+        A tool call whose result was recorded gets it in the messages, even
+        when the checkpoint was written before the result reached them, so
+        the tool does not run again. One that never finished is reported as
+        interrupted, and a todo that was running runs again.
+        """
+        self._observe_finished_action()
+        self._answer_open_tool_calls()
+        self.state.finished_tool_results = {}
+        for todo in self.state.todos.items:
+            if todo.status == "running":
+                todo.status = "pending"
+
+    def _observe_finished_action(self) -> None:
+        """Add a text-mode tool result that finished but is not in messages."""
+        action = self.state.current_answer
+        if (
+            not isinstance(action, AgentAction)
+            or action.result is None
+            or "\nObservation:" in action.text
+        ):
+            return
+        action.text += f"\nObservation: {action.result}"
+        self._append_message_to_state(action.text)
+        self.state.messages.append(
+            {"role": "user", "content": I18N_DEFAULT.slice("post_tool_reasoning")}
+        )
+
+    def _answer_open_tool_calls(self) -> None:
+        """Give every tool call in the last assistant message a result.
+
+        Providers reject a tool call with no result after it.
+        """
+        messages = self.state.messages
+        for index in range(len(messages) - 1, -1, -1):
+            if messages[index].get("role") == "assistant":
+                break
+        else:
+            return
+        tool_calls = messages[index].get("tool_calls") or []
+        answered = {message.get("tool_call_id") for message in messages[index + 1 :]}
+        for tool_call in tool_calls:
+            call_id = tool_call.get("id")
+            if not call_id or call_id in answered:
+                continue
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call_id,
+                    "name": tool_call.get("function", {}).get("name", ""),
+                    "content": self.state.finished_tool_results.get(
+                        call_id, _INTERRUPTED_TOOL_CALL
+                    ),
+                }
+            )
+
+    def _begin_invocation(self, inputs: dict[str, Any]) -> bool:
+        """Prepare per-invocation state, resuming restored state when staged.
+
+        Args:
+            inputs: Input dictionary containing prompt variables.
+
+        Returns:
+            True when the run starts fresh and the caller should attach the
+            input files; False when it resumes a restored run, whose messages
+            already hold them.
+        """
+        self._cleanup_deferred_tool_results()
+        self._finalize_called = False
+        self._tool_call_counts.clear()
+        if self.tools_handler:
+            self.tools_handler.last_used_tool = None
+        self._kickoff_input = inputs.get("input", "")
+        if self.llm is None or self.prompt is None:
+            raise RuntimeError(
+                "AgentExecutor.llm or .prompt is unset; the executor was "
+                "not fully restored or initialized before execution."
+            )
+        self.state.ask_for_human_input = bool(inputs.get("ask_for_human_input", False))
+
+        if self._resume_pending:
+            self._resume_pending = False
+            if self.state.use_native_tools:
+                self._setup_native_tools()
+            return False
+
+        self.state.messages.clear()
+        self.state.iterations = 0
+        self.state.current_answer = None
+        self.state.is_finished = False
+        self.state.use_native_tools = False
+        self.state.pending_tool_calls = []
+        self.state.finished_tool_results = {}
+        self.state.plan = None
+        self.state.plan_ready = False
+        self.state.todos = TodoList()
+        self.state.replan_count = 0
+        self.state.last_replan_reason = None
+        self.state.observations = {}
+        self.state.execution_log = []
+        self._setup_messages(inputs)
+        return True
+
     def invoke(
         self, inputs: dict[str, Any]
     ) -> dict[str, Any] | Coroutine[Any, Any, dict[str, Any]]:
@@ -3052,40 +3312,8 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             self._has_been_invoked = True
 
         try:
-            # Reset state for fresh execution
-            self._cleanup_deferred_tool_results()
-            self._finalize_called = False
-            self.state.messages.clear()
-            self.state.iterations = 0
-            self._tool_call_counts.clear()
-            if self.tools_handler:
-                self.tools_handler.last_used_tool = None
-            self.state.current_answer = None
-            self.state.is_finished = False
-            self.state.use_native_tools = False
-            self.state.pending_tool_calls = []
-            self.state.plan = None
-            self.state.plan_ready = False
-            self.state.todos = TodoList()
-            self.state.replan_count = 0
-            self.state.last_replan_reason = None
-            self.state.observations = {}
-            self.state.execution_log = []
-
-            self._kickoff_input = inputs.get("input", "")
-
-            if self.llm is None or self.prompt is None:
-                raise RuntimeError(
-                    "AgentExecutor.llm or .prompt is unset; the executor was "
-                    "not fully restored or initialized before execution."
-                )
-            self._setup_messages(inputs)
-
-            self._inject_files_from_inputs(inputs)
-
-            self.state.ask_for_human_input = bool(
-                inputs.get("ask_for_human_input", False)
-            )
+            if self._begin_invocation(inputs):
+                self._inject_files_from_inputs(inputs)
 
             with _llm_stop_words_applied(self.llm, self):
                 self.kickoff()
@@ -3143,40 +3371,8 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             self._has_been_invoked = True
 
         try:
-            # Reset state for fresh execution
-            self._cleanup_deferred_tool_results()
-            self._finalize_called = False
-            self.state.messages.clear()
-            self.state.iterations = 0
-            self._tool_call_counts.clear()
-            if self.tools_handler:
-                self.tools_handler.last_used_tool = None
-            self.state.current_answer = None
-            self.state.is_finished = False
-            self.state.use_native_tools = False
-            self.state.pending_tool_calls = []
-            self.state.plan = None
-            self.state.plan_ready = False
-            self.state.todos = TodoList()
-            self.state.replan_count = 0
-            self.state.last_replan_reason = None
-            self.state.observations = {}
-            self.state.execution_log = []
-
-            self._kickoff_input = inputs.get("input", "")
-
-            if self.llm is None or self.prompt is None:
-                raise RuntimeError(
-                    "AgentExecutor.llm or .prompt is unset; the executor was "
-                    "not fully restored or initialized before execution."
-                )
-            self._setup_messages(inputs)
-
-            await self._ainject_files_from_inputs(inputs)
-
-            self.state.ask_for_human_input = bool(
-                inputs.get("ask_for_human_input", False)
-            )
+            if self._begin_invocation(inputs):
+                await self._ainject_files_from_inputs(inputs)
 
             with _llm_stop_words_applied(self.llm, self):
                 await self.kickoff_async()
@@ -3357,17 +3553,20 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
         # Initialize or retrieve agent's training data
         agent_training_data = training_data.get(agent_id, {})
+        iteration_key = str(train_iteration)
 
         if human_feedback is not None:
             # Save initial output and human feedback
-            agent_training_data[train_iteration] = {
-                "initial_output": result.output,
+            agent_training_data[iteration_key] = {
+                "initial_output": HumanInputProvider._get_output_string(result),
                 "human_feedback": human_feedback,
             }
         else:
             # Save improved output
-            if train_iteration in agent_training_data:
-                agent_training_data[train_iteration]["improved_output"] = result.output
+            if iteration_key in agent_training_data:
+                agent_training_data[iteration_key]["improved_output"] = (
+                    HumanInputProvider._get_output_string(result)
+                )
             else:
                 train_error = Text()
                 train_error.append("❌ ", style="red bold")
