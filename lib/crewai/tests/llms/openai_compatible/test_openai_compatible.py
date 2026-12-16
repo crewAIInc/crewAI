@@ -505,6 +505,41 @@ class TestLLMIntegration:
             assert llm.model == "z-ai/glm-5.3"
             assert llm.base_url == "https://api.hopscotchlabs.ai/v1"
 
+    @pytest.mark.parametrize(
+        "model",
+        ["hopscotch/glm-5.3", "hopscotch/", "hopscotch//glm-5.3", "hopscotch/z-ai/"],
+    )
+    def test_llm_rejects_malformed_hopscotch_prefixed_model(self, model):
+        """A hopscotch/... id without a serving provider and a model raises locally."""
+        with patch.dict(os.environ, {"HOPSCOTCH_API_KEY": "test-key"}), pytest.raises(
+            ValueError, match="<serving-provider>/<model>"
+        ) as exc_info:
+            LLM(model=model)
+        assert model in str(exc_info.value)
+
+    def test_llm_explicit_hopscotch_provider_rejects_bare_model(self):
+        """provider="hopscotch" applies the same check before building a client."""
+        with patch.dict(os.environ, {"HOPSCOTCH_API_KEY": "test-key"}), pytest.raises(
+            ValueError, match="<serving-provider>/<model>"
+        ):
+            LLM(model="glm-5.3", provider="hopscotch")
+
+    @pytest.mark.parametrize(
+        ("model", "expected"),
+        [
+            ("z-ai/glm-5.3", True),
+            ("anthropic/claude-sonnet-5-5", True),
+            ("together/meta-llama/Llama-4-Scout", True),
+            ("", False),
+            ("glm-5.3", False),
+            ("z-ai/", False),
+            ("/glm-5.3", False),
+        ],
+    )
+    def test_hopscotch_requires_a_serving_provider_and_a_model(self, model, expected):
+        """Hopscotch ids split on the first slash; both sides must be present."""
+        assert LLM._matches_provider_pattern(model, "hopscotch") is expected
+
     def test_llm_creates_openai_compatible_for_deepinfra_explicit_provider(self):
         """Explicit provider="deepinfra" routes natively without the model prefix."""
         with patch.dict(os.environ, {"DEEPINFRA_API_KEY": "test-key"}):
