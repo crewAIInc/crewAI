@@ -1529,7 +1529,7 @@ class BedrockCompletion(BaseLLM):
                         f"Tool use requested: {function_name} with ID {tool_use_id}"
                     )
 
-                    tool_result = self._handle_tool_execution(
+                    tool_result = await self._ahandle_tool_execution(
                         function_name=function_name,
                         function_args=function_args,
                         available_functions=dict(available_functions),
@@ -1849,7 +1849,7 @@ class BedrockCompletion(BaseLLM):
 
                             # Handle regular tool execution
                             if available_functions:
-                                tool_result = self._handle_tool_execution(
+                                tool_result = await self._ahandle_tool_execution(
                                     function_name=function_name,
                                     function_args=function_args,
                                     available_functions=available_functions,
