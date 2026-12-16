@@ -1,6 +1,7 @@
 from datetime import datetime
 import json
 import os
+import stat
 import tempfile
 from typing import Any, TypedDict
 
@@ -151,10 +152,11 @@ class JSONHandler:
         Args:
           data: The data to be saved to the file.
         """
-        with store_lock(f"file:{os.path.realpath(self.file_path)}"):
+        target_path = os.path.realpath(self.file_path)
+        with store_lock(f"file:{target_path}"):
             file_descriptor, temporary_path = tempfile.mkstemp(
-                dir=os.path.dirname(self.file_path),
-                prefix=f".{os.path.basename(self.file_path)}.",
+                dir=os.path.dirname(target_path),
+                prefix=f".{os.path.basename(target_path)}.",
                 suffix=".tmp",
             )
             try:
@@ -162,7 +164,14 @@ class JSONHandler:
                     json.dump(data, file)
                     file.flush()
                     os.fsync(file.fileno())
-                os.replace(temporary_path, self.file_path)
+                if os.path.exists(target_path):
+                    mode = stat.S_IMODE(os.stat(target_path).st_mode)
+                else:
+                    umask = os.umask(0)
+                    os.umask(umask)
+                    mode = 0o666 & ~umask
+                os.chmod(temporary_path, mode)
+                os.replace(temporary_path, target_path)
             except Exception:
                 if os.path.exists(temporary_path):
                     os.remove(temporary_path)
