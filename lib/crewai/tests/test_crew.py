@@ -3036,6 +3036,21 @@ def test_crew_train_error(researcher, writer):
         )
 
 
+def test_crew_train_logs_deprecation_warning(researcher, writer, caplog):
+    task = Task(
+        description="Come up with a list of 5 interesting ideas to explore for an article",
+        expected_output="5 bullet points with a paragraph for each idea.",
+        agent=researcher,
+    )
+    crew = Crew(agents=[researcher, writer], tasks=[task])
+
+    with caplog.at_level("WARNING", logger="crewai.crew"), pytest.raises(ValueError):
+        crew.train(n_iterations=1, filename="trained_agents_data.pkl")
+
+    assert "removed in crewai 2.0.0" in caplog.text
+    assert "crewai eval" in caplog.text
+
+
 def test_crew_train_rejects_pickle_filename_with_original_error(researcher, writer):
     task = Task(
         description="Come up with a list of 5 interesting ideas to explore for an article",
