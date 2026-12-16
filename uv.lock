@@ -79,7 +79,6 @@ overrides = [
     { name = "python-multipart", specifier = ">=0.0.27,<1" },
     { name = "rich", specifier = ">=13.7.1" },
     { name = "semver", specifier = ">=3.1.3" },
-    { name = "setuptools", specifier = ">=84.1.0" },
     { name = "snowflake-connector-python", specifier = ">=4.7.3,<5" },
     { name = "snowflake-sqlalchemy", specifier = ">=1.11.0" },
     { name = "soupsieve", marker = "python_full_version < '3.11.5'", specifier = ">=2.10" },
