@@ -205,6 +205,10 @@ e2b = [
     "wcmatch>=11.2; python_version >= '3.11'",
     "e2b-code-interpreter~=2.6.0",
 ]
+sandcovery = [
+    # sandcovery needs Python 3.11.4 or later.
+    "sandcovery>=0.39,<1; python_full_version >= '3.11.4'",
+]
 
 
 [tool.uv]
