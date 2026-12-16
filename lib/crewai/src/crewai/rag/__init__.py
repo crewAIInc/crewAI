@@ -5,7 +5,6 @@ import sys
 from types import ModuleType
 from typing import Any
 
-from crewai.rag.config.types import RagConfigType
 from crewai.rag.config.utils import set_rag_config
 
 
@@ -27,13 +26,21 @@ class _RagModule(ModuleType):
         """
         super().__init__(module_name)
 
-    def __setattr__(self, name: str, value: RagConfigType) -> None:
+    def __setattr__(self, name: str, value: Any) -> None:
         """Set module attributes.
+
+        Child modules are bound as the import system expects; ``config``
+        sets the global RAG config; any other attribute is refused.
 
         Args:
             name: Attribute name.
             value: Attribute value.
         """
+        if (
+            isinstance(value, ModuleType)
+            and value.__name__ == f"{self.__name__}.{name}"
+        ):
+            return super().__setattr__(name, value)
         if name == "config":
             return set_rag_config(value)
         raise AttributeError(f"Setting attribute '{name}' is not allowed.")
