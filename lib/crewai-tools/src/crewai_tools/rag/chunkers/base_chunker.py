@@ -114,8 +114,11 @@ class RecursiveCharacterTextSplitter:
 
         for split in splits:
             split_len = len(split)
+            # Joining the incoming split onto a non-empty doc adds one
+            # separator that total does not count yet.
+            join_len = len(separator) if current_doc else 0
 
-            if total + split_len > self._chunk_size and current_doc:
+            if total + join_len + split_len > self._chunk_size and current_doc:
                 doc = separator.join(current_doc)
 
                 if doc:
@@ -125,11 +128,14 @@ class RecursiveCharacterTextSplitter:
                 # but never so much that the incoming split pushes the
                 # merged chunk past chunk_size.
                 while current_doc and (
-                    total > self._chunk_overlap or total + split_len > self._chunk_size
+                    total > self._chunk_overlap
+                    or total + len(separator) + split_len > self._chunk_size
                 ):
                     removed = current_doc.pop(0)
                     total -= len(removed)
-                    if separator != "":
+                    # A separator was only counted between retained splits;
+                    # popping the last one must not subtract it again.
+                    if current_doc:
                         total -= len(separator)
 
             current_doc.append(split)
