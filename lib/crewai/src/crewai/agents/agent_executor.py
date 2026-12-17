@@ -8,6 +8,7 @@ import contextvars
 from datetime import datetime
 import inspect
 import json
+import logging
 import threading
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypeVar, cast
 from uuid import uuid4
@@ -49,6 +50,7 @@ from crewai.events.types.observation_events import (
     GoalAchievedEarlyEvent,
     PlanRefinementEvent,
     PlanReplanTriggeredEvent,
+    PlanStepBudgetExhaustedEvent,
     PlanStepCompletedEvent,
     PlanStepExecutionCompletedEvent,
     PlanStepExecutionFailedEvent,
@@ -152,6 +154,8 @@ if TYPE_CHECKING:
     from crewai.llms.base_llm import BaseLLM
     from crewai.tools.tool_types import ToolResult
     from crewai.utilities.reasoning_handler import AgentReasoning
+
+logger = logging.getLogger(__name__)
 
 _RouteT = TypeVar("_RouteT", bound=str)
 
@@ -920,6 +924,43 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         """
         return max(0, self._get_step_budget() - self._steps_dispatched)
 
+    def _report_step_budget_exhausted(self) -> None:
+        """Say, whatever the verbosity, that the run stops with unfinished steps.
+
+        The answer that follows is built from the results so far, so callers
+        get a structured event and a warning instead of a silent partial answer.
+        """
+        items = self.state.todos.items
+        completed = sum(1 for item in items if item.status == "completed")
+        budget = self._get_step_budget()
+        crewai_event_bus.emit(
+            self.agent,
+            event=PlanStepBudgetExhaustedEvent(
+                agent_role=self.agent.role,
+                from_task=self.task,
+                from_agent=self.agent,
+                step_budget=budget,
+                steps_started=self._steps_dispatched,
+                steps_completed=completed,
+                steps_unfinished=len(items) - completed,
+            ),
+        )
+        logger.warning(
+            "Planning step budget (%d steps) spent with %d of %d plan steps "
+            "unfinished: answering from the results so far",
+            budget,
+            len(items) - completed,
+            len(items),
+        )
+        if self.agent.verbose:
+            PRINTER.print(
+                content=(
+                    f"Step budget ({budget} steps) spent "
+                    "— finalizing with current results"
+                ),
+                color="yellow",
+            )
+
     def _reserve_steps(self, count: int) -> None:
         """Count ``count`` steps against the budget as they are dispatched."""
         self._steps_dispatched = self._steps_dispatched + count
@@ -1461,14 +1502,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         todos in parallel.
         """
         if self._steps_left() == 0:
-            if self.agent.verbose:
-                PRINTER.print(
-                    content=(
-                        f"Step budget ({self._get_step_budget()} steps) spent "
-                        "— finalizing with current results"
-                    ),
-                    color="yellow",
-                )
+            self._report_step_budget_exhausted()
             return "all_todos_complete"
 
         ready = self.state.todos.get_ready_todos()

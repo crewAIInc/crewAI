@@ -148,6 +148,22 @@ class PlanReplanTriggeredEvent(ObservationEvent):
     completed_steps_preserved: int = 0
 
 
+class PlanStepBudgetExhaustedEvent(ObservationEvent):
+    """Emitted when a planning run has started as many steps as its budget allows.
+
+    The run stops starting steps and answers from the results it has, so the
+    answer may be incomplete. ``steps_unfinished`` counts the plan's steps that
+    never completed. The budget is ``max_steps * (max_replans + 1)``.
+    """
+
+    type: Literal["plan_step_budget_exhausted"] = "plan_step_budget_exhausted"
+    step_number: int = 0
+    step_budget: int = 0
+    steps_started: int = 0
+    steps_completed: int = 0
+    steps_unfinished: int = 0
+
+
 class GoalAchievedEarlyEvent(ObservationEvent):
     """Emitted when the Planner detects the goal was achieved early.
 

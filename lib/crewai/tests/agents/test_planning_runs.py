@@ -350,6 +350,42 @@ def test_a_parallel_batch_never_runs_past_the_step_budget(
     assert result.raw
 
 
+def test_a_run_cut_short_by_the_step_budget_says_so(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from crewai.events.types.observation_events import PlanStepBudgetExhaustedEvent
+
+    monkeypatch.setattr(
+        AgentReasoning,
+        "handle_agent_reasoning",
+        lambda self: _plan("Step one", "Step two"),
+    )
+    _never_advances(monkeypatch)
+    exhausted: list[PlanStepBudgetExhaustedEvent] = []
+    with crewai_event_bus.scoped_handlers():
+
+        @crewai_event_bus.on(PlanStepBudgetExhaustedEvent)
+        def _exhausted(_: Any, event: PlanStepBudgetExhaustedEvent) -> None:
+            exhausted.append(event)
+
+        agent = _agent(
+            verbose=False,
+            planning_config=PlanningConfig(
+                reasoning_effort="low", max_steps=2, max_replans=0
+            ),
+        )
+        with caplog.at_level("WARNING", logger="crewai.agents.agent_executor"):
+            agent.kickoff("Do it.")
+        crewai_event_bus.flush()
+
+    assert len(exhausted) == 1
+    event = exhausted[0]
+    assert (event.step_budget, event.steps_started) == (2, 2)
+    assert event.steps_unfinished == 2
+    assert event.agent_role == "Chief of staff"
+    assert "Planning step budget (2 steps) spent" in caplog.text
+
+
 def test_a_step_counts_against_the_budget_before_it_runs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -305,6 +305,7 @@ CrewAI provides a wide range of events that you can listen for:
 - **PlanStepExecutionStartedEvent**: Emitted when a plan step starts running in its own tool loop. It opens an event scope: the step's LLM and tool calls are its children, so a UI can show a step's work without showing its text as another reply. Contains the agent role, step number, step description, and suggested tool.
 - **PlanStepExecutionCompletedEvent**: Emitted when a plan step returns a result. Contains whether it succeeded and any error.
 - **PlanStepExecutionFailedEvent**: Emitted when a plan step raises instead of returning a result. Contains the error message.
+- **PlanStepBudgetExhaustedEvent**: Emitted when a run has started `max_steps × (max_replans + 1)` steps and answers from the results so far, so the answer may be incomplete. Contains the budget, the steps started and completed, and how many plan steps never completed.
 
 The observation events open and close an event scope the same way, so the observation LLM call is a child of `StepObservationStartedEvent`.
 - **PlanRefinementEvent**: Emitted when the Planner refines upcoming step descriptions without a full replan. Contains the number of refined steps and the refinements applied.

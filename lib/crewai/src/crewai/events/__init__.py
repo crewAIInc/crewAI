@@ -125,6 +125,7 @@ if TYPE_CHECKING:
         MemorySaveStartedEvent,
     )
     from crewai.events.types.observation_events import (
+        PlanStepBudgetExhaustedEvent,
         PlanStepCompletedEvent,
         PlanStepEvent,
         PlanStepExecutionCompletedEvent,
@@ -246,6 +247,7 @@ _LAZY_EVENT_MAPPING: dict[str, str] = {
     "MemorySaveCompletedEvent": "crewai.events.types.memory_events",
     "MemorySaveFailedEvent": "crewai.events.types.memory_events",
     "MemorySaveStartedEvent": "crewai.events.types.memory_events",
+    "PlanStepBudgetExhaustedEvent": "crewai.events.types.observation_events",
     "PlanStepCompletedEvent": "crewai.events.types.observation_events",
     "PlanStepEvent": "crewai.events.types.observation_events",
     "PlanStepExecutionCompletedEvent": "crewai.events.types.observation_events",
@@ -391,6 +393,7 @@ __all__ = [
     "MethodExecutionFailedEvent",
     "MethodExecutionFinishedEvent",
     "MethodExecutionStartedEvent",
+    "PlanStepBudgetExhaustedEvent",
     "PlanStepCompletedEvent",
     "PlanStepEvent",
     "PlanStepExecutionCompletedEvent",
