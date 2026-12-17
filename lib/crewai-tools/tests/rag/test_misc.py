@@ -28,3 +28,17 @@ def test_sanitized_metadata_is_accepted_by_chromadb() -> None:
 
     stored = collection.get(ids=["doc-1"], include=["metadatas"])["metadatas"]
     assert stored == [{"title": "Video"}]
+
+
+def test_sanitize_metadata_drops_none_inside_lists() -> None:
+    sanitized = sanitize_metadata_for_chromadb(
+        {
+            "tags": ["a", None, "b"],
+            "pair": ("a", None),
+            "empty": [],
+            "only_none": [None],
+            "title": "Video",
+        }
+    )
+
+    assert sanitized == {"tags": "a | b", "pair": "a", "title": "Video"}
