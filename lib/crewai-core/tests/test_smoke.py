@@ -88,12 +88,31 @@ def test_user_data_decline_blocks(
         "crewai_core.paths.appdirs.user_data_dir",
         lambda app, author: str(tmp_path / app),
     )
-    user_data.update_user_data({"trace_consent": False, "first_execution_done": True})
+    user_data.update_user_data(
+        {
+            "trace_consent": False,
+            "first_execution_done": True,
+            "trace_consent_asked": True,
+        }
+    )
     assert user_data.has_user_declined_tracing() is True
     monkeypatch.delenv("CREWAI_TRACING_ENABLED", raising=False)
     assert user_data.is_tracing_enabled() is False
     monkeypatch.setenv("CREWAI_TRACING_ENABLED", "true")
     assert user_data.is_tracing_enabled() is True  # env-var override (matches runtime)
+
+
+def test_user_data_non_utf8_returns_empty(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A user-data file with invalid UTF-8 bytes is treated as corrupt, not fatal."""
+    monkeypatch.setenv("CREWAI_STORAGE_DIR", "crewai_core_test_non_utf8")
+    monkeypatch.setattr(
+        "crewai_core.paths.appdirs.user_data_dir",
+        lambda app, author: str(tmp_path / app),
+    )
+    user_data._user_data_file().write_bytes(b"\xff\xfe\x00\x00")
+    assert user_data._load_user_data() == {}
 
 
 def test_unused_var_warning_silenced() -> None:

@@ -56,11 +56,11 @@ O Construtor Visual de Agentes permite:
 | **System Template** _(opcional)_        | `system_template`        | `Optional[str]`                       | Template personalizado de prompt de sistema para o agente.                                                |
 | **Prompt Template** _(opcional)_        | `prompt_template`        | `Optional[str]`                       | Template de prompt personalizado para o agente.                                                           |
 | **Response Template** _(opcional)_      | `response_template`      | `Optional[str]`                       | Template de resposta personalizado para o agente.                                                         |
-| **Allow Code Execution** _(opcional)_   | `allow_code_execution`   | `Optional[bool]`                      | Ativa execução de código pelo agente. Padrão: False.                                                      |
+| **Allow Code Execution** _(opcional)_   | `allow_code_execution`   | `Optional[bool]`                      | Depreciado e sem efeito. Padrão: False.                                                      |
 | **Max Retry Limit** _(opcional)_        | `max_retry_limit`        | `int`                                 | Número máximo de tentativas (retries) em caso de erro. Padrão: 2.                                         |
 | **Respect Context Window** _(opcional)_ | `respect_context_window` | `bool`                                | Mantém as mensagens dentro do tamanho da janela de contexto, resumindo quando necessário. Padrão: True.   |
 | **Use Better Compaction** _(opcional)_  | `use_better_compaction`  | `bool`                                | Adia resultados nativos de ferramentas grandes demais para arquivos temporários que o agente lê em partes. Padrão: True. |
-| **Code Execution Mode** _(opcional)_    | `code_execution_mode`    | `Literal["safe", "unsafe"]`           | Modo de execução de código: 'safe' (usando Docker) ou 'unsafe' (direto). Padrão: 'safe'.                  |
+| **Code Execution Mode** _(opcional)_    | `code_execution_mode`    | `Literal["safe", "unsafe"]`           | Depreciado e sem efeito. Padrão: 'safe'.                  |
 | **Multimodal** _(opcional)_             | `multimodal`             | `bool`                                | Se o agente suporta capacidades multimodais. Padrão: False.                                               |
 | **Inject Date** _(opcional)_            | `inject_date`            | `bool`                                | Se deve injetar automaticamente a data atual no prompt do agente. Padrão: False.                          |
 | **Date Format** _(opcional)_            | `date_format`            | `str`                                 | Formato de data utilizado quando `inject_date` está ativo. Padrão: "%Y-%m-%d" (formato ISO).              |
@@ -234,8 +234,6 @@ dev_agent = Agent(
     role="Desenvolvedor Python Sênior",
     goal="Escrever e depurar códigos Python",
     backstory="Desenvolvedor Python especialista com 10 anos de experiência",
-    allow_code_execution=True,
-    code_execution_mode="safe",  # Usa Docker para segurança
     max_execution_time=300,  # Limite de 5 minutos
     max_retry_limit=3  # Mais tentativas para tarefas complexas
 )
@@ -618,13 +616,9 @@ print(result.raw)
 O agente só abre URLs que aparecem na sua própria entrada, nunca uma que um modelo ou uma ferramenta produza. A entrada é o que o seu código passa ao agente, então a saída de um modelo que você coloca nela, como o resultado de uma etapa anterior do flow, conta como entrada e as URLs de planilhas nela são lidas. Os downloads recusam endereços de redes privadas e internas, e um arquivo pode ter até 50 MB e 10 milhões de células. O agente lê até 10 planilhas por execução, e os downloads delas compartilham um limite de 60 segundos que não faz parte de `max_execution_time`. Arquivos `.xls` legados, OpenDocument `.ods` e pastas de trabalho protegidas por senha não podem ser lidos, e o agente é avisado disso. Sem o extra, a URL de uma planilha é só texto na entrada.
 </Note>
 
-## Agents conversacionais (experimental)
+## Agents conversacionais
 
 Ative `conversational=True` para dar a um Agent usado diretamente uma sessão conversacional de Flow. `handle_turn()` passa o histórico de usuário/assistente da sessão para o Agent configurado e suas ferramentas a cada turno e retorna a saída usual do Agent.
-
-<Warning>
-Esta API é experimental e requer um build compatível do SDK. Seu contrato pode mudar antes do lançamento.
-</Warning>
 
 ```python
 from crewai import Agent, LLM
@@ -649,11 +643,20 @@ agent.chat()          # Plain terminal REPL
 agent.chat(tui=True)  # Full terminal UI
 ```
 
-`tui=True` requer um terminal interativo e um build compatível da CLI. Os dois modos aceitam `session_id`, `exit_commands` e opções encaminhadas a `handle_turn()`. Prompts personalizados, funções de entrada/saída e `skip_empty` são opções exclusivas do REPL. Não é necessário criar nem passar um Flow para começar a conversar.
+`tui=True` requer um terminal interativo. Os dois modos aceitam `session_id`, `exit_commands` e opções encaminhadas a `handle_turn()`. Prompts personalizados, funções de entrada/saída e `skip_empty` são opções exclusivas do REPL. Não é necessário criar nem passar um Flow para começar a conversar.
 
 Tanto o REPL simples quanto a TUI transmitem respostas automaticamente; você não precisa de `LLM(stream=True)`. Desative o streaming de tokens com `agent.chat(stream=False)` (também aceito com `tui=True`) ou com `LLM(stream=False)` explícito. Um `stream=True` explícito no chat tem precedência sobre a configuração do LLM. O streaming se aplica a cada turno e não altera a configuração do LLM nem o comportamento independente de `kickoff()`. Um `output_fn` personalizado recebe uma resposta completa por turno; use `stream_turn()` para transportes personalizados com streaming.
 
 Reutilize um Agent para uma conversa. O primeiro turno vincula o ID da sessão; mudar para outro ID gera `ValueError` antes que o histórico chegue ao modelo. Turnos sobrepostos no mesmo Agent geram `RuntimeError`, incluindo os turnos com streaming usados pelo REPL, TUI e pela ponte Flow gerenciada. Crie um Agent separado para cada conversa independente. Cópias de Agent em Python e Pydantic começam com histórico e proteções de sessão novos, mesmo quando feitas durante um turno ativo. Para configurar persistência avançada, `agent.as_flow()` expõe a sessão subjacente. O histórico fica na memória por padrão; recuperar após reiniciar o processo exige persistência explícita de Flow. Um ID de sessão identifica o estado; as aplicações ainda devem autorizar o acesso às sessões persistidas.
+
+Os turnos seguintes também veem as chamadas de ferramentas e os resultados que levaram a cada resposta anterior, então o Agent pode reutilizar um ID ou um valor retornado por uma ferramenta sem repeti-lo na resposta. Eles ficam no `metadata` da resposta, fora da transcrição pública, e apenas as 10 respostas mais recentes os mantêm. Só chamadas de ferramentas nativas são mantidas; um LLM sem function calling usa chamadas de ferramentas em texto, que não são mantidas. Para deixar a saída de uma ferramenta fora dos turnos seguintes, por exemplo dados confidenciais, defina `keep_across_turns=False` na ferramenta. A chamada continua mantida, e o resultado é substituído por um texto padrão:
+
+```python
+class LookupCustomer(BaseTool):
+    name: str = "lookup_customer"
+    description: str = "Fetch a customer's record."
+    keep_across_turns: bool = False
+```
 
 Agents comuns usam `conversational=False` por padrão. Chamadas diretas a `kickoff()` e `kickoff_async()` continuam sendo execuções independentes mesmo com a conversa ativada; use `handle_turn()` para manter o histórico da sessão. A execução existente de Crew/Task mantém seu comportamento atual.
 
@@ -710,7 +713,7 @@ Quando um agente chama a mesma ferramenta com os mesmos argumentos e recebe o me
 
 ### Como o Tamanho da Janela de Contexto É Escolhido
 
-O adiamento e o resumo são medidos em relação à janela de contexto que o CrewAI usa para o modelo: 85% da janela listada no catálogo de modelos LiteLLM incluído no pacote. Um modelo ausente do catálogo usa um padrão do provedor. Para modelos OpenAI, Azure, Bedrock, compatíveis com OpenAI (como OpenRouter) e roteados pelo LiteLLM, esse padrão é de 8.192 tokens, então o CrewAI usa 6.963 após a proporção de 85%, e os dois recursos começam muito antes do que a janela real do modelo justificaria. Uma subclasse personalizada de `BaseLLM` que não sobrescreve `get_context_window_size()` usa 4.096. Para ver o tamanho que o CrewAI usa, chame `get_context_window_size()` no LLM. O LLM é criado como seria em uma execução, então a chave de API do provedor precisa estar definida:
+O adiamento e o resumo são medidos em relação à janela de contexto que o CrewAI usa para o modelo: 85% da janela listada no catálogo de modelos LiteLLM incluído no pacote. Um modelo ausente do catálogo usa um padrão do provedor. Para modelos OpenAI, Azure, Bedrock, compatíveis com OpenAI (como OpenRouter) e roteados pelo LiteLLM, esse padrão é de 8.192 tokens, então o CrewAI usa 6.963 após a proporção de 85%, e os dois recursos começam muito antes do que a janela real do modelo justificaria. Uma subclasse personalizada de `BaseLLM` que não sobrescreve `get_context_window_size()` usa 85% do seu campo `context_window_size` quando ele está definido, e 4.096 caso contrário. Para ver o tamanho que o CrewAI usa, chame `get_context_window_size()` no LLM. O LLM é criado como seria em uma execução, então a chave de API do provedor precisa estar definida:
 
 ```python Code
 from crewai import LLM
@@ -785,7 +788,7 @@ print(llm.get_context_window_size())
 
 3. **Problemas de Execução de Código**: Se a execução de código falhar:
 
-   - Verifique se o Docker está instalado para o modo seguro
+   - `allow_code_execution` e `code_execution_mode` não executam mais código; use um serviço de sandbox dedicado como [E2B](https://e2b.dev) ou [Modal](https://modal.com)
    - Cheque permissões de execução
    - Revise as configurações do sandbox de código
 
