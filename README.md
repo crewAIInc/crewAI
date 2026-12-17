@@ -264,7 +264,7 @@ crewai create crew <project_name>
 
 This command creates a new project folder with the following structure:
 
-```
+```text
 my_project/
 ├── .gitignore
 ├── .env
@@ -611,7 +611,7 @@ Data collected includes:
   - Improved support on most used languages
 - Roles of agents in a crew
   - Understand high level use cases so we can build better tools, integrations and examples about it
-- Tools names available
+- Tool names available
   - Understand out of the publicly available tools, which ones are being used the most so we can improve them
 
 Users can opt-in to Further Telemetry, sharing the complete telemetry data by setting the `share_crew` attribute to `True` on their Crews. Enabling `share_crew` results in the collection of detailed crew and task execution data, including `goal`, `backstory`, `context`, and `output` of tasks. This enables a deeper insight into usage patterns while respecting the user's choice to share.
