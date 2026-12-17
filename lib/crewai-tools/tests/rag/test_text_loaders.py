@@ -57,6 +57,18 @@ class TestTextFileLoader:
         finally:
             cleanup_temp_file(path)
 
+    def test_utf8_bom_file(self):
+        with tempfile.NamedTemporaryFile(
+            mode="wb", suffix=".txt", delete=False
+        ) as f:
+            f.write(b"\xef\xbb\xbfhello world")
+            path = f.name
+        try:
+            result = TextFileLoader().load(SourceContent(path))
+            assert result.content == "hello world"
+        finally:
+            cleanup_temp_file(path)
+
     def test_large_file(self):
         content = "\n".join(f"Line {i}" for i in range(100))
         path = write_temp_file(content)
@@ -104,15 +116,14 @@ class TestTextFileLoader:
             finally:
                 cleanup_temp_file(path)
 
-    def test_non_utf8_content_is_decoded_with_replacement(self):
-        path = write_temp_file("café", encoding="latin-1")
-        try:
-            result = TextFileLoader().load(SourceContent(path))
+    @pytest.mark.parametrize("prefix", [b"", b"\xef\xbb\xbf"])
+    def test_non_utf8_content_is_decoded_with_replacement(self, tmp_path, prefix):
+        path = tmp_path / "notes.txt"
+        path.write_bytes(prefix + b"caf\xe9 and more")
 
-            assert result.content.startswith("caf")
-            assert "�" in result.content
-        finally:
-            cleanup_temp_file(path)
+        result = TextFileLoader().load(SourceContent(str(path)))
+
+        assert result.content == "caf\ufffd and more"
 
 
 class TestTextFileLoaderURLs:

@@ -8,8 +8,8 @@ authors = [
 ]
 requires-python = ">=3.10, <3.14"
 dependencies = [
-    "crewai-core==1.15.35",
-    "crewai-cli==1.15.35",
+    "crewai-core==1.15.52",
+    "crewai-cli==1.15.52",
     # Core Dependencies
     "pydantic>=2.11.9,<2.13",
     "openai>=2.30.0,<3",
@@ -18,29 +18,23 @@ dependencies = [
     "instructor>=1.3.3,<1.16",
     # Text Processing
     "pdfplumber~=0.11.4",
-    "regex~=2026.1.15",
     # Telemetry and Monitoring
-    "opentelemetry-api>=1.45.1,<2",
-    "opentelemetry-sdk>=1.45.1,<2",
-    "opentelemetry-exporter-otlp-proto-http>=1.45.1,<2",
+    "opentelemetry-api>=1.45.2,<2",
+    "opentelemetry-sdk>=1.45.2,<2",
+    "opentelemetry-exporter-otlp-proto-http>=1.45.2,<2",
     # Data Handling
-    "chromadb~=1.5.9",
-    "tokenizers>=0.21,<1",
+    "qdrant-client~=1.14.3",
     "openpyxl~=3.1.5",
     # Authentication and Security
     "python-dotenv>=1.2.2,<2",
     "pyjwt>=2.15.0,<3",
-    "oauthlib>=4.0.0,<5",
     # Configuration and Utils
     "click>=8.1.7,<9",
-    "appdirs~=1.4.4",
     "jsonref~=1.1.0",
     "json-repair~=0.60.1",
     "cel-python>=0.5.0,<0.6",
-    "tomli-w~=1.1.0",
-    "tomli~=2.0.2",
+    "tomli~=2.0.2; python_version < '3.11'",
     "json5~=0.10.0",
-    "portalocker~=2.7.0",
     "pydantic-settings>=2.14.2,<3",
     "httpx~=0.28.1",
     "mcp>=1.30.0,<2",
@@ -58,7 +52,7 @@ Repository = "https://github.com/crewAIInc/crewAI"
 
 [project.optional-dependencies]
 tools = [
-    "crewai-tools==1.15.35",
+    "crewai-tools==1.15.52",
 ]
 embeddings = [
     "tiktoken>=0.8.0,<0.13"
@@ -82,7 +76,14 @@ docling = [
     # replaces that requirement, so the floor has to live here too.
     "docling-core[chunking]>=2.98.0,<3",
 ]
+chromadb = [
+    "chromadb~=1.5.9",
+    # chromadb -> kubernetes -> requests-oauthlib pulls oauthlib in; <4.0.1 has
+    # PYSEC-2026-4114 and CVE-2026-49272. Declared here so installs get the floor.
+    "oauthlib>=4.0.1,<5",
+]
 qdrant = [
+    # Adds fastembed, the local embedder behind QdrantConfig()'s default.
     "qdrant-client[fastembed]~=1.14.3",
 ]
 aws = [
@@ -119,7 +120,19 @@ a2a = [
      "aiocache[redis,memcached]~=0.12.3",
 ]
 file-processing = [
-    "crewai-files",
+    "crewai-files==1.15.52",
+]
+# crewai-tools carries the SSRF-guarded download an agent fetches its
+# spreadsheet URLs through.
+spreadsheets = [
+    "crewai-files[spreadsheets]==1.15.52",
+    "crewai-tools==1.15.52",
+]
+# Renders HTML or markdown into a pdf artifact. WeasyPrint also needs Pango
+# from the system (apt-get install libpango-1.0-0 libpangoft2-1.0-0).
+pdf = [
+    "weasyprint~=70.0",
+    "markdown-it-py>=3.0.0,<5",
 ]
 qdrant-edge = [
     "qdrant-edge-py>=0.6.0",

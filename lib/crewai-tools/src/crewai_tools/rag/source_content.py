@@ -22,7 +22,11 @@ class SourceContent:
             return False
         try:
             parsed_url = urlparse(self.source)
-            return bool(parsed_url.scheme and parsed_url.netloc)
+            # Only http(s) sources are fetchable URLs for the loaders;
+            # other schemes with a netloc (ftp://, mysql://, file://host/)
+            # must not be routed to the URL fetch path. This matches
+            # DataTypes.from_content and PDFLoader._is_url.
+            return bool(parsed_url.scheme in ("http", "https") and parsed_url.netloc)
         except Exception:
             return False
 

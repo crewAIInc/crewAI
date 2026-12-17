@@ -76,6 +76,7 @@ When this flow runs, it will:
 | `learn` | `bool` | No | Enable HITL learning: distill lessons from feedback and pre-review future output. Default `False`. See [Learning from Feedback](#learning-from-feedback) |
 | `learn_source` | `str` | No | Memory `source` that lessons are stored under and recalled from. Default `"hitl"` |
 | `learn_strict` | `bool` | No | Raise when pre-review or lesson distillation fails, instead of falling back. Default `False` |
+| `answer_in_chat` | `bool` | No | Let a chat client answer this review (AG-UI chat on CrewAI AMP). Default `False`: the review is answered only in AMP's review queue. crewAI itself does not act on it |
 
 ### Basic Usage (No Routing)
 
@@ -127,6 +128,8 @@ class ReviewFlow(Flow):
 ```
 
 When the human says something like "needs more detail", the LLM collapses that to `"needs_revision"`, which triggers `review_content` again via `or_()` — creating a revision loop. The loop continues until the outcome is `"approved"` or `"rejected"`.
+
+An answer that exactly matches one of the `emit` options, such as `approved`, is used as the outcome directly, without calling the LLM to classify it, so routing works even when no LLM is configured. Surrounding whitespace is ignored, but case is not: `Approved` and any other text still go to the LLM. A step with `learn=True` still sends the answer to the LLM to distill lessons.
 
 <Tip>
 The LLM uses structured outputs (function calling) when available to guarantee the response is one of your specified outcomes. This makes routing reliable and predictable.
@@ -547,6 +550,7 @@ class PendingFeedbackContext:
     metadata: dict         # Custom metadata
     llm: str | None        # LLM for outcome collapsing
     requested_at: datetime
+    answer_in_chat: bool   # Whether a chat client may answer this review
 ```
 
 ### Complete Async Flow Example
