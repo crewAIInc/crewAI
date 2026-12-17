@@ -791,7 +791,14 @@ def _stamped(text: str) -> str:
         header.pop()
     note = [f"// {line}" for line in DERIVED_CRITERIA_NOTE.splitlines()]
     head = [*header, "//", *note] if header else note
-    return "\n".join(head) + "\n" + json.dumps(document, indent=2) + "\n"
+    # Unescaped: the file is the user's to edit, and criteria in any language
+    # (or with an em dash) must read as written, not as `\uXXXX`.
+    return (
+        "\n".join(head)
+        + "\n"
+        + json.dumps(document, indent=2, ensure_ascii=False)
+        + "\n"
+    )
 
 
 def _with_derived_stamp(case: dict[str, Any]) -> dict[str, Any]:
@@ -1164,15 +1171,18 @@ NOT_THIS_ACCOUNTS_RUN = (
 )
 # Under the report link of a run evaluated signed out: how long the link lasts,
 # and how to keep the run. A report AMP graded (under AMP_REPORT_PATH) opens
-# for 24 hours after it is first opened; one crew-optimize graded (signed-out
-# grades until `:evals_amp_grader` is on for everyone) for one 5-minute sitting.
+# for up to 24 hours after it is first opened, and closes as soon as the run is
+# claimed (its first signed-in read: `Evals::Grade::LINK_LIFETIME` in AMP); one
+# crew-optimize graded (signed-out grades until `:evals_amp_grader` is on for
+# everyone) for one 5-minute sitting. Signed in, no line is printed.
 AMP_REPORT_PATH = "/crewai_plus/evals/reports/"
 KEEP_YOUR_RUNS = (
     "To keep your runs, log in with `crewai login`: signed in, `crewai eval` "
     "gives you a fresh link."
 )
 AMP_REPORT_LINK_LASTS = (
-    f"This link works for 24 hours after it is first opened. {KEEP_YOUR_RUNS}"
+    "This link works for up to 24 hours after it is first opened, and closes "
+    f"once you log in and claim the run. {KEEP_YOUR_RUNS}"
 )
 REPORT_LINK_LASTS = (
     f"This link works for 5 minutes after it is first opened. {KEEP_YOUR_RUNS}"

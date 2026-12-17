@@ -2812,8 +2812,26 @@ def test_signed_out_the_report_link_says_how_long_it_lasts_and_how_to_keep_the_r
     said = getattr(eval_module, line)
     assert said in out
     assert out.index(f"Follow it at {url}") < out.index(said)
-    assert "24 hours" in eval_module.AMP_REPORT_LINK_LASTS
     assert "`crewai login`" in said
+
+
+def test_signed_out_an_amp_graded_link_says_it_closes_once_the_run_is_claimed(
+    project, monkeypatch, capsys, logins
+):
+    """An anonymous grade's link closes at the run's first signed-in read
+    (`Evals::Grade::LINK_LIFETIME` in AMP), so "24 hours" alone overstates it."""
+    directory, _ = project
+    record_last_run(directory)
+    logins.token["value"] = None
+    install(monkeypatch, FakeAMP(create=httpx.Response(202, json={"id": "ev-1", "url": AMP_REPORT_URL}), statuses=[done()]))
+
+    eval_module.eval_crew(open_report=False)
+
+    out = capsys.readouterr().out
+    assert (
+        "This link works for up to 24 hours after it is first opened, and closes "
+        "once you log in and claim the run."
+    ) in out
 
 
 def test_signed_in_the_report_link_says_nothing_about_how_long_it_lasts(project, monkeypatch, capsys):
@@ -2827,6 +2845,7 @@ def test_signed_in_the_report_link_says_nothing_about_how_long_it_lasts(project,
     assert f"Follow it at {AMP_REPORT_URL}" in out
     assert eval_module.AMP_REPORT_LINK_LASTS not in out
     assert eval_module.REPORT_LINK_LASTS not in out
+    assert "claim the run" not in out
 
 
 def test_signed_out_a_run_another_account_claimed_says_so_after_the_login(
@@ -6209,6 +6228,35 @@ def test_a_file_the_user_has_is_never_stamped_or_rewritten(project, monkeypatch,
 )
 def test_a_generated_file_it_cannot_or_need_not_stamp_is_written_as_it_came(text):
     assert eval_module._stamped(text) == text
+
+
+def test_a_non_ascii_criterion_survives_stamping_unescaped(project, monkeypatch):
+    """The file is the user's to edit: criteria in any language, or with an em
+    dash, read as they were written, not as `\\uXXXX` escapes."""
+    criterion = "Un résumé en français — 5 points"
+    text = (
+        "// criteria\n"
+        + json.dumps({"dataset": [{"id": "c", "criteria": [criterion]}]}, ensure_ascii=False)
+        + "\n"
+    )
+
+    stamped = eval_module._stamped(text)
+
+    assert criterion in stamped
+    assert "\\u" not in stamped
+    assert _jsonc(stamped)["dataset"][0] == {
+        "id": "c", "criteria": [criterion], "criteria_source": "derived"
+    }
+    # and the file on disk is UTF-8, whatever the platform's default encoding
+    directory, _ = project
+    record_last_run(directory)
+    install(monkeypatch, FakeAMP(statuses=[done(eval_config=text)]))
+
+    eval_module.eval_crew()
+
+    written = (directory / "eval.jsonc").read_text(encoding="utf-8")
+    assert criterion in written
+    assert "\\u" not in written
 
 
 def test_with_no_saved_trace_a_first_evaluation_writes_the_file_as_before(
