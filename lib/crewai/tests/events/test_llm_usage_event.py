@@ -426,43 +426,66 @@ class TestFromProviderDictAnthropicCacheTokens:
 
 
 class TestFromProviderDictBedrock:
-    def test_bedrock_converse_usage_is_counted(self):
+    def test_converse_usage_keys_are_normalized(self):
         from crewai.types.usage_metrics import UsageMetrics
 
         metrics = UsageMetrics.from_provider_dict(
-            {
-                "inputTokens": 50,
-                "outputTokens": 25,
-                "totalTokens": 75,
-                "cacheReadInputTokens": 0,
-                "cacheWriteInputTokens": 0,
-            }
+            {"inputTokens": 100, "outputTokens": 20, "totalTokens": 120}
         )
 
         assert metrics is not None
-        assert metrics.prompt_tokens == 50
-        assert metrics.completion_tokens == 25
-        assert metrics.total_tokens == 75
+        assert metrics.prompt_tokens == 100
+        assert metrics.completion_tokens == 20
+        assert metrics.total_tokens == 120
+        assert metrics.successful_requests == 1
 
-    @pytest.mark.parametrize(
-        "cache_read_key", ["cacheReadInputTokens", "cacheReadInputTokenCount"]
-    )
-    def test_bedrock_cached_usage_matches_the_bedrock_tracker(self, cache_read_key):
+    def test_converse_cache_read_tokens_are_reported_as_cached(self):
         from crewai.types.usage_metrics import UsageMetrics
 
-        # inputTokens leaves out cached tokens; totalTokens counts them.
         metrics = UsageMetrics.from_provider_dict(
             {
                 "inputTokens": 10,
-                "outputTokens": 378,
-                "totalTokens": 1784,
-                cache_read_key: 1396,
-                "cacheWriteInputTokens": 0,
+                "outputTokens": 5,
+                "totalTokens": 15,
+                "cacheReadInputTokens": 7,
             }
         )
 
         assert metrics is not None
-        assert metrics.prompt_tokens == 10
-        assert metrics.completion_tokens == 378
-        assert metrics.total_tokens == 1784
-        assert metrics.cached_prompt_tokens == 1396
+        assert metrics.cached_prompt_tokens == 7
+        assert metrics.prompt_tokens == 17
+        assert metrics.total_tokens == 22
+
+    def test_converse_cache_write_tokens_are_reported_as_cache_creation(self):
+        from crewai.types.usage_metrics import UsageMetrics
+
+        metrics = UsageMetrics.from_provider_dict(
+            {
+                "inputTokens": 10,
+                "outputTokens": 5,
+                "totalTokens": 35,
+                "cacheWriteInputTokens": 20,
+            }
+        )
+
+        assert metrics is not None
+        assert metrics.cache_creation_tokens == 20
+        assert metrics.prompt_tokens == 30
+        assert metrics.total_tokens == 35
+
+    def test_converse_cache_read_token_count_alias_is_reported_as_cached(self):
+        from crewai.types.usage_metrics import UsageMetrics
+
+        metrics = UsageMetrics.from_provider_dict(
+            {
+                "inputTokens": 10,
+                "outputTokens": 5,
+                "totalTokens": 22,
+                "cacheReadInputTokenCount": 7,
+            }
+        )
+
+        assert metrics is not None
+        assert metrics.cached_prompt_tokens == 7
+        assert metrics.prompt_tokens == 17
+        assert metrics.total_tokens == 22

@@ -4,9 +4,41 @@ from pathlib import Path
 
 import pytest
 
+from crewai_tools.rag.chunkers.base_chunker import RecursiveCharacterTextSplitter
 from crewai_tools.rag.chunkers.structured_chunker import JsonChunker
+from crewai_tools.rag.chunkers.text_chunker import TextChunker
 from crewai_tools.rag.data_types import DataType, DataTypes
 from crewai_tools.rag.loaders.jsonl_loader import JSONLLoader
+from crewai_tools.rag.loaders.notebook_loader import NotebookLoader
+
+
+class TestDataTypeChunkers:
+    @pytest.mark.parametrize(
+        ("data_type", "text"),
+        [
+            (DataType.TEXT, "a\nb"),
+            (DataType.TEXT, "Para one.\n\nPara two."),
+            (DataType.JSONL, '{"a": 1}\n{"b": 2}'),
+        ],
+    )
+    def test_kept_separators_are_not_duplicated(
+        self, data_type: DataType, text: str
+    ) -> None:
+        assert data_type.get_chunker().chunk(text) == [text]
+
+    def test_kept_separators_at_chunk_boundary(self) -> None:
+        splitter = RecursiveCharacterTextSplitter(chunk_size=5, chunk_overlap=0)
+
+        assert splitter.split_text("a\nb\nc\nd") == ["a\nb\nc", "\nc\nd"]
+
+    @pytest.mark.parametrize("separator", ["\n", "\n\n", ", ", " "])
+    def test_removed_separators_are_reinserted(self, separator: str) -> None:
+        splitter = RecursiveCharacterTextSplitter(
+            separators=[separator], keep_separator=False
+        )
+        text = separator.join(["a", "b", "c"])
+
+        assert splitter.split_text(text) == [text]
 
 
 class TestDataTypesFromContentGitHub:
@@ -36,6 +68,33 @@ class TestDataTypesFromContentGitHub:
             DataTypes.from_content("https://example.com/github.com/repo")
             == DataType.WEBSITE
         )
+
+    def test_repository_named_docs_is_github(self) -> None:
+        # A "docs" path segment on github.com is a repository name, not a DocsSite.
+        assert (
+            DataTypes.from_content("https://github.com/crewAIInc/docs")
+            == DataType.GITHUB
+        )
+
+    def test_github_docs_host_is_still_a_docs_site(self) -> None:
+        assert (
+            DataTypes.from_content("https://docs.github.com/en/rest")
+            == DataType.DOCS_SITE
+        )
+
+
+class TestDataTypesDocsSite:
+    """Docs detection keeps working for non-GitHub hosts."""
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://example.com/docs/intro",
+            "https://docs.example.com/guide",
+        ],
+    )
+    def test_docs_urls_are_docs_sites(self, url: str) -> None:
+        assert DataTypes.from_content(url) == DataType.DOCS_SITE
 
 
 class TestDataTypesJSONL:
@@ -68,3 +127,30 @@ class TestDataTypesJSONL:
 
     def test_inline_content_remains_text_without_explicit_type(self) -> None:
         assert DataTypes.from_content('{"a": 1}\n{"b": 2}') is DataType.TEXT
+
+
+class TestDataTypesNotebook:
+    """Notebooks use the existing registry for explicit selection and discovery."""
+
+    def test_explicit_type(self) -> None:
+        assert DataType("notebook") is DataType.NOTEBOOK
+        assert isinstance(DataType.NOTEBOOK.get_loader(), NotebookLoader)
+        assert type(DataType.NOTEBOOK.get_chunker()) is TextChunker
+
+    @pytest.mark.parametrize("as_path", [True, False])
+    def test_file_extension(self, tmp_path: Path, as_path: bool) -> None:
+        path = tmp_path / "analysis.ipynb"
+        path.write_text('{"nbformat": 4, "cells": []}', encoding="utf-8")
+        assert (
+            DataTypes.from_content(path if as_path else str(path)) is DataType.NOTEBOOK
+        )
+
+    @pytest.mark.parametrize("suffix", ["", "?download=1#cells"])
+    def test_url_extension(self, suffix: str) -> None:
+        assert (
+            DataTypes.from_content(f"https://example.com/analysis.ipynb{suffix}")
+            is DataType.NOTEBOOK
+        )
+
+    def test_inline_content_remains_text_without_explicit_type(self) -> None:
+        assert DataTypes.from_content('{"nbformat": 4, "cells": []}') is DataType.TEXT

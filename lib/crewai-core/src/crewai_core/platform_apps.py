@@ -14,10 +14,18 @@ class PlatformAppsUnavailableError(Exception):
 
     AMP does not say whether an app is not connected or unknown to it, so
     ``missing_apps`` names both, as AMP names them.
+
+    Attributes:
+        missing_apps: The apps or selectors, as AMP names them.
+        selectors: The requested selectors whose requests AMP refused, as the
+            caller gave them; empty when the raiser does not know them.
     """
 
-    def __init__(self, missing_apps: list[str]) -> None:
+    def __init__(
+        self, missing_apps: list[str], *, selectors: list[str] | None = None
+    ) -> None:
         self.missing_apps = missing_apps
+        self.selectors = selectors or []
         super().__init__(
             f"CrewAI AMP could not resolve these apps: {', '.join(missing_apps)}"
         )

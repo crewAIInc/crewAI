@@ -50,6 +50,7 @@ The `RagTool` can be used with a wide variety of data sources, including:
 - 📊 CSV files
 - 📃 JSON files
 - JSONL files (`.jsonl` and `.ndjson`)
+- Jupyter notebooks (`.ipynb`)
 - 📝 Text
 - 📁 Directories/Folders
 - 🌐 HTML Web pages
@@ -102,10 +103,18 @@ rag_tool.add(data_type="jsonl", path="path/to/your/records.jsonl")
 
 # Auto-detect a local JSONL file by its extension
 rag_tool.add(path="path/to/your/records.ndjson")
+
+# Add a local Jupyter notebook (auto-detected by its .ipynb extension)
+rag_tool.add(path="path/to/your/analysis.ipynb")
 ```
 
 JSONL files contain one JSON value per line. The JSONL loader supports local files;
 recognizing a JSONL URL does not fetch its content.
+
+Jupyter notebooks are indexed by cell source, with each cell prefixed by a
+`[cell N: type]` marker. Notebooks are never executed and cell outputs are not
+indexed. The notebook loader supports local files; recognizing a notebook URL
+does not fetch its content. Use `data_type="notebook"` to select it explicitly.
 
 ## Agent Integration Example
 
@@ -130,6 +139,14 @@ def knowledge_expert(self) -> Agent:
         tools=[rag_tool]
     )
 ```
+
+## Vector Database
+
+`RagTool` stores content in a local Qdrant database by default, with OpenAI's `text-embedding-3-small` as the embedder. To use ChromaDB, install it with `pip install "crewai[chromadb]"` and set `"provider": "chromadb"` in the `vectordb` config.
+
+<Note>
+Content that an earlier version stored in ChromaDB is not read by the Qdrant default. Add it again, or set the `chromadb` provider.
+</Note>
 
 ## Advanced Configuration
 
@@ -177,6 +194,10 @@ The `embedding_model` parameter accepts a `crewai.rag.embeddings.types.ProviderS
 ```
 
 ### Supported Providers
+
+<Note>
+These providers use ChromaDB and need `pip install "crewai[chromadb]"`: `bedrock`, `cohere`, `google-generativeai`, `huggingface`, `instructor`, `jina`, `ollama`, `onnx`, `openclip`, `roboflow`, `sentence-transformer`, `text2vec`. The others (such as `openai`, `azure`, `openrouter`, `google-vertex`, `voyageai`, `watsonx`, `oracle` and `custom`) work without it.
+</Note>
 
 <AccordionGroup>
   <Accordion title="OpenAI">
