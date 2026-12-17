@@ -26,8 +26,13 @@ class CSVLoader(BaseLoader):
 
     @staticmethod
     def _load_from_file(path: str) -> str:
-        with open(path, encoding="utf-8", newline="") as file:
-            return file.read()
+        with open(path, "rb") as file:
+            raw = file.read()
+        try:
+            return raw.decode("utf-8")
+        except UnicodeDecodeError:
+            # Excel's plain "CSV" format on Windows writes the ANSI code page.
+            return raw.decode("cp1252", errors="replace")
 
     def _parse_csv(self, content: str, source_ref: str) -> LoaderResult:
         # Excel and other Windows tools prefix UTF-8 CSVs with a BOM; left in
