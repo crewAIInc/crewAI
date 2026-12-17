@@ -88,7 +88,7 @@ class JsonSchemaInfo(TypedDict):
     """Inner structure for JSON schema metadata."""
 
     name: str
-    strict: Literal[True]
+    strict: bool
     schema: dict[str, Any]
 
 
@@ -220,6 +220,60 @@ def force_additional_properties_false(d: Any, _seen: set[int] | None = None) -> 
     return d
 
 
+_SCHEMA_MAP_KEYS: Final[frozenset[str]] = frozenset(
+    {"$defs", "definitions", "patternProperties", "properties"}
+)
+"""Keys whose value maps names to subschemas rather than being a schema itself."""
+
+_SCHEMA_DATA_KEYS: Final[frozenset[str]] = frozenset(
+    {"const", "default", "enum", "examples"}
+)
+"""Keys whose value is literal data, so it is not read as a schema."""
+
+
+def allows_additional_properties(schema: Any, _seen: set[int] | None = None) -> bool:
+    """Check whether any object in a JSON schema accepts properties it does not list.
+
+    Pydantic emits ``dict`` and ``Mapping`` fields as an object whose
+    ``additionalProperties`` is the value schema (or ``true``). Strict mode on
+    OpenAI and Anthropic requires ``additionalProperties: false`` on every
+    object, so such a schema cannot be expressed in strict mode: closing the
+    object would leave ``{}`` as the only value the model can produce.
+    Callers use this to send the schema non-strict instead.
+
+    Args:
+        schema: A JSON schema, or any fragment of one.
+        _seen: Internal set of visited ``id()``s, used to guard cyclic schemas.
+
+    Returns:
+        True if an object anywhere in the schema allows additional properties.
+    """
+    if _seen is None:
+        _seen = set()
+    if isinstance(schema, dict):
+        if id(schema) in _seen:
+            return False
+        _seen.add(id(schema))
+        additional = schema.get("additionalProperties")
+        if additional is True or isinstance(additional, dict):
+            return True
+        for key, value in schema.items():
+            if key in _SCHEMA_DATA_KEYS:
+                continue
+            if key in _SCHEMA_MAP_KEYS and isinstance(value, dict):
+                if any(allows_additional_properties(v, _seen) for v in value.values()):
+                    return True
+            elif allows_additional_properties(value, _seen):
+                return True
+        return False
+    if isinstance(schema, list):
+        if id(schema) in _seen:
+            return False
+        _seen.add(id(schema))
+        return any(allows_additional_properties(item, _seen) for item in schema)
+    return False
+
+
 OPENAI_SUPPORTED_FORMATS: Final[
     set[Literal["date-time", "date", "time", "duration"]]
 ] = {
@@ -266,11 +320,23 @@ def strip_unsupported_formats(d: Any, _seen: set[int] | None = None) -> Any:
     return d
 
 
+_ANY_VALUE_TYPES: Final[tuple[str, ...]] = (
+    "string",
+    "number",
+    "boolean",
+    "object",
+    "null",
+)
+
+
 def ensure_type_in_schemas(d: Any, _seen: set[int] | None = None) -> Any:
     """Ensure all schema objects in anyOf/oneOf have a 'type' key.
 
-    OpenAI strict mode requires every schema to have a 'type' key.
-    Empty schemas {} in anyOf/oneOf are converted to {"type": "object"}.
+    OpenAI strict mode requires every schema to have a 'type' key. An empty
+    schema {} (any value, e.g. from ``Any``) in anyOf/oneOf is replaced by one
+    branch per type in ``_ANY_VALUE_TYPES``, spliced into the parent list and
+    skipping types already present. Arrays are left out because strict mode
+    requires ``items``, and "integer" is covered by "number".
 
     Args:
         d: The dictionary/list to modify.
@@ -288,11 +354,25 @@ def ensure_type_in_schemas(d: Any, _seen: set[int] | None = None) -> Any:
         for key in ("anyOf", "oneOf"):
             if key in d:
                 schema_list = d[key]
-                for i, schema in enumerate(schema_list):
+                present: set[str] = set()
+                for schema in schema_list:
+                    if isinstance(schema, dict):
+                        t = schema.get("type")
+                        if isinstance(t, str):
+                            present.add(t)
+                        elif isinstance(t, list):
+                            present.update(t)
+                expanded: list[Any] = []
+                for schema in schema_list:
                     if isinstance(schema, dict) and schema == {}:
-                        schema_list[i] = {"type": "object"}
+                        for t in _ANY_VALUE_TYPES:
+                            if t not in present:
+                                expanded.append({"type": t})
+                                present.add(t)
                     else:
                         ensure_type_in_schemas(schema, _seen)
+                        expanded.append(schema)
+                schema_list[:] = expanded
         for v in d.values():
             ensure_type_in_schemas(v, _seen)
     elif isinstance(d, list):
@@ -667,10 +747,25 @@ def generate_model_description(
 
     Returns:
         A ModelDescription with JSON schema representation of the model.
+        ``strict`` is False when the schema contains an object that allows
+        additional properties, such as a ``dict`` field, which strict mode
+        cannot express.
     """
     json_schema = model.model_json_schema(ref_template="#/$defs/{model}")
 
-    json_schema = force_additional_properties_false(json_schema)
+    # A dict/Mapping field is an object that accepts keys it does not list.
+    # Strict mode requires additionalProperties=false on every object, so such
+    # a schema cannot be strict: closing the field would leave {} as the only
+    # value the model can produce. Keep its value schema and mark the
+    # description non-strict instead.
+    strict = not allows_additional_properties(json_schema)
+    if strict:
+        json_schema = force_additional_properties_false(json_schema)
+    else:
+        logger.debug(
+            "Strict mode off for %s: its schema allows additional properties",
+            model.__name__,
+        )
     json_schema = strip_unsupported_formats(json_schema)
     json_schema = ensure_type_in_schemas(json_schema)
 
@@ -688,7 +783,7 @@ def generate_model_description(
         "type": "json_schema",
         "json_schema": {
             "name": model.__name__,
-            "strict": True,
+            "strict": strict,
             "schema": json_schema,
         },
     }
@@ -970,19 +1065,34 @@ def _build_model_from_schema(  # type: ignore[no-any-unimported]
     if schema_id != original_id:
         in_progress[schema_id] = effective_name
 
+    properties = json_schema.get("properties", {}) or {}
+    field_names = _python_field_names(properties)
     field_definitions = {
-        name: _json_schema_to_pydantic_field(
+        field_names[name]: _json_schema_to_pydantic_field(
             name,
             prop,
             json_schema.get("required", []),
             effective_root,
             enrich_descriptions=enrich_descriptions,
             in_progress=in_progress,
+            alias=name if field_names[name] != name else None,
         )
-        for name, prop in (json_schema.get("properties", {}) or {}).items()
+        for name, prop in properties.items()
     }
 
     effective_config = __config__ or ConfigDict(extra="forbid")
+    if any(field != name for name, field in field_names.items()):
+        # Aliased fields keep the schema's own property names everywhere they
+        # leave the model: in its JSON schema (what the LLM sees), when it
+        # validates input, and when it is dumped (what the tool is called with).
+        effective_config = ConfigDict(
+            **{
+                **effective_config,
+                "validate_by_alias": True,
+                "validate_by_name": True,
+                "serialize_by_alias": True,
+            }
+        )
 
     model = create_model_base(
         effective_name,
@@ -999,6 +1109,29 @@ def _build_model_from_schema(  # type: ignore[no-any-unimported]
     return model
 
 
+def _python_field_names(properties: dict[str, Any]) -> dict[str, str]:
+    """Map each JSON schema property name to a name Pydantic accepts as a field.
+
+    Pydantic treats a name with a leading underscore as a private attribute and
+    refuses it as a field, so a schema with ``_rationale`` (as some MCP servers
+    send) could not be built at all. Such a property becomes ``rationale`` (or
+    ``rationale_``, ``rationale__``... when that name is taken), and the
+    original name is kept as the field's alias. Other names are unchanged.
+    """
+    names: dict[str, str] = {}
+    taken = {name for name in properties if not name.startswith("_")}
+    for name in properties:
+        if not name.startswith("_"):
+            names[name] = name
+            continue
+        candidate = name.lstrip("_") or "field"
+        while candidate in taken:
+            candidate += "_"
+        taken.add(candidate)
+        names[name] = candidate
+    return names
+
+
 def _json_schema_to_pydantic_field(
     name: str,
     json_schema: dict[str, Any],
@@ -1007,15 +1140,18 @@ def _json_schema_to_pydantic_field(
     *,
     enrich_descriptions: bool = False,
     in_progress: dict[int, Any] | None = None,
+    alias: str | None = None,
 ) -> Any:
     """Convert a JSON schema property to a Pydantic field definition.
 
     Args:
-        name: The field name.
+        name: The property name in the JSON schema.
         json_schema: The JSON schema for this field.
         required: List of required field names.
         root_schema: The root schema for resolving $ref.
         enrich_descriptions: When True, embed constraints in the description.
+        alias: The property name to keep as the field's alias, when the field
+            itself is named differently (see ``_python_field_names``).
 
     Returns:
         A tuple of (type, Field) for use with create_model.
@@ -1109,6 +1245,9 @@ def _json_schema_to_pydantic_field(
 
     if schema_extra:
         field_params["json_schema_extra"] = schema_extra
+
+    if alias is not None:
+        field_params["alias"] = alias
 
     return type_, Field(default, **field_params)
 

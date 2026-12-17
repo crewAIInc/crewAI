@@ -761,7 +761,8 @@ memory = Memory(
 
 ## Storage Backend
 
-- **Default**: LanceDB, stored under `./.crewai/memory` (or `$CREWAI_STORAGE_DIR/memory` if the env var is set, or the path you pass as `storage="path/to/dir"`).
+- **Default**: LanceDB, stored under `$CREWAI_STORAGE_DIR/memory` if the env var is set, otherwise under `memory` in the platform user data directory (or the path you pass as `storage="path/to/dir"`).
+- **String specs**: A string passed as `storage` is first offered to a registered storage factory. If none handles it, `"qdrant-edge"` selects `QdrantEdgeStorage`, `"lancedb"` selects the default LanceDB storage, and any other string is used as the LanceDB path.
 - **Custom backend**: Implement the `StorageBackend` protocol (see `crewai.memory.storage.backend`) and pass an instance to `Memory(storage=your_backend)`. For production deployments, you can use `MongoDBStorageBackend` from the `crewai-mongodb-memory` package. To learn more, see the [MongoDB implementation tutorial](https://www.mongodb.com/docs/atlas/ai-integrations/crewai/agent-memory/).
 
 
@@ -827,7 +828,7 @@ class MemoryMonitor(BaseEventListener):
 ## Troubleshooting
 
 **Memory not persisting?**
-- Ensure the storage path is writable (default `./.crewai/memory`). Pass `storage="./your_path"` to use a different directory, or set the `CREWAI_STORAGE_DIR` environment variable.
+- Ensure the storage path is writable (default `$CREWAI_STORAGE_DIR/memory` if set, otherwise `memory` in the platform user data directory). Pass `storage="./your_path"` to use a different directory, or set the `CREWAI_STORAGE_DIR` environment variable.
 - When using a crew, confirm `memory=True` or `memory=Memory(...)` is set.
 
 **Slow recall?**
@@ -880,6 +881,6 @@ All configuration is passed as keyword arguments to `Memory(...)`. Every paramet
 | `batch_dedup_threshold` | `0.98` | Cosine similarity for dropping near-duplicates within a `remember_many()` batch. |
 | `confidence_threshold_high` | `0.8` | Recall confidence above which results are returned directly. |
 | `confidence_threshold_low` | `0.5` | Recall confidence below which deeper exploration is triggered. |
-| `complex_query_threshold` | `0.7` | For complex queries, explore deeper below this confidence. |
+| `complex_query_threshold` | `0.7` | For complex queries, explore deeper below this confidence. Applies only when LLM analysis ran; queries that skip it are treated as simple. |
 | `exploration_budget` | `1` | Number of LLM-driven exploration rounds during deep recall. |
 | `query_analysis_threshold` | `200` | Queries shorter than this (in characters) skip LLM analysis during deep recall. |
