@@ -1,3 +1,4 @@
+import os
 from typing import Any
 from xml.etree.ElementTree import ParseError, fromstring, parse
 
@@ -41,8 +42,13 @@ class XMLLoader(BaseLoader):
         try:
             if content.lstrip("\ufeff").strip().startswith("<"):
                 root = fromstring(content)  # noqa: S314
-            else:
+            elif os.path.isfile(source_ref):
                 root = parse(source_ref).getroot()  # noqa: S314
+            else:
+                # Inline/URL content that is not XML: source_ref is a
+                # content hash or URL, not a file, so parse() would raise
+                # FileNotFoundError instead of landing in parse_error below.
+                raise ParseError("content does not start with '<'")
 
             text_parts = []
             for text_content in root.itertext():
