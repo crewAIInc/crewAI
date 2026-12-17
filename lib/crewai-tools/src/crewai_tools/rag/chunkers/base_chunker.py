@@ -121,8 +121,13 @@ class RecursiveCharacterTextSplitter:
                 if doc:
                     docs.append(doc)
 
-                # Handle overlap by keeping some of the previous content
-                while total > self._chunk_overlap and len(current_doc) > 1:
+                # Handle overlap by keeping some of the previous content,
+                # but never so much that the incoming split pushes the
+                # merged chunk past chunk_size.
+                while current_doc and (
+                    total > self._chunk_overlap
+                    or total + split_len > self._chunk_size
+                ):
                     removed = current_doc.pop(0)
                     total -= len(removed)
                     if separator != "":
