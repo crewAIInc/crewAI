@@ -44,7 +44,7 @@ class CSVLoader(BaseLoader):
                 text_parts.append("-" * 50)
 
                 for row_num, row in enumerate(csv_reader, 1):
-                    row_parts = []
+                    row_parts: list[str] = []
                     for key, value in row.items():
                         if key is None:
                             # DictReader parks fields beyond the header row
