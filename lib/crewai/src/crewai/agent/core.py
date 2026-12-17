@@ -2190,14 +2190,10 @@ class Agent(BaseAgent):
         if guardrail_result.result is not None:
             if isinstance(guardrail_result.result, str):
                 output.raw = guardrail_result.result
+            elif isinstance(guardrail_result.result, LiteAgentOutput):
+                output = guardrail_result.result
             elif isinstance(guardrail_result.result, BaseModel):
-                if guardrail_result.result is output:
-                    # (True, output): the guardrail approves the output it was
-                    # given and passes it through unchanged; keep response_format
-                    # result as-is rather than overwriting output.pydantic.
-                    pass
-                else:
-                    output.pydantic = guardrail_result.result
+                output.pydantic = guardrail_result.result
 
         return output
 

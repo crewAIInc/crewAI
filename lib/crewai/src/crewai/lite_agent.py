@@ -783,13 +783,10 @@ class LiteAgent(FlowTrackable, BaseModel):
             if guardrail_result.result is not None:
                 if isinstance(guardrail_result.result, str):
                     output.raw = guardrail_result.result
+                elif isinstance(guardrail_result.result, LiteAgentOutput):
+                    output = guardrail_result.result
                 elif isinstance(guardrail_result.result, BaseModel):
-                    if guardrail_result.result is output:
-                        # (True, output): pass-through leaves the output (and its
-                        # response_format result) unchanged.
-                        pass
-                    else:
-                        output.pydantic = guardrail_result.result
+                    output.pydantic = guardrail_result.result
 
             if isinstance(self.llm, BaseLLM):
                 usage_metrics = self.llm.get_token_usage_summary()
