@@ -1090,8 +1090,14 @@ class OpenAICompletion(BaseLLM):
         instructions: str | None = self.instructions
         input_messages: list[dict[str, Any] | LLMMessage] = []
 
+        # System messages are normally extracted into `instructions`. When
+        # they are the only messages, keep them in `input` instead: falling
+        # back to the original list after extraction would send each system
+        # message twice, and an empty `input` is not a valid request.
+        has_non_system = any(m.get("role") != "system" for m in messages)
+
         for message in messages:
-            if message.get("role") == "system":
+            if message.get("role") == "system" and has_non_system:
                 content = message.get("content", "")
                 content_str = content if isinstance(content, str) else str(content)
                 if instructions:
@@ -1105,7 +1111,7 @@ class OpenAICompletion(BaseLLM):
         final_input: list[dict[str, Any] | LLMMessage] = []
         if self.auto_chain_reasoning and self._last_reasoning_items:
             final_input.extend(self._last_reasoning_items)
-        final_input.extend(input_messages if input_messages else messages)
+        final_input.extend(input_messages)
 
         params: dict[str, Any] = {
             "model": self.model,
