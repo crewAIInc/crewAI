@@ -395,12 +395,19 @@ import os, time
 import httpx, jwt
 from crewai.tools import current_state
 
+def caller():
+    try:
+        state = current_state()
+    except RuntimeError:  # outside a turn: the tool listing when the agent loads
+        return "tool-discovery", []  # no groups, so it can list tools but read nothing
+    if not state.user_id:
+        raise PermissionError("No user in this turn's state; refusing to sign an MCP request")
+    return state.user_id, list(state.groups)
+
 class Signer(httpx.Auth):
     def auth_flow(self, request):
-        user = current_state()
-        if not user.user_id:
-            raise PermissionError("No user in this conversation's state")
-        claims = {"sub": user.user_id, "groups": user.groups, "exp": int(time.time()) + 60}
+        user_id, groups = caller()
+        claims = {"sub": user_id, "groups": groups, "exp": int(time.time()) + 60}
         token = jwt.encode(claims, os.environ["SYSTEMS_MCP_SECRET"], algorithm="HS256")
         request.headers["Authorization"] = f"Bearer {token}"
         yield request
@@ -417,6 +424,7 @@ Pass it as `MCPServerHTTP(url="https://systems.example/mcp", auth=systems)`. In 
 - State is not a place for secrets: it is saved, traced and sent back to callers. The signing secret stays in an environment variable; the state carries only who the user is.
 - The fields the signer reads, such as who the user is and their groups, must be hidden or read-only fields that your server sets: `Agent(..., agent_hidden_state=["user_id", "groups"])`. Otherwise a user can talk the agent into rewriting them, and the server receives a token for another user or with extra groups.
 - Refuse when the user is missing, as the example does, instead of signing for a default user: a turn with no user in its state then fails rather than reaching the server with someone else's access.
+- Never fall back to a default user inside a turn. Outside a turn, when the agent loads and lists tools, `current_state()` raises `RuntimeError`: sign with an identity that has no access, such as `groups: []`, and have the server treat `groups: []` as no access.
 - A server with `auth` never uses the tool-list cache, even with `cache_tools_list=True`. That cache is keyed by the server's URL alone, so it would serve one user's tool list to the next.
 - `auth` is left out when the configuration or its Agent is serialized, so it is never written to a dump or checkpoint. It is available on `MCPServerHTTP` only, not on SSE or stdio servers.
 
