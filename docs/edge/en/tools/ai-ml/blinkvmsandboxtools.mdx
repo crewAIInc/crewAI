@@ -1,0 +1,168 @@
+---
+title: BlinkVM Sandbox Tools
+description: The `BlinkVMExecTool`, `BlinkVMPythonTool`, and `BlinkVMFileTool` give CrewAI agents shell, Python, and filesystem access inside BlinkVM sandboxes, each its own Linux microVM.
+icon: server
+mode: "wide"
+---
+
+# BlinkVM Sandbox Tools
+
+## Description
+
+The BlinkVM sandbox tools let CrewAI agents run code in [BlinkVM](https://blinkvm.dev) sandboxes. Each sandbox is its own Linux microVM. Three tools share a common base class and connection model:
+
+- `BlinkVMExecTool` — execute shell commands.
+- `BlinkVMPythonTool` — execute code in a persistent Jupyter-style kernel on the `code-interpreter-v1` template (Python by default; JavaScript, TypeScript, R, Java and Bash through `language`). Returns stdout, stderr, and rich results such as charts, HTML, SVG, and PNG.
+- `BlinkVMFileTool` — perform filesystem operations (read, write, append, list, delete, mkdir, info, exists), including binary content via base64.
+
+## Installation
+
+Install the `blinkvm` extra for `crewai-tools` and set your BlinkVM API key:
+
+```shell
+uv add "crewai-tools[blinkvm]"
+```
+
+```shell
+export BLINK_SANDBOX_API_KEY="odr_..."
+```
+
+## Tools
+
+### `BlinkVMExecTool`
+
+Runs shell commands inside the sandbox via `sandbox.commands.run`. A non-zero exit code is returned in `exit_code`, not raised.
+
+**Arguments**
+
+- `command: str` — Required. The shell command to execute.
+- `cwd: str | None` — Optional. Working directory for the command.
+- `envs: dict[str, str] | None` — Optional. Per-call environment variables.
+- `timeout: float | None` — Optional. Timeout in seconds.
+
+**Returns**
+
+```json
+{
+  "exit_code": 0,
+  "stdout": "...",
+  "stderr": "...",
+  "error": null
+}
+```
+
+### `BlinkVMPythonTool`
+
+Runs code in the sandbox's kernel via `sandbox.run_code`. With `persistent=True`, variables and imports carry over between calls.
+
+**Arguments**
+
+- `code: str` — Required. The code to execute.
+- `language: str | None` — Optional. Language identifier (defaults to Python).
+- `envs: dict[str, str] | None` — Optional. Per-call environment variables.
+- `timeout: float | None` — Optional. Timeout in seconds.
+
+**Returns**
+
+```json
+{
+  "text": "...",
+  "stdout": [],
+  "stderr": [],
+  "error": null,
+  "results": [],
+  "execution_count": 1
+}
+```
+
+### `BlinkVMFileTool`
+
+Performs filesystem operations inside the sandbox. Auto-creates parent directories on write and handles binary content via base64.
+
+**Arguments**
+
+- `action: "read" | "write" | "append" | "list" | "delete" | "mkdir" | "info" | "exists"` — Required.
+- `path: str` — Required. Target path inside the sandbox.
+- `content: str | None` — Optional. Content for `write` / `append`. Base64-encoded when `binary=True`.
+- `binary: bool` — Optional. Treat `content` as binary (base64). Default `False`.
+- `depth: int` — Optional. Recursion depth for `list`.
+
+## Shared parameters (`BlinkVMBaseTool`)
+
+All three tools accept the same connection / lifecycle parameters:
+
+- `api_key: SecretStr | None` — Falls back to the `BLINK_SANDBOX_API_KEY` environment variable.
+- `api_url: str | None` — Falls back to the `BLINK_SANDBOX_URL` environment variable.
+- `template: str | None` — Sandbox template. `BlinkVMPythonTool` defaults to `code-interpreter-v1`; the other tools default to the base template.
+- `persistent: bool` — Default `False`. See [Sandbox modes](#sandbox-modes).
+- `sandbox_id: str | None` — Attach to an existing sandbox.
+- `sandbox_timeout: int` — Seconds before BlinkVM deletes the sandbox. Default `300`.
+- `envs: dict[str, str] | None` — Environment variables injected at sandbox creation.
+- `metadata: dict[str, str] | None` — Metadata attached at sandbox creation.
+
+## Sandbox modes
+
+| Mode | How to activate | Sandbox lifetime |
+| --- | --- | --- |
+| Ephemeral (default) | `persistent=False` | A new sandbox is created and killed for every `_run` call. |
+| Persistent | `persistent=True` | A sandbox is lazily created on the first call and killed at process exit via `atexit`, or by `tool.close()`. |
+| Attach | `sandbox_id="..."` | The tool attaches to an existing sandbox and never kills it. |
+
+## Examples
+
+### One-shot Python (ephemeral)
+
+```python Code
+from crewai_tools import BlinkVMPythonTool
+
+tool = BlinkVMPythonTool()
+result = tool.run(code="sum(range(10))")
+```
+
+### Shell and files on the same sandbox
+
+```python Code
+from crewai_tools import BlinkVMExecTool, BlinkVMFileTool
+
+exec_tool = BlinkVMExecTool(persistent=True)
+exec_tool.run(command="mkdir -p /home/user/app")
+
+file_tool = BlinkVMFileTool(sandbox_id=exec_tool._persistent_sandbox.sandbox_id)
+file_tool.run(action="write", path="/home/user/app/main.py", content="print('hi')")
+exec_tool.run(command="python3 /home/user/app/main.py")
+```
+
+### Full agent example
+
+```python Code
+from crewai import Agent, Crew, Process, Task
+from crewai_tools import BlinkVMPythonTool
+
+python_tool = BlinkVMPythonTool(persistent=True)
+
+analyst = Agent(
+    role="Data Analyst",
+    goal="Run Python in a sandbox to answer analytical questions",
+    backstory="An analyst who delegates computation to an isolated BlinkVM sandbox.",
+    tools=[python_tool],
+    verbose=True,
+)
+
+task = Task(
+    description="Compute the mean of [1, 2, 3, 4, 5] and return the result.",
+    expected_output="The numerical mean.",
+    agent=analyst,
+)
+
+crew = Crew(agents=[analyst], tasks=[task], process=Process.sequential)
+result = crew.kickoff()
+```
+
+## Security considerations
+
+These tools give agents arbitrary shell, Python, and filesystem access inside the sandbox. The sandbox isolates execution from your host, but you should still treat tool output as untrusted and design with prompt-injection in mind:
+
+- Ephemeral mode is the primary blast-radius control — every `_run` call gets a fresh sandbox. Prefer it unless persistent state is required.
+- Persistent and attached sandboxes accumulate state across calls. Anything seeded into them (credentials, tokens, files) is reachable by every subsequent tool invocation.
+- Avoid injecting secrets into long-lived sandboxes that an agent can read or exfiltrate. Use short-lived credentials and the smallest scope necessary.
+- Set `sandbox_timeout` to the smallest value that fits your workload.
