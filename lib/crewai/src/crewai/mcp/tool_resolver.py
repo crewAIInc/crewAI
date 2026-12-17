@@ -330,6 +330,7 @@ class MCPToolResolver:
             transport = SSETransport(
                 url=mcp_config.url,
                 headers=mcp_config.headers,
+                auth=mcp_config.auth,
             )
             server_name = MCPToolResolver._extract_server_name(mcp_config.url)
         else:
