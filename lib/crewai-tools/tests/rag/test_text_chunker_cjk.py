@@ -1,5 +1,7 @@
 import pytest
 
+from crewai_tools.rag.chunkers.base_chunker import BaseChunker
+from crewai_tools.rag.chunkers.default_chunker import DefaultChunker
 from crewai_tools.rag.chunkers.structured_chunker import XmlChunker
 from crewai_tools.rag.chunkers.text_chunker import DocxChunker, MdxChunker, TextChunker
 from crewai_tools.rag.chunkers.web_chunker import WebsiteChunker
@@ -11,7 +13,15 @@ SENTENCE_END = "。！？"
 
 @pytest.mark.parametrize(
     "chunker_class",
-    [TextChunker, DocxChunker, MdxChunker, WebsiteChunker, XmlChunker],
+    [
+        BaseChunker,
+        DefaultChunker,
+        TextChunker,
+        DocxChunker,
+        MdxChunker,
+        WebsiteChunker,
+        XmlChunker,
+    ],
 )
 @pytest.mark.parametrize("text", [JAPANESE * 3, CHINESE * 4], ids=["japanese", "chinese"])
 def test_unspaced_cjk_text_is_split_at_sentence_ends(chunker_class, text):
@@ -26,7 +36,10 @@ def test_unspaced_cjk_text_is_split_at_sentence_ends(chunker_class, text):
         assert following in SENTENCE_END, f"chunk ends mid-sentence: {chunk!r}"
 
 
-@pytest.mark.parametrize("chunker_class", [WebsiteChunker, XmlChunker])
+@pytest.mark.parametrize(
+    "chunker_class",
+    [BaseChunker, DefaultChunker, WebsiteChunker, XmlChunker],
+)
 @pytest.mark.parametrize("separator", ["；", "，", "、"])
 def test_unspaced_cjk_long_sentence_splits_at_clause_punctuation(
     chunker_class, separator
