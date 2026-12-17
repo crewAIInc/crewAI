@@ -170,7 +170,16 @@ with stream:
 reply = stream.result
 ```
 
-`stream_turn()` 중에는 내장 대화 응답 경로가 해당 턴에 대해 LLM 토큰 스트리밍을 활성화하고 이후 LLM의 이전 `stream` 설정을 복원합니다. 자체 agent 또는 LLM 인스턴스를 만드는 사용자 지정 route handler는 토큰 단위 출력이 필요하다면 해당 LLM을 streaming으로 구성해야 합니다.
+`stream_turn()` 중에는 route가 수행하는 모든 모델 호출이 해당 턴에 대해 스트리밍됩니다. 사용자 지정 `@listen` route와 그 route가 만드는 agent 또는 LLM 인스턴스도 포함됩니다. 해당 LLM에서 스트리밍을 켤 필요가 없으며, 이후에도 LLM 자체의 `stream` 설정은 변경되지 않습니다. router의 분류 호출과 컨텍스트 요약 호출은 스트리밍되지 않습니다.
+
+응답 텍스트만 표시하려면 응답에 속하지 않는 프레임을 건너뛰세요:
+
+| 프레임 | 식별 방법 |
+|-------|---------------------|
+| Thinking 청크 | `frame.type == "llm_thinking_chunk"` |
+| Tool 호출 청크 | `frame.data.get("tool_call")`이 설정되어 있거나 `frame.data.get("call_type") == "tool_call"` |
+
+agent를 호출하는 route는 응답 텍스트와 함께 tool 호출 청크를 만들 수 있으므로, 응답을 렌더링할 때 이 값으로 필터링하세요.
 
 ## 정리
 

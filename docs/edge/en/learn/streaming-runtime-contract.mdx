@@ -170,7 +170,16 @@ with stream:
 reply = stream.result
 ```
 
-During `stream_turn()`, the built-in conversational answer path enables LLM token streaming for that turn and restores the LLM's previous `stream` setting afterward. Custom route handlers that create their own agents or LLM instances should configure those LLMs for streaming if they need token-level output.
+During `stream_turn()`, every model call a route makes streams for that turn, including custom `@listen` routes and the agents or LLM instances they create. You do not need to enable streaming on those LLMs. The LLM's own `stream` setting is left unchanged afterward. The router's classification call and context-summary calls never stream.
+
+To show only reply text, skip the frames that are not part of it:
+
+| Frame | How to recognize it |
+|-------|---------------------|
+| Thinking chunk | `frame.type == "llm_thinking_chunk"` |
+| Tool-call chunk | `frame.data.get("tool_call")` is set, or `frame.data.get("call_type") == "tool_call"` |
+
+A route that calls an agent can produce tool-call chunks alongside reply text, so filter on these when you render the reply.
 
 ## Cleanup
 

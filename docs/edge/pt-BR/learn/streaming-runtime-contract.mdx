@@ -170,7 +170,16 @@ with stream:
 reply = stream.result
 ```
 
-Durante `stream_turn()`, o caminho de resposta conversacional integrado ativa o streaming de tokens de LLM para esse turno e restaura a configuração anterior de `stream` do LLM depois. Handlers de rota personalizados que criam seus próprios agentes ou instâncias de LLM devem configurar esses LLMs para streaming se precisarem de saída em nível de token.
+Durante `stream_turn()`, toda chamada de modelo que uma rota faz é transmitida naquele turno, incluindo rotas `@listen` personalizadas e os agentes ou instâncias de LLM que elas criam. Você não precisa ativar o streaming nesses LLMs, e a configuração `stream` do próprio LLM permanece inalterada depois. A chamada de classificação do router e as chamadas de resumo de contexto nunca são transmitidas.
+
+Para exibir apenas o texto da resposta, ignore os frames que não fazem parte dela:
+
+| Frame | Como reconhecer |
+|-------|---------------------|
+| Chunk de raciocínio | `frame.type == "llm_thinking_chunk"` |
+| Chunk de chamada de ferramenta | `frame.data.get("tool_call")` está definido, ou `frame.data.get("call_type") == "tool_call"` |
+
+Uma rota que chama um agente pode produzir chunks de chamada de ferramenta junto com o texto da resposta, então filtre por esses campos ao renderizar a resposta.
 
 ## Limpeza
 

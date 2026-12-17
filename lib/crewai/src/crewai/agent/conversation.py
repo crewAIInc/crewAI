@@ -477,14 +477,13 @@ def agent_flow(
                 told = cast("list[LLMMessage]", list(self.state.answered_tool_calls))
                 run = _ApprovalRun(agent, requested, told, answered)
                 _approval_run.set(run)
-            with self._conversation_streaming_enabled(agent.llm):
-                result = await agent.kickoff_async(
-                    messages=messages,
-                    input_files=cast(
-                        "dict[str, Any] | None",
-                        baggage.get_baggage("flow_input_files") or None,
-                    ),
-                )
+            result = await agent.kickoff_async(
+                messages=messages,
+                input_files=cast(
+                    "dict[str, Any] | None",
+                    baggage.get_baggage("flow_input_files") or None,
+                ),
+            )
             if run is not None:
                 if requested:
                     run.told.extend(_calls_before_the_pause(messages, result.messages))
