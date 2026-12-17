@@ -163,10 +163,7 @@ class DataTypes:
                     return DataType.YOUTUBE_VIDEO
                 if segments and (
                     (segments[0].startswith("@") and len(segments[0]) > 1)
-                    or (
-                        len(segments) >= 2
-                        and segments[0] in ("channel", "c", "user")
-                    )
+                    or (len(segments) >= 2 and segments[0] in ("channel", "c", "user"))
                 ):
                     return DataType.YOUTUBE_CHANNEL
 
