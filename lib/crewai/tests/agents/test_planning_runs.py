@@ -407,10 +407,8 @@ def test_a_step_counts_against_the_budget_before_it_runs(
             reasoning_effort="low", max_steps=1, max_replans=1
         )
     )
-    try:
+    with pytest.raises(RuntimeError, match="the step broke"):
         agent.kickoff("Do it.")
-    except RuntimeError:
-        pass
 
     assert reserved
     assert reserved == list(range(1, len(reserved) + 1))
