@@ -8,9 +8,8 @@ from pathlib import Path
 import sqlite3
 
 from click.testing import CliRunner
-import pytest
-
 from crewai_cli.cli import crewai
+import pytest
 
 
 FLOW_UUID = "11111111-1111-4111-8111-111111111111"
@@ -157,12 +156,19 @@ def test_file_that_is_not_sqlite_is_rejected(tmp_path: Path) -> None:
     assert f"Not a SQLite database: {path}" in output
 
 
-@pytest.mark.parametrize("record_id", ["0", "first"])
+@pytest.mark.parametrize("record_id", ["0", "first", str(2**63)])
 def test_invalid_record_id_is_a_usage_error(store: Path, record_id: str) -> None:
     exit_code, output = _invoke(FLOW_UUID, record_id, "3", "--db", str(store))
 
     assert exit_code == 2
     assert "BEFORE_ID" in output
+
+
+def test_oversized_after_id_is_a_usage_error(store: Path) -> None:
+    exit_code, output = _invoke(FLOW_UUID, "1", str(2**63), "--db", str(store))
+
+    assert exit_code == 2
+    assert "AFTER_ID" in output
 
 
 def test_db_defaults_to_the_sqlite_flow_persistence_store(
