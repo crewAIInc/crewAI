@@ -994,6 +994,25 @@ def test_openai_responses_api_prepare_params():
     assert params["input"] == [{"role": "user", "content": "Hello!"}]
 
 
+def test_openai_responses_api_system_only_messages_not_duplicated():
+    """System-only messages must appear exactly once in the request.
+
+    Regression test: extraction into `instructions` followed by a fallback
+    to the original message list sent each system message in both fields.
+    """
+    llm = OpenAICompletion(model="gpt-5", api="responses")
+
+    messages = [
+        {"role": "system", "content": "Use metric units."},
+        {"role": "system", "content": "Use plain language."},
+    ]
+
+    params = llm._prepare_responses_params(messages)
+
+    assert params["input"] == messages
+    assert "instructions" not in params
+
+
 def test_openai_responses_api_tool_format():
     """Test that tools are converted to Responses API format (internally-tagged)."""
     llm = OpenAICompletion(model="gpt-5", api="responses")
