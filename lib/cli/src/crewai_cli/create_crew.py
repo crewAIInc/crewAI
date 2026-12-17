@@ -3,8 +3,8 @@ import shutil
 import sys
 
 import click
+from crewai_core.project import parse_toml
 from crewai_core.telemetry import Telemetry
-import tomli
 
 from crewai_cli.constants import ENV_VARS, MODELS, PROVIDER_EXTRAS
 from crewai_cli.git import initialize_if_git_available
@@ -41,7 +41,7 @@ def get_reserved_script_names() -> set[str]:
     template_content = template_content.replace("{{name}}", "placeholder")
     template_content = template_content.replace("{{crew_name}}", "Placeholder")
 
-    template_data = tomli.loads(template_content)
+    template_data = parse_toml(template_content)
     script_names = set(template_data.get("project", {}).get("scripts", {}).keys())
     script_names.discard("_placeholder_")
     return script_names

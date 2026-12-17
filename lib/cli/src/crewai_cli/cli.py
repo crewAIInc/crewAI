@@ -10,7 +10,11 @@ import time
 from typing import TYPE_CHECKING, Any
 
 import click
-from crewai_core.constants import DEFAULT_HISTORY_LIMIT, MAX_HISTORY_LIMIT
+from crewai_core.constants import (
+    DEFAULT_HISTORY_LIMIT,
+    MAX_HISTORY_LIMIT,
+    PICKLE_UNSUPPORTED_MESSAGE,
+)
 
 # Imported first so AMP requests pin the machine's proxy and CA settings before
 # any command loads a project's .env (see crewai_core.plus_api).
@@ -134,6 +138,14 @@ def _get_cli_version() -> str:
         return "unknown"
 
 
+def _reject_pickle_file(
+    ctx: click.Context, param: click.Parameter, value: str | None
+) -> str | None:
+    if value is not None and value.endswith(".pkl"):
+        raise click.BadParameter(PICKLE_UNSUPPORTED_MESSAGE.format(file_name=value))
+    return value
+
+
 @click.group()
 @click.version_option(_get_cli_version())
 def crewai() -> None:
@@ -207,7 +219,7 @@ def uv(uv_args: tuple[str, ...]) -> None:
     type=click.Choice(["python", "json", "yaml"]),
     default=None,
     show_default="json",
-    help="Experimental agent projects only: definition format.",
+    help="Agent projects only: definition format.",
 )
 @click.option(
     "--declarative",
@@ -243,7 +255,7 @@ def create(
 ) -> None:
     """Create a new crew, flow, agent, tool, skill, or template.
 
-    Standalone agent support is experimental. Agents use JSON by default.
+    Standalone agents use JSON by default.
     """
     if deprecated_skip_provider:
         warn_deprecated(kind="flag", old="--skip_provider", new="--skip-provider")
@@ -264,7 +276,7 @@ def create(
                 "flow",
                 "A deterministic workflow with full control over agents and crews",
             ),
-            ("agent", "An experimental standalone agent with tools"),
+            ("agent", "A standalone agent with tools"),
             ("tool", "A custom tool for the CrewAI Tool Repository"),
             ("skill", "An agent skill with instructions and optional assets"),
             ("template", "A remote project template from the CrewAI gallery"),
@@ -411,7 +423,7 @@ def version(tools: bool) -> None:
     "-f",
     "--filename",
     type=str,
-    default="trained_agents_data.pkl",
+    default="trained_agents_data.json",
     help="Path to a custom file for training",
 )
 def train(
@@ -454,10 +466,11 @@ def train(
     "trained_agents_file",
     type=str,
     default=None,
+    callback=_reject_pickle_file,
     help=(
-        "Path to a trained-agents pickle (produced by `crewai train -f`). "
+        "Path to trained-agents JSON data (produced by `crewai train -f`). "
         "When set, agents load suggestions from this file instead of the "
-        "default trained_agents_data.pkl. Equivalent to setting "
+        "default trained_agents_data.json. Equivalent to setting "
         "CREWAI_TRAINED_AGENTS_FILE."
     ),
 )
@@ -470,7 +483,7 @@ def replay(
 
     Args:
         task_id: The ID of the task to replay from.
-        trained_agents_file: Optional trained-agents pickle path.
+        trained_agents_file: Optional trained-agents JSON path.
     """
     # Backfills a project_id for projects that have [tool.crewai] but no id yet.
     # Safe in every command the user explicitly invoked: get_or_create_project_id
@@ -682,10 +695,11 @@ def memory(
     "trained_agents_file",
     type=str,
     default=None,
+    callback=_reject_pickle_file,
     help=(
-        "Crew-only: path to a trained-agents pickle (produced by `crewai train -f`). "
+        "Crew-only: path to trained-agents JSON data (produced by `crewai train -f`). "
         "When set, agents load suggestions from this file instead of the "
-        "default trained_agents_data.pkl. Equivalent to setting "
+        "default trained_agents_data.json. Equivalent to setting "
         "CREWAI_TRAINED_AGENTS_FILE."
     ),
 )
@@ -736,10 +750,11 @@ def install(context: click.Context) -> None:
     "trained_agents_file",
     type=str,
     default=None,
+    callback=_reject_pickle_file,
     help=(
-        "Path to a trained-agents pickle (produced by `crewai train -f`). "
+        "Path to trained-agents JSON data (produced by `crewai train -f`). "
         "When set, agents load suggestions from this file instead of the "
-        "default trained_agents_data.pkl. Equivalent to setting "
+        "default trained_agents_data.json. Equivalent to setting "
         "CREWAI_TRAINED_AGENTS_FILE."
     ),
 )
@@ -1333,6 +1348,35 @@ def flow_states(
     states, not checkpoints; use `crewai checkpoint` for those.
     """
     show_flow_states(db_path, flow_uuid, limit=limit, offset=offset, as_json=as_json)
+
+
+@flow.command(name="diff")
+@click.argument("flow_uuid")
+@click.argument("before_id", type=click.IntRange(min=1))
+@click.argument("after_id", type=click.IntRange(min=1))
+@click.option(
+    "--db",
+    "db_path",
+    type=click.Path(dir_okay=False),
+    default=None,
+    help="SQLite flow_states database. Defaults to the store "
+    "SQLiteFlowPersistence() uses for this folder.",
+)
+@click.option("--json", "as_json", is_flag=True, help="Print the diff as JSON.")
+def flow_diff(
+    flow_uuid: str,
+    before_id: int,
+    after_id: int,
+    db_path: str | None,
+    as_json: bool,
+) -> None:
+    """Compare two persisted Flow states of one flow by their record ids.
+
+    Read-only. `crewai flow states` lists the record ids of a flow.
+    """
+    from crewai_cli.flow_state_cli import diff_flow_states
+
+    diff_flow_states(db_path, flow_uuid, before_id, after_id, as_json=as_json)
 
 
 @crewai.group()

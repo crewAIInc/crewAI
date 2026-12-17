@@ -1,4 +1,4 @@
-"""Read-only listing and inspection of persisted Flow states.
+"""Read-only listing, inspection and comparison of persisted Flow states.
 
 Reads the ``flow_states`` table that ``SQLiteFlowPersistence`` writes: one row
 per completed flow method. These rows are not the full-object checkpoints that
@@ -21,6 +21,7 @@ from typing import Any
 
 import click
 from crewai_core.constants import DEFAULT_HISTORY_LIMIT
+from crewai_core.flow_state_diff import compare_flow_states
 from crewai_core.paths import db_storage_dir
 
 from crewai_cli.checkpoint_cli import _is_sqlite
@@ -109,6 +110,29 @@ def _existing_store(db_path: str | None) -> str:
     return db_path
 
 
+def _query(db_path: str, sql: str, params: tuple[Any, ...]) -> list[tuple[Any, ...]]:
+    """Run one query against the store over a read-only connection.
+
+    Args:
+        db_path: An existing SQLite store, as :func:`_existing_store` returns.
+        sql: The query to run.
+        params: Values bound to the query's placeholders.
+
+    Returns:
+        Every row the query returns.
+
+    Raises:
+        click.ClickException: If SQLite cannot open the store or run the query.
+    """
+    try:
+        with closing(sqlite3.connect(_read_only_uri(db_path), uri=True)) as conn:
+            return conn.execute(sql, params).fetchall()
+    except sqlite3.Error as exc:
+        raise click.ClickException(
+            f"Unsupported flow state database {db_path}: {exc}"
+        ) from exc
+
+
 def load_flow_state(
     db_path: str | None, flow_uuid: str, record_id: int
 ) -> dict[str, Any] | None:
@@ -132,18 +156,11 @@ def load_flow_state(
     """
     db_path = _existing_store(db_path)
 
-    try:
-        with closing(sqlite3.connect(_read_only_uri(db_path), uri=True)) as conn:
-            row = conn.execute(_SELECT_STATE, (record_id, flow_uuid)).fetchone()
-    except sqlite3.Error as exc:
-        raise click.ClickException(
-            f"Unsupported flow state database {db_path}: {exc}"
-        ) from exc
-
-    if row is None:
+    rows = _query(db_path, _SELECT_STATE, (record_id, flow_uuid))
+    if not rows:
         return None
 
-    row_id, row_uuid, method_name, timestamp, state_json = row
+    row_id, row_uuid, method_name, timestamp, state_json = rows[0]
     try:
         state = json.loads(state_json)
     except (TypeError, ValueError) as exc:
@@ -189,6 +206,56 @@ def inspect_flow_state(
     click.echo(json.dumps(record["state"], indent=2))
 
 
+def diff_flow_states(
+    db_path: str | None,
+    flow_uuid: str,
+    before_id: int,
+    after_id: int,
+    *,
+    as_json: bool = False,
+) -> None:
+    """Print what changed between two persisted states of one flow.
+
+    Both states are read with :func:`load_flow_state`, so a record saved by
+    another flow is reported as missing.
+    """
+    records: list[dict[str, Any]] = []
+    for record_id in (before_id, after_id):
+        record = load_flow_state(db_path, flow_uuid, record_id)
+        if record is None:
+            raise click.ClickException(
+                f"No state with record id {record_id} for flow {flow_uuid} in "
+                f"{db_path or default_db_path()}"
+            )
+        records.append(record)
+    before, after = records
+    diff = compare_flow_states(before["state"], after["state"])
+
+    if as_json:
+        summary_keys = ("record_id", "method_name", "timestamp")
+        payload = {
+            "storage": STORAGE_KIND,
+            "db": before["db"],
+            "flow_uuid": flow_uuid,
+            "before": {key: before[key] for key in summary_keys},
+            "after": {key: after[key] for key in summary_keys},
+            **diff.to_dict(),
+        }
+        click.echo(json.dumps(payload, indent=2))
+        return
+
+    click.echo("Storage:   flow state history (flow_states), not a checkpoint")
+    click.echo(f"Source:    {before['db']}")
+    click.echo(f"Flow UUID: {flow_uuid}")
+    for label, record in (("Before:", before), ("After:", after)):
+        click.echo(
+            f"{label:<11}record {record['record_id']}  "
+            f"{record['method_name']}  {record['timestamp']}"
+        )
+    click.echo()
+    click.echo(diff.render_text())
+
+
 def list_flow_states(
     db_path: str | None,
     flow_uuid: str,
@@ -222,13 +289,7 @@ def list_flow_states(
     """
     db_path = _existing_store(db_path)
 
-    try:
-        with closing(sqlite3.connect(_read_only_uri(db_path), uri=True)) as conn:
-            rows = conn.execute(_SELECT_HISTORY, (flow_uuid, limit, offset)).fetchall()
-    except sqlite3.Error as exc:
-        raise click.ClickException(
-            f"Unsupported flow state database {db_path}: {exc}"
-        ) from exc
+    rows = _query(db_path, _SELECT_HISTORY, (flow_uuid, limit, offset))
 
     return {
         "storage": STORAGE_KIND,

@@ -14535,7 +14535,7 @@
             "type": "string"
           }
         },
-        "description": "Answer one Choice or Score question with TypeSafe's Jev model.\n\n``choices`` asks a Choice question, which picks one unordered label.\n``levels`` asks a Score question, which rates the state on ordered levels.\n\nCredentials and endpoint come from the SDK's own configuration\n(``TYPESAFE_API_KEY``, ``TYPESAFE_BASE_URL``), or from ``client``.",
+        "description": "Answer one Choice or Score question with TypeSafe's Jev model.\n\n``choices`` asks a Choice question, which picks one unordered label.\n``levels`` asks a Score question, which rates the state on ordered levels.\n\nCredentials and endpoint come from the SDK's own configuration\n(``TYPESAFE_API_KEY``, ``TYPESAFE_BASE_URL``), or from an injected client.",
         "properties": {
           "model": {
             "anyOf": [

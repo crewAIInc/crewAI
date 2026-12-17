@@ -4,6 +4,7 @@ The tool runs against the real ``typesafe-sdk`` client over an in-memory HTTP
 transport: real SDK questions, responses and errors, no network and no API key.
 """
 
+import asyncio
 import json
 from typing import Any
 
@@ -402,3 +403,105 @@ def test_probabilities_for_other_levels_are_a_tool_failure(
 
     assert isinstance(result, ToolFailure)
     assert result.code == "unexpected_score_levels"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model", [None, "jev-preview"])
+@pytest.mark.parametrize(
+    ("args", "answer"),
+    [(ARGS, ANSWER), (SCORE_ARGS, SCORE_ANSWER)],
+    ids=["choice", "score"],
+)
+async def test_arun_matches_sync_and_reuses_injected_client(
+    model: str | None, args: dict[str, Any], answer: dict[str, Any]
+) -> None:
+    sync_api = FakeApi(api_response({"decision": answer}))
+    async_api = FakeApi(api_response({"decision": answer}))
+    async with typesafe_sdk.AsyncTypeSafeClient(
+        api_key="test-key",
+        model="jev-client-default",
+        transport=httpx2.MockTransport(async_api),
+        compression=False,
+    ) as client:
+        tool = JevDecisionTool(async_client=client, model=model)
+        result = await tool.arun(**args)
+        assert result == tool_for(sync_api, model=model).run(**args)
+        assert await tool.arun(**args) == result
+
+    assert async_api.requests == sync_api.requests * 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unauthorized", [False, True])
+async def test_arun_closes_owned_client_after_success_or_failure(
+    monkeypatch: pytest.MonkeyPatch, unauthorized: bool
+) -> None:
+    reply = httpx2.Response(401, json={}) if unauthorized else None
+    api = FakeApi(reply)
+    closed: list[bool] = []
+
+    class RecordingClient(typesafe_sdk.AsyncTypeSafeClient):
+        def __init__(self) -> None:
+            super().__init__(transport=httpx2.MockTransport(api), compression=False)
+
+        async def aclose(self) -> None:
+            closed.append(True)
+            await super().aclose()
+
+    monkeypatch.setenv("TYPESAFE_API_KEY", "test-key")
+    monkeypatch.setenv("TYPESAFE_DEFAULT_MODEL", "jev-from-env")
+    monkeypatch.setattr(typesafe_sdk, "AsyncTypeSafeClient", RecordingClient)
+
+    result = await JevDecisionTool().arun(**ARGS)
+
+    if unauthorized:
+        assert isinstance(result, ToolFailure)
+        assert result.code == "TypeSafeAuthenticationError"
+    else:
+        assert result["choice"] == ANSWER["choice"]
+    assert len(api.requests) == 1
+    assert api.requests[0]["model"] == "jev-from-env"
+    assert closed == [True]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("owned", [True, False])
+async def test_arun_propagates_cancellation_and_respects_client_ownership(
+    monkeypatch: pytest.MonkeyPatch, owned: bool
+) -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+    closed: list[bool] = []
+
+    async def wait_for_response(request: Any) -> Any:
+        started.set()
+        await release.wait()
+        return api_response({"decision": ANSWER})
+
+    class RecordingClient(typesafe_sdk.AsyncTypeSafeClient):
+        def __init__(self) -> None:
+            super().__init__(
+                api_key="test-key",
+                transport=httpx2.MockTransport(wait_for_response),
+            )
+
+        async def aclose(self) -> None:
+            closed.append(True)
+            await super().aclose()
+
+    monkeypatch.setattr(typesafe_sdk, "AsyncTypeSafeClient", RecordingClient)
+    injected = None if owned else RecordingClient()
+    tool = JevDecisionTool(async_client=injected)
+
+    try:
+        task = asyncio.create_task(tool.arun(**ARGS))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=2)
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert closed == ([True] if owned else [])
+    finally:
+        if injected is not None:
+            await injected.aclose()

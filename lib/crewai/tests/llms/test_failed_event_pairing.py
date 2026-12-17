@@ -79,8 +79,6 @@ class Recorder:
             LLMCallFailedEvent: on_failed,
             LLMCallCompletedEvent: on_completed,
         }
-        for event_type, handler in self._handlers.items():
-            crewai_event_bus.register_handler(event_type, handler)
 
     def close(self) -> None:
         crewai_event_bus.flush()
@@ -91,9 +89,8 @@ class Recorder:
         assert len(self.started) == 1
         assert len(self.failed) == 1, "one failure must be reported exactly once"
         assert self.failed[0].started_event_id == self.started[0].event_id, (
-            "the failure must pair with its own started event, not pop the "
+            "the failure must pair with its own started event"
         )
-        "enclosing scope"
 
 
 @contextmanager
