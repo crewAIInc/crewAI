@@ -735,6 +735,7 @@ class BedrockCompletion(BaseLLM):
 
             # Process content blocks and handle tool use correctly
             text_content = ""
+            tool_results: list[dict[str, Any]] = []
 
             for content_block in content:
                 # Handle text content
@@ -764,36 +765,39 @@ class BedrockCompletion(BaseLLM):
                         from_agent=from_agent,
                     )
 
-                    if tool_result is not None:
-                        messages.append(
+                    if tool_result is not None and tool_use_id:
+                        tool_results.append(
                             {
-                                "role": "assistant",
-                                "content": [{"toolUse": tool_use_block}],
+                                "toolResult": {
+                                    "toolUseId": tool_use_id,
+                                    "content": [{"text": str(tool_result)}],
+                                }
                             }
                         )
 
-                        messages.append(
-                            {
-                                "role": "user",
-                                "content": [
-                                    {
-                                        "toolResult": {
-                                            "toolUseId": tool_use_id,
-                                            "content": [{"text": str(tool_result)}],
-                                        }
-                                    }
-                                ],
-                            }
-                        )
+            if tool_results:
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": content,
+                    }
+                )
 
-                        return self._handle_converse(
-                            messages,
-                            body,
-                            available_functions,
-                            from_task,
-                            from_agent,
-                            response_model,
-                        )
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": tool_results,
+                    }
+                )
+
+                return self._handle_converse(
+                    messages,
+                    body,
+                    available_functions,
+                    from_task,
+                    from_agent,
+                    response_model,
+                )
 
             # Apply stop sequences if configured
             text_content = self._apply_stop_words(text_content)
@@ -941,6 +945,8 @@ class BedrockCompletion(BaseLLM):
         tool_use_index = 0
         accumulated_tool_input = ""
         usage_data: dict[str, Any] | None = None
+        stream_tool_results: list[dict[str, Any]] = []
+        stream_assistant_content: list[dict[str, Any]] = []
 
         try:
             response = self._client.converse_stream(
@@ -1061,7 +1067,12 @@ class BedrockCompletion(BaseLLM):
                                     logging.error(error_msg)
                                     raise ValueError(error_msg) from e
 
-                            # Handle regular tool execution
+                            # Accumulate tool use block for the assistant message
+                            stream_assistant_content.append(
+                                {"toolUse": current_tool_use}
+                            )
+
+                            # Execute the tool and accumulate the result
                             if available_functions:
                                 tool_result = self._handle_tool_execution(
                                     function_name=function_name,
@@ -1071,34 +1082,15 @@ class BedrockCompletion(BaseLLM):
                                     from_agent=from_agent,
                                 )
                                 if tool_result is not None and tool_use_id:
-                                    messages.append(
+                                    stream_tool_results.append(
                                         {
-                                            "role": "assistant",
-                                            "content": [{"toolUse": current_tool_use}],
+                                            "toolResult": {
+                                                "toolUseId": tool_use_id,
+                                                "content": [
+                                                    {"text": str(tool_result)}
+                                                ],
+                                            }
                                         }
-                                    )
-                                    messages.append(
-                                        {
-                                            "role": "user",
-                                            "content": [
-                                                {
-                                                    "toolResult": {
-                                                        "toolUseId": tool_use_id,
-                                                        "content": [
-                                                            {"text": str(tool_result)}
-                                                        ],
-                                                    }
-                                                }
-                                            ],
-                                        }
-                                    )
-                                    return self._handle_converse(
-                                        messages,
-                                        body,
-                                        available_functions,
-                                        from_task,
-                                        from_agent,
-                                        response_model,
                                     )
                             current_tool_use = None
                             tool_use_id = None
@@ -1133,6 +1125,23 @@ class BedrockCompletion(BaseLLM):
             error_msg = f"Bedrock streaming connection error: {e}"
             logging.error(error_msg)
             raise ConnectionError(error_msg) from e
+
+        # Dispatch all accumulated tool results after the stream completes
+        if stream_tool_results:
+            assistant_content: list[dict[str, Any]] = []
+            if full_response:
+                assistant_content.append({"text": full_response})
+            assistant_content.extend(stream_assistant_content)
+            messages.append({"role": "assistant", "content": assistant_content})
+            messages.append({"role": "user", "content": stream_tool_results})
+            return self._handle_converse(
+                messages,
+                body,
+                available_functions,
+                from_task,
+                from_agent,
+                response_model,
+            )
 
         full_response = self._apply_stop_words(full_response)
 
@@ -1329,6 +1338,7 @@ class BedrockCompletion(BaseLLM):
                 return non_structured_output_tool_uses
 
             text_content = ""
+            tool_results: list[dict[str, Any]] = []
 
             for content_block in content:
                 if "text" in content_block:
@@ -1356,36 +1366,39 @@ class BedrockCompletion(BaseLLM):
                         from_agent=from_agent,
                     )
 
-                    if tool_result is not None:
-                        messages.append(
+                    if tool_result is not None and tool_use_id:
+                        tool_results.append(
                             {
-                                "role": "assistant",
-                                "content": [{"toolUse": tool_use_block}],
+                                "toolResult": {
+                                    "toolUseId": tool_use_id,
+                                    "content": [{"text": str(tool_result)}],
+                                }
                             }
                         )
 
-                        messages.append(
-                            {
-                                "role": "user",
-                                "content": [
-                                    {
-                                        "toolResult": {
-                                            "toolUseId": tool_use_id,
-                                            "content": [{"text": str(tool_result)}],
-                                        }
-                                    }
-                                ],
-                            }
-                        )
+            if tool_results:
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": content,
+                    }
+                )
 
-                        return await self._ahandle_converse(
-                            messages,
-                            body,
-                            available_functions,
-                            from_task,
-                            from_agent,
-                            response_model,
-                        )
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": tool_results,
+                    }
+                )
+
+                return await self._ahandle_converse(
+                    messages,
+                    body,
+                    available_functions,
+                    from_task,
+                    from_agent,
+                    response_model,
+                )
 
             text_content = self._apply_stop_words(text_content)
 
@@ -1521,6 +1534,8 @@ class BedrockCompletion(BaseLLM):
         tool_use_index = 0
         accumulated_tool_input = ""
         usage_data: dict[str, Any] | None = None
+        stream_tool_results: list[dict[str, Any]] = []
+        stream_assistant_content: list[dict[str, Any]] = []
 
         try:
             async_client = await self._ensure_async_client()
@@ -1643,7 +1658,12 @@ class BedrockCompletion(BaseLLM):
                                     logging.error(error_msg)
                                     raise ValueError(error_msg) from e
 
-                            # Handle regular tool execution
+                            # Accumulate tool use block for the assistant message
+                            stream_assistant_content.append(
+                                {"toolUse": current_tool_use}
+                            )
+
+                            # Execute the tool and accumulate the result
                             if available_functions:
                                 tool_result = self._handle_tool_execution(
                                     function_name=function_name,
@@ -1652,38 +1672,16 @@ class BedrockCompletion(BaseLLM):
                                     from_task=from_task,
                                     from_agent=from_agent,
                                 )
-
                                 if tool_result is not None and tool_use_id:
-                                    messages.append(
+                                    stream_tool_results.append(
                                         {
-                                            "role": "assistant",
-                                            "content": [{"toolUse": current_tool_use}],
+                                            "toolResult": {
+                                                "toolUseId": tool_use_id,
+                                                "content": [
+                                                    {"text": str(tool_result)}
+                                                ],
+                                            }
                                         }
-                                    )
-
-                                    messages.append(
-                                        {
-                                            "role": "user",
-                                            "content": [
-                                                {
-                                                    "toolResult": {
-                                                        "toolUseId": tool_use_id,
-                                                        "content": [
-                                                            {"text": str(tool_result)}
-                                                        ],
-                                                    }
-                                                }
-                                            ],
-                                        }
-                                    )
-
-                                    return await self._ahandle_converse(
-                                        messages,
-                                        body,
-                                        available_functions,
-                                        from_task,
-                                        from_agent,
-                                        response_model,
                                     )
                             current_tool_use = None
                             tool_use_id = None
@@ -1720,6 +1718,23 @@ class BedrockCompletion(BaseLLM):
             error_msg = f"Bedrock streaming connection error: {e}"
             logging.error(error_msg)
             raise ConnectionError(error_msg) from e
+
+        # Dispatch all accumulated tool results after the stream completes
+        if stream_tool_results:
+            assistant_content: list[dict[str, Any]] = []
+            if full_response:
+                assistant_content.append({"text": full_response})
+            assistant_content.extend(stream_assistant_content)
+            messages.append({"role": "assistant", "content": assistant_content})
+            messages.append({"role": "user", "content": stream_tool_results})
+            return await self._ahandle_converse(
+                messages,
+                body,
+                available_functions,
+                from_task,
+                from_agent,
+                response_model,
+            )
 
         full_response = self._apply_stop_words(full_response)
 

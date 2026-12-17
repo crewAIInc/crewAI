@@ -1175,3 +1175,143 @@ def test_bedrock_tool_results_not_merged_across_assistant_messages():
     )
     assert tool_result_messages[0]["content"][0]["toolResult"]["toolUseId"] == "call_a"
     assert tool_result_messages[1]["content"][0]["toolResult"]["toolUseId"] == "call_b"
+
+
+def test_bedrock_executes_all_tool_calls_in_one_response():
+    """
+    When the assistant returns multiple toolUse blocks in a single response,
+    all tools must be executed and their results sent back in one user message.
+    Previously only the first tool was executed (issue #10745).
+    """
+    llm = LLM(model="bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0")
+
+    ran = []
+
+    def get_weather():
+        ran.append("get_weather")
+        return "sunny"
+
+    def get_time():
+        ran.append("get_time")
+        return "noon"
+
+    available_functions = {"get_weather": get_weather, "get_time": get_time}
+
+    first_response = {
+        "output": {
+            "message": {
+                "role": "assistant",
+                "content": [
+                    {"toolUse": {"toolUseId": "id_weather", "name": "get_weather", "input": {}}},
+                    {"toolUse": {"toolUseId": "id_time", "name": "get_time", "input": {}}},
+                ],
+            }
+        },
+        "stopReason": "tool_use",
+        "usage": {"inputTokens": 50, "outputTokens": 12, "totalTokens": 62},
+    }
+    final_response = {
+        "output": {
+            "message": {
+                "role": "assistant",
+                "content": [{"text": "Done"}],
+            }
+        },
+        "stopReason": "end_turn",
+        "usage": {"inputTokens": 80, "outputTokens": 5, "totalTokens": 85},
+    }
+
+    with patch.object(llm._client, "converse", side_effect=[first_response, final_response]):
+        result = llm.call(
+            messages=[{"role": "user", "content": "Check weather and time"}],
+            available_functions=available_functions,
+        )
+
+    assert sorted(ran) == ["get_time", "get_weather"], (
+        f"Expected both tools to run, got: {ran}"
+    )
+    assert result == "Done"
+
+
+def test_bedrock_preserves_assistant_text_with_multiple_tool_calls():
+    """
+    When the assistant response contains both text and multiple toolUse blocks,
+    the full original content (including the text block) must be preserved in
+    the follow-up assistant message, not just the individual toolUse blocks.
+    """
+    llm = LLM(model="bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0")
+
+    ran = []
+
+    def get_weather():
+        ran.append("get_weather")
+        return "sunny"
+
+    def get_time():
+        ran.append("get_time")
+        return "noon"
+
+    available_functions = {"get_weather": get_weather, "get_time": get_time}
+
+    assistant_content = [
+        {"text": "Checking both."},
+        {"toolUse": {"toolUseId": "id_weather", "name": "get_weather", "input": {}}},
+        {"toolUse": {"toolUseId": "id_time", "name": "get_time", "input": {}}},
+    ]
+
+    first_response = {
+        "output": {
+            "message": {"role": "assistant", "content": assistant_content}
+        },
+        "stopReason": "tool_use",
+        "usage": {"inputTokens": 50, "outputTokens": 12, "totalTokens": 62},
+    }
+    final_response = {
+        "output": {
+            "message": {"role": "assistant", "content": [{"text": "Done"}]}
+        },
+        "stopReason": "end_turn",
+        "usage": {"inputTokens": 80, "outputTokens": 5, "totalTokens": 85},
+    }
+
+    captured_messages = []
+
+    def capture_converse(**kwargs):
+        captured_messages.append(kwargs.get("messages", []))
+        if len(captured_messages) == 1:
+            return first_response
+        return final_response
+
+    with patch.object(llm._client, "converse", side_effect=capture_converse):
+        llm.call(
+            messages=[{"role": "user", "content": "Check both"}],
+            available_functions=available_functions,
+        )
+
+    assert sorted(ran) == ["get_time", "get_weather"]
+
+    # The second call must have the full original assistant content
+    second_call_messages = captured_messages[1]
+    assistant_msg = next(
+        (m for m in second_call_messages if m.get("role") == "assistant"), None
+    )
+    assert assistant_msg is not None
+    assert assistant_msg["content"] == assistant_content, (
+        "Full original assistant content (including text) must be preserved"
+    )
+
+    # Both tool results must be in a single user message
+    user_msg = next(
+        (m for m in second_call_messages if m.get("role") == "user"
+         and any("toolResult" in b for b in m.get("content", []))),
+        None,
+    )
+    assert user_msg is not None
+    tool_result_ids = [
+        b["toolResult"]["toolUseId"]
+        for b in user_msg["content"]
+        if "toolResult" in b
+    ]
+    assert sorted(tool_result_ids) == ["id_time", "id_weather"], (
+        "Both tool results must be in a single user message"
+    )
