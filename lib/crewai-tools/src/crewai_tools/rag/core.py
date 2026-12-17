@@ -102,7 +102,9 @@ class RAG(Adapter):
         if not chunker:
             chunker = data_type.get_chunker()
 
-        loader_result = loader.load(source_content)
+        # Forward loader options (headers, DirectoryLoader limits, ...)
+        # instead of silently dropping them.
+        loader_result = loader.load(source_content, **kwargs)
         doc_id = loader_result.doc_id
 
         # Precedence, lowest to highest: loader metadata (sanitized for ChromaDB),
