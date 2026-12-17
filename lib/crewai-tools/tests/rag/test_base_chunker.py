@@ -1,3 +1,5 @@
+"""Tests for BaseChunker merge/overlap behavior."""
+
 from crewai_tools.rag.chunkers.base_chunker import BaseChunker
 
 
