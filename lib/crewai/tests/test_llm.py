@@ -12,7 +12,7 @@ from crewai.events.event_types import (
     ToolUsageFinishedEvent,
     ToolUsageStartedEvent,
 )
-from crewai.llm import DEFAULT_CONTEXT_WINDOW_SIZE, LLM
+from crewai.llm import DEFAULT_CONTEXT_WINDOW_SIZE, LLM, _ensure_litellm
 from crewai.llms.context_window import CONTEXT_WINDOW_USAGE_RATIO
 from crewai.llms.providers.anthropic.completion import AnthropicCompletion
 from crewai.utilities.agent_utils import is_context_length_exceeded
@@ -243,6 +243,8 @@ def test_validate_call_params_supported():
     class DummyResponse(BaseModel):
         a: int
 
+    # Load litellm first: its lazy load would otherwise replace the patch below.
+    _ensure_litellm()
     # Patch supports_response_schema to simulate a supported model.
     with patch("crewai.llm.supports_response_schema", return_value=True):
         llm = LLM(

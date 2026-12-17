@@ -39,11 +39,9 @@ def split_files_for_llm(
         except ImportError:
             pass
         else:
-            provider = (
-                getattr(llm, "provider", None)
-                or getattr(llm, "model", None)
-                or "openai"
-            )
+            provider = llm.file_constraints_provider()
+            if not isinstance(provider, str) or not provider:
+                provider = "openai"
             supported_types = get_supported_content_types(
                 provider, getattr(llm, "api", None)
             )

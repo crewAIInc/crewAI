@@ -167,6 +167,14 @@ class Converter(OutputConverter):
         """
         from crewai.hooks.dispatch import HookAborted
 
+        if getattr(self.llm, "_structured_output_via_call", False) is True:
+            # The LLM serves structured output itself; to_pydantic retries.
+            try:
+                return self.to_pydantic().model_dump_json()
+            except HookAborted:
+                raise
+            except Exception as e:
+                return ConverterError(f"Failed to convert text into JSON, error: {e}.")
         try:
             if self.llm.supports_function_calling():
                 return self._create_instructor().to_json()
@@ -189,6 +197,13 @@ class Converter(OutputConverter):
         """
         from crewai.hooks.dispatch import HookAborted
 
+        if getattr(self.llm, "_structured_output_via_call", False) is True:
+            try:
+                return (await self.ato_pydantic()).model_dump_json()
+            except HookAborted:
+                raise
+            except Exception as e:
+                return ConverterError(f"Failed to convert text into JSON, error: {e}.")
         try:
             if self.llm.supports_function_calling():
                 return await asyncio.to_thread(self._create_instructor().to_json)

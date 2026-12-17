@@ -10,6 +10,7 @@ CREWAI_ENTERPRISE_DEFAULT_OAUTH2_DOMAIN = "login.crewai.com"
 # `crewai create` hides what is typed at a prompt unless its entry sets
 # "secret": False. An entry with "optional": True has a runtime default, so
 # leaving it blank is not reported as a missing key.
+# An entry with "unless_set": "<NAME>" is not needed when NAME is set.
 ENV_VARS: dict[str, list[dict[str, Any]]] = {
     "openai": [
         {
@@ -151,6 +152,29 @@ ENV_VARS: dict[str, list[dict[str, Any]]] = {
             "key_name": "DEEPINFRA_API_KEY",
         }
     ],
+    # Databricks Unity Gateway with Databricks unified auth. The token is
+    # optional: leave it blank to use OAuth (a `databricks auth login` profile or
+    # DATABRICKS_CLIENT_ID/SECRET), and never set both, which the SDK rejects.
+    "databricks": [
+        {
+            "prompt": "Enter a Databricks CLI profile (from `databricks auth login`), or press Enter to use a workspace URL",
+            "key_name": "DATABRICKS_CONFIG_PROFILE",
+            "secret": False,
+            "optional": True,
+        },
+        {
+            "prompt": "Enter your Databricks workspace URL, e.g. https://<workspace>.cloud.databricks.com (press Enter to skip if you gave a profile)",
+            "key_name": "DATABRICKS_HOST",
+            "secret": False,
+            # A CLI profile has the workspace URL.
+            "unless_set": "DATABRICKS_CONFIG_PROFILE",
+        },
+        {
+            "prompt": "Enter a Databricks personal access token, or press Enter to use OAuth (a CLI profile or DATABRICKS_CLIENT_ID/SECRET)",
+            "key_name": "DATABRICKS_TOKEN",
+            "optional": True,
+        },
+    ],
 }
 
 
@@ -167,6 +191,7 @@ PROVIDERS: list[str] = [
     "azure",
     "cerebras",
     "sambanova",
+    "databricks",
 ]
 
 # The crewai extra that holds a provider's SDK. `crewai create` adds it to the new
@@ -177,6 +202,7 @@ PROVIDER_EXTRAS: dict[str, str] = {
     "gemini": "google-genai",
     "bedrock": "bedrock",
     "azure": "azure-ai-inference",
+    "databricks": "databricks",
     # crewAI has no native provider for these and falls back to LiteLLM.
     "groq": "litellm",
     "huggingface": "litellm",
@@ -253,6 +279,7 @@ _NATIVE_ANY_MODEL_PROVIDERS = frozenset(
         "azure",
         "cerebras",
         "dashscope",
+        "databricks",
         "deepinfra",
         "hosted_vllm",
         "ollama",
@@ -339,6 +366,11 @@ MODELS: dict[str, list[str]] = {
         "huggingface/zai-org/GLM-5.3-Flash",
         "huggingface/deepseek-ai/DeepSeek-V4.1-Flash",
         "huggingface/zai-org/GLM-5.3",
+    ],
+    "databricks": [
+        "databricks/system.ai.claude-sonnet-4-5",
+        "databricks/system.ai.gpt-5-6-sol",
+        "databricks/system.ai.gemini-3-8-flash",
     ],
     "sambanova": [
         "sambanova/gpt-oss-120b",

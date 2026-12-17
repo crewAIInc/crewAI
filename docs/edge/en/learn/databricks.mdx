@@ -1,0 +1,165 @@
+---
+title: Run CrewAI on Databricks
+description: Build a crew on Databricks Unity Gateway models, run it in a Databricks notebook, and deploy it as a Databricks App.
+icon: database
+mode: "wide"
+---
+
+## Overview
+
+CrewAI's native `databricks` provider calls models through **Databricks Unity Gateway**. Pass a model service name as the model: a Databricks-provided `system.ai.<model>`, or your own `<catalog>.<schema>.<service>`. The provider handles authentication and picks the right API for each model.
+
+This guide builds a small crew, then runs it three ways:
+- locally
+- in a Databricks notebook
+- as a Databricks App that other code can call
+
+For the provider's options (authentication methods, `api=`, permissions and networking), see the Databricks section of [LLMs](/en/concepts/llms).
+
+## Install
+
+```bash
+uv add "crewai[databricks]"
+```
+
+## Authenticate
+
+The provider uses Databricks unified authentication, so the code needs no tokens. Configure one method:
+
+| Method | Configuration |
+|---|---|
+| OAuth M2M (service principal) | `DATABRICKS_HOST`, `DATABRICKS_CLIENT_ID`, `DATABRICKS_CLIENT_SECRET` |
+| OAuth U2M / CLI profile | `databricks auth login`, then `DATABRICKS_CONFIG_PROFILE=<profile>` or `LLM(..., profile="<profile>")` |
+| Personal access token | `DATABRICKS_HOST`, `DATABRICKS_TOKEN` |
+
+Inside a Databricks notebook or a Databricks App, credentials are picked up automatically.
+
+## Build a crew
+
+Every agent here takes its model from the `MODEL` environment variable, CrewAI's default. You can also pass `llm=LLM(model="databricks/...")` to each agent.
+
+```python crew.py
+import os
+
+from crewai import Agent, Crew, Process, Task
+
+os.environ.setdefault("MODEL", "databricks/system.ai.claude-sonnet-4-5")
+
+engineer = Agent(
+    role="Senior Python Engineer",
+    goal="Write a complete, working Python program for the requested game.",
+    backstory="You write clear, idiomatic code that runs on the first try.",
+)
+reviewer = Agent(
+    role="Python QA Engineer",
+    goal="Find and fix every defect in the game's code.",
+    backstory="You review code line by line and return a corrected version.",
+)
+
+write = Task(
+    description="Write a Python program for this game: {game}",
+    expected_output="Only the complete Python code.",
+    agent=engineer,
+)
+review = Task(
+    description="Review and fix the code for this game: {game}",
+    expected_output="Only the corrected, complete Python code.",
+    agent=reviewer,
+)
+
+crew = Crew(agents=[engineer, reviewer], tasks=[write, review], process=Process.sequential)
+
+if __name__ == "__main__":
+    game = "A command-line number-guessing game using only the standard library, under 40 lines."
+    print(crew.kickoff(inputs={"game": game}).raw)
+```
+
+```bash
+uv run python crew.py
+```
+
+## Run it in a Databricks notebook
+
+Install the package, then run the crew with `kickoff_async`: notebook code already runs inside an event loop.
+
+```python
+%pip install -q "crewai[databricks]"
+dbutils.library.restartPython()
+```
+
+```python
+import os
+
+os.environ["MODEL"] = "databricks/system.ai.claude-sonnet-4-5"
+
+from crew import crew  # or define the crew in the notebook
+
+result = await crew.kickoff_async(inputs={"game": "A rock-paper-scissors game, under 40 lines."})
+print(result.raw)
+```
+
+## Deploy it as a Databricks App
+
+A Databricks App can serve the crew behind an HTTP endpoint. This example uses MLflow's agent server, which exposes `POST /invocations`.
+
+```python agent_server.py
+import asyncio
+
+from mlflow.genai.agent_server import AgentServer, invoke
+
+from crew import crew
+
+
+@invoke()
+async def run_crew(data: dict) -> dict:
+    result = await asyncio.to_thread(crew.kickoff, inputs={"game": data["game"]})
+    return {"code": result.raw}
+
+
+agent_server = AgentServer()
+app = agent_server.app
+
+if __name__ == "__main__":
+    agent_server.run(app_import_string="agent_server:app")
+```
+
+```yaml app.yaml
+command: ["python", "agent_server.py"]
+env:
+  - name: MODEL
+    value: "databricks/system.ai.claude-sonnet-4-5"
+```
+
+```text requirements.txt
+crewai[databricks]
+mlflow>=3.9
+```
+
+Deploy it with the Databricks CLI (see [Deploy a Databricks app](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/deploy)):
+
+```bash
+databricks apps create crewai-game-builder
+databricks sync . /Workspace/Users/<you>/crewai-game-builder
+databricks apps deploy crewai-game-builder --source-code-path /Workspace/Users/<you>/crewai-game-builder
+```
+
+The app runs as its own service principal, and the provider uses the credentials Databricks sets in the app's environment (see [Databricks Apps authorization](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/auth)). Give that service principal access to the model services it calls: for a service you configured, `EXECUTE` on it plus `USE CATALOG` and `USE SCHEMA` (see [Grant access to a model service](https://docs.databricks.com/aws/en/ai-gateway/create-model-services)).
+
+## Call the app
+
+Databricks Apps accept OAuth tokens. From your machine, use a CLI token:
+
+```bash
+TOKEN=$(databricks auth token | jq -r .access_token)
+curl -X POST "https://<app-url>/invocations" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"game": "A tic-tac-toe game, under 40 lines."}'
+```
+
+Callers need **CAN USE** on the app. To call it from a Databricks notebook, exchange the notebook's token for one scoped to the app, as described in [Connect to a Databricks app](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/connect-local).
+
+## Learn more
+
+- [LLMs: Databricks](/en/concepts/llms): provider options, routing and authentication
+- [Query model services](https://docs.databricks.com/aws/en/ai-gateway/query-model-services) on Databricks Unity Gateway
+- [Databricks Apps](https://docs.databricks.com/aws/en/dev-tools/databricks-apps/)
