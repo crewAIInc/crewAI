@@ -1987,3 +1987,52 @@ class TestExactOptionOnResume:
                 flow.resume("Approved")
 
         assert routed == []
+
+
+class TestDistillLessonsWithoutFunctionCalling:
+    """Lessons from a text-only distill model are stored as the model meant them."""
+
+    @staticmethod
+    def _stored(reply: str) -> list[str] | None:
+        from crewai.flow.human_feedback import _distill_and_store_lessons
+
+        llm = MagicMock()
+        llm.supports_function_calling.return_value = False
+        llm.call.return_value = reply
+        flow = MagicMock()
+        _distill_and_store_lessons(
+            flow,
+            "draft",
+            "draft output",
+            "Looks good",
+            llm=llm,
+            learn_source="hitl",
+            learn_strict=True,
+        )
+        call = flow.memory.remember_many.call_args
+        return call.args[0] if call else None
+
+    @pytest.mark.parametrize("reply", ["[]", "```json\n[]\n```", '{"lessons": []}', "NONE"])
+    def test_empty_list_stores_nothing(self, reply: str) -> None:
+        assert self._stored(reply) is None
+
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            '["Cite a source for every claim", "Prefer active voice"]',
+            '```json\n["Cite a source for every claim", "Prefer active voice"]\n```',
+            '{"lessons": ["Cite a source for every claim", "Prefer active voice"]}',
+            "- Cite a source for every claim\n- Prefer active voice",
+            "1. Cite a source for every claim\n2. Prefer active voice",
+        ],
+    )
+    def test_list_reply_stores_each_lesson(self, reply: str) -> None:
+        assert self._stored(reply) == [
+            "Cite a source for every claim",
+            "Prefer active voice",
+        ]
+
+    def test_bullet_removal_keeps_a_leading_minus_sign(self) -> None:
+        assert self._stored("- -1 means retry without limit") == [
+            "-1 means retry without limit"
+        ]
