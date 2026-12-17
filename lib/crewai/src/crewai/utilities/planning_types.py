@@ -194,26 +194,53 @@ class TodoList(BaseModel):
         the new one: the new step would never leave ``pending`` and would
         run again on every pass. The new steps are therefore renumbered to
         follow the highest number kept, and their ``depends_on`` with them.
-        A dependency on a number the new plan does not have points at no new
-        step and is dropped.
+
+        A dependency on a number the new plan has means that new step. One
+        it doesn't have may only name a kept step that is ``completed``: that
+        work is done, so the dependency is satisfied and kept as is. Anything
+        else would leave the step waiting on nothing, or let it run before
+        work it needs, so the new plan is refused.
 
         Args:
             new_items: The new todo items to replace pending ones.
+
+        Raises:
+            ValueError: When two new steps share a number, or a dependency
+                names neither a new step nor a completed kept one. The todo
+                list is unchanged.
         """
+        numbers = [item.step_number for item in new_items]
+        duplicates = sorted({n for n in numbers if numbers.count(n) > 1})
+        if duplicates:
+            raise ValueError(f"New plan repeats step numbers {duplicates}")
+
         non_pending = [item for item in self.items if item.status != "pending"]
+        completed = {
+            item.step_number for item in non_pending if item.status == "completed"
+        }
         offset = max((item.step_number for item in non_pending), default=0)
-        renumbered = {item.step_number: item.step_number + offset for item in new_items}
-        self.items = non_pending + [
+        renumbered = {n: n + offset for n in numbers}
+
+        def resolve(item: TodoItem, dep: int) -> int:
+            if dep in renumbered:
+                return renumbered[dep]
+            if dep in completed:
+                return dep
+            raise ValueError(
+                f"New plan step {item.step_number} depends on step {dep}, "
+                "which is neither in the new plan nor completed"
+            )
+
+        replacements = [
             item.model_copy(
                 update={
                     "step_number": renumbered[item.step_number],
-                    "depends_on": [
-                        renumbered[dep] for dep in item.depends_on if dep in renumbered
-                    ],
+                    "depends_on": [resolve(item, dep) for dep in item.depends_on],
                 }
             )
             for item in new_items
         ]
+        self.items = non_pending + replacements
 
 
 class StepRefinement(BaseModel):
