@@ -35,8 +35,12 @@ class DirectoryLoader(BaseLoader):
 
     def _process_directory(self, dir_path: str, kwargs: dict[str, Any]) -> LoaderResult:
         recursive: bool = kwargs.get("recursive", True)
-        include_extensions: list[str] | None = kwargs.get("include_extensions", None)
-        exclude_extensions: list[str] | None = kwargs.get("exclude_extensions", None)
+        include_extensions = self._normalize_extensions(
+            kwargs.get("include_extensions", None)
+        )
+        exclude_extensions = self._normalize_extensions(
+            kwargs.get("exclude_extensions", None)
+        )
         max_files: int | None = kwargs.get("max_files", None)
 
         if max_files is not None and max_files < 0:
@@ -123,6 +127,30 @@ class DirectoryLoader(BaseLoader):
         return sorted(files)
 
     @staticmethod
+    def _normalize_extensions(
+        extensions: list[str] | str | None,
+    ) -> list[str] | None:
+        """Normalize an extension filter to a list of ``.ext`` strings.
+
+        A bare string is one extension, not an iterable of characters:
+        ``include_extensions="txt"`` used to match ``.t``/``.x`` and load
+        nothing, and ``exclude_extensions="py"`` excluded nothing.
+        Surrounding whitespace and case are ignored the same way.
+        """
+        if extensions is None:
+            return None
+        if isinstance(extensions, str):
+            extensions = [extensions]
+        normalized = []
+        for extension in extensions:
+            cleaned = extension.strip().lower()
+            if cleaned:
+                normalized.append(
+                    cleaned if cleaned.startswith(".") else f".{cleaned}"
+                )
+        return normalized or None
+
+    @staticmethod
     def _should_include_file(
         filename: str,
         include_ext: list[str] | None = None,
@@ -134,19 +162,10 @@ class DirectoryLoader(BaseLoader):
 
         _, ext = os.path.splitext(filename.lower())
 
-        if include_ext:
-            if ext not in [
-                e.lower() if e.startswith(".") else f".{e.lower()}" for e in include_ext
-            ]:
-                return False
+        if include_ext and ext not in include_ext:
+            return False
 
-        if exclude_ext:
-            if ext in [
-                e.lower() if e.startswith(".") else f".{e.lower()}" for e in exclude_ext
-            ]:
-                return False
-
-        return True
+        return not (exclude_ext and ext in exclude_ext)
 
     @staticmethod
     def _process_single_file(file_path: str) -> LoaderResult:
