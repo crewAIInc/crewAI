@@ -17,8 +17,14 @@ class WebsiteChunker(BaseChunker):
                 ". ",
                 "! ",
                 "? ",
+                "\u3002",  # ideographic full stop: Chinese and Japanese put no space after
+                "\uff01",  # full-width exclamation mark
+                "\uff1f",  # full-width question mark
                 "; ",
+                "\uff1b",  # full-width semicolon
                 ", ",
+                "\uff0c",  # full-width comma
+                "\u3001",  # ideographic comma
                 " ",
                 "",
             ]
