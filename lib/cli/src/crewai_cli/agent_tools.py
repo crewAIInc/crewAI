@@ -14,10 +14,13 @@ from typing import Any
 
 import click
 from crewai_core.platform_apps import PLATFORM_APP_TOOLS
-from crewai_core.project import ProjectDefinitionError, resolve_agent_project_entrypoint
+from crewai_core.project import (
+    ProjectDefinitionError,
+    parse_toml,
+    resolve_agent_project_entrypoint,
+)
 from packaging.requirements import InvalidRequirement, Requirement
 from packaging.utils import canonicalize_name
-import tomli
 
 from crewai_cli.create_json_crew import (
     _select_platform_actions,
@@ -215,7 +218,7 @@ def _require_tools_extra(pyproject: Path) -> None:
     if not pyproject.is_file():
         return
     text = pyproject.read_text(encoding="utf-8")
-    dependencies = tomli.loads(text).get("project", {}).get("dependencies", [])
+    dependencies = parse_toml(text).get("project", {}).get("dependencies", [])
     for dependency in dependencies:
         try:
             requirement = Requirement(dependency)

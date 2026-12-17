@@ -230,6 +230,8 @@ agent = Agent(
 # This minimizes connection overhead and improves startup performance
 ```
 
+Each tool call opens its own connection and closes it when the call returns. With `MCPServerStdio`, that starts a new server process per call, so separate calls do not share session state. For servers that keep state in their session across calls, use [MCPServerAdapter](/en/mcp/overview#advanced-mcpserveradapter), which holds one connection open for the whole `with` block.
+
 ## Integration with Existing Features
 
 MCP tools work seamlessly with other CrewAI features:
