@@ -127,9 +127,7 @@ class DirectoryLoader(BaseLoader):
         return sorted(files)
 
     @staticmethod
-    def _normalize_extensions(
-        extensions: list[str] | str | None,
-    ) -> list[str] | None:
+    def _normalize_extensions(extensions: list[str] | str | None) -> list[str] | None:
         """Normalize an extension filter to a list of ``.ext`` strings.
 
         A bare string is one extension, not an iterable of characters:
