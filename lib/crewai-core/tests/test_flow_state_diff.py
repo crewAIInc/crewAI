@@ -162,3 +162,22 @@ def test_render_text_marks_each_kind_and_keeps_values_short() -> None:
 
 def test_change_exposes_a_dotted_path() -> None:
     assert FlowStateChange(("a", "b"), "added", after=1).dotted_path == "a.b"
+
+
+def test_text_distinguishes_literal_dots_from_nested_keys() -> None:
+    diff = compare_flow_states({}, {"a.b": 1})
+    nested = compare_flow_states({"a": {}}, {"a": {"b": 1}})
+
+    assert diff.render_text() == '+ ["a.b"]: 1'
+    assert nested.render_text() == "+ a.b: 1"
+    assert diff.to_dict()["changes"][0]["path"] == ["a.b"]
+
+
+def test_text_keeps_empty_and_multiline_keys_on_one_line_per_change() -> None:
+    diff = compare_flow_states({"a": {}}, {"a": {"": 1, "b\nc": 2, '["x"]': 3}})
+
+    assert diff.render_text().splitlines() == [
+        '+ a[""]: 1',
+        r'+ a["[\"x\"]"]: 3',
+        r'+ a["b\nc"]: 2',
+    ]
