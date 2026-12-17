@@ -8,6 +8,7 @@ from crewai.tools import BaseTool
 from crewai.tools.tool_failure import ToolFailure
 from crewai.utilities.pydantic_schema_utils import create_model_from_schema
 from pydantic import Field, PrivateAttr, create_model
+from pydantic_core import to_jsonable_python
 
 from crewai_tools.tools.crewai_platform_tools.integrations_client import (
     IntegrationsClient,
@@ -63,9 +64,11 @@ class CrewAIPlatformActionTool(BaseTool):
 
     def _run(self, **kwargs: Any) -> str | ToolFailure:
         try:
-            cleaned_kwargs = {
-                key: value for key, value in kwargs.items() if value is not None
-            }
+            # Validation against the schema turns a `date` or `date-time` string into a Python date; send the
+            # arguments as the JSON text they were, or the request can't be encoded.
+            cleaned_kwargs = to_jsonable_python(
+                {key: value for key, value in kwargs.items() if value is not None}
+            )
 
             result = self._client.execute_action(self._tool_info, cleaned_kwargs)
 
