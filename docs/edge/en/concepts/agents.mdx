@@ -56,11 +56,11 @@ The Visual Agent Builder enables:
 | **System Template** _(optional)_        | `system_template`        | `Optional[str]`                       | Custom system prompt template for the agent.                                                             |
 | **Prompt Template** _(optional)_        | `prompt_template`        | `Optional[str]`                       | Custom prompt template for the agent.                                                                    |
 | **Response Template** _(optional)_      | `response_template`      | `Optional[str]`                       | Custom response template for the agent.                                                                  |
-| **Allow Code Execution** _(optional)_   | `allow_code_execution`   | `Optional[bool]`                      | Enable code execution for the agent. Default is False.                                                   |
+| **Allow Code Execution** _(optional)_   | `allow_code_execution`   | `Optional[bool]`                      | Deprecated and has no effect. Default is False.                                                   |
 | **Max Retry Limit** _(optional)_        | `max_retry_limit`        | `int`                                 | Maximum number of retries when an error occurs. Default is 2.                                            |
 | **Respect Context Window** _(optional)_ | `respect_context_window` | `bool`                                | Keep messages under context window size by summarizing. Default is True.                                 |
 | **Use Better Compaction** _(optional)_  | `use_better_compaction`  | `bool`                                | Defer oversized native tool results to temporary files the agent reads in sections. Default is True.     |
-| **Code Execution Mode** _(optional)_    | `code_execution_mode`    | `Literal["safe", "unsafe"]`           | Mode for code execution: 'safe' (using Docker) or 'unsafe' (direct). Default is 'safe'.                  |
+| **Code Execution Mode** _(optional)_    | `code_execution_mode`    | `Literal["safe", "unsafe"]`           | Deprecated and has no effect. Default is 'safe'.                  |
 | **Multimodal** _(optional)_             | `multimodal`             | `bool`                                | Whether the agent supports multimodal capabilities. Default is False.                                    |
 | **Inject Date** _(optional)_            | `inject_date`            | `bool`                                | Whether to automatically inject the current date into the agent's prompt. Default is False.              |
 | **Date Format** _(optional)_            | `date_format`            | `str`                                 | Format string for date when inject_date is enabled. Default is "%Y-%m-%d" (ISO format).                  |
@@ -193,8 +193,6 @@ dev_agent = Agent(
     role="Senior Python Developer",
     goal="Write and debug Python code",
     backstory="Expert Python developer with 10 years of experience",
-    allow_code_execution=True,
-    code_execution_mode="safe",  # Uses Docker for safety
     max_execution_time=300,  # 5-minute timeout
     max_retry_limit=3  # More retries for complex code tasks
 )
@@ -685,13 +683,9 @@ print(result.raw)
 The agent opens only URLs that appear in its own input, never one a model or a tool produces. Its input is whatever your code passes it, so model output you put there, such as an earlier flow step's result, counts as input and its spreadsheet URLs are read. Downloads refuse private and internal network addresses, and a file can be up to 50 MB and 10 million cells. The agent reads up to 10 spreadsheets per run, and their downloads share a 60-second limit that isn't part of `max_execution_time`. Legacy `.xls`, OpenDocument `.ods` and password-protected workbooks can't be read, and the agent is told so. Without the extra, a spreadsheet URL is just text in the input.
 </Note>
 
-## Conversational Agents (Experimental)
+## Conversational Agents
 
 Enable `conversational=True` to give a directly used Agent a conversational Flow session. `handle_turn()` passes the session's user/assistant history to the configured Agent and tools on each turn and returns the usual Agent output.
-
-<Warning>
-This API is experimental and requires a matching SDK build. Its contract may change before release.
-</Warning>
 
 ```python
 from crewai import Agent, LLM
@@ -716,11 +710,20 @@ agent.chat()          # Plain terminal REPL
 agent.chat(tui=True)  # Full terminal UI
 ```
 
-`tui=True` requires an interactive terminal and a matching CLI build. Both modes accept `session_id`, `exit_commands`, and options forwarded to `handle_turn()`. Custom prompts, input/output callables, and `skip_empty` are REPL-only options. You do not need to create or pass a Flow to start chatting.
+`tui=True` requires an interactive terminal. Both modes accept `session_id`, `exit_commands`, and options forwarded to `handle_turn()`. Custom prompts, input/output callables, and `skip_empty` are REPL-only options. You do not need to create or pass a Flow to start chatting.
 
 Both the plain REPL and TUI stream responses automatically; you do not need `LLM(stream=True)`. Disable token streaming with `agent.chat(stream=False)` (also supported with `tui=True`) or an explicit `LLM(stream=False)`. An explicit chat `stream=True` overrides the LLM setting. Streaming is scoped to each turn and does not change the LLM configuration or independent `kickoff()` behavior. A custom `output_fn` receives one completed response per turn; use `stream_turn()` for custom streaming transports.
 
 Reuse one Agent for one conversation. The first turn binds its session ID; switching to another ID raises `ValueError` before history reaches the model. Overlapping turns on that Agent raise `RuntimeError`, including streamed turns used by the REPL, TUI and managed Flow bridge. Create a separate Agent for each independent conversation. Python and Pydantic Agent copies start with fresh history and session guards, even when copied during an active turn. For advanced persistence configuration, `agent.as_flow()` exposes the underlying session. History is in memory by default; process recovery requires explicit Flow persistence. A session ID identifies state; applications must still authorize access to persisted sessions.
+
+Later turns also see the tool calls and results that led to each earlier reply, so the Agent can reuse an ID or a figure a tool returned without repeating it in its answer. They are stored in the reply's `metadata`, outside the public transcript, and only the 10 most recent replies keep them. Only native tool calls are kept; an LLM without function calling uses text-based tool calls, which are not. To keep a tool's output out of later turns, for example confidential data, set `keep_across_turns=False` on the tool. The call is still kept, and its result is replaced with a placeholder:
+
+```python
+class LookupCustomer(BaseTool):
+    name: str = "lookup_customer"
+    description: str = "Fetch a customer's record."
+    keep_across_turns: bool = False
+```
 
 Ordinary Agents default to `conversational=False`. Direct `kickoff()` and `kickoff_async()` calls remain independent executions even when conversation is enabled; use `handle_turn()` to retain the session history. Existing Crew/Task execution keeps its current behavior.
 
@@ -777,7 +780,7 @@ When an agent calls the same tool with the same arguments and gets the same resu
 
 ### How the Context Window Size Is Chosen
 
-Deferral and summarization are both measured against the context window CrewAI uses for the model: 85% of the window listed in its bundled LiteLLM model catalog. A model missing from the catalog falls back to a provider default. For OpenAI, Azure, Bedrock, OpenAI-compatible (such as OpenRouter), and LiteLLM-routed models that default is 8,192 tokens, so CrewAI uses 6,963 after the 85% ratio, and both features start far earlier than the model's real window warrants. A custom `BaseLLM` subclass that does not override `get_context_window_size()` uses 4,096. To see the size CrewAI uses, call `get_context_window_size()` on the LLM. The LLM is built as it would be for a run, so the provider's API key must be set:
+Deferral and summarization are both measured against the context window CrewAI uses for the model: 85% of the window listed in its bundled LiteLLM model catalog. A model missing from the catalog falls back to a provider default. For OpenAI, Azure, Bedrock, OpenAI-compatible (such as OpenRouter), and LiteLLM-routed models that default is 8,192 tokens, so CrewAI uses 6,963 after the 85% ratio, and both features start far earlier than the model's real window warrants. A custom `BaseLLM` subclass that does not override `get_context_window_size()` uses 85% of its `context_window_size` field when that is set, and 4,096 otherwise. To see the size CrewAI uses, call `get_context_window_size()` on the LLM. The LLM is built as it would be for a run, so the provider's API key must be set:
 
 ```python Code
 from crewai import LLM
@@ -852,7 +855,7 @@ print(llm.get_context_window_size())
 
 3. **Code Execution Issues**: If code execution fails:
 
-   - Verify Docker is installed for safe mode
+   - `allow_code_execution` and `code_execution_mode` no longer run code; use a dedicated sandbox service such as [E2B](https://e2b.dev) or [Modal](https://modal.com)
    - Check execution permissions
    - Review code sandbox settings
 

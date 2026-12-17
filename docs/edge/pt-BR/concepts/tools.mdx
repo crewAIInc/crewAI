@@ -96,7 +96,7 @@ research = Task(
 )
 
 write = Task(
-    description='Write an engaging blog post about the AI industry, based on the research analyst's summary. Draw inspiration from the latest blog posts in the directory.',
+    description="Write an engaging blog post about the AI industry, based on the research analyst's summary. Draw inspiration from the latest blog posts in the directory.",
     expected_output='A 4-paragraph blog post formatted in markdown with engaging, informative, and accessible content, avoiding complex jargon.',
     agent=writer,
     output_file='blog-posts/new_post.md'  # O post final do blog será salvo aqui
@@ -139,7 +139,7 @@ Aqui está uma lista das ferramentas disponíveis e suas descrições:
 | **FirecrawlCrawlWebsiteTool**    | Ferramenta para rastrear páginas web utilizando o Firecrawl.                                         |
 | **FirecrawlScrapeWebsiteTool**   | Ferramenta para extrair o conteúdo de URLs usando Firecrawl.                                         |
 | **GithubSearchTool**             | Ferramenta RAG para buscar em repositórios GitHub, útil para pesquisa de código e documentação.      |
-| **SerperDevTool**                | Ferramenta especializada para finalidades de desenvolvimento, com funcionalidades em evolução.       |
+| **SerperDevTool**                | Ferramenta para buscas na web e de notícias usando a API do Serper.dev.       |
 | **TXTSearchTool**                | Ferramenta RAG voltada para busca em arquivos de texto (.txt), adaptada para dados não estruturados. |
 | **JSONSearchTool**               | Ferramenta RAG para busca em arquivos JSON, voltada ao manuseio de dados estruturados.               |
 | **LlamaIndexTool**               | Permite o uso das ferramentas LlamaIndex.                                                            |
@@ -147,10 +147,10 @@ Aqui está uma lista das ferramentas disponíveis e suas descrições:
 | **MongoDBVectorSearchTool**      | Ferramenta RAG para busca por similaridade vetorial em coleções do MongoDB Atlas, com auxiliares opcionais para criar e gerenciar índices de vector search. |
 | **PDFSearchTool**                | Ferramenta RAG para busca em documentos PDF, ideal para processar documentos digitalizados.          |
 | **PGSearchTool**                 | Ferramenta RAG otimizada para busca em bancos de dados PostgreSQL, adequada para consultas.          |
-| **Vision Tool**                  | Ferramenta para gerar imagens utilizando a API do DALL-E.                                            |
+| **Vision Tool**                  | Ferramenta para analisar e descrever imagens usando um LLM com capacidade de visão.                                            |
 | **RagTool**                      | Ferramenta RAG de uso geral, capaz de lidar com diferentes fontes e tipos de dados.                  |
 | **ScrapeElementFromWebsiteTool** | Permite extrair elementos específicos de sites, útil para extração de dados direcionada.             |
-| **ScrapeWebsiteTool**            | Facilita o scraping de sites inteiros, ideal para coleta abrangente de dados.                        |
+| **ScrapeWebsiteTool**            | Busca uma única URL por execução e extrai seu texto; não rastreia sites inteiros.                        |
 | **WebsiteSearchTool**            | Ferramenta RAG para busca em conteúdos de sites, otimizada para extração de dados web.               |
 | **XMLSearchTool**                | Ferramenta RAG para busca em arquivos XML, adequada para formatos de dados estruturados.             |
 | **YoutubeChannelSearchTool**     | Ferramenta RAG para busca em canais do YouTube, útil para análise de conteúdo em vídeo.              |
