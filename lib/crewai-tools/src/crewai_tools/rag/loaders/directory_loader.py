@@ -143,9 +143,7 @@ class DirectoryLoader(BaseLoader):
         for extension in extensions:
             cleaned = extension.strip().lower()
             if cleaned:
-                normalized.append(
-                    cleaned if cleaned.startswith(".") else f".{cleaned}"
-                )
+                normalized.append(cleaned if cleaned.startswith(".") else f".{cleaned}")
         return normalized or None
 
     @staticmethod
