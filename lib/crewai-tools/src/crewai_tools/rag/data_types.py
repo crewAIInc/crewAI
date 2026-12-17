@@ -152,7 +152,7 @@ class DataTypes:
             if hostname == "youtu.be" and segments:
                 return DataType.YOUTUBE_VIDEO
             if hostname == "youtube.com" or hostname.endswith(".youtube.com"):
-                if url.path == "/watch" and parse_qs(url.query).get("v"):
+                if url.path.rstrip("/") == "/watch" and parse_qs(url.query).get("v"):
                     return DataType.YOUTUBE_VIDEO
                 if len(segments) >= 2 and segments[0] in (
                     "embed",
