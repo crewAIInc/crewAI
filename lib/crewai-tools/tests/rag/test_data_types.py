@@ -154,3 +154,16 @@ class TestDataTypesNotebook:
 
     def test_inline_content_remains_text_without_explicit_type(self) -> None:
         assert DataTypes.from_content('{"nbformat": 4, "cells": []}') is DataType.TEXT
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"chunk_size": -10, "chunk_overlap": -20}, "must be positive"),
+        ({"chunk_size": 0, "chunk_overlap": -1}, "must be positive"),
+        ({"chunk_size": 10, "chunk_overlap": -5}, "cannot be negative"),
+    ],
+)
+def test_splitter_rejects_non_positive_size_and_negative_overlap(kwargs, message):
+    with pytest.raises(ValueError, match=message):
+        RecursiveCharacterTextSplitter(**kwargs)
