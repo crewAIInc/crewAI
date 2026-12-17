@@ -115,6 +115,7 @@ class UploadCache:
             **cache_kwargs: Additional args for cache backend.
         """
         self.ttl = ttl
+        self._in_memory = cache_type != "redis"
         self.namespace = namespace
         self.max_entries = max_entries
         self._provider_keys: dict[ProviderType, set[str]] = {}
@@ -132,6 +133,17 @@ class UploadCache:
                 serializer=PickleSerializer(),
                 namespace=namespace,
             )
+
+    def _is_expired(self, cached: CachedUpload) -> bool:
+        """Check the in-memory TTL even after the writer's event loop closed."""
+        if cached.expires_at is not None:
+            return cached.is_expired()
+        # aiocache schedules memory expiry on the loop that wrote the entry.
+        # Sync wrappers close that loop on return. Redis owns its own timers.
+        if not self._in_memory or not self.ttl:
+            return False
+        age = datetime.now(timezone.utc) - cached.uploaded_at
+        return age.total_seconds() >= self.ttl
 
     def _track_key(self, provider: ProviderType, key: str) -> None:
         """Track a key for a provider (for cleanup) and access order."""
@@ -222,7 +234,7 @@ class UploadCache:
         if result is None:
             return None
         if isinstance(result, CachedUpload):
-            if result.is_expired():
+            if self._is_expired(result):
                 await self._cache.delete(key)
                 self._untrack_key(provider, key)
                 return None
@@ -356,7 +368,7 @@ class UploadCache:
             for key in list(keys):
                 cached = await self._cache.get(key)
                 if cached is None or (
-                    isinstance(cached, CachedUpload) and cached.is_expired()
+                    isinstance(cached, CachedUpload) and self._is_expired(cached)
                 ):
                     await self._cache.delete(key)
                     self._untrack_key(provider, key)
@@ -396,7 +408,7 @@ class UploadCache:
         results: list[CachedUpload] = []
         for key in list(self._provider_keys[provider]):
             cached = await self._cache.get(key)
-            if isinstance(cached, CachedUpload) and not cached.is_expired():
+            if isinstance(cached, CachedUpload) and not self._is_expired(cached):
                 results.append(cached)
         return results
 
