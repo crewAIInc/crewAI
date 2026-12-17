@@ -28,7 +28,7 @@ mode: "wide"
 ```python Code
 from crewai_tools import OCRTool
 
-print(OCRTool().run(image_path_url="/tmp/receipt.png"))
+print(OCRTool().run(image_path_url="receipt.png"))
 ```
 
 ### مع وكيل
@@ -59,6 +59,8 @@ result = crew.kickoff()
 
 - تأكد من أن النموذج المحدد يدعم مدخلات الصور.
 - للصور الكبيرة، فكر في تصغير الحجم لتقليل استهلاك الرموز.
+- إذا لم يتم تمرير `llm`، تستخدم الأداة افتراضياً `LLM(model="gpt-6-luna")`.
+- يتم دائماً إرسال الملفات المحلية بصيغة `data:image/jpeg;base64` بغض النظر عن نوع الصورة الفعلي.
  - يمكنك تمرير نسخة LLM محددة للأداة (مثل `LLM(model="gpt-4o")`) إذا لزم الأمر، وفقاً لتوجيهات README.
 
 ## مثال

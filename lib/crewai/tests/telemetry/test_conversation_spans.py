@@ -18,6 +18,10 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanE
 import pytest
 
 
+# Runs here have no login: their traces go to the temporary account.
+pytestmark = pytest.mark.usefixtures("temporary_account")
+
+
 @pytest.mark.parametrize("quiet", [False, True])
 @pytest.mark.parametrize("trace_scope", ["session", "turn"])
 def test_conversation_exports_routes_and_custom_replies(
