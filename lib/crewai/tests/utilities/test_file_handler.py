@@ -132,3 +132,13 @@ def test_json_log_appends_serializable_metadata(tmp_path: Path) -> None:
     assert records[0]["metadata"] == {"count": 1}
     assert records[1]["metadata"] == {"labels": ["a", "b"]}
     assert path.read_text(encoding="utf-8").endswith("\n")
+
+
+def test_json_log_keeps_records_after_editor_adds_utf8_bom(tmp_path: Path) -> None:
+    path = tmp_path / "history.json"
+    path.write_text('[{"message": "café"}]', encoding="utf-8-sig")
+
+    FileHandler(str(path)).log(message="next")
+
+    entries = json.loads(path.read_text(encoding="utf-8"))
+    assert [entry["message"] for entry in entries] == ["café", "next"]
