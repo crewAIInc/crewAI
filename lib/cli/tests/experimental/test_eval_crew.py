@@ -6063,8 +6063,7 @@ def test_a_file_the_user_has_is_never_stamped_or_rewritten(project, monkeypatch,
         # not plain JSON under the header: nothing this command could rewrite safely
         '// criteria\n{"dataset": [{"id": "c", "criteria": ["x"]}, ], // trailing\n}\n',
         # stamped already (a grader that keeps the stamp): left as it came
-        '// criteria\n{"dataset": [{"id": "c", "criteria": ["x"], '
-        '"criteria_source": "derived:split"}]}\n',
+        '// criteria\n{"dataset": [{"id": "c", "criteria": ["x"], "criteria_source": "derived:split"}]}\n',
         # no case to stamp
         '// yours\n{"dataset": []}\n',
     ],
