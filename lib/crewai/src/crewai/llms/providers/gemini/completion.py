@@ -1231,8 +1231,7 @@ class GeminiCompletion(BaseLLM):
             idx: call_data
             for idx, call_data in function_calls.items()
             if not (
-                response_model
-                and call_data.get("name") == STRUCTURED_OUTPUT_TOOL_NAME
+                response_model and call_data.get("name") == STRUCTURED_OUTPUT_TOOL_NAME
             )
         }
 
