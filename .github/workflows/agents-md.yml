@@ -42,7 +42,6 @@ jobs:
           path: |
             ~/.cache/uv
             ~/.local/share/uv
-            .venv
           key: uv-main-py3.12-${{ hashFiles('uv.lock') }}
           restore-keys: |
             uv-main-py3.12-
