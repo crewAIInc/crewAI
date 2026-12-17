@@ -1,0 +1,168 @@
+---
+title: Jev 결정 도구
+description: JevDecisionTool은 TypeSafe의 Jev 모델에 Choice 또는 Score 질문 하나를 보내고 답변과 그 신뢰도를 반환합니다.
+icon: list-check
+mode: "wide"
+---
+
+# `JevDecisionTool`
+
+## 설명
+
+`JevDecisionTool`은 TypeSafe의 [Jev](https://docs.typesafe.ai/introduction) 모델에 상태(state)에 대한 질문 하나를 보내고, 답변을 구조화된 데이터로 반환합니다. 동기 및 비동기 실행 모두에 공식 [TypeSafe Python SDK](https://docs.typesafe.ai/sdk/python/)를 사용합니다.
+
+두 가지 질문 유형 중 하나를 묻습니다:
+
+- **Choice** (`choices` 전달): 티켓을 처리할 팀처럼 순서가 없는 집합에서 레이블 하나를 고릅니다.
+- **Score** (`levels` 전달): 심각도나 품질처럼 순서가 있는 레벨로 상태를 평가하고 기대 점수를 반환합니다.
+
+## 설치
+
+`typesafe-sdk` extra와 함께 도구를 설치합니다:
+
+```shell
+uv add 'crewai-tools[typesafe-sdk]'
+```
+
+SDK가 설치되지 않은 상태에서 도구를 생성하면 설치 명령이 포함된 `ImportError`가 발생합니다.
+
+## 환경 변수
+
+- `TYPESAFE_API_KEY` (필수): TypeSafe API 키입니다.
+
+SDK는 `TYPESAFE_BASE_URL`과 `TYPESAFE_DEFAULT_MODEL`도 읽습니다.
+
+## Choice 예시
+
+```python Code
+from crewai.tools import ToolFailure
+from crewai_tools import JevDecisionTool
+
+tool = JevDecisionTool()
+
+result = tool.run(
+    state="I was charged twice and want a refund.",
+    question="Which team should handle this request?",
+    choices={
+        "billing": "Payments, invoices and refunds",
+        "technical": "Product bugs and integration problems",
+        "support": None,  # no description: the label speaks for itself
+    },
+)
+
+if isinstance(result, ToolFailure):
+    print(result.message)
+else:
+    print(result["choice"], result["confidence"])
+```
+
+## Score 예시
+
+선택지에 등급이 있어 "어느 것"뿐 아니라 "얼마나"가 중요할 때 Score를 사용하세요. 이 예시는 장애의 심각도를 가장 낮은 것부터 가장 높은 것까지 평가합니다:
+
+```python Code
+result = tool.run(
+    state="Checkout fails for some customers in the EU since the last deploy.",
+    question="How severe is this incident?",
+    levels=[
+        "Cosmetic: nobody is blocked",
+        "Degraded: a workaround exists",
+        "Partial outage: some customers are blocked",
+        "Full outage: every customer is blocked",
+    ],
+)
+
+if not isinstance(result, ToolFailure) and result["score"] >= 1.5:
+    print("Escalate:", result["score"])  # your threshold, not the tool's
+```
+
+여기서 점수 `2.1`은 "부분 장애이며 전체 장애에 가까움"을 뜻합니다. Choice는 레이블 하나만 반환할 수 있으므로 답변이 다음 레벨에 얼마나 가까운지 알려 주지 못합니다. Score를 사용하면 장애의 순위를 매기고 직접 에스컬레이션 기준을 정할 수 있습니다.
+
+## 비동기 실행
+
+같은 인자로 `await tool.arun(...)`을 호출하면 도구를 비동기로 실행합니다. 인자 검증은 `run(...)`과 동일합니다.
+
+```python Code
+result = await tool.arun(
+    state="I was charged twice and want a refund.",
+    question="Which team should handle this request?",
+    choices={"billing": "Payments, invoices and refunds", "technical": None},
+)
+```
+
+## 매개변수
+
+생성자는 다음을 받습니다:
+
+- **model**: 선택 사항. Jev 모델 이름입니다. 기본값은 `None`이며, 이 경우 SDK 기본값을 사용합니다.
+- **client**: 선택 사항. 동기 호출에 재사용할 구성된 `TypeSafeClient`입니다. 소유권은 호출자에게 있으며 직접 닫아야 합니다. 생략하면 호출마다 자체 클라이언트를 만들고 닫습니다.
+- **async_client**: 선택 사항. 비동기 호출에 재사용할 구성된 `AsyncTypeSafeClient`입니다. 소유권은 호출자에게 있으며 직접 닫아야 합니다. 생략하면 요청이 실패하거나 취소된 경우를 포함해 비동기 호출마다 클라이언트를 만들고 닫습니다.
+
+도구 실행 시 받는 인자는 다음과 같습니다:
+
+- **state**: Jev가 평가할 텍스트, JSON 객체 또는 배열입니다.
+- **question**: 상태에 대해 답할 비어 있지 않은 질문 또는 지시입니다.
+- **choices**: Choice 질문의 경우, 각 레이블을 해당 레이블이 적용되는 경우에 대한 설명 또는 `None`에 매핑한 값입니다.
+- **levels**: Score 질문의 경우, 가장 낮은 것부터 나열한 비어 있지 않은 레벨 설명입니다. 각 레벨의 위치가 그 점수이며 0부터 시작합니다.
+
+`choices`와 `levels` 중 정확히 하나를 키워드로 전달하세요. `run(...)`과 `arun(...)`은 엄격한 스키마로 인자를 검증하고 요청을 보내기 전에 `ValueError`를 발생시키므로, 잘못된 타입의 값은 변환되지 않고 거부됩니다.
+
+## 결과
+
+직접 호출하면 질문 유형에 해당하는 필드를 가진 dict를 반환합니다. 에이전트는 모든 필드가 담긴 JSON을 받으며, 다른 질문 유형의 필드는 `null`입니다.
+
+| 키 | 값 |
+| :-- | :-- |
+| `choice` | Choice: 선택된 레이블로, 항상 전달한 `choices` 중 하나입니다 |
+| `score` | Score: 레벨의 확률 가중 평균으로, 보고된 그대로입니다. 레벨 사이 값일 수 있으며 합격/불합격 판정이 아닙니다 |
+| `legend` | Score: 레벨별 설명입니다 |
+| `confidence` | 답변에 대한 TypeSafe의 [신뢰도](https://docs.typesafe.ai/confidence)로, 보고된 그대로입니다 |
+| `probabilities` | TypeSafe가 보고한 레이블별(Choice) 또는 레벨별(Score) 확률입니다 |
+| `model` | 응답한 모델입니다 |
+| `usage` | 요청의 토큰 수입니다 |
+| `request_id` | TypeSafe 요청 id이며, 응답에 없으면 `None`입니다 |
+
+SDK 호출이 실패하거나(예: API 키 누락 또는 네트워크 오류), 응답에 답변이 없거나, `choices` 또는 `levels`가 비어 있거나, 레이블이 `choices`에 없거나, 전달한 레벨이 아닌 레벨에 대한 확률이 오면 도구는 결과 대신 [`ToolFailure`](/en/concepts/tools#reporting-tool-failures)를 반환합니다. 도구가 답변을 임의로 만들어 내는 일은 없습니다.
+
+## 결과에 따라 Flow 라우팅하기
+
+`select_route`는 Choice 결과의 `choice`와 `confidence`를 Flow 라우트 레이블에 매핑합니다. 해당 레이블이 `allowed_routes`에 있고 `confidence`가 `min_confidence` 이상이면 `choice`를 반환합니다. 그렇지 않으면 `fallback`을 반환합니다. `ToolFailure`에는 `choice`가 없으므로 먼저 확인하세요.
+
+```python Code
+from typing import Any
+
+from crewai.flow import Flow, router, start
+from crewai.tools import ToolFailure
+from crewai_tools import JevDecisionTool
+from crewai_tools.tools.jev_decision_tool.route_selector import select_route
+
+
+class TicketFlow(Flow):
+    @start()
+    def classify(self) -> dict[str, Any] | ToolFailure:
+        return JevDecisionTool().run(
+            state=self.state["ticket"],
+            question="Which team should handle this request?",
+            choices={"refund": "Payments and refunds", "tech_support": "Product bugs"},
+        )
+
+    @router(classify)
+    def route(self, decision: dict[str, Any] | ToolFailure) -> str:
+        if isinstance(decision, ToolFailure):
+            return "triage"
+        return select_route(
+            decision.get("choice"),
+            decision.get("confidence"),
+            allowed_routes=("refund", "tech_support", "triage"),
+            fallback="triage",
+            min_confidence=0.8,
+        )
+
+    # Add a @listen("refund"), @listen("tech_support") and @listen("triage") step.
+```
+
+신뢰도가 없거나 범위를 벗어나면 `fallback`을 반환합니다. `allowed_routes`가 단일 문자열이거나, `fallback`이 `allowed_routes`에 없거나, `min_confidence`가 `[0, 1]` 범위를 벗어나면 `select_route`는 `ValueError`를 발생시킵니다.
+
+## 에이전트와 함께 사용하기
+
+이 도구는 Flow 단계에서 `tool.run(...)`을 호출하는 것처럼 직접 호출하도록 설계되었습니다. 엄격한 function calling에서는 CrewAI가 도구 스키마의 자유 형식 객체를 닫기 때문에, 에이전트가 도구를 호출할 때 모델이 `choices` 매핑을 채울 수 없습니다.
