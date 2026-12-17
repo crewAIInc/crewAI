@@ -1148,6 +1148,9 @@ def _print_evaluation_line(app: CrewRunApp, console: Any, teal: str) -> None:
             style="dim",
         )
         console.print(note)
+    held_back = evaluation.get("config_held_back")
+    if held_back:
+        console.print(Text(f"  {held_back}", style="yellow"))
 
     # Deploy only a run whose goal gate passed; a failed one is fixed first.
     after = (
