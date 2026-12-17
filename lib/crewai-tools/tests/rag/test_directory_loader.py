@@ -169,3 +169,30 @@ class TestDirectoryLoader:
 
         result = loader.load(SourceContent(temp_directory), max_files=0)
         assert result.metadata["total_files"] == 0
+
+
+class TestDirectoryLoaderExtensionNormalization:
+    def test_string_include_extensions_is_one_extension(self, temp_directory):
+        for name in ("a.txt", "b.py"):
+            with open(os.path.join(temp_directory, name), "w") as f:
+                f.write("content")
+
+        loader = DirectoryLoader()
+        for include in ("txt", ".txt", [" .TXT "]):
+            result = loader.load(
+                SourceContent(temp_directory), include_extensions=include
+            )
+            assert result.metadata["total_files"] == 1
+
+    def test_string_exclude_extensions_is_one_extension(self, temp_directory):
+        for name in ("a.txt", "b.py"):
+            with open(os.path.join(temp_directory, name), "w") as f:
+                f.write("content")
+
+        result = DirectoryLoader().load(
+            SourceContent(temp_directory), exclude_extensions="py"
+        )
+
+        assert result.metadata["total_files"] == 1
+        assert "a.txt" in result.content
+        assert "b.py" not in result.content
