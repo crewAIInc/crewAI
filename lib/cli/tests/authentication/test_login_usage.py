@@ -148,9 +148,15 @@ def provider(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     )
     # After the token is saved the CLI picks an organization and signs in to the
     # tool repository, both over the network; a test that needs them sets them.
-    monkeypatch.setattr(AuthenticationCommand, "_select_organization", lambda self: None)
     monkeypatch.setattr(
-        AuthenticationCommand, "_login_to_tool_repository", lambda self: None
+        AuthenticationCommand,
+        "_select_organization",
+        lambda self, extra_headers=None: None,
+    )
+    monkeypatch.setattr(
+        AuthenticationCommand,
+        "_login_to_tool_repository",
+        lambda self, extra_headers=None: None,
     )
     return answers
 
@@ -266,7 +272,9 @@ def test_ctrl_c_at_the_organization_picker_is_still_a_finished_login(
 ) -> None:
     """The token is saved before the picker: quitting it did not lose the login."""
 
-    def quit_the_picker(self: AuthenticationCommand) -> None:
+    def quit_the_picker(
+        self: AuthenticationCommand, extra_headers: dict[str, str] | None = None
+    ) -> None:
         raise KeyboardInterrupt
 
     monkeypatch.setattr(AuthenticationCommand, "_select_organization", quit_the_picker)
