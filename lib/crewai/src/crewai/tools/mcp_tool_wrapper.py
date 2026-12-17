@@ -2,6 +2,8 @@
 
 import asyncio
 from collections.abc import Callable, Coroutine
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from typing import Any
 
 from crewai.mcp.content import content_blocks_to_text
@@ -77,7 +79,17 @@ class MCPToolWrapper(BaseTool):
             Result from the MCP tool execution
         """
         try:
-            return asyncio.run(self._run_async(**kwargs))
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                return asyncio.run(self._run_async(**kwargs))
+
+            # The caller's loop cannot advance while this synchronous call waits.
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                ctx = copy_context()
+                return executor.submit(
+                    ctx.run, asyncio.run, self._run_async(**kwargs)
+                ).result()
         except asyncio.TimeoutError:
             return f"MCP tool '{self.original_tool_name}' timed out after {MCP_TOOL_EXECUTION_TIMEOUT} seconds"
         except Exception as e:
