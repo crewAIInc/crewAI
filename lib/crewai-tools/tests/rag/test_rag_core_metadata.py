@@ -47,6 +47,7 @@ class FakeCollection:
 
     def __init__(self) -> None:
         self.metadatas: list[dict[str, Any]] = []
+        self.ids: list[str] = []
 
     def get(self, *, where: dict[str, Any], limit: int) -> dict[str, Any]:
         return {"metadatas": []}
@@ -60,6 +61,7 @@ class FakeCollection:
         metadatas: list[dict[str, Any]],
     ) -> None:
         self.metadatas.extend(metadatas)
+        self.ids.extend(ids)
 
 
 @pytest.fixture
@@ -168,3 +170,22 @@ def test_unsupported_loader_values_are_sanitized_for_storage(
     assert metadata["info"] == "{'k': 1}"
     assert metadata["score"] == 0.5
     assert "missing" not in metadata
+
+
+def test_identical_chunks_get_distinct_ids(
+    rag: tuple[RAG, FakeCollection],
+) -> None:
+    """Repeated chunk text must not collide on a single stored id."""
+    instance, collection = rag
+    loader = FakeLoader({})
+    loader.result = LoaderResult(
+        content="same\n\nsame",
+        source="loader-source",
+        metadata={},
+        doc_id="loader-doc-id",
+    )
+
+    instance.add("ignored", loader=loader, chunker=FakeChunker())
+
+    assert len(collection.ids) == 2
+    assert len(set(collection.ids)) == 2
