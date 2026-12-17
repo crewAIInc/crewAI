@@ -188,11 +188,32 @@ class TodoList(BaseModel):
         Preserves completed, failed, and running todos, replaces only pending ones.
         Used during replanning to swap in a new plan for remaining work.
 
+        A new plan numbers its steps from 1 again, while the steps kept from
+        the old plan hold those numbers too. Every lookup goes by step
+        number and takes the first match, so a kept step would stand in for
+        the new one: the new step would never leave ``pending`` and would
+        run again on every pass. The new steps are therefore renumbered to
+        follow the highest number kept, and their ``depends_on`` with them.
+        A dependency on a number the new plan does not have points at no new
+        step and is dropped.
+
         Args:
             new_items: The new todo items to replace pending ones.
         """
         non_pending = [item for item in self.items if item.status != "pending"]
-        self.items = non_pending + new_items
+        offset = max((item.step_number for item in non_pending), default=0)
+        renumbered = {item.step_number: item.step_number + offset for item in new_items}
+        self.items = non_pending + [
+            item.model_copy(
+                update={
+                    "step_number": renumbered[item.step_number],
+                    "depends_on": [
+                        renumbered[dep] for dep in item.depends_on if dep in renumbered
+                    ],
+                }
+            )
+            for item in new_items
+        ]
 
 
 class StepRefinement(BaseModel):

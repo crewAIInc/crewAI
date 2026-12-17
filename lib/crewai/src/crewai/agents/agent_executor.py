@@ -50,6 +50,9 @@ from crewai.events.types.observation_events import (
     PlanRefinementEvent,
     PlanReplanTriggeredEvent,
     PlanStepCompletedEvent,
+    PlanStepExecutionCompletedEvent,
+    PlanStepExecutionFailedEvent,
+    PlanStepExecutionStartedEvent,
     PlanStepStartedEvent,
 )
 from crewai.events.types.tool_usage_events import (
@@ -120,7 +123,10 @@ from crewai.utilities.agent_utils import (
 from crewai.utilities.constants import TRAINING_DATA_FILE
 from crewai.utilities.file_store import aget_all_files, get_all_files
 from crewai.utilities.i18n import I18N_DEFAULT
-from crewai.utilities.message_utils import format_message_for_llm
+from crewai.utilities.message_utils import (
+    format_message_for_llm,
+    message_content_text,
+)
 from crewai.utilities.planning_types import (
     PlanStep,
     StepObservation,
@@ -145,6 +151,7 @@ if TYPE_CHECKING:
     from crewai.agents.tools_handler import ToolsHandler
     from crewai.llms.base_llm import BaseLLM
     from crewai.tools.tool_types import ToolResult
+    from crewai.utilities.reasoning_handler import AgentReasoning
 
 _RouteT = TypeVar("_RouteT", bound=str)
 
@@ -161,6 +168,33 @@ def _fit_response_model(model: type[BaseModel], text: str) -> BaseModel | None:
         return model.model_validate(json.loads(candidate, strict=False))
     except (json.JSONDecodeError, ValidationError):
         return None
+
+
+# The planner, its steps and the final synthesis see the request as text, not
+# the message list, so the turns before it are added to that text. Capped: the
+# full history still reaches the model in the message list when planning is off.
+_PLANNING_HISTORY_MESSAGES = 20
+_PLANNING_HISTORY_MESSAGE_CHARS = 2000
+
+
+def _with_earlier_turns(request: str, history: list[LLMMessage]) -> str:
+    """The request, followed by the conversation that led to it.
+
+    Without the earlier turns a plan for "yes, send it" or "make it shorter"
+    has nothing to act on. The request stays first: a step's prompt keeps only
+    the start of a long task text.
+    """
+    turns = []
+    for message in history[-_PLANNING_HISTORY_MESSAGES:]:
+        role = message.get("role")
+        text = message_content_text(message).strip()
+        if role in ("user", "assistant") and text:
+            if len(text) > _PLANNING_HISTORY_MESSAGE_CHARS:
+                text = text[:_PLANNING_HISTORY_MESSAGE_CHARS] + " [...]"
+            turns.append(f"{str(role).capitalize()}: {text}")
+    if not turns:
+        return request
+    return request + "\n\n## Earlier in this conversation\n" + "\n\n".join(turns)
 
 
 _INTERRUPTED_TOOL_CALL = (
@@ -607,20 +641,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             return
 
         try:
-            from crewai.utilities.reasoning_handler import AgentReasoning
-
-            if self.task:
-                planning_handler = AgentReasoning(agent=self.agent, task=self.task)
-            else:
-                # For kickoff() path - use input text directly, no Task needed
-                input_text = getattr(self, "_kickoff_input", "")
-                planning_handler = AgentReasoning(
-                    agent=self.agent,
-                    description=input_text or "Complete the requested task",
-                    expected_output="Complete the task successfully",
-                )
-
-            output = planning_handler.handle_agent_reasoning()
+            output = self._planning_handler().handle_agent_reasoning()
 
             self.state.plan = output.plan.plan
             self.state.plan_ready = output.plan.ready
@@ -735,6 +756,31 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                 error=error,
             )
 
+    def _planning_handler(self, description: str | None = None) -> AgentReasoning:
+        """The planner for this run, told the tools the run really offers.
+
+        ``original_tools`` holds what kickoff added (memory, MCP, skills,
+        files); ``agent.tools`` does not, and a plan built from it says those
+        tools are missing.
+
+        Args:
+            description: What to plan for on the kickoff path; the kickoff
+                input when not given. A task plans from its own description.
+        """
+        from crewai.utilities.reasoning_handler import AgentReasoning
+
+        tools = self.original_tools or None
+        if self.task:
+            return AgentReasoning(agent=self.agent, task=self.task, tools=tools)
+        return AgentReasoning(
+            agent=self.agent,
+            description=description
+            or getattr(self, "_kickoff_input", "")
+            or "Complete the requested task",
+            expected_output="Complete the task successfully",
+            tools=tools,
+        )
+
     def _ensure_step_executor(self) -> Any:
         """Lazily create the StepExecutor (avoids circular imports)."""
         if self._step_executor is None:
@@ -753,6 +799,50 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                 callbacks=self.callbacks,
             )
         return self._step_executor
+
+    def _execute_step(self, todo: TodoItem) -> StepResult:
+        """Run one plan step inside its own event scope.
+
+        The step's model calls are the agent working, not its answer. Inside
+        the scope a consumer such as a chat UI can tell them apart from the
+        reply and not show each step's text as another message.
+        """
+        step_executor = self._ensure_step_executor()
+        context = self._build_context_for_todo(todo)
+        step_fields: dict[str, Any] = {
+            "agent_role": self.agent.role,
+            "step_number": todo.step_number,
+            "step_description": todo.description,
+            "tool_to_use": todo.tool_to_use,
+            "from_task": self.task,
+            "from_agent": self.agent,
+        }
+        crewai_event_bus.emit(
+            self.agent, event=PlanStepExecutionStartedEvent(**step_fields)
+        )
+        try:
+            result = cast(
+                StepResult,
+                step_executor.execute(
+                    todo,
+                    context,
+                    max_step_iterations=self._get_max_step_iterations(),
+                    step_timeout=self._get_step_timeout(),
+                ),
+            )
+        except BaseException as e:
+            crewai_event_bus.emit(
+                self.agent,
+                event=PlanStepExecutionFailedEvent(**step_fields, error=str(e)),
+            )
+            raise
+        crewai_event_bus.emit(
+            self.agent,
+            event=PlanStepExecutionCompletedEvent(
+                **step_fields, success=result.success, error=result.error
+            ),
+        )
+        return result
 
     def _ensure_planner_observer(self) -> PlannerObserver:
         """Lazily create the PlannerObserver (avoids circular imports)."""
@@ -793,6 +883,26 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         if config is not None:
             return int(config.max_step_iterations)
         return 15
+
+    def _get_step_budget(self) -> int:
+        """Most steps one run may execute, across the first plan and every replan.
+
+        Each plan holds at most ``max_steps`` steps and a run makes at most
+        ``max_replans`` new plans, so a run that keeps to its config never
+        reaches this. It bounds a run whose plan stops advancing.
+        """
+        config = self.agent.planning_config
+        max_steps = int(config.max_steps) if config is not None else 20
+        return max_steps * (self._get_max_replans() + 1)
+
+    def _step_budget_spent(self) -> bool:
+        """Whether this run has executed as many steps as its budget allows."""
+        executed = sum(
+            1
+            for entry in self.state.execution_log
+            if entry.get("type") == "step_execution"
+        )
+        return executed >= self._get_step_budget()
 
     def _get_step_timeout(self) -> int | None:
         """Get per-step timeout from planning config or default to None."""
@@ -1330,6 +1440,17 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         Determines if we can execute a single todo sequentially or multiple
         todos in parallel.
         """
+        if self._step_budget_spent():
+            if self.agent.verbose:
+                PRINTER.print(
+                    content=(
+                        f"Step budget ({self._get_step_budget()} steps) spent "
+                        "— finalizing with current results"
+                    ),
+                    color="yellow",
+                )
+            return "all_todos_complete"
+
         ready = self.state.todos.get_ready_todos()
 
         if not ready:
@@ -1379,14 +1500,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                     color="cyan",
                 )
 
-            step_executor = self._ensure_step_executor()
-            context = self._build_context_for_todo(current)
-            result = step_executor.execute(
-                current,
-                context,
-                max_step_iterations=self._get_max_step_iterations(),
-                step_timeout=self._get_step_timeout(),
-            )
+            result = self._execute_step(current)
 
             # Do NOT mark completed here — observation logic decides
             current.result = result.result
@@ -1488,15 +1602,8 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
         # Build context and executor for each todo, then run in parallel
         async def _run_step(todo: TodoItem) -> tuple[TodoItem, object]:
-            step_executor = self._ensure_step_executor()
-            context = self._build_context_for_todo(todo)
-            result = await asyncio.to_thread(
-                step_executor.execute,
-                todo,
-                context,
-                self._get_max_step_iterations(),
-                self._get_step_timeout(),
-            )
+            # In the worker thread, so each step's scope holds only its own calls.
+            result = await asyncio.to_thread(self._execute_step, todo)
             return todo, result
 
         gathered = await asyncio.gather(
@@ -2966,22 +3073,11 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         previous_context = self._build_replan_context()
 
         try:
-            from crewai.utilities.reasoning_handler import AgentReasoning
-
-            if self.task:
-                planning_handler = AgentReasoning(agent=self.agent, task=self.task)
-            else:
-                input_text = getattr(self, "_kickoff_input", "")
-                planning_handler = AgentReasoning(
-                    agent=self.agent,
-                    description=input_text or "Complete the requested task",
-                    expected_output="Complete the task successfully",
-                )
-
             # Include previous context in the planning request
             # This helps the planner learn from past failures
             enhanced_description = self._enhance_task_for_replan(previous_context)
             if self.task:
+                planning_handler = self._planning_handler()
                 original_description = self.task.description
                 self.task.description = enhanced_description
                 try:
@@ -2989,16 +3085,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                 finally:
                     self.task.description = original_description
             else:
-                # description is a read-only property — recreate with enhanced text
-                input_text = getattr(self, "_kickoff_input", "")
-                planning_handler = AgentReasoning(
-                    agent=self.agent,
-                    description=enhanced_description
-                    or input_text
-                    or "Complete the requested task",
-                    expected_output="Complete the task successfully",
-                )
-                output = planning_handler.handle_agent_reasoning()
+                output = self._planning_handler(
+                    enhanced_description
+                ).handle_agent_reasoning()
 
             # Update plan metadata and replace only pending todos,
             # preserving completed history for context and synthesis.
@@ -3252,7 +3341,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         self._tool_call_counts.clear()
         if self.tools_handler:
             self.tools_handler.last_used_tool = None
-        self._kickoff_input = inputs.get("input", "")
+        self._kickoff_input = _with_earlier_turns(
+            inputs.get("input", ""), inputs.get("history", [])
+        )
         if self.llm is None or self.prompt is None:
             raise RuntimeError(
                 "AgentExecutor.llm or .prompt is unset; the executor was "

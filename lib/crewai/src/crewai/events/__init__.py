@@ -127,6 +127,9 @@ if TYPE_CHECKING:
     from crewai.events.types.observation_events import (
         PlanStepCompletedEvent,
         PlanStepEvent,
+        PlanStepExecutionCompletedEvent,
+        PlanStepExecutionFailedEvent,
+        PlanStepExecutionStartedEvent,
         PlanStepStartedEvent,
     )
     from crewai.events.types.reasoning_events import (
@@ -245,6 +248,9 @@ _LAZY_EVENT_MAPPING: dict[str, str] = {
     "MemorySaveStartedEvent": "crewai.events.types.memory_events",
     "PlanStepCompletedEvent": "crewai.events.types.observation_events",
     "PlanStepEvent": "crewai.events.types.observation_events",
+    "PlanStepExecutionCompletedEvent": "crewai.events.types.observation_events",
+    "PlanStepExecutionFailedEvent": "crewai.events.types.observation_events",
+    "PlanStepExecutionStartedEvent": "crewai.events.types.observation_events",
     "PlanStepStartedEvent": "crewai.events.types.observation_events",
     "AgentReasoningCompletedEvent": "crewai.events.types.reasoning_events",
     "AgentReasoningFailedEvent": "crewai.events.types.reasoning_events",
@@ -387,6 +393,9 @@ __all__ = [
     "MethodExecutionStartedEvent",
     "PlanStepCompletedEvent",
     "PlanStepEvent",
+    "PlanStepExecutionCompletedEvent",
+    "PlanStepExecutionFailedEvent",
+    "PlanStepExecutionStartedEvent",
     "PlanStepStartedEvent",
     "ReasoningEvent",
     "SkillActivatedEvent",

@@ -301,6 +301,11 @@ CrewAI는 여러분이 청취할 수 있는 다양한 이벤트를 제공합니�
 - **StepObservationStartedEvent**: Planner가 단계 결과를 관찰하기 시작할 때 발생합니다. 매 단계 실행 후, 관찰 LLM 호출 전에 발생합니다. 에이전트 역할, 단계 번호, 단계 설명을 포함합니다.
 - **StepObservationCompletedEvent**: Planner가 단계 결과 관찰을 마칠 때 발생합니다. 단계 성공 여부, 학습된 핵심 정보, 남은 계획의 유효성, 전체 재계획 필요 여부, 제안된 개선 사항을 포함합니다.
 - **StepObservationFailedEvent**: 관찰 LLM 호출 자체가 실패할 때 발생합니다. 시스템은 기본적으로 계획을 계속 진행합니다. 오류 메시지를 포함합니다.
+- **PlanStepExecutionStartedEvent**: 계획 단계가 자체 도구 루프에서 실행을 시작할 때 발생합니다. 이벤트 범위를 열어 해당 단계의 LLM 호출과 도구 호출이 그 하위에 놓이므로, UI는 단계의 작업을 보여 주면서도 그 텍스트를 또 하나의 답변으로 표시하지 않을 수 있습니다. 에이전트 역할, 단계 번호, 단계 설명, 제안된 도구를 포함합니다.
+- **PlanStepExecutionCompletedEvent**: 계획 단계가 결과를 반환할 때 발생합니다. 성공 여부와 오류를 포함합니다.
+- **PlanStepExecutionFailedEvent**: 계획 단계가 결과를 반환하지 않고 예외를 일으킬 때 발생합니다. 오류 메시지를 포함합니다.
+
+관찰 이벤트도 같은 방식으로 이벤트 범위를 열고 닫으므로, 관찰 LLM 호출은 `StepObservationStartedEvent`의 하위에 놓입니다.
 - **PlanRefinementEvent**: Planner가 전체 재계획 없이 다음 단계 설명을 개선할 때 발생합니다. 개선된 단계 수와 적용된 개선 사항을 포함합니다.
 - **PlanReplanTriggeredEvent**: 남은 계획이 근본적으로 잘못된 것으로 판단되어 Planner가 전체 재계획을 트리거할 때 발생합니다. 재계획 이유, 재계획 횟수, 보존된 완료 단계 수를 포함합니다.
 - **GoalAchievedEarlyEvent**: Planner가 목표가 조기에 달성되었음을 감지하고 나머지 단계를 건너뛸 때 발생합니다. 남은 단계 수와 완료된 단계 수를 포함합니다.

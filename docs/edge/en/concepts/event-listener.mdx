@@ -302,6 +302,11 @@ CrewAI provides a wide range of events that you can listen for:
 - **StepObservationStartedEvent**: Emitted when the Planner begins observing a step's result. Fires after every step execution, before the observation LLM call. Contains the agent role, step number, and step description.
 - **StepObservationCompletedEvent**: Emitted when the Planner finishes observing a step's result. Contains whether the step completed successfully, key information learned, whether the remaining plan is still valid, whether a full replan is needed, and suggested refinements.
 - **StepObservationFailedEvent**: Emitted when the observation LLM call itself fails. The system defaults to continuing the plan. Contains the error message.
+- **PlanStepExecutionStartedEvent**: Emitted when a plan step starts running in its own tool loop. It opens an event scope: the step's LLM and tool calls are its children, so a UI can show a step's work without showing its text as another reply. Contains the agent role, step number, step description, and suggested tool.
+- **PlanStepExecutionCompletedEvent**: Emitted when a plan step returns a result. Contains whether it succeeded and any error.
+- **PlanStepExecutionFailedEvent**: Emitted when a plan step raises instead of returning a result. Contains the error message.
+
+The observation events open and close an event scope the same way, so the observation LLM call is a child of `StepObservationStartedEvent`.
 - **PlanRefinementEvent**: Emitted when the Planner refines upcoming step descriptions without a full replan. Contains the number of refined steps and the refinements applied.
 - **PlanReplanTriggeredEvent**: Emitted when the Planner triggers a full replan because the remaining plan was deemed fundamentally wrong. Contains the replan reason, replan count, and number of completed steps preserved.
 - **GoalAchievedEarlyEvent**: Emitted when the Planner detects the goal was achieved early and remaining steps will be skipped. Contains the number of steps remaining and steps completed.

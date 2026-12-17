@@ -302,6 +302,11 @@ O CrewAI fornece uma ampla variedade de eventos para escuta:
 - **StepObservationStartedEvent**: Emitido quando o Planner começa a observar o resultado de um passo. Disparado após cada execução de passo, antes da chamada LLM de observação. Contém o papel do agente, número do passo e descrição do passo.
 - **StepObservationCompletedEvent**: Emitido quando o Planner finaliza a observação do resultado de um passo. Contém se o passo foi concluído com sucesso, informações-chave aprendidas, se o plano restante ainda é válido, se é necessário um replanejamento completo e refinamentos sugeridos.
 - **StepObservationFailedEvent**: Emitido quando a chamada LLM de observação falha. O sistema continua o plano por padrão. Contém a mensagem de erro.
+- **PlanStepExecutionStartedEvent**: Emitido quando um passo do plano começa a rodar em seu próprio loop de ferramentas. Abre um escopo de eventos: as chamadas de LLM e de ferramentas do passo ficam dentro dele, então uma interface pode mostrar o trabalho do passo sem exibir seu texto como mais uma resposta. Contém o papel do agente, o número e a descrição do passo e a ferramenta sugerida.
+- **PlanStepExecutionCompletedEvent**: Emitido quando um passo do plano retorna um resultado. Contém se ele teve sucesso e o erro, se houver.
+- **PlanStepExecutionFailedEvent**: Emitido quando um passo do plano lança uma exceção em vez de retornar um resultado. Contém a mensagem de erro.
+
+Os eventos de observação abrem e fecham um escopo de eventos da mesma forma, então a chamada LLM de observação fica dentro de `StepObservationStartedEvent`.
 - **PlanRefinementEvent**: Emitido quando o Planner refina descrições de passos futuros sem replanejamento completo. Contém o número de passos refinados e os refinamentos aplicados.
 - **PlanReplanTriggeredEvent**: Emitido quando o Planner dispara um replanejamento completo porque o plano restante foi considerado fundamentalmente incorreto. Contém o motivo do replanejamento, contagem de replanejamentos e número de passos concluídos preservados.
 - **GoalAchievedEarlyEvent**: Emitido quando o Planner detecta que o objetivo foi alcançado antecipadamente e os passos restantes serão ignorados. Contém o número de passos restantes e passos concluídos.
