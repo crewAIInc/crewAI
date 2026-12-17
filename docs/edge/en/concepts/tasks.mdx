@@ -528,6 +528,30 @@ blog_task = Task(
 
 This approach combines the precision of programmatic validation with the flexibility of LLM-based assessment for subjective criteria.
 
+### Comparing Guardrail Setups
+
+Before you change a task guardrail, you can replay outputs you recorded earlier through the current setup and the proposed one. `compare_guardrails` reports which outputs changed verdict: `now_passes` lists outputs the baseline failed and the candidate passed, and `now_fails` lists the ones that went the other way. If the records carry `expected_passed` labels, the report also counts how often each setup agreed with them.
+
+```python Code
+from crewai.tasks.guardrail_comparison import (
+    compare_guardrails,
+    load_recorded_task_outputs,
+)
+
+recorded = load_recorded_task_outputs("recorded_outputs.jsonl")
+
+report = compare_guardrails(
+    recorded,
+    baseline=[validate_word_count, validate_no_profanity],
+    candidate=[validate_word_count],
+)
+
+print("now passes:", [change.id for change in report.now_passes])
+print("now fails:", [change.id for change in report.now_fails])
+```
+
+Each line of the JSONL file is a task output with at least `raw`, plus an optional `id` and `expected_passed`. A setup is one guardrail callable or a list of them, run in order like `Task(guardrails=[...])`. Each guardrail runs once per output, without retries. String guardrails are not supported here because they call an LLM, so results would not be repeatable.
+
 ### Guardrail Function Requirements
 
 1. **Function Signature**:
