@@ -125,8 +125,7 @@ class RecursiveCharacterTextSplitter:
                 # but never so much that the incoming split pushes the
                 # merged chunk past chunk_size.
                 while current_doc and (
-                    total > self._chunk_overlap
-                    or total + split_len > self._chunk_size
+                    total > self._chunk_overlap or total + split_len > self._chunk_size
                 ):
                     removed = current_doc.pop(0)
                     total -= len(removed)
