@@ -1,0 +1,90 @@
+---
+title: Uncoil
+description: Trace CrewAI runs in Uncoil, with each model call, tool call, token count and cost in one trace per kickoff
+icon: route
+mode: "wide"
+---
+
+# Uncoil Integration
+
+[Uncoil](https://www.uncoil.dev) is a tracing tool for AI agents. It records each CrewAI kickoff as one trace, with the model calls and tool calls inside it, their inputs and outputs, token counts and cost. A failed run shows the step that raised the error.
+
+## Get Started
+
+### Step 1: Install the SDK
+
+```bash
+uv add uncoil-sdk crewai
+```
+
+### Step 2: Set your API key
+
+Create a project at [uncoil.dev](https://www.uncoil.dev), copy its API key, and set it next to your model provider key:
+
+```bash
+export UNCOIL_API_KEY=uncoil_sk_live_...
+export OPENAI_API_KEY=sk-...
+```
+
+### Step 3: Trace the crew
+
+Call `uncoil.init()` once at startup. It records every call made through the `openai` and `anthropic` Python libraries, which CrewAI's native OpenAI and Anthropic providers use. Wrap `crew.kickoff()` in `uncoil.trace_agent` so each kickoff becomes one trace and the model calls nest under it.
+
+```python
+import uncoil
+from crewai import Agent, Crew, Task
+
+uncoil.init()
+
+researcher = Agent(
+    role="Researcher",
+    goal="Answer geography questions",
+    backstory="You know the capital of every country.",
+    llm="openai/gpt-4o-mini",
+)
+task = Task(
+    description="What is the capital of France?",
+    expected_output="One sentence.",
+    agent=researcher,
+)
+crew = Crew(agents=[researcher], tasks=[task])
+
+
+@uncoil.trace_agent(name="research-crew")
+def run():
+    return crew.kickoff()
+
+
+print(run())
+uncoil.flush()
+```
+
+`uncoil.flush()` sends any buffered steps before a short script exits. A long-running app does not need it.
+
+### Step 4: Record tool calls
+
+To see a tool's arguments and result as their own step, open an `uncoil.span` inside the tool:
+
+```python
+from crewai.tools import tool
+
+
+@tool("lookup_capital")
+def lookup_capital(country: str) -> str:
+    """Return the capital of a country."""
+    with uncoil.span("lookup_capital", type="tool", input=country) as step:
+        result = {"France": "Paris"}.get(country, "unknown")
+        step.set_output(result)
+        return result
+```
+
+## What you see
+
+Open the project in Uncoil and select the `research-crew` run. Each model call shows the model, the prompt CrewAI built, the reply, token counts and cost. Tool steps show their input and output. If a step raises, it and the run are marked as failed.
+
+To keep prompts and replies out of Uncoil, set `UNCOIL_CAPTURE_CONTENT=false`. Timings, models and token counts are still sent.
+
+## Resources
+
+- [Uncoil CrewAI setup](https://www.uncoil.dev/integrations/crewai)
+- [Python SDK reference](https://www.uncoil.dev/docs/python)
