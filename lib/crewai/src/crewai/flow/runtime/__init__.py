@@ -1265,13 +1265,18 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             for name in other_listeners
         ]
 
+        winner_completed = False
+        first_failure: Exception | None = None
         if racing_tasks:
             for coro in asyncio.as_completed(racing_tasks):
                 try:
                     await coro
                 except Exception as e:
                     logger.debug(f"Racing listener failed: {e}")
+                    if first_failure is None:
+                        first_failure = e
                     continue
+                winner_completed = True
                 break
 
             for task in racing_tasks:
@@ -1280,6 +1285,11 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
 
         if other_tasks:
             await asyncio.gather(*other_tasks, return_exceptions=True)
+
+        # No racing producer succeeded, so the or_() listener can never run.
+        # Surface the failure instead of letting the flow finish as a success.
+        if racing_tasks and not winner_completed and first_failure is not None:
+            raise first_failure
 
     @classmethod
     def from_pending(
