@@ -12,7 +12,9 @@ import pytest
 @pytest.fixture
 def cache_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     path = tmp_path / "cache"
-    monkeypatch.setattr(version.appdirs, "user_cache_dir", lambda _: str(path))
+    monkeypatch.setattr(
+        "crewai_core.version.appdirs.user_cache_dir", lambda _: str(path)
+    )
     version._get_cache_file.cache_clear()
     yield path
     version._get_cache_file.cache_clear()
@@ -20,7 +22,7 @@ def cache_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path
 
 def test_version_check_survives_unusable_cache_dir(cache_path: Path) -> None:
     cache_path.write_text("occupied", encoding="utf-8")
-    with patch.object(version.request, "urlopen") as fetch:
+    with patch("crewai_core.version.request.urlopen") as fetch:
         fetch.return_value.__enter__.return_value.read.return_value = (
             b'{"releases": {"1.0.0": [{"yanked": false}]}}'
         )
@@ -32,7 +34,7 @@ def test_cache_write_error_does_not_hide_fetched_version(cache_path: Path) -> No
     cache_path.mkdir()
     with (
         patch.object(Path, "write_text", side_effect=PermissionError),
-        patch.object(version.request, "urlopen") as fetch,
+        patch("crewai_core.version.request.urlopen") as fetch,
     ):
         fetch.return_value.__enter__.return_value.read.return_value = (
             b'{"releases": {"1.0.0": [{"yanked": false}]}}'
@@ -42,12 +44,12 @@ def test_cache_write_error_does_not_hide_fetched_version(cache_path: Path) -> No
 
 def test_yank_check_survives_unusable_cache_dir_offline(cache_path: Path) -> None:
     cache_path.write_text("occupied", encoding="utf-8")
-    with patch.object(version.request, "urlopen", side_effect=URLError("offline")):
+    with patch("crewai_core.version.request.urlopen", side_effect=URLError("offline")):
         assert version.is_current_version_yanked() == (False, "")
 
 
 def test_missing_cache_dir_is_created_on_successful_refresh(cache_path: Path) -> None:
-    with patch.object(version.request, "urlopen") as fetch:
+    with patch("crewai_core.version.request.urlopen") as fetch:
         fetch.return_value.__enter__.return_value.read.return_value = (
             b'{"releases": {"1.0.0": [{"yanked": false}]}}'
         )
