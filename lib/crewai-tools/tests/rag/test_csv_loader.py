@@ -140,3 +140,15 @@ class TestCSVLoaderUtf8Bom:
         assert "Headers: name | age" in result.content
         assert "Row 1: name: alice | age: 30" in result.content
         assert "\ufeff" not in result.content
+
+
+class TestCSVLoaderNonUtf8File:
+    def test_windows_1252_file_is_loaded(self, tmp_path):
+        # Excel's plain "CSV" format on Windows saves with the ANSI code page.
+        path = tmp_path / "customers.csv"
+        path.write_bytes("name,city\nCafé Müller,Paris\n".encode("cp1252"))
+
+        result = CSVLoader().load(SourceContent(str(path)))
+
+        assert result.metadata["columns"] == ["name", "city"]
+        assert "Row 1: name: Café Müller | city: Paris" in result.content
