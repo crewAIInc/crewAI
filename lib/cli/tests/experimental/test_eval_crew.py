@@ -2687,8 +2687,146 @@ def test_signed_out_with_nobody_to_ask_the_refusal_says_how_to_log_in(
     assert amp.calls == [("create", EXECUTION_ID)]
     assert usage == ["cli_usage:eval_stopped:amp_401"]
     out = capsys.readouterr().out
+    # AMP's sentence already says how to log in: said once, not twice.
     assert "was already read once without an account" in out
-    assert "Run `crewai login`, then `crewai eval` again." in out
+    assert out.count("`crewai login`") == 1
+    assert eval_module.LOG_IN_THEN_EVALUATE not in out
+
+
+def test_signed_out_with_nobody_to_ask_a_refusal_without_the_how_adds_it(
+    project, monkeypatch, capsys, usage, logins, login_question
+):
+    directory, _ = project
+    record_last_run(directory)
+    monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: False)
+    logins.token["value"] = None
+    install(monkeypatch, FakeAMP(create=httpx.Response(401, json={
+        "error": "account_required", "message": "This run needs an account now.",
+    })))
+
+    with pytest.raises(SystemExit, match="1"):
+        eval_module.eval_crew()
+
+    out = capsys.readouterr().out
+    assert "This run needs an account now." in out
+    assert out.count(eval_module.LOG_IN_THEN_EVALUATE) == 1
+
+
+# What production QA saw (16 Dec 2026): signed out, a second `crewai eval` on a
+# run graded by crew-optimize, which passes AMP's account_required sentence on
+# as a 401 of its own. The CLI added its own login sentence after AMP's full
+# stop ("…to read it again.. Log in with `crewai login` and try again.") and
+# offered no login, because the code was not `account_required`.
+QA_TRACE_FETCH_REFUSAL = httpx.Response(401, json={
+    "error": "TraceFetchError",
+    "message": f"trace '{EXECUTION_ID}': Execution {EXECUTION_ID} was already read once without an account. "
+    "Log in with `crewai login`, or create an account at https://app.crewai.com, to read it again.",
+})
+
+
+@pytest.mark.parametrize(
+    ("response", "expected"),
+    [
+        (QA_TRACE_FETCH_REFUSAL, QA_TRACE_FETCH_REFUSAL.json()["message"]),
+        (httpx.Response(401, json={"error": "bad_credentials", "message": "Bad credentials"}),
+         "Bad credentials. Log in with `crewai login` and try again."),
+        (httpx.Response(401, json={"error": "bad_credentials", "message": "Token expired."}),
+         "Token expired. Log in with `crewai login` and try again."),
+        (httpx.Response(403, json={}), "AMP refused the credential. Log in with `crewai login` and try again."),
+    ],
+    ids=["names crewai login already", "no full stop", "its own full stop", "no message"],
+)
+def test_a_credential_refusal_says_how_to_log_in_once_with_one_full_stop(response, expected):
+    said = eval_module._refusal_message(response, f"run {EXECUTION_ID}")
+
+    assert said == expected
+    assert ".." not in said
+    assert said.count("`crewai login`") == 1
+
+
+def test_signed_out_at_a_terminal_a_refusal_passed_on_by_crew_optimize_offers_the_login(
+    project, monkeypatch, capsys, usage, logins, login_question
+):
+    directory, _ = project
+    record_last_run(directory)
+    monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: True)
+    logins.token["value"] = None
+    amp = install(monkeypatch, FakeAMP(
+        create=[QA_TRACE_FETCH_REFUSAL, httpx.Response(202, json={"id": "ev-1", "url": URL})], statuses=[done()],
+    ))
+
+    eval_module.eval_crew()
+
+    assert login_question.asked == [{"default": True}]
+    assert logins.calls == ["login"]
+    assert amp.calls == [("create", EXECUTION_ID), ("create", EXECUTION_ID), ("get", "ev-1")]
+    assert amp.api_key == "new-login-token"
+    out = capsys.readouterr().out
+    assert QA_TRACE_FETCH_REFUSAL.json()["message"] in out
+    assert ".." not in out
+    assert "and try again" not in out
+    assert "Goal gate: PASSED" in out
+
+
+def test_signed_out_with_nobody_to_ask_a_refusal_passed_on_by_crew_optimize_is_one_instruction(
+    project, monkeypatch, capsys, usage, logins, login_question
+):
+    directory, _ = project
+    record_last_run(directory)
+    monkeypatch.setattr(eval_module.sys.stdin, "isatty", lambda: False)
+    logins.token["value"] = None
+    amp = install(monkeypatch, FakeAMP(create=QA_TRACE_FETCH_REFUSAL))
+
+    with pytest.raises(SystemExit) as exited:
+        eval_module.eval_crew()
+
+    assert exited.value.code == 1
+    assert login_question.asked == []
+    assert logins.calls == []
+    assert amp.calls == [("create", EXECUTION_ID)]
+    out = capsys.readouterr().out
+    assert QA_TRACE_FETCH_REFUSAL.json()["message"] in out
+    assert out.count("`crewai login`") == 1
+    assert ".." not in out
+
+
+AMP_REPORT_URL = "https://amp.test/crewai_plus/evals/reports/ev-1"
+
+
+@pytest.mark.parametrize(
+    ("url", "line"),
+    [(AMP_REPORT_URL, "AMP_REPORT_LINK_LASTS"), (URL, "REPORT_LINK_LASTS")],
+    ids=["graded by AMP", "graded by crew-optimize"],
+)
+def test_signed_out_the_report_link_says_how_long_it_lasts_and_how_to_keep_the_run(
+    project, monkeypatch, capsys, logins, url, line
+):
+    directory, _ = project
+    record_last_run(directory)
+    logins.token["value"] = None
+    install(monkeypatch, FakeAMP(create=httpx.Response(202, json={"id": "ev-1", "url": url}), statuses=[done()]))
+
+    eval_module.eval_crew(open_report=False)
+
+    out = capsys.readouterr().out
+    said = getattr(eval_module, line)
+    assert said in out
+    assert out.index(f"Follow it at {url}") < out.index(said)
+    assert "24 hours" in eval_module.AMP_REPORT_LINK_LASTS
+    assert "`crewai login`" in said
+
+
+def test_signed_in_the_report_link_says_nothing_about_how_long_it_lasts(project, monkeypatch, capsys):
+    directory, _ = project
+    record_last_run(directory)
+    install(monkeypatch, FakeAMP(create=httpx.Response(202, json={"id": "ev-1", "url": AMP_REPORT_URL}), statuses=[done()]))
+
+    eval_module.eval_crew(open_report=False)
+
+    out = capsys.readouterr().out
+    assert f"Follow it at {AMP_REPORT_URL}" in out
+    assert eval_module.AMP_REPORT_LINK_LASTS not in out
+    assert eval_module.REPORT_LINK_LASTS not in out
 
 
 def test_signed_out_a_run_another_account_claimed_says_so_after_the_login(
