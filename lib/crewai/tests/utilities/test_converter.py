@@ -195,6 +195,20 @@ def test_handle_partial_json_with_valid_partial() -> None:
     assert output.age == 35
 
 
+def test_handle_partial_json_ignores_brace_like_text_after_the_object() -> None:
+    """Brace-like prose after the answer must not swallow the JSON object.
+
+    The previous greedy ``({.*})`` match included the trailing ``{docs}``,
+    so parsing failed and a valid answer fell through to an LLM refit
+    (or raised with no agent).
+    """
+    result = 'Result: {"name": "Charlie", "age": 35} (see {docs} for details)'
+    output = handle_partial_json(result, SimpleModel, False, None)
+    assert isinstance(output, SimpleModel)
+    assert output.name == "Charlie"
+    assert output.age == 35
+
+
 def test_handle_partial_json_with_invalid_partial(mock_agent: Mock) -> None:
     result = "No valid JSON here"
     with patch("crewai.utilities.converter.convert_with_instructions") as mock_convert:
