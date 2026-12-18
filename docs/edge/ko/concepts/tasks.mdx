@@ -445,6 +445,30 @@ summary_task = Task(
 
 임계값은 0과 1 사이의 숫자여야 합니다. decider는 `name`과 `probability` 속성을 가진 어떤 객체든 반환할 수 있으며, 이는 `PredicateAnswerLike` 프로토콜에 정의되어 있습니다.
 
+### 가드레일 설정 비교하기
+
+태스크 가드레일을 변경하기 전에, 이전에 기록해 둔 출력을 현재 설정과 제안하는 설정에 각각 다시 통과시켜 볼 수 있습니다. `compare_guardrails`는 판정이 바뀐 출력을 알려 줍니다. `now_passes`에는 기준 설정이 거부했지만 후보 설정이 통과시킨 출력이, `now_fails`에는 반대 방향으로 바뀐 출력이 들어갑니다. 기록에 `expected_passed` 레이블이 있으면 각 설정이 레이블과 얼마나 일치했는지도 셉니다.
+
+```python Code
+from crewai.tasks.guardrail_comparison import (
+    compare_guardrails,
+    load_recorded_task_outputs,
+)
+
+recorded = load_recorded_task_outputs("recorded_outputs.jsonl")
+
+report = compare_guardrails(
+    recorded,
+    baseline=[validate_word_count, validate_no_profanity],
+    candidate=[validate_word_count],
+)
+
+print("now passes:", [change.id for change in report.now_passes])
+print("now fails:", [change.id for change in report.now_fails])
+```
+
+JSONL 파일의 각 줄은 최소한 `raw`를 포함하는 태스크 출력이며, `id`와 `expected_passed`는 선택 사항입니다. 설정은 가드레일 호출 가능 객체 하나이거나, `Task(guardrails=[...])`처럼 순서대로 실행되는 목록입니다. 각 가드레일은 출력마다 재시도 없이 한 번만 실행됩니다. 문자열 가드레일은 LLM을 호출하므로 결과를 반복해서 재현할 수 없어 여기서는 지원하지 않습니다.
+
 ### Guardrail 함수 요구사항
 
 1. **함수 시그니처**:
