@@ -12,7 +12,7 @@ import sys
 import tempfile
 from typing import Final, Literal, cast
 
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 import portalocker
 import portalocker.exceptions
 
@@ -209,11 +209,16 @@ class TokenManager:
         self._delete_secure_file(self.file_path)
 
     def _load_tokens(self) -> dict[str, str] | None:
-        """Decrypt the token file, or return None if absent."""
+        """Decrypt the token file, or return None if absent or unreadable."""
         encrypted_data = self._read_secure_file(self.file_path)
         if encrypted_data is None:
             return None
-        return cast(dict[str, str], json.loads(self.fernet.decrypt(encrypted_data)))
+        try:
+            return cast(dict[str, str], json.loads(self.fernet.decrypt(encrypted_data)))
+        except (InvalidToken, ValueError):
+            # `secret.key` was replaced while this file survived, so no key
+            # that reads it exists: that is no login, not an error to raise.
+            return None
 
     def _write_tokens(self, data: dict[str, str]) -> None:
         self._atomic_write_secure_file(

@@ -131,6 +131,33 @@ class TestTokenManager(unittest.TestCase):
 
         self.assertIsNone(result)
 
+    @patch("crewai_core.token_manager.TokenManager._read_secure_file")
+    def test_get_token_undecryptable_file(
+        self, mock_read: unittest.mock.MagicMock
+    ) -> None:
+        """Test that a token file the current key cannot decrypt means no login.
+
+        ``secret.key`` can be removed while ``tokens.enc`` survives, so the next
+        ``TokenManager()`` generates a fresh key and cannot read the old file.
+        """
+        other_key = Fernet(Fernet.generate_key())
+        expiration = (datetime.now() + timedelta(hours=1)).isoformat()
+        data = {"access_token": "test_token", "expiration": expiration}
+        mock_read.return_value = other_key.encrypt(json.dumps(data).encode())
+
+        self.assertIsNone(self.token_manager.get_token())
+        self.assertIsNone(self.token_manager.get_refresh_token())
+        self.assertIsNone(self.token_manager.ended_by())
+
+    @patch("crewai_core.token_manager.TokenManager._read_secure_file")
+    def test_get_token_malformed_payload(
+        self, mock_read: unittest.mock.MagicMock
+    ) -> None:
+        """Test that a decrypted payload that is not JSON returns None."""
+        mock_read.return_value = self.token_manager.fernet.encrypt(b"not json")
+
+        self.assertIsNone(self.token_manager.get_token())
+
     @patch("crewai_core.token_manager.TokenManager._delete_secure_file")
     def test_clear_tokens(
         self, mock_delete: unittest.mock.MagicMock
