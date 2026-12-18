@@ -1,6 +1,7 @@
 from pydantic import BaseModel, Field, model_validator
 from typing_extensions import Self
 
+from crewai_tools.rag.data_types import DataType
 from crewai_tools.tools.rag.rag_tool import RagTool
 
 
@@ -36,6 +37,9 @@ class TXTSearchTool(RagTool):
             self.args_schema = FixedTXTSearchToolSchema
             self._generate_description()
         return self
+
+    def add(self, txt: str) -> None:  # type: ignore[override]
+        super().add(txt, data_type=DataType.TEXT_FILE)
 
     def _run(  # type: ignore[override]
         self,
