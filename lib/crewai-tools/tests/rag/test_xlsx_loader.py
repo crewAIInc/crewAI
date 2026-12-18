@@ -3,6 +3,7 @@ from pathlib import Path
 from crewai_tools.rag.base_loader import LoaderResult
 from crewai_tools.rag.data_types import DataType, DataTypes
 from crewai_tools.rag.loaders.xlsx_loader import XLSXLoader
+from crewai_tools.rag.loaders import xlsx_loader
 from crewai_tools.rag.source_content import SourceContent
 from openpyxl import Workbook
 import pytest
@@ -49,7 +50,31 @@ class TestXLSXLoader:
             "format": "xlsx",
             "sheets": ["People", "Orders"],
             "rows": 3,
+            "truncated": False,
         }
+
+    def test_forged_dimension_stops_at_scan_budget(
+        self, workbook_path: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A row padded wider than the remaining scan budget ends the load."""
+        monkeypatch.setattr(xlsx_loader, "_XLSX_MAX_SCANNED_CELLS", 3)
+
+        result = XLSXLoader().load(SourceContent(workbook_path))
+
+        assert result.metadata["truncated"] is True
+        assert result.content.endswith("[Truncated: workbook is too large to read in full]")
+        assert "Sheet: Orders" not in result.content
+
+    def test_emitted_cells_are_capped(
+        self, workbook_path: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(xlsx_loader, "_XLSX_MAX_CELLS", 2)
+
+        result = XLSXLoader().load(SourceContent(workbook_path))
+
+        assert result.metadata["truncated"] is True
+        assert "Row 1: Name: Alice | City: Paris" in result.content
+        assert "Row 3:" not in result.content
 
     def test_invalid_file_raises(self, tmp_path: Path) -> None:
         bad = tmp_path / "bad.xlsx"
@@ -61,6 +86,15 @@ class TestXLSXLoader:
     def test_missing_source_raises(self) -> None:
         with pytest.raises(ValueError, match="valid file path or URL"):
             XLSXLoader().load(SourceContent("does-not-exist.xlsx"))
+
+    def test_loads_xlsm(self, workbook_path: str, tmp_path: Path) -> None:
+        xlsm = tmp_path / "macro.xlsm"
+        xlsm.write_bytes(Path(workbook_path).read_bytes())
+
+        result = XLSXLoader().load(SourceContent(str(xlsm)))
+
+        assert "Row 1: Name: Alice | City: Paris" in result.content
+        assert DataTypes.from_content(str(xlsm)) == DataType.XLSX
 
     def test_xlsx_data_type_wiring(self, workbook_path: str) -> None:
         assert DataTypes.from_content(workbook_path) == DataType.XLSX

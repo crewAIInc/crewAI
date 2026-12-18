@@ -1,14 +1,19 @@
 import os
 import tempfile
 from typing import Any
+from urllib.parse import urlparse
 
 from crewai_tools.rag.base_loader import BaseLoader, LoaderResult
 from crewai_tools.rag.source_content import SourceContent
 from crewai_tools.security.safe_requests import safe_get
+from crewai_tools.utilities.xlsx_limits import (
+    XLSX_MAX_CELLS as _XLSX_MAX_CELLS,
+    XLSX_MAX_SCANNED_CELLS as _XLSX_MAX_SCANNED_CELLS,
+)
 
 
 class XLSXLoader(BaseLoader):
-    """Loads Excel (.xlsx) workbooks, one block of rows per sheet."""
+    """Loads Excel (.xlsx and .xlsm) workbooks, one block of rows per sheet."""
 
     def load(self, source_content: SourceContent, **kwargs: Any) -> LoaderResult:  # type: ignore[override]
         try:
@@ -47,7 +52,9 @@ class XLSXLoader(BaseLoader):
             response = safe_get(url, headers=headers, timeout=30)
             response.raise_for_status()
 
-            with tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False) as temp_file:
+            # openpyxl picks the format from the file extension.
+            suffix = ".xlsm" if urlparse(url).path.endswith(".xlsm") else ".xlsx"
+            with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as temp_file:
                 temp_file.write(response.content)
                 return temp_file.name
         except Exception as e:
@@ -69,12 +76,25 @@ class XLSXLoader(BaseLoader):
                 text_parts: list[str] = []
                 sheets: list[str] = []
                 total_rows = 0
+                # Two ceilings, as in URLReadTool: what a hostile sheet can make
+                # us scan, and how much of it is handed on to chunking.
+                scannable = _XLSX_MAX_SCANNED_CELLS
+                emittable = _XLSX_MAX_CELLS
+                truncated = False
 
                 for sheet in workbook.worksheets:
                     rows = sheet.iter_rows(values_only=True)
                     header_row = next(rows, None)
                     if header_row is None:
                         continue
+
+                    # Charged before the row is touched: openpyxl pads every row
+                    # to the sheet's declared width, so a forged dimension makes
+                    # each skipped blank row expensive.
+                    if len(header_row) > scannable:
+                        truncated = True
+                        break
+                    scannable -= len(header_row)
 
                     headers = [
                         self._cell_text(cell) or f"Column {idx}"
@@ -86,23 +106,39 @@ class XLSXLoader(BaseLoader):
                     text_parts.append("-" * 50)
 
                     for row_num, row in enumerate(rows, 1):
-                        row_text = " | ".join(
+                        if len(row) > scannable:
+                            truncated = True
+                            break
+                        scannable -= len(row)
+
+                        cells = [
                             f"{header}: {self._cell_text(cell)}"
                             for header, cell in zip(headers, row, strict=False)
                             if cell not in (None, "")
-                        )
-                        if not row_text:
+                        ]
+                        if not cells:
                             continue
+                        if len(cells) > emittable:
+                            truncated = True
+                            break
+                        emittable -= len(cells)
                         total_rows += 1
-                        text_parts.append(f"Row {row_num}: {row_text}")
+                        text_parts.append(f"Row {row_num}: {' | '.join(cells)}")
+
+                    if truncated:
+                        break
             finally:
                 workbook.close()
+
+            if truncated:
+                text_parts.append("[Truncated: workbook is too large to read in full]")
 
             content = "\n".join(text_parts)
             metadata = {
                 "format": "xlsx",
                 "sheets": sheets,
                 "rows": total_rows,
+                "truncated": truncated,
             }
 
             return LoaderResult(
