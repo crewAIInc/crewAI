@@ -877,8 +877,16 @@ class BedrockCompletion(BaseLLM):
                             logging.error(error_msg)
                             raise ValueError(error_msg) from e
 
+            # Only the internal structured-output tool is filtered out, and
+            # only when a response model is configured. Without one, a
+            # user-defined tool that happens to normalize to
+            # "structured_output" is an ordinary tool (#10746).
             non_structured_output_tool_uses = [
-                tu for tu in tool_uses if tu.get("name") != STRUCTURED_OUTPUT_TOOL_NAME
+                tu
+                for tu in tool_uses
+                if not (
+                    response_model and tu.get("name") == STRUCTURED_OUTPUT_TOOL_NAME
+                )
             ]
 
             if non_structured_output_tool_uses and not available_functions:
@@ -906,7 +914,7 @@ class BedrockCompletion(BaseLLM):
                     function_name = tool_use_block["name"]
                     function_args = tool_use_block.get("input", {})
 
-                    if function_name == STRUCTURED_OUTPUT_TOOL_NAME:
+                    if function_name == STRUCTURED_OUTPUT_TOOL_NAME and response_model:
                         continue
 
                     logging.debug(
@@ -1492,8 +1500,16 @@ class BedrockCompletion(BaseLLM):
                             logging.error(error_msg)
                             raise ValueError(error_msg) from e
 
+            # Only the internal structured-output tool is filtered out, and
+            # only when a response model is configured. Without one, a
+            # user-defined tool that happens to normalize to
+            # "structured_output" is an ordinary tool (#10746).
             non_structured_output_tool_uses = [
-                tu for tu in tool_uses if tu.get("name") != STRUCTURED_OUTPUT_TOOL_NAME
+                tu
+                for tu in tool_uses
+                if not (
+                    response_model and tu.get("name") == STRUCTURED_OUTPUT_TOOL_NAME
+                )
             ]
 
             if non_structured_output_tool_uses and not available_functions:
@@ -1521,8 +1537,10 @@ class BedrockCompletion(BaseLLM):
                     function_name = tool_use_block["name"]
                     function_args = tool_use_block.get("input", {})
 
-                    # Skip structured_output - it's handled above
-                    if function_name == STRUCTURED_OUTPUT_TOOL_NAME:
+                    # Skip the internal structured_output tool - it's
+                    # handled above. Without a response model this name is
+                    # an ordinary user tool and must execute (#10746).
+                    if function_name == STRUCTURED_OUTPUT_TOOL_NAME and response_model:
                         continue
 
                     logging.debug(
