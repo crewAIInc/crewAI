@@ -244,6 +244,39 @@ def test_react_tool_hooks_receive_agent_text_and_raw_cached_typed_output():
     ]
 
 
+def test_react_tool_cache_reuses_result_across_tool_name_spellings():
+    executions: list[str] = []
+
+    class CountingSearchTool(TypedSearchTool):
+        def _run(self, query: str) -> SearchOutput:
+            executions.append(query)
+            return super()._run(query)
+
+    tool = CountingSearchTool(name="Typed Search").to_structured_tool()
+    handler = ToolsHandler(cache=CacheHandler())
+    usage = ToolUsage(
+        tools_handler=handler,
+        tools=[tool],
+        task=None,
+        function_calling_llm=MagicMock(),
+        agent=None,
+        action=MagicMock(),
+    )
+    first = usage.use(
+        ToolCalling(tool_name="Typed Search", arguments={"query": "crew"}),
+        tool_string="",
+    )
+    # A later run can reuse the cache without carrying the repeated-call guard.
+    handler.last_used_tool = None
+    second = usage.use(
+        ToolCalling(tool_name="typed_search", arguments={"query": "crew"}),
+        tool_string="",
+    )
+
+    assert json.loads(first) == json.loads(second) == {"query": "crew", "score": 0.7}
+    assert executions == ["crew"]
+
+
 def test_last_raw_result_falls_back_only_until_recorded():
     tool_usage = ToolUsage(
         tools_handler=None,
