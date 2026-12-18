@@ -139,3 +139,21 @@ def test_legacy_checkpoint_with_stored_key_still_loads(
     restored = Crew.from_checkpoint(CheckpointConfig(restore_from=str(saved)))
 
     assert restored.agents[0].llm.api_key == SECRET
+
+
+def test_restored_llm_without_any_key_fails_with_missing_key_error(
+    tmp_path, monkeypatch: pytest.MonkeyPatch  # type: ignore[no-untyped-def]
+) -> None:
+    """Credentials aren't stored in checkpoints, so a restored LLM with no
+    environment variable fails with the actionable missing-key error."""
+    from crewai import Crew
+    from crewai.llms.base_llm import MissingAPIKeyError
+    from crewai.state.checkpoint_config import CheckpointConfig
+
+    saved = _write_checkpoint(tmp_path)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    restored = Crew.from_checkpoint(CheckpointConfig(restore_from=str(saved)))
+
+    with pytest.raises(MissingAPIKeyError, match="OPENAI_API_KEY"):
+        restored.agents[0].llm._get_client_params()
