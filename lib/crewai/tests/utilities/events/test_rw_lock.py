@@ -309,3 +309,39 @@ def test_interrupted_write_acquire_does_not_clear_writer():
     finally:
         lock.r_release()
     assert lock._readers == 0
+
+
+def test_waiting_writer_is_not_overtaken_by_new_readers():
+    """Writers are prioritized: a reader arriving after a writer queued
+    must wait behind it instead of extending the reader stream."""
+    lock = RWLock()
+    order: list[str] = []
+    writer_queued = threading.Event()
+
+    lock.r_acquire()
+
+    def writer() -> None:
+        writer_queued.set()
+        with lock.w_locked():
+            order.append("writer")
+
+    def late_reader() -> None:
+        writer_queued.wait(timeout=5)
+        # Give the writer a moment to actually queue on the condition.
+        time.sleep(0.1)
+        with lock.r_locked():
+            order.append("reader")
+
+    writer_thread = threading.Thread(target=writer)
+    reader_thread = threading.Thread(target=late_reader)
+    writer_thread.start()
+    reader_thread.start()
+    try:
+        time.sleep(0.3)
+        # The late reader must still be blocked behind the queued writer.
+        assert order == []
+    finally:
+        lock.r_release()
+        writer_thread.join(timeout=5)
+        reader_thread.join(timeout=5)
+    assert order == ["writer", "reader"]
