@@ -30858,6 +30858,117 @@
       }
     },
     {
+      "description": "Pre-trade safety check for a Base, Arbitrum, or Solana token before buying or approving it. Pass the token address (a base58 address is read as Solana; otherwise set chain='base'|'arbitrum'|'solana', default 'base') and optionally amount_usd. Returns a SAFE / CAUTION / AVOID / UNKNOWN verdict with confidence, the reasons, and a recommended max position size. Uses x402 Bazaar: one free call per day per IP, or $0.03 USDC per call over x402 (settled on Base) when a funded wallet is configured.",
+      "env_vars": [
+        {
+          "default": null,
+          "description": "Optional. Private key of a USDC-funded Base wallet. When set (and the x402 client packages are installed) the tool pays $0.03/call for unmetered access instead of the free daily call.",
+          "name": "X402_EVM_PRIVATE_KEY",
+          "required": false
+        }
+      ],
+      "humanized_name": "X402 Bazaar Token Verdict",
+      "init_params_schema": {
+        "$defs": {
+          "EnvVar": {
+            "properties": {
+              "default": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Default"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "required": {
+                "default": true,
+                "title": "Required",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "description"
+            ],
+            "title": "EnvVar",
+            "type": "object"
+          },
+          "ToolFailurePolicy": {
+            "description": "How an agent reacts when one of its tools reports a failure.",
+            "enum": [
+              "ignore",
+              "warn",
+              "raise"
+            ],
+            "title": "ToolFailurePolicy",
+            "type": "string"
+          }
+        },
+        "description": "Screen a token for safety before an agent buys or approves it.\n\nReturns a SAFE / CAUTION / AVOID / UNKNOWN verdict with a confidence score, the\nreasons behind it (honeypot, sell-tax, owner / mint / freeze powers, LP-lock,\nholder concentration, B20 seize-and-freeze), and a recommended max position size.\nWorks across Base, Arbitrum, and Solana; every verdict settles in USDC on Base.",
+        "properties": {},
+        "required": [],
+        "title": "X402BazaarTokenVerdictTool",
+        "type": "object"
+      },
+      "name": "X402BazaarTokenVerdictTool",
+      "package_dependencies": [],
+      "run_params_schema": {
+        "description": "Input schema for ``X402BazaarTokenVerdictTool``.",
+        "properties": {
+          "address": {
+            "description": "A Base/Arbitrum 0x\u2026 token address, or a Solana base58 mint.",
+            "pattern": "^(0x[a-fA-F0-9]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$",
+            "title": "Address",
+            "type": "string"
+          },
+          "amount_usd": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Intended trade size in USD; tunes the recommended max safe size.",
+            "title": "Amount Usd"
+          },
+          "chain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Which chain the token is on: 'base' (default), 'arbitrum', or 'solana'. A base58 address is read as Solana automatically.",
+            "title": "Chain"
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "title": "X402BazaarTokenVerdictSchema",
+        "type": "object"
+      }
+    },
+    {
       "description": "A tool that can be used to semantic search a query from a XML's content.",
       "env_vars": [],
       "humanized_name": "Search a XML's content",
