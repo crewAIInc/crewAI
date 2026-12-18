@@ -3,8 +3,14 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pydantic import ValidationError
 
+from crewai.rag.core.base_embeddings_callable import EmbeddingFunction
 from crewai.rag.embeddings.factory import build_embedder
+from crewai.rag.embeddings.providers.custom.custom_provider import CustomProvider
+from crewai.rag.embeddings.providers.custom.embedding_callable import (
+    CustomEmbeddingFunction,
+)
 
 
 class TestEmbeddingFactory:
@@ -399,3 +405,46 @@ class TestEmbeddingFactory:
         assert call_kwargs["model_name"] == "gemini-embedding-001"
         assert call_kwargs["task_type"] == "RETRIEVAL_DOCUMENT"
         assert call_kwargs["output_dimensionality"] == 768
+
+    def test_custom_provider_accepts_embedding_function_subclass(self):
+        """Test a direct EmbeddingFunction subclass builds through the factory."""
+
+        class LocalEmbeddingFunc(EmbeddingFunction):
+            def __call__(self, input):
+                return [[0.1, 0.2] for _ in input]
+
+        provider = CustomProvider(embedding_callable=LocalEmbeddingFunc)
+        assert provider.embedding_callable is LocalEmbeddingFunc
+
+        embedder = build_embedder(
+            {
+                "provider": "custom",
+                "config": {"embedding_callable": LocalEmbeddingFunc},
+            }
+        )
+        embeddings = embedder(["hello", "world"])
+
+        assert isinstance(embedder, LocalEmbeddingFunc)
+        assert len(embeddings) == 2
+        assert list(embeddings[0]) == pytest.approx([0.1, 0.2])
+        assert list(embeddings[1]) == pytest.approx([0.1, 0.2])
+
+    def test_custom_provider_accepts_custom_embedding_function_subclass(self):
+        """Test a CustomEmbeddingFunction subclass is still accepted."""
+
+        class MyEmbedder(CustomEmbeddingFunction):
+            def __call__(self, input):
+                return [[0.3, 0.4] for _ in input]
+
+        provider = CustomProvider(embedding_callable=MyEmbedder)
+
+        assert provider.embedding_callable is MyEmbedder
+
+    def test_custom_provider_rejects_non_embedding_function(self):
+        """Test a class that is not an embedding function is rejected."""
+
+        class NotAnEmbedder:
+            pass
+
+        with pytest.raises(ValidationError):
+            CustomProvider(embedding_callable=NotAnEmbedder)
