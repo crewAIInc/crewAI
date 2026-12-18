@@ -23,12 +23,10 @@ class StringKnowledgeSource(BaseKnowledgeSource):
 
     def add(self) -> None:
         """Add string content to the knowledge source, chunk it, compute embeddings, and save them."""
-        new_chunks = self._chunk_text(self.content)
-        self.chunks.extend(new_chunks)
+        self.chunks = self._chunk_text(self.content)
         self._save_documents()
 
     async def aadd(self) -> None:
         """Add string content asynchronously."""
-        new_chunks = self._chunk_text(self.content)
-        self.chunks.extend(new_chunks)
+        self.chunks = self._chunk_text(self.content)
         await self._asave_documents()
