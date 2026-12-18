@@ -11,6 +11,7 @@ from crewai.flow.flow import Flow, and_, listen, or_, router, start
 from crewai.flow.flow_definition import FlowDefinition
 from crewai.flow.visualization import (
     build_flow_structure,
+    render_interactive,
     visualize_flow_structure,
 )
 
@@ -392,6 +393,30 @@ def test_visualization_plot_method():
     html_file = flow.plot("test_plot.html", show=False)
 
     assert os.path.exists(html_file)
+
+
+def test_render_interactive_cleans_temporary_directory_when_serialization_fails(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    structure = build_flow_structure(SimpleFlow())
+    structure["nodes"]["begin"]["unserializable"] = Path("not-json-serializable")
+
+    with pytest.raises(TypeError, match="not JSON serializable"):
+        render_interactive(structure, show=False)
+
+    assert not list(tmp_path.glob("crewai_flow_*"))
+
+
+def test_flow_plot_rejects_empty_filename_without_creating_temporary_directory(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+    with pytest.raises(ValueError, match="filename"):
+        SimpleFlow().plot(filename="", show=False)
+
+    assert not list(tmp_path.glob("crewai_flow_*"))
 
 
 def test_router_events_to_string_conditions():
