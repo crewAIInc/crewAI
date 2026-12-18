@@ -311,6 +311,8 @@ rag_tool = RagTool(config=config, summarize=True)
     }
     ```
 
+    `crewai[chromadb]`와 `ollama` 패키지가 필요합니다: `pip install "crewai[chromadb]" ollama`.
+
     **구성 옵션:**
     - `model_name` (str): Ollama 모델 이름(예: `llama2`, `mistral`, `nomic-embed-text`)
     - `url` (str): Ollama API 엔드포인트 URL. 기본값: `http://localhost:11434/api/embeddings`
