@@ -34,7 +34,9 @@ def _prepare_project_import_path() -> None:
             sys.path.insert(0, path_str)
 
 
-def _load_conversational_flow_from_kickoff_script() -> Any | None:
+def _find_conversational_flow_in_kickoff_script() -> Any | None:
+    """Return the conversational Flow class the ``kickoff`` script's module
+    defines, else a conversational Flow instance it holds, else None."""
     target = _project_script_target("kickoff")
     if not target or ":" not in target:
         return None
@@ -55,8 +57,7 @@ def _load_conversational_flow_from_kickoff_script() -> Any | None:
             and issubclass(value, Flow)
             and getattr(value, "conversational", False)
         ):
-            with stops_run_as("load_failed"):
-                return value()
+            return value
 
     for value in vars(module).values():
         if (
@@ -67,6 +68,14 @@ def _load_conversational_flow_from_kickoff_script() -> Any | None:
             return value
 
     return None
+
+
+def _load_conversational_flow_from_kickoff_script() -> Any | None:
+    found = _find_conversational_flow_in_kickoff_script()
+    if inspect.isclass(found):
+        with stops_run_as("load_failed"):
+            return found()
+    return found
 
 
 def _kickoff_flow_with_inputs(inputs: dict[str, Any]) -> Any:

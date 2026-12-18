@@ -230,6 +230,8 @@ agent = Agent(
 # This minimizes connection overhead and improves startup performance
 ```
 
+يفتح كل استدعاء للأداة اتصالاً جديداً ويغلقه عند انتهاء الاستدعاء. مع `MCPServerStdio`، يعني ذلك بدء عملية خادم جديدة لكل استدعاء، لذا لا تتشارك الاستدعاءات حالة الجلسة. للخوادم التي تحتفظ بالحالة في جلستها بين الاستدعاءات، استخدم [MCPServerAdapter](/ar/mcp/overview#متقدم-mcpserveradapter) الذي يُبقي اتصالاً واحداً مفتوحاً طوال كتلة `with`.
+
 ## التكامل مع الميزات الموجودة
 
 تعمل أدوات MCP بسلاسة مع ميزات CrewAI الأخرى:
