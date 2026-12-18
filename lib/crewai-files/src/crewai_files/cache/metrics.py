@@ -40,6 +40,12 @@ class FileOperationMetrics:
     timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     metadata: dict[str, Any] = field(default_factory=dict)
 
+    def mark_failed(self, error_type: str) -> None:
+        """Record a handled failure without logging provider error details."""
+        self.success = False
+        self.error = error_type
+        self.metadata["error_type"] = error_type
+
     def to_dict(self) -> dict[str, Any]:
         """Convert metrics to dictionary for logging.
 
@@ -107,7 +113,6 @@ def measure_operation(
 
     try:
         yield metrics
-        metrics.success = True
     except Exception as e:
         metrics.success = False
         metrics.error = str(e)
