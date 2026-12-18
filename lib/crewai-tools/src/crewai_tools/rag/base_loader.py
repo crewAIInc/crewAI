@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+import json
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -27,14 +28,11 @@ class BaseLoader(ABC):
     def generate_doc_id(
         source_ref: str | None = None, content: str | None = None
     ) -> str:
-        """Generate a unique document id based on the source reference and content.
-        If the source reference is not provided, the content is used as the source reference.
-        If the content is not provided, the source reference is used as the content.
-        If both are provided, the source reference is used as the content.
+        """Hash an unambiguous source/content pair, normalizing missing parts.
 
-        Both are optional because the TEXT content type does not have a source reference. In this case, the content is used as the source reference.
+        Structured encoding keeps different component boundaries distinct.
+        Identical pairs always produce the same ID.
         """
         source_ref = source_ref or ""
         content = content or ""
-
-        return compute_sha256(source_ref + content)
+        return compute_sha256(json.dumps([source_ref, content]))
