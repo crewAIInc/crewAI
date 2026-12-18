@@ -1,7 +1,7 @@
 """PostgreSQL database loader."""
 
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qsl, unquote, urlparse
 
 from psycopg2 import Error, connect
 from psycopg2.extras import RealDictCursor
@@ -46,6 +46,13 @@ class PostgresLoader(BaseLoader):
             "database": unquote(parsed.path.lstrip("/")) if parsed.path else None,
             "cursor_factory": RealDictCursor,
         }
+
+        # URI query parameters are libpq connection options (sslmode,
+        # connect_timeout, application_name, ...). Dropping them silently
+        # downgrades e.g. ?sslmode=require to the driver's default.
+        for key, value in parse_qsl(parsed.query, keep_blank_values=True):
+            if key != "cursor_factory":
+                connection_params[key] = value
 
         if not connection_params["database"]:
             raise ValueError("Database name is required in the URI")
