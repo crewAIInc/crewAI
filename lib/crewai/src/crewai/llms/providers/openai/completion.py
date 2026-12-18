@@ -1143,6 +1143,7 @@ class OpenAICompletion(BaseLLM):
             params["include"] = include_items
 
         params.update(self.additional_params)
+        params.pop("seed", None)
 
         if self.temperature is not None:
             params["temperature"] = self.temperature
@@ -1152,8 +1153,6 @@ class OpenAICompletion(BaseLLM):
             params["max_output_tokens"] = self.max_completion_tokens
         elif self.max_tokens is not None:
             params["max_output_tokens"] = self.max_tokens
-        if self.seed is not None:
-            params["seed"] = self.seed
 
         if self.reasoning_effort:
             params["reasoning"] = {"effort": self.reasoning_effort}

@@ -1,3 +1,4 @@
+import inspect
 import json
 import os
 import sys
@@ -1717,6 +1718,39 @@ def test_openai_responses_api_auto_chain_prepare_params():
     llm._last_response_id = "resp_previous_123"
     params = llm._prepare_responses_params(messages=[{"role": "user", "content": "test"}])
     assert params.get("previous_response_id") == "resp_previous_123"
+
+
+def test_openai_responses_api_params_do_not_include_seed():
+    """The Responses API has no seed parameter, so it must not be sent."""
+    llm = OpenAICompletion(model="gpt-4o-mini", api="responses", seed=42)
+
+    params = llm._prepare_responses_params([{"role": "user", "content": "hi"}])
+
+    assert "seed" not in params
+    from openai.resources.responses import Responses
+
+    allowed = set(inspect.signature(Responses.create).parameters)
+    assert set(params) <= allowed
+
+
+def test_openai_responses_api_params_drop_seed_from_additional_params():
+    """seed passed via additional_params must not reach the Responses API."""
+    llm = OpenAICompletion(
+        model="gpt-4o-mini", api="responses", additional_params={"seed": 42}
+    )
+
+    params = llm._prepare_responses_params([{"role": "user", "content": "hi"}])
+
+    assert "seed" not in params
+
+
+def test_openai_chat_completions_params_include_seed():
+    """Chat Completions supports seed and must keep sending it."""
+    llm = OpenAICompletion(model="gpt-4o-mini", seed=42)
+
+    params = llm._prepare_completion_params([{"role": "user", "content": "hi"}])
+
+    assert params["seed"] == 42
 
 
 def test_openai_responses_api_explicit_previous_response_id_takes_precedence():
