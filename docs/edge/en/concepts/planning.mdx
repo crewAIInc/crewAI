@@ -53,7 +53,7 @@ When the agent starts a task, it runs a plan-and-execute loop:
 2. **Refine.** If the plan is not ready, the planner refines it until it is ready or `max_attempts` is reached.
 3. **Execute.** Each step becomes a todo item and runs in its own tool loop, limited by `max_step_iterations` and `step_timeout`.
 4. **Observe.** After each step, the agent checks the result. How much it checks depends on `reasoning_effort`.
-5. **Replan.** Depending on `reasoning_effort`, a failed step or a plan that no longer fits makes the agent write a new plan, up to `max_replans` times.
+5. **Replan.** Depending on `reasoning_effort`, a failed step or a plan that no longer fits makes the agent write a new plan, up to `max_replans` times. A run executes at most `max_steps × (max_replans + 1)` steps in total, then answers with what it has and emits `PlanStepBudgetExhaustedEvent`, so a caller can tell the answer may be incomplete.
 6. **Answer.** The agent builds the final answer from the step results.
 
 The plan is kept in the agent's execution state. It is not added to the task description.
