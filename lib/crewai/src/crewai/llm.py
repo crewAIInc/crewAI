@@ -2082,7 +2082,7 @@ class LLM(BaseLLM):
                     crewai_event_bus.emit(
                         self,
                         event=LLMCallFailedEvent(
-                            error=str(e),
+                            error=self._redact_credentials(str(e)),
                             from_task=from_task,
                             from_agent=from_agent,
                             call_id=get_current_call_id(),
@@ -2227,7 +2227,7 @@ class LLM(BaseLLM):
                     crewai_event_bus.emit(
                         self,
                         event=LLMCallFailedEvent(
-                            error=str(e),
+                            error=self._redact_credentials(str(e)),
                             from_task=from_task,
                             from_agent=from_agent,
                             call_id=get_current_call_id(),

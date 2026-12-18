@@ -16,7 +16,7 @@ import inspect
 import json
 import logging
 import re
-from typing import TYPE_CHECKING, Any, Final, Literal, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal, cast
 import uuid
 
 from pydantic import (
@@ -126,6 +126,15 @@ class MissingAPIKeyError(ValueError):
             f"then run `crewai run` again."
         )
         super().__init__(f"{message} {alternative}" if alternative else message)
+
+
+# Shorter values are not credentials, and replacing them would mangle the text.
+_MIN_REDACTED_LENGTH: Final[int] = 8
+
+_CHECKPOINT_KEY_HINT: Final[str] = (
+    "This model was restored from a checkpoint, and checkpoints do not store API "
+    "keys. Keep the key in an environment variable so a checkpointed run can resume."
+)
 
 
 class EmptyLLMResponseError(ValueError):
@@ -261,9 +270,13 @@ class BaseLLM(BaseModel, ABC):
 
             @wraps(method)
             def wrapped_call(instance: BaseLLM, *args: Any, **kwargs: Any) -> Any:
-                return run_with_rate_limit_retry(
-                    lambda: method(instance, *args, **kwargs)
-                )
+                try:
+                    return run_with_rate_limit_retry(
+                        lambda: method(instance, *args, **kwargs)
+                    )
+                except MissingAPIKeyError as error:
+                    instance._hint_checkpoint_credentials(error)
+                    raise
 
             wrapped_call._crewai_rate_limit_wrapped = True  # type: ignore[attr-defined]
             setattr(cls, method_name, wrapped_call)
@@ -275,9 +288,13 @@ class BaseLLM(BaseModel, ABC):
             async def wrapped_acall(
                 instance: BaseLLM, *args: Any, **kwargs: Any
             ) -> Any:
-                return await arun_with_rate_limit_retry(
-                    lambda: method(instance, *args, **kwargs)
-                )
+                try:
+                    return await arun_with_rate_limit_retry(
+                        lambda: method(instance, *args, **kwargs)
+                    )
+                except MissingAPIKeyError as error:
+                    instance._hint_checkpoint_credentials(error)
+                    raise
 
             wrapped_acall._crewai_rate_limit_wrapped = True  # type: ignore[attr-defined]
             setattr(cls, method_name, wrapped_acall)
@@ -295,7 +312,7 @@ class BaseLLM(BaseModel, ABC):
     frequency_penalty: float | None = None
     presence_penalty: float | None = None
     n: int | None = None
-    api_key: str | None = None
+    api_key: str | None = Field(default=None, exclude=True, repr=False)
     base_url: str | None = None
     provider: str = Field(default="openai")
     prefer_upload: bool = False
@@ -306,6 +323,9 @@ class BaseLLM(BaseModel, ABC):
     )
     additional_params: dict[str, Any] = Field(default_factory=dict)
     context_window_size: int | None = Field(default=None, strict=True)
+
+    _credential_fields: ClassVar[tuple[str, ...]] = ("api_key",)
+    _restored_from_checkpoint: bool = PrivateAttr(default=False)
 
     @field_validator("context_window_size")
     @classmethod
@@ -371,6 +391,23 @@ class BaseLLM(BaseModel, ABC):
         if overrides is not None and id(self) in overrides:
             return overrides[id(self)]
         return self.stream
+
+    def _redact_credentials(self, text: str) -> str:
+        """Mask this LLM's credentials in *text* that is about to leave the model.
+
+        A provider or gateway can echo the key it received in an error message,
+        and error text is published on events.
+        """
+        for name in self._credential_fields:
+            value = getattr(self, name, None)
+            if isinstance(value, str) and len(value) >= _MIN_REDACTED_LENGTH:
+                text = text.replace(value, "[REDACTED]")
+        return text
+
+    def _hint_checkpoint_credentials(self, error: MissingAPIKeyError) -> None:
+        """Explain a missing key on an LLM that was restored from a checkpoint."""
+        if self._restored_from_checkpoint and _CHECKPOINT_KEY_HINT not in str(error):
+            error.args = (f"{error} {_CHECKPOINT_KEY_HINT}",)
 
     _token_usage: dict[str, int] = PrivateAttr(
         default_factory=lambda: {
@@ -884,7 +921,7 @@ class BaseLLM(BaseModel, ABC):
         crewai_event_bus.emit(
             self,
             event=LLMCallFailedEvent(
-                error=error,
+                error=self._redact_credentials(error),
                 from_task=from_task,
                 from_agent=from_agent,
                 model=self.model,
