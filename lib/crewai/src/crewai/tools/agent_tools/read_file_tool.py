@@ -395,7 +395,12 @@ class ReadFileTool(BaseTool):
         )
 
         if any(content_type.startswith(t) for t in text_types):
-            return content.decode("utf-8")
+            # A declared text type can still hold non-UTF-8 bytes (e.g. a
+            # Latin-1 notes.txt); fall through to the base64 result instead
+            # of raising UnicodeDecodeError out of the tool call.
+            text = _as_text(content)
+            if text is not None:
+                return text
 
         # Text whose type was given as something else, e.g. application/csv or
         # application/octet-stream for a file named without an extension.
