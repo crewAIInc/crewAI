@@ -2887,6 +2887,28 @@ class OpenAICompletion(BaseLLM):
                 response_id=response_id,
             )
 
+    def _raise_if_structured_finish_error(
+        self,
+        state: _ChatStreamState,
+        completion: ChatCompletion | None = None,
+    ) -> None:
+        """Raise OpenAI finish-reason errors on truncated/filtered structured streams."""
+        if state.finish_reason == "length":
+            completion_for_error = (
+                completion
+                if completion is not None
+                else ChatCompletion(
+                    id=state.response_id or "",
+                    choices=[],
+                    created=0,
+                    model=self.model,
+                    object="chat.completion",
+                )
+            )
+            raise LengthFinishReasonError(completion=completion_for_error)
+        if state.finish_reason == "content_filter":
+            raise ContentFilterFinishReasonError()
+
     def _recover_structured_stream_from_parse_error(
         self,
         stream: ChatCompletionStream[BaseModel],
@@ -2948,21 +2970,7 @@ class OpenAICompletion(BaseLLM):
                     raw_chunk, state, from_task=from_task, from_agent=from_agent
                 )
 
-        if state.finish_reason == "length":
-            completion_for_error = (
-                snapshot
-                if snapshot is not None
-                else ChatCompletion(
-                    id=state.response_id or "",
-                    choices=[],
-                    created=0,
-                    model=self.model,
-                    object="chat.completion",
-                )
-            )
-            raise LengthFinishReasonError(completion=completion_for_error)
-        if state.finish_reason == "content_filter":
-            raise ContentFilterFinishReasonError()
+        self._raise_if_structured_finish_error(state, snapshot)
 
     @staticmethod
     def _parse_streamed_tool_call(
@@ -3476,10 +3484,16 @@ class OpenAICompletion(BaseLLM):
         """Handle async streaming chat completion."""
         state = _ChatStreamState()
 
+        structured_response_model = (
+            response_model
+            if isinstance(response_model, type)
+            and issubclass(response_model, BaseModel)
+            else None
+        )
         request_params = dict(params)
-        if isinstance(response_model, type) and issubclass(response_model, BaseModel):
+        if structured_response_model is not None:
             request_params["response_format"] = generate_model_description(
-                response_model
+                structured_response_model
             )
 
         completion_stream: AsyncIterator[
@@ -3491,16 +3505,17 @@ class OpenAICompletion(BaseLLM):
                 chunk, state, from_task=from_task, from_agent=from_agent
             )
 
-        if (
-            isinstance(response_model, type)
-            and issubclass(response_model, BaseModel)
-            and not state.tool_calls
-        ):
+        if structured_response_model is not None:
+            self._raise_if_structured_finish_error(state)
+
+        if structured_response_model is not None and not state.tool_calls:
             if state.usage_data:
                 self._track_token_usage_internal(state.usage_data)
 
             try:
-                parsed_object = response_model.model_validate_json(state.text)
+                parsed_object = structured_response_model.model_validate_json(
+                    state.text
+                )
 
                 self._emit_call_completed_event(
                     response=parsed_object.model_dump_json(),

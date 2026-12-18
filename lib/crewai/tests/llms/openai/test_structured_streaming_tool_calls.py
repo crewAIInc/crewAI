@@ -326,19 +326,58 @@ _CF_ERR = openai.ContentFilterFinishReasonError
     [
         (_txt("{}"), ValidationError),
         (_txt("Let me check"), ValueError),
+    ],
+)
+def test_sync_structured_streaming_propagates_parse_errors(
+    chunks: list[dict[str, Any]], exc: type[BaseException]
+) -> None:
+    """Parse errors without tool_calls propagate cleanly in sync structured streaming."""
+    llm, _ = _sse_llm(chunks)
+    with pytest.raises(exc):
+        llm.call(MSG, tools=WEATHER_TOOL, response_model=StructuredAnswer)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["sync", "async"])
+@pytest.mark.parametrize("with_fn", [True, False])
+@pytest.mark.parametrize(
+    ("chunks", "exc"),
+    [
         (_txt('{"x"', "length"), _LEN_ERR),
         (_txt('{"x"', "content_filter"), _CF_ERR),
         (_single_chunks(preamble=("hi",), finish="length"), _LEN_ERR),
         (_single_chunks(preamble=("hi",), finish="content_filter"), _CF_ERR),
+        (_single_chunks(finish="length"), _LEN_ERR),
+        (_single_chunks(finish="content_filter"), _CF_ERR),
     ],
 )
-def test_sync_structured_streaming_propagates_errors(
-    chunks: list[dict[str, Any]], exc: type[BaseException]
+async def test_structured_streaming_propagates_finish_errors(
+    mode: str, with_fn: bool, chunks: list[dict[str, Any]], exc: type[BaseException]
 ) -> None:
-    """Parse errors without tool_calls and length/content_filter finish reasons always propagate."""
+    """Sync and async structured streaming reject length/content_filter even with tool calls."""
+    called: list[str] = []
+    avail = {"get_weather": _weather_fn(mode, called)} if with_fn else None
     llm, _ = _sse_llm(chunks)
     with pytest.raises(exc):
-        llm.call(MSG, tools=WEATHER_TOOL, response_model=StructuredAnswer)
+        await _run(
+            llm,
+            mode,
+            tools=WEATHER_TOOL,
+            available_functions=avail,
+            response_model=StructuredAnswer,
+        )
+    assert called == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finish", ["length", "content_filter"])
+async def test_async_unstructured_streaming_does_not_raise_finish_error(
+    finish: str,
+) -> None:
+    """Non-structured async tool streaming preserves existing behavior for finish reasons."""
+    llm, _ = _sse_llm(_single_chunks(finish=finish))
+    res = await llm.acall(MSG, tools=WEATHER_TOOL)
+    assert res == [_exp("call_weather_1", "get_weather", '{"city": "Lisbon"}')]
 
 
 @pytest.mark.asyncio
