@@ -89,6 +89,7 @@ from crewai.flow.async_feedback.types import (
     HumanFeedbackProvider,
     PendingFeedbackContext,
 )
+from crewai.flow.dsl._router import _return_annotation
 from crewai.flow.dsl._utils import build_flow_definition
 from crewai.flow.flow_context import (
     current_flow_defer_trace_finalization,
@@ -135,6 +136,7 @@ from crewai.state.checkpoint_config import (
     _coerce_checkpoint,
     apply_checkpoint,
 )
+from crewai.state.method_outputs import rebuild_output_types
 from crewai.telemetry.tracing.context import get_trace_session
 from crewai.utilities.declarative_refs import InvalidRefError, resolve_ref
 
@@ -769,8 +771,31 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             }
             self._restored_from_checkpoint = True
         if self.checkpoint_method_outputs is not None:
+            # Rebuild only types the flow references: any method's return
+            # annotation, or a class its own module defines. Never an unrelated
+            # loaded class, which could do work when it is built.
+            annotations = {n: _return_annotation(m) for n, m in self._methods.items()}
+            return_types: dict[str, Any] = {
+                name: annotation
+                for name, annotation in annotations.items()
+                if annotation is not inspect.Signature.empty
+            }
+            # A flow built from a definition is crewai's own Flow class, so its
+            # module holds no user types.
+            flow_module = type(self).__module__
+            own_module = None if flow_module.split(".")[0] == "crewai" else flow_module
             self._method_outputs = [
-                entry
+                rebuild_output_types(
+                    entry,
+                    # The producing method's own annotation comes last so it wins
+                    # when two methods return one generic with different items.
+                    [
+                        HumanFeedbackResult,
+                        *return_types.values(),
+                        return_types.get(str(entry["method"])),
+                    ],
+                    own_module=own_module,
+                )
                 if isinstance(entry, dict) and "method" in entry and "output" in entry
                 else {"method": "", "output": entry}
                 for entry in self.checkpoint_method_outputs
