@@ -19,6 +19,8 @@ import inspect
 import logging
 from pathlib import Path
 import threading
+
+_FLOW_DEFINITION_LOCK = threading.Lock()
 from typing import (
     TYPE_CHECKING,
     Annotated,
@@ -545,8 +547,11 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         """Return the static Flow Definition built from this Flow class."""
         flow_definition = cls.__dict__.get("_flow_definition")
         if flow_definition is None:
-            flow_definition = build_flow_definition(cls)
-            cls._flow_definition = flow_definition
+            with _FLOW_DEFINITION_LOCK:
+                flow_definition = cls.__dict__.get("_flow_definition")
+                if flow_definition is None:
+                    flow_definition = build_flow_definition(cls)
+                    cls._flow_definition = flow_definition
         return flow_definition
 
     @classmethod
