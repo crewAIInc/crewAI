@@ -47,9 +47,7 @@ class CSVLoader(BaseLoader):
                     # DictReader collects fields beyond the header under
                     # the None restkey as a list; render them as plain
                     # extra values instead of "None: ['3', '4']".
-                    parts = [
-                        f"{k}: {v}" for k, v in row.items() if k is not None and v
-                    ]
+                    parts = [f"{k}: {v}" for k, v in row.items() if k is not None and v]
                     parts.extend(f"extra: {v}" for v in row.get(None) or [] if v)
                     text_parts.append(f"Row {row_num}: {' | '.join(parts)}")
 
