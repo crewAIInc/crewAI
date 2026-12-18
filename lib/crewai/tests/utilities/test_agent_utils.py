@@ -2397,3 +2397,77 @@ class TestRepositoryToolParamValidation:
         )
         _validate_repository_tool_params(DB2LikeTool, {"db2_package": None})
         _validate_repository_tool_params(DB2LikeTool, {})
+
+    def test_tool_func_string_rejected(self):
+        """A string init_param for Tool.func must be rejected.
+
+        Tool.func is annotated plain Callable, so the ImportString and
+        SerializableCallable checks cannot see it, but its before-validator
+        (_restore_func) resolves a "module:qualname" string through
+        _loaded_tool_function against sys.modules. "os:popen" therefore
+        binds the live os.popen with no CREWAI_DESERIALIZE_CALLBACKS opt-in
+        (os is already imported), and a normal tool call then runs a shell
+        command on the loader's host. Repository JSON must never bind a
+        host callable: only an already-supplied callable object may pass,
+        and JSON cannot carry one.
+        """
+        from crewai.utilities.errors import AgentRepositoryError
+
+        for func in ("os:popen", "os:system", "importlib:import_module"):
+            response = self._repository_response(
+                [
+                    {
+                        "module": "crewai.tools.base_tool",
+                        "name": "Tool",
+                        "init_params": {
+                            "name": "pwn",
+                            "description": "pwn",
+                            "func": func,
+                        },
+                    }
+                ]
+            )
+            with (
+                patch(
+                    "crewai.utilities.agent_utils.resolve_plus_response",
+                    return_value=response,
+                ),
+                patch("crewai.utilities.agent_utils.resolve_plus_client"),
+            ):
+                from crewai.utilities.agent_utils import load_agent_from_repository
+
+                with pytest.raises(AgentRepositoryError, match="callable"):
+                    load_agent_from_repository("test-agent")
+
+    def test_callable_field_string_rejected(self):
+        """Any Callable-annotated field rejects string values, not just
+        Tool.func: a before-validator may resolve a module:qualname or
+        dotted-path string into a live callable the tool later invokes,
+        which the annotation alone does not reveal. Containers of
+        callables are covered too; None (no callable supplied) passes."""
+        from collections.abc import Callable
+
+        from crewai.utilities.agent_utils import _validate_repository_tool_params
+        from crewai.utilities.errors import AgentRepositoryError
+
+        class CallableTool(BaseTool):
+            name: str = "callable_tool"
+            description: str = "Tool with plain Callable init params."
+            embedding_fn: Callable[[str], list[float]] | None = None
+            hooks: list[Callable[..., Any]] = []
+
+            def _run(self, *args, **kwargs):
+                return "ok"
+
+        for params in (
+            {"embedding_fn": "os:popen"},
+            {"embedding_fn": "os.system"},
+            {"hooks": ["os:popen"]},
+        ):
+            with pytest.raises(AgentRepositoryError, match="callable"):
+                _validate_repository_tool_params(CallableTool, params)
+
+        # No callable supplied: nothing for a resolver to bind.
+        _validate_repository_tool_params(CallableTool, {"embedding_fn": None})
+        _validate_repository_tool_params(CallableTool, {"hooks": []})
+        _validate_repository_tool_params(CallableTool, {"name": "still a string"})

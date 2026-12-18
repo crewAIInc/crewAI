@@ -14,7 +14,7 @@ import logging
 import os
 import re
 import sys
-from typing import TYPE_CHECKING, Any, Final, get_args
+from typing import TYPE_CHECKING, Any, Final, get_args, get_origin
 from uuid import uuid4
 import warnings
 
@@ -493,6 +493,63 @@ def _annotation_resolves_import(
     return any(_walk(item) for item in (metadata or []))
 
 
+def _annotation_is_callable(
+    annotation: Any, metadata: Sequence[Any] | None = None
+) -> bool:
+    """True if an annotation carries a ``Callable`` anywhere inside it.
+
+    A plain ``Callable`` annotation does not itself resolve strings, but a
+    field validator may: ``Tool.func`` is annotated ``Callable`` while its
+    before-validator (``_restore_func``) resolves a ``"module:qualname"``
+    string such as ``"os:popen"`` through ``_loaded_tool_function``
+    against ``sys.modules``, binding the live host callable with no
+    ``CREWAI_DESERIALIZE_CALLBACKS`` opt-in for already-imported modules.
+    The annotation is the only signal available before construction, so
+    any field carrying ``Callable`` (directly, in ``Optional``/``Union``,
+    or in a container such as ``list[Callable]``) is treated as
+    string-resolving. Repository JSON cannot carry a real callable, so
+    the only legitimate value for such a field is no value at all (or
+    ``None`` where the field allows it).
+    """
+    seen: set[int] = set()
+
+    def _walk(tp: Any) -> bool:
+        if tp is None or id(tp) in seen:
+            return False
+        seen.add(id(tp))
+        if tp is Callable or get_origin(tp) is Callable:
+            return True
+        if tp == "Callable" or getattr(tp, "__name__", "") == "Callable":
+            # Unresolved forward reference or typing.Callable: fail closed.
+            return True
+        # Unwrap Annotated / Optional / Union / generic containers. The
+        # parameter list of Callable[[...], R] arrives as a list arg.
+        args = get_args(tp)
+        return any(
+            _walk(item)
+            for arg in args
+            for item in (arg if isinstance(arg, list) else [arg])
+        )
+
+    if _walk(annotation):
+        return True
+    return any(_walk(item) for item in (metadata or []))
+
+
+def _contains_string(value: Any) -> bool:
+    """True if a JSON value is or contains a string anywhere inside it."""
+    if isinstance(value, str):
+        return True
+    if isinstance(value, (list, tuple)):
+        return any(_contains_string(item) for item in value)
+    if isinstance(value, dict):
+        return any(
+            _contains_string(key) or _contains_string(item)
+            for key, item in value.items()
+        )
+    return False
+
+
 def _contains_non_local_ref(value: Any) -> bool:
     """True if a JSON value has a ``$ref`` that is not a pure local fragment.
 
@@ -568,6 +625,11 @@ def _validate_repository_tool_params(
       any form, or ``SerializableCallable``): such a field turns a remote
       string like ``"os.system"`` into a live callable, which the tool may
       then invoke: arbitrary code execution on the loader's host;
+    - no ``Callable``-annotated field may carry a string value: a field
+      validator may resolve it into a host callable even though the
+      annotation does not say so (``Tool.func`` resolves ``"os:popen"``
+      against already-imported modules). Only an already-supplied
+      callable object may pass, and repository JSON cannot carry one;
     - ``db2_package`` / ``db2_dbi_package`` (``DB2VectorSearchTool``) may
       only carry their fixed IBM package names: the fields are typed
       ``Any`` and a string value is passed to ``importlib.import_module``
@@ -600,6 +662,23 @@ def _validate_repository_tool_params(
                 "import-resolving annotation: a repository string value would "
                 "be imported as a Python object on this host. Refusing to "
                 "instantiate."
+            )
+        # A plain Callable annotation hides string-resolving validators:
+        # Tool.func's _restore_func resolves "os:popen" through
+        # _loaded_tool_function against sys.modules, binding the live
+        # os.popen with no CREWAI_DESERIALIZE_CALLBACKS opt-in because os
+        # is already imported, and Tool.run then invokes it. Repository
+        # JSON must not bind host callables, so a string anywhere in the
+        # value of a Callable-carrying field is refused; only an
+        # already-supplied callable object could pass, and the JSON check
+        # below keeps those out of repository records entirely.
+        if _annotation_is_callable(
+            field.annotation, getattr(field, "metadata", None)
+        ) and _contains_string(value):
+            raise AgentRepositoryError(
+                f"Tool {tool_name!r} init parameter {key!r} is a callable "
+                "field: a repository string value would be resolved into "
+                "a host callable on this machine. Refusing to instantiate."
             )
         # db2_package / db2_dbi_package are typed Any, so the annotation
         # check above cannot see them, but _resolve_db2_packages passes a
