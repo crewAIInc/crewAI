@@ -4,6 +4,49 @@ description: "تحديثات المنتج والتحسينات وإصلاحات 
 icon: "clock"
 mode: "wide"
 ---
+<Update label="18 ديسمبر 2026">
+  ## v1.15.53
+
+  [عرض الإصدار على GitHub](https://github.com/crewAIInc/crewAI/releases/tag/1.15.53)
+
+  ## ما الذي تغير
+
+  ### الميزات
+  - إضافة دعم اختياري لـ `openpyxl` لـ CrewAI.
+  - إضافة دعم اختياري لـ `pdfplumber` لـ CrewAI.
+  - نقل `instructor` إلى الإضافات الخاصة بـ CrewAI `litellm`.
+  - استئناف نقاط التحقق المحادثية كالمحادثات.
+
+  ### إصلاحات الأخطاء
+  - إصلاح تحميل CrewAI-core في مشغل المشروع.
+  - إصلاح أدوات الانطلاق المقدمة للمخطط وأحداث خطوة النطاق.
+  - مسح رسائل التقييم الموقعة وضبط تلميح مدة رابط التقرير.
+  - رفض القيم غير المنتهية في مخرجات JSON للتدفق.
+  - استبدال آثار pickle بـ JSON في التدريب.
+  - قبول Shorts وروابط مباشرة في `YoutubeVideoLoader`.
+  - الحفاظ على سبب الاستثناء في أخطاء SDK في Gemini.
+  - استخدام فحص صريح لفراغ دفعة التضمين في إدارة الذاكرة.
+  - رفض القيم السلبية لـ `max_files` في `DirectoryLoader`.
+  - إزالة UTF-8 BOM في `TextFileLoader`.
+  - الحفاظ على القيم الموقعة والعشرية في استرداد قائمة markdown لـ Bedrock.
+  - التحقق من مضيف YouTube في `YoutubeChannelLoader`.
+  - استبعاد المحتوى المخفي في `WebPageLoader`.
+  - الحفاظ على أسباب الاستثناء في `OpenAICompletion` و `AnthropicCompletion`.
+  - ضمان التعامل الصحيح مع UnicodeDecodeError في وظائف معرف المشروع.
+  - اعتبار ملفات الرموز غير UTF-8 وملفات التخزين المؤقت غير قابلة للقراءة.
+  - إرسال تسلسلات التوقف في طلبات Chat Completions.
+
+  ### الوثائق
+  - توضيح الاتصالات لكل مكالمة لمراكز التحكم MCPs.
+  - تصحيح صفحات المفاهيم لتتناسب مع الكود.
+  - وصف التباينات في السلوك الحالي في وثائق الأدوات وSDK.
+
+  ## المساهمون
+
+  @3nity-g, @Jyotiraditya21-bug, @Kelvin-Waititu, @Kiko0301, @MaiAditya, @RionHwang0, @Vidit-Ostwal, @abhishekacharya200, @alexmarchenko-crewai, @askhanatgithub, @corner123, @dhruvmakhija2006-tech, @hemv-857, @jimmyallinai, @jjhong011001, @joaomdmoura, @kapilrc, @lorenzejay, @lyx516, @rahulpurohit789, @sallyw02, @suhasagg, @surlymochan, @wangentong50-cmyk
+
+</Update>
+
 <Update label="12 ديسمبر 2026">
   ## v1.15.52
 
