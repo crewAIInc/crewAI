@@ -411,33 +411,28 @@ def info_checkpoint(path: str) -> None:
         if _is_sqlite(db_path):
             meta = _info_sqlite_id(db_path, checkpoint_id)
             if not meta:
-                click.echo(f"Checkpoint not found: {checkpoint_id}")
-                return
+                raise click.ClickException(f"Checkpoint not found: {checkpoint_id}")
 
     if meta is None and _is_sqlite(path):
         meta = _info_sqlite_latest(path)
         if not meta:
-            click.echo(f"No checkpoints in database: {path}")
-            return
+            raise click.ClickException(f"No checkpoints in database: {path}")
         click.echo(f"Latest checkpoint: {meta['name']}\n")
 
     if meta is None and os.path.isdir(path):
         meta = _info_json_latest(path)
         if not meta:
-            click.echo(f"No checkpoints found in {path}")
-            return
+            raise click.ClickException(f"No checkpoints found in {path}")
         click.echo(f"Latest checkpoint: {meta['name']}\n")
 
     if meta is None and os.path.isfile(path):
         try:
             meta = _info_json_file(path)
         except Exception as exc:
-            click.echo(f"Failed to read checkpoint: {exc}")
-            return
+            raise click.ClickException(f"Failed to read checkpoint: {exc}") from exc
 
     if meta is None:
-        click.echo(f"Not found: {path}")
-        return
+        raise click.ClickException(f"Not found: {path}")
 
     _print_info(meta)
 
@@ -520,10 +515,8 @@ def resume_checkpoint(location: str, checkpoint_id: str | None) -> None:
     meta: dict[str, Any] | None = _resolve_checkpoint(location, checkpoint_id)
     if meta is None:
         if checkpoint_id:
-            click.echo(f"Checkpoint not found: {checkpoint_id}")
-        else:
-            click.echo(f"No checkpoints found in {location}")
-        return
+            raise click.ClickException(f"Checkpoint not found: {checkpoint_id}")
+        raise click.ClickException(f"No checkpoints found in {location}")
 
     restore_path = _restore_path(meta)
 
@@ -698,11 +691,9 @@ def diff_checkpoints(location: str, id1: str, id2: str) -> None:
     meta2: dict[str, Any] | None = _resolve_checkpoint(location, id2)
 
     if meta1 is None:
-        click.echo(f"Checkpoint not found: {id1}")
-        return
+        raise click.ClickException(f"Checkpoint not found: {id1}")
     if meta2 is None:
-        click.echo(f"Checkpoint not found: {id2}")
-        return
+        raise click.ClickException(f"Checkpoint not found: {id2}")
 
     name1: str = meta1.get("name", id1)
     name2: str = meta2.get("name", id2)
