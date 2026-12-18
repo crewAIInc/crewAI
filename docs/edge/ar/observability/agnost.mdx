@@ -1,0 +1,98 @@
+---
+title: تكامل Agnost AI
+description: تعلم كيفية إرسال تتبعات CrewAI إلى Agnost AI عبر OpenTelemetry باستخدام OpenLit
+icon: chart-simple
+mode: "wide"
+---
+
+# دمج Agnost AI مع CrewAI
+
+يوضح هذا الدليل كيفية إرسال التتبعات من تطبيقات **CrewAI** إلى **Agnost AI** باستخدام OpenTelemetry عبر حزمة **OpenLit**، وكيفية تجميع تشغيلات الطاقم في محادثات لكل مستخدم.
+
+> **ما هو Agnost AI؟** [Agnost AI](https://agnost.ai) منصة لمراقبة وكلاء الذكاء الاصطناعي في بيئة الإنتاج وتقييمهم. تستقبل تتبعات OpenTelemetry، وتجمعها في مستخدمين ومحادثات، وتوضح أين يفشل الوكلاء في الإنتاج، مثل استدعاءات الأدوات الفاشلة واستدعاءات النماذج التي أعادت خطأ.
+
+## البدء
+
+سنستعرض مثالا بسيطا لوكيل CrewAI مع أداة، يتم تتبعه في Agnost AI عبر OpenTelemetry باستخدام OpenLit.
+
+### الخطوة 1: تثبيت الاعتماديات
+
+```bash
+pip install crewai openlit
+```
+
+### الخطوة 2: إعداد متغيرات البيئة
+
+انسخ معرف مشروعك من **Settings** > **General** في [Agnost AI](https://app.agnost.ai) ووجه مُصدِّر OpenTelemetry إلى نقطة نهاية Agnost AI:
+
+```python
+import os
+
+os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"] = "https://otel.agnost.ai"
+os.environ["OTEL_EXPORTER_OTLP_HEADERS"] = "X-Agnost-Project-ID=<your-project-id>"
+
+# Your OpenAI key
+os.environ["OPENAI_API_KEY"] = "sk-proj-..."
+```
+
+### الخطوة 3: تهيئة OpenLit
+
+هيئ حزمة OpenLit لأدوات OpenTelemetry قبل إنشاء أي Agent أو Crew:
+
+```python
+import openlit
+
+openlit.init(application_name="support-crew")
+```
+
+### الخطوة 4: إنشاء تطبيق CrewAI
+
+أنشئ Agent مع أداة، ثم شغّل الـ Crew داخل `openlit.using_attributes` باستخدام معرفي المحادثة والمستخدم للطلب الحالي. يستخدمهما Agnost AI لتجميع كل امتدادات التشغيل في محادثة واحدة لذلك المستخدم:
+
+```python
+from crewai import Agent, Crew, Task
+from crewai.tools import tool
+
+
+@tool("get_order_status")
+def get_order_status(order_id: str) -> str:
+    """Look up the shipping status of an order."""
+    return f"Order {order_id} shipped and arrives Friday."
+
+
+support_agent = Agent(
+    role="Support agent",
+    goal="Answer order questions",
+    backstory="You help customers with their orders.",
+    tools=[get_order_status],
+    llm="gpt-4o-mini",
+)
+
+task = Task(
+    description="Customer asks: {question}",
+    expected_output="A short answer for the customer.",
+    agent=support_agent,
+)
+
+crew = Crew(agents=[support_agent], tasks=[task])
+
+
+def handle_message(conversation_id: str, user_id: str, question: str):
+    with openlit.using_attributes({"gen_ai.conversation.id": conversation_id, "user.id": user_id}):
+        return crew.kickoff(inputs={"question": question})
+
+
+print(handle_message("session-abc", "user-42", "Where is order A1234?"))
+```
+
+التشغيلات التي لا تحمل معرف محادثة تُقبل أيضا وتُجمع حسب التتبع.
+
+### الخطوة 5: عرض التتبعات في Agnost AI
+
+افتح [Agnost AI](https://app.agnost.ai) بعد تشغيل الـ Crew. تظهر كل محادثة تحت مستخدمها، مع تشغيل الـ Agent (مدخل الـ Task والإجابة النهائية)، وكل استدعاء LLM مع الموجه والإكمال واستخدام الرموز وزمن الاستجابة، واستدعاءات الأدوات التي طلبها النموذج مع وسائطها.
+
+## المراجع
+
+- [دليل Agnost AI لـ CrewAI](https://docs.agnost.ai/crewai)
+- [توثيق OpenTelemetry في Agnost AI](https://docs.agnost.ai/otel)
+- [السمات المخصصة في OpenLit](https://docs.openlit.io/latest/sdk/features/custom-attributes)
