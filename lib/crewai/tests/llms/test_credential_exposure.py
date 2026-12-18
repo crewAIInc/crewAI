@@ -157,3 +157,44 @@ def test_restored_llm_without_any_key_fails_with_missing_key_error(
 
     with pytest.raises(MissingAPIKeyError, match="OPENAI_API_KEY"):
         restored.agents[0].llm._get_client_params()
+
+
+def test_events_from_a_failed_run_do_not_expose_api_key() -> None:
+    """Task, agent and crew events hold their entities; none may leak the key."""
+    from unittest.mock import patch
+
+    from crewai import Agent, Crew, Task
+    from crewai.events.base_events import BaseEvent
+    from crewai.events.event_bus import crewai_event_bus
+    from crewai.events.types import agent_events, crew_events, llm_events, task_events
+
+    captured: list[BaseEvent] = []
+    for module in (llm_events, agent_events, task_events, crew_events):
+        for name in dir(module):
+            event_cls = getattr(module, name)
+            if (
+                isinstance(event_cls, type)
+                and issubclass(event_cls, BaseEvent)
+                and event_cls is not BaseEvent
+            ):
+                crewai_event_bus.on(event_cls)(lambda _src, event: captured.append(event))
+
+    agent = Agent(
+        role="r", goal="g", backstory="b", llm=LLM(model="gpt-4o-mini", api_key=SECRET)
+    )
+    task = Task(description="d", expected_output="e", agent=agent)
+    crew = Crew(agents=[agent], tasks=[task])
+
+    with patch(
+        "openai.resources.chat.completions.Completions.create",
+        side_effect=RuntimeError("boom"),
+    ), pytest.raises(RuntimeError):
+        crew.kickoff()
+    crewai_event_bus.flush()
+
+    failures = {event.type for event in captured}
+    assert {"task_failed", "agent_execution_error", "llm_call_failed"} <= failures
+    for event in captured:
+        assert SECRET not in event.model_dump_json()
+        assert SECRET not in str(event.model_dump())
+        assert SECRET not in repr(event)
