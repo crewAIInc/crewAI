@@ -1294,6 +1294,26 @@ class OpenAICompletion(BaseLLM):
             result.append(tool)
         return result
 
+    def _validate_structured_output_with_stop_fallback(
+        self,
+        content: str,
+        response_model: type[BaseModel],
+    ) -> str | BaseModel:
+        """Validate structured output, retrying after stop-word truncation if needed.
+
+        Validates the original content first so configured stop sequences inside
+        valid JSON string values are preserved. If initial validation fails and
+        applying stop words changes the content, retries validation on the
+        truncated content.
+        """
+        try:
+            return self._validate_structured_output(content, response_model)
+        except ValueError:
+            trimmed_content = self._apply_stop_words(content)
+            if trimmed_content != content:
+                return self._validate_structured_output(trimmed_content, response_model)
+            raise
+
     def _handle_responses(
         self,
         params: dict[str, Any],
@@ -1363,8 +1383,10 @@ class OpenAICompletion(BaseLLM):
 
             if response_model:
                 try:
-                    structured_result = self._validate_structured_output(
-                        content, response_model
+                    structured_result = (
+                        self._validate_structured_output_with_stop_fallback(
+                            content, response_model
+                        )
                     )
                     self._emit_call_completed_event(
                         response=structured_result,
@@ -1496,8 +1518,10 @@ class OpenAICompletion(BaseLLM):
 
             if response_model:
                 try:
-                    structured_result = self._validate_structured_output(
-                        content, response_model
+                    structured_result = (
+                        self._validate_structured_output_with_stop_fallback(
+                            content, response_model
+                        )
                     )
                     self._emit_call_completed_event(
                         response=structured_result,
@@ -1662,7 +1686,7 @@ class OpenAICompletion(BaseLLM):
 
         if response_model:
             try:
-                structured_result = self._validate_structured_output(
+                structured_result = self._validate_structured_output_with_stop_fallback(
                     full_response, response_model
                 )
                 self._emit_call_completed_event(
@@ -1804,7 +1828,7 @@ class OpenAICompletion(BaseLLM):
 
         if response_model:
             try:
-                structured_result = self._validate_structured_output(
+                structured_result = self._validate_structured_output_with_stop_fallback(
                     full_response, response_model
                 )
                 self._emit_call_completed_event(
