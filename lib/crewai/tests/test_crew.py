@@ -4447,6 +4447,18 @@ def test_fetch_inputs():
     )
 
 
+def test_fetch_inputs_ignores_braces_kickoff_does_not_interpolate():
+    agent = Agent(role="Researcher", goal="Research {topic}.", backstory="Expert.")
+    task = Task(
+        description="Write a report about {topic}.",
+        expected_output='Only JSON, for example {"title": "AI agents", "score": 7}',
+        agent=agent,
+    )
+    crew = Crew(agents=[agent], tasks=[task])
+
+    assert crew.fetch_inputs() == {"topic"}
+
+
 @pytest.mark.vcr()
 def test_task_tools_preserve_code_execution_tools():
     """
