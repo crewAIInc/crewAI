@@ -4,6 +4,7 @@ This tool provides functionality for extracting text from images using supported
 """
 
 import base64
+import mimetypes
 from typing import Any
 
 from crewai.llm import LLM
@@ -71,7 +72,13 @@ class OCRTool(BaseTool):
             image_data = image_path_url
         else:
             base64_image = self._encode_image(image_path_url)
-            image_data = f"data:image/jpeg;base64,{base64_image}"
+            # Label the data URI with the file's actual media type: a PNG
+            # sent as image/jpeg is rejected or misdecoded by vision APIs
+            # that trust the declared type.
+            mime_type = mimetypes.guess_type(image_path_url)[0] or (
+                "application/octet-stream"
+            )
+            image_data = f"data:{mime_type};base64,{base64_image}"
 
         messages: list[LLMMessage] = [
             {
