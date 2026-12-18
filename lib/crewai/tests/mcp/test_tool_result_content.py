@@ -38,7 +38,9 @@ MIXED_BLOCKS = mcp_types.CallToolResult(
 def _via_client(result: mcp_types.CallToolResult) -> str:
     """MCPClient, which feeds MCPNativeTool on the MCPServerConfig path."""
     client = MCPClient(MagicMock())
-    client._session = MagicMock(call_tool=AsyncMock(return_value=result))
+    client._session = MagicMock(
+        call_tool=AsyncMock(return_value=result), list_tools=AsyncMock()
+    )
     return asyncio.run(client._call_tool_impl("search", {})).content
 
 
