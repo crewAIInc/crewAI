@@ -1008,6 +1008,13 @@ class TestParseToolCallArgs:
         assert error is None
         assert args_dict == {}
 
+    @pytest.mark.parametrize("func_args", ["", "   ", "\n\t"])
+    def test_empty_string_args_mean_no_arguments(self, func_args: str) -> None:
+        # Several providers send "" instead of "{}" for no-argument tools.
+        args_dict, error = parse_tool_call_args(func_args, "noop", "call_empty")
+        assert error is None
+        assert args_dict == {}
+
     def test_valid_json_with_nested_values(self) -> None:
         args_dict, error = parse_tool_call_args(
             '{"query": "hello", "options": {"limit": 10}}', "search", "call_6"
