@@ -66,3 +66,35 @@ def test_load_includes_same_site_absolute_nav_links_once() -> None:
     assert result.content.count("https://docs.example.com/guide") == 1
     assert "github.com/example" not in result.content
     assert "mailto:" not in result.content
+
+
+@pytest.mark.parametrize(
+    ("final_url", "api_url"),
+    [
+        ("https://docs.example.com/guide/", "https://docs.example.com/api"),
+        ("https://help.example.com/v2/", "https://help.example.com/api"),
+    ],
+)
+def test_nav_uses_redirect_destination_but_preserves_source(
+    final_url: str, api_url: str
+) -> None:
+    requested = "https://docs.example.com/guide"
+    response = Response()
+    response.status_code = 200
+    response.url = final_url
+    response._content = (
+        b'<nav><a href="install">Install</a><a href="/api">API</a>'
+        b'<a href="https://other.example.com/">Other</a></nav>'
+        b"<main>Getting started</main>"
+    )
+
+    with patch(
+        "crewai_tools.rag.loaders.docs_site_loader.safe_get", return_value=response
+    ):
+        result = DocsSiteLoader().load(SourceContent(requested))
+
+    assert f"- Install: {final_url}install" in result.content
+    assert f"- API: {api_url}" in result.content
+    assert "other.example.com" not in result.content
+    assert result.source == result.metadata["source"] == requested
+    assert result.doc_id == BaseLoader.generate_doc_id(requested, result.content)
