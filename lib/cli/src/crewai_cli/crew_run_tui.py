@@ -1673,6 +1673,8 @@ FooterKey .footer-key--key {
                 on_status=lambda payload: back(self._evaluation_progress, payload),
                 note=lambda text: back(self._evaluation_note, text),
                 log_in=lambda: self.call_from_thread(self._log_in_for_the_evaluation),
+                # no criteria file is written from a run that failed
+                run_failed=self._status == "failed",
             )
         except EvaluationStoppedError as stopped:
             reason, message = stopped.reason, str(stopped)
@@ -1780,6 +1782,8 @@ FooterKey .footer-key--key {
                     # the file the evaluation wrote, for the line printed once
                     # the app has gone (`_print_evaluation_line`)
                     "wrote_config": finished.get("wrote_eval_config"),
+                    # or why it did not write one from this run
+                    "config_held_back": finished.get("eval_config_held_back"),
                 }
             )
         else:

@@ -2812,8 +2812,26 @@ def test_signed_out_the_report_link_says_how_long_it_lasts_and_how_to_keep_the_r
     said = getattr(eval_module, line)
     assert said in out
     assert out.index(f"Follow it at {url}") < out.index(said)
-    assert "24 hours" in eval_module.AMP_REPORT_LINK_LASTS
     assert "`crewai login`" in said
+
+
+def test_signed_out_an_amp_graded_link_says_it_closes_once_the_run_is_claimed(
+    project, monkeypatch, capsys, logins
+):
+    """An anonymous grade's link closes at the run's first signed-in read
+    (`Evals::Grade::LINK_LIFETIME` in AMP), so "24 hours" alone overstates it."""
+    directory, _ = project
+    record_last_run(directory)
+    logins.token["value"] = None
+    install(monkeypatch, FakeAMP(create=httpx.Response(202, json={"id": "ev-1", "url": AMP_REPORT_URL}), statuses=[done()]))
+
+    eval_module.eval_crew(open_report=False)
+
+    out = capsys.readouterr().out
+    assert (
+        "This link works for up to 24 hours after it is first opened, and closes "
+        "once you log in and claim the run."
+    ) in out
 
 
 def test_signed_in_the_report_link_says_nothing_about_how_long_it_lasts(project, monkeypatch, capsys):
@@ -2827,6 +2845,7 @@ def test_signed_in_the_report_link_says_nothing_about_how_long_it_lasts(project,
     assert f"Follow it at {AMP_REPORT_URL}" in out
     assert eval_module.AMP_REPORT_LINK_LASTS not in out
     assert eval_module.REPORT_LINK_LASTS not in out
+    assert "claim the run" not in out
 
 
 def test_signed_out_a_run_another_account_claimed_says_so_after_the_login(
@@ -5889,3 +5908,367 @@ def test_a_json_crew_whose_run_fails_counts_as_failed(
     assert "KeyError: 'topic'" in said
     assert "The run exited with an error (its last lines are above)" in said
     assert amp.calls == [] and usage[-1] == "cli_usage:eval_stopped:run_failed"
+
+
+
+# ── the criteria file: never from an unfinished run, and stamped as generated ─
+
+GENERATED_HEADER = (
+    '// crewai-eval — what "good" means for this crew.\n'
+    "//\n"
+    "// Written from your last run: every criterion below is a task's own\n"
+    "// `expected_output`, which is the bar the crew set for itself.\n"
+)
+SECOND_EVALUATION_ID = "5d2e8a41-7c3b-4e9f-a1d6-0f4b8c2e9a17"
+
+
+def _generated(final: str, task_criteria: dict[str, list[str]] | None = None) -> str:
+    """The file AMP's grader hands back (`crewai_eval.starter.user_config_jsonc`):
+    its `//` header, then the dataset as `json.dumps(…, indent=2)`, unstamped."""
+    case: dict = {
+        "id": "trace-1",
+        "inputs": {"topic": "AI LLMs"},
+        "expected_output": final,
+        "criteria": [f"The final output satisfies the task's expected output: {final}"],
+    }
+    if task_criteria:
+        case["task_criteria"] = task_criteria
+    document = {"schema": "crewai.eval/v1", "dataset": [case]}
+    return GENERATED_HEADER + json.dumps(document, indent=2) + "\n"
+
+
+# QA, 16 Dec: the first run crashed inside its first task, and the file made the
+# first task's expectation the crew's final-output criterion.
+FROM_THE_CRASH = _generated("A list with 10 bullet points")
+# The same crew run to the end: the last task's expectation is the final one.
+FROM_A_WHOLE_RUN = _generated(
+    "A fully fledged report",
+    {
+        "research_task": [
+            "The task's output satisfies its expected output: A list with 10 bullet points"
+        ]
+    },
+)
+
+
+def _envelope(
+    *,
+    error: str | None = None,
+    final_output: str | None = "# The report",
+    reporting: str | None = "completed",
+    kind: str = "crew",
+) -> dict:
+    """`run/trace.json` as the export holds it: the envelope the run was graded from."""
+    tasks = [
+        {"id": "t1", "kind": "task", "name": "research_task", "status": "completed",
+         "attributes": {"name": "research_task"}},
+    ]
+    if reporting is not None:
+        tasks.append(
+            {"id": "t2", "kind": "task", "name": "reporting_task", "status": reporting,
+             "attributes": {"name": "reporting_task"}}
+        )
+    top = {"id": "c1", "kind": kind, "name": "Demo",
+           "status": "failed" if error else "completed", "children": tasks}
+    root = {"id": "r", "kind": "run", "name": "Demo", "status": "completed", "children": [top]}
+    return {
+        "schema": "crewai-eval.trace/1",
+        "inputs": {"topic": "AI LLMs"},
+        "final_output": final_output,
+        "error": error,
+        "trace": {"root": root, "warnings": []},
+    }
+
+
+CRASHED = _envelope(
+    error="Error code: 404 - model: claude-sonnet-4-5 was not found",
+    final_output=None,
+    reporting=None,
+)
+
+
+def _first_evaluation(
+    monkeypatch,
+    directory: Path,
+    envelope: dict,
+    eval_config: str,
+    evaluation_id: str = EVALUATION_ID,
+    events: list | None = None,
+) -> FakeExportAMP:
+    """`crewai eval` of a run with no eval.jsonc yet: AMP answers with the
+    criteria it derived, and the export saved beside the verdict carries the
+    run's trace."""
+    (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    files = {"report.md": "# Report\n", "run/trace.json": json.dumps(envelope)}
+    amp = FakeExportAMP(answer=exported(files=files, kind="trace"))
+    payload = {**done(eval_config=eval_config).json(), "id": evaluation_id, "events": events or []}
+    amp.statuses = [httpx.Response(200, json=payload)]
+    return install(monkeypatch, amp)
+
+
+def _jsonc(text: str) -> dict:
+    return json.loads(
+        "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("//"))
+    )
+
+
+def _amp_reads_the_source_as(text: str) -> str | None:
+    """AMP's own rule (crewai-plus `Evals::Tracking#criteria_source`): a file
+    with one case; no stamp is "declared", one starting `derived` is "derived"."""
+    dataset = _jsonc(text).get("dataset")
+    case = dataset[0] if isinstance(dataset, list) and len(dataset) == 1 else None
+    if not isinstance(case, dict):
+        return None
+    stamp = case.get("criteria_source")
+    if stamp is None:
+        return "declared"
+    return "derived" if str(stamp).startswith("derived") else "other"
+
+
+@pytest.mark.parametrize(
+    ("envelope", "reason"),
+    [
+        (CRASHED, "the run crashed"),
+        (_envelope(reporting="running", final_output=None), "task reporting_task did not finish"),
+        (_envelope(final_output=None), "the run left no final output"),
+    ],
+    ids=["crashed", "a task never finished", "no final output"],
+)
+def test_an_unfinished_first_run_leaves_no_criteria_file_and_the_next_whole_run_does(
+    project, monkeypatch, capsys, envelope, reason
+):
+    """The file is written once and kept: written from a run that stopped
+    early, it would judge every later run against the wrong contract."""
+    directory, _ = project
+    _first_evaluation(monkeypatch, directory, envelope, FROM_THE_CRASH)
+
+    eval_module.eval_crew(run_id="the-broken-run")
+
+    out = capsys.readouterr().out
+    assert not (directory / "eval.jsonc").exists()
+    assert (
+        f"eval.jsonc was not written: {reason}, and criteria read from an unfinished run "
+        "would be wrong. The next evaluation of a run that finishes writes it."
+    ) in out.splitlines()
+    assert "Wrote eval.jsonc" not in out
+
+    _first_evaluation(
+        monkeypatch, directory, _envelope(), FROM_A_WHOLE_RUN, SECOND_EVALUATION_ID
+    )
+
+    eval_module.eval_crew(run_id="a-whole-run")
+
+    out = capsys.readouterr().out
+    assert "Wrote eval.jsonc" in out and "was not written" not in out
+    written = _jsonc((directory / "eval.jsonc").read_text())
+    assert written["dataset"][0]["criteria"] == [
+        "The final output satisfies the task's expected output: A fully fledged report"
+    ]
+    assert list(written["dataset"][0]["task_criteria"]) == ["research_task"]
+
+
+def test_a_flow_that_ends_on_a_step_returning_nothing_still_gets_its_file(project, monkeypatch):
+    """A flow's final output is what its last step returned, which may be
+    nothing; a crew's never is."""
+    directory, _ = project
+    _first_evaluation(
+        monkeypatch, directory, _envelope(kind="flow", final_output=None), FROM_A_WHOLE_RUN
+    )
+
+    eval_module.eval_crew(run_id="a-flow-run")
+
+    assert (directory / "eval.jsonc").exists()
+
+
+def test_a_run_that_failed_under_this_command_leaves_no_criteria_file(
+    project, monkeypatch, capsys
+):
+    """No saved trace needed: the run this command just ran exited with an error."""
+    directory, _ = project
+    (directory / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    changed_since_its_last_traced_run(directory)
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "true")
+    monkeypatch.setattr(
+        eval_module,
+        "_run_the_crew_to_evaluate",
+        lambda *args, **kwargs: (EXECUTION_ID, SystemExit(1)),
+    )
+    install(monkeypatch, FakeAMP(statuses=[done(gate="failed", eval_config=FROM_THE_CRASH)]))
+
+    with pytest.raises(SystemExit) as exited:
+        eval_module.eval_crew()
+
+    assert exited.value.code == 1
+    assert not (directory / "eval.jsonc").exists()
+    assert "eval.jsonc was not written: the run failed," in capsys.readouterr().out
+
+
+def test_a_trace_amp_graded_before_it_all_arrived_leaves_no_criteria_file(
+    project, monkeypatch, capsys
+):
+    directory, _ = project
+    incomplete = [
+        {"phase": "trace", "at": _now(), "trace_incomplete": True,
+         "message": "The run's trace was still incomplete when grading began"},
+    ]
+    _first_evaluation(monkeypatch, directory, _envelope(), FROM_A_WHOLE_RUN, events=incomplete)
+
+    eval_module.eval_crew(run_id="half-arrived")
+
+    assert not (directory / "eval.jsonc").exists()
+    assert "AMP graded the run before its whole trace arrived" in capsys.readouterr().out
+
+
+def test_the_run_app_writes_no_criteria_from_a_run_it_saw_fail_and_says_why_once_it_closes(
+    project, monkeypatch
+):
+    from crewai_cli.crew_run_tui import CrewRunApp
+
+    directory, _ = project
+    install(monkeypatch, FakeAMP(statuses=[done(eval_config=FROM_THE_CRASH)]))
+
+    finished = eval_module.evaluate_run(
+        EXECUTION_ID, on_started=lambda started: None, run_failed=True
+    )
+
+    assert not (directory / "eval.jsonc").exists()
+    assert "wrote_eval_config" not in finished
+    held_back = finished["eval_config_held_back"]
+    assert held_back.startswith("eval.jsonc was not written: the run failed,")
+
+    app = CrewRunApp()
+    app._evaluation = {"state": "starting"}
+    app._evaluation_finished(finished)
+    app._evaluation["url"] = URL
+    console = Console(file=io.StringIO(), width=240)
+
+    run_crew_module._print_evaluation_line(app, console, "cyan")
+
+    assert held_back in console.file.getvalue()
+
+
+def test_the_run_app_tells_the_evaluation_whether_its_run_failed(project, monkeypatch):
+    from unittest.mock import Mock
+
+    from crewai_cli.crew_run_tui import CrewRunApp
+
+    app = CrewRunApp()
+    app._evaluation = {"state": "starting"}
+    app._status = "failed"
+    monkeypatch.setattr(
+        CrewRunApp, "call_from_thread", lambda self, handler, *args: handler(*args)
+    )
+    evaluate = Mock(return_value={"status": "done", "verdict": {"gate": "failed"}})
+    monkeypatch.setattr("crewai_cli.experimental.eval_crew.evaluate_run", evaluate)
+
+    app._evaluate_now("run-this-app")
+
+    assert evaluate.call_args.kwargs["run_failed"] is True
+
+
+def test_the_file_a_whole_run_leaves_is_stamped_as_generated_the_way_init_trace_stamps_it(
+    project, monkeypatch
+):
+    """AMP counts an unstamped case as criteria the user wrote: without the
+    stamp, every generated file reads as a custom rubric."""
+    directory, _ = project
+    _first_evaluation(monkeypatch, directory, _envelope(), FROM_A_WHOLE_RUN)
+
+    eval_module.eval_crew(run_id="a-whole-run")
+
+    text = (directory / "eval.jsonc").read_text()
+    assert _amp_reads_the_source_as(FROM_A_WHOLE_RUN) == "declared"  # before this change
+    assert _amp_reads_the_source_as(text) == "derived"
+    document = _jsonc(text)
+    case = document["dataset"][0]
+    # `crewai-eval init --trace`'s stamp, in its place: right after the criteria
+    assert case["criteria_source"] == "derived"
+    assert list(case) == [
+        "id", "inputs", "expected_output", "criteria", "criteria_source", "task_criteria"
+    ]
+    # nothing else in the document changed
+    del case["criteria_source"]
+    assert document == _jsonc(FROM_A_WHOLE_RUN)
+    # the grader's header stays, and says how to make the criteria one's own
+    assert text.startswith(GENERATED_HEADER)
+    assert (
+        '// "criteria_source": "derived" marks these criteria as generated from a run.\n'
+        "// When you change them to say what you want, delete that line: the criteria\n"
+        "// are then yours, and AMP counts them as yours.\n{"
+    ) in text
+
+
+def test_a_file_the_user_has_is_never_stamped_or_rewritten(project, monkeypatch, capsys):
+    directory, _ = project
+    mine = (
+        "// my own criteria\n"
+        '{"schema": "crewai.eval/v1", "dataset": [{"id": "c", "criteria": ["Cites sources"]}]}\n'
+    )
+    (directory / "eval.jsonc").write_text(mine)
+    _first_evaluation(monkeypatch, directory, _envelope(), FROM_A_WHOLE_RUN)
+
+    eval_module.eval_crew(run_id="a-whole-run")
+
+    assert (directory / "eval.jsonc").read_text() == mine
+    out = capsys.readouterr().out
+    assert "Wrote eval.jsonc" not in out and "was not written" not in out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # not plain JSON under the header: nothing this command could rewrite safely
+        '// criteria\n{"dataset": [{"id": "c", "criteria": ["x"]}, ], // trailing\n}\n',
+        # stamped already (a grader that keeps the stamp): left as it came
+        '// criteria\n{"dataset": [{"id": "c", "criteria": ["x"], "criteria_source": "derived:split"}]}\n',
+        # no case to stamp
+        '// yours\n{"dataset": []}\n',
+    ],
+    ids=["not plain json", "stamped already", "no case"],
+)
+def test_a_generated_file_it_cannot_or_need_not_stamp_is_written_as_it_came(text):
+    assert eval_module._stamped(text) == text
+
+
+def test_a_non_ascii_criterion_survives_stamping_unescaped(project, monkeypatch):
+    """The file is the user's to edit: criteria in any language, or with an em
+    dash, read as they were written, not as `\\uXXXX` escapes."""
+    criterion = "Un résumé en français — 5 points"
+    text = (
+        "// criteria\n"
+        + json.dumps({"dataset": [{"id": "c", "criteria": [criterion]}]}, ensure_ascii=False)
+        + "\n"
+    )
+
+    stamped = eval_module._stamped(text)
+
+    assert criterion in stamped
+    assert "\\u" not in stamped
+    assert _jsonc(stamped)["dataset"][0] == {
+        "id": "c", "criteria": [criterion], "criteria_source": "derived"
+    }
+    # and the file on disk is UTF-8, whatever the platform's default encoding
+    directory, _ = project
+    record_last_run(directory)
+    install(monkeypatch, FakeAMP(statuses=[done(eval_config=text)]))
+
+    eval_module.eval_crew()
+
+    written = (directory / "eval.jsonc").read_text(encoding="utf-8")
+    assert criterion in written
+    assert "\\u" not in written
+
+
+def test_with_no_saved_trace_a_first_evaluation_writes_the_file_as_before(
+    project, monkeypatch, capsys
+):
+    """An AMP that does not export, or a project without pyproject.toml: no
+    witness says the run stopped early, so the file is written, stamped."""
+    directory, _ = project
+    record_last_run(directory)
+    install(monkeypatch, FakeAMP(statuses=[done(eval_config=FROM_A_WHOLE_RUN)]))
+
+    eval_module.eval_crew()
+
+    assert _amp_reads_the_source_as((directory / "eval.jsonc").read_text()) == "derived"
+    assert "Wrote eval.jsonc" in capsys.readouterr().out
