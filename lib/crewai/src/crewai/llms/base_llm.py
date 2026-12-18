@@ -128,6 +128,12 @@ class MissingAPIKeyError(ValueError):
         super().__init__(f"{message} {alternative}" if alternative else message)
 
 
+_CHECKPOINT_KEY_HINT: Final[str] = (
+    "This model was restored from a checkpoint, and checkpoints do not store API "
+    "keys. Keep the key in an environment variable so a checkpointed run can resume."
+)
+
+
 class EmptyLLMResponseError(ValueError):
     """The provider returned no content and no tool calls for a model call.
 
@@ -261,9 +267,13 @@ class BaseLLM(BaseModel, ABC):
 
             @wraps(method)
             def wrapped_call(instance: BaseLLM, *args: Any, **kwargs: Any) -> Any:
-                return run_with_rate_limit_retry(
-                    lambda: method(instance, *args, **kwargs)
-                )
+                try:
+                    return run_with_rate_limit_retry(
+                        lambda: method(instance, *args, **kwargs)
+                    )
+                except MissingAPIKeyError as error:
+                    instance._hint_checkpoint_credentials(error)
+                    raise
 
             wrapped_call._crewai_rate_limit_wrapped = True  # type: ignore[attr-defined]
             setattr(cls, method_name, wrapped_call)
@@ -275,9 +285,13 @@ class BaseLLM(BaseModel, ABC):
             async def wrapped_acall(
                 instance: BaseLLM, *args: Any, **kwargs: Any
             ) -> Any:
-                return await arun_with_rate_limit_retry(
-                    lambda: method(instance, *args, **kwargs)
-                )
+                try:
+                    return await arun_with_rate_limit_retry(
+                        lambda: method(instance, *args, **kwargs)
+                    )
+                except MissingAPIKeyError as error:
+                    instance._hint_checkpoint_credentials(error)
+                    raise
 
             wrapped_acall._crewai_rate_limit_wrapped = True  # type: ignore[attr-defined]
             setattr(cls, method_name, wrapped_acall)
@@ -371,6 +385,13 @@ class BaseLLM(BaseModel, ABC):
         if overrides is not None and id(self) in overrides:
             return overrides[id(self)]
         return self.stream
+
+    _restored_from_checkpoint: bool = PrivateAttr(default=False)
+
+    def _hint_checkpoint_credentials(self, error: MissingAPIKeyError) -> None:
+        """Explain a missing key on an LLM that was restored from a checkpoint."""
+        if self._restored_from_checkpoint and _CHECKPOINT_KEY_HINT not in str(error):
+            error.args = (f"{error} {_CHECKPOINT_KEY_HINT}",)
 
     _token_usage: dict[str, int] = PrivateAttr(
         default_factory=lambda: {

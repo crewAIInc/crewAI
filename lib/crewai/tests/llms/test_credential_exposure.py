@@ -198,3 +198,35 @@ def test_events_from_a_failed_run_do_not_expose_api_key() -> None:
         assert SECRET not in event.model_dump_json()
         assert SECRET not in str(event.model_dump())
         assert SECRET not in repr(event)
+
+
+def test_missing_key_on_restored_llm_points_to_environment_variables(
+    tmp_path, monkeypatch: pytest.MonkeyPatch  # type: ignore[no-untyped-def]
+) -> None:
+    from crewai import Crew
+    from crewai.llms.base_llm import MissingAPIKeyError
+    from crewai.state.checkpoint_config import CheckpointConfig
+
+    saved = _write_checkpoint(tmp_path)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    restored = Crew.from_checkpoint(CheckpointConfig(restore_from=str(saved)))
+
+    for restored_llm in (restored.agents[0].llm, restored.manager_llm):
+        with pytest.raises(MissingAPIKeyError) as caught:
+            restored_llm.call("hi")
+        assert "checkpoints do not store API keys" in str(caught.value)
+        assert "OPENAI_API_KEY" in str(caught.value)
+
+
+def test_missing_key_on_a_fresh_llm_has_no_checkpoint_hint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from crewai.llms.base_llm import MissingAPIKeyError
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    with pytest.raises(MissingAPIKeyError) as caught:
+        LLM(model="gpt-4o-mini").call("hi")
+
+    assert "checkpoint" not in str(caught.value)
