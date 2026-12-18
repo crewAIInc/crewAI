@@ -223,6 +223,8 @@ class Crew(FlowTrackable, BaseModel):
     _kickoff_event_id: str | None = PrivateAttr(default=None)
     _execution_start_dispatched: bool = PrivateAttr(default=False)
     _execution_end_dispatched: bool = PrivateAttr(default=False)
+    # The @CrewBase instance whose crew-scoped hooks apply to this crew.
+    _hook_owner: Any = PrivateAttr(default=None)
 
     name: str | None = Field(default="crew")
     cache: bool = Field(
@@ -1028,6 +1030,7 @@ class Crew(FlowTrackable, BaseModel):
         """
         restored = apply_checkpoint(self, from_checkpoint)
         if restored is not None:
+            restored._hook_owner = self._hook_owner
             return restored.kickoff(inputs=inputs, input_files=input_files)  # type: ignore[no-any-return]
         get_env_context()
         if self.stream:
@@ -1171,6 +1174,7 @@ class Crew(FlowTrackable, BaseModel):
         """
         restored = apply_checkpoint(self, from_checkpoint)
         if restored is not None:
+            restored._hook_owner = self._hook_owner
             return await restored.kickoff_async(inputs=inputs, input_files=input_files)  # type: ignore[no-any-return]
         inputs = inputs or {}
 
@@ -1251,6 +1255,7 @@ class Crew(FlowTrackable, BaseModel):
         """
         restored = apply_checkpoint(self, from_checkpoint)
         if restored is not None:
+            restored._hook_owner = self._hook_owner
             return await restored.akickoff(inputs=inputs, input_files=input_files)  # type: ignore[no-any-return]
         if self.stream:
             enable_agent_streaming(self.agents)
@@ -2283,7 +2288,7 @@ class Crew(FlowTrackable, BaseModel):
         copied_data.pop("agents", None)
         copied_data.pop("tasks", None)
 
-        return Crew(
+        copied = Crew(
             **copied_data,
             agents=cloned_agents,
             tasks=cloned_tasks,
@@ -2292,6 +2297,8 @@ class Crew(FlowTrackable, BaseModel):
             manager_agent=manager_agent,
             manager_llm=manager_llm,
         )
+        copied._hook_owner = self._hook_owner
+        return copied
 
     def _set_tasks_callbacks(self) -> None:
         """Sets callback for every task suing task_callback"""

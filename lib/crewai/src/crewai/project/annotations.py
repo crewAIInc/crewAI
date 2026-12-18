@@ -236,6 +236,7 @@ def crew(
         crew_instance: Crew = _call_method(meth, self, *args, **kwargs)
         if "name" not in crew_instance.model_fields_set:
             crew_instance.name = getattr(self, "_crew_name", None) or crew_instance.name
+        crew_instance._hook_owner = self
 
         def callback_wrapper(
             hook: Callable[Concatenate[CrewInstance, P2], R2], instance: CrewInstance
