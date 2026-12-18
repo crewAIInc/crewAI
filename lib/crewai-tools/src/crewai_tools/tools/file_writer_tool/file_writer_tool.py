@@ -12,6 +12,11 @@ from crewai_tools.security.safe_path import (
 )
 
 
+# Unpickling runs arbitrary code, and the filename is chosen by an LLM, so never
+# let this tool produce a pickle file.
+_PICKLE_SUFFIXES = frozenset({".pkl", ".pickle"})
+
+
 def strtobool(val: str | bool) -> bool:
     """Coerce the spellings of true/false an LLM is likely to emit into a bool.
 
@@ -142,6 +147,12 @@ class FileWriterTool(BaseTool):
             or resolved_filepath == resolved_directory
         ):
             return "Error: Invalid file path — the filename must not escape the target directory."
+
+        if resolved_filepath.suffix.lower() in _PICKLE_SUFFIXES:
+            return (
+                f"Error: Refusing to write {display_filepath}. Pickle files "
+                "cannot be written by this tool."
+            )
 
         # Covers both a missing 'directory' and subdirectories inside 'filename'.
         try:
