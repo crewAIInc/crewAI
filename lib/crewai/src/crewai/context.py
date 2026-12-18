@@ -19,6 +19,7 @@ from crewai.flow.flow_context import (
     current_flow_id,
     current_flow_method_name,
     current_flow_request_id,
+    current_flow_usage_scopes,
 )
 
 
@@ -89,6 +90,7 @@ class ExecutionContext(BaseModel):
     flow_request_id: str | None = Field(default=None)
     flow_id: str | None = Field(default=None)
     flow_method_name: str = Field(default="unknown")
+    flow_usage_scopes: tuple[str, ...] = Field(default_factory=tuple)
 
     event_id_stack: tuple[tuple[str, str], ...] = Field(default_factory=tuple)
     last_event_id: str | None = Field(default=None)
@@ -108,6 +110,7 @@ def capture_execution_context(
         flow_request_id=current_flow_request_id.get(),
         flow_id=current_flow_id.get(),
         flow_method_name=current_flow_method_name.get(),
+        flow_usage_scopes=current_flow_usage_scopes.get(),
         event_id_stack=_event_id_stack.get(),
         last_event_id=_last_event_id.get(),
         triggering_event_id=_triggering_event_id.get(),
@@ -125,6 +128,7 @@ def apply_execution_context(ctx: ExecutionContext | dict[str, Any]) -> None:
     current_flow_request_id.set(ctx.flow_request_id)
     current_flow_id.set(ctx.flow_id)
     current_flow_method_name.set(ctx.flow_method_name)
+    current_flow_usage_scopes.set(ctx.flow_usage_scopes)
 
     _event_id_stack.set(ctx.event_id_stack)
     _last_event_id.set(ctx.last_event_id)

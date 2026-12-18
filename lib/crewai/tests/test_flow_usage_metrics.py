@@ -9,6 +9,7 @@ explicit contextvar control; no live LLM provider is required.
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import os
 import tempfile
@@ -17,6 +18,7 @@ from uuid import uuid4
 
 import pytest
 
+from crewai.context import apply_execution_context, capture_execution_context
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.types.llm_events import LLMCallCompletedEvent, LLMCallType
 from crewai.flow.async_feedback.types import PendingFeedbackContext
@@ -247,6 +249,55 @@ class TestFlowUsageAggregation:
         assert flow.usage_metrics.total_tokens == 100
         assert flow.usage_metrics.successful_requests == 1
 
+    @pytest.mark.asyncio
+    async def test_parallel_child_flows_keep_separate_usage_totals(self) -> None:
+        ready = [asyncio.Event(), asyncio.Event()]
+        emitted = [asyncio.Event(), asyncio.Event()]
+
+        class ChildFlow(Flow):
+            @start()
+            async def generate(self) -> None:
+                index = self.state["index"]
+                ready[index].set()
+                await ready[1 - index].wait()
+                _emit_llm_call(
+                    flow_id=current_flow_id.get(), prompt_tokens=(index + 1) * 10
+                )
+                emitted[index].set()
+                await emitted[1 - index].wait()
+
+        children = (ChildFlow(), ChildFlow())
+
+        class ParentFlow(Flow):
+            @start()
+            async def run_children(self) -> None:
+                await asyncio.gather(
+                    children[0].kickoff_async(inputs={"index": 0}),
+                    children[1].kickoff_async(inputs={"index": 1}),
+                )
+                _emit_llm_call(flow_id=current_flow_id.get(), prompt_tokens=5)
+
+        parent = ParentFlow()
+        await parent.kickoff_async()
+
+        assert [child.usage_metrics.total_tokens for child in children] == [10, 20]
+        assert [child.usage_metrics.successful_requests for child in children] == [1, 1]
+        assert parent.usage_metrics.total_tokens == 35
+        assert parent.usage_metrics.successful_requests == 3
+
+    def test_counts_calls_in_restored_execution_context(self) -> None:
+        def script(_flow: Flow) -> None:
+            snapshot = capture_execution_context().model_dump(mode="json")
+
+            def emit_in_restored_context() -> None:
+                apply_execution_context(snapshot)
+                _emit_llm_call(flow_id=current_flow_id.get(), prompt_tokens=10)
+
+            contextvars.Context().run(emit_in_restored_context)
+
+        flow = _run(script)
+        assert flow.usage_metrics.total_tokens == 10
+
     def test_resets_between_kickoffs(self) -> None:
         flow = _ScriptedFlow()
         flow._script = lambda f: _emit_llm_call(
@@ -342,7 +393,7 @@ class TestFlowUsageAggregation:
         def script(flow: Flow) -> None:
             _emit_llm_call(flow_id=flow._flow_match_id, prompt_tokens=10, completion_tokens=10)
             captured["handler"] = flow._usage_aggregation_handler
-            captured["match_id"] = flow._flow_match_id
+            captured["context"] = contextvars.copy_context()
 
         flow = _run(script)
         assert flow.usage_metrics.total_tokens == 20
@@ -361,8 +412,7 @@ class TestFlowUsageAggregation:
             call_type=LLMCallType.LLM_CALL,
             usage={"prompt_tokens": 999, "completion_tokens": 999, "total_tokens": 1998},
         )
-        ctx = contextvars.copy_context()
-        ctx.run(lambda: (current_flow_id.set(captured["match_id"]), stale_handler(object(), stale_event)))
+        captured["context"].run(stale_handler, object(), stale_event)
 
         assert flow.usage_metrics.total_tokens == 0
 
