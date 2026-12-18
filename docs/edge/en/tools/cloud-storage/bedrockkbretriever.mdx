@@ -66,8 +66,8 @@ print(result)
 
 | Argument | Type | Required | Default | Description |
 |:---------|:-----|:---------|:---------|:-------------|
-| **knowledge_base_id** | `str` | Yes | None | The unique identifier of the knowledge base (0-10 alphanumeric characters) |
-| **number_of_results** | `int` | No | 5 | Maximum number of results to return |
+| **knowledge_base_id** | `str` | No | None | The unique identifier of the knowledge base (1-10 alphanumeric characters). Falls back to the `BEDROCK_KB_ID` environment variable; if neither is set, construction raises `BedrockValidationError` |
+| **number_of_results** | `int` | No | 5 | Maximum number of results to return. Ignored when `retrieval_configuration` is supplied |
 | **retrieval_configuration** | `dict` | No | None | Custom configurations for the knowledge base query |
 | **guardrail_configuration** | `dict` | No | None | Content filtering settings |
 | **next_token** | `str` | No | None | Token for pagination |

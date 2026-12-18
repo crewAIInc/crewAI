@@ -41,7 +41,7 @@ tool = PDFSearchTool(pdf='path/to/your/document.pdf')
 
 ## Arguments
 
-- `pdf`: **Optional** The PDF path for the search. Can be provided at initialization or within the `run` method's arguments. If provided at initialization, the tool confines its search to the specified document.
+- `pdf`: **Optional** The PDF path for the search. Can be provided at initialization or within the `run` method's arguments. If provided at initialization, the tool adds that PDF and the search takes a query only. The search applies no per-document filter, so results can also come from other documents in the same collection (default: `rag_tool_collection`), including any PDF passed later within the `run` method's arguments.
 
 ## Custom model and embeddings
 
@@ -50,7 +50,7 @@ By default, the tool uses OpenAI for both embeddings and summarization. To custo
 ```python Code
 from crewai_tools import PDFSearchTool
 
-# - embedding_model (required): choose provider + provider-specific config
+# - embedding_model (optional): choose provider + provider-specific config
 # - vectordb (optional, defaults to Qdrant): choose vector DB and pass its config
 
 tool = PDFSearchTool(
