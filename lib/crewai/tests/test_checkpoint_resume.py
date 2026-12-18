@@ -6,6 +6,7 @@ so a restored agent gets the stub back instead of a provider LLM.
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 import signal
@@ -25,6 +26,7 @@ from crewai.state.checkpoint_config import CheckpointConfig
 from crewai.state.checkpoint_listener import _do_checkpoint
 from crewai.state.runtime import RuntimeState
 from crewai.task import Task
+from crewai.tasks.conditional_task import ConditionalTask
 from crewai.telemetry.telemetry import Telemetry
 
 
@@ -243,3 +245,149 @@ class TestStructuredOutputAcrossRestore:
         assert restored.tasks[1].output_pydantic is not LocalVerdict
         assert result.pydantic is not None
         assert result.pydantic.model_dump() == {"verdict": "d2"}
+
+
+def _never(_: Any) -> bool:
+    return False
+
+
+def _one_agent_crew(
+    location: Path, on_events: list[str], *names: str, skipped: str | None = None
+) -> Crew:
+    """A crew whose task named ``skipped`` is a ConditionalTask that never runs."""
+    agent = Agent(role="reviewer", goal="g", backstory="b", llm=StubLLM(model="stub"))
+
+    def task(name: str) -> Task:
+        fields: dict[str, Any] = {
+            "name": name,
+            "description": f"step {name}",
+            "expected_output": "a verdict",
+            "agent": agent,
+        }
+        if name == skipped:
+            return ConditionalTask(condition=_never, **fields)
+        return Task(**fields)
+
+    return Crew(
+        agents=[agent],
+        tasks=[task(name) for name in names],
+        verbose=False,
+        checkpoint=CheckpointConfig(location=str(location), on_events=on_events),
+    )
+
+
+class TestResumeAfterTasksThatLeftNoOutput:
+    def test_skipped_conditional_task_and_the_tasks_after_it_do_not_run_again(
+        self, tmp_path: Path
+    ) -> None:
+        crew = _one_agent_crew(
+            tmp_path, ["task_completed"], "e1", "e2", "e3", "e4", skipped="e2"
+        )
+        saved = _saved_after("e3")
+        crew.kickoff()
+        crewai_event_bus.flush()
+        assert CALLS == ["e1", "e3", "e4"]
+        CALLS.clear()
+
+        restored = Crew.from_checkpoint(CheckpointConfig(restore_from=saved[0]))
+        result = restored.kickoff()
+
+        assert CALLS == ["e4"]
+        assert result.raw == '{"verdict": "e4"}'
+
+    def test_skipped_conditional_task_does_not_run_when_the_next_task_was_interrupted(
+        self, tmp_path: Path
+    ) -> None:
+        crew = _one_agent_crew(
+            tmp_path, ["task_started"], "g1", "g2", "g3", "g4", skipped="g2"
+        )
+        saved = _saved_after("g3")
+        crew.kickoff()
+        crewai_event_bus.flush()
+        CALLS.clear()
+
+        # The checkpoint written when g3 started, before it had an output.
+        restored = Crew.from_checkpoint(CheckpointConfig(restore_from=saved[0]))
+        restored.kickoff()
+
+        assert CALLS == ["g3", "g4"]
+        assert restored.tasks[2].prompt_context == '{"verdict": "g1"}'
+
+    def test_started_task_whose_output_was_cleared_runs_again(
+        self, tmp_path: Path
+    ) -> None:
+        crew = _one_agent_crew(tmp_path, ["task_completed"], "h1", "h2", "h3", "h4")
+        saved = _saved_after("h3")
+        crew.kickoff()
+        crewai_event_bus.flush()
+        # Clear h2's output and keep h3's, as a checkpoint TUI fork that edits
+        # the outputs of h1 and h3 does.
+        path = Path(saved[0])
+        data = json.loads(path.read_text())
+        data["entities"][0]["tasks"][1]["output"] = None
+        path.write_text(json.dumps(data))
+        CALLS.clear()
+
+        restored = Crew.from_checkpoint(CheckpointConfig(restore_from=str(path)))
+        restored.kickoff()
+
+        assert CALLS == ["h2", "h3", "h4"]
+
+    def test_async_task_that_was_still_running_runs_again(self, tmp_path: Path) -> None:
+        agents = [
+            Agent(
+                role=f"f{n} reviewer",
+                goal="g",
+                backstory="b",
+                llm=StubLLM(model="stub"),
+            )
+            for n in (1, 2)
+        ]
+        tasks = [
+            Task(
+                name=f"f{n}",
+                description=f"f step {n}",
+                expected_output="a verdict",
+                agent=agent,
+                async_execution=True,
+            )
+            for n, agent in enumerate(agents, start=1)
+        ]
+        tasks.append(
+            Task(
+                name="f3",
+                description="f step 3",
+                expected_output="a verdict",
+                agent=agents[1],
+            )
+        )
+        crew = Crew(
+            agents=agents,
+            tasks=tasks,
+            verbose=False,
+            checkpoint=CheckpointConfig(
+                location=str(tmp_path), on_events=["task_completed"]
+            ),
+        )
+        saved = _saved_after("f2")
+        crew.kickoff()
+        crewai_event_bus.flush()
+        # The checkpoint f2 wrote, as if f1 had not even started then: async
+        # tasks run in parallel, so f2 can finish before f1 emits task_started.
+        path = Path(saved[0])
+        data = json.loads(path.read_text())
+        f1 = data["entities"][0]["tasks"][0]
+        f1["output"] = None
+        data["event_record"]["nodes"] = {
+            event_id: node
+            for event_id, node in data["event_record"]["nodes"].items()
+            if node["event"].get("task_id") != f1["id"]
+        }
+        path.write_text(json.dumps(data))
+        CALLS.clear()
+
+        restored = Crew.from_checkpoint(CheckpointConfig(restore_from=str(path)))
+        result = restored.kickoff()
+
+        assert "f1" in CALLS
+        assert result.raw == '{"verdict": "f3"}'
