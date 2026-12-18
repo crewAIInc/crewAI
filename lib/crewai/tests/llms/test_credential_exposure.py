@@ -230,3 +230,83 @@ def test_missing_key_on_a_fresh_llm_has_no_checkpoint_hint(
         LLM(model="gpt-4o-mini").call("hi")
 
     assert "checkpoint" not in str(caught.value)
+
+
+def _failed_event_errors_for(llm: LLM, failure: Exception) -> list[str]:
+    """Run a call whose provider request raises ``failure``; return the error text
+    of every ``LLMCallFailedEvent`` emitted."""
+    from unittest.mock import patch
+
+    from crewai.events.event_bus import crewai_event_bus
+    from crewai.events.types.llm_events import LLMCallFailedEvent
+
+    errors: list[str] = []
+    crewai_event_bus.on(LLMCallFailedEvent)(lambda _src, event: errors.append(event.error))
+    with patch(
+        "openai.resources.chat.completions.Completions.create", side_effect=failure
+    ), pytest.raises(Exception):  # noqa: B017, PT011
+        llm.call("hi")
+    crewai_event_bus.flush()
+    return errors
+
+
+def test_failed_event_error_redacts_a_key_echoed_by_the_provider() -> None:
+    """A gateway can echo the key it received back in its error message."""
+    llm = LLM(model="gpt-4o-mini", api_key=SECRET)
+    failure = RuntimeError(f"Invalid proxy server token. Received API Key = {SECRET}")
+
+    errors = _failed_event_errors_for(llm, failure)
+
+    assert errors
+    assert all(SECRET not in error for error in errors)
+    assert any("Received API Key = [REDACTED]" in error for error in errors)
+
+
+def test_failed_event_error_redacts_a_key_on_the_litellm_path() -> None:
+    from unittest.mock import patch
+
+    from crewai.events.event_bus import crewai_event_bus
+    from crewai.events.types.llm_events import LLMCallFailedEvent
+
+    errors: list[str] = []
+    crewai_event_bus.on(LLMCallFailedEvent)(lambda _src, event: errors.append(event.error))
+    llm = LLM(model="gpt-4o-mini", api_key=SECRET, is_litellm=True)
+
+    with patch(
+        "litellm.completion",
+        side_effect=RuntimeError(f"Authentication Error. Received API Key = {SECRET}"),
+    ), pytest.raises(Exception):  # noqa: B017, PT011
+        llm.call("hi")
+    crewai_event_bus.flush()
+
+    assert errors
+    assert all(SECRET not in error for error in errors)
+
+
+def test_failed_event_error_redacts_bedrock_credentials() -> None:
+    from crewai.events.event_bus import crewai_event_bus
+    from crewai.events.types.llm_events import LLMCallFailedEvent
+    from crewai.llms.providers.bedrock.completion import BedrockCompletion
+
+    errors: list[str] = []
+    crewai_event_bus.on(LLMCallFailedEvent)(lambda _src, event: errors.append(event.error))
+    llm = BedrockCompletion(
+        model="anthropic.claude-3-5-sonnet-20241022-v2:0",
+        aws_access_key_id="AKIA-test-id-value",
+        aws_secret_access_key="aws-test-secret-value",
+        aws_session_token="aws-test-token-value",
+    )
+
+    llm._emit_call_failed_event(
+        error="denied for AKIA-test-id-value / aws-test-secret-value / aws-test-token-value"
+    )
+    crewai_event_bus.flush()
+
+    assert errors == ["denied for [REDACTED] / [REDACTED] / [REDACTED]"]
+
+
+def test_redaction_ignores_unset_and_short_values() -> None:
+    llm = LLM(model="gpt-4o-mini", api_key="short")
+
+    assert llm._redact_credentials("a short message") == "a short message"
+    assert LLM(model="gpt-4o-mini")._redact_credentials("nothing set") == "nothing set"

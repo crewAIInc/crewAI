@@ -7,7 +7,7 @@ import json
 import logging
 import os
 import re
-from typing import TYPE_CHECKING, Any, Final, Literal, TypedDict, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal, TypedDict, cast
 
 from pydantic import BaseModel, Field, PrivateAttr, model_validator
 from typing_extensions import Required
@@ -267,6 +267,13 @@ class BedrockCompletion(BaseLLM):
     - Response metadata and trace information capture
     - Model-specific conversation format handling (e.g., Cohere requirements)
     """
+
+    _credential_fields: ClassVar[tuple[str, ...]] = (
+        "api_key",
+        "aws_access_key_id",
+        "aws_secret_access_key",
+        "aws_session_token",
+    )
 
     llm_type: Literal["bedrock"] = "bedrock"
     model: str = "anthropic.claude-3-5-sonnet-20241022-v2:0"

@@ -16,7 +16,7 @@ import inspect
 import json
 import logging
 import re
-from typing import TYPE_CHECKING, Any, Final, Literal, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal, cast
 import uuid
 
 from pydantic import (
@@ -127,6 +127,9 @@ class MissingAPIKeyError(ValueError):
         )
         super().__init__(f"{message} {alternative}" if alternative else message)
 
+
+# Shorter values are not credentials, and replacing them would mangle the text.
+_MIN_REDACTED_LENGTH: Final[int] = 8
 
 _CHECKPOINT_KEY_HINT: Final[str] = (
     "This model was restored from a checkpoint, and checkpoints do not store API "
@@ -385,6 +388,20 @@ class BaseLLM(BaseModel, ABC):
         if overrides is not None and id(self) in overrides:
             return overrides[id(self)]
         return self.stream
+
+    _credential_fields: ClassVar[tuple[str, ...]] = ("api_key",)
+
+    def _redact_credentials(self, text: str) -> str:
+        """Mask this LLM's credentials in *text* that is about to leave the model.
+
+        A provider or gateway can echo the key it received in an error message,
+        and error text is published on events.
+        """
+        for name in self._credential_fields:
+            value = getattr(self, name, None)
+            if isinstance(value, str) and len(value) >= _MIN_REDACTED_LENGTH:
+                text = text.replace(value, "[REDACTED]")
+        return text
 
     _restored_from_checkpoint: bool = PrivateAttr(default=False)
 
@@ -905,7 +922,7 @@ class BaseLLM(BaseModel, ABC):
         crewai_event_bus.emit(
             self,
             event=LLMCallFailedEvent(
-                error=error,
+                error=self._redact_credentials(error),
                 from_task=from_task,
                 from_agent=from_agent,
                 model=self.model,
