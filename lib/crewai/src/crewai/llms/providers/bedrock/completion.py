@@ -9,7 +9,7 @@ import os
 import re
 from typing import TYPE_CHECKING, Any, Final, Literal, TypedDict, cast
 
-from pydantic import BaseModel, PrivateAttr, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 from typing_extensions import Required
 
 from crewai.events.types.llm_events import LLMCallType
@@ -270,9 +270,9 @@ class BedrockCompletion(BaseLLM):
 
     llm_type: Literal["bedrock"] = "bedrock"
     model: str = "anthropic.claude-3-5-sonnet-20241022-v2:0"
-    aws_access_key_id: str | None = None
-    aws_secret_access_key: str | None = None
-    aws_session_token: str | None = None
+    aws_access_key_id: str | None = Field(default=None, exclude=True, repr=False)
+    aws_secret_access_key: str | None = Field(default=None, exclude=True, repr=False)
+    aws_session_token: str | None = Field(default=None, exclude=True, repr=False)
     region_name: str | None = None
     timeout: float | None = None
     max_retries: int | None = None
