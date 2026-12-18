@@ -15,6 +15,7 @@ dependencies = [
     "portalocker~=2.7.0",
     "pyjwt>=2.15.0,<3",
     "pydantic>=2.11.9,<2.13",
+    "requests>=2.33.0,<3",
     "rich>=13.7.1",
     "opentelemetry-api>=1.45.2,<2",
     "opentelemetry-sdk>=1.45.2,<2",
