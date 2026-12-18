@@ -1,0 +1,585 @@
+interactions:
+- request:
+    body: '{"input":[{"role":"user","content":"\nCurrent Task: What is the access
+      code for the project named ''orion''?\n\nThis is the expected criteria for your
+      final answer: The access code, exactly as the tool returned it\nyou MUST return
+      the actual complete content as the final answer, not a summary."}],"instructions":"You
+      are Records clerk. You never guess a code.\nYour personal goal is: Report access
+      codes exactly as the lookup tool returns them","model":"gpt-5.5","tools":[{"type":"tool_search"},{"type":"function","name":"lookup_code","description":"Look
+      up the access code for a project by name.","parameters":{"properties":{"name":{"title":"Name","type":"string"}},"required":["name"],"type":"object","additionalProperties":false},"defer_loading":true},{"type":"function","name":"get_weather","description":"Report
+      the current weather in a city.","parameters":{"properties":{"city":{"title":"City","type":"string"}},"required":["city"],"type":"object","additionalProperties":false},"defer_loading":true},{"type":"function","name":"convert_currency","description":"Convert
+      an amount of US dollars to another currency.","parameters":{"properties":{"amount":{"title":"Amount","type":"number"},"currency":{"title":"Currency","type":"string"}},"required":["amount","currency"],"type":"object","additionalProperties":false},"defer_loading":true}]}'
+    headers:
+      User-Agent:
+      - X-USER-AGENT-XXX
+      accept:
+      - application/json
+      accept-encoding:
+      - ACCEPT-ENCODING-XXX
+      authorization:
+      - AUTHORIZATION-XXX
+      connection:
+      - keep-alive
+      content-length:
+      - '1342'
+      content-type:
+      - application/json
+      host:
+      - api.openai.com
+      x-stainless-arch:
+      - X-STAINLESS-ARCH-XXX
+      x-stainless-async:
+      - 'false'
+      x-stainless-lang:
+      - python
+      x-stainless-os:
+      - X-STAINLESS-OS-XXX
+      x-stainless-package-version:
+      - 2.41.0
+      x-stainless-read-timeout:
+      - X-STAINLESS-READ-TIMEOUT-XXX
+      x-stainless-retry-count:
+      - '0'
+      x-stainless-runtime:
+      - CPython
+      x-stainless-runtime-version:
+      - 3.13.7
+    method: POST
+    uri: https://api.openai.com/v1/responses/input_tokens
+  response:
+    body:
+      string: "{\n  \"object\": \"response.input_tokens\",\n  \"input_tokens\": 530\n}"
+    headers:
+      access-control-expose-headers:
+      - ACCESS-CONTROL-XXX
+      alt-svc:
+      - h3=":443"; ma=86400
+      cf-cache-status:
+      - DYNAMIC
+      cf-ray:
+      - CF-RAY-XXX
+      connection:
+      - keep-alive
+      content-type:
+      - application/json
+      date:
+      - Wed, 09 Dec 2026 18:17:29 GMT
+      openai-organization:
+      - OPENAI-ORG-XXX
+      openai-processing-ms:
+      - '103'
+      openai-project:
+      - OPENAI-PROJECT-XXX
+      openai-version:
+      - '2020-10-01'
+      server:
+      - cloudflare
+      set-cookie:
+      - SET-COOKIE-XXX
+      strict-transport-security:
+      - STS-XXX
+      transfer-encoding:
+      - chunked
+      x-content-type-options:
+      - X-CONTENT-TYPE-XXX
+      x-request-id:
+      - X-REQUEST-ID-XXX
+    status:
+      code: 200
+      message: OK
+- request:
+    body: '{"input":[{"role":"user","content":"\nCurrent Task: What is the access
+      code for the project named ''orion''?\n\nThis is the expected criteria for your
+      final answer: The access code, exactly as the tool returned it\nyou MUST return
+      the actual complete content as the final answer, not a summary."}],"instructions":"You
+      are Records clerk. You never guess a code.\nYour personal goal is: Report access
+      codes exactly as the lookup tool returns them","model":"gpt-5.5","tools":[{"type":"tool_search"},{"type":"function","name":"lookup_code","description":"Look
+      up the access code for a project by name.","parameters":{"properties":{"name":{"title":"Name","type":"string"}},"required":["name"],"type":"object","additionalProperties":false},"defer_loading":true},{"type":"function","name":"get_weather","description":"Report
+      the current weather in a city.","parameters":{"properties":{"city":{"title":"City","type":"string"}},"required":["city"],"type":"object","additionalProperties":false},"defer_loading":true},{"type":"function","name":"convert_currency","description":"Convert
+      an amount of US dollars to another currency.","parameters":{"properties":{"amount":{"title":"Amount","type":"number"},"currency":{"title":"Currency","type":"string"}},"required":["amount","currency"],"type":"object","additionalProperties":false},"defer_loading":true}]}'
+    headers:
+      User-Agent:
+      - X-USER-AGENT-XXX
+      accept:
+      - application/json
+      accept-encoding:
+      - ACCEPT-ENCODING-XXX
+      authorization:
+      - AUTHORIZATION-XXX
+      connection:
+      - keep-alive
+      content-length:
+      - '1342'
+      content-type:
+      - application/json
+      cookie:
+      - COOKIE-XXX
+      host:
+      - api.openai.com
+      x-stainless-arch:
+      - X-STAINLESS-ARCH-XXX
+      x-stainless-async:
+      - 'false'
+      x-stainless-lang:
+      - python
+      x-stainless-os:
+      - X-STAINLESS-OS-XXX
+      x-stainless-package-version:
+      - 2.41.0
+      x-stainless-read-timeout:
+      - X-STAINLESS-READ-TIMEOUT-XXX
+      x-stainless-retry-count:
+      - '0'
+      x-stainless-runtime:
+      - CPython
+      x-stainless-runtime-version:
+      - 3.13.7
+    method: POST
+    uri: https://api.openai.com/v1/responses
+  response:
+    body:
+      string: "{\n  \"access_programs\": null,\n  \"background\": false,\n  \"billing\":
+        {\n    \"payer\": \"developer\"\n  },\n  \"completed_at\": 1796840252,\n  \"created_at\":
+        1796840250,\n  \"error\": null,\n  \"frequency_penalty\": 0.0,\n  \"id\":
+        \"resp_03daf5588421ef52006b199b3a329887d087bc33c61f55b349\",\n  \"image\":
+        {\n    \"context_compression\": \"disabled\"\n  },\n  \"incomplete_details\":
+        null,\n  \"input_transformations\": [],\n  \"instructions\": \"You are Records
+        clerk. You never guess a code.\\nYour personal goal is: Report access codes
+        exactly as the lookup tool returns them\",\n  \"max_output_tokens\": null,\n
+        \ \"max_tool_calls\": null,\n  \"model\": \"gpt-5.5-2026-04-23\",\n  \"moderation\":
+        null,\n  \"object\": \"response\",\n  \"output\": [\n    {\n      \"content\":
+        [],\n      \"encrypted_content\": \"gAAAAABrGZs7kZ1bmR65m0HhSjyKtihcDeUSHhX_FvBtiZhT_n6jYm3zj0nHzMMlIzEa7kcxKkAdPRx4k20cnqF6AMfr3q87FOGV3tiE_Aj3hIO3sZUa3eAa74o7b9EREoD-heKZHlJYuLhE3IYRTKCPHeyYZHtJgGRiFY-ZgLY8V7NJwAgIuGc0ht7PE0uVSU1GMg0dKTFpDbt5lGNGjPrGGlwmFkBCi4BlBloQwrABRkeo6HmdhJL_hvIeWlB4H1BZWsztf1OTtt8aAfPhCy9mbkJ1xM_TvEjbtpihRYdDb8P2sWSBLVqp1ul97Z67oqntrXn6m49NSCKyr4KWWISEByaNVRxWOsX4g1fUd8M4lSR-IU7VTXNURic1dEVZtrGohxinlOvdHOB2N7CJI-BIJWmMXg5-z8HMchvi1gF9Yn10C5OUlEvG2AOuwYPKBnGlVCOx5nrQlByOB_YU57BZIvu_YFSDO3maMFXew2flLj3-ZQD4jzHRtv3I1gcGNYgBzpMWCEd9oIcdmzWFvse_lZpIurt3gRxSXGWQU2X7pd6aQZ4ZBGm2DHl4ZYOB_07GI2PBIBoQXAxc4gdjPVXnGo6FQdrj14KqB3AVaQitA2SKmgh-Ecq9uHjKXJKh9a6FXAS4mwhR4WFZAuB8gts4sZ6il9ci2p5QrdyMjtniTw7M_5o0RjVNBWXgTlDhZ5giJFByRYcF-jFMnuuUz8sUcRDmQrjype0k73N-duIZI8IitNgo8Sd0viuTBnzrHvG2-eGOF-ilX2-DOu3XhY8EGWVlI7KolYOdldWhFiQoBwM4j_XD-FWGIZiSQQJL8TiZJn3nAgkzIE0oFZIHVKlI6wG5Bb4YErtsarwqAei_H-ejHNhIt9wJR_B-a5qH_iwvuI0FT3chqQHo0-T4XWThaNL7k-DCzxs5oKV8q4GvoPd9LX8mmjJi4bmwgjia0MSYZTYJQvYN5xgXeZRQ-WIc5_1XeO_HgDdO9DjlfGWP-KJJXQsRvLgJOgHJiuz4BrcrMKGzK2NWgEL8sIylxsmblOLr1LW6c1XVc6f6aOyixXlGUb6svCpVEJhelPkqtMeOPvmQVdlhKsKAjgkNU5GkR0P2ScoCVRzMTPbz8AKuJaUd7Y5joi0sLpaQq9vwGJgiOWjfpB14w8xSKYWjF7LudpG-P5i3hDHKeILAz39jy47hvAwWtUX8coD8TZinEjtxn2n3yWzrqjWVTZ53cPIm3ixW-FrwPGbTnvfMN6J4PJyS102h_KuNqjLwqP0FCmgCh31seG6p2doA8scueNS924WiuY5mI1YaoGB9GAd1RDernCSe4Ny4kBca86dmxKtpBHDBooC4-yIxGBqQ6efxkEi8c2j_13mgZDKp8x_n8bZzqXvCblahyxPnGiEheVRXLtKwqPzlQVBVf1rWA6wzVLix__u-LVsY-hd1_up_JOwJVk87zOJxwwHLnuNTF7DQVs-V2vQf1WDBilvYLN1yxiDnYn31XFsvI-fng87eyZN6938nZsBiyrFbfSqz1YoeTP-45pUxtc8QMGwoRhccy3VOwBPAlECQ3Z0hd3BZpLaMPDnHX0QduoEvigdLTn_ZwM3ngZgaSQ63kcEux4mD88exCnWUd6u03fiDT4ewwVSfcvjsyST6PBcJfU_qmj-PDhZGzBtsVSt84U_Zij2i-HXj9bwNacBGtrLcX4F5Lzb_ziU3IPTtJb2j57STF4Ct9rpp1raK5RHuN-s_rkxOqn450dxukcEE4b56u4HZIC0UGyCyj5_9orR-pz6FzLPiJFDPWsbUEBzKqXXqw1UTJjauVP36FTnMnvjTi9ponXhT2Yyvk2OUerwPCM-7gyu7zvvWhk9GfirBOtM6AMxEaoc_121Bs_csQl4uePkNKtuuzuiaPSUhvHqmTC8dlOEc5YsCfwQiK01ok7Vx2jVjZMQP2H-RmClNgwsi5y3G438wYdPArCwQxKyDnt42b_ffXBEYifl9Rya1SFWyKwkzpApX55KK5qqQo050XeWWMxjJ4h42W4n_ddWw-KK1P7ozng9EDDFoscHvdIPDqLZH4MbTYbd6YDOiaNhmMN5JtML3d_Iml1cteFTi82bg-GzzRX2xqYIufr84Yg0bOyn_Koo4fkvtjvzAbmxVDtyIXk5CmozJqexU0J6yJzNibFhP8KgCd6l2hFYKDC6kb-gyQKkzzNj7KicSAR59nbHWANEk3zQbc3v6IXDhmQWQ2lI-LfpaeyGv_bpeMtO7gn95ZD4rKFGTIUtU7BI-0DhNxVLHQ_qzepZ3L_7sM2ZdOMDfRUMxJpvktvhi7Tdl5lMpcnGshvOsQTNg4rGKRyYmGBUxrAPoNMs4_8_ROoCntKL5NoJ1KseinYr6GeVukX66b8FtnqLyBl0D66Psbd4G9d2zwCjFWqhH7RDdCFxwkLdjAo_krNtf4FgDALYmxnraidgM-SrFtiI2eNa0Czr4N3HvTf6_10AkaVwiyG2ioGfcwNLdKSqCZ_gUWJaXxLHaIeD3is1wAziNp_atRm7rVc5Zz-x4s2iSAyGHd0p1BF8HsjYG47K7yMrNc7SufNGkP22aCJ45UfOewhp3GB2Hfgj96uzUrB0wkToadfDPt3CqMem8-MtDIGW-deln19K8jyY2NMFrjhX5Al3ES_zUg19qWLSoJVpJtmz4Uz3zTehYOTkExKXzqVQJDIhqNBUnJ7F1Xw-RFg==\",\n
+        \     \"id\": \"rs_03daf5588421ef52006b199b3b429487d08b77a4e9572544fe\",\n
+        \     \"summary\": [],\n      \"type\": \"reasoning\"\n    },\n    {\n      \"arguments\":
+        {\n        \"paths\": [\n          \"lookup_code\"\n        ]\n      },\n
+        \     \"call_id\": null,\n      \"execution\": \"server\",\n      \"id\":
+        \"tsc_03daf5588421ef52006b199b3b6b4087d081602065ffde316b\",\n      \"status\":
+        \"completed\",\n      \"type\": \"tool_search_call\"\n    },\n    {\n      \"call_id\":
+        null,\n      \"execution\": \"server\",\n      \"id\": \"tso_03daf5588421ef52006b199b3bc7ec87d09d1eb44c36e0e829\",\n
+        \     \"status\": \"completed\",\n      \"tools\": [\n        {\n          \"defer_loading\":
+        true,\n          \"description\": \"Look up the access code for a project
+        by name.\",\n          \"name\": \"lookup_code\",\n          \"output_schema\":
+        null,\n          \"parameters\": {\n            \"additionalProperties\":
+        false,\n            \"properties\": {\n              \"name\": {\n                \"title\":
+        \"Name\",\n                \"type\": \"string\"\n              }\n            },\n
+        \           \"required\": [\n              \"name\"\n            ],\n            \"type\":
+        \"object\"\n          },\n          \"strict\": true,\n          \"type\":
+        \"function\"\n        }\n      ],\n      \"type\": \"tool_search_output\"\n
+        \   },\n    {\n      \"arguments\": \"{\\\"name\\\":\\\"orion\\\"}\",\n      \"call_id\":
+        \"call_f0f82c58d6844144888528ea308a01e8\",\n      \"id\": \"fc_03daf5588421ef52006b199b3c80b487d087d61fe6d7907bc0\",\n
+        \     \"name\": \"lookup_code\",\n      \"namespace\": \"lookup_code\",\n
+        \     \"status\": \"completed\",\n      \"type\": \"function_call\"\n    }\n
+        \ ],\n  \"parallel_tool_calls\": true,\n  \"presence_penalty\": 0.0,\n  \"previous_response_id\":
+        null,\n  \"prompt_cache_key\": null,\n  \"prompt_cache_retention\": \"24h\",\n
+        \ \"reasoning\": {\n    \"context\": \"current_turn\",\n    \"effort\": \"medium\",\n
+        \   \"mode\": \"standard\",\n    \"summary\": null\n  },\n  \"safety_identifier\":
+        null,\n  \"service_tier\": \"default\",\n  \"status\": \"completed\",\n  \"store\":
+        true,\n  \"temperature\": 1.0,\n  \"text\": {\n    \"format\": {\n      \"type\":
+        \"text\"\n    },\n    \"verbosity\": \"medium\"\n  },\n  \"tool_choice\":
+        \"auto\",\n  \"tool_usage\": {\n    \"image_gen\": {\n      \"input_tokens\":
+        0,\n      \"input_tokens_details\": {\n        \"image_tokens\": 0,\n        \"text_tokens\":
+        0\n      },\n      \"output_tokens\": 0,\n      \"output_tokens_details\":
+        {\n        \"image_tokens\": 0,\n        \"text_tokens\": 0\n      },\n      \"total_tokens\":
+        0\n    },\n    \"web_search\": {\n      \"num_requests\": 0\n    }\n  },\n
+        \ \"tools\": [\n    {\n      \"defer_loading\": true,\n      \"description\":
+        \"Look up the access code for a project by name.\",\n      \"name\": \"lookup_code\",\n
+        \     \"output_schema\": null,\n      \"parameters\": {\n        \"additionalProperties\":
+        false,\n        \"properties\": {\n          \"name\": {\n            \"title\":
+        \"Name\",\n            \"type\": \"string\"\n          }\n        },\n        \"required\":
+        [\n          \"name\"\n        ],\n        \"type\": \"object\"\n      },\n
+        \     \"strict\": true,\n      \"type\": \"function\"\n    },\n    {\n      \"defer_loading\":
+        true,\n      \"description\": \"Report the current weather in a city.\",\n
+        \     \"name\": \"get_weather\",\n      \"output_schema\": null,\n      \"parameters\":
+        {\n        \"additionalProperties\": false,\n        \"properties\": {\n          \"city\":
+        {\n            \"title\": \"City\",\n            \"type\": \"string\"\n          }\n
+        \       },\n        \"required\": [\n          \"city\"\n        ],\n        \"type\":
+        \"object\"\n      },\n      \"strict\": true,\n      \"type\": \"function\"\n
+        \   },\n    {\n      \"defer_loading\": true,\n      \"description\": \"Convert
+        an amount of US dollars to another currency.\",\n      \"name\": \"convert_currency\",\n
+        \     \"output_schema\": null,\n      \"parameters\": {\n        \"additionalProperties\":
+        false,\n        \"properties\": {\n          \"amount\": {\n            \"title\":
+        \"Amount\",\n            \"type\": \"number\"\n          },\n          \"currency\":
+        {\n            \"title\": \"Currency\",\n            \"type\": \"string\"\n
+        \         }\n        },\n        \"required\": [\n          \"amount\",\n
+        \         \"currency\"\n        ],\n        \"type\": \"object\"\n      },\n
+        \     \"strict\": true,\n      \"type\": \"function\"\n    },\n    {\n      \"description\":
+        null,\n      \"parameters\": null,\n      \"type\": \"tool_search\"\n    }\n
+        \ ],\n  \"top_logprobs\": 0,\n  \"top_p\": 0.98,\n  \"truncation\": \"disabled\",\n
+        \ \"usage\": {\n    \"input_tokens\": 720,\n    \"input_tokens_details\":
+        {\n      \"cache_write_tokens\": 0,\n      \"cache_write_tokens_details\":
+        {\n        \"ttl_12h_tokens\": 0,\n        \"ttl_30m_tokens\": 0\n      },\n
+        \     \"cached_tokens\": 0\n    },\n    \"output_tokens\": 60,\n    \"output_tokens_details\":
+        {\n      \"reasoning_tokens\": 40\n    },\n    \"total_tokens\": 780\n  },\n
+        \ \"user\": null,\n  \"metadata\": {}\n}"
+    headers:
+      access-control-expose-headers:
+      - ACCESS-CONTROL-XXX
+      alt-svc:
+      - h3=":443"; ma=86400
+      cf-cache-status:
+      - DYNAMIC
+      cf-ray:
+      - CF-RAY-XXX
+      connection:
+      - keep-alive
+      content-type:
+      - application/json
+      date:
+      - Wed, 09 Dec 2026 18:17:32 GMT
+      openai-organization:
+      - OPENAI-ORG-XXX
+      openai-processing-ms:
+      - '2662'
+      openai-project:
+      - OPENAI-PROJECT-XXX
+      openai-version:
+      - '2020-10-01'
+      server:
+      - cloudflare
+      strict-transport-security:
+      - STS-XXX
+      transfer-encoding:
+      - chunked
+      x-content-type-options:
+      - X-CONTENT-TYPE-XXX
+      x-ratelimit-limit-requests:
+      - X-RATELIMIT-LIMIT-REQUESTS-XXX
+      x-ratelimit-limit-tokens:
+      - X-RATELIMIT-LIMIT-TOKENS-XXX
+      x-ratelimit-remaining-requests:
+      - X-RATELIMIT-REMAINING-REQUESTS-XXX
+      x-ratelimit-remaining-tokens:
+      - X-RATELIMIT-REMAINING-TOKENS-XXX
+      x-ratelimit-reset-requests:
+      - X-RATELIMIT-RESET-REQUESTS-XXX
+      x-ratelimit-reset-tokens:
+      - X-RATELIMIT-RESET-TOKENS-XXX
+      x-request-id:
+      - X-REQUEST-ID-XXX
+    status:
+      code: 200
+      message: OK
+- request:
+    body: '{"input":[{"role":"user","content":"ORION-ZETA-7741"}],"model":"gpt-5.5"}'
+    headers:
+      User-Agent:
+      - X-USER-AGENT-XXX
+      accept:
+      - application/json
+      accept-encoding:
+      - ACCEPT-ENCODING-XXX
+      authorization:
+      - AUTHORIZATION-XXX
+      connection:
+      - keep-alive
+      content-length:
+      - '73'
+      content-type:
+      - application/json
+      cookie:
+      - COOKIE-XXX
+      host:
+      - api.openai.com
+      x-stainless-arch:
+      - X-STAINLESS-ARCH-XXX
+      x-stainless-async:
+      - 'false'
+      x-stainless-lang:
+      - python
+      x-stainless-os:
+      - X-STAINLESS-OS-XXX
+      x-stainless-package-version:
+      - 2.41.0
+      x-stainless-read-timeout:
+      - X-STAINLESS-READ-TIMEOUT-XXX
+      x-stainless-retry-count:
+      - '0'
+      x-stainless-runtime:
+      - CPython
+      x-stainless-runtime-version:
+      - 3.13.7
+    method: POST
+    uri: https://api.openai.com/v1/responses/input_tokens
+  response:
+    body:
+      string: "{\n  \"object\": \"response.input_tokens\",\n  \"input_tokens\": 13\n}"
+    headers:
+      access-control-expose-headers:
+      - ACCESS-CONTROL-XXX
+      alt-svc:
+      - h3=":443"; ma=86400
+      cf-cache-status:
+      - DYNAMIC
+      cf-ray:
+      - CF-RAY-XXX
+      connection:
+      - keep-alive
+      content-type:
+      - application/json
+      date:
+      - Wed, 09 Dec 2026 18:17:33 GMT
+      openai-organization:
+      - OPENAI-ORG-XXX
+      openai-processing-ms:
+      - '104'
+      openai-project:
+      - OPENAI-PROJECT-XXX
+      openai-version:
+      - '2020-10-01'
+      server:
+      - cloudflare
+      strict-transport-security:
+      - STS-XXX
+      transfer-encoding:
+      - chunked
+      x-content-type-options:
+      - X-CONTENT-TYPE-XXX
+      x-request-id:
+      - X-REQUEST-ID-XXX
+    status:
+      code: 200
+      message: OK
+- request:
+    body: '{"input":[{"role":"user","content":"\nCurrent Task: What is the access
+      code for the project named ''orion''?\n\nThis is the expected criteria for your
+      final answer: The access code, exactly as the tool returned it\nyou MUST return
+      the actual complete content as the final answer, not a summary."},{"type":"function_call","call_id":"call_f0f82c58d6844144888528ea308a01e8","name":"lookup_code","arguments":"{\"name\":\"orion\"}"},{"type":"function_call_output","call_id":"call_f0f82c58d6844144888528ea308a01e8","output":"ORION-ZETA-7741"}],"instructions":"You
+      are Records clerk. You never guess a code.\nYour personal goal is: Report access
+      codes exactly as the lookup tool returns them","model":"gpt-5.5","tools":[{"type":"tool_search"},{"type":"function","name":"lookup_code","description":"Look
+      up the access code for a project by name.","parameters":{"properties":{"name":{"title":"Name","type":"string"}},"required":["name"],"type":"object","additionalProperties":false},"defer_loading":true},{"type":"function","name":"get_weather","description":"Report
+      the current weather in a city.","parameters":{"properties":{"city":{"title":"City","type":"string"}},"required":["city"],"type":"object","additionalProperties":false},"defer_loading":true},{"type":"function","name":"convert_currency","description":"Convert
+      an amount of US dollars to another currency.","parameters":{"properties":{"amount":{"title":"Amount","type":"number"},"currency":{"title":"Currency","type":"string"}},"required":["amount","currency"],"type":"object","additionalProperties":false},"defer_loading":true}]}'
+    headers:
+      User-Agent:
+      - X-USER-AGENT-XXX
+      accept:
+      - application/json
+      accept-encoding:
+      - ACCEPT-ENCODING-XXX
+      authorization:
+      - AUTHORIZATION-XXX
+      connection:
+      - keep-alive
+      content-length:
+      - '1582'
+      content-type:
+      - application/json
+      cookie:
+      - COOKIE-XXX
+      host:
+      - api.openai.com
+      x-stainless-arch:
+      - X-STAINLESS-ARCH-XXX
+      x-stainless-async:
+      - 'false'
+      x-stainless-lang:
+      - python
+      x-stainless-os:
+      - X-STAINLESS-OS-XXX
+      x-stainless-package-version:
+      - 2.41.0
+      x-stainless-read-timeout:
+      - X-STAINLESS-READ-TIMEOUT-XXX
+      x-stainless-retry-count:
+      - '0'
+      x-stainless-runtime:
+      - CPython
+      x-stainless-runtime-version:
+      - 3.13.7
+    method: POST
+    uri: https://api.openai.com/v1/responses/input_tokens
+  response:
+    body:
+      string: "{\n  \"object\": \"response.input_tokens\",\n  \"input_tokens\": 567\n}"
+    headers:
+      access-control-expose-headers:
+      - ACCESS-CONTROL-XXX
+      alt-svc:
+      - h3=":443"; ma=86400
+      cf-cache-status:
+      - DYNAMIC
+      cf-ray:
+      - CF-RAY-XXX
+      connection:
+      - keep-alive
+      content-type:
+      - application/json
+      date:
+      - Wed, 09 Dec 2026 18:17:33 GMT
+      openai-organization:
+      - OPENAI-ORG-XXX
+      openai-processing-ms:
+      - '468'
+      openai-project:
+      - OPENAI-PROJECT-XXX
+      openai-version:
+      - '2020-10-01'
+      server:
+      - cloudflare
+      strict-transport-security:
+      - STS-XXX
+      transfer-encoding:
+      - chunked
+      x-content-type-options:
+      - X-CONTENT-TYPE-XXX
+      x-request-id:
+      - X-REQUEST-ID-XXX
+    status:
+      code: 200
+      message: OK
+- request:
+    body: '{"input":[{"role":"user","content":"\nCurrent Task: What is the access
+      code for the project named ''orion''?\n\nThis is the expected criteria for your
+      final answer: The access code, exactly as the tool returned it\nyou MUST return
+      the actual complete content as the final answer, not a summary."},{"type":"function_call","call_id":"call_f0f82c58d6844144888528ea308a01e8","name":"lookup_code","arguments":"{\"name\":\"orion\"}"},{"type":"function_call_output","call_id":"call_f0f82c58d6844144888528ea308a01e8","output":"ORION-ZETA-7741"}],"instructions":"You
+      are Records clerk. You never guess a code.\nYour personal goal is: Report access
+      codes exactly as the lookup tool returns them","model":"gpt-5.5","tools":[{"type":"tool_search"},{"type":"function","name":"lookup_code","description":"Look
+      up the access code for a project by name.","parameters":{"properties":{"name":{"title":"Name","type":"string"}},"required":["name"],"type":"object","additionalProperties":false},"defer_loading":true},{"type":"function","name":"get_weather","description":"Report
+      the current weather in a city.","parameters":{"properties":{"city":{"title":"City","type":"string"}},"required":["city"],"type":"object","additionalProperties":false},"defer_loading":true},{"type":"function","name":"convert_currency","description":"Convert
+      an amount of US dollars to another currency.","parameters":{"properties":{"amount":{"title":"Amount","type":"number"},"currency":{"title":"Currency","type":"string"}},"required":["amount","currency"],"type":"object","additionalProperties":false},"defer_loading":true}]}'
+    headers:
+      User-Agent:
+      - X-USER-AGENT-XXX
+      accept:
+      - application/json
+      accept-encoding:
+      - ACCEPT-ENCODING-XXX
+      authorization:
+      - AUTHORIZATION-XXX
+      connection:
+      - keep-alive
+      content-length:
+      - '1582'
+      content-type:
+      - application/json
+      cookie:
+      - COOKIE-XXX
+      host:
+      - api.openai.com
+      x-stainless-arch:
+      - X-STAINLESS-ARCH-XXX
+      x-stainless-async:
+      - 'false'
+      x-stainless-lang:
+      - python
+      x-stainless-os:
+      - X-STAINLESS-OS-XXX
+      x-stainless-package-version:
+      - 2.41.0
+      x-stainless-read-timeout:
+      - X-STAINLESS-READ-TIMEOUT-XXX
+      x-stainless-retry-count:
+      - '0'
+      x-stainless-runtime:
+      - CPython
+      x-stainless-runtime-version:
+      - 3.13.7
+    method: POST
+    uri: https://api.openai.com/v1/responses
+  response:
+    body:
+      string: "{\n  \"access_programs\": null,\n  \"background\": false,\n  \"billing\":
+        {\n    \"payer\": \"developer\"\n  },\n  \"completed_at\": 1796840255,\n  \"created_at\":
+        1796840254,\n  \"error\": null,\n  \"frequency_penalty\": 0.0,\n  \"id\":
+        \"resp_02160ec566f723f3006b199b3e074087d0a2850395f4438b34\",\n  \"image\":
+        {\n    \"context_compression\": \"disabled\"\n  },\n  \"incomplete_details\":
+        null,\n  \"input_transformations\": [],\n  \"instructions\": \"You are Records
+        clerk. You never guess a code.\\nYour personal goal is: Report access codes
+        exactly as the lookup tool returns them\",\n  \"max_output_tokens\": null,\n
+        \ \"max_tool_calls\": null,\n  \"model\": \"gpt-5.5-2026-04-23\",\n  \"moderation\":
+        null,\n  \"object\": \"response\",\n  \"output\": [\n    {\n      \"content\":
+        [\n        {\n          \"annotations\": [],\n          \"logprobs\": [],\n
+        \         \"text\": \"ORION-ZETA-7741\",\n          \"type\": \"output_text\"\n
+        \       }\n      ],\n      \"id\": \"msg_02160ec566f723f3006b199b3ed6e087d08967b46a99ce3779\",\n
+        \     \"phase\": \"final_answer\",\n      \"role\": \"assistant\",\n      \"status\":
+        \"completed\",\n      \"type\": \"message\"\n    }\n  ],\n  \"parallel_tool_calls\":
+        true,\n  \"presence_penalty\": 0.0,\n  \"previous_response_id\": null,\n  \"prompt_cache_key\":
+        null,\n  \"prompt_cache_retention\": \"24h\",\n  \"reasoning\": {\n    \"context\":
+        \"current_turn\",\n    \"effort\": \"medium\",\n    \"mode\": \"standard\",\n
+        \   \"summary\": null\n  },\n  \"safety_identifier\": null,\n  \"service_tier\":
+        \"default\",\n  \"status\": \"completed\",\n  \"store\": true,\n  \"temperature\":
+        1.0,\n  \"text\": {\n    \"format\": {\n      \"type\": \"text\"\n    },\n
+        \   \"verbosity\": \"medium\"\n  },\n  \"tool_choice\": \"auto\",\n  \"tool_usage\":
+        {\n    \"image_gen\": {\n      \"input_tokens\": 0,\n      \"input_tokens_details\":
+        {\n        \"image_tokens\": 0,\n        \"text_tokens\": 0\n      },\n      \"output_tokens\":
+        0,\n      \"output_tokens_details\": {\n        \"image_tokens\": 0,\n        \"text_tokens\":
+        0\n      },\n      \"total_tokens\": 0\n    },\n    \"web_search\": {\n      \"num_requests\":
+        0\n    }\n  },\n  \"tools\": [\n    {\n      \"defer_loading\": true,\n      \"description\":
+        \"Look up the access code for a project by name.\",\n      \"name\": \"lookup_code\",\n
+        \     \"output_schema\": null,\n      \"parameters\": {\n        \"additionalProperties\":
+        false,\n        \"properties\": {\n          \"name\": {\n            \"title\":
+        \"Name\",\n            \"type\": \"string\"\n          }\n        },\n        \"required\":
+        [\n          \"name\"\n        ],\n        \"type\": \"object\"\n      },\n
+        \     \"strict\": true,\n      \"type\": \"function\"\n    },\n    {\n      \"defer_loading\":
+        true,\n      \"description\": \"Report the current weather in a city.\",\n
+        \     \"name\": \"get_weather\",\n      \"output_schema\": null,\n      \"parameters\":
+        {\n        \"additionalProperties\": false,\n        \"properties\": {\n          \"city\":
+        {\n            \"title\": \"City\",\n            \"type\": \"string\"\n          }\n
+        \       },\n        \"required\": [\n          \"city\"\n        ],\n        \"type\":
+        \"object\"\n      },\n      \"strict\": true,\n      \"type\": \"function\"\n
+        \   },\n    {\n      \"defer_loading\": true,\n      \"description\": \"Convert
+        an amount of US dollars to another currency.\",\n      \"name\": \"convert_currency\",\n
+        \     \"output_schema\": null,\n      \"parameters\": {\n        \"additionalProperties\":
+        false,\n        \"properties\": {\n          \"amount\": {\n            \"title\":
+        \"Amount\",\n            \"type\": \"number\"\n          },\n          \"currency\":
+        {\n            \"title\": \"Currency\",\n            \"type\": \"string\"\n
+        \         }\n        },\n        \"required\": [\n          \"amount\",\n
+        \         \"currency\"\n        ],\n        \"type\": \"object\"\n      },\n
+        \     \"strict\": true,\n      \"type\": \"function\"\n    },\n    {\n      \"description\":
+        null,\n      \"parameters\": null,\n      \"type\": \"tool_search\"\n    }\n
+        \ ],\n  \"top_logprobs\": 0,\n  \"top_p\": 0.98,\n  \"truncation\": \"disabled\",\n
+        \ \"usage\": {\n    \"input_tokens\": 567,\n    \"input_tokens_details\":
+        {\n      \"cache_write_tokens\": 0,\n      \"cache_write_tokens_details\":
+        {\n        \"ttl_12h_tokens\": 0,\n        \"ttl_30m_tokens\": 0\n      },\n
+        \     \"cached_tokens\": 0\n    },\n    \"output_tokens\": 11,\n    \"output_tokens_details\":
+        {\n      \"reasoning_tokens\": 0\n    },\n    \"total_tokens\": 578\n  },\n
+        \ \"user\": null,\n  \"metadata\": {}\n}"
+    headers:
+      access-control-expose-headers:
+      - ACCESS-CONTROL-XXX
+      alt-svc:
+      - h3=":443"; ma=86400
+      cf-cache-status:
+      - DYNAMIC
+      cf-ray:
+      - CF-RAY-XXX
+      connection:
+      - keep-alive
+      content-type:
+      - application/json
+      date:
+      - Wed, 09 Dec 2026 18:17:35 GMT
+      openai-organization:
+      - OPENAI-ORG-XXX
+      openai-processing-ms:
+      - '1150'
+      openai-project:
+      - OPENAI-PROJECT-XXX
+      openai-version:
+      - '2020-10-01'
+      server:
+      - cloudflare
+      strict-transport-security:
+      - STS-XXX
+      transfer-encoding:
+      - chunked
+      x-content-type-options:
+      - X-CONTENT-TYPE-XXX
+      x-ratelimit-limit-requests:
+      - X-RATELIMIT-LIMIT-REQUESTS-XXX
+      x-ratelimit-limit-tokens:
+      - X-RATELIMIT-LIMIT-TOKENS-XXX
+      x-ratelimit-remaining-requests:
+      - X-RATELIMIT-REMAINING-REQUESTS-XXX
+      x-ratelimit-remaining-tokens:
+      - X-RATELIMIT-REMAINING-TOKENS-XXX
+      x-ratelimit-reset-requests:
+      - X-RATELIMIT-RESET-REQUESTS-XXX
+      x-ratelimit-reset-tokens:
+      - X-RATELIMIT-RESET-TOKENS-XXX
+      x-request-id:
+      - X-REQUEST-ID-XXX
+    status:
+      code: 200
+      message: OK
+version: 1

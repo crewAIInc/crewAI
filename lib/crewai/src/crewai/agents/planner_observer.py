@@ -151,11 +151,10 @@ class PlannerObserver:
             ),
         )
 
-        messages = self._build_observation_messages(
-            completed_step, result, all_completed, remaining_todos
-        )
-
         try:
+            messages = self._build_observation_messages(
+                completed_step, result, all_completed, remaining_todos
+            )
             response = self.llm.call(
                 messages,
                 response_model=StepObservation,
