@@ -764,6 +764,7 @@ memory = Memory(
 - **Default**: LanceDB, stored under `$CREWAI_STORAGE_DIR/memory` if the env var is set, otherwise under `memory` in the platform user data directory (or the path you pass as `storage="path/to/dir"`).
 - **String specs**: A string passed as `storage` is first offered to a registered storage factory. If none handles it, `"qdrant-edge"` selects `QdrantEdgeStorage`, `"lancedb"` selects the default LanceDB storage, and any other string is used as the LanceDB path.
 - **Custom backend**: Implement the `StorageBackend` protocol (see `crewai.memory.storage.backend`) and pass an instance to `Memory(storage=your_backend)`. For production deployments, you can use `MongoDBStorageBackend` from the `crewai-mongodb-memory` package. To learn more, see the [MongoDB implementation tutorial](https://www.mongodb.com/docs/atlas/ai-integrations/crewai/agent-memory/).
+- **Hosted memory API**: To keep memory in [past dev](https://past.dev) instead of a local store, pass `PastDevMemory` from the `crewai-pastdotdev` package as `memory=`. past dev does its own extraction, embedding and ranking. See the [past dev page](/en/tools/ai-ml/pastdev).
 
 
 ## Discovery
