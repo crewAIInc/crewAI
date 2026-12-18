@@ -161,34 +161,26 @@ class MCPToolWrapper(BaseTool):
         )
 
     async def _execute_tool(self, **kwargs: Any) -> str:
-        """Execute the actual MCP tool call."""
+        """Execute the actual MCP tool call (timeout enforced by _execute_tool_with_timeout)."""
         from mcp import ClientSession
         from mcp.client.streamable_http import streamablehttp_client
 
         server_url = self.mcp_server_params["url"]
 
         try:
+            async with streamablehttp_client(server_url, terminate_on_close=True) as (
+                read,
+                write,
+                _,
+            ):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    result = await session.call_tool(self.original_tool_name, kwargs)
 
-            async def _do_mcp_call() -> str:
-                async with streamablehttp_client(
-                    server_url, terminate_on_close=True
-                ) as (read, write, _):
-                    async with ClientSession(read, write) as session:
-                        await session.initialize()
-                        result = await session.call_tool(
-                            self.original_tool_name, kwargs
-                        )
+                    if result.content:
+                        return content_blocks_to_text(result.content)
+                    return str(result)
 
-                        if result.content:
-                            return content_blocks_to_text(result.content)
-                        return str(result)
-
-            return await asyncio.wait_for(
-                _do_mcp_call(), timeout=MCP_TOOL_EXECUTION_TIMEOUT
-            )
-
-        except asyncio.CancelledError as e:
-            raise asyncio.TimeoutError("MCP operation was cancelled") from e
         except Exception as e:
             if e.__cause__ is not None:
                 raise asyncio.TimeoutError(
