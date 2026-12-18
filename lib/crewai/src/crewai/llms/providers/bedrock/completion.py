@@ -765,12 +765,16 @@ class BedrockCompletion(BaseLLM):
                         from_agent=from_agent,
                     )
 
-                    if tool_result is not None and tool_use_id:
+                    if tool_use_id:
+                        # Bedrock requires one toolResult per toolUse in the
+                        # following user message. Use an empty string when the
+                        # tool returns None so the counts always match.
+                        result_text = str(tool_result) if tool_result is not None else ""
                         tool_results.append(
                             {
                                 "toolResult": {
                                     "toolUseId": tool_use_id,
-                                    "content": [{"text": str(tool_result)}],
+                                    "content": [{"text": result_text}],
                                 }
                             }
                         )
@@ -1081,13 +1085,17 @@ class BedrockCompletion(BaseLLM):
                                     from_task=from_task,
                                     from_agent=from_agent,
                                 )
-                                if tool_result is not None and tool_use_id:
+                                if tool_use_id:
+                                    # Bedrock requires one toolResult per toolUse in the
+                                    # following user message. Use an empty string when the
+                                    # tool returns None so the counts always match.
+                                    result_text = str(tool_result) if tool_result is not None else ""
                                     stream_tool_results.append(
                                         {
                                             "toolResult": {
                                                 "toolUseId": tool_use_id,
                                                 "content": [
-                                                    {"text": str(tool_result)}
+                                                    {"text": result_text}
                                                 ],
                                             }
                                         }
@@ -1366,12 +1374,16 @@ class BedrockCompletion(BaseLLM):
                         from_agent=from_agent,
                     )
 
-                    if tool_result is not None and tool_use_id:
+                    if tool_use_id:
+                        # Bedrock requires one toolResult per toolUse in the
+                        # following user message. Use an empty string when the
+                        # tool returns None so the counts always match.
+                        result_text = str(tool_result) if tool_result is not None else ""
                         tool_results.append(
                             {
                                 "toolResult": {
                                     "toolUseId": tool_use_id,
-                                    "content": [{"text": str(tool_result)}],
+                                    "content": [{"text": result_text}],
                                 }
                             }
                         )
@@ -1672,13 +1684,17 @@ class BedrockCompletion(BaseLLM):
                                     from_task=from_task,
                                     from_agent=from_agent,
                                 )
-                                if tool_result is not None and tool_use_id:
+                                if tool_use_id:
+                                    # Bedrock requires one toolResult per toolUse in the
+                                    # following user message. Use an empty string when the
+                                    # tool returns None so the counts always match.
+                                    result_text = str(tool_result) if tool_result is not None else ""
                                     stream_tool_results.append(
                                         {
                                             "toolResult": {
                                                 "toolUseId": tool_use_id,
                                                 "content": [
-                                                    {"text": str(tool_result)}
+                                                    {"text": result_text}
                                                 ],
                                             }
                                         }

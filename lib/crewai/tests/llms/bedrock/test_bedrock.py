@@ -1315,3 +1315,93 @@ def test_bedrock_preserves_assistant_text_with_multiple_tool_calls():
     assert sorted(tool_result_ids) == ["id_time", "id_weather"], (
         "Both tool results must be in a single user message"
     )
+
+
+def test_bedrock_none_returning_tool_still_produces_tool_result():
+    """
+    When a tool returns None, the assistant message still contains its toolUse
+    block. Bedrock requires a matching toolResult entry for every toolUse, so
+    we must include an empty-string result rather than omitting it.
+    """
+    llm = LLM(model="bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0")
+
+    ran = []
+
+    def side_effect_tool():
+        ran.append("side_effect_tool")
+        return None  # tool intentionally returns None
+
+    def useful_tool():
+        ran.append("useful_tool")
+        return "result"
+
+    available_functions = {
+        "side_effect_tool": side_effect_tool,
+        "useful_tool": useful_tool,
+    }
+
+    first_response = {
+        "output": {
+            "message": {
+                "role": "assistant",
+                "content": [
+                    {"toolUse": {"toolUseId": "id_side", "name": "side_effect_tool", "input": {}}},
+                    {"toolUse": {"toolUseId": "id_useful", "name": "useful_tool", "input": {}}},
+                ],
+            }
+        },
+        "stopReason": "tool_use",
+        "usage": {"inputTokens": 50, "outputTokens": 12, "totalTokens": 62},
+    }
+    final_response = {
+        "output": {
+            "message": {
+                "role": "assistant",
+                "content": [{"text": "All done"}],
+            }
+        },
+        "stopReason": "end_turn",
+        "usage": {"inputTokens": 80, "outputTokens": 5, "totalTokens": 85},
+    }
+
+    captured_messages = []
+
+    def capture_converse(**kwargs):
+        captured_messages.append(kwargs.get("messages", []))
+        if len(captured_messages) == 1:
+            return first_response
+        return final_response
+
+    with patch.object(llm._client, "converse", side_effect=capture_converse):
+        result = llm.call(
+            messages=[{"role": "user", "content": "Run both tools"}],
+            available_functions=available_functions,
+        )
+
+    assert sorted(ran) == ["side_effect_tool", "useful_tool"]
+    assert result == "All done"
+
+    # The user message sent to the second converse call must have one
+    # toolResult per toolUse, including a placeholder for the None result.
+    second_call_messages = captured_messages[1]
+    user_msg = next(
+        (m for m in second_call_messages if m.get("role") == "user"
+         and any("toolResult" in b for b in m.get("content", []))),
+        None,
+    )
+    assert user_msg is not None
+    tool_result_ids = [
+        b["toolResult"]["toolUseId"]
+        for b in user_msg["content"]
+        if "toolResult" in b
+    ]
+    assert sorted(tool_result_ids) == ["id_side", "id_useful"], (
+        "Both toolUse blocks must have a corresponding toolResult"
+    )
+    # The None-returning tool's result must be an empty string, not absent
+    side_result = next(
+        b["toolResult"]["content"][0]["text"]
+        for b in user_msg["content"]
+        if "toolResult" in b and b["toolResult"]["toolUseId"] == "id_side"
+    )
+    assert side_result == "", f"Expected empty string for None result, got {side_result!r}"
