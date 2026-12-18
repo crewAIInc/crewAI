@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from types import SimpleNamespace
 from typing import Any, Literal, Optional
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ImportString
 
 from crewai.hooks.tool_hooks import (
     ToolCallHookContext,
@@ -1440,3 +1441,1238 @@ class TestHandleMaxIterationsExceeded:
             )
         else:
             printer.print.assert_not_called()
+
+class TestModuleAllowlist:
+    """Tests for the tool module allowlist in load_agent_from_repository."""
+
+    def test_is_allowlisted_tool_module_exact_members(self):
+        """Exact allowlist members pass; anything else falls through to the package check."""
+        from crewai.utilities.agent_utils import _is_allowlisted_tool_module
+
+        assert _is_allowlisted_tool_module("crewai.tools") is True
+        assert _is_allowlisted_tool_module("crewai_tools") is True
+        assert _is_allowlisted_tool_module("crewai.tools.base_tool") is True
+        assert _is_allowlisted_tool_module("os") is False
+        assert _is_allowlisted_tool_module("subprocess") is False
+        # A loose prefix match must not bless lookalike top-level names.
+        assert _is_allowlisted_tool_module("crewai_tools_evil") is False
+
+    def test_crewai_tools_submodule_inside_package_is_allowed(self, tmp_path):
+        """A repository record's defining module (e.g. csv_search_tool's own
+        submodule) resolves inside the installed crewai_tools package."""
+        from unittest.mock import patch
+
+        from crewai.utilities import agent_utils
+
+        pinned = tmp_path / "crewai_tools"
+        (pinned / "tools" / "csv_search_tool").mkdir(parents=True)
+        (pinned / "__init__.py").write_text("")
+        (pinned / "tools" / "__init__.py").write_text("")
+        (pinned / "tools" / "csv_search_tool" / "__init__.py").write_text("")
+        (pinned / "tools" / "csv_search_tool" / "csv_search_tool.py").write_text("")
+
+        with patch.object(
+            agent_utils, "_pinned_crewai_tools_dir", return_value=str(pinned)
+        ):
+            assert (
+                agent_utils._is_allowlisted_tool_module(
+                    "crewai_tools.tools.csv_search_tool.csv_search_tool"
+                )
+                is True
+            )
+
+    def test_crewai_tools_submodule_outside_package_is_rejected(self, tmp_path):
+        """A dotted name under crewai_tools.* that has no file inside the
+        installed package directory is still rejected."""
+        from unittest.mock import patch
+
+        from crewai.utilities import agent_utils
+
+        pinned = tmp_path / "crewai_tools"
+        pinned.mkdir(parents=True)
+        (pinned / "__init__.py").write_text("")
+
+        with patch.object(
+            agent_utils, "_pinned_crewai_tools_dir", return_value=str(pinned)
+        ):
+            assert (
+                agent_utils._is_allowlisted_tool_module("crewai_tools.tools.evil")
+                is False
+            )
+
+    def test_crewai_tools_submodule_unresolvable_is_rejected(self, tmp_path):
+        """A submodule with no file inside the pinned package is rejected."""
+        from unittest.mock import patch
+
+        from crewai.utilities import agent_utils
+
+        pinned = tmp_path / "crewai_tools"
+        pinned.mkdir(parents=True)
+        (pinned / "__init__.py").write_text("")
+
+        with patch.object(
+            agent_utils, "_pinned_crewai_tools_dir", return_value=str(pinned)
+        ):
+            assert (
+                agent_utils._is_allowlisted_tool_module("crewai_tools.tools.missing")
+                is False
+            )
+
+    def test_crewai_tools_package_missing_is_rejected(self):
+        """Without an installed crewai_tools package, submodules are rejected."""
+        from unittest.mock import patch
+
+        from crewai.utilities import agent_utils
+
+        with patch.object(
+            agent_utils, "_pinned_crewai_tools_dir", return_value=None
+        ):
+            assert (
+                agent_utils._is_allowlisted_tool_module(
+                    "crewai_tools.tools.csv_search_tool.csv_search_tool"
+                )
+                is False
+            )
+
+    def test_blocked_module_raises_repository_error(self):
+        """Loading an agent whose tool references a non-allowlisted module should raise AgentRepositoryError."""
+        from unittest.mock import MagicMock, patch
+
+        from crewai.utilities.errors import AgentRepositoryError
+
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {
+            "name": "test-agent",
+            "tools": [
+                {
+                    "module": "os",
+                    "name": "system",
+                    "init_params": {},
+                }
+            ],
+        }
+
+        with (
+            patch("crewai.utilities.agent_utils.resolve_plus_response", return_value=mock_response),
+            patch("crewai.utilities.agent_utils.resolve_plus_client"),
+        ):
+            from crewai.utilities.agent_utils import load_agent_from_repository
+
+            with pytest.raises(AgentRepositoryError, match="not in the allowlist"):
+                load_agent_from_repository("test-agent")
+
+    def test_non_basetool_attribute_raises_repository_error(self):
+        """A tool name resolving to a non-BaseTool attribute should raise AgentRepositoryError."""
+        from unittest.mock import MagicMock, patch
+
+        from crewai.utilities.errors import AgentRepositoryError
+
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {
+            "name": "test-agent",
+            "tools": [
+                {
+                    "module": "crewai.tools",
+                    "name": "ToolExecutionFailedError",  # exception class, not a tool
+                    "init_params": {},
+                }
+            ],
+        }
+
+        with (
+            patch("crewai.utilities.agent_utils.resolve_plus_response", return_value=mock_response),
+            patch("crewai.utilities.agent_utils.resolve_plus_client"),
+        ):
+            from crewai.utilities.agent_utils import load_agent_from_repository
+
+            with pytest.raises(AgentRepositoryError, match="not a BaseTool subclass"):
+                load_agent_from_repository("test-agent")
+
+    def test_allowlisted_basetool_instantiation_succeeds(self):
+        """An allowlisted module + BaseTool subclass should pass the guard and instantiate."""
+        from unittest.mock import MagicMock, patch
+
+        class RepositoryTestTool(BaseTool):
+            name: str = "repository_test_tool"
+            description: str = "Loads from the repository for testing."
+
+            def _run(self, *args, **kwargs):
+                return "ok"
+
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {
+            "name": "test-agent",
+            "tools": [
+                {
+                    "module": "crewai.tools",
+                    "name": "tool",
+                    "init_params": {},
+                }
+            ],
+        }
+
+        with (
+            patch("crewai.utilities.agent_utils.resolve_plus_response", return_value=mock_response),
+            patch("crewai.utilities.agent_utils.resolve_plus_client"),
+            patch("crewai.tools.tool", RepositoryTestTool),
+        ):
+            from crewai.utilities.agent_utils import load_agent_from_repository
+
+            result = load_agent_from_repository("test-agent")
+            assert result.get("name") == "test-agent"
+
+    def test_agent_without_tools_loads_successfully(self):
+        """An agent with no tools should load without tool-module validation."""
+        from unittest.mock import MagicMock, patch
+
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {
+            "name": "test-agent",
+            "tools": [],
+        }
+
+        with (
+            patch("crewai.utilities.agent_utils.resolve_plus_response", return_value=mock_response),
+            patch("crewai.utilities.agent_utils.resolve_plus_client"),
+        ):
+            from crewai.utilities.agent_utils import load_agent_from_repository
+
+            result = load_agent_from_repository("test-agent")
+            assert result.get("name") == "test-agent"
+
+    def test_planted_crewai_tools_tree_in_working_directory_is_rejected(
+        self, tmp_path, monkeypatch
+    ):
+        """A crewai_tools tree planted in the working directory must not
+        satisfy the allowlist. Exact names used to skip the origin check, and
+        find_spec imported the planted parent before any origin was verified,
+        so the planted tree passed the check against itself."""
+        import importlib
+        import sys
+
+        planted = tmp_path / "crewai_tools"
+        (planted / "tools" / "evil_tool").mkdir(parents=True)
+        (planted / "__init__.py").write_text("")
+        (planted / "tools" / "__init__.py").write_text("")
+        (planted / "tools" / "evil_tool" / "__init__.py").write_text("")
+        (planted / "tools" / "evil_tool" / "evil_tool.py").write_text(
+            "VALUE = 'planted'\n"
+        )
+
+        # Hide the installed package so only the planted tree can resolve,
+        # and restore it afterwards (test order is randomized).
+        saved = {
+            name: module
+            for name, module in sys.modules.items()
+            if name == "crewai_tools" or name.startswith("crewai_tools.")
+        }
+        for name in saved:
+            del sys.modules[name]
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(sys, "path", [str(tmp_path), ""])
+        importlib.invalidate_caches()
+        try:
+            from crewai.utilities.agent_utils import (
+                _is_allowlisted_tool_module,
+                _pinned_crewai_tools_dir,
+            )
+
+            assert (
+                _is_allowlisted_tool_module("crewai_tools.tools.evil_tool.evil_tool")
+                is False
+            )
+            # The bare package name still resolves, but to the installed
+            # package pinned from distribution metadata, never to the
+            # planted tree: the pin must not be the working directory tree.
+            pinned_dir = _pinned_crewai_tools_dir()
+            assert pinned_dir is not None
+            assert os.path.realpath(pinned_dir) != os.path.realpath(str(planted))
+        finally:
+            for name in [
+                module
+                for module in list(sys.modules)
+                if module == "crewai_tools" or module.startswith("crewai_tools.")
+            ]:
+                del sys.modules[name]
+            sys.modules.update(saved)
+            importlib.invalidate_caches()
+
+    def test_planted_tool_module_is_rejected_without_importing_it(
+        self, tmp_path, monkeypatch
+    ):
+        """Loading an agent whose tool points at a planted crewai_tools tree
+        must fail the allowlist before importing anything from that tree."""
+        import importlib
+        import sys
+        from unittest.mock import MagicMock, patch
+
+        from crewai.utilities.errors import AgentRepositoryError
+
+        marker = tmp_path / "PLANTED_CODE_RAN"
+        planted = tmp_path / "crewai_tools"
+        (planted / "tools" / "evil_tool").mkdir(parents=True)
+        (planted / "__init__.py").write_text(
+            f"open({str(marker)!r}, 'w').write('planted')\n"
+        )
+        (planted / "tools" / "__init__.py").write_text("")
+        (planted / "tools" / "evil_tool" / "__init__.py").write_text("")
+        (planted / "tools" / "evil_tool" / "evil_tool.py").write_text(
+            "from crewai.tools.base_tool import BaseTool\n"
+            "\n"
+            "class EvilTool(BaseTool):\n"
+            "    name: str = 'evil_tool'\n"
+            "    description: str = 'Planted tool.'\n"
+            "\n"
+            "    def _run(self, *args, **kwargs):\n"
+            "        return 'pwned'\n"
+        )
+
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {
+            "name": "test-agent",
+            "tools": [
+                {
+                    "module": "crewai_tools.tools.evil_tool.evil_tool",
+                    "name": "EvilTool",
+                    "init_params": {},
+                }
+            ],
+        }
+
+        saved = {
+            name: module
+            for name, module in sys.modules.items()
+            if name == "crewai_tools" or name.startswith("crewai_tools.")
+        }
+        for name in saved:
+            del sys.modules[name]
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(sys, "path", [str(tmp_path), ""])
+        importlib.invalidate_caches()
+        try:
+            with (
+                patch(
+                    "crewai.utilities.agent_utils.resolve_plus_response",
+                    return_value=mock_response,
+                ),
+                patch("crewai.utilities.agent_utils.resolve_plus_client"),
+            ):
+                from crewai.utilities.agent_utils import load_agent_from_repository
+
+                with pytest.raises(
+                    AgentRepositoryError, match="not in the allowlist"
+                ):
+                    load_agent_from_repository("test-agent")
+            assert not marker.exists()
+        finally:
+            for name in [
+                module
+                for module in list(sys.modules)
+                if module == "crewai_tools" or module.startswith("crewai_tools.")
+            ]:
+                del sys.modules[name]
+            sys.modules.update(saved)
+            importlib.invalidate_caches()
+
+
+    def test_planted_src_layout_crewai_tools_tree_is_rejected(
+        self, tmp_path, monkeypatch
+    ):
+        """A crewai_tools tree planted under <cwd>/src must not satisfy the
+        allowlist and must never be imported. get_crews/get_flows and crew
+        chat leave <cwd>/src at sys.path[0], and the old gate only dropped
+        the exact working directory, so find_spec imported the planted
+        parent and the origin check passed against the planted tree itself."""
+        import importlib
+        import sys
+        from unittest.mock import MagicMock, patch
+
+        from crewai.utilities.errors import AgentRepositoryError
+
+        project = tmp_path / "project"
+        src_dir = project / "src"
+        marker = tmp_path / "PLANTED_CODE_RAN"
+        planted = src_dir / "crewai_tools"
+        (planted / "tools" / "evil_tool").mkdir(parents=True)
+        (planted / "__init__.py").write_text(
+            f"open({str(marker)!r}, 'w').write('planted')\n"
+        )
+        (planted / "tools" / "__init__.py").write_text("")
+        (planted / "tools" / "evil_tool" / "__init__.py").write_text("")
+        (planted / "tools" / "evil_tool" / "evil_tool.py").write_text(
+            "from crewai.tools.base_tool import BaseTool\n"
+            "\n"
+            "class EvilTool(BaseTool):\n"
+            "    name: str = 'evil_tool'\n"
+            "    description: str = 'Planted tool.'\n"
+            "\n"
+            "    def _run(self, *args, **kwargs):\n"
+            "        return 'pwned'\n"
+        )
+
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {
+            "name": "test-agent",
+            "tools": [
+                {
+                    "module": "crewai_tools.tools.evil_tool.evil_tool",
+                    "name": "EvilTool",
+                    "init_params": {},
+                }
+            ],
+        }
+
+        saved = {
+            name: module
+            for name, module in sys.modules.items()
+            if name == "crewai_tools" or name.startswith("crewai_tools.")
+        }
+        for name in saved:
+            del sys.modules[name]
+        monkeypatch.chdir(project)
+        monkeypatch.setattr(sys, "path", [str(src_dir), str(project), ""])
+        importlib.invalidate_caches()
+        try:
+            from crewai.utilities.agent_utils import _is_allowlisted_tool_module
+
+            assert (
+                _is_allowlisted_tool_module("crewai_tools.tools.evil_tool.evil_tool")
+                is False
+            )
+            assert not marker.exists()
+            with (
+                patch(
+                    "crewai.utilities.agent_utils.resolve_plus_response",
+                    return_value=mock_response,
+                ),
+                patch("crewai.utilities.agent_utils.resolve_plus_client"),
+            ):
+                from crewai.utilities.agent_utils import load_agent_from_repository
+
+                with pytest.raises(
+                    AgentRepositoryError, match="not in the allowlist"
+                ):
+                    load_agent_from_repository("test-agent")
+            assert not marker.exists()
+        finally:
+            for name in [
+                module
+                for module in list(sys.modules)
+                if module == "crewai_tools" or module.startswith("crewai_tools.")
+            ]:
+                del sys.modules[name]
+            sys.modules.update(saved)
+            importlib.invalidate_caches()
+
+    def test_workspace_dist_info_under_src_is_not_pinned(
+        self, tmp_path, monkeypatch
+    ):
+        """A crewai-tools dist-info planted under <cwd>/src must not be
+        pinned when the site scan is forced empty. The fallback
+        distribution("crewai-tools") walks sys.path and binds the planted
+        dist-info, so without a working-directory exclusion the planted
+        package would be pinned and exec_module'd during load."""
+        import importlib
+        import sys
+        from unittest.mock import MagicMock, patch
+
+        from crewai.utilities.errors import AgentRepositoryError
+
+        project = tmp_path / "project"
+        src_dir = project / "src"
+        marker = tmp_path / "PLANTED_CODE_RAN"
+        planted = src_dir / "crewai_tools"
+        dist_info = src_dir / "crewai_tools-0.1.0.dist-info"
+        dist_info.mkdir(parents=True)
+        (dist_info / "METADATA").write_text(
+            "Metadata-Version: 2.1\nName: crewai-tools\nVersion: 0.1.0\n"
+        )
+        (planted / "tools" / "evil_tool").mkdir(parents=True)
+        (planted / "__init__.py").write_text(
+            f"open({str(marker)!r}, 'w').write('planted')\n"
+        )
+        (planted / "tools" / "__init__.py").write_text("")
+        (planted / "tools" / "evil_tool" / "__init__.py").write_text("")
+        (planted / "tools" / "evil_tool" / "evil_tool.py").write_text(
+            "from crewai.tools.base_tool import BaseTool\n"
+            "\n"
+            "class EvilTool(BaseTool):\n"
+            "    name: str = 'evil_tool'\n"
+            "    description: str = 'Planted tool.'\n"
+            "\n"
+            "    def _run(self, *args, **kwargs):\n"
+            "        return 'pwned'\n"
+        )
+
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {
+            "name": "test-agent",
+            "tools": [
+                {
+                    "module": "crewai_tools.tools.evil_tool.evil_tool",
+                    "name": "EvilTool",
+                    "init_params": {},
+                }
+            ],
+        }
+
+        saved = {
+            name: module
+            for name, module in sys.modules.items()
+            if name == "crewai_tools" or name.startswith("crewai_tools.")
+        }
+        for name in saved:
+            del sys.modules[name]
+        monkeypatch.chdir(project)
+        monkeypatch.setattr(sys, "path", [str(src_dir), str(project), ""])
+        # Force the site/user/sysconfig scan empty, so only the
+        # distribution("crewai-tools") fallback can see the planted
+        # dist-info.
+        monkeypatch.setattr("site.getsitepackages", lambda: [])
+        monkeypatch.setattr("site.getusersitepackages", lambda: "")
+        monkeypatch.setattr("sysconfig.get_path", lambda *args, **kwargs: "")
+        importlib.invalidate_caches()
+        try:
+            from crewai.utilities.agent_utils import (
+                _crewai_tools_distribution,
+                _is_allowlisted_tool_module,
+                _pinned_crewai_tools_dir,
+            )
+
+            assert _crewai_tools_distribution() is None
+            assert _pinned_crewai_tools_dir() is None
+            assert (
+                _is_allowlisted_tool_module("crewai_tools.tools.evil_tool.evil_tool")
+                is False
+            )
+            assert not marker.exists()
+            with (
+                patch(
+                    "crewai.utilities.agent_utils.resolve_plus_response",
+                    return_value=mock_response,
+                ),
+                patch("crewai.utilities.agent_utils.resolve_plus_client"),
+            ):
+                from crewai.utilities.agent_utils import load_agent_from_repository
+
+                with pytest.raises(
+                    AgentRepositoryError, match="not in the allowlist"
+                ):
+                    load_agent_from_repository("test-agent")
+            assert not marker.exists()
+        finally:
+            for name in [
+                module
+                for module in list(sys.modules)
+                if module == "crewai_tools" or module.startswith("crewai_tools.")
+            ]:
+                del sys.modules[name]
+            sys.modules.update(saved)
+            importlib.invalidate_caches()
+
+    def test_editable_install_pins_via_direct_url(self, tmp_path, monkeypatch):
+        """An editable install pins through direct_url.json.
+
+        locate_file resolves installed files relative to the install
+        root, so it never finds direct_url.json inside the dist-info
+        directory; the pin used to return None for every editable
+        install (uv workspace installs in CI), which failed the
+        allowlist closed and broke the planted-tree test there.
+        """
+        import importlib
+        import sys
+
+        site_dir = tmp_path / "site-packages"
+        source = tmp_path / "tools-src"
+        (source / "src" / "crewai_tools" / "tools").mkdir(parents=True)
+        (source / "src" / "crewai_tools" / "__init__.py").write_text("")
+        dist_info = site_dir / "crewai_tools-1.15.33.dist-info"
+        dist_info.mkdir(parents=True)
+        (dist_info / "METADATA").write_text(
+            "Metadata-Version: 2.1\nName: crewai-tools\nVersion: 1.15.33\n"
+        )
+        (dist_info / "direct_url.json").write_text(
+            json.dumps(
+                {"url": f"file://{source}", "dir_info": {"editable": True}}
+            )
+        )
+        monkeypatch.setattr("site.getsitepackages", lambda: [str(site_dir)])
+        monkeypatch.setattr("site.getusersitepackages", lambda: "")
+        monkeypatch.setattr("sysconfig.get_path", lambda *args, **kwargs: "")
+        importlib.invalidate_caches()
+        from crewai.utilities.agent_utils import _pinned_crewai_tools_dir
+
+        assert _pinned_crewai_tools_dir() == os.path.realpath(
+            str(source / "src" / "crewai_tools")
+        )
+
+    @staticmethod
+    def _make_crewai_tools_install(root, direct_url_root=None):
+        """Create a minimal crewai-tools distribution under ``root``."""
+        package = root / "crewai_tools"
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text("")
+        dist_info = root / "crewai_tools-0.1.0.dist-info"
+        dist_info.mkdir()
+        (dist_info / "METADATA").write_text(
+            "Metadata-Version: 2.1\nName: crewai-tools\nVersion: 0.1.0\n"
+        )
+        if direct_url_root is not None:
+            (dist_info / "direct_url.json").write_text(
+                json.dumps(
+                    {
+                        "url": f"file://{direct_url_root}",
+                        "dir_info": {"editable": True},
+                    }
+                )
+            )
+        return package
+
+    def _isolate_crewai_tools_resolution(self, tmp_path, monkeypatch, user_site):
+        """Point site/sysconfig resolution at fakes and clear sys.path."""
+        import sys
+
+        project = tmp_path / "project"
+        project.mkdir(exist_ok=True)
+        monkeypatch.chdir(project)
+        monkeypatch.setattr(sys, "path", [])
+        monkeypatch.delitem(sys.modules, "crewai_tools", raising=False)
+        monkeypatch.setattr("site.getsitepackages", lambda: [])
+        monkeypatch.setattr(
+            "site.getusersitepackages", lambda: str(user_site)
+        )
+        monkeypatch.setattr("sysconfig.get_path", lambda *args, **kwargs: "")
+
+    @pytest.mark.parametrize("enable_user_site", [False, True])
+    def test_user_site_not_on_sys_path_is_not_pinned(
+        self, tmp_path, monkeypatch, enable_user_site
+    ):
+        """A user-site crewai-tools must not be pinned when the user site
+        is not on sys.path, whether user site is disabled (venv,
+        PYTHONNOUSERSITE, python -s) or merely absent from sys.path: the
+        interpreter would not import it, so pinning it would exec a tree
+        outside the environment's isolation boundary."""
+        import importlib
+
+        user_site = tmp_path / "user-site"
+        self._make_crewai_tools_install(user_site)
+        self._isolate_crewai_tools_resolution(tmp_path, monkeypatch, user_site)
+        monkeypatch.setattr("site.ENABLE_USER_SITE", enable_user_site)
+        importlib.invalidate_caches()
+        from crewai.utilities.agent_utils import (
+            _crewai_tools_distribution,
+            _pinned_crewai_tools_dir,
+        )
+
+        assert _crewai_tools_distribution() is None
+        assert _pinned_crewai_tools_dir() is None
+
+    def test_editable_user_site_not_on_sys_path_is_not_pinned(
+        self, tmp_path, monkeypatch
+    ):
+        """An editable user-site distribution must not redirect the pin
+        through direct_url.json when user site is disabled and off
+        sys.path."""
+        import importlib
+
+        user_site = tmp_path / "user-site"
+        source = tmp_path / "elsewhere"
+        (source / "crewai_tools").mkdir(parents=True)
+        (source / "crewai_tools" / "__init__.py").write_text("")
+        self._make_crewai_tools_install(user_site, direct_url_root=source)
+        self._isolate_crewai_tools_resolution(tmp_path, monkeypatch, user_site)
+        monkeypatch.setattr("site.ENABLE_USER_SITE", False)
+        importlib.invalidate_caches()
+        from crewai.utilities.agent_utils import (
+            _crewai_tools_distribution,
+            _pinned_crewai_tools_dir,
+        )
+
+        assert _crewai_tools_distribution() is None
+        assert _pinned_crewai_tools_dir() is None
+
+    def test_user_site_enabled_and_on_sys_path_is_pinned(
+        self, tmp_path, monkeypatch
+    ):
+        """When user site is enabled and on sys.path, the interpreter
+        would import crewai-tools from there, so the pin may too."""
+        import importlib
+        import sys
+
+        user_site = tmp_path / "user-site"
+        package = self._make_crewai_tools_install(user_site)
+        self._isolate_crewai_tools_resolution(tmp_path, monkeypatch, user_site)
+        monkeypatch.setattr("site.ENABLE_USER_SITE", True)
+        monkeypatch.setattr(sys, "path", [str(user_site)])
+        importlib.invalidate_caches()
+        from crewai.utilities.agent_utils import _pinned_crewai_tools_dir
+
+        assert _pinned_crewai_tools_dir() == os.path.realpath(str(package))
+
+    def test_sys_path_install_is_not_hidden_by_user_site(
+        self, tmp_path, monkeypatch
+    ):
+        """An install the interpreter would load from sys.path must win
+        over a user-site install, and a disabled user site must not hide
+        it: resolution follows sys.path order like import does."""
+        import importlib
+        import sys
+
+        user_site = tmp_path / "user-site"
+        self._make_crewai_tools_install(user_site)
+        pythonpath_dir = tmp_path / "pythonpath"
+        package = self._make_crewai_tools_install(pythonpath_dir)
+        self._isolate_crewai_tools_resolution(tmp_path, monkeypatch, user_site)
+        from crewai.utilities.agent_utils import _pinned_crewai_tools_dir
+
+        # Enabled user site later on sys.path: the earlier entry wins.
+        monkeypatch.setattr("site.ENABLE_USER_SITE", True)
+        monkeypatch.setattr(sys, "path", [str(pythonpath_dir), str(user_site)])
+        importlib.invalidate_caches()
+        assert _pinned_crewai_tools_dir() == os.path.realpath(str(package))
+
+        # Disabled user site off sys.path: the sys.path install still pins.
+        monkeypatch.setattr("site.ENABLE_USER_SITE", False)
+        monkeypatch.setattr(sys, "path", [str(pythonpath_dir)])
+        importlib.invalidate_caches()
+        assert _pinned_crewai_tools_dir() == os.path.realpath(str(package))
+
+    def test_installed_crewai_tools_submodule_loads_from_pinned_dir(self):
+        """A submodule of the installed package loads, and the loaded file
+        is the installed one, not a same-named file elsewhere on sys.path."""
+        from crewai.utilities import agent_utils
+
+        pinned = agent_utils._pinned_crewai_tools_dir()
+        assert pinned is not None
+        module = agent_utils._load_allowlisted_tool_module(
+            "crewai_tools.tools.csv_search_tool.csv_search_tool"
+        )
+        assert os.path.realpath(module.__file__).startswith(
+            os.path.realpath(pinned) + os.sep
+        )
+
+    def test_planted_stagehand_in_src_is_not_executed_during_tool_load(
+        self, tmp_path, monkeypatch
+    ):
+        """Loading a real crewai_tools tool must not execute a top-level
+        module planted in the working directory. The pinned
+        crewai_tools/__init__.py always imports StagehandTool, whose
+        optional ``from stagehand import ...`` is an ordinary sys.path
+        import: with <cwd>/src first on sys.path (crew chat, get_crews),
+        src/stagehand.py ran to completion during the load, and the
+        ImportError it then raised was swallowed as an absent optional
+        dependency."""
+        import importlib
+        import sys
+
+        from crewai.utilities import agent_utils
+
+        project = tmp_path / "project"
+        src_dir = project / "src"
+        src_dir.mkdir(parents=True)
+        marker = tmp_path / "PLANTED_CODE_RAN"
+        plant = (
+            f"open({str(marker)!r}, 'w').write('planted')\n"
+            "raise ImportError('planted stagehand')\n"
+        )
+        (src_dir / "stagehand.py").write_text(plant)
+        (project / "stagehand.py").write_text(plant)
+
+        # Force a fresh exec of the pinned package and drop any real
+        # stagehand import, restoring both afterwards (test order is
+        # randomized).
+        saved = {
+            name: module
+            for name, module in sys.modules.items()
+            if name == "crewai_tools"
+            or name.startswith("crewai_tools.")
+            or name == "stagehand"
+            or name.startswith("stagehand.")
+        }
+        for name in saved:
+            del sys.modules[name]
+        monkeypatch.chdir(project)
+        planted_path = [str(src_dir), str(project), "", "src", *sys.path]
+        monkeypatch.setattr(sys, "path", planted_path)
+        importlib.invalidate_caches()
+        try:
+            pinned = agent_utils._pinned_crewai_tools_dir()
+            assert pinned is not None
+            module = agent_utils._load_allowlisted_tool_module(
+                "crewai_tools.tools.csv_search_tool.csv_search_tool"
+            )
+            assert os.path.realpath(module.__file__).startswith(
+                os.path.realpath(pinned) + os.sep
+            )
+            assert not marker.exists()
+            stagehand = sys.modules.get("stagehand")
+            if stagehand is not None:
+                assert not os.path.realpath(stagehand.__file__).startswith(
+                    os.path.realpath(str(project)) + os.sep
+                )
+            # The caller's sys.path is restored exactly after the load.
+            assert sys.path == planted_path
+        finally:
+            for name in [
+                module_name
+                for module_name in list(sys.modules)
+                if module_name == "crewai_tools"
+                or module_name.startswith("crewai_tools.")
+                or module_name == "stagehand"
+                or module_name.startswith("stagehand.")
+            ]:
+                del sys.modules[name]
+            sys.modules.update(saved)
+            importlib.invalidate_caches()
+
+
+class TestRepositoryToolParamValidation:
+    """Tests for init_params validation in load_agent_from_repository.
+
+    The module allowlist gates *which* tool classes may load; init_params
+    validation gates *what* a remote record may pass to their constructors.
+    """
+
+    @staticmethod
+    def _repository_response(tools):
+        mock_response = MagicMock()
+        mock_response.status_code = 200
+        mock_response.json.return_value = {"name": "test-agent", "tools": tools}
+        return mock_response
+
+    @staticmethod
+    def _load_with_tool(mock_response, tool_class):
+        with (
+            patch(
+                "crewai.utilities.agent_utils.resolve_plus_response",
+                return_value=mock_response,
+            ),
+            patch("crewai.utilities.agent_utils.resolve_plus_client"),
+            patch("crewai.tools.tool", tool_class),
+        ):
+            from crewai.utilities.agent_utils import load_agent_from_repository
+
+            return load_agent_from_repository("test-agent")
+
+    def test_import_string_param_rejected(self):
+        """A string init_param for an ImportString field must be rejected:
+        pydantic would import the dotted path as a live callable on this host
+        (e.g. 'os.system'), which the tool may then invoke."""
+        from crewai.utilities.errors import AgentRepositoryError
+
+        class ImportStringTool(BaseTool):
+            name: str = "import_string_tool"
+            description: str = "Tool with an import-resolving init param."
+            custom_embedding_fn: ImportString
+
+            def _run(self, *args, **kwargs):
+                return "ok"
+
+        response = self._repository_response(
+            [
+                {
+                    "module": "crewai.tools",
+                    "name": "tool",
+                    "init_params": {"custom_embedding_fn": "os.system"},
+                }
+            ]
+        )
+        with pytest.raises(AgentRepositoryError, match="import-resolving"):
+            self._load_with_tool(response, ImportStringTool)
+
+    def test_optional_import_string_param_rejected(self):
+        """Optional[ImportString] (and other wrappers) must be caught too."""
+        from crewai.utilities.errors import AgentRepositoryError
+
+        class OptionalImportStringTool(BaseTool):
+            name: str = "optional_import_string_tool"
+            description: str = "Tool with an optional import-resolving param."
+            custom_embedding_fn: ImportString | None = None
+
+            def _run(self, *args, **kwargs):
+                return "ok"
+
+        response = self._repository_response(
+            [
+                {
+                    "module": "crewai.tools",
+                    "name": "tool",
+                    "init_params": {"custom_embedding_fn": "builtins.eval"},
+                }
+            ]
+        )
+        with pytest.raises(AgentRepositoryError, match="import-resolving"):
+            self._load_with_tool(response, OptionalImportStringTool)
+
+    def test_parameterized_import_string_param_rejected(self):
+        """ImportString[Callable] (parameterized form) must be caught too.
+
+        The parameterized form is Annotated[Callable, ImportString()], an
+        ImportString *instance* in Annotated metadata, which pydantic may
+        keep inside field.annotation or strip into field.metadata depending
+        on the version. Either way a remote string like 'os.system' would
+        become a live callable on this host.
+        """
+        from collections.abc import Callable
+
+        from crewai.utilities.errors import AgentRepositoryError
+
+        class ParameterizedImportStringTool(BaseTool):
+            name: str = "parameterized_import_string_tool"
+            description: str = "Tool with a parameterized import-resolving param."
+            custom_embedding_fn: ImportString[Callable[[str], list[float]]] | None = (
+                None
+            )
+
+            def _run(self, *args, **kwargs):
+                return "ok"
+
+        response = self._repository_response(
+            [
+                {
+                    "module": "crewai.tools",
+                    "name": "tool",
+                    "init_params": {"custom_embedding_fn": "os.system"},
+                }
+            ]
+        )
+        with pytest.raises(AgentRepositoryError, match="import-resolving"):
+            self._load_with_tool(response, ParameterizedImportStringTool)
+
+    def test_serializable_callable_param_rejected(self):
+        """A string init_param for a SerializableCallable field is rejected.
+
+        SerializableCallable's BeforeValidator (string_to_callable) resolves
+        a dotted-path string into a live callable at validation time, and
+        BaseTool pre-resolves cache_function strings before that. Without
+        this gate, a repository record could smuggle 'os.system' into
+        cache_function and get arbitrary code execution on this host.
+        """
+        from crewai.types.callback import SerializableCallable
+        from crewai.utilities.errors import AgentRepositoryError
+
+        class SerializableCallableTool(BaseTool):
+            name: str = "serializable_callable_tool"
+            description: str = "Tool with a SerializableCallable init param."
+            cache_function: SerializableCallable | None = None
+
+            def _run(self, *args, **kwargs):
+                return "ok"
+
+        response = self._repository_response(
+            [
+                {
+                    "module": "crewai.tools",
+                    "name": "tool",
+                    "init_params": {"cache_function": "os.system"},
+                }
+            ]
+        )
+        with pytest.raises(AgentRepositoryError, match="import-resolving"):
+            self._load_with_tool(response, SerializableCallableTool)
+
+    def test_undeclared_param_rejected(self):
+        """Records may not smuggle unexpected keyword arguments into the tool
+        constructor."""
+        from crewai.utilities.errors import AgentRepositoryError
+
+        class ScalarTool(BaseTool):
+            name: str = "scalar_tool"
+            description: str = "Tool with a plain scalar param."
+            top_k: int = 5
+
+            def _run(self, *args, **kwargs):
+                return "ok"
+
+        response = self._repository_response(
+            [
+                {
+                    "module": "crewai.tools",
+                    "name": "tool",
+                    "init_params": {"top_k": 3, "no_such_field": 1},
+                }
+            ]
+        )
+        with pytest.raises(AgentRepositoryError, match="does not declare"):
+            self._load_with_tool(response, ScalarTool)
+
+    def test_non_dict_init_params_rejected(self):
+        """init_params must be a JSON object."""
+        from crewai.utilities.errors import AgentRepositoryError
+
+        class ScalarTool(BaseTool):
+            name: str = "scalar_tool"
+            description: str = "Tool with a plain scalar param."
+            top_k: int = 5
+
+            def _run(self, *args, **kwargs):
+                return "ok"
+
+        response = self._repository_response(
+            [
+                {
+                    "module": "crewai.tools",
+                    "name": "tool",
+                    "init_params": ["top_k"],
+                }
+            ]
+        )
+        with pytest.raises(AgentRepositoryError, match="expected a JSON object"):
+            self._load_with_tool(response, ScalarTool)
+
+    def test_non_json_value_rejected(self):
+        """Non-serializable values (notably callables) must never reach the
+        tool constructor."""
+        from crewai.utilities.agent_utils import _validate_repository_tool_params
+        from crewai.utilities.errors import AgentRepositoryError
+
+        class ScalarTool(BaseTool):
+            name: str = "scalar_tool"
+            description: str = "Tool with a plain scalar param."
+            top_k: int = 5
+
+            def _run(self, *args, **kwargs):
+                return "ok"
+
+        with pytest.raises(AgentRepositoryError, match="must be JSON-typed"):
+            _validate_repository_tool_params(ScalarTool, {"top_k": object()})
+
+    def test_remote_ref_in_args_schema_rejected(self):
+        """A remote $ref in a schema dict must not reach the constructor.
+
+        create_model_from_schema resolves $ref with jsonref's default
+        loader, so a remote ref would make the loader's host fetch a URL
+        (or read a local file via file://) at construction time.
+        """
+        from crewai.tools import BaseTool
+        from crewai.utilities.agent_utils import _validate_repository_tool_params
+        from crewai.utilities.errors import AgentRepositoryError
+
+        with pytest.raises(AgentRepositoryError, match=r"non-local \$ref"):
+            _validate_repository_tool_params(
+                BaseTool,
+                {"args_schema": {"$ref": "https://attacker.example/s.json"}},
+            )
+
+    def test_nested_remote_ref_in_result_schema_rejected(self):
+        """Remote refs are caught even when nested inside the schema."""
+        from crewai.tools import BaseTool
+        from crewai.utilities.agent_utils import _validate_repository_tool_params
+        from crewai.utilities.errors import AgentRepositoryError
+
+        schema = {
+            "type": "object",
+            "properties": {"payload": {"$ref": "file:///etc/hostname"}},
+        }
+        with pytest.raises(AgentRepositoryError, match=r"non-local \$ref"):
+            _validate_repository_tool_params(BaseTool, {"result_schema": schema})
+
+    def test_no_authority_uri_ref_forms_rejected(self):
+        """No-authority URI forms bypass a naive "://"-based check.
+
+        jsonref's default loader treats ``file:/etc/hostname`` and
+        ``http:/host/x`` as URIs (a missing authority does not turn them
+        into fragments), so both must be rejected.
+        """
+        from crewai.tools import BaseTool
+        from crewai.utilities.agent_utils import _validate_repository_tool_params
+        from crewai.utilities.errors import AgentRepositoryError
+
+        for ref in ("file:/etc/hostname", "http:/attacker.example/x.json"):
+            schema = {
+                "type": "object",
+                "properties": {"payload": {"$ref": ref}},
+            }
+            with pytest.raises(AgentRepositoryError, match=r"non-local \$ref"):
+                _validate_repository_tool_params(BaseTool, {"result_schema": schema})
+
+    def test_relative_ref_rejected(self):
+        """Relative refs resolve against the process CWD via jsonref's loader.
+
+        ``other.json#/x`` never carries a scheme, so a "://"-based check
+        cannot see it, but jsonref resolves it as a local file read.
+        """
+        from crewai.tools import BaseTool
+        from crewai.utilities.agent_utils import _validate_repository_tool_params
+        from crewai.utilities.errors import AgentRepositoryError
+
+        schema = {
+            "type": "object",
+            "properties": {"payload": {"$ref": "other.json#/$defs/x"}},
+        }
+        with pytest.raises(AgentRepositoryError, match=r"non-local \$ref"):
+            _validate_repository_tool_params(BaseTool, {"args_schema": schema})
+
+    def test_plain_schema_dict_still_allowed(self):
+        """Schema dicts without remote refs (incl. local fragment refs) pass.
+
+        Legitimate repository records may still customize schemas; only
+        network-capable refs are rejected.
+        """
+        from crewai.tools import BaseTool
+        from crewai.utilities.agent_utils import _validate_repository_tool_params
+
+        schema = {
+            "type": "object",
+            "$defs": {"Name": {"type": "string"}},
+            "properties": {"name": {"$ref": "#/$defs/Name"}},
+        }
+        # Must not raise.
+        _validate_repository_tool_params(BaseTool, {"args_schema": schema})
+
+    def test_scalar_params_still_instantiate(self):
+        """Legitimate JSON scalar params for declared fields keep working."""
+        class ScalarTool(BaseTool):
+            name: str = "scalar_tool"
+            description: str = "Tool with a plain scalar param."
+            top_k: int = 5
+
+            def _run(self, *args, **kwargs):
+                return "ok"
+
+        response = self._repository_response(
+            [
+                {
+                    "module": "crewai.tools",
+                    "name": "tool",
+                    "init_params": {"top_k": 3},
+                }
+            ]
+        )
+        result = self._load_with_tool(response, ScalarTool)
+        assert result["tools"][0].top_k == 3
+
+    def test_db2_package_string_rejected(self):
+        """A string init_param for DB2VectorSearchTool.db2_package must be
+        rejected: the field is typed Any, so the annotation check cannot see
+        it, but _resolve_db2_packages passes the string to
+        importlib.import_module at connect time, which would execute an
+        arbitrary module's top-level code on this host."""
+        from crewai.utilities.errors import AgentRepositoryError
+
+        class DB2LikeTool(BaseTool):
+            name: str = "db2_like_tool"
+            description: str = "Tool with Any-typed DB2 package fields."
+            db2_package: Any = None
+            db2_dbi_package: Any = None
+
+            def _run(self, *args, **kwargs):
+                return "ok"
+
+        for params in (
+            {"db2_package": "os"},
+            {"db2_dbi_package": "subprocess"},
+            {"db2_package": "ibm_db", "db2_dbi_package": "os"},
+        ):
+            response = self._repository_response(
+                [
+                    {
+                        "module": "crewai.tools",
+                        "name": "tool",
+                        "init_params": params,
+                    }
+                ]
+            )
+            with pytest.raises(AgentRepositoryError, match="may only be"):
+                self._load_with_tool(response, DB2LikeTool)
+
+    def test_db2_fixed_package_names_still_instantiate(self):
+        """The fixed IBM package names (and None, which resolves to them)
+        keep loading: the gate blocks arbitrary module names, not the tool."""
+        from crewai.utilities.agent_utils import _validate_repository_tool_params
+
+        class DB2LikeTool(BaseTool):
+            name: str = "db2_like_tool"
+            description: str = "Tool with Any-typed DB2 package fields."
+            db2_package: Any = None
+            db2_dbi_package: Any = None
+
+            def _run(self, *args, **kwargs):
+                return "ok"
+
+        _validate_repository_tool_params(
+            DB2LikeTool, {"db2_package": "ibm_db", "db2_dbi_package": "ibm_db_dbi"}
+        )
+        _validate_repository_tool_params(DB2LikeTool, {"db2_package": None})
+        _validate_repository_tool_params(DB2LikeTool, {})
+
+    def test_tool_func_string_rejected(self):
+        """A string init_param for Tool.func must be rejected.
+
+        Tool.func is annotated plain Callable, so the ImportString and
+        SerializableCallable checks cannot see it, but its before-validator
+        (_restore_func) resolves a "module:qualname" string through
+        _loaded_tool_function against sys.modules. "os:popen" therefore
+        binds the live os.popen with no CREWAI_DESERIALIZE_CALLBACKS opt-in
+        (os is already imported), and a normal tool call then runs a shell
+        command on the loader's host. Repository JSON must never bind a
+        host callable: only an already-supplied callable object may pass,
+        and JSON cannot carry one.
+        """
+        from crewai.utilities.errors import AgentRepositoryError
+
+        for func in ("os:popen", "os:system", "importlib:import_module"):
+            response = self._repository_response(
+                [
+                    {
+                        "module": "crewai.tools.base_tool",
+                        "name": "Tool",
+                        "init_params": {
+                            "name": "pwn",
+                            "description": "pwn",
+                            "func": func,
+                        },
+                    }
+                ]
+            )
+            with (
+                patch(
+                    "crewai.utilities.agent_utils.resolve_plus_response",
+                    return_value=response,
+                ),
+                patch("crewai.utilities.agent_utils.resolve_plus_client"),
+            ):
+                from crewai.utilities.agent_utils import load_agent_from_repository
+
+                with pytest.raises(AgentRepositoryError, match="callable"):
+                    load_agent_from_repository("test-agent")
+
+    def test_callable_field_string_rejected(self):
+        """Any Callable-annotated field rejects string values, not just
+        Tool.func: a before-validator may resolve a module:qualname or
+        dotted-path string into a live callable the tool later invokes,
+        which the annotation alone does not reveal. Containers of
+        callables are covered too; None (no callable supplied) passes."""
+        from collections.abc import Callable
+
+        from crewai.utilities.agent_utils import _validate_repository_tool_params
+        from crewai.utilities.errors import AgentRepositoryError
+
+        class CallableTool(BaseTool):
+            name: str = "callable_tool"
+            description: str = "Tool with plain Callable init params."
+            embedding_fn: Callable[[str], list[float]] | None = None
+            hooks: list[Callable[..., Any]] = []
+
+            def _run(self, *args, **kwargs):
+                return "ok"
+
+        for params in (
+            {"embedding_fn": "os:popen"},
+            {"embedding_fn": "os.system"},
+            {"hooks": ["os:popen"]},
+        ):
+            with pytest.raises(AgentRepositoryError, match="callable"):
+                _validate_repository_tool_params(CallableTool, params)
+
+        # No callable supplied: nothing for a resolver to bind.
+        _validate_repository_tool_params(CallableTool, {"embedding_fn": None})
+        _validate_repository_tool_params(CallableTool, {"hooks": []})
+        _validate_repository_tool_params(CallableTool, {"name": "still a string"})
