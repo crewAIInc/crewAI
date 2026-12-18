@@ -1,6 +1,7 @@
 """Chunking shared by the built-in knowledge sources."""
 
 import pytest
+from pydantic import ValidationError
 
 from crewai.knowledge.source.string_knowledge_source import StringKnowledgeSource
 
@@ -47,3 +48,24 @@ def test_chunks_cover_the_text_and_only_the_last_reaches_its_end(
         assert all(
             i * step + len(chunk) < length for i, chunk in enumerate(chunks[:-1])
         )
+
+
+def test_chunk_overlap_equal_to_chunk_size_is_rejected() -> None:
+    with pytest.raises(ValidationError, match="chunk_overlap"):
+        StringKnowledgeSource(content="x" * 50, chunk_size=10, chunk_overlap=10)
+
+
+def test_chunk_overlap_greater_than_chunk_size_is_rejected() -> None:
+    """Overlap beyond the chunk size used to chunk to [] silently."""
+    with pytest.raises(ValidationError, match="chunk_overlap"):
+        StringKnowledgeSource(content="x" * 50, chunk_size=10, chunk_overlap=25)
+
+
+def test_negative_chunk_overlap_is_rejected() -> None:
+    with pytest.raises(ValidationError, match="chunk_overlap"):
+        StringKnowledgeSource(content="x" * 50, chunk_size=10, chunk_overlap=-1)
+
+
+def test_non_positive_chunk_size_is_rejected() -> None:
+    with pytest.raises(ValidationError, match="chunk_size"):
+        StringKnowledgeSource(content="x" * 50, chunk_size=0, chunk_overlap=0)
