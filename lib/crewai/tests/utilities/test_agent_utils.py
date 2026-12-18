@@ -2027,6 +2027,80 @@ class TestModuleAllowlist:
             os.path.realpath(pinned) + os.sep
         )
 
+    def test_planted_stagehand_in_src_is_not_executed_during_tool_load(
+        self, tmp_path, monkeypatch
+    ):
+        """Loading a real crewai_tools tool must not execute a top-level
+        module planted in the working directory. The pinned
+        crewai_tools/__init__.py always imports StagehandTool, whose
+        optional ``from stagehand import ...`` is an ordinary sys.path
+        import: with <cwd>/src first on sys.path (crew chat, get_crews),
+        src/stagehand.py ran to completion during the load, and the
+        ImportError it then raised was swallowed as an absent optional
+        dependency."""
+        import importlib
+        import sys
+
+        from crewai.utilities import agent_utils
+
+        project = tmp_path / "project"
+        src_dir = project / "src"
+        src_dir.mkdir(parents=True)
+        marker = tmp_path / "PLANTED_CODE_RAN"
+        plant = (
+            f"open({str(marker)!r}, 'w').write('planted')\n"
+            "raise ImportError('planted stagehand')\n"
+        )
+        (src_dir / "stagehand.py").write_text(plant)
+        (project / "stagehand.py").write_text(plant)
+
+        # Force a fresh exec of the pinned package and drop any real
+        # stagehand import, restoring both afterwards (test order is
+        # randomized).
+        saved = {
+            name: module
+            for name, module in sys.modules.items()
+            if name == "crewai_tools"
+            or name.startswith("crewai_tools.")
+            or name == "stagehand"
+            or name.startswith("stagehand.")
+        }
+        for name in saved:
+            del sys.modules[name]
+        monkeypatch.chdir(project)
+        planted_path = [str(src_dir), str(project), "", "src", *sys.path]
+        monkeypatch.setattr(sys, "path", planted_path)
+        importlib.invalidate_caches()
+        try:
+            pinned = agent_utils._pinned_crewai_tools_dir()
+            assert pinned is not None
+            module = agent_utils._load_allowlisted_tool_module(
+                "crewai_tools.tools.csv_search_tool.csv_search_tool"
+            )
+            assert os.path.realpath(module.__file__).startswith(
+                os.path.realpath(pinned) + os.sep
+            )
+            assert not marker.exists()
+            stagehand = sys.modules.get("stagehand")
+            if stagehand is not None:
+                assert not os.path.realpath(stagehand.__file__).startswith(
+                    os.path.realpath(str(project)) + os.sep
+                )
+            # The caller's sys.path is restored exactly after the load.
+            assert sys.path == planted_path
+        finally:
+            for name in [
+                module_name
+                for module_name in list(sys.modules)
+                if module_name == "crewai_tools"
+                or module_name.startswith("crewai_tools.")
+                or module_name == "stagehand"
+                or module_name.startswith("stagehand.")
+            ]:
+                del sys.modules[name]
+            sys.modules.update(saved)
+            importlib.invalidate_caches()
+
 
 class TestRepositoryToolParamValidation:
     """Tests for init_params validation in load_agent_from_repository.

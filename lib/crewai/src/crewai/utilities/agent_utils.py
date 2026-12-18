@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import sys
+import threading
 from typing import TYPE_CHECKING, Any, Final, get_args, get_origin
 from uuid import uuid4
 import warnings
@@ -315,9 +316,76 @@ def _crewai_tools_module_origin(module_name: str, pinned_dir: str) -> str | None
     return None
 
 
+# Serializes pinned tool-module loads: the sys.path filtering below is
+# process-global, so concurrent loads through this path must not restore
+# each other's filtered path early.
+_tool_module_load_lock = threading.RLock()
+
+
+@contextlib.contextmanager
+def _without_working_directory_on_sys_path() -> Iterator[None]:
+    """Resolve imports without the working directory on ``sys.path``.
+
+    Exec'ing a pinned ``crewai_tools`` file is not enough on its own: the
+    pinned ``__init__.py`` always imports ``StagehandTool``, whose optional
+    ``from stagehand import ...`` is an ordinary ``sys.path`` import. Crew
+    chat and ``get_crews``/``get_flows`` put ``<cwd>/src`` first on
+    ``sys.path``, so a planted ``src/stagehand.py`` ran to completion during
+    the load of any real tool, even when the import then failed and was
+    swallowed as an absent optional dependency. The same shadowing applies
+    to any top-level name the pinned package imports.
+
+    For the duration of the load, drop the working directory, ``<cwd>/src``
+    and anything under it, and empty or relative entries (which resolve
+    against the working directory at import time), then restore the
+    caller's ``sys.path`` object exactly. Already-imported modules stay in
+    ``sys.modules`` and are reused as-is; only fresh import resolution is
+    filtered. ``sys.path`` is process-global, so the load lock serializes
+    loads through this path while the filtered path is in place.
+    """
+    working_directory = os.path.realpath(os.getcwd())
+    src_directory = os.path.join(working_directory, "src")
+    # <cwd>/src may itself be a symlink: match entries against both its
+    # lexical path and where it actually points.
+    src_directories = {src_directory, os.path.realpath(src_directory)}
+
+    def _is_workspace_entry(entry: Any) -> bool:
+        if not isinstance(entry, str):
+            return False
+        if not entry or not os.path.isabs(entry):
+            return True
+        real_entry = os.path.realpath(entry)
+        if real_entry == working_directory:
+            return True
+        return any(
+            _is_within_directory(real_entry, directory)
+            or _is_within_directory(os.path.normpath(entry), directory)
+            for directory in src_directories
+        )
+
+    with _tool_module_load_lock:
+        original_path = sys.path
+        filtered_path = [
+            entry for entry in original_path if not _is_workspace_entry(entry)
+        ]
+        if filtered_path == original_path:
+            yield
+            return
+        sys.path = filtered_path
+        try:
+            yield
+        finally:
+            sys.path = original_path
+
+
 def _load_module_from_file(module_name: str, origin: str) -> Any:
     """Load a module from a file path, reusing ``sys.modules`` when the module
     already loaded came from that same file.
+
+    The module body executes with the working directory filtered out of
+    ``sys.path`` (see ``_without_working_directory_on_sys_path``), so an
+    absolute import inside the pinned file cannot resolve to a top-level
+    module planted in the project tree.
 
     Raises:
         AgentRepositoryError: If the module is already imported from a
@@ -342,7 +410,16 @@ def _load_module_from_file(module_name: str, origin: str) -> Any:
         )
     module = importlib.util.module_from_spec(spec)
     sys.modules[module_name] = module
-    spec.loader.exec_module(module)
+    try:
+        with _without_working_directory_on_sys_path():
+            spec.loader.exec_module(module)
+    except BaseException:
+        # Match ordinary import behaviour: a module whose body failed is
+        # not left half-initialized in sys.modules for a later load to
+        # reuse as if it had loaded.
+        if sys.modules.get(module_name) is module:
+            del sys.modules[module_name]
+        raise
     return module
 
 
@@ -350,12 +427,16 @@ def _load_allowlisted_tool_module(module_name: str) -> Any:
     """Import an allowlisted repository tool module from the pinned install.
 
     ``crewai.*`` members resolve inside the already-imported ``crewai``
-    package, so a plain import is safe for those. ``crewai_tools`` modules
-    are loaded from their pinned file locations only: each parent package is
-    loaded from the pinned directory first (so relative imports inside the
-    tool module resolve against the install), then the recorded module
-    itself. Nothing under the working directory tree is ever executed by
-    this path, even when ``<cwd>/src`` sits at ``sys.path[0]``.
+    package. ``crewai_tools`` modules are loaded from their pinned file
+    locations only: each parent package is loaded from the pinned directory
+    first (so relative imports inside the tool module resolve against the
+    install), then the recorded module itself. Either way the load runs
+    with the working directory, ``<cwd>/src``, and empty or relative
+    entries filtered out of ``sys.path``, so absolute imports inside the
+    pinned files (for example the optional ``stagehand`` import reached
+    through ``crewai_tools/__init__.py``) cannot resolve to a top-level
+    module planted in the project tree, even when ``<cwd>/src`` sits at
+    ``sys.path[0]``.
 
     Raises:
         AgentRepositoryError: If the install cannot be pinned, the module
@@ -363,7 +444,8 @@ def _load_allowlisted_tool_module(module_name: str) -> Any:
             imported.
     """
     if module_name in _ALLOWED_TOOL_MODULES and module_name.startswith("crewai."):
-        return importlib.import_module(module_name)
+        with _without_working_directory_on_sys_path():
+            return importlib.import_module(module_name)
     pinned_dir = _pinned_crewai_tools_dir()
     if pinned_dir is None:
         raise AgentRepositoryError(
@@ -371,22 +453,26 @@ def _load_allowlisted_tool_module(module_name: str) -> Any:
             f"to load tool module {module_name!r}."
         )
     parts = module_name.split(".")
-    for depth in range(1, len(parts)):
-        parent = ".".join(parts[:depth])
-        parent_origin = _crewai_tools_module_origin(parent, pinned_dir)
-        if parent_origin is None:
+    # Hold the filtered path across the parent packages and the recorded
+    # module, not just each file exec, so no import in between can resolve
+    # against the working directory either.
+    with _without_working_directory_on_sys_path():
+        for depth in range(1, len(parts)):
+            parent = ".".join(parts[:depth])
+            parent_origin = _crewai_tools_module_origin(parent, pinned_dir)
+            if parent_origin is None:
+                raise AgentRepositoryError(
+                    f"Tool module {module_name!r} does not resolve inside the "
+                    "installed crewai_tools package."
+                )
+            _load_module_from_file(parent, parent_origin)
+        origin = _crewai_tools_module_origin(module_name, pinned_dir)
+        if origin is None:
             raise AgentRepositoryError(
                 f"Tool module {module_name!r} does not resolve inside the "
                 "installed crewai_tools package."
             )
-        _load_module_from_file(parent, parent_origin)
-    origin = _crewai_tools_module_origin(module_name, pinned_dir)
-    if origin is None:
-        raise AgentRepositoryError(
-            f"Tool module {module_name!r} does not resolve inside the "
-            "installed crewai_tools package."
-        )
-    return _load_module_from_file(module_name, origin)
+        return _load_module_from_file(module_name, origin)
 
 
 def _is_allowlisted_tool_module(module_name: str) -> bool:
