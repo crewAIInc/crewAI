@@ -216,7 +216,7 @@ result = tool.run(sku="SKU-123")
 print(result.quantity)
 ```
 
-To send Markdown or another short text format to the agent, override `format_output_for_agent`. Direct calls to `tool.run(...)` still return the normal Python value.
+To send Markdown or another short text format to the agent, override `format_output_for_agent`. Direct calls to `tool.run(...)` still return the normal Python value, until the tool's `max_usage_count` is reached. After that, `tool.run(...)` returns a `ToolFailure`.
 
 ```python Code
 class InventoryTool(BaseTool):
@@ -419,7 +419,9 @@ crew = Crew(
 
 The most specific setting wins: **tool → task → agent → crew → `warn`**. Every
 level defaults to `None`, meaning "inherit from the next one out", so the
-effective default with nothing configured anywhere is `warn`.
+effective default with nothing configured anywhere is `warn`. If a level sets a
+value that is not a valid policy, CrewAI logs a warning and moves on to the next
+level instead of raising.
 
 ### Inspecting Failures
 

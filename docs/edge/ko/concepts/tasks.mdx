@@ -53,10 +53,10 @@ crew = Crew(
 | **비동기 실행** _(선택 사항)_     | `async_execution`     | `Optional[bool]`                 | 태스크를 비동기적으로 실행할지 여부입니다. 기본값은 False입니다.                                                |
 | **사용자 입력** _(선택 사항)_     | `human_input`         | `Optional[bool]`                 | 태스크의 최종 답안을 에이전트가 제출한 뒤 사람이 검토할지 여부입니다. 기본값은 False입니다.                    |
 | **마크다운** _(선택 사항)_        | `markdown`            | `Optional[bool]`                 | 태스크가 에이전트에게 최종 답안을 마크다운으로 포매팅해서 반환하도록 지시할지 여부입니다. 기본값은 False입니다. |
-| **설정** _(선택 사항)_            | `config`              | `Optional[Dict[str, Any]]`       | 태스크별 설정 파라미터입니다.                                                                                  |
-| **출력 파일** _(선택 사항)_       | `output_file`         | `Optional[str]`                  | 태스크 결과를 저장할 파일 경로입니다.                                                                           |
+| **설정** _(선택 사항)_            | `config`              | `Optional[Dict[str, Any]]`       | 태스크별 설정 파라미터입니다. 각 키는 태스크의 속성으로 설정됩니다.                                            |
+| **출력 파일** _(선택 사항)_       | `output_file`         | `Optional[str]`                  | 태스크 결과를 저장할 파일 경로입니다. `~` 또는 `$`로 시작하는 경로는 `ValueError`와 함께 거부됩니다.          |
 | **디렉터리 생성** _(선택 사항)_   | `create_directory`    | `Optional[bool]`                 | output_file의 디렉터리가 존재하지 않을 경우 생성할지 여부입니다. 기본값은 True입니다.                          |
-| **출력 JSON** _(선택 사항)_       | `output_json`         | `Optional[Type[BaseModel]]`       | JSON 출력을 구조화하기 위한 Pydantic 모델입니다.                                                               |
+| **출력 JSON** _(선택 사항)_       | `output_json`         | `Optional[Type[BaseModel]]`       | JSON 출력을 구조화하기 위한 Pydantic 모델입니다. `output_json`과 `output_pydantic`을 모두 설정하면 검증 오류가 발생합니다. |
 | **Pydantic 출력** _(선택 사항)_   | `output_pydantic`     | `Optional[Type[BaseModel]]`       | 태스크 출력용 Pydantic 모델입니다.                                                                             |
 | **콜백** _(선택 사항)_            | `callback`            | `Optional[Any]`                  | 태스크 완료 후 실행할 함수/객체입니다.                                                                         |
 | **가드레일** _(선택 사항)_        | `guardrail`           | `Optional[Callable]`                | 다음 태스크로 진행하기 전에 태스크 출력을 검증하는 함수입니다.                                               |
@@ -258,9 +258,10 @@ CrewAI 프레임워크에서 작업의 출력은 `TaskOutput` 클래스에 캡�
 
 | Method/Property | 설명                                                                                                |
 | :-------------- | :------------------------------------------------------------------------------------------------- |
-| **json**        | 출력 포맷이 JSON일 경우 태스크 출력의 JSON 문자열 표현을 반환하며, 출력을 변환할 수 없으면 `None`을 반환합니다.                                 |
+| **json**        | 출력 포맷이 JSON일 경우 태스크 출력의 JSON 문자열 표현을 반환하며, 출력을 변환할 수 없으면 `None`을 반환합니다. 출력 포맷이 JSON이 아니면 `ValueError`를 발생시킵니다.                                 |
 | **to_dict**     | JSON 및 Pydantic 출력을 딕셔너리로 변환합니다.                                                      |
 | **str**         | 태스크 출력의 문자열 표현을 반환하며, Pydantic을 우선으로 하고 그 다음은 JSON, 그 다음은 raw를 사용합니다. |
+| **has_tool_failures** | 태스크에 기록된 도구 실패가 있으면 `True`, 없으면 `False`를 반환합니다.                         |
 
 ### 작업 출력 액세스
 
@@ -954,7 +955,7 @@ audit_task:
 
 ### 오류 처리
 
-`create_directory=False`이고 디렉토리가 존재하지 않는 경우, CrewAI는 `RuntimeError`를 발생시킵니다:
+`create_directory=False`이고 디렉토리가 존재하지 않는 경우, CrewAI는 `RuntimeError`를 발생시킵니다. `output_file`에 쓰기가 실패하는 경우에도 "Failed to save output file" 메시지와 함께 `RuntimeError`가 발생합니다:
 
 ```python Code
 try:

@@ -179,7 +179,7 @@ class ReportFlow(Flow):
         return saved.url
 ```
 
-`content`(`str` 또는 `bytes`)나 `file_path` 중 하나만 전달합니다. 반환값은 `id`, `identifier`, `title`, `kind`, `version`, `content_type`, `size`, `url`, `share_url`을 가진 `SavedArtifact`입니다.
+`content`(`str` 또는 `bytes`)나 `file_path` 중 하나만 전달합니다. `file_path`의 파일은 작업 디렉터리 안에 있어야 합니다. 반환값은 `id`, `identifier`, `title`, `kind`, `file_path`, `version`, `content_type`, `size`, `url`, `share_url`을 가진 `SavedArtifact`입니다.
 
 ## 저장된 아티팩트 읽기
 
@@ -200,6 +200,7 @@ first = load_artifact("board-report", version=1)    # b"<h1>Draft</h1>"
 
 - `load_artifact`는 현재 실행에서 읽습니다. 재개된 Flow가 이어 가는 바로 그 실행입니다.
 - 일치하는 아티팩트나 버전이 없으면 `ArtifactNotFoundError`가 발생합니다.
+- `identifier`가 [Identifier와 버전](#identifier와-버전)의 형식과 맞지 않으면 아무것도 읽기 전에 `ValueError`가 발생합니다.
 
 ## Identifier와 버전
 
@@ -238,13 +239,13 @@ CrewAI AMP에서는 플랫폼이 시작할 때 자체 store를 등록하므로, 
 
 아티팩트 저장이 실패해도 실행은 실패하지 않습니다.
 
-- `save_artifact` 도구는 오류 메시지를 Agent에게 돌려줍니다.
+- `save_artifact` 도구는 `Error saving artifact:`로 시작하는 오류 메시지를 Agent에게 돌려줍니다.
 - `Task(artifact=...)`와 `kickoff(artifact=...)`는 경고를 남기고, 실행은 그대로 완료됩니다. `file_path`의 파일이 없는 경우도 마찬가지입니다.
 - 직접 작성한 코드에서 `save_artifact`를 호출하면 오류가 발생하므로, 처리 방법을 직접 정할 수 있습니다.
 
 ## 이벤트
 
-저장할 때마다 이벤트 버스에 `ArtifactCreatedEvent`가 발생합니다. `id`, `identifier`, `version`, `title`, `kind`, `content_type`, `size`, `url`을 포함합니다.
+저장할 때마다 이벤트 버스에 `ArtifactCreatedEvent`가 발생합니다. `from_agent`, `from_task`, `id`, `identifier`, `version`, `title`, `kind`, `content_type`, `size`, `url`을 포함합니다. 선택 필드인 `from_agent`와 `from_task`도 있으며, `save_artifact`가 키워드 인자로 이 값을 채웁니다.
 
 ```python
 from crewai.events import ArtifactCreatedEvent, BaseEventListener

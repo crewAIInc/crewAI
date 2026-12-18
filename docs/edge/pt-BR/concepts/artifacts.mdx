@@ -179,7 +179,7 @@ class ReportFlow(Flow):
         return saved.url
 ```
 
-Passe `content` (um `str` ou `bytes`) ou `file_path`, não ambos. A função retorna um `SavedArtifact` com `id`, `identifier`, `title`, `kind`, `version`, `content_type`, `size`, `url` e `share_url`.
+Passe `content` (um `str` ou `bytes`) ou `file_path`, não ambos. O arquivo em `file_path` deve estar dentro do diretório de trabalho. A função retorna um `SavedArtifact` com `id`, `identifier`, `title`, `kind`, `file_path`, `version`, `content_type`, `size`, `url` e `share_url`.
 
 ## Ler um artefato salvo
 
@@ -200,6 +200,7 @@ Isso é mais importante em um flow que pausa para feedback humano. O flow pode s
 
 - `load_artifact` lê da execução atual, a mesma que um flow retomado continua.
 - Se nenhum artefato ou versão corresponder, a função lança `ArtifactNotFoundError`.
+- Se `identifier` não corresponder ao padrão em [Identifiers e versões](#identifiers-e-versões), a função lança `ValueError` antes de ler qualquer coisa.
 
 ## Identifiers e versões
 
@@ -238,13 +239,13 @@ No CrewAI AMP, a plataforma registra seu próprio store na inicialização, ent�
 
 Salvar um artefato nunca faz a execução falhar:
 
-- A tool `save_artifact` retorna o texto do erro para o agent.
+- A tool `save_artifact` retorna o texto do erro para o agent, começando com `Error saving artifact:`.
 - `Task(artifact=...)` e `kickoff(artifact=...)` registram um aviso, e a execução é concluída mesmo assim. Isso inclui um `file_path` ausente.
 - Chamar `save_artifact` no seu próprio código lança o erro, para que você decida o que fazer.
 
 ## Eventos
 
-Cada salvamento emite `ArtifactCreatedEvent` no event bus, com `id`, `identifier`, `version`, `title`, `kind`, `content_type`, `size` e `url`.
+Cada salvamento emite `ArtifactCreatedEvent` no event bus, com `from_agent`, `from_task`, `id`, `identifier`, `version`, `title`, `kind`, `content_type`, `size` e `url`. Ele também traz os campos opcionais `from_agent` e `from_task`, que `save_artifact` preenche a partir de seus argumentos nomeados.
 
 ```python
 from crewai.events import ArtifactCreatedEvent, BaseEventListener

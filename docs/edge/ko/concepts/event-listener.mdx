@@ -76,7 +76,7 @@ class MyCustomListener(BaseEventListener):
 
 리스너 클래스를 정의하는 것만으로는 충분하지 않습니다. 해당 클래스의 인스턴스를 생성하고 애플리케이션에 임포트되었는지 확인해야 합니다. 이렇게 하면 다음과 같은 효과가 있습니다:
 
-1. 이벤트 핸들러가 이벤트 버스에 등록됩니다.
+1. 이벤트 핸들러가 이벤트 버스에 등록됩니다(인스턴스를 생성하면 `setup_listeners`를 호출한 다음 `crewai_event_bus.validate_dependencies()`를 호출합니다).
 2. 리스너 인스턴스가 메모리에 유지됩니다(가비지 컬렉션되지 않음).
 3. 이벤트가 발생할 때 리스너가 활성화됩니다.
 
@@ -186,7 +186,7 @@ CrewAI는 여러분이 청취할 수 있는 다양한 이벤트를 제공합니�
 
 ### Crew 이벤트
 
-- **CrewKickoffStartedEvent**: Crew가 실행을 시작할 때 발생
+- **CrewKickoffStartedEvent**: Crew가 실행을 시작할 때 발생합니다(리플레이 포함). Crew 이름과 입력값을 포함합니다. 이미 kickoff 이벤트 ID가 있는 체크포인트에서 Crew가 재개될 때는 발생하지 않습니다.
 - **CrewKickoffCompletedEvent**: Crew가 실행을 완료할 때 발생
 - **CrewKickoffFailedEvent**: Crew가 실행을 완료하지 못할 때 발생
 - **CrewTestStartedEvent**: Crew가 테스트를 시작할 때 발생
@@ -200,7 +200,7 @@ CrewAI는 여러분이 청취할 수 있는 다양한 이벤트를 제공합니�
 ### 에이전트 이벤트
 
 - **AgentExecutionStartedEvent**: 에이전트가 작업 실행을 시작할 때 발생함
-- **AgentExecutionCompletedEvent**: 에이전트가 작업 실행을 완료할 때 발생함
+- **AgentExecutionCompletedEvent**: 에이전트가 작업 실행을 완료할 때 발생함. 에이전트에 보안 fingerprint가 있으면 `source_fingerprint`, `source_type`(`"agent"`), `fingerprint_metadata`(fingerprint에 메타데이터가 있는 경우)가 해당 fingerprint에서 설정됨
 - **AgentExecutionErrorEvent**: 에이전트가 실행 도중 오류를 만날 때 발생함
 - **LiteAgentExecutionStartedEvent**: LiteAgent가 실행을 시작할 때 발생합니다. 에이전트 정보, 도구, 메시지를 포함합니다.
 - **LiteAgentExecutionCompletedEvent**: LiteAgent가 실행을 완료할 때 발생합니다. 에이전트 정보와 출력을 포함합니다.
@@ -237,7 +237,7 @@ CrewAI는 여러분이 청취할 수 있는 다양한 이벤트를 제공합니�
 
 ### 지식 이벤트
 
-- **KnowledgeRetrievalStartedEvent**: 지식 검색이 시작될 때 발생
+- **KnowledgeRetrievalStartedEvent**: 지식 검색이 시작될 때 발생(에이전트 또는 해당 Crew에 지식이 구성된 경우에만)
 - **KnowledgeRetrievalCompletedEvent**: 지식 검색이 완료될 때 발생
 - **KnowledgeQueryStartedEvent**: 지식 쿼리가 시작될 때 발생
 - **KnowledgeQueryCompletedEvent**: 지식 쿼리가 완료될 때 발생
@@ -247,8 +247,7 @@ CrewAI는 여러분이 청취할 수 있는 다양한 이벤트를 제공합니�
 ### LLM 가드레일 이벤트
 
 - **LLMGuardrailStartedEvent**: 가드레일 검증이 시작될 때 발생합니다. 적용되는 가드레일에 대한 세부 정보와 재시도 횟수를 포함합니다.
-- **LLMGuardrailCompletedEvent**: 가드레일 검증이 완료될 때 발생합니다. 검증의 성공/실패, 결과 및 오류 메시지(있는 경우)에 대한 세부 정보를 포함합니다.
-- **LLMGuardrailFailedEvent**: 가드레일 검증이 실패할 때 발생합니다. 오류 메시지와 재시도 횟수를 포함합니다.
+- **LLMGuardrailCompletedEvent**: 가드레일 검증이 완료될 때 발생합니다. 검증의 성공/실패, 결과, 오류 메시지(있는 경우) 및 재시도 횟수에 대한 세부 정보를 포함합니다. 실패한 검증은 `success=False`와 오류 메시지와 함께 여기에 보고됩니다.
 
 ### Flow 이벤트
 
@@ -273,7 +272,7 @@ CrewAI는 여러분이 청취할 수 있는 다양한 이벤트를 제공합니�
 ### LLM 이벤트
 
 - **LLMCallStartedEvent**: LLM 호출이 시작될 때 발생
-- **LLMCallCompletedEvent**: LLM 호출이 완료될 때 발생
+- **LLMCallCompletedEvent**: LLM 호출이 완료될 때 발생합니다. 응답, 호출 유형, 메시지, 사용량, 종료 사유, 응답 ID를 포함합니다. `finish_reason`과 `response_id`는 문자열이 아닌 값이 주어지면 `None`으로 설정됩니다
 - **LLMCallFailedEvent**: LLM 호출이 실패할 때 발생
 - **LLMStreamChunkEvent**: 스트리밍 LLM 응답 중 각 청크를 받을 때마다 발생
 - **LLMThinkingChunkEvent**: thinking 모델에서 사고/추론 청크가 수신될 때 발생합니다. 청크 텍스트와 선택적 응답 ID를 포함합니다.
@@ -380,7 +379,7 @@ CrewAI는 여러분이 청취할 수 있는 다양한 이벤트를 제공합니�
 - **timestamp**: 이벤트가 발생한 시간
 - **type**: 이벤트 타입을 나타내는 문자열 식별자
 
-추가 필드는 이벤트 타입에 따라 다릅니다. 예를 들어, `CrewKickoffCompletedEvent`에는 `crew_name`과 `output` 필드가 포함됩니다.
+추가 필드는 이벤트 타입에 따라 다릅니다. 예를 들어, `CrewKickoffCompletedEvent`에는 `crew_name`, `output`, `total_tokens` 필드가 포함됩니다.
 
 
 ## 고급 사용법: Scoped Handlers
@@ -399,6 +398,12 @@ with crewai_event_bus.scoped_handlers():
 
 # 컨텍스트 밖에서는 임시 핸들러가 제거됩니다
 ```
+
+## 핸들러 제거 및 핸들러 의존성
+
+핸들러를 제거하려면 `crewai_event_bus.off(event_type, handler)`를 호출하세요. 해당 이벤트 타입의 동기 핸들러, 비동기 핸들러 및 의존성에서 핸들러를 제거합니다.
+
+`on()` 데코레이터는 선택적 `depends_on` 인수도 받습니다. 이 값은 등록된 핸들러의 `Depends` 목록으로 저장됩니다.
 
 ## 사용 사례
 

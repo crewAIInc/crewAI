@@ -57,9 +57,9 @@ crew = Crew(
 | **Input Humano** _(opcional)_             | `human_input`           | `Optional[bool]`            | Se a tarefa deve ter uma revisão humana da resposta final do agente. O padrão é False.                  |
 | **Markdown** _(opcional)_                 | `markdown`              | `Optional[bool]`            | Se a tarefa deve instruir o agente a retornar a resposta final formatada em Markdown. O padrão é False. |
 | **Config** _(opcional)_                   | `config`                | `Optional[Dict[str, Any]]`  | Parâmetros de configuração específicos da tarefa.                                                       |
-| **Arquivo de Saída** _(opcional)_         | `output_file`           | `Optional[str]`             | Caminho do arquivo para armazenar a saída da tarefa.                                                    |
+| **Arquivo de Saída** _(opcional)_         | `output_file`           | `Optional[str]`             | Caminho do arquivo para armazenar a saída da tarefa. Caminhos que começam com `~` ou `$` são rejeitados com um `ValueError`.                                                    |
 | **Criar Diretório** _(opcional)_          | `create_directory`      | `Optional[bool]`            | Se deve criar o diretório para output_file caso não exista. O padrão é True.                            |
-| **Saída JSON** _(opcional)_               | `output_json`           | `Optional[Type[BaseModel]]` | Um modelo Pydantic para estruturar a saída em JSON.                                                     |
+| **Saída JSON** _(opcional)_               | `output_json`           | `Optional[Type[BaseModel]]` | Um modelo Pydantic para estruturar a saída em JSON. Definir `output_json` e `output_pydantic` ao mesmo tempo gera um erro de validação.                                                     |
 | **Output Pydantic** _(opcional)_          | `output_pydantic`       | `Optional[Type[BaseModel]]` | Um modelo Pydantic para a saída da tarefa.                                                              |
 | **Callback** _(opcional)_                 | `callback`              | `Optional[Any]`             | Função/objeto a ser executado após a conclusão da tarefa.                                               |
 | **Guardrail** _(opcional)_                | `guardrail`             | `Optional[Callable]`        | Função para validar a saída da tarefa antes de prosseguir para a próxima tarefa.                        |
@@ -263,9 +263,10 @@ Por padrão, o `TaskOutput` incluirá apenas a saída `raw`. Um `TaskOutput` só
 
 | Método/Propriedade | Descrição                                                                                            |
 | :----------------- | :--------------------------------------------------------------------------------------------------- |
-| **json**           | Retorna a representação da saída da tarefa em JSON como string, se o formato de saída for JSON, ou `None` se a saída não pôde ser convertida.      |
+| **json**           | Retorna a representação da saída da tarefa em JSON como string, se o formato de saída for JSON, ou `None` se a saída não pôde ser convertida. Gera `ValueError` se o formato de saída não for JSON.      |
 | **to_dict**        | Converte as saídas JSON e Pydantic para um dicionário.                                               |
 | **str**            | Retorna a representação em string da saída da tarefa, priorizando Pydantic, depois JSON, depois raw. |
+| **has_tool_failures** | Retorna `True` se a tarefa registrou alguma falha de ferramenta, caso contrário `False`.          |
 
 ### Acessando Saídas das Tarefas
 
@@ -1121,7 +1122,7 @@ audit_task:
 
 ### Tratamento de Erros
 
-Quando `create_directory=False` e o diretório não existe, o CrewAI gerará um `RuntimeError`:
+Quando `create_directory=False` e o diretório não existe, o CrewAI gerará um `RuntimeError`. Uma falha ao gravar em `output_file` também gera um `RuntimeError`, com a mensagem "Failed to save output file":
 
 ```python Code
 try:

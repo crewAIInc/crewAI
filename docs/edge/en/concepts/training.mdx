@@ -94,7 +94,7 @@ flowchart TD
   - `improved_output`: the agent’s follow-up answer after feedback
 - This data is stored in a working JSON file named `training_data.json` keyed by the agent’s internal ID and iteration.
 - While training is active, the agent automatically appends your prior human feedback to its prompt to enforce those instructions on subsequent attempts within the training session.
-  Training is interactive: tasks set `human_input = true`, so running in a non-interactive environment will block on user input.
+  Training is interactive: tasks set `human_input = true`, so running in a non-interactive environment will block on user input. Training also sets `allow_delegation` to `False` on each of the crew's agents, overriding what you set.
 
 ### After training completes
 

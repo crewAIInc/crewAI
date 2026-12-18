@@ -27,11 +27,13 @@ Além disso, use caminhos relativos do diretório `knowledge` ao criar a fonte.
 
 ### Configuração do cliente de armazenamento vetorial (RAG)
 
-O CrewAI expõe uma abstração de cliente RAG neutra em relação ao provedor para armazenamentos vetoriais. O provedor padrão é o Qdrant, armazenado localmente em disco, sem servidor para executar. O ChromaDB é compatível como um extra opcional (`pip install "crewai[chromadb]"`). Você pode trocar de provedor usando os utilitários de configuração.
+O CrewAI expõe uma abstração de cliente RAG neutra em relação ao provedor para armazenamentos vetoriais. O provedor padrão é o Qdrant, armazenado localmente em disco, sem servidor para executar. O ChromaDB é compatível como um extra opcional (`pip install "crewai[chromadb]"`). Você pode trocar de provedor usando os utilitários de configuração. Se você não definiu uma configuração, `get_rag_client()` primeiro cria e armazena a configuração padrão do Qdrant e, em seguida, constrói o cliente.
 
 Compatíveis atualmente:
 - Qdrant (padrão)
 - ChromaDB (requer `crewai[chromadb]`)
+
+`set_rag_config` lança `ValueError("Unsupported provider: ...")` quando o provedor da configuração não está registrado e não é `chromadb` nem `qdrant`. O erro é lançado antes de a nova configuração ser definida.
 
 ```python Code
 from crewai.rag.config.utils import set_rag_config, get_rag_client, clear_rag_config
@@ -43,6 +45,11 @@ set_rag_config(QdrantConfig())
 qdrant_client = get_rag_client()
 
 # ChromaDB (requires: pip install "crewai[chromadb]")
+# ChromaDBConfig() embeds with OpenAI text-embedding-3-small (reads OPENAI_API_KEY)
+# unless you pass embedding_function. Without settings, it uses a persistent local
+# store (persist_directory from db_storage_path(), allow_reset=True,
+# anonymized_telemetry=False). limit (5), score_threshold (0.6) and batch_size (100)
+# are inherited from BaseRagConfig.
 from crewai.rag.chromadb.config import ChromaDBConfig
 set_rag_config(ChromaDBConfig())
 chromadb_client = get_rag_client()
@@ -59,7 +66,7 @@ results = client.search(collection_name="docs", query="collaborative agents", li
 clear_rag_config()  # optional reset
 ```
 
-O armazenamento integrado do Knowledge usa o provedor selecionado aqui: Qdrant, a menos que você defina uma configuração do ChromaDB. Use o cliente diretamente quando precisar de controle sobre o armazenamento vetorial ou de pipelines de recuperação personalizados.
+O armazenamento integrado do Knowledge usa o provedor selecionado aqui: Qdrant, a menos que você defina uma configuração do ChromaDB. Use o cliente diretamente quando precisar de controle sobre o armazenamento vetorial ou de pipelines de recuperação personalizados. `QdrantConfig` também aceita `limit` (padrão 5), `score_threshold` (padrão 0.6) e `batch_size` (padrão 100).
 
 ### Exemplo Básico de Knowledge com String
 
@@ -177,6 +184,8 @@ text_source = TextFileKnowledgeSource(
 )
 ```
 
+Criar a fonte lança `FileNotFoundError` quando um caminho não existe. O campo `file_path` está obsoleto: defini-lo registra um aviso e atribui seu valor a `file_paths`. `add()` e `aadd()` lançam `ValueError` quando a fonte não tem `storage`.
+
 ### Fonte de Knowledge PDF
 ```python
 from crewai.knowledge.source.pdf_knowledge_source import PDFKnowledgeSource
@@ -185,6 +194,11 @@ pdf_source = PDFKnowledgeSource(
     file_paths=["document.pdf", "another.pdf"]
 )
 ```
+
+- Instale `pdfplumber` (`pip install pdfplumber`). Sem ele, carregar o conteúdo do PDF lança um `ImportError`.
+- Construir a fonte lança `FileNotFoundError` se um caminho em `file_paths` não existir.
+- O campo `file_path` está obsoleto. Defini-lo registra um aviso e copia seu valor para `file_paths`.
+- Chamar `add` ou `aadd` lança `ValueError` se a fonte não tiver `storage` definido.
 
 ### Fonte de Knowledge CSV
 ```python
@@ -212,6 +226,8 @@ json_source = JSONKnowledgeSource(
     file_paths=["data.json"]
 )
 ```
+
+Se você definir `file_path`, a fonte registra um aviso de obsolescência e copia seu valor para `file_paths`.
 
 <Note>
   Certifique-se de criar a pasta ./knowledge. Todos os arquivos de origem (ex: .txt, .pdf, .xlsx, .json) devem ser colocados nesta pasta para gerenciamento centralizado.
@@ -521,6 +537,10 @@ else:
     print("No knowledge storage found yet.")
 ```
 
+<Note>
+Importar `crewai.utilities.paths` emite um `DeprecationWarning`. Importe `db_storage_path` de `crewai_core.paths`. Cada chamada a `db_storage_path()` cria o diretório caso ele não exista.
+</Note>
+
 ### Controlando Localizações de Armazenamento de Knowledge
 
 #### Opção 1: Variável de Ambiente (Recomendado)
@@ -735,7 +755,7 @@ O CrewAI emite eventos durante o processo de recuperação de knowledge que voc�
 
 #### Eventos de Knowledge Disponíveis
 
-- **KnowledgeRetrievalStartedEvent**: Emitido quando um agente começa a recuperar knowledge das fontes
+- **KnowledgeRetrievalStartedEvent**: Emitido quando um agente começa a recuperar knowledge das fontes, somente se o agente ou sua crew tiver knowledge configurado
 - **KnowledgeRetrievalCompletedEvent**: Emitido quando a recuperação de knowledge é concluída, incluindo a consulta usada e o conteúdo recuperado
 - **KnowledgeQueryStartedEvent**: Emitido quando uma consulta às fontes de knowledge começa
 - **KnowledgeQueryCompletedEvent**: Emitido quando uma consulta é concluída com sucesso
@@ -755,7 +775,7 @@ class KnowledgeMonitorListener(BaseEventListener):
     def setup_listeners(self, crewai_event_bus):
         @crewai_event_bus.on(KnowledgeRetrievalStartedEvent)
         def on_knowledge_retrieval_started(source, event):
-            print(f"Agent '{event.agent.role}' started retrieving knowledge")
+            print(f"Agent '{event.agent_role}' started retrieving knowledge")
 
         @crewai_event_bus.on(KnowledgeRetrievalCompletedEvent)
         def on_knowledge_retrieval_completed(source, event):
@@ -772,6 +792,8 @@ Para mais informações sobre como usar eventos, consulte a documentação [Even
 ### Fontes de Knowledge Personalizadas
 
 O CrewAI permite que você crie fontes de knowledge personalizadas para qualquer tipo de dados estendendo a classe `BaseKnowledgeSource`. Vamos criar um exemplo prático que busca e processa artigos de notícias espaciais.
+
+As subclasses devem implementar os métodos abstratos `validate_content()`, `add()` e o `aadd()` assíncrono. A classe base fornece `chunk_size` (padrão 4000), `chunk_overlap` (padrão 200), `collection_name`, `get_embeddings()` e o método auxiliar `_chunk_text()`. `_save_documents()` (e `_asave_documents()` em código assíncrono) lança um `ValueError` se nenhum armazenamento estiver configurado. No exemplo abaixo, `load_content` é um método auxiliar definido pelo exemplo e não faz parte da classe base.
 
 #### Exemplo de Fonte de Knowledge de Notícias Espaciais
 
@@ -828,6 +850,15 @@ class SpaceNewsKnowledgeSource(BaseKnowledgeSource):
             self.chunks.extend(chunks)
 
         self._save_documents()
+
+    async def aadd(self) -> None:
+        """Process and store the articles asynchronously."""
+        content = self.load_content()
+        for _, text in content.items():
+            chunks = self._chunk_text(text)
+            self.chunks.extend(chunks)
+
+        await self._asave_documents()
 
 # Create knowledge source
 recent_news = SpaceNewsKnowledgeSource(
@@ -1008,6 +1039,8 @@ for i, chunk in enumerate(test_source.chunks[:3]):  # Show first 3 chunks
     print(f"Chunk {i+1}: {chunk[:50]}...")
 ```
 
+`add()` acrescenta os chunks a `chunks` e depois os salva no armazenamento. Se nenhum armazenamento estiver configurado, `add()` lança `ValueError: No storage found to save documents.` depois que os chunks já foram acrescentados. Para dividir em chunks e salvar de forma assíncrona, use `await source.aadd()`. Ele faz a mesma divisão em chunks e lança o mesmo `ValueError` quando nenhum armazenamento está configurado.
+
 ### Problemas Comuns de Armazenamento de Knowledge
 
 **Erros "Arquivo não encontrado":**
@@ -1080,6 +1113,8 @@ crewai reset-memories --knowledge
 ```
 
 Isso é útil quando você atualizou suas fontes de knowledge e quer garantir que os agentes estejam usando as informações mais recentes.
+
+Se a exclusão da coleção falhar, o CrewAI registra o erro e não o lança.
 
 ## Melhores Práticas
 

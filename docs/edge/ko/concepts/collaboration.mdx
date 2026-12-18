@@ -209,6 +209,8 @@ crew = Crew(
 )
 ```
 
+계층적 프로세스의 팀에 매니저 에이전트가 없는데 에이전트가 `allow_delegation=True`로 설정되어 있으면, 팀은 `ValueError("Manager agent is required for hierarchical process.")`를 발생시킵니다.
+
 ## 협업을 위한 모범 사례
 
 ### 1. **명확한 역할 정의**

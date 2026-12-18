@@ -493,7 +493,7 @@ records = SQLiteFlowPersistence.read_history("flows.db", flow.state.id)
    - 구조화된 상태(Pydantic BaseModel)와 비구조화된 상태(딕셔너리) 모두를 지원합니다.
 
 2. **기본 SQLite 백엔드**
-   - SQLiteFlowPersistence는 기본 저장 백엔드입니다.
+   - SQLiteFlowPersistence는 `set_flow_persistence_factory`로 팩토리를 등록하지 않는 한 기본 저장 백엔드입니다.
    - 상태는 자동으로 로컬 SQLite 데이터베이스에 저장됩니다.
    - 데이터베이스 작업 실패 시 명확한 메시지를 제공하는 견고한 오류 처리가 제공됩니다.
 
@@ -607,6 +607,7 @@ print(diff.render_text())
 - **자동 ID**: `id` 필드는 존재하지 않을 경우 자동으로 추가됩니다
 - **상태 복구**: 실패하거나 재시작된 flow는 이전 상태를 자동으로 불러올 수 있습니다
 - **커스텀 구현**: 특수한 저장소 요구 사항을 위해 직접 FlowPersistence 구현을 제공할 수 있습니다
+- **인스턴스 백엔드**: Flow 인스턴스에 설정된 지속성 백엔드는 `@persist`에 정의된 백엔드 대신 저장에 사용됩니다
 
 ### 기술적 이점
 
@@ -673,6 +674,7 @@ Logger: Hello from the second method
 
 이 Flow를 실행하면, `logger` 메서드는 `start_method` 또는 `second_method`의 출력에 의해 트리거됩니다.
 `or_` 함수는 여러 메서드를 감지하고 지정된 메서드 중 하나에서 출력이 발생하면 리스너 메서드를 트리거하는 데 사용됩니다.
+`or_` 또는 `and_`가 반환한 조건도 트리거로 전달할 수 있습니다. 메서드 이름, 이름이 있는 callable, 조건 중 어느 것도 아닌 트리거는 `ValueError("Invalid condition")`을 발생시킵니다.
 
 ### 조건부 로직: `and`
 
@@ -714,6 +716,7 @@ flow.kickoff()
 
 이 Flow를 실행하면, `logger` 메서드는 `start_method`와 `second_method`가 모두 출력을 발생시켰을 때만 트리거됩니다.
 `and_` 함수는 여러 메서드를 리슨하고, 지정된 모든 메서드가 출력을 발생시킬 때만 리스너 메서드를 트리거하는 데 사용됩니다.
+트리거는 메서드 이름, callable 또는 중첩된 `and_`/`or_` 조건일 수 있습니다. 그 외의 트리거 유형은 `ValueError("Invalid condition")`을 발생시킵니다.
 
 ### Router
 
@@ -778,7 +781,9 @@ Fourth method running
 
 이 Flow를 실행하면, `start_method`에서 생성된 랜덤 불리언 값에 따라 출력값이 달라집니다.
 
-도구가 라우터의 분기를 볼 수 있도록 라우터의 레이블을 선언하세요. `second_method`처럼 반환 타입에 `Literal[...]`을 지정하거나, `@router(start_method, emit=["success", "failed"])`로 명시적으로 전달합니다. `flow.plot()`과 `crewai flow plot`은 여기에서 레이블을 읽으며, 레이블이 없으면 플롯에 라우터의 분기를 그릴 수 없습니다.
+도구가 라우터의 분기를 볼 수 있도록 라우터의 레이블을 선언하세요. `second_method`처럼 반환 타입에 `Literal[...]`을 지정하거나, `@router(start_method, emit=["success", "failed"])`로 명시적으로 전달합니다. `emit`은 단일 문자열도 받으며, 이 경우 항목이 하나인 리스트가 됩니다. `flow.plot()`과 `crewai flow plot`은 여기에서 레이블을 읽으며, 레이블이 없으면 플롯에 라우터의 분기를 그릴 수 없습니다.
+
+라우터가 `Enum` 멤버를 반환하면 해당 `.value`가 이벤트 이름으로 사용됩니다. 라우터가 `None`을 반환하면 라우팅 이벤트가 추가되지 않습니다.
 
 ### Human in the Loop (인간 피드백)
 
@@ -1012,6 +1017,8 @@ crew, default_inputs = load_crew(
 )
 result = crew.kickoff(inputs={**default_inputs, "topic": "AI Agents"})
 ```
+
+`load_crew`는 crew 파일 옆의 `agents` 폴더에서 agent 파일을 찾습니다. 다른 폴더를 사용하려면 `agents_dir`을 전달하세요. `default_inputs`는 `crew.jsonc`의 `inputs` 값이며, 파일에 `inputs` 키가 없으면 빈 딕셔너리입니다.
 
 ### `main.py`에서 Crew 연결하기
 

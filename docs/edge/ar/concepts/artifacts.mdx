@@ -179,7 +179,7 @@ class ReportFlow(Flow):
         return saved.url
 ```
 
-مرّر `content` (من نوع `str` أو `bytes`) أو `file_path`، وليس الاثنين معًا. تُرجع الدالة `SavedArtifact` يحتوي على `id` و`identifier` و`title` و`kind` و`version` و`content_type` و`size` و`url` و`share_url`.
+مرّر `content` (من نوع `str` أو `bytes`) أو `file_path`، وليس الاثنين معًا. يجب أن يكون الملف في `file_path` داخل مجلد العمل. تُرجع الدالة `SavedArtifact` يحتوي على `id` و`identifier` و`title` و`kind` و`file_path` و`version` و`content_type` و`size` و`url` و`share_url`.
 
 ## قراءة مخرَج محفوظ
 
@@ -200,6 +200,7 @@ first = load_artifact("board-report", version=1)    # b"<h1>Draft</h1>"
 
 - تقرأ `load_artifact` من التشغيل الحالي، وهو نفس التشغيل الذي يكمله الـ Flow المستأنف.
 - إذا لم يطابق أي مخرَج أو نسخة، تُطلق `ArtifactNotFoundError`.
+- إذا لم يطابق `identifier` النمط الموجود في [المعرّفات والنسخ](#المعرّفات-والنسخ)، تُطلق `ValueError` قبل أن تقرأ أي شيء.
 
 ## المعرّفات والنسخ
 
@@ -238,13 +239,13 @@ first = load_artifact("board-report", version=1)    # b"<h1>Draft</h1>"
 
 فشل حفظ المخرَج لا يُفشل التشغيل أبدًا:
 
-- تُرجع أداة `save_artifact` نص الخطأ إلى الـ Agent.
+- تُرجع أداة `save_artifact` نص الخطأ إلى الـ Agent، ويبدأ بـ `Error saving artifact:`.
 - تسجّل `Task(artifact=...)` و`kickoff(artifact=...)` تحذيرًا، ويكتمل التشغيل رغم ذلك. ويشمل هذا `file_path` غير موجود.
 - استدعاء `save_artifact` من كودك يرفع الخطأ، لتقرر أنت ما تفعله.
 
 ## الأحداث
 
-كل عملية حفظ تُطلق `ArtifactCreatedEvent` على event bus، ويحتوي على `id` و`identifier` و`version` و`title` و`kind` و`content_type` و`size` و`url`.
+كل عملية حفظ تُطلق `ArtifactCreatedEvent` على event bus، ويحتوي على `from_agent` و`from_task` و`id` و`identifier` و`version` و`title` و`kind` و`content_type` و`size` و`url`. ويحمل أيضًا الحقلين الاختياريين `from_agent` و`from_task`، اللذين تملؤهما `save_artifact` من وسائطها المسماة.
 
 ```python
 from crewai.events import ArtifactCreatedEvent, BaseEventListener

@@ -27,11 +27,13 @@ Also, use relative paths from the `knowledge` directory when creating the source
 
 ### Vector store (RAG) client configuration
 
-CrewAI exposes a provider-neutral RAG client abstraction for vector stores. The default provider is Qdrant, stored locally on disk with no server to run. ChromaDB is supported as an optional extra (`pip install "crewai[chromadb]"`). You can switch providers using configuration utilities.
+CrewAI exposes a provider-neutral RAG client abstraction for vector stores. The default provider is Qdrant, stored locally on disk with no server to run. ChromaDB is supported as an optional extra (`pip install "crewai[chromadb]"`). You can switch providers using configuration utilities. If you have not set a config, `get_rag_client()` first creates and stores the default Qdrant config, then builds the client.
 
 Supported today:
 - Qdrant (default)
 - ChromaDB (requires `crewai[chromadb]`)
+
+`set_rag_config` raises `ValueError("Unsupported provider: ...")` when the config's provider is not registered and is not `chromadb` or `qdrant`. The error is raised before the new configuration is set.
 
 ```python Code
 from crewai.rag.config.utils import set_rag_config, get_rag_client, clear_rag_config
@@ -43,6 +45,11 @@ set_rag_config(QdrantConfig())
 qdrant_client = get_rag_client()
 
 # ChromaDB (requires: pip install "crewai[chromadb]")
+# ChromaDBConfig() embeds with OpenAI text-embedding-3-small (reads OPENAI_API_KEY)
+# unless you pass embedding_function. Without settings, it uses a persistent local
+# store (persist_directory from db_storage_path(), allow_reset=True,
+# anonymized_telemetry=False). limit (5), score_threshold (0.6) and batch_size (100)
+# are inherited from BaseRagConfig.
 from crewai.rag.chromadb.config import ChromaDBConfig
 set_rag_config(ChromaDBConfig())
 chromadb_client = get_rag_client()
@@ -59,7 +66,7 @@ results = client.search(collection_name="docs", query="collaborative agents", li
 clear_rag_config()  # optional reset
 ```
 
-Knowledge’s built-in storage uses the provider selected here: Qdrant unless you set a ChromaDB configuration. Use the client directly when you need vector-store control or custom retrieval pipelines.
+Knowledge’s built-in storage uses the provider selected here: Qdrant unless you set a ChromaDB configuration. Use the client directly when you need vector-store control or custom retrieval pipelines. `QdrantConfig` also accepts `limit` (default 5), `score_threshold` (default 0.6) and `batch_size` (default 100).
 
 ### Basic String Knowledge Example
 
@@ -177,6 +184,8 @@ text_source = TextFileKnowledgeSource(
 )
 ```
 
+Creating the source raises `FileNotFoundError` when a path does not exist. The `file_path` field is deprecated: setting it logs a warning and assigns its value to `file_paths`. `add()` and `aadd()` raise `ValueError` when the source has no `storage`.
+
 ### PDF Knowledge Source
 ```python
 from crewai.knowledge.source.pdf_knowledge_source import PDFKnowledgeSource
@@ -185,6 +194,11 @@ pdf_source = PDFKnowledgeSource(
     file_paths=["document.pdf", "another.pdf"]
 )
 ```
+
+- Install `pdfplumber` (`pip install pdfplumber`). Without it, loading the PDF content raises an `ImportError`.
+- Constructing the source raises `FileNotFoundError` if a path in `file_paths` does not exist.
+- The `file_path` field is deprecated. Setting it logs a warning and copies its value into `file_paths`.
+- Calling `add` or `aadd` raises `ValueError` if the source has no `storage` set.
 
 ### CSV Knowledge Source
 ```python
@@ -212,6 +226,8 @@ json_source = JSONKnowledgeSource(
     file_paths=["data.json"]
 )
 ```
+
+If you set `file_path`, the source logs a deprecation warning and copies its value into `file_paths`.
 
 <Note>
   Please ensure that you create the ./knowledge folder. All source files (e.g., .txt, .pdf, .xlsx, .json) should be placed in this folder for centralized management.
@@ -521,6 +537,10 @@ else:
     print("No knowledge storage found yet.")
 ```
 
+<Note>
+Importing `crewai.utilities.paths` emits a `DeprecationWarning`. Import `db_storage_path` from `crewai_core.paths` instead. Each call to `db_storage_path()` creates the directory if it does not exist.
+</Note>
+
 ### Controlling Knowledge Storage Locations
 
 #### Option 1: Environment Variable (Recommended)
@@ -735,7 +755,7 @@ CrewAI emits events during the knowledge retrieval process that you can listen f
 
 #### Available Knowledge Events
 
-- **KnowledgeRetrievalStartedEvent**: Emitted when an agent starts retrieving knowledge from sources
+- **KnowledgeRetrievalStartedEvent**: Emitted when an agent starts retrieving knowledge from sources, only if the agent or its crew has knowledge configured
 - **KnowledgeRetrievalCompletedEvent**: Emitted when knowledge retrieval is completed, including the query used and the retrieved content
 - **KnowledgeQueryStartedEvent**: Emitted when a query to knowledge sources begins
 - **KnowledgeQueryCompletedEvent**: Emitted when a query completes successfully
@@ -755,7 +775,7 @@ class KnowledgeMonitorListener(BaseEventListener):
     def setup_listeners(self, crewai_event_bus):
         @crewai_event_bus.on(KnowledgeRetrievalStartedEvent)
         def on_knowledge_retrieval_started(source, event):
-            print(f"Agent '{event.agent.role}' started retrieving knowledge")
+            print(f"Agent '{event.agent_role}' started retrieving knowledge")
             
         @crewai_event_bus.on(KnowledgeRetrievalCompletedEvent)
         def on_knowledge_retrieval_completed(source, event):
@@ -772,6 +792,8 @@ For more information on using events, see the [Event Listeners](/en/concepts/eve
 ### Custom Knowledge Sources
 
 CrewAI allows you to create custom knowledge sources for any type of data by extending the `BaseKnowledgeSource` class. Let's create a practical example that fetches and processes space news articles.
+
+Subclasses must implement the abstract methods `validate_content()`, `add()` and the async `aadd()`. The base class provides `chunk_size` (default 4000), `chunk_overlap` (default 200), `collection_name`, `get_embeddings()` and the `_chunk_text()` helper. `_save_documents()` (and `_asave_documents()` in async code) raises a `ValueError` if no storage is configured. In the example below, `load_content` is a helper defined by the example, not part of the base class.
 
 #### Space News Knowledge Source Example
 
@@ -828,6 +850,15 @@ class SpaceNewsKnowledgeSource(BaseKnowledgeSource):
             self.chunks.extend(chunks)
 
         self._save_documents()
+
+    async def aadd(self) -> None:
+        """Process and store the articles asynchronously."""
+        content = self.load_content()
+        for _, text in content.items():
+            chunks = self._chunk_text(text)
+            self.chunks.extend(chunks)
+
+        await self._asave_documents()
 
 # Create knowledge source
 recent_news = SpaceNewsKnowledgeSource(
@@ -1008,6 +1039,8 @@ for i, chunk in enumerate(test_source.chunks[:3]):  # Show first 3 chunks
     print(f"Chunk {i+1}: {chunk[:50]}...")
 ```
 
+`add()` appends the chunks to `chunks` and then saves them to storage. If no storage is configured, `add()` raises `ValueError: No storage found to save documents.` after the chunks have been appended. To chunk and save asynchronously, use `await source.aadd()`. It does the same chunking and raises the same `ValueError` when no storage is configured.
+
 ### Common Knowledge Storage Issues
 
 **"File not found" errors:**
@@ -1080,6 +1113,8 @@ crewai reset-memories --knowledge
 ```
 
 This is useful when you've updated your knowledge sources and want to ensure that the agents are using the most recent information.
+
+If deleting the collection fails, CrewAI logs the error and does not raise it.
 
 ## Best Practices
 
