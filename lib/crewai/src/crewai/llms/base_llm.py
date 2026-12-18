@@ -324,6 +324,9 @@ class BaseLLM(BaseModel, ABC):
     additional_params: dict[str, Any] = Field(default_factory=dict)
     context_window_size: int | None = Field(default=None, strict=True)
 
+    _credential_fields: ClassVar[tuple[str, ...]] = ("api_key",)
+    _restored_from_checkpoint: bool = PrivateAttr(default=False)
+
     @field_validator("context_window_size")
     @classmethod
     def _validate_context_window_size(cls, value: int | None) -> int | None:
@@ -389,8 +392,6 @@ class BaseLLM(BaseModel, ABC):
             return overrides[id(self)]
         return self.stream
 
-    _credential_fields: ClassVar[tuple[str, ...]] = ("api_key",)
-
     def _redact_credentials(self, text: str) -> str:
         """Mask this LLM's credentials in *text* that is about to leave the model.
 
@@ -402,8 +403,6 @@ class BaseLLM(BaseModel, ABC):
             if isinstance(value, str) and len(value) >= _MIN_REDACTED_LENGTH:
                 text = text.replace(value, "[REDACTED]")
         return text
-
-    _restored_from_checkpoint: bool = PrivateAttr(default=False)
 
     def _hint_checkpoint_credentials(self, error: MissingAPIKeyError) -> None:
         """Explain a missing key on an LLM that was restored from a checkpoint."""
