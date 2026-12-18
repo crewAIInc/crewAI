@@ -49,7 +49,8 @@ The `@CrewBase` annotation is used to decorate the main crew class. This class t
 <Tip>
 `@CrewBase` does more than register the class:
 
-- **Configuration bootstrapping:** looks for `agents_config` and `tasks_config` (defaulting to `config/agents.yaml` and `config/tasks.yaml`) beside the class file, loads them at instantiation, and safely falls back to empty dicts if files are missing.
+- **Configuration bootstrapping:** looks for `agents_config` and `tasks_config` (defaulting to `config/agents.yaml` and `config/tasks.yaml`) beside the class file (or in the current working directory if the class file cannot be determined), loads them at instantiation, and safely falls back to empty dicts if files are missing.
+- **LLM substitution:** when an agent's `llm` value in the YAML config is a string that matches a method decorated with `@llm`, it is replaced by the result of that method. Otherwise the original value is kept.
 - **Decorator orchestration:** keeps memoized references to every method marked with `@agent`, `@task`, `@before_kickoff`, or `@after_kickoff` so they are instantiated once per crew and executed in declaration order.
 - **Hook wiring:** automatically attaches the preserved kickoff hooks to the `Crew` object returned by the `@crew` method, making them run before and after `.kickoff()`.
 - **MCP integration:** when the class defines `mcp_server_params`, `get_mcp_tools()` lazily starts an MCP server adapter, hydrates the declared tools, and an internal after-kickoff hook stops the adapter. See [MCP overview](/en/mcp/overview) for adapter configuration details.
@@ -86,7 +87,7 @@ def researcher(self) -> Agent:
     )
 ```
 
-The `@agent` annotation is used to decorate methods that define and return Agent objects.
+The `@agent` annotation is used to decorate methods that define and return Agent objects. The decorated method is memoized per instance, keyed on its arguments, so repeated calls with the same arguments return the cached result when it is not `None`.
 
 ### 5. Task Definition
 

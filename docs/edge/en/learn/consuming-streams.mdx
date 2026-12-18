@@ -138,6 +138,8 @@ with stream:
 reply = stream.result
 ```
 
+`stream_turn()` raises a `ValueError` if the Flow is not conversational-enabled.
+
 ## Async Consumers
 
 Async streams use the same channel projections:

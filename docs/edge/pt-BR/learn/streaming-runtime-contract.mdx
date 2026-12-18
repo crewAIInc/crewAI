@@ -22,7 +22,7 @@ frame.id           # id único do frame
 frame.seq          # ordem local da execução, quando disponível
 frame.type         # tipo do evento de origem, como "flow_started"
 frame.channel      # "llm", "flow", "tools", "messages", "lifecycle" ou "custom"
-frame.namespace    # namespace de origem/runtime
+frame.namespace    # nome do canal, depois flow_name, method_name, session_id, call_id, tool_name, agent_role, task_name quando definidos
 frame.timestamp    # timestamp do evento
 frame.parent_id    # id do evento pai, quando disponível
 frame.previous_id  # id do evento anterior, quando disponível
@@ -39,8 +39,8 @@ O campo `channel` é a forma mais rápida de rotear frames em consumidores:
 | `flow` | Ciclo de vida do Flow, execução de métodos, roteamento e eventos de pausa/retomada |
 | `tools` | Eventos de uso de ferramentas |
 | `messages` | Eventos do transcript da conversa |
-| `lifecycle` | Eventos de ciclo de vida do runtime que não pertencem a outro canal |
-| `custom` | Eventos que não mapeiam para um canal integrado |
+| `lifecycle` | Eventos que não pertencem a outro canal e cujo tipo contém `error` ou `failed` |
+| `custom` | Todos os outros eventos que não mapeiam para um canal integrado |
 
 `frame.type` preserva o tipo do evento de origem, para que consumidores possam tratar eventos específicos dentro de um canal.
 

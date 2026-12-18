@@ -489,6 +489,8 @@ class ReviewFlow(Flow):
 The flow framework **automatically persists state** when `HumanFeedbackPending` is raised. Your provider only needs to notify the external system and raise the exception—no manual persistence calls required.
 </Tip>
 
+The `provider` must implement `request_feedback`. If you pass a provider that doesn't, the flow raises a `ValueError` stating that it does not implement the `HumanFeedbackProvider` protocol.
+
 ### Handling Paused Flows
 
 When using an async provider, `kickoff()` returns a `HumanFeedbackPending` object instead of raising an exception:
@@ -552,6 +554,8 @@ class PendingFeedbackContext:
     requested_at: datetime
     answer_in_chat: bool   # Whether a chat client may answer this review
 ```
+
+Call `to_dict()` to serialize the context to a dict. It converts `method_output` and `metadata` to JSON-safe forms.
 
 ### Complete Async Flow Example
 
@@ -639,10 +643,11 @@ If you're using an async web framework (FastAPI, aiohttp, Slack Bolt async mode)
 
 1. **Check the return type**: `kickoff()` returns `HumanFeedbackPending` when paused—no try/except needed
 2. **Use the right resume method**: Use `resume()` in sync code, `await resume_async()` in async code
-3. **Store callback info**: Use `callback_info` to store webhook URLs, ticket IDs, etc.
+3. **Store callback info**: Use `callback_info` to store webhook URLs, ticket IDs, etc. It is stored as an empty dict when you pass `None`
 4. **Implement idempotency**: Your resume handler should be idempotent for safety
 5. **Automatic persistence**: State is automatically saved when `HumanFeedbackPending` is raised and uses `SQLiteFlowPersistence` by default
 6. **Custom persistence**: Pass a custom persistence instance to `from_pending()` if needed
+7. **Override the exception text**: Pass `message` to `HumanFeedbackPending` to set the exception text. When it is `None`, the text is built from the flow ID and method name
 
 ## Learning from Feedback
 
@@ -703,7 +708,7 @@ class ArticleReviewFlow(Flow):
 - **No scope/categories needed**: When storing lessons, only `source` is passed. The encoding pipeline infers scope, categories, and importance automatically.
 
 <Note>
-`learn=True` requires the Flow to have memory available. Flows get memory automatically by default, but if you've disabled it with `_skip_auto_memory`, HITL learning will be silently skipped.
+`learn=True` requires the Flow to have memory available. Flows get memory automatically by default, but if you've disabled it with `_skip_auto_memory`, HITL learning will be silently skipped. In that case `learn_strict` has no effect, because neither pre-review nor lesson distillation runs. Distillation is also skipped when the feedback text is blank.
 </Note>
 
 

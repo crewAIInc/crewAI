@@ -88,3 +88,11 @@ crew = Crew(
 result = crew.kickoff()
 print("results", result)
 ```
+
+## Regras e Comportamento
+
+- **Não pode ser a primeira tarefa.** Uma crew cuja primeira tarefa é uma `ConditionalTask` é rejeitada com o erro `The first task cannot be a ConditionalTask.`
+- **Não pode ser assíncrona.** Uma `ConditionalTask` com `async_execution` definido como `True` é rejeitada.
+- **Não pode ser o único tipo de tarefa.** Uma crew cujas tarefas são todas `ConditionalTask`s é rejeitada.
+- **Uma condição é obrigatória.** Se nenhuma `condition` for definida, a verificação da tarefa gera um `ValueError`.
+- **Tarefas ignoradas têm saída vazia.** Quando a condição retorna `False`, a tarefa é ignorada e seu `TaskOutput` tem uma string `raw` vazia.

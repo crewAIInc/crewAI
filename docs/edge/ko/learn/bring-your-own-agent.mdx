@@ -38,7 +38,7 @@ mode: "wide"
     ```
 
 2.  **`__init__` 구현하기**:
-    생성자는 부모 클래스 생성자 `super().__init__(**kwargs)`를 호출하고, 외부 agent에 특화된 초기화를 수행해야 합니다. CrewAI의 `Agent` 초기화 시 사용할 수 있는 선택적 `agent_config` 딕셔너리를 이용하여 adapter와 하위 agent를 구성할 수 있습니다.
+    생성자는 부모 클래스 생성자 `super().__init__(**kwargs)`를 호출하고, 외부 agent에 특화된 초기화를 수행해야 합니다. CrewAI의 `Agent` 초기화 시 사용할 수 있는 선택적 `agent_config` 딕셔너리를 이용하여 adapter와 하위 agent를 구성할 수 있습니다. `BaseAgentAdapter.__init__`는 `agent_config`를 받아 비공개 속성 `_agent_config`에 저장합니다.
 
     ```python
     def __init__(self, agent_config: Optional[Dict[str, Any]] = None, **kwargs: Any):
@@ -99,7 +99,7 @@ mode: "wide"
     ```
 
 2.  **`configure_tools` 구현**:
-    이 메소드는 반드시 구현해야 하는 핵심 추상 메소드입니다. 에이전트에 제공된 CrewAI `BaseTool` 인스턴스의 리스트를 인자로 받으며, 각 리스트를 순회하면서 각 `BaseTool`을 외부 프레임워크가 기대하는 형식으로 변환하고, 변환된 도구들을 `self.converted_tools` 리스트(기본 클래스 생성자에서 초기화됨)에 담아야 합니다.
+    이 메소드는 반드시 구현해야 하는 핵심 추상 메소드입니다. 에이전트에 제공된 CrewAI `BaseTool` 인스턴스의 리스트를 인자로 받으며, 각 리스트를 순회하면서 각 `BaseTool`을 외부 프레임워크가 기대하는 형식으로 변환하고, 변환된 도구들을 `self.converted_tools` 리스트(기본 클래스 생성자에서 초기화됨)에 담아야 합니다. 생성자는 또한 전달받은 선택적 도구 리스트를 `self.original_tools`에 저장하며, 아무것도 전달하지 않으면 빈 리스트를 저장합니다.
 
     ```python
     def configure_tools(self, tools: List[BaseTool]) -> None:
@@ -191,9 +191,9 @@ mode: "wide"
 `BaseConverterAdapter`는 CrewAI의 `Task`에서 에이전트가 JSON이나 Pydantic 모델과 같이 특정 구조화된 포맷으로 최종 출력을 반환해야 할 때 중요한 역할을 합니다. 이 어댑터는 CrewAI의 구조화된 출력 요구사항과 외부 에이전트의 기능 사이를 이어주는 다리 역할을 합니다.
 
 주요 책임은 다음과 같습니다:
-1.  **에이전트의 구조화된 출력 구성:** `Task`의 요구사항(`output_json` 또는 `output_pydantic`)에 따라 연결된 `BaseAgentAdapter`(그리고 간접적으로 외부 에이전트)에게 어떤 포맷이 요구되는지 지시합니다.
+1.  **에이전트의 구조화된 출력 구성:** `Task`의 요구사항(`output_json` 또는 `output_pydantic`)에 따라 연결된 `BaseAgentAdapter`(그리고 간접적으로 외부 에이전트)에게 어떤 포맷이 요구되는지 지시합니다. 기본 클래스 도우미 `_configure_format_from_task`는 `(format, schema)` 튜플을 반환합니다. `output_json`이 설정되면 `"json"`, `output_pydantic`이 설정되면 `"pydantic"`, 둘 다 설정되지 않으면 `(None, None)`을 반환합니다.
 2.  **시스템 프롬프트 확장:** 에이전트의 시스템 프롬프트를 수정하여 필요한 구조로 출력물을 생성하는 방법에 대한 명확한 지침을 추가합니다.
-3.  **결과 후처리:** 에이전트로부터 받은 원시 출력을 받아, 요구되는 구조에 따라 파싱, 검증 및 포맷팅을 시도한 후, 최종적으로 문자열(예: JSON 문자열) 형태로 반환합니다.
+3.  **결과 후처리:** 에이전트로부터 받은 원시 출력을 받아, 요구되는 구조에 따라 파싱, 검증 및 포맷팅을 시도한 후, 최종적으로 문자열(예: JSON 문자열) 형태로 반환합니다. 기본 클래스에서 `post_process_result`는 출력 포맷이 구성되지 않은 경우 결과를 그대로 반환합니다. 그렇지 않으면 텍스트에서 찾은 첫 번째 유효한 JSON(전체 텍스트, 마크다운 코드 블록, 중괄호로 둘러싸인 부분 일치 순서)을 반환하며, 유효한 JSON이 없으면 원래 결과를 반환합니다.
 
 사용자 지정 컨버터 어댑터를 구현하는 방법은 다음과 같습니다:
 
@@ -318,6 +318,14 @@ mode: "wide"
 다음 프레임워크에 대해 기본 제공 어댑터를 제공합니다:
 1. LangGraph
 2. OpenAI Agents
+
+`LangGraphAgentAdapter`는 전달받은 다른 에이전트들로부터 `AgentTools`를 사용하여 위임 도구를 생성하는 `get_delegation_tools`를 제공합니다.
+
+`OpenAIAgentAdapter`는 다음 옵션을 받습니다:
+
+- **`model`**: 전달하지 않으면 어댑터는 `gpt-6-luna`를 사용합니다.
+- **`agent_config`**: 어댑터는 이 딕셔너리를 추가 키워드 인자로 OpenAI `Agent` 생성자에 전달합니다.
+- **`verbose`**: `True`이면 어댑터는 작업을 실행하는 동안 `enable_verbose_stdout_logging()`을 호출합니다.
 
 ## 적응형 에이전트로 crew 시작하기:
 
