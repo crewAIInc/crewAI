@@ -998,9 +998,8 @@ def create_model_from_schema(  # type: ignore[no-any-unimported]
 
     effective_root = root_schema or json_schema
 
-    json_schema = force_additional_properties_false(json_schema)
-    effective_root = force_additional_properties_false(effective_root)
-
+    # Inbound schemas may carry a value schema in additionalProperties.
+    # Strict provider sanitization would erase it before model construction.
     in_progress: dict[int, Any] = {}
     model = _build_model_from_schema(
         json_schema,
@@ -1467,6 +1466,16 @@ def _json_schema_to_pydantic_type(
                 root_schema=root_schema,
                 enrich_descriptions=enrich_descriptions,
             )
+        additional = json_schema.get("additionalProperties")
+        if isinstance(additional, dict):
+            value_type = _json_schema_to_pydantic_type(
+                additional,
+                root_schema,
+                name_=f"{name_ or 'Mapping'}Value",
+                enrich_descriptions=enrich_descriptions,
+                in_progress=in_progress,
+            )
+            return dict[str, value_type]  # type: ignore[valid-type]
         return dict
     if type_ == "null":
         return None
