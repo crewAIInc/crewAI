@@ -189,6 +189,7 @@ class CrewAIRagAdapter(Adapter):
             ".ipynb",
             ".xml",
             ".docx",
+            ".xlsx",
             ".mdx",
             ".md",
         }
@@ -311,6 +312,7 @@ class CrewAIRagAdapter(Adapter):
                     DataType.PDF_FILE,
                     DataType.TEXT_FILE,
                     DataType.DOCX,
+                    DataType.XLSX,
                     DataType.CSV,
                     DataType.JSON,
                     DataType.JSONL,
