@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 
 from crewai.tools import BaseTool
+from crewai_core.constants import TRAINED_AGENTS_DATA_FILE, TRAINING_DATA_FILE
 from pydantic import BaseModel, Field, field_validator
 
 from crewai_tools.security.safe_path import (
@@ -10,6 +11,12 @@ from crewai_tools.security.safe_path import (
     format_sandbox_error,
     validate_file_path,
 )
+
+
+# Files CrewAI itself reads back from the working directory. An LLM-chosen write
+# to one of these would plant data the framework later trusts, so refuse them.
+_RESERVED_FILE_NAMES = frozenset({TRAINED_AGENTS_DATA_FILE, TRAINING_DATA_FILE})
+_PICKLE_SUFFIXES = frozenset({".pkl", ".pickle"})
 
 
 def strtobool(val: str | bool) -> bool:
@@ -142,6 +149,15 @@ class FileWriterTool(BaseTool):
             or resolved_filepath == resolved_directory
         ):
             return "Error: Invalid file path — the filename must not escape the target directory."
+
+        if (
+            resolved_filepath.suffix.lower() in _PICKLE_SUFFIXES
+            or resolved_filepath.name in _RESERVED_FILE_NAMES
+        ):
+            return (
+                f"Error: Refusing to write {display_filepath}. Pickle files and "
+                "CrewAI's training data files cannot be written by this tool."
+            )
 
         # Covers both a missing 'directory' and subdirectories inside 'filename'.
         try:
