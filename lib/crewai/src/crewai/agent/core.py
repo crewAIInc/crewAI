@@ -2695,6 +2695,8 @@ class Agent(BaseAgent):
         if guardrail_result.result is not None:
             if isinstance(guardrail_result.result, str):
                 output.raw = guardrail_result.result
+            elif isinstance(guardrail_result.result, LiteAgentOutput):
+                output = guardrail_result.result
             elif isinstance(guardrail_result.result, BaseModel):
                 output.pydantic = guardrail_result.result
 
