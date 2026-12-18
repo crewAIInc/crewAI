@@ -50,9 +50,13 @@ class PostgresLoader(BaseLoader):
         # URI query parameters are libpq connection options (sslmode,
         # connect_timeout, application_name, ...). Dropping them silently
         # downgrades e.g. ?sslmode=require to the driver's default.
-        for key, value in parse_qsl(parsed.query, keep_blank_values=True):
-            if key != "cursor_factory":
-                connection_params[key] = value
+        connection_params.update(
+            {
+                key: value
+                for key, value in parse_qsl(parsed.query, keep_blank_values=True)
+                if key != "cursor_factory"
+            }
+        )
 
         if not connection_params["database"]:
             raise ValueError("Database name is required in the URI")
