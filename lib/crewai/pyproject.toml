@@ -13,8 +13,6 @@ dependencies = [
     # Core Dependencies
     "pydantic>=2.11.9,<3",
     "openai>=2.30.0,<3",
-    # Text Processing
-    "pdfplumber~=0.11.4",
     # Telemetry and Monitoring
     "opentelemetry-api>=1.45.2,<2",
     "opentelemetry-sdk>=1.45.2,<2",
@@ -56,6 +54,9 @@ embeddings = [
 ]
 pandas = [
     "pandas~=2.2.3",
+]
+pdfplumber = [
+    "pdfplumber~=0.11.4",
 ]
 openpyxl = [
     "openpyxl~=3.1.5",

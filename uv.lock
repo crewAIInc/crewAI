@@ -1675,7 +1675,6 @@ dependencies = [
     { name = "opentelemetry-api" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
     { name = "opentelemetry-sdk" },
-    { name = "pdfplumber" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pyjwt" },
@@ -1740,6 +1739,9 @@ pandas = [
 pdf = [
     { name = "markdown-it-py" },
     { name = "weasyprint" },
+]
+pdfplumber = [
+    { name = "pdfplumber" },
 ]
 qdrant = [
     { name = "qdrant-client", extra = ["fastembed"] },
@@ -1807,7 +1809,7 @@ requires-dist = [
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.45.2,<2" },
     { name = "opentelemetry-sdk", specifier = ">=1.45.2,<2" },
     { name = "pandas", marker = "extra == 'pandas'", specifier = "~=2.2.3" },
-    { name = "pdfplumber", specifier = "~=0.11.4" },
+    { name = "pdfplumber", marker = "extra == 'pdfplumber'", specifier = "~=0.11.4" },
     { name = "pydantic", specifier = ">=2.11.9,<3" },
     { name = "pydantic-settings", specifier = ">=2.14.2,<3" },
     { name = "pyjwt", specifier = ">=2.15.0,<3" },
@@ -1821,7 +1823,7 @@ requires-dist = [
     { name = "voyageai", marker = "extra == 'voyageai'", specifier = "~=0.3.5" },
     { name = "weasyprint", marker = "extra == 'pdf'", specifier = "~=70.0" },
 ]
-provides-extras = ["a2a", "anthropic", "aws", "azure-ai-inference", "bedrock", "chromadb", "docling", "embeddings", "file-processing", "google-genai", "litellm", "mem0", "openpyxl", "pandas", "pdf", "qdrant", "qdrant-edge", "spreadsheets", "tools", "voyageai", "watson"]
+provides-extras = ["a2a", "anthropic", "aws", "azure-ai-inference", "bedrock", "chromadb", "docling", "embeddings", "file-processing", "google-genai", "litellm", "mem0", "openpyxl", "pandas", "pdf", "pdfplumber", "qdrant", "qdrant-edge", "spreadsheets", "tools", "voyageai", "watson"]
 
 [[package]]
 name = "crewai-cli"
