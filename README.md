@@ -48,7 +48,7 @@
   <a href="https://pypi.org/project/crewai/">
     <img src="https://img.shields.io/pypi/dm/crewai" alt="PyPI downloads">
   </a>
-  <a href="https://twitter.com/crewAIInc">
+  <a href="https://x.com">
     <img src="https://img.shields.io/twitter/follow/crewAIInc?style=social" alt="Twitter Follow">
   </a>
 </p>
@@ -300,7 +300,7 @@ Use `{placeholder}` values in agent and task text, then set defaults in `crew.js
 
 ```shell
 crewai create crew latest-ai-development
-cd latest_ai_development
+cd latest-ai-development
 ```
 
 Then edit the generated files:
