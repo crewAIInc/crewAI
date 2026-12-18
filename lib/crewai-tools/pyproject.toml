@@ -35,6 +35,9 @@ Documentation = "https://docs.crewai.com"
 
 
 [project.optional-dependencies]
+litwit = [
+    "litwit>=0.2.0",
+]
 scrapfly-sdk = [
     "scrapfly-sdk>=0.8.19",
 ]
