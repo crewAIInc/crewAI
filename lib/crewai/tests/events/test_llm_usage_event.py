@@ -472,3 +472,20 @@ class TestFromProviderDictBedrock:
         assert metrics.cache_creation_tokens == 20
         assert metrics.prompt_tokens == 30
         assert metrics.total_tokens == 35
+
+    def test_converse_cache_read_token_count_alias_is_reported_as_cached(self):
+        from crewai.types.usage_metrics import UsageMetrics
+
+        metrics = UsageMetrics.from_provider_dict(
+            {
+                "inputTokens": 10,
+                "outputTokens": 5,
+                "totalTokens": 22,
+                "cacheReadInputTokenCount": 7,
+            }
+        )
+
+        assert metrics is not None
+        assert metrics.cached_prompt_tokens == 7
+        assert metrics.prompt_tokens == 17
+        assert metrics.total_tokens == 22
