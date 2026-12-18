@@ -1007,11 +1007,14 @@ class GeminiCompletion(BaseLLM):
                                 response_id=response_id,
                             )
 
+                # Only filter the pseudo-tool when a response model is set;
+                # otherwise a user tool may legitimately use this name.
                 non_structured_output_parts = [
                     part
                     for part in function_call_parts
                     if not (
-                        part.function_call
+                        response_model
+                        and part.function_call
                         and part.function_call.name == STRUCTURED_OUTPUT_TOOL_NAME
                     )
                 ]
@@ -1036,7 +1039,10 @@ class GeminiCompletion(BaseLLM):
                         function_name = part.function_call.name
                         if function_name is None:
                             continue
-                        if function_name == STRUCTURED_OUTPUT_TOOL_NAME:
+                        if (
+                            response_model
+                            and function_name == STRUCTURED_OUTPUT_TOOL_NAME
+                        ):
                             continue
                         function_args = (
                             dict(part.function_call.args)
@@ -1219,10 +1225,14 @@ class GeminiCompletion(BaseLLM):
                         response_id=response_id,
                     )
 
+        # Same as the non-streaming path: without a response model, a
+        # structured_output call belongs to a user-defined tool.
         non_structured_output_calls = {
             idx: call_data
             for idx, call_data in function_calls.items()
-            if call_data.get("name") != STRUCTURED_OUTPUT_TOOL_NAME
+            if not (
+                response_model and call_data.get("name") == STRUCTURED_OUTPUT_TOOL_NAME
+            )
         }
 
         if non_structured_output_calls and not available_functions:
