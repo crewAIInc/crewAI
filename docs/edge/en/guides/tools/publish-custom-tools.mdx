@@ -45,7 +45,7 @@ class GeolocateTool(BaseTool):
 
 ### Option 2: Use the `@tool` Decorator
 
-For simpler tools, the `@tool` decorator turns a function into a CrewAI tool. The function **must** have a docstring (used as the tool description) and type annotations.
+For simpler tools, the `@tool` decorator turns a function into a CrewAI tool. The function **must** have a docstring (used as the tool description); a `ValueError` is raised if it is missing. Type annotations are recommended but not enforced: parameters without an annotation are typed as `Any`. The decorator also accepts the optional keyword arguments `result_as_answer` and `max_usage_count`, and can be used with keyword options only (for example `@tool(result_as_answer=True)`), in which case the tool is named after the function.
 
 ```python
 from crewai.tools import tool

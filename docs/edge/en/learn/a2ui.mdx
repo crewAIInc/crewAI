@@ -77,7 +77,7 @@ agent = Agent(
 ### Client Extension Options
 
 <ParamField path="catalog_id" type="str | None" default="None">
-  Preferred component catalog identifier. Defaults to `"standard (v0.8)"` when not set.
+  Preferred component catalog identifier. When not set, defaults to `"standard (v0.8)"` for `version="v0.8"` and to the v0.9 basic catalog for `version="v0.9"`. When set, `beginRendering` or `createSurface` messages in the conversation history whose `catalogId` is present and differs are skipped when tracking surface state.
 </ParamField>
 
 <ParamField path="allowed_components" type="list[str] | None" default="None">

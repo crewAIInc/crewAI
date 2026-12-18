@@ -69,10 +69,10 @@ When this flow runs, it will:
 |-----------|------|----------|-------------|
 | `message` | `str` | Yes | The message shown to the human alongside the method output |
 | `emit` | `Sequence[str]` | No | List of possible outcomes. Feedback is collapsed to one of these, which triggers `@listen` decorators |
-| `llm` | `str \| BaseLLM` | When `emit` specified | LLM used to interpret feedback and map to an outcome |
-| `default_outcome` | `str` | No | Outcome to use if no feedback provided. Must be in `emit` |
+| `llm` | `str \| BaseLLM` | No | LLM used to interpret feedback and map to an outcome. If omitted, it is resolved via `create_llm(None)`, so it can come from the environment rather than the decorator |
+| `default_outcome` | `str` | No | Outcome to use if no feedback provided. Must be in `emit`. Requires `emit`; passing it without `emit` raises `ValueError`. If feedback is empty and this is not set, the first `emit` value is used |
 | `metadata` | `dict` | No | Additional data for enterprise integrations |
-| `provider` | `HumanFeedbackProvider` | No | Custom provider for async/non-blocking feedback. See [Async Human Feedback](#async-human-feedback-non-blocking) |
+| `provider` | `HumanFeedbackProvider` | No | Custom provider for async/non-blocking feedback. If not passed, `flow_config.hitl_provider` is used when set. See [Async Human Feedback](#async-human-feedback-non-blocking) |
 | `learn` | `bool` | No | Enable HITL learning: distill lessons from feedback and pre-review future output. Default `False`. See [Learning from Feedback](#learning-from-feedback) |
 | `learn_source` | `str` | No | Memory `source` that lessons are stored under and recalled from. Default `"hitl"` |
 | `learn_strict` | `bool` | No | Raise when pre-review or lesson distillation fails, instead of falling back. Default `False` |
@@ -548,8 +548,8 @@ class PendingFeedbackContext:
     emit: list[str] | None # Possible outcomes for routing
     default_outcome: str | None
     metadata: dict         # Custom metadata
-    llm: str | None        # LLM for outcome collapsing
-    requested_at: datetime
+    llm: dict[str, Any] | str | None  # LLM for outcome collapsing
+    requested_at: datetime # Defaults to the current time
     answer_in_chat: bool   # Whether a chat client may answer this review
 ```
 

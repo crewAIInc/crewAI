@@ -349,13 +349,13 @@ ROUTER_LLM = LLM(model="gpt-4o-mini")
 router_config = RouterConfig(
     prompt="Optional domain framing (policy, voice, persona).",
     response_format=MyRoute,        # optional; auto-generated otherwise
-    llm=ROUTER_LLM,                  # falls back to ConversationConfig.llm
+    llm=ROUTER_LLM,                  # ConversationConfig.intent_llm, 그다음 ConversationConfig.llm으로 폴백
     routes=["INTERNET_SEARCH", "CREWAI_DOCS"],   # optional; inferred from listeners
     route_descriptions={
         "INTERNET_SEARCH": "Override the docstring for this one route.",
     },
-    default_intent="converse",       # used when LLM call fails or no LLM available
-    fallback_intent="converse",      # used when LLM returns an invalid route
+    default_intent="converse",       # 사용 가능한 LLM이 없을 때 사용
+    fallback_intent="converse",      # LLM 호출이 실패하거나 잘못된 라우트를 반환할 때 사용 (falsy이면 default_intent)
     intent_field="intent",
 )
 ```

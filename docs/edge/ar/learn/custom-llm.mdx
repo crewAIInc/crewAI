@@ -46,7 +46,7 @@ result = crew.kickoff()
 
 ### البنّاء: `__init__()`
 
-**مهم**: يجب استدعاء `super().__init__(model, temperature)` مع المعاملات المطلوبة.
+**مهم**: يجب استدعاء `super().__init__(model=model)`. المعامل `model` وحده مطلوب؛ أما `temperature` فاختياري وقيمته الافتراضية `None`.
 
 ### الطريقة المجردة: `call()`
 

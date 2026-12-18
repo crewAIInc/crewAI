@@ -69,10 +69,10 @@ Quando este flow é executado, ele irá:
 |-----------|------|-------------|-----------|
 | `message` | `str` | Sim | A mensagem mostrada ao humano junto com a saída do método |
 | `emit` | `Sequence[str]` | Não | Lista de possíveis outcomes. O feedback é mapeado para um destes, que dispara decoradores `@listen` |
-| `llm` | `str \| BaseLLM` | Quando `emit` especificado | LLM usado para interpretar o feedback e mapear para um outcome |
-| `default_outcome` | `str` | Não | Outcome a usar se nenhum feedback for fornecido. Deve estar em `emit` |
+| `llm` | `str \| BaseLLM` | Não | LLM usado para interpretar o feedback e mapear para um outcome. Se omitido, é resolvido via `create_llm(None)`, então pode vir do ambiente em vez do decorador |
+| `default_outcome` | `str` | Não | Outcome a usar se nenhum feedback for fornecido. Deve estar em `emit`. Requer `emit`; passá-lo sem `emit` lança `ValueError`. Se o feedback estiver vazio e este parâmetro não for definido, o primeiro valor de `emit` é usado |
 | `metadata` | `dict` | Não | Dados adicionais para integrações enterprise |
-| `provider` | `HumanFeedbackProvider` | Não | Provider customizado para feedback assíncrono/não-bloqueante. Veja [Feedback Humano Assíncrono](#feedback-humano-assíncrono-não-bloqueante) |
+| `provider` | `HumanFeedbackProvider` | Não | Provider customizado para feedback assíncrono/não-bloqueante. Se não for passado, `flow_config.hitl_provider` é usado quando definido. Veja [Feedback Humano Assíncrono](#feedback-humano-assíncrono-não-bloqueante) |
 | `learn` | `bool` | Não | Habilitar aprendizado HITL: destila lições do feedback e pré-revisa saídas futuras. Padrão `False`. Veja [Aprendendo com Feedback](#aprendendo-com-feedback) |
 | `learn_source` | `str` | Não | `source` da memória em que as lições são armazenadas e de onde são recuperadas. Padrão `"hitl"` |
 | `learn_strict` | `bool` | Não | Lança um erro quando a pré-revisão ou a destilação de lições falha, em vez de usar o fallback. Padrão `False` |
@@ -538,8 +538,8 @@ class PendingFeedbackContext:
     emit: list[str] | None # Outcomes possíveis para roteamento
     default_outcome: str | None
     metadata: dict         # Metadata customizado
-    llm: str | None        # LLM para mapeamento de outcome
-    requested_at: datetime
+    llm: dict[str, Any] | str | None  # LLM para mapeamento de outcome
+    requested_at: datetime # Padrão: o horário atual
     answer_in_chat: bool   # Se um cliente de chat pode responder a esta revisão
 ```
 

@@ -30,7 +30,7 @@ Neste exemplo, a função preparar_dados modifica as entradas adicionando um nov
 
 ## Hook Depois do Kickoff
 
-O hook depois do kickoff é executado após a crew completar suas tarefas. Ele recebe o objeto de resultado, que contém as saídas da execução da crew. Este hook é ideal para pós-processar resultados, como log, transformação de dados ou análise adicional.
+O hook depois do kickoff é executado após a crew completar suas tarefas. Ele recebe o objeto de resultado, que contém as saídas da execução da crew. O valor de retorno de cada callback substitui o resultado passado ao próximo callback, portanto retorne o resultado, a menos que você pretenda substituí-lo. Este hook é ideal para pós-processar resultados, como log, transformação de dados ou análise adicional.
 
 Veja como você pode definir uma função depois do kickoff em seu `crew.py`:
 
