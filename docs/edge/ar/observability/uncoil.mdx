@@ -1,0 +1,90 @@
+---
+title: Uncoil
+description: تتبّع تشغيلات CrewAI في Uncoil، مع كل استدعاء للنموذج واستدعاء للأداة وعدد الرموز والتكلفة في تتبّع واحد لكل kickoff
+icon: route
+mode: "wide"
+---
+
+# تكامل Uncoil
+
+[Uncoil](https://www.uncoil.dev) أداة تتبّع لوكلاء الذكاء الاصطناعي. تسجّل كل kickoff في CrewAI كتتبّع واحد، يضم استدعاءات النموذج والأدوات بداخله، ومدخلاتها ومخرجاتها، وعدد الرموز والتكلفة. ويُظهر التشغيل الفاشل الخطوة التي سبّبت الخطأ.
+
+## البدء
+
+### الخطوة 1: ثبّت حزمة SDK
+
+```bash
+uv add uncoil-sdk crewai
+```
+
+### الخطوة 2: اضبط مفتاح API
+
+أنشئ مشروعًا على [uncoil.dev](https://www.uncoil.dev)، وانسخ مفتاح API الخاص به، واضبطه بجانب مفتاح مزوّد النموذج:
+
+```bash
+export UNCOIL_API_KEY=uncoil_sk_live_...
+export OPENAI_API_KEY=sk-...
+```
+
+### الخطوة 3: تتبّع الـ crew
+
+استدعِ `uncoil.init()` مرة واحدة عند بدء التشغيل. فهو يسجّل كل استدعاء يمر عبر مكتبتَي Python `openai` و`anthropic`، اللتين يستخدمهما مزوّدا OpenAI وAnthropic الأصليان في CrewAI. غلّف `crew.kickoff()` بـ `uncoil.trace_agent` ليصبح كل kickoff تتبّعًا واحدًا وتظهر استدعاءات النموذج بداخله.
+
+```python
+import uncoil
+from crewai import Agent, Crew, Task
+
+uncoil.init()
+
+researcher = Agent(
+    role="Researcher",
+    goal="Answer geography questions",
+    backstory="You know the capital of every country.",
+    llm="openai/gpt-4o-mini",
+)
+task = Task(
+    description="What is the capital of France?",
+    expected_output="One sentence.",
+    agent=researcher,
+)
+crew = Crew(agents=[researcher], tasks=[task])
+
+
+@uncoil.trace_agent(name="research-crew")
+def run():
+    return crew.kickoff()
+
+
+print(run())
+uncoil.flush()
+```
+
+يرسل `uncoil.flush()` الخطوات المخزّنة مؤقتًا قبل أن ينتهي سكربت قصير. التطبيق الذي يعمل باستمرار لا يحتاج إليه.
+
+### الخطوة 4: سجّل استدعاءات الأدوات
+
+لرؤية وسائط الأداة ونتيجتها كخطوة مستقلة، افتح `uncoil.span` داخل الأداة:
+
+```python
+from crewai.tools import tool
+
+
+@tool("lookup_capital")
+def lookup_capital(country: str) -> str:
+    """Return the capital of a country."""
+    with uncoil.span("lookup_capital", type="tool", input=country) as step:
+        result = {"France": "Paris"}.get(country, "unknown")
+        step.set_output(result)
+        return result
+```
+
+## ما الذي تراه
+
+افتح المشروع في Uncoil واختر التشغيل `research-crew`. يعرض كل استدعاء للنموذج اسم النموذج، والموجّه الذي بناه CrewAI، والرد، وعدد الرموز والتكلفة. وتعرض خطوات الأدوات مدخلاتها ومخرجاتها. إذا رفعت خطوة خطأً، فتُعلَّم هي والتشغيل كفاشلين.
+
+لإبقاء الموجّهات والردود خارج Uncoil، اضبط `UNCOIL_CAPTURE_CONTENT=false`. تستمر أوقات التنفيذ وأسماء النماذج وعدد الرموز في الإرسال.
+
+## الموارد
+
+- [إعداد Uncoil لـ CrewAI](https://www.uncoil.dev/integrations/crewai)
+- [مرجع Python SDK](https://www.uncoil.dev/docs/python)
