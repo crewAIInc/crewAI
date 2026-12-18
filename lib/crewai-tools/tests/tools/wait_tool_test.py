@@ -200,3 +200,17 @@ def test_exported_from_package():
 
     assert ExportedWaitTool is WaitTool
     assert ToolsExportedWaitTool is WaitTool
+
+
+@pytest.mark.parametrize("cap", [float("inf"), float("-inf"), float("nan")])
+def test_non_finite_max_seconds_is_rejected(cap):
+    # An infinite cap defeats the per-call bound entirely: a request for
+    # inf seconds would sleep forever instead of clamping.
+    with pytest.raises(ValidationError):
+        WaitTool(max_seconds=cap)
+
+
+def test_assigning_infinite_max_seconds_is_rejected(tool):
+    with pytest.raises(ValidationError):
+        tool.max_seconds = float("inf")
+    assert tool.max_seconds == 300
