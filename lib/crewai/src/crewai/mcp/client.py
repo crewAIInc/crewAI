@@ -56,6 +56,7 @@ MCP_CONNECTION_TIMEOUT = 30  # Increased for slow servers
 MCP_TOOL_EXECUTION_TIMEOUT = 30
 MCP_DISCOVERY_TIMEOUT = 30  # Increased for slow servers
 MCP_MAX_RETRIES = 3
+_MAX_TOOL_LIST_PAGES = 100
 
 _T = TypeVar("_T")
 
@@ -438,11 +439,37 @@ class MCPClient:
         return tools
 
     async def _list_tools_impl(self) -> list[dict[str, Any]]:
-        """Internal implementation of list_tools."""
-        tools_result = await asyncio.wait_for(
-            self.session.list_tools(),
-            timeout=self.discovery_timeout,
-        )
+        """Internal implementation of list_tools.
+
+        Follows ``nextCursor`` across pages until the server omits it. Raises
+        ``RuntimeError`` if the server repeats a cursor or exceeds
+        ``_MAX_TOOL_LIST_PAGES`` pages, so a misbehaving server cannot loop forever.
+        """
+        from mcp.types import PaginatedRequestParams
+
+        tools: list[Any] = []
+        cursor: str | None = None
+        seen_cursors: set[str] = set()
+        for _ in range(_MAX_TOOL_LIST_PAGES):
+            params = PaginatedRequestParams(cursor=cursor) if cursor else None
+            tools_result = await asyncio.wait_for(
+                self.session.list_tools(params=params),
+                timeout=self.discovery_timeout,
+            )
+            tools.extend(tools_result.tools)
+            cursor = tools_result.nextCursor
+            if not cursor:
+                break
+            if cursor in seen_cursors:
+                raise RuntimeError(
+                    f"MCP server repeated tools/list cursor {cursor!r}; stopping discovery"
+                )
+            seen_cursors.add(cursor)
+        else:
+            raise RuntimeError(
+                f"MCP server returned more than {_MAX_TOOL_LIST_PAGES} tools/list pages; "
+                "stopping discovery"
+            )
 
         return [
             {
@@ -451,7 +478,7 @@ class MCPClient:
                 "description": getattr(tool, "description", ""),
                 "inputSchema": getattr(tool, "inputSchema", {}),
             }
-            for tool in tools_result.tools
+            for tool in tools
         ]
 
     async def call_tool(
