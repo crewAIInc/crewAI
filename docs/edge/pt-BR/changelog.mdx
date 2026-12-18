@@ -4,6 +4,49 @@ description: "Atualizações de produto, melhorias e correções do CrewAI"
 icon: "clock"
 mode: "wide"
 ---
+<Update label="18 dez 2026">
+  ## v1.15.53
+
+  [Ver release no GitHub](https://github.com/crewAIInc/crewAI/releases/tag/1.15.53)
+
+  ## O que Mudou
+
+  ### Recursos
+  - Adicionar suporte opcional a `openpyxl` para CrewAI.
+  - Adicionar suporte opcional a `pdfplumber` para CrewAI.
+  - Mover `instructor` para o extra `litellm` do CrewAI.
+  - Retomar pontos de verificação conversacionais como conversas.
+
+  ### Correções de Bugs
+  - Corrigir o carregamento do CrewAI-core no executor de projetos.
+  - Corrigir a oferta de ferramentas de início para o planejador e eventos de etapa de escopo.
+  - Limpar mensagens de avaliação de saída e ajustar a dica de duração do link do relatório.
+  - Rejeitar valores não finitos na saída JSON do fluxo.
+  - Substituir artefatos pickle por JSON no treinamento.
+  - Aceitar Shorts e URLs ao vivo em `YoutubeVideoLoader`.
+  - Preservar a causa da exceção em erros de SDK no Gemini.
+  - Usar verificação explícita de vazio de lote de embeddings no manuseio de memória.
+  - Rejeitar `max_files` negativos em `DirectoryLoader`.
+  - Remover BOM UTF-8 em `TextFileLoader`.
+  - Preservar valores assinados e decimais na recuperação de listas markdown para Bedrock.
+  - Validar host do YouTube em `YoutubeChannelLoader`.
+  - Excluir conteúdo oculto em `WebPageLoader`.
+  - Preservar causas de exceção em `OpenAICompletion` e `AnthropicCompletion`.
+  - Garantir o manuseio adequado de UnicodeDecodeError nas funções de ID de projeto.
+  - Tratar arquivos de token e cache não UTF-8 como não legíveis.
+  - Enviar sequências de parada em solicitações de Chat Completions.
+
+  ### Documentação
+  - Esclarecer conexões por chamada para MCPs.
+  - Corrigir páginas de conceitos para corresponder ao código.
+  - Descrever discrepâncias de comportamento atuais na documentação de ferramentas e SDK.
+
+  ## Contribuidores
+
+  @3nity-g, @Jyotiraditya21-bug, @Kelvin-Waititu, @Kiko0301, @MaiAditya, @RionHwang0, @Vidit-Ostwal, @abhishekacharya200, @alexmarchenko-crewai, @askhanatgithub, @corner123, @dhruvmakhija2006-tech, @hemv-857, @jimmyallinai, @jjhong011001, @joaomdmoura, @kapilrc, @lorenzejay, @lyx516, @rahulpurohit789, @sallyw02, @suhasagg, @surlymochan, @wangentong50-cmyk
+
+</Update>
+
 <Update label="12 dez 2026">
   ## v1.15.52
 
