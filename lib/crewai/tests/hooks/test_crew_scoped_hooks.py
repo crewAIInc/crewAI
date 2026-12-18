@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import Mock
 
-from crewai import Agent, Crew
+from crewai import Agent, Crew, Task
 from crewai.hooks import (
     LLMCallHookContext,
     ToolCallHookContext,
@@ -13,6 +13,7 @@ from crewai.hooks import (
     get_before_llm_call_hooks,
     get_before_tool_call_hooks,
 )
+from crewai.llms.base_llm import BaseLLM
 from crewai.project import CrewBase, agent, crew
 import pytest
 
@@ -304,6 +305,80 @@ class TestCrewScopedHooks:
         crew_hook(context2)
 
         assert len(execution_log) == 1
+
+
+class _ScriptedLLM(BaseLLM):
+    def __init__(self):
+        super().__init__(model="scripted")
+
+    def supports_function_calling(self):
+        return False
+
+    def call(self, messages, tools=None, **kwargs):
+        return "Thought: done\nFinal Answer: ok"
+
+    async def acall(self, messages, **kwargs):
+        return self.call(messages, **kwargs)
+
+
+class TestCrewScopedHookScope:
+    """A crew-scoped hook only runs for the crews its instance builds."""
+
+    @staticmethod
+    def _crew_class(log):
+        llm = _ScriptedLLM()
+
+        @CrewBase
+        class WriterCrew:
+            @before_llm_call
+            def audit(self, context):
+                log.append(context.crew.name)
+
+            @agent
+            def writer(self):
+                return Agent(role="Writer", goal="Write", backstory="Expert", llm=llm)
+
+            @crew
+            def crew(self):
+                writer = self.writer()
+                return Crew(
+                    name="writers",
+                    agents=[writer],
+                    tasks=[Task(description="Write", expected_output="Text", agent=writer)],
+                )
+
+        return WriterCrew, llm
+
+    def test_hook_runs_once_per_call_when_class_is_instantiated_per_run(self):
+        log = []
+        WriterCrew, _ = self._crew_class(log)
+
+        for _ in range(3):
+            log.clear()
+            WriterCrew().crew().kickoff()
+            assert log == ["writers"]
+
+    def test_hook_does_not_run_for_another_crew(self):
+        log = []
+        WriterCrew, llm = self._crew_class(log)
+        WriterCrew().crew()
+
+        other = Agent(role="Other", goal="Help", backstory="Expert", llm=llm)
+        Crew(
+            name="other",
+            agents=[other],
+            tasks=[Task(description="Help", expected_output="Text", agent=other)],
+        ).kickoff()
+
+        assert log == []
+
+    def test_hook_runs_for_copies_made_by_kickoff_for_each(self):
+        log = []
+        WriterCrew, _ = self._crew_class(log)
+
+        WriterCrew().crew().kickoff_for_each(inputs=[{}, {}])
+
+        assert log == ["writers", "writers"]
 
 
 class TestCrewOnDecoratedMethods:

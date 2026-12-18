@@ -431,6 +431,26 @@ def _filter_methods(
     }
 
 
+def _scope_hook_to_instance(
+    hook: Callable[[Any], Any], instance: CrewInstance
+) -> Callable[[Any], Any]:
+    """Skip a crew-scoped hook when the call belongs to another crew.
+
+    Hooks are registered globally, so without this a hook declared on one
+    @CrewBase instance also runs for every other crew, including later
+    instances of the same class.
+    """
+    from crewai.crew import Crew
+
+    def scoped(context: Any) -> Any:
+        crew = getattr(context, "crew", None)
+        if isinstance(crew, Crew) and crew._hook_owner is not instance:
+            return None
+        return hook(context)
+
+    return scoped
+
+
 def _register_crew_hooks(instance: CrewInstance, cls: type) -> None:
     """Detect and register crew-scoped hook methods.
 
@@ -475,7 +495,9 @@ def _register_crew_hooks(instance: CrewInstance, cls: type) -> None:
     instance._hooks_being_registered = True
 
     for hook_method in hook_methods.values():
-        bound_hook = hook_method.__get__(instance, cls)
+        bound_hook = _scope_hook_to_instance(
+            hook_method.__get__(instance, cls), instance
+        )
 
         has_tool_filter = hasattr(hook_method, "_filter_tools")
         has_agent_filter = hasattr(hook_method, "_filter_agents")
@@ -604,7 +626,9 @@ def _register_crew_hooks(instance: CrewInstance, cls: type) -> None:
 
         for on_method in on_methods.values():
             point = on_method._interception_point
-            bound_hook = on_method.__get__(instance, cls)
+            bound_hook = _scope_hook_to_instance(
+                on_method.__get__(instance, cls), instance
+            )
             tools_filter = getattr(on_method, "_filter_tools", None)
             agents_filter = getattr(on_method, "_filter_agents", None)
             hook = (
