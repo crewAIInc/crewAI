@@ -522,6 +522,8 @@ def eval_crew(
         # carrying `[link=…]` would print a trustworthy label over a hostile
         # target. The style belongs to the span, not to the string.
         console.print(Text("Follow it at ").append(url, style="cyan underline"))
+        if client.api_key is None:
+            console.print(Text(how_long_the_link_lasts(url)))
         if open_report:
             _open(url)
 
@@ -981,6 +983,45 @@ NOT_THIS_ACCOUNTS_RUN = (
     "A run that already belongs to another account stays with it: log in as a "
     "member of its organization to evaluate it."
 )
+# Under the report link of a run evaluated signed out: how long the link lasts,
+# and how to keep the run. A report AMP graded (under AMP_REPORT_PATH) opens
+# for 24 hours after it is first opened; one crew-optimize graded (signed-out
+# grades until `:evals_amp_grader` is on for everyone) for one 5-minute sitting.
+AMP_REPORT_PATH = "/crewai_plus/evals/reports/"
+KEEP_YOUR_RUNS = (
+    "To keep your runs, log in with `crewai login`: signed in, `crewai eval` "
+    "gives you a fresh link."
+)
+AMP_REPORT_LINK_LASTS = (
+    f"This link works for 24 hours after it is first opened. {KEEP_YOUR_RUNS}"
+)
+REPORT_LINK_LASTS = (
+    f"This link works for 5 minutes after it is first opened. {KEEP_YOUR_RUNS}"
+)
+
+
+def how_long_the_link_lasts(url: str) -> str:
+    """The line under a signed-out evaluation's report link: how long URL opens,
+    by which service graded it, and how to keep the run."""
+    if urlparse(url).path.startswith(AMP_REPORT_PATH):
+        return AMP_REPORT_LINK_LASTS
+    return REPORT_LINK_LASTS
+
+
+def _names_crewai_login(text: str) -> bool:
+    """Does AMP's sentence already say how to log in? Then it is said once."""
+    return "`crewai login`" in text
+
+
+def _wants_an_account(stopped: EvaluationStoppedError) -> bool:
+    """A refusal of a request sent without a login that a login can get past:
+    AMP's `account_required`, or any other 401 that is not about a credential
+    (there was none). crew-optimize, which grades signed-out runs until
+    `:evals_amp_grader` is on for everyone, passes AMP's account_required
+    sentence on as a 401 of its own (`TraceFetchError`)."""
+    if stopped.error == "account_required":
+        return True
+    return stopped.reason == "amp_401" and stopped.error != "bad_credentials"
 
 
 def log_in_again(*, saying: str | None = LOGGING_IN_AGAIN) -> None:
@@ -1028,10 +1069,12 @@ def _offer_a_login_at_the_terminal(refusal: EvaluationStoppedError) -> None:
     (`account_required`): at a terminal, AMP's sentence, then the question —
     Enter means yes — and `crewai login`. Returns once logged in; raises the
     stop otherwise. With nobody to answer (no terminal, a coding agent), the
-    refusal stops the command with the two commands that would get past it."""
+    refusal stops the command with how to get past it, said once: AMP's own
+    sentence when it names `crewai login`, otherwise the two commands."""
     if not _at_a_terminal():
+        said = str(refusal)
         raise EvaluationStoppedError(
-            f"{refusal}\n{LOG_IN_THEN_EVALUATE}",
+            said if _names_crewai_login(said) else f"{said}\n{LOG_IN_THEN_EVALUATE}",
             reason=refusal.reason,
             error=refusal.error,
         ) from refusal
@@ -1059,7 +1102,7 @@ def _start_logging_in_once(
     fix, so a second refusal stops as `login_still_required`.
 
     When the request went without a login and AMP wants an account for the run
-    (`account_required`), OFFER_LOGIN offers the first one — returning once
+    (`_wants_an_account`), OFFER_LOGIN offers the first one — returning once
     logged in, raising otherwise — and the start is tried once more with it:
     a logged-in read claims an unclaimed run for the login's organization. Only
     toward an AMP the login would be sent to; anywhere else the retry would be
@@ -1072,7 +1115,7 @@ def _start_logging_in_once(
         origin = _origin(client.base_url)
         signed_out = (
             client.api_key is None
-            and stopped.error == "account_required"
+            and _wants_an_account(stopped)
             and origin in trusted
             and _encrypted(origin)
         )
@@ -2736,9 +2779,15 @@ def _refusal_message(
     ):
         return message
     if response.status_code in (401, 403):
-        if error == "account_required" and message:
+        # AMP's sentence alone when it already says how to log in (its
+        # account_required one does, and crew-optimize passes that on under a
+        # code of its own): the instruction once, and one full stop.
+        if message and (error == "account_required" or _names_crewai_login(message)):
             return message
-        return f"{message or 'AMP refused the credential'}. Log in with `crewai login` and try again."
+        said = message or "AMP refused the credential"
+        if not said.endswith((".", "!", "?")):
+            said = f"{said}."
+        return f"{said} Log in with `crewai login` and try again."
     if response.status_code == 404:
         return message or f"AMP answered 404 for {subject}."
     if response.status_code == 429:

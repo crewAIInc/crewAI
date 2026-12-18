@@ -66,6 +66,11 @@ import sys
 source_dir = os.environ.get("CREWAI_RUNNER_SOURCE_DIR")
 if source_dir:
     sys.path.insert(0, source_dir)
+    # Source crewai imports names only its own crewai-core defines, so the
+    # project's installed crewai-core must not shadow the checkout's.
+    core_source_dir = Path(source_dir).parents[1] / "crewai-core" / "src"
+    if core_source_dir.is_dir():
+        sys.path.insert(0, str(core_source_dir))
 
 # This interpreter never imports cli.py, so pin the machine's proxy and CA for
 # AMP requests here, before the selected runner loads the project's .env. A
@@ -1173,10 +1178,10 @@ def run_crew(
     else named with the line to add; the run starts either way.
 
     Args:
-        trained_agents_file: Optional path to a trained-agents pickle produced
+        trained_agents_file: Optional path to trained-agents JSON data produced
             by ``crewai train -f``. When set, exported as
             ``CREWAI_TRAINED_AGENTS_FILE`` so agents load suggestions from this
-            file instead of the default ``trained_agents_data.pkl``.
+            file instead of the default ``trained_agents_data.json``.
         definition: Optional path to a declarative Flow definition.
         inputs: Optional JSON object of runtime inputs for an agent, declarative
             flow or declarative (JSON) crew. Agent projects require ``messages``.
@@ -1383,7 +1388,7 @@ def _execute_uv_script(
     Args:
         script_name: The project script to run.
         entity_type: The user-facing entity being run.
-        trained_agents_file: Optional trained-agents pickle path forwarded to
+        trained_agents_file: Optional trained-agents JSON path forwarded to
             the subprocess via the ``CREWAI_TRAINED_AGENTS_FILE`` env var.
 
     Raises:

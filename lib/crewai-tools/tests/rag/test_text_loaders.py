@@ -57,6 +57,18 @@ class TestTextFileLoader:
         finally:
             cleanup_temp_file(path)
 
+    def test_utf8_bom_file(self):
+        with tempfile.NamedTemporaryFile(
+            mode="wb", suffix=".txt", delete=False
+        ) as f:
+            f.write(b"\xef\xbb\xbfhello world")
+            path = f.name
+        try:
+            result = TextFileLoader().load(SourceContent(path))
+            assert result.content == "hello world"
+        finally:
+            cleanup_temp_file(path)
+
     def test_large_file(self):
         content = "\n".join(f"Line {i}" for i in range(100))
         path = write_temp_file(content)

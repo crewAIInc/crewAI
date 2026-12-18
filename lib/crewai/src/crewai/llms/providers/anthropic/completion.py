@@ -1166,7 +1166,7 @@ class AnthropicCompletion(BaseLLM):
             if is_context_length_exceeded(e):
                 logging.error(f"Context window exceeded: {e}")
                 raise LLMContextLengthExceededError(str(e)) from e
-            raise e from e
+            raise
 
         usage = self._extract_anthropic_token_usage(response)
         self._track_token_usage_internal(usage)
@@ -1724,7 +1724,7 @@ class AnthropicCompletion(BaseLLM):
             if is_context_length_exceeded(e):
                 logging.error(f"Context window exceeded: {e}")
                 raise LLMContextLengthExceededError(str(e)) from e
-            raise e from e
+            raise
 
         usage = self._extract_anthropic_token_usage(response)
         self._track_token_usage_internal(usage)
