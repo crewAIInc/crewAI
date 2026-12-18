@@ -116,11 +116,27 @@ class FileProcessor:
 
         Returns:
             The processed file (possibly transformed) or a sequence of files
-            if the file was chunked.
+            if the file was chunked. A transformed or chunked file keeps the
+            original's ``native`` choice.
 
         Raises:
             FileProcessingError: If file.mode is STRICT and processing fails.
         """
+        processed = self._process(file)
+        if file.native is not None:
+            produced = (
+                processed
+                if isinstance(processed, Sequence)
+                and not isinstance(processed, (str, bytes))
+                else [processed]
+            )
+            for item in produced:
+                if item is not file:
+                    item.native = file.native
+        return processed
+
+    def _process(self, file: FileInput) -> FileInput | Sequence[FileInput]:
+        """Process a single file; see :meth:`process`."""
         if self.constraints is None:
             return file
 

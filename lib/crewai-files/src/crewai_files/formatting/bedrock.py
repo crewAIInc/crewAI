@@ -49,6 +49,23 @@ class BedrockFormatter:
         """
         self.s3_bucket_owner = s3_bucket_owner
 
+    @staticmethod
+    def supports_content_type(content_type: str) -> bool:
+        """Return whether ``format_block`` can build a block for a MIME type.
+
+        Args:
+            content_type: MIME type of the file.
+
+        Returns:
+            True for images, the video formats Converse takes and the document
+            formats ``format_block`` builds (PDF, Word, Excel and text).
+        """
+        return (
+            content_type.startswith("image/")
+            or content_type in _VIDEO_FORMATS
+            or content_type in _DOCUMENT_FORMATS
+        )
+
     def format_block(
         self,
         file: FileInput,
