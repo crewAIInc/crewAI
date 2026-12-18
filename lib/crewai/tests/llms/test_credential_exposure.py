@@ -82,3 +82,60 @@ def test_crew_and_agent_llm_fields_keep_working_key() -> None:
     assert crew.manager_llm.api_key == SECRET
     assert crew.planning_llm.api_key == SECRET
     assert crew.chat_llm.api_key == SECRET
+
+
+def _write_checkpoint(tmp_path):  # type: ignore[no-untyped-def]
+    from pathlib import Path
+
+    from crewai.state.runtime import RuntimeState
+
+    _, _, crew = _crew_with_keyed_llms()
+    return Path(RuntimeState(root=[crew]).checkpoint(str(tmp_path)))
+
+
+def test_checkpoint_does_not_store_api_key(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    assert SECRET not in _write_checkpoint(tmp_path).read_text()
+
+
+def test_checkpoint_restore_reads_key_from_environment(
+    tmp_path, monkeypatch: pytest.MonkeyPatch  # type: ignore[no-untyped-def]
+) -> None:
+    from crewai import Crew
+    from crewai.state.checkpoint_config import CheckpointConfig
+
+    saved = _write_checkpoint(tmp_path)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-from-environment")
+
+    restored = Crew.from_checkpoint(CheckpointConfig(restore_from=str(saved)))
+
+    assert restored.agents[0].llm.api_key == "sk-from-environment"
+
+
+def test_legacy_checkpoint_with_stored_key_still_loads(
+    tmp_path, monkeypatch: pytest.MonkeyPatch  # type: ignore[no-untyped-def]
+) -> None:
+    import json
+    from typing import Any
+
+    from crewai import Crew
+    from crewai.state.checkpoint_config import CheckpointConfig
+
+    def inject(node: Any) -> None:
+        if isinstance(node, dict):
+            if node.get("model") == "gpt-4o-mini":
+                node["api_key"] = SECRET
+            for value in node.values():
+                inject(value)
+        elif isinstance(node, list):
+            for value in node:
+                inject(value)
+
+    saved = _write_checkpoint(tmp_path)
+    document = json.loads(saved.read_text())
+    inject(document)
+    saved.write_text(json.dumps(document))
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    restored = Crew.from_checkpoint(CheckpointConfig(restore_from=str(saved)))
+
+    assert restored.agents[0].llm.api_key == SECRET
