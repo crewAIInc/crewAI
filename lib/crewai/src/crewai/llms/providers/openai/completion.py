@@ -2692,6 +2692,96 @@ class OpenAICompletion(BaseLLM):
 
         return content
 
+    def _emit_unexecuted_streamed_tool_calls(
+        self,
+        tool_calls: dict[int, dict[str, Any]],
+        usage_data: dict[str, Any] | None,
+        params: dict[str, Any],
+        from_task: Any | None = None,
+        from_agent: Any | None = None,
+        finish_reason: str | None = None,
+        response_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Format streamed tool calls and emit the completion event."""
+        tool_calls_list = [
+            {
+                "id": call_data["id"],
+                "type": "function",
+                "function": {
+                    "name": call_data["name"],
+                    "arguments": call_data["arguments"],
+                },
+                "index": call_data["index"],
+            }
+            for call_data in tool_calls.values()
+        ]
+        self._emit_call_completed_event(
+            response=tool_calls_list,
+            call_type=LLMCallType.TOOL_CALL,
+            from_task=from_task,
+            from_agent=from_agent,
+            messages=params["messages"],
+            usage=usage_data,
+            finish_reason=finish_reason,
+            response_id=response_id,
+        )
+        return tool_calls_list
+
+    @staticmethod
+    def _parse_streamed_tool_calls(
+        tool_calls: dict[int, dict[str, Any]],
+        available_functions: dict[str, Any],
+    ) -> list[tuple[str, dict[str, Any]]]:
+        """Parse accumulated streamed tool calls that match available functions."""
+        parsed: list[tuple[str, dict[str, Any]]] = []
+        for call_data in tool_calls.values():
+            function_name = call_data["name"]
+            arguments = call_data["arguments"]
+
+            if not function_name or not arguments:
+                continue
+
+            if function_name not in available_functions:
+                logging.warning(
+                    f"Function '{function_name}' not found in available functions"
+                )
+                continue
+
+            try:
+                function_args = json.loads(arguments)
+            except json.JSONDecodeError as e:
+                logging.error(f"Failed to parse streamed tool arguments: {e}")
+                continue
+
+            parsed.append((function_name, function_args))
+        return parsed
+
+    def _finalize_streaming_text_response(
+        self,
+        full_response: str,
+        usage_data: dict[str, Any] | None,
+        params: dict[str, Any],
+        from_task: Any | None = None,
+        from_agent: Any | None = None,
+        finish_reason: str | None = None,
+        response_id: str | None = None,
+    ) -> str:
+        """Apply stop words and emit the completion event for streamed text."""
+        full_response = self._apply_stop_words(full_response)
+
+        self._emit_call_completed_event(
+            response=full_response,
+            call_type=LLMCallType.LLM_CALL,
+            from_task=from_task,
+            from_agent=from_agent,
+            messages=params["messages"],
+            usage=usage_data,
+            finish_reason=finish_reason,
+            response_id=response_id,
+        )
+
+        return full_response
+
     def _finalize_streaming_response(
         self,
         full_response: str,
@@ -2727,50 +2817,20 @@ class OpenAICompletion(BaseLLM):
             self._track_token_usage_internal(usage_data)
 
         if tool_calls and not available_functions:
-            tool_calls_list = [
-                {
-                    "id": call_data["id"],
-                    "type": "function",
-                    "function": {
-                        "name": call_data["name"],
-                        "arguments": call_data["arguments"],
-                    },
-                    "index": call_data["index"],
-                }
-                for call_data in tool_calls.values()
-            ]
-            self._emit_call_completed_event(
-                response=tool_calls_list,
-                call_type=LLMCallType.TOOL_CALL,
+            return self._emit_unexecuted_streamed_tool_calls(
+                tool_calls=tool_calls,
+                usage_data=usage_data,
+                params=params,
                 from_task=from_task,
                 from_agent=from_agent,
-                messages=params["messages"],
-                usage=usage_data,
                 finish_reason=finish_reason,
                 response_id=response_id,
             )
-            return tool_calls_list
 
         if tool_calls and available_functions:
-            for call_data in tool_calls.values():
-                function_name = call_data["name"]
-                arguments = call_data["arguments"]
-
-                if not function_name or not arguments:
-                    continue
-
-                if function_name not in available_functions:
-                    logging.warning(
-                        f"Function '{function_name}' not found in available functions"
-                    )
-                    continue
-
-                try:
-                    function_args = json.loads(arguments)
-                except json.JSONDecodeError as e:
-                    logging.error(f"Failed to parse streamed tool arguments: {e}")
-                    continue
-
+            for function_name, function_args in self._parse_streamed_tool_calls(
+                tool_calls, available_functions
+            ):
                 result = self._handle_tool_execution(
                     function_name=function_name,
                     function_args=function_args,
@@ -2782,20 +2842,67 @@ class OpenAICompletion(BaseLLM):
                 if result is not None:
                     return result
 
-        full_response = self._apply_stop_words(full_response)
-
-        self._emit_call_completed_event(
-            response=full_response,
-            call_type=LLMCallType.LLM_CALL,
+        return self._finalize_streaming_text_response(
+            full_response=full_response,
+            usage_data=usage_data,
+            params=params,
             from_task=from_task,
             from_agent=from_agent,
-            messages=params["messages"],
-            usage=usage_data,
             finish_reason=finish_reason,
             response_id=response_id,
         )
 
-        return full_response
+    async def _afinalize_streaming_response(
+        self,
+        full_response: str,
+        tool_calls: dict[int, dict[str, Any]],
+        usage_data: dict[str, Any] | None,
+        params: dict[str, Any],
+        available_functions: dict[str, Any] | None = None,
+        from_task: Any | None = None,
+        from_agent: Any | None = None,
+        finish_reason: str | None = None,
+        response_id: str | None = None,
+    ) -> str | list[dict[str, Any]]:
+        """Async counterpart of ``_finalize_streaming_response``."""
+        if usage_data:
+            self._track_token_usage_internal(usage_data)
+
+        if tool_calls and not available_functions:
+            return self._emit_unexecuted_streamed_tool_calls(
+                tool_calls=tool_calls,
+                usage_data=usage_data,
+                params=params,
+                from_task=from_task,
+                from_agent=from_agent,
+                finish_reason=finish_reason,
+                response_id=response_id,
+            )
+
+        if tool_calls and available_functions:
+            for function_name, function_args in self._parse_streamed_tool_calls(
+                tool_calls, available_functions
+            ):
+                result = await self._ahandle_tool_execution(
+                    function_name=function_name,
+                    function_args=function_args,
+                    available_functions=available_functions,
+                    from_task=from_task,
+                    from_agent=from_agent,
+                )
+
+                if result is not None:
+                    return result
+
+        return self._finalize_streaming_text_response(
+            full_response=full_response,
+            usage_data=usage_data,
+            params=params,
+            from_task=from_task,
+            from_agent=from_agent,
+            finish_reason=finish_reason,
+            response_id=response_id,
+        )
 
     def _handle_streaming_completion(
         self,
@@ -3051,7 +3158,7 @@ class OpenAICompletion(BaseLLM):
                     logging.error(f"Failed to parse tool arguments: {e}")
                     function_args = {}
 
-                result = self._handle_tool_execution(
+                result = await self._ahandle_tool_execution(
                     function_name=function_name,
                     function_args=function_args,
                     available_functions=available_functions,
@@ -3289,7 +3396,7 @@ class OpenAICompletion(BaseLLM):
                         response_id=response_id_stream,
                     )
 
-        return self._finalize_streaming_response(
+        return await self._afinalize_streaming_response(
             full_response=full_response,
             tool_calls=tool_calls,
             usage_data=usage_data,

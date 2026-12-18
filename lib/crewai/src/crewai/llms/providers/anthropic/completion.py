@@ -1526,6 +1526,39 @@ class AnthropicCompletion(BaseLLM):
 
         return tool_results
 
+    async def _aexecute_tools_and_collect_results(
+        self,
+        tool_uses: list[_AnthropicToolUseBlock],
+        available_functions: dict[str, Any],
+        from_task: Any | None = None,
+        from_agent: Any | None = None,
+    ) -> list[dict[str, Any]]:
+        """Async variant of ``_execute_tools_and_collect_results``."""
+        tool_results = []
+
+        for tool_use in tool_uses:
+            function_name = _tool_use_name(tool_use)
+            function_args = _tool_use_input(tool_use)
+
+            result = await self._ahandle_tool_execution(
+                function_name=function_name,
+                function_args=function_args,
+                available_functions=available_functions,
+                from_task=from_task,
+                from_agent=from_agent,
+            )
+
+            tool_result = {
+                "type": "tool_result",
+                "tool_use_id": _tool_use_id(tool_use),
+                "content": str(result)
+                if result is not None
+                else "Tool execution completed",
+            }
+            tool_results.append(tool_result)
+
+        return tool_results
+
     def _execute_first_tool(
         self,
         tool_uses: list[_AnthropicToolUseBlock],
@@ -1553,6 +1586,26 @@ class AnthropicCompletion(BaseLLM):
         function_args = _tool_use_input(tool_use)
 
         return self._handle_tool_execution(
+            function_name=function_name,
+            function_args=function_args,
+            available_functions=available_functions,
+            from_task=from_task,
+            from_agent=from_agent,
+        )
+
+    async def _aexecute_first_tool(
+        self,
+        tool_uses: list[_AnthropicToolUseBlock],
+        available_functions: dict[str, Any],
+        from_task: Any | None = None,
+        from_agent: Any | None = None,
+    ) -> Any | None:
+        """Async variant of ``_execute_first_tool``."""
+        tool_use = tool_uses[0]
+        function_name = _tool_use_name(tool_use)
+        function_args = _tool_use_input(tool_use)
+
+        return await self._ahandle_tool_execution(
             function_name=function_name,
             function_args=function_args,
             available_functions=available_functions,
@@ -1786,7 +1839,7 @@ class AnthropicCompletion(BaseLLM):
                     )
                     return list(tool_uses)
 
-                result = self._execute_first_tool(
+                result = await self._aexecute_first_tool(
                     tool_uses, available_functions, from_task, from_agent
                 )
                 if result is not None:
@@ -1994,7 +2047,7 @@ class AnthropicCompletion(BaseLLM):
                     )
                     return list(tool_uses)
 
-                result = self._execute_first_tool(
+                result = await self._aexecute_first_tool(
                     tool_uses, available_functions, from_task, from_agent
                 )
                 if result is not None:
@@ -2032,7 +2085,7 @@ class AnthropicCompletion(BaseLLM):
         3. We send tool results back to Claude
         4. Claude processes results and generates final response
         """
-        tool_results = self._execute_tools_and_collect_results(
+        tool_results = await self._aexecute_tools_and_collect_results(
             tool_uses, available_functions, from_task, from_agent
         )
 

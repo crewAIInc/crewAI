@@ -874,6 +874,63 @@ class AzureCompletion(BaseLLM):
             logging.error(error_msg)
             raise ValueError(error_msg) from e
 
+    @staticmethod
+    def _extract_first_tool_call(
+        tool_calls: list[Any],
+    ) -> tuple[str, dict[str, Any]] | None:
+        """Extract the name and parsed JSON arguments of the first function tool call."""
+        tool_call = tool_calls[0]
+        if not isinstance(tool_call, ChatCompletionsToolCall):
+            return None
+        function_name = tool_call.function.name
+        try:
+            function_args = json.loads(tool_call.function.arguments)
+        except json.JSONDecodeError as e:
+            logging.error(f"Failed to parse tool arguments: {e}")
+            function_args = {}
+        return function_name, function_args
+
+    def _finalize_completion_message(
+        self,
+        content: str,
+        params: AzureCompletionParams,
+        from_task: Any | None,
+        from_agent: Any | None,
+        response_model: type[BaseModel] | None,
+        usage: dict[str, Any] | None,
+        finish_reason: str | None,
+        response_id: str | None,
+    ) -> str | Any:
+        """Validate structured output or emit completion events and hooks for text."""
+        if response_model and self.is_openai_model:
+            return self._validate_and_emit_structured_output(
+                content=content,
+                response_model=response_model,
+                params=params,
+                from_task=from_task,
+                from_agent=from_agent,
+                usage=usage,
+                finish_reason=finish_reason,
+                response_id=response_id,
+            )
+
+        content = self._apply_stop_words(content)
+
+        self._emit_call_completed_event(
+            response=content,
+            call_type=LLMCallType.LLM_CALL,
+            from_task=from_task,
+            from_agent=from_agent,
+            messages=params["messages"],
+            usage=usage,
+            finish_reason=finish_reason,
+            response_id=response_id,
+        )
+
+        return self._invoke_after_llm_call_hooks(
+            params["messages"], content, from_agent
+        )
+
     def _process_completion_response(
         self,
         response: ChatCompletions,
@@ -922,16 +979,9 @@ class AzureCompletion(BaseLLM):
             return list(message.tool_calls)
 
         if message.tool_calls and available_functions:
-            tool_call = message.tool_calls[0]  # Handle first tool call
-            if isinstance(tool_call, ChatCompletionsToolCall):
-                function_name = tool_call.function.name
-
-                try:
-                    function_args = json.loads(tool_call.function.arguments)
-                except json.JSONDecodeError as e:
-                    logging.error(f"Failed to parse tool arguments: {e}")
-                    function_args = {}
-
+            extracted = self._extract_first_tool_call(message.tool_calls)
+            if extracted is not None:
+                function_name, function_args = extracted
                 result = self._handle_tool_execution(
                     function_name=function_name,
                     function_args=function_args,
@@ -943,35 +993,75 @@ class AzureCompletion(BaseLLM):
                 if result is not None:
                     return result
 
-        content = message.content or ""
-
-        if response_model and self.is_openai_model:
-            return self._validate_and_emit_structured_output(
-                content=content,
-                response_model=response_model,
-                params=params,
-                from_task=from_task,
-                from_agent=from_agent,
-                usage=usage,
-                finish_reason=finish_reason,
-                response_id=response_id,
-            )
-
-        content = self._apply_stop_words(content)
-
-        self._emit_call_completed_event(
-            response=content,
-            call_type=LLMCallType.LLM_CALL,
+        return self._finalize_completion_message(
+            content=message.content or "",
+            params=params,
             from_task=from_task,
             from_agent=from_agent,
-            messages=params["messages"],
+            response_model=response_model,
             usage=usage,
             finish_reason=finish_reason,
             response_id=response_id,
         )
 
-        return self._invoke_after_llm_call_hooks(
-            params["messages"], content, from_agent
+    async def _aprocess_completion_response(
+        self,
+        response: ChatCompletions,
+        params: AzureCompletionParams,
+        available_functions: dict[str, Any] | None = None,
+        from_task: Any | None = None,
+        from_agent: Any | None = None,
+        response_model: type[BaseModel] | None = None,
+    ) -> str | Any:
+        """Async counterpart of ``_process_completion_response``."""
+        if not response.choices:
+            raise ValueError("No choices returned from Azure API")
+
+        choice = response.choices[0]
+        message = choice.message
+
+        usage = self._extract_azure_token_usage(response)
+        self._track_token_usage_internal(usage)
+
+        finish_reason, response_id = self._extract_finish_reason_and_id(response)
+
+        if message.tool_calls and not available_functions:
+            self._emit_call_completed_event(
+                response=list(message.tool_calls),
+                call_type=LLMCallType.TOOL_CALL,
+                from_task=from_task,
+                from_agent=from_agent,
+                messages=params["messages"],
+                usage=usage,
+                finish_reason=finish_reason,
+                response_id=response_id,
+            )
+            return list(message.tool_calls)
+
+        if message.tool_calls and available_functions:
+            extracted = self._extract_first_tool_call(message.tool_calls)
+            if extracted is not None:
+                function_name, function_args = extracted
+                result = await self._ahandle_tool_execution(
+                    function_name=function_name,
+                    function_args=function_args,
+                    available_functions=available_functions,
+                    from_task=from_task,
+                    from_agent=from_agent,
+                )
+
+                if result is not None:
+                    return result
+
+        return self._finalize_completion_message(
+            content=message.content or "",
+            params=params,
+            from_task=from_task,
+            from_agent=from_agent,
+            response_model=response_model,
+            usage=usage,
+            finish_reason=finish_reason,
+            response_id=response_id,
         )
 
     def _handle_completion(
@@ -1072,6 +1162,84 @@ class AzureCompletion(BaseLLM):
 
         return full_response
 
+    @staticmethod
+    def _parse_streamed_tool_calls(
+        tool_calls: dict[int, dict[str, Any]],
+    ) -> list[tuple[str, dict[str, Any]]]:
+        """Parse accumulated streamed tool calls into ``(name, args)`` pairs."""
+        parsed: list[tuple[str, dict[str, Any]]] = []
+        for call_data in tool_calls.values():
+            function_name = call_data["name"]
+            try:
+                function_args = json.loads(call_data["arguments"])
+            except json.JSONDecodeError as e:
+                logging.error(f"Failed to parse streamed tool arguments: {e}")
+                continue
+            parsed.append((function_name, function_args))
+        return parsed
+
+    def _emit_unexecuted_streamed_tool_calls(
+        self,
+        tool_calls: dict[int, dict[str, Any]],
+        usage_data: dict[str, Any] | None,
+        params: AzureCompletionParams,
+        from_task: Any | None,
+        from_agent: Any | None,
+        finish_reason: str | None,
+        response_id: str | None,
+    ) -> list[dict[str, Any]]:
+        """Format accumulated streamed tool calls and emit completion event."""
+        formatted_tool_calls = [
+            {
+                "id": call_data.get("id") or generate_tool_call_id(),
+                "type": "function",
+                "function": {
+                    "name": call_data["name"],
+                    "arguments": call_data["arguments"],
+                },
+            }
+            for call_data in tool_calls.values()
+        ]
+        self._emit_call_completed_event(
+            response=formatted_tool_calls,
+            call_type=LLMCallType.TOOL_CALL,
+            from_task=from_task,
+            from_agent=from_agent,
+            messages=params["messages"],
+            usage=usage_data,
+            finish_reason=finish_reason,
+            response_id=response_id,
+        )
+        return formatted_tool_calls
+
+    def _finalize_streaming_text(
+        self,
+        full_response: str,
+        usage_data: dict[str, Any] | None,
+        params: AzureCompletionParams,
+        from_task: Any | None,
+        from_agent: Any | None,
+        finish_reason: str | None,
+        response_id: str | None,
+    ) -> str:
+        """Apply stop words, emit completion event, and invoke after-LLM hooks."""
+        full_response = self._apply_stop_words(full_response)
+
+        self._emit_call_completed_event(
+            response=full_response,
+            call_type=LLMCallType.LLM_CALL,
+            from_task=from_task,
+            from_agent=from_agent,
+            messages=params["messages"],
+            usage=usage_data,
+            finish_reason=finish_reason,
+            response_id=response_id,
+        )
+
+        return self._invoke_after_llm_call_hooks(
+            params["messages"], full_response, from_agent
+        )
+
     def _finalize_streaming_response(
         self,
         full_response: str,
@@ -1118,39 +1286,20 @@ class AzureCompletion(BaseLLM):
 
         # Without available_functions, return tool calls in OpenAI-compatible format for the executor
         if tool_calls and not available_functions:
-            formatted_tool_calls = [
-                {
-                    "id": call_data.get("id") or generate_tool_call_id(),
-                    "type": "function",
-                    "function": {
-                        "name": call_data["name"],
-                        "arguments": call_data["arguments"],
-                    },
-                }
-                for call_data in tool_calls.values()
-            ]
-            self._emit_call_completed_event(
-                response=formatted_tool_calls,
-                call_type=LLMCallType.TOOL_CALL,
+            return self._emit_unexecuted_streamed_tool_calls(
+                tool_calls=tool_calls,
+                usage_data=usage_data,
+                params=params,
                 from_task=from_task,
                 from_agent=from_agent,
-                messages=params["messages"],
-                usage=usage_data,
                 finish_reason=finish_reason,
                 response_id=response_id,
             )
-            return formatted_tool_calls
 
         if tool_calls and available_functions:
-            for call_data in tool_calls.values():
-                function_name = call_data["name"]
-
-                try:
-                    function_args = json.loads(call_data["arguments"])
-                except json.JSONDecodeError as e:
-                    logging.error(f"Failed to parse streamed tool arguments: {e}")
-                    continue
-
+            for function_name, function_args in self._parse_streamed_tool_calls(
+                tool_calls
+            ):
                 result = self._handle_tool_execution(
                     function_name=function_name,
                     function_args=function_args,
@@ -1162,21 +1311,79 @@ class AzureCompletion(BaseLLM):
                 if result is not None:
                     return result
 
-        full_response = self._apply_stop_words(full_response)
-
-        self._emit_call_completed_event(
-            response=full_response,
-            call_type=LLMCallType.LLM_CALL,
+        return self._finalize_streaming_text(
+            full_response=full_response,
+            usage_data=usage_data,
+            params=params,
             from_task=from_task,
             from_agent=from_agent,
-            messages=params["messages"],
-            usage=usage_data,
             finish_reason=finish_reason,
             response_id=response_id,
         )
 
-        return self._invoke_after_llm_call_hooks(
-            params["messages"], full_response, from_agent
+    async def _afinalize_streaming_response(
+        self,
+        full_response: str,
+        tool_calls: dict[int, dict[str, Any]],
+        usage_data: dict[str, Any] | None,
+        params: AzureCompletionParams,
+        available_functions: dict[str, Any] | None = None,
+        from_task: Any | None = None,
+        from_agent: Any | None = None,
+        response_model: type[BaseModel] | None = None,
+        finish_reason: str | None = None,
+        response_id: str | None = None,
+    ) -> str | Any:
+        """Async counterpart of ``_finalize_streaming_response``."""
+        if usage_data:
+            self._track_token_usage_internal(usage_data)
+
+        if response_model and self.is_openai_model:
+            return self._validate_and_emit_structured_output(
+                content=full_response,
+                response_model=response_model,
+                params=params,
+                from_task=from_task,
+                from_agent=from_agent,
+                usage=usage_data,
+                finish_reason=finish_reason,
+                response_id=response_id,
+            )
+
+        if tool_calls and not available_functions:
+            return self._emit_unexecuted_streamed_tool_calls(
+                tool_calls=tool_calls,
+                usage_data=usage_data,
+                params=params,
+                from_task=from_task,
+                from_agent=from_agent,
+                finish_reason=finish_reason,
+                response_id=response_id,
+            )
+
+        if tool_calls and available_functions:
+            for function_name, function_args in self._parse_streamed_tool_calls(
+                tool_calls
+            ):
+                result = await self._ahandle_tool_execution(
+                    function_name=function_name,
+                    function_args=function_args,
+                    available_functions=available_functions,
+                    from_task=from_task,
+                    from_agent=from_agent,
+                )
+
+                if result is not None:
+                    return result
+
+        return self._finalize_streaming_text(
+            full_response=full_response,
+            usage_data=usage_data,
+            params=params,
+            from_task=from_task,
+            from_agent=from_agent,
+            finish_reason=finish_reason,
+            response_id=response_id,
         )
 
     def _handle_streaming_completion(
@@ -1247,7 +1454,7 @@ class AzureCompletion(BaseLLM):
             response: ChatCompletions = await self._get_async_client().complete(
                 **params
             )
-            return self._process_completion_response(
+            return await self._aprocess_completion_response(
                 response=response,
                 params=params,
                 available_functions=available_functions,
@@ -1300,7 +1507,7 @@ class AzureCompletion(BaseLLM):
                     from_agent=from_agent,
                 )
 
-        return self._finalize_streaming_response(
+        return await self._afinalize_streaming_response(
             full_response=full_response,
             tool_calls=tool_calls,
             usage_data=usage_data,

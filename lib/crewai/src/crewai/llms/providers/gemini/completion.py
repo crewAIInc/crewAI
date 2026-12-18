@@ -952,6 +952,135 @@ class GeminiCompletion(BaseLLM):
             logging.error(error_msg)
             raise ValueError(error_msg) from e
 
+    @staticmethod
+    def _extract_non_structured_function_calls(
+        parts: list[Any],
+    ) -> list[tuple[str, dict[str, Any]]]:
+        """Extract ``(name, args)`` pairs for non-structured Gemini function calls."""
+        calls: list[tuple[str, dict[str, Any]]] = []
+        for part in parts:
+            if not part.function_call:
+                continue
+            function_name = part.function_call.name
+            if function_name is None or function_name == STRUCTURED_OUTPUT_TOOL_NAME:
+                continue
+            function_args = (
+                dict(part.function_call.args) if part.function_call.args else {}
+            )
+            calls.append((function_name, function_args))
+        return calls
+
+    def _resolve_response_function_calls(
+        self,
+        response: GenerateContentResponse,
+        contents: list[types.Content],
+        available_functions: dict[str, Any] | None,
+        from_task: Any | None,
+        from_agent: Any | None,
+        response_model: type[BaseModel] | None,
+        usage: dict[str, Any] | None,
+        finish_reason: str | None,
+        response_id: str | None,
+    ) -> tuple[bool, Any, list[tuple[str, dict[str, Any]]]]:
+        """Inspect Gemini response parts for structured output or executable tool calls.
+
+        Returns ``(handled, immediate_result, executable_calls)``.
+        """
+        if not (response.candidates and (self.tools or available_functions)):
+            return False, None, []
+
+        candidate = response.candidates[0]
+        if not (candidate.content and candidate.content.parts):
+            return False, None, []
+
+        function_call_parts = [
+            part for part in candidate.content.parts if part.function_call
+        ]
+
+        # structured_output pseudo-tool is used when tools + response_model are both set
+        if response_model and function_call_parts:
+            for part in function_call_parts:
+                if (
+                    part.function_call
+                    and part.function_call.name == STRUCTURED_OUTPUT_TOOL_NAME
+                ):
+                    structured_data = (
+                        dict(part.function_call.args) if part.function_call.args else {}
+                    )
+                    return (
+                        True,
+                        self._handle_structured_output_tool_call(
+                            structured_data=structured_data,
+                            response_model=response_model,
+                            contents=contents,
+                            from_task=from_task,
+                            from_agent=from_agent,
+                            usage=usage,
+                            finish_reason=finish_reason,
+                            response_id=response_id,
+                        ),
+                        [],
+                    )
+
+        non_structured_output_parts = [
+            part
+            for part in function_call_parts
+            if not (
+                part.function_call
+                and part.function_call.name == STRUCTURED_OUTPUT_TOOL_NAME
+            )
+        ]
+
+        # Without available_functions, return calls so the executor handles them
+        # (matches OpenAI/Anthropic behavior).
+        if non_structured_output_parts and not available_functions:
+            self._emit_call_completed_event(
+                response=non_structured_output_parts,
+                call_type=LLMCallType.TOOL_CALL,
+                from_task=from_task,
+                from_agent=from_agent,
+                messages=self._convert_contents_to_dict(contents),
+                usage=usage,
+                finish_reason=finish_reason,
+                response_id=response_id,
+            )
+            return True, non_structured_output_parts, []
+
+        return (
+            False,
+            None,
+            self._extract_non_structured_function_calls(candidate.content.parts),
+        )
+
+    def _finalize_text_response(
+        self,
+        response: GenerateContentResponse,
+        contents: list[types.Content],
+        from_task: Any | None,
+        from_agent: Any | None,
+        response_model: type[BaseModel] | None,
+        usage: dict[str, Any] | None,
+        finish_reason: str | None,
+        response_id: str | None,
+    ) -> str | BaseModel:
+        """Extract text from a Gemini response and run completion finalization."""
+        content = self._extract_text_from_response(response)
+
+        effective_response_model = None if self.tools else response_model
+        if not response_model:
+            content = self._apply_stop_words(content)
+
+        return self._finalize_completion_response(
+            content=content,
+            contents=contents,
+            response_model=effective_response_model,
+            from_task=from_task,
+            from_agent=from_agent,
+            usage=usage,
+            finish_reason=finish_reason,
+            response_id=response_id,
+        )
+
     def _process_response_with_tools(
         self,
         response: GenerateContentResponse,
@@ -977,96 +1106,86 @@ class GeminiCompletion(BaseLLM):
         """
         finish_reason, response_id = self._extract_finish_reason_and_id(response)
 
-        if response.candidates and (self.tools or available_functions):
-            candidate = response.candidates[0]
-            if candidate.content and candidate.content.parts:
-                function_call_parts = [
-                    part for part in candidate.content.parts if part.function_call
-                ]
-
-                # structured_output pseudo-tool is used when tools + response_model are both set
-                if response_model and function_call_parts:
-                    for part in function_call_parts:
-                        if (
-                            part.function_call
-                            and part.function_call.name == STRUCTURED_OUTPUT_TOOL_NAME
-                        ):
-                            structured_data = (
-                                dict(part.function_call.args)
-                                if part.function_call.args
-                                else {}
-                            )
-                            return self._handle_structured_output_tool_call(
-                                structured_data=structured_data,
-                                response_model=response_model,
-                                contents=contents,
-                                from_task=from_task,
-                                from_agent=from_agent,
-                                usage=usage,
-                                finish_reason=finish_reason,
-                                response_id=response_id,
-                            )
-
-                non_structured_output_parts = [
-                    part
-                    for part in function_call_parts
-                    if not (
-                        part.function_call
-                        and part.function_call.name == STRUCTURED_OUTPUT_TOOL_NAME
-                    )
-                ]
-
-                # Without available_functions, return calls so the executor handles them
-                # (matches OpenAI/Anthropic behavior).
-                if non_structured_output_parts and not available_functions:
-                    self._emit_call_completed_event(
-                        response=non_structured_output_parts,
-                        call_type=LLMCallType.TOOL_CALL,
-                        from_task=from_task,
-                        from_agent=from_agent,
-                        messages=self._convert_contents_to_dict(contents),
-                        usage=usage,
-                        finish_reason=finish_reason,
-                        response_id=response_id,
-                    )
-                    return non_structured_output_parts
-
-                for part in candidate.content.parts:
-                    if part.function_call:
-                        function_name = part.function_call.name
-                        if function_name is None:
-                            continue
-                        if function_name == STRUCTURED_OUTPUT_TOOL_NAME:
-                            continue
-                        function_args = (
-                            dict(part.function_call.args)
-                            if part.function_call.args
-                            else {}
-                        )
-
-                        result = self._handle_tool_execution(
-                            function_name=function_name,
-                            function_args=function_args,
-                            available_functions=available_functions or {},
-                            from_task=from_task,
-                            from_agent=from_agent,
-                        )
-
-                        if result is not None:
-                            return result
-
-        content = self._extract_text_from_response(response)
-
-        effective_response_model = None if self.tools else response_model
-        if not response_model:
-            content = self._apply_stop_words(content)
-
-        return self._finalize_completion_response(
-            content=content,
+        handled, immediate, calls = self._resolve_response_function_calls(
+            response=response,
             contents=contents,
-            response_model=effective_response_model,
+            available_functions=available_functions,
             from_task=from_task,
             from_agent=from_agent,
+            response_model=response_model,
+            usage=usage,
+            finish_reason=finish_reason,
+            response_id=response_id,
+        )
+        if handled:
+            return immediate
+
+        for function_name, function_args in calls:
+            result = self._handle_tool_execution(
+                function_name=function_name,
+                function_args=function_args,
+                available_functions=available_functions or {},
+                from_task=from_task,
+                from_agent=from_agent,
+            )
+            if result is not None:
+                return result
+
+        return self._finalize_text_response(
+            response=response,
+            contents=contents,
+            from_task=from_task,
+            from_agent=from_agent,
+            response_model=response_model,
+            usage=usage,
+            finish_reason=finish_reason,
+            response_id=response_id,
+        )
+
+    async def _aprocess_response_with_tools(
+        self,
+        response: GenerateContentResponse,
+        contents: list[types.Content],
+        available_functions: dict[str, Any] | None = None,
+        from_task: Any | None = None,
+        from_agent: Any | None = None,
+        response_model: type[BaseModel] | None = None,
+        usage: dict[str, Any] | None = None,
+    ) -> str | Any:
+        """Async counterpart of ``_process_response_with_tools``."""
+        finish_reason, response_id = self._extract_finish_reason_and_id(response)
+
+        handled, immediate, calls = self._resolve_response_function_calls(
+            response=response,
+            contents=contents,
+            available_functions=available_functions,
+            from_task=from_task,
+            from_agent=from_agent,
+            response_model=response_model,
+            usage=usage,
+            finish_reason=finish_reason,
+            response_id=response_id,
+        )
+        if handled:
+            return immediate
+
+        for function_name, function_args in calls:
+            result = await self._ahandle_tool_execution(
+                function_name=function_name,
+                function_args=function_args,
+                available_functions=available_functions or {},
+                from_task=from_task,
+                from_agent=from_agent,
+            )
+            if result is not None:
+                return result
+
+        return self._finalize_text_response(
+            response=response,
+            contents=contents,
+            from_task=from_task,
+            from_agent=from_agent,
+            response_model=response_model,
             usage=usage,
             finish_reason=finish_reason,
             response_id=response_id,
@@ -1173,6 +1292,81 @@ class GeminiCompletion(BaseLLM):
             chunk_response_id,
         )
 
+    def _resolve_streaming_function_calls(
+        self,
+        function_calls: dict[int, dict[str, Any]],
+        usage_data: dict[str, int] | None,
+        contents: list[types.Content],
+        available_functions: dict[str, Any] | None,
+        from_task: Any | None,
+        from_agent: Any | None,
+        response_model: type[BaseModel] | None,
+        finish_reason: str | None,
+        response_id: str | None,
+    ) -> tuple[
+        BaseModel | list[dict[str, Any]] | None, list[tuple[str, dict[str, Any]]]
+    ]:
+        """Handle usage, structured output, and unexecuted streamed tool calls.
+
+        Returns ``(immediate_result, executable_calls)``.
+        """
+        if usage_data:
+            self._track_token_usage_internal(usage_data)
+
+        if response_model and function_calls:
+            for call_data in function_calls.values():
+                if call_data.get("name") == STRUCTURED_OUTPUT_TOOL_NAME:
+                    structured_data = call_data.get("args", {})
+                    return (
+                        self._handle_structured_output_tool_call(
+                            structured_data=structured_data,
+                            response_model=response_model,
+                            contents=contents,
+                            from_task=from_task,
+                            from_agent=from_agent,
+                            usage=usage_data,
+                            finish_reason=finish_reason,
+                            response_id=response_id,
+                        ),
+                        [],
+                    )
+
+        non_structured_output_calls = {
+            idx: call_data
+            for idx, call_data in function_calls.items()
+            if call_data.get("name") != STRUCTURED_OUTPUT_TOOL_NAME
+        }
+
+        if non_structured_output_calls and not available_functions:
+            raw_parts = [
+                call_data["raw_part"]
+                for call_data in non_structured_output_calls.values()
+            ]
+            self._emit_call_completed_event(
+                response=raw_parts,
+                call_type=LLMCallType.TOOL_CALL,
+                from_task=from_task,
+                from_agent=from_agent,
+                messages=self._convert_contents_to_dict(contents),
+                usage=usage_data,
+                finish_reason=finish_reason,
+                response_id=response_id,
+            )
+            return raw_parts, []
+
+        executable_calls: list[tuple[str, dict[str, Any]]] = []
+        if non_structured_output_calls and available_functions:
+            for call_data in non_structured_output_calls.values():
+                function_name = call_data["name"]
+                function_args = call_data["args"]
+                if not isinstance(function_name, str):
+                    continue
+                if not isinstance(function_args, dict):
+                    function_args = {}
+                executable_calls.append((function_name, function_args))
+
+        return None, executable_calls
+
     def _finalize_streaming_response(
         self,
         full_response: str,
@@ -1201,58 +1395,22 @@ class GeminiCompletion(BaseLLM):
         Returns:
             Final response content after processing
         """
-        if usage_data:
-            self._track_token_usage_internal(usage_data)
+        immediate, executable_calls = self._resolve_streaming_function_calls(
+            function_calls=function_calls,
+            usage_data=usage_data,
+            contents=contents,
+            available_functions=available_functions,
+            from_task=from_task,
+            from_agent=from_agent,
+            response_model=response_model,
+            finish_reason=finish_reason,
+            response_id=response_id,
+        )
+        if immediate is not None:
+            return immediate
 
-        if response_model and function_calls:
-            for call_data in function_calls.values():
-                if call_data.get("name") == STRUCTURED_OUTPUT_TOOL_NAME:
-                    structured_data = call_data.get("args", {})
-                    return self._handle_structured_output_tool_call(
-                        structured_data=structured_data,
-                        response_model=response_model,
-                        contents=contents,
-                        from_task=from_task,
-                        from_agent=from_agent,
-                        usage=usage_data,
-                        finish_reason=finish_reason,
-                        response_id=response_id,
-                    )
-
-        non_structured_output_calls = {
-            idx: call_data
-            for idx, call_data in function_calls.items()
-            if call_data.get("name") != STRUCTURED_OUTPUT_TOOL_NAME
-        }
-
-        if non_structured_output_calls and not available_functions:
-            raw_parts = [
-                call_data["raw_part"]
-                for call_data in non_structured_output_calls.values()
-            ]
-            self._emit_call_completed_event(
-                response=raw_parts,
-                call_type=LLMCallType.TOOL_CALL,
-                from_task=from_task,
-                from_agent=from_agent,
-                messages=self._convert_contents_to_dict(contents),
-                usage=usage_data,
-                finish_reason=finish_reason,
-                response_id=response_id,
-            )
-            return raw_parts
-
-        if non_structured_output_calls and available_functions:
-            for call_data in non_structured_output_calls.values():
-                function_name = call_data["name"]
-                function_args = call_data["args"]
-
-                if not isinstance(function_name, str):
-                    continue
-
-                if not isinstance(function_args, dict):
-                    function_args = {}
-
+        if executable_calls and available_functions:
+            for function_name, function_args in executable_calls:
                 result = self._handle_tool_execution(
                     function_name=function_name,
                     function_args=function_args,
@@ -1267,6 +1425,60 @@ class GeminiCompletion(BaseLLM):
         # When tools are present, structured output should come via the structured_output
         # pseudo-tool, not via direct text response. If we reach here with tools present,
         # the LLM chose to return plain text instead of calling structured_output.
+        effective_response_model = None if self.tools else response_model
+
+        return self._finalize_completion_response(
+            content=full_response,
+            contents=contents,
+            response_model=effective_response_model,
+            from_task=from_task,
+            from_agent=from_agent,
+            usage=usage_data,
+            finish_reason=finish_reason,
+            response_id=response_id,
+        )
+
+    async def _afinalize_streaming_response(
+        self,
+        full_response: str,
+        function_calls: dict[int, dict[str, Any]],
+        usage_data: dict[str, int] | None,
+        contents: list[types.Content],
+        available_functions: dict[str, Any] | None = None,
+        from_task: Any | None = None,
+        from_agent: Any | None = None,
+        response_model: type[BaseModel] | None = None,
+        finish_reason: str | None = None,
+        response_id: str | None = None,
+    ) -> str | BaseModel | list[dict[str, Any]]:
+        """Async counterpart of ``_finalize_streaming_response``."""
+        immediate, executable_calls = self._resolve_streaming_function_calls(
+            function_calls=function_calls,
+            usage_data=usage_data,
+            contents=contents,
+            available_functions=available_functions,
+            from_task=from_task,
+            from_agent=from_agent,
+            response_model=response_model,
+            finish_reason=finish_reason,
+            response_id=response_id,
+        )
+        if immediate is not None:
+            return immediate
+
+        if executable_calls and available_functions:
+            for function_name, function_args in executable_calls:
+                result = await self._ahandle_tool_execution(
+                    function_name=function_name,
+                    function_args=function_args,
+                    available_functions=available_functions,
+                    from_task=from_task,
+                    from_agent=from_agent,
+                )
+
+                if result is not None:
+                    return result
+
         effective_response_model = None if self.tools else response_model
 
         return self._finalize_completion_response(
@@ -1401,7 +1613,7 @@ class GeminiCompletion(BaseLLM):
 
         self._track_token_usage_internal(usage)
 
-        return self._process_response_with_tools(
+        return await self._aprocess_response_with_tools(
             response=response,
             contents=contents,
             available_functions=available_functions,
@@ -1454,7 +1666,7 @@ class GeminiCompletion(BaseLLM):
             if chunk_response_id:
                 stream_response_id = chunk_response_id
 
-        return self._finalize_streaming_response(
+        return await self._afinalize_streaming_response(
             full_response=full_response,
             function_calls=function_calls,
             usage_data=usage_data,
