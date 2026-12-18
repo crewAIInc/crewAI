@@ -1,6 +1,6 @@
 from unittest.mock import patch
 
-from crewai_tools.tools.files_compressor_tool import FileCompressorTool
+from crewai_tools.tools import FileCompressorTool
 import pytest
 
 
