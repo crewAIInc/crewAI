@@ -40,6 +40,8 @@ tool = DirectorySearchTool(directory='/path/to/directory')
 ## 인수
 
 - `directory`: 검색 디렉토리를 지정하는 문자열 인수입니다. 이 인수는 초기화 시 선택 사항이지만, 처음에 설정되지 않은 경우 검색 시 필수입니다.
+- `similarity_threshold`: 검색할 때마다 전달할 수 있는 float 값입니다. 생략하면 도구의 `similarity_threshold` 필드가 사용됩니다(기본값 `0.6`).
+- `limit`: 검색할 때마다 전달할 수 있는 정수 값입니다. 생략하면 도구의 `limit` 필드가 사용됩니다(기본값 `5`).
 
 ## 커스텀 모델과 임베딩
 
@@ -73,10 +75,12 @@ tool = DirectorySearchTool(
 
 ### 경로 유효성 검사
 
-이 도구에 제공되는 디렉터리 경로는 현재 작업 디렉터리에 대해 검증됩니다. 작업 디렉터리 외부로 확인되는 경로는 `ValueError`로 거부됩니다.
+이 도구에 제공되는 디렉터리 경로는 현재 작업 디렉터리에 대해 검증됩니다. 작업 디렉터리 외부로 확인되는 경로는 `ValueError`로 거부됩니다. 존재하는 디렉터리가 아닌 경로도 `ValueError`로 거부됩니다.
 
 작업 디렉터리 외부의 경로를 허용하려면 (예: 테스트 또는 신뢰할 수 있는 파이프라인), 다음 환경 변수를 설정하세요:
 
 ```shell
 CREWAI_TOOLS_ALLOW_UNSAFE_PATHS=true
 ```
+
+`CREWAI_TOOLS_FORCE_SAFE_PATHS`도 활성화되어 있으면 작업 디렉터리 검사는 계속 적용됩니다.

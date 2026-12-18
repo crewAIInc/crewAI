@@ -79,7 +79,7 @@ def knowledge_expert(self) -> Agent:
 
 - **summarize**: اختياري. ما إذا كان يتم تلخيص المحتوى المسترجع. القيمة الافتراضية `False`.
 - **adapter**: اختياري. محول مخصص لقاعدة المعرفة. إذا لم يُقدَّم، سيُستخدم CrewAIRagAdapter.
-- **config**: اختياري. إعداد نظام RAG الأساسي في CrewAI. يقبل TypedDict من نوع `RagToolConfig` مع مفاتيح اختيارية `embedding_model` (ProviderSpec) و`vectordb` (VectorDbConfig). جميع قيم الإعداد المقدمة برمجياً لها الأولوية على متغيرات البيئة.
+- **config**: اختياري. إعداد نظام RAG الأساسي في CrewAI. يقبل TypedDict من نوع `RagToolConfig` مع مفاتيح اختيارية `embedding_model` (ProviderSpec) و`vectordb` (VectorDbConfig). يحتوي `VectorDbConfig` على مفتاح `provider` (`"chromadb"` أو `"qdrant"`) ومفتاح `config` (`dict[str, Any]`). جميع قيم الإعداد المقدمة برمجياً لها الأولوية على متغيرات البيئة.
 
 ## إضافة المحتوى
 
@@ -315,7 +315,7 @@ rag_tool = RagTool(config=config, summarize=True)
     - `url` (str): عنوان URL لنقطة نهاية API الخاصة بـ Ollama. القيمة الافتراضية: `http://localhost:11434/api/embeddings`
 
     **متغيرات البيئة:**
-    - `OLLAMA_MODEL` أو `EMBEDDINGS_OLLAMA_MODEL`: `model_name`
+    - `EMBEDDINGS_OLLAMA_MODEL_NAME` أو `OLLAMA_MODEL_NAME` أو `OLLAMA_MODEL` أو `model`: `model_name`
     - `OLLAMA_URL` أو `EMBEDDINGS_OLLAMA_URL`: `url`
   </Accordion>
 
@@ -334,7 +334,7 @@ rag_tool = RagTool(config=config, summarize=True)
 
     **خيارات الإعداد:**
     - `model_name` (str): معرّف نموذج Bedrock. القيمة الافتراضية: `amazon.titan-embed-text-v1`. الخيارات: `amazon.titan-embed-text-v1`، `amazon.titan-embed-text-v2:0`، `cohere.embed-english-v3`، `cohere.embed-multilingual-v3`
-    - `session` (Any): كائن جلسة Boto3 لمصادقة AWS
+    - `session` (Any): كائن جلسة Boto3 لمصادقة AWS. إذا لم يُقدَّم، تُنشأ جلسة باستخدام `boto3.Session()`؛ ويُرفع `ImportError` إذا كانت `boto3` غير مثبتة و`ValueError` إذا فشل إنشاء الجلسة
 
     **متغيرات البيئة:**
     - `AWS_ACCESS_KEY_ID`: مفتاح وصول AWS
@@ -452,7 +452,7 @@ rag_tool = RagTool(config=config, summarize=True)
 
     **متغيرات البيئة:**
     - `JINA_API_KEY` أو `EMBEDDINGS_JINA_API_KEY`: `api_key`
-    - `EMBEDDINGS_JINA_MODEL_NAME`: `model_name`
+    - `JINA_MODEL_NAME` أو `EMBEDDINGS_JINA_MODEL_NAME`: `model_name`
   </Accordion>
 
   <Accordion title="HuggingFace">
@@ -563,9 +563,9 @@ rag_tool = RagTool(config=config, summarize=True)
     - `device` (str): الجهاز للتشغيل. القيمة الافتراضية: `cpu`. الخيارات: `cpu`، `cuda`، `mps`، `xpu`
 
     **متغيرات البيئة:**
-    - `EMBEDDINGS_OPENCLIP_MODEL_NAME`: `model_name`
-    - `EMBEDDINGS_OPENCLIP_CHECKPOINT`: `checkpoint`
-    - `EMBEDDINGS_OPENCLIP_DEVICE`: `device`
+    - `OPENCLIP_MODEL_NAME` أو `EMBEDDINGS_OPENCLIP_MODEL_NAME`: `model_name`
+    - `OPENCLIP_CHECKPOINT` أو `EMBEDDINGS_OPENCLIP_CHECKPOINT`: `checkpoint`
+    - `OPENCLIP_DEVICE` أو `EMBEDDINGS_OPENCLIP_DEVICE`: `device`
   </Accordion>
 
   <Accordion title="Text2Vec">
@@ -584,7 +584,7 @@ rag_tool = RagTool(config=config, summarize=True)
     - `model_name` (str): اسم نموذج Text2Vec من HuggingFace. القيمة الافتراضية: `shibing624/text2vec-base-chinese`. الخيارات: `shibing624/text2vec-base-multilingual`، `shibing624/text2vec-base-chinese`
 
     **متغيرات البيئة:**
-    - `EMBEDDINGS_TEXT2VEC_MODEL_NAME`: `model_name`
+    - `TEXT2VEC_MODEL_NAME` أو `EMBEDDINGS_TEXT2VEC_MODEL_NAME`: `model_name`
   </Accordion>
 
   <Accordion title="Roboflow">
@@ -669,8 +669,9 @@ rag_tool = RagTool(config=config, summarize=True)
 
     **خيارات الإعداد:**
     - `embedding_callable` (type[EmbeddingFunction]): فئة دالة تضمين مخصصة
+    - تُقبل مفاتيح إضافية وتُمرَّر إلى المزود المخصص كوسائط مسماة (keyword arguments).
 
-    **ملاحظة:** يجب أن تنفّذ دوال التضمين المخصصة بروتوكول `EmbeddingFunction` المحدد في `crewai.rag.core.base_embeddings_callable`. يجب أن تقبل طريقة `__call__` بيانات الإدخال وتعيد التضمينات كقائمة من مصفوفات numpy (أو تنسيق متوافق سيتم تطبيعه). يتم تطبيع التضمينات المُعادة والتحقق منها تلقائياً.
+    **ملاحظة:** يجب أن تنفّذ دوال التضمين المخصصة بروتوكول `EmbeddingFunction` المحدد في `crewai.rag.core.base_embeddings_callable`. يجب أن تقبل طريقة `__call__` بيانات الإدخال وتعيد التضمينات كقائمة من مصفوفات numpy (أو تنسيق متوافق سيتم تطبيعه). عندما ترث فئتك من `EmbeddingFunction`، يتم تطبيع التضمينات المُعادة والتحقق منها تلقائياً، ويُرفع `ValueError` إذا أعادت `__call__` القيمة `None` أو فشلت النتيجة في التطبيع أو التحقق. كما تعرّف `EmbeddingFunction` طريقة `embed_query` التي تستدعي `self.__call__(input=input)` وتعيد النتيجة.
   </Accordion>
 </AccordionGroup>
 

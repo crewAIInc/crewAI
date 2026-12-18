@@ -146,7 +146,7 @@ class MyChatState(ChatState):
 
 `ConversationalInputs` is a `TypedDict` for conventional `kickoff(inputs={...})` keys: `id`, `user_message`, `last_intent`.
 
-`ConversationState` stores `messages` as `ConversationMessage` objects and additionally provides `current_user_message`, `ended`, `events`, and `agent_threads`. Use `conversation_messages` when passing its canonical history to an LLM.
+`ConversationState` stores `messages` as `ConversationMessage` objects and additionally provides `current_user_message`, `ended`, `events`, and `agent_threads`. It also declares `id` (a new UUID string by default), `last_user_message`, `last_intent`, and `session_ready` (default `False`). Use `conversation_messages` when passing its canonical history to an LLM.
 
 ## `Flow` conversational API
 
@@ -196,7 +196,7 @@ Importable from `crewai.flow.conversation` for tests or custom orchestration. Th
 | `normalize_kickoff_inputs(inputs, user_message=..., session_id=...)` | Merge conversational kwargs into `inputs` |
 | `get_conversation_messages(flow)` | Read messages from state or internal buffer |
 | `append_message(flow, role, content, **extra)` | Same as instance method |
-| `prepare_conversational_turn(flow, user_message=..., intents=..., intent_llm=..., config=...)` | Lower-level turn hydration for custom wrappers |
+| `prepare_conversational_turn(flow, user_message=..., intents=..., intent_llm=..., config=...)` | Lower-level turn hydration for custom wrappers. When `user_message` is omitted, reads it from flow state; returns without doing anything if the message is missing or blank. `intents` and `intent_llm` fall back to `config.default_intents` and `config.intent_llm`. Raises `ValueError` if intents are resolved but no `intent_llm` is. |
 | `receive_user_message(flow, text, ...)` | Same as instance method |
 | `set_state_field(flow, name, value)` | Set a field on dict or Pydantic state |
 | `get_conversational_config(flow)` | Read class `conversational_config` |
@@ -312,7 +312,7 @@ Class decorator that attaches per-class chat defaults.
 | `default_intents` | `None` | Outcome labels for legacy pre-classification. |
 | `visible_agent_outputs` | `None` | `"all"`, or a list of agent names whose `append_agent_result()` calls should be promoted to public assistant messages. |
 | `defer_trace_finalization` | `True` | Existing session-wide lifecycle, unchanged when `trace_scope` is omitted. |
-| `trace_scope` | `None` | Opt into `"turn"` for automatic per-turn tracing or choose `"session"`; an explicit scope overrides the legacy flag. |
+| `trace_scope` | `None` | Opt into `"turn"` for automatic per-turn tracing or choose `"session"`; an explicit scope overrides the legacy flag. Any other value raises `ValueError`. |
 | `external_editable_state` | `()` | State fields a caller of a chat turn may set with `state=`. See [Letting callers set state](#letting-callers-set-state). |
 
 <Warning>
@@ -320,7 +320,7 @@ Class decorator that attaches per-class chat defaults.
   `answer_from_history` route are deprecated and will be removed in a future
   release. They duplicate `converse`, add an eligibility LLM call, and are
   bypassed when the normal auto-router returns a route. Existing configurations
-  continue to work and emit `DeprecationWarning`.
+  continue to work and emit `DeprecationWarning` when you construct `ConversationConfig` with `answer_from_history_prompt` or `answer_from_history_llm` set.
 </Warning>
 
 With no custom routes, turns fall through to `converse`. With custom routes and a conversation/router LLM, the framework synthesizes a default `RouterConfig`; provide one explicitly only to customize its prompt, route list, descriptions, or fallback behavior. Setting `default_intents` uses the legacy pre-classification path instead.
@@ -714,7 +714,7 @@ This API is experimental and may change. Import it explicitly from `crewai.exper
 
 `JobRecord`, `JobState`, `JobUpdate`, `JobWorkState`, `JobWorkFlow`, and `JobRunner` provide an opt-in, in-memory job contract. Existing conversational Flows keep their behavior. A job has its own identity, originating turn, revision, execution attempt, status, current stage, completed stages, and error. Applications add typed inputs and outputs; no separate artifact class is required.
 
-Declare writable result fields in `output_fields`. Worker updates cannot change input, ownership, or lifecycle fields through an output payload. The complete candidate record is validated before a commit; malformed, foreign, stale, duplicate, and post-terminal updates leave accepted state unchanged.
+Declare writable result fields in `output_fields`. Each name must also be a field declared on your `JobRecord` subclass; `JobRecord`'s own fields are never accepted as outputs in a `stage_completed` update. `JobRecord` rejects unknown extra fields. Worker updates cannot change input, ownership, or lifecycle fields through an output payload. The complete candidate record is validated before a commit; malformed, foreign, stale, duplicate, and post-terminal updates leave accepted state unchanged.
 
 ```python
 import asyncio
@@ -772,15 +772,15 @@ async def run_job():
 
 ```
 
-Construct `JobRunner(state, make_work, on_update=publish_snapshot)` on a running asyncio loop. `make_work(job, inputs, publish)` returns a non-streaming `JobWorkFlow` with its own typed state, copied job/inputs, and `publish=publish`. `on_update` is an async callback receiving JSON-compatible snapshots (`session_id`, `seq`, `jobs`); adapt them to your existing transport. `format_error` can redact provider details, and `on_worker_event` observes worker start/settlement.
+Construct `JobRunner(state, make_work, on_update=publish_snapshot)` on a running asyncio loop. `make_work(job, inputs, publish)` returns a non-streaming `JobWorkFlow` with its own typed state, copied job/inputs, and `publish=publish`. If `make_work` raises, returns anything else, or returns a worker whose job identity differs from the admitted job, the job is committed as failed. `on_update` is an async callback receiving JSON-compatible snapshots (`session_id`, `seq`, `jobs`); adapt them to your existing transport. `format_error` (default `str`) builds the error text of a failed update and can redact provider details, and `on_worker_event` is called with `"started"` and `"settled"` and the job around each worker's kickoff.
 
-Hold `runner.state_lock` for **every** foreground turn, job admission, and parent-state mutation. Register with `add_job(state, job)` and then call `runner.submit(job, inputs)`. Run synchronous turns in a worker thread while holding that lock; never run two turns concurrently on one Flow. Worker `publish_update()` also runs off the runner's event loop and waits for an accepted commit before the next stage. A `stage_started` update requires the previous stage to be committed; `stage_completed` retains typed outputs before successful completion. A later failure preserves earlier outputs.
+Hold `runner.state_lock` for **every** foreground turn, job admission, and parent-state mutation. Register with `add_job(state, job)` and then call `runner.submit(job, inputs)`, which schedules admission on the runner's loop and raises `RuntimeError` if the runner is closed. Run synchronous turns in a worker thread while holding that lock; never run two turns concurrently on one Flow. Worker `publish_update()` also runs off the runner's event loop and waits for an accepted commit before the next stage. A `stage_started` update requires the previous stage to be committed; `stage_completed` retains typed outputs before successful completion. A later failure preserves earlier outputs.
 
 Project relevant job status and outputs through `build_router_context()` and `build_agent_context()`. Snapshots are not automatically public chat messages or spoken replies. Domain interpretation and admission capacity remain application policy.
 
 At session teardown, call `runner.request_close()` on its owning loop before draining foreground execution, then `await runner.aclose()`. This closes admission/publication, signals each worker, releases waiting publishers, and settles owned tasks. Work methods must call `check_open()` at stage boundaries. An in-flight provider operation is not aborted. Subscriber failure closes the runner rather than stranding publishers. Stopping speech alone should not close the runner.
 
-The initial lifecycle is `queued → running → completed/failed`. Pause/resume, replacement, automatic reply delivery, and distributed recovery are not supplied. Records can be serialized with existing state facilities, but restoring them does not recreate live workers or guarantee exactly-once external effects.
+The initial lifecycle is `queued → running → completed/failed`. A `failed` update sets status `failed` on any job that is not already `completed` or `failed`, including a `queued` job, and stores the update's error or `Job failed.` when it has none. Pause/resume, replacement, automatic reply delivery, and distributed recovery are not supplied. Records can be serialized with existing state facilities, but restoring them does not recreate live workers or guarantee exactly-once external effects.
 
 ## Experimental turn and public reply identities
 
@@ -886,7 +886,7 @@ async def try_delivery():
 
 Serialize enqueue, claim, preparation, coverage changes, and output handoff with the same `JobRunner.state_lock` used by foreground turns and job commits. `ReplyQueue` also protects its own controls with a lock so two claims cannot acquire the floor. `prepare()` reads copied **current accepted artifacts**, rather than cached text captured at enqueue, and emits the shared `started`/`text`/`completed` public reply events with origin and job identity. It does not execute an LLM, append history, or schedule TTS. The application chooses intentional public text, history insertion, delivery tasks and transport.
 
-`set_foreground(True)` holds the gate through foreground generation and draining, including pending user requests; release it when that work has settled. `observe_client(ClientActivity(...))` accepts only the owning session and increasing client sequence, with strict boolean `recording`, `playback`, and `muted` observations. Identified playback must belong to the Flow; a stale stop for a different reply cannot clear newer playback. Null `delivery_id` accommodates a local cached acknowledgment. Recording, playback, mute, a running turn, session closure or an already active delivery blocks `claim()`. If recording/mute or a new user request arrives during an announcement, the adapter must interrupt and stop that active delivery, then update activity and wake scheduling.
+`set_foreground(True)` holds the gate through foreground generation and draining, including pending user requests; release it when that work has settled. `observe_client(ClientActivity(...))` accepts only the owning session and increasing client sequence, with strict boolean `recording`, `playback`, and `muted` observations. Identified playback must belong to the Flow; a stale stop for a different reply cannot clear newer playback. `observe_client()` returns `False` when it rejects an update, including when the floor is closed or a supplied `delivery_id` has no matching reply. Null `delivery_id` accommodates a local cached acknowledgment. Recording, playback, mute, a running turn, session closure or an already active delivery blocks `claim()`. If recording/mute or a new user request arrives during an announcement, the adapter must interrupt and stop that active delivery, then update activity and wake scheduling.
 
 `claim()` atomically changes one eligible delivery from `pending` to `scheduled`. Before preparation and **each** handoff, recheck relevance with `accepts_output(delivery_id)` and claim text events with `turns.accept_event(event)`. Identity/version changes, missing jobs, non-successful work, ended sessions, already-covered updates and application `is_relevant(job)` policy invalidate announcements. The callback must be side-effect free; use it for application cancellation/supersession beyond the existing job contract. Wake the delivery task when activity or relevance changes. Relevance skips never remove retained artifacts.
 

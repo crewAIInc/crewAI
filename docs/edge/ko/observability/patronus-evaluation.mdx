@@ -173,13 +173,18 @@ result = crew.kickoff()
 
 ### PatronusEvalTool
 
-`PatronusEvalTool`은(는) 초기화 시에 어떠한 매개변수도 필요로 하지 않습니다. Patronus API에서 사용 가능한 평가자와 기준을 자동으로 가져옵니다.
+`PatronusEvalTool`은(는) 초기화 시에 어떠한 매개변수도 필요로 하지 않습니다. Patronus API에서 사용 가능한 평가자와 기준을 자동으로 가져옵니다. 이 도구를 생성하면 Patronus API 호출이 두 번 발생하며, `PATRONUS_API_KEY`가 설정되지 않은 경우 `KeyError`가 발생합니다. 또한 에이전트가 평가자와 기준을 선택한다는 경고도 출력됩니다.
+
+초기화 시 다음과 같은 선택적 파라미터를 받습니다:
+
+- **evaluate_url**: 선택 사항. Patronus evaluate 엔드포인트입니다. 기본값은 `https://api.patronus.ai/v1/evaluate`입니다.
 
 ### PatronusPredefinedCriteriaEvalTool
 
 `PatronusPredefinedCriteriaEvalTool`은(는) 초기화 시 다음과 같은 파라미터를 받습니다:
 
 - **evaluators**: 필수. 사용할 evaluator와 criteria가 포함된 딕셔너리의 리스트입니다. 예시: `[{"evaluator": "judge", "criteria": "contains-code"}]`.
+- **evaluate_url**: 선택 사항. 평가 요청을 보낼 URL입니다. 기본값은 `https://api.patronus.ai/v1/evaluate`입니다.
 
 ### PatronusLocalEvaluatorTool
 
@@ -198,6 +203,8 @@ Patronus 평가 도구를 사용할 때, 모델 입력, 출력 및 컨텍스트�
 - **evaluated_model_input**: 에이전트의 작업 설명(간단한 텍스트).
 - **evaluated_model_output**: 에이전트의 작업 결과.
 - **evaluated_model_retrieved_context**: 에이전트의 컨텍스트.
+
+`PatronusEvalTool`은 호출 시 **evaluators** 리스트도 필요로 합니다. Patronus evaluate API가 200이 아닌 상태 코드를 반환하면, 도구는 상태 코드와 응답 텍스트를 포함한 `Exception`을 발생시킵니다.
 
 `PatronusLocalEvaluatorTool`의 경우에도 동일한 매개변수가 필요하지만, 평가자와 정답은 초기화 시에 지정합니다.
 

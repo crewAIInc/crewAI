@@ -173,13 +173,18 @@ result = crew.kickoff()
 
 ### PatronusEvalTool
 
-O `PatronusEvalTool` não exige parâmetros durante a inicialização. Ele busca automaticamente os avaliadores e critérios disponíveis a partir da API da Patronus.
+O `PatronusEvalTool` não exige parâmetros durante a inicialização. Ele busca automaticamente os avaliadores e critérios disponíveis a partir da API da Patronus. A criação da ferramenta faz duas chamadas à API da Patronus e gera um `KeyError` se `PATRONUS_API_KEY` não estiver definida. Ela também emite um aviso de que o agente seleciona o avaliador e os critérios.
+
+Ele aceita o seguinte parâmetro opcional durante a inicialização:
+
+- **evaluate_url**: Opcional. O endpoint de avaliação da Patronus. O padrão é `https://api.patronus.ai/v1/evaluate`.
 
 ### PatronusPredefinedCriteriaEvalTool
 
 O `PatronusPredefinedCriteriaEvalTool` aceita os seguintes parâmetros durante a inicialização:
 
 - **evaluators**: Obrigatório. Uma lista de dicionários contendo o avaliador e os critérios a serem utilizados. Por exemplo: `[{"evaluator": "judge", "criteria": "contains-code"}]`.
+- **evaluate_url**: Opcional. A URL para a qual a requisição de avaliação é enviada. O padrão é `https://api.patronus.ai/v1/evaluate`.
 
 ### PatronusLocalEvaluatorTool
 
@@ -198,6 +203,8 @@ Para o `PatronusEvalTool` e o `PatronusPredefinedCriteriaEvalTool`, os seguintes
 - **evaluated_model_input**: A descrição da tarefa do agente, em texto simples.
 - **evaluated_model_output**: A saída da tarefa pelo agente.
 - **evaluated_model_retrieved_context**: O contexto do agente.
+
+O `PatronusEvalTool` também exige uma lista **evaluators** ao ser chamado. Se a API de avaliação da Patronus retornar um status diferente de 200, a ferramenta gera uma `Exception` que inclui o código de status e o texto da resposta.
 
 Para o `PatronusLocalEvaluatorTool`, os mesmos parâmetros são necessários, mas o avaliador e a resposta padrão são especificados durante a inicialização.
 

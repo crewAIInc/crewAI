@@ -63,8 +63,9 @@ O `WeaviateVectorSearchTool` aceita os seguintes parâmetros:
 - **weaviate_cluster_url**: Obrigatório. A URL do cluster Weaviate.
 - **weaviate_api_key**: Obrigatório. A chave de API para o cluster Weaviate.
 - **limit**: Opcional. O número de resultados a serem retornados. O padrão é `3`.
-- **vectorizer**: Opcional. O vetorizador a ser utilizado. Se não for informado, será utilizado o `text2vec_openai` com o modelo `nomic-embed-text`.
-- **generative_model**: Opcional. O modelo generativo a ser utilizado. Se não for informado, será utilizado o `gpt-4o` da OpenAI.
+- **vectorizer**: Opcional. O vetorizador a ser utilizado. Se não for informado, será utilizado o `text2vec_openai` com o modelo `nomic-embed-text`. É utilizado somente quando a ferramenta cria a coleção.
+- **generative_model**: Opcional. O modelo generativo a ser utilizado. Se não for informado, será utilizado o `gpt-4o` da OpenAI. É utilizado somente quando a ferramenta cria a coleção.
+- **headers**: Opcional. Um dicionário de cabeçalhos enviados ao se conectar ao Weaviate. Se informado, a ferramenta ignora a verificação da variável de ambiente `OPENAI_API_KEY`.
 
 ## Configuração Avançada
 

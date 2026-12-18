@@ -64,7 +64,7 @@ print(result)
 - `catalog` (optional): Override default catalog
 - `db_schema` (optional): Override default schema
 - `warehouse_id` (optional): Override default SQL warehouse
-- `row_limit` (optional): Maximum rows to return (default: 1000)
+- `row_limit` (optional): Maximum rows to return (default: 1000). The tool appends a `LIMIT` clause only when the query text does not already contain the substring `limit` (case-insensitive), so a query with that substring anywhere, such as in a column name, gets no appended limit.
 
 ## Defaults on initialization
 
@@ -77,3 +77,4 @@ print(result)
 - Authentication errors: verify `DATABRICKS_HOST` begins with `https://` and token is valid.
 - Permissions: ensure your SQL warehouse and schema are accessible by your token.
 - Limits: long‑running queries should be avoided in agent loops; add filters/limits.
+- Query failures: when a query fails or is canceled, the tool returns a message string (for example `Query execution failed: ...` or `Query was canceled`) instead of raising an exception.

@@ -41,11 +41,13 @@ tool = MDXSearchTool(mdx='path/to/your/document.mdx')
 
 ## Parâmetros
 
-- mdx: **Opcional**. Especifica o caminho do arquivo MDX para pesquisa. Pode ser informado durante a inicialização.
+- mdx: **Opcional**. Especifica o caminho do arquivo MDX para pesquisa. Pode ser informado durante a inicialização. Se você o omitir na inicialização, deverá informá-lo quando a ferramenta for chamada. URLs `http`, `https` e `file` são validadas, e uma URL insegura gera um `ValueError` (`Blocked unsafe URL`).
+- similarity_threshold: **Opcional**. Informado no momento da chamada para substituir o `similarity_threshold` da ferramenta nessa pesquisa.
+- limit: **Opcional**. Informado no momento da chamada para substituir o `limit` da ferramenta nessa pesquisa.
 
 ## Personalização do Modelo e Embeddings
 
-A ferramenta utiliza, por padrão, o OpenAI para embeddings e sumarização. Para personalizar, utilize um dicionário de configuração conforme exemplo abaixo:
+A ferramenta utiliza, por padrão, o OpenAI para embeddings. A sumarização vem desativada por padrão (`summarize=False`). Para personalizar, utilize um dicionário de configuração conforme exemplo abaixo:
 
 ```python Code
 from chromadb.config import Settings

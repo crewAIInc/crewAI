@@ -63,8 +63,9 @@ def search_agent(self) -> Agent:
 - **weaviate_cluster_url**: 필수. Weaviate 클러스터의 URL입니다.
 - **weaviate_api_key**: 필수. Weaviate 클러스터의 API 키입니다.
 - **limit**: 선택 사항. 반환할 결과 수입니다. 기본값은 `3`입니다.
-- **vectorizer**: 선택 사항. 사용할 벡터라이저입니다. 제공되지 않으면 `nomic-embed-text` 모델의 `text2vec_openai`를 사용합니다.
-- **generative_model**: 선택 사항. 사용할 생성 모델입니다. 제공되지 않으면 OpenAI의 `gpt-4o`를 사용합니다.
+- **vectorizer**: 선택 사항. 사용할 벡터라이저입니다. 제공되지 않으면 `nomic-embed-text` 모델의 `text2vec_openai`를 사용합니다. 도구가 컬렉션을 생성할 때만 사용됩니다.
+- **generative_model**: 선택 사항. 사용할 생성 모델입니다. 제공되지 않으면 OpenAI의 `gpt-4o`를 사용합니다. 도구가 컬렉션을 생성할 때만 사용됩니다.
+- **headers**: 선택 사항. Weaviate에 연결할 때 전송되는 헤더의 딕셔너리입니다. 제공되면 도구는 `OPENAI_API_KEY` 환경 변수 확인을 건너뜁니다.
 
 ## 고급 구성
 

@@ -42,7 +42,7 @@ uv add crewai-tools --extra mongodb
 - `text_key` (str, default: `text`): Opcional. O nome do campo do documento onde o texto bruto é armazenado.
 - `embedding_key` (str, default: `embedding`): Opcional. O nome do campo do documento onde o embedding vetorial é armazenado.
 - `dimensions` (int, default: `1536`): Opcional. O número de dimensões do modelo de embedding (deve corresponder ao seu modelo).
-- `query_config` (MongoDBVectorSearchConfig): Opcional. Um objeto `MongoDBVectorSearchConfig` para configurações avançadas de consulta, como `limit` e `oversampling_factor`.
+- `query_config` (MongoDBVectorSearchConfig): Opcional. Um objeto `MongoDBVectorSearchConfig` para configurações avançadas de consulta, como `limit` (int, default: `4`) e `oversampling_factor` (int, default: `10`). Também aceita `pre_filter` (adicionado como filtro do `$vectorSearch` quando definido), `post_filter_pipeline` (etapas adicionadas após a busca) e `include_embeddings` (default: `False`, que remove o campo de embedding dos resultados). Se a busca gerar um erro, por exemplo quando `limit` é `None`, a ferramenta registra o erro em log e retorna uma string vazia.
 
 ## MongoDBVectorSearchTool Methods
 

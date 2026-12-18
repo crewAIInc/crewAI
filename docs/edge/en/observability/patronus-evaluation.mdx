@@ -173,13 +173,18 @@ result = crew.kickoff()
 
 ### PatronusEvalTool
 
-The `PatronusEvalTool` does not require any parameters during initialization. It automatically fetches available evaluators and criteria from the Patronus API.
+The `PatronusEvalTool` does not require any parameters during initialization. It automatically fetches available evaluators and criteria from the Patronus API. Creating the tool makes two Patronus API calls and raises a `KeyError` if `PATRONUS_API_KEY` is not set. It also emits a warning that the agent selects the evaluator and criteria.
+
+It accepts the following optional parameter during initialization:
+
+- **evaluate_url**: Optional. The Patronus evaluate endpoint. Default is `https://api.patronus.ai/v1/evaluate`.
 
 ### PatronusPredefinedCriteriaEvalTool
 
 The `PatronusPredefinedCriteriaEvalTool` accepts the following parameters during initialization:
 
 - **evaluators**: Required. A list of dictionaries containing the evaluator and criteria to use. For example: `[{"evaluator": "judge", "criteria": "contains-code"}]`.
+- **evaluate_url**: Optional. The URL the evaluation request is sent to. Default is `https://api.patronus.ai/v1/evaluate`.
 
 ### PatronusLocalEvaluatorTool
 
@@ -198,6 +203,8 @@ For the `PatronusEvalTool` and `PatronusPredefinedCriteriaEvalTool`, the followi
 - **evaluated_model_input**: The agent's task description in simple text.
 - **evaluated_model_output**: The agent's output of the task.
 - **evaluated_model_retrieved_context**: The agent's context.
+
+The `PatronusEvalTool` also requires an **evaluators** list when you call it. If the Patronus evaluate API returns a status other than 200, the tool raises an `Exception` that includes the status code and response text.
 
 For the `PatronusLocalEvaluatorTool`, the same parameters are required, but the evaluator and gold answer are specified during initialization.
 
