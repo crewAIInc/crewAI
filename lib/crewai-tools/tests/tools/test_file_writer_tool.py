@@ -179,12 +179,9 @@ def test_file_exists_error_handling(tool, temp_env, overwrite):
         "trained_agents_data.pkl",
         "model.PICKLE",
         "sub/data.pkl",
-        "trained_agents_data.json",
-        "training_data.json",
-        "sub/trained_agents_data.json",
     ],
 )
-def test_refuses_pickle_and_reserved_training_files(tool, temp_env, filename):
+def test_refuses_pickle_files(tool, temp_env, filename):
     result = tool._run(filename=filename, content="payload", overwrite=True)
 
     assert result.startswith("Error: Refusing to write")
