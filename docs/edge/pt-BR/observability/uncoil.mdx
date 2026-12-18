@@ -1,0 +1,90 @@
+---
+title: Uncoil
+description: Rastreie execuções do CrewAI no Uncoil, com cada chamada de modelo, chamada de ferramenta, contagem de tokens e custo em um único trace por kickoff
+icon: route
+mode: "wide"
+---
+
+# Integração Uncoil
+
+O [Uncoil](https://www.uncoil.dev) é uma ferramenta de rastreamento para agentes de IA. Ele registra cada kickoff do CrewAI como um trace, com as chamadas de modelo e de ferramentas dentro dele, suas entradas e saídas, contagens de tokens e custo. Uma execução com falha mostra o passo que gerou o erro.
+
+## Primeiros passos
+
+### Passo 1: Instale o SDK
+
+```bash
+uv add uncoil-sdk crewai
+```
+
+### Passo 2: Defina sua chave de API
+
+Crie um projeto em [uncoil.dev](https://www.uncoil.dev), copie a chave de API e defina-a junto com a chave do seu provedor de modelos:
+
+```bash
+export UNCOIL_API_KEY=uncoil_sk_live_...
+export OPENAI_API_KEY=sk-...
+```
+
+### Passo 3: Rastreie o crew
+
+Chame `uncoil.init()` uma vez na inicialização. Ele registra cada chamada feita pelas bibliotecas Python `openai` e `anthropic`, que os provedores nativos OpenAI e Anthropic do CrewAI usam. Envolva `crew.kickoff()` com `uncoil.trace_agent` para que cada kickoff vire um trace e as chamadas de modelo fiquem aninhadas nele.
+
+```python
+import uncoil
+from crewai import Agent, Crew, Task
+
+uncoil.init()
+
+researcher = Agent(
+    role="Researcher",
+    goal="Answer geography questions",
+    backstory="You know the capital of every country.",
+    llm="openai/gpt-4o-mini",
+)
+task = Task(
+    description="What is the capital of France?",
+    expected_output="One sentence.",
+    agent=researcher,
+)
+crew = Crew(agents=[researcher], tasks=[task])
+
+
+@uncoil.trace_agent(name="research-crew")
+def run():
+    return crew.kickoff()
+
+
+print(run())
+uncoil.flush()
+```
+
+`uncoil.flush()` envia os passos em buffer antes que um script curto termine. Uma aplicação de longa duração não precisa dele.
+
+### Passo 4: Registre chamadas de ferramentas
+
+Para ver os argumentos e o resultado de uma ferramenta como um passo próprio, abra um `uncoil.span` dentro da ferramenta:
+
+```python
+from crewai.tools import tool
+
+
+@tool("lookup_capital")
+def lookup_capital(country: str) -> str:
+    """Return the capital of a country."""
+    with uncoil.span("lookup_capital", type="tool", input=country) as step:
+        result = {"France": "Paris"}.get(country, "unknown")
+        step.set_output(result)
+        return result
+```
+
+## O que você vê
+
+Abra o projeto no Uncoil e selecione a execução `research-crew`. Cada chamada de modelo mostra o modelo, o prompt que o CrewAI montou, a resposta, as contagens de tokens e o custo. Os passos de ferramenta mostram sua entrada e saída. Se um passo gerar um erro, ele e a execução são marcados como falhos.
+
+Para não enviar prompts e respostas ao Uncoil, defina `UNCOIL_CAPTURE_CONTENT=false`. Tempos, modelos e contagens de tokens continuam sendo enviados.
+
+## Recursos
+
+- [Configuração do Uncoil para CrewAI](https://www.uncoil.dev/integrations/crewai)
+- [Referência do SDK Python](https://www.uncoil.dev/docs/python)
