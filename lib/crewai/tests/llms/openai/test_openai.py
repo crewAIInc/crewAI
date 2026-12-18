@@ -1013,6 +1013,34 @@ def test_openai_responses_api_system_only_messages_not_duplicated():
     assert "instructions" not in params
 
 
+def test_openai_responses_api_single_system_message_not_duplicated():
+    """A single system message (the `crewai chat` shape) appears exactly once."""
+    llm = OpenAICompletion(model="gpt-5", api="responses")
+
+    messages = [{"role": "system", "content": "You are a helpful assistant."}]
+
+    params = llm._prepare_responses_params(messages)
+
+    assert params["input"] == messages
+    assert "instructions" not in params
+
+
+def test_openai_responses_api_system_only_with_configured_instructions():
+    """Configured instructions and system-only input coexist, each exactly once."""
+    llm = OpenAICompletion(
+        model="gpt-5",
+        api="responses",
+        instructions="Base instructions.",
+    )
+
+    messages = [{"role": "system", "content": "Use metric units."}]
+
+    params = llm._prepare_responses_params(messages)
+
+    assert params["input"] == messages
+    assert params["instructions"] == "Base instructions."
+
+
 def test_openai_responses_api_tool_format():
     """Test that tools are converted to Responses API format (internally-tagged)."""
     llm = OpenAICompletion(model="gpt-5", api="responses")
