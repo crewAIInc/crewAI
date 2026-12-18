@@ -2,8 +2,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from crewai_tools.rag.loaders.github_loader import (
-    GithubLoader,
     _MAX_ISSUE_LISTING_ITEMS,
+    GithubLoader,
 )
 from crewai_tools.rag.source_content import SourceContent
 import pytest
@@ -34,7 +34,10 @@ def test_github_loader_preserves_repository_source(content_types: list[str]) -> 
     assert result.doc_id == GithubLoader.generate_doc_id(url, result.content)
 
 
-def test_github_loader_filters_pull_requests_before_limiting_issues() -> None:
+@pytest.mark.parametrize("content_types", [["issue"], ["repo", "issue"]])
+def test_github_loader_filters_pull_requests_before_limiting_issues(
+    content_types: list[str],
+) -> None:
     url = "https://github.com/example/project"
     pull_requests = [
         SimpleNamespace(pull_request={"url": f"https://example.test/pr/{number}"})
@@ -46,13 +49,24 @@ def test_github_loader_filters_pull_requests_before_limiting_issues() -> None:
         )
         for number in range(42, 48)
     ]
-    repository = SimpleNamespace(get_issues=lambda **_: pull_requests + issues)
+    listing = iter(pull_requests + issues)
+    repository = SimpleNamespace(
+        full_name="example/project",
+        description="An offline repository",
+        language="Python",
+        stargazers_count=1,
+        forks_count=0,
+        get_issues=lambda **_: listing,
+    )
     with patch("crewai_tools.rag.loaders.github_loader.Github") as github:
         github.return_value.get_repo.return_value = repository
         result = GithubLoader().load(
-            SourceContent(url), metadata={"content_types": ["issue"]}
+            SourceContent(url), metadata={"content_types": content_types}
         )
 
+    if "repo" in content_types:
+        assert "Repository: example/project" in result.content
+    assert next(listing) is issues[5]  # Stop reading after the fifth issue.
     assert result.content.count("- Issue #") == 5
     assert "- Issue #42: Issue 42" in result.content
     assert "- Issue #46: Issue 46" in result.content
@@ -73,7 +87,7 @@ def test_github_loader_bounds_issue_listing_scan() -> None:
         consumed = 0
 
         def __iter__(self):
-            for item in pull_requests + [hidden_issue]:
+            for item in [*pull_requests, hidden_issue]:
                 self.consumed += 1
                 yield item
 
