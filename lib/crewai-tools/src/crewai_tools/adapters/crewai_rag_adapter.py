@@ -190,6 +190,7 @@ class CrewAIRagAdapter(Adapter):
             ".xml",
             ".docx",
             ".xlsx",
+            ".xlsm",
             ".mdx",
             ".md",
         }

@@ -129,6 +129,7 @@ class DataTypes:
                 ".md": DataType.MDX,
                 ".docx": DataType.DOCX,
                 ".xlsx": DataType.XLSX,
+                ".xlsm": DataType.XLSX,
                 ".json": DataType.JSON,
                 ".jsonl": DataType.JSONL,
                 ".ndjson": DataType.JSONL,

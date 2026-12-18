@@ -4,6 +4,8 @@
 
 This tool is used to perform a RAG (Retrieval-Augmented Generation) search within an XLSX file's content. It allows users to semantically search for queries in the content of a specified XLSX file. This feature is particularly useful for extracting information from large Excel workbooks where traditional search methods might be inefficient. All tools with "Search" in their name, including XLSXSearchTool, are RAG tools designed for searching different sources of data.
 
+Supported formats: `.xlsx` and `.xlsm` (macros are never executed). Legacy `.xls` files are not supported.
+
 ## Installation
 
 Install the crewai_tools package
