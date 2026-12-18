@@ -1,0 +1,92 @@
+---
+title: بحث RAG في XLSX
+description: أداة `XLSXSearchTool` هي أداة RAG (الاسترجاع المعزز بالتوليد) قوية مصممة لعمليات البحث الدلالي داخل محتوى ملف XLSX.
+icon: file-excel
+mode: "wide"
+---
+
+# `XLSXSearchTool`
+
+<Note>
+    **تجريبية**: لا نزال نعمل على تحسين الأدوات، لذا قد يحدث سلوك غير متوقع أو تغييرات في المستقبل.
+</Note>
+
+## الوصف
+
+تُستخدم هذه الأداة لإجراء بحث RAG (الاسترجاع المعزز بالتوليد) داخل محتوى ملف XLSX. تتيح للمستخدمين البحث دلالياً عن استعلامات في محتوى ملف XLSX محدد. هذه الميزة مفيدة بشكل خاص لاستخراج المعلومات من مجموعات بيانات XLSX الكبيرة حيث قد تكون طرق البحث التقليدية غير فعالة. جميع الأدوات التي تحتوي على "Search" في اسمها، بما في ذلك XLSXSearchTool، هي أدوات RAG مصممة للبحث في مصادر بيانات مختلفة.
+
+## التثبيت
+
+قم بتثبيت حزمة crewai_tools
+
+```shell
+pip install 'crewai[tools]'
+```
+
+## مثال
+
+```python Code
+from crewai_tools import XLSXSearchTool
+
+# Initialize the tool with a specific XLSX file.
+# This setup allows the agent to only search the given XLSX file.
+tool = XLSXSearchTool(xlsx='path/to/your/excelfile.xlsx')
+
+# OR
+
+# Initialize the tool without a specific XLSX file.
+# Agent will need to provide the XLSX path at runtime.
+tool = XLSXSearchTool()
+```
+
+## المعاملات
+
+يمكن استخدام المعاملات التالية لتخصيص سلوك `XLSXSearchTool`:
+
+| المعامل       | النوع     | الوصف                                                                                                                         |
+|:---------------|:---------|:-------------------------------------------------------------------------------------------------------------------------------------|
+| **xlsx**        | `string` | _اختياري_. مسار ملف XLSX المراد البحث فيه. هذا معامل إلزامي إذا تمت تهيئة الأداة بدون ملف XLSX محدد؛ وإلا فهو اختياري.                                                                            |
+
+## النموذج والتضمينات المخصصة
+
+بشكل افتراضي، تستخدم الأداة OpenAI لكل من التضمينات والتلخيص. لتخصيص النموذج، يمكنك استخدام قاموس تكوين كما يلي:
+
+```python Code
+from chromadb.config import Settings
+
+tool = XLSXSearchTool(
+    config={
+        "embedding_model": {
+            "provider": "openai",
+            "config": {
+                "model": "text-embedding-3-small",
+                # "api_key": "sk-...",
+            },
+        },
+        "vectordb": {
+            "provider": "chromadb",  # requires crewai[chromadb]; default is "qdrant"
+            "config": {
+                # "settings": Settings(persist_directory="/content/chroma", allow_reset=True, is_persistent=True),
+                # from qdrant_client.models import VectorParams, Distance
+                # "vectors_config": VectorParams(size=384, distance=Distance.COSINE),
+            }
+        },
+    }
+)
+```
+
+## الأمان
+
+### التحقق من صحة المسارات
+
+يتم التحقق من مسارات الملفات المقدمة لهذه الأداة مقابل مجلد العمل الحالي. يتم رفض المسارات التي تحل خارج مجلد العمل وإطلاق `ValueError`.
+
+للسماح بالمسارات خارج مجلد العمل (مثلاً في الاختبارات أو خطوط الأنابيب الموثوقة)، عيّن متغير البيئة التالي:
+
+```shell
+CREWAI_TOOLS_ALLOW_UNSAFE_PATHS=true
+```
+
+### التحقق من صحة الروابط
+
+يتم التحقق من مدخلات الروابط: يتم حظر مخطط `file://` والطلبات التي تستهدف نطاقات IP الخاصة أو المحجوزة لمنع هجمات تزوير الطلبات من جانب الخادم (SSRF).
