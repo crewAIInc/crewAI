@@ -2836,12 +2836,42 @@ class OpenAICompletion(BaseLLM):
                 final_completion = stream.get_final_completion()
                 if final_completion:
                     usage = self._extract_openai_token_usage(final_completion)
-                    self._track_token_usage_internal(usage)
                     parsed_finish_reason, parsed_response_id = (
                         self._extract_chat_finish_reason_and_id(final_completion)
                     )
-                    if final_completion.choices:
-                        parsed_result = final_completion.choices[0].message.parsed
+                    message = (
+                        final_completion.choices[0].message
+                        if final_completion.choices
+                        else None
+                    )
+                    if message is not None and message.tool_calls:
+                        # A tool-call turn has no parsed output: handle the
+                        # calls as the unstructured stream does.
+                        streamed_tool_calls = {
+                            index: {
+                                "id": call.id,
+                                "name": call.function.name,
+                                "arguments": call.function.arguments,
+                                "index": index,
+                            }
+                            for index, call in enumerate(message.tool_calls)
+                            if call.type == "function"
+                        }
+                        if streamed_tool_calls:
+                            return self._finalize_streaming_response(
+                                full_response=message.content or "",
+                                tool_calls=streamed_tool_calls,
+                                usage_data=usage,
+                                params=params,
+                                available_functions=available_functions,
+                                from_task=from_task,
+                                from_agent=from_agent,
+                                finish_reason=parsed_finish_reason,
+                                response_id=parsed_response_id,
+                            )
+                    self._track_token_usage_internal(usage)
+                    if message is not None:
+                        parsed_result = message.parsed
                         if parsed_result:
                             self._emit_call_completed_event(
                                 response=parsed_result.model_dump_json(),
@@ -3182,6 +3212,34 @@ class OpenAICompletion(BaseLLM):
                         from_agent=from_agent,
                         response_id=response_id_stream,
                     )
+
+                for tool_call in delta.tool_calls or ():
+                    tool_index = tool_call.index if tool_call.index is not None else 0
+                    call_data = tool_calls.setdefault(
+                        tool_index,
+                        {"id": None, "name": "", "arguments": "", "index": tool_index},
+                    )
+                    if tool_call.id and not call_data["id"]:
+                        call_data["id"] = tool_call.id
+                    if tool_call.function and tool_call.function.name:
+                        call_data["name"] = tool_call.function.name
+                    if tool_call.function and tool_call.function.arguments:
+                        call_data["arguments"] += tool_call.function.arguments
+
+            if tool_calls:
+                # A tool-call turn has no structured output: handle the calls
+                # as the unstructured stream does.
+                return self._finalize_streaming_response(
+                    full_response=accumulated_content,
+                    tool_calls=tool_calls,
+                    usage_data=usage_data,
+                    params=params,
+                    available_functions=available_functions,
+                    from_task=from_task,
+                    from_agent=from_agent,
+                    finish_reason=parsed_stream_finish_reason,
+                    response_id=parsed_stream_response_id,
+                )
 
             if usage_data:
                 self._track_token_usage_internal(usage_data)
