@@ -569,6 +569,8 @@ class GeminiCompletion(BaseLLM):
             config_params["top_k"] = self.top_k
         if self.max_output_tokens is not None:
             config_params["max_output_tokens"] = self.max_output_tokens
+        elif self.max_tokens is not None:
+            config_params["max_output_tokens"] = self.max_tokens
         if self.seed is not None:
             config_params["seed"] = self.seed
         if self.frequency_penalty is not None:
