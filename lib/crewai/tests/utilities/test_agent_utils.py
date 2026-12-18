@@ -2013,6 +2013,137 @@ class TestModuleAllowlist:
             str(source / "src" / "crewai_tools")
         )
 
+    @staticmethod
+    def _make_crewai_tools_install(root, direct_url_root=None):
+        """Create a minimal crewai-tools distribution under ``root``."""
+        package = root / "crewai_tools"
+        package.mkdir(parents=True)
+        (package / "__init__.py").write_text("")
+        dist_info = root / "crewai_tools-0.1.0.dist-info"
+        dist_info.mkdir()
+        (dist_info / "METADATA").write_text(
+            "Metadata-Version: 2.1\nName: crewai-tools\nVersion: 0.1.0\n"
+        )
+        if direct_url_root is not None:
+            (dist_info / "direct_url.json").write_text(
+                json.dumps(
+                    {
+                        "url": f"file://{direct_url_root}",
+                        "dir_info": {"editable": True},
+                    }
+                )
+            )
+        return package
+
+    def _isolate_crewai_tools_resolution(self, tmp_path, monkeypatch, user_site):
+        """Point site/sysconfig resolution at fakes and clear sys.path."""
+        import sys
+
+        project = tmp_path / "project"
+        project.mkdir(exist_ok=True)
+        monkeypatch.chdir(project)
+        monkeypatch.setattr(sys, "path", [])
+        monkeypatch.delitem(sys.modules, "crewai_tools", raising=False)
+        monkeypatch.setattr("site.getsitepackages", lambda: [])
+        monkeypatch.setattr(
+            "site.getusersitepackages", lambda: str(user_site)
+        )
+        monkeypatch.setattr("sysconfig.get_path", lambda *args, **kwargs: "")
+
+    @pytest.mark.parametrize("enable_user_site", [False, True])
+    def test_user_site_not_on_sys_path_is_not_pinned(
+        self, tmp_path, monkeypatch, enable_user_site
+    ):
+        """A user-site crewai-tools must not be pinned when the user site
+        is not on sys.path, whether user site is disabled (venv,
+        PYTHONNOUSERSITE, python -s) or merely absent from sys.path: the
+        interpreter would not import it, so pinning it would exec a tree
+        outside the environment's isolation boundary."""
+        import importlib
+
+        user_site = tmp_path / "user-site"
+        self._make_crewai_tools_install(user_site)
+        self._isolate_crewai_tools_resolution(tmp_path, monkeypatch, user_site)
+        monkeypatch.setattr("site.ENABLE_USER_SITE", enable_user_site)
+        importlib.invalidate_caches()
+        from crewai.utilities.agent_utils import (
+            _crewai_tools_distribution,
+            _pinned_crewai_tools_dir,
+        )
+
+        assert _crewai_tools_distribution() is None
+        assert _pinned_crewai_tools_dir() is None
+
+    def test_editable_user_site_not_on_sys_path_is_not_pinned(
+        self, tmp_path, monkeypatch
+    ):
+        """An editable user-site distribution must not redirect the pin
+        through direct_url.json when user site is disabled and off
+        sys.path."""
+        import importlib
+
+        user_site = tmp_path / "user-site"
+        source = tmp_path / "elsewhere"
+        (source / "crewai_tools").mkdir(parents=True)
+        (source / "crewai_tools" / "__init__.py").write_text("")
+        self._make_crewai_tools_install(user_site, direct_url_root=source)
+        self._isolate_crewai_tools_resolution(tmp_path, monkeypatch, user_site)
+        monkeypatch.setattr("site.ENABLE_USER_SITE", False)
+        importlib.invalidate_caches()
+        from crewai.utilities.agent_utils import (
+            _crewai_tools_distribution,
+            _pinned_crewai_tools_dir,
+        )
+
+        assert _crewai_tools_distribution() is None
+        assert _pinned_crewai_tools_dir() is None
+
+    def test_user_site_enabled_and_on_sys_path_is_pinned(
+        self, tmp_path, monkeypatch
+    ):
+        """When user site is enabled and on sys.path, the interpreter
+        would import crewai-tools from there, so the pin may too."""
+        import importlib
+        import sys
+
+        user_site = tmp_path / "user-site"
+        package = self._make_crewai_tools_install(user_site)
+        self._isolate_crewai_tools_resolution(tmp_path, monkeypatch, user_site)
+        monkeypatch.setattr("site.ENABLE_USER_SITE", True)
+        monkeypatch.setattr(sys, "path", [str(user_site)])
+        importlib.invalidate_caches()
+        from crewai.utilities.agent_utils import _pinned_crewai_tools_dir
+
+        assert _pinned_crewai_tools_dir() == os.path.realpath(str(package))
+
+    def test_sys_path_install_is_not_hidden_by_user_site(
+        self, tmp_path, monkeypatch
+    ):
+        """An install the interpreter would load from sys.path must win
+        over a user-site install, and a disabled user site must not hide
+        it: resolution follows sys.path order like import does."""
+        import importlib
+        import sys
+
+        user_site = tmp_path / "user-site"
+        self._make_crewai_tools_install(user_site)
+        pythonpath_dir = tmp_path / "pythonpath"
+        package = self._make_crewai_tools_install(pythonpath_dir)
+        self._isolate_crewai_tools_resolution(tmp_path, monkeypatch, user_site)
+        from crewai.utilities.agent_utils import _pinned_crewai_tools_dir
+
+        # Enabled user site later on sys.path: the earlier entry wins.
+        monkeypatch.setattr("site.ENABLE_USER_SITE", True)
+        monkeypatch.setattr(sys, "path", [str(pythonpath_dir), str(user_site)])
+        importlib.invalidate_caches()
+        assert _pinned_crewai_tools_dir() == os.path.realpath(str(package))
+
+        # Disabled user site off sys.path: the sys.path install still pins.
+        monkeypatch.setattr("site.ENABLE_USER_SITE", False)
+        monkeypatch.setattr(sys, "path", [str(pythonpath_dir)])
+        importlib.invalidate_caches()
+        assert _pinned_crewai_tools_dir() == os.path.realpath(str(package))
+
     def test_installed_crewai_tools_submodule_loads_from_pinned_dir(self):
         """A submodule of the installed package loads, and the loaded file
         is the installed one, not a same-named file elsewhere on sys.path."""

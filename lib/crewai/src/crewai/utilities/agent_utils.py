@@ -155,15 +155,14 @@ def _distribution_is_under_working_directory(dist: Distribution) -> bool:
     Checks the ``crewai_tools/__init__.py`` the distribution metadata
     locates, and the ``direct_url.json`` file:// source root for editable
     installs. Either signal inside the working directory means the
-    distribution is a workspace tree, not an install. This is applied
-    only to the ``distribution("crewai-tools")`` fallback, which walks
-    ``sys.path``: the site/user/sysconfig scan is trusted on its own,
-    because a distribution whose dist-info sits in a site directory is
-    an install even when the environment itself lives under the working
-    directory (for example a ``.venv`` inside the project checkout).
-    A distribution that cannot be located either way is not treated as
-    under the working directory here; the pin step fails closed on its
-    own when its files do not exist.
+    distribution is a workspace tree, not an install. This is applied to
+    distributions found through ``sys.path`` entries that are not the
+    interpreter's own site directories: a distribution whose dist-info
+    sits in a site directory is an install even when the environment
+    itself lives under the working directory (for example a ``.venv``
+    inside the project checkout). A distribution that cannot be located
+    either way is not treated as under the working directory here; the
+    pin step fails closed on its own when its files do not exist.
     """
     try:
         init_path = str(dist.locate_file("crewai_tools/__init__.py"))
@@ -178,50 +177,102 @@ def _distribution_is_under_working_directory(dist: Distribution) -> bool:
 
 
 def _crewai_tools_distribution() -> Distribution | None:
-    """Find the installed ``crewai-tools`` distribution without trusting
-    ``sys.path``.
+    """Find the ``crewai-tools`` distribution the interpreter would load.
 
-    ``importlib.metadata`` searches ``sys.path``, which repository loading
-    cannot trust: crew chat and ``get_crews``/``get_flows`` put ``<cwd>/src``
-    first, and callers may restrict ``sys.path`` further. Search the
-    interpreter's own site directories explicitly instead, falling back to
-    the default search. The fallback is filtered: a distribution whose
-    files live inside the working directory tree is ignored, because the
-    fallback would otherwise bind a workspace ``*.dist-info`` planted
-    under ``<cwd>`` or ``<cwd>/src``, and the allowlist stays fail-closed
-    when that is the only candidate. The site scan itself is not
-    filtered: a distribution whose dist-info sits in a site directory is
-    an install, even when the environment lives under the working
-    directory (for example a ``.venv`` inside the project checkout).
+    Resolution follows ``sys.path`` order, like import does, with two
+    exclusions. First, entries inside the working directory tree are
+    skipped (crew chat and ``get_crews``/``get_flows`` put ``<cwd>/src``
+    first, so a workspace ``*.dist-info`` planted under ``<cwd>`` or
+    ``<cwd>/src`` must never be pinned), as is a distribution found
+    through any other entry whose files or editable ``direct_url.json``
+    source live inside that tree. The interpreter's own site directories
+    are exempt from the exclusion: a distribution whose dist-info sits
+    there is an install even when the environment itself lives under the
+    working directory (for example a ``.venv`` inside the project
+    checkout).
+
+    Second, the user site is not trusted on its own. It counts as a site
+    directory only when ``site.ENABLE_USER_SITE`` is true and it is
+    already on ``sys.path``; in a venv, under ``PYTHONNOUSERSITE``, or
+    under ``python -s`` the interpreter would not import a user-site
+    ``crewai-tools``, so pinning one would exec a tree outside the
+    environment's isolation boundary, editable ``direct_url.json``
+    redirects included. When user site is enabled and on ``sys.path`` it
+    takes its ``sys.path`` position, so it neither hides nor outranks an
+    install import would load from an earlier entry (for example
+    ``PYTHONPATH``).
+
+    Callers may also restrict ``sys.path`` so the site directories are
+    absent from it. Those directories (``site.getsitepackages()`` and
+    sysconfig purelib/platlib, plus the user site only under the rule
+    above) are therefore scanned after the ``sys.path`` walk, so a
+    restricted path still pins the real install and never a planted one.
     """
     try:
         from importlib.metadata import distributions
     except ImportError:  # pragma: no cover - Python 3.8 fallback
         return None
-    search_paths: list[str] = []
+
+    def _real(path: str) -> str:
+        return os.path.normcase(os.path.realpath(path))
+
+    sys_path_entries = [entry for entry in sys.path if isinstance(entry, str)]
+    sys_path_real = {_real(entry) for entry in sys_path_entries if entry}
+
+    site_paths: list[str] = []
     with contextlib.suppress(Exception):
         import site
 
-        search_paths.extend(site.getsitepackages())
+        site_paths.extend(site.getsitepackages())
         user_site = site.getusersitepackages()
-        if user_site:
-            search_paths.append(user_site)
+        if user_site and site.ENABLE_USER_SITE and _real(user_site) in sys_path_real:
+            site_paths.append(user_site)
     with contextlib.suppress(Exception):
         import sysconfig
 
         for key in ("purelib", "platlib"):
             path = sysconfig.get_path(key)
             if path:
-                search_paths.append(path)
-    try:
-        candidates = list(distributions(path=search_paths)) if search_paths else []
-    except Exception:
-        candidates = []
-    for dist in candidates:
-        with contextlib.suppress(Exception):
-            name = dist.metadata["Name"]
-            if name and name.replace("-", "_").lower() == "crewai_tools":
+                site_paths.append(path)
+    trusted_site_paths = {_real(path) for path in site_paths if path}
+
+    def _find(path: str, trusted: bool) -> Distribution | None:
+        try:
+            candidates = list(distributions(path=[path]))
+        except Exception:
+            return None
+        for dist in candidates:
+            with contextlib.suppress(Exception):
+                name = dist.metadata["Name"]
+                if not name or name.replace("-", "_").lower() != "crewai_tools":
+                    continue
+                if not trusted and _distribution_is_under_working_directory(dist):
+                    continue
                 return dist
+        return None
+
+    working_directory = os.path.realpath(os.getcwd())
+    searched: set[str] = set()
+    for entry in sys_path_entries:
+        if not entry:
+            continue
+        real_entry = _real(entry)
+        if real_entry in searched:
+            continue
+        searched.add(real_entry)
+        trusted = real_entry in trusted_site_paths
+        if not trusted and _is_within_directory(entry, working_directory):
+            continue
+        dist = _find(entry, trusted)
+        if dist is not None:
+            return dist
+    for path in site_paths:
+        if not path or _real(path) in searched:
+            continue
+        searched.add(_real(path))
+        dist = _find(path, trusted=True)
+        if dist is not None:
+            return dist
     try:
         from importlib.metadata import distribution
 
@@ -237,16 +288,17 @@ def _pinned_crewai_tools_dir() -> str | None:
     """Return the real directory of the installed ``crewai_tools`` package.
 
     The directory is pinned from the installed distribution's own metadata,
-    never from ``sys.path`` order or from ``find_spec``: a ``crewai_tools``
-    tree planted under the project working directory sorts earlier on
-    ``sys.path`` and would otherwise be mistaken for the install, and
-    ``find_spec`` would execute the planted parent package before any origin
-    could be checked. ``importlib.metadata`` locates the package for regular
-    installs; ``direct_url.json`` covers editable installs, whose files live
-    outside site-packages. The distribution search already ignores a
-    ``sys.path`` fallback distribution under the working directory tree,
-    and a distribution found by the site scan is an install by
-    construction, so neither path can pin a workspace tree here.
+    resolved the way the interpreter would load it (see
+    ``_crewai_tools_distribution``) and never from ``find_spec``: a
+    ``crewai_tools`` tree planted under the project working directory sorts
+    earlier on ``sys.path`` and would otherwise be mistaken for the
+    install, and ``find_spec`` would execute the planted parent package
+    before any origin could be checked. ``importlib.metadata`` locates the
+    package for regular installs; ``direct_url.json`` covers editable
+    installs, whose files live outside site-packages. The distribution
+    search already excludes working-directory distributions and a user
+    site the interpreter would not import from, so neither can pin a
+    workspace or user-site tree here.
     As a last resort, an already-imported
     ``crewai_tools`` counts only when its origin sits outside the working
     directory tree, and a ``sys.path`` entry counts only when it is outside
