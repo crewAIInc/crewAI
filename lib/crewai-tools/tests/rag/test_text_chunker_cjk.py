@@ -69,3 +69,17 @@ def test_xml_chunker_prefers_tag_boundaries_over_cjk_punctuation():
 
     assert len(chunks) > 1
     assert all(chunk.startswith("<item>") or chunk.startswith("><item>") for chunk in chunks)
+
+
+@pytest.mark.parametrize("text", ["今天天气很好。", "甲。乙。。", "。"])
+def test_base_chunker_preserves_trailing_cjk_punctuation(text):
+    chunker = BaseChunker(chunk_size=100, chunk_overlap=0)
+    assert chunker.chunk(text) == [text]
+
+
+def test_base_chunker_preserves_trailing_punctuation_across_chunks():
+    text = "第一句话。第二句话。第三句话。"
+    chunks = BaseChunker(chunk_size=8, chunk_overlap=2).chunk(text)
+
+    assert len(chunks) > 1
+    assert chunks[-1].endswith("。")
