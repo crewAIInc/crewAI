@@ -102,6 +102,25 @@ def test_run_with_rate_limit_retry_retries_with_backoff() -> None:
     assert delays == [pytest.approx(1, abs=0.2)]
 
 
+def test_run_with_rate_limit_retry_ignores_suppressed_context() -> None:
+    attempts = 0
+    delays: list[float] = []
+
+    def operation() -> str:
+        nonlocal attempts
+        attempts += 1
+        try:
+            raise _StructuredProviderError("TooManyRequests")
+        except _StructuredProviderError:
+            raise ValueError("request validation failed") from None
+
+    with pytest.raises(ValueError, match="request validation failed"):
+        run_with_rate_limit_retry(operation, sleep=delays.append)
+
+    assert attempts == 1
+    assert delays == []
+
+
 @pytest.mark.asyncio
 async def test_arun_with_rate_limit_retry_retries_with_backoff() -> None:
     outcomes: list[str | Exception] = [
