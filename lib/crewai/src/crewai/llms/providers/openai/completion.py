@@ -1305,6 +1305,9 @@ class OpenAICompletion(BaseLLM):
         """Handle non-streaming Responses API call."""
         try:
             response: Response = self._get_sync_client().responses.create(**params)
+            # Before the chain moves on: a failed response must not become
+            # the next request's previous_response_id.
+            self._raise_for_failed_response(response, "response")
 
             if self.auto_chain and response.id:
                 self._last_response_id = response.id
@@ -1438,6 +1441,9 @@ class OpenAICompletion(BaseLLM):
             response: Response = await self._get_async_client().responses.create(
                 **params
             )
+            # Before the chain moves on: a failed response must not become
+            # the next request's previous_response_id.
+            self._raise_for_failed_response(response, "response")
 
             if self.auto_chain and response.id:
                 self._last_response_id = response.id
@@ -1617,7 +1623,7 @@ class OpenAICompletion(BaseLLM):
             else (None, response_id_stream)
         )
 
-        self._raise_for_unsuccessful_streaming_response(final_response)
+        self._raise_for_failed_response(final_response, "stream")
 
         function_calls = self._streamed_function_calls(
             final_response, function_call_started, completed_response_seen
@@ -1759,7 +1765,7 @@ class OpenAICompletion(BaseLLM):
             else (None, response_id_stream)
         )
 
-        self._raise_for_unsuccessful_streaming_response(final_response)
+        self._raise_for_failed_response(final_response, "stream")
 
         function_calls = self._streamed_function_calls(
             final_response, function_call_started, completed_response_seen
@@ -1880,15 +1886,15 @@ class OpenAICompletion(BaseLLM):
         return RuntimeError(f"{message} (status: {status}{suffix})")
 
     @staticmethod
-    def _raise_for_unsuccessful_streaming_response(response: Response | None) -> None:
-        """Raise when a streamed Responses API response ended unsuccessfully."""
+    def _raise_for_failed_response(response: Response | None, source: str) -> None:
+        """Raise when a Responses API *source* (stream or response) ended failed."""
         status = getattr(response, "status", None)
         if status != "failed":
             return
         details = getattr(response, "error", None)
         message = getattr(details, "message", None) or str(details or status)
         raise RuntimeError(
-            f"OpenAI Responses API stream ended with {status}: {message}"
+            f"OpenAI Responses API {source} ended with {status}: {message}"
         )
 
     @staticmethod
