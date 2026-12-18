@@ -20,7 +20,8 @@ from crewai.agent.core import Agent
 from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.crew import Crew
 from crewai.llms.base_llm import BaseLLM
-from crewai.flow.flow import _INITIAL_STATE_CLASS_MARKER, Flow, listen, start
+from crewai.flow.flow import _INITIAL_STATE_CLASS_MARKER, Flow, listen, router, start
+from crewai.flow.human_feedback import human_feedback
 from crewai.state.checkpoint_config import DEFAULT_CHECKPOINT_EVENTS, CheckpointConfig
 from crewai.state.checkpoint_listener import (
     _find_checkpoint,
@@ -1237,6 +1238,108 @@ class TestCheckpointConsistency:
         assert len(manual) == 3
         chain = _lineage_order(tmp_path)
         assert len(chain) > len(manual)
+
+
+_ROUTED: list[str] = []
+
+
+class _RoutedFlow(Flow):
+    @start()
+    @router()
+    def pick(self) -> str:
+        _ROUTED.append("pick")
+        return "go"
+
+    @listen("go")
+    def went(self) -> str:
+        _ROUTED.append("went")
+        return "went"
+
+    @router(went)
+    def second(self) -> str:
+        _ROUTED.append("second")
+        return "next"
+
+    @listen("next")
+    def last(self) -> str:
+        _ROUTED.append("last")
+        return "end"
+
+
+class _ReviewedFlow(Flow):
+    @start()
+    @human_feedback(message="Review:", emit=["approved", "rejected"], llm="stub")
+    def draft(self) -> str:
+        _ROUTED.append("draft")
+        return "content"
+
+    @listen("approved")
+    def publish(self) -> str:
+        _ROUTED.append("publish")
+        return "published"
+
+    @listen("rejected")
+    def discard(self) -> str:
+        _ROUTED.append("discard")
+        return "discarded"
+
+
+def _checkpoint_after(directory: Path, method: str) -> Path:
+    for path in directory.rglob("*.json"):
+        flow = json.loads(path.read_text())["entities"][0]
+        outputs = flow["checkpoint_method_outputs"] or []
+        if outputs and outputs[-1]["method"] == method:
+            return path
+    raise AssertionError(f"No checkpoint after {method}")
+
+
+@pytest.mark.usefixtures("_fresh_runtime_state")
+class TestResumeAfterRouter:
+    @pytest.mark.parametrize(
+        ("finished", "remaining"),
+        [("pick", ["went", "second", "last"]), ("second", ["last"])],
+        ids=["start_router", "router"],
+    )
+    def test_resume_runs_the_steps_the_router_chose(
+        self, tmp_path: Path, finished: str, remaining: list[str]
+    ) -> None:
+        _RoutedFlow(
+            checkpoint=CheckpointConfig(
+                location=str(tmp_path), on_events=["method_execution_finished"]
+            )
+        ).kickoff()
+        _ROUTED.clear()
+        restored = _RoutedFlow.from_checkpoint(
+            CheckpointConfig(restore_from=str(_checkpoint_after(tmp_path, finished)))
+        )
+
+        result = restored.kickoff()
+
+        assert _ROUTED == remaining
+        assert result == "end"
+
+    def test_resume_after_feedback_runs_the_chosen_outcome(
+        self, tmp_path: Path
+    ) -> None:
+        flow = _ReviewedFlow(
+            checkpoint=CheckpointConfig(
+                location=str(tmp_path), on_events=["method_execution_finished"]
+            )
+        )
+        with (
+            patch.object(flow, "_request_human_feedback", return_value="ship it"),
+            patch.object(flow, "_collapse_to_outcome", return_value="approved"),
+        ):
+            flow.kickoff()
+        _ROUTED.clear()
+        restored = _ReviewedFlow.from_checkpoint(
+            CheckpointConfig(restore_from=str(_checkpoint_after(tmp_path, "draft")))
+        )
+
+        result = restored.kickoff()
+
+        assert _ROUTED == ["publish"]
+        assert result == "published"
 
 
 class TestJsonProviderAtomicWrite:

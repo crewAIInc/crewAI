@@ -21,6 +21,7 @@ from pydantic import (
 )
 
 from crewai.agent.core import Agent
+from crewai.events.event_bus import crewai_event_bus
 from crewai.flow import (
     ConversationConfig,
     ConversationState,
@@ -370,6 +371,8 @@ def agent_flow(
         # The call the last run of the agent asked approval for, and its result.
         _requested_call: dict[str, Any] | None = PrivateAttr(default=None)
         _result: LiteAgentOutput | None = PrivateAttr(default=None)
+        # The run of the agent a checkpoint caught in progress, for the next one.
+        _restored_run: dict[str, Any] | None = PrivateAttr(default=None)
         name: str | None = project_name
         conversational: ClassVar[bool] = conversation_enabled
         conversational_config: ClassVar[ConversationConfig] = ConversationConfig(
@@ -413,6 +416,26 @@ def agent_flow(
                 yield
             finally:
                 self._turn_lock.release()
+
+        def _restore_from_checkpoint(self) -> None:
+            super()._restore_from_checkpoint()
+            # The checkpoint holds the Agent as data, without the tools or model
+            # the loader gives it, so the next Agent loaded continues its run.
+            runtime = crewai_event_bus.runtime_state
+            self._restored_run = next(
+                (
+                    entity.checkpoint_executor_state
+                    for entity in (runtime.root if runtime is not None else [])
+                    if isinstance(entity, Agent)
+                    and entity.checkpoint_executor_state is not None
+                ),
+                None,
+            )
+
+        def _reset_turn_execution_state(self) -> None:
+            # A new message starts a new run of the agent.
+            super()._reset_turn_execution_state()
+            self._restored_run = None
 
         def _persist_method_completion(self, method_name: FlowMethodName) -> None:
             # Only these steps change the state; saving after the router and
@@ -477,6 +500,9 @@ def agent_flow(
                 told = cast("list[LLMMessage]", list(self.state.answered_tool_calls))
                 run = _ApprovalRun(agent, requested, told, answered)
                 _approval_run.set(run)
+            if self._restored_run is not None:
+                agent._resume_executor_state = self._restored_run
+                self._restored_run = None
             with self._conversation_streaming_enabled(agent.llm):
                 result = await agent.kickoff_async(
                     messages=messages,

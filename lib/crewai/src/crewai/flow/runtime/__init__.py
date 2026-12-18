@@ -2898,6 +2898,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 method_outputs = self.method_outputs
                 last_output = method_outputs[-1] if method_outputs else None
                 await self._execute_listeners(start_method_name, last_output)
+                await self._resume_router_outcome(start_method_name)
                 return
             # For cyclic flows, clear from completed to allow re-execution
             self._completed_methods.discard(start_method_name)
@@ -2928,6 +2929,41 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             )
         else:
             await self._execute_listeners(start_method_name, result, finished_event_id)
+
+    async def _resume_router_outcome(self, method_name: FlowMethodName) -> None:
+        """Continue a router that finished before the checkpoint from its outcome.
+
+        A resumed router is not run again, so the listeners of the outcome it
+        returned are fired from its recorded output, as the router did.
+        """
+        if not self._is_router(method_name):
+            return
+        entry = next(
+            (
+                entry
+                for entry in reversed(self._method_outputs)
+                if isinstance(entry, dict) and entry.get("method") == str(method_name)
+            ),
+            None,
+        )
+        if entry is None:
+            return
+        feedback = entry.get("human_feedback")
+        if feedback is None:
+            outcome = entry.get("output")
+        elif isinstance(feedback, dict):
+            outcome = feedback.get("outcome")
+        else:
+            outcome = getattr(feedback, "outcome", None)
+        if outcome is None:
+            return
+        outcome = outcome.value if isinstance(outcome, enum.Enum) else outcome
+        await self._execute_listeners(
+            FlowMethodName(str(outcome)),
+            self.last_human_feedback
+            if self.last_human_feedback is not None
+            else outcome,
+        )
 
     def _inject_trigger_payload_for_start_method(
         self, original_method: Callable[..., Any]
@@ -3435,6 +3471,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             if self._is_execution_resuming:
                 # During resumption, skip execution but continue listeners
                 await self._execute_listeners(listener_name, None)
+                await self._resume_router_outcome(listener_name)
 
                 # For routers, also check if any conditional starts they triggered are completed
                 # If so, continue their chains
