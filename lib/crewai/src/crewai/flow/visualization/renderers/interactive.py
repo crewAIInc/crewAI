@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import shutil
 import tempfile
 from typing import Any, ClassVar
 import webbrowser
@@ -404,63 +405,71 @@ def render_interactive(
     )
 
     temp_dir = Path(tempfile.mkdtemp(prefix="crewai_flow_"))
-    output_path = temp_dir / Path(filename).name
-    css_filename = output_path.stem + "_style.css"
-    css_output_path = temp_dir / css_filename
-    js_filename = output_path.stem + "_script.js"
-    js_output_path = temp_dir / js_filename
+    try:
+        output_path = temp_dir / Path(filename).name
+        css_filename = output_path.stem + "_style.css"
+        css_output_path = temp_dir / css_filename
+        js_filename = output_path.stem + "_script.js"
+        js_output_path = temp_dir / js_filename
 
-    css_file = template_dir / "style.css"
-    css_content = css_file.read_text(encoding="utf-8")
+        css_file = template_dir / "style.css"
+        css_content = css_file.read_text(encoding="utf-8")
 
-    css_content = css_content.replace("'{{ WHITE }}'", WHITE)
-    css_content = css_content.replace("'{{ DARK_GRAY }}'", DARK_GRAY)
-    css_content = css_content.replace("'{{ GRAY }}'", GRAY)
-    css_content = css_content.replace("'{{ CREWAI_ORANGE }}'", CREWAI_ORANGE)
+        css_content = css_content.replace("'{{ WHITE }}'", WHITE)
+        css_content = css_content.replace("'{{ DARK_GRAY }}'", DARK_GRAY)
+        css_content = css_content.replace("'{{ GRAY }}'", GRAY)
+        css_content = css_content.replace("'{{ CREWAI_ORANGE }}'", CREWAI_ORANGE)
 
-    css_output_path.write_text(css_content, encoding="utf-8")
+        css_output_path.write_text(css_content, encoding="utf-8")
 
-    js_file = template_dir / "interactive.js"
-    js_content = js_file.read_text(encoding="utf-8")
+        js_file = template_dir / "interactive.js"
+        js_content = js_file.read_text(encoding="utf-8")
 
-    dag_nodes_json = json.dumps(dag["nodes"])
-    dag_full_json = json.dumps(dag)
+        dag_nodes_json = json.dumps(dag["nodes"])
+        dag_full_json = json.dumps(dag)
 
-    js_content = js_content.replace("{{ WHITE }}", WHITE)
-    js_content = js_content.replace("{{ DARK_GRAY }}", DARK_GRAY)
-    js_content = js_content.replace("{{ GRAY }}", GRAY)
-    js_content = js_content.replace("{{ CREWAI_ORANGE }}", CREWAI_ORANGE)
-    js_content = js_content.replace("'{{ nodeData }}'", dag_nodes_json)
-    js_content = js_content.replace("'{{ dagData }}'", dag_full_json)
-    js_content = js_content.replace("'{{ nodes_list_json }}'", json.dumps(nodes_list))
-    js_content = js_content.replace("'{{ edges_list_json }}'", json.dumps(edges_list))
+        js_content = js_content.replace("{{ WHITE }}", WHITE)
+        js_content = js_content.replace("{{ DARK_GRAY }}", DARK_GRAY)
+        js_content = js_content.replace("{{ GRAY }}", GRAY)
+        js_content = js_content.replace("{{ CREWAI_ORANGE }}", CREWAI_ORANGE)
+        js_content = js_content.replace("'{{ nodeData }}'", dag_nodes_json)
+        js_content = js_content.replace("'{{ dagData }}'", dag_full_json)
+        js_content = js_content.replace(
+            "'{{ nodes_list_json }}'", json.dumps(nodes_list)
+        )
+        js_content = js_content.replace(
+            "'{{ edges_list_json }}'", json.dumps(edges_list)
+        )
 
-    js_output_path.write_text(js_content, encoding="utf-8")
+        js_output_path.write_text(js_content, encoding="utf-8")
 
-    template = env.get_template("interactive_flow.html.j2")
+        template = env.get_template("interactive_flow.html.j2")
 
-    html_content = template.render(
-        CREWAI_ORANGE=CREWAI_ORANGE,
-        DARK_GRAY=DARK_GRAY,
-        WHITE=WHITE,
-        GRAY=GRAY,
-        BG_DARK=BG_DARK,
-        BG_CARD=BG_CARD,
-        BORDER_SUBTLE=BORDER_SUBTLE,
-        TEXT_PRIMARY=TEXT_PRIMARY,
-        TEXT_SECONDARY=TEXT_SECONDARY,
-        nodes_list_json=json.dumps(nodes_list),
-        edges_list_json=json.dumps(edges_list),
-        dag_nodes_count=len(dag["nodes"]),
-        dag_edges_count=len(dag["edges"]),
-        execution_paths=execution_paths,
-        css_path=css_filename,
-        js_path=js_filename,
-    )
+        html_content = template.render(
+            CREWAI_ORANGE=CREWAI_ORANGE,
+            DARK_GRAY=DARK_GRAY,
+            WHITE=WHITE,
+            GRAY=GRAY,
+            BG_DARK=BG_DARK,
+            BG_CARD=BG_CARD,
+            BORDER_SUBTLE=BORDER_SUBTLE,
+            TEXT_PRIMARY=TEXT_PRIMARY,
+            TEXT_SECONDARY=TEXT_SECONDARY,
+            nodes_list_json=json.dumps(nodes_list),
+            edges_list_json=json.dumps(edges_list),
+            dag_nodes_count=len(dag["nodes"]),
+            dag_edges_count=len(dag["edges"]),
+            execution_paths=execution_paths,
+            css_path=css_filename,
+            js_path=js_filename,
+        )
 
-    output_path.write_text(html_content, encoding="utf-8")
+        output_path.write_text(html_content, encoding="utf-8")
 
-    if show:
-        webbrowser.open(f"file://{output_path.absolute()}")
+        if show:
+            webbrowser.open(f"file://{output_path.absolute()}")
 
-    return str(output_path.absolute())
+        return str(output_path.absolute())
+    except BaseException:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise
