@@ -34,8 +34,12 @@ def sanitize_tool_name(name: str, max_length: int = _MAX_TOOL_NAME_LENGTH) -> st
         max_length: Maximum allowed length (default 64 per OpenAI/Bedrock limits).
 
     Returns:
-        Sanitized tool name (lowercase, a-z0-9_ only, max 64 chars).
+        Sanitized tool name (lowercase, a-z0-9_ only, max 64 chars). A name
+        with content but no ASCII letters or digits left keeps a hashed
+        ``tool_<hex>`` stand-in instead of becoming an empty string; an empty
+        input still returns an empty string.
     """
+    original = name
     name = unicodedata.normalize("NFKD", name)
     name = name.encode("ascii", "ignore").decode("ascii")
     name = _CAMEL_UPPER_LOWER.sub(r"\1_\2", name)
@@ -45,6 +49,16 @@ def sanitize_tool_name(name: str, max_length: int = _MAX_TOOL_NAME_LENGTH) -> st
     name = _DISALLOWED_CHARS_PATTERN.sub("_", name)
     name = _DUPLICATE_UNDERSCORE_PATTERN.sub("_", name)
     name = name.strip("_")
+
+    if not name and original.strip():
+        # Nothing ASCII survived — a tool named "天气查询" or "!!!" would reach
+        # every provider as an empty function name, which they reject before
+        # the call. Keep a stable, distinct stand-in rather than fail the run
+        # at tool conversion (same spirit as the leading-underscore fix for
+        # names that start with a digit). A name that was already empty stays
+        # empty: extract_tool_call_info reads "" as "no tool name found".
+        digest = hashlib.sha256(original.encode("utf-8")).hexdigest()[:8]
+        name = f"tool_{digest}"
 
     if name[:1].isdigit():
         # Function names must start with a letter or underscore (see
