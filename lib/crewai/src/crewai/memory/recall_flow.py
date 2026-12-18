@@ -29,9 +29,19 @@ from crewai.memory.types import (
     compute_composite_score,
     embed_texts,
 )
+from crewai.memory.utils import normalize_scope_path
 
 
 logger = logging.getLogger(__name__)
+
+
+def _is_within_scope(candidate: str, scope_prefix: str) -> bool:
+    """Return True if candidate is equal to or a descendant of scope_prefix."""
+    norm_prefix = normalize_scope_path(scope_prefix)
+    if norm_prefix == "/":
+        return True
+    norm_candidate = normalize_scope_path(candidate)
+    return norm_candidate == norm_prefix or norm_candidate.startswith(f"{norm_prefix}/")
 
 
 class RecallState(BaseModel):
@@ -207,13 +217,12 @@ class RecallFlow(Flow[RecallState]):
             )
             self.state.query_analysis = analysis
         else:
-            available = self._storage.list_scopes(self.state.scope or "/")
+            scope_prefix = normalize_scope_path(self.state.scope or "/")
+            available = self._storage.list_scopes(scope_prefix)
             if not available:
-                available = ["/"]
+                available = [scope_prefix]
             scope_info = (
-                self._storage.get_scope_info(self.state.scope or "/")
-                if self.state.scope
-                else None
+                self._storage.get_scope_info(scope_prefix) if self.state.scope else None
             )
             analysis = analyze_query(
                 self.state.query,
@@ -250,10 +259,21 @@ class RecallFlow(Flow[RecallState]):
     def filter_and_chunk(self) -> list[str]:
         """Select candidate scopes based on LLM analysis."""
         analysis = self.state.query_analysis
-        scope_prefix = (self.state.scope or "/").rstrip("/") or "/"
+        scope_prefix = normalize_scope_path(self.state.scope or "/")
+        candidates: list[str] = []
         if analysis and analysis.suggested_scopes:
-            candidates = [s for s in analysis.suggested_scopes if s]
-        else:
+            seen: set[str] = set()
+            for raw_scope in analysis.suggested_scopes:
+                if not raw_scope:
+                    continue
+                norm_scope = normalize_scope_path(raw_scope)
+                if (
+                    _is_within_scope(norm_scope, scope_prefix)
+                    and norm_scope not in seen
+                ):
+                    seen.add(norm_scope)
+                    candidates.append(norm_scope)
+        if not candidates:
             try:
                 candidates = self._storage.list_scopes(scope_prefix)
             except Exception:
