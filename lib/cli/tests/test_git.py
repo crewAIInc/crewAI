@@ -69,6 +69,23 @@ def test_is_ahead_or_behind(fp, repository):
     assert repository.is_ahead_or_behind() is True
 
 
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        ("## feature/behind-the-scenes...main\n", False),
+        ("## feature/ahead-of-time...origin/main\n", False),
+        ("## main...origin/main [behind 2]\n", True),
+        ("## topic...origin/main [ahead 1, behind 2]\n", True),
+    ],
+)
+def test_is_ahead_or_behind_parses_tracking_counts(fp, repository, status, expected):
+    fp.register(
+        ["git", "status", "--branch", "--porcelain"],
+        stdout=status,
+    )
+    assert repository.is_ahead_or_behind() is expected
+
+
 def test_is_synced_when_synced(fp, repository):
     fp.register(
         ["git", "status", "--branch", "--porcelain"], stdout="## main...origin/main\n"
