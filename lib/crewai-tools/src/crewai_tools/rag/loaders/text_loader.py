@@ -21,9 +21,10 @@ class TextFileLoader(BaseLoader):
                     f"The following file does not exist: {source_content.source}"
                 )
 
-            # utf-8-sig so a BOM written by Windows editors does not leak
-            # into the loaded text (other loaders strip it the same way).
-            with open(source_content.source, encoding="utf-8-sig") as file:
+            # Strip a UTF-8 BOM and keep the rest of the text if a byte is invalid.
+            with open(
+                source_content.source, encoding="utf-8-sig", errors="replace"
+            ) as file:
                 content = file.read()
 
         # URL bodies can still carry a BOM character after decoding.
