@@ -14,6 +14,7 @@ class RPMController(BaseModel):
 
     max_rpm: int | None = Field(
         default=None,
+        ge=0,
         description="Maximum requests per minute. If None, no limit is applied.",
     )
     logger: Logger = Field(default_factory=lambda: Logger(verbose=False))
