@@ -473,6 +473,124 @@ class TestUnionTypes:
         assert Model(value=None).value is None
 
 
+    @pytest.mark.parametrize("type_", [["object", "null"], ["null", "object"]])
+    def test_type_array_required_nullable_object(self, type_: list[str]) -> None:
+        schema = {
+            "type": "object",
+            "properties": {
+                "home": {
+                    "type": type_,
+                    "properties": {"city": {"type": "string"}},
+                    "required": ["city"],
+                },
+            },
+            "required": ["home"],
+        }
+        Model = create_model_from_schema(schema)
+        assert Model(home={"city": "Lisbon"}).home.city == "Lisbon"
+        assert Model(home=None).home is None
+        with pytest.raises(ValueError, match="home\n  Field required"):
+            Model()
+        with pytest.raises(ValueError, match=r"home\.city\n  Field required"):
+            Model(home={})
+
+    def test_type_array_nullable_object_items(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {
+                "stops": {
+                    "type": "array",
+                    "items": {
+                        "type": ["object", "null"],
+                        "properties": {"city": {"type": "string"}},
+                        "required": ["city"],
+                    },
+                },
+            },
+            "required": ["stops"],
+        }
+        Model = create_model_from_schema(schema)
+        stops = Model(stops=[{"city": "Lisbon"}, None]).stops
+        assert (stops[0].city, stops[1]) == ("Lisbon", None)
+
+    def test_type_array_definition_shared_by_two_objects(self) -> None:
+        """Each reference to a nullable definition validates against that
+        definition, not against the object that referred to it first."""
+        schema = {
+            "title": "SearchArgs",
+            "type": "object",
+            "properties": {
+                "filter": {
+                    "type": ["object", "null"],
+                    "properties": {"created": {"$ref": "#/$defs/Range"}},
+                    "required": [],
+                },
+                "query": {"type": "string"},
+                "page": {"$ref": "#/$defs/Range"},
+            },
+            "required": ["query", "page"],
+            "$defs": {
+                "Range": {
+                    "type": ["null", "object"],
+                    "properties": {"start": {"type": "integer"}},
+                    "required": [],
+                },
+            },
+        }
+        Model = create_model_from_schema(schema)
+        args = Model.model_validate(
+            {"filter": {"created": {"start": 1}}, "query": "q", "page": {"start": 2}}
+        )
+        assert (args.filter.created.start, args.page.start) == (1, 2)
+        assert Model(query="q", page=None).page is None
+        with pytest.raises(
+            ValueError, match=r"page\.created\n  Extra inputs are not permitted"
+        ):
+            Model(query="q", page={"created": {"start": 1}})
+
+    def test_type_array_string_beside_an_allof_object(self) -> None:
+        """A nullable string stays a string when the schema also holds an
+        ``allOf`` object; it is not validated against that object's model."""
+        owner = {"name": "Ana", "email": "ana@example.com"}
+        schema = {
+            "type": "object",
+            "properties": {
+                "owner": {
+                    "allOf": [
+                        {
+                            "type": "object",
+                            "properties": {"name": {"type": "string"}},
+                            "required": ["name"],
+                        },
+                        {
+                            "type": "object",
+                            "properties": {"email": {"type": "string"}},
+                            "required": ["email"],
+                        },
+                    ],
+                },
+                "title": {"type": "string"},
+                "note": {"type": ["string", "null"]},
+                "comment": {
+                    "type": "object",
+                    "properties": {"text": {"type": ["string", "null"]}},
+                    "required": ["text"],
+                },
+            },
+            "required": ["owner", "title", "note", "comment"],
+        }
+        Model = create_model_from_schema(schema)
+        args = Model(owner=owner, title="Trip", note="hi", comment={"text": "hello"})
+        assert (args.note, args.comment.text) == ("hi", "hello")
+        args = Model(owner=owner, title="Trip", note=None, comment={"text": None})
+        assert (args.note, args.comment.text) == (None, None)
+        with pytest.raises(ValueError, match="note\n  Input should be a valid string"):
+            Model(owner=owner, title="Trip", note=owner, comment={"text": "hello"})
+        with pytest.raises(
+            ValueError, match=r"comment\.text\n  Input should be a valid string"
+        ):
+            Model(owner=owner, title="Trip", note="hi", comment={"text": owner})
+
 class TestAllOfMerging:
     def test_allof_merges_properties(self) -> None:
         schema = {
