@@ -19,7 +19,7 @@ class DallETool(BaseTool):
     description: str = "Generates images using OpenAI's Dall-E model."
     args_schema: type[BaseModel] = ImagePromptSchema
 
-    model: str = "dall-e-3"
+    model: str = "gpt-image-1"
     size: (
         Literal[
             "auto",
@@ -33,9 +33,7 @@ class DallETool(BaseTool):
         ]
         | None
     ) = "1024x1024"
-    quality: Literal["standard", "hd", "low", "medium", "high", "auto"] | None = (
-        "standard"
-    )
+    quality: Literal["standard", "hd", "low", "medium", "high", "auto"] | None = "auto"
     n: int = 1
 
     env_vars: list[EnvVar] = Field(
