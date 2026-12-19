@@ -83,6 +83,7 @@ class FirecrawlScrapeWebsiteTool(BaseTool):
 
     def __init__(self, api_key: str | None = None, **kwargs: Any) -> None:
         super().__init__(**kwargs)
+        self.api_key = api_key
         try:
             from firecrawl import FirecrawlApp
         except ImportError:
@@ -102,7 +103,7 @@ class FirecrawlScrapeWebsiteTool(BaseTool):
                     "`firecrawl-py` package not found, please run `uv add firecrawl-py`"
                 ) from None
 
-        self._firecrawl = FirecrawlApp(api_key=api_key)
+        self._firecrawl = FirecrawlApp(api_key=self.api_key)
 
     def _run(self, url: str) -> Any:
         if not self._firecrawl:
