@@ -2,10 +2,8 @@
 
 import json
 import os
-import tempfile
 from pathlib import Path
-
-import pytest
+import tempfile
 
 from crewai.flow.flow import Flow, and_, listen, or_, router, start
 from crewai.flow.flow_definition import FlowDefinition
@@ -14,6 +12,7 @@ from crewai.flow.visualization import (
     render_interactive,
     visualize_flow_structure,
 )
+import pytest
 
 
 class SimpleFlow(Flow):
@@ -408,13 +407,34 @@ def test_render_interactive_cleans_temporary_directory_when_serialization_fails(
     assert not list(tmp_path.glob("crewai_flow_*"))
 
 
-def test_flow_plot_rejects_empty_filename_without_creating_temporary_directory(
+def test_render_interactive_cleans_temporary_directory_when_browser_open_fails(
     tmp_path, monkeypatch
 ):
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
 
+    def fail_to_open(url):
+        html_path = Path(url.removeprefix("file://"))
+        assert html_path.is_file()
+        assert html_path.with_name(f"{html_path.stem}_style.css").is_file()
+        assert html_path.with_name(f"{html_path.stem}_script.js").is_file()
+        raise OSError("browser is unavailable")
+
+    monkeypatch.setattr("webbrowser.open", fail_to_open)
+
+    with pytest.raises(OSError, match="browser is unavailable"):
+        SimpleFlow().plot(show=True)
+
+    assert not list(tmp_path.glob("crewai_flow_*"))
+
+
+@pytest.mark.parametrize("filename", ["", "/", ".."])
+def test_flow_plot_rejects_directory_filename_without_creating_temporary_directory(
+    tmp_path, monkeypatch, filename
+):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
     with pytest.raises(ValueError, match="filename"):
-        SimpleFlow().plot(filename="", show=False)
+        SimpleFlow().plot(filename=filename, show=False)
 
     assert not list(tmp_path.glob("crewai_flow_*"))
 
