@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from typing import Generic, TypeVar
+from typing import Generic, Self, TypeVar, cast, overload
 
 from crewai.tools import BaseTool
 
@@ -60,16 +60,25 @@ class ToolCollection(list[T], Generic[T]):
         self._build_name_cache()
         return tool
 
-    def __setitem__(self, index: int | slice, tool: T | Iterable[T]) -> None:  # type: ignore[override]
-        super().__setitem__(index, tool)  # type: ignore[arg-type]
+    @overload  # type: ignore[override]
+    def __setitem__(self, index: int, tool: T) -> None: ...
+
+    @overload
+    def __setitem__(self, index: slice, tool: Iterable[T]) -> None: ...
+
+    def __setitem__(self, index: int | slice, tool: T | Iterable[T]) -> None:
+        if isinstance(index, slice):
+            super().__setitem__(index, cast("Iterable[T]", tool))
+        else:
+            super().__setitem__(index, cast("T", tool))
         self._build_name_cache()
 
     def __delitem__(self, index: int | slice) -> None:  # type: ignore[override]
         super().__delitem__(index)
         self._build_name_cache()
 
-    def __iadd__(self, tools: Iterable[T]) -> ToolCollection[T]:  # type: ignore[override]
-        super().__iadd__(tools)  # type: ignore[arg-type]
+    def __iadd__(self, value: Iterable[T]) -> Self:  # type: ignore[override,misc]
+        super().__iadd__(value)
         self._build_name_cache()
         return self
 
