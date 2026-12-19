@@ -29,6 +29,12 @@ class YoutubeChannelLoader(BaseLoader):
         if not self._is_valid_channel_url(channel_url):
             raise ValueError(f"Invalid YouTube channel URL: {channel_url}")
 
+        max_videos = kwargs.get("max_videos", 10)
+        if max_videos < 0:
+            # A negative limit would slice from the end of the video
+            # list (max_videos=-1 loads all but the last video).
+            raise ValueError(f"max_videos must be non-negative, got {max_videos}")
+
         try:
             from pytube import Channel  # type: ignore[import-untyped]
         except ImportError as e:
@@ -47,7 +53,6 @@ class YoutubeChannelLoader(BaseLoader):
             metadata["channel_name"] = channel.channel_name
             metadata["channel_id"] = channel.channel_id
 
-            max_videos = kwargs.get("max_videos", 10)
             video_urls = list(channel.video_urls)[:max_videos]
             metadata["num_videos_loaded"] = len(video_urls)
             metadata["total_videos"] = len(list(channel.video_urls))
