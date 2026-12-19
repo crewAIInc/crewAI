@@ -18,6 +18,23 @@ Esta ferramenta pode ser especialmente útil para tarefas de raspagem de dados, 
 
 As buscas passam pelo helper HTTP seguro contra SSRF do CrewAI: a URL solicitada e cada hop de redirecionamento são verificados contra faixas privadas e reservadas (incluindo metadados de nuvem e espaço de endereços compartilhado, como o `100.64.0.0/10` do Tailscale), e a conexão TCP é fixada no IP que passou nessa verificação.
 
+## Links e cabeçalhos de requisição
+
+Defina `include_links=True` na ferramenta para manter hiperlinks HTTP(S) com texto como Markdown inline. Essa é uma configuração do construtor, não uma entrada do Agent. O padrão, `False`, preserva exatamente a saída anterior em texto simples.
+
+```python
+tool = ScrapeWebsiteTool(
+    website_url="https://example.com/docs/page",
+    include_links=True,
+)
+```
+
+Para `<a href="/contact">Contact</a>`, o conteúdo muda de `Contact` para `[Contact](https://example.com/contact)`; o prefixo existente da saída permanece.
+
+Links relativos são resolvidos em relação à URL final da resposta após redirecionamentos, usando a URL solicitada quando a final não estiver disponível. Elementos HTML `<base>` são ignorados. Links HTTP(S) externos são mantidos sem serem acessados. Destinos ausentes ou vazios, URLs malformadas e destinos com espaços ou caracteres de controle não escapados, barras invertidas, sinais de menor e maior ou aspas duplas são rejeitados. Esquemas que não são da web (incluindo `mailto:` e `tel:`) mantêm seu texto legível. Âncoras vazias ou contendo apenas imagens não recebem rótulos inventados. Delimitadores Markdown e sinais de e comercial são escapados para preservar seu significado na renderização. Trata-se de extração de links, não de conversão completa de HTML para Markdown ou sanitização de conteúdo; o conteúdo extraído continua não confiável.
+
+O `User-Agent` padrão agora é `CrewAI-ScrapeWebsiteTool`, substituindo o identificador do Chrome, e nenhum `Referer` é enviado por padrão. Os demais cabeçalhos padrão permanecem iguais. Um dicionário `headers` personalizado substitui os padrões da ferramenta sem mesclar valores nem alterar maiúsculas e minúsculas das chaves, permitindo valores explícitos de User-Agent e Referer. Passar `headers=None` ou `headers={}` mantém o comportamento existente da biblioteca de requisições. As verificações de SSRF, a validação de redirecionamentos e o timeout de 15 segundos permanecem inalterados.
+
 ## Instalação
 
 Instale o pacote crewai_tools

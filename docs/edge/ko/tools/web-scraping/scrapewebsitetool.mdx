@@ -18,6 +18,23 @@ mode: "wide"
 
 가져오기는 CrewAI의 SSRF 안전 HTTP 헬퍼를 거칩니다. 요청된 URL과 모든 리다이렉트 홉이 사설 및 예약 대역(클라우드 메타데이터와 Tailscale의 `100.64.0.0/10` 같은 공유 주소 공간 포함)에 대해 검사되며, TCP 연결은 그 검사를 통과한 IP에 고정됩니다.
 
+## 링크 및 요청 헤더
+
+텍스트가 있는 HTTP(S) 하이퍼링크를 인라인 Markdown으로 유지하려면 도구에 `include_links=True`를 설정하세요. 이는 Agent 입력이 아닌 생성자 설정입니다. 기본값인 `False`는 기존 일반 텍스트 출력을 그대로 유지합니다.
+
+```python
+tool = ScrapeWebsiteTool(
+    website_url="https://example.com/docs/page",
+    include_links=True,
+)
+```
+
+`<a href="/contact">Contact</a>`의 경우 콘텐츠가 `Contact`에서 `[Contact](https://example.com/contact)`로 바뀌며, 기존 출력 접두사는 유지됩니다.
+
+상대 링크는 리다이렉트 후 최종 응답 URL을 기준으로 해석하며, 해당 URL이 없으면 요청 URL을 사용합니다. HTML `<base>` 요소는 무시합니다. 외부 HTTP(S) 링크는 추가 요청 없이 유지됩니다. 대상이 없거나 비어 있는 링크, 잘못된 URL, 이스케이프되지 않은 공백이나 제어 문자, 역슬래시, 꺾쇠괄호 또는 큰따옴표가 포함된 대상은 거부됩니다. 웹 이외의 스킴(`mailto:`, `tel:` 포함)은 읽을 수 있는 텍스트만 유지합니다. 비어 있거나 이미지만 있는 앵커에는 임의의 레이블을 만들지 않습니다. Markdown 구분자와 앰퍼샌드는 렌더링 시 의미가 유지되도록 이스케이프됩니다. 이는 링크 추출이며, 완전한 HTML-to-Markdown 변환이나 콘텐츠 정제 기능이 아닙니다. 스크랩한 콘텐츠는 여전히 신뢰할 수 없는 데이터입니다.
+
+기본 `User-Agent`는 Chrome 식별자 대신 `CrewAI-ScrapeWebsiteTool`이며, 기본 `Referer`는 전송하지 않습니다. 다른 기본 헤더는 그대로입니다. 사용자 지정 `headers` 딕셔너리는 병합이나 키 대소문자 변경 없이 도구의 기본값을 대체하므로 명시적인 User-Agent 및 Referer 값을 계속 사용할 수 있습니다. `headers=None` 또는 `headers={}`를 전달하면 기존 요청 라이브러리 동작이 유지됩니다. SSRF 검사, 리다이렉트 검증 및 15초 타임아웃은 변경되지 않습니다.
+
 ## 설치
 
 crewai_tools 패키지를 설치하세요
