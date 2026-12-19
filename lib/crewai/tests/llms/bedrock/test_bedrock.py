@@ -778,39 +778,61 @@ def test_bedrock_adds_system_cache_point_for_supported_models(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("operation", ["call", "acall", "count_tokens"])
-async def test_bedrock_skips_cache_point_after_unmarked_step_result(
-    bedrock_mocks, operation
+@pytest.mark.parametrize(
+    "operation", ["call", "acall", "stream", "astream", "count_tokens"]
+)
+@pytest.mark.parametrize("final_system_marked", [False, True])
+async def test_bedrock_cache_point_respects_final_system_message(
+    bedrock_mocks, operation, final_system_marked
 ):
     from crewai.events.event_bus import crewai_event_bus
     from crewai.llms.cache import mark_cache_breakpoint
 
     _, mock_client = bedrock_mocks
-    llm = LLM(model="bedrock/us.anthropic.claude-sonnet-4-6")
-    messages = [
-        mark_cache_breakpoint({"role": "system", "content": "stable system"}),
-        {"role": "user", "content": "hello"},
-        {"role": "system", "content": "**Step 1 result:** volatile"},
-    ]
+    llm = LLM(
+        model="bedrock/us.anthropic.claude-sonnet-4-6",
+        stream=operation in ("stream", "astream"),
+    )
+    first_system = {"role": "system", "content": "stable system"}
+    if final_system_marked:
+        final_system = mark_cache_breakpoint(
+            {"role": "system", "content": "stable instructions"}
+        )
+        expected_system = [
+            {"text": "stable system\n\nstable instructions"},
+            {"cachePoint": {"type": "default"}},
+        ]
+    else:
+        first_system = mark_cache_breakpoint(first_system)
+        final_system = {"role": "system", "content": "**Step 1 result:** volatile"}
+        expected_system = [
+            {"text": "stable system\n\n**Step 1 result:** volatile"}
+        ]
+    messages = [first_system, {"role": "user", "content": "hello"}, final_system]
 
     with patch.object(crewai_event_bus, "emit"):
         if operation == "count_tokens":
             mock_client.count_tokens.return_value = {"inputTokens": 42}
             llm.get_input_tokens_count(messages)
             request = mock_client.count_tokens.call_args.kwargs["input"]["converse"]
-        elif operation == "acall":
+        elif operation in ("acall", "astream"):
             client = AsyncMock()
             client.converse.return_value = mock_client.converse.return_value
+            client.converse_stream.return_value = {"stream": []}
             with patch.object(llm, "_ensure_async_client", return_value=client):
                 await llm.acall(messages)
-            request = client.converse.await_args.kwargs
+            method = client.converse_stream if operation == "astream" else client.converse
+            request = method.await_args.kwargs
         else:
             llm.call(messages)
-            request = mock_client.converse.call_args.kwargs
+            method = (
+                mock_client.converse_stream
+                if operation == "stream"
+                else mock_client.converse
+            )
+            request = method.call_args.kwargs
 
-    assert request["system"] == [
-        {"text": "stable system\n\n**Step 1 result:** volatile"}
-    ]
+    assert request["system"] == expected_system
 
 
 @pytest.mark.parametrize(
