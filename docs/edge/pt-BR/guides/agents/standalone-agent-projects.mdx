@@ -297,7 +297,7 @@ Content-Type: application/json
 {"review_id": "<review_id>", "answer": "approve"}
 ```
 
-A rota retorna `204`, e o restante do turno chega pelo mesmo stream. Qualquer resposta diferente de `approve` recusa a chamada e passa as palavras do usuário ao agente. A primeira resposta vence; `409` significa que o turno não está pausado nessa revisão. Uma confirmação de ferramenta é respondida só no chat, aqui ou via [AG-UI](/edge/pt-BR/guides/frontend/ag-ui-on-amp); ela nunca chega ao AMP.
+A rota retorna `204`, e o restante do turno chega pelo mesmo stream. Qualquer resposta diferente de `approve` recusa a chamada e passa as palavras do usuário ao agente. A primeira resposta vence; `409` significa que o turno não está pausado nessa revisão. Uma confirmação de ferramenta é respondida só no chat, aqui ou via [AG-UI](/edge/en/guides/frontend/ag-ui-on-amp); ela nunca chega ao AMP.
 
 Os passos `@human_feedback(..., answer_in_chat=True)` de um Flow conversacional pausam do mesmo jeito, sem `confirmation`, e esta rota envia a resposta ao AMP. Com o token de um usuário do AMP, o AMP registra essa pessoa como quem respondeu e recusa a resposta com `403` (a revisão continua aberta) se ela não puder responder a essa revisão. Com o token do deployment, o AMP não registra ninguém.
 
