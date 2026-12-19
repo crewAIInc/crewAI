@@ -306,6 +306,26 @@ class TestPinCrewaiDeps:
         assert '"crewai==2.0.0"' in result
         assert ">=" not in result
 
+    def test_pins_when_operator_is_separated_by_spaces(self) -> None:
+        content = dedent("""\
+            [project]
+            dependencies = [
+                "crewai == 1.0.0",
+            ]
+        """)
+        result = _pin_crewai_deps(content, "2.0.0")
+        assert '"crewai==2.0.0"' in result
+
+    def test_preserves_environment_marker_when_pinning(self) -> None:
+        content = dedent("""\
+            [project]
+            dependencies = [
+                "crewai>=1.0.0; python_version >= '3.10'",
+            ]
+        """)
+        result = _pin_crewai_deps(content, "2.0.0")
+        assert "\"crewai==2.0.0; python_version >= '3.10'\"" in result
+
     def test_pins_with_tools_extra(self) -> None:
         content = dedent("""\
             [project]
