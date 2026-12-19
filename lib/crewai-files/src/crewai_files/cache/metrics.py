@@ -15,9 +15,10 @@ logger = logging.getLogger(__name__)
 
 # Keys logging reserves on LogRecord (plus the two formatters add): passing
 # one through ``extra=`` raises KeyError inside the logging call.
-_LOG_RECORD_KEYS = frozenset(
-    vars(logging.LogRecord("", 0, "", 0, "", (), None))
-) | {"message", "asctime"}
+_LOG_RECORD_KEYS = frozenset(vars(logging.LogRecord("", 0, "", 0, "", (), None))) | {
+    "message",
+    "asctime",
+}
 
 
 @dataclass

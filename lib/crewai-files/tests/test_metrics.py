@@ -2,13 +2,12 @@
 
 import logging
 
-import pytest
-
 from crewai_files.cache.metrics import (
     FileOperationMetrics,
     log_file_operation,
     measure_operation,
 )
+import pytest
 
 
 class TestFileOperationMetricsToDict:
