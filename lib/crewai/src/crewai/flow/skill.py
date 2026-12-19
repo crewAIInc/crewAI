@@ -39,9 +39,10 @@ FIELD_TYPE_OVERRIDES: dict[tuple[str, str], str] = {
 }
 
 _TEMPLATES_DIR = Path(__file__).parent / "templates"
-_BLOCK_TAG = re.compile(r"\{% (if|else|endif)(?: (\w+))? %\}")
+_BLOCK_TAG = re.compile(r"\{% (?:if (?P<name>\w+)|(?P<end>else|endif)) %\}")
 _INLINE_IF = re.compile(r"\{% if (\w+) %\}(.*?)\{% endif %\}")
 _PLACEHOLDER = re.compile(r"\{\{ (\w+) \}\}")
+_TAG_OPENER = re.compile(r"\{[{%#]")
 
 
 def render_skill_markdown(
@@ -80,22 +81,36 @@ def _render_template(template: str, context: dict[str, Any]) -> str:
 
     The template uses three forms and nothing else: ``{{ name }}``, an inline
     ``{% if name %}text{% endif %}``, and ``{% if name %}``, ``{% else %}`` and
-    ``{% endif %}`` each alone on a line.
+    ``{% endif %}`` each alone on a line. Any other tag, and any ``if``,
+    ``else`` or ``endif`` without its pair, raises ``ValueError``.
     """
     lines: list[str] = []
-    shown: list[bool] = []
-    for line in template.splitlines():
+    # One entry per open block: whether it is shown, and whether its else has passed.
+    blocks: list[tuple[bool, bool]] = []
+    for number, line in enumerate(template.splitlines(), 1):
         tag = _BLOCK_TAG.fullmatch(line.strip())
         if tag is None:
-            if all(shown):
+            if _TAG_OPENER.search(_PLACEHOLDER.sub("", _INLINE_IF.sub(r"\2", line))):
+                raise ValueError(
+                    f"Flow skill template line {number} has an unsupported tag: "
+                    f"{line.strip()}"
+                )
+            if all(shown for shown, _ in blocks):
                 line = _INLINE_IF.sub(lambda m: m[2] if context[m[1]] else "", line)
                 lines.append(_PLACEHOLDER.sub(lambda m: context[m[1]], line))
-        elif tag[1] == "if":
-            shown.append(bool(context[tag[2]]))
-        elif tag[1] == "else":
-            shown[-1] = not shown[-1]
+        elif name := tag["name"]:
+            blocks.append((bool(context[name]), False))
+        elif not blocks or (tag["end"] == "else" and blocks[-1][1]):
+            raise ValueError(
+                f"Flow skill template line {number} has {tag[0]} without an "
+                "{% if %} to pair with"
+            )
+        elif tag["end"] == "else":
+            blocks[-1] = (not blocks[-1][0], True)
         else:
-            shown.pop()
+            blocks.pop()
+    if blocks:
+        raise ValueError("Flow skill template has an {% if %} that is never closed")
     return "\n".join(lines)
 
 

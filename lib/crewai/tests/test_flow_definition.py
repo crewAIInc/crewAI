@@ -7,6 +7,7 @@ import json
 import logging
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -18,6 +19,7 @@ import yaml
 
 import crewai.flow.dsl as flow_dsl
 import crewai.flow.flow_definition as flow_definition
+import crewai.flow.skill as flow_skill
 import crewai.flow.visualization.builder as visualization_builder
 from crewai.flow.expressions import (
     FLOW_TEMPLATE_EXPRESSION_EXAMPLES,
@@ -1625,7 +1627,6 @@ _ALL_SKILL_SKIPS = [
 @pytest.mark.parametrize("skips", [[], _ALL_SKILL_SKIPS], ids=["full", "all-skipped"])
 @pytest.mark.parametrize("examples_format", ["yaml", "json"])
 def test_skill_leaves_no_template_syntax(skips, examples_format):
-    """Anything the skill template renderer does not understand is printed as is."""
     skill = flow_definition.FlowDefinition.skill(
         skips=skips, examples_format=examples_format
     )
@@ -1635,6 +1636,63 @@ def test_skill_leaves_no_template_syntax(skips, examples_format):
     assert skill.startswith("---\nname: flow-definition\n")
     assert "\n\n\n" not in skill
     assert skill.endswith("\n") and not skill.endswith("\n\n")
+
+
+@pytest.mark.parametrize("skips", [[], _ALL_SKILL_SKIPS], ids=["full", "all-skipped"])
+@pytest.mark.parametrize(
+    ("template", "message"),
+    [
+        (
+            "{% for rule in rules %}",
+            "line 1 has an unsupported tag: {% for rule in rules %}",
+        ),
+        ("# Skill\n{{ name|upper }}", "line 2 has an unsupported tag: {{ name|upper }}"),
+        ("{# internal note #}", "line 1 has an unsupported tag: {# internal note #}"),
+        (
+            "Ask{% if include_hitl %} a human.",
+            "line 1 has an unsupported tag: Ask{% if include_hitl %} a human.",
+        ),
+        (
+            "{% if include_hitl %}\n{% include 'hitl.md' %}\n{% endif %}",
+            "line 2 has an unsupported tag: {% include 'hitl.md' %}",
+        ),
+        (
+            "{% if include_hitl %}\nask\n{% endif include_hitl %}",
+            "line 3 has an unsupported tag: {% endif include_hitl %}",
+        ),
+        (
+            "intro\n{% endif %}",
+            "line 2 has {% endif %} without an {% if %} to pair with",
+        ),
+        ("{% else %}", "line 1 has {% else %} without an {% if %} to pair with"),
+        (
+            "{% if include_hitl %}\nask\n{% else %}\nskip\n{% else %}\nagain\n{% endif %}",
+            "line 5 has {% else %} without an {% if %} to pair with",
+        ),
+        ("{% if include_hitl %}\nask a human", "has an {% if %} that is never closed"),
+    ],
+    ids=[
+        "for-loop",
+        "filter",
+        "comment",
+        "inline-if-never-closed",
+        "tag-in-a-skipped-block",
+        "endif-with-a-name",
+        "endif-without-if",
+        "else-without-if",
+        "second-else",
+        "if-never-closed",
+    ],
+)
+def test_skill_rejects_a_template_it_cannot_render(
+    template, message, skips, monkeypatch, tmp_path
+):
+    shutil.copytree(flow_skill._TEMPLATES_DIR, tmp_path, dirs_exist_ok=True)
+    (tmp_path / "flow_definition_skill.md.j2").write_text(template, encoding="utf-8")
+    monkeypatch.setattr(flow_skill, "_TEMPLATES_DIR", tmp_path)
+
+    with pytest.raises(ValueError, match=re.escape(message)):
+        flow_definition.FlowDefinition.skill(skips=skips)
 
 
 def test_skill_blocks_follow_the_skips():
