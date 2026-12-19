@@ -559,7 +559,11 @@ def _read_text(data: bytes, extension: str) -> Workbook:
 
 def _parse_text(data: bytes, extension: str) -> Workbook:
     text = _decode(data)
-    delimiter = "\t" if extension == "tsv" else _sniff_delimiter(text[:_SNIFF_BYTES])
+    delimiter = (
+        "\t"
+        if extension == "tsv"
+        else _sniff_delimiter(text[:_SNIFF_BYTES], truncated=len(text) > _SNIFF_BYTES)
+    )
     rows: list[list[Cell]] = []
     cells = 0
     try:
@@ -599,11 +603,17 @@ def _decode(data: bytes) -> str:
     return data.decode("cp1252", errors="replace")
 
 
-def _sniff_delimiter(sample: str) -> str:
+def _sniff_delimiter(sample: str, *, truncated: bool = False) -> str:
     """The candidate that splits the most lines into the same, largest number of
     fields, quotes respected. A ";" export's 1.234,56 amounts split by "," into
-    fewer fields per line."""
-    lines = sample.splitlines()[:-1] or sample.splitlines()
+    fewer fields per line.
+
+    Only a sample cut at ``_SNIFF_BYTES`` ends in a partial line; a complete
+    file's last line is a row and counts.
+    """
+    lines = sample.splitlines()
+    if truncated and len(lines) > 1:
+        lines = lines[:-1]
     best, best_score = ",", 0
     for candidate in (",", ";", "\t", "|"):
         widths = [len(r) for r in csv.reader(lines, delimiter=candidate) if len(r) > 1]
