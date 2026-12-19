@@ -51,6 +51,19 @@ class TestCSVLoader:
         assert "Row 2: age: 30" in result.content
         assert result.metadata["rows"] == 2
 
+    def test_load_csv_duplicate_headers_keep_all_columns(self):
+        # Duplicate header names must not drop earlier columns: a dict
+        # keyed by header keeps only the last "value" column.
+        result = CSVLoader().load(
+            SourceContent("value,value,unit\n1,2,kg\n3,4,lb,extra\n")
+        )
+
+        assert "Headers: value | value | unit" in result.content
+        assert "Row 1: value: 1 | value: 2 | unit: kg" in result.content
+        assert "Row 2: value: 3 | value: 4 | unit: lb | extra" in result.content
+        assert result.metadata["columns"] == ["value", "value", "unit"]
+        assert result.metadata["rows"] == 2
+
     def test_load_csv_malformed(self, temp_csv_file):
         path = temp_csv_file('invalid,csv\nunclosed quote "missing')
         result = CSVLoader().load(SourceContent(path))
