@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from a2a.types import AgentCard, AgentSkill
+import pytest
 
 from crewai import Agent
 from crewai.a2a.config import A2AClientConfig, A2AServerConfig
-from crewai.a2a.utils.agent_card import inject_a2a_server_methods
+from crewai.a2a.utils.agent_card import _afetch_agent_card_impl, inject_a2a_server_methods
 
 
 class TestInjectA2AServerMethods:
@@ -323,3 +326,9 @@ class TestAgentCardJsonStructure:
         assert "provider" not in json_data
         assert "documentationUrl" not in json_data
         assert "iconUrl" not in json_data
+
+
+def test_afetch_agent_card_rejects_scheme_less_endpoint() -> None:
+    """A scheme-less endpoint must raise a clear error, not an IndexError."""
+    with pytest.raises(ValueError):
+        asyncio.run(_afetch_agent_card_impl("localhost:8080", None, 5))
