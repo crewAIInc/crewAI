@@ -15,8 +15,9 @@ suitable for use with LLMs and tool definitions.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from copy import deepcopy
+from dataclasses import dataclass
 import datetime
 import logging
 from typing import (
@@ -26,7 +27,6 @@ from typing import (
     Final,
     ForwardRef,
     Literal,
-    NoReturn,
     Optional,
     TypedDict,
     Union,
@@ -34,9 +34,9 @@ from typing import (
     get_args,
     get_origin,
 )
+from urllib.parse import unquote, urldefrag
 import uuid
 
-import jsonref  # type: ignore[import-untyped]
 from pydantic import (
     UUID1,
     UUID3,
@@ -871,13 +871,6 @@ def build_rich_field_description(prop_schema: dict[str, Any]) -> str:
     return ". ".join(parts) if parts else ""
 
 
-def _refuse_non_local_ref(ref: str) -> NoReturn:
-    raise ValueError(
-        f"JSON Schema $ref {ref!r} points outside the schema; only local refs "
-        "starting with '#' are allowed"
-    )
-
-
 def _check_refs_are_local(node: Any) -> None:
     """Refuse any ``$ref`` that points outside the schema.
 
@@ -887,7 +880,10 @@ def _check_refs_are_local(node: Any) -> None:
     if isinstance(node, dict):
         ref = node.get("$ref")
         if isinstance(ref, str) and not ref.startswith("#"):
-            _refuse_non_local_ref(ref)
+            raise ValueError(
+                f"JSON Schema $ref {ref!r} points outside the schema; only local "
+                "refs starting with '#' are allowed"
+            )
         for value in node.values():
             _check_refs_are_local(value)
     elif isinstance(node, (list, tuple)):
@@ -895,10 +891,92 @@ def _check_refs_are_local(node: Any) -> None:
             _check_refs_are_local(value)
 
 
+class _UnresolvableRefError(Exception):
+    """A local ``$ref`` that points nowhere, or back at itself."""
+
+
+@dataclass(eq=False)
+class _LocalRef:
+    """A ``$ref`` node in a schema copy, until its target replaces it."""
+
+    node: dict[str, Any]
+    target: Any = None
+    state: Literal["pending", "resolving", "resolved"] = "pending"
+
+
+def _mark_local_refs(node: Any) -> Any:
+    if isinstance(node, dict):
+        copied = {key: _mark_local_refs(value) for key, value in node.items()}
+        return _LocalRef(copied) if isinstance(copied.get("$ref"), str) else copied
+    if isinstance(node, (list, tuple)):
+        return [_mark_local_refs(item) for item in node]
+    return node
+
+
+def _local_ref_target(ref: _LocalRef, root: Any) -> Any:
+    """Follow a ``$ref`` JSON pointer from ``root``, through any refs on the way."""
+    if ref.state == "resolved":
+        return ref.target
+    pointer: str = ref.node["$ref"]
+    if ref.state == "resolving":
+        raise _UnresolvableRefError(f"$ref {pointer!r} resolves through itself")
+    ref.state = "resolving"
+    # Kept from jsonref so existing schemas resolve as before: urldefrag drops
+    # tabs and newlines from the ref, and a pointer part may index a string.
+    fragment = urldefrag(pointer).fragment
+    target = root
+    for part in unquote(fragment.lstrip("/")).split("/") if fragment else ():
+        if target is ref:
+            target = ref.node
+        elif isinstance(target, _LocalRef):
+            target = _local_ref_target(target, root)
+        key = part.replace("~1", "/").replace("~0", "~")
+        try:
+            target = target[int(key) if isinstance(target, (list, str)) else key]
+        except (TypeError, ValueError, LookupError) as e:
+            raise _UnresolvableRefError(f"$ref {pointer!r} points nowhere") from e
+    if target is ref:
+        raise _UnresolvableRefError(f"$ref {pointer!r} points at itself")
+    if isinstance(target, _LocalRef):
+        target = _local_ref_target(target, root)
+    ref.target, ref.state = target, "resolved"
+    return target
+
+
+def _replace_local_refs(schema: dict[str, Any]) -> Any:
+    """Return a copy of ``schema`` with each local ``$ref`` node replaced by its target.
+
+    Every reference to a definition resolves to the same object. That is how
+    :func:`_build_model_from_schema` builds a definition once and turns a
+    cycle into a ``ForwardRef``.
+
+    Raises:
+        _UnresolvableRefError: If a ``$ref`` points nowhere, or back at itself.
+    """
+    root = _mark_local_refs(schema)
+    visited: set[int] = set()
+
+    def replace(node: Any) -> None:
+        if not isinstance(node, (dict, list)) or id(node) in visited:
+            return
+        visited.add(id(node))
+        children: Iterable[tuple[Any, Any]] = (
+            node.items() if isinstance(node, dict) else enumerate(node)
+        )
+        for key, child in children:
+            if isinstance(child, _LocalRef):
+                child = node[key] = _local_ref_target(child, root)
+            replace(child)
+
+    resolved = _local_ref_target(root, root) if isinstance(root, _LocalRef) else root
+    replace(resolved)
+    return resolved
+
+
 def _inline_top_level_ref(schema: dict[str, Any]) -> dict[str, Any]:
     """Resolve only the top-level ``$ref``, preserving ``$defs`` for lazy inner resolution.
 
-    Used as a fallback when ``jsonref.replace_refs`` fails on circular schemas.
+    Used as a fallback when :func:`_replace_local_refs` cannot resolve a schema.
     Inner ``$ref`` pointers are left intact so that :func:`_resolve_ref` can
     resolve them during model construction, with cycle detection via ``in_progress``.
     """
@@ -988,12 +1066,8 @@ def create_model_from_schema(  # type: ignore[no-any-unimported]
     """
     _check_refs_are_local(json_schema)
     try:
-        json_schema = dict(
-            jsonref.replace_refs(
-                json_schema, proxies=False, loader=_refuse_non_local_ref
-            )
-        )
-    except (jsonref.JsonRefError, RecursionError):
+        json_schema = dict(_replace_local_refs(json_schema))
+    except (_UnresolvableRefError, RecursionError):
         json_schema = _inline_top_level_ref(json_schema)
 
     effective_root = root_schema or json_schema
@@ -1048,7 +1122,7 @@ def _build_model_from_schema(  # type: ignore[no-any-unimported]
 ) -> type[BaseModel]:
     """Inner builder shared by the public entry point and recursive nested-object creation.
 
-    Preprocessing via ``jsonref.replace_refs`` and the sanitization walkers is
+    Preprocessing via :func:`_replace_local_refs` and the sanitization walkers is
     run once by the public entry; this helper walks the already-normalized
     schema and emits Pydantic models. ``in_progress`` maps ``id(schema)`` to
     that schema and the model being built for it, so a cyclic ``$ref`` graph
