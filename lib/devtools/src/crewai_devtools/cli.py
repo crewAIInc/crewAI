@@ -2370,6 +2370,8 @@ def release(
         skip_litellm_catalog_update: Skip the LiteLLM catalog update phase.
     """
     flags: list[str] = []
+    if dry_run:
+        flags.append("--dry-run")
     if no_edit:
         flags.append("--no-edit")
     if skip_enterprise:
@@ -2419,14 +2421,33 @@ def release(
             _release_enterprise(version, is_prerelease, dry_run, no_edit=no_edit)
         except BaseException as e:
             _print_release_error(e)
-            _resume_hint(
-                f"Fix the issue, then re-run:\n\n"
-                f"  devtools release {version} --skip-to-enterprise"
-            )
+            enterprise_flags = " --skip-to-enterprise"
+            if dry_run:
+                enterprise_flags += " --dry-run"
+            if no_edit:
+                enterprise_flags += " --no-edit"
+            if dry_run:
+                _resume_hint(
+                    "Enterprise release dry run failed.\n"
+                    "No version bump, tag, or release was created.\n\n"
+                    "Fix the issue, then re-run:\n\n"
+                    f"  devtools release {version}{enterprise_flags}"
+                )
+            else:
+                _resume_hint(
+                    "Fix the issue, then re-run:\n\n"
+                    f"  devtools release {version}{enterprise_flags}"
+                )
             sys.exit(1)
-        console.print(
-            f"\n[green]✓[/green] Enterprise release [bold]{version}[/bold] complete!"
-        )
+        if dry_run:
+            console.print(
+                f"\n[green]✓[/green] Dry run for enterprise release "
+                f"[bold]{version}[/bold] completed successfully."
+            )
+        else:
+            console.print(
+                f"\n[green]✓[/green] Enterprise release [bold]{version}[/bold] complete!"
+            )
         return
 
     if not dry_run:
@@ -2551,14 +2572,22 @@ def release(
             _create_tag_and_release(tag_name, release_notes, is_prerelease)
     except BaseException as e:
         _print_release_error(e)
-        _resume_hint(
-            "Phase 2 failed before PyPI publish. The bump PR is already merged.\n"
-            "Fix the issue, then resume with:\n\n"
-            "  devtools tag"
-            f"\n\nAfter tagging, publish to PyPI and update deployment test:\n\n"
-            f"  gh workflow run publish.yml -f release_tag={version}"
-            f"{enterprise_hint}"
-        )
+        if dry_run:
+            _resume_hint(
+                "Phase 2 failed during the release dry run.\n"
+                "No version bump, tag, or release was created.\n\n"
+                "Fix the issue, then re-run:\n\n"
+                f"  devtools release {version}{flag_suffix}"
+            )
+        else:
+            _resume_hint(
+                "Phase 2 failed before PyPI publish. The bump PR is already merged.\n"
+                "Fix the issue, then resume with:\n\n"
+                "  devtools tag"
+                f"\n\nAfter tagging, publish to PyPI and update deployment test:\n\n"
+                f"  gh workflow run publish.yml -f release_tag={version}"
+                f"{enterprise_hint}"
+            )
         sys.exit(1)
 
     try:
@@ -2598,14 +2627,28 @@ def release(
             )
         except BaseException as e:
             _print_release_error(e)
-            _resume_hint(
-                f"Phase 3 (enterprise) failed. Phases 1 & 2 completed successfully.\n"
-                f"Fix the issue, then resume:\n\n"
-                f"  devtools release {version} --skip-to-enterprise"
-            )
+            if dry_run:
+                _resume_hint(
+                    "Phase 3 (enterprise) failed during the release dry run.\n"
+                    "No version bump, tag, or release was created.\n\n"
+                    "Fix the issue, then re-run:\n\n"
+                    f"  devtools release {version}{flag_suffix}"
+                )
+            else:
+                _resume_hint(
+                    f"Phase 3 (enterprise) failed. Phases 1 & 2 completed successfully.\n"
+                    f"Fix the issue, then resume:\n\n"
+                    f"  devtools release {version} --skip-to-enterprise"
+                )
             sys.exit(1)
 
-    console.print(f"\n[green]✓[/green] Release [bold]{version}[/bold] complete!")
+    if dry_run:
+        console.print(
+            f"\n[green]✓[/green] Dry run for release [bold]{version}[/bold] "
+            "completed successfully."
+        )
+    else:
+        console.print(f"\n[green]✓[/green] Release [bold]{version}[/bold] complete!")
 
 
 cli.add_command(bump)
