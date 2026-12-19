@@ -13,6 +13,13 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+# Keys logging reserves on LogRecord (plus the two formatters add): passing
+# one through ``extra=`` raises KeyError inside the logging call.
+_LOG_RECORD_KEYS = frozenset(vars(logging.LogRecord("", 0, "", 0, "", (), None))) | {
+    "message",
+    "asctime",
+}
+
 
 @dataclass
 class FileOperationMetrics:
@@ -61,8 +68,16 @@ class FileOperationMetrics:
             result["size_bytes"] = self.size_bytes
         if self.error:
             result["error"] = self.error
-        if self.metadata:
-            result.update(self.metadata)
+        for key, value in self.metadata.items():
+            # Metadata must not overwrite the measured fields, and a key
+            # logging reserves would make ``logger.log(..., extra=...)``
+            # raise KeyError -- in measure_operation's finally block that
+            # replaces the operation's own exception. Keep the value
+            # under a prefixed key instead of dropping it.
+            name = key
+            while name in result or name in _LOG_RECORD_KEYS:
+                name = f"metadata_{name}"
+            result[name] = value
 
         return result
 
