@@ -13,7 +13,7 @@ try:
     BEAUTIFULSOUP_AVAILABLE = True
 except ImportError:
     BEAUTIFULSOUP_AVAILABLE = False
-from crewai.tools import BaseTool
+from crewai.tools import BaseTool, ToolFailure
 from pydantic import BaseModel
 
 
@@ -80,7 +80,12 @@ class ScrapeWebsiteTool(BaseTool):
             headers=self.headers,
             cookies=self.cookies if self.cookies else {},
         )
-        page.raise_for_status()
+        if not page.ok:
+            return ToolFailure(
+                message=f"Could not read {website_url}: HTTP {page.status_code}.",
+                code=str(page.status_code),
+                retryable=page.status_code in (429, 502, 503, 504),
+            )
 
         page.encoding = page.apparent_encoding
         parsed = BeautifulSoup(page.text, "html.parser")

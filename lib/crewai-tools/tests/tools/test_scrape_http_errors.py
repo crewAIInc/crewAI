@@ -1,8 +1,9 @@
 from unittest.mock import patch
 
+from crewai.tools import ToolFailure
 from crewai_tools import ScrapeElementFromWebsiteTool, ScrapeWebsiteTool
 import pytest
-from requests import HTTPError, Response
+from requests import Response
 
 
 WEBSITE_GET = "crewai_tools.tools.scrape_website_tool.scrape_website_tool.safe_get"
@@ -21,24 +22,30 @@ def make_page(status: int) -> Response:
     return page
 
 
-@pytest.mark.parametrize("status", [404, 500])
-def test_scrape_website_raises_for_http_error(status: int) -> None:
+@pytest.mark.parametrize(
+    ("status", "retryable"), [(404, False), (429, True), (500, False), (503, True)]
+)
+def test_scrape_website_reports_http_error(status: int, retryable: bool) -> None:
     page = make_page(status)
-    with (
-        patch(WEBSITE_GET, return_value=page),
-        pytest.raises(HTTPError, match=str(status)),
-    ):
-        ScrapeWebsiteTool().run(website_url=page.url)
+    with patch(WEBSITE_GET, return_value=page):
+        result = ScrapeWebsiteTool().run(website_url=page.url)
+    assert isinstance(result, ToolFailure)
+    assert (result.code, result.retryable) == (str(status), retryable)
+    assert "Error page" not in result.as_agent_message()
 
 
-@pytest.mark.parametrize("status", [404, 500])
-def test_scrape_element_raises_for_http_error(status: int) -> None:
+@pytest.mark.parametrize(
+    ("status", "retryable"), [(404, False), (429, True), (500, False), (503, True)]
+)
+def test_scrape_element_reports_http_error(status: int, retryable: bool) -> None:
     page = make_page(status)
-    with (
-        patch(ELEMENT_GET, return_value=page),
-        pytest.raises(HTTPError, match=str(status)),
-    ):
-        ScrapeElementFromWebsiteTool().run(website_url=page.url, css_element="main")
+    with patch(ELEMENT_GET, return_value=page):
+        result = ScrapeElementFromWebsiteTool().run(
+            website_url=page.url, css_element="main"
+        )
+    assert isinstance(result, ToolFailure)
+    assert (result.code, result.retryable) == (str(status), retryable)
+    assert "Error page" not in result.as_agent_message()
 
 
 def test_scrape_website_returns_whole_page() -> None:

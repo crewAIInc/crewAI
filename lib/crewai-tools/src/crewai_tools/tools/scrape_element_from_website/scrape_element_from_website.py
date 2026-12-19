@@ -1,7 +1,7 @@
 import os
 from typing import Any
 
-from crewai.tools import BaseTool
+from crewai.tools import BaseTool, ToolFailure
 from pydantic import BaseModel, Field
 
 from crewai_tools.security.safe_requests import safe_get
@@ -88,7 +88,12 @@ class ScrapeElementFromWebsiteTool(BaseTool):
             cookies=self.cookies if self.cookies else {},
             timeout=30,
         )
-        page.raise_for_status()
+        if not page.ok:
+            return ToolFailure(
+                message=f"Could not read {website_url}: HTTP {page.status_code}.",
+                code=str(page.status_code),
+                retryable=page.status_code in (429, 502, 503, 504),
+            )
         parsed = BeautifulSoup(page.content, "html.parser")
         elements = parsed.select(css_element)
         return "\n".join([element.get_text() for element in elements])
