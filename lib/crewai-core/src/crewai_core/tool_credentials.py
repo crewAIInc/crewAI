@@ -47,7 +47,9 @@ def build_env_with_all_tool_credentials() -> dict[str, Any]:
         for source_config in sources.values():
             if isinstance(source_config, dict):
                 index = source_config.get("index")
-                if index:
+                # A non-string ``index`` is a malformed entry, not a reason to
+                # drop the credentials of every index listed after it.
+                if isinstance(index, str) and index:
                     index_env = build_env_with_tool_repository_credentials(index)
                     env.update(index_env)
     except Exception:  # noqa: S110
