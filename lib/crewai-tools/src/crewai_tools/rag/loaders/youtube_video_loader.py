@@ -104,31 +104,27 @@ class YoutubeVideoLoader(BaseLoader):
 
     @staticmethod
     def _extract_video_id(url: str) -> str | None:
-        """Extract video ID from various YouTube URL formats."""
-        patterns = [
-            r"(?:youtube\.com\/(?:watch\?v=|embed\/|v\/|shorts\/|live\/)|youtu\.be\/)([^&\n?#/]+)",
-        ]
+        """Extract video ID from various YouTube URL formats.
 
-        for pattern in patterns:
-            match = re.search(pattern, url)
-            if match:
-                return match.group(1)
+        The hostname is validated before the path is inspected: a
+        substring search would also accept lookalike hosts such as
+        ``notyoutube.com/watch?v=...`` or a ``youtube.com/watch`` path
+        embedded in another site's URL.
+        """
+        candidate = url if "://" in url else f"https://{url}"
+        parsed = urlparse(candidate)
+        hostname = (parsed.hostname or "").lower()
 
-        try:
-            parsed = urlparse(url)
-            hostname = parsed.hostname
-            if hostname:
-                hostname_lower = hostname.lower()
-                # Allow youtube.com and any subdomain of youtube.com, plus youtu.be shortener
-                if (
-                    hostname_lower == "youtube.com"
-                    or hostname_lower.endswith(".youtube.com")
-                    or hostname_lower == "youtu.be"
-                ):
-                    query_params = parse_qs(parsed.query)
-                    if "v" in query_params:
-                        return query_params["v"][0]
-        except Exception:  # noqa: S110
-            pass
+        if hostname == "youtu.be":
+            video_id = parsed.path.strip("/").split("/")[0]
+            return video_id or None
 
-        return None
+        if hostname != "youtube.com" and not hostname.endswith(".youtube.com"):
+            return None
+
+        if parsed.path == "/watch":
+            values = parse_qs(parsed.query).get("v")
+            return values[0] if values and values[0] else None
+
+        match = re.match(r"/(?:embed|v|shorts|live)/([^&/?#]+)", parsed.path)
+        return match.group(1) if match else None
