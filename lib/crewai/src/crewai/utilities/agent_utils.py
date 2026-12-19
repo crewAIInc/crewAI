@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Coroutine, Iterator, Sequence
 import concurrent.futures
 import contextlib
 import contextvars
@@ -1643,7 +1643,7 @@ def run_native_tool_result(
         # it inside future.result(); a closed loop cannot service the submission. In
         # both cases the bridge is impossible, so use the historical sync path.
         if running_loop is not loop and not loop.is_closed():
-            coro = tool.arun(**args_dict)
+            coro = _async_invocation(tool, args_dict)
             try:
                 future = asyncio.run_coroutine_threadsafe(coro, loop)
             except RuntimeError:
@@ -1673,8 +1673,24 @@ def run_native_tool_result(
     return tool_func(**args_dict)
 
 
+def _async_invocation(tool: Any, args_dict: dict[str, Any]) -> Coroutine[Any, Any, Any]:
+    """The tool's own async entry point for ``args_dict``.
+
+    ``BaseTool.arun`` takes keyword arguments. ``CrewStructuredTool`` has no ``arun``;
+    its async counterpart of ``invoke`` is ``ainvoke``, which takes the argument dict.
+    A structured tool reaches the bridge when no original ``BaseTool`` matches the call.
+    """
+    if isinstance(tool, CrewStructuredTool):
+        return tool.ainvoke(args_dict)
+    coro: Coroutine[Any, Any, Any] = tool.arun(**args_dict)
+    return coro
+
+
 def _has_async_implementation(tool: Any) -> bool:
     """True when the tool provides an async implementation that can actually await."""
+    if not callable(getattr(tool, "arun", None)) and not callable(getattr(tool, "ainvoke", None)):
+        # No async entry point to bridge to, whatever its callable is.
+        return False
     wrapped = getattr(tool, "func", None)
     if wrapped is not None:
         # Tool wraps a user callable; it decides whether async work exists.

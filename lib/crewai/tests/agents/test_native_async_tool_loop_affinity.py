@@ -105,6 +105,54 @@ def test_async_tool_bridges_to_the_caller_loop() -> None:
         caller_loop.close()
 
 
+def test_structured_tool_without_original_bridges_through_ainvoke() -> None:
+    """With no original BaseTool for the call, the bridge receives the CrewStructuredTool,
+    which has ainvoke but no arun. Its async func must run once on the caller's loop
+    instead of failing with AttributeError."""
+    from crewai.tools.structured_tool import CrewStructuredTool
+
+    seen: list[asyncio.AbstractEventLoop] = []
+
+    async def structured_probe(query: str) -> str:
+        """Async function wrapped directly as a structured tool."""
+        seen.append(asyncio.get_running_loop())
+        return f"structured:{query}"
+
+    structured = CrewStructuredTool.from_function(
+        func=structured_probe, name="structured_probe", description="Async structured probe."
+    )
+    caller_loop = asyncio.new_event_loop()
+    try:
+        result = caller_loop.run_until_complete(
+            asyncio.to_thread(
+                run_native_tool_result,
+                structured.invoke,
+                {"query": "hi"},
+                structured,
+                caller_loop=caller_loop,
+            )
+        )
+    finally:
+        caller_loop.close()
+
+    assert result == "structured:hi"
+    assert seen == [caller_loop]
+    assert structured.current_usage_count == 1
+
+
+def test_object_without_async_entry_point_uses_the_sync_path() -> None:
+    """An async func on an object with neither arun nor ainvoke cannot be bridged."""
+
+    async def never_bridged(x: str) -> str:
+        return x
+
+    class FuncOnly:
+        name = "func_only"
+        func = staticmethod(never_bridged)
+
+    assert agent_utils._has_async_implementation(FuncOnly()) is False
+
+
 def test_tool_runtime_error_propagates_and_runs_exactly_once() -> None:
     """A RuntimeError raised by the tool's coroutine must propagate unchanged and the
     tool must execute exactly once (it must not be re-run through the sync path)."""
