@@ -43,7 +43,7 @@ from crewai_tools.tools.tavily_extractor_tool import tavily_extractor_tool
 from crewai_tools.tools.tavily_get_research_tool import tavily_get_research_tool
 from crewai_tools.tools.tavily_research_tool import tavily_research_tool
 from crewai_tools.tools.tavily_search_tool import tavily_search_tool
-from crewai_tools.utilities.api_url import api_url
+from crewai_tools.utilities.api_url import api_url, base_url_override
 
 
 PROXY = "http://127.0.0.1:15000/proxy/provider"
@@ -90,6 +90,26 @@ class TestApiUrl:
         assert api_url("SERPER_BASE_URL", "https://google.serper.dev", "/news") == (
             f"{PROXY}/news"
         )
+
+    def test_trims_surrounding_whitespace_from_the_configured_base_url(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("SERPER_BASE_URL", f"  {PROXY}/  ")
+
+        assert api_url("SERPER_BASE_URL", "https://google.serper.dev", "/news") == (
+            f"{PROXY}/news"
+        )
+        assert base_url_override("SERPER_BASE_URL") == PROXY
+
+    def test_whitespace_only_variable_counts_as_unset(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("SERPER_BASE_URL", "   ")
+
+        assert api_url("SERPER_BASE_URL", "https://google.serper.dev", "/search") == (
+            "https://google.serper.dev/search"
+        )
+        assert base_url_override("SERPER_BASE_URL") is None
 
 
 def _ok_response(body: dict[str, Any]) -> MagicMock:
