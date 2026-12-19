@@ -190,7 +190,10 @@ class MCPToolResolver:
             if specific_tool:
                 sanitized = sanitize_tool_name(specific_tool)
                 all_tools.extend(
-                    t for t in slug_tools if t.name.endswith(f"_{sanitized}")
+                    t
+                    for t in slug_tools
+                    if sanitize_tool_name(getattr(t, "original_tool_name", t.name))
+                    == sanitized
                 )
             else:
                 all_tools.extend(slug_tools)
