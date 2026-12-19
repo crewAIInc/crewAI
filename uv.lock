@@ -2073,6 +2073,7 @@ qdrant-client = [
 ]
 rag = [
     { name = "lxml" },
+    { name = "openpyxl" },
     { name = "python-docx" },
 ]
 scrapegraph-py = [
@@ -2153,6 +2154,7 @@ requires-dist = [
     { name = "nest-asyncio", marker = "extra == 'bedrock'", specifier = ">=1.6.0" },
     { name = "nest-asyncio", marker = "extra == 'contextual'", specifier = ">=1.6.0" },
     { name = "nltk", marker = "extra == 'xml'", specifier = ">=3.10.4" },
+    { name = "openpyxl", marker = "extra == 'rag'", specifier = ">=3.1.5" },
     { name = "oracledb", marker = "extra == 'oracledb'", specifier = ">=2.2.0" },
     { name = "oxylabs", marker = "extra == 'oxylabs'", specifier = ">=2.0.0,<4" },
     { name = "patronus", marker = "extra == 'patronus'", specifier = ">=0.0.16" },
