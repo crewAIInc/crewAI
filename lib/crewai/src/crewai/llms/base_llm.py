@@ -7,7 +7,7 @@ in CrewAI, including common functionality for native SDK implementations.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 import contextvars
 from datetime import datetime
@@ -972,6 +972,39 @@ class BaseLLM(BaseModel, ABC):
             ),
         )
 
+    @staticmethod
+    def _check_tool_call_hooks(
+        function_name: str,
+        function_args: dict[str, Any],
+        function: Callable[..., Any],
+        from_task: Task | None,
+        from_agent: BaseAgent | None,
+    ) -> str | None:
+        """Return a blocked result, or None to proceed with the edited arguments."""
+        from crewai.hooks.tool_hooks import (
+            ToolCallHookContext,
+            run_after_tool_call_hooks,
+            run_before_tool_call_hooks,
+        )
+        from crewai.tools.structured_tool import CrewStructuredTool
+
+        # BaseLLM accepts plain callables, including functions without docstrings.
+        context = ToolCallHookContext(
+            tool_name=function_name,
+            tool_input=function_args,
+            tool=CrewStructuredTool(name=function_name, func=function),
+            agent=from_agent,
+            task=from_task,
+        )
+        if not run_before_tool_call_hooks(context):
+            return None
+
+        message = f"Tool execution blocked by hook. Tool: {function_name}"
+        context.tool_result = message
+        context.raw_tool_result = message
+        result = run_after_tool_call_hooks(context)
+        return result if result is not None else message
+
     def _handle_tool_execution(
         self,
         function_name: str,
@@ -998,11 +1031,18 @@ class BaseLLM(BaseModel, ABC):
             )
             return None
 
+        function = available_functions[function_name]
+        blocked = self._check_tool_call_hooks(
+            function_name, function_args, function, from_task, from_agent
+        )
+        if blocked is not None:
+            return blocked
+
         try:
             started_at = self._emit_tool_execution_started(
                 function_name, function_args, from_task, from_agent
             )
-            result = available_functions[function_name](**function_args)
+            result = function(**function_args)
             return self._finish_tool_execution(
                 result, function_name, function_args, started_at, from_task, from_agent
             )
@@ -1034,11 +1074,18 @@ class BaseLLM(BaseModel, ABC):
             )
             return None
 
+        function = available_functions[function_name]
+        blocked = self._check_tool_call_hooks(
+            function_name, function_args, function, from_task, from_agent
+        )
+        if blocked is not None:
+            return blocked
+
         try:
             started_at = self._emit_tool_execution_started(
                 function_name, function_args, from_task, from_agent
             )
-            result = available_functions[function_name](**function_args)
+            result = function(**function_args)
             if inspect.isawaitable(result):
                 result = await result
             return self._finish_tool_execution(
