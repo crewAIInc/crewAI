@@ -124,6 +124,7 @@
                         "icon": "browser",
                         "pages": [
                           "edge/en/guides/frontend/overview",
+                          "edge/en/guides/frontend/ag-ui-on-amp",
                           "edge/en/guides/frontend/conversational-flows",
                           "edge/en/guides/frontend/generative-ui",
                           "edge/en/guides/frontend/tool-based-generative-ui",
