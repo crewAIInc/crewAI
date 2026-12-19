@@ -1,14 +1,14 @@
 from datetime import datetime, timedelta
 from unittest.mock import MagicMock, call, patch
 
-import pytest
-import httpx
 from crewai_cli.authentication.main import AuthenticationCommand
 from crewai_cli.constants import (
     CREWAI_ENTERPRISE_DEFAULT_OAUTH2_AUDIENCE,
     CREWAI_ENTERPRISE_DEFAULT_OAUTH2_CLIENT_ID,
     CREWAI_ENTERPRISE_DEFAULT_OAUTH2_DOMAIN,
 )
+import httpx
+import pytest
 
 
 class _FakeClock:
@@ -276,7 +276,11 @@ class TestAuthenticationCommand:
             "https://example.com/device"
         )
         self.auth_command.oauth2_provider.get_audience.return_value = "test_audience"
-        self.auth_command.oauth2_provider.get_oauth_scopes.return_value = ["openid", "profile", "email"]
+        self.auth_command.oauth2_provider.get_oauth_scopes.return_value = [
+            "openid",
+            "profile",
+            "email",
+        ]
 
         result = self.auth_command._get_device_code()
 
@@ -392,7 +396,9 @@ class TestAuthenticationCommand:
         self, mock_plus_api, mock_get_auth_token, mock_pick, mock_settings
     ):
         response = MagicMock()
-        response.json.return_value = [{"name": "Engineering", "uuid": "org-engineering"}]
+        response.json.return_value = [
+            {"name": "Engineering", "uuid": "org-engineering"}
+        ]
         mock_plus_api.return_value.get_organizations.return_value = response
 
         self.auth_command._select_organization()
@@ -448,7 +454,9 @@ class TestAuthenticationCommand:
     def test_poll_for_token_waits_until_the_code_expires_then_exits(
         self, mock_console_print, mock_post, fake_clock
     ):
-        mock_post.return_value = _token_response(400, {"error": "authorization_pending"})
+        mock_post.return_value = _token_response(
+            400, {"error": "authorization_pending"}
+        )
 
         with pytest.raises(SystemExit) as exc_info:
             self.auth_command._poll_for_token(
@@ -468,7 +476,9 @@ class TestAuthenticationCommand:
     def test_poll_for_token_falls_back_to_ten_minutes_without_expires_in(
         self, mock_console_print, mock_post, fake_clock
     ):
-        mock_post.return_value = _token_response(400, {"error": "authorization_pending"})
+        mock_post.return_value = _token_response(
+            400, {"error": "authorization_pending"}
+        )
 
         with pytest.raises(SystemExit) as exc_info:
             self.auth_command._poll_for_token(
@@ -541,4 +551,34 @@ class TestAuthenticationCommand:
         device_code_data = {"device_code": "test_device_code", "interval": 1}
 
         with pytest.raises(httpx.HTTPError):
+            self.auth_command._poll_for_token(device_code_data)
+
+    @patch("crewai_core.auth.oauth2.httpx.post")
+    def test_poll_for_token_reports_an_html_gateway_error(self, mock_post):
+        """A proxy's 502 HTML page is an HTTP failure, not a JSON parse error."""
+        response = MagicMock()
+        response.status_code = 502
+        response.json.side_effect = ValueError(
+            "Expecting value: line 1 column 1 (char 0)"
+        )
+        mock_post.return_value = response
+
+        device_code_data = {"device_code": "test_device_code", "interval": 0}
+
+        with pytest.raises(httpx.HTTPError, match="502"):
+            self.auth_command._poll_for_token(device_code_data)
+
+    @patch("crewai_core.auth.oauth2.httpx.post")
+    def test_poll_for_token_reports_a_rate_limit_without_an_oauth_error(
+        self, mock_post
+    ):
+        """A 429 whose body has no OAuth ``error`` is an HTTP failure, not a KeyError."""
+        response = MagicMock()
+        response.status_code = 429
+        response.json.return_value = {"message": "rate limited"}
+        mock_post.return_value = response
+
+        device_code_data = {"device_code": "test_device_code", "interval": 0}
+
+        with pytest.raises(httpx.HTTPError, match="429"):
             self.auth_command._poll_for_token(device_code_data)
