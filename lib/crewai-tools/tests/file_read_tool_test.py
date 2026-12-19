@@ -445,3 +445,20 @@ def test_decode_error_names_the_encoding(tmp_path, monkeypatch):
     assert "Failed to decode" in result
     assert "utf-8" in result
     assert str(tmp_path) not in result
+
+
+def test_file_read_tool_line_count_zero_returns_empty():
+    """line_count=0 must read nothing, not the entire file."""
+    lines = ["Line 1\n", "Line 2\n", "Line 3\n"]
+    with patch("builtins.open", mock_open(read_data="".join(lines))):
+        tool = FileReadTool()
+        assert tool._run(file_path="zero_test.txt", start_line=1, line_count=0) == ""
+        assert tool._run(file_path="zero_test.txt", start_line=2, line_count=0) == ""
+
+
+def test_file_read_tool_negative_line_count_is_rejected():
+    lines = ["Line 1\n", "Line 2\n"]
+    with patch("builtins.open", mock_open(read_data="".join(lines))):
+        tool = FileReadTool()
+        result = tool._run(file_path="neg_test.txt", start_line=1, line_count=-1)
+        assert "line_count must be zero or greater" in result
