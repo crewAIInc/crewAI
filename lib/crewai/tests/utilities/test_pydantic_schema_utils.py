@@ -903,6 +903,32 @@ class TestResolveRefs:
         wrapper = resolved["properties"]["wrapper"]
         assert wrapper["properties"]["inner"]["type"] == "string"
 
+    def test_sibling_keys_survive_resolution(self) -> None:
+        # Pydantic puts a field description next to the $ref for nested
+        # models. It is part of the schema and must not be dropped.
+        schema = {
+            "type": "object",
+            "properties": {
+                "config": {
+                    "$ref": "#/$defs/Config",
+                    "description": "the config",
+                    "default": {"retries": 1},
+                }
+            },
+            "$defs": {
+                "Config": {
+                    "type": "object",
+                    "properties": {"retries": {"type": "integer"}},
+                    "description": "inner",
+                }
+            },
+        }
+        resolved = resolve_refs(schema)
+        config = resolved["properties"]["config"]
+        assert config["description"] == "the config"
+        assert config["default"] == {"retries": 1}
+        assert config["properties"]["retries"]["type"] == "integer"
+
     def test_missing_ref_raises(self) -> None:
         schema = {
             "properties": {"x": {"$ref": "#/$defs/Missing"}},
