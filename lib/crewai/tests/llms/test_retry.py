@@ -1,5 +1,7 @@
 """Tests for provider-neutral LLM retry behavior."""
 
+from collections import UserDict
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -85,6 +87,40 @@ def test_get_retry_delay_seconds_uses_exponential_backoff() -> None:
 def test_get_retry_delay_seconds_applies_jitter_and_honors_retry_after() -> None:
     assert get_retry_delay_seconds(retry_number=1, random_value=lambda: 1) == 1.2
     assert get_retry_delay_seconds(retry_number=1, retry_after_seconds=5) == 5
+
+
+def test_run_with_rate_limit_retry_honors_retry_after_on_response_headers() -> None:
+    """SDK errors carry headers on ``response`` as a case-insensitive mapping.
+
+    ``httpx.Headers`` / ``requests``' ``CaseInsensitiveDict`` are mappings but
+    not ``dict`` instances, and header casing is not guaranteed.
+    """
+    error = RuntimeError("rate limit exceeded")
+    error.status_code = 429  # type: ignore[attr-defined]
+    error.response = SimpleNamespace(headers=UserDict({"RETRY-AFTER": "7"}))  # type: ignore[attr-defined]
+    outcomes: list[str | Exception] = [error, "complete"]
+    delays: list[float] = []
+
+    result = run_with_rate_limit_retry(
+        lambda: _pop_outcome(outcomes), sleep=delays.append
+    )
+
+    assert result == "complete"
+    assert delays == [7]
+
+
+def test_run_with_rate_limit_retry_honors_retry_after_mapping_on_error() -> None:
+    error = RuntimeError("rate limit exceeded")
+    error.headers = UserDict({"Retry-after": "3"})  # type: ignore[attr-defined]
+    outcomes: list[str | Exception] = [error, "complete"]
+    delays: list[float] = []
+
+    result = run_with_rate_limit_retry(
+        lambda: _pop_outcome(outcomes), sleep=delays.append
+    )
+
+    assert result == "complete"
+    assert delays == [3]
 
 
 def test_run_with_rate_limit_retry_retries_with_backoff() -> None:
