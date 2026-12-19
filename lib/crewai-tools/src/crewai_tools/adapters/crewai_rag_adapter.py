@@ -174,7 +174,9 @@ class CrewAIRagAdapter(Adapter):
             content_items.append(website)
         if github_url := kwargs.get("github_url"):
             content_items.append(github_url)
+        youtube_index: int | None = None
         if youtube_url := kwargs.get("youtube_url"):
+            youtube_index = len(content_items)
             content_items.append(youtube_url)
         if directory_path := kwargs.get("directory_path"):
             content_items.append(directory_path)
@@ -193,7 +195,7 @@ class CrewAIRagAdapter(Adapter):
             ".md",
         }
 
-        for arg in content_items:
+        for item_index, arg in enumerate(content_items):
             source_ref: str
             if isinstance(arg, dict):
                 source_ref = str(arg.get("source", arg.get("content", "")))
@@ -211,7 +213,14 @@ class CrewAIRagAdapter(Adapter):
                     raise FileNotFoundError(f"File does not exist: {source_ref}")
                 data_type = DataTypes.from_content(source_ref)
 
-            if data_type == DataType.DIRECTORY:
+            item_type = (
+                DataType.YOUTUBE_VIDEO
+                if item_index == youtube_index
+                and raw_data_type in (None, DataType.FILE, "file")
+                else data_type
+            )
+
+            if item_type == DataType.DIRECTORY:
                 if not os.path.isdir(source_ref):
                     raise ValueError(f"Directory does not exist: {source_ref}")
 
@@ -307,7 +316,7 @@ class CrewAIRagAdapter(Adapter):
                 metadata: dict[str, Any] = base_metadata.copy()
                 source_content = SourceContent(source_ref)
 
-                if data_type in [
+                if item_type in [
                     DataType.PDF_FILE,
                     DataType.TEXT_FILE,
                     DataType.DOCX,
@@ -321,8 +330,8 @@ class CrewAIRagAdapter(Adapter):
                     if not source_content.is_url() and not source_content.path_exists():
                         raise FileNotFoundError(f"File does not exist: {source_ref}")
 
-                loader = data_type.get_loader()
-                chunker = data_type.get_chunker()
+                loader = item_type.get_loader()
+                chunker = item_type.get_chunker()
 
                 loader_result: LoaderResult = loader.load(source_content, **kwargs)
 
@@ -331,7 +340,7 @@ class CrewAIRagAdapter(Adapter):
                 for i, chunk in enumerate(chunks):
                     chunk_metadata: dict[str, Any] = metadata.copy()
                     chunk_metadata.update(loader_result.metadata)
-                    chunk_metadata["data_type"] = str(data_type)
+                    chunk_metadata["data_type"] = str(item_type)
                     chunk_metadata["chunk_index"] = i
                     chunk_metadata["total_chunks"] = len(chunks)
                     chunk_metadata["source"] = source_ref
