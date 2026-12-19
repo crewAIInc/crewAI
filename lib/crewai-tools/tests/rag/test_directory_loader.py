@@ -169,3 +169,21 @@ class TestDirectoryLoader:
 
         result = loader.load(SourceContent(temp_directory), max_files=0)
         assert result.metadata["total_files"] == 0
+
+    def test_recursive_string_false_does_not_recurse(self, temp_directory):
+        """recursive="false" is a spelling of False, not a truthy string."""
+        self._create_file(temp_directory, "top.txt")
+        subdir = os.path.join(temp_directory, "sub")
+        os.makedirs(subdir)
+        self._create_file(subdir, "nested.txt")
+
+        loader = DirectoryLoader()
+        result = loader.load(SourceContent(temp_directory), recursive="false")
+
+        assert result.metadata["total_files"] == 1
+        assert "nested" not in result.content
+
+    def test_recursive_invalid_value_rejected(self, temp_directory):
+        loader = DirectoryLoader()
+        with pytest.raises(ValueError, match="recursive must be a boolean"):
+            loader.load(SourceContent(temp_directory), recursive="sometimes")
