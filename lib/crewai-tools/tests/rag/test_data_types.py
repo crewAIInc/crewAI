@@ -28,8 +28,10 @@ class TestDataTypeChunkers:
 
     def test_kept_separators_at_chunk_boundary(self) -> None:
         splitter = RecursiveCharacterTextSplitter(chunk_size=5, chunk_overlap=0)
+        assert splitter.split_text("a\nb\nc\nd") == ["a\nb\nc", "\nd"]
 
-        assert splitter.split_text("a\nb\nc\nd") == ["a\nb\nc", "\nc\nd"]
+        overlapping = RecursiveCharacterTextSplitter(chunk_size=5, chunk_overlap=2)
+        assert overlapping.split_text("a\nb\nc\nd") == ["a\nb\nc", "\nc\nd"]
 
     @pytest.mark.parametrize("separator", ["\n", "\n\n", ", ", " "])
     def test_removed_separators_are_reinserted(self, separator: str) -> None:
