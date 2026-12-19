@@ -1306,6 +1306,15 @@ class OpenAICompletion(BaseLLM):
         try:
             response: Response = self._get_sync_client().responses.create(**params)
 
+            usage = self._extract_responses_token_usage(response)
+            self._track_token_usage_internal(usage)
+
+            finish_reason, response_id = self._extract_responses_finish_reason_and_id(
+                response
+            )
+
+            function_calls = self._extract_function_calls_from_response(response)
+
             if self.auto_chain and response.id:
                 self._last_response_id = response.id
 
@@ -1313,13 +1322,6 @@ class OpenAICompletion(BaseLLM):
                 reasoning_items = self._extract_reasoning_items(response)
                 if reasoning_items:
                     self._last_reasoning_items = reasoning_items
-
-            usage = self._extract_responses_token_usage(response)
-            self._track_token_usage_internal(usage)
-
-            finish_reason, response_id = self._extract_responses_finish_reason_and_id(
-                response
-            )
 
             if self.parse_tool_outputs:
                 parsed_result = self._extract_builtin_tool_outputs(response)
@@ -1338,7 +1340,6 @@ class OpenAICompletion(BaseLLM):
 
                 return parsed_result
 
-            function_calls = self._extract_function_calls_from_response(response)
             if function_calls and not available_functions:
                 self._emit_call_completed_event(
                     response=function_calls,
@@ -1439,6 +1440,15 @@ class OpenAICompletion(BaseLLM):
                 **params
             )
 
+            usage = self._extract_responses_token_usage(response)
+            self._track_token_usage_internal(usage)
+
+            finish_reason, response_id = self._extract_responses_finish_reason_and_id(
+                response
+            )
+
+            function_calls = self._extract_function_calls_from_response(response)
+
             if self.auto_chain and response.id:
                 self._last_response_id = response.id
 
@@ -1446,13 +1456,6 @@ class OpenAICompletion(BaseLLM):
                 reasoning_items = self._extract_reasoning_items(response)
                 if reasoning_items:
                     self._last_reasoning_items = reasoning_items
-
-            usage = self._extract_responses_token_usage(response)
-            self._track_token_usage_internal(usage)
-
-            finish_reason, response_id = self._extract_responses_finish_reason_and_id(
-                response
-            )
 
             if self.parse_tool_outputs:
                 parsed_result = self._extract_builtin_tool_outputs(response)
@@ -1471,7 +1474,6 @@ class OpenAICompletion(BaseLLM):
 
                 return parsed_result
 
-            function_calls = self._extract_function_calls_from_response(response)
             if function_calls and not available_functions:
                 self._emit_call_completed_event(
                     response=function_calls,
@@ -1960,18 +1962,76 @@ class OpenAICompletion(BaseLLM):
                 return result
         return None
 
+    @staticmethod
+    def _incomplete_function_call_error(
+        response: Response,
+        *,
+        status: str,
+        function_name: str | None = None,
+    ) -> RuntimeError:
+        """Build an error for a Responses API response with unfinished calls."""
+        details = getattr(response, "incomplete_details", None)
+        reason = (
+            details.get("reason")
+            if isinstance(details, dict)
+            else getattr(details, "reason", None)
+        )
+        if not reason and status == "failed":
+            error = getattr(response, "error", None)
+            reason = (
+                error.get("message")
+                if isinstance(error, dict)
+                else getattr(error, "message", None)
+            )
+        suffix = f", reason: {reason}" if reason else ""
+        if function_name:
+            return RuntimeError(
+                f"OpenAI Responses API function call '{function_name}' did not "
+                f"complete (status: {status}{suffix})"
+            )
+        return RuntimeError(
+            "OpenAI Responses API response with function calls did not complete "
+            f"(status: {status}{suffix})"
+        )
+
+    def _validate_responses_function_calls(
+        self, response: Response, function_call_items: list[Any]
+    ) -> None:
+        """Raise when a response carrying function calls is not completed."""
+        if not function_call_items:
+            return
+
+        response_status = getattr(response, "status", None)
+        if isinstance(response_status, str) and response_status != "completed":
+            raise self._incomplete_function_call_error(response, status=response_status)
+
+        for item in function_call_items:
+            item_status = getattr(item, "status", None)
+            if isinstance(item_status, str) and item_status != "completed":
+                item_name = getattr(item, "name", None)
+                raise self._incomplete_function_call_error(
+                    response,
+                    status=item_status,
+                    function_name=item_name if isinstance(item_name, str) else None,
+                )
+
     def _extract_function_calls_from_response(
         self, response: Response
     ) -> list[dict[str, Any]]:
-        """Extract function calls from Responses API output."""
+        """Extract completed function calls from Responses API output."""
+        function_call_items = [
+            item
+            for item in (getattr(response, "output", None) or [])
+            if getattr(item, "type", None) == "function_call"
+        ]
+        self._validate_responses_function_calls(response, function_call_items)
         return [
             {
                 "id": item.call_id,
                 "name": item.name,
                 "arguments": item.arguments,
             }
-            for item in response.output
-            if item.type == "function_call"
+            for item in function_call_items
         ]
 
     def _extract_responses_token_usage(self, response: Response) -> dict[str, Any]:
