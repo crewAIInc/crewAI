@@ -777,7 +777,11 @@ def test_bedrock_adds_system_cache_point_for_supported_models(
     assert all("cachePoint" not in tool for tool in request["toolConfig"]["tools"])
 
 
-def test_bedrock_skips_cache_point_after_unmarked_step_result(bedrock_mocks):
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["call", "acall", "count_tokens"])
+async def test_bedrock_skips_cache_point_after_unmarked_step_result(
+    bedrock_mocks, operation
+):
     from crewai.events.event_bus import crewai_event_bus
     from crewai.llms.cache import mark_cache_breakpoint
 
@@ -790,9 +794,21 @@ def test_bedrock_skips_cache_point_after_unmarked_step_result(bedrock_mocks):
     ]
 
     with patch.object(crewai_event_bus, "emit"):
-        llm.call(messages)
+        if operation == "count_tokens":
+            mock_client.count_tokens.return_value = {"inputTokens": 42}
+            llm.get_input_tokens_count(messages)
+            request = mock_client.count_tokens.call_args.kwargs["input"]["converse"]
+        elif operation == "acall":
+            client = AsyncMock()
+            client.converse.return_value = mock_client.converse.return_value
+            with patch.object(llm, "_ensure_async_client", return_value=client):
+                await llm.acall(messages)
+            request = client.converse.await_args.kwargs
+        else:
+            llm.call(messages)
+            request = mock_client.converse.call_args.kwargs
 
-    assert mock_client.converse.call_args.kwargs["system"] == [
+    assert request["system"] == [
         {"text": "stable system\n\n**Step 1 result:** volatile"}
     ]
 
