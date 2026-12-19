@@ -42,7 +42,11 @@ class DirectoryReadTool(BaseTool):
             raise ValueError("Directory must be provided.")
 
         directory = validate_directory_path(directory)
-        if directory[-1] == "/":
+        # Strip a trailing separator, but never from a filesystem root:
+        # "/" or a Windows drive/UNC root ("C:\\") would become "" or
+        # "C:" (the drive's current directory) instead of the root.
+        _, rest = os.path.splitdrive(directory)
+        if len(rest) > 1 and directory.endswith(os.sep):
             directory = directory[:-1]
         files_list = [
             os.path.join(root, filename)
@@ -50,4 +54,4 @@ class DirectoryReadTool(BaseTool):
             for filename in files
         ]
         files = "\n- ".join(files_list)
-        return f"File paths: \n-{files}"
+        return f"File paths: \n-{files}" if files_list else "File paths: \n"
