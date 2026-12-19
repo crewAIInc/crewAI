@@ -148,7 +148,16 @@ class Fingerprint(BaseModel):
         fingerprint = cls(metadata=data.get("metadata", {}))
 
         if "uuid_str" in data:
-            fingerprint.__dict__["_uuid_str"] = data["uuid_str"]
+            # Validate eagerly, like created_at below: storing a malformed
+            # value verbatim only fails later when .uuid is accessed, far
+            # from the bad input. Store the canonical form so uuid_str,
+            # str(fingerprint) and .uuid always agree.
+            raw_uuid = data["uuid_str"]
+            if not isinstance(raw_uuid, str):
+                raise ValueError(
+                    f"uuid_str must be a string, got {type(raw_uuid).__name__}"
+                )
+            fingerprint.__dict__["_uuid_str"] = str(UUID(raw_uuid))
         if "created_at" in data and isinstance(data["created_at"], str):
             fingerprint.__dict__["_created_at"] = datetime.fromisoformat(
                 data["created_at"]

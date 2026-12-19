@@ -179,21 +179,31 @@ def test_fingerprint_json_serialization():
 
 
 def test_invalid_uuid_str():
-    """Test handling of invalid UUID strings."""
-    uuid_str = "not-a-valid-uuid"
+    """Malformed uuid_str is rejected at load, not later on .uuid access."""
     created_at = datetime.now().isoformat()
 
-    fingerprint_dict = {"uuid_str": uuid_str, "created_at": created_at, "metadata": {}}
+    fingerprint_dict = {
+        "uuid_str": "not-a-valid-uuid",
+        "created_at": created_at,
+        "metadata": {},
+    }
 
-    # This seems to be the current behavior
-    fingerprint = Fingerprint.from_dict(fingerprint_dict)
-
-    # This might not be ideal behavior, but it's the current implementation
-    assert fingerprint.uuid_str == uuid_str
-
-    # But this will raise an exception when we try to access the uuid property
     with pytest.raises(ValueError):
-        uuid_obj = fingerprint.uuid
+        Fingerprint.from_dict(fingerprint_dict)
+
+
+def test_non_string_uuid_str_rejected():
+    with pytest.raises(ValueError, match="uuid_str must be a string"):
+        Fingerprint.from_dict({"uuid_str": 123, "metadata": {}})
+
+
+def test_uuid_str_stored_in_canonical_form():
+    fingerprint = Fingerprint.from_dict(
+        {"uuid_str": "{550E8400-E29B-41D4-A716-446655440000}", "metadata": {}}
+    )
+
+    assert fingerprint.uuid_str == "550e8400-e29b-41d4-a716-446655440000"
+    assert str(fingerprint.uuid) == fingerprint.uuid_str
 
 
 def test_fingerprint_metadata_mutation():
