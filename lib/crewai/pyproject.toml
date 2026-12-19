@@ -32,9 +32,7 @@ dependencies = [
     "pydantic-settings>=2.14.2,<3",
     "httpx~=0.28.1",
     "mcp>=1.30.0,<2",
-    "aiosqlite~=0.21.0",
     "pyyaml~=6.0",
-    "aiofiles~=24.1.0",
     "lancedb>=0.33.0,<1.0.0",
 ]
 
