@@ -580,7 +580,7 @@ def list_tasks(
         result.append(task)
 
     next_token: str | None = None
-    if result and len(result) == page_size:
+    if result and start + len(result) < total:
         next_token = base64.b64encode(result[-1].id.encode()).decode()
 
     return result, next_token, total
