@@ -777,6 +777,26 @@ def test_bedrock_adds_system_cache_point_for_supported_models(
     assert all("cachePoint" not in tool for tool in request["toolConfig"]["tools"])
 
 
+def test_bedrock_skips_cache_point_after_unmarked_step_result(bedrock_mocks):
+    from crewai.events.event_bus import crewai_event_bus
+    from crewai.llms.cache import mark_cache_breakpoint
+
+    _, mock_client = bedrock_mocks
+    llm = LLM(model="bedrock/us.anthropic.claude-sonnet-4-6")
+    messages = [
+        mark_cache_breakpoint({"role": "system", "content": "stable system"}),
+        {"role": "user", "content": "hello"},
+        {"role": "system", "content": "**Step 1 result:** volatile"},
+    ]
+
+    with patch.object(crewai_event_bus, "emit"):
+        llm.call(messages)
+
+    assert mock_client.converse.call_args.kwargs["system"] == [
+        {"text": "stable system\n\n**Step 1 result:** volatile"}
+    ]
+
+
 @pytest.mark.parametrize(
     ("model", "marked"),
     [

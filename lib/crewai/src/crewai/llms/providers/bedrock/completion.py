@@ -413,12 +413,12 @@ class BedrockCompletion(BaseLLM):
         if _BEDROCK_SYSTEM_CACHE_MODEL.fullmatch(model_id) is None:
             return False
 
-        return any(
-            isinstance(message, dict)
-            and message.get("role") == "system"
-            and message.get(CACHE_BREAKPOINT_KEY) is True
-            for message in messages
-        )
+        # Converse joins system messages. Only the final system message can
+        # mark the end of that block without caching later planning results.
+        for message in reversed(messages):
+            if isinstance(message, dict) and message.get("role") == "system":
+                return message.get(CACHE_BREAKPOINT_KEY) is True
+        return False
 
     @staticmethod
     def _system_content_blocks(
