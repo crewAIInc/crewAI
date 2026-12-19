@@ -7,12 +7,11 @@ import tempfile
 from typing import Any, ClassVar
 import webbrowser
 
+from crewai.flow.visualization.builder import calculate_execution_paths
+from crewai.flow.visualization.types import FlowStructure
 from jinja2 import Environment, FileSystemLoader, nodes, select_autoescape
 from jinja2.ext import Extension
 from jinja2.parser import Parser
-
-from crewai.flow.visualization.builder import calculate_execution_paths
-from crewai.flow.visualization.types import FlowStructure
 
 
 class CSSExtension(Extension):
