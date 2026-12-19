@@ -1001,7 +1001,7 @@ def create_model_from_schema(  # type: ignore[no-any-unimported]
     json_schema = force_additional_properties_false(json_schema)
     effective_root = force_additional_properties_false(effective_root)
 
-    in_progress: dict[int, Any] = {}
+    in_progress: dict[int, tuple[dict[str, Any], Any]] = {}
     model = _build_model_from_schema(
         json_schema,
         effective_root,
@@ -1017,10 +1017,10 @@ def create_model_from_schema(  # type: ignore[no-any-unimported]
 
     types_namespace: dict[str, Any] = {
         entry.__name__: entry
-        for entry in in_progress.values()
+        for _, entry in in_progress.values()
         if isinstance(entry, type) and issubclass(entry, BaseModel)
     }
-    for entry in in_progress.values():
+    for _, entry in in_progress.values():
         if (
             isinstance(entry, type)
             and issubclass(entry, BaseModel)
@@ -1039,7 +1039,7 @@ def _build_model_from_schema(  # type: ignore[no-any-unimported]
     *,
     model_name: str | None,
     enrich_descriptions: bool,
-    in_progress: dict[int, Any],
+    in_progress: dict[int, tuple[dict[str, Any], Any]],
     __config__: ConfigDict | None = None,
     __base__: type[BaseModel] | None = None,
     __module__: str = __name__,
@@ -1051,19 +1051,18 @@ def _build_model_from_schema(  # type: ignore[no-any-unimported]
     Preprocessing via ``jsonref.replace_refs`` and the sanitization walkers is
     run once by the public entry; this helper walks the already-normalized
     schema and emits Pydantic models. ``in_progress`` maps ``id(schema)`` to
-    the model being built for that schema, so a cyclic ``$ref`` graph
+    that schema and the model being built for it, so a cyclic ``$ref`` graph
     degrades to a ``ForwardRef`` back-edge instead of blowing the stack.
     """
-    original_id = id(json_schema)
+    original = json_schema
     if "allOf" in json_schema:
         json_schema = _merge_all_of_schemas(json_schema["allOf"], effective_root)
 
     effective_name = model_name or json_schema.get("title") or "DynamicModel"
 
-    schema_id = id(json_schema)
-    in_progress[original_id] = effective_name
-    if schema_id != original_id:
-        in_progress[schema_id] = effective_name
+    # The entry holds the schema so that its id stays taken for the whole build:
+    # the id of a freed dict passes to a later dict, which would then get this model.
+    in_progress[id(original)] = (original, effective_name)
 
     properties = json_schema.get("properties", {}) or {}
     field_names = _python_field_names(properties)
@@ -1103,9 +1102,7 @@ def _build_model_from_schema(  # type: ignore[no-any-unimported]
         __cls_kwargs__=__cls_kwargs__,
         **field_definitions,
     )
-    in_progress[original_id] = model
-    if schema_id != original_id:
-        in_progress[schema_id] = model
+    in_progress[id(original)] = (original, model)
     return model
 
 
@@ -1139,7 +1136,7 @@ def _json_schema_to_pydantic_field(
     root_schema: dict[str, Any],
     *,
     enrich_descriptions: bool = False,
-    in_progress: dict[int, Any] | None = None,
+    in_progress: dict[int, tuple[dict[str, Any], Any]] | None = None,
     alias: str | None = None,
 ) -> Any:
     """Convert a JSON schema property to a Pydantic field definition.
@@ -1317,7 +1314,7 @@ def _json_schema_to_pydantic_type(
     *,
     name_: str | None = None,
     enrich_descriptions: bool = False,
-    in_progress: dict[int, Any] | None = None,
+    in_progress: dict[int, tuple[dict[str, Any], Any]] | None = None,
 ) -> Any:
     """Convert a JSON schema to a Python/Pydantic type.
 
@@ -1326,9 +1323,9 @@ def _json_schema_to_pydantic_type(
         root_schema: The root schema for resolving $ref.
         name_: Optional name for nested models.
         enrich_descriptions: Propagated to nested model creation.
-        in_progress: Map of ``id(schema_dict)`` to the Pydantic model
-            currently being built for that schema, or to a placeholder name
-            as a plain ``str`` while the model is still being constructed.
+        in_progress: Map of ``id(schema_dict)`` to that schema and the
+            Pydantic model built for it, or a placeholder name as a plain
+            ``str`` while the model is still being constructed.
             Populated by :func:`_build_model_from_schema`. Enables cycle
             detection so a self-referential ``$ref`` graph resolves to a
             :class:`ForwardRef` back-edge rather than recursing forever.
@@ -1337,7 +1334,7 @@ def _json_schema_to_pydantic_type(
         A Python type corresponding to the JSON schema.
     """
     if in_progress is not None:
-        cached = in_progress.get(id(json_schema))
+        _, cached = in_progress.get(id(json_schema), (None, None))
         if isinstance(cached, str):
             return ForwardRef(cached)
         if cached is not None:
