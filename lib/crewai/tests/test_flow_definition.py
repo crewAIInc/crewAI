@@ -1727,8 +1727,10 @@ def test_skill_reference_lists_action_shapes_and_fields():
         "- `call: crew`",
         "",
         "Fields:",
-        "- `call` (required): must be `crew`. Action discriminator. Use crew to run "
-        "an inline Crew definition. Example: `crew`",
+        (
+            "- `call` (required): must be `crew`. Action discriminator. Use crew to "
+            "run an inline Crew definition. Example: `crew`"
+        ),
     ]
     assert "#### Crew Definition (`methods.<name>.do[call=crew].with`)" in lines
     assert any(re.search(r"\. Examples: `[^`]+`, `", line) for line in lines)
