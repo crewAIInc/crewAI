@@ -1688,7 +1688,9 @@ def _async_invocation(tool: Any, args_dict: dict[str, Any]) -> Coroutine[Any, An
 
 def _has_async_implementation(tool: Any) -> bool:
     """True when the tool provides an async implementation that can actually await."""
-    if not callable(getattr(tool, "arun", None)) and not callable(getattr(tool, "ainvoke", None)):
+    if not callable(getattr(tool, "arun", None)) and not callable(
+        getattr(tool, "ainvoke", None)
+    ):
         # No async entry point to bridge to, whatever its callable is.
         return False
     wrapped = getattr(tool, "func", None)

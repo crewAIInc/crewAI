@@ -2547,7 +2547,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             if func_name in self._available_functions:
                 try:
                     raw_result = run_native_tool_result(
-                        self._available_functions[func_name], args_dict, tool=output_tool
+                        self._available_functions[func_name],
+                        args_dict,
+                        tool=output_tool,
                     )
                     raw_tool_result = raw_result
 
