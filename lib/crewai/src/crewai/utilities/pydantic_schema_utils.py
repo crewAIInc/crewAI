@@ -127,12 +127,23 @@ def resolve_refs(schema: dict[str, Any]) -> dict[str, Any]:
                     stub: dict[str, Any] = {"type": def_schema.get("type", "object")}
                     if "description" in def_schema:
                         stub["description"] = def_schema["description"]
+                    stub.update(
+                        {k: _resolve(v) for k, v in node.items() if k != "$ref"}
+                    )
                     return stub
                 expanding.add(def_name)
                 try:
-                    return _resolve(deepcopy(defs[def_name]))
+                    resolved = _resolve(deepcopy(defs[def_name]))
                 finally:
                     expanding.discard(def_name)
+                # Keys next to a $ref are part of the schema, not comments on
+                # it. Pydantic puts a field description there for nested
+                # models, so dropping them loses information the model was
+                # meant to see. Siblings win over the definition.
+                siblings = {k: _resolve(v) for k, v in node.items() if k != "$ref"}
+                if siblings and isinstance(resolved, dict):
+                    return {**resolved, **siblings}
+                return resolved
             return {k: _resolve(v) for k, v in node.items()}
 
         if isinstance(node, list):
