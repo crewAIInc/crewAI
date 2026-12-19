@@ -118,8 +118,16 @@ class GeminiFileUploader(FileUploader):
         if self._client is None:
             try:
                 from google import genai
+                from google.genai import types
 
-                self._client = genai.Client(api_key=self._api_key)
+                from crewai_files import __version__
+
+                self._client = genai.Client(
+                    api_key=self._api_key,
+                    http_options=types.HttpOptions(
+                        headers={"user-agent": f"crewai-files/{__version__}"}
+                    ),
+                )
             except ImportError as e:
                 raise ImportError(
                     "google-genai is required for Gemini file uploads. "
