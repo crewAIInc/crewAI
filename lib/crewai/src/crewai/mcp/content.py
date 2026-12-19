@@ -1,6 +1,33 @@
 """Flatten MCP tool result content into the text an agent sees."""
 
-from typing import Any
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING, Any
+
+
+if TYPE_CHECKING:
+    from mcp.types import CallToolResult
+
+
+def tool_result_to_text(result: CallToolResult) -> str:
+    """Turn an MCP ``CallToolResult`` into the text an agent sees.
+
+    The ``content`` blocks are used when there are any. A tool may return only
+    ``structuredContent`` with an empty ``content`` list; that structured
+    content is given as JSON. A result with neither is an empty string.
+
+    Args:
+        result: The result of an MCP ``tools/call`` request.
+
+    Returns:
+        The result as text.
+    """
+    if result.content:
+        return content_blocks_to_text(result.content)
+    if result.structuredContent is not None:
+        return json.dumps(result.structuredContent, ensure_ascii=False)
+    return ""
 
 
 def content_blocks_to_text(content: Any) -> str:

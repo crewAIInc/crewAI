@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import asynccontextmanager
+import json
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -89,6 +90,39 @@ def test_non_text_blocks_become_placeholders(call_tool: Any) -> None:
     assert call_tool(MIXED_BLOCKS) == (
         "chart below\n[image: image/png]\n[resource: file:///report.pdf]"
     )
+
+
+@CALL_PATHS
+def test_structured_content_reaches_the_agent_as_json(call_tool: Any) -> None:
+    """A result with only structuredContent reaches the agent as JSON."""
+    result = mcp_types.CallToolResult(
+        content=[], structuredContent={"city": "Pune", "temp_c": 22}
+    )
+    assert json.loads(call_tool(result)) == {"city": "Pune", "temp_c": 22}
+
+
+@CALL_PATHS
+def test_content_blocks_take_precedence_over_structured_content(
+    call_tool: Any,
+) -> None:
+    """Text blocks are used as-is when the result also has structuredContent."""
+    result = mcp_types.CallToolResult(
+        content=[mcp_types.TextContent(type="text", text="22 C in Pune")],
+        structuredContent={"city": "Pune", "temp_c": 22},
+    )
+    assert call_tool(result) == "22 C in Pune"
+
+
+@CALL_PATHS
+def test_result_with_no_content_is_empty_text(call_tool: Any) -> None:
+    """A result with no content blocks and no structuredContent is empty text."""
+    assert call_tool(mcp_types.CallToolResult(content=[])) == ""
+
+
+@pytest.mark.parametrize("value", [None, {"a": 1}, ["a"]])
+def test_native_tool_extract_still_accepts_other_inputs(value: Any) -> None:
+    """Inputs that are not a CallToolResult become text instead of raising."""
+    assert MCPNativeTool._extract_content(value) == str(value)
 
 
 def test_remaining_block_types() -> None:

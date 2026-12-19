@@ -6,6 +6,7 @@ from collections.abc import Callable
 import logging
 from typing import TYPE_CHECKING, Any
 
+from crewai.mcp.content import tool_result_to_text
 from crewai.tools import BaseTool
 from crewai.utilities.pydantic_schema_utils import create_model_from_schema
 from crewai.utilities.string_utils import sanitize_tool_name
@@ -16,7 +17,7 @@ from crewai_tools.adapters.tool_collection import ToolCollection
 
 if TYPE_CHECKING:
     from mcp import StdioServerParameters
-    from mcp.types import CallToolResult, TextContent, Tool
+    from mcp.types import CallToolResult, Tool
     from mcpadapt.core import MCPAdapt, ToolAdapter
 
 
@@ -25,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 try:
     from mcp import StdioServerParameters
-    from mcp.types import CallToolResult, TextContent, Tool
+    from mcp.types import CallToolResult, Tool
     from mcpadapt.core import MCPAdapt, ToolAdapter
 
     class CrewAIToolAdapter(ToolAdapter):
@@ -59,19 +60,7 @@ try:
                 args_schema: type[BaseModel] = args_model
 
                 def _run(self, **kwargs: Any) -> Any:
-                    result = func(kwargs)
-                    if len(result.content) == 1:
-                        first_content = result.content[0]
-                        if isinstance(first_content, TextContent):
-                            return first_content.text
-                        return str(first_content)
-                    return str(
-                        [
-                            content.text
-                            for content in result.content
-                            if isinstance(content, TextContent)
-                        ]
-                    )
+                    return tool_result_to_text(func(kwargs))
 
                 def _generate_description(self) -> None:
                     schema = self.args_schema.model_json_schema()

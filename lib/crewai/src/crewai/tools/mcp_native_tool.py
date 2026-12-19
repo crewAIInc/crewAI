@@ -10,7 +10,7 @@ from collections.abc import Callable
 import contextvars
 from typing import Any
 
-from crewai.mcp.content import content_blocks_to_text
+from crewai.mcp.content import tool_result_to_text
 from crewai.tools import BaseTool
 from crewai.tools.tool_failure import ToolFailure, ToolFailureReason
 
@@ -150,10 +150,10 @@ class MCPNativeTool(BaseTool):
     @staticmethod
     def _extract_content(result: Any) -> str:
         """Flatten an MCP result payload into the text the agent sees."""
+        from mcp.types import CallToolResult
+
         if isinstance(result, str):
             return result
-
-        if hasattr(result, "content") and result.content:
-            return content_blocks_to_text(result.content)
-
+        if isinstance(result, CallToolResult):
+            return tool_result_to_text(result)
         return str(result)
