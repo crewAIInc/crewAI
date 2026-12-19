@@ -236,10 +236,18 @@ def tree_find_and_replace(directory: Path, find: str, replace: str) -> None:
         for filename in files:
             filepath = os.path.join(path, filename)
 
-            with open(filepath, "r", encoding="utf-8", errors="ignore") as file:
-                contents = file.read()
-            with open(filepath, "w") as file:
-                file.write(contents.replace(find, replace))
+            try:
+                with open(filepath, encoding="utf-8", newline="") as file:
+                    contents = file.read()
+            except UnicodeDecodeError:
+                # Binary asset (image, archive, ...): decoding with
+                # errors="ignore" and writing it back would silently
+                # strip bytes and corrupt the file. Leave it untouched;
+                # filename replacement below still applies.
+                contents = None
+            if contents is not None and find in contents:
+                with open(filepath, "w", encoding="utf-8", newline="") as file:
+                    file.write(contents.replace(find, replace))
 
             if find in filename:
                 new_filename = filename.replace(find, replace)
