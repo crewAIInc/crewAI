@@ -54,8 +54,12 @@ class _AsyncReadableValidator:
 
     @staticmethod
     def _validate(value: Any) -> AsyncReadable:
-        if isinstance(value, AsyncReadable):
-            return value
+        # A runtime-checkable protocol only checks that ``read`` exists, so a
+        # synchronous stream (BytesIO, an opened file) would also pass and
+        # then fail when its bytes result is awaited. Require a coroutine
+        # ``read`` so sync streams are rejected here instead.
+        if inspect.iscoroutinefunction(getattr(value, "read", None)):
+            return cast(AsyncReadable, value)
         raise ValueError("Expected an async readable object with async read() method")
 
 
@@ -399,6 +403,16 @@ class FileStream(BaseModel):
             self.stream.seek(position)
         return self._content
 
+    async def aread(self) -> bytes:
+        """Async read the stream content via the synchronous ``read()``.
+
+        Every other ``FileSource`` kind implements ``aread()`` and the
+        provider uploaders call it unconditionally, so a stream-backed file
+        must not raise here. The read blocks only for its own duration and
+        the content is cached after the first read.
+        """
+        return self.read()
+
     def close(self) -> None:
         """Close the underlying stream."""
         self.stream.close()
@@ -585,7 +599,10 @@ def _normalize_source(value: Any) -> FileSource:
         return FilePath(path=value)
     if isinstance(value, bytes):
         return FileBytes(data=value)
-    if isinstance(value, AsyncReadable):
+    # ``isinstance(value, AsyncReadable)`` is not enough here: the
+    # runtime-checkable protocol matches any object with a ``read`` method,
+    # including synchronous streams, which would then fail when awaited.
+    if inspect.iscoroutinefunction(getattr(value, "read", None)):
         return AsyncFileStream(stream=value)
     if hasattr(value, "read") and hasattr(value, "seek"):
         return FileStream(stream=value)
