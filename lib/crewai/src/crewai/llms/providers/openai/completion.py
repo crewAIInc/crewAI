@@ -2543,7 +2543,7 @@ class OpenAICompletion(BaseLLM):
                     self._extract_chat_finish_reason_and_id(parsed_response)
                 )
                 parsed_object = parsed_response.choices[0].message.parsed
-                if parsed_object:
+                if parsed_object is not None:
                     self._emit_call_completed_event(
                         response=parsed_object.model_dump_json(),
                         call_type=LLMCallType.LLM_CALL,
@@ -2842,7 +2842,7 @@ class OpenAICompletion(BaseLLM):
                     )
                     if final_completion.choices:
                         parsed_result = final_completion.choices[0].message.parsed
-                        if parsed_result:
+                        if parsed_result is not None:
                             self._emit_call_completed_event(
                                 response=parsed_result.model_dump_json(),
                                 call_type=LLMCallType.LLM_CALL,
@@ -2988,7 +2988,7 @@ class OpenAICompletion(BaseLLM):
                     self._extract_chat_finish_reason_and_id(parsed_response)
                 )
                 parsed_object = parsed_response.choices[0].message.parsed
-                if parsed_object:
+                if parsed_object is not None:
                     self._emit_call_completed_event(
                         response=parsed_object.model_dump_json(),
                         call_type=LLMCallType.LLM_CALL,
