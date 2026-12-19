@@ -74,7 +74,8 @@ def to_serializable(
             for field in dataclasses.fields(obj)
             if field.name not in exclude
         }
-    if isinstance(obj, (list, tuple, set)):
+    if isinstance(obj, (list, tuple, set, frozenset)):
+        items = sorted(obj, key=repr) if isinstance(obj, (set, frozenset)) else obj
         return [
             to_serializable(
                 item,
@@ -83,7 +84,7 @@ def to_serializable(
                 _current_depth=_current_depth + 1,
                 _ancestors=new_ancestors,
             )
-            for item in obj
+            for item in items
         ]
     if isinstance(obj, dict):
         return {
@@ -124,9 +125,14 @@ def to_serializable(
 
 
 def _to_serializable_key(key: Any) -> str:
-    if isinstance(key, (str, int)):
-        return str(key)
-    return f"key_{id(key)}_{key!r}"
+    if isinstance(key, str):
+        return key
+    if isinstance(key, (bool, int, float)) or key is None:
+        # JSON spelling (true/null/1.5), matching json.dumps of the dict.
+        return json.dumps(key)
+    # Deterministic fallback: embedding id(key) made the same input
+    # serialize differently on every run.
+    return f"key_{key!r}"
 
 
 def to_string(obj: Any) -> str | None:

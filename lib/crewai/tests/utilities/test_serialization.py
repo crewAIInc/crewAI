@@ -237,3 +237,16 @@ def test_a_model_that_cannot_be_dumped_still_leaves_out_its_excluded_fields():
     assert "callback" in result["callback"]
     assert "secret" not in result
     assert "s3cret" not in str(result)
+
+
+def test_non_string_dict_keys_are_deterministic():
+    result = to_serializable({1.5: "a", None: "b", True: "c", (1, 2): "d"})
+
+    assert result == {"1.5": "a", "null": "b", "true": "c", "key_(1, 2)": "d"}
+    # Same input, same output: no memory ids leak into keys.
+    assert to_serializable({1.5: "a"}) == to_serializable({1.5: "a"})
+
+
+def test_frozenset_serializes_like_set():
+    assert to_serializable(frozenset([2, 1])) == [1, 2]
+    assert to_serializable({"tags": frozenset(["b", "a"])}) == {"tags": ["a", "b"]}
