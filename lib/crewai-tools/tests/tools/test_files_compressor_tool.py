@@ -41,3 +41,24 @@ def test_output_same_as_input_file_is_rejected(tmp_path: Path, monkeypatch) -> N
 
     assert "must not be the same" in result
     assert source.read_bytes() == b"original"
+
+
+def test_zip_preserves_empty_subdirectories(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    data = tmp_path / "data"
+    (data / "empty_sub" / "nested").mkdir(parents=True)
+    (data / "a.txt").write_text("hello", encoding="utf-8")
+
+    result = FileCompressorTool()._run(
+        input_path="data",
+        output_path="out.zip",
+        format="zip",
+        overwrite=True,
+    )
+
+    assert "Successfully compressed" in result
+    with zipfile.ZipFile(tmp_path / "out.zip") as archive:
+        names = archive.namelist()
+        assert "empty_sub/" in names
+        assert "empty_sub/nested/" in names
+        assert archive.read("a.txt") == b"hello"
