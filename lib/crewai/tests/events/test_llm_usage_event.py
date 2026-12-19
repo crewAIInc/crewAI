@@ -472,3 +472,24 @@ class TestFromProviderDictBedrock:
         assert metrics.cache_creation_tokens == 20
         assert metrics.prompt_tokens == 30
         assert metrics.total_tokens == 35
+
+
+def test_from_provider_dict_coerces_non_finite_and_negative_counts_to_zero():
+    from crewai.types.usage_metrics import UsageMetrics
+
+    metrics = UsageMetrics.from_provider_dict(
+        {"prompt_tokens": float("inf"), "completion_tokens": float("nan")}
+    )
+    assert metrics is not None
+    assert metrics.prompt_tokens == 0
+    assert metrics.completion_tokens == 0
+    assert metrics.total_tokens == 0
+
+    metrics = UsageMetrics.from_provider_dict(
+        {"prompt_tokens": -5, "completion_tokens": 3, "cached_tokens": True}
+    )
+    assert metrics is not None
+    assert metrics.prompt_tokens == 0
+    assert metrics.completion_tokens == 3
+    assert metrics.cached_prompt_tokens == 0
+    assert metrics.total_tokens == 3
