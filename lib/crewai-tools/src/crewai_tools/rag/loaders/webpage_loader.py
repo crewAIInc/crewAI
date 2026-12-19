@@ -44,7 +44,13 @@ class WebPageLoader(BaseLoader):
             # menus and modals; display:none / visibility:hidden subtrees
             # are just as invisible as the attribute-hidden ones above.
             for element in soup.select("[style]"):
-                style = re.sub(r"\s+", "", element.get("style", "")).lower()
+                raw_style = element.get("style", "")
+                style_text = (
+                    raw_style
+                    if isinstance(raw_style, str)
+                    else " ".join(raw_style or [])
+                )
+                style = re.sub(r"\s+", "", style_text).lower()
                 if "display:none" in style or "visibility:hidden" in style:
                     element.decompose()
 
