@@ -11,7 +11,7 @@ dependencies = [
     "crewai-core==1.15.54",
     "crewai-cli==1.15.54",
     # Core Dependencies
-    "pydantic>=2.11.9,<3",
+    "pydantic>=2.14.4,<3",
     "openai>=2.30.0,<3",
     # Telemetry and Monitoring
     "opentelemetry-api>=1.45.2,<2",
