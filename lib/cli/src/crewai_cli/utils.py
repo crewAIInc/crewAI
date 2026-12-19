@@ -195,6 +195,33 @@ def render_template(src: Path, replacements: Mapping[str, str]) -> str:
     )
 
 
+def _parse_env_line(line: str) -> tuple[str, str] | None:
+    """Parse one ``.env`` line into a ``(key, value)`` pair, or ``None``.
+
+    Blank lines, comments (including commented-out assignments), and lines
+    without ``=`` carry no variable. A leading ``export`` and whitespace
+    around the key/value are shell syntax, not part of the name or value.
+    An explicitly empty value (``KEY=``) is still a set variable.
+    Matching single or double quotes around the value are syntax, not
+    part of it — ``crewai run`` loads the same file through
+    python-dotenv, which drops them, so keeping them here would push
+    literal quotes to deploy/create flows.
+    """
+    stripped = line.strip()
+    if not stripped or stripped.startswith("#"):
+        return None
+    if stripped.startswith("export") and stripped[6:7].isspace():
+        stripped = stripped[6:].lstrip()
+    key, separator, value = stripped.partition("=")
+    key = key.strip()
+    if not separator or not key:
+        return None
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1]
+    return key, value
+
+
 def fetch_and_json_env_file(env_file_path: str = ".env") -> dict[str, Any]:
     """Fetch the environment variables from a .env file and return them as a dictionary."""
     try:
@@ -203,9 +230,10 @@ def fetch_and_json_env_file(env_file_path: str = ".env") -> dict[str, Any]:
 
         env_dict = {}
         for line in env_content.splitlines():
-            if line.strip() and not line.strip().startswith("#"):
-                key, value = line.split("=", 1)
-                env_dict[key.strip()] = value.strip()
+            parsed = _parse_env_line(line)
+            if parsed is not None:
+                key, value = parsed
+                env_dict[key] = value
 
         return env_dict
 
@@ -261,8 +289,9 @@ def load_env_vars(folder_path: Path) -> dict[str, Any]:
     if env_file_path.exists():
         with open(env_file_path, "r", encoding="utf-8") as file:
             for line in file:
-                key, _, value = line.strip().partition("=")
-                if key and value:
+                parsed = _parse_env_line(line)
+                if parsed is not None:
+                    key, value = parsed
                     env_vars[key] = value
     return env_vars
 
