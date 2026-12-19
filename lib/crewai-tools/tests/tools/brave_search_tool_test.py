@@ -1,37 +1,35 @@
 import os
 from unittest.mock import MagicMock, patch
 
-import pytest
-import requests as requests_lib
-
-from crewai_tools.tools.brave_search_tool.base import BraveSearchToolBase
-from crewai_tools.tools.brave_search_tool.brave_web_tool import BraveWebSearchTool
 from crewai_tools.tools.brave_search_tool.brave_image_tool import BraveImageSearchTool
-from crewai_tools.tools.brave_search_tool.brave_news_tool import BraveNewsSearchTool
-from crewai_tools.tools.brave_search_tool.brave_video_tool import BraveVideoSearchTool
 from crewai_tools.tools.brave_search_tool.brave_llm_context_tool import (
     BraveLLMContextTool,
 )
 from crewai_tools.tools.brave_search_tool.brave_local_pois_tool import (
-    BraveLocalPOIsTool,
     BraveLocalPOIsDescriptionTool,
+    BraveLocalPOIsTool,
 )
+from crewai_tools.tools.brave_search_tool.brave_news_tool import BraveNewsSearchTool
+from crewai_tools.tools.brave_search_tool.brave_video_tool import BraveVideoSearchTool
+from crewai_tools.tools.brave_search_tool.brave_web_tool import BraveWebSearchTool
 from crewai_tools.tools.brave_search_tool.schemas import (
-    WebSearchParams,
-    WebSearchHeaders,
-    ImageSearchParams,
     ImageSearchHeaders,
-    NewsSearchParams,
-    NewsSearchHeaders,
-    VideoSearchParams,
-    VideoSearchHeaders,
-    LLMContextParams,
+    ImageSearchParams,
     LLMContextHeaders,
-    LocalPOIsParams,
-    LocalPOIsHeaders,
-    LocalPOIsDescriptionParams,
+    LLMContextParams,
     LocalPOIsDescriptionHeaders,
+    LocalPOIsDescriptionParams,
+    LocalPOIsHeaders,
+    LocalPOIsParams,
+    NewsSearchHeaders,
+    NewsSearchParams,
+    VideoSearchHeaders,
+    VideoSearchParams,
+    WebSearchHeaders,
+    WebSearchParams,
 )
+import pytest
+import requests as requests_lib
 
 
 def _mock_response(
@@ -769,6 +767,29 @@ def test_retry_uses_exponential_backoff_when_no_retry_after(
     retry_sleeps = [c[0][0] for c in mock_time.sleep.call_args_list]
     assert 1.0 in retry_sleeps
     assert 2.0 in retry_sleeps
+
+
+def test_local_pois_tolerates_null_nested_objects():
+    """Brave may return ``postal_address`` or ``contact`` as null."""
+    tool = BraveLocalPOIsTool()
+
+    results = tool._refine_response(
+        {
+            "results": [
+                {"title": "Cafe", "postal_address": None, "contact": None},
+                {
+                    "title": "Shop",
+                    "postal_address": {"displayAddress": "1 Main St"},
+                    "contact": {"email": "shop@example.com"},
+                },
+            ]
+        }
+    )
+
+    assert results[0]["address"] is None
+    assert results[0]["contact"] is None
+    assert results[1]["address"] == "1 Main St"
+    assert results[1]["contact"] == "shop@example.com"
 
 
 class TestLegacyBraveSearchToolApiKey:
