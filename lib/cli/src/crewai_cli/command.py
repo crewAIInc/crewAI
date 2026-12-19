@@ -130,7 +130,16 @@ class PlusAPIMixin:
                 "Failed to complete operation. Please fix the following errors:",
                 style="bold red",
             )
-            for field, messages in json_response.items():
+            # FastAPI-shaped bodies are not always ``{field: [message, ...]}``:
+            # `detail` may be one string, and a value need not be iterable.
+            errors = (
+                json_response
+                if isinstance(json_response, dict)
+                else {"response": json_response}
+            )
+            for field, messages in errors.items():
+                if not isinstance(messages, list):
+                    messages = [messages]
                 for message in messages:
                     console.print(
                         f"* [bold red]{field.capitalize()}[/bold red] {message}"
