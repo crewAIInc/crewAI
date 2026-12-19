@@ -125,6 +125,14 @@ class YoutubeVideoLoader(BaseLoader):
                     or hostname_lower.endswith(".youtube.com")
                     or hostname_lower == "youtu.be"
                 ):
+                    path_parts = parsed.path.strip("/").split("/")
+                    if (
+                        hostname_lower != "youtu.be"
+                        and len(path_parts) == 2
+                        and path_parts[0] in {"shorts", "live"}
+                        and path_parts[1]
+                    ):
+                        return path_parts[1]
                     query_params = parse_qs(parsed.query)
                     if "v" in query_params:
                         return query_params["v"][0]
