@@ -1424,3 +1424,39 @@ def test_private_record_still_visible_to_its_source_and_when_included(lancedb_pa
     assert [m.record.content for m in with_private] == ["private to worker-1"], (
         "include_private=True must still see everything"
     )
+
+
+def test_memory_accepts_batch_dedup_threshold(tmp_path: Path) -> None:
+    """``batch_dedup_threshold`` is documented as a ``Memory`` keyword argument.
+
+    The encoding flow reads it from the ``MemoryConfig`` it receives, but the
+    field was never declared on ``Memory`` or forwarded in ``model_post_init``.
+    Pydantic silently ignores undeclared keyword arguments, so a caller asking
+    for a lower threshold kept the hard-coded 0.98 default and near-duplicates
+    were stored anyway.
+    """
+    from crewai.memory.unified_memory import Memory
+
+    first = [1.0, 0.0, 0.0]
+    # Cosine similarity with ``first`` is exactly 0.6.
+    near_duplicate = [0.6, 0.8, 0.0]
+    embedder = MagicMock()
+    embedder.side_effect = lambda texts: [
+        first if text == "first" else near_duplicate for text in texts
+    ]
+
+    llm = MagicMock()
+    llm.supports_function_calling.return_value = False
+    mem = Memory(
+        storage=str(tmp_path / "db"),
+        llm=llm,
+        embedder=embedder,
+        batch_dedup_threshold=0.5,
+    )
+
+    assert mem.batch_dedup_threshold == 0.5
+    assert mem._config.batch_dedup_threshold == 0.5
+
+    mem.remember_many(["first", "second"], scope="/test")
+    mem.drain_writes()
+    assert mem._storage.count() == 1, "0.6 similarity must be dropped at threshold 0.5"

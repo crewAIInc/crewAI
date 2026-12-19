@@ -121,6 +121,15 @@ class Memory(BaseModel):
         default=5,
         description="Max existing records to compare during consolidation.",
     )
+    batch_dedup_threshold: float = Field(
+        default=0.98,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Cosine similarity above which near-duplicate items are dropped "
+            "within a single remember_many() batch."
+        ),
+    )
     default_importance: float = Field(
         default=0.5,
         description="Default importance when not provided or inferred.",
@@ -217,6 +226,7 @@ class Memory(BaseModel):
             recency_half_life_days=self.recency_half_life_days,
             consolidation_threshold=self.consolidation_threshold,
             consolidation_limit=self.consolidation_limit,
+            batch_dedup_threshold=self.batch_dedup_threshold,
             default_importance=self.default_importance,
             confidence_threshold_high=self.confidence_threshold_high,
             confidence_threshold_low=self.confidence_threshold_low,
