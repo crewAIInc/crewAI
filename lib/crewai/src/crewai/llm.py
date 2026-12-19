@@ -217,6 +217,7 @@ SUPPORTED_NATIVE_PROVIDERS: Final[list[str]] = [
     "dashscope",
     "snowflake",
     "deepinfra",
+    "hopscotch",
 ]
 
 
@@ -242,6 +243,7 @@ PROVIDER_ALIASES: Final[dict[str, str]] = {
     "dashscope": "dashscope",
     "snowflake": "snowflake",
     "deepinfra": "deepinfra",
+    "hopscotch": "hopscotch",
 }
 
 
@@ -473,6 +475,12 @@ class LLM(BaseLLM):
         if provider == "snowflake":
             return True
 
+        if provider == "hopscotch":
+            # Hopscotch ids are <serving-provider>/<model>, split on the first
+            # slash (z-ai/glm-5.3); the model part may contain more slashes.
+            serving_provider, separator, model_name = model_lower.partition("/")
+            return bool(separator and serving_provider and model_name)
+
         return False
 
     @classmethod
@@ -485,7 +493,8 @@ class LLM(BaseLLM):
         provider and the model is one it knows (or, for ``openai/``, when a
         custom endpoint is configured); a bare model name infers its provider.
         ``native_class`` is ``None`` when the call falls back to LiteLLM; a
-        DeepInfra id that is not ``org/model`` raises instead of falling through.
+        DeepInfra id that is not ``org/model``, or a Hopscotch id that is not
+        ``<serving-provider>/<model>``, raises instead of falling through.
         ``kwargs`` is read, never mutated.
         """
         custom_openai = bool(kwargs.get("custom_openai", False))
@@ -510,6 +519,8 @@ class LLM(BaseLLM):
             model_string = model
             if provider == "deepinfra":
                 cls._require_deepinfra_model(model)
+            if provider == "hopscotch":
+                cls._require_hopscotch_model(model)
         elif "/" in model:
             prefix, _, model_part = model.partition("/")
 
@@ -518,6 +529,8 @@ class LLM(BaseLLM):
                 # Raise here rather than fall through to LiteLLM, where the same
                 # malformed id fails later and differently per environment.
                 cls._require_deepinfra_model(model_part, prefix=f"{prefix}/")
+            if canonical_provider == "hopscotch":
+                cls._require_hopscotch_model(model_part, prefix=f"{prefix}/")
 
             valid_native_model = bool(
                 canonical_provider
@@ -559,6 +572,20 @@ class LLM(BaseLLM):
         raise ValueError(
             "DeepInfra model ids are org/model, for example "
             f"'{prefix}deepseek-ai/DeepSeek-V4-Flash-0731'; got '{prefix}{model}'"
+        )
+
+    @classmethod
+    def _require_hopscotch_model(cls, model: str, prefix: str = "") -> None:
+        """Raise unless ``model`` is the ``<serving-provider>/<model>`` form Hopscotch serves.
+
+        ``prefix`` is the ``hopscotch/`` the caller wrote before ``model``, if
+        any, so the example and the echoed value match what they passed.
+        """
+        if cls._matches_provider_pattern(model, "hopscotch"):
+            return
+        raise ValueError(
+            "Hopscotch model ids are <serving-provider>/<model>, for example "
+            f"'{prefix}z-ai/glm-5.3'; got '{prefix}{model}'"
         )
 
     @classmethod
@@ -698,6 +725,7 @@ class LLM(BaseLLM):
             "cerebras",
             "dashscope",
             "deepinfra",
+            "hopscotch",
         }
         if provider in openai_compatible_providers:
             from crewai.llms.providers.openai_compatible.completion import (
