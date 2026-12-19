@@ -69,6 +69,16 @@ def _non_streaming_analysis_llm(llm: Any) -> Any:
             return llm
 
     with suppress(Exception):
+        # The shallow copy shares the caller's mutable containers, so analysis
+        # traffic would leak into the caller's additional_params and token
+        # accounting. Copy dict/list values only: live objects such as clients
+        # or locks stay shared, since deepcopy cannot pickle them.
+        analysis_llm.additional_params = {
+            key: copy.copy(value) if isinstance(value, (dict, list)) else value
+            for key, value in llm.additional_params.items()
+        }
+        analysis_llm._token_usage = dict.fromkeys(llm._token_usage, 0)
+    with suppress(Exception):
         analysis_llm.stream = False
     return analysis_llm
 
