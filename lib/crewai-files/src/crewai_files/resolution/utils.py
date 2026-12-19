@@ -63,12 +63,28 @@ def normalize_input_files(
 
     result: dict[str, FileInput] = {}
 
+    def unique_name(name: str) -> str:
+        # Two inputs can share a filename (e.g. report.txt from two
+        # directories); keep both instead of silently dropping the first.
+        if name not in result:
+            return name
+        stem, dot, extension = name.rpartition(".")
+        if not stem:
+            stem, dot, extension = name, "", ""
+        suffix = 2
+        candidate = f"{stem}_{suffix}{dot}{extension}"
+        while candidate in result:
+            suffix += 1
+            candidate = f"{stem}_{suffix}{dot}{extension}"
+        return candidate
+
     for i, item in enumerate(input_files):
         if isinstance(item, BaseFile):
             name = item.filename or f"file_{i}"
             if "." in name:
-                name = name.rsplit(".", 1)[0]
-            result[name] = item
+                # A dotfile such as ".env" has no stem to strip to.
+                name = name.rsplit(".", 1)[0] or name
+            result[unique_name(name)] = item
             continue
 
         file_source: FilePath | FileBytes | FileStream | FileUrl
@@ -89,6 +105,6 @@ def normalize_input_files(
             continue
 
         name = file_source.filename or f"file_{i}"
-        result[name] = wrap_file_source(file_source)
+        result[unique_name(name)] = wrap_file_source(file_source)
 
     return result

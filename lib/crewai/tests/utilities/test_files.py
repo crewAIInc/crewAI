@@ -395,6 +395,43 @@ class TestNormalizeInputFiles:
         result = normalize_input_files([])
         assert result == {}
 
+    def test_duplicate_filenames_are_kept(self) -> None:
+        """Same-named inputs must not silently overwrite each other."""
+        result = normalize_input_files(
+            [
+                FileBytes(data=b"one", filename="report.txt"),
+                FileBytes(data=b"two", filename="report.txt"),
+                FileBytes(data=b"three", filename="report.txt"),
+            ]
+        )
+
+        assert list(result) == ["report.txt", "report_2.txt", "report_3.txt"]
+        assert [item.read() for item in result.values()] == [
+            b"one",
+            b"two",
+            b"three",
+        ]
+
+    def test_duplicate_base_file_names_are_kept(self) -> None:
+        """BaseFile inputs sharing a key are disambiguated too."""
+        result = normalize_input_files(
+            [
+                TextFile(source=FileBytes(data=b"one", filename="report.txt")),
+                TextFile(source=FileBytes(data=b"two", filename="report.txt")),
+            ]
+        )
+
+        assert list(result) == ["report", "report_2"]
+        assert [item.read() for item in result.values()] == [b"one", b"two"]
+
+    def test_dotfile_base_file_keeps_its_name(self) -> None:
+        """A dotfile has no stem, so its key must not be empty."""
+        result = normalize_input_files(
+            [TextFile(source=FileBytes(data=b"secret", filename=".env"))]
+        )
+
+        assert list(result) == [".env"]
+
 
 class TestGenericFile:
     """Tests for the generic File class with auto-detection."""
