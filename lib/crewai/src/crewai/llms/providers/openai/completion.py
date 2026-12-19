@@ -1393,10 +1393,6 @@ class OpenAICompletion(BaseLLM):
                 response_id=response_id,
             )
 
-            content = self._invoke_after_llm_call_hooks(
-                params.get("input", []), content, from_agent
-            )
-
         except NotFoundError as e:
             error_msg = f"Model {self.model} not found: {e}"
             logging.error(error_msg)
@@ -1411,6 +1407,8 @@ class OpenAICompletion(BaseLLM):
                 error=error_msg, from_task=from_task, from_agent=from_agent
             )
             raise ConnectionError(error_msg) from e
+        except (HookAborted, LLMCallBlockedError):
+            raise
         except Exception as e:
             if is_context_length_exceeded(e):
                 logging.error(f"Context window exceeded: {e}")
@@ -1423,7 +1421,9 @@ class OpenAICompletion(BaseLLM):
             )
             raise
 
-        return content
+        return self._invoke_after_llm_call_hooks(
+            params.get("input", []), content, from_agent
+        )
 
     async def _ahandle_responses(
         self,
@@ -1540,6 +1540,8 @@ class OpenAICompletion(BaseLLM):
                 error=error_msg, from_task=from_task, from_agent=from_agent
             )
             raise ConnectionError(error_msg) from e
+        except (HookAborted, LLMCallBlockedError):
+            raise
         except Exception as e:
             if is_context_length_exceeded(e):
                 logging.error(f"Context window exceeded: {e}")
@@ -1552,7 +1554,9 @@ class OpenAICompletion(BaseLLM):
             )
             raise
 
-        return content
+        return self._invoke_after_llm_call_hooks(
+            params.get("input", []), content, from_agent
+        )
 
     def _handle_streaming_responses(
         self,
@@ -1834,7 +1838,9 @@ class OpenAICompletion(BaseLLM):
             response_id=response_id,
         )
 
-        return full_response
+        return self._invoke_after_llm_call_hooks(
+            params.get("input", []), full_response, from_agent
+        )
 
     def _streamed_function_calls(
         self,
@@ -2651,10 +2657,6 @@ class OpenAICompletion(BaseLLM):
 
             if usage.get("total_tokens", 0) > 0:
                 logging.info(f"OpenAI API usage: {usage}")
-
-            content = self._invoke_after_llm_call_hooks(
-                params["messages"], content, from_agent
-            )
         except NotFoundError as e:
             error_msg = self._model_not_found_message(e)
             logging.error(error_msg)
@@ -2669,6 +2671,8 @@ class OpenAICompletion(BaseLLM):
                 error=error_msg, from_task=from_task, from_agent=from_agent
             )
             raise ConnectionError(error_msg) from e
+        except (HookAborted, LLMCallBlockedError):
+            raise
         except Exception as e:
             if is_context_length_exceeded(e):
                 logging.error(f"Context window exceeded: {e}")
@@ -2690,7 +2694,9 @@ class OpenAICompletion(BaseLLM):
             )
             raise
 
-        return content
+        return self._invoke_after_llm_call_hooks(
+            params["messages"], content, from_agent
+        )
 
     def _finalize_streaming_response(
         self,
@@ -3112,6 +3118,8 @@ class OpenAICompletion(BaseLLM):
                 error=error_msg, from_task=from_task, from_agent=from_agent
             )
             raise ConnectionError(error_msg) from e
+        except (HookAborted, LLMCallBlockedError):
+            raise
         except Exception as e:
             if is_context_length_exceeded(e):
                 logging.error(f"Context window exceeded: {e}")
@@ -3133,7 +3141,9 @@ class OpenAICompletion(BaseLLM):
             )
             raise
 
-        return content
+        return self._invoke_after_llm_call_hooks(
+            params["messages"], content, from_agent
+        )
 
     async def _ahandle_streaming_completion(
         self,
@@ -3289,7 +3299,7 @@ class OpenAICompletion(BaseLLM):
                         response_id=response_id_stream,
                     )
 
-        return self._finalize_streaming_response(
+        result = self._finalize_streaming_response(
             full_response=full_response,
             tool_calls=tool_calls,
             usage_data=usage_data,
@@ -3300,6 +3310,11 @@ class OpenAICompletion(BaseLLM):
             finish_reason=stream_finish_reason,
             response_id=stream_response_id,
         )
+        if isinstance(result, str):
+            return self._invoke_after_llm_call_hooks(
+                params["messages"], result, from_agent
+            )
+        return result
 
     def supports_function_calling(self) -> bool:
         """Check if the model supports function calling."""
