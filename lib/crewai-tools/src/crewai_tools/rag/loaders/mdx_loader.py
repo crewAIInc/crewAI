@@ -6,7 +6,9 @@ from crewai_tools.rag.loaders.utils import load_from_url
 from crewai_tools.rag.source_content import SourceContent
 
 
-_IMPORT_PATTERN: Final[re.Pattern[str]] = re.compile(r"^import\s+.*?\n", re.MULTILINE)
+_IMPORT_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"^import\s+.*?(?:\n|$)", re.MULTILINE
+)
 _EXPORT_PATTERN: Final[re.Pattern[str]] = re.compile(
     r"^export\s+.*?(?:\n|$)", re.MULTILINE
 )
