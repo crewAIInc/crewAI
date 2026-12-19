@@ -7,6 +7,9 @@ import json
 import logging
 from pathlib import Path
 import re
+import subprocess
+import sys
+import textwrap
 from typing import Annotated, Literal
 
 import pytest
@@ -1603,3 +1606,153 @@ def test_skill_with_skips_is_shorter():
     assert "call: script" not in trimmed
     assert "call: tool" not in trimmed
     assert len(trimmed) < len(full)
+
+
+_ALL_SKILL_SKIPS = [
+    "artifacts",
+    "config",
+    "conversational",
+    "each",
+    "expression_action",
+    "hitl",
+    "non_linear_flows",
+    "persistence",
+    "script_action",
+    "tool_action",
+]
+
+
+@pytest.mark.parametrize("skips", [[], _ALL_SKILL_SKIPS], ids=["full", "all-skipped"])
+@pytest.mark.parametrize("examples_format", ["yaml", "json"])
+def test_skill_leaves_no_template_syntax(skips, examples_format):
+    """Anything the skill template renderer does not understand is printed as is."""
+    skill = flow_definition.FlowDefinition.skill(
+        skips=skips, examples_format=examples_format
+    )
+
+    for marker in ("{%", "%}", "{{", "{#"):
+        assert marker not in skill
+    assert skill.startswith("---\nname: flow-definition\n")
+    assert "\n\n\n" not in skill
+    assert skill.endswith("\n") and not skill.endswith("\n\n")
+
+
+def test_skill_blocks_follow_the_skips():
+    full = flow_definition.FlowDefinition.skill().splitlines()
+    linear = flow_definition.FlowDefinition.skill(
+        skips=["non_linear_flows"]
+    ).splitlines()
+
+    assert "3. Add at least one method with `start: true`." in full
+    assert "3. Add exactly one method with `start: true`." not in full
+    assert "3. Add exactly one method with `start: true`." in linear
+    assert "3. Add at least one method with `start: true`." not in linear
+    assert "- Use `start: true` for the single entrypoint." in linear
+    assert linear.index("4. Add later methods with `listen`.") == (
+        linear.index("3. Add exactly one method with `start: true`.") + 1
+    )
+
+
+def test_skill_sentences_follow_the_skips():
+    full = flow_definition.FlowDefinition.skill().splitlines()
+    trimmed = flow_definition.FlowDefinition.skill(
+        skips=["tool_action", "script_action", "hitl"]
+    ).splitlines()
+
+    assert (
+        "Use tools, agents and crews, or trusted scripts for larger work or side "
+        "effects." in full
+    )
+    assert "Use agents and crews for larger work or side effects." in trimmed
+    assert (
+        "- Do not use `emit` without `router: true` or `human_feedback.emit`." in full
+    )
+    assert "- Do not use `emit` without `router: true`." in trimmed
+    assert (
+        "- Do not use fields outside the declaration schema or tool refs shown here."
+        in full
+    )
+    assert "- Do not use fields outside the declaration schema." in trimmed
+
+
+@pytest.mark.parametrize(
+    ("skips", "fields"),
+    [
+        ([], "`expr`, `in`, and `if`"),
+        (["each"], "`expr`"),
+        (["expression_action"], "`in` and `if`"),
+    ],
+)
+def test_skill_names_the_fields_that_take_raw_cel(skips, fields):
+    skill = flow_definition.FlowDefinition.skill(skips=skips)
+
+    assert (
+        f"- Raw CEL: use in {fields}. Do not wrap raw CEL in `${{...}}`."
+        in skill.splitlines()
+    )
+
+
+def test_skill_drops_the_raw_cel_rule_when_no_field_takes_it():
+    skill = flow_definition.FlowDefinition.skill(skips=["each", "expression_action"])
+
+    assert "Raw CEL" not in skill
+
+
+def test_skill_lists_expression_rules_and_examples():
+    lines = flow_definition.FlowDefinition.skill(examples_format="json").splitlines()
+
+    for rule in FLOW_TEMPLATE_EXPRESSION_RULES:
+        assert f"- {rule}" in lines
+    for example in FLOW_TEMPLATE_EXPRESSION_EXAMPLES["json"]:
+        start = lines.index(f"{example['title']}:")
+        code = example["code"].splitlines()
+        assert lines[start + 1 : start + 4 + len(code)] == ["", "```json", *code, "```"]
+
+
+def test_skill_reference_lists_action_shapes_and_fields():
+    lines = flow_definition.FlowDefinition.skill().splitlines()
+
+    action = lines.index("### Action")
+    assert lines[action + 1 : action + 6] == [
+        "",
+        "Discriminated union by `call`.",
+        "",
+        "Allowed shapes:",
+        "- [`call: script`](#script-action-methodsdocallscript)",
+    ]
+    crew = lines.index("### Crew Action (`methods.<name>.do[call=crew]`)")
+    assert lines[crew + 1 : crew + 7] == [
+        "",
+        "Shape:",
+        "- `call: crew`",
+        "",
+        "Fields:",
+        "- `call` (required): must be `crew`. Action discriminator. Use crew to run "
+        "an inline Crew definition. Example: `crew`",
+    ]
+    assert "#### Crew Definition (`methods.<name>.do[call=crew].with`)" in lines
+    assert any(re.search(r"\. Examples: `[^`]+`, `", line) for line in lines)
+
+
+def test_skill_renders_without_jinja2():
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            textwrap.dedent(
+                """
+                import sys; sys.modules['jinja2'] = sys.modules['markupsafe'] = None
+                from crewai.flow.flow_definition import FlowDefinition
+
+                skill = FlowDefinition.skill(skips=["hitl"], examples_format="json")
+                print("### Action" in skill, "{%" in skill, "{{" in skill)
+                """
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[-1] == "True False False"
