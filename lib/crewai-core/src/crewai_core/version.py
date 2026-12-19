@@ -166,6 +166,14 @@ def is_current_version_yanked() -> tuple[bool, str]:
 
     try:
         cache_data = json.loads(cache_file.read_text())
+        # The refresh above may have failed (no network), leaving a cache that
+        # describes a *previous* install. Only trust it when it is still fresh
+        # and for the version actually installed.
+        if not (
+            _is_cache_valid(cache_data)
+            and cache_data.get("current_version") == get_crewai_version()
+        ):
+            return False, ""
         return (
             bool(cache_data.get("current_version_yanked", False)),
             str(cache_data.get("current_version_yanked_reason", "")),
