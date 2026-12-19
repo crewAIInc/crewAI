@@ -2243,6 +2243,9 @@ class Crew(FlowTrackable, BaseModel):
             "knowledge",
             "manager_agent",
             "manager_llm",
+            "function_calling_llm",
+            "planning_llm",
+            "chat_llm",
             # Checkpoint resume pointers describe the run the copy came
             # from; carried over they would make the copy resume that run
             # instead of executing (every task skipped, checkpointed
@@ -2291,6 +2294,9 @@ class Crew(FlowTrackable, BaseModel):
             knowledge=existing_knowledge,
             manager_agent=manager_agent,
             manager_llm=manager_llm,
+            function_calling_llm=shallow_copy(self.function_calling_llm),
+            planning_llm=shallow_copy(self.planning_llm),
+            chat_llm=shallow_copy(self.chat_llm),
         )
 
     def _set_tasks_callbacks(self) -> None:
