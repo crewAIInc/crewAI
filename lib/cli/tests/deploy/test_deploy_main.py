@@ -527,6 +527,15 @@ class TestDeployCommand(unittest.TestCase):
             )
             self.assertIn("2023-01-01 - INFO: Test log", fake_out.getvalue())
 
+    def test_display_logs_prints_brackets_verbatim(self):
+        """Build output carries paths like ``[/opt/crewai/lib]``, not Rich markup."""
+        message = "error: [/opt/crewai/lib] missing"
+        with patch("sys.stdout", new=StringIO()) as fake_out:
+            self.deploy_command._display_logs(
+                [{"timestamp": "2023-01-01", "level": "ERROR", "message": message}]
+            )
+            self.assertIn(message, fake_out.getvalue())
+
     @patch("crewai_cli.deploy.main.git.Repository")
     @patch("crewai_cli.deploy.main.DeployCommand._display_deployment_info")
     def test_deploy_with_uuid(self, mock_display, mock_repository):
