@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 from datetime import datetime
 import json
 import logging
+import math
 import os
 import threading
 import time
@@ -73,7 +74,9 @@ def _retry_delay(resp: requests.Response, attempt: int) -> float:
     retry_after = resp.headers.get("Retry-After")
     if retry_after is not None:
         try:
-            return max(0.0, float(retry_after))
+            delay = float(retry_after)
+            if math.isfinite(delay):
+                return max(0.0, delay)
         except (ValueError, TypeError):
             pass
     return float(2**attempt)
