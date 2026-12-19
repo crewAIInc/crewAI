@@ -89,11 +89,13 @@ async def test_async_fetch_triggers_polls_and_returns_the_snapshot(api):
 
 
 def test_run_returns_the_snapshot(api):
-    tool = BrightDataDatasetTool(
-        dataset_type="amazon_product", url="https://www.amazon.com/dp/B0TEST"
+    result = BrightDataDatasetTool().run(
+        dataset_type="amazon_product",
+        url="https://www.amazon.com/dp/B0TEST",
+        format="csv",
     )
 
-    assert tool._run(format="csv") == '[{"title": "Widget"}]'
+    assert result == '[{"title": "Widget"}]'
     assert api.requests[-1].url.params["format"] == "csv"
 
 
@@ -193,14 +195,13 @@ def test_run_returns_connection_errors_as_text(api, monkeypatch):
 
 def test_crewai_tools_imports_without_aiohttp():
     """aiohttp is not in the default install, so the import must not need it."""
+    code = (
+        "import sys; sys.modules['aiohttp'] = None\n"
+        "import crewai_tools\n"
+        "print(crewai_tools.BrightDataDatasetTool.__name__)"
+    )
     result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import sys; sys.modules['aiohttp'] = None\n"
-            "import crewai_tools\n"
-            "print(crewai_tools.BrightDataDatasetTool.__name__)",
-        ],
+        [sys.executable, "-c", code],
         capture_output=True,
         text=True,
         timeout=120,
