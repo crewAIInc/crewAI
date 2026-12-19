@@ -19,6 +19,10 @@ class RecursiveCharacterTextSplitter:
             separators: List of separators to use for splitting (in order of preference)
             keep_separator: Whether to keep the separator in the split text
         """
+        if chunk_size <= 0:
+            raise ValueError(f"Chunk size ({chunk_size}) must be positive")
+        if chunk_overlap < 0:
+            raise ValueError(f"Chunk overlap ({chunk_overlap}) cannot be negative")
         if chunk_overlap >= chunk_size:
             raise ValueError(
                 f"Chunk overlap ({chunk_overlap}) cannot be >= chunk size ({chunk_size})"
