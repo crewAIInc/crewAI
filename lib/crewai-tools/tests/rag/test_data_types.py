@@ -96,6 +96,19 @@ class TestDataTypesDocsSite:
     def test_docs_urls_are_docs_sites(self, url: str) -> None:
         assert DataTypes.from_content(url) == DataType.DOCS_SITE
 
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://example.com/docsify",
+            "https://docsify.example.com/",
+            "https://example.com/guides/adocsb",
+            "https://mydocs.example.com/",
+        ],
+    )
+    def test_docs_substring_is_not_a_docs_site(self, url: str) -> None:
+        # "docs" inside a longer label/segment is not a docs site.
+        assert DataTypes.from_content(url) == DataType.WEBSITE
+
 
 class TestDataTypesJSONL:
     """JSONL uses the existing registry for explicit selection and discovery."""
