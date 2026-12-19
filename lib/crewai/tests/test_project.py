@@ -570,3 +570,29 @@ def test_agents_yaml_from_repository_loads_repository_agent(tmp_path):
     assert researcher.role == "repo role"
     assert researcher.goal == "Yaml Goal"
     assert researcher.backstory == "repo backstory"
+
+
+def test_memoize_distinguishes_argument_container_types():
+    from crewai.project.utils import memoize
+
+    class Service:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        @memoize
+        def describe(self, value: Any) -> tuple[str, int]:
+            self.calls += 1
+            return (type(value).__name__, self.calls)
+
+    service = Service()
+
+    assert service.describe([1, 2]) == ("list", 1)
+    # A tuple with the same items is a different argument, not a cache hit.
+    assert service.describe((1, 2)) == ("tuple", 2)
+    assert service.describe({1: 2}) == ("dict", 3)
+    assert service.describe(((1, 2),)) == ("tuple", 4)
+    assert service.describe({1, 2}) == ("set", 5)
+    assert service.describe(frozenset([1, 2])) == ("frozenset", 6)
+    # Identical arguments still hit the cache.
+    assert service.describe([1, 2]) == ("list", 1)
+    assert service.calls == 6
