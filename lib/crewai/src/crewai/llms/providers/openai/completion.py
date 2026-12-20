@@ -2533,9 +2533,6 @@ class OpenAICompletion(BaseLLM):
                 parsed_response = raw_parsed.parse()
                 math_reasoning = parsed_response.choices[0].message
 
-                if math_reasoning.refusal:
-                    pass
-
                 usage = self._extract_openai_token_usage(parsed_response)
                 self._track_token_usage_internal(usage)
 
@@ -2555,6 +2552,21 @@ class OpenAICompletion(BaseLLM):
                         response_id=parsed_response_id,
                     )
                     return parsed_object
+
+                # A refusal carries no parsed object. Return it instead of
+                # sending the same messages again without the schema.
+                if math_reasoning.refusal:
+                    self._emit_call_completed_event(
+                        response=math_reasoning.refusal,
+                        call_type=LLMCallType.LLM_CALL,
+                        from_task=from_task,
+                        from_agent=from_agent,
+                        messages=params["messages"],
+                        usage=usage,
+                        finish_reason=parsed_finish_reason,
+                        response_id=parsed_response_id,
+                    )
+                    return math_reasoning.refusal
 
             raw_response = (
                 self._get_sync_client().chat.completions.with_raw_response.create(
@@ -2978,9 +2990,6 @@ class OpenAICompletion(BaseLLM):
                 parsed_response = raw_parsed.parse()
                 math_reasoning = parsed_response.choices[0].message
 
-                if math_reasoning.refusal:
-                    pass
-
                 usage = self._extract_openai_token_usage(parsed_response)
                 self._track_token_usage_internal(usage)
 
@@ -3000,6 +3009,21 @@ class OpenAICompletion(BaseLLM):
                         response_id=parsed_response_id,
                     )
                     return parsed_object
+
+                # A refusal carries no parsed object. Return it instead of
+                # sending the same messages again without the schema.
+                if math_reasoning.refusal:
+                    self._emit_call_completed_event(
+                        response=math_reasoning.refusal,
+                        call_type=LLMCallType.LLM_CALL,
+                        from_task=from_task,
+                        from_agent=from_agent,
+                        messages=params["messages"],
+                        usage=usage,
+                        finish_reason=parsed_finish_reason,
+                        response_id=parsed_response_id,
+                    )
+                    return math_reasoning.refusal
 
             raw_response = await self._get_async_client().chat.completions.with_raw_response.create(
                 **params
