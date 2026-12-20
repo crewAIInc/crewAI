@@ -919,6 +919,9 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 self.memory = Memory(root_scope=f"/flow/{flow_name}")
             except LanceDBNotInstalledError:
                 # Flows that never use memory also construct this default.
+                logger.warning(
+                    'Default memory disabled. Install "crewai[lancedb]" to enable it.'
+                )
                 self.memory = None
 
         self._methods.update(methods)

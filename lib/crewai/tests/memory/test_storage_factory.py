@@ -87,15 +87,24 @@ def test_missing_lancedb_names_install_extra(without_lancedb, storage):
         Memory(storage=storage)
 
 
-def test_flow_and_custom_storage_without_lancedb(without_lancedb):
+def test_flow_and_custom_storage_without_lancedb(without_lancedb, caplog):
     class ExampleFlow(Flow):
         pass
 
     assert ExampleFlow().memory is None
+    assert any(
+        record.levelname == "WARNING"
+        and "Default memory disabled" in record.message
+        and "crewai[lancedb]" in record.message
+        for record in caplog.records
+    )
+
+    caplog.clear()
     backend = object()
     assert Memory(storage=backend)._storage is backend
     factory.set_memory_storage_factory(lambda spec: backend)
     assert ExampleFlow().memory._storage is backend
+    assert "Default memory disabled" not in caplog.text
 
 
 def test_flow_propagates_unrelated_import_errors():
