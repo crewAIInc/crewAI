@@ -3,7 +3,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
+import functools
 import json
+import logging
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
@@ -16,6 +18,8 @@ from crewai.utilities.types import LLMMessage
 
 if TYPE_CHECKING:
     from crewai.agents.agent_executor import AgentExecutor
+
+logger = logging.getLogger(__name__)
 
 
 # Copied into tool threads with the rest of the context, so tools run in parallel
@@ -64,14 +68,72 @@ class _AttachedData:
 _attached_data: ContextVar[_AttachedData | None] = ContextVar(
     "crewai_attached_data", default=None
 )
-# How much of its state an agent is shown whole, by default (Agent.state_char_budget).
-DEFAULT_STATE_CHAR_BUDGET = 50_000
+# How much of its state an agent is shown whole, by default (Agent.state_token_budget).
+DEFAULT_STATE_TOKEN_BUDGET = 25_000
+
+
+@functools.lru_cache(maxsize=1)
+def _state_encoding() -> Any:
+    """The tokenizer the state budget counts with: tiktoken's o200k_base.
+
+    Exact for OpenAI's current models and close for others. tiktoken fetches
+    the encoding once and caches it (TIKTOKEN_CACHE_DIR); where it can't,
+    the count falls back to an estimate and says so once.
+    """
+    try:
+        import tiktoken
+
+        return tiktoken.get_encoding("o200k_base")
+    except Exception as exc:
+        logger.warning(
+            "Counting state tokens as one per four characters: the o200k_base "
+            "encoding could not be loaded (%s).",
+            exc,
+        )
+        return None
+
+
+def _state_tokens(text: str) -> list[int] | None:
+    encoding = _state_encoding()
+    return None if encoding is None else encoding.encode(text, disallowed_special=())
+
+
+def _count_state_tokens(text: str) -> int:
+    """How many tokens this text of the state is."""
+    tokens = _state_tokens(text)
+    return (len(text) + 3) // 4 if tokens is None else len(tokens)
+
+
+def _keep_both_ends(text: str, budget: int) -> tuple[str, str, int]:
+    """The start and the end of the text within ``budget`` tokens, and how many were left out.
+
+    Three quarters of the budget from the start, a quarter from the end. Text
+    within the budget comes back whole as the start, with nothing left out.
+    """
+    tokens = _state_tokens(text)
+    if tokens is None:
+        size = (len(text) + 3) // 4
+        if size <= budget:
+            return text, "", 0
+        chars = budget * 4
+        tail = chars // 4
+        return text[: chars - tail], text[len(text) - tail :], size - budget
+    if len(tokens) <= budget:
+        return text, "", 0
+    encoding = _state_encoding()
+    tail = budget // 4
+    # Sliced by position: tokens[-0:] would be every token.
+    return (
+        encoding.decode(tokens[: budget - tail]),
+        encoding.decode(tokens[len(tokens) - tail :]),
+        len(tokens) - budget,
+    )
 
 
 def _over_budget(size: int, budget: int) -> str:
     """What the agent is told when its state is larger than its budget."""
     return (
-        f"The state is {size:,} characters, over its budget of {budget:,}. "
+        f"The state is {size:,} tokens, over its budget of {budget:,}. "
         "Remove what is finished, or summarize it."
     )
 

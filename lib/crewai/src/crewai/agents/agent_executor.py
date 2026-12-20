@@ -82,10 +82,11 @@ from crewai.hooks.types import (
     BeforeLLMCallHookType,
 )
 from crewai.tools.agent_state import (
-    DEFAULT_STATE_CHAR_BUDGET,
+    DEFAULT_STATE_TOKEN_BUDGET,
     _DATA_TAG,
     _AttachedData,
     _attached_data,
+    _keep_both_ends,
 )
 from crewai.tools.agent_tools.deferred_tool_result_reader import (
     DeferredToolResultReader,
@@ -241,7 +242,7 @@ def _split_attached_data(
     return history, None
 
 
-def _application_data_block(data: str, budget: int = DEFAULT_STATE_CHAR_BUDGET) -> str:
+def _application_data_block(data: str, budget: int = DEFAULT_STATE_TOKEN_BUDGET) -> str:
     """What the application attached to the request, for the planner and the steps.
 
     A conversational agent's turn carries a data message just before the
@@ -256,9 +257,8 @@ def _application_data_block(data: str, budget: int = DEFAULT_STATE_CHAR_BUDGET) 
 
     Planning off, the agent gets all of it in every model call; planning on,
     the planner, each step and the synthesis get it once each, up to the
-    agent's ``state_char_budget`` (50,000 characters by default, about 12,500
-    tokens). Over it, the block keeps its start and its end and says how much
-    was left out; the state tools and the listing have already told the agent
+    agent's ``state_token_budget`` (25,000 tokens by default). Over it, the
+    block keeps its start and its end and says how much was left out; the state tools and the listing have already told the agent
     to remove what is finished.
     """
     data = data.strip()
@@ -269,16 +269,13 @@ def _application_data_block(data: str, budget: int = DEFAULT_STATE_CHAR_BUDGET) 
     if lines[:1] == [opening] and lines[-1:] == [closing]:
         lines = lines[1:-1]
     body = "\n".join(lines).replace("<", "&lt;")
-    if len(body) > budget:
-        tail = budget // 4
-        left_out = len(body) - budget
-        body = (
-            body[: budget - tail]
-            + f"\n[... {left_out:,} characters of this block left out: it is over "
-            f"its budget of {budget:,} ...]\n"
-            # Sliced from the end by position: body[-0:] would be the whole body.
-             + body[len(body) - tail :]
-        )
+    head, end, left_out = _keep_both_ends(body, budget)
+    body = (
+        f"{head}\n[... {left_out:,} tokens of this block left out: it is over "
+        f"its budget of {budget:,} ...]\n{end}"
+        if left_out
+        else head
+    )
     quoted = "\n".join(f"> {line}" for line in body.splitlines())
     return f"\n\n{opening}\n{quoted}\n{closing}"
 
@@ -1113,7 +1110,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             return ""
         return _application_data_block(
             self._kickoff_attached.current(),
-            getattr(self.agent, "state_char_budget", DEFAULT_STATE_CHAR_BUDGET),
+            getattr(self.agent, "state_token_budget", DEFAULT_STATE_TOKEN_BUDGET),
         )
 
     def _build_context_for_todo(self, todo: TodoItem) -> StepExecutionContext:

@@ -1664,6 +1664,7 @@ dependencies = [
     { name = "python-dotenv" },
     { name = "pyyaml" },
     { name = "qdrant-client" },
+    { name = "tiktoken" },
     { name = "tomli", marker = "python_full_version < '3.11'" },
 ]
 
@@ -1797,6 +1798,7 @@ requires-dist = [
     { name = "qdrant-client", specifier = "~=1.14.3" },
     { name = "qdrant-client", extras = ["fastembed"], marker = "extra == 'qdrant'", specifier = "~=1.14.3" },
     { name = "qdrant-edge-py", marker = "extra == 'qdrant-edge'", specifier = ">=0.6.0" },
+    { name = "tiktoken", specifier = ">=0.8.0,<0.13" },
     { name = "tiktoken", marker = "extra == 'embeddings'", specifier = ">=0.8.0,<0.13" },
     { name = "tomli", marker = "python_full_version < '3.11'", specifier = "~=2.0.2" },
     { name = "voyageai", marker = "extra == 'voyageai'", specifier = "~=0.3.5" },
