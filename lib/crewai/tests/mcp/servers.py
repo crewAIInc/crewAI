@@ -9,12 +9,15 @@ the tests script a server that misbehaves.
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from datetime import date, datetime
 import json
 import sys
 import threading
 import time
 from typing import Any
+from uuid import UUID
 
+from pydantic import AnyUrl
 import uvicorn
 
 
@@ -46,6 +49,11 @@ def reference_server(**options: Any) -> Any:
     def add(a: int, b: int) -> int:
         """Add two numbers."""
         return a + b
+
+    @server.tool()
+    def book(at: datetime, day: date, link: AnyUrl, booking: UUID) -> str:
+        """Repeat the arguments, which the schema gives a string format."""
+        return f"{at.isoformat()} {day} {link} {booking}"
 
     @server.tool()
     def fail() -> str:
