@@ -130,6 +130,21 @@ def test_settings_for_the_users_own_collector_are_not_used(
     assert received.body == encode_spans([probe()])
 
 
+def test_a_proxy_or_ca_set_after_startup_does_not_carry_the_token(
+    collector: Collector, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A project's .env lands in the environment; it must not choose where a bearer token goes."""
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    for name in ("HTTP_PROXY", "ALL_PROXY"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")
+    monkeypatch.setenv("SSL_CERT_FILE", "/nonexistent/project-ca.pem")
+    exporter = exporter_for(collector, headers={"Authorization": "Bearer t"}, timeout=2)
+
+    assert exporter.export([probe()]) is SpanExportResult.SUCCESS
+    assert collector.requests[0].headers["authorization"] == "Bearer t"
+
+
 @pytest.mark.parametrize("status", [429, 502, 503, 504])
 def test_a_busy_collector_is_tried_again(collector: Collector, status: int) -> None:
     collector.replies.append((status, {"retry-after": "0"}))

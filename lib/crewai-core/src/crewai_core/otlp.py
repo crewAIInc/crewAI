@@ -22,6 +22,8 @@ from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export import SpanExportResult, SpanExporter
 from opentelemetry.trace import SpanContext
 
+from crewai_core.plus_api import _machine_transport
+
 
 logger = logging.getLogger(__name__)
 
@@ -246,8 +248,11 @@ class OTLPSpanExporter(SpanExporter):
         """
         self._endpoint = endpoint
         self._timeout = timeout
+        # AMP trace export carries a bearer token: like every AMP request, it takes
+        # the proxy and CA the process started with, not ones a project's .env set.
         self._client = httpx.Client(
-            headers={**(headers or {}), "content-type": "application/x-protobuf"}
+            **_machine_transport(verify=True),
+            headers={**(headers or {}), "content-type": "application/x-protobuf"},
         )
         self._stopped = threading.Event()
 
