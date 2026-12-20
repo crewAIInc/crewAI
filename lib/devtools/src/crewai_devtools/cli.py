@@ -2379,6 +2379,11 @@ def release(
     if skip_litellm_catalog_update:
         flags.append("--skip-litellm-catalog-update")
     flag_suffix = (" " + " ".join(flags)) if flags else ""
+    enterprise_flags = " --skip-to-enterprise"
+    if dry_run:
+        enterprise_flags += " --dry-run"
+    if no_edit:
+        enterprise_flags += " --no-edit"
     enterprise_hint = (
         ""
         if skip_enterprise
@@ -2421,11 +2426,6 @@ def release(
             _release_enterprise(version, is_prerelease, dry_run, no_edit=no_edit)
         except BaseException as e:
             _print_release_error(e)
-            enterprise_flags = " --skip-to-enterprise"
-            if dry_run:
-                enterprise_flags += " --dry-run"
-            if no_edit:
-                enterprise_flags += " --no-edit"
             if dry_run:
                 _resume_hint(
                     "Enterprise release dry run failed.\n"
@@ -2638,7 +2638,7 @@ def release(
                 _resume_hint(
                     f"Phase 3 (enterprise) failed. Phases 1 & 2 completed successfully.\n"
                     f"Fix the issue, then resume:\n\n"
-                    f"  devtools release {version} --skip-to-enterprise"
+                    f"  devtools release {version}{enterprise_flags}"
                 )
             sys.exit(1)
 

@@ -151,3 +151,78 @@ def test_release_real_success_keeps_release_complete_message(
     assert result.exit_code == 0, result.output
     assert "Release 1.15.53 complete!" in result.output
     assert "Dry run for release" not in result.output
+
+
+def test_release_dry_run_phase1_failure_preserves_dry_run_flag(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A Phase 1 dry-run failure preserves --dry-run in the resume hint."""
+    _stub_release_env(monkeypatch, tmp_path)
+
+    def fail_bump(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("version file parse error")
+
+    monkeypatch.setattr(cli, "_update_all_versions", fail_bump)
+
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            "release",
+            "1.15.53",
+            "--dry-run",
+            "--skip-enterprise",
+            "--skip-litellm-catalog-update",
+        ],
+    )
+
+    assert result.exit_code == 1
+    normalized = re.sub(r"[│\s]+", " ", result.output)
+    assert "Phase 1 failed." in normalized
+    assert (
+        "devtools release 1.15.53 --dry-run --skip-enterprise "
+        "--skip-litellm-catalog-update" in normalized
+    )
+
+
+def test_release_real_phase3_failure_preserves_no_edit_flag(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Non-dry-run Phase 3 failure preserves --no-edit in the resume hint."""
+    _stub_release_env(monkeypatch, tmp_path)
+    monkeypatch.setattr(cli, "_ENTERPRISE_REPO", "crewAIInc/enterprise")
+    monkeypatch.setattr(cli, "_ENTERPRISE_VERSION_DIRS", ["."])
+    monkeypatch.setattr(cli, "_ENTERPRISE_CREWAI_DEP_PATH", "pyproject.toml")
+    monkeypatch.setattr(cli, "check_git_clean", lambda: None)
+    monkeypatch.setattr(cli, "create_or_reset_branch", lambda _b: None)
+    monkeypatch.setattr(cli, "run_command", lambda _cmd, cwd=None: "https://pr/1")
+    monkeypatch.setattr(cli, "_poll_pr_until_merged", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        cli,
+        "_generate_release_notes",
+        lambda *args, **kwargs: ("## Notes", None, False),
+    )
+    monkeypatch.setattr(cli, "_create_tag_and_release", lambda *args, **kwargs: None)
+    monkeypatch.setattr(cli, "_trigger_pypi_publish", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        cli, "_update_deployment_test_repos", lambda *args, **kwargs: None
+    )
+
+    def fail_enterprise(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("enterprise PR error")
+
+    monkeypatch.setattr(cli, "_release_enterprise", fail_enterprise)
+
+    result = CliRunner().invoke(
+        cli.cli,
+        [
+            "release",
+            "1.15.53",
+            "--no-edit",
+            "--skip-litellm-catalog-update",
+        ],
+    )
+
+    assert result.exit_code == 1
+    normalized = re.sub(r"[│\s]+", " ", result.output)
+    assert "Phase 3 (enterprise) failed." in normalized
+    assert "devtools release 1.15.53 --skip-to-enterprise --no-edit" in normalized
