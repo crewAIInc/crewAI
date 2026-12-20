@@ -19,7 +19,10 @@ from crewai.llms.providers.utils.common import (
     claude_supports_vision,
     safe_tool_conversion,
 )
-from crewai.utilities.agent_utils import is_context_length_exceeded
+from crewai.utilities.agent_utils import (
+    generate_tool_call_id,
+    is_context_length_exceeded,
+)
 from crewai.utilities.exceptions.context_window_exceeding_exception import (
     LLMContextLengthExceededError,
 )
@@ -141,9 +144,12 @@ def _preprocess_structured_data(
                 if not line:
                     continue
 
-                # Strip common list markers: "- item", "* item", "• item", "1. item", "1) item"
-                cleaned = re.sub(r"^[-*•]\s*", "", line)
-                cleaned = re.sub(r"^\d+[.)]\s*", "", cleaned)
+                # Strip a single common list marker: "- item", "* item",
+                # "• item", "1. item", "1) item". The marker must be
+                # followed by whitespace, and only one marker is removed,
+                # so signed/decimal numbers ("-1.25", "2.50") and items
+                # that themselves start with a number keep their value.
+                cleaned = re.sub(r"^(?:[-*•]|\d+[.)])\s+", "", line)
                 cleaned = cleaned.strip()
 
                 if cleaned:
@@ -2053,7 +2059,7 @@ class BedrockCompletion(BaseLLM):
                         func = tc.get("function", {})
                         tool_use_block = {
                             "toolUse": {
-                                "toolUseId": tc.get("id", f"call_{id(tc)}"),
+                                "toolUseId": tc.get("id") or generate_tool_call_id(),
                                 "name": func.get("name", ""),
                                 "input": func.get("arguments", {})
                                 if isinstance(func.get("arguments"), dict)
@@ -2141,7 +2147,21 @@ class BedrockCompletion(BaseLLM):
                 },
             )
 
-        return converse_messages, system_message
+        # Converse requires roles to alternate; a user message can follow tool
+        # results or another user message (an agent's per-turn data message).
+        merged: list[LLMMessage] = []
+        for message in converse_messages:
+            if merged and merged[-1]["role"] == message["role"]:
+                merged[-1] = {
+                    "role": message["role"],
+                    "content": [
+                        *cast("list[dict[str, Any]]", merged[-1]["content"]),
+                        *cast("list[dict[str, Any]]", message["content"]),
+                    ],
+                }
+            else:
+                merged.append(message)
+        return merged, system_message
 
     @staticmethod
     def _messages_contain_tool_content(messages: list[LLMMessage]) -> bool:

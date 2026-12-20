@@ -3385,7 +3385,7 @@ def test_tool_action_runs_platform_action(selector: str):
     ) as resolve:
         flow = Flow.from_declaration(contents=definition)
 
-    resolve.assert_called_once_with(selector)
+    resolve.assert_called_once_with([selector])
     assert flow.kickoff(inputs={"topic": "digest"}) == "mail:digest"
 
 
@@ -3424,7 +3424,7 @@ def test_a_platform_ref_amp_cannot_resolve_names_the_app():
             r"'platform:google_gmail/send_email': CrewAI AMP could not resolve "
             r"these apps: google_gmail$",
         ):
-            _resolve_platform_tools("google_gmail/send_email")
+            _resolve_platform_tools(["google_gmail/send_email"])
 
 
 def test_tool_action_raises_when_tool_reports_failure():

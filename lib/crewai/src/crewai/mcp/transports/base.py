@@ -1,16 +1,15 @@
 """Base transport interface for MCP connections."""
 
 from abc import ABC, abstractmethod
+import asyncio
 from enum import Enum
+from types import TracebackType
 from typing import Any
 
-from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStream
-from mcp.shared.message import SessionMessage
 from typing_extensions import Self
 
-
-MCPReadStream = MemoryObjectReceiveStream[SessionMessage | Exception]
-MCPWriteStream = MemoryObjectSendStream[SessionMessage]
+from crewai.mcp.exceptions import MCPConnectionError
+from crewai.mcp.types import JSONRPCMessage
 
 
 class TransportType(str, Enum):
@@ -25,9 +24,9 @@ class TransportType(str, Enum):
 class BaseTransport(ABC):
     """Base class for MCP transport implementations.
 
-    This abstract base class defines the interface that all transport
-    implementations must follow. Transports handle the low-level communication
-    with MCP servers.
+    A transport carries JSON-RPC messages to and from one MCP server:
+    ``send`` delivers a message, and ``receive`` returns the next message the
+    server sent. A subclass hands incoming messages to ``_deliver``.
     """
 
     def __init__(self, **kwargs: Any) -> None:
@@ -36,8 +35,9 @@ class BaseTransport(ABC):
         Args:
             **kwargs: Transport-specific configuration options.
         """
-        self._read_stream: MCPReadStream | None = None
-        self._write_stream: MCPWriteStream | None = None
+        self.protocol_version: str | None = None
+        """The protocol version the session agreed with the server, once known."""
+        self._incoming: asyncio.Queue[JSONRPCMessage | Exception] | None = None
         self._connected = False
 
     @property
@@ -50,20 +50,6 @@ class BaseTransport(ABC):
     def connected(self) -> bool:
         """Check if transport is connected."""
         return self._connected
-
-    @property
-    def read_stream(self) -> MCPReadStream:
-        """Get the read stream."""
-        if self._read_stream is None:
-            raise RuntimeError("Transport not connected. Call connect() first.")
-        return self._read_stream
-
-    @property
-    def write_stream(self) -> MCPWriteStream:
-        """Get the write stream."""
-        if self._write_stream is None:
-            raise RuntimeError("Transport not connected. Call connect() first.")
-        return self._write_stream
 
     @abstractmethod
     async def connect(self) -> Self:
@@ -83,33 +69,61 @@ class BaseTransport(ABC):
         ...
 
     @abstractmethod
-    async def __aenter__(self) -> Self:
-        """Async context manager entry."""
+    async def send(self, message: JSONRPCMessage) -> None:
+        """Deliver a message to the server.
+
+        A transport that learns here that a request cannot be answered raises
+        instead of leaving the caller to wait.
+
+        Args:
+            message: The message to send.
+        """
         ...
 
-    @abstractmethod
+    async def receive(self) -> JSONRPCMessage:
+        """Return the next message from the server.
+
+        Returns:
+            The next message.
+
+        Raises:
+            Exception: What ended the connection, once it has ended.
+            RuntimeError: If the transport is not connected.
+        """
+        if self._incoming is None:
+            raise RuntimeError("Transport not connected. Call connect() first.")
+        item = await self._incoming.get()
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    def _deliver(self, item: JSONRPCMessage | Exception) -> None:
+        """Queue a message from the server, or the error that ended the connection."""
+        if self._incoming is not None:
+            self._incoming.put_nowait(item)
+
+    def _open(self) -> asyncio.Queue[JSONRPCMessage | Exception]:
+        """Mark the transport connected, and return this connection's incoming queue."""
+        self.protocol_version = None
+        self._incoming = asyncio.Queue()
+        self._connected = True
+        return self._incoming
+
+    def _close(self) -> None:
+        """Mark the transport disconnected, ending a ``receive`` still waiting."""
+        self._deliver(MCPConnectionError("The MCP connection is closed."))
+        self._incoming = None
+        self._connected = False
+
+    async def __aenter__(self) -> Self:
+        """Async context manager entry."""
+        return await self.connect()
+
     async def __aexit__(
         self,
         exc_type: type[BaseException] | None,
         exc_val: BaseException | None,
-        exc_tb: Any,
+        exc_tb: TracebackType | None,
     ) -> None:
         """Async context manager exit."""
-        ...
-
-    def _set_streams(self, read: MCPReadStream, write: MCPWriteStream) -> None:
-        """Set the read and write streams.
-
-        Args:
-            read: Read stream.
-            write: Write stream.
-        """
-        self._read_stream = read
-        self._write_stream = write
-        self._connected = True
-
-    def _clear_streams(self) -> None:
-        """Clear the read and write streams."""
-        self._read_stream = None
-        self._write_stream = None
-        self._connected = False
+        await self.disconnect()

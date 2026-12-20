@@ -75,7 +75,7 @@ scrape_tool = ScrapeElementFromWebsiteTool(
 
 - **website_url**: 선택 사항. 스크래핑할 웹사이트의 URL입니다. 초기화 시 제공되면, 도구를 사용할 때 에이전트가 이를 지정할 필요가 없습니다.
 - **css_element**: 선택 사항. 추출할 요소들의 CSS 선택자입니다. 초기화 시 제공되면, 도구를 사용할 때 에이전트가 이를 지정할 필요가 없습니다.
-- **cookies**: 선택 사항. 요청과 함께 전송할 쿠키가 담긴 딕셔너리입니다. 인증이 필요한 웹사이트의 경우 유용하게 사용할 수 있습니다.
+- **cookies**: 선택 사항. `name`과 `value` 키를 가진 딕셔너리로, `name`이라는 이름의 단일 쿠키로 요청과 함께 전송됩니다. `value`는 쿠키 값 자체가 아니라 환경 변수의 이름으로 해석됩니다. 초기화 시 `website_url`도 함께 제공된 경우에만 적용됩니다. 인증이 필요한 웹사이트의 경우 유용하게 사용할 수 있습니다.
 
 ## 사용법
 
@@ -125,10 +125,11 @@ class ScrapeElementFromWebsiteTool(BaseTool):
     def _run(self, **kwargs: Any) -> Any:
         website_url = kwargs.get("website_url", self.website_url)
         css_element = kwargs.get("css_element", self.css_element)
-        page = requests.get(
+        page = safe_get(
             website_url,
             headers=self.headers,
             cookies=self.cookies if self.cookies else {},
+            timeout=30,
         )
         parsed = BeautifulSoup(page.content, "html.parser")
         elements = parsed.select(css_element)
