@@ -6,10 +6,11 @@ progressive disclosure of skill information.
 
 from __future__ import annotations
 
+from datetime import date, datetime
 from pathlib import Path
 from typing import Annotated, Any, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from crewai.skills.validation import (
     MAX_SKILL_NAME_LENGTH,
@@ -80,6 +81,29 @@ class SkillFrontmatter(BaseModel):
         alias="allowed-tools",
         description="Pre-approved tool names the skill may use, parsed from a space-delimited string in frontmatter.",
     )
+
+    @field_validator("metadata", mode="before")
+    @classmethod
+    def coerce_metadata_scalars(cls, value: Any) -> Any:
+        """Coerce YAML scalar metadata values to strings.
+
+        Frontmatter is YAML, so an unquoted ``version: 1.2`` arrives as a
+        float, ``version: 2`` as an int and ``stable: true`` as a bool, even
+        though metadata is defined as string key-value pairs. Nested
+        mappings/sequences are left alone so validation still rejects them.
+        """
+        if not isinstance(value, dict):
+            return value
+        coerced: dict[Any, Any] = {}
+        for key, item in value.items():
+            if isinstance(item, bool):
+                item = "true" if item else "false"
+            elif isinstance(item, (int, float)):
+                item = str(item)
+            elif isinstance(item, (datetime, date)):
+                item = item.isoformat()
+            coerced[str(key) if not isinstance(key, str) else key] = item
+        return coerced
 
     @model_validator(mode="before")
     @classmethod

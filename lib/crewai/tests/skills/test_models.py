@@ -59,6 +59,23 @@ class TestSkillFrontmatter:
         with pytest.raises(ValueError):
             SkillFrontmatter(name="Invalid--Name", description="bad")
 
+    def test_metadata_yaml_scalars_coerced_to_strings(self) -> None:
+        # Unquoted YAML values: version: 1.2 / version: 2 / stable: true
+        fm = SkillFrontmatter(
+            name="my-skill",
+            description="desc",
+            metadata={"version": 1.2, "build": 2, "stable": True},  # type: ignore[dict-item]
+        )
+        assert fm.metadata == {"version": "1.2", "build": "2", "stable": "true"}
+
+    def test_metadata_nested_values_still_rejected(self) -> None:
+        with pytest.raises(ValueError):
+            SkillFrontmatter(
+                name="my-skill",
+                description="desc",
+                metadata={"nested": {"a": 1}},  # type: ignore[dict-item]
+            )
+
 
 class TestSkill:
     """Tests for Skill model."""
