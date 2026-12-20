@@ -96,6 +96,36 @@ async def test_an_event_the_stream_ends_inside_is_dropped():
     ]
 
 
+@pytest.mark.asyncio
+async def test_a_leading_utf8_bom_is_ignored_even_when_split_across_chunks():
+    data_stream = b"\xef\xbb\xbfdata: hello\n\n"
+    expected_data = [ServerSentEvent("message", "hello", None, None)]
+    assert await events_in(data_stream) == expected_data
+    assert await events_in(*(bytes([b]) for b in data_stream)) == expected_data
+
+    endpoint_stream = b"\xef\xbb\xbfevent: endpoint\ndata: /messages\n\n"
+    expected_endpoint = [ServerSentEvent("endpoint", "/messages", None, None)]
+    assert await events_in(endpoint_stream) == expected_endpoint
+    assert await events_in(*(bytes([b]) for b in endpoint_stream)) == expected_endpoint
+
+
+@pytest.mark.asyncio
+async def test_only_one_leading_bom_is_stripped_and_later_boms_stay_in_data():
+    double_bom = b"\xef\xbb\xbf\xef\xbb\xbfdata: ignored\n\ndata: \xef\xbb\xbfkept\n\n"
+    assert await events_in(double_bom) == [
+        ServerSentEvent("message", "\ufeffkept", None, None)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_retry_ignores_non_ascii_decimal_digits():
+    stream = b"retry: \xd9\xa1\xd9\xa2\xd9\xa3\ndata: ok\n\nretry: 250\ndata: ok2\n\n"
+    assert await events_in(stream) == [
+        ServerSentEvent("message", "ok", None, None),
+        ServerSentEvent("message", "ok2", None, 250),
+    ]
+
+
 def redirecting(location: str, seen: list[httpx.Request]) -> httpx.AsyncClient:
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
