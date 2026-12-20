@@ -48,11 +48,13 @@ from crewai.tools.agent_state import (
     _DATA_TAG,
     _ApprovalRun,
     _approval_run,
+    _attached_data,
     _calls_before_the_pause,
     _data_message,
     _state_reader,
 )
 from crewai.tools.base_tool import BaseTool, Tool, _never_cache_function
+from crewai.utilities.message_utils import message_content_text
 from crewai.utilities.types import LLMMessage
 
 
@@ -475,6 +477,14 @@ def agent_flow(
                 data.append(extra)
             if data:
                 messages = _with_data_message(messages, "\n\n".join(data))
+                # Flow methods run in their own context, so this ends with the turn.
+                _attached_data.set(
+                    next(
+                        message_content_text(message)
+                        for message in messages
+                        if not any(message is earlier for earlier in history)
+                    )
+                )
             requested: list[dict[str, Any]] = []
             run = None
             if approvals:

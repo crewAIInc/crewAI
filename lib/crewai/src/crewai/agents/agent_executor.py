@@ -81,7 +81,7 @@ from crewai.hooks.types import (
     BeforeLLMCallHookCallable,
     BeforeLLMCallHookType,
 )
-from crewai.tools.agent_state import _DATA_TAG
+from crewai.tools.agent_state import _attached_data
 from crewai.tools.agent_tools.deferred_tool_result_reader import (
     DeferredToolResultReader,
 )
@@ -224,16 +224,25 @@ _APPLICATION_DATA_CHARS = 24_000
 
 
 def _is_data_message(message: LLMMessage) -> bool:
-    return message.get("role") == "user" and message_content_text(
-        message
-    ).lstrip().startswith(f"<{_DATA_TAG}>")
+    """Whether this is the data message the conversation attached to this turn.
+
+    Matched to what the conversation set, never by how the text starts: a
+    user's message that looks like a data block stays a user's message.
+    """
+    attached = _attached_data.get()
+    return (
+        attached is not None
+        and message.get("role") == "user"
+        and message_content_text(message) == attached
+    )
 
 
 def _application_data_block(history: list[LLMMessage]) -> str:
     """What the application attached to the request, for the planner and the steps.
 
     A conversational agent's turn carries a data message just before the
-    request: the conversation's state and the app's context. Planning on, the
+    request: the conversation's state and the app's context, built by the
+    conversation, which says which message it is. Planning on, the
     planner saw it only as an earlier turn cut to 2,000 characters, and the
     steps not at all, so a plan could not use what the state kept and did the
     work again. The message is already a fenced data block with ``<`` escaped;

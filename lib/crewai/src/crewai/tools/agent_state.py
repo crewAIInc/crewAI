@@ -44,6 +44,12 @@ class _ApprovalRun:
 _approval_run: ContextVar[_ApprovalRun | None] = ContextVar(
     "crewai_approval_run", default=None
 )
+# The data message a conversation turn attached to its request: the state and
+# the app's context. Set by the conversation, so a planning run can tell the
+# message the framework added from user text that only looks like it.
+_attached_data: ContextVar[str | None] = ContextVar(
+    "crewai_attached_data", default=None
+)
 # Under the 20,000 characters of a review that AMP's chat shows.
 _MAX_REVIEWED_CALL_CHARS = 16_000
 _DATA_TAG = "application_data"
