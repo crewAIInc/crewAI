@@ -23,11 +23,14 @@ class StepExecutionContext:
         task_goal: The expected output / goal of the overall task.
         dependency_results: Mapping of step_number → final result string
             for all completed dependencies of the current step.
+        since_request: What followed the request before this run planned it,
+            such as the answer to a tool call that waited for approval.
     """
 
     task_description: str
     task_goal: str
     dependency_results: dict[int, str] = field(default_factory=dict)
+    since_request: str = ""
 
     def get_dependency_result(self, step_number: int) -> str | None:
         """Get the final result of a dependency step.

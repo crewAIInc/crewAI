@@ -180,6 +180,71 @@ def _calls_before_the_pause(
     ]
 
 
+def _tell_step_calls_before_the_pause(agent: object, step: list[LLMMessage]) -> None:
+    """Keep a plan step's tool calls and results for the run that resumes the turn.
+
+    The step ended at a call waiting for approval, and a step's messages end
+    with the step. The resumed run plans what is left of the turn: without the
+    calls this step made first, it makes them again. One message a call, so a
+    long result can't crowd out the others where they are shortened.
+    """
+    run = _approval_run_of(agent)
+    if run is None or not run.requested:
+        return
+    made: dict[str, Any] = {}
+    action = ""
+    for message in step:
+        content = message.get("content")
+        called = ""
+        if message.get("tool_calls"):
+            made = {call["id"]: call["function"] for call in message["tool_calls"]}
+        elif message["role"] == "tool" and (
+            call := made.get(message.get("tool_call_id", ""))
+        ):
+            called = (
+                f"You called {call['name']} with {call['arguments']}\n"
+                f"Its result:\n{content}"
+            )
+        # A model without native tool calling writes the call as text, and the
+        # step answers it with the result.
+        elif (
+            message["role"] == "user"
+            and action
+            and isinstance(content, str)
+            and content.startswith("Observation:")
+        ):
+            called = f"{action}\n{content}"
+        action = (
+            content
+            if message["role"] == "assistant" and isinstance(content, str)
+            else ""
+        )
+        if called:
+            run.told.append(
+                _data_message(
+                    "A tool call you made in this turn, before asking for approval.",
+                    called,
+                )
+            )
+
+
+def _steps_before_the_pause(todos: list[Any]) -> list[LLMMessage]:
+    """The plan steps a paused run finished, and their results, as data.
+
+    A planning run keeps a step's tool calls to that step, so its messages hold
+    none of them. Without the finished steps, the run that resumes the turn
+    plans all of it again.
+    """
+    return [
+        _data_message(
+            "A step of your plan for this turn, done before asking for approval.",
+            f"Step {todo.step_number}: {todo.description}\nIts result:\n{todo.result}",
+        )
+        for todo in todos
+        if todo.status == "completed" and todo.result
+    ]
+
+
 def _answered_call_messages(
     executor: AgentExecutor, call: dict[str, Any], approved: bool, answer: str
 ) -> list[LLMMessage]:

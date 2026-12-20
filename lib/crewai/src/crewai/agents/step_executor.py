@@ -29,6 +29,7 @@ from crewai.events.types.tool_usage_events import (
     ToolUsageStartedEvent,
 )
 from crewai.hooks.dispatch import HookAborted
+from crewai.tools.agent_state import _tell_step_calls_before_the_pause
 from crewai.tools.tool_failure import ToolExecutionFailedError
 from crewai.utilities.agent_utils import (
     build_text_tool_calling_fallback_message,
@@ -64,6 +65,10 @@ if TYPE_CHECKING:
     from crewai.tools.base_tool import BaseTool
     from crewai.tools.structured_tool import CrewStructuredTool
     from crewai.tools.tool_types import ToolResult
+
+
+class _StepAnswer(str):
+    """The result of a tool marked result_as_answer, which ends its step."""
 
 
 class StepExecutor:
@@ -304,6 +309,11 @@ class StepExecutor:
                     )
                 )
 
+        if context.since_request:
+            # Its own fenced block, after the task: the answer to a call that
+            # waited for approval is past the length the task context keeps.
+            parts.append(context.since_request.strip() + "\n\n---\n")
+
         parts.append(
             I18N_DEFAULT.retrieve("planning", "step_executor_user_prompt").format(
                 step_description=todo.description,
@@ -386,6 +396,11 @@ class StepExecutor:
                 tool_calls_made.append(formatted.tool)
                 executed = self._execute_text_tool_with_events(formatted, todo)
                 tool_result = str(executed.result)
+                if executed.result_as_answer:
+                    # The tool's result is the step's, as it is the run's
+                    # outside a plan: nothing follows it.
+                    _tell_step_calls_before_the_pause(self.agent, messages)
+                    return tool_result
                 note = check_repeated_tool_call(
                     tool_call_counts,
                     tool_name=formatted.tool,
@@ -623,6 +638,12 @@ class StepExecutor:
                 result = self._execute_native_tool_calls(
                     answer, messages, todo, tool_calls_made, tool_call_counts
                 )
+                if isinstance(result, _StepAnswer):
+                    # The tool's result is the step's, as it is the run's
+                    # outside a plan. Asking the model again would also send it
+                    # a tool call with no result, which providers refuse.
+                    _tell_step_calls_before_the_pause(self.agent, messages)
+                    return str(result)
                 accumulated_results.append(result)
                 if repeated_tool_call_limit_reached(tool_call_counts):
                     break
@@ -648,7 +669,8 @@ class StepExecutor:
         """Execute a batch of native tool calls and return their results.
 
         Returns the result of the first tool marked result_as_answer if any,
-        otherwise returns all tool results concatenated.
+        as a ``_StepAnswer``: it ends the step. Otherwise returns all tool
+        results concatenated.
         """
         assistant_message, _reports = build_tool_calls_assistant_message(tool_calls)
         if assistant_message:
@@ -686,7 +708,7 @@ class StepExecutor:
             )
 
             if call_result.result_as_answer:
-                return str(call_result.result)
+                return _StepAnswer(call_result.result)
 
             if call_result.tool_message:
                 raw_content = call_result.tool_message.get("content", "")
