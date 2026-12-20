@@ -1325,6 +1325,38 @@ def test_the_resumed_planning_run_is_told_the_calls_its_paused_step_made(
     assert tool.runs == []
 
 
+class LongLookUp(LookUp):
+    def _run(self, account: str) -> str:
+        self.runs.append(account)
+        return f"{account} is a customer. " + "History. " * 20_000 + "Renews in May."
+
+
+def test_what_is_kept_of_a_paused_plan_for_the_resumed_run_is_short(db, monkeypatch):
+    planned(monkeypatch, "Look up the account and log the meeting")
+    tool, look_up = LogMeeting(), LongLookUp()
+    llm = ScriptedThenDone(
+        calls(("crm_look_up", {"account": "Acme"})),
+        calls(("crm_log_meeting", ACME)),
+    )
+    agent = make_agent(
+        llm,
+        [tool, look_up],
+        tools_requiring_approval=["crm_log_meeting"],
+        planning_config=PlanningConfig(reasoning_effort="low"),
+    )
+    flow = approval_flow(agent, db)
+
+    flow.handle_turn("Log my meeting with Acme", session_id="s1")
+
+    # The flow's state holds it until the turn ends: enough of each call to
+    # not make it again, its start and its end, and not the whole result.
+    kept = [m["content"] for m in flow.state.answered_tool_calls]
+    looked_up = next(k for k in kept if "You called crm_look_up" in k)
+    assert "Acme is a customer. History." in looked_up
+    assert looked_up.endswith("Renews in May.\n</application_data>")
+    assert all(len(k) < 2_100 for k in kept)
+
+
 def test_a_run_that_does_not_plan_is_told_no_steps(db):
     tool, llm, agent = paused_on_a_logged_meeting("Logged your Acme meeting.")
     flow = approval_flow(agent, db)

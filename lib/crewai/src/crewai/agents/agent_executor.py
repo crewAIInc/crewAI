@@ -81,7 +81,7 @@ from crewai.hooks.types import (
     BeforeLLMCallHookCallable,
     BeforeLLMCallHookType,
 )
-from crewai.tools.agent_state import _approval_run_of
+from crewai.tools.agent_state import _approval_run_of, _both_ends
 from crewai.tools.agent_tools.deferred_tool_result_reader import (
     DeferredToolResultReader,
 )
@@ -229,13 +229,7 @@ def _since_request_block(trailing: list[LLMMessage]) -> str:
         role = message.get("role")
         text = message_content_text(message).strip()
         if role in ("user", "assistant") and text:
-            if len(text) > _PLANNING_HISTORY_MESSAGE_CHARS:
-                tail = _PLANNING_HISTORY_MESSAGE_CHARS // 4
-                text = (
-                    text[: _PLANNING_HISTORY_MESSAGE_CHARS - tail]
-                    + " [...] "
-                    + text[-tail:]
-                )
+            text = _both_ends(text, _PLANNING_HISTORY_MESSAGE_CHARS)
             quoted = "\n".join(
                 f"> {line}" for line in text.replace("<", "&lt;").splitlines()
             )
