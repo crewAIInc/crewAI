@@ -118,7 +118,9 @@ class TestInternalCrewEvaluator:
                 mock.call().add_row("Task 1", "10.0", "9.0", "9.5", "- Agent 1"),
                 mock.call().add_row("", "", "", "", ""),  # Blank row between tasks
                 mock.call().add_row("Task 2", "9.0", "8.0", "8.5", "- Agent 2"),
-                mock.call().add_row("Crew", "9.00", "8.00", "8.5", ""),
+                # Average of the two task averages shown above. The third score in
+                # each run has no task and is no longer counted.
+                mock.call().add_row("Crew", "9.00", "8.00", "9.0", ""),
                 mock.call().add_row("Execution Time (s)", "135", "155", "145", ""),
             ]
         )
@@ -187,6 +189,8 @@ class TestInternalCrewEvaluator:
             description="Task 1", agent=str(crew_planner.crew.agents[0])
         )
         task = crew_planner.crew.tasks[0]
+        # Task.execute_sync sets task.output before it invokes the callback.
+        task.output = task_output
         task.end_time = datetime.now(timezone.utc)
         task.start_time = task.end_time - timedelta(seconds=5)
 
@@ -236,9 +240,9 @@ class TestCrewEvaluatorSkippedConditionalTasks:
         table.assert_has_calls(
             [
                 mock.call().add_row("Task 1", "9.0", "9.0", "9.0", "- Agent 1"),
-                mock.call().add_row("", "", "", "", "", ""),
+                mock.call().add_row("", "", "", "", ""),
                 mock.call().add_row("Task 2", "-", "7.0", "7.0", "- Agent 2"),
-                mock.call().add_row("", "", "", "", "", ""),
+                mock.call().add_row("", "", "", "", ""),
                 mock.call().add_row("Task 3", "8.0", "8.0", "8.0", "- Agent 3"),
                 mock.call().add_row("Crew", "8.50", "8.00", "8.0", ""),
                 mock.call().add_row("Execution Time (s)", "2", "3", "2", ""),
@@ -260,9 +264,9 @@ class TestCrewEvaluatorSkippedConditionalTasks:
         table.assert_has_calls(
             [
                 mock.call().add_row("Task 1", "9.0", "9.0", "9.0", "- Agent 1"),
-                mock.call().add_row("", "", "", "", "", ""),
+                mock.call().add_row("", "", "", "", ""),
                 mock.call().add_row("Task 2", "7.0", "7.0", "7.0", "- Agent 2"),
-                mock.call().add_row("", "", "", "", "", ""),
+                mock.call().add_row("", "", "", "", ""),
                 mock.call().add_row("Task 3", "-", "10.0", "10.0", "- Agent 3"),
                 mock.call().add_row("Crew", "8.00", "8.67", "8.7", ""),
                 mock.call().add_row("Execution Time (s)", "2", "3", "2", ""),
@@ -282,9 +286,9 @@ class TestCrewEvaluatorSkippedConditionalTasks:
         table.assert_has_calls(
             [
                 mock.call().add_row("Task 1", "-", "-", "-", "- Agent 1"),
-                mock.call().add_row("", "", "", "", "", ""),
+                mock.call().add_row("", "", "", "", ""),
                 mock.call().add_row("Task 2", "-", "-", "-", "- Agent 2"),
-                mock.call().add_row("", "", "", "", "", ""),
+                mock.call().add_row("", "", "", "", ""),
                 mock.call().add_row("Task 3", "-", "-", "-", "- Agent 3"),
                 mock.call().add_row("Crew", "-", "-", "-", ""),
                 mock.call().add_row("Execution Time (s)", "0", "0", "0", ""),
@@ -369,9 +373,9 @@ class TestCrewEvaluatorSkippedConditionalTasks:
         table.assert_has_calls(
             [
                 mock.call().add_row("Task 1", "9.0", "9.0", "9.0", "- Agent 1"),
-                mock.call().add_row("", "", "", "", "", ""),
+                mock.call().add_row("", "", "", "", ""),
                 mock.call().add_row("Task 2", "-", "7.0", "7.0", "- Agent 1"),
-                mock.call().add_row("", "", "", "", "", ""),
+                mock.call().add_row("", "", "", "", ""),
                 mock.call().add_row("Task 3", "8.0", "8.0", "8.0", "- Agent 1"),
                 mock.call().add_row("Crew", "8.50", "8.00", "8.0", ""),
                 mock.call().add_row("Execution Time (s)", "0", "0", "0", ""),
@@ -395,9 +399,9 @@ class TestCrewEvaluatorSkippedConditionalTasks:
         table.assert_has_calls(
             [
                 mock.call().add_row("Task 1", "9.0", "9.0", "9.0", "- Agent 1"),
-                mock.call().add_row("", "", "", "", "", ""),
+                mock.call().add_row("", "", "", "", ""),
                 mock.call().add_row("Task 2", "-", "-", "-", ""),
-                mock.call().add_row("", "", "", "", "", ""),
+                mock.call().add_row("", "", "", "", ""),
                 mock.call().add_row("Task 3", "8.0", "8.0", "8.0", "- Agent 1"),
                 mock.call().add_row("Crew", "8.50", "8.50", "8.5", ""),
                 mock.call().add_row("Execution Time (s)", "0", "0", "0", ""),
