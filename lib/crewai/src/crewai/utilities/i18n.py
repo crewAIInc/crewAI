@@ -65,12 +65,13 @@ class I18N(BaseModel):
             and all(
                 isinstance(value, str)
                 or (
-                    isinstance(value, dict)
+                    kind == "tools"
+                    and isinstance(value, dict)
                     and all(isinstance(item, str) for item in value.values())
                 )
                 for value in section.values()
             )
-            for section in prompts.values()
+            for kind, section in prompts.items()
         )
         if not valid:
             raise Exception(

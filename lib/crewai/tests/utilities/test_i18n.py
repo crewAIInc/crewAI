@@ -50,6 +50,8 @@ def test_prompt_file():
         '{"slices": ["role_playing"]}',
         '{"slices": {"role_playing": 123}}',
         '{"tools": {"add_image": {"name": 1}}}',
+        '{"slices": {"role_playing": {"name": "x"}}}',
+        '{"errors": {"missing": {"name": "x"}}}',
         '"slices"',
     ],
 )
