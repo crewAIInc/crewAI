@@ -16,7 +16,6 @@ dependencies = [
     # Telemetry and Monitoring
     "opentelemetry-api>=1.45.2,<2",
     "opentelemetry-sdk>=1.45.2,<2",
-    "opentelemetry-exporter-otlp-proto-http>=1.45.2,<2",
     # Data Handling
     "qdrant-client~=1.14.3",
     # Authentication and Security
