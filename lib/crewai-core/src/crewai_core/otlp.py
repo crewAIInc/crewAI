@@ -26,6 +26,7 @@ from opentelemetry.trace import SpanContext
 logger = logging.getLogger(__name__)
 
 RETRYABLE_STATUS_CODES: Final[frozenset[int]] = frozenset({429, 502, 503, 504})
+MAX_ATTEMPTS: Final[int] = 6
 _INT64_RANGE: Final[range] = range(-(2**63), 2**63)
 # SpanFlags bits: whether the context says if it is remote, and that it is.
 _HAS_IS_REMOTE: Final[int] = 0x100
@@ -222,8 +223,9 @@ def encode_spans(spans: Sequence[ReadableSpan]) -> bytes:
 class OTLPSpanExporter(SpanExporter):
     """Post spans to an OTLP/HTTP collector as protobuf.
 
-    A failed request is retried while the timeout lasts when the collector is
-    unreachable or answers 429, 502, 503 or 504; ``shutdown`` ends the wait.
+    A request is tried up to six times when the collector cannot be reached
+    or answers 429, 502, 503 or 504, while the timeout lasts; ``shutdown``
+    ends the wait.
     """
 
     def __init__(
@@ -237,7 +239,10 @@ class OTLPSpanExporter(SpanExporter):
         Args:
             endpoint: Full URL of the collector's traces endpoint.
             headers: Headers sent with every request, e.g. authorization.
-            timeout: Seconds one export may take, retries included.
+            timeout: Seconds an export may spend retrying. No retry starts after
+                it, and each request's connect, send and read waits are capped at
+                what is left; a collector that keeps trickling bytes can still
+                hold one request past it.
         """
         self._endpoint = endpoint
         self._timeout = timeout
@@ -263,7 +268,7 @@ class OTLPSpanExporter(SpanExporter):
         while True:
             try:
                 response = self._post(body, deadline - time.monotonic())
-            except httpx.HTTPError as error:
+            except httpx.TransportError as error:
                 reason, backoff = type(error).__name__, None
             else:
                 if response.is_success:
@@ -275,7 +280,11 @@ class OTLPSpanExporter(SpanExporter):
             if backoff is None:
                 backoff = 2**attempt * random.uniform(0.8, 1.2)  # noqa: S311 - jitter, not security
             attempt += 1
-            if backoff > deadline - time.monotonic() or self._stopped.wait(backoff):
+            if (
+                attempt == MAX_ATTEMPTS
+                or backoff > deadline - time.monotonic()
+                or self._stopped.wait(backoff)
+            ):
                 self._failed(len(spans), reason)
                 return SpanExportResult.FAILURE
 

@@ -97,6 +97,9 @@ class SafeOTLPSpanExporter(OTLPSpanExporter):
     is harmless, so failures go to the debug log only.
     """
 
+    def __init__(self, endpoint: str, timeout: int) -> None:
+        super().__init__(endpoint=endpoint, timeout=timeout)
+
     def export(self, spans: Any) -> SpanExportResult:
         try:
             return super().export(spans)

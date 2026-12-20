@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 import logging
 import os
+import time
 from unittest.mock import patch
 
 from crewai_core.otlp import OTLPSpanExporter
@@ -53,6 +54,14 @@ def test_unreachable_collector_logs_nothing(caplog: pytest.LogCaptureFixture) ->
     assert result is SpanExportResult.FAILURE
     assert _console_records(caplog) == []
     assert "Telemetry export of 1 spans failed: ConnectError" in caplog.messages
+
+
+def test_the_exporter_still_takes_endpoint_and_timeout_by_position() -> None:
+    started = time.monotonic()
+    result = SafeOTLPSpanExporter(UNREACHABLE, 1).export([_finished_span()])
+
+    assert result is SpanExportResult.FAILURE
+    assert time.monotonic() - started < 3  # the 1s timeout, not a default
 
 
 def test_other_exporters_say_why_they_failed(caplog: pytest.LogCaptureFixture) -> None:

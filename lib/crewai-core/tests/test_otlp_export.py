@@ -8,8 +8,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import logging
 import threading
 import time
+from unittest.mock import patch
 
 from crewai_core.otlp import OTLPSpanExporter, encode_spans
+import httpx
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
 )
@@ -150,6 +152,45 @@ def test_a_refused_batch_fails_at_once_and_says_why(
     assert caplog.messages == [f"Could not export 1 spans to 127.0.0.1: HTTP {status}"]
 
 
+def test_a_collector_that_stays_busy_is_tried_six_times_at_most(
+    collector: Collector,
+) -> None:
+    collector.replies.extend([(503, {"retry-after": "0"})] * 50)
+
+    result = exporter_for(collector, timeout=30).export([probe()])
+
+    assert result is SpanExportResult.FAILURE
+    assert len(collector.requests) == 6
+
+
+def test_a_dropped_connection_is_tried_again(collector: Collector) -> None:
+    exporter = exporter_for(collector)
+    with patch(
+        "httpx.Client.post",
+        side_effect=[
+            httpx.RemoteProtocolError(
+                "Server disconnected without sending a response."
+            ),
+            httpx.Response(200),
+        ],
+    ) as post:
+        assert exporter.export([probe()]) is SpanExportResult.SUCCESS
+    assert post.call_count == 2
+
+
+def test_an_answer_that_cannot_be_read_is_not_sent_again(collector: Collector) -> None:
+    """The collector may already hold the batch: sending it again would duplicate it."""
+    exporter = exporter_for(collector)
+    with (
+        patch(
+            "httpx.Client.post", side_effect=httpx.DecodingError("bad gzip body")
+        ) as post,
+        pytest.raises(httpx.DecodingError, match="bad gzip body"),
+    ):
+        exporter.export([probe()])
+    assert post.call_count == 1
+
+
 def test_retrying_stops_when_the_wait_would_outlast_the_timeout(
     collector: Collector,
 ) -> None:
@@ -204,6 +245,7 @@ def test_shutdown_ends_a_retry_wait_and_later_batches_are_refused(
     started = time.monotonic()
     worker.start()
     while not collector.requests:
+        assert time.monotonic() - started < 5, "the export never reached the collector"
         time.sleep(0.01)
     exporter.shutdown()
     worker.join(5)
