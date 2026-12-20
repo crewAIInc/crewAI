@@ -945,6 +945,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                 agent=self.agent,
                 task=self.task,
                 kickoff_input=getattr(self, "_kickoff_input", ""),
+                application_data=self._application_data,
             )
         return self._planner_observer
 

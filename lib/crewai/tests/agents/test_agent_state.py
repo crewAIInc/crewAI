@@ -937,13 +937,13 @@ def planned(monkeypatch, *steps):
     return given
 
 
-def planning_flow(llm, budget=None, **lists):
+def planning_flow(llm, budget=None, effort="low", **lists):
     from crewai.agent.planning_config import PlanningConfig
 
     extra = {"state_char_budget": budget} if budget else {}
     return agent_flow(
         lambda: make_agent(
-            llm, state=DeskState, planning_config=PlanningConfig(reasoning_effort="low"), **lists, **extra
+            llm, state=DeskState, planning_config=PlanningConfig(reasoning_effort=effort), **lists, **extra
         ),
         state=DeskState,
         external_editable_state=lists.get("external_editable_state", ()),
@@ -1146,3 +1146,22 @@ def test_the_listing_says_when_the_state_is_over_its_budget(db):
 
     assert "over its budget" not in data_message(llm, call=0)
     assert "over its budget of 100. Remove what is finished, or summarize it." in data_message(llm, call=1)
+
+
+@pytest.mark.parametrize("effort", ["medium", "high"])
+def test_the_step_reviewer_judges_a_step_with_the_state_too(db, monkeypatch, effort):
+    planned(monkeypatch, "Note the todo", "Say what is on the list")
+    llm = ThenDone(patch(("add", "/todos/-", '{"text": "buy milk"}')), "Noted.")
+    flow = planning_flow(llm, effort=effort, **LISTS)(persistence=db)
+
+    flow.handle_turn("Add buy milk, then tell me my list", session_id="s1", state=ALICE)
+
+    reviews = [
+        next(m["content"] for m in call if m["role"] == "user")
+        for call in llm.received
+        if any("## Just completed step" in str(m.get("content")) for m in call)
+    ]
+    assert reviews
+    assert all("<application_data>" in review for review in reviews)
+    # Built when the step is reviewed: the review of the step that kept the todo sees it.
+    assert '> /todos/0: {"text": "buy milk", "done": false}' in reviews[0]
