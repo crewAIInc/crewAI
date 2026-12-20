@@ -138,15 +138,20 @@ class SkillCacheManager:
                 meta_file = skill_dir / _META_FILENAME
                 if meta_file.exists():
                     try:
-                        results.append(
-                            json.loads(meta_file.read_text(encoding="utf-8"))
-                        )
-                    except (json.JSONDecodeError, UnicodeDecodeError, KeyError):
+                        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+                    except (OSError, json.JSONDecodeError, UnicodeDecodeError):
                         _logger.debug(
                             "Skipping malformed cache entry: %s",
                             meta_file,
                             exc_info=True,
                         )
+                        continue
+                    if not isinstance(meta, dict):
+                        # Valid JSON but not a metadata object: the same
+                        # malformed entry _records_version treats as a miss.
+                        _logger.debug("Skipping malformed cache entry: %s", meta_file)
+                        continue
+                    results.append(meta)
         return results
 
     def invalidate(self, org: str, name: str) -> bool:
