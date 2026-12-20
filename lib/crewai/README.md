@@ -163,6 +163,11 @@ To get started with CrewAI, follow these simple steps. The full walkthrough live
 
 ### 1. Installation
 
+For the default memory backend (`Memory()`, `memory=True`, or a local storage
+path), run `uv add "crewai[lancedb]"` or `pip install "crewai[lancedb]"`.
+Without this extra, flows can run without memory and you can still supply
+a custom storage backend.
+
 CrewAI requires `Python >=3.10 and <3.14`. Check your version with:
 
 ```bash

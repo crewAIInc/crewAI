@@ -1668,7 +1668,6 @@ dependencies = [
     { name = "json-repair" },
     { name = "json5" },
     { name = "jsonref" },
-    { name = "lancedb" },
     { name = "mcp" },
     { name = "openai" },
     { name = "opentelemetry-api" },
@@ -1721,6 +1720,9 @@ file-processing = [
 ]
 google-genai = [
     { name = "google-genai" },
+]
+lancedb = [
+    { name = "lancedb" },
 ]
 litellm = [
     { name = "instructor" },
@@ -1795,7 +1797,7 @@ requires-dist = [
     { name = "json-repair", specifier = "~=0.60.1" },
     { name = "json5", specifier = "~=0.10.0" },
     { name = "jsonref", specifier = "~=1.1.0" },
-    { name = "lancedb", specifier = ">=0.33.0,<1.0.0" },
+    { name = "lancedb", marker = "extra == 'lancedb'", specifier = ">=0.33.0,<1.0.0" },
     { name = "litellm", marker = "extra == 'litellm'", specifier = ">=1.105.3,<1.105.4" },
     { name = "markdown-it-py", marker = "extra == 'pdf'", specifier = ">=3.0.0,<5" },
     { name = "mcp", specifier = ">=1.30.0,<2" },
@@ -1821,7 +1823,7 @@ requires-dist = [
     { name = "voyageai", marker = "extra == 'voyageai'", specifier = "~=0.3.5" },
     { name = "weasyprint", marker = "extra == 'pdf'", specifier = "~=70.0" },
 ]
-provides-extras = ["a2a", "anthropic", "aws", "azure-ai-inference", "bedrock", "chromadb", "docling", "embeddings", "file-processing", "google-genai", "litellm", "mem0", "openpyxl", "pandas", "pdf", "pdfplumber", "qdrant", "qdrant-edge", "spreadsheets", "tools", "voyageai", "watson"]
+provides-extras = ["a2a", "anthropic", "aws", "azure-ai-inference", "bedrock", "chromadb", "docling", "embeddings", "file-processing", "google-genai", "lancedb", "litellm", "mem0", "openpyxl", "pandas", "pdf", "pdfplumber", "qdrant", "qdrant-edge", "spreadsheets", "tools", "voyageai", "watson"]
 
 [[package]]
 name = "crewai-cli"

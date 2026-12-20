@@ -35,7 +35,6 @@ dependencies = [
     "aiosqlite~=0.21.0",
     "pyyaml~=6.0",
     "aiofiles~=24.1.0",
-    "lancedb>=0.33.0,<1.0.0",
 ]
 
 [project.urls]
@@ -60,6 +59,7 @@ pdfplumber = [
 openpyxl = [
     "openpyxl~=3.1.5",
 ]
+lancedb = ["lancedb>=0.33.0,<1.0.0"]
 mem0 = ["mem0ai>=2.0.0,<3"]
 docling = [
     # <2.118.1 has GHSA-q43m-vhcp-mhvm (enable_local_fetch is not enforced in

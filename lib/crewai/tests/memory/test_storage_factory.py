@@ -7,8 +7,11 @@ explicit ``storage=`` instance bypasses the factory entirely.
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 
+from crewai.flow.flow import Flow
 import crewai.memory.storage.factory as factory
 from crewai.memory.unified_memory import Memory
 
@@ -70,3 +73,35 @@ def test_explicit_storage_instance_bypasses_factory():
 
     assert mem._storage is explicit
     assert factory_called is False
+
+
+@pytest.fixture
+def without_lancedb(monkeypatch):
+    monkeypatch.delitem(sys.modules, "crewai.memory.storage.lancedb_storage", raising=False)
+    monkeypatch.setitem(sys.modules, "lancedb", None)
+
+
+@pytest.mark.parametrize("storage", ["lancedb", "custom/path"])
+def test_missing_lancedb_names_install_extra(without_lancedb, storage):
+    with pytest.raises(ImportError, match=r"crewai\[lancedb\]"):
+        Memory(storage=storage)
+
+
+def test_flow_and_custom_storage_without_lancedb(without_lancedb):
+    class ExampleFlow(Flow):
+        pass
+
+    assert ExampleFlow().memory is None
+    backend = object()
+    assert Memory(storage=backend)._storage is backend
+    factory.set_memory_storage_factory(lambda spec: backend)
+    assert ExampleFlow().memory._storage is backend
+
+
+def test_flow_propagates_unrelated_import_errors():
+    def broken_factory(spec):
+        raise ModuleNotFoundError("missing custom dependency")
+
+    factory.set_memory_storage_factory(broken_factory)
+    with pytest.raises(ModuleNotFoundError, match="missing custom dependency"):
+        Flow()
