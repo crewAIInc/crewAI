@@ -108,6 +108,8 @@ class SqliteProvider(BaseProvider):
 
     def prune(self, location: str, max_keep: int, *, branch: str = "main") -> int:
         """Remove oldest checkpoint rows beyond *max_keep* on a branch."""
+        if max_keep < 0:
+            raise ValueError(f"max_keep must be >= 0, got {max_keep}")
         with closing(sqlite3.connect(location)) as conn, conn:
             cursor = conn.execute(_PRUNE, (branch, branch, max_keep))
             removed: int = cursor.rowcount
