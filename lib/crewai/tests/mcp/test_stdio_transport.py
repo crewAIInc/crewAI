@@ -278,4 +278,5 @@ async def test_mcp_works_in_an_interpreter_without_the_mcp_sdk(server_script):
     )
 
     assert done.returncode == 0, done.stderr
-    assert 'RESULT {"ok": true}' in done.stdout.splitlines(), done.stdout + done.stderr
+    # Not a line of its own: crewai's console output shares this stream.
+    assert 'RESULT {"ok": true}' in done.stdout, done.stdout + done.stderr
