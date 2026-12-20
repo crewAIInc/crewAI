@@ -30,7 +30,6 @@ dependencies = [
     "json5~=0.10.0",
     "pydantic-settings>=2.14.2,<3",
     "httpx~=0.28.1",
-    "mcp>=1.30.0,<2",
     "pyyaml~=6.0",
     "lancedb>=0.33.0,<1.0.0",
 ]
