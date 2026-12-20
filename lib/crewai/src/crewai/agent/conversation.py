@@ -52,6 +52,7 @@ from crewai.tools.agent_state import (
     _attached_data,
     _calls_before_the_pause,
     _data_message,
+    _over_budget,
     _state_reader,
 )
 from crewai.tools.base_tool import BaseTool, Tool, _never_cache_function
@@ -215,6 +216,7 @@ class _AgentTurnState:
         self._model = model
         self._hidden = set(agent.agent_hidden_state)
         self._readonly = set(agent.agent_readonly_state)
+        self._budget = agent.state_char_budget
         self._mutable = [
             name
             for name in model.model_fields
@@ -237,7 +239,16 @@ class _AgentTurnState:
             return self._model.model_validate(self._fields(), by_name=True)
 
     def listing(self) -> str:
-        lines = ["## Conversation state"]
+        lines = self._lines()
+        size = len("\n".join(lines))
+        if size > self._budget:
+            # Told every turn it stays over, not only when a write takes it there.
+            lines.insert(0, _over_budget(size, self._budget))
+        return "\n".join(["## Conversation state", *lines])
+
+    def _lines(self) -> list[str]:
+        """The state the agent sees, one line per path."""
+        lines: list[str] = []
         for key, value in self._fields().items():
             if key in self._hidden:
                 continue
@@ -249,7 +260,7 @@ class _AgentTurnState:
                 ]
             else:
                 lines.append(f"/{key}: {json.dumps(value, ensure_ascii=False)}{mark}")
-        return "\n".join(lines)
+        return lines
 
     def tools(self) -> list[BaseTool]:
         if not self._mutable:
@@ -338,13 +349,16 @@ class _AgentTurnState:
             setattr(self._live, name, getattr(new, name))
         # Only the fields this call changed: a parallel call may change the others
         # after this result is written, and the agent trusts what it reads here.
-        return json.dumps(
-            {
-                "updated": True,
-                "state": new.model_dump(mode="json", include=changed, by_alias=False),
-            },
-            ensure_ascii=False,
-        )
+        result: dict[str, Any] = {
+            "updated": True,
+            "state": new.model_dump(mode="json", include=changed, by_alias=False),
+        }
+        # Told when it writes, so it can choose what to drop: the state is kept
+        # whole, never cut by the framework.
+        size = len("\n".join(self._lines()))
+        if size > self._budget:
+            result["warning"] = _over_budget(size, self._budget)
+        return json.dumps(result, ensure_ascii=False)
 
 
 def agent_flow(

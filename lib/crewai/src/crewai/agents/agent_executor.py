@@ -81,7 +81,12 @@ from crewai.hooks.types import (
     BeforeLLMCallHookCallable,
     BeforeLLMCallHookType,
 )
-from crewai.tools.agent_state import _DATA_TAG, _AttachedData, _attached_data
+from crewai.tools.agent_state import (
+    DEFAULT_STATE_CHAR_BUDGET,
+    _DATA_TAG,
+    _AttachedData,
+    _attached_data,
+)
 from crewai.tools.agent_tools.deferred_tool_result_reader import (
     DeferredToolResultReader,
 )
@@ -215,17 +220,6 @@ def _earlier_turns_block(history: list[LLMMessage]) -> str:
     )
 
 
-# What the application attached to the request: a conversational agent's
-# state and the app's context. Planning off, the agent gets all of it in every
-# model call; planning on, the planner, each step and the synthesis get it
-# once each. A state can hold the work in progress the agent kept so as not to
-# do it again, so the cap is well above a turn's 2,000 characters: 24,000
-# characters is about 6,000 tokens, which at the default 20 steps and three
-# replans adds at most about 150,000 prompt tokens to a run, against the many
-# more the reads it saves cost. Most turns carry a few hundred characters.
-_APPLICATION_DATA_CHARS = 24_000
-
-
 def _split_attached_data(
     history: list[LLMMessage],
 ) -> tuple[list[LLMMessage], _AttachedData | None]:
@@ -247,7 +241,7 @@ def _split_attached_data(
     return history, None
 
 
-def _application_data_block(data: str) -> str:
+def _application_data_block(data: str, budget: int = DEFAULT_STATE_CHAR_BUDGET) -> str:
     """What the application attached to the request, for the planner and the steps.
 
     A conversational agent's turn carries a data message just before the
@@ -258,7 +252,14 @@ def _application_data_block(data: str) -> str:
     work again. Quoted like the earlier turns: inside the conversation's own
     fence each line starts with "> " and ``<`` is escaped, so nothing the app
     or the state holds can form a heading of the step's prompt (a page title
-    such as "## Current Step") or close the fence. A long one keeps both ends.
+    such as "## Current Step") or close the fence.
+
+    Planning off, the agent gets all of it in every model call; planning on,
+    the planner, each step and the synthesis get it once each, up to the
+    agent's ``state_char_budget`` (50,000 characters by default, about 12,500
+    tokens). Over it, the block keeps its start and its end and says how much
+    was left out; the state tools and the listing have already told the agent
+    to remove what is finished.
     """
     data = data.strip()
     if not data:
@@ -268,9 +269,14 @@ def _application_data_block(data: str) -> str:
     if lines[:1] == [opening] and lines[-1:] == [closing]:
         lines = lines[1:-1]
     body = "\n".join(lines).replace("<", "&lt;")
-    if len(body) > _APPLICATION_DATA_CHARS:
-        tail = _APPLICATION_DATA_CHARS // 4
-        body = body[: _APPLICATION_DATA_CHARS - tail] + "\n[...]\n" + body[-tail:]
+    if len(body) > budget:
+        tail = budget // 4
+        left_out = len(body) - budget
+        body = (
+            body[: budget - tail]
+            + f"\n[... {left_out:,} characters of this block left out: it is over "
+            f"its budget of {budget:,} ...]\n" + body[-tail:]
+        )
     quoted = "\n".join(f"> {line}" for line in body.splitlines())
     return f"\n\n{opening}\n{quoted}\n{closing}"
 
@@ -1102,7 +1108,10 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         """
         if self._kickoff_attached is None:
             return ""
-        return _application_data_block(self._kickoff_attached.current())
+        return _application_data_block(
+            self._kickoff_attached.current(),
+            getattr(self.agent, "state_char_budget", DEFAULT_STATE_CHAR_BUDGET),
+        )
 
     def _build_context_for_todo(self, todo: TodoItem) -> StepExecutionContext:
         """Build an isolated execution context for a single todo.

@@ -64,6 +64,18 @@ class _AttachedData:
 _attached_data: ContextVar[_AttachedData | None] = ContextVar(
     "crewai_attached_data", default=None
 )
+# How much of its state an agent is shown whole, by default (Agent.state_char_budget).
+DEFAULT_STATE_CHAR_BUDGET = 50_000
+
+
+def _over_budget(size: int, budget: int) -> str:
+    """What the agent is told when its state is larger than its budget."""
+    return (
+        f"The state is {size:,} characters, over its budget of {budget:,}. "
+        "Remove what is finished, or summarize it."
+    )
+
+
 # Under the 20,000 characters of a review that AMP's chat shows.
 _MAX_REVIEWED_CALL_CHARS = 16_000
 _DATA_TAG = "application_data"

@@ -82,6 +82,16 @@ def tool_results(llm):
     return [m["content"] for m in llm.received[-1] if m.get("role") == "tool"]
 
 
+def tool_results_of(llm):
+    """Every tool result the agent was given, in order, once each."""
+    seen = []
+    for call in llm.received:
+        for message in call:
+            if message.get("role") == "tool" and message not in seen:
+                seen.append(message)
+    return [message["content"] for message in seen]
+
+
 def system_prompt(llm, call=0):
     return next(m["content"] for m in llm.received[call] if m["role"] == "system")
 
@@ -927,12 +937,13 @@ def planned(monkeypatch, *steps):
     return given
 
 
-def planning_flow(llm, **lists):
+def planning_flow(llm, budget=None, **lists):
     from crewai.agent.planning_config import PlanningConfig
 
+    extra = {"state_char_budget": budget} if budget else {}
     return agent_flow(
         lambda: make_agent(
-            llm, state=DeskState, planning_config=PlanningConfig(reasoning_effort="low"), **lists
+            llm, state=DeskState, planning_config=PlanningConfig(reasoning_effort="low"), **lists, **extra
         ),
         state=DeskState,
         external_editable_state=lists.get("external_editable_state", ()),
@@ -978,11 +989,27 @@ def test_a_planning_agent_gets_a_long_state_with_both_ends(db, monkeypatch):
 
     flow.handle_turn("What is left?", session_id="s1", state={"todos": todos})
 
+    # Under the default budget of 50,000 characters: whole.
+    block = given[0][given[0].index("<application_data>") :]
+    assert all(f"/todos/{n}: " in block for n in range(200))
+    assert "left out" not in block and "over its budget" not in block
+
+
+def test_a_planning_agent_gets_a_state_over_its_budget_with_both_ends(db, monkeypatch):
+    given = planned(monkeypatch, "Read the todos")
+    llm = ThenDone()
+    flow = planning_flow(llm, budget=10_000, **LISTS)(persistence=db)
+    todos = [{"text": f"todo {n} " + "x" * 200} for n in range(200)]
+
+    flow.handle_turn("What is left?", session_id="s1", state={"todos": todos})
+
     block = given[0][given[0].index("<application_data>") :]
     assert "/todos/0: " in block and "/todos/199: " in block
     assert block.rstrip().endswith("</application_data>")
-    assert len(block) < 25_000
-    assert "[...]" in block
+    assert len(block) < 12_000
+    assert "characters of this block left out: it is over its budget of 10,000" in block
+    # The listing itself told the agent, before any cut.
+    assert "over its budget of 10,000. Remove what is finished, or summarize it." in block
 
 
 def test_a_planning_agent_without_state_or_data_plans_as_before(monkeypatch):
@@ -1084,3 +1111,38 @@ def test_a_later_step_sees_what_an_earlier_step_kept_in_the_state(db, monkeypatc
     assert "> /todos: []" in first and "> /todos/0" not in first
     assert later and '> /todos/0: {"text": "buy milk", "done": false}' in later[-1]
     assert saved(db).todos == [Todo(text="buy milk")]
+
+
+def test_the_state_budget_is_50_000_by_default_and_can_be_set():
+    agent = make_agent(ScriptedLLM(), state=DeskState)
+    assert agent.state_char_budget == 50_000
+    assert make_agent(ScriptedLLM(), state=DeskState, state_char_budget=8_000).state_char_budget == 8_000
+    assert agent.model_dump()["state_char_budget"] == 50_000
+    with pytest.raises(ValueError):
+        make_agent(ScriptedLLM(), state=DeskState, state_char_budget=0)
+
+
+def test_a_state_write_over_the_budget_says_so_and_keeps_the_state_whole(db):
+    small = {**LISTS, "state_char_budget": 120}
+    llm = ScriptedLLM(
+        patch(("add", "/todos/-", '{"text": "buy milk"}')),
+        patch(("add", "/todos/-", '{"text": "' + "call the bank about the card " * 4 + '"}')),
+        "Added.",
+    )
+    run_turn(llm, db, "Add two todos", lists=small)
+
+    first, second = (json.loads(result) for result in tool_results_of(llm))
+    assert "warning" not in first
+    assert second["warning"].startswith("The state is ")
+    assert "over its budget of 120. Remove what is finished, or summarize it." in second["warning"]
+    assert len(saved(db).todos) == 2
+
+
+def test_the_listing_says_when_the_state_is_over_its_budget(db):
+    small = {**LISTS, "state_char_budget": 100}
+    llm = ScriptedLLM("Ok.", "Ok.")
+    run_turn(llm, db, "Hi", state={"todos": [{"text": "short"}]}, lists=small)
+    run_turn(llm, db, "Hi", state={"todos": [{"text": "a much longer todo " * 4}]}, lists=small)
+
+    assert "over its budget" not in data_message(llm, call=0)
+    assert "over its budget of 100. Remove what is finished, or summarize it." in data_message(llm, call=1)
