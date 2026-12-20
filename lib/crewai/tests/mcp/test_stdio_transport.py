@@ -17,6 +17,10 @@ from crewai.mcp.transports.stdio import StdioTransport
 from crewai.mcp.types import JSONRPCMessage
 
 
+# No test here opens a connection, but on Windows the event loop itself is
+# built on a loopback socket pair.
+pytestmark = pytest.mark.block_network(allowed_hosts=[r"^127\.0\.0\.1$"])
+
 # A complete MCP server on the standard library alone. `environment` answers
 # with the variables the process was started with; `quit` exits without
 # answering; `echo` answers with its arguments.
