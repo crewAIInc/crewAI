@@ -163,6 +163,22 @@ def test_retrying_stops_when_the_wait_would_outlast_the_timeout(
     assert len(collector.requests) == 1
 
 
+@pytest.mark.parametrize(
+    "value", ["nan", "inf", "-inf", "Wed, 21 Oct 2015 07:28:00 GMT"]
+)
+def test_a_retry_after_that_is_not_a_number_of_seconds_keeps_the_timeout(
+    collector: Collector, value: str
+) -> None:
+    collector.replies.extend([(503, {"retry-after": value})] * 50)
+
+    started = time.monotonic()
+    result = exporter_for(collector, timeout=2).export([probe()])
+
+    assert result is SpanExportResult.FAILURE
+    assert time.monotonic() - started < 3
+    assert len(collector.requests) <= 3
+
+
 def test_an_unreachable_collector_fails_within_the_timeout(
     caplog: pytest.LogCaptureFixture,
 ) -> None:

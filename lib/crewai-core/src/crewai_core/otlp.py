@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 import logging
+import math
 import random
 import struct
 import threading
@@ -312,6 +313,8 @@ class OTLPSpanExporter(SpanExporter):
 
 def _retry_after(response: httpx.Response) -> float | None:
     try:
-        return max(float(response.headers["retry-after"]), 0.0)
+        seconds = float(response.headers["retry-after"])
     except (KeyError, ValueError):
         return None
+    # "nan" parses, and would make every deadline check false: retry forever.
+    return max(seconds, 0.0) if math.isfinite(seconds) else None
