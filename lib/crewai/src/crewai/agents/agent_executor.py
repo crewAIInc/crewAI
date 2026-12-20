@@ -192,12 +192,11 @@ def _earlier_turns_block(history: list[LLMMessage]) -> str:
     never get this block; they work from the request and the plan.
     """
     turns = []
+    # The application's data has its own block: see _application_data_block.
+    history, _ = _split_attached_data(history)
     for message in history[-_PLANNING_HISTORY_MESSAGES:]:
         role = message.get("role")
         text = message_content_text(message).strip()
-        if _is_data_message(message):
-            # The application's data has its own block: see _application_data_block.
-            continue
         if role in ("user", "assistant") and text:
             if len(text) > _PLANNING_HISTORY_MESSAGE_CHARS:
                 text = text[:_PLANNING_HISTORY_MESSAGE_CHARS] + " [...]"
@@ -217,24 +216,35 @@ def _earlier_turns_block(history: list[LLMMessage]) -> str:
 
 
 # What the application attached to the request: a conversational agent's
-# state and the app's context. Larger than a turn, since a state can hold the
-# work in progress the agent kept so as not to do it again, but capped: every
-# step of the plan is given it.
+# state and the app's context. Planning off, the agent gets all of it in every
+# model call; planning on, the planner, each step and the synthesis get it
+# once each. A state can hold the work in progress the agent kept so as not to
+# do it again, so the cap is well above a turn's 2,000 characters: 24,000
+# characters is about 6,000 tokens, which at the default 20 steps and three
+# replans adds at most about 150,000 prompt tokens to a run, against the many
+# more the reads it saves cost. Most turns carry a few hundred characters.
 _APPLICATION_DATA_CHARS = 24_000
 
 
-def _is_data_message(message: LLMMessage) -> bool:
-    """Whether this is the data message the conversation attached to this turn.
+def _split_attached_data(
+    history: list[LLMMessage],
+) -> tuple[list[LLMMessage], str]:
+    """The history without the data message the conversation attached, and its text.
 
-    Matched to what the conversation set, never by how the text starts: a
-    user's message that looks like a data block stays a user's message.
+    By position and provenance: the conversation puts its data message just
+    before the request, so it can only be the last message of the history,
+    and it must be the exact message the conversation says it attached. A
+    user's turn, even one with the same text, is never taken for it.
     """
     attached = _attached_data.get()
-    return (
+    if (
         attached is not None
-        and message.get("role") == "user"
-        and message_content_text(message) == attached
-    )
+        and history
+        and history[-1].get("role") == "user"
+        and message_content_text(history[-1]) == attached
+    ):
+        return history[:-1], attached
+    return history, ""
 
 
 def _application_data_block(history: list[LLMMessage]) -> str:
@@ -248,14 +258,7 @@ def _application_data_block(history: list[LLMMessage]) -> str:
     work again. The message is already a fenced data block with ``<`` escaped;
     a long one keeps both ends, and so its closing tag.
     """
-    data = next(
-        (
-            message_content_text(message).strip()
-            for message in reversed(history)
-            if _is_data_message(message)
-        ),
-        "",
-    )
+    data = _split_attached_data(history)[1].strip()
     if not data:
         return ""
     if len(data) > _APPLICATION_DATA_CHARS:
