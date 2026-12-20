@@ -3,7 +3,7 @@
 from functools import lru_cache
 import json
 import os
-from typing import Literal
+from typing import Literal, overload
 
 from pydantic import BaseModel, Field, PrivateAttr, model_validator
 from typing_extensions import Self
@@ -122,6 +122,23 @@ class I18N(BaseModel):
         """
         return self.retrieve("memory", key)
 
+    @overload
+    def retrieve(self, kind: Literal["tools"], key: str) -> str | dict[str, str]: ...
+
+    @overload
+    def retrieve(
+        self,
+        kind: Literal[
+            "slices",
+            "errors",
+            "reasoning",
+            "planning",
+            "hierarchical_manager_agent",
+            "memory",
+        ],
+        key: str,
+    ) -> str: ...
+
     def retrieve(
         self,
         kind: Literal[
@@ -134,7 +151,7 @@ class I18N(BaseModel):
             "memory",
         ],
         key: str,
-    ) -> str:
+    ) -> str | dict[str, str]:
         """Retrieve a prompt by kind and key.
 
         Args:
