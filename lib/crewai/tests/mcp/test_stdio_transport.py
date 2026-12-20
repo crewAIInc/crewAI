@@ -262,7 +262,7 @@ async def test_mcp_works_in_an_interpreter_without_the_mcp_sdk(server_script):
         async def main():
             transport = StdioTransport(command=sys.executable, args=[{server_script!r}])
             async with MCPClient(transport) as client:
-                print("RESULT", await client.call_tool("echo", {{"ok": True}}))
+                assert await client.call_tool("echo", {{"ok": True}}) == '{{"ok": true}}'
 
         asyncio.run(main())
         """
@@ -277,6 +277,5 @@ async def test_mcp_works_in_an_interpreter_without_the_mcp_sdk(server_script):
         check=False,
     )
 
-    assert done.returncode == 0, done.stderr
-    # Not a line of its own: crewai's console output shares this stream.
-    assert 'RESULT {"ok": true}' in done.stdout, done.stdout + done.stderr
+    # The exit status carries the verdict: crewai's console output shares stdout.
+    assert done.returncode == 0, done.stdout + done.stderr
