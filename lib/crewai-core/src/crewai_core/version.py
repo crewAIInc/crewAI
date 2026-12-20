@@ -53,7 +53,10 @@ def _is_cache_valid(cache_data: Mapping[str, Any]) -> bool:
 
     try:
         cache_time = datetime.fromisoformat(str(cache_data["timestamp"]))
-        return datetime.now() - cache_time < timedelta(hours=24)
+        age = datetime.now() - cache_time
+        # A future timestamp (clock skew, restored backup) has negative
+        # age and would otherwise stay "valid" until real time catches up.
+        return timedelta(0) <= age < timedelta(hours=24)
     except (ValueError, TypeError):
         return False
 
