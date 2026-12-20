@@ -41,3 +41,32 @@ def test_prompt_file():
     i18n.load_prompts()
     assert isinstance(i18n.retrieve("slices", "role_playing"), str)
     assert i18n.retrieve("slices", "role_playing") == "Lorem ipsum dolor sit amet"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        '["slices"]',
+        '{"slices": ["role_playing"]}',
+        '{"slices": {"role_playing": 123}}',
+        '{"tools": {"add_image": {"name": 1}}}',
+        '"slices"',
+    ],
+)
+def test_prompt_file_with_invalid_structure_rejected(payload, tmp_path):
+    """Structurally invalid prompt JSON fails at load, not later as a
+    misleading "prompt not found" or a non-string prompt."""
+    path = tmp_path / "prompts.json"
+    path.write_text(payload)
+    with pytest.raises(Exception, match="Invalid prompts file structure"):
+        I18N(prompt_file=str(path))
+
+
+def test_prompt_file_with_nested_tool_dict_accepted(tmp_path):
+    """The built-in file's tools section holds one dict-valued entry."""
+    path = tmp_path / "prompts.json"
+    path.write_text(
+        '{"tools": {"add_image": {"name": "Add", "description": "Add image"}}}'
+    )
+    i18n = I18N(prompt_file=str(path))
+    assert i18n.tools("add_image")["name"] == "Add"
