@@ -6,6 +6,7 @@ from datetime import date
 from enum import Enum
 import json
 import sqlite3
+from threading import Lock
 from typing import Any
 from uuid import UUID
 
@@ -1060,14 +1061,24 @@ def test_a_json_definition_sets_the_list(tmp_path):
 class ScriptedThenDone(ScriptedLLM):
     """Scripted while the script lasts, then plain text: a planned run makes more calls."""
 
+    def __init__(self, *responses: Any) -> None:
+        super().__init__(*responses)
+        # Steps that don't depend on each other run at the same time.
+        self._one_at_a_time = Lock()
+
     def call(self, messages: Any, tools: Any = None, **kwargs: Any) -> Any:
-        if not self.responses:
-            self.responses.append("Done.")
-        return super().call(messages, tools=tools, **kwargs)
+        with self._one_at_a_time:
+            if not self.responses:
+                self.responses.append("Done.")
+            return super().call(messages, tools=tools, **kwargs)
 
 
-def planned(monkeypatch, *steps: str) -> list[str]:
-    """Plans every run as these steps, and returns what the planner was given each time."""
+def planned(monkeypatch, *steps: str, chained: bool = True) -> list[str]:
+    """Plans every run as these steps, and returns what the planner was given each time.
+
+    Each step depends on the one before it unless ``chained`` is False: then
+    they are ready together and run at the same time.
+    """
     given: list[str] = []
 
     def plan(self: AgentReasoning) -> AgentReasoningOutput:
@@ -1080,7 +1091,7 @@ def planned(monkeypatch, *steps: str) -> list[str]:
                     PlanStep(
                         step_number=number,
                         description=step,
-                        depends_on=[number - 1] if number > 1 else [],
+                        depends_on=[number - 1] if chained and number > 1 else [],
                     )
                     for number, step in enumerate(steps, start=1)
                 ],
@@ -1195,6 +1206,26 @@ def test_a_step_waiting_for_approval_is_not_judged_by_a_model(db, monkeypatch, e
     # At these efforts a model observes each step's result: this one has none yet.
     assert isinstance(pending, HumanFeedbackPending)
     assert len(llm.received) == 1
+    assert tool.runs == []
+
+
+@pytest.mark.parametrize("effort", ["low", "medium", "high"])
+def test_steps_run_together_stop_at_a_call_waiting_for_approval_too(db, monkeypatch, effort):
+    given = planned(monkeypatch, "Log the meeting", "Note the renewal", chained=False)
+    tool = LogMeeting()
+    # Whichever step asks first makes the call; the other answers in text.
+    llm = ScriptedThenDone(calls(("crm_log_meeting", ACME)))
+    flow = approval_flow(planning_agent(llm, tool, effort), db)
+
+    pending = flow.handle_turn("Log my meeting with Acme", session_id="s1")
+
+    # One model call a step: no model judges the batch, plans again or writes
+    # an answer while the call waits.
+    assert isinstance(pending, HumanFeedbackPending)
+    assert len(llm.received) == 2
+    assert len(given) == 1
+    _, saved = db.load_pending_feedback("s1")
+    assert saved.to_dict()["method_output"] == REVIEWED
     assert tool.runs == []
 
 

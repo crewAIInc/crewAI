@@ -1783,8 +1783,18 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
         # Observe each completed step sequentially (observation updates shared state)
         effort = self._get_reasoning_effort()
+        # A step of this batch ended at a call waiting for a person's approval:
+        # there is no result to judge yet, and the plan stops here.
+        waiting = self._waiting_for_approval()
 
         for todo, step_result in step_results:
+            if waiting:
+                if step_result.success:
+                    self._mark_todo_completed(todo.step_number, result=todo.result)
+                else:
+                    self._mark_todo_failed(todo.step_number, result=todo.result)
+                continue
+
             all_completed = self.state.todos.get_completed_todos()
             remaining = self.state.todos.get_pending_todos()
 
@@ -1840,6 +1850,10 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
         Also checks if replanning is needed based on execution results.
         """
+        if self._waiting_for_approval():
+            # The rest of the plan, a new plan included, waits for the answer.
+            return "all_todos_complete"
+
         # Check if replanning is needed before continuing
         should_replan, reason = self._should_replan()
         if should_replan:
