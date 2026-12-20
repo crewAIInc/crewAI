@@ -171,6 +171,7 @@ from crewai_tools.tools.serpapi_tool.serpapi_google_shopping_tool import (
     SerpApiGoogleShoppingTool,
 )
 from crewai_tools.tools.serper_dev_tool.serper_dev_tool import SerperDevTool
+from crewai_tools.tools.serpent_search_tool import SerpentSearchTool
 from crewai_tools.tools.serper_scrape_website_tool.serper_scrape_website_tool import (
     SerperScrapeWebsiteTool,
 )
@@ -314,6 +315,7 @@ __all__ = [
     "SerpApiGoogleSearchTool",
     "SerpApiGoogleShoppingTool",
     "SerperDevTool",
+    "SerpentSearchTool",
     "SerperScrapeWebsiteTool",
     "SerplyJobSearchTool",
     "SerplyNewsSearchTool",
