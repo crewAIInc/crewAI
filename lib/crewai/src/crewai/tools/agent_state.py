@@ -4,6 +4,7 @@ from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
 import json
+import logging
 from threading import Lock
 from typing import TYPE_CHECKING, Any
 
@@ -17,6 +18,8 @@ from crewai.utilities.types import LLMMessage
 
 if TYPE_CHECKING:
     from crewai.agents.agent_executor import AgentExecutor
+
+logger = logging.getLogger(__name__)
 
 
 # Copied into tool threads with the rest of the context, so tools run in parallel
@@ -45,6 +48,76 @@ class _ApprovalRun:
 _approval_run: ContextVar[_ApprovalRun | None] = ContextVar(
     "crewai_approval_run", default=None
 )
+
+
+@dataclass(frozen=True)
+class _AttachedData:
+    """The data message a conversation turn attached to its request.
+
+    ``text`` is the message as it was attached, which is how a planning run
+    tells it from user text that only looks like it. ``current`` builds the
+    same message from the state as it is now, so a step that starts after an
+    earlier one changed the state sees the change.
+    """
+
+    text: str
+    current: Callable[[], str]
+
+
+# Set by the conversation for one turn: the state and the app's context.
+_attached_data: ContextVar[_AttachedData | None] = ContextVar(
+    "crewai_attached_data", default=None
+)
+# How much of its state an agent is shown whole, by default (Agent.state_token_budget).
+DEFAULT_STATE_TOKEN_BUDGET = 25_000
+
+
+def _count_state_tokens(text: str, llm: Any, budget: int) -> int:
+    """How many tokens this text of the state is, for the agent's own model.
+
+    A state well under its budget by a quick estimate (one token per four
+    characters, under half the budget) is not counted further. Nearer the
+    budget, the agent's model counts it with its own tokenizer
+    (``get_input_tokens_count``, which most providers answer exactly), so the
+    budget holds for the model the agent runs on, with no tokenizer to install.
+    """
+    estimate = (len(text) + 3) // 4
+    if estimate * 2 < budget or not hasattr(llm, "get_input_tokens_count"):
+        return estimate
+    try:
+        return int(llm.get_input_tokens_count(text))
+    except Exception as exc:
+        logger.warning(
+            "Estimating the state's tokens as one per four characters: the model "
+            "could not count them (%s).",
+            exc,
+        )
+        return estimate
+
+
+def _keep_both_ends(text: str, budget: int, size: int) -> tuple[str, str, int]:
+    """The start and the end of a text of ``size`` tokens within ``budget``, and how many were left out.
+
+    Three quarters of the budget from the start, a quarter from the end, cut
+    at the text's own characters per token. Text within the budget comes back
+    whole as the start, with nothing left out.
+    """
+    if size <= budget:
+        return text, "", 0
+    chars = len(text) * budget // size
+    tail = chars // 4
+    # Sliced by position: text[-0:] would be the whole text.
+    return text[: chars - tail], text[len(text) - tail :], size - budget
+
+
+def _over_budget(size: int, budget: int) -> str:
+    """What the agent is told when its state is larger than its budget."""
+    return (
+        f"The state is {size:,} tokens, over its budget of {budget:,}. "
+        "Remove what is finished, or summarize it."
+    )
+
+
 # Under the 20,000 characters of a review that AMP's chat shows.
 _MAX_REVIEWED_CALL_CHARS = 16_000
 _DATA_TAG = "application_data"

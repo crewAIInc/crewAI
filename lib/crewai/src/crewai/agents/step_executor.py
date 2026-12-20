@@ -309,6 +309,10 @@ class StepExecutor:
                     )
                 )
 
+        if context.application_data:
+            # The conversation's state and the app's context: what the step
+            # needs may already be there, kept by an earlier turn.
+            parts.append(context.application_data.strip())
         if context.since_request:
             # Its own fenced block, after the task: the answer to a call that
             # waited for approval is past the length the task context keeps.

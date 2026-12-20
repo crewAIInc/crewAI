@@ -81,7 +81,16 @@ from crewai.hooks.types import (
     BeforeLLMCallHookCallable,
     BeforeLLMCallHookType,
 )
-from crewai.tools.agent_state import _approval_run_of, _both_ends
+from crewai.tools.agent_state import (
+    DEFAULT_STATE_TOKEN_BUDGET,
+    _DATA_TAG,
+    _AttachedData,
+    _approval_run_of,
+    _attached_data,
+    _both_ends,
+    _count_state_tokens,
+    _keep_both_ends,
+)
 from crewai.tools.agent_tools.deferred_tool_result_reader import (
     DeferredToolResultReader,
 )
@@ -192,6 +201,8 @@ def _earlier_turns_block(history: list[LLMMessage]) -> str:
     never get this block; they work from the request and the plan.
     """
     turns = []
+    # The application's data has its own block: see _application_data_block.
+    history, _ = _split_attached_data(history)
     for message in history[-_PLANNING_HISTORY_MESSAGES:]:
         role = message.get("role")
         text = message_content_text(message).strip()
@@ -211,6 +222,69 @@ def _earlier_turns_block(history: list[LLMMessage]) -> str:
         + "\n\n".join(turns)
         + "\n</conversation_history>"
     )
+
+
+def _split_attached_data(
+    history: list[LLMMessage],
+) -> tuple[list[LLMMessage], _AttachedData | None]:
+    """The history without the data message the conversation attached, and that message.
+
+    By position and provenance: the conversation puts its data message just
+    before the request, so it can only be the last message of the history,
+    and it must be the exact message the conversation says it attached. A
+    user's turn, even one with the same text, is never taken for it.
+    """
+    attached = _attached_data.get()
+    if (
+        attached is not None
+        and history
+        and history[-1].get("role") == "user"
+        and message_content_text(history[-1]) == attached.text
+    ):
+        return history[:-1], attached
+    return history, None
+
+
+def _application_data_block(
+    data: str, budget: int = DEFAULT_STATE_TOKEN_BUDGET, llm: Any = None
+) -> str:
+    """What the application attached to the request, for the planner and the steps.
+
+    A conversational agent's turn carries a data message just before the
+    request: the conversation's state and the app's context, built by the
+    conversation, which says which message it is. Planning on, the
+    planner saw it only as an earlier turn cut to 2,000 characters, and the
+    steps not at all, so a plan could not use what the state kept and did the
+    work again. Quoted like the earlier turns: inside the conversation's own
+    fence each line starts with "> " and ``<`` is escaped, so nothing the app
+    or the state holds can form a heading of the step's prompt (a page title
+    such as "## Current Step") or close the fence.
+
+    Planning off, the agent gets all of it in every model call; planning on,
+    the planner, each step and the synthesis get it once each, up to the
+    agent's ``state_token_budget`` (25,000 tokens by default). Over it, the
+    block keeps its start and its end and says how much was left out; the state tools and the listing have already told the agent
+    to remove what is finished.
+    """
+    data = data.strip()
+    if not data:
+        return ""
+    lines = data.splitlines()
+    opening, closing = f"<{_DATA_TAG}>", f"</{_DATA_TAG}>"
+    if lines[:1] == [opening] and lines[-1:] == [closing]:
+        lines = lines[1:-1]
+    body = "\n".join(lines).replace("<", "&lt;")
+    head, end, left_out = _keep_both_ends(
+        body, budget, _count_state_tokens(body, llm, budget)
+    )
+    body = (
+        f"{head}\n[... {left_out:,} tokens of this block left out: it is over "
+        f"its budget of {budget:,} ...]\n{end}"
+        if left_out
+        else head
+    )
+    quoted = "\n".join(f"> {line}" for line in body.splitlines())
+    return f"\n\n{opening}\n{quoted}\n{closing}"
 
 
 def _since_request_block(trailing: list[LLMMessage]) -> str:
@@ -363,6 +437,8 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
     _step_executor: Any = PrivateAttr(default=None)
     _planner_observer: PlannerObserver | None = PrivateAttr(default=None)
     _kickoff_history: str = PrivateAttr(default="")
+    # The data message the conversation attached to this run's request, if any.
+    _kickoff_attached: _AttachedData | None = PrivateAttr(default=None)
     _kickoff_since: str = PrivateAttr(default="")
     _steps_dispatched: int = PrivateAttr(default=0)
     _is_feedback_iteration: bool = PrivateAttr(default=False)
@@ -837,7 +913,10 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         )
         return AgentReasoning(
             agent=self.agent,
-            description=request + self._kickoff_since + self._kickoff_history,
+            description=request
+            + self._application_data()
+            + self._kickoff_since
+            + self._kickoff_history,
             expected_output="Complete the task successfully",
             tools=tools,
         )
@@ -914,6 +993,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                 agent=self.agent,
                 task=self.task,
                 kickoff_input=getattr(self, "_kickoff_input", ""),
+                application_data=self._application_data,
             )
         return self._planner_observer
 
@@ -1074,6 +1154,20 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             result=result,
         )
 
+    def _application_data(self) -> str:
+        """The attached data as it is now, for the planner, a step or the synthesis.
+
+        Built when each of them starts, not once for the run: a step that
+        starts after an earlier step changed the state sees the change.
+        """
+        if self._kickoff_attached is None:
+            return ""
+        return _application_data_block(
+            self._kickoff_attached.current(),
+            getattr(self.agent, "state_token_budget", DEFAULT_STATE_TOKEN_BUDGET),
+            getattr(self.agent, "llm", None),
+        )
+
     def _build_context_for_todo(self, todo: TodoItem) -> StepExecutionContext:
         """Build an isolated execution context for a single todo.
 
@@ -1105,6 +1199,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             task_description=task_description,
             task_goal=task_goal,
             dependency_results=dependency_results,
+            application_data="" if self.task else self._application_data(),
             since_request="" if self.task else self._kickoff_since,
         )
 
@@ -3070,7 +3165,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         if "\n\nPlanning:\n" in task_description:
             task_description = task_description.split("\n\nPlanning:\n")[0]
         if not self.task:
-            task_description += self._kickoff_since + self._kickoff_history
+            task_description += (
+                self._application_data() + self._kickoff_since + self._kickoff_history
+            )
 
         # Build synthesis prompt
         role = self.agent.role if self.agent else "Assistant"
@@ -3480,6 +3577,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             self.tools_handler.last_used_tool = None
         self._kickoff_input = inputs.get("input", "")
         self._kickoff_history = _earlier_turns_block(inputs.get("history", []))
+        self._kickoff_attached = _split_attached_data(inputs.get("history", []))[1]
         self._kickoff_since = _since_request_block(inputs.get("trailing", []))
         self._steps_dispatched = 0
         # The observer reads the request when it is made: make it for this run.

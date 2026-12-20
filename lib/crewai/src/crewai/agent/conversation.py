@@ -47,13 +47,18 @@ from crewai.lite_agent_output import LiteAgentOutput
 from crewai.tools.agent_state import (
     _DATA_TAG,
     _ApprovalRun,
+    _AttachedData,
     _approval_run,
+    _attached_data,
     _calls_before_the_pause,
+    _count_state_tokens,
     _data_message,
+    _over_budget,
     _state_reader,
     _steps_before_the_pause,
 )
 from crewai.tools.base_tool import BaseTool, Tool, _never_cache_function
+from crewai.utilities.message_utils import message_content_text
 from crewai.utilities.types import LLMMessage
 
 
@@ -173,15 +178,16 @@ _CONTEXT_INSTRUCTIONS = (
 _turn_data: ContextVar[str | None] = ContextVar("crewai_agent_turn_data", default=None)
 
 
+_ATTACHED = "The application attached this to the user's next message."
+
+
 def _with_data_message(messages: list[LLMMessage], body: str) -> list[LLMMessage]:
     """This turn's messages with the data message just before the newest user message.
 
     Rebuilt every turn and never stored, so the conversation keeps only what
     the user and the agent said.
     """
-    data = _data_message(
-        "The application attached this to the user's next message.", body
-    )
+    data = _data_message(_ATTACHED, body)
     newest = max(
         (index for index, message in enumerate(messages) if message["role"] == "user"),
         default=len(messages),
@@ -212,6 +218,8 @@ class _AgentTurnState:
         self._model = model
         self._hidden = set(agent.agent_hidden_state)
         self._readonly = set(agent.agent_readonly_state)
+        self._budget = agent.state_token_budget
+        self._llm = agent.llm
         self._mutable = [
             name
             for name in model.model_fields
@@ -234,7 +242,16 @@ class _AgentTurnState:
             return self._model.model_validate(self._fields(), by_name=True)
 
     def listing(self) -> str:
-        lines = ["## Conversation state"]
+        lines = self._lines()
+        size = _count_state_tokens("\n".join(lines), self._llm, self._budget)
+        if size > self._budget:
+            # Told every turn it stays over, not only when a write takes it there.
+            lines.insert(0, _over_budget(size, self._budget))
+        return "\n".join(["## Conversation state", *lines])
+
+    def _lines(self) -> list[str]:
+        """The state the agent sees, one line per path."""
+        lines: list[str] = []
         for key, value in self._fields().items():
             if key in self._hidden:
                 continue
@@ -246,7 +263,7 @@ class _AgentTurnState:
                 ]
             else:
                 lines.append(f"/{key}: {json.dumps(value, ensure_ascii=False)}{mark}")
-        return "\n".join(lines)
+        return lines
 
     def tools(self) -> list[BaseTool]:
         if not self._mutable:
@@ -335,13 +352,16 @@ class _AgentTurnState:
             setattr(self._live, name, getattr(new, name))
         # Only the fields this call changed: a parallel call may change the others
         # after this result is written, and the agent trusts what it reads here.
-        return json.dumps(
-            {
-                "updated": True,
-                "state": new.model_dump(mode="json", include=changed, by_alias=False),
-            },
-            ensure_ascii=False,
-        )
+        result: dict[str, Any] = {
+            "updated": True,
+            "state": new.model_dump(mode="json", include=changed, by_alias=False),
+        }
+        # Told when it writes, so it can choose what to drop: the state is kept
+        # whole, never cut by the framework.
+        size = _count_state_tokens("\n".join(self._lines()), self._llm, self._budget)
+        if size > self._budget:
+            result["warning"] = _over_budget(size, self._budget)
+        return json.dumps(result, ensure_ascii=False)
 
 
 def agent_flow(
@@ -449,6 +469,7 @@ def agent_flow(
                 raise ValueError("messages must be a non-empty string or message list")
             agent = load_agent()
             data: list[str] = []
+            turn: _AgentTurnState | None = None
             if state is not None:
                 turn = _AgentTurnState(self.state, state, agent)
                 state_tools = turn.tools()
@@ -476,6 +497,29 @@ def agent_flow(
                 data.append(extra)
             if data:
                 messages = _with_data_message(messages, "\n\n".join(data))
+
+                def current(
+                    turn: _AgentTurnState | None = turn, extra: str | None = extra
+                ) -> str:
+                    # The same message, from the state as it is now.
+                    now = [turn.listing()] if turn is not None else []
+                    return message_content_text(
+                        _data_message(
+                            _ATTACHED, "\n\n".join([*now, *filter(None, [extra])])
+                        )
+                    )
+
+                # Flow methods run in their own context, so this ends with the turn.
+                _attached_data.set(
+                    _AttachedData(
+                        text=next(
+                            message_content_text(message)
+                            for message in messages
+                            if not any(message is earlier for earlier in history)
+                        ),
+                        current=current,
+                    )
+                )
             requested: list[dict[str, Any]] = []
             run = None
             if approvals:
