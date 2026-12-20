@@ -97,6 +97,18 @@ async def test_acall_returns_refusal_without_second_request() -> None:
     assert "response_format" in requests[0]
 
 
+
+def test_call_refusal_counts_token_usage_once() -> None:
+    requests: list[dict[str, Any]] = []
+    llm = _make_llm(requests)
+    expected = _refusal_body()["usage"]
+
+    llm.call("hi", response_model=Answer)
+
+    usage = llm.get_token_usage_summary()
+    assert usage.successful_requests == 1
+    assert usage.total_tokens == expected["total_tokens"]
+
 # --- A refusal gets the same string post-processing as ordinary content ---
 #
 # These drive the public ``LLM`` factory and the public hook registration API.
