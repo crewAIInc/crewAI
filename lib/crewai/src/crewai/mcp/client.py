@@ -359,20 +359,18 @@ class MCPClient:
         use_cache = use_cache if use_cache is not None else self.cache_tools_list
         # The cache is keyed by URL, so a per-request signer's tools must not be shared.
         use_cache = use_cache and getattr(self.transport, "auth", None) is None
-        if use_cache:
-            cache_key = self._get_cache_key("tools")
-            if cache_key in _mcp_schema_cache:
-                cached_data, cache_time = _mcp_schema_cache[cache_key]
-                if time.time() - cache_time < _cache_ttl:
-                    return cached_data
+        cache_key = self._get_cache_key("tools") if use_cache else None
+        if cache_key is not None and cache_key in _mcp_schema_cache:
+            cached_data, cache_time = _mcp_schema_cache[cache_key]
+            if time.time() - cache_time < _cache_ttl:
+                return cached_data
 
         tools = await self._retry_operation(
             self._list_tools_impl,
             timeout=self.discovery_timeout,
         )
 
-        if use_cache:
-            cache_key = self._get_cache_key("tools")
+        if cache_key is not None:
             _mcp_schema_cache[cache_key] = (tools, time.time())
 
         return tools
@@ -704,14 +702,15 @@ class MCPClient:
 
         raise ConnectionError(f"Operation failed: {last_error}")
 
-    def _get_cache_key(self, resource_type: str) -> str:
+    def _get_cache_key(self, resource_type: str) -> str | None:
         """Generate cache key for resource.
 
         Args:
             resource_type: Type of resource (e.g., "tools", "prompts").
 
         Returns:
-            Cache key string.
+            Cache key string, or None when the transport's server and
+            credentials cannot be told apart (a custom transport).
         """
         # Keyed by credentials too: a server can list different tools per caller.
         if isinstance(self.transport, StdioTransport):
@@ -724,8 +723,8 @@ class MCPClient:
             key = f"sse:{self.transport.url}"
             credentials = self.transport.headers
         else:
-            key = f"{self.transport.transport_type}:unknown"
-            credentials = {}
+            # Every instance of a custom transport would share one key.
+            return None
         fingerprint = hashlib.sha256(
             json.dumps(sorted(credentials.items())).encode()
         ).hexdigest()
