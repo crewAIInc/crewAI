@@ -1,6 +1,7 @@
 """The streamable HTTP transport against servers scripted to behave in one way."""
 
 import httpx
+from pydantic import ValidationError
 import pytest
 
 from crewai.mcp.client import MCPClient
@@ -194,6 +195,23 @@ async def test_a_stream_closed_without_an_answer_fails_instead_of_hanging():
                 await client.call_tool("echo")
 
     assert {r.method for r in server.requests} <= {"POST", "DELETE"}
+
+
+@pytest.mark.asyncio
+async def test_an_answer_that_is_not_json_rpc_is_named_when_the_stream_closes():
+    server = answering_tool_calls_with(
+        lambda request: Reply(events=[event('{"jsonrpc": "2.0", "id": {}}')])
+    )
+    with serve(server) as url:
+        async with client_for(url) as client:
+            with pytest.raises(
+                MCPConnectionError,
+                match="closed the response stream before answering. "
+                "A message on it was not valid JSON-RPC",
+            ) as raised:
+                await client.call_tool("echo")
+
+    assert isinstance(raised.value.__cause__, ValidationError)
 
 
 @pytest.mark.asyncio

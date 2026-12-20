@@ -53,7 +53,6 @@ _INHERITED_ENV_VARS = (
 )
 
 SHUTDOWN_GRACE_SECONDS = 2.0
-_READ_SIZE = 65536
 
 
 def _default_environment() -> dict[str, str]:
@@ -95,9 +94,6 @@ def _start_process(
         [command, *args],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
-        # Unbuffered: closing a buffered pipe waits for a write another thread
-        # has in flight, and that write never ends if the server stopped reading.
-        bufsize=0,
         env=env,
         # Its own process group, so shutdown can reach its children.
         start_new_session=sys.platform != "win32",
@@ -112,22 +108,16 @@ def _read_stdout(
 ) -> None:
     """Hand each JSON-RPC line the server prints to the event loop (reader thread)."""
     try:
-        unfinished: list[bytes] = []
-        while chunk := stdout.read(_READ_SIZE):
-            *ends, rest = chunk.split(b"\n")
-            for end in ends:
-                line = b"".join([*unfinished, end])
-                unfinished.clear()
-                if not line.strip():
-                    continue
-                try:
-                    message = JSONRPCMessage.model_validate_json(line)
-                except ValidationError:
-                    # Servers print banners and logs here; only JSON-RPC counts.
-                    logger.debug("Skipping a non-protocol line from the MCP server")
-                    continue
-                loop.call_soon_threadsafe(deliver, message)
-            unfinished.append(rest)
+        for line in stdout:
+            if not line.strip():
+                continue
+            try:
+                message = JSONRPCMessage.model_validate_json(line)
+            except ValidationError:
+                # Servers print banners and logs here; only JSON-RPC counts.
+                logger.debug("Skipping a non-protocol line from the MCP server")
+                continue
+            loop.call_soon_threadsafe(deliver, message)
         loop.call_soon_threadsafe(
             deliver, MCPConnectionError("The MCP server process closed its output.")
         )
@@ -137,16 +127,26 @@ def _read_stdout(
 
 
 def _write(stdin: IO[bytes], data: bytes) -> None:
-    remaining = memoryview(data)
-    while remaining:
-        remaining = remaining[stdin.write(remaining) :]
+    stdin.write(data)
+    stdin.flush()
+
+
+def _close_stdin(stdin: IO[bytes]) -> None:
+    try:
+        stdin.close()
+    except OSError:
+        # Bytes still buffered for a server that has already gone.
+        logger.debug("The MCP server exited before reading all of its input")
 
 
 def _shutdown(
     process: subprocess.Popen[bytes], stdin: IO[bytes], reader: threading.Thread
 ) -> None:
     """Close the server's input, then escalate until it has exited (blocking)."""
-    stdin.close()
+    # On its own thread: closing waits for a write still in flight, and that
+    # write only ends once a server that stopped reading has been killed.
+    closing = threading.Thread(target=_close_stdin, args=(stdin,), daemon=True)
+    closing.start()
     for force in (False, True):
         try:
             process.wait(SHUTDOWN_GRACE_SECONDS)
@@ -154,6 +154,7 @@ def _shutdown(
         except subprocess.TimeoutExpired:
             _signal_process_tree(process, force)
     process.wait()
+    closing.join(SHUTDOWN_GRACE_SECONDS)
     reader.join(SHUTDOWN_GRACE_SECONDS)
     if not reader.is_alive() and process.stdout is not None:
         # Closing under a reader still blocked in a read would wait on it.

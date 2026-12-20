@@ -1,6 +1,7 @@
 """HTTP and Streamable HTTP transport for MCP servers."""
 
 import asyncio
+from dataclasses import dataclass
 import logging
 from typing import Any
 
@@ -20,6 +21,17 @@ CONNECT_TIMEOUT_SECONDS = 30.0
 STREAM_READ_TIMEOUT_SECONDS = 300.0
 RESUME_DELAY_SECONDS = 1.0
 MAX_FAILED_RESUMES = 2
+
+
+@dataclass
+class _Exchange:
+    """Where one request stands while its answer is read from event streams."""
+
+    request_id: int | str
+    answered: bool = False
+    last_event_id: str | None = None
+    resume_delay: float = RESUME_DELAY_SECONDS
+    malformed: ValidationError | None = None
 
 
 class HTTPTransport(BaseTransport):
@@ -158,19 +170,23 @@ class HTTPTransport(BaseTransport):
                     f"The MCP server answered with content type {content_type!r}, "
                     "which is neither JSON nor an event stream."
                 )
-            answered, last_event_id, delay = await self._read_events(
-                response, request_id, None, RESUME_DELAY_SECONDS
-            )
+            exchange = _Exchange(request_id)
+            await self._read_events(response, exchange)
 
         # A server may close the stream and expect the client to come back for
         # the answer with the id of the last event it saw.
         failed = 0
-        while not answered:
-            if last_event_id is None or failed == MAX_FAILED_RESUMES:
-                raise MCPConnectionError(
-                    "The MCP server closed the response stream before answering."
+        while not exchange.answered:
+            if exchange.last_event_id is None or failed == MAX_FAILED_RESUMES:
+                detail = (
+                    " A message on it was not valid JSON-RPC."
+                    if exchange.malformed
+                    else ""
                 )
-            await asyncio.sleep(delay)
+                raise MCPConnectionError(
+                    f"The MCP server closed the response stream before answering.{detail}"
+                ) from exchange.malformed
+            await asyncio.sleep(exchange.resume_delay)
             try:
                 async with stream_on_origin(
                     self._client,
@@ -179,44 +195,37 @@ class HTTPTransport(BaseTransport):
                     headers={
                         **self._request_headers(),
                         "accept": "text/event-stream",
-                        "last-event-id": last_event_id,
+                        "last-event-id": exchange.last_event_id,
                     },
                 ) as response:
                     if not response.is_success:
                         failed += 1
                         continue
-                    answered, last_event_id, delay = await self._read_events(
-                        response, request_id, last_event_id, delay
-                    )
+                    await self._read_events(response, exchange)
                     failed = 0
             except httpx.TransportError as error:
                 logger.debug("Could not resume the MCP response stream: %s", error)
                 failed += 1
 
-    async def _read_events(
-        self,
-        response: httpx.Response,
-        request_id: int | str,
-        last_event_id: str | None,
-        delay: float,
-    ) -> tuple[bool, str | None, float]:
-        """Deliver a stream's messages; return *(answered, last event id, resume delay)*."""
+    async def _read_events(self, response: httpx.Response, exchange: _Exchange) -> None:
+        """Deliver a stream's messages until it ends or carries the answer."""
         try:
             async for event in iter_events(response):
                 if event.id is not None:
-                    last_event_id = event.id
+                    exchange.last_event_id = event.id
                 if event.retry is not None:
-                    delay = event.retry / 1000
+                    exchange.resume_delay = event.retry / 1000
                 if event.event != "message" or not event.data:
                     continue
                 try:
                     incoming = JSONRPCMessage.model_validate_json(event.data)
                 except ValidationError as error:
                     logger.warning("Skipping a malformed MCP message: %s", error)
+                    exchange.malformed = error
                     continue
                 self._deliver(incoming)
-                if incoming.method is None and incoming.id == request_id:
-                    return True, last_event_id, delay
+                if incoming.method is None and incoming.id == exchange.request_id:
+                    exchange.answered = True
+                    return
         except httpx.TransportError as error:
             logger.debug("The MCP response stream broke: %s", error)
-        return False, last_event_id, delay

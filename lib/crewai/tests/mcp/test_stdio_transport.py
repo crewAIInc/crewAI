@@ -45,6 +45,10 @@ for line in sys.stdin:
 '''
 
 
+# A variable the server inherits by default on this platform.
+INHERITED = "TEMP" if sys.platform == "win32" else "TERM"
+
+
 @pytest.fixture
 def server_script(tmp_path: Path) -> str:
     script = tmp_path / "server.py"
@@ -73,7 +77,7 @@ async def test_ambient_env_does_not_leak_to_server(monkeypatch, server_script):
     """
     monkeypatch.setenv("COMPANY_SECRET", "leaked")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "leaked")
-    monkeypatch.setenv("HOME", "/home/someone")
+    monkeypatch.setenv(INHERITED, "inherited-value")
 
     async with client_for(server_script, env={"OPENAI_API_KEY": "sk-test"}) as client:
         env = await server_environment(client)
@@ -82,23 +86,23 @@ async def test_ambient_env_does_not_leak_to_server(monkeypatch, server_script):
     assert "AWS_SECRET_ACCESS_KEY" not in env
     assert env["OPENAI_API_KEY"] == "sk-test"
     assert env["PATH"] == os.environ["PATH"]
-    assert env["HOME"] == "/home/someone"
+    assert env[INHERITED] == "inherited-value"
 
 
 @pytest.mark.asyncio
 async def test_an_exported_shell_function_is_not_inherited(monkeypatch, server_script):
-    monkeypatch.setenv("TERM", "() { echo owned; }")
+    monkeypatch.setenv(INHERITED, "() { echo owned; }")
 
     async with client_for(server_script) as client:
-        assert "TERM" not in await server_environment(client)
+        assert INHERITED not in await server_environment(client)
 
 
 @pytest.mark.asyncio
 async def test_user_env_overrides_default_environment(monkeypatch, server_script):
-    monkeypatch.setenv("HOME", "/home/someone")
+    monkeypatch.setenv(INHERITED, "inherited-value")
 
-    async with client_for(server_script, env={"HOME": "/custom/home"}) as client:
-        assert (await server_environment(client))["HOME"] == "/custom/home"
+    async with client_for(server_script, env={INHERITED: "custom"}) as client:
+        assert (await server_environment(client))[INHERITED] == "custom"
 
 
 @pytest.mark.asyncio
@@ -170,6 +174,14 @@ async def test_server_stderr_reaches_the_parents_stderr(server_script, tmp_path,
 
 
 def is_running(pid: int) -> bool:
+    if sys.platform == "win32":
+        listed = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout
+        return f'"{pid}"' in listed
     # `ps` rather than os.kill(pid, 0): a killed child stays a zombie until
     # its parent reaps it, and a zombie still answers signal 0.
     state = subprocess.run(
@@ -178,7 +190,6 @@ def is_running(pid: int) -> bool:
     return bool(state) and not state.startswith("Z")
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ignores_sigterm", [False, True])
 async def test_disconnect_stops_a_server_that_will_not_quit_and_its_children(
@@ -215,7 +226,6 @@ async def test_disconnect_stops_a_server_that_will_not_quit_and_its_children(
     assert transport.connected is False
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX process groups")
 @pytest.mark.asyncio
 async def test_disconnect_returns_when_the_server_stopped_reading_mid_message(tmp_path):
     deaf = tmp_path / "deaf.py"

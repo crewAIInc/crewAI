@@ -8,6 +8,9 @@ name: MCP Conformance
 # When it fails: read lib/crewai/tests/mcp/test_conformance.py. A protocol
 # revision the SDK has learned is either implemented in crewai.mcp or added to
 # that file's NOT_IMPLEMENTED set, with the reason.
+#
+# It is also the only job that runs on Windows, where starting and stopping a
+# stdio server takes a different path.
 
 on:
   schedule:
@@ -25,9 +28,13 @@ permissions:
 
 jobs:
   conformance:
-    name: newest MCP SDK
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    name: newest MCP SDK (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
@@ -55,4 +62,4 @@ jobs:
         # --no-sync keeps the upgrade: a plain `uv run` restores uv.lock.
         run: |
           cd lib/crewai
-          uv run --no-sync pytest tests/mcp/test_conformance.py -vv
+          uv run --no-sync pytest tests/mcp/test_conformance.py tests/mcp/test_stdio_transport.py -vv
