@@ -4,6 +4,7 @@ from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
 import json
+from threading import Lock
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
@@ -47,6 +48,8 @@ _approval_run: ContextVar[_ApprovalRun | None] = ContextVar(
 # Under the 20,000 characters of a review that AMP's chat shows.
 _MAX_REVIEWED_CALL_CHARS = 16_000
 _DATA_TAG = "application_data"
+# A plan's steps can run at the same time, and each can ask for approval.
+_one_request_at_a_time = Lock()
 
 
 def _data_message(header: str, body: str) -> LLMMessage:
@@ -104,7 +107,17 @@ class _ApprovalStandIn(BaseTool):
                 f"This call is too long for a person to review. Keep it under "
                 f"{_MAX_REVIEWED_CALL_CHARS} characters and call {self.name} again."
             )
-        run.requested.append(call)
+        with _one_request_at_a_time:
+            if run.requested:
+                # A person is shown one call, the first. Recorded as waiting,
+                # this one would never be answered and never run.
+                return (
+                    "Another tool call of this turn is already waiting for the "
+                    "user's answer, and they are shown one at a time. This call "
+                    f"to {self.name} was not shown to them and did not run: make "
+                    "it again once they have answered."
+                )
+            run.requested.append(call)
         return f"Waiting for the user to approve this call to {self.name}."
 
     def approved(self, result: str) -> str:
@@ -229,15 +242,16 @@ def _tell_step_calls_before_the_pause(agent: object, step: list[LLMMessage]) -> 
 
 
 def _steps_before_the_pause(todos: list[Any]) -> list[LLMMessage]:
-    """The plan steps a paused run finished, and their results, as data.
+    """The plan steps a paused run ran, and how each ended, as data.
 
     A planning run keeps a step's tool calls to that step, so its messages hold
-    none of them. Without the finished steps, the run that resumes the turn
-    plans all of it again.
+    none of them. Without these steps, the run that resumes the turn plans all
+    of it again. A step that ended at a call waiting for approval says so in
+    its result, and so does one whose call was not shown to the person.
     """
     return [
         _data_message(
-            "A step of your plan for this turn, done before asking for approval.",
+            "A step of your plan for this turn that ran before the pause, and how it ended.",
             f"Step {todo.step_number}: {todo.description}\nIts result:\n{todo.result}",
         )
         for todo in todos

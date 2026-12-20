@@ -1229,6 +1229,36 @@ def test_steps_run_together_stop_at_a_call_waiting_for_approval_too(db, monkeypa
     assert tool.runs == []
 
 
+def test_steps_run_together_that_both_ask_are_put_to_the_person_one_at_a_time(db, monkeypatch):
+    given = planned(monkeypatch, "Log the meeting", "Log it in the other CRM", chained=False)
+    tool = LogMeeting()
+    # Both steps of the first run ask, and one step of the run after the answer.
+    llm = ScriptedThenDone(*[calls(("crm_log_meeting", ACME))] * 3)
+    flow = approval_flow(planning_agent(llm, tool), db)
+
+    pending = flow.handle_turn("Log my meeting with Acme in both CRMs", session_id="s1")
+
+    assert isinstance(pending, HumanFeedbackPending)
+    assert len(llm.received) == 2
+    assert tool.runs == []
+
+    again = answer(flow, db, "approve")
+
+    # The answer runs the one call the person was shown. The run that resumes
+    # the turn is told the other was never shown, so it is not taken as done:
+    # asked for again, it waits for an answer of its own.
+    assert tool.runs == [ACME]
+    since = given[1].split("<since_the_request>", 1)[1].split("</since_the_request>")[0]
+    assert since.count("> Waiting for the user to approve this call to crm_log_meeting.") == 1
+    assert since.count("was not shown to them and did not run") == 1
+    assert isinstance(again, HumanFeedbackPending)
+    _, saved = db.load_pending_feedback("s1")
+    assert saved.to_dict()["method_output"] == REVIEWED
+
+    assert not isinstance(answer(flow, db, "approve"), HumanFeedbackPending)
+    assert tool.runs == [ACME, ACME]
+
+
 def test_the_resumed_planning_run_is_told_the_steps_done_before_the_pause(db, monkeypatch):
     given = planned(monkeypatch, "Look up the account", "Log the meeting")
     tool = LogMeeting()
