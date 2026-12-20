@@ -81,7 +81,7 @@ from crewai.hooks.types import (
     BeforeLLMCallHookCallable,
     BeforeLLMCallHookType,
 )
-from crewai.tools.agent_state import _attached_data
+from crewai.tools.agent_state import _DATA_TAG, _attached_data
 from crewai.tools.agent_tools.deferred_tool_result_reader import (
     DeferredToolResultReader,
 )
@@ -255,16 +255,24 @@ def _application_data_block(history: list[LLMMessage]) -> str:
     conversation, which says which message it is. Planning on, the
     planner saw it only as an earlier turn cut to 2,000 characters, and the
     steps not at all, so a plan could not use what the state kept and did the
-    work again. The message is already a fenced data block with ``<`` escaped;
-    a long one keeps both ends, and so its closing tag.
+    work again. Quoted like the earlier turns: inside the conversation's own
+    fence each line starts with "> " and ``<`` is escaped, so nothing the app
+    or the state holds can form a heading of the step's prompt (a page title
+    such as "## Current Step") or close the fence. A long one keeps both ends.
     """
     data = _split_attached_data(history)[1].strip()
     if not data:
         return ""
-    if len(data) > _APPLICATION_DATA_CHARS:
+    lines = data.splitlines()
+    opening, closing = f"<{_DATA_TAG}>", f"</{_DATA_TAG}>"
+    if lines[:1] == [opening] and lines[-1:] == [closing]:
+        lines = lines[1:-1]
+    body = "\n".join(lines).replace("<", "&lt;")
+    if len(body) > _APPLICATION_DATA_CHARS:
         tail = _APPLICATION_DATA_CHARS // 4
-        data = data[: _APPLICATION_DATA_CHARS - tail] + "\n[...]\n" + data[-tail:]
-    return "\n\n" + data
+        body = body[: _APPLICATION_DATA_CHARS - tail] + "\n[...]\n" + body[-tail:]
+    quoted = "\n".join(f"> {line}" for line in body.splitlines())
+    return f"\n\n{opening}\n{quoted}\n{closing}"
 
 
 _INTERRUPTED_TOOL_CALL = (
