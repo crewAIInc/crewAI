@@ -6,6 +6,7 @@ from datetime import date
 from enum import Enum
 import json
 import sqlite3
+from threading import Lock
 from typing import Any
 from uuid import UUID
 
@@ -14,6 +15,7 @@ import pytest
 
 from crewai import LLM, Agent, BaseLLM, Task
 from crewai.agent.conversation import agent_flow
+from crewai.agent.planning_config import PlanningConfig
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.types.tool_usage_events import ToolUsageFinishedEvent
 from crewai.flow import Flow, flow_config, human_feedback, start
@@ -27,6 +29,12 @@ from crewai.hooks.tool_hooks import ToolCallHookContext
 from crewai.project.json_loader import load_agent
 from crewai.tools import BaseTool
 from crewai.tools.agent_state import _ApprovalStandIn, _calls_before_the_pause
+from crewai.utilities.planning_types import PlanStep
+from crewai.utilities.reasoning_handler import (
+    AgentReasoning,
+    AgentReasoningOutput,
+    ReasoningPlan,
+)
 
 
 class ScriptedLLM(BaseLLM):
@@ -1045,3 +1053,359 @@ def test_a_json_definition_sets_the_list(tmp_path):
     )
 
     assert load_agent(path).tools_requiring_approval == ["crm_log_meeting"]
+
+
+# Planning
+
+
+class ScriptedThenDone(ScriptedLLM):
+    """Scripted while the script lasts, then plain text: a planned run makes more calls."""
+
+    def __init__(self, *responses: Any) -> None:
+        super().__init__(*responses)
+        # Steps that don't depend on each other run at the same time.
+        self._one_at_a_time = Lock()
+
+    def call(self, messages: Any, tools: Any = None, **kwargs: Any) -> Any:
+        with self._one_at_a_time:
+            if not self.responses:
+                self.responses.append("Done.")
+            return super().call(messages, tools=tools, **kwargs)
+
+
+def planned(monkeypatch, *steps: str, chained: bool = True) -> list[str]:
+    """Plans every run as these steps, and returns what the planner was given each time.
+
+    Each step depends on the one before it unless ``chained`` is False: then
+    they are ready together and run at the same time.
+    """
+    given: list[str] = []
+
+    def plan(self: AgentReasoning) -> AgentReasoningOutput:
+        given.append(self.description)
+        return AgentReasoningOutput(
+            plan=ReasoningPlan(
+                plan="Do the steps in order.",
+                ready=True,
+                steps=[
+                    PlanStep(
+                        step_number=number,
+                        description=step,
+                        depends_on=[number - 1] if chained and number > 1 else [],
+                    )
+                    for number, step in enumerate(steps, start=1)
+                ],
+            )
+        )
+
+    monkeypatch.setattr(AgentReasoning, "handle_agent_reasoning", plan)
+    return given
+
+
+def planning_agent(llm: BaseLLM, tool: BaseTool, effort: str = "low") -> Agent:
+    return make_agent(
+        llm,
+        [tool],
+        tools_requiring_approval=["crm_log_meeting"],
+        planning_config=PlanningConfig(reasoning_effort=effort),
+    )
+
+
+@pytest.mark.parametrize(
+    ("feedback", "told", "runs"),
+    [
+        ("reject", "> The user declined this call, so it did not run.", []),
+        ("approve", "> The user approved this call. Its result:\n> Logged meeting #1 for Acme", [ACME]),
+        ("say it renews in June", "User:\n> say it renews in June", []),
+    ],
+)
+def test_a_planning_agent_plans_the_resumed_turn_knowing_the_answer(
+    db, monkeypatch, feedback, told, runs
+):
+    given = planned(monkeypatch, "Do what was asked")
+    tool = LogMeeting()
+    llm = ScriptedThenDone(calls(("crm_log_meeting", ACME)))
+    flow = approval_flow(planning_agent(llm, tool), db)
+    pending = flow.handle_turn("Log my meeting with Acme", session_id="s1")
+    assert isinstance(pending, HumanFeedbackPending)
+    before = len(llm.received)
+
+    answer(flow, db, feedback)
+
+    # The first plan is made from the request alone; the plan after the answer
+    # is told the answer, or it plans the same call again.
+    first, resumed = given
+    assert "<since_the_request>" not in first
+    assert resumed.startswith("Log my meeting with Acme")
+    assert "<since_the_request>" in resumed
+    since = resumed.split("<since_the_request>", 1)[1].split("</since_the_request>")[0]
+    assert '> You called crm_log_meeting with {"account": "Acme"' in since
+    assert told in since
+    # No answer can close the fence or open a data block of its own.
+    assert "<application_data>" not in since
+    # The step that does the plan is told it too.
+    steps = [
+        m["content"]
+        for request in llm.received[before:]
+        for m in request
+        if m["role"] == "user" and "Do what was asked" in m["content"]
+    ]
+    assert steps and all(told in step for step in steps)
+    assert tool.runs == runs
+
+
+LOOKED_UP = (
+    "Acme is a customer since 2019 and its renewal is due in May, which is "
+    "what the meeting was about, so the notes can say so."
+)
+
+
+class TextThenDone(ScriptedThenDone):
+    def supports_function_calling(self) -> bool:
+        return False
+
+
+@pytest.mark.parametrize(
+    "make_llm",
+    [
+        lambda: ScriptedThenDone(calls(("crm_log_meeting", ACME))),
+        lambda: TextThenDone(
+            f"Thought: log it\nAction: crm_log_meeting\nAction Input: {json.dumps(ACME)}"
+        ),
+    ],
+    ids=["native tool calling", "tool calls as text"],
+)
+def test_a_planning_run_stops_its_plan_at_a_call_waiting_for_approval(
+    db, monkeypatch, make_llm
+):
+    planned(monkeypatch, "Log the meeting", "Tell them it is logged")
+    tool = LogMeeting()
+    llm = make_llm()
+    flow = approval_flow(planning_agent(llm, tool), db)
+
+    pending = flow.handle_turn("Log my meeting with Acme", session_id="s1")
+
+    # The second step depends on the answer, and no reply is written yet: the
+    # one model call is the first step's.
+    assert isinstance(pending, HumanFeedbackPending)
+    assert len(llm.received) == 1
+    _, saved = db.load_pending_feedback("s1")
+    assert saved.to_dict()["method_output"] == REVIEWED
+    assert tool.runs == []
+
+
+class SeatCount(BaseTool):
+    """Not a tool that needs approval: one whose result is the answer."""
+
+    name: str = "crm_seat_count"
+    description: str = "How many seats an account has, to give the user as it is."
+    result_as_answer: bool = True
+    runs: list[str] = Field(default_factory=list)
+
+    def _run(self, account: str) -> str:
+        self.runs.append(account)
+        return f"{account} has 42 seats"
+
+
+@pytest.mark.parametrize(
+    "make_llm",
+    [
+        lambda: ScriptedThenDone(calls(("crm_seat_count", {"account": "Acme"}))),
+        lambda: TextThenDone(
+            'Thought: count them\nAction: crm_seat_count\nAction Input: {"account": "Acme"}'
+        ),
+    ],
+    ids=["native tool calling", "tool calls as text"],
+)
+def test_a_planned_step_ends_at_any_tool_whose_result_is_the_answer(monkeypatch, make_llm):
+    planned(monkeypatch, "Count the seats")
+    tool = SeatCount()
+    llm = make_llm()
+    agent = make_agent(
+        llm, [tool], planning_config=PlanningConfig(reasoning_effort="low")
+    )
+
+    result = agent.kickoff("How many seats does Acme have?")
+
+    # The step asks the model once: the tool's result ends it, and no call
+    # goes to the model with that result to say more.
+    step_calls = [m for m in llm.received if "You are executing" in m[0]["content"]]
+    assert len(step_calls) == 1
+    assert tool.runs == ["Acme"]
+    assert result.raw
+
+
+@pytest.mark.parametrize("effort", ["medium", "high"])
+def test_a_step_waiting_for_approval_is_not_judged_by_a_model(db, monkeypatch, effort):
+    planned(monkeypatch, "Log the meeting", "Tell them it is logged")
+    tool = LogMeeting()
+    llm = ScriptedThenDone(calls(("crm_log_meeting", ACME)))
+    flow = approval_flow(planning_agent(llm, tool, effort), db)
+
+    pending = flow.handle_turn("Log my meeting with Acme", session_id="s1")
+
+    # At these efforts a model observes each step's result: this one has none yet.
+    assert isinstance(pending, HumanFeedbackPending)
+    assert len(llm.received) == 1
+    assert tool.runs == []
+
+
+@pytest.mark.parametrize("effort", ["low", "medium", "high"])
+def test_steps_run_together_stop_at_a_call_waiting_for_approval_too(db, monkeypatch, effort):
+    given = planned(monkeypatch, "Log the meeting", "Note the renewal", chained=False)
+    tool = LogMeeting()
+    # Whichever step asks first makes the call; the other answers in text.
+    llm = ScriptedThenDone(calls(("crm_log_meeting", ACME)))
+    flow = approval_flow(planning_agent(llm, tool, effort), db)
+
+    pending = flow.handle_turn("Log my meeting with Acme", session_id="s1")
+
+    # One model call a step: no model judges the batch, plans again or writes
+    # an answer while the call waits.
+    assert isinstance(pending, HumanFeedbackPending)
+    assert len(llm.received) == 2
+    assert len(given) == 1
+    _, saved = db.load_pending_feedback("s1")
+    assert saved.to_dict()["method_output"] == REVIEWED
+    assert tool.runs == []
+
+
+def test_steps_run_together_that_both_ask_are_put_to_the_person_one_at_a_time(db, monkeypatch):
+    given = planned(monkeypatch, "Log the meeting", "Log it in the other CRM", chained=False)
+    tool = LogMeeting()
+    # Both steps of the first run ask, and one step of the run after the answer.
+    llm = ScriptedThenDone(*[calls(("crm_log_meeting", ACME))] * 3)
+    flow = approval_flow(planning_agent(llm, tool), db)
+
+    pending = flow.handle_turn("Log my meeting with Acme in both CRMs", session_id="s1")
+
+    assert isinstance(pending, HumanFeedbackPending)
+    assert len(llm.received) == 2
+    assert tool.runs == []
+
+    again = answer(flow, db, "approve")
+
+    # The answer runs the one call the person was shown. The run that resumes
+    # the turn is told the other was never shown, so it is not taken as done:
+    # asked for again, it waits for an answer of its own.
+    assert tool.runs == [ACME]
+    since = given[1].split("<since_the_request>", 1)[1].split("</since_the_request>")[0]
+    assert since.count("> Waiting for the user to approve this call to crm_log_meeting.") == 1
+    assert since.count("was not shown to them and did not run") == 1
+    assert isinstance(again, HumanFeedbackPending)
+    _, saved = db.load_pending_feedback("s1")
+    assert saved.to_dict()["method_output"] == REVIEWED
+
+    assert not isinstance(answer(flow, db, "approve"), HumanFeedbackPending)
+    assert tool.runs == [ACME, ACME]
+
+
+def test_the_resumed_planning_run_is_told_the_steps_done_before_the_pause(db, monkeypatch):
+    given = planned(monkeypatch, "Look up the account", "Log the meeting")
+    tool = LogMeeting()
+    llm = ScriptedThenDone(LOOKED_UP, calls(("crm_log_meeting", ACME)))
+    flow = approval_flow(planning_agent(llm, tool), db)
+    flow.handle_turn("Log my meeting with Acme", session_id="s1")
+
+    answer(flow, db, "approve")
+
+    since = given[1].split("<since_the_request>", 1)[1].split("</since_the_request>")[0]
+    looked_up = since.index(f"> Step 1: Look up the account\n> Its result:\n> {LOOKED_UP}")
+    waited = since.index(
+        "> Step 2: Log the meeting\n> Its result:\n"
+        "> Waiting for the user to approve this call to crm_log_meeting."
+    )
+    approved = since.index("> The user approved this call. Its result:")
+    assert looked_up < waited < approved
+    assert tool.runs == [ACME]
+
+
+@pytest.mark.parametrize(
+    ("make_llm", "looked_up"),
+    [
+        (
+            lambda: ScriptedThenDone(
+                calls(("crm_look_up", {"account": "Acme"})),
+                calls(("crm_log_meeting", ACME)),
+            ),
+            '> You called crm_look_up with {"account": "Acme"}\n'
+            "> Its result:\n> Acme is a customer",
+        ),
+        (
+            lambda: TextThenDone(
+                'Thought: check\nAction: crm_look_up\nAction Input: {"account": "Acme"}',
+                f"Thought: log it\nAction: crm_log_meeting\nAction Input: {json.dumps(ACME)}",
+            ),
+            '> Action: crm_look_up\n> Action Input: {"account": "Acme"}\n'
+            "> Observation: Acme is a customer",
+        ),
+    ],
+    ids=["native tool calling", "tool calls as text"],
+)
+def test_the_resumed_planning_run_is_told_the_calls_its_paused_step_made(
+    db, monkeypatch, make_llm, looked_up
+):
+    given = planned(monkeypatch, "Look up the account and log the meeting")
+    tool, look_up = LogMeeting(), LookUp()
+    agent = make_agent(
+        make_llm(),
+        [tool, look_up],
+        tools_requiring_approval=["crm_log_meeting"],
+        planning_config=PlanningConfig(reasoning_effort="low"),
+    )
+    flow = approval_flow(agent, db)
+    flow.handle_turn("Log my meeting with Acme", session_id="s1")
+
+    answer(flow, db, "reject")
+
+    # One step did both, so no finished step holds the look-up: the call does.
+    since = given[1].split("<since_the_request>", 1)[1].split("</since_the_request>")[0]
+    assert since.index(looked_up) < since.index("> The user declined this call")
+    assert since.count("crm_look_up") == 1
+    assert look_up.runs == ["Acme"]
+    assert tool.runs == []
+
+
+class LongLookUp(LookUp):
+    def _run(self, account: str) -> str:
+        self.runs.append(account)
+        return f"{account} is a customer. " + "History. " * 20_000 + "Renews in May."
+
+
+def test_what_is_kept_of_a_paused_plan_for_the_resumed_run_is_short(db, monkeypatch):
+    planned(monkeypatch, "Look up the account and log the meeting")
+    tool, look_up = LogMeeting(), LongLookUp()
+    llm = ScriptedThenDone(
+        calls(("crm_look_up", {"account": "Acme"})),
+        calls(("crm_log_meeting", ACME)),
+    )
+    agent = make_agent(
+        llm,
+        [tool, look_up],
+        tools_requiring_approval=["crm_log_meeting"],
+        planning_config=PlanningConfig(reasoning_effort="low"),
+    )
+    flow = approval_flow(agent, db)
+
+    flow.handle_turn("Log my meeting with Acme", session_id="s1")
+
+    # The flow's state holds it until the turn ends: enough of each call to
+    # not make it again, its start and its end, and not the whole result.
+    kept = [m["content"] for m in flow.state.answered_tool_calls]
+    looked_up = next(k for k in kept if "You called crm_look_up" in k)
+    assert "Acme is a customer. History." in looked_up
+    assert looked_up.endswith("Renews in May.\n</application_data>")
+    assert all(len(k) < 2_100 for k in kept)
+
+
+def test_a_run_that_does_not_plan_is_told_no_steps(db):
+    tool, llm, agent = paused_on_a_logged_meeting("Logged your Acme meeting.")
+    flow = approval_flow(agent, db)
+    flow.handle_turn("Log my meeting with Acme", session_id="s1")
+
+    answer(flow, db, "approve")
+
+    assert not any(
+        "A step of your plan" in str(m.get("content")) for m in llm.received[-1]
+    )
+

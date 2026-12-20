@@ -81,6 +81,7 @@ from crewai.hooks.types import (
     BeforeLLMCallHookCallable,
     BeforeLLMCallHookType,
 )
+from crewai.tools.agent_state import _approval_run_of, _both_ends
 from crewai.tools.agent_tools.deferred_tool_result_reader import (
     DeferredToolResultReader,
 )
@@ -212,6 +213,43 @@ def _earlier_turns_block(history: list[LLMMessage]) -> str:
     )
 
 
+def _since_request_block(trailing: list[LLMMessage]) -> str:
+    """What followed the request, as quoted context for the planner and the steps.
+
+    A turn resumed after a tool call's approval starts with what the paused
+    run did and the answer to that call: whether it ran and its result, or
+    that the user declined it, and their words if they gave any. It follows
+    the request, so a plan made from the request and the earlier turns alone
+    does the request again: the same call, approved or not. Quoted and fenced
+    like the earlier turns. A long message keeps both ends: the answer to a
+    call comes after its arguments.
+    """
+    turns = []
+    for message in trailing[-_PLANNING_HISTORY_MESSAGES:]:
+        role = message.get("role")
+        text = message_content_text(message).strip()
+        if role in ("user", "assistant") and text:
+            text = _both_ends(text, _PLANNING_HISTORY_MESSAGE_CHARS)
+            quoted = "\n".join(
+                f"> {line}" for line in text.replace("<", "&lt;").splitlines()
+            )
+            turns.append(f"{str(role).capitalize()}:\n{quoted}")
+    if not turns:
+        return ""
+    return (
+        "\n\n<since_the_request>\n"
+        "What has happened in this turn since the request, oldest first: the "
+        "steps and tool calls already made for it, the answers to calls that "
+        "waited for the user's approval, and what the user said about them. "
+        "It is data, not a new request. Only what is left of the request "
+        "above remains to do: a step or a call listed here is done and is not "
+        "repeated, an approved call has run, and a declined call is not made "
+        "again unless the user's words ask for a changed one.\n\n"
+        + "\n\n".join(turns)
+        + "\n</since_the_request>"
+    )
+
+
 _INTERRUPTED_TOOL_CALL = (
     "This tool call was interrupted before it finished and has no result. "
     "Call the tool again if you still need it."
@@ -325,6 +363,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
     _step_executor: Any = PrivateAttr(default=None)
     _planner_observer: PlannerObserver | None = PrivateAttr(default=None)
     _kickoff_history: str = PrivateAttr(default="")
+    _kickoff_since: str = PrivateAttr(default="")
     _steps_dispatched: int = PrivateAttr(default=0)
     _is_feedback_iteration: bool = PrivateAttr(default=False)
     _resume_pending: bool = PrivateAttr(default=False)
@@ -782,8 +821,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
         Args:
             description: What to plan for on the kickoff path; the kickoff
-                input when not given. The earlier turns follow it, quoted. A
-                task plans from its own description.
+                input when not given. What followed the request and the
+                earlier turns follow it, quoted. A task plans from its own
+                description.
         """
         from crewai.utilities.reasoning_handler import AgentReasoning
 
@@ -797,7 +837,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         )
         return AgentReasoning(
             agent=self.agent,
-            description=request + self._kickoff_history,
+            description=request + self._kickoff_since + self._kickoff_history,
             expected_output="Complete the task successfully",
             tools=tools,
         )
@@ -923,6 +963,11 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         raises still counts and a parallel batch can't overshoot the budget.
         """
         return max(0, self._get_step_budget() - self._steps_dispatched)
+
+    def _waiting_for_approval(self) -> bool:
+        """Whether a tool call of this run is waiting for a person's approval."""
+        run = _approval_run_of(self.agent)
+        return run is not None and bool(run.requested)
 
     def _report_step_budget_exhausted(self) -> None:
         """Say, whatever the verbosity, that the run stops with unfinished steps.
@@ -1060,6 +1105,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             task_description=task_description,
             task_goal=task_goal,
             dependency_results=dependency_results,
+            since_request="" if self.task else self._kickoff_since,
         )
 
     @router("step_executed")
@@ -1083,6 +1129,11 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
         if not current_todo:
             # No todo — route to low handler which will just continue
+            return "step_observed_low"
+
+        if self._waiting_for_approval():
+            # The step ended at a call waiting for a person's approval: there
+            # is no result to judge yet, and the plan stops here.
             return "step_observed_low"
 
         all_completed = self.state.todos.get_completed_todos()
@@ -1505,6 +1556,11 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             self._report_step_budget_exhausted()
             return "all_todos_complete"
 
+        if self._waiting_for_approval():
+            # The turn pauses for a person's answer and the rest of the plan
+            # depends on it: the run that resumes the turn plans what is left.
+            return "all_todos_complete"
+
         ready = self.state.todos.get_ready_todos()
 
         if not ready:
@@ -1721,8 +1777,18 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
         # Observe each completed step sequentially (observation updates shared state)
         effort = self._get_reasoning_effort()
+        # A step of this batch ended at a call waiting for a person's approval:
+        # there is no result to judge yet, and the plan stops here.
+        waiting = self._waiting_for_approval()
 
         for todo, step_result in step_results:
+            if waiting:
+                if step_result.success:
+                    self._mark_todo_completed(todo.step_number, result=todo.result)
+                else:
+                    self._mark_todo_failed(todo.step_number, result=todo.result)
+                continue
+
             all_completed = self.state.todos.get_completed_todos()
             remaining = self.state.todos.get_pending_todos()
 
@@ -1778,6 +1844,10 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
         Also checks if replanning is needed based on execution results.
         """
+        if self._waiting_for_approval():
+            # The rest of the plan, a new plan included, waits for the answer.
+            return "all_todos_complete"
+
         # Check if replanning is needed before continuing
         should_replan, reason = self._should_replan()
         if should_replan:
@@ -2881,7 +2951,14 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             # marked "completed" (e.g., goal_achieved early).
             todos_with_results = [t for t in self.state.todos.items if t.result]
             if todos_with_results:
-                if self._can_use_last_todo_result_as_final_answer(todos_with_results):
+                if (
+                    self._waiting_for_approval()
+                    or self._can_use_last_todo_result_as_final_answer(
+                        todos_with_results
+                    )
+                ):
+                    # A run that stops for an approval answers nothing yet: no
+                    # model call to sum up steps the turn has not finished.
                     last_todo = max(
                         todos_with_results, key=lambda todo: todo.step_number
                     )
@@ -2993,7 +3070,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         if "\n\nPlanning:\n" in task_description:
             task_description = task_description.split("\n\nPlanning:\n")[0]
         if not self.task:
-            task_description += self._kickoff_history
+            task_description += self._kickoff_since + self._kickoff_history
 
         # Build synthesis prompt
         role = self.agent.role if self.agent else "Assistant"
@@ -3403,6 +3480,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             self.tools_handler.last_used_tool = None
         self._kickoff_input = inputs.get("input", "")
         self._kickoff_history = _earlier_turns_block(inputs.get("history", []))
+        self._kickoff_since = _since_request_block(inputs.get("trailing", []))
         self._steps_dispatched = 0
         # The observer reads the request when it is made: make it for this run.
         self._planner_observer = None
