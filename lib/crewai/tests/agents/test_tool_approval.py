@@ -1194,6 +1194,47 @@ def test_a_planning_run_stops_its_plan_at_a_call_waiting_for_approval(
     assert tool.runs == []
 
 
+class SeatCount(BaseTool):
+    """Not a tool that needs approval: one whose result is the answer."""
+
+    name: str = "crm_seat_count"
+    description: str = "How many seats an account has, to give the user as it is."
+    result_as_answer: bool = True
+    runs: list[str] = Field(default_factory=list)
+
+    def _run(self, account: str) -> str:
+        self.runs.append(account)
+        return f"{account} has 42 seats"
+
+
+@pytest.mark.parametrize(
+    "make_llm",
+    [
+        lambda: ScriptedThenDone(calls(("crm_seat_count", {"account": "Acme"}))),
+        lambda: TextThenDone(
+            'Thought: count them\nAction: crm_seat_count\nAction Input: {"account": "Acme"}'
+        ),
+    ],
+    ids=["native tool calling", "tool calls as text"],
+)
+def test_a_planned_step_ends_at_any_tool_whose_result_is_the_answer(monkeypatch, make_llm):
+    planned(monkeypatch, "Count the seats")
+    tool = SeatCount()
+    llm = make_llm()
+    agent = make_agent(
+        llm, [tool], planning_config=PlanningConfig(reasoning_effort="low")
+    )
+
+    result = agent.kickoff("How many seats does Acme have?")
+
+    # The step asks the model once: the tool's result ends it, and no call
+    # goes to the model with that result to say more.
+    step_calls = [m for m in llm.received if "You are executing" in m[0]["content"]]
+    assert len(step_calls) == 1
+    assert tool.runs == ["Acme"]
+    assert result.raw
+
+
 @pytest.mark.parametrize("effort", ["medium", "high"])
 def test_a_step_waiting_for_approval_is_not_judged_by_a_model(db, monkeypatch, effort):
     planned(monkeypatch, "Log the meeting", "Tell them it is logged")
