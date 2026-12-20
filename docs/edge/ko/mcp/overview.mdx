@@ -57,7 +57,9 @@ CrewAI와 MCP 통합에 대한 종합적인 안내를 위해 이 비디오 튜�
 
 ## 설치
 
-`crewai-tools`와 함께 MCP를 사용하기 전에, 아래 명령어를 통해 `mcp` 추가 `crewai-tools` 종속성을 설치해야 합니다:
+`mcps` 필드는 `crewai`만으로 동작합니다. CrewAI가 Model Context Protocol을 직접 구현하므로 별도의 MCP 라이브러리를 설치할 필요가 없습니다.
+
+`MCPServerAdapter`는 `mcp` 라이브러리를 사용합니다. `crewai-tools`의 `mcp` extra로 설치하세요:
 
 ```shell
 uv pip install 'crewai-tools[mcp]'
