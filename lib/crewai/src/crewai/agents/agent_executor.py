@@ -81,6 +81,7 @@ from crewai.hooks.types import (
     BeforeLLMCallHookCallable,
     BeforeLLMCallHookType,
 )
+from crewai.tools.agent_state import _DATA_TAG
 from crewai.tools.agent_tools.deferred_tool_result_reader import (
     DeferredToolResultReader,
 )
@@ -194,6 +195,9 @@ def _earlier_turns_block(history: list[LLMMessage]) -> str:
     for message in history[-_PLANNING_HISTORY_MESSAGES:]:
         role = message.get("role")
         text = message_content_text(message).strip()
+        if _is_data_message(message):
+            # The application's data has its own block: see _application_data_block.
+            continue
         if role in ("user", "assistant") and text:
             if len(text) > _PLANNING_HISTORY_MESSAGE_CHARS:
                 text = text[:_PLANNING_HISTORY_MESSAGE_CHARS] + " [...]"
@@ -210,6 +214,45 @@ def _earlier_turns_block(history: list[LLMMessage]) -> str:
         + "\n\n".join(turns)
         + "\n</conversation_history>"
     )
+
+
+# What the application attached to the request: a conversational agent's
+# state and the app's context. Larger than a turn, since a state can hold the
+# work in progress the agent kept so as not to do it again, but capped: every
+# step of the plan is given it.
+_APPLICATION_DATA_CHARS = 24_000
+
+
+def _is_data_message(message: LLMMessage) -> bool:
+    return message.get("role") == "user" and message_content_text(
+        message
+    ).lstrip().startswith(f"<{_DATA_TAG}>")
+
+
+def _application_data_block(history: list[LLMMessage]) -> str:
+    """What the application attached to the request, for the planner and the steps.
+
+    A conversational agent's turn carries a data message just before the
+    request: the conversation's state and the app's context. Planning on, the
+    planner saw it only as an earlier turn cut to 2,000 characters, and the
+    steps not at all, so a plan could not use what the state kept and did the
+    work again. The message is already a fenced data block with ``<`` escaped;
+    a long one keeps both ends, and so its closing tag.
+    """
+    data = next(
+        (
+            message_content_text(message).strip()
+            for message in reversed(history)
+            if _is_data_message(message)
+        ),
+        "",
+    )
+    if not data:
+        return ""
+    if len(data) > _APPLICATION_DATA_CHARS:
+        tail = _APPLICATION_DATA_CHARS // 4
+        data = data[: _APPLICATION_DATA_CHARS - tail] + "\n[...]\n" + data[-tail:]
+    return "\n\n" + data
 
 
 _INTERRUPTED_TOOL_CALL = (
@@ -325,6 +368,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
     _step_executor: Any = PrivateAttr(default=None)
     _planner_observer: PlannerObserver | None = PrivateAttr(default=None)
     _kickoff_history: str = PrivateAttr(default="")
+    _kickoff_data: str = PrivateAttr(default="")
     _steps_dispatched: int = PrivateAttr(default=0)
     _is_feedback_iteration: bool = PrivateAttr(default=False)
     _resume_pending: bool = PrivateAttr(default=False)
@@ -797,7 +841,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         )
         return AgentReasoning(
             agent=self.agent,
-            description=request + self._kickoff_history,
+            description=request + self._kickoff_data + self._kickoff_history,
             expected_output="Complete the task successfully",
             tools=tools,
         )
@@ -1060,6 +1104,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             task_description=task_description,
             task_goal=task_goal,
             dependency_results=dependency_results,
+            application_data="" if self.task else self._kickoff_data,
         )
 
     @router("step_executed")
@@ -2993,7 +3038,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         if "\n\nPlanning:\n" in task_description:
             task_description = task_description.split("\n\nPlanning:\n")[0]
         if not self.task:
-            task_description += self._kickoff_history
+            task_description += self._kickoff_data + self._kickoff_history
 
         # Build synthesis prompt
         role = self.agent.role if self.agent else "Assistant"
@@ -3403,6 +3448,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             self.tools_handler.last_used_tool = None
         self._kickoff_input = inputs.get("input", "")
         self._kickoff_history = _earlier_turns_block(inputs.get("history", []))
+        self._kickoff_data = _application_data_block(inputs.get("history", []))
         self._steps_dispatched = 0
         # The observer reads the request when it is made: make it for this run.
         self._planner_observer = None

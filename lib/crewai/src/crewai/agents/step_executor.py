@@ -304,6 +304,11 @@ class StepExecutor:
                     )
                 )
 
+        if context.application_data:
+            # The conversation's state and the app's context: what the step
+            # needs may already be there, kept by an earlier turn.
+            parts.append(context.application_data.strip())
+
         parts.append(
             I18N_DEFAULT.retrieve("planning", "step_executor_user_prompt").format(
                 step_description=todo.description,

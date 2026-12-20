@@ -23,11 +23,16 @@ class StepExecutionContext:
         task_goal: The expected output / goal of the overall task.
         dependency_results: Mapping of step_number → final result string
             for all completed dependencies of the current step.
+        application_data: What the application attached to the request, such
+            as a conversational agent's state, as a fenced data block.
     """
 
     task_description: str
     task_goal: str
     dependency_results: dict[int, str] = field(default_factory=dict)
+    # What the application attached to the request (a conversational agent's
+    # state and the app's context), as a fenced data block, or "".
+    application_data: str = ""
 
     def get_dependency_result(self, step_number: int) -> str | None:
         """Get the final result of a dependency step.

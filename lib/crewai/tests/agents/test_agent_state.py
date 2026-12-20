@@ -885,3 +885,114 @@ def test_a_state_schema_ref_outside_the_schema_is_refused(ref):
     state = {"type": "object", "properties": {"x": {"$ref": ref}}}
     with pytest.raises(ValueError, match=f"JSON Schema \\$ref '{ref}' points outside the schema"):
         make_agent(ScriptedLLM(), state=state)
+
+
+# Planning: the planner and every step work from text, not the message list.
+
+
+class ThenDone(ScriptedLLM):
+    """Scripted while the script lasts, then plain text: a planned run makes more calls."""
+
+    def call(self, messages, tools=None, **kwargs):
+        if not self.responses:
+            self.responses.append("Done.")
+        return super().call(messages, tools=tools, **kwargs)
+
+
+def planned(monkeypatch, *steps):
+    """Plans every run as these steps; returns what the planner was given each time."""
+    from crewai.utilities.planning_types import PlanStep
+    from crewai.utilities.reasoning_handler import (
+        AgentReasoning,
+        AgentReasoningOutput,
+        ReasoningPlan,
+    )
+
+    given = []
+
+    def plan(self):
+        given.append(self.description)
+        return AgentReasoningOutput(
+            plan=ReasoningPlan(
+                plan="Do the steps in order.",
+                ready=True,
+                steps=[
+                    PlanStep(step_number=n, description=d, depends_on=[n - 1] if n > 1 else [])
+                    for n, d in enumerate(steps, start=1)
+                ],
+            )
+        )
+
+    monkeypatch.setattr(AgentReasoning, "handle_agent_reasoning", plan)
+    return given
+
+
+def planning_flow(llm, **lists):
+    from crewai.agent.planning_config import PlanningConfig
+
+    return agent_flow(
+        lambda: make_agent(
+            llm, state=DeskState, planning_config=PlanningConfig(reasoning_effort="low"), **lists
+        ),
+        state=DeskState,
+        external_editable_state=lists.get("external_editable_state", ()),
+    )
+
+
+def step_prompts(llm):
+    return [
+        next(m["content"] for m in call if m["role"] == "user")
+        for call in llm.received
+        if any("You are executing" in str(m.get("content")) for m in call)
+    ]
+
+
+def test_a_planning_agent_plans_and_runs_its_steps_with_the_state(db, monkeypatch):
+    given = planned(monkeypatch, "Read the todos", "Say what is left")
+    llm = ThenDone()
+    flow = planning_flow(llm, **LISTS)(persistence=db)
+
+    flow.handle_turn(
+        "What is left on my list?",
+        session_id="s1",
+        state={**ALICE, "todos": [{"text": "buy milk"}, {"text": "call Ana", "done": True}]},
+    )
+
+    # The state is its own block for the planner, whole, not an earlier turn
+    # cut short; and every step is given it.
+    todo = '/todos/0: {"text": "buy milk", "done": false}'
+    assert todo in given[0]
+    assert "&lt;application_data" not in given[0]
+    assert given[0].index(todo) < given[0].index("</application_data>")
+    prompts = step_prompts(llm)
+    assert len(prompts) == 2
+    assert all(todo in prompt and "<application_data>" in prompt for prompt in prompts)
+    assert all("user_id" not in prompt and "u-123" not in prompt for prompt in prompts)
+
+
+def test_a_planning_agent_gets_a_long_state_with_both_ends(db, monkeypatch):
+    given = planned(monkeypatch, "Read the todos")
+    llm = ThenDone()
+    flow = planning_flow(llm, **LISTS)(persistence=db)
+    todos = [{"text": f"todo {n} " + "x" * 200} for n in range(200)]
+
+    flow.handle_turn("What is left?", session_id="s1", state={"todos": todos})
+
+    block = given[0][given[0].index("<application_data>") :]
+    assert "/todos/0: " in block and "/todos/199: " in block
+    assert block.rstrip().endswith("</application_data>")
+    assert len(block) < 25_000
+    assert "[...]" in block
+
+
+def test_a_planning_agent_without_state_or_data_plans_as_before(monkeypatch):
+    from crewai.agent.planning_config import PlanningConfig
+
+    given = planned(monkeypatch, "Answer")
+    llm = ThenDone()
+    agent = make_agent(llm, planning_config=PlanningConfig(reasoning_effort="low"))
+
+    agent.kickoff("Hello")
+
+    assert "application_data" not in given[0]
+    assert all("application_data" not in prompt for prompt in step_prompts(llm))
