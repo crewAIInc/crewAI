@@ -2556,8 +2556,9 @@ class OpenAICompletion(BaseLLM):
                 # A refusal carries no parsed object. Return it instead of
                 # sending the same messages again without the schema.
                 if math_reasoning.refusal:
+                    refusal = self._apply_stop_words(math_reasoning.refusal)
                     self._emit_call_completed_event(
-                        response=math_reasoning.refusal,
+                        response=refusal,
                         call_type=LLMCallType.LLM_CALL,
                         from_task=from_task,
                         from_agent=from_agent,
@@ -2566,7 +2567,9 @@ class OpenAICompletion(BaseLLM):
                         finish_reason=parsed_finish_reason,
                         response_id=parsed_response_id,
                     )
-                    return math_reasoning.refusal
+                    return self._invoke_after_llm_call_hooks(
+                        params["messages"], refusal, from_agent
+                    )
 
             raw_response = (
                 self._get_sync_client().chat.completions.with_raw_response.create(
@@ -3013,8 +3016,9 @@ class OpenAICompletion(BaseLLM):
                 # A refusal carries no parsed object. Return it instead of
                 # sending the same messages again without the schema.
                 if math_reasoning.refusal:
+                    refusal = self._apply_stop_words(math_reasoning.refusal)
                     self._emit_call_completed_event(
-                        response=math_reasoning.refusal,
+                        response=refusal,
                         call_type=LLMCallType.LLM_CALL,
                         from_task=from_task,
                         from_agent=from_agent,
@@ -3023,7 +3027,7 @@ class OpenAICompletion(BaseLLM):
                         finish_reason=parsed_finish_reason,
                         response_id=parsed_response_id,
                     )
-                    return math_reasoning.refusal
+                    return refusal
 
             raw_response = await self._get_async_client().chat.completions.with_raw_response.create(
                 **params
