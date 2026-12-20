@@ -86,6 +86,7 @@ from crewai.tools.agent_state import (
     _DATA_TAG,
     _AttachedData,
     _attached_data,
+    _count_state_tokens,
     _keep_both_ends,
 )
 from crewai.tools.agent_tools.deferred_tool_result_reader import (
@@ -242,7 +243,9 @@ def _split_attached_data(
     return history, None
 
 
-def _application_data_block(data: str, budget: int = DEFAULT_STATE_TOKEN_BUDGET) -> str:
+def _application_data_block(
+    data: str, budget: int = DEFAULT_STATE_TOKEN_BUDGET, llm: Any = None
+) -> str:
     """What the application attached to the request, for the planner and the steps.
 
     A conversational agent's turn carries a data message just before the
@@ -269,7 +272,9 @@ def _application_data_block(data: str, budget: int = DEFAULT_STATE_TOKEN_BUDGET)
     if lines[:1] == [opening] and lines[-1:] == [closing]:
         lines = lines[1:-1]
     body = "\n".join(lines).replace("<", "&lt;")
-    head, end, left_out = _keep_both_ends(body, budget)
+    head, end, left_out = _keep_both_ends(
+        body, budget, _count_state_tokens(body, llm, budget)
+    )
     body = (
         f"{head}\n[... {left_out:,} tokens of this block left out: it is over "
         f"its budget of {budget:,} ...]\n{end}"
@@ -1111,6 +1116,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         return _application_data_block(
             self._kickoff_attached.current(),
             getattr(self.agent, "state_token_budget", DEFAULT_STATE_TOKEN_BUDGET),
+            getattr(self.agent, "llm", None),
         )
 
     def _build_context_for_todo(self, todo: TodoItem) -> StepExecutionContext:

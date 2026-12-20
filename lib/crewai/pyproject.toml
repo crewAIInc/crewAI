@@ -33,8 +33,6 @@ dependencies = [
     "mcp>=1.30.0,<2",
     "pyyaml~=6.0",
     "lancedb>=0.33.0,<1.0.0",
-    # Counts a conversational agent's state against its token budget.
-    "tiktoken>=0.8.0,<0.13",
 ]
 
 [project.urls]

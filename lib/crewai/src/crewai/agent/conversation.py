@@ -218,6 +218,7 @@ class _AgentTurnState:
         self._hidden = set(agent.agent_hidden_state)
         self._readonly = set(agent.agent_readonly_state)
         self._budget = agent.state_token_budget
+        self._llm = agent.llm
         self._mutable = [
             name
             for name in model.model_fields
@@ -241,7 +242,7 @@ class _AgentTurnState:
 
     def listing(self) -> str:
         lines = self._lines()
-        size = _count_state_tokens("\n".join(lines))
+        size = _count_state_tokens("\n".join(lines), self._llm, self._budget)
         if size > self._budget:
             # Told every turn it stays over, not only when a write takes it there.
             lines.insert(0, _over_budget(size, self._budget))
@@ -356,7 +357,7 @@ class _AgentTurnState:
         }
         # Told when it writes, so it can choose what to drop: the state is kept
         # whole, never cut by the framework.
-        size = _count_state_tokens("\n".join(self._lines()))
+        size = _count_state_tokens("\n".join(self._lines()), self._llm, self._budget)
         if size > self._budget:
             result["warning"] = _over_budget(size, self._budget)
         return json.dumps(result, ensure_ascii=False)

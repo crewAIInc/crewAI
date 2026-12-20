@@ -951,9 +951,8 @@ def planning_flow(llm, budget=None, effort="low", **lists):
 
 
 def count_tokens(text):
-    import tiktoken
-
-    return len(tiktoken.get_encoding("o200k_base").encode(text, disallowed_special=()))
+    """The estimate a scripted model counts with: one token per four characters."""
+    return (len(text) + 3) // 4
 
 
 def step_prompts(llm):
@@ -1188,10 +1187,33 @@ def test_a_tiny_budget_still_bounds_what_a_planning_agent_is_given(db, monkeypat
     assert len(block) < 300
 
 
-def test_the_state_is_counted_in_tokens_not_characters():
-    from crewai.tools.agent_state import _count_state_tokens
+class CountingLLM(ThenDone):
+    """Counts tokens as a model would, one per two characters, and keeps what it was asked."""
 
-    # Characters and tokens part ways: a long word is one token or a few, not len/4.
-    assert _count_state_tokens("hello world") == count_tokens("hello world") == 2
-    text = '/todos/0: {"text": "buy milk", "done": false}\n' * 100
-    assert _count_state_tokens(text) == count_tokens(text) != (len(text) + 3) // 4
+    def __init__(self, *responses):
+        super().__init__(*responses)
+        self.counted = []
+
+    def get_input_tokens_count(self, messages, tools=None, response_model=None):
+        if not isinstance(messages, str):
+            # The executor's own context-window check: not the state.
+            return super().get_input_tokens_count(messages, tools, response_model)
+        self.counted.append(messages)
+        return (len(messages) + 1) // 2
+
+
+def test_the_agents_model_counts_the_state_only_near_its_budget(db):
+    llm = CountingLLM("Ok.", "Ok.")
+    lists = {**LISTS, "state_token_budget": 400}
+    run_turn(llm, db, "Hi", state={"todos": [{"text": "short"}]}, lists=lists)
+    # Well under half the budget by the estimate: the model is not asked.
+    assert llm.counted == []
+
+    big = [{"text": f"todo {n} " + "x" * 40} for n in range(16)]
+    run_turn(llm, db, "Hi", state={"todos": big}, lists=lists)
+    # Near it, the model counts, and its count (not the estimate) says it is over.
+    assert llm.counted
+    listing = data_message(llm, call=1)
+    size = (len(llm.counted[-1]) + 1) // 2
+    assert f"The state is {size:,} tokens, over its budget of 400." in listing
+    assert (len(llm.counted[-1]) + 3) // 4 < 400 < size

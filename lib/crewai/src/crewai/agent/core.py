@@ -364,8 +364,9 @@ class Agent(BaseAgent):
         default=DEFAULT_STATE_TOKEN_BUDGET,
         gt=0,
         description=(
-            "How large the state the agent is shown may grow, in tokens "
-            "(counted with tiktoken's o200k_base). Over it, the state tools and "
+            "How large the state the agent is shown may grow, in tokens of "
+            "the agent's model (counted by the model when a quick estimate "
+            "puts the state over half the budget). Over it, the state tools and "
             "the state listing tell the agent to remove what is finished or "
             "summarize it, and a planning run gives its planner, steps and step "
             "reviewer the start and the end of it."
