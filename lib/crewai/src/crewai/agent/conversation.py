@@ -62,9 +62,32 @@ from crewai.utilities.message_utils import message_content_text
 from crewai.utilities.types import LLMMessage
 
 
+def _ran_before_the_pause(messages: list[LLMMessage]) -> list[LLMMessage]:
+    """A paused run's messages, without the tool calls that did not run.
+
+    The run stops at the call waiting for review: its result, the stand-in, is
+    the last one, and the calls after it in the same batch have none.
+    """
+    results = [m for m in messages if m.get("role") == "tool"]
+    ran = {m.get("tool_call_id") for m in results[:-1]}
+    kept: list[LLMMessage] = []
+    for message in messages:
+        if message.get("tool_calls"):
+            calls = [c for c in message["tool_calls"] if c.get("id") in ran]
+            if calls:
+                kept.append(cast(LLMMessage, {**message, "tool_calls": calls}))
+        elif message.get("role") != "tool" or message.get("tool_call_id") in ran:
+            kept.append(message)
+    return kept
+
+
 class AgentConversationState(ConversationState):
     # What the agent was told of this turn's answered tool calls, for its later runs.
     answered_tool_calls: list[dict[str, Any]] = Field(default_factory=list)
+    # Tool calls and results from this turn's runs that ended on a call waiting for
+    # approval. The turn's reply keeps them with its own, so later turns see what was
+    # read before the pause.
+    paused_tool_messages: list[dict[str, Any]] = Field(default_factory=list)
 
     @field_validator("messages", mode="before")
     @classmethod
@@ -458,6 +481,7 @@ def agent_flow(
         @(listen("converse") if conversation_enabled else start())
         async def converse_turn(self) -> LiteAgentOutput:
             self.state.answered_tool_calls = []
+            self.state.paused_tool_messages = []
             return await self._run_agent()
 
         async def _run_agent(
@@ -539,6 +563,18 @@ def agent_flow(
                 if requested:
                     run.told.extend(_calls_before_the_pause(messages, result.messages))
                     run.told.extend(_steps_before_the_pause(result.todos))
+                    if conversation_enabled:
+                        paused = cast(
+                            "list[LLMMessage]", self.state.paused_tool_messages
+                        )
+                        self.state.paused_tool_messages = [
+                            *self.state.paused_tool_messages,
+                            *_turn_tool_messages(
+                                _ran_before_the_pause(result.messages),
+                                [*history, *paused],
+                                result._withheld_call_ids,
+                            ),
+                        ]
                 # The run adds what the agent was told of an answered call.
                 self.state.answered_tool_calls = cast("list[dict[str, Any]]", run.told)
             self._requested_call = requested[0] if requested else None
@@ -550,9 +586,15 @@ def agent_flow(
                     getattr(agent.llm, reset, lambda: None)()
             # A turn waiting for approval replies once the agent has the answer.
             if conversation_enabled and not requested:
-                tool_messages = _turn_tool_messages(
-                    result.messages, history, result._withheld_call_ids
-                )
+                # Calls kept from a pause count as history: no call may reuse their ids.
+                paused = cast("list[LLMMessage]", self.state.paused_tool_messages)
+                tool_messages = [
+                    *paused,
+                    *_turn_tool_messages(
+                        result.messages, [*history, *paused], result._withheld_call_ids
+                    ),
+                ]
+                self.state.paused_tool_messages = []
                 self.append_assistant_message(
                     result.raw,
                     metadata={_TOOL_MESSAGES: tool_messages} if tool_messages else None,
