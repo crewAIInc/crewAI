@@ -101,13 +101,11 @@ Watch this video tutorial for a comprehensive guide on MCP integration with Crew
 
 ## Installation
 
-CrewAI MCP integration requires the `mcp` library:
+The `mcps` field works with `crewai` alone. CrewAI speaks the Model Context Protocol itself, so there is no MCP library to install.
+
+`MCPServerAdapter` uses the `mcp` library. Install it with the `mcp` extra of `crewai-tools`:
 
 ```shell
-# For Simple DSL Integration (Recommended)
-uv add mcp
-
-# For Advanced MCPServerAdapter usage
 uv pip install 'crewai-tools[mcp]'
 ```
 
