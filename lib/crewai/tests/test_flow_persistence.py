@@ -889,3 +889,34 @@ def test_class_persist_saves_reply_from_inherited_conversational_handler(tmp_pat
     saved_state = persistence.load_state("s1")
     assert saved_state is not None
     assert [m["content"] for m in saved_state["messages"]] == ["hi", "echo: hi"]
+
+
+@pytest.mark.parametrize(
+    ("state_json", "context_json"),
+    [
+        (
+            "[1, 2]",
+            '{"flow_id": "u1", "flow_class": "C", "method_name": "m",'
+            ' "method_output": null, "message": "hi"}',
+        ),
+        ('{"a": 1}', "[1]"),
+        ("42", '"hi"'),
+    ],
+)
+def test_load_pending_feedback_non_object_json_returns_none(
+    tmp_path, state_json, context_json
+):
+    """A pending row whose state/context is not a JSON object is absent."""
+    db_path = os.path.join(tmp_path, "test_feedback_flows.db")
+    persistence = SQLiteFlowPersistence(db_path)
+    persistence.init_db()
+
+    with closing(sqlite3.connect(db_path)) as conn, conn:
+        conn.execute(
+            "INSERT INTO pending_feedback"
+            " (flow_uuid, state_json, context_json, created_at)"
+            " VALUES (?, ?, ?, datetime('now'))",
+            ("u1", state_json, context_json),
+        )
+
+    assert persistence.load_pending_feedback("u1") is None
