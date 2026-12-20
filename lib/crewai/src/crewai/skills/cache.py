@@ -11,7 +11,7 @@ import json
 import logging
 from pathlib import Path
 import tarfile
-from typing import TypedDict
+from typing import TypedDict, cast
 import zipfile
 
 from crewai.skills.validation import versions_match
@@ -151,7 +151,7 @@ class SkillCacheManager:
                         # malformed entry _records_version treats as a miss.
                         _logger.debug("Skipping malformed cache entry: %s", meta_file)
                         continue
-                    results.append(meta)
+                    results.append(cast("SkillMetadata", meta))
         return results
 
     def invalidate(self, org: str, name: str) -> bool:
