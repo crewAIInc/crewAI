@@ -1,0 +1,58 @@
+name: MCP Conformance
+
+# crewai speaks the Model Context Protocol with its own client instead of
+# depending on the MCP SDK. The regular test run checks that client against
+# the SDK release in uv.lock. This job checks it against the newest release,
+# so a protocol or SDK change turns up here, red, before a user meets it.
+#
+# When it fails: read lib/crewai/tests/mcp/test_conformance.py. A protocol
+# revision the SDK has learned is either implemented in crewai.mcp or added to
+# that file's NOT_IMPLEMENTED set, with the reason.
+
+on:
+  schedule:
+    # Run weekly on Monday at 9:30 UTC
+    - cron: '30 9 * * 1'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'lib/crewai/src/crewai/mcp/**'
+      - 'lib/crewai/tests/mcp/**'
+      - '.github/workflows/mcp-conformance.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  conformance:
+    name: newest MCP SDK
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          version: "0.13.4"
+          # The SDK's 2.x line needs Python 3.11 or newer.
+          python-version: "3.12"
+          enable-cache: false
+
+      - name: Install the project
+        run: uv sync --all-groups --all-extras
+
+      # "Newest" is the newest release older than the cooldown that
+      # [tool.uv] exclude-newer sets in pyproject.toml.
+      - name: Replace the locked MCP SDK with the newest release
+        run: |
+          uv pip install --upgrade-package mcp mcp
+          uv pip show mcp
+
+      - name: Run the conformance suite
+        # --no-sync keeps the upgrade: a plain `uv run` restores uv.lock.
+        run: |
+          cd lib/crewai
+          uv run --no-sync pytest tests/mcp/test_conformance.py -vv
