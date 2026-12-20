@@ -1165,3 +1165,18 @@ def test_the_step_reviewer_judges_a_step_with_the_state_too(db, monkeypatch, eff
     assert all("<application_data>" in review for review in reviews)
     # Built when the step is reviewed: the review of the step that kept the todo sees it.
     assert '> /todos/0: {"text": "buy milk", "done": false}' in reviews[0]
+
+
+@pytest.mark.parametrize("budget", [1, 3, 4])
+def test_a_tiny_budget_still_bounds_what_a_planning_agent_is_given(db, monkeypatch, budget):
+    given = planned(monkeypatch, "Read the todos")
+    llm = ThenDone()
+    flow = planning_flow(llm, budget=budget, **LISTS)(persistence=db)
+    todos = [{"text": f"todo {n} " + "x" * 200} for n in range(50)]
+
+    flow.handle_turn("What is left?", session_id="s1", state={"todos": todos})
+
+    block = given[0][given[0].index("<application_data>") :]
+    assert f"over its budget of {budget:,} ...]" in block
+    assert "/todos/49" not in block and "/todos/0" not in block
+    assert len(block) < 300

@@ -275,7 +275,9 @@ def _application_data_block(data: str, budget: int = DEFAULT_STATE_CHAR_BUDGET) 
         body = (
             body[: budget - tail]
             + f"\n[... {left_out:,} characters of this block left out: it is over "
-            f"its budget of {budget:,} ...]\n" + body[-tail:]
+            f"its budget of {budget:,} ...]\n"
+            # Sliced from the end by position: body[-0:] would be the whole body.
+             + body[len(body) - tail :]
         )
     quoted = "\n".join(f"> {line}" for line in body.splitlines())
     return f"\n\n{opening}\n{quoted}\n{closing}"
