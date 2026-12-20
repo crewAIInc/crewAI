@@ -1,6 +1,7 @@
 """An execution timeout does not tell ToolUsage whether a write happened."""
 
 import asyncio
+from concurrent.futures import Future
 from unittest.mock import MagicMock, patch
 
 from crewai.tools.structured_tool import CrewStructuredTool
@@ -58,10 +59,54 @@ async def test_timeout_does_not_replay_tool(
     expected = "explicit" if with_args else "default"
     assert writes == ([expected] if write_first else [])
     assert "response lost" in result
+    assert "outcome is unknown" in result
+    assert "Verify the outcome before retrying" in result
     assert usage.last_failure is not None
+    assert "response lost" in usage.last_failure.message
+    assert "outcome is unknown" in usage.last_failure.message
     assert usage.last_failure.code == "TimeoutError"
     assert not usage.last_failure.retryable
     usage._telemetry.tool_usage_error.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asynchronous", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("late", [False, True], ids=["partial_write", "late_write"])
+async def test_timeout_does_not_duplicate_batch_writes(
+    asynchronous: bool, late: bool
+) -> None:
+    writes: list[str] = []
+    pending: Future[None] = Future()
+    items = ["A", "B", "C"]
+
+    def write_batch(batch: list[str]) -> str:
+        """Simulate a service that can still commit after the caller times out."""
+        if late:
+            pending.add_done_callback(lambda _: writes.extend(batch))
+        else:
+            writes.extend(batch[:2])
+        raise TimeoutError()
+
+    tool = CrewStructuredTool.from_function(write_batch)
+    usage = ToolUsage(
+        tools_handler=None, tools=[tool], task=None, function_calling_llm=None
+    )
+    usage._telemetry = MagicMock()
+    calling = ToolCalling(tool_name=tool.name, arguments={"batch": items})
+
+    if asynchronous:
+        result = await usage.ause(calling, tool.name)
+    else:
+        result = usage.use(calling, tool.name)
+
+    assert writes == ([] if late else ["A", "B"])
+    # Release every queued write only after ToolUsage has returned.
+    pending.set_result(None)
+    assert writes == (items if late else ["A", "B"])
+    assert "may have succeeded" in result
+    assert "Verify the outcome before retrying" in result
+    assert usage.last_failure is not None
+    assert not usage.last_failure.retryable
 
 
 @pytest.mark.asyncio
