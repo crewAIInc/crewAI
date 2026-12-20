@@ -16,9 +16,13 @@ import datetime
 from copy import deepcopy
 from pathlib import Path
 import re
+import socket
+import subprocess
+import sys
+import textwrap
 from typing import Any
+import urllib.request
 
-import jsonref  # type: ignore[import-untyped]
 import pytest
 from pydantic import BaseModel
 
@@ -669,14 +673,14 @@ class TestRefResolution:
     def test_a_ref_outside_the_schema_is_refused_without_fetching_it(
         self, ref: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        fetched: list[str] = []
+        fetched: list[Any] = []
 
-        def fetch(uri: str, *_: Any, **__: Any) -> Any:
-            fetched.append(uri)
+        def fetch(target: Any, *_: Any, **__: Any) -> Any:
+            fetched.append(target)
             raise AssertionError("schema loading must not fetch")
 
-        monkeypatch.setattr(jsonref, "urlopen", fetch)
-        monkeypatch.setattr(jsonref.requests, "get", fetch)
+        monkeypatch.setattr(urllib.request, "urlopen", fetch)
+        monkeypatch.setattr(socket, "create_connection", fetch)
         schema = {
             "type": "object",
             "properties": {"items": {"type": "array", "items": {"$ref": ref}}},
@@ -720,6 +724,208 @@ class TestRefResolution:
 
         with pytest.raises(ValueError, match="points outside the schema"):
             create_model_from_schema(schema)
+
+    def test_refs_to_one_definition_share_a_model(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {
+                "home": {"$ref": "#/$defs/Address"},
+                "work": {"$ref": "#/$defs/Address"},
+            },
+            "required": ["home", "work"],
+            "$defs": {"Address": _ADDRESS},
+        }
+        Model = create_model_from_schema(schema)
+
+        fields = Model.model_fields
+        assert fields["home"].annotation is fields["work"].annotation
+        assert len(Model.model_json_schema()["$defs"]) == 1
+
+    def test_ref_to_a_ref_reaches_the_definition(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {"home": {"$ref": "#/$defs/Alias"}},
+            "required": ["home"],
+            "$defs": {"Alias": {"$ref": "#/$defs/Address"}, "Address": _ADDRESS},
+        }
+        Model = create_model_from_schema(schema)
+
+        assert Model(home={"street": "Main"}).home.street == "Main"
+
+    def test_ref_pointer_can_pass_through_another_ref(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {
+                "home": {"$ref": "#/$defs/Address"},
+                "street": {"$ref": "#/properties/home/properties/street"},
+            },
+            "$defs": {"Address": _ADDRESS},
+        }
+        Model = create_model_from_schema(schema)
+
+        assert Model.model_fields["street"].description == "Street line"
+        assert Model(street="Main").street == "Main"
+
+    @pytest.mark.parametrize(
+        ("name", "ref"),
+        [
+            ("a/b", "#/$defs/a~1b"),
+            ("a~b", "#/$defs/a~0b"),
+            ("a b", "#/$defs/a%20b"),
+            ("ünï", "#/$defs/ünï"),
+        ],
+    )
+    def test_ref_pointer_escapes(self, name: str, ref: str) -> None:
+        schema = {
+            "type": "object",
+            "properties": {"x": {"$ref": ref}},
+            "required": ["x"],
+            "$defs": {name: {"type": "integer"}},
+        }
+        Model = create_model_from_schema(schema)
+
+        assert Model.model_fields["x"].annotation is int
+
+    def test_ref_pointer_indexes_a_list(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {
+                "first": {"anyOf": [{"type": "integer"}, {"type": "string"}]},
+                "second": {"$ref": "#/properties/first/anyOf/1"},
+            },
+            "required": ["second"],
+        }
+        Model = create_model_from_schema(schema)
+
+        assert Model.model_fields["second"].annotation is str
+
+    def test_top_level_ref_with_nested_refs(self) -> None:
+        schema = {
+            "$ref": "#/$defs/Person",
+            "$defs": {
+                "Person": {
+                    "type": "object",
+                    "title": "Person",
+                    "properties": {"home": {"$ref": "#/$defs/Address"}},
+                    "required": ["home"],
+                },
+                "Address": _ADDRESS,
+            },
+        }
+        Model = create_model_from_schema(schema)
+
+        assert Model.__name__ == "Person"
+        assert Model(home={"street": "Main"}).home.street == "Main"
+
+    def test_broken_ref_in_an_unused_definition_is_ignored(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {"home": {"$ref": "#/$defs/Address"}},
+            "required": ["home"],
+            "$defs": {"Address": _ADDRESS, "Unused": {"$ref": "#/$defs/Missing"}},
+        }
+        Model = create_model_from_schema(schema)
+
+        assert Model(home={"street": "Main"}).home.street == "Main"
+
+    def test_ref_to_a_missing_definition_raises(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {"home": {"$ref": "#/$defs/Nope"}},
+            "$defs": {},
+        }
+
+        with pytest.raises(KeyError, match="Nope"):
+            create_model_from_schema(schema)
+
+    def test_keys_beside_a_ref_are_not_merged_into_its_target(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {
+                "home": {"$ref": "#/$defs/Address", "description": "Where they live"},
+            },
+            "$defs": {"Address": _ADDRESS},
+        }
+        Model = create_model_from_schema(schema)
+
+        assert Model.model_fields["home"].description == "A postal address"
+
+    def test_property_named_ref_resolves_like_any_other(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {
+                "$ref": {"$ref": "#/$defs/Address"},
+                "home": {"$ref": "#/$defs/Address"},
+            },
+            "$defs": {"Address": _ADDRESS},
+        }
+        Model = create_model_from_schema(schema)
+
+        assert {name: f.description for name, f in Model.model_fields.items()} == {
+            "$ref": "A postal address",
+            "home": "A postal address",
+        }
+
+    def test_schema_is_not_modified(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {
+                "home": {"$ref": "#/$defs/Address"},
+                "tags": {"type": "array", "items": {"$ref": "#/$defs/Tag"}},
+            },
+            "$defs": {"Address": _ADDRESS, "Tag": {"type": "string"}},
+        }
+        before = deepcopy(schema)
+
+        create_model_from_schema(schema)
+
+        assert schema == before
+
+    def test_refs_resolve_without_jsonref(self) -> None:
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                textwrap.dedent(
+                    """
+                    import sys; sys.modules['jsonref'] = None
+                    from crewai.utilities.pydantic_schema_utils import (
+                        create_model_from_schema,
+                    )
+
+                    Model = create_model_from_schema({
+                        "type": "object",
+                        "properties": {"node": {"$ref": "#/$defs/Node"}},
+                        "$defs": {
+                            "Node": {
+                                "type": "object",
+                                "properties": {
+                                    "name": {"type": "string"},
+                                    "child": {"$ref": "#/$defs/Node"},
+                                },
+                            },
+                        },
+                    })
+                    print(Model(node={"name": "a", "child": {"name": "b"}}).node.child.name)
+                    """
+                ),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines()[-1] == "b"
+
+
+_ADDRESS = {
+    "type": "object",
+    "title": "Address",
+    "description": "A postal address",
+    "properties": {"street": {"type": "string", "description": "Street line"}},
+    "required": ["street"],
+}
 
 
 # model_name parameter
