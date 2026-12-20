@@ -871,6 +871,81 @@ def test_the_resumed_run_is_told_the_calls_that_ran_before_the_pause(db, reply):
     assert answered(llm).startswith(CALLED)
 
 
+@pytest.mark.parametrize("reply", ["approve", "reject"])
+def test_a_later_turn_sees_the_calls_that_ran_before_the_pause(db, reply):
+    lookup = LookUp()
+    tool, llm, agent = paused_on_a_logged_meeting(tools=[lookup])
+    llm.responses = [
+        calls(("crm_look_up", {"account": "Acme"}), ("crm_log_meeting", ACME)),
+        "Done.",
+        "Nothing else to do.",
+    ]
+    approval_flow(agent, db).handle_turn("Look up Acme, then log", session_id="s1")
+    answer(approval_flow(agent, db), db, reply)
+
+    approval_flow(agent, db).handle_turn("And now?", session_id="s1")
+
+    sent = [m for m in llm.received[-1] if m["role"] != "system"]
+    assert [(m["role"], m.get("tool_call_id")) for m in sent[:4]] == [
+        ("user", None),
+        ("assistant", None),
+        ("tool", "call_0"),
+        ("assistant", None),
+    ]
+    assert [c["function"]["name"] for c in sent[1]["tool_calls"]] == ["crm_look_up"]
+    assert sent[2]["content"] == "Acme is a customer"
+    assert sent[3]["content"] == "Done."
+    assert not any("Waiting for the user" in str(m.get("content")) for m in sent)
+
+
+def test_a_later_turn_does_not_see_the_calls_after_the_pause_in_the_same_batch(db):
+    lookup = LookUp()
+    tool, llm, agent = paused_on_a_logged_meeting(tools=[lookup])
+    llm.responses = [
+        calls(
+            ("crm_look_up", {"account": "Acme"}),
+            ("crm_log_meeting", ACME),
+            ("crm_log_meeting", {**ACME, "notes": "Second"}),
+        ),
+        "Done.",
+        "Nothing else to do.",
+    ]
+    approval_flow(agent, db).handle_turn("Look up Acme and log", session_id="s1")
+    answer(approval_flow(agent, db), db, "reject")
+
+    approval_flow(agent, db).handle_turn("And now?", session_id="s1")
+
+    sent = [m for m in llm.received[-1] if m["role"] != "system"]
+    assert [(m["role"], m.get("tool_call_id")) for m in sent[:4]] == [
+        ("user", None),
+        ("assistant", None),
+        ("tool", "call_0"),
+        ("assistant", None),
+    ]
+    assert [c["function"]["name"] for c in sent[1]["tool_calls"]] == ["crm_look_up"]
+    assert sent[2]["content"] == "Acme is a customer"
+
+
+def test_a_call_after_the_pause_that_reuses_an_id_is_not_kept_twice(db):
+    lookup = LookUp()
+    tool, llm, agent = paused_on_a_logged_meeting(tools=[lookup])
+    llm.responses = [
+        calls(("crm_look_up", {"account": "Acme"}), ("crm_log_meeting", ACME)),
+        calls(("crm_look_up", {"account": "Globex"})),
+        "Done.",
+        "Nothing else to do.",
+    ]
+    approval_flow(agent, db).handle_turn("Look up Acme, then log", session_id="s1")
+    answer(approval_flow(agent, db), db, "approve")
+
+    approval_flow(agent, db).handle_turn("And now?", session_id="s1")
+
+    assert lookup.runs == ["Acme", "Globex"]
+    sent = [m for m in llm.received[-1] if m["role"] != "system"]
+    assert [m["tool_call_id"] for m in sent if m["role"] == "tool"] == ["call_0"]
+    assert tool_messages(llm) == ["Acme is a customer"]
+
+
 def test_a_model_without_native_tool_calling_is_told_the_calls_before_the_pause_too(db):
     tool, lookup = LogMeeting(), LookUp()
     llm = TextOnlyLLM(
