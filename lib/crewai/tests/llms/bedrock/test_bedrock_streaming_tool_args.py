@@ -351,3 +351,119 @@ def test_streaming_structured_output_rejects_invalid_or_truncated_input(
         )
         with pytest.raises(ValueError):
             agent.kickoff(messages="Return 42", response_format=Answer)
+
+
+def test_streaming_whitespace_tool_input_treated_as_empty_object():
+    """Whitespace-only streamed tool input should behave like empty string -> {}."""
+    llm = _build_completion()
+    ran: list[str] = []
+
+    def lookup(city: str = "London") -> str:
+        ran.append(city)
+        return city
+
+    mock_client = MagicMock()
+    mock_client.converse_stream.return_value = {
+        "stream": _make_custom_tool_stream("lookup", "   ", "tool_use")
+    }
+    mock_client.converse.return_value = {
+        "output": {"message": {"role": "assistant", "content": [{"text": "Done"}]}},
+        "stopReason": "end_turn",
+    }
+
+    with patch.object(llm, "_get_sync_client", return_value=mock_client):
+        result = llm._handle_streaming_converse(
+            messages=[{"role": "user", "content": "Look up default city"}],
+            body={},
+            available_functions={"lookup": lookup},
+        )
+
+    assert ran == ["London"]
+    assert result == "Done"
+
+
+def _make_parallel_tool_stream(
+    calls: list[tuple[str, str, str]], stop_reason: str = "tool_use"
+) -> list[dict]:
+    events: list[dict] = [{"messageStart": {"role": "assistant"}}]
+    for idx, (tid, name, payload) in enumerate(calls):
+        events.append(
+            {
+                "contentBlockStart": {
+                    "start": {"toolUse": {"toolUseId": tid, "name": name}},
+                    "contentBlockIndex": idx,
+                }
+            }
+        )
+        events.append({"contentBlockDelta": {"delta": {"toolUse": {"input": payload}}}})
+        events.append({"contentBlockStop": {}})
+    events.append({"messageStop": {"stopReason": stop_reason}})
+    return events
+
+
+def test_streaming_parallel_tool_calls_execute_in_order():
+    """All parallel toolUse blocks must be validated, executed, and appended to messages."""
+    llm = _build_completion()
+    ran: list[str] = []
+
+    def lookup(city: str) -> str:
+        ran.append(city)
+        return f"weather:{city}"
+
+    mock_client = MagicMock()
+    mock_client.converse_stream.return_value = {
+        "stream": _make_parallel_tool_stream(
+            [
+                ("tool-1", "lookup", '{"city":"Paris"}'),
+                ("tool-2", "lookup", '{"city":"Tokyo"}'),
+            ]
+        )
+    }
+    mock_client.converse.return_value = {
+        "output": {"message": {"role": "assistant", "content": [{"text": "Both done"}]}},
+        "stopReason": "end_turn",
+    }
+    messages = [{"role": "user", "content": "Check Paris and Tokyo"}]
+
+    with patch.object(llm, "_get_sync_client", return_value=mock_client):
+        result = llm._handle_streaming_converse(
+            messages=messages,
+            body={},
+            available_functions={"lookup": lookup},
+        )
+
+    assert ran == ["Paris", "Tokyo"]
+    assert result == "Both done"
+    assert len(messages[-2]["content"]) == 2
+    assert len(messages[-1]["content"]) == 2
+
+
+def test_streaming_parallel_tool_call_malformed_second_block_blocks_execution():
+    """A malformed second parallel tool call must raise before executing the first."""
+    llm = _build_completion()
+    ran: list[str] = []
+
+    def lookup(city: str) -> str:
+        ran.append(city)
+        return f"weather:{city}"
+
+    mock_client = MagicMock()
+    mock_client.converse_stream.return_value = {
+        "stream": _make_parallel_tool_stream(
+            [
+                ("tool-1", "lookup", '{"city":"Paris"}'),
+                ("tool-2", "lookup", '{"city":"Tok'),
+            ]
+        )
+    }
+
+    with patch.object(llm, "_get_sync_client", return_value=mock_client):
+        with pytest.raises(ValueError):
+            llm._handle_streaming_converse(
+                messages=[{"role": "user", "content": "Check Paris and Tokyo"}],
+                body={},
+                available_functions={"lookup": lookup},
+            )
+
+    assert ran == []
+    mock_client.converse.assert_not_called()
