@@ -39,6 +39,8 @@ class HTTPTransport(BaseTransport):
 
     Each message is posted to the server's one endpoint. The answer to a
     request comes back on that same exchange, as JSON or as an event stream.
+    When the server answers 404 because it ended the session, the transport
+    starts a new session and sends the message once more.
 
     Example:
         ```python
@@ -75,6 +77,8 @@ class HTTPTransport(BaseTransport):
         self.auth = auth
         self._client: httpx.AsyncClient | None = None
         self._session_id: str | None = None
+        self._initialize: JSONRPCMessage | None = None
+        self._restarting: asyncio.Lock | None = None
 
     @property
     def transport_type(self) -> TransportType:
@@ -97,6 +101,8 @@ class HTTPTransport(BaseTransport):
             ),
         )
         self._session_id = None
+        self._initialize = None
+        self._restarting = asyncio.Lock()
         self._open()
         return self
 
@@ -136,24 +142,64 @@ class HTTPTransport(BaseTransport):
         """
         if self._client is None:
             raise RuntimeError("Transport not connected. Call connect() first.")
+        session_id = self._session_id
+        if await self._post(message):
+            return
+        # The server ended the session without reading the message; the
+        # protocol has the client start a new session and send it again.
+        if self._initialize is None or message.method in (None, "initialize"):
+            raise error_for_status(404)
+        await self._start_new_session(session_id, self._initialize)
+        if not await self._post(message):
+            raise error_for_status(404)
+
+    async def _start_new_session(
+        self, expired: str | None, initialize: JSONRPCMessage
+    ) -> None:
+        if self._restarting is None:
+            raise RuntimeError("Transport not connected. Call connect() first.")
+        async with self._restarting:
+            if self._session_id != expired:
+                # A request that met the same 404 has already started one.
+                return
+            self._session_id = None
+            # Its answer reaches the session under an id nothing waits on.
+            await self._post(initialize)
+            initialized = JSONRPCMessage(method="notifications/initialized")
+            if not await self._post(initialized):
+                raise error_for_status(404)
+
+    async def _post(self, message: JSONRPCMessage) -> bool:
+        """Post a message and read the exchange until the answer to a request.
+
+        Returns:
+            False when the server refused the message with 404 because the
+            session it names has ended; True once the message is delivered.
+        """
+        if self._client is None:
+            raise RuntimeError("Transport not connected. Call connect() first.")
         request_id = message.id if message.method is not None else None
+        headers = self._request_headers()
 
         async with stream_on_origin(
             self._client,
             "POST",
             self.url,
             json=message.to_wire(),
-            headers=self._request_headers(),
+            headers=headers,
         ) as response:
+            if response.status_code == 404 and "mcp-session-id" in headers:
+                return False
             if not response.is_success:
                 # Not raise_for_status(): its message carries the URL, which
                 # can hold credentials and ends up in logs and model context.
                 raise error_for_status(response.status_code)
             if message.method == "initialize":
                 self._session_id = response.headers.get("mcp-session-id")
+                self._initialize = message
             if request_id is None or response.status_code == 202:
                 await response.aread()
-                return
+                return True
             content_type = response.headers.get("content-type", "")
             media_type = content_type.partition(";")[0].strip().lower()
             if media_type == "application/json":
@@ -164,7 +210,7 @@ class HTTPTransport(BaseTransport):
                         "The MCP server answered with JSON that is not a JSON-RPC message."
                     ) from error
                 self._deliver(answer)
-                return
+                return True
             if media_type != "text/event-stream":
                 raise MCPConnectionError(
                     f"The MCP server answered with content type {content_type!r}, "
@@ -210,6 +256,7 @@ class HTTPTransport(BaseTransport):
             except httpx.TransportError as error:
                 logger.debug("Could not resume the MCP response stream: %s", error)
                 failed, refused = failed + 1, None
+        return True
 
     async def _read_events(self, response: httpx.Response, exchange: _Exchange) -> None:
         """Deliver a stream's messages until it ends or carries the answer."""

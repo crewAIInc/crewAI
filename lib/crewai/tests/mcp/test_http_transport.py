@@ -1,5 +1,7 @@
 """The streamable HTTP transport against servers scripted to behave in one way."""
 
+import asyncio
+
 import httpx
 from pydantic import ValidationError
 import pytest
@@ -130,15 +132,86 @@ async def test_a_refused_handshake_raises_the_typed_error(status, error_class, p
     assert client.connected is False
 
 
+def expiring_sessions(expired: set[str]) -> ScriptedServer:
+    """A correct server that numbers its sessions and refuses tool calls in *expired* ones."""
+    opened: list[str] = []
+
+    def respond(request: Request) -> Reply:
+        call = request.json or {}
+        if call.get("method") == "initialize":
+            opened.append(f"session-{len(opened) + 1}")
+            reply = minimal_mcp(request)
+            reply.headers["mcp-session-id"] = opened[-1]
+            return reply
+        if call.get("method") == "tools/call" and request.headers.get("mcp-session-id") in expired:
+            return Reply(status=404)
+        return minimal_mcp(request)
+
+    return ScriptedServer(respond)
+
+
 @pytest.mark.asyncio
-async def test_a_refused_tool_call_fails_once_with_the_status():
-    server = answering_tool_calls_with(lambda request: Reply(status=404))
+async def test_a_session_the_server_ended_is_started_again_and_the_call_retried():
+    server = expiring_sessions({"session-1"})
+    with serve(server) as url:
+        async with client_for(url) as client:
+            assert await client.call_tool("echo", {"n": 1}) == '{"n": 1}'
+
+    restart = server.requests[server.requests.index(server.calls("initialize")[1]) :]
+    assert "mcp-session-id" not in restart[0].headers
+    assert [(r.json["method"], r.headers["mcp-session-id"]) for r in restart[1:3]] == [
+        ("notifications/initialized", "session-2"),
+        ("tools/call", "session-2"),
+    ]
+    assert [r.headers["mcp-session-id"] for r in server.calls("tools/call")] == [
+        "session-1",
+        "session-2",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_calls_that_meet_the_same_ended_session_share_one_new_session():
+    server = expiring_sessions({"session-1"})
+    with serve(server) as url:
+        async with client_for(url) as client:
+            answers = await asyncio.gather(
+                *(client.call_tool("echo", {"n": n}) for n in range(3))
+            )
+
+    assert answers == [f'{{"n": {n}}}' for n in range(3)]
+    assert len(server.calls("initialize")) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_call_refused_again_by_the_new_session_fails_with_the_status():
+    server = expiring_sessions({"session-1", "session-2"})
+    with serve(server) as url:
+        async with client_for(url) as client:
+            with pytest.raises(MCPHTTPError, match="HTTP 404 Not Found") as raised:
+                await client.call_tool("echo")
+
+    assert raised.value.status_code == 404
+    assert len(server.calls("initialize")) == 2
+    assert len(server.calls("tools/call")) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_404_without_a_session_fails_once_with_the_status():
+    def respond(request: Request) -> Reply:
+        if request.json and request.json.get("method") == "tools/call":
+            return Reply(status=404)
+        reply = minimal_mcp(request)
+        reply.headers.pop("mcp-session-id", None)
+        return reply
+
+    server = ScriptedServer(respond)
     with serve(server) as url:
         async with MCPClient(HTTPTransport(url=f"{url}/mcp")) as client:
             with pytest.raises(MCPHTTPError, match="HTTP 404 Not Found") as raised:
                 await client.call_tool("echo")
 
     assert raised.value.status_code == 404
+    assert len(server.calls("initialize")) == 1
     assert len(server.calls("tools/call")) == 1
 
 
@@ -264,6 +337,8 @@ async def test_resuming_gives_up_after_two_refusals_with_the_status(
 
     assert raised.value.status_code == status
     assert len([r for r in server.requests if r.method == "GET"]) == 2
+    # The server already had the call, so even a 404 must not send it again.
+    assert len(server.calls("tools/call")) == 1
 
 
 @pytest.mark.asyncio
