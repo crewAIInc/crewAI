@@ -96,3 +96,25 @@ async def test_a_custom_transport_that_closes_fails_the_call_in_flight():
 
         with pytest.raises(MCPConnectionError, match="The MCP connection is closed"):
             await asyncio.wait_for(call, timeout=5)
+
+
+class DisconnectDuringReply(SilentTransport):
+    """The transport goes away between receiving a ping and replying to it."""
+
+    async def send(self, message: JSONRPCMessage) -> None:
+        if message.method is None:
+            raise RuntimeError("Disconnected while sending the reply")
+        await super().send(message)
+
+
+@pytest.mark.asyncio
+async def test_reader_failure_answering_ping_releases_pending_requests() -> None:
+    async with DisconnectDuringReply() as transport, MCPSession(transport) as session:
+        call = await call_in_flight(session, transport)
+        transport._deliver(JSONRPCMessage(id="server-ping", method="ping"))
+
+        with pytest.raises(RuntimeError, match="Disconnected while sending"):
+            await asyncio.wait_for(call, timeout=1)
+        with pytest.raises(RuntimeError, match="Disconnected while sending"):
+            await asyncio.wait_for(session.list_prompts(), timeout=1)
+        assert len(transport.sent) == 1
