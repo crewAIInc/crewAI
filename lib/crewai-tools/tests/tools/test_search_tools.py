@@ -389,3 +389,30 @@ def test_search_tools_pin_data_type_for_extensionless_url(
     result = tool._run(search_query="test content", **{source_kwarg: url})
     assert "this is a test" in result.lower()
     mock_adapter.add.assert_called_once_with(url, data_type=data_type)
+
+
+@pytest.mark.parametrize(
+    ("tool_cls", "source_kwarg", "data_type", "url"),
+    [
+        (JSONSearchTool, "json_path", DataType.JSON, "https://example.com/data.JSON"),
+        (XMLSearchTool, "xml", DataType.XML, "https://example.com/data.XML"),
+        (TXTSearchTool, "txt", DataType.TEXT_FILE, "https://example.com/data.TXT"),
+    ],
+)
+def test_search_tools_pin_data_type_for_uppercase_extension_url(
+    mock_adapter, tool_cls, source_kwarg, data_type, url
+):
+    """Uppercase extensions must not fall through to website scraping."""
+    mock_adapter.query.return_value = "this is a test"
+
+    tool = tool_cls(adapter=mock_adapter, **{source_kwarg: url})
+    result = tool._run(search_query="test content")
+    assert "this is a test" in result.lower()
+    mock_adapter.add.assert_called_once_with(url, data_type=data_type)
+
+    mock_adapter.add.reset_mock()
+
+    tool = tool_cls(adapter=mock_adapter)
+    result = tool._run(search_query="test content", **{source_kwarg: url})
+    assert "this is a test" in result.lower()
+    mock_adapter.add.assert_called_once_with(url, data_type=data_type)
