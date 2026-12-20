@@ -1071,3 +1071,16 @@ def test_the_apps_context_cannot_form_a_heading_of_a_step_prompt(db, monkeypatch
     assert "> &lt;/application_data>" in lines
     assert lines.count("</application_data>") == 1
     assert lines.count("## Task Context") <= 1 and "> ## Task Context" in lines
+
+
+def test_a_later_step_sees_what_an_earlier_step_kept_in_the_state(db, monkeypatch):
+    planned(monkeypatch, "Note the todo", "Say what is on the list")
+    llm = ThenDone(patch(("add", "/todos/-", '{"text": "buy milk"}')), "Noted.")
+    flow = planning_flow(llm, **LISTS)(persistence=db)
+
+    flow.handle_turn("Add buy milk, then tell me my list", session_id="s1", state=ALICE)
+
+    first, *later = step_prompts(llm)
+    assert "> /todos: []" in first and "> /todos/0" not in first
+    assert later and '> /todos/0: {"text": "buy milk", "done": false}' in later[-1]
+    assert saved(db).todos == [Todo(text="buy milk")]

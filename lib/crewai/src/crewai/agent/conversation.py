@@ -47,6 +47,7 @@ from crewai.lite_agent_output import LiteAgentOutput
 from crewai.tools.agent_state import (
     _DATA_TAG,
     _ApprovalRun,
+    _AttachedData,
     _approval_run,
     _attached_data,
     _calls_before_the_pause,
@@ -174,15 +175,16 @@ _CONTEXT_INSTRUCTIONS = (
 _turn_data: ContextVar[str | None] = ContextVar("crewai_agent_turn_data", default=None)
 
 
+_ATTACHED = "The application attached this to the user's next message."
+
+
 def _with_data_message(messages: list[LLMMessage], body: str) -> list[LLMMessage]:
     """This turn's messages with the data message just before the newest user message.
 
     Rebuilt every turn and never stored, so the conversation keeps only what
     the user and the agent said.
     """
-    data = _data_message(
-        "The application attached this to the user's next message.", body
-    )
+    data = _data_message(_ATTACHED, body)
     newest = max(
         (index for index, message in enumerate(messages) if message["role"] == "user"),
         default=len(messages),
@@ -450,6 +452,7 @@ def agent_flow(
                 raise ValueError("messages must be a non-empty string or message list")
             agent = load_agent()
             data: list[str] = []
+            turn: _AgentTurnState | None = None
             if state is not None:
                 turn = _AgentTurnState(self.state, state, agent)
                 state_tools = turn.tools()
@@ -477,12 +480,27 @@ def agent_flow(
                 data.append(extra)
             if data:
                 messages = _with_data_message(messages, "\n\n".join(data))
+
+                def current(
+                    turn: _AgentTurnState | None = turn, extra: str | None = extra
+                ) -> str:
+                    # The same message, from the state as it is now.
+                    now = [turn.listing()] if turn is not None else []
+                    return message_content_text(
+                        _data_message(
+                            _ATTACHED, "\n\n".join([*now, *filter(None, [extra])])
+                        )
+                    )
+
                 # Flow methods run in their own context, so this ends with the turn.
                 _attached_data.set(
-                    next(
-                        message_content_text(message)
-                        for message in messages
-                        if not any(message is earlier for earlier in history)
+                    _AttachedData(
+                        text=next(
+                            message_content_text(message)
+                            for message in messages
+                            if not any(message is earlier for earlier in history)
+                        ),
+                        current=current,
                     )
                 )
             requested: list[dict[str, Any]] = []

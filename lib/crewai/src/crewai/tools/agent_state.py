@@ -44,10 +44,24 @@ class _ApprovalRun:
 _approval_run: ContextVar[_ApprovalRun | None] = ContextVar(
     "crewai_approval_run", default=None
 )
-# The data message a conversation turn attached to its request: the state and
-# the app's context. Set by the conversation, so a planning run can tell the
-# message the framework added from user text that only looks like it.
-_attached_data: ContextVar[str | None] = ContextVar(
+
+
+@dataclass(frozen=True)
+class _AttachedData:
+    """The data message a conversation turn attached to its request.
+
+    ``text`` is the message as it was attached, which is how a planning run
+    tells it from user text that only looks like it. ``current`` builds the
+    same message from the state as it is now, so a step that starts after an
+    earlier one changed the state sees the change.
+    """
+
+    text: str
+    current: Callable[[], str]
+
+
+# Set by the conversation for one turn: the state and the app's context.
+_attached_data: ContextVar[_AttachedData | None] = ContextVar(
     "crewai_attached_data", default=None
 )
 # Under the 20,000 characters of a review that AMP's chat shows.
