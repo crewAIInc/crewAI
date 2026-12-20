@@ -47,12 +47,13 @@ class DallETool(BaseTool):
     )
 
     def _run(self, **kwargs: Any) -> str:
-        client = OpenAI()
-
         image_description = kwargs.get("image_description")
 
         if not image_description:
             return "Image description is required."
+
+        self._validate_size()
+        client = OpenAI()
 
         response = client.images.generate(
             model=self.model,
@@ -65,9 +66,41 @@ class DallETool(BaseTool):
         if not response or not response.data:
             return "Failed to generate image."
 
-        return json.dumps(
-            {
-                "image_url": response.data[0].url,
-                "image_description": response.data[0].revised_prompt,
-            }
-        )
+        image = response.data[0]
+        image_url = getattr(image, "url", None)
+        revised_prompt = getattr(image, "revised_prompt", None)
+
+        payload: dict[str, str] = {}
+
+        if image_url:
+            payload["image_url"] = image_url
+        else:
+            b64_json = getattr(image, "b64_json", None)
+            if not b64_json:
+                return "Failed to generate image."
+            # GPT image models return base64-encoded images, not URLs.
+            payload["image_url"] = f"data:image/png;base64,{b64_json}"
+
+        if revised_prompt:
+            payload["image_description"] = revised_prompt
+
+        return json.dumps(payload)
+
+    def _validate_size(self) -> None:
+        if self.size is None:
+            return
+
+        if self.model.startswith("gpt-image"):
+            supported = {"auto", "1024x1024", "1536x1024", "1024x1536"}
+        elif self.model == "dall-e-3":
+            supported = {"1024x1024", "1792x1024", "1024x1792"}
+        elif self.model == "dall-e-2":
+            supported = {"256x256", "512x512", "1024x1024"}
+        else:
+            return
+
+        if self.size not in supported:
+            raise ValueError(
+                f"{self.model} does not support size {self.size!r}; "
+                f"choose one of {sorted(supported)}."
+            )
