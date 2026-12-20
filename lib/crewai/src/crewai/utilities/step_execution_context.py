@@ -25,6 +25,8 @@ class StepExecutionContext:
             for all completed dependencies of the current step.
         application_data: What the application attached to the request, such
             as a conversational agent's state, as a fenced data block.
+        since_request: What followed the request before this run planned it,
+            such as the answer to a tool call that waited for approval.
     """
 
     task_description: str
@@ -33,6 +35,7 @@ class StepExecutionContext:
     # What the application attached to the request (a conversational agent's
     # state and the app's context), as a fenced data block, or "".
     application_data: str = ""
+    since_request: str = ""
 
     def get_dependency_result(self, step_number: int) -> str | None:
         """Get the final result of a dependency step.

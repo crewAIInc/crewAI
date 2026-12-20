@@ -55,6 +55,7 @@ from crewai.tools.agent_state import (
     _data_message,
     _over_budget,
     _state_reader,
+    _steps_before_the_pause,
 )
 from crewai.tools.base_tool import BaseTool, Tool, _never_cache_function
 from crewai.utilities.message_utils import message_content_text
@@ -537,6 +538,7 @@ def agent_flow(
             if run is not None:
                 if requested:
                     run.told.extend(_calls_before_the_pause(messages, result.messages))
+                    run.told.extend(_steps_before_the_pause(result.todos))
                 # The run adds what the agent was told of an answered call.
                 self.state.answered_tool_calls = cast("list[dict[str, Any]]", run.told)
             self._requested_call = requested[0] if requested else None
