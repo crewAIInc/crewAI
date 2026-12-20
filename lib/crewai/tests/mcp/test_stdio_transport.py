@@ -262,7 +262,7 @@ async def test_mcp_works_in_an_interpreter_without_the_mcp_sdk(server_script):
         async def main():
             transport = StdioTransport(command=sys.executable, args=[{server_script!r}])
             async with MCPClient(transport) as client:
-                print(await client.call_tool("echo", {{"ok": True}}))
+                print("RESULT", await client.call_tool("echo", {{"ok": True}}))
 
         asyncio.run(main())
         """
@@ -278,4 +278,4 @@ async def test_mcp_works_in_an_interpreter_without_the_mcp_sdk(server_script):
     )
 
     assert done.returncode == 0, done.stderr
-    assert done.stdout.strip().splitlines()[-1] == '{"ok": true}'
+    assert 'RESULT {"ok": true}' in done.stdout.splitlines(), done.stdout + done.stderr
