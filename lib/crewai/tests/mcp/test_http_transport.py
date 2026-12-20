@@ -238,10 +238,20 @@ async def test_a_closed_stream_is_resumed_from_the_last_event_seen():
 
 
 @pytest.mark.asyncio
-async def test_resuming_gives_up_after_two_refusals():
+@pytest.mark.parametrize(
+    ("status", "error", "message"),
+    [
+        (503, MCPHTTPError, "HTTP 503 Service Unavailable"),
+        (401, MCPAuthenticationError, "HTTP 401 Unauthorized"),
+        (404, MCPHTTPError, "HTTP 404 Not Found"),
+    ],
+)
+async def test_resuming_gives_up_after_two_refusals_with_the_status(
+    status, error, message
+):
     def respond(request: Request) -> Reply:
         if request.method == "GET":
-            return Reply(status=503)
+            return Reply(status=status)
         if request.json.get("method") == "tools/call":
             return Reply(events=[event(id="e1", retry=10)])
         return minimal_mcp(request)
@@ -249,12 +259,10 @@ async def test_resuming_gives_up_after_two_refusals():
     server = ScriptedServer(respond)
     with serve(server) as url:
         async with client_for(url) as client:
-            with pytest.raises(
-                MCPConnectionError,
-                match="closed the response stream before answering",
-            ):
+            with pytest.raises(error, match=message) as raised:
                 await client.call_tool("echo")
 
+    assert raised.value.status_code == status
     assert len([r for r in server.requests if r.method == "GET"]) == 2
 
 

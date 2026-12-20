@@ -8,6 +8,7 @@ from typing import Any
 
 from typing_extensions import Self
 
+from crewai.mcp.exceptions import MCPConnectionError
 from crewai.mcp.types import JSONRPCMessage
 
 
@@ -109,7 +110,8 @@ class BaseTransport(ABC):
         return self._incoming
 
     def _close(self) -> None:
-        """Mark the transport disconnected."""
+        """Mark the transport disconnected, ending a ``receive`` still waiting."""
+        self._deliver(MCPConnectionError("The MCP connection is closed."))
         self._incoming = None
         self._connected = False
 

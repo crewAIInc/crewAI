@@ -34,6 +34,10 @@ class SilentTransport(BaseTransport):
     def fail(self, error: Exception) -> None:
         self._deliver(error)
 
+    def drop(self) -> None:
+        """Lose the connection the way a custom transport would: by closing it."""
+        self._close()
+
 
 async def call_in_flight(session: MCPSession, transport: SilentTransport):
     call = asyncio.create_task(session.call_tool("slow"))
@@ -82,3 +86,13 @@ async def test_a_cancelled_call_leaves_the_session_usable():
 
         assert await listing == []
         assert [m.id for m in transport.sent] == [0, 1]
+
+
+@pytest.mark.asyncio
+async def test_a_custom_transport_that_closes_fails_the_call_in_flight():
+    async with SilentTransport() as transport, MCPSession(transport) as session:
+        call = await call_in_flight(session, transport)
+        transport.drop()
+
+        with pytest.raises(MCPConnectionError, match="The MCP connection is closed"):
+            await asyncio.wait_for(call, timeout=5)

@@ -176,8 +176,11 @@ class HTTPTransport(BaseTransport):
         # A server may close the stream and expect the client to come back for
         # the answer with the id of the last event it saw.
         failed = 0
+        refused: int | None = None
         while not exchange.answered:
             if exchange.last_event_id is None or failed == MAX_FAILED_RESUMES:
+                if refused is not None:
+                    raise error_for_status(refused)
                 detail = (
                     " A message on it was not valid JSON-RPC."
                     if exchange.malformed
@@ -199,13 +202,14 @@ class HTTPTransport(BaseTransport):
                     },
                 ) as response:
                     if not response.is_success:
+                        refused = response.status_code
                         failed += 1
                         continue
                     await self._read_events(response, exchange)
-                    failed = 0
+                    failed, refused = 0, None
             except httpx.TransportError as error:
                 logger.debug("Could not resume the MCP response stream: %s", error)
-                failed += 1
+                failed, refused = failed + 1, None
 
     async def _read_events(self, response: httpx.Response, exchange: _Exchange) -> None:
         """Deliver a stream's messages until it ends or carries the answer."""
