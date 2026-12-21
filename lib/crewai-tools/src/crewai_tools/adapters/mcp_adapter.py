@@ -165,14 +165,18 @@ class MCPServerAdapter:
                 import subprocess
 
                 try:
-                    subprocess.run(["uv", "add", "mcp crewai-tools'[mcp]'"], check=True)  # noqa: S607
-
+                    subprocess.run(["uv", "add", "crewai-tools[mcp]"], check=True)  # noqa: S607
                 except subprocess.CalledProcessError as e:
                     raise ImportError("Failed to install mcp package") from e
-            else:
+                # The mcp imports above already failed in this process, so the
+                # adapter cannot be built until the application restarts.
                 raise ImportError(
-                    "`mcp` package not found, please run `uv add crewai-tools[mcp]`"
+                    "'crewai-tools[mcp]' has been installed. Please restart your "
+                    "Python application to use MCPServerAdapter."
                 )
+            raise ImportError(
+                "`mcp` package not found, please run `uv add crewai-tools[mcp]`"
+            )
 
         try:
             self._serverparams = serverparams
