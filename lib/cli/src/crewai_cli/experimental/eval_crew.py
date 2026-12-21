@@ -542,10 +542,12 @@ def eval_crew(
     record_finished(finished)
     _print_verdict(finished, url, trace_url=trace_url_for(execution_id))
     _print_brief(finished)
+    # Saved first: the criteria file reads the saved trace to tell whether the
+    # run it would be written from finished.
     save_evaluation(client, finished)
-    wrote = write_eval_config(finished)
-    _say_where_the_criteria_live(wrote)
-    _say_what_next(finished, url, wrote_criteria=wrote is not None)
+    criteria = write_eval_config(finished, run_failed=run_failed is not None)
+    _say_where_the_criteria_live(criteria)
+    _say_what_next(finished, url, wrote_criteria=criteria.written is not None)
     # The exit code is what a CI job reads, so it is the gate's: 0 only for a
     # run that PASSED. A failed gate, one without a verdict, and an evaluation
     # that stopped are all 1 — a pipeline that carried on past any of them would
@@ -615,25 +617,199 @@ def project_eval_config(*, note: Callable[[str], None] = _note) -> str | None:
     return text or None
 
 
-def write_eval_config(finished: dict[str, Any]) -> Path | None:
+# What `crewai-eval init --trace` stamps on every case it derives from a run
+# (`crewai_eval.starter.definition_source_label` with no strategy flag, the
+# derivation AMP's grader runs too). AMP counts a case stamped `derived…` as
+# generated criteria and an unstamped one as the user's own.
+CRITERIA_SOURCE_KEY = "criteria_source"
+DERIVED_CRITERIA_SOURCE = "derived"
+DERIVED_CRITERIA_NOTE = (
+    f'"{CRITERIA_SOURCE_KEY}": "{DERIVED_CRITERIA_SOURCE}" marks these criteria as '
+    "generated from a run.\n"
+    "When you change them to say what you want, delete that line: the criteria\n"
+    "are then yours, and AMP counts them as yours."
+)
+
+
+@dataclass(frozen=True)
+class CriteriaFile:
+    """What became of the criteria file after an evaluation: WRITTEN when this
+    evaluation wrote it, HELD_BACK (the sentence to show) when it would have
+    but the run it was graded from did not finish."""
+
+    written: Path | None = None
+    held_back: str | None = None
+
+
+def write_eval_config(
+    finished: dict[str, Any], *, run_failed: bool = False
+) -> CriteriaFile:
     """Write the criteria this run was graded on, for the project to edit.
 
     Only when the project has none: after that the file is theirs, and the one
     thing worse than no criteria is criteria that get overwritten every time
-    somebody runs an evaluation.
+    somebody runs an evaluation. For the same reason, never from a run that did
+    not finish (RUN_FAILED: the run this command just watched failed): the
+    criteria are read off the run, so a crash after the first task would make
+    that task the crew's final-output criterion for every later evaluation.
+    The file waits for an evaluation of a run that finished.
+
+    What is written is stamped as generated (`_stamped`), as
+    `crewai-eval init --trace` stamps it.
     """
     text = finished.get("eval_config")
     if not isinstance(text, str) or not text.strip():
-        return None
+        return CriteriaFile()
 
     path = Path.cwd() / EVAL_CONFIG_FILE
     try:
         if path.exists() or not path.parent.is_dir():
-            return None
-        path.write_text(text, encoding="utf-8")
+            return CriteriaFile()
     except OSError:
+        return CriteriaFile()
+    unfinished = _why_the_run_is_unfinished(finished, run_failed=run_failed)
+    if unfinished is not None:
+        return CriteriaFile(
+            held_back=(
+                f"{EVAL_CONFIG_FILE} was not written: {unfinished}, and criteria read "
+                "from an unfinished run would be wrong. The next evaluation of a run "
+                "that finishes writes it."
+            )
+        )
+    try:
+        path.write_text(_stamped(text), encoding="utf-8")
+    except OSError:
+        return CriteriaFile()
+    return CriteriaFile(written=path)
+
+
+def _why_the_run_is_unfinished(
+    finished: dict[str, Any], *, run_failed: bool = False
+) -> str | None:
+    """Why the run FINISHED was graded from did not finish, in a few words, or
+    None when nothing says so.
+
+    Three witnesses, each consulted when it is there: the run this command or
+    the run app just watched (RUN_FAILED); AMP, which says when it graded a
+    trace whose spans had not all arrived; and the trace itself, as `crewai
+    eval` saved it with the evaluation's data a moment ago. With none of them,
+    the file is written as it always was.
+    """
+    if run_failed:
+        return "the run failed"
+    for event in finished.get("events") or []:
+        if not isinstance(event, dict):
+            continue
+        data = event.get("data")
+        if event.get("trace_incomplete") is True or (
+            isinstance(data, dict) and data.get("trace_incomplete") is True
+        ):
+            return "AMP graded the run before its whole trace arrived"
+    envelope = _saved_trace(finished)
+    if envelope is None:
         return None
-    return path
+    if envelope.get("error"):
+        return "the run crashed"
+    root = (envelope.get("trace") or {}).get("root")
+    nodes = list(_trace_nodes(root)) if isinstance(root, dict) else []
+    for node in nodes:
+        if node.get("kind") == "task" and node.get("status") != "completed":
+            name = (node.get("attributes") or {}).get("name") or node.get("name")
+            return f"task {_one_line(name or 'a task', 60)} did not finish"
+    # A flow may end on a step that returns nothing; a crew always ends on its
+    # last task's output.
+    flow = any(node.get("kind") == "flow" for node in nodes)
+    if not flow and not str(envelope.get("final_output") or "").strip():
+        return "the run left no final output"
+    return None
+
+
+def _saved_trace(finished: dict[str, Any]) -> dict[str, Any] | None:
+    """The trace evaluation FINISHED graded, as `save_evaluation` kept it
+    (`run/trace.json`): the envelope with the run's error and final output.
+    None when it was not saved, or is not an envelope (a comparison's)."""
+    try:
+        canonical = str(uuid.UUID(str(finished.get("id"))))
+    except ValueError:
+        return None
+    from crewai.telemetry.tracing.last_run import LAST_RUN_DIR
+
+    path = Path(LAST_RUN_DIR) / SAVED_EVALUATIONS_DIR / canonical / "run" / "trace.json"
+    try:
+        envelope = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(envelope, dict) or not isinstance(envelope.get("trace"), dict):
+        return None
+    return envelope
+
+
+def _trace_nodes(node: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """NODE and every node under it, depth first, without recursion: a trace is
+    the run's, and its depth is not this command's to trust."""
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        yield current
+        children = current.get("children")
+        if isinstance(children, list):
+            stack.extend(
+                child for child in reversed(children) if isinstance(child, dict)
+            )
+
+
+def _stamped(text: str) -> str:
+    """TEXT, criteria AMP generated from a run, with every case stamped
+    `"criteria_source": "derived"` as `crewai-eval init --trace` stamps it, and
+    a header line saying how to make the criteria one's own.
+
+    AMP's grader writes its leading `//` header and then plain JSON, so that is
+    what is read; a document of any other shape, or one whose cases are
+    stamped already, is written as it came.
+    """
+    lines = text.splitlines()
+    header: list[str] = []
+    for line in lines:
+        if line.strip() and not line.lstrip().startswith("//"):
+            break
+        header.append(line)
+    try:
+        document = json.loads("\n".join(lines[len(header) :]))
+    except ValueError:
+        return text
+    cases = document.get("dataset") if isinstance(document, dict) else None
+    if not isinstance(cases, list):
+        return text
+    stamped = False
+    for index, case in enumerate(cases):
+        if isinstance(case, dict) and CRITERIA_SOURCE_KEY not in case:
+            cases[index] = _with_derived_stamp(case)
+            stamped = True
+    if not stamped:
+        return text
+    while header and not header[-1].strip():
+        header.pop()
+    note = [f"// {line}" for line in DERIVED_CRITERIA_NOTE.splitlines()]
+    head = [*header, "//", *note] if header else note
+    # Unescaped: the file is the user's to edit, and criteria in any language
+    # (or with an em dash) must read as written, not as `\uXXXX`.
+    return (
+        "\n".join(head)
+        + "\n"
+        + json.dumps(document, indent=2, ensure_ascii=False)
+        + "\n"
+    )
+
+
+def _with_derived_stamp(case: dict[str, Any]) -> dict[str, Any]:
+    """CASE with the stamp after its `criteria`, where `init --trace` puts it."""
+    stamped: dict[str, Any] = {}
+    for key, value in case.items():
+        stamped[key] = value
+        if key == "criteria":
+            stamped[CRITERIA_SOURCE_KEY] = DERIVED_CRITERIA_SOURCE
+    stamped.setdefault(CRITERIA_SOURCE_KEY, DERIVED_CRITERIA_SOURCE)
+    return stamped
 
 
 EVAL_MARKER_FILE = "last_eval.json"
@@ -700,6 +876,7 @@ def evaluate_run(
     on_status: Callable[[dict[str, Any]], None] | None = None,
     note: Callable[[str], None] = _note,
     log_in: Callable[[], bool] | None = None,
+    run_failed: bool = False,
 ) -> dict[str, Any]:
     """Start the evaluation of EXECUTION_ID and wait for its verdict.
 
@@ -715,6 +892,10 @@ def evaluate_run(
 
     LOG_IN is how the caller offers a new login when AMP refuses the saved one
     (`_start_logging_in_once`); without it that refusal stops the evaluation.
+
+    RUN_FAILED: the run the app just watched failed, so no criteria file is
+    written from it; the returned payload then carries the sentence saying so
+    (`eval_config_held_back`), as it carries `wrote_eval_config` when one is.
     """
     _begin_evaluation()
     trusted = _machine_amp_origins()
@@ -742,9 +923,11 @@ def evaluate_run(
     if finished.get("status") == "failed":
         record_stop("evaluation_failed")
     record_finished(finished)
-    written = write_eval_config(finished)
-    if written is not None:
-        finished = {**finished, "wrote_eval_config": written.name}
+    criteria = write_eval_config(finished, run_failed=run_failed)
+    if criteria.written is not None:
+        finished = {**finished, "wrote_eval_config": criteria.written.name}
+    if criteria.held_back is not None:
+        finished = {**finished, "eval_config_held_back": criteria.held_back}
     return finished
 
 
@@ -796,15 +979,18 @@ def _say_what_next(
         console.print(Text(line), style="bold")
 
 
-def _say_where_the_criteria_live(path: Path | None) -> None:
-    """One line, once: the file exists now, and editing it changes the next grade."""
-    if path is None:
+def _say_where_the_criteria_live(criteria: CriteriaFile) -> None:
+    """One line, once: the file exists now, and editing it changes the next
+    grade — or why it was not written from this run."""
+    if criteria.held_back is not None:
+        console.print(Text(criteria.held_back), style="yellow")
+    if criteria.written is None:
         return
 
     console.print(
         Text(
-            f"Wrote {path.name} — say what good means for this crew there, and the next "
-            "`crewai eval` is graded on it."
+            f"Wrote {criteria.written.name} — say what good means for this crew there, "
+            "and the next `crewai eval` is graded on it."
         ),
         style="green",
     )
@@ -985,15 +1171,18 @@ NOT_THIS_ACCOUNTS_RUN = (
 )
 # Under the report link of a run evaluated signed out: how long the link lasts,
 # and how to keep the run. A report AMP graded (under AMP_REPORT_PATH) opens
-# for 24 hours after it is first opened; one crew-optimize graded (signed-out
-# grades until `:evals_amp_grader` is on for everyone) for one 5-minute sitting.
+# for up to 24 hours after it is first opened, and closes as soon as the run is
+# claimed (its first signed-in read: `Evals::Grade::LINK_LIFETIME` in AMP); one
+# crew-optimize graded (signed-out grades until `:evals_amp_grader` is on for
+# everyone) for one 5-minute sitting. Signed in, no line is printed.
 AMP_REPORT_PATH = "/crewai_plus/evals/reports/"
 KEEP_YOUR_RUNS = (
     "To keep your runs, log in with `crewai login`: signed in, `crewai eval` "
     "gives you a fresh link."
 )
 AMP_REPORT_LINK_LASTS = (
-    f"This link works for 24 hours after it is first opened. {KEEP_YOUR_RUNS}"
+    "This link works for up to 24 hours after it is first opened, and closes "
+    f"once you log in and claim the run. {KEEP_YOUR_RUNS}"
 )
 REPORT_LINK_LASTS = (
     f"This link works for 5 minutes after it is first opened. {KEEP_YOUR_RUNS}"
