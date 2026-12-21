@@ -91,6 +91,28 @@ class TestTrainingConverter:
             result = self.converter._process_field_value(response, List[str])
             assert result == ["Item 1", "Item 2", "Item 3"]
 
+    def test_fallback_extracts_a_fenced_json_array(self) -> None:
+        self.llm_mock.call.side_effect = [
+            "summary",
+            '```json\n[\n  "use examples",\n  "cite sources"\n]\n```',
+            "8.5",
+        ]
+
+        result = self.converter._convert_field_by_field()
+
+        assert result.list_field == ["use examples", "cite sources"]
+
+    def test_untagged_fenced_json_array(self) -> None:
+        response = '```\n["a, b", "c"]\n```'
+        assert self.converter._process_field_value(response, list[str]) == ["a, b", "c"]
+
+    def test_fence_inside_a_bullet_is_preserved(self) -> None:
+        response = "- Show ```json as an example\n- Use quotes"
+        assert self.converter._process_field_value(response, list[str]) == [
+            "Show ```json as an example",
+            "Use quotes",
+        ]
+
     def test_process_field_value_float(self):
         response = "The quality score is 8.5 out of 10"
         result = self.converter._process_field_value(response, float)
