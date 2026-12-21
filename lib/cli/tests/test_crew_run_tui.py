@@ -3660,3 +3660,66 @@ def test_other_refusals_on_this_screen_offer_no_login(
     assert rejected_login.suspended == []
     assert app._evaluation["state"] == "failed"
     assert rejected_login.stops == [f"cli_usage:eval_stopped:{reason}"]
+
+
+def _shown(app: CrewRunApp, selector: str) -> str:
+    return "\n".join(str(widget.content) for widget in app.query(selector).results(Static))
+
+
+@pytest.mark.asyncio
+async def test_conversation_shows_finished_messages_and_the_reply_in_progress() -> None:
+    app = CrewRunApp(crew_name="Demo", conversational=True)
+
+    async with app.run_test(size=(100, 40)) as pilot:
+        app._tick_timer.stop()
+        app._tick()
+        assert "Start the conversation below." in _shown(app, "#main-content")
+
+        app._conversation_messages.append(("user", "What is 2+2?"))
+        app._is_streaming = True
+        app._streaming_text = "The answer"
+        app._tick()
+        await pilot.pause()
+        assert "What is 2+2?" in _shown(app, ".conversation-message")
+        assert "The answer" in _shown(app, "#stream-content")
+        assert "Start the conversation below." not in _shown(app, "#main-content")
+
+        app._streaming_text += " is 4."
+        app._tick()
+        assert "The answer is 4." in _shown(app, "#stream-content")
+
+        app._is_streaming = False
+        app._streaming_text = ""
+        app._conversation_messages.append(("assistant", "The answer is 4."))
+        app._tick()
+        await pilot.pause()
+        assert "The answer is 4." in _shown(app, ".conversation-message")
+        assert _shown(app, "#stream-content").strip() == ""
+        assert len(app.query(".conversation-message")) == 2
+
+
+@pytest.mark.asyncio
+async def test_idle_conversation_ticks_redraw_nothing(monkeypatch) -> None:
+    """A long conversation is not redrawn eight times a second while idle."""
+    app = CrewRunApp(crew_name="Demo", conversational=True)
+
+    async with app.run_test(size=(100, 40)) as pilot:
+        app._tick_timer.stop()
+        for i in range(50):
+            app._conversation_messages += [("user", f"q{i}"), ("assistant", '{"a": [1, 2]}')]
+        app._tick()
+        await pilot.pause()
+
+        redrawn = []
+        original = Static.update
+
+        def update(self, *args, **kwargs):
+            if self.id in {"main-content", "stream-content"} or self.has_class("conversation-message"):
+                redrawn.append(self.id)
+            return original(self, *args, **kwargs)
+
+        monkeypatch.setattr(Static, "update", update)
+        for _ in range(5):
+            app._tick()
+
+    assert redrawn == []
