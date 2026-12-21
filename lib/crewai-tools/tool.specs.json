@@ -22487,6 +22487,280 @@
       }
     },
     {
+      "description": "Extracts structured fields from a local document (PDF, scan, photo, DOCX, XLSX, or PPTX) given a mapping of field names to descriptions, and returns JSON with each extracted value and its page/box citations.",
+      "env_vars": [
+        {
+          "default": null,
+          "description": "Optional Anthropic API key used by ReadAnyDoc vision passes. Without it, ReadAnyDoc falls back to the local PDF text layer and includes a warning in its output.",
+          "name": "ANTHROPIC_API_KEY",
+          "required": false
+        }
+      ],
+      "humanized_name": "ReadAnyDoc Extract Tool",
+      "init_params_schema": {
+        "$defs": {
+          "EnvVar": {
+            "properties": {
+              "default": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Default"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "required": {
+                "default": true,
+                "title": "Required",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "description"
+            ],
+            "title": "EnvVar",
+            "type": "object"
+          },
+          "ToolFailurePolicy": {
+            "description": "How an agent reacts when one of its tools reports a failure.",
+            "enum": [
+              "ignore",
+              "warn",
+              "raise"
+            ],
+            "title": "ToolFailurePolicy",
+            "type": "string"
+          }
+        },
+        "description": "Extract structured fields with page and bounding-box citations via ReadAnyDoc.",
+        "properties": {
+          "base_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Allowed root directory for document paths. Defaults to the current working directory.",
+            "title": "Base Dir"
+          },
+          "mode": {
+            "default": "engine",
+            "description": "ReadAnyDoc pipeline mode: 'engine' (default) or 'model-only'.",
+            "title": "Mode",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional ReadAnyDoc reader model name (for example, 'claude-haiku-5-5'). Uses ReadAnyDoc's default when None.",
+            "title": "Model"
+          }
+        },
+        "required": [],
+        "title": "ReadAnyDocExtractTool",
+        "type": "object"
+      },
+      "name": "ReadAnyDocExtractTool",
+      "package_dependencies": [
+        "readanydoc"
+      ],
+      "run_params_schema": {
+        "description": "Input schema for ``ReadAnyDocExtractTool``.",
+        "properties": {
+          "fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Mapping of field names to plain-English descriptions of what each field means in the document (for example, {'invoice_total': 'Total amount due including tax'}).",
+            "title": "Fields",
+            "type": "object"
+          },
+          "file_path": {
+            "description": "Path to the local document to extract fields from (PDF, scan/image, DOCX, XLSX, or PPTX).",
+            "title": "File Path",
+            "type": "string"
+          },
+          "instructions": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional system instructions guiding how fields are extracted.",
+            "title": "Instructions"
+          }
+        },
+        "required": [
+          "file_path",
+          "fields"
+        ],
+        "title": "ReadAnyDocExtractSchema",
+        "type": "object"
+      }
+    },
+    {
+      "description": "Reads a local document (PDF, scan, photo, DOCX, XLSX, or PPTX) and returns Markdown with tables preserved, along with any parser warnings. Optionally accepts 1-indexed page numbers via 'pages'.",
+      "env_vars": [
+        {
+          "default": null,
+          "description": "Optional Anthropic API key used by ReadAnyDoc vision passes. Without it, ReadAnyDoc falls back to the local PDF text layer and includes a warning in its output.",
+          "name": "ANTHROPIC_API_KEY",
+          "required": false
+        }
+      ],
+      "humanized_name": "ReadAnyDoc Parse Tool",
+      "init_params_schema": {
+        "$defs": {
+          "EnvVar": {
+            "properties": {
+              "default": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Default"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "required": {
+                "default": true,
+                "title": "Required",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "description"
+            ],
+            "title": "EnvVar",
+            "type": "object"
+          },
+          "ToolFailurePolicy": {
+            "description": "How an agent reacts when one of its tools reports a failure.",
+            "enum": [
+              "ignore",
+              "warn",
+              "raise"
+            ],
+            "title": "ToolFailurePolicy",
+            "type": "string"
+          }
+        },
+        "description": "Parse a local PDF, image scan, DOCX, XLSX, or PPTX into Markdown.\n\nUses ``readanydoc.parse`` to preserve tables as Markdown tables and returns\nany parser warnings (such as unread pages or local text-layer fallbacks).",
+        "properties": {
+          "base_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Allowed root directory for document paths. Defaults to the current working directory.",
+            "title": "Base Dir"
+          },
+          "mode": {
+            "default": "engine",
+            "description": "ReadAnyDoc pipeline mode: 'engine' (default) or 'model-only'.",
+            "title": "Mode",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional ReadAnyDoc reader model name (for example, 'claude-haiku-5-5'). Uses ReadAnyDoc's default when None.",
+            "title": "Model"
+          }
+        },
+        "required": [],
+        "title": "ReadAnyDocParseTool",
+        "type": "object"
+      },
+      "name": "ReadAnyDocParseTool",
+      "package_dependencies": [
+        "readanydoc"
+      ],
+      "run_params_schema": {
+        "description": "Input schema for ``ReadAnyDocParseTool``.",
+        "properties": {
+          "file_path": {
+            "description": "Path to the local document to parse (PDF, scan/image, DOCX, XLSX, or PPTX).",
+            "title": "File Path",
+            "type": "string"
+          },
+          "pages": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional 1-indexed page numbers to parse (for example, [1, 2]). When omitted, all pages are parsed.",
+            "title": "Pages"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "title": "ReadAnyDocParseSchema",
+        "type": "object"
+      }
+    },
+    {
       "description": "A tool that can be used to read a website content.",
       "env_vars": [],
       "humanized_name": "Read a website content",
