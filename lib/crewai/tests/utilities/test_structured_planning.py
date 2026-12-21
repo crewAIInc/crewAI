@@ -667,3 +667,81 @@ class TestTodoListIntegration:
         todo_list.mark_completed(3)
 
         assert can_execute(todo_list.items[3]) is True
+
+
+class TestNonObjectPlanResponse:
+    """Malformed (non-object / wrong-typed) plan JSON falls back to text parsing
+    in the same call instead of crashing into a second LLM call."""
+
+    def _handler(self, response: str) -> tuple[AgentReasoning, MagicMock]:
+        agent = MagicMock()
+        agent.planning_config = PlanningConfig()
+        agent.llm = MagicMock()
+        agent.llm.call.return_value = response
+        handler = AgentReasoning(
+            agent=agent,
+            task=None,
+            description="Test task",
+            expected_output="Test output",
+        )
+        return handler, agent
+
+    @pytest.mark.parametrize(
+        "response",
+        [
+            '["plan", "ready"]',
+            '"plan ready"',
+            "42",
+            '{"plan": 123, "ready": "yes"}',
+            '{"plan": "p", "ready": 1}',
+        ],
+    )
+    def test_non_object_or_wrong_typed_plan_uses_text_fallback(
+        self, response: str
+    ) -> None:
+        handler, agent = self._handler(response)
+
+        plan, steps, ready = handler._call_with_function(
+            prompt="Test prompt",
+            plan_type="create_plan",
+        )
+
+        assert plan == response
+        assert steps == []
+        assert ready is False
+        # No crash into the outer handler, so no second (fallback) LLM call.
+        assert agent.llm.call.call_count == 1
+
+    def test_non_list_steps_are_ignored_not_iterated(self) -> None:
+        handler, agent = self._handler(
+            '{"plan": "p", "ready": true, "steps": "abc"}'
+        )
+
+        plan, steps, ready = handler._call_with_function(
+            prompt="Test prompt",
+            plan_type="create_plan",
+        )
+
+        assert (plan, steps, ready) == ("p", [], True)
+        assert agent.llm.call.call_count == 1
+
+    def test_one_bad_step_does_not_drop_later_steps(self) -> None:
+        handler, _agent = self._handler(
+            json.dumps(
+                {
+                    "plan": "p",
+                    "ready": True,
+                    "steps": [
+                        "oops",
+                        {"step_number": 2, "description": "Valid"},
+                    ],
+                }
+            )
+        )
+
+        _plan, steps, _ready = handler._call_with_function(
+            prompt="Test prompt",
+            plan_type="create_plan",
+        )
+
+        assert [step.step_number for step in steps] == [2]
