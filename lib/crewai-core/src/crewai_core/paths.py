@@ -7,12 +7,56 @@ import os
 from pathlib import Path
 import sys
 
-import appdirs
-
 
 def get_project_directory_name() -> str:
     """Return the current project directory name (or ``CREWAI_STORAGE_DIR``)."""
     return os.environ.get("CREWAI_STORAGE_DIR", Path.cwd().name)
+
+
+def user_data_dir(appname: str | None = None) -> str:
+    """Return this user's application-data folder, or ``appname``'s inside it.
+
+    The rules are appdirs 1.4.4's, which found these folders in earlier
+    releases, so saved state stays where those releases put it. On Windows
+    ``appname`` is placed under a ``CrewAI`` folder.
+    """
+    if sys.platform == "win32":
+        path = os.path.normpath(_local_app_data())
+        return os.path.join(path, "CrewAI", appname) if appname else path
+    if sys.platform == "darwin":
+        path = os.path.expanduser("~/Library/Application Support/")
+    else:
+        path = os.getenv("XDG_DATA_HOME", os.path.expanduser("~/.local/share"))
+    return os.path.join(path, appname) if appname else path
+
+
+def user_cache_dir(appname: str) -> str:
+    """Return ``appname``'s cache folder for this user, by appdirs 1.4.4's rules."""
+    if sys.platform == "win32":
+        path = os.path.normpath(_local_app_data())
+        return os.path.join(path, appname, appname, "Cache")
+    if sys.platform == "darwin":
+        path = os.path.expanduser("~/Library/Caches")
+    else:
+        path = os.getenv("XDG_CACHE_HOME", os.path.expanduser("~/.cache"))
+    return os.path.join(path, appname)
+
+
+def _local_app_data() -> str:
+    # The known-folder API, as appdirs called it: no environment variable
+    # (LOCALAPPDATA, or platformdirs' WIN_PD_OVERRIDE_*) can move the folder.
+    if sys.platform != "win32":  # lets type checkers resolve ctypes.windll
+        raise NotImplementedError
+    import ctypes
+
+    csidl_local_appdata = 28
+    buf = ctypes.create_unicode_buffer(1024)
+    ctypes.windll.shell32.SHGetFolderPathW(None, csidl_local_appdata, None, 0, buf)
+    if any(ord(c) > 255 for c in buf.value):
+        short = ctypes.create_unicode_buffer(1024)
+        if ctypes.windll.kernel32.GetShortPathNameW(buf.value, short, 1024):
+            return short.value
+    return buf.value
 
 
 def db_storage_dir() -> Path:
@@ -21,7 +65,7 @@ def db_storage_dir() -> Path:
     For callers that only read existing storage, such as inspection commands,
     and must not leave a folder behind when nothing was ever stored.
     """
-    return Path(appdirs.user_data_dir(get_project_directory_name(), "CrewAI"))
+    return Path(user_data_dir(get_project_directory_name()))
 
 
 def db_storage_path() -> str:
@@ -41,7 +85,7 @@ def account_data_dir() -> Path:
     project's ``.env`` can set.
     """
     if os.name == "nt":
-        return Path(appdirs.user_data_dir()) / "CrewAI"
+        return Path(user_data_dir()) / "CrewAI"
     home = Path.home()
     if os.name == "posix":
         with contextlib.suppress(ImportError, KeyError, OSError):

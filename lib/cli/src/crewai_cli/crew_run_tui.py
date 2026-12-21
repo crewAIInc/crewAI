@@ -420,9 +420,9 @@ def _awaiting_dir() -> Path:
     account database, never from `HOME` or `XDG_DATA_HOME`: a project's `.env`
     can set those, and a token file it planted there must not count."""
     if os.name == "nt":
-        import appdirs
+        from crewai_core.paths import user_data_dir
 
-        return Path(appdirs.user_data_dir("crewai", "CrewAI")) / "eval-awaiting"
+        return Path(user_data_dir("crewai")) / "eval-awaiting"
     try:
         import pwd
 

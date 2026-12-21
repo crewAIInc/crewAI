@@ -1257,9 +1257,9 @@ def _account_credentials_dir() -> Path | None:
     Mirrors `TokenManager._get_secure_storage_path`'s layout: should the two
     drift, every login reads as foreign and the person is asked."""
     if sys.platform == "win32":
-        import appdirs
+        from crewai_core.paths import user_data_dir
 
-        return Path(appdirs.user_data_dir()) / "crewai" / "credentials"
+        return Path(user_data_dir()) / "crewai" / "credentials"
     try:
         import pwd
 
