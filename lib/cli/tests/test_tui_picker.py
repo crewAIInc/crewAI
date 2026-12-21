@@ -257,3 +257,71 @@ def test_escape_clears_the_search_on_windows(monkeypatch) -> None:
         [0],
         None,
     )
+
+
+def _type_on_posix(monkeypatch, *keys: str) -> None:
+    """Feed raw keys through the POSIX branch of ``_read_key``."""
+    pending = bytearray("".join(keys).encode())
+    monkeypatch.setattr(tui_picker, "_PENDING_INPUT", bytearray())
+    monkeypatch.setattr(tui_picker.sys, "platform", "linux")
+    monkeypatch.setattr(
+        tui_picker.sys,
+        "stdin",
+        types.SimpleNamespace(fileno=lambda: 0),
+    )
+    monkeypatch.setattr(tui_picker.sys, "stdout", StringIO())
+    monkeypatch.setitem(
+        sys.modules,
+        "termios",
+        types.SimpleNamespace(
+            tcgetattr=lambda fd: [],
+            tcsetattr=lambda fd, when, attrs: None,
+            TCSADRAIN=0,
+        ),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "tty",
+        types.SimpleNamespace(setcbreak=lambda fd: None),
+    )
+
+    def fake_select(rlist, wlist, xlist, timeout=None):
+        return ([rlist[0]], [], []) if pending else ([], [], [])
+
+    def fake_read(fd, size):
+        if not pending:
+            return b""
+        data = bytes(pending[:size])
+        del pending[:size]
+        return data
+
+    monkeypatch.setattr(tui_picker.select, "select", fake_select)
+    monkeypatch.setattr(tui_picker.os, "read", fake_read)
+
+
+def test_escape_cancels_the_picker_immediately_on_posix(monkeypatch) -> None:
+    _type_on_posix(monkeypatch, "\x1b", "\r")
+
+    assert tui_picker._arrow_select_one(["crew", "flow"]) == -1
+    assert tui_picker._read_key() == "enter"
+
+
+def test_escape_clears_search_without_swallowing_next_keys_on_posix(monkeypatch) -> None:
+    _type_on_posix(monkeypatch, "zz", "\x1b", "be", " ", "\r")
+
+    assert tui_picker._arrow_select_multi(["alpha", "beta"], searchable=True) == (
+        [1],
+        None,
+    )
+
+
+def test_arrow_keys_move_cursor_on_posix(monkeypatch) -> None:
+    _type_on_posix(monkeypatch, "\x1b[B", "\r")
+
+    assert tui_picker._arrow_select_one(["crew", "flow"]) == 1
+
+
+def test_posix_read_key_decodes_non_ascii_input(monkeypatch) -> None:
+    _type_on_posix(monkeypatch, "é")
+
+    assert tui_picker._read_key() == "é"
