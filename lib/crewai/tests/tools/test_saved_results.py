@@ -92,3 +92,20 @@ def test_rereading_an_item_too_deeply_nested_to_show_says_so():
         "The items in ref c1 are nested too deeply to show here. Call the tool that produced the result again "
         "for what you need."
     )
+
+
+def test_blank_words_to_match_ask_for_real_ones():
+    tool = ReadSavedResult(saved={"c1": json.dumps([{"id": "m1"}, {"id": "m2"}])})
+
+    assert tool.run(ref="c1", matching=["", "  "]) == (
+        "Give ids or words to match, or leave matching out to get every item."
+    )
+
+
+def test_a_result_whose_call_lacks_its_name_is_sent_whole():
+    messages = exchange(json.dumps([{"id": "m1"}, {"id": "m2"}]))
+    del messages[0]["tool_calls"][0]["function"]
+    saved = {}
+
+    assert outline_older_results(messages, saved) == messages
+    assert saved == {}

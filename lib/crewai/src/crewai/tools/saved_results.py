@@ -130,14 +130,14 @@ def outline_older_results(
 
     Each outlined result goes into ``saved`` whole, by its tool call id.
     """
-    calls = {
-        call["id"]: (
-            call["function"]["name"],
-            str(call["function"].get("arguments", ""))[:300],
-        )
-        for message in tool_messages
-        for call in message.get("tool_calls") or []
-    }
+    calls: dict[str, tuple[str, str]] = {}
+    for message in tool_messages:
+        for call in message.get("tool_calls") or []:
+            # A result whose call lacks its id or name is sent whole.
+            function = call.get("function") or {}
+            if call.get("id") and function.get("name"):
+                arguments = str(function.get("arguments", ""))[:300]
+                calls[call["id"]] = (function["name"], arguments)
     sent: list[LLMMessage] = []
     for message in tool_messages:
         content, ref = message.get("content"), str(message.get("tool_call_id"))
@@ -224,6 +224,10 @@ class ReadSavedResult(BaseTool):
     def _read(self, ref: str, text: str, matching: list[str] | None) -> str:
         items = [item for _, found in _item_lists(json.loads(text)) for item in found]
         words = [word.strip().lower() for word in matching or [] if word.strip()]
+        if matching and not words:
+            return (
+                "Give ids or words to match, or leave matching out to get every item."
+            )
         lines = [json.dumps(_readable(item), ensure_ascii=False) for item in items]
         picked = [
             i
