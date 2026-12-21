@@ -218,6 +218,7 @@ class FlowConfigDefinition(BaseModel):
     )
     max_method_calls: int = Field(
         default=100,
+        gt=0,
         description="Maximum number of method executions allowed during one kickoff.",
         examples=[20],
     )
