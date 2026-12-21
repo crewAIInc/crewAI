@@ -3660,3 +3660,26 @@ def test_other_refusals_on_this_screen_offer_no_login(
     assert rejected_login.suspended == []
     assert app._evaluation["state"] == "failed"
     assert rejected_login.stops == [f"cli_usage:eval_stopped:{reason}"]
+
+
+@pytest.mark.asyncio
+async def test_a_slow_chat_turn_shows_how_long_it_has_waited() -> None:
+    app = CrewRunApp(crew_name="Demo", conversational=True)
+
+    async with app.run_test(size=(100, 40)):
+        app._tick_timer.stop()
+        app._conversation_turn_in_progress = True
+
+        def header() -> str:
+            app._tick()
+            return str(app.query_one("#task-header", Static).content)
+
+        app._conversation_turn_started = time.time() - 7
+        assert "7s" in header()
+        assert "Still waiting" not in header()
+
+        app._conversation_turn_started = time.time() - 65
+        shown = header()
+        assert "1:05" in shown
+        assert "Still waiting on the model. Press q to quit." in shown
+        assert "1:05" in str(app.query_one("#sidebar-content", Static).content)
