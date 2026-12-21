@@ -141,7 +141,7 @@ def knowledge_expert(self) -> Agent:
 
 ## قاعدة البيانات المتجهية
 
-تخزّن `RagTool` المحتوى في قاعدة بيانات Qdrant محلية افتراضيًا، مع استخدام `text-embedding-3-small` من OpenAI كأداة تضمين. لاستخدام ChromaDB، ثبّته باستخدام `pip install "crewai[chromadb]"` وعيّن `"provider": "chromadb"` في إعداد `vectordb`.
+تخزّن `RagTool` المحتوى في قاعدة بيانات Qdrant محلية افتراضيًا، مع استخدام `text-embedding-3-small` من OpenAI كأداة تضمين. لاستخدام ChromaDB، ثبّته باستخدام `pip install "crewai[chromadb]"` وعيّن `"provider": "chromadb"` في إعداد `vectordb`. يتوفر LanceDB ضمن CrewAI: عيّن `"provider": "lancedb"` لاستخدامه، ومرّر `"uri"` في `config` لتحديد مكان تخزين البيانات.
 
 <Note>
 لا يقرأ الإعداد الافتراضي Qdrant المحتوى الذي خزّنته إصدارات سابقة في ChromaDB. أضفه مرة أخرى، أو عيّن المزود `chromadb`.
