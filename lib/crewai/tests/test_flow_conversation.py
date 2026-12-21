@@ -1128,6 +1128,8 @@ class TestConversationalFlow:
         assert outputs == ["\nAssistant: raw assistant output"]
 
     def test_chat_restores_deferral_when_finalization_fails(self) -> None:
+        """Restore ``defer_trace_finalization`` even when ``finalize_session_traces`` raises."""
+
         @ConversationConfig(defer_trace_finalization=False)
         class MyChat(ConversationalFlow):
             pass
@@ -1149,6 +1151,8 @@ class TestConversationalFlow:
     def test_chat_interrupted_input_finalizes_and_restores_deferral(
         self, exit_error: type[BaseException]
     ) -> None:
+        """Finalize and restore ``defer_trace_finalization`` on EOF or interrupt."""
+
         @ConversationConfig(defer_trace_finalization=False)
         class MyChat(ConversationalFlow):
             pass
@@ -1157,6 +1161,7 @@ class TestConversationalFlow:
         outputs: list[str] = []
 
         def input_fn(_: str) -> str:
+            """Raise the parametrized exit exception on the first prompt."""
             raise exit_error
 
         with patch.object(flow, "finalize_session_traces") as mock_finalize:
@@ -1174,6 +1179,8 @@ class TestConversationalFlow:
     def test_chat_deferral_setting_round_trips(
         self, initial: bool, chat_defer: bool, expected_during_chat: bool
     ) -> None:
+        """Keep and restore ``defer_trace_finalization`` across initial and opt-out settings."""
+
         @ConversationConfig()
         class MyChat(ConversationalFlow):
             pass
@@ -1183,6 +1190,7 @@ class TestConversationalFlow:
         seen: list[bool] = []
 
         def input_fn(_: str) -> str:
+            """Record the active deferral setting and exit the loop."""
             seen.append(flow.defer_trace_finalization)
             return "quit"
 
