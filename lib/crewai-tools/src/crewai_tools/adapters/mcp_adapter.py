@@ -166,6 +166,7 @@ class MCPServerAdapter:
 
                 try:
                     subprocess.run(["uv", "add", "crewai-tools[mcp]"], check=True)  # noqa: S607
+
                 except subprocess.CalledProcessError as e:
                     raise ImportError("Failed to install mcp package") from e
                 # The mcp imports above already failed in this process, so the
