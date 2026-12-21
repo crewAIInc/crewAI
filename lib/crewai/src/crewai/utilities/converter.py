@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import re
@@ -12,7 +11,6 @@ from typing_extensions import Unpack
 
 from crewai.agents.agent_builder.utilities.base_output_converter import OutputConverter
 from crewai.utilities.i18n import I18N_DEFAULT
-from crewai.utilities.internal_instructor import InternalInstructor
 from crewai.utilities.pydantic_schema_utils import generate_model_description
 
 
@@ -58,8 +56,10 @@ class Converter(OutputConverter):
         ``ato_pydantic`` so the validation/partial-JSON fallback logic stays in
         a single place.
         """
-        if isinstance(response, BaseModel):
+        if isinstance(response, self.model):
             return response
+        if isinstance(response, BaseModel):
+            response = response.model_dump_json()
         try:
             return self.model.model_validate_json(response)
         except ValidationError:
@@ -167,10 +167,13 @@ class Converter(OutputConverter):
 
         try:
             if self.llm.supports_function_calling():
-                return self._create_instructor().to_json()
-            return self._coerce_response_to_pydantic(
-                self.llm.call(self._build_messages())
-            ).model_dump_json()
+                response = self.llm.call(
+                    messages=self._build_messages(),
+                    response_model=self.model,
+                )
+            else:
+                response = self.llm.call(self._build_messages())
+            return self._coerce_response_to_pydantic(response).model_dump_json()
         except HookAborted:
             raise
         except Exception as e:
@@ -179,35 +182,24 @@ class Converter(OutputConverter):
             return ConverterError(f"Failed to convert text into JSON, error: {e}.")
 
     async def ato_json(self, current_attempt: int = 1) -> str | ConverterError | Any:
-        """Async equivalent of ``to_json``.
-
-        The function-calling path delegates to ``InternalInstructor`` (currently
-        sync-only); we run it via ``asyncio.to_thread`` so the event loop stays
-        free.
-        """
+        """Async equivalent of ``to_json`` — uses ``acall`` so the event loop is not blocked."""
         from crewai.hooks.dispatch import HookAborted
 
         try:
             if self.llm.supports_function_calling():
-                return await asyncio.to_thread(self._create_instructor().to_json)
-            return self._coerce_response_to_pydantic(
-                await self.llm.acall(self._build_messages())
-            ).model_dump_json()
+                response = await self.llm.acall(
+                    messages=self._build_messages(),
+                    response_model=self.model,
+                )
+            else:
+                response = await self.llm.acall(self._build_messages())
+            return self._coerce_response_to_pydantic(response).model_dump_json()
         except HookAborted:
             raise
         except Exception as e:
             if current_attempt < self.max_attempts:
                 return await self.ato_json(current_attempt + 1)
             return ConverterError(f"Failed to convert text into JSON, error: {e}.")
-
-    def _create_instructor(self) -> InternalInstructor[Any]:
-        """Create an instructor."""
-
-        return InternalInstructor(
-            llm=self.llm,
-            model=self.model,
-            content=self.text,
-        )
 
 
 def convert_to_model(
@@ -237,7 +229,7 @@ def convert_to_model(
 
     if isinstance(result, BaseModel):
         if isinstance(result, model):
-            return result.model_dump() if output_json else result
+            return result.model_dump(mode="json") if output_json else result
         result = result.model_dump_json()
 
     if converter_cls:
@@ -296,7 +288,7 @@ def validate_model(
     """
     exported_result = model.model_validate_json(result)
     if is_json_output:
-        return exported_result.model_dump()
+        return exported_result.model_dump(mode="json")
     return exported_result
 
 
@@ -335,7 +327,7 @@ def handle_partial_json(
         try:
             exported_result = model.model_validate(parsed)
             if is_json_output:
-                return exported_result.model_dump()
+                return exported_result.model_dump(mode="json")
             return exported_result
         except ValidationError:
             # With no agent there is no LLM to refit with; Converter relies on
@@ -451,7 +443,7 @@ async def async_convert_to_model(
 
     if isinstance(result, BaseModel):
         if isinstance(result, model):
-            return result.model_dump() if output_json else result
+            return result.model_dump(mode="json") if output_json else result
         result = result.model_dump_json()
 
     if converter_cls:
@@ -509,7 +501,7 @@ async def async_handle_partial_json(
         try:
             exported_result = model.model_validate(parsed)
             if is_json_output:
-                return exported_result.model_dump()
+                return exported_result.model_dump(mode="json")
             return exported_result
         except ValidationError:
             # With no agent there is no LLM to refit with; Converter relies on

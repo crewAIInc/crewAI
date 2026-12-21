@@ -11,6 +11,8 @@ import inspect
 import json
 import logging
 from pathlib import Path, PureWindowsPath
+import re
+import sys
 import threading
 from typing import (
     Annotated,
@@ -38,6 +40,12 @@ from pydantic_core import PydanticCustomError
 from typing_extensions import Self
 
 from crewai.agents.agent_builder.base_agent import BaseAgent, _resolve_agent
+from crewai.artifacts import (
+    Artifact,
+    SavedArtifact,
+    check_artifact_source,
+    save_output_artifact,
+)
 from crewai.context import reset_current_task_id, set_current_task_id
 from crewai.core.providers.content_processor import process_content
 from crewai.events.event_bus import crewai_event_bus
@@ -48,7 +56,6 @@ from crewai.events.types.task_events import (
     TaskStartedEvent,
 )
 from crewai.llms.base_llm import BaseLLM
-from crewai.llms.providers.openai.completion import OpenAICompletion
 from crewai.security import Fingerprint, SecurityConfig
 from crewai.tasks.output_format import OutputFormat
 from crewai.tasks.task_output import TaskOutput
@@ -65,6 +72,7 @@ from crewai.utilities.converter import (
     Converter,
     async_convert_to_model,
     convert_to_model,
+    validate_model,
 )
 from crewai.utilities.file_store import (
     clear_task_files,
@@ -74,15 +82,12 @@ from crewai.utilities.file_store import (
 
 
 try:
-    from crewai_files import FileInput, FilePath, get_supported_content_types
+    from crewai_files import FileInput, FilePath
 
     HAS_CREWAI_FILES = True
 except ImportError:
     FileInput = Any  # type: ignore[misc,assignment]
     HAS_CREWAI_FILES = False
-
-    def get_supported_content_types(provider: str, api: str | None = None) -> list[str]:
-        return []
 
 
 from crewai_core.printer import PRINTER
@@ -99,22 +104,65 @@ from crewai.utilities.guardrail_types import (
     GuardrailsType,
 )
 from crewai.utilities.i18n import I18N_DEFAULT
+from crewai.utilities.input_files import describe_input_files, split_files_for_llm
 from crewai.utilities.string_utils import interpolate_only
 
 
+_MODEL_CLASS_KEY = "x-crewai-class"
+
+
 def _serialize_model_class(v: type[BaseModel] | None) -> dict[str, Any] | None:
-    """Serialize a Pydantic model class reference to its JSON schema."""
-    return v.model_json_schema() if v else None
+    """Serialize a Pydantic model class reference to its JSON schema.
+
+    The schema also names the class as ``module:qualname``, so a restore can
+    return the class itself rather than a look-alike built from the schema.
+    """
+    if not v:
+        return None
+    schema = v.model_json_schema()
+    schema[_MODEL_CLASS_KEY] = f"{v.__module__}:{v.__qualname__}"
+    return schema
+
+
+def _loaded_model_class(path: Any) -> type[BaseModel] | None:
+    """Return the model class a ``module:qualname`` names, if already loaded.
+
+    Nothing is imported, and names are read from each ``__dict__`` rather
+    than looked up with ``getattr()``, so a module's ``__getattr__`` hook
+    never runs and checkpoint data cannot run module code. See
+    ``crewai.events.types.task_events._resolve_exception_class``.
+    """
+    if not isinstance(path, str):
+        return None
+    module_name, _, qualname = path.partition(":")
+    resolved: Any = sys.modules.get(module_name)
+    for attribute in qualname.split("."):
+        namespace = getattr(resolved, "__dict__", None)
+        if namespace is None:
+            return None
+        resolved = namespace.get(attribute)
+    if isinstance(resolved, type) and issubclass(resolved, BaseModel):
+        return resolved
+    return None
 
 
 def _deserialize_model_class(v: Any) -> type[BaseModel] | None:
-    """Hydrate a model class reference from checkpoint data."""
+    """Hydrate a model class reference from checkpoint data.
+
+    Returns the original class when its module is loaded. Otherwise the class
+    is rebuilt from the JSON schema: it validates the same data, but is not
+    the original class, so ``isinstance`` checks against it fail.
+    """
     if v is None or isinstance(v, type):
         return v
     if isinstance(v, dict):
+        original = _loaded_model_class(v.get(_MODEL_CLASS_KEY))
+        if original is not None:
+            return original
         from crewai.utilities.pydantic_schema_utils import create_model_from_schema
 
-        return create_model_from_schema(v)
+        schema = {k: val for k, val in v.items() if k != _MODEL_CLASS_KEY}
+        return create_model_from_schema(schema)
     return None
 
 
@@ -125,6 +173,19 @@ def _path_anchor(path: str) -> int:
     if path.startswith(("/", "\\")) or windows_path.root:
         return 2
     return 1 if windows_path.drive else 0
+
+
+def _has_parent_segment(path: str) -> bool:
+    """Whether *path* has a ``..`` segment, splitting on ``/``, ``\\`` and ``:``.
+
+    Splitting on ``:`` also covers drive and stream forms (``C:..``,
+    ``..::$DATA``). Windows trims trailing dots and spaces from names, so a
+    segment made only of dots and spaces (``...``, ``.. ``) counts too.
+    ``a..b`` does not."""
+    return any(
+        part.count(".") >= 2 and not part.strip(". ")
+        for part in re.split(r"[\\/:]", path)
+    )
 
 
 class Task(BaseModel):
@@ -214,6 +275,13 @@ class Task(BaseModel):
     )
     output_file: str | None = Field(
         description="A file path to be used to create a file output.",
+        default=None,
+    )
+    artifact: Artifact | bool | None = Field(
+        description=(
+            "Save the task's final output as this artifact. True names it "
+            "after the task and picks the kind from the output."
+        ),
         default=None,
     )
     create_directory: bool | None = Field(
@@ -321,6 +389,7 @@ class Task(BaseModel):
     _input_description: str | None = PrivateAttr(default=None)
     _original_expected_output: str | None = PrivateAttr(default=None)
     _original_output_file: str | None = PrivateAttr(default=None)
+    _original_artifact_path: str | None = PrivateAttr(default=None)
     checkpoint_original_description: str | None = Field(default=None, exclude=False)
     checkpoint_original_expected_output: str | None = Field(default=None, exclude=False)
     checkpoint_input_description: str | None = Field(default=None, exclude=False)
@@ -513,7 +582,9 @@ class Task(BaseModel):
         return result
 
     @staticmethod
-    def _validate_output_file_path(value: str, *, allow_templates: bool = False) -> str:
+    def _validate_output_file_path(
+        value: str, *, allow_templates: bool = False, label: str = "output_file"
+    ) -> str:
         """Validate an output file path for security concerns.
 
         Args:
@@ -532,25 +603,25 @@ class Task(BaseModel):
                 expansion characters, shell special characters, or (when
                 *allow_templates* is ``False``) unresolved template variables.
         """
-        if ".." in value:
+        if _has_parent_segment(value):
             raise ValueError(
-                "Path traversal attempts are not allowed in output_file paths"
+                f"Path traversal attempts are not allowed in {label} paths"
             )
 
         if value.startswith(("~", "$")):
             raise ValueError(
-                "Shell expansion characters are not allowed in output_file paths"
+                f"Shell expansion characters are not allowed in {label} paths"
             )
 
         if any(char in value for char in ["|", ">", "<", "&", ";"]):
             raise ValueError(
-                "Shell special characters are not allowed in output_file paths"
+                f"Shell special characters are not allowed in {label} paths"
             )
 
         if "{" in value or "}" in value:
             if not allow_templates:
                 raise ValueError(
-                    "Unresolved template variables are not allowed in interpolated output_file paths"
+                    f"Unresolved template variables are not allowed in interpolated {label} paths"
                 )
             template_vars = [part.split("}")[0] for part in value.split("{")[1:]]
             for var in template_vars:
@@ -561,6 +632,20 @@ class Task(BaseModel):
         if allow_templates and value.startswith("/"):
             return value[1:]
         return value
+
+    @field_validator("artifact")
+    @classmethod
+    def artifact_kind_validation(
+        cls, value: Artifact | bool | None
+    ) -> Artifact | bool | None:
+        """Reject kinds a task's text output can never fill."""
+        if isinstance(value, Artifact):
+            if value.file_path is not None:
+                cls._validate_output_file_path(
+                    value.file_path, allow_templates=True, label="artifact.file_path"
+                )
+            return check_artifact_source(value)
+        return value or None
 
     @field_validator("output_file")
     @classmethod
@@ -746,7 +831,7 @@ class Task(BaseModel):
                     json_output = None
                 elif self.output_json:
                     pydantic_output = None
-                    json_output = result.model_dump()
+                    json_output = result.model_dump(mode="json")
                 else:
                     pydantic_output = None
                     json_output = None
@@ -802,6 +887,12 @@ class Task(BaseModel):
 
             self.output = task_output
             self.end_time = datetime.datetime.now()
+            if self.output_file:
+                self._save_file(self._output_content(task_output))
+            if self.artifact:
+                task_output.artifact = await asyncio.to_thread(
+                    self._save_artifact, self.artifact, task_output
+                )
 
             if self.callback:
                 cb_result = self.callback(self.output)
@@ -819,17 +910,6 @@ class Task(BaseModel):
                 if inspect.isawaitable(cb_result):
                     await cb_result
 
-            if self.output_file:
-                content = (
-                    task_output.json_dict
-                    if task_output.json_dict
-                    else (
-                        task_output.pydantic.model_dump_json()
-                        if task_output.pydantic
-                        else task_output.raw
-                    )
-                )
-                self._save_file(content)
             crewai_event_bus.emit(
                 self,
                 TaskCompletedEvent(output=task_output, task=self),
@@ -905,7 +985,7 @@ class Task(BaseModel):
                     json_output = None
                 elif self.output_json:
                     pydantic_output = None
-                    json_output = result.model_dump()
+                    json_output = result.model_dump(mode="json")
                 else:
                     pydantic_output = None
                     json_output = None
@@ -961,6 +1041,10 @@ class Task(BaseModel):
 
             self.output = task_output
             self.end_time = datetime.datetime.now()
+            if self.output_file:
+                self._save_file(self._output_content(task_output))
+            if self.artifact:
+                task_output.artifact = self._save_artifact(self.artifact, task_output)
 
             if self.callback:
                 cb_result = self.callback(self.output)
@@ -978,17 +1062,6 @@ class Task(BaseModel):
                 if inspect.iscoroutine(cb_result):
                     asyncio.run(cb_result)
 
-            if self.output_file:
-                content = (
-                    task_output.json_dict
-                    if task_output.json_dict
-                    else (
-                        task_output.pydantic.model_dump_json()
-                        if task_output.pydantic
-                        else task_output.raw
-                    )
-                )
-                self._save_file(content)
             crewai_event_bus.emit(
                 self,
                 TaskCompletedEvent(output=task_output, task=self),
@@ -1032,54 +1105,11 @@ class Task(BaseModel):
         if self.agent and self.agent.crew and not isinstance(self.agent.crew, str):
             files = get_all_files(self.agent.crew.id, self.id)
             if files:
-                supported_types: list[str] = []
-                if (
-                    isinstance(self.agent.llm, BaseLLM)
-                    and self.agent.llm.supports_multimodal()
-                ):
-                    provider: str = self.agent.llm.provider or self.agent.llm.model
-                    api: str | None = (
-                        self.agent.llm.api
-                        if isinstance(self.agent.llm, OpenAICompletion)
-                        else None
-                    )
-                    supported_types = get_supported_content_types(provider, api)
-
-                def is_auto_injected(content_type: str) -> bool:
-                    return any(content_type.startswith(t) for t in supported_types)
-
-                auto_injected_files = {
-                    name: f_input
-                    for name, f_input in files.items()
-                    if is_auto_injected(f_input.content_type)
-                }
-                tool_files = {
-                    name: f_input
-                    for name, f_input in files.items()
-                    if not is_auto_injected(f_input.content_type)
-                }
-
-                file_lines: list[str] = []
-
-                if auto_injected_files:
-                    file_lines.append(
-                        "Input files (content already loaded in conversation):"
-                    )
-                    for name, file_input in auto_injected_files.items():
-                        filename = file_input.filename or name
-                        file_lines.append(f'  - "{name}" ({filename})')
-
-                if tool_files:
-                    file_lines.append(
-                        "Available input files (use the name in quotes with read_file tool):"
-                    )
-                    for name, file_input in tool_files.items():
-                        filename = file_input.filename or name
-                        content_type = file_input.content_type
-                        file_lines.append(f'  - "{name}" ({filename}, {content_type})')
-
-                if file_lines:
-                    description += "\n\n" + "\n".join(file_lines)
+                listing = describe_input_files(
+                    *split_files_for_llm(self.agent.llm, files)
+                )
+                if listing:
+                    description += "\n\n" + listing
 
         tasks_slices = [description]
 
@@ -1099,6 +1129,20 @@ Follow these guidelines:
 - Use ```language for code blocks"""
             tasks_slices.append(markdown_instruction)
         return "\n".join(tasks_slices)
+
+    def _interpolate_path(
+        self,
+        template: str,
+        inputs: dict[str, str | int | float | dict[str, Any] | list[Any]],
+        label: str,
+    ) -> str:
+        """Fill ``{placeholders}`` in a file path template and re-validate it."""
+        try:
+            path = interpolate_only(input_string=template, inputs=inputs)
+        except (KeyError, ValueError) as e:
+            raise ValueError(f"Error interpolating {label} path: {e!s}") from e
+
+        return validate_interpolated_path(path, template, label)
 
     def interpolate_inputs_and_add_conversation_history(
         self, inputs: dict[str, str | int | float | dict[str, Any] | list[Any]]
@@ -1120,6 +1164,12 @@ Follow these guidelines:
             self._original_expected_output = self.expected_output
         if self.output_file is not None and self._original_output_file is None:
             self._original_output_file = self.output_file
+        if (
+            isinstance(self.artifact, Artifact)
+            and self.artifact.file_path is not None
+            and self._original_artifact_path is None
+        ):
+            self._original_artifact_path = self.artifact.file_path
 
         if not inputs:
             # The description stays as the last inputs filled it in, and so
@@ -1156,33 +1206,17 @@ Follow these guidelines:
             raise ValueError(f"Error interpolating expected_output: {e!s}") from e
 
         if self.output_file is not None:
-            try:
-                output_file = interpolate_only(
-                    input_string=self._original_output_file, inputs=inputs
-                )
-            except (KeyError, ValueError) as e:
-                raise ValueError(f"Error interpolating output_file path: {e!s}") from e
-
-            # Re-validate after interpolation: inputs are caller-controlled, so
-            # they must not add traversal segments or make the path absolute.
-            # Only the developer's template may anchor the path at a root.
-            # Assign only once every check passes, so a rejected path never
-            # stays on the task for a later run that skips interpolation.
-            try:
-                output_file = self._validate_output_file_path(
-                    output_file, allow_templates=False
-                )
-                # Set at the top of this method whenever output_file is.
-                template = cast(str, self._original_output_file)
-                if _path_anchor(output_file) > _path_anchor(template):
-                    raise ValueError(
-                        "Template inputs cannot make output_file an absolute path"
+            self.output_file = self._interpolate_path(
+                cast(str, self._original_output_file), inputs, "output_file"
+            )
+        if isinstance(self.artifact, Artifact) and self._original_artifact_path:
+            self.artifact = self.artifact.model_copy(
+                update={
+                    "file_path": self._interpolate_path(
+                        self._original_artifact_path, inputs, "artifact.file_path"
                     )
-            except ValueError as e:
-                raise ValueError(
-                    f"Interpolated output_file path failed validation: {e!s}"
-                ) from e
-            self.output_file = output_file
+                }
+            )
 
         if inputs.get("crew_chat_messages"):
             conversation_instruction = I18N_DEFAULT.slice(
@@ -1299,7 +1333,7 @@ Follow these guidelines:
                 self.converter_cls,
             )
             pydantic_output, json_output = self._unpack_model_output(
-                model_output, model
+                model_output, model, is_json_output=self.output_json is not None
             )
 
         return pydantic_output, json_output
@@ -1320,7 +1354,7 @@ Follow these guidelines:
                 self.converter_cls,
             )
             pydantic_output, json_output = self._unpack_model_output(
-                model_output, model
+                model_output, model, is_json_output=self.output_json is not None
             )
 
         return pydantic_output, json_output
@@ -1329,18 +1363,19 @@ Follow these guidelines:
     def _unpack_model_output(
         model_output: dict[str, Any] | BaseModel | str,
         model: type[BaseModel],
+        *,
+        is_json_output: bool,
     ) -> tuple[BaseModel | None, dict[str, Any] | None]:
+        # A string is either JSON a converter produced or the original answer
+        # that conversion fell back to; keep the validated result when it fits.
+        if isinstance(model_output, str):
+            try:
+                model_output = validate_model(model_output, model, is_json_output)
+            except ValidationError:
+                return None, None
         if isinstance(model_output, BaseModel):
             return model_output, None
-        if isinstance(model_output, dict):
-            return None, model_output
-        # A string is either JSON a converter produced or the original answer
-        # that conversion fell back to; keep it only when it fits the model.
-        try:
-            model.model_validate_json(model_output)
-        except ValidationError:
-            return None, None
-        return None, json.loads(model_output)
+        return None, model_output
 
     def _get_output_format(self) -> OutputFormat:
         if self.output_json:
@@ -1348,6 +1383,32 @@ Follow these guidelines:
         if self.output_pydantic:
             return OutputFormat.PYDANTIC
         return OutputFormat.RAW
+
+    @staticmethod
+    def _output_content(task_output: TaskOutput) -> dict[str, Any] | str:
+        if task_output.json_dict:
+            return task_output.json_dict
+        if task_output.pydantic:
+            return task_output.pydantic.model_dump_json()
+        return task_output.raw
+
+    def _save_artifact(
+        self, artifact: Artifact | bool, task_output: TaskOutput
+    ) -> SavedArtifact | None:
+        """Save the output as ``artifact``. Logs and returns None if it fails."""
+        content = self._output_content(task_output)
+        if isinstance(content, dict):
+            content = json.dumps(content, ensure_ascii=False, indent=2)
+        try:
+            return save_output_artifact(
+                artifact,
+                content=content,
+                name=self.name or self.description,
+                from_task=self,
+            )
+        except Exception as e:
+            self.logger.warning("Failed to save artifact for task %s: %s", self.id, e)
+            return None
 
     def _save_file(self, result: dict[str, Any] | str | Any) -> None:
         """Save task output to a file.
@@ -1420,6 +1481,40 @@ Follow these guidelines:
         """
         return self.security_config.fingerprint
 
+    def _apply_guardrail_result(
+        self,
+        task_output: TaskOutput,
+        result: Any,
+        accumulated_failures: list[ToolFailureRecord],
+    ) -> tuple[TaskOutput, str | BaseModel | None]:
+        """Apply a passing guardrail's result to the task output.
+
+        Returns the output to keep and, when the structured fields need to be
+        rebuilt, the value to export them from.
+        """
+        if isinstance(result, TaskOutput):
+            # A guardrail may return a whole new output; carry the
+            # accumulated failures over or earlier attempts vanish.
+            result.tool_failures = merge_tool_failures(
+                accumulated_failures, result.tool_failures
+            )
+            # Outputs are left unexported while guardrails run, so one passed
+            # straight through may still lack the configured structured field.
+            needs_export = (self.output_pydantic and result.pydantic is None) or (
+                self.output_json and result.json_dict is None
+            )
+            return result, result.raw if needs_export else None
+        if isinstance(result, BaseModel):
+            task_output.raw = result.model_dump_json()
+            return task_output, result
+        if isinstance(result, dict):
+            task_output.raw = json.dumps(result, default=str)
+            return task_output, task_output.raw
+        if isinstance(result, str):
+            task_output.raw = result
+            return task_output, result
+        return task_output, None
+
     def _invoke_guardrail_function(
         self,
         task_output: TaskOutput,
@@ -1458,20 +1553,13 @@ Follow these guidelines:
                         "Task guardrail returned None as result. This is not allowed."
                     )
 
-                if isinstance(guardrail_result.result, str):
-                    task_output.raw = guardrail_result.result
-                    pydantic_output, json_output = self._export_output(
-                        guardrail_result.result
-                    )
+                task_output, to_export = self._apply_guardrail_result(
+                    task_output, guardrail_result.result, accumulated_failures
+                )
+                if to_export is not None:
+                    pydantic_output, json_output = self._export_output(to_export)
                     task_output.pydantic = pydantic_output
                     task_output.json_dict = json_output
-                elif isinstance(guardrail_result.result, TaskOutput):
-                    # A guardrail may return a whole new output; carry the
-                    # accumulated failures over or earlier attempts vanish.
-                    task_output = guardrail_result.result
-                    task_output.tool_failures = merge_tool_failures(
-                        accumulated_failures, task_output.tool_failures
-                    )
 
                 return task_output
 
@@ -1516,7 +1604,7 @@ Follow these guidelines:
                     json_output = None
                 elif self.output_json:
                     pydantic_output = None
-                    json_output = result.model_dump()
+                    json_output = result.model_dump(mode="json")
                 else:
                     pydantic_output = None
                     json_output = None
@@ -1579,20 +1667,13 @@ Follow these guidelines:
                         "Task guardrail returned None as result. This is not allowed."
                     )
 
-                if isinstance(guardrail_result.result, str):
-                    task_output.raw = guardrail_result.result
-                    pydantic_output, json_output = await self._aexport_output(
-                        guardrail_result.result
-                    )
+                task_output, to_export = self._apply_guardrail_result(
+                    task_output, guardrail_result.result, accumulated_failures
+                )
+                if to_export is not None:
+                    pydantic_output, json_output = await self._aexport_output(to_export)
                     task_output.pydantic = pydantic_output
                     task_output.json_dict = json_output
-                elif isinstance(guardrail_result.result, TaskOutput):
-                    # A guardrail may return a whole new output; carry the
-                    # accumulated failures over or earlier attempts vanish.
-                    task_output = guardrail_result.result
-                    task_output.tool_failures = merge_tool_failures(
-                        accumulated_failures, task_output.tool_failures
-                    )
 
                 return task_output
 
@@ -1637,7 +1718,7 @@ Follow these guidelines:
                     json_output = None
                 elif self.output_json:
                     pydantic_output = None
-                    json_output = result.model_dump()
+                    json_output = result.model_dump(mode="json")
                 else:
                     pydantic_output = None
                     json_output = None
@@ -1660,3 +1741,18 @@ Follow these guidelines:
             accumulated_failures = list(task_output.tool_failures)
 
         return task_output
+
+
+def validate_interpolated_path(path: str, template: str, label: str) -> str:
+    """Check a file path after inputs were filled into ``template``.
+
+    Inputs are caller-controlled, so they must not add traversal segments or
+    make the path absolute. Only the developer's template may anchor it.
+    """
+    try:
+        path = Task._validate_output_file_path(path, allow_templates=False, label=label)
+        if _path_anchor(path) > _path_anchor(template):
+            raise ValueError(f"Template inputs cannot make {label} an absolute path")
+    except ValueError as e:
+        raise ValueError(f"Interpolated {label} path failed validation: {e!s}") from e
+    return path

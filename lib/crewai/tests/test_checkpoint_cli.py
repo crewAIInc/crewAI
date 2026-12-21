@@ -7,7 +7,9 @@ import os
 import sqlite3
 import tempfile
 import time
+from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -26,6 +28,7 @@ from crewai_cli.checkpoint_cli import (
     prune_checkpoints,
     resume_checkpoint,
 )
+from crewai.llms.base_llm import BaseLLM
 from crewai.state.provider.json_provider import JsonProvider
 
 
@@ -484,3 +487,362 @@ class TestDiscoverabilityMessage:
         logged: str = mock_logger.info.call_args[0][0]
         assert "crewai checkpoint resume" in logged
         assert "20260101T000000_test1234" in logged
+
+
+
+class _StubLLM(BaseLLM):
+    """Answers each call with a numbered reply and records what it was sent.
+
+    Call number ``stop_at`` raises KeyboardInterrupt, as Ctrl+C mid-message.
+    """
+
+    def __init__(self, reply: str = "reply", stop_at: int | None = None) -> None:
+        super().__init__(model="stub")
+        self.reply = reply
+        self.stop_at = stop_at
+        self.calls: list[Any] = []
+
+    def call(self, messages: Any, *args: Any, **kwargs: Any) -> str:
+        self._emit_call_started_event(
+            messages=messages,
+            from_agent=kwargs.get("from_agent"),
+            from_task=kwargs.get("from_task"),
+        )
+        self.calls.append(messages)
+        if len(self.calls) == self.stop_at:
+            raise KeyboardInterrupt
+        return f"Final Answer: {self.reply}#{len(self.calls)}"
+
+    def supports_function_calling(self) -> bool:
+        return False
+
+    def supports_stop_words(self) -> bool:
+        return False
+
+    def get_context_window_size(self) -> int:
+        return 4096
+
+
+# A project whose `kickoff` script defines a conversational flow. Resuming
+# its checkpoint needs the class, which the checkpoint does not store.
+_CHAT_PROJECT_MAIN = """
+from crewai.flow import ConversationConfig, ConversationState, Flow
+from unittest.mock import MagicMock
+
+llm = MagicMock()
+llm.call.side_effect = lambda *a, **k: f"reply#{llm.call.call_count}"
+
+
+@ConversationConfig(llm=llm)
+class Chat(Flow[ConversationState]):
+    conversational = True
+
+
+def kickoff() -> None:
+    Chat().chat()
+"""
+
+
+def _written(directory: Path) -> list[tuple[Path, dict[str, Any]]]:
+    paths = sorted(directory.rglob("*.json"), key=lambda p: p.stat().st_mtime_ns)
+    return [(path, json.loads(path.read_text())) for path in paths]
+
+
+def _turns(directory: Path) -> list[tuple[Path, dict[str, Any]]]:
+    return [
+        (path, data)
+        for path, data in _written(directory)
+        if data.get("trigger") == "conversation_turn_completed"
+    ]
+
+
+def _checkpoint_id(path: Path) -> str:
+    return path.stem.split("_p-", 1)[0]
+
+
+def _conversation(data: dict[str, Any]) -> list[str]:
+    """The messages of the conversation a checkpoint holds."""
+    return next(
+        [m["content"] for m in entity["checkpoint_state"]["messages"]]
+        for entity in data["entities"]
+        if entity.get("entity_type") == "flow"
+        and "messages" in (entity.get("checkpoint_state") or {})
+    )
+
+
+def _resume(location: Path, checkpoint_id: str | None, stdin: str) -> Any:
+    from click.testing import CliRunner
+    from crewai_cli.cli import crewai
+
+    args = ["checkpoint", "--location", str(location), "resume"]
+    if checkpoint_id:
+        args.append(checkpoint_id)
+    return CliRunner().invoke(crewai, args, input=stdin)
+
+
+@pytest.fixture
+def fresh_runtime_state() -> None:
+    from crewai.events.event_bus import crewai_event_bus
+
+    crewai_event_bus.reset_runtime_state()
+
+
+@pytest.fixture
+def restored_agents_use(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Give agents restored from a checkpoint a stub LLM.
+
+    A checkpoint keeps an LLM's model name, not a test stub's class.
+    """
+    from crewai import Agent
+
+    restore = Agent.from_checkpoint.__func__  # type: ignore[attr-defined]
+
+    def use(llm: BaseLLM) -> None:
+        def from_checkpoint(cls: type[Agent], config: Any) -> Agent:
+            agent = restore(cls, config)
+            agent.llm = llm
+            return agent
+
+        monkeypatch.setattr(Agent, "from_checkpoint", classmethod(from_checkpoint))
+
+    return use
+
+
+def _conversational_agent(location: Path, llm: BaseLLM | None = None) -> Any:
+    from crewai import Agent
+    from crewai.state.checkpoint_config import CheckpointConfig
+
+    return Agent(
+        role="helper",
+        goal="help",
+        backstory="b",
+        llm=llm or _StubLLM(),
+        conversational=True,
+        checkpoint=CheckpointConfig(location=str(location)),
+    )
+
+
+@pytest.mark.usefixtures("fresh_runtime_state")
+class TestResumeConversation:
+    @pytest.fixture
+    def chat_project(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> Iterator[Any]:
+        """A flow project in the working directory; yields its main module."""
+        import importlib
+        import sys
+        import uuid
+
+        module_name = f"chat_main_{uuid.uuid4().hex}"
+        (tmp_path / "src").mkdir()
+        (tmp_path / "src" / f"{module_name}.py").write_text(_CHAT_PROJECT_MAIN)
+        (tmp_path / "pyproject.toml").write_text(
+            '[project]\nname = "chat"\n\n[project.scripts]\n'
+            f'kickoff = "{module_name}:kickoff"\n'
+        )
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(sys, "path", [str(tmp_path / "src"), *sys.path])
+        yield importlib.import_module(module_name)
+        sys.modules.pop(module_name, None)
+
+    def test_conversational_flow_continues_the_conversation(
+        self, tmp_path: Path, chat_project: Any
+    ) -> None:
+        from crewai.state.checkpoint_config import CheckpointConfig
+
+        location = tmp_path / "cp"
+        flow = chat_project.Chat(checkpoint=CheckpointConfig(location=str(location)))
+        flow.handle_turn("one")
+        after_one = _turns(location)[0][0]
+        flow.handle_turn("two")
+        before = {path for path, _ in _written(location)}
+
+        result = _resume(location, _checkpoint_id(after_one), "two again\nexit\n")
+
+        assert result.exit_code == 0, result.output
+        assert "You: one" in result.output
+        assert "Assistant: reply#1" in result.output
+        assert "You: two\n" not in result.output
+        new_turns = [data for path, data in _turns(location) if path not in before]
+        assert [_conversation(data) for data in new_turns] == [
+            ["one", "reply#1", "two again", "reply#3"]
+        ]
+
+    def test_conversational_flow_outside_its_project_says_where_to_resume(
+        self, tmp_path: Path, chat_project: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from crewai.state.checkpoint_config import CheckpointConfig
+
+        location = tmp_path / "cp"
+        flow = chat_project.Chat(checkpoint=CheckpointConfig(location=str(location)))
+        flow.handle_turn("one")
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        monkeypatch.chdir(elsewhere)
+
+        result = _resume(location, None, "")
+
+        assert result.exit_code != 0
+        assert "flow's project" in result.output
+
+    def test_conversational_agent_continues_the_conversation(
+        self, tmp_path: Path, restored_agents_use: Any
+    ) -> None:
+        location = tmp_path / "cp"
+        agent = _conversational_agent(location)
+        agent.handle_turn("hi")
+        after_hi = _turns(location)[0][0]
+        agent.handle_turn("again")
+        before = {path for path, _ in _written(location)}
+        restored_agents_use(_StubLLM(reply="resumed"))
+
+        result = _resume(location, _checkpoint_id(after_hi), "more\nexit\n")
+
+        assert result.exit_code == 0, result.output
+        assert "You: hi" in result.output
+        assert "Assistant: reply#1" in result.output
+        assert "You: again" not in result.output
+        assert "Assistant: resumed#1" in result.output
+        new_turns = [data for path, data in _turns(location) if path not in before]
+        assert [_conversation(data) for data in new_turns] == [
+            ["hi", "reply#1", "more", "resumed#1"]
+        ]
+
+    def test_turn_stopped_mid_message_resumes_from_the_last_finished_turn(
+        self, tmp_path: Path, restored_agents_use: Any
+    ) -> None:
+        location = tmp_path / "cp"
+        agent = _conversational_agent(location, _StubLLM(stop_at=2))
+        agent.handle_turn("hi")
+        with pytest.raises(KeyboardInterrupt):
+            agent.handle_turn("write an essay")
+        stopped = _written(location)[-1][0]
+        before = {path for path, _ in _written(location)}
+        restored_agents_use(_StubLLM(reply="restored"))
+
+        result = _resume(location, _checkpoint_id(stopped), "other\nexit\n")
+
+        assert result.exit_code == 0, result.output
+        assert "turn that did not finish" in result.output
+        new_turns = [data for path, data in _turns(location) if path not in before]
+        assert [_conversation(data) for data in new_turns] == [
+            ["hi", "reply#1", "other", "restored#1"]
+        ]
+
+    def test_conversation_stopped_in_its_first_turn_has_nothing_to_resume(
+        self, tmp_path: Path
+    ) -> None:
+        location = tmp_path / "cp"
+        agent = _conversational_agent(location, _StubLLM(stop_at=1))
+        with pytest.raises(KeyboardInterrupt):
+            agent.handle_turn("hi")
+        before = [path for path, _ in _written(location)]
+
+        result = _resume(location, None, "")
+
+        assert before
+        assert "Nothing to resume" in result.output
+        assert [path for path, _ in _written(location)] == before
+
+    def test_tui_fork_continues_the_conversation_on_the_fork_branch(
+        self,
+        tmp_path: Path,
+        restored_agents_use: Any,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import asyncio
+        import io
+        import sys
+
+        from crewai_cli import checkpoint_tui
+
+        location = tmp_path / "cp"
+        _conversational_agent(location).handle_turn("hi")
+        after_hi = _turns(location)[0][0]
+        restored_agents_use(_StubLLM(reply="forked"))
+
+        async def pick_fork(app: Any) -> Any:
+            entry = _info_json_file(str(after_hi))
+            return (str(after_hi), "fork", None, None, "agent", entry)
+
+        monkeypatch.setattr(checkpoint_tui.CheckpointTUI, "run_async", pick_fork)
+        monkeypatch.setattr(sys, "stdin", io.StringIO("other\nexit\n"))
+        asyncio.run(checkpoint_tui._run_checkpoint_tui_async(str(location)))
+
+        forked = [data for path, data in _turns(location) if path != after_hi]
+        assert [data["branch"].startswith("fork/") for data in forked] == [True]
+        assert _conversation(forked[0]) == ["hi", "reply#1", "other", "forked#1"]
+
+
+    def test_tui_shows_each_conversation_checkpoint(self, tmp_path: Path) -> None:
+        import asyncio
+
+        from crewai_cli.checkpoint_tui import CheckpointTUI
+        from textual.widgets import Static, Tree
+
+        location = tmp_path / "cp"
+        _conversational_agent(location).handle_turn("hi")
+
+        async def select_each_checkpoint() -> list[str]:
+            app = CheckpointTUI(location=str(location))
+            details: list[str] = []
+            async with app.run_test() as pilot:
+                tree: Tree[Any] = app.query_one(Tree)
+                pending = list(tree.root.children)
+                while pending:
+                    node = pending.pop(0)
+                    node.expand()
+                    pending.extend(node.children)
+                    if node.data is None:
+                        continue
+                    tree.select_node(node)
+                    await pilot.pause()
+                    details.append(" ".join(str(s.content) for s in app.query(Static)))
+            return details
+
+        details = asyncio.run(select_each_checkpoint())
+
+        assert len(details) == len(_written(location))
+        assert any("messages" in detail for detail in details)
+
+
+@pytest.mark.usefixtures("fresh_runtime_state")
+class TestResumeAgentKickoff:
+    def _kickoff(self, location: Path, events: list[str]) -> None:
+        from crewai import Agent
+        from crewai.state.checkpoint_config import CheckpointConfig
+
+        Agent(
+            role="answerer",
+            goal="answer",
+            backstory="b",
+            llm=_StubLLM(),
+            checkpoint=CheckpointConfig(location=str(location), on_events=events),
+        ).kickoff("what is 2+2?")
+
+    def test_agent_caught_mid_run_resumes_its_kickoff(
+        self, tmp_path: Path, restored_agents_use: Any
+    ) -> None:
+        self._kickoff(tmp_path, ["llm_call_started"])
+        resumed = _StubLLM(reply="resumed")
+        restored_agents_use(resumed)
+
+        result = _resume(tmp_path, None, "")
+
+        assert result.exit_code == 0, result.output
+        assert "Result: resumed#1" in result.output
+        assert "Conversation so far" not in result.output
+        assert "what is 2+2?" in str(resumed.calls[0])
+
+    def test_finished_agent_is_not_run_again(
+        self, tmp_path: Path, restored_agents_use: Any
+    ) -> None:
+        self._kickoff(tmp_path, ["lite_agent_execution_completed"])
+        resumed = _StubLLM(reply="resumed")
+        restored_agents_use(resumed)
+
+        result = _resume(tmp_path, None, "")
+
+        assert result.exit_code == 0, result.output
+        assert "Nothing to resume" in result.output
+        assert resumed.calls == []
