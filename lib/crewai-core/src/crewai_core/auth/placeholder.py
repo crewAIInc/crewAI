@@ -77,8 +77,28 @@ def _store() -> TokenManager:
 
 
 def origin_of(url: str) -> str:
+    """The origin of URL: scheme and host, with userinfo dropped and a
+    default port spelled out (``https://host:443``) read as the same origin
+    as ``https://host``, so equivalent URLs compare equal — and a
+    credential-bearing URL never puts its credentials in the stored origin.
+    A URL with no host, or a port that is not a number, keeps its
+    ``scheme://host:port`` spelling with userinfo still dropped: it matches
+    no configured origin and ``_encrypted`` still gates it, exactly as
+    before."""
     parsed = urlparse(url)
-    return f"{parsed.scheme}://{parsed.netloc}".lower()
+    if not parsed.scheme or not parsed.hostname:
+        return f"{parsed.scheme}://{parsed.netloc.rsplit('@', 1)[-1]}".lower()
+    try:
+        port = parsed.port
+    except ValueError:  # a port that is not a number
+        return f"{parsed.scheme}://{parsed.netloc.rsplit('@', 1)[-1]}".lower()
+    scheme = parsed.scheme.lower()
+    host = parsed.hostname.lower()
+    if ":" in host:  # an IPv6 literal
+        host = f"[{host}]"
+    if port is None or (scheme, port) in (("https", 443), ("http", 80)):
+        return f"{scheme}://{host}"
+    return f"{scheme}://{host}:{port}"
 
 
 def saved_placeholder(base_url: str) -> Placeholder | None:
@@ -95,14 +115,18 @@ def saved_placeholder(base_url: str) -> Placeholder | None:
     if stored is None:
         return None
     fields = json.loads(stored)
-    if fields["origin"] != origin_of(base_url):
+    # Both sides normalized, so an origin stored before normalization
+    # (a spelled-out default port, userinfo) still matches its AMP.
+    stored_origin = fields["origin"]
+    origin = origin_of(stored_origin) if isinstance(stored_origin, str) else ""
+    if origin != origin_of(base_url):
         return None
     return Placeholder(
         token=fields["token"],
         organization_uuid=fields["organization_uuid"],
         expires_at=datetime.fromisoformat(fields["expires_at"]),
         claim_url=fields["claim_url"],
-        origin=fields["origin"],
+        origin=origin,
     )
 
 
