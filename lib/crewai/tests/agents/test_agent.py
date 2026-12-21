@@ -3251,3 +3251,54 @@ class TestSharedLLMStopWords:
         assert seen == [{"Original:", "Observation:"}]
         assert shared.stop == ["Original:"]
 
+
+
+def test_agent_max_retry_limit_is_per_task_not_lifetime():
+    """A task that uses its retry must not drain the next task's budget."""
+    agent = Agent(
+        role="test role",
+        goal="test goal",
+        backstory="test backstory",
+        llm="ollama/llama3",
+        max_retry_limit=1,
+    )
+    task_one = Task(agent=agent, description="one", expected_output="x")
+    task_two = Task(agent=agent, description="two", expected_output="x")
+    agent.create_agent_executor(task=task_one)
+
+    calls = 0
+
+    def flaky_invoke(payload):
+        nonlocal calls
+        calls += 1
+        if calls in (1, 3):  # first attempt of each task fails transiently
+            raise Exception("transient")
+        return {"output": "ok"}
+
+    with patch.object(AgentExecutor, "invoke", side_effect=flaky_invoke):
+        assert agent.execute_task(task=task_one) == "ok"
+        # Second task gets its own retry budget.
+        assert agent.execute_task(task=task_two) == "ok"
+    assert calls == 4
+
+
+def test_agent_max_retry_limit_rejects_negative():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        Agent(
+            role="test role",
+            goal="test goal",
+            backstory="test backstory",
+            llm="ollama/llama3",
+            max_retry_limit=-1,
+        )
+    # Zero (no retries) remains valid.
+    agent = Agent(
+        role="test role",
+        goal="test goal",
+        backstory="test backstory",
+        llm="ollama/llama3",
+        max_retry_limit=0,
+    )
+    assert agent.max_retry_limit == 0
