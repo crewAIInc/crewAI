@@ -2470,3 +2470,122 @@ def test_tool_fallback_after_tool_calls_still_forces_the_structured_output_tool(
     kwargs = mock_client.messages.create.call_args.kwargs
     assert [tool["name"] for tool in kwargs["tools"]] == ["structured_output"]
     assert kwargs["tool_choice"] == {"type": "tool", "name": "structured_output"}
+
+
+def _claude_message(text: str = "ok"):
+    from anthropic.types import Message, TextBlock, Usage
+
+    return Message(
+        id="msg_1",
+        type="message",
+        role="assistant",
+        model="claude-sonnet-5-5",
+        content=[TextBlock(type="text", text=text)],
+        stop_reason="end_turn",
+        stop_sequence=None,
+        usage=Usage(input_tokens=1, output_tokens=1),
+    )
+
+
+@pytest.mark.parametrize(
+    ("effort", "sent"),
+    [
+        ("medium", {"output_config": {"effort": "medium"}}),
+        ("minimal", {"output_config": {"effort": "low"}}),
+        (None, None),
+    ],
+)
+def test_anthropic_sends_reasoning_effort_as_claude_effort(effort, sent):
+    """reasoning_effort reaches Claude as its effort, as it reaches OpenAI models."""
+    llm = LLM(model="anthropic/claude-sonnet-5-5", reasoning_effort=effort)
+    client = MagicMock()
+    client.messages.create.return_value = _claude_message()
+
+    with patch.object(llm, "_get_sync_client", return_value=client):
+        assert llm.call("Hi") == "ok"
+
+    assert client.messages.create.call_args.kwargs["extra_body"] == sent
+    assert llm.to_config_dict().get("reasoning_effort") == effort
+
+
+def test_anthropic_reasoning_effort_joins_the_structured_output_body():
+    """A structured-output request keeps its schema and gets the effort too."""
+
+    class Answer(BaseModel):
+        city: str
+
+    llm = LLM(model="anthropic/claude-sonnet-5-5", reasoning_effort="low")
+    client = MagicMock()
+    client.beta.messages.create.return_value = _claude_message('{"city": "Lisbon"}')
+
+    with patch.object(llm, "_get_sync_client", return_value=client):
+        llm.call("Which city?", response_model=Answer)
+
+    body = client.beta.messages.create.call_args.kwargs["extra_body"]
+    assert body["output_config"] == {"effort": "low"}
+    assert body["output_format"]["type"] == "json_schema"
+
+
+@pytest.mark.asyncio
+async def test_anthropic_async_call_sends_reasoning_effort():
+    llm = LLM(model="anthropic/claude-sonnet-5-5", reasoning_effort="high")
+    client = MagicMock()
+    client.messages.create = AsyncMock(return_value=_claude_message())
+
+    with patch.object(llm, "_get_async_client", return_value=client):
+        assert await llm.acall("Hi") == "ok"
+
+    assert client.messages.create.call_args.kwargs["extra_body"] == {
+        "output_config": {"effort": "high"}
+    }
+
+
+def test_anthropic_rejects_an_unknown_reasoning_effort_before_any_request():
+    from pydantic import ValidationError
+
+    from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+    with pytest.raises(ValidationError, match="reasoning_effort"):
+        AnthropicCompletion(model="claude-sonnet-5-5", reasoning_effort="hgih")
+
+
+def test_anthropic_streaming_call_sends_reasoning_effort():
+    llm = LLM(model="anthropic/claude-sonnet-5-5", reasoning_effort="low", stream=True)
+    client = MagicMock()
+    client.messages.stream.return_value = _SyncAnthropicStream([], _claude_message())
+
+    with patch.object(llm, "_get_sync_client", return_value=client):
+        llm.call("Hi")
+
+    assert client.messages.stream.call_args.kwargs["extra_body"] == {
+        "output_config": {"effort": "low"}
+    }
+
+
+@pytest.mark.asyncio
+async def test_anthropic_async_streaming_call_sends_reasoning_effort():
+    llm = LLM(model="anthropic/claude-sonnet-5-5", reasoning_effort="max", stream=True)
+    client = MagicMock()
+    client.messages.stream.return_value = _AsyncAnthropicStream([], _claude_message())
+
+    with patch.object(llm, "_get_async_client", return_value=client):
+        await llm.acall("Hi")
+
+    assert client.messages.stream.call_args.kwargs["extra_body"] == {
+        "output_config": {"effort": "max"}
+    }
+
+
+def test_anthropic_effort_keeps_other_output_settings():
+    """The effort joins output settings already in the request body."""
+    from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+    llm = AnthropicCompletion(model="claude-sonnet-5-5", reasoning_effort="medium")
+    body = llm._with_effort(
+        {"output_config": {"format": {"type": "json_schema"}}, "other": 1}
+    )
+
+    assert body == {
+        "output_config": {"format": {"type": "json_schema"}, "effort": "medium"},
+        "other": 1,
+    }
