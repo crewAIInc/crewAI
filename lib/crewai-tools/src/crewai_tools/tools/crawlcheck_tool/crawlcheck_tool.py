@@ -11,7 +11,7 @@ _FACT_FIELDS = ("phone", "address", "hours", "service_area")
 
 def _sdk() -> Any:
     try:
-        import crawlcheck
+        import crawlcheck  # type: ignore[import-untyped]
     except ImportError as exc:
         raise ImportError(
             "Missing optional dependency 'crawlcheck'. Install with:\n"
