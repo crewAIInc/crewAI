@@ -89,17 +89,51 @@ def test_persistent_recreates_sandbox_after_ttl(client):
 
 
 def test_persistent_timestamps_sandbox_before_create_returns(client):
+    clock = [1000.0]
+
+    def slow_create(**_kwargs):
+        clock[0] = 5000.0
+        return MagicMock(id="sbx_1")
+
+    client.sandboxes.create.side_effect = slow_create
     tool = SandcoveryExecTool(persistent=True, ttl_seconds=60)
-    ticks = iter([1000.0, 5000.0])
 
     with patch(
         "crewai_tools.tools.sandcovery_sandbox_tool.sandcovery_base_tool.time.monotonic",
-        side_effect=lambda: next(ticks),
+        side_effect=lambda: clock[0],
     ):
         sandbox_id, should_destroy = tool._acquire_sandbox()
 
     assert (sandbox_id, should_destroy) == ("sbx_1", False)
     assert tool._persistent_created_at == 1000.0
+
+
+def test_persistent_recreates_at_exact_ttl_boundary(client):
+    client.sandboxes.create.side_effect = [
+        MagicMock(id="sbx_1"),
+        MagicMock(id="sbx_2"),
+    ]
+    client.sandboxes.exec.return_value = ExecResult(
+        exit_code=0, stdout="", stderr="", duration_ms=1
+    )
+    tool = SandcoveryExecTool(persistent=True, ttl_seconds=60)
+    tool.run(command="a")
+    tool._persistent_created_at = 1000.0
+
+    with patch(
+        "crewai_tools.tools.sandcovery_sandbox_tool.sandcovery_base_tool.time.monotonic",
+        return_value=1059.999,
+    ):
+        tool.run(command="b")
+    assert client.sandboxes.create.call_count == 1
+
+    with patch(
+        "crewai_tools.tools.sandcovery_sandbox_tool.sandcovery_base_tool.time.monotonic",
+        return_value=1060.0,
+    ):
+        tool.run(command="c")
+    assert client.sandboxes.create.call_count == 2
+    assert client.sandboxes.exec.call_args_list[-1].args[0] == "sbx_2"
 
 
 def test_persistent_registers_atexit_handler_once(client):
