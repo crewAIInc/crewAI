@@ -1298,7 +1298,13 @@ Follow these guidelines:
         cloned_context = (
             self.context
             if self.context is NOT_SPECIFIED
-            else [task_mapping[context_task.key] for context_task in self.context]
+            else [
+                # Context tasks outside the crew being copied (e.g. output
+                # from a previous crew) are not in the mapping; keep the
+                # original so its output stays available as context.
+                task_mapping.get(context_task.key, context_task)
+                for context_task in self.context
+            ]
             if isinstance(self.context, list)
             else None
         )
