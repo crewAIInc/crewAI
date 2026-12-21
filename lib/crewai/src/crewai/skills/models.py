@@ -89,13 +89,17 @@ class SkillFrontmatter(BaseModel):
 
         Frontmatter is YAML, so an unquoted ``version: 1.2`` arrives as a
         float, ``version: 2`` as an int and ``stable: true`` as a bool, even
-        though metadata is defined as string key-value pairs. Nested
-        mappings/sequences are left alone so validation still rejects them.
+        though metadata is defined as string key-value pairs. A key left
+        empty (``owner:``) parses as None and is dropped rather than
+        stringified, since it carries no value. Nested mappings/sequences
+        are left alone so validation still rejects them.
         """
         if not isinstance(value, dict):
             return value
         coerced: dict[Any, Any] = {}
         for key, item in value.items():
+            if item is None:
+                continue
             if isinstance(item, bool):
                 item = "true" if item else "false"
             elif isinstance(item, (int, float)):

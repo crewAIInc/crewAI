@@ -68,6 +68,16 @@ class TestSkillFrontmatter:
         )
         assert fm.metadata == {"version": "1.2", "build": "2", "stable": "true"}
 
+    def test_metadata_null_value_dropped(self) -> None:
+        # A key left empty in YAML (``owner:``) parses as None; it must not
+        # fail validation for the whole skill.
+        fm = SkillFrontmatter(
+            name="my-skill",
+            description="desc",
+            metadata={"owner": None, "version": "1.0"},  # type: ignore[dict-item]
+        )
+        assert fm.metadata == {"version": "1.0"}
+
     def test_metadata_nested_values_still_rejected(self) -> None:
         with pytest.raises(ValueError):
             SkillFrontmatter(
