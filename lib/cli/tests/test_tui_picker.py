@@ -234,11 +234,26 @@ def test_searchable_picker_selects_a_collapsed_match(monkeypatch) -> None:
     ) == ([2], None)
 
 
-def test_escape_cancels_the_picker_on_windows(monkeypatch) -> None:
-    keys = iter(["\x1b", "\r"])
-    fake_msvcrt = types.SimpleNamespace(getwch=lambda: next(keys))
+def _type_on_windows(monkeypatch, *keys: str) -> None:
+    """Feed raw keys through the Windows branch of ``_read_key``."""
+    pending = iter(keys)
     monkeypatch.setattr(tui_picker.sys, "platform", "win32")
-    monkeypatch.setitem(sys.modules, "msvcrt", fake_msvcrt)
+    monkeypatch.setitem(
+        sys.modules, "msvcrt", types.SimpleNamespace(getwch=lambda: next(pending))
+    )
     monkeypatch.setattr(tui_picker.sys, "stdout", StringIO())
 
+
+def test_escape_cancels_the_picker_on_windows(monkeypatch) -> None:
+    _type_on_windows(monkeypatch, "\x1b", "\r")
+
     assert tui_picker._arrow_select_one(["crew", "flow"]) == -1
+
+
+def test_escape_clears_the_search_on_windows(monkeypatch) -> None:
+    _type_on_windows(monkeypatch, "z", "z", "\x1b", " ", "\r")
+
+    assert tui_picker._arrow_select_multi(["alpha", "beta"], searchable=True) == (
+        [0],
+        None,
+    )
