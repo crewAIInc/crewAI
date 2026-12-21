@@ -920,3 +920,30 @@ def test_load_pending_feedback_non_object_json_returns_none(
         )
 
     assert persistence.load_pending_feedback("u1") is None
+
+
+@pytest.mark.parametrize(
+    ("state_json", "context_json"),
+    [
+        ("{not json", '{"flow_id": "u1"}'),
+        ('{"a": 1}', "not json at all"),
+        ("", ""),
+    ],
+)
+def test_load_pending_feedback_unparseable_json_returns_none(
+    tmp_path, state_json, context_json
+):
+    """A pending row with unparseable JSON is treated as absent."""
+    db_path = os.path.join(tmp_path, "test_feedback_flows.db")
+    persistence = SQLiteFlowPersistence(db_path)
+    persistence.init_db()
+
+    with closing(sqlite3.connect(db_path)) as conn, conn:
+        conn.execute(
+            "INSERT INTO pending_feedback"
+            " (flow_uuid, state_json, context_json, created_at)"
+            " VALUES (?, ?, ?, datetime('now'))",
+            ("u1", state_json, context_json),
+        )
+
+    assert persistence.load_pending_feedback("u1") is None
