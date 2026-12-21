@@ -323,6 +323,26 @@ class TestFailures:
         assert result.details == {"request_id": "99"}
         assert len(web_api.calls) == 1
 
+    def test_search_timeout_is_reported_not_raised(self, web_api: FakeWebAPI) -> None:
+        web_api.add(504, {"title": "REQUEST_FAILED_SCRAPE_TIMEOUT"})
+        result = self.run_search()
+        assert isinstance(result, ToolFailure)
+        assert result.code == "504"
+        assert len(web_api.calls) == 1
+
+    def test_timeout_while_collecting_a_queued_scrape(self, web_api: FakeWebAPI) -> None:
+        web_api.add(504, {"title": "REQUEST_FAILED_SCRAPE_TIMEOUT"})
+        web_api.add(202, {"state": "pending", "metadata": {"request_id": "7"}})
+        web_api.add(504, {"title": "REQUEST_FAILED_SCRAPE_TIMEOUT"})
+        result = OxylabsWebScrapeTool()._run(url="https://example.com")
+        assert isinstance(result, ToolFailure)
+        assert result.code == "504"
+        assert web_api.paths == [
+            "POST /v1/scrape",
+            "POST /v1/async/scrape",
+            "GET /v1/async/scrape/7",
+        ]
+
     def test_rejected_header_never_echoes_the_key(self, web_api: FakeWebAPI) -> None:
         web_api.fail_with(
             requests.exceptions.InvalidHeader(

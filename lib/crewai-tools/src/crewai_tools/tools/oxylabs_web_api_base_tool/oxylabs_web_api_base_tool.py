@@ -19,6 +19,7 @@ __all__ = ["OxylabsWebAPIBaseTool"]
 _RETRY_STATUS = frozenset({429, 500, 502, 503, 504})
 _TIMEOUT_TITLE = "REQUEST_FAILED_SCRAPE_TIMEOUT"
 _QUOTA_TITLE = "QUOTA_EXCEEDED"
+_SYNC_SCRAPE_PATH = "/v1/scrape"
 
 
 class _ScrapeTimeoutError(Exception):
@@ -211,7 +212,12 @@ class OxylabsWebAPIBaseTool(BaseTool):
                 continue
 
             body = _json_body(response)
-            if (body or {}).get("title") == _TIMEOUT_TITLE:
+            # Only the synchronous scrape has a queue to fall back to; on any
+            # other path a timeout is reported like any other failure.
+            if (
+                path == _SYNC_SCRAPE_PATH
+                and (body or {}).get("title") == _TIMEOUT_TITLE
+            ):
                 raise _ScrapeTimeoutError
             if attempt < self.max_retries and _retryable(response, body):
                 continue
