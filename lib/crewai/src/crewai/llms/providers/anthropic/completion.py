@@ -58,6 +58,8 @@ TOOL_SEARCH_TOOL_TYPES: Final[tuple[str, ...]] = (
 
 ANTHROPIC_FILES_API_BETA: Final = "files-api-2025-04-14"
 ANTHROPIC_STRUCTURED_OUTPUTS_BETA: Final = "structured-outputs-2025-11-13"
+# crewAI's reasoning_effort levels that Claude does not have: its lowest effort is "low".
+_CLAUDE_EFFORT: Final = {"none": "low", "minimal": "low"}
 # Anthropic requires max_tokens. Offered models all accept at least 32000.
 # Longest prefix wins. Unknown IDs use 32000 so they stay in-range.
 _MAX_OUTPUT_TOKENS_BY_PREFIX: Final[tuple[tuple[str, int], ...]] = (
@@ -279,6 +281,9 @@ class AnthropicCompletion(BaseLLM):
     client_params: dict[str, Any] | None = None
     interceptor: BaseInterceptor[httpx.Request, httpx.Response] | None = None
     thinking: AnthropicThinkingConfig | None = None
+    # How much Claude thinks and writes: low, medium, high, xhigh or max, sent as
+    # its effort. Unset, the model's own default applies.
+    reasoning_effort: str | None = None
     response_format: JsonResponseFormat | type[BaseModel] | None = None
     tool_search: AnthropicToolSearchConfig | None = None
     is_claude_3: bool = False
@@ -444,7 +449,18 @@ class AnthropicCompletion(BaseLLM):
             config["top_p"] = self.top_p
         if self.timeout is not None:
             config["timeout"] = self.timeout
+        if self.reasoning_effort is not None:
+            config["reasoning_effort"] = self.reasoning_effort
         return config
+
+    def _with_effort(
+        self, extra_body: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
+        """The request's extra body, with reasoning_effort as Claude's effort when set."""
+        if self.reasoning_effort is None:
+            return extra_body
+        effort = _CLAUDE_EFFORT.get(self.reasoning_effort, self.reasoning_effort)
+        return {**(extra_body or {}), "output_config": {"effort": effort}}
 
     def _get_client_params(self, include_http_client: bool = True) -> dict[str, Any]:
         """Get client parameters.
@@ -1157,10 +1173,12 @@ class AnthropicCompletion(BaseLLM):
             if betas:
                 params["betas"] = betas
                 response = self._get_sync_client().beta.messages.create(
-                    **params, extra_body=extra_body
+                    **params, extra_body=self._with_effort(extra_body)
                 )
             else:
-                response = self._get_sync_client().messages.create(**params)
+                response = self._get_sync_client().messages.create(
+                    **params, extra_body=self._with_effort()
+                )
 
         except Exception as e:
             if is_context_length_exceeded(e):
@@ -1316,10 +1334,12 @@ class AnthropicCompletion(BaseLLM):
 
         stream_context = (
             self._get_sync_client().beta.messages.stream(
-                **stream_params, extra_body=extra_body
+                **stream_params, extra_body=self._with_effort(extra_body)
             )
             if betas
-            else self._get_sync_client().messages.stream(**stream_params)
+            else self._get_sync_client().messages.stream(
+                **stream_params, extra_body=self._with_effort()
+            )
         )
         with stream_context as stream:
             response_id = None
@@ -1614,7 +1634,7 @@ class AnthropicCompletion(BaseLLM):
 
         try:
             final_response: Message = self._get_sync_client().messages.create(
-                **follow_up_params
+                **follow_up_params, extra_body=self._with_effort()
             )
 
             follow_up_usage = self._extract_anthropic_token_usage(final_response)
@@ -1715,10 +1735,12 @@ class AnthropicCompletion(BaseLLM):
             if betas:
                 params["betas"] = betas
                 response = await self._get_async_client().beta.messages.create(
-                    **params, extra_body=extra_body
+                    **params, extra_body=self._with_effort(extra_body)
                 )
             else:
-                response = await self._get_async_client().messages.create(**params)
+                response = await self._get_async_client().messages.create(
+                    **params, extra_body=self._with_effort()
+                )
 
         except Exception as e:
             if is_context_length_exceeded(e):
@@ -1860,10 +1882,12 @@ class AnthropicCompletion(BaseLLM):
 
         stream_context = (
             self._get_async_client().beta.messages.stream(
-                **stream_params, extra_body=extra_body
+                **stream_params, extra_body=self._with_effort(extra_body)
             )
             if betas
-            else self._get_async_client().messages.stream(**stream_params)
+            else self._get_async_client().messages.stream(
+                **stream_params, extra_body=self._with_effort()
+            )
         )
         async with stream_context as stream:
             response_id = None
@@ -2049,7 +2073,7 @@ class AnthropicCompletion(BaseLLM):
 
         try:
             final_response: Message = await self._get_async_client().messages.create(
-                **follow_up_params
+                **follow_up_params, extra_body=self._with_effort()
             )
 
             follow_up_usage = self._extract_anthropic_token_usage(final_response)
