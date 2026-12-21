@@ -321,6 +321,24 @@ class _ScriptedLLM(BaseLLM):
         return self.call(messages, **kwargs)
 
 
+class _RestorableLLM(BaseLLM):
+    """A scripted LLM that a crew restored from a checkpoint can rebuild."""
+
+    llm_type: str = "crew_scoped_hooks_stub"
+
+    def call(self, messages, tools=None, **kwargs):
+        return "Thought: done\nFinal Answer: ok"
+
+    def supports_function_calling(self):
+        return False
+
+    def supports_stop_words(self):
+        return False
+
+    def get_context_window_size(self):
+        return 8192
+
+
 class TestCrewScopedHookScope:
     """A crew-scoped hook only runs for the crews its instance builds."""
 
@@ -379,6 +397,63 @@ class TestCrewScopedHookScope:
         WriterCrew().crew().kickoff_for_each(inputs=[{}, {}])
 
         assert log == ["writers", "writers"]
+
+    def test_hook_runs_for_a_crew_resumed_from_a_checkpoint(self, tmp_path, monkeypatch):
+        from crewai.agents.agent_builder import base_agent
+        from crewai.events.event_bus import crewai_event_bus
+        from crewai.state.checkpoint_config import CheckpointConfig
+
+        # A restored agent rebuilds its LLM from the registered type.
+        monkeypatch.setitem(
+            base_agent._LLM_TYPE_REGISTRY,
+            _RestorableLLM.model_fields["llm_type"].default,
+            f"{__name__}._RestorableLLM",
+        )
+        monkeypatch.setattr("crewai.state.checkpoint_listener._handlers_registered", False)
+        crewai_event_bus.reset_runtime_state()
+
+        log = []
+        llm = _RestorableLLM(model="stub")
+
+        @CrewBase
+        class WriterCrew:
+            @before_llm_call
+            def audit(self, context):
+                log.append(context.crew.name)
+
+            @agent
+            def writer(self):
+                return Agent(role="Writer", goal="Write", backstory="Expert", llm=llm)
+
+            @crew
+            def crew(self):
+                writer = self.writer()
+                return Crew(
+                    name="writers",
+                    agents=[writer],
+                    tasks=[
+                        Task(
+                            name=f"step{n}",
+                            description=f"Write {n}",
+                            expected_output="Text",
+                            agent=writer,
+                        )
+                        for n in (1, 2)
+                    ],
+                    checkpoint=CheckpointConfig(
+                        location=str(tmp_path), on_events=["task_completed"]
+                    ),
+                )
+
+        WriterCrew().crew().kickoff()
+        crewai_event_bus.flush()
+        first = min(tmp_path.rglob("*.json"), key=lambda path: path.stat().st_mtime_ns)
+        log.clear()
+
+        Crew.from_checkpoint(CheckpointConfig(restore_from=str(first))).kickoff()
+        crewai_event_bus.reset_runtime_state()
+
+        assert log == ["writers"]
 
 
 class TestCrewOnDecoratedMethods:

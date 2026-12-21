@@ -157,6 +157,10 @@ def _resolve_agents(value: Any, info: Any) -> Any:
 _logger = logging.getLogger(__name__)
 
 
+# Owner of a crew restored from a checkpoint, whose @CrewBase instance is unknown.
+RESTORED_HOOK_OWNER = object()
+
+
 class Crew(FlowTrackable, BaseModel):
     """
     Represents a group of agents, defining how they should collaborate and the
@@ -453,6 +457,9 @@ class Crew(FlowTrackable, BaseModel):
         if entity.execution_context is not None:
             apply_restored_execution_context(entity.execution_context)
         entity._restore_runtime()
+        # The @CrewBase instance that built this crew is not in the checkpoint;
+        # mark it so that crew-scoped hooks still run for the resumed crew.
+        entity._hook_owner = RESTORED_HOOK_OWNER
         return entity
 
     @classmethod

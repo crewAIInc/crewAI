@@ -440,11 +440,15 @@ def _scope_hook_to_instance(
     @CrewBase instance also runs for every other crew, including later
     instances of the same class.
     """
-    from crewai.crew import Crew
+    from crewai.crew import RESTORED_HOOK_OWNER, Crew
 
     def scoped(context: Any) -> Any:
         crew = getattr(context, "crew", None)
-        if isinstance(crew, Crew) and crew._hook_owner is not instance:
+        if (
+            isinstance(crew, Crew)
+            and crew._hook_owner is not instance
+            and crew._hook_owner is not RESTORED_HOOK_OWNER
+        ):
             return None
         return hook(context)
 
