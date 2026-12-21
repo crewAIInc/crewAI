@@ -2538,3 +2538,39 @@ async def test_anthropic_async_call_sends_reasoning_effort():
     assert client.messages.create.call_args.kwargs["extra_body"] == {
         "output_config": {"effort": "high"}
     }
+
+
+def test_anthropic_rejects_an_unknown_reasoning_effort_before_any_request():
+    from pydantic import ValidationError
+
+    from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+    with pytest.raises(ValidationError, match="reasoning_effort"):
+        AnthropicCompletion(model="claude-sonnet-5-5", reasoning_effort="hgih")
+
+
+def test_anthropic_streaming_call_sends_reasoning_effort():
+    llm = LLM(model="anthropic/claude-sonnet-5-5", reasoning_effort="low", stream=True)
+    client = MagicMock()
+    client.messages.stream.return_value = _SyncAnthropicStream([], _claude_message())
+
+    with patch.object(llm, "_get_sync_client", return_value=client):
+        llm.call("Hi")
+
+    assert client.messages.stream.call_args.kwargs["extra_body"] == {
+        "output_config": {"effort": "low"}
+    }
+
+
+@pytest.mark.asyncio
+async def test_anthropic_async_streaming_call_sends_reasoning_effort():
+    llm = LLM(model="anthropic/claude-sonnet-5-5", reasoning_effort="max", stream=True)
+    client = MagicMock()
+    client.messages.stream.return_value = _AsyncAnthropicStream([], _claude_message())
+
+    with patch.object(llm, "_get_async_client", return_value=client):
+        await llm.acall("Hi")
+
+    assert client.messages.stream.call_args.kwargs["extra_body"] == {
+        "output_config": {"effort": "max"}
+    }

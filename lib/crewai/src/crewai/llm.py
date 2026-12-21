@@ -293,7 +293,7 @@ class LLM(BaseLLM):
     api_version: str | None = None
     callbacks: list[Any] | None = None
     reasoning_effort: (
-        Literal["none", "minimal", "low", "medium", "high", "xhigh"] | None
+        Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"] | None
     ) = None
     stream: bool = False
     interceptor: Any = None

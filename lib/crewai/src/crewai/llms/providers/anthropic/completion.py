@@ -283,7 +283,9 @@ class AnthropicCompletion(BaseLLM):
     thinking: AnthropicThinkingConfig | None = None
     # How much Claude thinks and writes: low, medium, high, xhigh or max, sent as
     # its effort. Unset, the model's own default applies.
-    reasoning_effort: str | None = None
+    reasoning_effort: (
+        Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"] | None
+    ) = None
     response_format: JsonResponseFormat | type[BaseModel] | None = None
     tool_search: AnthropicToolSearchConfig | None = None
     is_claude_3: bool = False
