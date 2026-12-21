@@ -462,7 +462,9 @@ class AnthropicCompletion(BaseLLM):
         if self.reasoning_effort is None:
             return extra_body
         effort = _CLAUDE_EFFORT.get(self.reasoning_effort, self.reasoning_effort)
-        return {**(extra_body or {}), "output_config": {"effort": effort}}
+        body = dict(extra_body or {})
+        body["output_config"] = {**body.get("output_config", {}), "effort": effort}
+        return body
 
     def _get_client_params(self, include_http_client: bool = True) -> dict[str, Any]:
         """Get client parameters.
@@ -1636,7 +1638,7 @@ class AnthropicCompletion(BaseLLM):
 
         try:
             final_response: Message = self._get_sync_client().messages.create(
-                **follow_up_params, extra_body=self._with_effort()
+                **follow_up_params
             )
 
             follow_up_usage = self._extract_anthropic_token_usage(final_response)
@@ -2075,7 +2077,7 @@ class AnthropicCompletion(BaseLLM):
 
         try:
             final_response: Message = await self._get_async_client().messages.create(
-                **follow_up_params, extra_body=self._with_effort()
+                **follow_up_params
             )
 
             follow_up_usage = self._extract_anthropic_token_usage(final_response)

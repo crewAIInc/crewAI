@@ -2574,3 +2574,18 @@ async def test_anthropic_async_streaming_call_sends_reasoning_effort():
     assert client.messages.stream.call_args.kwargs["extra_body"] == {
         "output_config": {"effort": "max"}
     }
+
+
+def test_anthropic_effort_keeps_other_output_settings():
+    """The effort joins output settings already in the request body."""
+    from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+    llm = AnthropicCompletion(model="claude-sonnet-5-5", reasoning_effort="medium")
+    body = llm._with_effort(
+        {"output_config": {"format": {"type": "json_schema"}}, "other": 1}
+    )
+
+    assert body == {
+        "output_config": {"format": {"type": "json_schema"}, "effort": "medium"},
+        "other": 1,
+    }
