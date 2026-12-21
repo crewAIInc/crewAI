@@ -113,3 +113,22 @@ class TestGoalAlignmentEvaluator(BaseEvaluationMetricsTest):
         )
 
         assert result.score == 8.0
+
+    @patch("crewai.utilities.llm_utils.create_llm")
+    def test_explicit_zero_score_is_kept(
+        self, mock_create_llm, mock_agent, mock_task, execution_trace
+    ):
+        mock_llm = MagicMock(spec=LLM)
+        mock_llm.call.return_value = '{"score": 0, "feedback": "no alignment"}'
+        mock_create_llm.return_value = mock_llm
+
+        evaluator = GoalAlignmentEvaluator(llm=mock_llm)
+
+        result = evaluator.evaluate(
+            agent=mock_agent,
+            task=mock_task,
+            execution_trace=execution_trace,
+            final_output="This is the final output",
+        )
+
+        assert result.score == 0.0
