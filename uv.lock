@@ -94,6 +94,7 @@ overrides = [
 
 [manifest.dependency-groups]
 dev = [
+    { name = "appdirs", specifier = "==1.4.4" },
     { name = "bandit", specifier = "==1.9.2" },
     { name = "boto3-stubs", extras = ["bedrock-runtime"], specifier = "==1.42.40" },
     { name = "commitizen", specifier = ">=4.13.9" },
@@ -1806,7 +1807,6 @@ provides-extras = ["a2a", "anthropic", "aws", "azure-ai-inference", "bedrock", "
 name = "crewai-cli"
 source = { editable = "lib/cli" }
 dependencies = [
-    { name = "appdirs" },
     { name = "certifi" },
     { name = "click" },
     { name = "crewai-core" },
@@ -1823,7 +1823,6 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "appdirs", specifier = "~=1.4.4" },
     { name = "certifi", specifier = ">=2026.10.18" },
     { name = "click", specifier = ">=8.1.7,<9" },
     { name = "crewai-core", editable = "lib/crewai-core" },
@@ -1842,7 +1841,6 @@ requires-dist = [
 name = "crewai-core"
 source = { editable = "lib/crewai-core" }
 dependencies = [
-    { name = "appdirs" },
     { name = "cryptography" },
     { name = "httpx" },
     { name = "opentelemetry-api" },
@@ -1857,7 +1855,6 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "appdirs", specifier = "~=1.4.4" },
     { name = "cryptography", specifier = ">=42.0" },
     { name = "httpx", specifier = "~=0.28.1" },
     { name = "opentelemetry-api", specifier = ">=1.45.2,<2" },

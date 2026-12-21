@@ -24,6 +24,8 @@ dev = [
     "types-requests~=2.31.0.6",
     "types-pyyaml==6.0.*",
     "types-regex==2026.1.15.*",
+    # The reference crewai_core.paths is tested against (test_paths_match_appdirs.py).
+    "appdirs==1.4.4",
     "types-appdirs==1.4.*",
     "boto3-stubs[bedrock-runtime]==1.42.40",
     "types-psycopg2==2.9.21.20251012",

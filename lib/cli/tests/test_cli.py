@@ -1000,8 +1000,8 @@ def test_traces_status_shows_disabled_when_env_false_overrides_consent(
 ):
     monkeypatch.setenv("CREWAI_STORAGE_DIR", "crewai_cli_traces_status")
     monkeypatch.setattr(
-        "crewai_core.paths.appdirs.user_data_dir",
-        lambda app, author: str(tmp_path / app),
+        "crewai_core.paths.user_data_dir",
+        lambda app: str(tmp_path / app),
     )
     update_user_data({"trace_consent": True, "first_execution_done": True})
     monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
@@ -1024,8 +1024,8 @@ def test_traces_status_shows_disabled_when_env_false_overrides_consent(
 def isolated_user_data(tmp_path, monkeypatch):
     monkeypatch.setenv("CREWAI_STORAGE_DIR", "crewai_cli_trace_consent")
     monkeypatch.setattr(
-        "crewai_core.paths.appdirs.user_data_dir",
-        lambda app, author: str(tmp_path / app),
+        "crewai_core.paths.user_data_dir",
+        lambda app: str(tmp_path / app),
     )
     monkeypatch.delenv("CREWAI_TRACING_ENABLED", raising=False)
 
