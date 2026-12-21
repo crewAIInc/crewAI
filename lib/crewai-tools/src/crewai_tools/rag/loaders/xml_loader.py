@@ -37,8 +37,36 @@ class XMLLoader(BaseLoader):
         with open(path, encoding="utf-8") as file:
             return file.read()
 
+    @staticmethod
+    def _declares_dtd(content: str) -> bool:
+        """Whether the XML prolog declares a DTD.
+
+        ElementTree expands a DTD's internal entities, so a small document
+        can expand into arbitrarily large text. Only the prolog is scanned
+        (XML declaration, processing instructions and comments are skipped),
+        so a DOCTYPE mentioned in a comment or in element text is not a
+        declaration.
+        """
+        rest = content.lstrip("\ufeff")
+        while True:
+            rest = rest.lstrip()
+            if rest.startswith("<?"):
+                end = rest.find("?>")
+                if end == -1:
+                    return False
+                rest = rest[end + 2 :]
+            elif rest.startswith("<!--"):
+                end = rest.find("-->")
+                if end == -1:
+                    return False
+                rest = rest[end + 3 :]
+            else:
+                return rest.startswith("<!DOCTYPE")
+
     def _parse_xml(self, content: str, source_ref: str) -> LoaderResult:
         try:
+            if self._declares_dtd(content):
+                raise ValueError("XML documents declaring a DTD are not supported")
             if content.lstrip("\ufeff").strip().startswith("<"):
                 root = fromstring(content)  # noqa: S314
             else:
@@ -51,7 +79,7 @@ class XMLLoader(BaseLoader):
 
             text = "\n".join(text_parts)
             metadata = {"format": "xml", "root_tag": root.tag}
-        except ParseError as e:
+        except (ParseError, ValueError) as e:
             text = content
             metadata = {"format": "xml", "parse_error": str(e)}
 
