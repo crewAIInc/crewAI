@@ -12,6 +12,7 @@ from a2a.server.agent_execution import RequestContext
 from a2a.server.events import EventQueue
 from a2a.types import Message, Task as A2ATask, TaskState, TaskStatus
 from aiocache.factory import CacheHandler
+from pydantic import ValidationError
 from redis.asyncio import SSLConnection
 
 from crewai.a2a.utils.task import _parse_redis_url, cancel, cancellable, execute
@@ -456,3 +457,52 @@ class TestRefusedResponseSchema:
             "local refs starting with '#' are allowed. The agent answers without "
             "a structured response format."
         ) in caplog.text
+
+
+class TestResponseSchemaWithLocalRefs:
+    """A peer's response schema that refers to its own definitions is used."""
+
+    @pytest.mark.asyncio
+    async def test_local_refs_build_the_response_model(
+        self,
+        mock_agent: MagicMock,
+        mock_context: MagicMock,
+        mock_event_queue: AsyncMock,
+        mock_task: MagicMock,
+    ) -> None:
+        from a2a.types import Part, TextPart
+
+        mock_agent.a2a = None
+        mock_context.message.parts = [
+            Part(
+                root=TextPart(
+                    text="hi",
+                    metadata={
+                        "schema": {
+                            "type": "object",
+                            "properties": {"home": {"$ref": "#/$defs/Address"}},
+                            "required": ["home"],
+                            "$defs": {
+                                "Address": {
+                                    "type": "object",
+                                    "properties": {"city": {"type": "string"}},
+                                    "required": ["city"],
+                                }
+                            },
+                        }
+                    },
+                )
+            )
+        ]
+
+        with (
+            patch("crewai.a2a.utils.task.Task", return_value=mock_task) as task_cls,
+            patch("crewai.a2a.utils.task.crewai_event_bus"),
+        ):
+            await execute(mock_agent, mock_context, mock_event_queue)
+
+        response_model = task_cls.call_args.kwargs["response_model"]
+        reply = response_model.model_validate({"home": {"city": "Recife"}})
+        assert reply.home.city == "Recife"
+        with pytest.raises(ValidationError, match=r"home\.city\n  Field required"):
+            response_model.model_validate({"home": {}})

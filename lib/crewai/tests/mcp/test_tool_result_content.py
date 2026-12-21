@@ -1,17 +1,28 @@
 """MCP tool results must reach the agent with every content block."""
 
 import asyncio
-from contextlib import asynccontextmanager
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
 
-import mcp.types as mcp_types
 import pytest
 
+from crewai.mcp import types as mcp_types
 from crewai.mcp.client import MCPClient
 from crewai.mcp.content import content_blocks_to_text
+from crewai.mcp.transports.http import HTTPTransport
 from crewai.tools.mcp_native_tool import MCPNativeTool
 from crewai.tools.mcp_tool_wrapper import MCPToolWrapper
+from tests.mcp.servers import (
+    Reply,
+    Request,
+    ScriptedServer,
+    json_reply,
+    minimal_mcp,
+    result,
+    serve,
+)
+
+
+pytestmark = pytest.mark.block_network(allowed_hosts=[r"^127\.0\.0\.1$"])
 
 
 THREE_TEXT_BLOCKS = mcp_types.CallToolResult(
@@ -28,45 +39,44 @@ MIXED_BLOCKS = mcp_types.CallToolResult(
         mcp_types.EmbeddedResource(
             type="resource",
             resource=mcp_types.BlobResourceContents(
-                uri="file:///report.pdf", blob="JVBERi0=", mimeType="application/pdf"
+                uri="file:///report.pdf", blob="JVBERi0="
             ),
         ),
     ]
 )
 
 
-def _via_client(result: mcp_types.CallToolResult) -> str:
+def _server_answering(tool_result: mcp_types.CallToolResult) -> ScriptedServer:
+    answer = tool_result.model_dump(mode="json", by_alias=True, exclude_none=True)
+
+    def respond(request: Request) -> Reply:
+        if request.json and request.json.get("method") == "tools/call":
+            return json_reply(result(request, answer))
+        return minimal_mcp(request)
+
+    return ScriptedServer(respond)
+
+
+def _via_client(tool_result: mcp_types.CallToolResult) -> str:
     """MCPClient, which feeds MCPNativeTool on the MCPServerConfig path."""
-    client = MCPClient(MagicMock())
-    client._session = MagicMock(call_tool=AsyncMock(return_value=result))
-    return asyncio.run(client._call_tool_impl("search", {})).content
+
+    async def call(url: str) -> str:
+        async with MCPClient(HTTPTransport(url=f"{url}/mcp")) as client:
+            return await client.call_tool("search", {})
+
+    with serve(_server_answering(tool_result)) as url:
+        return asyncio.run(call(url))
 
 
-def _via_tool_wrapper(result: mcp_types.CallToolResult) -> Any:
+def _via_tool_wrapper(tool_result: mcp_types.CallToolResult) -> Any:
     """MCPToolWrapper, used for plain https:// MCP server URLs."""
-
-    @asynccontextmanager
-    async def fake_streamablehttp_client(*_args: Any, **_kwargs: Any) -> Any:
-        yield (None, None, None)
-
-    session = MagicMock(
-        initialize=AsyncMock(), call_tool=AsyncMock(return_value=result)
-    )
-    session.__aenter__ = AsyncMock(return_value=session)
-    session.__aexit__ = AsyncMock(return_value=False)
-    tool = MCPToolWrapper(
-        mcp_server_params={"url": "https://mcp.example.test/mcp"},
-        tool_name="search",
-        tool_schema={"description": "search"},
-        server_name="demo",
-    )
-    with (
-        patch(
-            "mcp.client.streamable_http.streamablehttp_client",
-            fake_streamablehttp_client,
-        ),
-        patch("mcp.ClientSession", return_value=session),
-    ):
+    with serve(_server_answering(tool_result)) as url:
+        tool = MCPToolWrapper(
+            mcp_server_params={"url": f"{url}/mcp"},
+            tool_name="search",
+            tool_schema={"description": "search"},
+            server_name="demo",
+        )
         return tool.run()
 
 
