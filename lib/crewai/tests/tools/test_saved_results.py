@@ -18,6 +18,7 @@ def test_an_outline_lists_every_item_with_seven_columns_at_most():
     outline = outline_older_results(exchange(json.dumps({"messages": items})), saved)[1]["content"]
 
     lines = outline.split("\n")
+    assert "this outline lists every item in it:" in outline
     assert "messages: 60 item(s)" in lines
     assert lines[lines.index("messages: 60 item(s)") + 1] == "columns: field0 | field1 | field2 | field3 | field4 | id | subject"
     assert all(f"m{i} | Subject {i}" in outline for i in range(60))
@@ -30,6 +31,27 @@ def test_a_result_that_lists_nothing_is_sent_whole():
     for content in ("Sent.", json.dumps({"id": "e1", "summary": "Board prep"})):
         assert outline_older_results(exchange(content), saved) == exchange(content)
     assert saved == {}
+
+
+def test_a_list_that_mixes_objects_with_other_values_is_sent_whole():
+    content = json.dumps({"messages": [{"id": "m1"}, "a note", {"id": "m2"}]})
+    saved = {}
+
+    assert outline_older_results(exchange(content), saved) == exchange(content)
+    assert saved == {}
+
+
+def test_an_outline_cut_at_its_limit_says_later_items_are_not_shown():
+    items = [{"id": f"m{i}", "subject": f"Subject {i} " + "x" * 100} for i in range(400)]
+    saved = {}
+
+    outline = outline_older_results(exchange(json.dumps(items)), saved)[1]["content"]
+
+    assert "this outline lists the first items in it:" in outline
+    assert "items: 400 item(s)" in outline
+    assert "m0 | Subject 0" in outline and "m399 | Subject 399" not in outline
+    assert "outline cut here: later items are not shown, but the saved result has them" in outline
+    assert ReadSavedResult(saved=saved).run(ref="c1", matching="m399").startswith("ref c1: 1 of 400 item(s)")
 
 
 def test_matches_too_big_to_show_whole_come_back_one_line_each():

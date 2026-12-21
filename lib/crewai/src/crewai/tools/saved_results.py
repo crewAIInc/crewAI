@@ -21,6 +21,7 @@ from crewai.utilities.types import LLMMessage
 
 
 _MAX_CHARS = 24_000
+_CUT = "\n… outline cut here: later items are not shown, but the saved result has them"
 # The columns an outline keeps first when items differ in more than seven fields.
 _FIRST = (
     "id sender from to summary subject title name email status timestamp date start end "
@@ -33,12 +34,8 @@ def _item_lists(
     node: Any, path: str = "", depth: int = 0
 ) -> Iterator[tuple[str, list[dict[str, Any]]]]:
     """The lists of objects in a result, without looking inside their items."""
-    if (
-        isinstance(node, list)
-        and node
-        and sum(isinstance(x, dict) for x in node) * 2 >= len(node)
-    ):
-        yield path or "items", [x for x in node if isinstance(x, dict)]
+    if isinstance(node, list) and node and all(isinstance(x, dict) for x in node):
+        yield path or "items", node
     elif isinstance(node, dict) and depth < 3:
         for key, value in node.items():
             yield from _item_lists(value, f"{path}.{key}" if path else key, depth + 1)
@@ -121,10 +118,7 @@ def _outline(text: str) -> str | None:
     outline = "\n".join(lines)
     if len(outline) <= _MAX_CHARS:
         return outline
-    return (
-        outline[:_MAX_CHARS].rsplit("\n", 1)[0]
-        + "\n… outline cut here; search the saved result for the rest"
-    )
+    return outline[:_MAX_CHARS].rsplit("\n", 1)[0] + _CUT
 
 
 def outline_older_results(
@@ -154,10 +148,11 @@ def outline_older_results(
             continue
         saved[ref] = content
         tool, arguments = calls[ref]
+        listed = "the first items" if outline.endswith(_CUT) else "every item"
         text = (
             f"[Earlier tool result saved as ref {ref}: {tool}({arguments}) returned "
             f"{len(content):,} characters. The whole result is saved; this outline "
-            f"lists every item in it:\n{outline}\nTo use any of these items, get them "
+            f"lists {listed} in it:\n{outline}\nTo use any of these items, get them "
             f'whole with read_saved_result (ref "{ref}", matching their ids or words) '
             f"instead of calling {tool} again. Call {tool} again only for something "
             "newer than this result or something it does not contain.]"
@@ -202,7 +197,7 @@ class ReadSavedResult(BaseTool):
     description: str = (
         "Reread a tool result from an earlier turn of this conversation. Earlier results are saved whole, "
         "so read what you need here instead of calling the tool that produced them again. Each appears as "
-        "'[Earlier tool result saved as ref ...]' with an outline that lists every item. Pass the ids of the "
+        "'[Earlier tool result saved as ref ...]' with an outline of its items, one per line. Pass the ids of the "
         "items you need, as the outline shows them, to get them in full, or several words at once to get "
         "every item that contains any of them. Call the original tool again only when you need something "
         "newer than the saved result, or something it never contained."
