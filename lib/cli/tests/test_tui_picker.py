@@ -1,7 +1,10 @@
 import os
 import sys
+import threading
 import types
 from io import StringIO
+
+import pytest
 
 from crewai_cli import tui_picker
 
@@ -257,3 +260,40 @@ def test_escape_clears_the_search_on_windows(monkeypatch) -> None:
         [0],
         None,
     )
+
+
+@pytest.fixture
+def posix_terminal(monkeypatch):
+    """A pseudo-terminal as stdin; yields the end that "types" into it."""
+    if sys.platform == "win32":
+        pytest.skip("POSIX terminals only")
+    keyboard, terminal = os.openpty()
+    stdin = open(terminal, encoding="utf-8")
+    monkeypatch.setattr(tui_picker.sys, "stdin", stdin)
+    yield keyboard
+    stdin.close()
+    os.close(keyboard)
+
+
+def test_a_lone_escape_is_read_at_once_on_posix(posix_terminal) -> None:
+    os.write(posix_terminal, b"\x1b")
+    # Later keys must not be swallowed as the rest of an escape sequence.
+    later = threading.Timer(1.0, os.write, (posix_terminal, b"xyz"))
+    later.start()
+    try:
+        assert tui_picker._read_key() == "esc"
+        assert tui_picker._read_key() == "x"
+    finally:
+        later.cancel()
+
+
+def test_arrow_keys_and_non_ascii_still_read_on_posix(posix_terminal) -> None:
+    os.write(posix_terminal, "\x1b[A\x1b[Bé".encode())
+
+    assert [tui_picker._read_key() for _ in range(3)] == ["up", "down", "é"]
+
+
+def test_keys_typed_ahead_are_kept_on_posix(posix_terminal) -> None:
+    os.write(posix_terminal, b"draft")
+
+    assert "".join(tui_picker._read_key() for _ in range(5)) == "draft"
