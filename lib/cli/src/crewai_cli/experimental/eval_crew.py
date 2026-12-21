@@ -837,12 +837,25 @@ def _machine_amp_origins() -> set[str]:
 
 
 def _origin(url: str | None) -> str | None:
+    """The origin of URL, as crewai_core.eval_handshake.amp_origin reads it:
+    scheme and host, userinfo dropped, a spelled-out default port read as
+    the same origin. The two must agree, or a trusted origin written here
+    never matches the one the run computes."""
     parsed = urlparse(str(url or ""))
-    return (
-        f"{parsed.scheme}://{parsed.netloc}".lower()
-        if parsed.scheme and parsed.netloc
-        else None
-    )
+    if not parsed.scheme or not parsed.hostname:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:  # a port that is not a number
+        return None
+    scheme = parsed.scheme.lower()
+    host = parsed.hostname.lower()
+    if ":" in host:  # an IPv6 literal
+        host = f"[{host}]"
+    is_default_port = (scheme, port) in (("https", 443), ("http", 80))
+    if port is None or is_default_port:
+        return f"{scheme}://{host}"
+    return f"{scheme}://{host}:{port}"
 
 
 def _encrypted(origin: str | None) -> bool:

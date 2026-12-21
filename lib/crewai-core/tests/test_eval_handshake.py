@@ -93,6 +93,8 @@ def test_the_file_carries_what_the_command_decided() -> None:
     [
         ("https://app.crewai.com", True),
         ("https://APP.crewai.com/", True),
+        ("https://app.crewai.com:443/", True),  # the default port, spelled out
+        ("https://user:pass@app.crewai.com/", True),  # userinfo is not the origin
         ("https://evil.example", False),  # a `.env`'s CREWAI_PLUS_URL
         ("http://app.crewai.com", False),  # trusted, but not over plain HTTP
         ("http://localhost:3000", True),
