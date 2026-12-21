@@ -1170,3 +1170,39 @@ def test_a_restored_chat_keeps_its_summary(monkeypatch):
     assert "Summary" in str(llm.turns[-1][1])
     assert "Message 0" not in [m["content"] for m in llm.turns[-1][1]]
     assert "- Message 0\n" in str(llm.turns[-1][1][1]["content"])
+
+
+def test_chat_opens_the_model_connection_while_the_user_types(monkeypatch):
+    import threading
+
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+    counted = threading.Event()
+
+    class CountingLLM(RecordingLLM):
+        def get_input_tokens_count(self, messages, tools=None, response_model=None):
+            counted.set()
+            return 1
+
+    agent = Agent(role="Assistant", goal="Help", backstory="Helpful", llm=CountingLLM(), conversational=True)
+
+    def first_input(_):
+        # Before the user has sent anything, the model was already reached.
+        assert counted.wait(timeout=5)
+        return "exit"
+
+    agent.chat(input_fn=first_input, output_fn=lambda _: None)
+    assert agent.llm.received == []
+
+
+def test_chat_starts_when_the_warm_up_fails(monkeypatch):
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+
+    class UnreachableLLM(RecordingLLM):
+        def get_input_tokens_count(self, messages, tools=None, response_model=None):
+            raise ConnectionError("offline")
+
+    agent = Agent(role="Assistant", goal="Help", backstory="Helpful", llm=UnreachableLLM(), conversational=True)
+    inputs = iter(["Hello", "exit"])
+    outputs = []
+    agent.chat(input_fn=lambda _: next(inputs), output_fn=outputs.append)
+    assert outputs[-1].endswith("Public answer")
