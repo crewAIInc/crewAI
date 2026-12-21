@@ -297,8 +297,10 @@ exclude-newer-package = { msgpack = "2026-10-26T00:00:00Z", pydantic-settings = 
 # snowflake-connector-python >=4.0.0,<4.7.1 has GHSA-5cc2-282f-jjq2 (CVE-2026-15925):
 # TLS hostnames are not verified, so a network attacker can impersonate the endpoint;
 # fixed in 4.7.1. <4.7.3 also has GHSA-qqj6-54q6-cxv6 (auth tokens, query-result
-# keys, and presigned URLs written to diagnostic logs). The floor lives in
-# lib/crewai-tools/pyproject.toml (crewai-tools[snowflake]) and is repeated here.
+# keys, and presigned URLs written to diagnostic logs). <4.8.1 also has
+# GHSA-wfjf-896m-7r59 (SQL injection in write_pandas when identifier quoting is
+# disabled); 4.8.1 needs Python >=3.11, so there is no 3.10 fix. The floor lives
+# in lib/crewai-tools/pyproject.toml (crewai-tools[snowflake]) and is repeated here.
 # fsspec >=0.9.0,<2026.6.0 has GHSA-27vj-qcqg-25rc (unsandboxed Jinja in
 # ReferenceFileSystem); force 2026.6.0+. Transitive via huggingface-hub and torch.
 # multidict >=6.7.0,<6.9.1 has GHSA-54p9-h82j-f925 (C-extension items-view ref leak);
@@ -381,7 +383,8 @@ override-dependencies = [
     "pymongo>=4.18.3; python_version >= '3.11'",
     "pymongo>=4.18.2,<4.18.3; python_version < '3.11'",
     "dnspython>=2.9.2; python_version >= '3.11'", # GHSA-vvf4-9x63-8xvv (2.9.2 needs Python >=3.11; no 3.10 fix)
-    "snowflake-connector-python>=4.7.3,<5",
+    "snowflake-connector-python>=4.8.1,<5; python_version >= '3.11'",
+    "snowflake-connector-python>=4.7.3,<5; python_version < '3.11'", # no 3.10 fix for GHSA-wfjf-896m-7r59
     "snowflake-sqlalchemy>=1.11.0",
     "soupsieve>=4.0; python_full_version >= '3.11.5'",
     "soupsieve>=2.10; python_full_version < '3.11.5'",
