@@ -3,6 +3,7 @@ from __future__ import annotations
 import atexit
 import os
 import threading
+import time
 from typing import Any
 
 from crewai.tools import BaseTool, EnvVar
@@ -87,6 +88,8 @@ class SandcoveryBaseTool(BaseTool):
 
     _client: Any | None = PrivateAttr(default=None)
     _persistent_sandbox_id: str | None = PrivateAttr(default=None)
+    _persistent_created_at: float | None = PrivateAttr(default=None)
+    _atexit_registered: bool = PrivateAttr(default=False)
     _lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
 
     def _sandcovery(self) -> Any:
@@ -121,9 +124,17 @@ class SandcoveryBaseTool(BaseTool):
             return self.sandbox_id, False
         if self.persistent:
             with self._lock:
-                if self._persistent_sandbox_id is None:
+                if (
+                    self._persistent_sandbox_id is None
+                    or self._persistent_created_at is None
+                    or time.monotonic() - self._persistent_created_at
+                    >= self.ttl_seconds
+                ):
                     self._persistent_sandbox_id = self._create_sandbox()
-                    atexit.register(self.close)
+                    self._persistent_created_at = time.monotonic()
+                    if not self._atexit_registered:
+                        atexit.register(self.close)
+                        self._atexit_registered = True
                 return self._persistent_sandbox_id, False
         return self._create_sandbox(), True
 
@@ -136,5 +147,6 @@ class SandcoveryBaseTool(BaseTool):
         with self._lock:
             sandbox_id = self._persistent_sandbox_id
             self._persistent_sandbox_id = None
+            self._persistent_created_at = None
         if sandbox_id is not None:
             self._sandcovery().sandboxes.destroy(sandbox_id)

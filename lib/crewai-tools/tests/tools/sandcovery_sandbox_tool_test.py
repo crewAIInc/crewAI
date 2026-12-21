@@ -1,5 +1,6 @@
 import base64
 import os
+import time
 from unittest.mock import MagicMock, call, patch
 
 from crewai_tools import SandcoveryExecTool, SandcoveryFileTool
@@ -68,6 +69,41 @@ def test_persistent_reuses_one_sandbox_until_close(client):
     client.sandboxes.destroy.assert_called_once_with("sbx_1")
 
 
+def test_persistent_recreates_sandbox_after_ttl(client):
+    client.sandboxes.create.side_effect = [
+        MagicMock(id="sbx_1"),
+        MagicMock(id="sbx_2"),
+    ]
+    client.sandboxes.exec.return_value = ExecResult(
+        exit_code=0, stdout="", stderr="", duration_ms=1
+    )
+    tool = SandcoveryExecTool(persistent=True, ttl_seconds=60)
+
+    tool.run(command="a")
+    tool._persistent_created_at = time.monotonic() - 61
+    tool.run(command="b")
+
+    assert client.sandboxes.create.call_count == 2
+    assert client.sandboxes.exec.call_args_list[1].args[0] == "sbx_2"
+    client.sandboxes.destroy.assert_not_called()
+
+
+def test_persistent_registers_atexit_handler_once(client):
+    client.sandboxes.exec.return_value = ExecResult(
+        exit_code=0, stdout="", stderr="", duration_ms=1
+    )
+    tool = SandcoveryExecTool(persistent=True)
+
+    with patch(
+        "crewai_tools.tools.sandcovery_sandbox_tool.sandcovery_base_tool.atexit.register"
+    ) as register:
+        tool.run(command="a")
+        tool.close()
+        tool.run(command="b")
+
+    register.assert_called_once_with(tool.close)
+
+
 def test_attached_sandbox_is_never_created_or_destroyed(client):
     client.sandboxes.exec.return_value = ExecResult(
         exit_code=0, stdout="", stderr="", duration_ms=1
@@ -92,6 +128,15 @@ def test_file_write_and_read_text(client):
     client.sandboxes.write_file.assert_called_once_with("sbx_own", "/tmp/a/b.txt", b"hello")
     assert written == {"status": "written", "path": "/tmp/a/b.txt", "bytes": 5}
     assert read == {"path": "/tmp/a/b.txt", "encoding": "utf-8", "content": "hello"}
+
+
+def test_file_binary_write_rejects_invalid_base64(client):
+    tool = SandcoveryFileTool(sandbox_id="sbx_own")
+
+    with pytest.raises(ValueError):
+        tool._run(action="write", path="/tmp/x.bin", content="!!!", binary=True)
+
+    client.sandboxes.write_file.assert_not_called()
 
 
 def test_file_binary_round_trip(client):
