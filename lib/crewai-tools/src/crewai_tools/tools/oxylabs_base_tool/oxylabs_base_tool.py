@@ -160,7 +160,7 @@ class OxylabsBaseTool(BaseTool):
         # Resolved before the client is built, so a subclass that forgets the
         # field fails without first opening a session.
         config_field = type(self).model_fields.get("config")
-        config_model = config_field.annotation if config_field else None
+        config_model: Any = config_field.annotation if config_field else None
         if config_model is None:
             raise TypeError(
                 f"{type(self).__name__} must declare a 'config' model field"

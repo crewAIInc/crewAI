@@ -1304,7 +1304,7 @@ class GeminiCompletion(BaseLLM):
             if is_context_length_exceeded(e):
                 logging.error(f"Context window exceeded: {e}")
                 raise LLMContextLengthExceededError(str(e)) from e
-            raise e from e
+            raise
 
         self._track_token_usage_internal(usage)
 
@@ -1397,7 +1397,7 @@ class GeminiCompletion(BaseLLM):
             if is_context_length_exceeded(e):
                 logging.error(f"Context window exceeded: {e}")
                 raise LLMContextLengthExceededError(str(e)) from e
-            raise e from e
+            raise
 
         self._track_token_usage_internal(usage)
 

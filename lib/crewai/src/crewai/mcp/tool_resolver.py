@@ -13,16 +13,9 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import logging
-import sys
 import time
 from typing import TYPE_CHECKING, Any, Final, cast
 from urllib.parse import urlparse
-
-
-if sys.version_info >= (3, 11):
-    from builtins import BaseExceptionGroup
-else:
-    from exceptiongroup import BaseExceptionGroup
 
 from crewai.mcp.client import MCPClient
 from crewai.mcp.config import (
@@ -37,6 +30,7 @@ from crewai.mcp.exceptions import (
     find_http_status,
     raise_connection_failure,
 )
+from crewai.mcp.session import MCPSession
 from crewai.mcp.transports.http import HTTPTransport
 from crewai.mcp.transports.sse import SSETransport
 from crewai.mcp.transports.stdio import StdioTransport
@@ -617,13 +611,6 @@ class MCPToolResolver:
             result = await operation_func(server_url)
             return result, "", False
 
-        except ImportError:
-            return (
-                None,
-                "MCP library not available. Please install with: pip install mcp",
-                False,
-            )
-
         except asyncio.TimeoutError:
             return (
                 None,
@@ -631,7 +618,7 @@ class MCPToolResolver:
                 True,
             )
 
-        except (Exception, BaseExceptionGroup) as e:
+        except Exception as e:
             status_code = find_http_status(e)
             if status_code is not None:
                 raise error_for_status(status_code, detail=str(e)) from e
@@ -656,35 +643,32 @@ class MCPToolResolver:
 
     async def _discover_mcp_tools(self, server_url: str) -> dict[str, dict[str, Any]]:
         """Discover tools from an MCP server (HTTPS / streamable-HTTP path)."""
-        from mcp import ClientSession
-        from mcp.client.streamable_http import streamablehttp_client
-
         from crewai.utilities.string_utils import sanitize_tool_name
 
-        async with streamablehttp_client(server_url) as (read, write, _):
-            async with ClientSession(read, write) as session:
-                await asyncio.wait_for(
-                    session.initialize(), timeout=MCP_CONNECTION_TIMEOUT
-                )
+        async with (
+            HTTPTransport(url=server_url) as transport,
+            MCPSession(transport) as session,
+        ):
+            await asyncio.wait_for(session.initialize(), timeout=MCP_CONNECTION_TIMEOUT)
 
-                tools_result = await asyncio.wait_for(
-                    session.list_tools(),
-                    timeout=MCP_DISCOVERY_TIMEOUT - MCP_CONNECTION_TIMEOUT,
-                )
+            tools = await asyncio.wait_for(
+                session.list_tools(),
+                timeout=MCP_DISCOVERY_TIMEOUT - MCP_CONNECTION_TIMEOUT,
+            )
 
-                schemas = {}
-                for tool in tools_result.tools:
-                    args_schema = None
-                    if hasattr(tool, "inputSchema") and tool.inputSchema:
-                        args_schema = self._json_schema_to_pydantic(
-                            sanitize_tool_name(tool.name), tool.inputSchema
-                        )
+            schemas = {}
+            for tool in tools:
+                args_schema = None
+                if tool.inputSchema:
+                    args_schema = self._json_schema_to_pydantic(
+                        sanitize_tool_name(tool.name), tool.inputSchema
+                    )
 
-                    schemas[sanitize_tool_name(tool.name)] = {
-                        "description": getattr(tool, "description", ""),
-                        "args_schema": args_schema,
-                    }
-                return schemas
+                schemas[sanitize_tool_name(tool.name)] = {
+                    "description": tool.description,
+                    "args_schema": args_schema,
+                }
+            return schemas
 
     @staticmethod
     def _json_schema_to_pydantic(

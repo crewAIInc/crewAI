@@ -4,6 +4,68 @@ description: "CrewAI의 제품 업데이트, 개선 사항 및 버그 수정"
 icon: "clock"
 mode: "wide"
 ---
+<Update label="2026년 12월 18일">
+  ## v1.15.54
+
+  [GitHub 릴리스 보기](https://github.com/crewAIInc/crewAI/releases/tag/1.15.54)
+
+  ## 변경 사항
+
+  ### 버그 수정
+  - 기본 설치에서 crewai 및 crewai-tools의 가져오기 수정
+
+  ### 문서
+  - v1.15.53에 대한 스냅샷 및 변경 로그 업데이트
+
+  ## 기여자
+
+  @Vidit-Ostwal, @joaomdmoura
+
+</Update>
+
+<Update label="2026년 12월 18일">
+  ## v1.15.53
+
+  [GitHub 릴리스 보기](https://github.com/crewAIInc/crewAI/releases/tag/1.15.53)
+
+  ## 변경 사항
+
+  ### 기능
+  - CrewAI에 선택적 `openpyxl` 지원 추가.
+  - CrewAI에 선택적 `pdfplumber` 지원 추가.
+  - `instructor`를 CrewAI `litellm` 추가 항목으로 이동.
+  - 대화형 체크포인트를 대화로서 재개.
+
+  ### 버그 수정
+  - 프로젝트 러너에서 CrewAI-core 체크아웃 로딩 수정.
+  - 기획자 및 범위 단계 이벤트에 킥오프 도구 제공 수정.
+  - 로그아웃된 평가 메시지를 지우고 보고서 링크 수명 힌트 조정.
+  - 흐름 JSON 출력에서 비유한(non-finite) 값 거부.
+  - 훈련에서 피클 아티팩트를 JSON으로 교체.
+  - `YoutubeVideoLoader`에서 Shorts 및 라이브 URL 수용.
+  - Gemini에서 SDK 오류의 예외 원인 보존.
+  - 메모리 처리에서 명시적인 임베딩 배치 비어 있음 체크 사용.
+  - `DirectoryLoader`에서 부정적인 `max_files` 거부.
+  - `TextFileLoader`에서 UTF-8 BOM 제거.
+  - Bedrock의 마크다운 목록 복구에서 서명된 값과 소수점 값 보존.
+  - `YoutubeChannelLoader`에서 YouTube 호스트 검증.
+  - `WebPageLoader`에서 숨겨진 콘텐츠 제외.
+  - `OpenAICompletion` 및 `AnthropicCompletion`에서 예외 원인 보존.
+  - 프로젝트 ID 함수에서 UnicodeDecodeError의 적절한 처리 보장.
+  - 비 UTF-8 토큰 및 캐시 파일을 읽을 수 없는 것으로 처리.
+  - Chat Completions 요청에서 중지 시퀀스 전송.
+
+  ### 문서
+  - MCP에 대한 호출별 연결 명확화.
+  - 코드와 일치하도록 개념 페이지 수정.
+  - 도구 및 SDK 문서에서 현재 동작 불일치 설명.
+
+  ## 기여자
+
+  @3nity-g, @Jyotiraditya21-bug, @Kelvin-Waititu, @Kiko0301, @MaiAditya, @RionHwang0, @Vidit-Ostwal, @abhishekacharya200, @alexmarchenko-crewai, @askhanatgithub, @corner123, @dhruvmakhija2006-tech, @hemv-857, @jimmyallinai, @jjhong011001, @joaomdmoura, @kapilrc, @lorenzejay, @lyx516, @rahulpurohit789, @sallyw02, @suhasagg, @surlymochan, @wangentong50-cmyk
+
+</Update>
+
 <Update label="2026년 12월 12일">
   ## v1.15.52
 

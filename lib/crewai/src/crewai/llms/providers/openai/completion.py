@@ -2688,7 +2688,7 @@ class OpenAICompletion(BaseLLM):
             self._emit_call_failed_event(
                 error=error_msg, from_task=from_task, from_agent=from_agent
             )
-            raise e from e
+            raise
 
         return content
 
@@ -3131,7 +3131,7 @@ class OpenAICompletion(BaseLLM):
             self._emit_call_failed_event(
                 error=error_msg, from_task=from_task, from_agent=from_agent
             )
-            raise e from e
+            raise
 
         return content
 
