@@ -68,6 +68,8 @@ class LanceDBClient(BaseClient):
         self.lock_name = lock_name
         self._vector_size: int | None = None
 
+    # -- Internal helpers --
+
     def _write_lock(self) -> AbstractContextManager[Any]:
         """Cross-process lock that guards schema-changing writes."""
         return lock(self.lock_name) if self.lock_name else nullcontext()
@@ -87,6 +89,26 @@ class LanceDBClient(BaseClient):
     def _has_table(self, name: str) -> bool:
         return name in self.client.list_tables().tables
 
+    def _open_table(self, name: str) -> Any:
+        if not self._has_table(name):
+            raise ValueError(f"Collection '{name}' does not exist")
+        return self.client.open_table(name)
+
+    def _embed(self, texts: list[str]) -> list[list[float]]:
+        return _to_float_lists(self.embedding_function(texts))
+
+    @staticmethod
+    def _check_dimension(table: Any, name: str, vectors: list[list[float]]) -> None:
+        expected = table.schema.field("vector").type.list_size
+        if vectors and len(vectors[0]) != expected:
+            raise ValueError(
+                f"Embedding dimension mismatch: collection '{name}' stores "
+                f"{expected}-dimensional vectors but the embedder produced "
+                f"{len(vectors[0])}-dimensional vectors."
+            )
+
+    # -- Synchronous API --
+
     def create_collection(self, **kwargs: Unpack[BaseCollectionParams]) -> None:
         """Create a new collection (a LanceDB table).
 
@@ -102,9 +124,6 @@ class LanceDBClient(BaseClient):
             if self._has_table(name):
                 raise ValueError(f"Collection '{name}' already exists")
             self.client.create_table(name, schema=schema)
-
-    async def acreate_collection(self, **kwargs: Unpack[BaseCollectionParams]) -> None:
-        await asyncio.to_thread(self.create_collection, **kwargs)
 
     def get_or_create_collection(self, **kwargs: Unpack[BaseCollectionParams]) -> Any:
         """Get an existing collection or create it if it doesn't exist.
@@ -123,29 +142,6 @@ class LanceDBClient(BaseClient):
         with self._write_lock():
             # ``exist_ok`` covers another process creating it since the check.
             return self.client.create_table(name, schema=schema, exist_ok=True)
-
-    async def aget_or_create_collection(
-        self, **kwargs: Unpack[BaseCollectionParams]
-    ) -> Any:
-        return await asyncio.to_thread(self.get_or_create_collection, **kwargs)
-
-    def _open_table(self, name: str) -> Any:
-        if not self._has_table(name):
-            raise ValueError(f"Collection '{name}' does not exist")
-        return self.client.open_table(name)
-
-    def _embed(self, texts: list[str]) -> list[list[float]]:
-        return _to_float_lists(self.embedding_function(texts))
-
-    @staticmethod
-    def _check_dimension(table: Any, name: str, vectors: list[list[float]]) -> None:
-        expected = table.schema.field("vector").type.list_size
-        if vectors and len(vectors[0]) != expected:
-            raise ValueError(
-                f"Embedding dimension mismatch: collection '{name}' stores "
-                f"{expected}-dimensional vectors but the embedder produced "
-                f"{len(vectors[0])}-dimensional vectors."
-            )
 
     def add_documents(self, **kwargs: Unpack[BaseCollectionAddParams]) -> None:
         """Add documents with their embeddings to a collection.
@@ -191,9 +187,6 @@ class LanceDBClient(BaseClient):
                     .when_not_matched_insert_all()
                     .execute(list(rows.values()))
                 )
-
-    async def aadd_documents(self, **kwargs: Unpack[BaseCollectionAddParams]) -> None:
-        await asyncio.to_thread(self.add_documents, **kwargs)
 
     def search(
         self, **kwargs: Unpack[BaseCollectionSearchParams]
@@ -244,11 +237,6 @@ class LanceDBClient(BaseClient):
             fetch *= 2
         return []
 
-    async def asearch(
-        self, **kwargs: Unpack[BaseCollectionSearchParams]
-    ) -> list[SearchResult]:
-        return await asyncio.to_thread(self.search, **kwargs)
-
     def delete_collection(self, **kwargs: Unpack[BaseCollectionParams]) -> None:
         """Delete a collection and all its data.
 
@@ -264,14 +252,32 @@ class LanceDBClient(BaseClient):
                 raise ValueError(f"Collection '{name}' does not exist")
             self.client.drop_table(name, ignore_missing=True)
 
-    async def adelete_collection(self, **kwargs: Unpack[BaseCollectionParams]) -> None:
-        await asyncio.to_thread(self.delete_collection, **kwargs)
-
     def reset(self) -> None:
         """Delete every collection in the database."""
         with self._write_lock():
             for name in self.client.list_tables().tables:
                 self.client.drop_table(name, ignore_missing=True)
+
+    # -- Asynchronous API --
+
+    async def acreate_collection(self, **kwargs: Unpack[BaseCollectionParams]) -> None:
+        await asyncio.to_thread(self.create_collection, **kwargs)
+
+    async def aget_or_create_collection(
+        self, **kwargs: Unpack[BaseCollectionParams]
+    ) -> Any:
+        return await asyncio.to_thread(self.get_or_create_collection, **kwargs)
+
+    async def aadd_documents(self, **kwargs: Unpack[BaseCollectionAddParams]) -> None:
+        await asyncio.to_thread(self.add_documents, **kwargs)
+
+    async def asearch(
+        self, **kwargs: Unpack[BaseCollectionSearchParams]
+    ) -> list[SearchResult]:
+        return await asyncio.to_thread(self.search, **kwargs)
+
+    async def adelete_collection(self, **kwargs: Unpack[BaseCollectionParams]) -> None:
+        await asyncio.to_thread(self.delete_collection, **kwargs)
 
     async def areset(self) -> None:
         await asyncio.to_thread(self.reset)
