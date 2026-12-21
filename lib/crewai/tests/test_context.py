@@ -164,10 +164,10 @@ class TestPlatformIntegrationToken:
         empty_token = ""
 
         set_platform_integration_token(empty_token)
-        assert get_platform_integration_token() == ""
+        assert get_platform_integration_token() is None
 
         with platform_context(empty_token):
-            assert get_platform_integration_token() == ""
+            assert get_platform_integration_token() is None
 
     def test_special_characters_in_token(self):
         special_token = "token-with-!@#$%^&*()_+-={}[]|\\:;\"'<>?,./"
@@ -190,7 +190,7 @@ class TestPlatformIntegrationToken:
     @patch.dict(os.environ, {"CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN": ""})
     def test_empty_env_var(self):
         assert _platform_integration_token.get() is None
-        assert get_platform_integration_token() == ""
+        assert get_platform_integration_token() is None
 
     @patch("crewai.context.os.getenv")
     def test_env_var_access_error_handling(self, mock_getenv):
@@ -219,3 +219,31 @@ class TestPlatformIntegrationToken:
         with platform_context(test_token) as ctx:
             assert ctx is None
             assert get_platform_integration_token() == test_token
+
+
+class TestBlankPlatformIntegrationToken:
+    def setup_method(self):
+        _platform_integration_token.set(None)
+
+    def teardown_method(self):
+        _platform_integration_token.set(None)
+
+    @patch.dict(os.environ, {"CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN": ""})
+    def test_blank_env_token_is_none(self):
+        assert get_platform_integration_token() is None
+
+    @patch.dict(os.environ, {"CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN": "   "})
+    def test_whitespace_env_token_is_none(self):
+        assert get_platform_integration_token() is None
+
+    @patch.dict(os.environ, {"CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN": "env-token"})
+    def test_blank_context_token_falls_back_to_env(self):
+        set_platform_integration_token("  ")
+
+        assert get_platform_integration_token() == "env-token"
+
+    @patch.dict(os.environ, {}, clear=True)
+    def test_padded_token_is_stripped(self):
+        set_platform_integration_token("  ctx-token  ")
+
+        assert get_platform_integration_token() == "ctx-token"

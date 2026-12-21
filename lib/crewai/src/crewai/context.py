@@ -42,10 +42,13 @@ def get_platform_integration_token() -> str | None:
     Returns:
         The integration token if set, otherwise None.
     """
-    token = _platform_integration_token.get()
-    if token is None:
-        token = os.getenv("CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN")
-    return token
+    # A blank token (an env var set but empty, a padded paste) is no token:
+    # returning "" would send an empty Bearer credential instead of falling
+    # back or reporting the token as unset.
+    token = (_platform_integration_token.get() or "").strip()
+    if not token:
+        token = (os.getenv("CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN") or "").strip()
+    return token or None
 
 
 @contextmanager
