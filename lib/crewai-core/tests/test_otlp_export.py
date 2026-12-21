@@ -206,6 +206,29 @@ def test_an_answer_that_cannot_be_read_is_not_sent_again(collector: Collector) -
     assert post.call_count == 1
 
 
+@pytest.mark.parametrize("wake_time", [2.0, 2.5])
+def test_no_retry_when_the_wait_uses_up_the_timeout(
+    collector: Collector, wake_time: float
+) -> None:
+    """Even a short backoff can wake at or after the deadline."""
+    collector.replies.append((503, {"retry-after": "1"}))
+    exporter = exporter_for(collector, timeout=2)
+
+    with patch("crewai_core.otlp.time") as clock:
+        clock.monotonic.return_value = 0.0
+
+        def wake_late(delay: float) -> bool:
+            assert delay == 1
+            clock.monotonic.return_value = wake_time
+            return False
+
+        with patch.object(exporter._stopped, "wait", side_effect=wake_late):
+            result = exporter.export([probe()])
+
+    assert len(collector.requests) == 1
+    assert result is SpanExportResult.FAILURE
+
+
 def test_retrying_stops_when_the_wait_would_outlast_the_timeout(
     collector: Collector,
 ) -> None:
