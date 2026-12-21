@@ -16,7 +16,6 @@ dependencies = [
     # Telemetry and Monitoring
     "opentelemetry-api>=1.45.2,<2",
     "opentelemetry-sdk>=1.45.2,<2",
-    "opentelemetry-exporter-otlp-proto-http>=1.45.2,<2",
     # Data Handling
     "qdrant-client~=1.14.3",
     # Authentication and Security
@@ -30,7 +29,6 @@ dependencies = [
     "json5~=0.10.0",
     "pydantic-settings>=2.14.2,<3",
     "httpx~=0.28.1",
-    "mcp>=1.30.0,<2",
     "pyyaml~=6.0",
 ]
 

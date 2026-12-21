@@ -106,6 +106,7 @@ from crewai.skills.models import INSTRUCTIONS, Skill as SkillModel
 from crewai.state.checkpoint_config import CheckpointConfig, apply_checkpoint
 from crewai.telemetry import Telemetry
 from crewai.tools.agent_state import (
+    DEFAULT_STATE_TOKEN_BUDGET,
     _answered_call_messages,
     _approval_run_of,
     _with_approval_stand_ins,
@@ -358,6 +359,18 @@ class Agent(BaseAgent):
     external_editable_state: list[str] = Field(
         default_factory=list,
         description="State fields a caller of a chat turn may set.",
+    )
+    state_token_budget: int = Field(
+        default=DEFAULT_STATE_TOKEN_BUDGET,
+        gt=0,
+        description=(
+            "How large the state the agent is shown may grow, in tokens of "
+            "the agent's model (counted by the model when a quick estimate "
+            "puts the state over half the budget). Over it, the state tools and "
+            "the state listing tell the agent to remove what is finished or "
+            "summarize it, and a planning run gives its planner, steps and step "
+            "reviewer the start and the end of it."
+        ),
     )
     tools_requiring_approval: list[str] = Field(
         default_factory=list,

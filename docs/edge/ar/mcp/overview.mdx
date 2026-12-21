@@ -101,13 +101,11 @@ agent = Agent(
 
 ## التثبيت
 
-يتطلب تكامل CrewAI MCP مكتبة `mcp`:
+يعمل الحقل `mcps` مع `crewai` وحده. يتحدث CrewAI بروتوكول Model Context Protocol بنفسه، لذلك لا توجد مكتبة MCP يجب تثبيتها.
+
+يستخدم `MCPServerAdapter` مكتبة `mcp`. ثبّتها عبر الإضافة `mcp` في `crewai-tools`:
 
 ```shell
-# For Simple DSL Integration (Recommended)
-uv add mcp
-
-# For Advanced MCPServerAdapter usage
 uv pip install 'crewai-tools[mcp]'
 ```
 

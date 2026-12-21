@@ -33,6 +33,8 @@ dev = [
     "pandas-stubs~=2.2.3",
     "commitizen>=4.13.9",
     "pip-audit==2.9.0",
+    "mcp>=1.30.0,<2", # the reference server lib/crewai/tests/mcp checks crewai's own MCP client against
+    "opentelemetry-exporter-otlp-proto-http>=1.45.2,<2", # the reference encoder crewai_core.otlp is checked against
 ]
 
 
