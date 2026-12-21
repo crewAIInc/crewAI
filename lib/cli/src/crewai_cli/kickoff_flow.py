@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 import importlib
 import inspect
 from pathlib import Path
@@ -33,7 +34,9 @@ def _prepare_project_import_path() -> None:
             sys.path.insert(0, path_str)
 
 
-def _load_conversational_flow_from_kickoff_script() -> Any | None:
+def _find_conversational_flow_in_kickoff_script() -> Any | None:
+    """Return the conversational Flow class the ``kickoff`` script's module
+    defines, else a conversational Flow instance it holds, else None."""
     target = _project_script_target("kickoff")
     if not target or ":" not in target:
         return None
@@ -54,8 +57,7 @@ def _load_conversational_flow_from_kickoff_script() -> Any | None:
             and issubclass(value, Flow)
             and getattr(value, "conversational", False)
         ):
-            with stops_run_as("load_failed"):
-                return value()
+            return value
 
     for value in vars(module).values():
         if (
@@ -66,6 +68,14 @@ def _load_conversational_flow_from_kickoff_script() -> Any | None:
             return value
 
     return None
+
+
+def _load_conversational_flow_from_kickoff_script() -> Any | None:
+    found = _find_conversational_flow_in_kickoff_script()
+    if inspect.isclass(found):
+        with stops_run_as("load_failed"):
+            return found()
+    return found
 
 
 def _kickoff_flow_with_inputs(inputs: dict[str, Any]) -> Any:
@@ -134,7 +144,14 @@ def _exit_without_chat_terminal() -> NoReturn:
 
 
 def _run_conversational_flow_tui(
-    flow: Any, definition: str | Path | None = None
+    flow: Any,
+    definition: str | Path | None = None,
+    *,
+    stream: bool | None = None,
+    session_id: str | None = None,
+    exit_commands: Sequence[str] = ("exit", "quit"),
+    defer_trace_finalization: bool = True,
+    **handle_turn_kwargs: Any,
 ) -> Any:
     from crewai.events.event_listener import EventListener
 
@@ -147,6 +164,12 @@ def _run_conversational_flow_tui(
         conversational=True,
     )
     app._flow = flow
+    app._conversation_stream = stream
+    app._conversation_turn_kwargs = dict(handle_turn_kwargs)
+    if session_id is not None:
+        app._conversation_turn_kwargs["session_id"] = session_id
+    app._conversation_exit_commands = {command.lower() for command in exit_commands}
+    app._conversation_defer_trace_finalization = defer_trace_finalization
     app.run()
 
     if getattr(app, "_want_traced_rerun", False):
@@ -157,7 +180,9 @@ def _run_conversational_flow_tui(
         _chain_traced_rerun({"definition": str(definition) if definition else None})
 
     if app._status == "failed":
-        raise SystemExit(1)
+        raise click.ClickException(
+            getattr(app, "_error", None) or "Conversation failed"
+        )
 
     return app._crew_result
 
