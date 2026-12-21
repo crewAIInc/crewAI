@@ -1,4 +1,6 @@
 import os
+import sys
+import types
 from io import StringIO
 
 from crewai_cli import tui_picker
@@ -230,3 +232,13 @@ def test_searchable_picker_selects_a_collapsed_match(monkeypatch) -> None:
         searchable=True,
         collapsed_indices={1, 2},
     ) == ([2], None)
+
+
+def test_escape_cancels_the_picker_on_windows(monkeypatch) -> None:
+    keys = iter(["\x1b", "\r"])
+    fake_msvcrt = types.SimpleNamespace(getwch=lambda: next(keys))
+    monkeypatch.setattr(tui_picker.sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "msvcrt", fake_msvcrt)
+    monkeypatch.setattr(tui_picker.sys, "stdout", StringIO())
+
+    assert tui_picker._arrow_select_one(["crew", "flow"]) == -1
