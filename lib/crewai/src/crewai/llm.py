@@ -262,6 +262,7 @@ class FunctionArgs(BaseModel):
 
 
 class AccumulatedToolArgs(BaseModel):
+    id: str | None = None
     function: FunctionArgs = Field(default_factory=FunctionArgs)
 
 
@@ -1080,6 +1081,7 @@ class LLM(BaseLLM):
             if accumulated_tool_args and not available_functions:
                 tool_calls_list: list[ChatCompletionDeltaToolCall] = [
                     ChatCompletionDeltaToolCall(
+                        id=tool_arg.id,
                         index=idx,
                         function=Function(
                             name=tool_arg.function.name,
@@ -1204,6 +1206,9 @@ class LLM(BaseLLM):
         for tool_call in tool_calls:
             current_tool_accumulator = accumulated_tool_args[tool_call.index]
 
+            # Only the first delta of a streamed tool call carries its id.
+            if tool_call.id:
+                current_tool_accumulator.id = tool_call.id
             if tool_call.function.name:
                 current_tool_accumulator.function.name = tool_call.function.name
 
@@ -1739,6 +1744,8 @@ class LLM(BaseLLM):
                                     ):
                                         continue
                                     idx = tool_call.index
+                                    if tool_call.id:
+                                        accumulated_tool_args[idx].id = tool_call.id
                                     if tool_call.function:
                                         if tool_call.function.name:
                                             accumulated_tool_args[
@@ -1783,6 +1790,7 @@ class LLM(BaseLLM):
             if accumulated_tool_args:
                 tool_calls_list: list[ChatCompletionDeltaToolCall] = [
                     ChatCompletionDeltaToolCall(
+                        id=tool_arg.id,
                         index=idx,
                         function=Function(
                             name=tool_arg.function.name,
