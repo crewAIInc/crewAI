@@ -264,7 +264,9 @@ class Memory(BaseModel):
             from crewai.llm import LLM
 
             try:
-                model_name = self.llm if isinstance(self.llm, str) else str(self.llm)
+                model_name = (
+                    self.llm if isinstance(self.llm, str) else str(self.llm.model)
+                )
                 self._llm_instance = LLM(model=model_name)
             except Exception as e:
                 raise RuntimeError(

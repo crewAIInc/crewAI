@@ -17,6 +17,7 @@ from pydantic import (
     Field,
     PrivateAttr,
     SerializeAsAny,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -85,7 +86,19 @@ _LLM_TYPE_REGISTRY: dict[str, str] = {
 }
 
 
-def _validate_llm_ref(value: Any) -> Any:
+def _validate_llm_ref(value: Any, info: ValidationInfo) -> Any:
+    llm = _build_llm_ref(value)
+    if isinstance(value, dict) and isinstance(llm, BaseLLM):
+        from crewai.state.checkpoint_config import RESTORED_CONFIGS_CONTEXT_KEY
+
+        # Checkpoints don't store credentials, so a restored LLM says so if it
+        # later fails for want of a key.
+        if (info.context or {}).get(RESTORED_CONFIGS_CONTEXT_KEY) is not None:
+            llm._restored_from_checkpoint = True
+    return llm
+
+
+def _build_llm_ref(value: Any) -> Any:
     if isinstance(value, dict):
         import importlib
         import inspect

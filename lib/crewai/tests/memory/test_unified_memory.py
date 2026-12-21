@@ -1424,3 +1424,34 @@ def test_private_record_still_visible_to_its_source_and_when_included(lancedb_pa
     assert [m.record.content for m in with_private] == ["private to worker-1"], (
         "include_private=True must still see everything"
     )
+
+
+def test_memory_llm_fallback_uses_model_name_not_llm_repr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lazy fallback must build its model from ``llm.model``, never ``str(llm)``."""
+    from crewai import llm as llm_module
+    from crewai.llms.base_llm import BaseLLM
+    from crewai.memory.unified_memory import Memory
+
+    class FakeLLM(BaseLLM):
+        def call(self, messages, *args, **kwargs) -> str:  # type: ignore[no-untyped-def]
+            return ""
+
+    built: list[str] = []
+
+    def fake_llm(model: str, **_: object) -> object:
+        built.append(model)
+        return object()
+
+    monkeypatch.setattr(llm_module, "LLM", fake_llm)
+
+    mem = Memory(
+        storage=str(tmp_path / "db"),
+        llm=FakeLLM(model="fake-model", api_key="sk-test-secret-value"),
+        embedder=lambda texts: [[0.1] for _ in texts],
+    )
+    mem._llm_instance = None
+    _ = mem._llm
+
+    assert built == ["fake-model"]
