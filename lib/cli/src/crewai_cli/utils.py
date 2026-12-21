@@ -80,10 +80,13 @@ def get_or_create_project_id(
     return _get_or_create(pyproject_path)
 
 
-def get_project_id(pyproject_path: str | Path = "pyproject.toml") -> str | None:
+def get_project_id(pyproject_path: str | Path | None = None) -> str | None:
     """Return ``[tool.crewai].project_id`` if the project has one."""
     from crewai_core.project import get_project_id as _get_project_id
 
+    if pyproject_path is None:
+        # No argument, so an older crewai-core falls back to its own default.
+        return _get_project_id()
     return _get_project_id(pyproject_path)
 
 
