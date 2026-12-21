@@ -73,7 +73,8 @@ def _outline(text: str) -> str | None:
     """
     try:
         lists = list(_item_lists(data := json.loads(text)))
-    except ValueError:
+    except (ValueError, RecursionError):
+        # Malformed or too deeply nested to parse: the result is sent whole.
         return None
     if not lists:
         return None

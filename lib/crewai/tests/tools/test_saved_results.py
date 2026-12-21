@@ -41,6 +41,14 @@ def test_a_list_that_mixes_objects_with_other_values_is_sent_whole():
     assert saved == {}
 
 
+def test_a_result_too_deeply_nested_to_parse_is_sent_whole():
+    content = '{"messages": [' + "[" * 100_000 + "]" * 100_000 + "]}"
+    saved = {}
+
+    assert outline_older_results(exchange(content), saved) == exchange(content)
+    assert saved == {}
+
+
 def test_an_outline_cut_at_its_limit_says_later_items_are_not_shown():
     items = [{"id": f"m{i}", "subject": f"Subject {i} " + "x" * 100} for i in range(400)]
     saved = {}
