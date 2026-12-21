@@ -1104,6 +1104,21 @@ class AnthropicCompletion(BaseLLM):
                         self._stamp_cache_control_on_message(fm)
                         break
 
+        # And the end of the request. A turn only appends to it, the model's
+        # tool calls and then their results, so the next call reads all of
+        # this from the cache instead of paying again for every result so far.
+        # Only when a user message asked for caching: a call that marks just
+        # its system prompt is often a one-off, and a write it never reads
+        # costs more than no cache at all.
+        last = formatted_messages[-1]
+        if (
+            cache_match_contents
+            and last.get("role") == "user"
+            and last.get("content")
+            and len(cache_match_contents) + cache_system < 4
+        ):
+            self._stamp_cache_control_on_message(last)
+
         # Convert system to content-block form when caching is requested.
         system_payload: str | list[dict[str, Any]] | None = system_message
         if system_message and cache_system:
