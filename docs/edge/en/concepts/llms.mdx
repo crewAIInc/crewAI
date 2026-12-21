@@ -1217,8 +1217,9 @@ In this section, you'll find detailed examples that help you select, configure, 
     </Info>
 
     Model ids name the serving provider, so a full reference carries three segments,
-    for example `hopscotch/anthropic/claude-sonnet-5-5`. Hopscotch does not serve
-    embeddings, so configure another provider for memory and knowledge embeddings. See the
+    for example `hopscotch/anthropic/claude-sonnet-5-5`. This integration covers chat models.
+    Hopscotch also serves embeddings at `/v1/embeddings` (for example `cohere/embed-english-v3.0`),
+    but the `hopscotch` provider does not route memory or knowledge embeddings to it yet. See the
     [Hopscotch integration docs](https://docs.hopscotchlabs.ai/integrations/overview).
   </Accordion>
 </AccordionGroup>

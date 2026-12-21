@@ -1074,8 +1074,9 @@ mode: "wide"
     </Info>
 
     تتضمن معرّفات النماذج اسم المزوّد الذي يخدمها، لذا يتكوّن المرجع الكامل من ثلاثة أجزاء،
-    مثل `hopscotch/anthropic/claude-sonnet-5-5`. لا يقدّم Hopscotch خدمة embeddings،
-    لذا اضبط مزوّدًا آخر لـ embeddings الذاكرة والمعرفة. راجع
+    مثل `hopscotch/anthropic/claude-sonnet-5-5`. يغطي هذا التكامل نماذج الدردشة. يقدّم Hopscotch أيضًا
+    embeddings عبر `/v1/embeddings` (مثل `cohere/embed-english-v3.0`)، لكن المزوّد `hopscotch`
+    لا يوجّه embeddings الذاكرة والمعرفة إليه بعد. راجع
     [توثيق تكامل Hopscotch](https://docs.hopscotchlabs.ai/integrations/overview).
   </Accordion>
 </AccordionGroup>

@@ -790,8 +790,9 @@ Nesta seção, você encontrará exemplos detalhados que ajudam a selecionar, co
     </Info>
 
     Os IDs dos modelos indicam o provedor que os serve, então uma referência completa tem três segmentos,
-    por exemplo `hopscotch/anthropic/claude-sonnet-5-5`. O Hopscotch não oferece embeddings,
-    então configure outro provedor para os embeddings de memória e conhecimento. Consulte a
+    por exemplo `hopscotch/anthropic/claude-sonnet-5-5`. Esta integração cobre modelos de chat. O Hopscotch
+    também oferece embeddings em `/v1/embeddings` (por exemplo `cohere/embed-english-v3.0`), mas o
+    provedor `hopscotch` ainda não encaminha os embeddings de memória e conhecimento para ele. Consulte a
     [documentação de integração do Hopscotch](https://docs.hopscotchlabs.ai/integrations/overview).
   </Accordion>
 </AccordionGroup>
