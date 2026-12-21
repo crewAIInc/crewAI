@@ -63,7 +63,10 @@ from crewai.tools.saved_results import (
     ReadSavedResult,
     outline_older_results,
 )
-from crewai.utilities.message_utils import message_content_text
+from crewai.utilities.message_utils import (
+    format_message_for_llm,
+    message_content_text,
+)
 from crewai.utilities.string_utils import sanitize_tool_name
 from crewai.utilities.types import LLMMessage
 
@@ -94,6 +97,12 @@ class AgentConversationState(ConversationState):
     # approval. The turn's reply keeps them with its own, so later turns see what was
     # read before the pause.
     paused_tool_messages: list[dict[str, Any]] = Field(default_factory=list)
+    # The summary that replaced the oldest messages once the conversation outgrew
+    # the model's context window, and how many of ``messages`` it covers. Later
+    # turns send it in their place, so the conversation is summarized once, not
+    # again on every turn.
+    history_summary: str | None = None
+    summarized_messages: int = 0
 
     @field_validator("messages", mode="before")
     @classmethod
@@ -253,6 +262,30 @@ def _llm_history(
             )
         )
     return history
+
+
+def _new_history_summary(
+    messages: Sequence[LLMMessage], current: str | None
+) -> str | None:
+    """The summary a run's compaction put in place of its history, if it made one.
+
+    Compaction replaces every message but the system prompt with one summary
+    message, so after it the first other message is that summary, and the
+    user's request it replaced no longer follows it. The summary a turn was sent
+    is still followed by that request.
+    """
+    from crewai.utilities.i18n import I18N_DEFAULT
+
+    rest = [m for m in messages if m.get("role") != "system"]
+    if not rest:
+        return None
+    text = message_content_text(rest[0])
+    prefix = I18N_DEFAULT.slice("summary").split("{merged_summary}")[0]
+    if not text.startswith(prefix):
+        return None
+    if text != current or not any(m.get("role") == "user" for m in rest[1:]):
+        return text
+    return None
 
 
 class _AgentTurnState:
@@ -516,7 +549,17 @@ def agent_flow(
                 sanitize_tool_name(t.name) == READ_TOOL for t in agent.tools or []
             )
             saved: dict[str, str] | None = None if taken else {}
-            history = _llm_history(self.state.messages, saved, agent.llm)
+            sent = len(self.state.messages)
+            history = _llm_history(
+                self.state.messages[self.state.summarized_messages :],
+                saved,
+                agent.llm,
+            )
+            if self.state.history_summary is not None:
+                history = [
+                    format_message_for_llm(self.state.history_summary),
+                    *history,
+                ]
             messages = history
             if not messages:
                 raise ValueError("messages must be a non-empty string or message list")
@@ -616,6 +659,15 @@ def agent_flow(
                 self.state.answered_tool_calls = cast("list[dict[str, Any]]", run.told)
             self._requested_call = requested[0] if requested else None
             self._result = result
+            # A run paused for approval resumes from the user's message, which
+            # its summary would cover; only a finished turn keeps one.
+            if not requested and (
+                summary := _new_history_summary(
+                    result.messages, self.state.history_summary
+                )
+            ):
+                self.state.history_summary = summary
+                self.state.summarized_messages = sent
             if requested:
                 # The run ended on a call with no output, which OpenAI rejects
                 # a chained (auto_chain) request on.

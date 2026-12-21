@@ -825,3 +825,52 @@ def test_an_agent_with_its_own_read_saved_result_tool_gets_older_results_whole(m
     assert result(llm.received[4], "call_1") == json.dumps(INBOX)
     assert llm.tool_names[4].count("read_saved_result") == 1
     assert result(llm.received[5], "call_3") == "the application's reader ran"
+
+
+class SummarizingLLM(BaseLLM):
+    """Answers at length, so a long chat outgrows its small window."""
+
+    def __init__(self):
+        super().__init__(model="summarizing", context_window_size=2_000)
+        self.turns = []
+        self.summaries = 0
+
+    def supports_function_calling(self):
+        return False
+
+    def call(self, messages, **kwargs):
+        if "structured summaries" in str(messages[0].get("content")):
+            self.summaries += 1
+            return f"<summary>Summary {self.summaries}</summary>"
+        self.turns.append((self.summaries, deepcopy(messages)))
+        return "Final Answer: " + "word " * 80
+
+    async def acall(self, messages, **kwargs):
+        return self.call(messages, **kwargs)
+
+
+def test_a_long_chat_is_summarized_once_and_later_turns_reuse_the_summary(monkeypatch):
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+    llm = SummarizingLLM()
+    agent = Agent(role="Assistant", goal="Help", backstory="Helpful", llm=llm, conversational=True)
+
+    for i in range(30):
+        agent.handle_turn(f"Message {i}")
+
+    summaries_before_turn = [count for count, _ in llm.turns]
+    compacting_turns = [
+        i
+        for i in range(1, len(summaries_before_turn))
+        if summaries_before_turn[i] != summaries_before_turn[i - 1]
+    ]
+    assert compacting_turns, "the chat never outgrew the window"
+    # Each summary holds for the turns after it, instead of being made again.
+    assert all(b - a > 1 for a, b in zip(compacting_turns, compacting_turns[1:]))
+
+    after = compacting_turns[0] + 1
+    sent = str(llm.turns[after][1])
+    assert "Summary" in sent
+    assert f"Message {after - 1}" not in sent  # covered by the summary
+    assert f"Message {after}" in sent  # this turn's message is sent as written
+    # The user-facing history keeps every message.
+    assert len(agent.as_flow().conversation_messages) == 60
