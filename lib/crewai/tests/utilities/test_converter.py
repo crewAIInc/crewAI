@@ -1368,3 +1368,36 @@ def test_convert_to_model_refits_off_schema_json_for_output_json_with_function_c
     assert json.loads(output) == json.loads(REFIT_ANSWER)
     assert requests[0]["messages"] == [{"role": "user", "content": OFF_SCHEMA_ANSWER}]
     assert llm.received == []
+
+
+@pytest.mark.parametrize("bad_max_attempts", [0, -1, -2])
+def test_converter_rejects_non_positive_max_attempts(bad_max_attempts: int) -> None:
+    """OutputConverter and Converter must reject max_attempts <= 0."""
+    for cls in (Converter, CustomConverter):
+        with pytest.raises(ValidationError):
+            cls(
+                text="{}",
+                llm=object(),
+                model=SimpleModel,
+                instructions="i",
+                max_attempts=bad_max_attempts,
+            )
+
+
+def test_converter_max_attempts_one_makes_single_attempt() -> None:
+    """max_attempts=1 must remain valid and perform exactly one attempt with no retry."""
+    mock_llm = Mock()
+    mock_llm.supports_function_calling.return_value = False
+    mock_llm.call.return_value = "not valid json"
+
+    converter = Converter(
+        text="bad",
+        llm=mock_llm,
+        model=SimpleModel,
+        instructions="i",
+        max_attempts=1,
+    )
+    with pytest.raises(ConverterError):
+        converter.to_pydantic()
+
+    mock_llm.call.assert_called_once()
