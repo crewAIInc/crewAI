@@ -75,8 +75,9 @@ Evaluate how well the agent's output aligns with the assigned task goal.
             if evaluation_data is None:
                 raise ValueError("Failed to extract evaluation data from LLM response")
 
+            raw_score = evaluation_data.get("score")
             return EvaluationScore(
-                score=evaluation_data.get("score", 0),
+                score=float(raw_score) if raw_score is not None else None,
                 feedback=evaluation_data.get("feedback", response),
                 raw_response=response,
             )
