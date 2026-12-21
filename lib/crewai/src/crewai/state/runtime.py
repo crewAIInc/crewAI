@@ -28,7 +28,7 @@ from pydantic import (
 )
 
 from crewai.context import capture_execution_context
-from crewai.events.event_bus import_replaying,  checkpoint_restore_scope, crewai_event_bus
+from crewai.events.event_bus import _replaying, checkpoint_restore_scope, crewai_event_bus
 from crewai.events.types.checkpoint_events import (
     CheckpointCompletedEvent,
     CheckpointFailedEvent,
