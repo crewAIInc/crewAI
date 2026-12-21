@@ -498,6 +498,16 @@ class TestJsonProviderFork:
             with pytest.raises(ValueError, match="escapes checkpoint directory"):
                 provider.prune(d, max_keep=1, branch="../../etc")
 
+    def test_parent_id_traversal_rejected(self, tmp_path: Path) -> None:
+        provider = JsonProvider()
+        for parent_id in ("../../escaped", "a/b", "a\\b", ".."):
+            with pytest.raises(ValueError, match="parent_id"):
+                provider.checkpoint(
+                    "{}", str(tmp_path), parent_id=parent_id, branch="main"
+                )
+        assert not (tmp_path.parent / "escaped.json").exists()
+        assert list(tmp_path.rglob("*.json")) == []
+
     def test_branch_cannot_be_the_checkpoint_directory_itself(
         self, tmp_path: Path
     ) -> None:
