@@ -5692,8 +5692,8 @@ def test_tracing_already_on_follows_the_run_gate(
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("CREWAI_STORAGE_DIR", "crewai_cli_eval_tracing_on")
     monkeypatch.setattr(
-        "crewai_core.paths.appdirs.user_data_dir",
-        lambda app, author: str(tmp_path / app),
+        "crewai_core.paths.user_data_dir",
+        lambda app: str(tmp_path / app),
     )
     if consented:
         update_user_data({"trace_consent": True, "first_execution_done": True})
@@ -5713,8 +5713,8 @@ def test_tracing_already_on_lets_the_project_env_beat_a_shell_false(
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("CREWAI_STORAGE_DIR", "crewai_cli_eval_tracing_env")
     monkeypatch.setattr(
-        "crewai_core.paths.appdirs.user_data_dir",
-        lambda app, author: str(tmp_path / app),
+        "crewai_core.paths.user_data_dir",
+        lambda app: str(tmp_path / app),
     )
     update_user_data({"trace_consent": True, "first_execution_done": True})
     (tmp_path / ".env").write_text("CREWAI_TRACING_ENABLED=true\n")

@@ -76,15 +76,15 @@ CrewAI는 논블로킹 I/O 작업을 위한 비동기 도구를 지원합니다.
 비동기 도구를 만드는 가장 간단한 방법은 `@tool` 데코레이터와 async 함수를 사용하는 것입니다:
 
 ```python Code
-import aiohttp
+import httpx
 from crewai.tools import tool
 
 @tool("Async Web Fetcher")
 async def fetch_webpage(url: str) -> str:
     """Fetch content from a webpage asynchronously."""
-    async with aiohttp.ClientSession() as session:
-        async with session.get(url) as response:
-            return await response.text()
+    async with httpx.AsyncClient() as client:
+        response = await client.get(url)
+        return response.text
 ```
 
 #### 비동기 지원으로 `BaseTool` 서브클래싱하기
@@ -93,7 +93,7 @@ async def fetch_webpage(url: str) -> str:
 
 ```python Code
 import requests
-import aiohttp
+import httpx
 from crewai.tools import BaseTool
 from pydantic import BaseModel, Field
 
@@ -112,9 +112,9 @@ class WebFetcherTool(BaseTool):
 
     async def _arun(self, url: str) -> str:
         """Asynchronous implementation for non-blocking I/O."""
-        async with aiohttp.ClientSession() as session:
-            async with session.get(url) as response:
-                return await response.text()
+        async with httpx.AsyncClient() as client:
+            response = await client.get(url)
+            return response.text
 ```
 
 이 가이드라인을 준수하고 새로운 기능과 협업 도구를 도구 생성 및 관리 프로세스에 통합함으로써,

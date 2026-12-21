@@ -754,6 +754,31 @@ def test_the_app_says_where_the_trace_goes_only_when_its_evaluation_turned_traci
         assert notices == []
 
 
+def test_the_windows_data_folder_is_crewai_cores(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from crewai_core import paths
+
+    monkeypatch.setattr(paths, "user_data_dir", lambda app: f"core/{app}")
+
+    assert crew_run_tui._windows_data_dir() == "core/crewai"
+
+
+def test_the_windows_data_folder_survives_an_older_crewai_core(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A project's crewai-core from before ``user_data_dir`` still ships appdirs,
+    which found the same folder."""
+    import appdirs
+    from crewai_core import paths
+
+    monkeypatch.delattr(paths, "user_data_dir")
+
+    assert crew_run_tui._windows_data_dir() == appdirs.user_data_dir(
+        "crewai", "CrewAI"
+    )
+
+
 def test_a_child_app_reads_the_note_off_the_token_file(monkeypatch) -> None:
     """In a child process there is no holder: the file the command wrote says it."""
     notices: list[str] = []

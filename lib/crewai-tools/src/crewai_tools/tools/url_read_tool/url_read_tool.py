@@ -17,6 +17,7 @@ import requests
 
 from crewai_tools.security.safe_path import format_error_for_display
 from crewai_tools.security.safe_requests import safe_get_bounded
+from crewai_tools.utilities.xlsx_limits import XLSX_MAX_CELLS, XLSX_MAX_SCANNED_CELLS
 
 
 _DEFAULT_MAX_BYTES: Final[int] = 5 * 1024 * 1024
@@ -70,10 +71,9 @@ _ZIP_MAGIC: Final[bytes] = b"PK\x03\x04"
 _DOCX_ZIP_ENTRY: Final[str] = "word/document.xml"
 _XLSX_ZIP_ENTRY: Final[str] = "xl/workbook.xml"
 # A workbook is bounded by max_bytes on the wire but not by what it expands
-# into. Two separate ceilings: how much is handed to an agent, and how much
-# work a hostile sheet can demand before that decision is even reached.
-_XLSX_MAX_CELLS: Final[int] = 200_000
-_XLSX_MAX_SCANNED_CELLS: Final[int] = 5_000_000
+# into; the ceilings are shared with the XLSX RAG loader.
+_XLSX_MAX_CELLS: Final[int] = XLSX_MAX_CELLS
+_XLSX_MAX_SCANNED_CELLS: Final[int] = XLSX_MAX_SCANNED_CELLS
 _HTML_PREFIXES: Final[tuple[str, ...]] = ("<!doctype html", "<html")
 _HTML_PREFIX_LEN: Final[int] = max(len(prefix) for prefix in _HTML_PREFIXES)
 # Browsers look for a <meta> charset only this far into a document.

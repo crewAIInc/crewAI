@@ -24,6 +24,8 @@ dev = [
     "types-requests~=2.31.0.6",
     "types-pyyaml==6.0.*",
     "types-regex==2026.1.15.*",
+    # The reference crewai_core.paths is tested against (test_paths_match_appdirs.py).
+    "appdirs==1.4.4",
     "types-appdirs==1.4.*",
     "boto3-stubs[bedrock-runtime]==1.42.40",
     "types-psycopg2==2.9.21.20251012",
@@ -33,6 +35,8 @@ dev = [
     "pandas-stubs~=2.2.3",
     "commitizen>=4.13.9",
     "pip-audit==2.9.0",
+    "mcp>=1.30.0,<2", # the reference server lib/crewai/tests/mcp checks crewai's own MCP client against
+    "opentelemetry-exporter-otlp-proto-http>=1.45.2,<2", # the reference encoder crewai_core.otlp is checked against
 ]
 
 

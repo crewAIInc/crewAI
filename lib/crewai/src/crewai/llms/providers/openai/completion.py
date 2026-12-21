@@ -43,7 +43,7 @@ from openai.types.responses import (
     ResponseFunctionWebSearch,
     ResponseReasoningItem,
 )
-from pydantic import BaseModel, PrivateAttr, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from crewai.events.types.llm_events import LLMCallType
 from crewai.hooks.dispatch import HookAborted
@@ -385,16 +385,16 @@ class OpenAICompletion(BaseLLM):
     model: str = "gpt-4o"
     organization: str | None = None
     project: str | None = None
-    timeout: float | None = None
-    max_retries: int = 2
+    timeout: float | None = Field(default=None, gt=0)
+    max_retries: int = Field(default=2, ge=0)
     default_headers: dict[str, str] | None = None
     default_query: dict[str, Any] | None = None
     client_params: dict[str, Any] | None = None
     top_p: float | None = None
     frequency_penalty: float | None = None
     presence_penalty: float | None = None
-    max_tokens: int | None = None
-    max_completion_tokens: int | None = None
+    max_tokens: int | None = Field(default=None, gt=0)
+    max_completion_tokens: int | None = Field(default=None, gt=0)
     seed: int | None = None
     stream: bool = False
     response_format: JsonResponseFormat | type[BaseModel] | None = None
