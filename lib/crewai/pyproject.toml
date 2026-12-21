@@ -8,36 +8,28 @@ authors = [
 ]
 requires-python = ">=3.10, <3.14"
 dependencies = [
-    "crewai-core==1.15.52",
-    "crewai-cli==1.15.52",
+    "crewai-core==1.15.54",
+    "crewai-cli==1.15.54",
     # Core Dependencies
-    "pydantic>=2.11.9,<2.13",
+    "pydantic>=2.11.9,<3",
     "openai>=2.30.0,<3",
-    # Text Processing
-    "pdfplumber~=0.11.4",
     # Telemetry and Monitoring
     "opentelemetry-api>=1.45.2,<2",
     "opentelemetry-sdk>=1.45.2,<2",
-    "opentelemetry-exporter-otlp-proto-http>=1.45.2,<2",
     # Data Handling
     "qdrant-client~=1.14.3",
-    "openpyxl~=3.1.5",
     # Authentication and Security
     "python-dotenv>=1.2.2,<2",
     "pyjwt>=2.15.0,<3",
     # Configuration and Utils
     "click>=8.1.7,<9",
-    "jsonref~=1.1.0",
     "json-repair~=0.60.1",
     "cel-python>=0.5.0,<0.6",
     "tomli~=2.0.2; python_version < '3.11'",
     "json5~=0.10.0",
     "pydantic-settings>=2.14.2,<3",
     "httpx~=0.28.1",
-    "mcp>=1.30.0,<2",
-    "aiosqlite~=0.21.0",
     "pyyaml~=6.0",
-    "aiofiles~=24.1.0",
     "lancedb>=0.33.0,<1.0.0",
 ]
 
@@ -49,13 +41,16 @@ Repository = "https://github.com/crewAIInc/crewAI"
 
 [project.optional-dependencies]
 tools = [
-    "crewai-tools==1.15.52",
+    "crewai-tools==1.15.54",
 ]
 embeddings = [
     "tiktoken>=0.8.0,<0.13"
 ]
 pandas = [
     "pandas~=2.2.3",
+]
+pdfplumber = [
+    "pdfplumber~=0.11.4",
 ]
 openpyxl = [
     "openpyxl~=3.1.5",
@@ -120,13 +115,13 @@ a2a = [
      "aiocache[redis,memcached]~=0.12.3",
 ]
 file-processing = [
-    "crewai-files==1.15.52",
+    "crewai-files==1.15.54",
 ]
 # crewai-tools carries the SSRF-guarded download an agent fetches its
 # spreadsheet URLs through.
 spreadsheets = [
-    "crewai-files[spreadsheets]==1.15.52",
-    "crewai-tools==1.15.52",
+    "crewai-files[spreadsheets]==1.15.54",
+    "crewai-tools==1.15.54",
 ]
 # Renders HTML or markdown into a pdf artifact. WeasyPrint also needs Pango
 # from the system (apt-get install libpango-1.0-0 libpangoft2-1.0-0).
