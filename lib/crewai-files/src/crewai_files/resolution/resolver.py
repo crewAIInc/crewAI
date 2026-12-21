@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 import hashlib
 import logging
 
-from crewai_files.cache.metrics import measure_operation
+from crewai_files.cache.metrics import FileOperationMetrics, measure_operation
 from crewai_files.cache.upload_cache import CachedUpload, UploadCache
 from crewai_files.core.constants import UPLOAD_MAX_RETRIES, UPLOAD_RETRY_DELAY_BASE
 from crewai_files.core.resolved import (
@@ -333,6 +333,17 @@ class FileResolver:
         )
 
     @staticmethod
+    def _record_upload_failure(
+        metrics: FileOperationMetrics,
+        error_type: str,
+        error: Exception,
+    ) -> None:
+        """Mark an upload attempt metric as failed without changing retry flow."""
+        metrics.success = False
+        metrics.error = str(error)
+        metrics.metadata["error_type"] = error_type
+
+    @staticmethod
     def _upload_with_retry(
         uploader: FileUploader,
         file: FileInput,
@@ -372,16 +383,16 @@ class FileResolver:
                     metrics.metadata["file_id"] = result.file_id
                     return result
                 except PermanentUploadError as e:
-                    metrics.metadata["error_type"] = "permanent"
+                    FileResolver._record_upload_failure(metrics, "permanent", e)
                     logger.warning(
                         f"Non-retryable upload error for {file.filename}: {e}"
                     )
                     return None
                 except TransientUploadError as e:
-                    metrics.metadata["error_type"] = "transient"
+                    FileResolver._record_upload_failure(metrics, "transient", e)
                     last_error = e
                 except Exception as e:
-                    metrics.metadata["error_type"] = "unknown"
+                    FileResolver._record_upload_failure(metrics, "unknown", e)
                     last_error = e
 
             if attempt < UPLOAD_MAX_RETRIES - 1:
@@ -591,16 +602,16 @@ class FileResolver:
                     metrics.metadata["file_id"] = result.file_id
                     return result
                 except PermanentUploadError as e:
-                    metrics.metadata["error_type"] = "permanent"
+                    FileResolver._record_upload_failure(metrics, "permanent", e)
                     logger.warning(
                         f"Non-retryable upload error for {file.filename}: {e}"
                     )
                     return None
                 except TransientUploadError as e:
-                    metrics.metadata["error_type"] = "transient"
+                    FileResolver._record_upload_failure(metrics, "transient", e)
                     last_error = e
                 except Exception as e:
-                    metrics.metadata["error_type"] = "unknown"
+                    FileResolver._record_upload_failure(metrics, "unknown", e)
                     last_error = e
 
             if attempt < UPLOAD_MAX_RETRIES - 1:
