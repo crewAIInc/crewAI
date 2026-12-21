@@ -94,7 +94,6 @@ class _LazyStorage:
 
     The registered factory and the on-disk location are captured when the
     Memory is constructed, as they were when the backend was built there.
-    Copies of a Memory share one instance, and so share the backend.
     """
 
     def __init__(self, spec: str, registered: MemoryStorageFactory | None) -> None:
@@ -103,6 +102,17 @@ class _LazyStorage:
         self._location = _storage_location(spec)
         self._lock = threading.Lock()
         self.backend: StorageBackend | None = None
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> _LazyStorage:
+        # A deep copy gets what it got when every Memory built its backend at
+        # construction: a copy of the backend, or, when the backend cannot be
+        # copied (LanceDB's cannot), this holder shared by Memory.__deepcopy__'s
+        # fallback. Building separately instead would split one store into two
+        # LanceDB handles that do not see each other's writes.
+        new = copy.copy(self)
+        new._lock = threading.Lock()
+        new.backend = copy.deepcopy(self.get(), memo)
+        return new
 
     def get(self) -> StorageBackend:
         backend = self.backend
@@ -252,8 +262,6 @@ class Memory(BaseModel):
             if k in {"_save_pool", "_pending_lock", "_reset_lock"}:
                 attr = self.__private_attributes__[k]
                 private[k] = attr.get_default()
-            elif k == "_lazy_storage":
-                private[k] = v
             # threading.Lock is a factory function before Python 3.13, so
             # isinstance needs the concrete lock type.
             elif isinstance(v, (ThreadPoolExecutor, _thread.LockType)):

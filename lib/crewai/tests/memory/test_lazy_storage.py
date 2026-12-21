@@ -190,24 +190,65 @@ def test_concurrent_first_use_builds_exactly_one_backend() -> None:
     assert all(backend is make.built[0] for backend in seen)
 
 
-def test_copies_made_before_first_use_share_one_backend() -> None:
+def test_a_deep_copy_builds_the_backend_and_owns_a_copy_of_it() -> None:
     make = _CountingFactory()
     factory.set_memory_storage_factory(make)
     mem = Memory(storage="lancedb")
-    deep = copy.deepcopy(mem)
-    shallow = mem.model_copy()
 
-    backend = deep._storage
+    deep = copy.deepcopy(mem)
+    copied_backend = deep._storage
+    deep.close()
 
     assert make.specs == ["lancedb"]
-    assert mem._storage is backend
-    assert shallow._storage is backend
+    assert copied_backend is not mem._storage
+    assert copied_backend.closed is True
+    assert mem._storage.closed is False
 
 
-def test_flows_sharing_a_class_level_memory_see_each_others_writes() -> None:
+def test_closing_a_deep_copy_made_after_first_use_leaves_the_original_open() -> None:
     make = _CountingFactory()
     factory.set_memory_storage_factory(make)
-    shared = Memory(storage="lancedb", llm=MagicMock(), embedder=_embed)
+    mem = Memory(storage="lancedb")
+    original = mem._storage
+
+    deep = copy.deepcopy(mem)
+    deep.close()
+
+    assert mem._storage is original
+    assert original.closed is False
+    assert make.specs == ["lancedb"]
+
+
+def test_a_backend_that_cannot_be_copied_is_shared_by_deep_copies() -> None:
+    make = _CountingFactory()
+    factory.set_memory_storage_factory(make)
+    mem = Memory(storage="lancedb")
+    original = mem._storage
+    original.lock = threading.Lock()  # not deep-copyable, like a live client
+
+    deep = copy.deepcopy(mem)
+
+    assert deep._storage is original
+    assert make.specs == ["lancedb"]
+
+
+def test_a_shallow_copy_shares_the_backend() -> None:
+    make = _CountingFactory()
+    factory.set_memory_storage_factory(make)
+    mem = Memory(storage="lancedb")
+    shallow = mem.model_copy()
+
+    backend = shallow._storage
+
+    assert mem._storage is backend
+    assert make.specs == ["lancedb"]
+
+
+def test_flows_sharing_a_class_level_memory_see_each_others_writes(
+    tmp_path: Path,
+) -> None:
+    # Each Flow deep-copies a class-level Memory; the copies meet in LanceDB.
+    shared = Memory(storage=str(tmp_path / "db"), llm=MagicMock(), embedder=_embed)
 
     class NotesFlow(Flow):
         memory: Memory | None = shared
@@ -227,7 +268,6 @@ def test_flows_sharing_a_class_level_memory_see_each_others_writes() -> None:
     matches = reader.memory.recall("launch", scope="/notes", depth="shallow")
 
     assert [m.record.content for m in matches] == ["The launch is on Friday."]
-    assert make.specs == ["lancedb"]
 
 
 def test_a_backend_build_attribute_error_surfaces_through_getattr() -> None:
