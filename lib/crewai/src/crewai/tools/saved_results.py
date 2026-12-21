@@ -16,12 +16,16 @@ from typing import Any, cast
 
 from pydantic import BaseModel, Field, field_validator
 
+from crewai.tools.agent_state import _count_tokens
 from crewai.tools.base_tool import BaseTool
 from crewai.utilities.types import LLMMessage
 
 
 READ_TOOL = "read_saved_result"
-_MAX_CHARS = 24_000
+# The most an outline, or what the reader returns, may add to a request.
+# Item fields are told apart by their length in characters, which is a shape,
+# not a budget.
+_MAX_TOKENS = 6_000
 _CUT = "\n… outline cut here: later items are not shown, but the saved result has them"
 # The columns an outline keeps first when items differ in more than seven fields.
 _FIRST = (
@@ -67,7 +71,7 @@ def _rank(column: str) -> int:
     )
 
 
-def _outline(text: str) -> str | None:
+def _outline(text: str, llm: Any) -> str | None:
     """Every item of a result, one line each, with only the fields that tell items apart.
 
     None for a result that does not list objects.
@@ -118,17 +122,19 @@ def _outline(text: str) -> str | None:
         lines.append("columns: " + " | ".join(columns))
         lines += [" | ".join(row.get(k, "") for k in columns) for row in rows]
     outline = "\n".join(lines)
-    if len(outline) <= _MAX_CHARS:
+    size = _count_tokens(outline, llm, _MAX_TOKENS)
+    if size <= _MAX_TOKENS:
         return outline
-    return outline[:_MAX_CHARS].rsplit("\n", 1)[0] + _CUT
+    return outline[: len(outline) * _MAX_TOKENS // size].rsplit("\n", 1)[0] + _CUT
 
 
 def outline_older_results(
-    tool_messages: list[LLMMessage], saved: dict[str, str]
+    tool_messages: list[LLMMessage], saved: dict[str, str], llm: Any = None
 ) -> list[LLMMessage]:
     """An earlier reply's tool calls and results, each result that lists items as an outline.
 
-    Each outlined result goes into ``saved`` whole, by its tool call id.
+    Each outlined result goes into ``saved`` whole, by its tool call id. ``llm``
+    counts an outline's tokens near its budget.
     """
     calls: dict[str, tuple[str, str]] = {}
     for message in tool_messages:
@@ -144,7 +150,7 @@ def outline_older_results(
         if (
             not isinstance(content, str)
             or ref not in calls
-            or (outline := _outline(content)) is None
+            or (outline := _outline(content, llm)) is None
         ):
             sent.append(message)
             continue
@@ -206,6 +212,7 @@ class ReadSavedResult(BaseTool):
     )
     args_schema: type[BaseModel] = _ReadSavedResultArgs
     saved: dict[str, str] = Field(default_factory=dict, exclude=True)
+    llm: Any = Field(default=None, exclude=True)
 
     def _run(self, ref: str, matching: list[str] | None = None) -> str:
         text = self.saved.get(ref.strip())
@@ -238,9 +245,10 @@ class ReadSavedResult(BaseTool):
             f" contain any of {matching}" if words else ""
         )
         body = "\n".join(lines[i] for i in picked)
-        if len(head) + len(body) < _MAX_CHARS:
-            return f"{head}\n{body}"
+        reply = f"{head}\n{body}"
+        if _count_tokens(reply, self.llm, _MAX_TOKENS) <= _MAX_TOKENS:
+            return reply
         return (
             f"{head}; too many to show whole, so one line each. Ask for a few of them by id to see them in full.\n"
-            f"{_outline(json.dumps({'items': [items[i] for i in picked]}))}"
+            f"{_outline(json.dumps({'items': [items[i] for i in picked]}), self.llm)}"
         )

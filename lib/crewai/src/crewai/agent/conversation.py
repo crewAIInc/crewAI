@@ -51,7 +51,7 @@ from crewai.tools.agent_state import (
     _approval_run,
     _attached_data,
     _calls_before_the_pause,
-    _count_state_tokens,
+    _count_tokens,
     _data_message,
     _over_budget,
     _state_reader,
@@ -225,7 +225,7 @@ def _with_data_message(messages: list[LLMMessage], body: str) -> list[LLMMessage
 
 
 def _llm_history(
-    messages: list[ConversationMessage], saved: dict[str, str] | None
+    messages: list[ConversationMessage], saved: dict[str, str] | None, llm: Any = None
 ) -> list[LLMMessage]:
     """The conversation as the agent sees it, each reply after its tool calls.
 
@@ -243,7 +243,7 @@ def _llm_history(
         history.extend(
             tool_messages
             if i == latest or saved is None
-            else outline_older_results(tool_messages, saved)
+            else outline_older_results(tool_messages, saved, llm)
         )
         # Restored messages carry every unset field as None; keep content,
         # which an assistant tool-call message sends as None.
@@ -288,7 +288,7 @@ class _AgentTurnState:
 
     def listing(self) -> str:
         lines = self._lines()
-        size = _count_state_tokens("\n".join(lines), self._llm, self._budget)
+        size = _count_tokens("\n".join(lines), self._llm, self._budget)
         if size > self._budget:
             # Told every turn it stays over, not only when a write takes it there.
             lines.insert(0, _over_budget(size, self._budget))
@@ -403,7 +403,7 @@ class _AgentTurnState:
         }
         # Told when it writes, so it can choose what to drop: the state is kept
         # whole, never cut by the framework.
-        size = _count_state_tokens("\n".join(self._lines()), self._llm, self._budget)
+        size = _count_tokens("\n".join(self._lines()), self._llm, self._budget)
         if size > self._budget:
             result["warning"] = _over_budget(size, self._budget)
         return json.dumps(result, ensure_ascii=False)
@@ -516,14 +516,17 @@ def agent_flow(
                 sanitize_tool_name(t.name) == READ_TOOL for t in agent.tools or []
             )
             saved: dict[str, str] | None = None if taken else {}
-            history = _llm_history(self.state.messages, saved)
+            history = _llm_history(self.state.messages, saved, agent.llm)
             messages = history
             if not messages:
                 raise ValueError("messages must be a non-empty string or message list")
             if saved:
                 agent = agent.model_copy(
                     update={
-                        "tools": [*(agent.tools or []), ReadSavedResult(saved=saved)]
+                        "tools": [
+                            *(agent.tools or []),
+                            ReadSavedResult(saved=saved, llm=agent.llm),
+                        ]
                     }
                 )
             data: list[str] = []

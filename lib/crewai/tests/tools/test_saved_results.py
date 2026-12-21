@@ -109,3 +109,25 @@ def test_a_result_whose_call_lacks_its_name_is_sent_whole():
 
     assert outline_older_results(messages, saved) == messages
     assert saved == {}
+
+
+class CountingLLM:
+    def __init__(self, tokens):
+        self.tokens, self.asked = tokens, 0
+
+    def get_input_tokens_count(self, text):
+        self.asked += 1
+        return self.tokens
+
+
+def test_an_outline_near_its_token_budget_is_cut_by_the_models_own_count():
+    llm = CountingLLM(12_000)
+    items = [{"id": f"m{i}", "subject": f"Subject {i} " + "x" * 90} for i in range(150)]
+
+    outline = outline_older_results(exchange(json.dumps(items)), {}, llm)[1]["content"]
+    outline_older_results(exchange(json.dumps([{"id": "a"}, {"id": "b"}])), {}, llm)
+
+    assert llm.asked == 1  # the short outline was not counted
+    assert "this outline lists the first items in it:" in outline
+    assert "m0 | Subject 0" in outline and "m149 | Subject 149" not in outline
+    assert "outline cut here: later items are not shown, but the saved result has them" in outline
