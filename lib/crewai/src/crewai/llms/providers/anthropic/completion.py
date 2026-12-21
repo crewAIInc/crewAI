@@ -1111,11 +1111,19 @@ class AnthropicCompletion(BaseLLM):
         # its system prompt is often a one-off, and a write it never reads
         # costs more than no cache at all.
         last = formatted_messages[-1]
+        stamped = 0
+        for fm in formatted_messages:
+            content = fm.get("content")
+            if isinstance(content, list):
+                stamped += sum(
+                    isinstance(block, dict) and "cache_control" in block
+                    for block in content
+                )
         if (
             cache_match_contents
             and last.get("role") == "user"
             and last.get("content")
-            and len(cache_match_contents) + cache_system < 4
+            and stamped + cache_system < 4
         ):
             self._stamp_cache_control_on_message(last)
 

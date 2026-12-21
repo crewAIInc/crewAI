@@ -116,6 +116,40 @@ class TestAnthropicCacheStamping:
         ]
         assert len(stamped) == 2
 
+    def test_end_mark_counts_marks_placed_and_stays_within_four(self) -> None:
+        """Markers that land on one block take one of Claude's four marks, so
+        the end of the request still gets its own; distinct ones that fill
+        all four leave it out.
+        """
+        llm = AnthropicCompletion(model="claude-sonnet-4-5")
+
+        def request(contents: list[str]) -> list[dict]:
+            messages: list[dict] = [
+                mark_cache_breakpoint({"role": "system", "content": "you are helpful"})
+            ]
+            for content in contents:
+                messages.append(
+                    mark_cache_breakpoint({"role": "user", "content": content})
+                )
+                messages.append({"role": "assistant", "content": "noted"})
+            messages.append({"role": "user", "content": "the newest message"})
+            return messages
+
+        def marks(formatted: list[dict]) -> list[str]:
+            return [
+                block["text"]
+                for fm in formatted
+                if isinstance(fm["content"], list)
+                for block in fm["content"]
+                if "cache_control" in block
+            ]
+
+        same, _system = llm._format_messages_for_anthropic(request(["x", "x", "x"]))
+        assert marks(same) == ["x", "the newest message"]
+
+        distinct, _system = llm._format_messages_for_anthropic(request(["a", "b", "c"]))
+        assert marks(distinct) == ["a", "b", "c"]
+
     def test_system_mark_alone_leaves_the_messages_unmarked(self) -> None:
         """A call that marks only its system prompt is often a one-off: the
         end of its request is not marked, so it pays for no cache write it
