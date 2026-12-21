@@ -420,9 +420,7 @@ def _awaiting_dir() -> Path:
     account database, never from `HOME` or `XDG_DATA_HOME`: a project's `.env`
     can set those, and a token file it planted there must not count."""
     if os.name == "nt":
-        from crewai_core.paths import user_data_dir
-
-        return Path(user_data_dir("crewai")) / "eval-awaiting"
+        return Path(_windows_data_dir()) / "eval-awaiting"
     try:
         import pwd
 
@@ -435,6 +433,19 @@ def _awaiting_dir() -> Path:
         else home / ".local" / "share"
     )
     return base / "crewai" / "eval-awaiting"
+
+
+def _windows_data_dir() -> str:
+    try:
+        from crewai_core.paths import user_data_dir
+    except ImportError:
+        # A project's crewai-core older than this CLI has no user_data_dir but
+        # still depends on appdirs. Remove once the JSON crew runner no longer
+        # meets a crewai-core released before user_data_dir.
+        import appdirs
+
+        return appdirs.user_data_dir("crewai", "CrewAI")
+    return user_data_dir("crewai")
 
 
 @contextmanager

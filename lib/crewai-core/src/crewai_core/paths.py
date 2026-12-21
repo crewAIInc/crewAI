@@ -51,7 +51,16 @@ def _local_app_data() -> str:
 
     csidl_local_appdata = 28
     buf = ctypes.create_unicode_buffer(1024)
-    ctypes.windll.shell32.SHGetFolderPathW(None, csidl_local_appdata, None, 0, buf)
+    hresult = ctypes.windll.shell32.SHGetFolderPathW(
+        None, csidl_local_appdata, None, 0, buf
+    )
+    if hresult != 0 or not buf.value:
+        # An empty path would resolve to the working directory, which a
+        # project controls; appdirs returned it unchecked.
+        raise OSError(
+            "Windows could not give the local application-data folder "
+            f"(SHGetFolderPathW HRESULT {hresult & 0xFFFFFFFF:#010x})"
+        )
     if any(ord(c) > 255 for c in buf.value):
         short = ctypes.create_unicode_buffer(1024)
         if ctypes.windll.kernel32.GetShortPathNameW(buf.value, short, 1024):

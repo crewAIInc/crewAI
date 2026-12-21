@@ -10,8 +10,10 @@ when changing ``crewai_core.paths``.
 
 from __future__ import annotations
 
+import ctypes
 import os
 import sys
+from types import SimpleNamespace
 
 import appdirs
 from crewai_core import paths
@@ -93,3 +95,64 @@ def test_the_environment_cannot_move_storage_off_linux(
         assert "xdg" not in folder
         assert "elsewhere" not in folder
         assert os.path.isabs(folder)
+
+
+def _fake_windll(
+    monkeypatch: pytest.MonkeyPatch, folder: str, hresult: int = 0, short: str = ""
+) -> None:
+    def get_folder(
+        hwnd: None,
+        csidl: int,
+        token: None,
+        flags: int,
+        buf: ctypes.Array[ctypes.c_wchar],
+    ) -> int:
+        assert csidl == 28  # CSIDL_LOCAL_APPDATA
+        buf.value = folder
+        return hresult
+
+    def get_short_name(
+        long_name: str, buf: ctypes.Array[ctypes.c_wchar], size: int
+    ) -> int:
+        buf.value = short
+        return len(short)
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(
+        "ctypes.windll",
+        SimpleNamespace(
+            shell32=SimpleNamespace(SHGetFolderPathW=get_folder),
+            kernel32=SimpleNamespace(GetShortPathNameW=get_short_name),
+        ),
+        raising=False,
+    )
+
+
+def test_the_windows_folder_comes_from_the_known_folder_api(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _fake_windll(monkeypatch, WINDOWS_LOCAL_APP_DATA)
+
+    assert paths._local_app_data() == WINDOWS_LOCAL_APP_DATA
+
+
+def test_a_windows_folder_outside_latin_1_uses_its_short_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _fake_windll(
+        monkeypatch, "C:\\Users\\\u0416\\AppData\\Local", short=r"C:\Users\D0AA~1"
+    )
+
+    assert paths._local_app_data() == r"C:\Users\D0AA~1"
+
+
+@pytest.mark.parametrize(
+    ("folder", "hresult"), [("", 0), (WINDOWS_LOCAL_APP_DATA, -2147467259)]
+)
+def test_a_failed_windows_folder_lookup_raises_instead_of_using_the_working_directory(
+    monkeypatch: pytest.MonkeyPatch, folder: str, hresult: int
+) -> None:
+    _fake_windll(monkeypatch, folder, hresult=hresult)
+
+    with pytest.raises(OSError, match=r"local application-data folder .*HRESULT"):
+        paths.user_data_dir("crewai")
