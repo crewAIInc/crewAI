@@ -1,5 +1,7 @@
 """Check evidence coverage locally against pinned public ProofTask templates."""
 
+import hashlib
+import json
 from typing import Any, Literal
 
 from crewai.tools import BaseTool
@@ -29,6 +31,24 @@ TEMPLATES = {
         "4b1e4b365c97ee5d0d56605bb0494e2d670cc890e4cce83749a1c3a8ac07eeb7",
     ),
 }
+
+
+def _template_digest(template: dict[str, Any]) -> str:
+    """Reproduce the ProofTask content hash without the self-referential digest."""
+    artifact = {
+        "protocol": "prooftask",
+        "type": "result-template-content/v1",
+        "value": {k: v for k, v in template.items() if k != "digest"},
+    }
+    # Sorted compact JSON matches JCS for these pins (ASCII keys, integer numbers).
+    canonical = json.dumps(
+        artifact,
+        sort_keys=True,
+        ensure_ascii=False,
+        allow_nan=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def check_delivery(
@@ -61,6 +81,8 @@ def check_delivery(
             digest,
         ) or (template["version"], template["digest"]) != (version, digest):
             raise ValueError
+        if _template_digest(template) != digest:
+            raise ValueError
         criteria = template["criteria"]
         if not isinstance(criteria, list) or not criteria:
             raise ValueError
@@ -81,7 +103,14 @@ def check_delivery(
             checklist[key] = required
         if len(extras) == len(checklist):
             raise ValueError
-    except (httpx.HTTPError, KeyError, TypeError, ValueError, AttributeError) as exc:
+    except (
+        httpx.HTTPError,
+        KeyError,
+        TypeError,
+        ValueError,
+        AttributeError,
+        RecursionError,
+    ) as exc:
         raise ValueError(
             "Cannot verify the pinned ProofTask template. Pause review and retry."
         ) from exc

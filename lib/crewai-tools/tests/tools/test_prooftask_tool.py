@@ -1,14 +1,16 @@
 from unittest.mock import patch
 
+from crewai_tools import ProofTaskDeliveryTool
+from crewai_tools.tools.prooftask_tool.prooftask_tool import TEMPLATES
 import httpx
 import pytest
 
-from crewai_tools import ProofTaskDeliveryTool
-from crewai_tools.tools.prooftask_tool.prooftask_tool import TEMPLATES
 
-
-def test_evidence_stays_local() -> None:
-    slug, version, digest = TEMPLATES["chatbot"]
+def test_evidence_stays_local(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Fixed vector from ProofTask hashArtifact("result-template-content/v1", ...).
+    slug, version = "customer-support-agent", 4
+    digest = "1735b40ff9c8175b6df4e499202064563639c3722d52297a63783b01c0a3f96a"
+    monkeypatch.setitem(TEMPLATES, "chatbot", (slug, version, digest))
     tool = ProofTaskDeliveryTool()
     with patch("httpx.get") as get:
         get.return_value.json.return_value = {
@@ -19,7 +21,7 @@ def test_evidence_stays_local() -> None:
                 "version": version,
                 "digest": digest,
                 "criteria": [
-                    {"id": "handoff", "evidenceRequired": "Tickets"},
+                    {"id": "handoff", "evidenceRequired": "Tickets ✓"},
                     {"id": "voice", "evidenceRequired": "Audio", "optional": True},
                 ],
             },
@@ -38,7 +40,14 @@ def test_evidence_stays_local() -> None:
         )
         with pytest.raises(ValueError, match="Unknown criterion"):
             tool.run(scenario="chatbot", evidence={"typo": "report"})
-        get.return_value.json.return_value["version"] = version + 1
+        # Keep both digest fields intact while changing a required instruction.
+        response = get.return_value.json.return_value
+        handoff = response["template"]["criteria"][0]
+        handoff["evidenceRequired"] = "Different evidence"
+        with pytest.raises(ValueError, match="Pause review"):
+            tool.run(scenario="chatbot", evidence=refs)
+        handoff["evidenceRequired"] = "Tickets ✓"
+        response["version"] = version + 1
         with pytest.raises(ValueError, match="Pause review"):
             tool.run(scenario="chatbot", evidence=refs)
 
