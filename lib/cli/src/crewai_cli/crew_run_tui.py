@@ -819,6 +819,10 @@ FooterKey .footer-key--key {
         self._conversation_stream: bool | None = None
         self._conversation_turn_kwargs: dict[str, Any] = {}
         self._conversation_exit_commands = {"exit", "quit"}
+        self._on_abandoned_turn: Callable[[], None] | None = None
+        # Cleared while a turn's worker thread runs, which outlasts a quit.
+        self._conversation_turn_idle = threading.Event()
+        self._conversation_turn_idle.set()
         self._default_inputs: dict[str, Any] | None = None
         self._crew_result: Any = None
         self._crew_json_path: Any = None
@@ -1242,6 +1246,7 @@ FooterKey .footer-key--key {
             self._current_llm_text = ""
 
         event.input.disabled = True
+        self._conversation_turn_idle.clear()
         self._run_conversation_turn_worker(message)
 
     @work(thread=True, exclusive=True, group="conversation")
@@ -1279,6 +1284,7 @@ FooterKey .footer-key--key {
                 # A first turn only stores its deferred trace when it returns.
                 # Release it here even after the UI has already closed.
                 self._finalize_conversational_session(discard=True)
+            self._conversation_turn_idle.set()
 
     def _on_conversation_turn_done(self, result: Any) -> None:
         with self._lock:
@@ -1379,6 +1385,17 @@ FooterKey .footer-key--key {
                 should_refresh = True
         if should_refresh:
             self._refresh_log_panel()
+
+    async def run_async(self, **kwargs: Any) -> Any:
+        result = await super().run_async(**kwargs)
+        # The terminal is restored by now. A turn still waiting on its provider
+        # cannot be cancelled, and closing the event loop joins its worker.
+        if (
+            self._on_abandoned_turn is not None
+            and not self._conversation_turn_idle.is_set()
+        ):
+            self._on_abandoned_turn()
+        return result
 
     async def action_quit(self) -> None:
         if (
