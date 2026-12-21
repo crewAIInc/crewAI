@@ -44,7 +44,8 @@ def _reveal_secrets(value: Any) -> Any:
         return value.get_secret_value()
     if isinstance(value, dict):
         return {key: _reveal_secrets(item) for key, item in value.items()}
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple, set, frozenset)):
+        # JSON serialization writes all of these as arrays.
         return [_reveal_secrets(item) for item in value]
     return value
 

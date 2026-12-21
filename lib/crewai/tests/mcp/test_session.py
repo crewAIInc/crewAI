@@ -4,6 +4,7 @@ import asyncio
 import json
 
 import pytest
+from pydantic import SecretBytes, SecretStr
 
 from crewai.mcp.exceptions import MCPConnectionError
 from crewai.mcp.session import MCPSession
@@ -157,4 +158,31 @@ async def test_a_tool_call_sends_formatted_arguments_as_json():
         "days": ["2026-01-02", "2026-01-03"],
         "maybe": "2026-01-02T03:04:05+01:00",
         "nested": {"at": "2026-01-02T03:04:05Z"},
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_tool_call_sends_secrets_inside_tuples_and_sets_unmasked():
+    """Secrets are revealed in every container JSON writes as an array."""
+    arguments = {
+        "token": SecretStr("plain"),
+        "raw": SecretBytes(b"bytes"),
+        "pair": (SecretStr("a"), [SecretStr("b")]),
+        "one": frozenset({SecretStr("c")}),
+        "many": {SecretStr("d")},
+    }
+
+    async with SilentTransport() as transport, MCPSession(transport) as session:
+        call = asyncio.create_task(session.call_tool("login", arguments))
+        while not transport.sent:
+            await asyncio.sleep(0)
+        call.cancel()
+
+    sent = json.loads(json.dumps(transport.sent[0].to_wire()))
+    assert sent["params"]["arguments"] == {
+        "token": "plain",
+        "raw": "bytes",
+        "pair": ["a", ["b"]],
+        "one": ["c"],
+        "many": ["d"],
     }
