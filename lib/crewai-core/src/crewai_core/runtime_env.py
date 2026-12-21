@@ -117,10 +117,11 @@ CI_PROVIDER_ENV_MARKERS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
 )
 # The cross-provider convention. Checked by value, unlike the provider markers:
 # people export ``CI=false`` to opt out of CI behaviour, and counting that by
-# presence labelled ordinary runs as CI. Compared against literals only - the
-# value itself is never reported.
+# presence labelled ordinary runs as CI. Any other value counts, because some
+# providers put their own name there. Compared against literals only - the value
+# itself is never reported.
 GENERIC_CI_ENV_VAR: Final[str] = "CI"
-_TRUTHY_CI_VALUES: Final[frozenset[str]] = frozenset({"true", "1", "yes"})
+_FALSY_CI_VALUES: Final[frozenset[str]] = frozenset({"", "0", "false", "no", "off"})
 CI_ENV_VARS: Final[tuple[str, ...]] = (
     *(var for _, env_vars in CI_PROVIDER_ENV_MARKERS for var in env_vars),
     GENERIC_CI_ENV_VAR,
@@ -198,7 +199,7 @@ KNOWN_RUNTIME_CONTEXTS: Final[frozenset[str]] = frozenset(
     + ["interactive", "non_interactive", _UNKNOWN]
 )
 
-# The same guarantee for detect_ci_provider(). "other" is a truthy bare CI with
+# The same guarantee for detect_ci_provider(). "other" is a bare CI, not opted out, with
 # no provider marker; "none" is not CI at all.
 _NOT_CI: Final[str] = "none"
 KNOWN_CI_PROVIDERS: Final[frozenset[str]] = frozenset(
@@ -312,13 +313,12 @@ def detect_ci_provider() -> str:
     """Which CI provider this process runs under, if any.
 
     Provider markers are checked by presence and win over the generic ``CI``
-    marker, since most providers set both. A bare ``CI`` counts only when its
-    value is ``true``, ``1`` or ``yes`` (case-insensitive), so ``CI=false``
-    is not CI.
+    marker, since most providers set both. A bare ``CI`` counts unless it is
+    empty, ``0``, ``false``, ``no`` or ``off`` (case-insensitive).
 
     Returns:
         A provider name (e.g. "github_actions", "gitlab", "jenkins"), "other"
-        for a truthy bare ``CI`` with no provider marker, or "none" when the
+        for a bare ``CI`` with no provider marker, or "none" when the
         process is not running in CI. The result is always a member of
         KNOWN_CI_PROVIDERS.
     """
@@ -327,7 +327,7 @@ def detect_ci_provider() -> str:
             return provider
 
     generic = os.environ.get(GENERIC_CI_ENV_VAR, "")
-    if generic.strip().lower() in _TRUTHY_CI_VALUES:
+    if generic.strip().lower() not in _FALSY_CI_VALUES:
         return _OTHER
 
     return _NOT_CI

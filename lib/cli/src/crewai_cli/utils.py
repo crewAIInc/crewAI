@@ -72,11 +72,14 @@ def warn_deprecated(
 # crewai-core may predate these functions (added in 1.15.11), so import on call.
 # Remove once the runner stops loading this CLI against a project's own crewai-core.
 def get_or_create_project_id(
-    pyproject_path: str | Path = "pyproject.toml",
+    pyproject_path: str | Path | None = None,
 ) -> str | None:
     """Return the project's id, minting and persisting one if absent."""
     from crewai_core.project import get_or_create_project_id as _get_or_create
 
+    if pyproject_path is None:
+        # No argument, so an older crewai-core falls back to its own default.
+        return _get_or_create()
     return _get_or_create(pyproject_path)
 
 

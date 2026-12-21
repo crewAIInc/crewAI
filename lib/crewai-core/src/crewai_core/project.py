@@ -308,44 +308,38 @@ def get_project_id(pyproject_path: str | Path | None = None) -> str | None:
 
     Args:
         pyproject_path: Path to a specific ``pyproject.toml``. When omitted,
-            the nearest ``pyproject.toml`` with a ``[tool.crewai]`` table is
-            found by walking up from the current directory, so a run started
-            from a subdirectory still reports its project. If none declares an
-            id, ``CREWAI_PROJECT_ID`` is used for containers and deployments
-            that ship without a ``pyproject.toml``.
+            a UUID in ``CREWAI_PROJECT_ID`` wins, so a container or deployment
+            can name its project whatever its image ships. Otherwise the nearest
+            ``pyproject.toml`` with a ``[tool.crewai]`` table is found by walking
+            up from the current directory, so a run started from a subdirectory
+            still reports its project.
 
     Returns:
         The project id, or None when no id is configured or readable.
     """
-    if pyproject_path is not None:
-        pyproject_data = _read_pyproject(Path(pyproject_path))
-        if pyproject_data is None:
-            return None
-        return _usable_project_id(get_crewai_project_config(pyproject_data))
-
-    project_id = _discover_project_id(Path.cwd())
-    return project_id or _project_id_from_env()
-
-
-def _read_pyproject(path: Path) -> dict[str, Any] | None:
     try:
-        return read_toml(path)
+        if pyproject_path is None:
+            return _project_id_from_env() or _discover_project_id(Path.cwd())
+        pyproject_data = read_toml(pyproject_path)
     except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
         return None
+
+    return _usable_project_id(get_crewai_project_config(pyproject_data))
 
 
 def _discover_project_id(start: Path) -> str | None:
     """Read the id of the nearest ``[tool.crewai]`` project at or above ``start``.
 
     Stops at the first crewAI project, even when it has no id: a parent
-    project's id would misattribute a nested one.
+    project's id would misattribute a nested one. A file that exists but cannot
+    be read or parsed raises for the same reason, since it may be that project.
     """
     for directory in (start, *start.parents):
-        candidate = directory / "pyproject.toml"
-        if not candidate.is_file():
+        try:
+            pyproject_data = read_toml(directory / "pyproject.toml")
+        except FileNotFoundError:
             continue
-        pyproject_data = _read_pyproject(candidate)
-        if pyproject_data is not None and _has_crewai_table(pyproject_data):
+        if _has_crewai_table(pyproject_data):
             return _usable_project_id(get_crewai_project_config(pyproject_data))
     return None
 
@@ -390,7 +384,7 @@ def _usable_project_id(crewai_config: dict[str, Any]) -> str | None:
 
 
 def get_or_create_project_id(
-    pyproject_path: str | Path = "pyproject.toml",
+    pyproject_path: str | Path | None = None,
 ) -> str | None:
     """Return the project's id, minting and persisting one if absent.
 
@@ -403,12 +397,21 @@ def get_or_create_project_id(
     ``pyproject.toml`` during ``Crew.kickoff()`` would be surprising.
 
     Args:
-        pyproject_path: Path to the project's ``pyproject.toml``.
+        pyproject_path: Path to the project's ``pyproject.toml``. When omitted,
+            a UUID in ``CREWAI_PROJECT_ID`` is returned and nothing is written,
+            matching :func:`get_project_id`; otherwise the current directory's
+            file is used.
 
     Returns:
         The project id, or None when ``pyproject.toml`` is missing, malformed,
         or not writable. Best-effort - never raises.
     """
+    if pyproject_path is None:
+        env_project_id = _project_id_from_env()
+        if env_project_id:
+            return env_project_id
+        pyproject_path = "pyproject.toml"
+
     path = Path(pyproject_path)
     if not path.is_file():
         return None

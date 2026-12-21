@@ -35,6 +35,13 @@ def test_install_exits_with_the_uv_status(
     assert "An error occurred while running the crew" in result.output
 
 
+def _not_in_ci(monkeypatch: pytest.MonkeyPatch) -> None:
+    from crewai_core.runtime_env import CI_ENV_VARS
+
+    for var in (*CI_ENV_VARS, "CREWAI_PROJECT_ID"):
+        monkeypatch.delenv(var, raising=False)
+
+
 @pytest.mark.parametrize("command", ["install", "chat"])
 def test_command_backfills_the_project_id(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Any, command: str
@@ -43,6 +50,7 @@ def test_command_backfills_the_project_id(
     from crewai_cli import crew_chat
     from crewai_core.project import get_project_id
 
+    _not_in_ci(monkeypatch)
     monkeypatch.setattr(install_module, "install_crew", lambda *a, **k: None)
     monkeypatch.setattr(crew_chat, "run_chat", lambda: None)
     monkeypatch.chdir(tmp_path)
@@ -53,3 +61,21 @@ def test_command_backfills_the_project_id(
 
     assert result.exit_code == 0, result.output
     assert get_project_id(pyproject)
+
+
+def test_install_does_not_mint_a_project_id_in_ci(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+) -> None:
+    """Nobody commits a CI checkout, so each job would count as a new project."""
+    monkeypatch.setattr(install_module, "install_crew", lambda *a, **k: None)
+    _not_in_ci(monkeypatch)
+    monkeypatch.setenv("CI", "true")
+    monkeypatch.chdir(tmp_path)
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text('[tool.crewai]\ntype = "crew"\n')
+    before = pyproject.read_text()
+
+    result = CliRunner().invoke(crewai, ["install"])
+
+    assert result.exit_code == 0, result.output
+    assert pyproject.read_text() == before

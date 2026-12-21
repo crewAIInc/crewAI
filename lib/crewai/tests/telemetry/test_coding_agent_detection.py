@@ -667,7 +667,7 @@ def test_runtime_markers_are_detected_by_presence(clean_env, monkeypatch):
     assert detect_ci_provider() == "gitlab"
 
 
-@pytest.mark.parametrize("value", ["false", "0", "no", "", "  "])
+@pytest.mark.parametrize("value", ["false", "FALSE", "0", "no", "off", "", "  "])
 def test_falsy_generic_ci_is_not_ci(clean_env, monkeypatch, value):
     """`CI=false` is an opt-out, and used to label ordinary runs as CI."""
     monkeypatch.setattr("os.path.exists", lambda path: False)
@@ -677,8 +677,8 @@ def test_falsy_generic_ci_is_not_ci(clean_env, monkeypatch, value):
     assert detect_ci_provider() == "none"
 
 
-@pytest.mark.parametrize("value", ["true", "TRUE", "1", "yes", " True "])
-def test_truthy_generic_ci_is_ci_from_an_unnamed_provider(clean_env, value):
+@pytest.mark.parametrize("value", ["true", "TRUE", "1", "yes", "on", "some-provider"])
+def test_generic_ci_is_ci_from_an_unnamed_provider(clean_env, value):
     clean_env.setenv("CI", value)
 
     assert detect_runtime_context() == "ci"
