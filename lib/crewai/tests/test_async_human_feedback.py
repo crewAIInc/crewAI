@@ -28,6 +28,7 @@ from crewai.flow.async_feedback import (
     HumanFeedbackProvider,
     PendingFeedbackContext,
 )
+from crewai.flow.human_feedback import HumanFeedbackCollapseError
 from crewai.flow.persistence import SQLiteFlowPersistence
 
 
@@ -1464,3 +1465,525 @@ class TestResumeLLMFromSerializedContext:
             from crewai.llms.base_llm import BaseLLM as BaseLLMClass
             assert isinstance(captured_llm[0], BaseLLMClass)
             assert captured_llm[0].model == "gpt-4o-mini"
+
+
+# learn=True on resumed feedback
+
+
+def _pause(tmpdir: str, flow_cls: type[Flow], flow_id: str, **context: Any) -> Flow:
+    """Persist a pending review for ``flow_cls.draft`` and restore it, as AMP does."""
+    persistence = SQLiteFlowPersistence(os.path.join(tmpdir, "flows.db"))
+    persistence.save_pending_feedback(
+        flow_uuid=flow_id,
+        context=PendingFeedbackContext(
+            flow_id=flow_id,
+            flow_class=f"test.{flow_cls.__name__}",
+            method_name="draft",
+            method_output="reviewed draft",
+            message="Review:",
+            llm="gpt-4o-mini",
+            **context,
+        ),
+        state_data={"id": flow_id},
+    )
+    flow = flow_cls.from_pending(flow_id, persistence)
+    flow.memory = MagicMock()
+    flow.memory.recall.return_value = []
+    return flow
+
+
+def _distill_llm(*responses: Any) -> MagicMock:
+    llm = MagicMock()
+    llm.supports_function_calling.return_value = True
+    llm.call.side_effect = list(responses)
+    return llm
+
+
+class TestLearnOnResume:
+    """A reply that resumes a paused flow teaches lessons like an in-run reply."""
+
+    def test_resume_stores_lessons_distilled_from_the_reply(self) -> None:
+        from crewai.flow.human_feedback import DistilledLessons
+
+        class LearnFlow(Flow):
+            @start()
+            @human_feedback(message="Review:", llm="gpt-4o-mini", learn=True)
+            def draft(self):
+                return "draft"
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            flow = _pause(tmpdir, LearnFlow, "learn-resume-1")
+            llm = _distill_llm(DistilledLessons(lessons=["Cite a source for every claim"]))
+            with patch("crewai.llm.LLM", return_value=llm):
+                flow.resume("Always cite your sources")
+
+        flow.memory.remember_many.assert_called_once_with(
+            ["Cite a source for every claim"], source="hitl"
+        )
+        distill_prompt = llm.call.call_args.args[0][1]["content"]
+        assert "reviewed draft" in distill_prompt
+        assert "Always cite your sources" in distill_prompt
+        assert flow.last_human_feedback.feedback == "Always cite your sources"
+
+    def test_resume_async_stores_lessons(self) -> None:
+        import asyncio
+
+        from crewai.flow.human_feedback import DistilledLessons
+
+        class LearnFlow(Flow):
+            @start()
+            @human_feedback(message="Review:", llm="gpt-4o-mini", learn=True)
+            def draft(self):
+                return "draft"
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            flow = _pause(tmpdir, LearnFlow, "learn-resume-async")
+            llm = _distill_llm(DistilledLessons(lessons=["Keep intros under 50 words"]))
+            with patch("crewai.llm.LLM", return_value=llm):
+                asyncio.run(flow.resume_async("The intro is too long"))
+
+        flow.memory.remember_many.assert_called_once_with(
+            ["Keep intros under 50 words"], source="hitl"
+        )
+
+    def test_resume_routes_on_the_reply_and_stores_lessons(self) -> None:
+        from crewai.flow.human_feedback import DistilledLessons
+
+        class RoutedFlow(Flow):
+            published: str = ""
+
+            @start()
+            @human_feedback(
+                message="Review:",
+                emit=["approved", "needs_revision"],
+                llm="gpt-4o-mini",
+                learn=True,
+            )
+            def draft(self):
+                return "draft"
+
+            @listen("approved")
+            def publish(self):
+                self.published = self.last_human_feedback.output
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            flow = _pause(
+                tmpdir, RoutedFlow, "learn-resume-emit", emit=["approved", "needs_revision"]
+            )
+            llm = _distill_llm(DistilledLessons(lessons=["Prefer active voice"]))
+            with (
+                patch.object(flow, "_collapse_to_outcome", return_value="approved"),
+                patch("crewai.llm.LLM", return_value=llm),
+            ):
+                flow.resume("Approved, but prefer active voice next time")
+
+        assert flow.published == "reviewed draft"
+        flow.memory.remember_many.assert_called_once_with(
+            ["Prefer active voice"], source="hitl"
+        )
+
+    def test_resume_stores_lessons_under_the_configured_source(self) -> None:
+        from crewai.flow.human_feedback import DistilledLessons
+
+        class SourcedFlow(Flow):
+            @start()
+            @human_feedback(
+                message="Review:",
+                llm="gpt-4o-mini",
+                learn=True,
+                learn_source="editorial",
+            )
+            def draft(self):
+                return "draft"
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            flow = _pause(tmpdir, SourcedFlow, "learn-resume-source")
+            llm = _distill_llm(DistilledLessons(lessons=["Use the house style guide"]))
+            with patch("crewai.llm.LLM", return_value=llm):
+                flow.resume("Follow the house style")
+
+        assert flow.memory.remember_many.call_args.kwargs == {"source": "editorial"}
+
+    def test_resume_with_empty_reply_stores_nothing(self) -> None:
+        class LearnFlow(Flow):
+            @start()
+            @human_feedback(message="Review:", llm="gpt-4o-mini", learn=True)
+            def draft(self):
+                return "draft"
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            flow = _pause(tmpdir, LearnFlow, "learn-resume-empty")
+            llm = _distill_llm()
+            with patch("crewai.llm.LLM", return_value=llm):
+                flow.resume("")
+
+        llm.call.assert_not_called()
+        flow.memory.remember_many.assert_not_called()
+
+    def test_resume_without_learn_leaves_memory_untouched(self) -> None:
+        class PlainFlow(Flow):
+            @start()
+            @human_feedback(message="Review:", llm="gpt-4o-mini")
+            def draft(self):
+                return "draft"
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            flow = _pause(tmpdir, PlainFlow, "learn-resume-off")
+            llm = _distill_llm()
+            with patch("crewai.llm.LLM", return_value=llm):
+                flow.resume("Always cite your sources")
+
+        llm.call.assert_not_called()
+        flow.memory.remember_many.assert_not_called()
+
+    def test_failed_distillation_still_completes_the_resume(self) -> None:
+        class LearnFlow(Flow):
+            @start()
+            @human_feedback(message="Review:", llm="gpt-4o-mini", learn=True)
+            def draft(self):
+                return "draft"
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            flow = _pause(tmpdir, LearnFlow, "learn-resume-lenient")
+            llm = _distill_llm(RuntimeError("distillation model unavailable"))
+            with patch("crewai.llm.LLM", return_value=llm):
+                flow.resume("Always cite your sources")
+
+        assert flow.last_human_feedback.feedback == "Always cite your sources"
+        flow.memory.remember_many.assert_not_called()
+
+    def test_strict_distillation_failure_can_be_retried_cleanly(self) -> None:
+        class StrictFlow(Flow):
+            @start()
+            @human_feedback(
+                message="Review:", llm="gpt-4o-mini", learn=True, learn_strict=True
+            )
+            def draft(self):
+                return "draft"
+
+        from crewai.flow.human_feedback import DistilledLessons
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            flow = _pause(tmpdir, StrictFlow, "learn-resume-strict")
+            llm = _distill_llm(
+                RuntimeError("distillation model unavailable"),
+                DistilledLessons(lessons=["Cite a source for every claim"]),
+            )
+            with patch("crewai.llm.LLM", return_value=llm):
+                with pytest.raises(
+                    RuntimeError, match="distillation model unavailable"
+                ):
+                    flow.resume("Always cite your sources")
+
+                assert (
+                    flow.persistence.load_pending_feedback("learn-resume-strict")
+                    is not None
+                )
+                assert flow.human_feedback_history == []
+                assert flow.last_human_feedback is None
+                flow.memory.remember_many.assert_not_called()
+
+                flow.resume("Always cite your sources")
+
+        assert [r.feedback for r in flow.human_feedback_history] == [
+            "Always cite your sources"
+        ]
+        flow.memory.remember_many.assert_called_once_with(
+            ["Cite a source for every claim"], source="hitl"
+        )
+
+    def test_retry_after_a_failed_completion_offers_the_lessons_again(self) -> None:
+        # Lessons are stored before the review is durably completed, which strict
+        # mode needs, so a retry after a later persistence failure stores them again
+        # and memory consolidation absorbs the repeat.
+        from crewai.flow.human_feedback import DistilledLessons
+
+        class LearnFlow(Flow):
+            @start()
+            @human_feedback(message="Review:", llm="gpt-4o-mini", learn=True)
+            def draft(self):
+                return "draft"
+
+        lesson = ["Cite a source for every claim"]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            flow = _pause(tmpdir, LearnFlow, "learn-resume-retry")
+            persistence = flow.persistence
+            with (
+                patch(
+                    "crewai.llm.LLM",
+                    return_value=_distill_llm(DistilledLessons(lessons=lesson)),
+                ),
+                patch.object(
+                    SQLiteFlowPersistence,
+                    "clear_pending_feedback",
+                    side_effect=RuntimeError("database is locked"),
+                ),
+                pytest.raises(RuntimeError, match="database is locked"),
+            ):
+                flow.resume("Always cite your sources")
+
+            flow.memory.remember_many.assert_called_once_with(lesson, source="hitl")
+            assert persistence.load_pending_feedback("learn-resume-retry") is not None
+
+            retried = LearnFlow.from_pending("learn-resume-retry", persistence)
+            retried.memory = MagicMock()
+            with patch(
+                "crewai.llm.LLM",
+                return_value=_distill_llm(DistilledLessons(lessons=lesson)),
+            ):
+                retried.resume("Always cite your sources")
+
+            retried.memory.remember_many.assert_called_once_with(lesson, source="hitl")
+            assert persistence.load_pending_feedback("learn-resume-retry") is None
+
+    @patch("crewai.flow.runtime.crewai_event_bus.emit")
+    def test_resumed_pydantic_output_arrives_as_a_dict(self, mock_emit: MagicMock) -> None:
+        # The pending review is persisted as JSON, so the docs and the
+        # HumanFeedbackResult.output docstring say a model comes back as a dict.
+        class Draft(BaseModel):
+            title: str
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            persistence = SQLiteFlowPersistence(os.path.join(tmpdir, "flows.db"))
+
+            class PauseProvider:
+                def request_feedback(
+                    self, context: PendingFeedbackContext, flow: Flow
+                ) -> str:
+                    persistence.save_pending_feedback(
+                        flow_uuid=context.flow_id,
+                        context=context,
+                        state_data=flow.state
+                        if isinstance(flow.state, dict)
+                        else flow.state.model_dump(),
+                    )
+                    raise HumanFeedbackPending(context=context)
+
+            class DraftFlow(Flow):
+                @start()
+                @human_feedback(message="Review:", provider=PauseProvider())
+                def draft(self):
+                    return Draft(title="Launch day")
+
+            pending = DraftFlow(persistence=persistence).kickoff()
+            assert isinstance(pending.context.method_output, Draft)
+
+            resumed = DraftFlow.from_pending(pending.context.flow_id, persistence)
+            resumed.resume("looks good")
+
+        assert resumed.last_human_feedback.output == {"title": "Launch day"}
+
+    @patch("crewai.flow.runtime.crewai_event_bus.emit")
+    def test_reply_after_a_paused_kickoff_is_learned(self, mock_emit: MagicMock) -> None:
+        from crewai.flow.human_feedback import DistilledLessons
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            persistence = SQLiteFlowPersistence(os.path.join(tmpdir, "flows.db"))
+
+            class EmailProvider:
+                def request_feedback(
+                    self, context: PendingFeedbackContext, flow: Flow
+                ) -> str:
+                    persistence.save_pending_feedback(
+                        flow_uuid=context.flow_id,
+                        context=context,
+                        state_data=flow.state
+                        if isinstance(flow.state, dict)
+                        else flow.state.model_dump(),
+                    )
+                    raise HumanFeedbackPending(context=context)
+
+            class ReviewFlow(Flow):
+                @start()
+                @human_feedback(
+                    message="Review:",
+                    llm="gpt-4o-mini",
+                    learn=True,
+                    provider=EmailProvider(),
+                )
+                def draft(self):
+                    return "first draft"
+
+            paused = ReviewFlow(persistence=persistence)
+            paused.memory = MagicMock()
+            paused.memory.recall.return_value = []
+            pending = paused.kickoff()
+            assert isinstance(pending, HumanFeedbackPending)
+            paused.memory.remember_many.assert_not_called()
+
+            resumed = ReviewFlow.from_pending(pending.context.flow_id, persistence)
+            resumed.memory = MagicMock()
+            llm = _distill_llm(DistilledLessons(lessons=["Lead with the customer outcome"]))
+            with patch("crewai.llm.LLM", return_value=llm):
+                resumed.resume("Lead with what the customer gets")
+
+        resumed.memory.remember_many.assert_called_once_with(
+            ["Lead with the customer outcome"], source="hitl"
+        )
+        assert "first draft" in llm.call.call_args.args[0][1]["content"]
+
+
+# answer_in_chat on the pending context
+
+
+class TestPendingContextAnswerInChat:
+    """The paused flow's context tells a host whether chat may answer it."""
+
+    def test_flag_survives_persistence(self) -> None:
+        context = PendingFeedbackContext(
+            flow_id="chat-1",
+            flow_class="test.Flow",
+            method_name="review",
+            method_output="draft",
+            message="Approve?",
+            answer_in_chat=True,
+        )
+
+        restored = PendingFeedbackContext.from_dict(
+            json.loads(json.dumps(context.to_dict()))
+        )
+
+        assert restored.answer_in_chat is True
+
+    def test_rows_saved_before_the_flag_existed_are_not_answerable_in_chat(
+        self,
+    ) -> None:
+        restored = PendingFeedbackContext.from_dict(
+            {
+                "flow_id": "legacy-1",
+                "flow_class": "test.Flow",
+                "method_name": "review",
+                "message": "Approve?",
+            }
+        )
+
+        assert restored.answer_in_chat is False
+
+    @pytest.mark.parametrize("answer_in_chat", [True, False])
+    @patch("crewai.flow.runtime.crewai_event_bus.emit")
+    def test_paused_flow_carries_the_steps_flag(
+        self, mock_emit: MagicMock, answer_in_chat: bool
+    ) -> None:
+        class PausingProvider:
+            def request_feedback(
+                self, context: PendingFeedbackContext, flow: Flow
+            ) -> str:
+                raise HumanFeedbackPending(context=context)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            persistence = SQLiteFlowPersistence(os.path.join(tmpdir, "flows.db"))
+
+            class ChatReviewFlow(Flow):
+                @start()
+                @human_feedback(
+                    message="Approve?",
+                    emit=["approved", "rejected"],
+                    llm="gpt-4o-mini",
+                    provider=PausingProvider(),
+                    answer_in_chat=answer_in_chat,
+                )
+                def review(self):
+                    return "draft"
+
+            result = ChatReviewFlow(persistence=persistence).kickoff()
+
+            assert isinstance(result, HumanFeedbackPending)
+            assert result.context.answer_in_chat is answer_in_chat
+            saved = persistence.load_pending_feedback(result.context.flow_id)
+            assert saved is not None
+            assert saved[1].answer_in_chat is answer_in_chat
+
+
+# An exact emit option on resume
+
+
+def _restore_paused_review(tmpdir: str, flow_id: str) -> tuple[Flow, list[str]]:
+    """Restore a paused review whose step and context name no LLM at all."""
+    routed: list[str] = []
+
+    class ExactOptionFlow(Flow):
+        @start()
+        @human_feedback(message="Approve?", emit=["approved", "rejected"])
+        def review(self):
+            return "draft"
+
+        @listen("approved")
+        def on_approved(self):
+            routed.append("approved")
+
+        @listen("rejected")
+        def on_rejected(self):
+            routed.append("rejected")
+
+    persistence = SQLiteFlowPersistence(os.path.join(tmpdir, "flows.db"))
+    persistence.save_pending_feedback(
+        flow_uuid=flow_id,
+        context=PendingFeedbackContext(
+            flow_id=flow_id,
+            flow_class="test.ExactOptionFlow",
+            method_name="review",
+            method_output="draft",
+            message="Approve?",
+            emit=["approved", "rejected"],
+        ),
+        state_data={"id": flow_id},
+    )
+    return ExactOptionFlow.from_pending(flow_id, persistence), routed
+
+
+@pytest.mark.usefixtures("no_llm_configured")
+class TestExactOptionOnResume:
+    """Resuming with an exact emit option routes without a classifying model."""
+
+    @patch("crewai.flow.runtime.crewai_event_bus.emit")
+    def test_exact_option_routes_with_no_llm_configured(
+        self, mock_emit: MagicMock
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            flow, routed = _restore_paused_review(tmpdir, "exact-resume-1")
+
+            flow.resume("  rejected\n")
+
+        assert routed == ["rejected"]
+        assert flow.last_human_feedback.outcome == "rejected"
+        assert flow.last_human_feedback.feedback == "  rejected\n"
+
+    @pytest.mark.asyncio
+    @patch("crewai.flow.runtime.crewai_event_bus.emit")
+    async def test_exact_option_routes_on_async_resume(
+        self, mock_emit: MagicMock
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            flow, routed = _restore_paused_review(tmpdir, "exact-resume-async")
+
+            await flow.resume_async("approved")
+
+        assert routed == ["approved"]
+        assert flow.last_human_feedback.outcome == "approved"
+
+    @pytest.mark.parametrize("feedback", ["Approved", "approved, ship it"])
+    @patch("crewai.flow.runtime.crewai_event_bus.emit")
+    def test_anything_else_is_classified_by_the_model(
+        self, mock_emit: MagicMock, feedback: str
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            flow, routed = _restore_paused_review(tmpdir, "classified-resume")
+
+            with patch.object(flow, "_collapse_to_outcome", return_value="rejected"):
+                flow.resume(feedback)
+
+        assert routed == ["rejected"]
+
+    @patch("crewai.flow.runtime.crewai_event_bus.emit")
+    def test_free_text_with_no_llm_configured_still_fails_to_classify(
+        self, mock_emit: MagicMock
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            flow, routed = _restore_paused_review(tmpdir, "unclassified-resume")
+
+            with pytest.raises(
+                HumanFeedbackCollapseError, match="Could not classify human feedback"
+            ):
+                flow.resume("Approved")
+
+        assert routed == []

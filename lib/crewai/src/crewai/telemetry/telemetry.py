@@ -18,7 +18,7 @@ import os
 import platform
 import signal
 import threading
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from crewai_core.telemetry import (
     CommonAttributesSpanProcessor,
@@ -61,6 +61,10 @@ from crewai.utilities.string_utils import sanitize_tool_name
 
 logger = logging.getLogger(__name__)
 
+# How long a signal handler waits for event handlers, such as a checkpoint
+# write, before the process carries on stopping.
+SIGNAL_FLUSH_SECONDS = 10.0
+
 if TYPE_CHECKING:
     from crewai.crew import Crew
     from crewai.task import Task
@@ -96,6 +100,8 @@ class Telemetry:
         self._initialized: bool = True
         self._coding_agent_reported: bool = False
         self._coding_agent_lock = threading.Lock()
+        self._original_handlers: dict[int, Any] = {}
+        self._signal_handlers_installed = False
 
         if self._is_telemetry_disabled():
             return
@@ -161,14 +167,23 @@ class Telemetry:
     def _register_shutdown_handlers(self) -> None:
         """Register handlers for graceful shutdown on process exit and signals."""
         atexit.register(self._shutdown)
+        self.install_signal_handlers()
 
-        self._original_handlers: dict[int, Any] = {}
+    def install_signal_handlers(self) -> None:
+        """Emit an event for each process signal, once per process.
 
+        Also called with telemetry disabled when checkpointing is configured,
+        so ``CheckpointConfig(on_events=["SIGTERM"])`` still writes a
+        checkpoint. Only possible from the main thread.
+        """
+        if self._signal_handlers_installed:
+            return
         if threading.current_thread() is not threading.main_thread():
             logger.debug(
                 "Skipping signal handler registration: not running in main thread"
             )
             return
+        self._signal_handlers_installed = True
 
         self._register_signal_handler(signal.SIGTERM, SigTermEvent, shutdown=True)
         self._register_signal_handler(signal.SIGINT, SigIntEvent, shutdown=True)
@@ -198,6 +213,9 @@ class Telemetry:
 
             def handler(signum: int, frame: Any) -> None:
                 crewai_event_bus.emit(self, event_class())
+                # Let handlers such as checkpoint writes finish before the
+                # process stops.
+                crewai_event_bus.flush(timeout=SIGNAL_FLUSH_SECONDS)
 
                 if shutdown:
                     self._shutdown()
@@ -1285,13 +1303,34 @@ class Telemetry:
 
         self._safe_telemetry_operation(_operation)
 
-    def feature_usage_span(self, feature: str) -> None:
+    # What a caller may add to a feature span, per feature. Anything else is
+    # dropped: the span counts a use, and a key nobody agreed on is how run
+    # content — a prompt, an output, a path — or an identifier reaches stats
+    # that promise to hold neither. The dimensions every span already carries
+    # are never on a list: a caller that could overwrite `feature` could file
+    # its use under somebody else's name.
+    FEATURE_ATTRIBUTES: ClassVar[dict[str, frozenset[str]]] = {
+        "cli_usage:eval": frozenset({"authenticated"}),
+        # The models compared: a model in crewAI's own catalog by name (anyone
+        # can read it off a price list), any other — a fine-tune, a deployment
+        # name, a self-hosted model — as `<provider>/other`; the CLI decides
+        # (`telemetry_model_name`). Never a run, an output or an organization.
+        "cli_usage:eval_models": frozenset({"authenticated", "models", "models_count"}),
+    }
+
+    def feature_usage_span(
+        self, feature: str, attributes: dict[str, str] | None = None
+    ) -> None:
         """Records that a feature was used. One span = one count.
 
         Args:
             feature: Feature identifier, e.g. "planning:creation",
                      "mcp:connection", "a2a:delegation",
                      "hooks:pre_tool_call", "hooks:aborted".
+            attributes: What a caller knows about THIS use that the common
+                attributes cannot know. Only the keys ``FEATURE_ATTRIBUTES`` lists
+                for this feature are kept; anything else is dropped, including
+                the dimensions every span already carries.
         """
 
         def _operation() -> None:
@@ -1299,6 +1338,10 @@ class Telemetry:
             span = tracer.start_span("Feature Usage")
             self._add_attribute(span, "crewai_version", version("crewai"))
             self._add_attribute(span, "feature", feature)
+            allowed = self.FEATURE_ATTRIBUTES.get(feature, frozenset())
+            for key, value in (attributes or {}).items():
+                if key in allowed:
+                    self._add_attribute(span, key, str(value))
             close_span(span)
 
         self._safe_telemetry_operation(_operation)

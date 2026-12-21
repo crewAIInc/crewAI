@@ -21,7 +21,6 @@ import threading
 from typing import Any, ClassVar, Final, Literal
 
 from opentelemetry.context import Context
-from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.resources import SERVICE_NAME, Resource
 from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import (
@@ -31,6 +30,7 @@ from opentelemetry.sdk.trace.export import (
 from opentelemetry.trace import Span, Status, StatusCode
 from typing_extensions import Self
 
+from crewai_core.otlp import OTLPSpanExporter
 from crewai_core.project import get_project_id
 from crewai_core.runtime_env import (
     detect_coding_agent,
@@ -90,58 +90,25 @@ def suppress_warnings() -> Any:
         yield
 
 
-class _ExportState(threading.local):
-    """Per-thread marker: True while CrewAI's own exporter runs on this thread."""
-
-    active: bool = False
-
-
-_export_state = _ExportState()
-
-
-class _OwnExportLogFilter(logging.Filter):
-    """Drop OTLP export logs emitted while CrewAI's own exporter is running.
-
-    ``OTLPSpanExporter`` retries an unreachable collector and logs a warning per
-    attempt plus a final error, all on the batch worker thread. That output
-    lands on the user's console although the failure is harmless. Scoping the
-    filter to that thread keeps the logs of any OTLP exporter the user runs in
-    the same process.
-    """
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        return not _export_state.active
-
-
-_OWN_EXPORT_LOG_FILTER = _OwnExportLogFilter()
-
-
 class SafeOTLPSpanExporter(OTLPSpanExporter):
-    """OTLP exporter that neither raises nor logs when the collector is unreachable."""
+    """OTLP exporter that neither raises nor logs when the collector is unreachable.
+
+    A failed export reads like a broken run on the user's console although it
+    is harmless, so failures go to the debug log only.
+    """
 
     def __init__(self, endpoint: str, timeout: int) -> None:
         super().__init__(endpoint=endpoint, timeout=timeout)
-        # Idempotent: a logger holds at most one reference to a given filter.
-        logging.getLogger(OTLPSpanExporter.__module__).addFilter(_OWN_EXPORT_LOG_FILTER)
 
     def export(self, spans: Any) -> SpanExportResult:
-        _export_state.active = True
         try:
             return super().export(spans)
         except Exception as e:
             logger.debug("Telemetry export failed: %s", e)
             return SpanExportResult.FAILURE
-        finally:
-            _export_state.active = False
 
-    def shutdown(self) -> None:
-        # flush_and_shutdown stops the exporter before the processor does, and
-        # the base class logs a warning for the repeat call.
-        _export_state.active = True
-        try:
-            super().shutdown()  # type: ignore[no-untyped-call]  # unannotated upstream
-        finally:
-            _export_state.active = False
+    def _failed(self, count: int, reason: str) -> None:
+        logger.debug("Telemetry export of %d spans failed: %s", count, reason)
 
 
 FINAL_FLUSH_SECONDS: Final[int] = 10
@@ -572,8 +539,49 @@ class Telemetry:
 
         self._safe_telemetry_procedure(_operation)
 
-    def feature_usage_span(self, feature: str) -> None:
-        """Records that a feature was used. One span = one count."""
+    # What a caller may add to a feature span, per feature. Anything else is
+    # dropped: the span counts a use, and a key nobody agreed on is how run
+    # content — a prompt, an output, a path — or an identifier reaches stats
+    # that promise to hold neither. The dimensions every span already carries
+    # are never on a list: a caller that could overwrite `feature` could file
+    # its use under somebody else's name.
+    #
+    # A key ending in ":" covers every feature under it whose last segment is a
+    # word from a closed list the CLI owns (a gate, a stop reason); an exact key
+    # wins over it.
+    FEATURE_ATTRIBUTES: ClassVar[dict[str, frozenset[str]]] = {
+        # `target`: which run was graded, from a closed list (`EvalTarget` in
+        # the CLI). `eval_id`: a uuid4 drawn per evaluation, never derived from
+        # a run, a project or an account, that joins a start to its verdict or
+        # stop.
+        "cli_usage:eval": frozenset({"authenticated", "target", "eval_id"}),
+        "cli_usage:eval_finished:": frozenset({"eval_id"}),
+        "cli_usage:eval_stopped:": frozenset({"eval_id"}),
+        # The models compared: a model in crewAI's own catalog by name (anyone
+        # can read it off a price list), any other — a fine-tune, a deployment
+        # name, a self-hosted model — as `<provider>/other`; the CLI decides
+        # (`telemetry_model_name`). Never a run, an output or an organization.
+        "cli_usage:eval_models": frozenset({"authenticated", "models", "models_count"}),
+        # The class of the error `crewai run` failed to load a project with: by
+        # name when Python, crewAI or a library crewAI loads projects with
+        # defines it, any other as `other`; the CLI decides (`_error_class`).
+        # Never the message.
+        "cli_usage:run_stopped:load_failed": frozenset({"error_class"}),
+    }
+
+    def feature_usage_span(
+        self, feature: str, attributes: dict[str, str] | None = None
+    ) -> None:
+        """Records that a feature was used. One span = one count.
+
+        Args:
+            feature: Feature identifier, e.g. ``"cli_usage:eval"``.
+            attributes: What a caller knows about THIS use that the common
+                attributes cannot know. Only the keys ``FEATURE_ATTRIBUTES`` lists
+                for this feature are kept; anything else is dropped, including
+                the dimensions every span already carries (the project id, the
+                runtime and the version).
+        """
         from crewai_core.version import get_crewai_version
 
         def _operation() -> None:
@@ -581,6 +589,15 @@ class Telemetry:
             span = tracer.start_span("Feature Usage")
             self._add_attribute(span, "crewai_version", get_crewai_version())
             self._add_attribute(span, "feature", feature)
+            allowed = self.FEATURE_ATTRIBUTES.get(
+                feature,
+                self.FEATURE_ATTRIBUTES.get(
+                    feature.rpartition(":")[0] + ":", frozenset()
+                ),
+            )
+            for key, value in (attributes or {}).items():
+                if key in allowed:
+                    self._add_attribute(span, key, str(value))
             close_span(span)
 
         self._safe_telemetry_procedure(_operation)

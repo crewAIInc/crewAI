@@ -1,16 +1,36 @@
 from __future__ import annotations
 
+import contextlib
 from importlib.metadata import version as get_version
 import os
+from pathlib import Path
 import subprocess
+import sys
+import time
 from typing import TYPE_CHECKING, Any
 
 import click
+from crewai_core.constants import (
+    DEFAULT_HISTORY_LIMIT,
+    MAX_HISTORY_LIMIT,
+    PICKLE_UNSUPPORTED_MESSAGE,
+)
+
+# Imported first so AMP requests pin the machine's proxy and CA settings before
+# any command loads a project's .env (see crewai_core.plus_api).
+from crewai_core.plus_api import restore_machine_transport
 from crewai_core.token_manager import TokenManager
 
+from crewai_cli.api_keys import PASTED_KEYS_ENV
 from crewai_cli.config import Settings
+from crewai_cli.flow_state_cli import (
+    MAX_HISTORY_OFFSET,
+    show_flow_states,
+)
+from crewai_cli.input_prompt import is_interactive
 from crewai_cli.user_data import (
     _load_user_data,
+    has_user_declined_tracing,
     is_tracing_enabled,
     update_user_data,
 )
@@ -52,6 +72,18 @@ def eval_crew(*args: Any, **kwargs: Any) -> Any:
     from crewai_cli.experimental.eval_crew import eval_crew as _eval_crew
 
     return _eval_crew(*args, **kwargs)
+
+
+def eval_models(*args: Any, **kwargs: Any) -> Any:
+    from crewai_cli.experimental.eval_crew import eval_models as _eval_models
+
+    return _eval_models(*args, **kwargs)
+
+
+def eval_export(*args: Any, **kwargs: Any) -> Any:
+    from crewai_cli.experimental.eval_crew import export_evaluation as _export
+
+    return _export(*args, **kwargs)
 
 
 if TYPE_CHECKING:
@@ -106,10 +138,21 @@ def _get_cli_version() -> str:
         return "unknown"
 
 
+def _reject_pickle_file(
+    ctx: click.Context, param: click.Parameter, value: str | None
+) -> str | None:
+    if value is not None and value.endswith(".pkl"):
+        raise click.BadParameter(PICKLE_UNSUPPORTED_MESSAGE.format(file_name=value))
+    return value
+
+
 @click.group()
 @click.version_option(_get_cli_version())
 def crewai() -> None:
     """Top-level command group for crewai."""
+    # Only a paste at this process's own prompt counts: a marker inherited from
+    # whatever launched `crewai` could keep a shell key for a redirected project.
+    os.environ.pop(PASTED_KEYS_ENV, None)
 
 
 @crewai.command(
@@ -148,10 +191,10 @@ def uv(uv_args: tuple[str, ...]) -> None:
     "type",
     required=False,
     default=None,
-    type=click.Choice(["crew", "flow", "tool", "skill", "template"]),
+    type=click.Choice(["crew", "flow", "agent", "tool", "skill", "template"]),
 )
 @click.argument("name", required=False, default=None)
-@click.option("--provider", type=str, help="The provider to use for the crew")
+@click.option("--provider", type=str, help="The provider to use for the crew or flow")
 @click.option(
     "--skip-provider",
     "skip_provider",
@@ -169,6 +212,14 @@ def uv(uv_args: tuple[str, ...]) -> None:
     "--classic",
     is_flag=True,
     help="Use classic Python/YAML project structure instead of JSON",
+)
+@click.option(
+    "--format",
+    "agent_format",
+    type=click.Choice(["python", "json", "yaml"]),
+    default=None,
+    show_default="json",
+    help="Agent projects only: definition format.",
 )
 @click.option(
     "--declarative",
@@ -200,8 +251,12 @@ def create(
     declarative: bool = False,
     in_project: bool = True,
     output_dir: str | None = None,
+    agent_format: str | None = None,
 ) -> None:
-    """Create a new crew, flow, tool, skill, or template."""
+    """Create a new crew, flow, agent, tool, skill, or template.
+
+    Standalone agents use JSON by default.
+    """
     if deprecated_skip_provider:
         warn_deprecated(kind="flag", old="--skip_provider", new="--skip-provider")
         skip_provider = True
@@ -211,7 +266,7 @@ def create(
             raise click.UsageError(
                 "TYPE is required when CREWAI_DMN is set. "
                 "Use `crewai create <type> <name>` where type is one of: "
-                "crew, flow, tool, skill, template."
+                "crew, flow, agent, tool, skill, template."
             )
         from crewai_cli.tui_picker import pick
 
@@ -221,6 +276,7 @@ def create(
                 "flow",
                 "A deterministic workflow with full control over agents and crews",
             ),
+            ("agent", "A standalone agent with tools"),
             ("tool", "A custom tool for the CrewAI Tool Repository"),
             ("skill", "An agent skill with instructions and optional assets"),
             ("template", "A remote project template from the CrewAI gallery"),
@@ -239,10 +295,13 @@ def create(
         )
     if dmn_mode and type == "crew":
         skip_provider = True
+    if agent_format is not None and type != "agent":
+        raise click.UsageError("--format can only be used with agent projects.")
     if not in_project and type != "skill":
         raise click.UsageError("--no-project can only be used with skill projects.")
     if output_dir is not None and type != "template":
         raise click.UsageError("--output-dir can only be used with template projects.")
+    project: Path | None = None
     if type == "tool":
         if declarative or classic or provider is not None or skip_provider:
             raise click.UsageError(
@@ -272,20 +331,55 @@ def create(
         if classic:
             from crewai_cli.create_crew import create_crew
 
-            create_crew(name, provider, skip_provider)
+            project = create_crew(name, provider, skip_provider)
         else:
             from crewai_cli.create_json_crew import create_json_crew
 
-            create_json_crew(name, provider, skip_provider)
+            project = create_json_crew(name, provider, skip_provider)
+    elif type == "agent":
+        if declarative or classic or provider is not None or skip_provider:
+            raise click.UsageError(
+                "Crew and flow options cannot be used with agent projects."
+            )
+        from crewai_cli.create_agent import create_agent
+
+        create_agent(name, format=agent_format or "json")
     elif type == "flow":
         from crewai_cli.create_flow import create_flow
 
-        create_flow(name, declarative=declarative)
+        project = create_flow(
+            name,
+            declarative=declarative,
+            provider=provider,
+            skip_provider=skip_provider,
+        )
     else:
         click.secho(
-            "Error: Invalid type. Must be 'crew', 'flow', 'tool', 'skill', or 'template'.",
+            "Error: Invalid type. Must be 'crew', 'flow', 'agent', 'tool', 'skill', or 'template'.",
             fg="red",
         )
+
+    if project is not None and is_interactive() and sys.stdout.isatty():
+        if click.confirm("  Run it now?", default=True):
+            # A new process started in the project, not run_crew() here: `crewai run`
+            # reads the project from the cwd, and telemetry caches the project id
+            # once per process. It gets the proxy and CA settings crewAI started
+            # with, as in a new shell: a classic crew's provider fetch replaces
+            # SSL_CERT_FILE.
+            env = dict(os.environ)
+            restore_machine_transport(env)
+            run = subprocess.Popen(  # noqa: S603 - fixed argv, no shell
+                [sys.executable, "-m", "crewai_cli.cli", "run"], cwd=project, env=env
+            )
+            # Ctrl-C reaches the run too. Wait for it as a shell would, so it can
+            # stop and flush its telemetry; subprocess.run would kill it after 0.25s.
+            returncode: int | None = None
+            while returncode is None:
+                with contextlib.suppress(KeyboardInterrupt):
+                    returncode = run.wait()
+            # wait() reports a run killed by signal N as -N; a shell reports 128 + N.
+            raise SystemExit(128 - returncode if returncode < 0 else returncode)
+        click.echo(f"  Run it later: cd {project} && crewai run")
 
 
 @crewai.command()
@@ -329,7 +423,7 @@ def version(tools: bool) -> None:
     "-f",
     "--filename",
     type=str,
-    default="trained_agents_data.pkl",
+    default="trained_agents_data.json",
     help="Path to a custom file for training",
 )
 def train(
@@ -372,10 +466,11 @@ def train(
     "trained_agents_file",
     type=str,
     default=None,
+    callback=_reject_pickle_file,
     help=(
-        "Path to a trained-agents pickle (produced by `crewai train -f`). "
+        "Path to trained-agents JSON data (produced by `crewai train -f`). "
         "When set, agents load suggestions from this file instead of the "
-        "default trained_agents_data.pkl. Equivalent to setting "
+        "default trained_agents_data.json. Equivalent to setting "
         "CREWAI_TRAINED_AGENTS_FILE."
     ),
 )
@@ -388,7 +483,7 @@ def replay(
 
     Args:
         task_id: The ID of the task to replay from.
-        trained_agents_file: Optional trained-agents pickle path.
+        trained_agents_file: Optional trained-agents JSON path.
     """
     # Backfills a project_id for projects that have [tool.crewai] but no id yet.
     # Safe in every command the user explicitly invoked: get_or_create_project_id
@@ -421,7 +516,11 @@ def log_tasks_outputs() -> None:
 
         for index, task in enumerate(tasks, 1):
             click.echo(f"Task {index}: {task['task_id']}")
-            click.echo(f"Description: {task['expected_output']}")
+            click.echo(f"Expected output: {task['expected_output']}")
+            output = task["output"]
+            if isinstance(output, dict):
+                output = output.get("raw", output)
+            click.echo(f"Output: {output}")
             click.echo("------")
 
     except Exception as e:
@@ -587,7 +686,7 @@ def memory(
     "-m",
     "--model",
     type=str,
-    default="gpt-5.4-mini",
+    default="gpt-6-luna",
     help="LLM Model to run the tests on the Crew. For now only accepting only OpenAI models.",
 )
 @click.option(
@@ -596,10 +695,11 @@ def memory(
     "trained_agents_file",
     type=str,
     default=None,
+    callback=_reject_pickle_file,
     help=(
-        "Crew-only: path to a trained-agents pickle (produced by `crewai train -f`). "
+        "Crew-only: path to trained-agents JSON data (produced by `crewai train -f`). "
         "When set, agents load suggestions from this file instead of the "
-        "default trained_agents_data.pkl. Equivalent to setting "
+        "default trained_agents_data.json. Equivalent to setting "
         "CREWAI_TRAINED_AGENTS_FILE."
     ),
 )
@@ -633,7 +733,14 @@ def install(context: click.Context) -> None:
     """Install the Crew."""
     from crewai_cli.install_crew import install_crew
 
-    install_crew(context.args)
+    try:
+        install_crew(context.args, raise_on_error=True)
+    except subprocess.CalledProcessError as e:
+        # Reporting the failure is not enough: CI and scripts key off the exit
+        # status, and `uv sync` already printed the underlying error.
+        raise SystemExit(e.returncode) from e
+    except Exception as e:
+        raise SystemExit(1) from e
 
 
 @crewai.command()
@@ -643,10 +750,11 @@ def install(context: click.Context) -> None:
     "trained_agents_file",
     type=str,
     default=None,
+    callback=_reject_pickle_file,
     help=(
-        "Path to a trained-agents pickle (produced by `crewai train -f`). "
+        "Path to trained-agents JSON data (produced by `crewai train -f`). "
         "When set, agents load suggestions from this file instead of the "
-        "default trained_agents_data.pkl. Equivalent to setting "
+        "default trained_agents_data.json. Equivalent to setting "
         "CREWAI_TRAINED_AGENTS_FILE."
     ),
 )
@@ -660,16 +768,22 @@ def install(context: click.Context) -> None:
     "--inputs",
     type=str,
     default=None,
-    help='Flow-only: JSON object passed to the declarative flow, e.g. \'{"topic":"AI"}\'.',
+    help=(
+        "JSON inputs for a flow, JSON crew, or standalone agent. "
+        'Agents require "messages" as a string or role/content message list.'
+    ),
 )
 def run(
     trained_agents_file: str | None,
     definition: str | None,
     inputs: str | None,
 ) -> None:
-    """Run the Crew or Flow."""
-    # --inputs no longer requires --definition: with no override it resolves the
-    # configured [tool.crewai] flow, same as a bare `crewai run`.
+    """Run a Crew, Flow, or standalone Agent.
+
+    Standalone agents open conversational chat in a terminal; use --inputs for
+    one independent kickoff.
+    """
+    # Without --definition, dispatch to the configured [tool.crewai] project.
     if trained_agents_file is not None and definition is not None:
         raise click.UsageError("--filename can only be used when running crews")
 
@@ -680,7 +794,7 @@ def run(
     )
 
 
-@crewai.command(name="eval")
+@crewai.group(name="eval", invoke_without_command=True)
 @click.option(
     "--run",
     "run_id",
@@ -692,14 +806,132 @@ def run(
         "crewAI recorded for the run."
     ),
 )
-def eval_command(run_id: str | None) -> None:
-    """Evaluate the last traced run through CrewAI AMP."""
-    eval_crew(run_id=run_id)
+@click.option(
+    "--models",
+    "models",
+    type=str,
+    default=None,
+    metavar="LIST",
+    help=(
+        "Compare models on this project's deployment instead: ONE comma-separated "
+        'list of provider/model, e.g. "openai/gpt-4o-mini,anthropic/claude-haiku-4-5". '
+        "The deployment runs once as deployed and once per model; needs `crewai login`. "
+        "Run by a script or coding agent (no terminal), it prints a markdown brief "
+        "after the comparison when AMP provides one — the model for each part and "
+        "the changes to make — else its link, else nothing more."
+    ),
+)
+@click.option(
+    "--deployment",
+    "deployment_id",
+    type=str,
+    default=None,
+    metavar="UUID",
+    help=(
+        "With --models: the deployment to run, when AMP cannot tell it from the "
+        "project id."
+    ),
+)
+@click.option(
+    "--no-open",
+    is_flag=True,
+    help="Print the report link without opening a browser (SSH, CI, headless).",
+)
+@click.pass_context
+def eval_command(
+    ctx: click.Context,
+    run_id: str | None,
+    models: str | None,
+    deployment_id: str | None,
+    no_open: bool,
+) -> None:
+    """Evaluate this crew through CrewAI AMP, or compare models on the project's
+    deployment (--models).
+
+    It grades the project's last traced run. When there is none, it asks you to
+    run your crew or flow with `crewai run` first, and turns tracing on for the
+    project so that run is traced. When the project changed since its last traced run,
+    it runs the crew again and grades that run: the run is traced and its trace
+    sent to CrewAI AMP, which grades it. The first time tracing is turned on for
+    the project, a person at a terminal who is not logged in is asked first;
+    logged in, or with no terminal (a coding agent, a script), nothing is asked
+    and the command says it turned tracing on. A project that turned tracing off is asked at a terminal, and
+    told how to turn it on without one.
+
+    After the verdict it prints the report and trace links, and where to go
+    next: when the goal gate passed, `crewai deploy` for continuous monitoring
+    and `eval.jsonc` for the criteria; when it failed, fix and evaluate again.
+
+    Run by a script or coding agent (no terminal), it prints a markdown brief
+    after the verdict — what failed and the change to make — so an agent can act
+    on it directly. That is when AMP provides the brief: otherwise its link, when
+    AMP sends only that, else nothing more.
+
+    A run's evaluation exits 0 only when the goal gate PASSED, and 1 otherwise — a
+    failed gate, no verdict, or an evaluation that could not run — so a CI job can
+    gate on it. A comparison exits 0 when it finished, 1 when it failed or could
+    not start.
+
+    `crewai eval export ID` downloads an evaluation's full data as files, for a
+    coding agent to dig into.
+    """
+    if ctx.invoked_subcommand is not None:
+        # The subcommand does the work; an option meant for this body would
+        # otherwise be dropped without a word.
+        if (
+            run_id is not None
+            or models is not None
+            or deployment_id is not None
+            or no_open
+        ):
+            raise click.UsageError(
+                f"`crewai eval {ctx.invoked_subcommand}` takes no --run, --models, "
+                "--deployment or --no-open; give those to `crewai eval` alone."
+            )
+        return
+    if models is not None:
+        if run_id is not None:
+            raise click.UsageError(
+                "--run grades a run that already happened; --models runs the "
+                "deployment again. Give one of them."
+            )
+        eval_models(models, deployment_id=deployment_id, open_report=not no_open)
+        return
+    if deployment_id is not None:
+        raise click.UsageError(
+            "--deployment names the deployment --models runs; add --models LIST."
+        )
+    eval_crew(run_id=run_id, open_report=not no_open)
+
+
+@eval_command.command(name="export")
+@click.argument("evaluation_id", metavar="ID")
+def eval_export_command(evaluation_id: str) -> None:
+    """Download evaluation ID's full data into ./crewai-eval-ID/.
+
+    The report, every setup's outputs, every check with the judge's words, and
+    the traces, as files for a coding agent to dig into: start with report.md.
+    The folder gets a .gitignore of `*`, so the data is never committed by
+    accident; exporting again overwrites the files.
+
+    ID is the evaluation's UUID. It is read with your `crewai login` when there
+    is one; a run's evaluation can be exported without one. Exits 0 when the
+    files were written, 1 otherwise.
+    """
+    eval_export(evaluation_id)
 
 
 @crewai.command()
 def update() -> None:
-    """Update the pyproject.toml of the Crew project to use uv."""
+    """Convert a Poetry project to uv.
+
+    Rewrites pyproject.toml for uv and keeps the original as pyproject-old.toml.
+    It does not upgrade CrewAI. To upgrade:
+
+    \b
+      CLI:     uv tool upgrade crewai
+      Project: crewai install --upgrade-package crewai --upgrade-package crewai-tools
+    """
     from crewai_cli.update_crew import update_crew
 
     update_crew()
@@ -723,6 +955,9 @@ def login() -> None:
 )
 def logout(reset: bool) -> None:
     """Logout from CrewAI AMP."""
+    from crewai_core.auth.placeholder import forget_placeholder
+
+    forget_placeholder()
     settings = Settings()
     if reset:
         settings.reset()
@@ -745,15 +980,26 @@ def deploy() -> None:
     is_flag=True,
     help="Skip the pre-deploy validation checks.",
 )
-def deploy_create(yes: bool, skip_validate: bool) -> None:
+@click.option(
+    "--zip",
+    "force_zip",
+    is_flag=True,
+    help="Upload the project as a ZIP even when it has a git origin remote.",
+)
+def deploy_create(yes: bool, skip_validate: bool, force_zip: bool) -> None:
     """Create a Crew deployment."""
     # Backfills a project_id for projects that have [tool.crewai] but no id yet.
     # Safe in every command the user explicitly invoked: get_or_create_project_id
     # is a no-op without a pyproject.toml and refuses to create [tool.crewai], so it
     # never rewrites an unrelated directory. Never called from the SDK during kickoff.
     get_or_create_project_id()
-    deploy_cmd = DeployCommand()
-    deploy_cmd.create_crew(yes, skip_validate=skip_validate)
+    from crewai_cli.command import retry_once_on_placeholder_rejection
+
+    retry_once_on_placeholder_rejection(
+        lambda: DeployCommand().create_crew(
+            yes, skip_validate=skip_validate, force_zip=force_zip
+        )
+    )
 
 
 @deploy.command(name="list")
@@ -770,15 +1016,29 @@ def deploy_list() -> None:
     is_flag=True,
     help="Skip the pre-deploy validation checks.",
 )
-def deploy_push(uuid: str | None, skip_validate: bool) -> None:
+@click.option(
+    "--force",
+    is_flag=True,
+    help=(
+        "Redeploy even while a models comparison is running on the deployment. "
+        "It stops the comparison and its runs under way are lost; without it, "
+        "AMP holds the push back."
+    ),
+)
+def deploy_push(uuid: str | None, skip_validate: bool, force: bool) -> None:
     """Deploy the Crew."""
     # Backfills a project_id for projects that have [tool.crewai] but no id yet.
     # Safe in every command the user explicitly invoked: get_or_create_project_id
     # is a no-op without a pyproject.toml and refuses to create [tool.crewai], so it
     # never rewrites an unrelated directory. Never called from the SDK during kickoff.
     get_or_create_project_id()
-    deploy_cmd = DeployCommand()
-    deploy_cmd.deploy(uuid=uuid, skip_validate=skip_validate)
+    from crewai_cli.command import retry_once_on_placeholder_rejection
+
+    retry_once_on_placeholder_rejection(
+        lambda: DeployCommand().deploy(
+            uuid=uuid, skip_validate=skip_validate, force=force
+        )
+    )
 
 
 @deploy.command(name="validate")
@@ -820,7 +1080,33 @@ def deploy_remove(uuid: str | None) -> None:
 
 @crewai.group()
 def tool() -> None:
-    """Tool Repository related commands."""
+    """Add tools to an agent project and manage Tool Repository tools."""
+
+
+@tool.command(name="add")
+@click.argument("tools", nargs=-1)
+def tool_add(tools: tuple[str, ...]) -> None:
+    """Add tools to the standalone agent project in the current directory.
+
+    Pass references such as SerperDevTool, platform:gmail, or custom:my_tool,
+    or omit them to pick from the same list as `crewai create`. CrewAI
+    Platform applications are validated on AMP before they are added.
+    """
+    from crewai_cli.agent_tools import add_tools
+
+    add_tools(Path.cwd(), list(tools))
+
+
+@tool.command(name="setup")
+def tool_setup() -> None:
+    """Connect the agent definition's CrewAI Platform applications.
+
+    Reads the platform tools listed in the agent definition, validates them on
+    AMP, and saves the Enterprise Action Auth Token to .env.
+    """
+    from crewai_cli.agent_tools import setup_tools
+
+    setup_tools(Path.cwd())
 
 
 @tool.command(name="create")
@@ -923,6 +1209,16 @@ def skill_list() -> None:
     skill_cmd.list_cached()
 
 
+@skill.command(name="search")
+@click.argument("query", required=False)
+def skill_search(query: str | None) -> None:
+    """List the organization's skills on AMP, optionally matching QUERY."""
+    from crewai_cli.skills.main import SkillCommand
+
+    skill_cmd = SkillCommand()
+    skill_cmd.search(query)
+
+
 @crewai.group()
 def template() -> None:
     """Browse and install project templates."""
@@ -990,6 +1286,97 @@ def flow_add_crew(crew_name: str) -> None:
 
     click.echo(f"Adding crew {crew_name} to the flow")
     add_crew_to_flow(crew_name)
+
+
+@flow.command(name="state")
+@click.argument("flow_uuid")
+@click.argument("record_id", type=click.IntRange(min=1))
+@click.option(
+    "--db",
+    "db_path",
+    type=click.Path(dir_okay=False),
+    default=None,
+    help="SQLite flow_states database. Defaults to the store "
+    "SQLiteFlowPersistence() uses for this folder.",
+)
+@click.option("--json", "as_json", is_flag=True, help="Print the record as JSON.")
+def flow_state(
+    flow_uuid: str, record_id: int, db_path: str | None, as_json: bool
+) -> None:
+    """Show one persisted Flow state from a SQLite flow_states database.
+
+    Read-only. These are per-method Flow states, not checkpoints; use
+    `crewai checkpoint` for those.
+    """
+    from crewai_cli.flow_state_cli import inspect_flow_state
+
+    inspect_flow_state(db_path, flow_uuid, record_id, as_json=as_json)
+
+
+@flow.command(name="states")
+@click.argument("flow_uuid")
+@click.option(
+    "--db",
+    "db_path",
+    type=click.Path(dir_okay=False),
+    default=None,
+    help="SQLite flow_states database. Defaults to the store "
+    "SQLiteFlowPersistence() uses for this folder.",
+)
+@click.option(
+    "--limit",
+    type=click.IntRange(min=1, max=MAX_HISTORY_LIMIT),
+    default=DEFAULT_HISTORY_LIMIT,
+    show_default=True,
+    help="Most states to list.",
+)
+@click.option(
+    "--offset",
+    type=click.IntRange(min=0, max=MAX_HISTORY_OFFSET),
+    default=0,
+    show_default=True,
+    help="States to skip, oldest first.",
+)
+@click.option("--json", "as_json", is_flag=True, help="Print the list as JSON.")
+def flow_states(
+    flow_uuid: str, db_path: str | None, limit: int, offset: int, as_json: bool
+) -> None:
+    """List the persisted Flow states of one flow, oldest first.
+
+    Read-only. Shows each state's record id, method and time; pass a record
+    id to `crewai flow state` to see that state. These are per-method Flow
+    states, not checkpoints; use `crewai checkpoint` for those.
+    """
+    show_flow_states(db_path, flow_uuid, limit=limit, offset=offset, as_json=as_json)
+
+
+@flow.command(name="diff")
+@click.argument("flow_uuid")
+@click.argument("before_id", type=click.IntRange(min=1))
+@click.argument("after_id", type=click.IntRange(min=1))
+@click.option(
+    "--db",
+    "db_path",
+    type=click.Path(dir_okay=False),
+    default=None,
+    help="SQLite flow_states database. Defaults to the store "
+    "SQLiteFlowPersistence() uses for this folder.",
+)
+@click.option("--json", "as_json", is_flag=True, help="Print the diff as JSON.")
+def flow_diff(
+    flow_uuid: str,
+    before_id: int,
+    after_id: int,
+    db_path: str | None,
+    as_json: bool,
+) -> None:
+    """Compare two persisted Flow states of one flow by their record ids.
+
+    Read-only. `crewai flow states` lists the record ids of a flow.
+    """
+    from crewai_cli.flow_state_cli import diff_flow_states
+
+    diff_flow_states(db_path, flow_uuid, before_id, after_id, as_json=as_json)
 
 
 @crewai.group()
@@ -1204,7 +1591,14 @@ def traces_enable() -> None:
 
     console = Console()
 
-    update_user_data({"trace_consent": True, "first_execution_done": True})
+    update_user_data(
+        {
+            "trace_consent": True,
+            "first_execution_done": True,
+            "trace_consent_asked": True,
+            "trace_consent_asked_at": time.time(),
+        }
+    )
 
     panel = Panel(
         "✅ Trace collection enabled.\n\n"
@@ -1225,7 +1619,14 @@ def traces_disable() -> None:
 
     console = Console()
 
-    update_user_data({"trace_consent": False, "first_execution_done": True})
+    update_user_data(
+        {
+            "trace_consent": False,
+            "first_execution_done": True,
+            "trace_consent_asked": True,
+            "trace_consent_asked_at": time.time(),
+        }
+    )
 
     panel = Panel(
         "❌ Trace collection disabled.\n\n"
@@ -1255,13 +1656,13 @@ def traces_status() -> None:
     table.add_column("Setting", style="cyan")
     table.add_column("Value", style="white")
 
-    env_enabled = os.getenv("CREWAI_TRACING_ENABLED", "false")
+    env_enabled = os.getenv("CREWAI_TRACING_ENABLED") or "not set"
     table.add_row("CREWAI_TRACING_ENABLED", env_enabled)
 
     trace_consent = user_data.get("trace_consent")
     if trace_consent is True:
         consent_status = "✅ Enabled (user consented)"
-    elif trace_consent is False:
+    elif has_user_declined_tracing():
         consent_status = "❌ Disabled (user declined)"
     else:
         consent_status = "⚪ Not set (first-time user)"
@@ -1356,7 +1757,10 @@ def checkpoint_diff(ctx: click.Context, id1: str, id2: str) -> None:
 
 @checkpoint.command("prune")
 @click.option(
-    "--keep", type=int, default=None, help="Keep the N most recent checkpoints."
+    "--keep",
+    type=click.IntRange(min=0),
+    default=None,
+    help="Keep the N most recent checkpoints.",
 )
 @click.option(
     "--older-than",

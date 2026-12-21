@@ -11,6 +11,8 @@ from collections.abc import Generator
 from contextlib import contextmanager
 import contextvars
 from datetime import datetime
+from functools import wraps
+import inspect
 import json
 import logging
 import re
@@ -24,6 +26,7 @@ from pydantic import (
     Field,
     PrivateAttr,
     field_serializer,
+    field_validator,
     model_validator,
 )
 from typing_extensions import TypedDict
@@ -42,6 +45,7 @@ from crewai.events.types.tool_usage_events import (
     ToolUsageFinishedEvent,
     ToolUsageStartedEvent,
 )
+from crewai.llms.retry import arun_with_rate_limit_retry, run_with_rate_limit_retry
 from crewai.types.streaming import StreamSession
 from crewai.types.usage_metrics import UsageMetrics
 from crewai.utilities.pydantic_schema_utils import serialize_model_class
@@ -81,9 +85,69 @@ class LLMCallBlockedError(ValueError):
     """
 
 
+# Projects created by older versions of `crewai create flow` may still have it in
+# .env; it passes a presence check and only fails later at the provider as an
+# authentication error.
+_API_KEY_PLACEHOLDER: Final[str] = "YOUR_API_KEY"
+
+
+def _without_placeholder(api_key: str | None) -> str | None:
+    return None if api_key == _API_KEY_PLACEHOLDER else api_key
+
+
+class MissingAPIKeyError(ValueError):
+    """An LLM provider needs an API key and none is configured.
+
+    Raised when the key is unset or still holds the ``YOUR_API_KEY`` placeholder,
+    which projects created by older versions of ``crewai create flow`` may contain
+    in ``.env``. A ``ValueError`` so existing ``except ValueError`` handlers keep
+    catching it.
+
+    Attributes:
+        env_var: The environment variable the provider reads the key from.
+        model: The model that needs the key.
+    """
+
+    def __init__(self, env_var: str, model: str, alternative: str = "") -> None:
+        """Build the message that tells the user which variable to set.
+
+        Args:
+            env_var: The environment variable the provider reads the key from.
+            model: The model that needs the key.
+            alternative: A sentence naming a keyless way to authenticate, for
+                providers that offer one.
+        """
+        self.env_var = env_var
+        self.model = model
+        message = (
+            f"{env_var} is required for model '{model}' but is not set or is "
+            f"still the placeholder '{_API_KEY_PLACEHOLDER}'. Add "
+            f"{env_var}=<your-api-key> to the .env file in your project root, "
+            f"then run `crewai run` again."
+        )
+        super().__init__(f"{message} {alternative}" if alternative else message)
+
+
+class EmptyLLMResponseError(ValueError):
+    """The provider returned no content and no tool calls for a model call.
+
+    A ``ValueError`` so existing ``except ValueError`` handlers keep catching it.
+    The agent loop retries an empty answer once before raising this.
+
+    Attributes:
+        model: The model that returned the empty response.
+    """
+
+    def __init__(self, model: str) -> None:
+        self.model = model
+        super().__init__(f"The provider returned no content for model '{model}'.")
+
+
 DEFAULT_CONTEXT_WINDOW_SIZE: Final[int] = 4096
 DEFAULT_SUPPORTS_STOP_WORDS: Final[bool] = True
+TOOL_RESULT_CONTEXT_WINDOW_THRESHOLD: Final[float] = 0.25
 _JSON_EXTRACTION_PATTERN: Final[re.Pattern[str]] = re.compile(r"\{.*}", re.DOTALL)
+logger = logging.getLogger(__name__)
 
 _current_call_id: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "_current_call_id", default=None
@@ -173,9 +237,53 @@ class BaseLLM(BaseModel, ABC):
         temperature: Optional temperature setting for response generation.
         stop: A list of stop sequences that the LLM should use to stop generation.
         additional_params: Additional provider-specific parameters.
+        context_window_size: The model's full context window in tokens. When
+            set, it is used instead of CrewAI's model catalog, which matters
+            for models the catalog does not list.
     """
 
     model_config = ConfigDict(arbitrary_types_allowed=True, populate_by_name=True)
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        """Wrap concrete client call methods with the shared retry policy."""
+        super().__init_subclass__(**kwargs)
+        cls._wrap_call_method("call")
+        cls._wrap_call_method("acall")
+
+    @classmethod
+    def _wrap_call_method(cls, method_name: str) -> None:
+        """Install one retry wrapper around a subclass-defined public call method."""
+        method = cls.__dict__.get(method_name)
+        if method is None or getattr(method, "_crewai_rate_limit_wrapped", False):
+            return
+
+        if method_name == "call":
+
+            @wraps(method)
+            def wrapped_call(instance: BaseLLM, *args: Any, **kwargs: Any) -> Any:
+                return run_with_rate_limit_retry(
+                    lambda: method(instance, *args, **kwargs)
+                )
+
+            wrapped_call._crewai_rate_limit_wrapped = True  # type: ignore[attr-defined]
+            setattr(cls, method_name, wrapped_call)
+            return
+
+        if method_name == "acall":
+
+            @wraps(method)
+            async def wrapped_acall(
+                instance: BaseLLM, *args: Any, **kwargs: Any
+            ) -> Any:
+                return await arun_with_rate_limit_retry(
+                    lambda: method(instance, *args, **kwargs)
+                )
+
+            wrapped_acall._crewai_rate_limit_wrapped = True  # type: ignore[attr-defined]
+            setattr(cls, method_name, wrapped_acall)
+            return
+
+        raise ValueError(f"Unsupported LLM call method: {method_name}")
 
     llm_type: str = "base"
     model: str
@@ -197,6 +305,20 @@ class BaseLLM(BaseModel, ABC):
         validation_alias=AliasChoices("stop", "stop_sequences"),
     )
     additional_params: dict[str, Any] = Field(default_factory=dict)
+    context_window_size: int | None = Field(default=None, strict=True)
+
+    @field_validator("context_window_size")
+    @classmethod
+    def _validate_context_window_size(cls, value: int | None) -> int | None:
+        # ``LLM`` stored 0 for "not set" through 1.15.32, and checkpoints written
+        # by those versions carry it. Remove in 2.0.
+        if value == 0:
+            return None
+        if value is not None and value < 0:
+            raise ValueError(
+                f"context_window_size must be a positive number of tokens, got {value}"
+            )
+        return value
 
     @field_serializer("response_format", when_used="json", check_fields=False)
     def _serialize_response_format(self, value: Any) -> Any:
@@ -317,8 +439,104 @@ class BaseLLM(BaseModel, ABC):
             config["base_url"] = self.base_url
         if self.stop:
             config["stop"] = self.stop
+        if self.context_window_size is not None:
+            config["context_window_size"] = self.context_window_size
 
         return config
+
+    def get_input_tokens_count(
+        self,
+        messages: str | list[LLMMessage],
+        tools: list[dict[str, BaseTool]] | None = None,
+        response_model: type[BaseModel] | None = None,
+    ) -> int:
+        """Estimate the input-token count a request will consume.
+
+        Providers with native token-estimation support should override this
+        method. This fallback estimates one token per four text characters,
+        rounded up, so callers can safely preflight requests when a native
+        count endpoint is unavailable.
+
+        Args:
+            messages: Input messages for the LLM.
+            tools: Optional tool schemas included in the request.
+            response_model: Optional structured-output model included in the
+                request.
+
+        Returns:
+            A conservative estimate of the provider's input-token count.
+        """
+        logger.warning(
+            "Using an approximate input token count for model %r: assuming one "
+            "token per four characters because a native token count is unavailable.",
+            self.model,
+        )
+        from crewai.utilities.message_utils import message_content_text
+
+        if isinstance(messages, str):
+            character_count = len(messages)
+        else:
+            character_count = sum(
+                len(message_content_text(message)) for message in messages
+            )
+        return (character_count + 3) // 4
+
+    def is_tool_result_overflowing_threshold(
+        self, tool_result: str
+    ) -> tuple[bool, int]:
+        """Check whether a tool result exceeds the deferred-output threshold.
+
+        The threshold is 25% of the model's usable context window. The count
+        comes from one call to :meth:`get_input_tokens_count`, which uses the
+        provider's estimator or the four-characters-per-token fallback.
+
+        Args:
+            tool_result: The formatted text returned by a tool.
+
+        Returns:
+            Whether the result alone uses more than 25% of the usable context
+            window, and the input-token count from that same check.
+        """
+        tool_result_tokens = self.get_input_tokens_count(tool_result)
+        threshold = (
+            self.get_context_window_size() * TOOL_RESULT_CONTEXT_WINDOW_THRESHOLD
+        )
+        return tool_result_tokens > threshold, tool_result_tokens
+
+    def is_context_window_overflowing_threshold(
+        self,
+        messages: str | list[LLMMessage],
+        tools: list[dict[str, BaseTool]] | None = None,
+        response_model: type[BaseModel] | None = None,
+    ) -> bool:
+        """Check whether a pending request exceeds the usable context window.
+
+        ``get_context_window_size`` already reserves 15% of the raw model
+        window, so this preflight check triggers compaction once a request
+        reaches more than 85% of the provider's advertised limit.
+
+        Args:
+            messages: The messages that will be sent to the LLM.
+            tools: Optional tool schemas included in the request.
+            response_model: Optional structured-output model included in the
+                request.
+
+        Returns:
+            Whether the pending request exceeds the usable context window.
+        """
+        input_tokens = self.get_input_tokens_count(messages, tools, response_model)
+        return input_tokens > self.get_context_window_size()
+
+    def summarize_messages(
+        self,
+        messages: list[LLMMessage],
+        callbacks: list[Any],
+        verbose: bool = True,
+    ) -> None:
+        """Compact a mutable conversation history to fit this model's context window."""
+        from crewai.llms.context_window import summarize_messages
+
+        summarize_messages(self, messages, callbacks, verbose)
 
     @abstractmethod
     def call(
@@ -507,8 +725,13 @@ class BaseLLM(BaseModel, ABC):
         """Get the context window size for the LLM.
 
         Returns:
-            The number of tokens/characters the model can handle.
+            The number of tokens/characters the model can handle: 85% of
+            ``context_window_size`` when it is set, else a fixed default.
         """
+        if self.context_window_size is not None:
+            from crewai.llms.context_window import CONTEXT_WINDOW_USAGE_RATIO
+
+            return int(self.context_window_size * CONTEXT_WINDOW_USAGE_RATIO)
         return DEFAULT_CONTEXT_WINDOW_SIZE
 
     def supports_multimodal(self) -> bool:
@@ -776,72 +999,146 @@ class BaseLLM(BaseModel, ABC):
             return None
 
         try:
-            started_at = datetime.now()
-
-            crewai_event_bus.emit(
-                self,
-                event=ToolUsageStartedEvent(
-                    tool_name=function_name,
-                    tool_args=function_args,
-                    from_agent=from_agent,
-                    from_task=from_task,
-                ),
+            started_at = self._emit_tool_execution_started(
+                function_name, function_args, from_task, from_agent
             )
-
-            fn = available_functions[function_name]
-            result = fn(**function_args)
-
-            crewai_event_bus.emit(
-                self,
-                event=ToolUsageFinishedEvent(
-                    output=result,
-                    tool_name=function_name,
-                    tool_args=function_args,
-                    started_at=started_at,
-                    finished_at=datetime.now(),
-                    from_task=from_task,
-                    from_agent=from_agent,
-                ),
+            result = available_functions[function_name](**function_args)
+            return self._finish_tool_execution(
+                result, function_name, function_args, started_at, from_task, from_agent
             )
+        except Exception as e:
+            self._fail_tool_execution(
+                e, function_name, function_args, from_task, from_agent
+            )
+            return None
 
-            self._emit_call_completed_event(
-                response=result,
-                call_type=LLMCallType.TOOL_CALL,
+    async def _ahandle_tool_execution(
+        self,
+        function_name: str,
+        function_args: dict[str, Any],
+        available_functions: dict[str, Any],
+        from_task: Task | None = None,
+        from_agent: BaseAgent | None = None,
+    ) -> str | None:
+        """Async variant of ``_handle_tool_execution``.
+
+        Awaits the function's result when it is awaitable, so coroutine
+        functions run to completion instead of returning a coroutine object.
+
+        Returns:
+            Result of function execution or None if function not found
+        """
+        if function_name not in available_functions:
+            logging.warning(
+                f"Function '{function_name}' not found in available functions"
+            )
+            return None
+
+        try:
+            started_at = self._emit_tool_execution_started(
+                function_name, function_args, from_task, from_agent
+            )
+            result = available_functions[function_name](**function_args)
+            if inspect.isawaitable(result):
+                result = await result
+            return self._finish_tool_execution(
+                result, function_name, function_args, started_at, from_task, from_agent
+            )
+        except Exception as e:
+            self._fail_tool_execution(
+                e, function_name, function_args, from_task, from_agent
+            )
+            return None
+
+    def _emit_tool_execution_started(
+        self,
+        function_name: str,
+        function_args: dict[str, Any],
+        from_task: Task | None,
+        from_agent: BaseAgent | None,
+    ) -> datetime:
+        """Emit the tool-started event and return the start time."""
+        started_at = datetime.now()
+        crewai_event_bus.emit(
+            self,
+            event=ToolUsageStartedEvent(
+                tool_name=function_name,
+                tool_args=function_args,
+                from_agent=from_agent,
+                from_task=from_task,
+            ),
+        )
+        return started_at
+
+    def _finish_tool_execution(
+        self,
+        result: Any,
+        function_name: str,
+        function_args: dict[str, Any],
+        started_at: datetime,
+        from_task: Task | None,
+        from_agent: BaseAgent | None,
+    ) -> str | None:
+        """Emit tool-finished and LLM tool-call completion events for a result."""
+        crewai_event_bus.emit(
+            self,
+            event=ToolUsageFinishedEvent(
+                output=result,
+                tool_name=function_name,
+                tool_args=function_args,
+                started_at=started_at,
+                finished_at=datetime.now(),
                 from_task=from_task,
                 from_agent=from_agent,
-            )
+            ),
+        )
 
-            return str(result) if not isinstance(result, str) else result
+        self._emit_call_completed_event(
+            response=result,
+            call_type=LLMCallType.TOOL_CALL,
+            from_task=from_task,
+            from_agent=from_agent,
+        )
 
-        except Exception as e:
-            error_msg = f"Error executing function '{function_name}': {e!s}"
-            logging.error(error_msg)
+        if result is None:
+            return None
+        return result if isinstance(result, str) else str(result)
 
-            if not hasattr(crewai_event_bus, "emit"):
-                raise ValueError(
-                    "crewai_event_bus does not have an emit method"
-                ) from None
+    def _fail_tool_execution(
+        self,
+        error: Exception,
+        function_name: str,
+        function_args: dict[str, Any],
+        from_task: Task | None,
+        from_agent: BaseAgent | None,
+    ) -> None:
+        """Emit tool-error and LLM failure events for a failed tool call."""
+        error_msg = f"Error executing function '{function_name}': {error!s}"
+        logging.error(error_msg)
 
-            crewai_event_bus.emit(
-                self,
-                event=ToolUsageErrorEvent(
-                    tool_name=function_name,
-                    tool_args=function_args,
-                    error=error_msg,
-                    from_task=from_task,
-                    from_agent=from_agent,
-                ),
-            )
+        if not hasattr(crewai_event_bus, "emit"):
+            raise ValueError("crewai_event_bus does not have an emit method") from None
 
-            self._emit_call_failed_event(
+        crewai_event_bus.emit(
+            self,
+            event=ToolUsageErrorEvent(
+                tool_name=function_name,
+                tool_args=function_args,
                 error=error_msg,
                 from_task=from_task,
                 from_agent=from_agent,
-            )
+            ),
+        )
 
-            return None
+        self._emit_call_failed_event(
+            error=error_msg,
+            from_task=from_task,
+            from_agent=from_agent,
+        )
 
-    def _format_messages(self, messages: str | list[LLMMessage]) -> list[LLMMessage]:
+    def _format_messages(
+        self, messages: str | list[LLMMessage], *, file_api: str | None = None
+    ) -> list[LLMMessage]:
         """Convert messages to standard format.
 
         Args:
@@ -860,8 +1157,8 @@ class BaseLLM(BaseModel, ABC):
             return [{"role": "user", "content": messages}]
 
         # Validate then copy each message, dropping the cache-breakpoint
-        # flag in the copy only. The caller (e.g. CrewAgentExecutor,
-        # experimental.AgentExecutor) reuses its messages buffer across
+        # flag in the copy only. The caller (AgentExecutor) reuses its
+        # messages buffer across
         # many LLM calls in the tool-use loop; mutating their dicts
         # in place would erase the markers after the first call and
         # break prompt caching for every subsequent iteration.
@@ -878,9 +1175,11 @@ class BaseLLM(BaseModel, ABC):
             }
             cleaned.append(cast(_LLMMessage, copy))
 
-        return self._process_message_files(cleaned)
+        return self._process_message_files(cleaned, api=file_api)
 
-    def _process_message_files(self, messages: list[LLMMessage]) -> list[LLMMessage]:
+    def _process_message_files(
+        self, messages: list[LLMMessage], *, api: str | None = None
+    ) -> list[LLMMessage]:
         """Process files attached to messages and format for the provider.
 
         For each message with a `files` field, formats the files into
@@ -905,7 +1204,7 @@ class BaseLLM(BaseModel, ABC):
             return messages
 
         formatter = self._multimodal_formatter_name()
-        api = getattr(self, "api", None)
+        api = api if api is not None else getattr(self, "api", None)
 
         for msg in messages:
             files = msg.get("files")

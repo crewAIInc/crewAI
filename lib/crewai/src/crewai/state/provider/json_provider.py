@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 import glob
 import logging
@@ -10,9 +11,6 @@ from pathlib import Path
 from typing import Literal
 import uuid
 
-import aiofiles
-import aiofiles.os
-
 from crewai.state.provider.core import BaseProvider
 
 
@@ -20,17 +18,18 @@ logger = logging.getLogger(__name__)
 
 
 def _safe_branch(base: str, branch: str) -> None:
-    """Validate that a branch name doesn't escape the base directory.
+    """Validate that a branch name is a folder inside the base directory.
+
+    A branch that resolves to the base directory itself would make pruning
+    delete every ``*.json`` file there, not just checkpoints.
 
     Raises:
-        ValueError: If the branch resolves outside the base directory.
+        ValueError: If the branch resolves outside the base directory, or to
+            the base directory itself.
     """
     base_resolved = str(Path(base).resolve())
     target_resolved = str((Path(base) / branch).resolve())
-    if (
-        not target_resolved.startswith(base_resolved + os.sep)
-        and target_resolved != base_resolved
-    ):
+    if not target_resolved.startswith(base_resolved + os.sep):
         raise ValueError(f"Branch name escapes checkpoint directory: {branch!r}")
 
 
@@ -63,8 +62,13 @@ class JsonProvider(BaseProvider):
         file_path = _build_path(location, branch, parent_id)
         file_path.parent.mkdir(parents=True, exist_ok=True)
 
-        with open(file_path, "w", encoding="utf-8") as f:
-            f.write(data)
+        tmp_path = _temp_path(file_path)
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                f.write(data)
+            os.replace(tmp_path, file_path)
+        finally:
+            tmp_path.unlink(missing_ok=True)
         return str(file_path)
 
     async def acheckpoint(
@@ -88,18 +92,15 @@ class JsonProvider(BaseProvider):
         Returns:
             The path to the written checkpoint file.
         """
-        file_path = _build_path(location, branch, parent_id)
-        await aiofiles.os.makedirs(str(file_path.parent), exist_ok=True)
-
-        async with aiofiles.open(file_path, "w", encoding="utf-8") as f:
-            await f.write(data)
-        return str(file_path)
+        return await asyncio.to_thread(
+            self.checkpoint, data, location, parent_id=parent_id, branch=branch
+        )
 
     def prune(self, location: str, max_keep: int, *, branch: str = "main") -> int:
         """Remove oldest checkpoint files beyond *max_keep* on a branch."""
         _safe_branch(location, branch)
         branch_dir = os.path.join(location, branch)
-        pattern = os.path.join(branch_dir, "*.json")
+        pattern = os.path.join(glob.escape(branch_dir), "*.json")
         files = sorted(glob.glob(pattern), key=os.path.getmtime)
         removed = 0
         for path in files if max_keep == 0 else files[:-max_keep]:
@@ -140,8 +141,16 @@ class JsonProvider(BaseProvider):
         Returns:
             The raw JSON string.
         """
-        async with aiofiles.open(location, encoding="utf-8") as f:
-            return await f.read()
+        return await asyncio.to_thread(self.from_checkpoint, location)
+
+
+def _temp_path(file_path: Path) -> Path:
+    """Return the scratch path a checkpoint is written to before it is renamed.
+
+    Writing there first and renaming makes each write atomic, so a crash
+    never leaves a truncated ``.json`` file for readers or the CLI to find.
+    """
+    return file_path.with_name(f".{file_path.name}.tmp")
 
 
 def _build_path(
