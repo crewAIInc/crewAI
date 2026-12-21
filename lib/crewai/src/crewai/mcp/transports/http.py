@@ -194,12 +194,22 @@ class HTTPTransport(BaseTransport):
                 # Not raise_for_status(): its message carries the URL, which
                 # can hold credentials and ends up in logs and model context.
                 raise error_for_status(response.status_code)
+            if request_id is None:
+                await response.aread()
+                return True
+            if response.status_code == 202:
+                # 202 Accepted is only valid for notifications and client
+                # replies. A request answered this way never delivers a
+                # JSON-RPC response, and this transport has no GET listener
+                # that could pick one up later.
+                await response.aread()
+                raise MCPConnectionError(
+                    "The MCP server answered a request with HTTP 202 Accepted, "
+                    "which carries no JSON-RPC response."
+                )
             if message.method == "initialize":
                 self._session_id = response.headers.get("mcp-session-id")
                 self._initialize = message
-            if request_id is None or response.status_code == 202:
-                await response.aread()
-                return True
             content_type = response.headers.get("content-type", "")
             media_type = content_type.partition(";")[0].strip().lower()
             if media_type == "application/json":
