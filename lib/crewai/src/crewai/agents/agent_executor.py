@@ -88,7 +88,7 @@ from crewai.tools.agent_state import (
     _approval_run_of,
     _attached_data,
     _both_ends,
-    _count_state_tokens,
+    _count_tokens,
     _keep_both_ends,
 )
 from crewai.tools.agent_tools.deferred_tool_result_reader import (
@@ -275,7 +275,7 @@ def _application_data_block(
         lines = lines[1:-1]
     body = "\n".join(lines).replace("<", "&lt;")
     head, end, left_out = _keep_both_ends(
-        body, budget, _count_state_tokens(body, llm, budget)
+        body, budget, _count_tokens(body, llm, budget)
     )
     body = (
         f"{head}\n[... {left_out:,} tokens of this block left out: it is over "
