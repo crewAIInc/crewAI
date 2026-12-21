@@ -11,7 +11,34 @@ from tempfile import TemporaryDirectory
 TOOL_RESULT_PREVIEW_LINE_COUNT = 10
 TOOL_RESULT_PREVIEW_MAX_CHARS = 2_000
 TOOL_RESULT_READ_CONTEXT_WINDOW_RATIO = 0.05
+MAX_ARTIFACT_LINE_CHARS = 4_000
 _TOOL_RESULT_TEMP_DIR = Path("/tmp")  # noqa: S108 - intentional POSIX temp dir
+
+
+def _wrap_long_lines(
+    lines: list[str], max_chars: int = MAX_ARTIFACT_LINE_CHARS
+) -> list[str]:
+    """Split lines longer than ``max_chars`` into fixed-width pieces.
+
+    Lines at or below ``max_chars`` (excluding trailing ``\\r``/``\\n``) are
+    returned unchanged. Wrapped pieces are separated with ``\\n`` so every
+    returned wrapped line fits within ``max_chars`` characters including its
+    terminator, while preserving the original line ending on the last piece.
+    """
+    chunk_width = max_chars - 1
+    wrapped: list[str] = []
+    for line in lines:
+        body = line.rstrip("\r\n")
+        if len(body) <= max_chars:
+            wrapped.append(line)
+            continue
+        ending = line[len(body) :]
+        for start in range(0, len(body), chunk_width):
+            piece = body[start : start + chunk_width]
+            is_last = start + chunk_width >= len(body)
+            suffix = ending if is_last else "\n"
+            wrapped.append(f"{piece}{suffix}")
+    return wrapped
 
 
 @dataclass(frozen=True)
@@ -72,15 +99,16 @@ class ToolResultArtifactStore:
         artifact_directory = self._directory / artifact_id
         artifact_directory.mkdir(mode=0o700)
         path = artifact_directory / "result.md"
-        path.write_text(content, encoding="utf-8")
-        self._artifact_ids.add(artifact_id)
         preview_lines = content.splitlines(keepends=True)
-        line_count = len(preview_lines)
         preview = "".join(preview_lines[:TOOL_RESULT_PREVIEW_LINE_COUNT])
         preview_truncated = len(preview_lines) > TOOL_RESULT_PREVIEW_LINE_COUNT
         if len(preview) > TOOL_RESULT_PREVIEW_MAX_CHARS:
             preview = preview[:TOOL_RESULT_PREVIEW_MAX_CHARS]
             preview_truncated = True
+        wrapped_lines = _wrap_long_lines(preview_lines)
+        path.write_text("".join(wrapped_lines), encoding="utf-8", newline="")
+        self._artifact_ids.add(artifact_id)
+        line_count = len(wrapped_lines)
         return ToolResultArtifact(
             artifact_id=artifact_id,
             directory=self._directory,
