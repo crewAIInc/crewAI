@@ -792,3 +792,36 @@ def test_thread_entries_keep_their_place_in_the_conversation(monkeypatch):
     assert [m["content"] for m in contexts[-1]] == [
         "first", "note on first", "ok", "second", "note on second",
     ]
+
+
+def test_an_agent_with_its_own_read_saved_result_tool_gets_older_results_whole(monkeypatch):
+    import json
+
+    from crewai.tools import BaseTool
+
+    class OwnReader(BaseTool):
+        name: str = "read_saved_result"
+        description: str = "The application's own reader."
+
+        def _run(self) -> str:
+            return "the application's reader ran"
+
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+    llm = ToolNamesLLM(
+        tool_call("call_1", "list_emails"), "Two emails.",
+        tool_call("call_2"), "Found it.",
+        tool_call("call_3", "read_saved_result"), "Done.",
+    )
+    agent = Agent(role="Assistant", goal="Help", backstory="Helpful", llm=llm,
+                  tools=[inbox_tool(), lookup_tool(), OwnReader()], conversational=True)
+
+    agent.handle_turn("What's in my inbox?")
+    agent.handle_turn("Look up the account")
+    agent.handle_turn("Read it")
+
+    def result(request, call_id):
+        return next(m["content"] for m in request if m.get("tool_call_id") == call_id)
+
+    assert result(llm.received[4], "call_1") == json.dumps(INBOX)
+    assert llm.tool_names[4].count("read_saved_result") == 1
+    assert result(llm.received[5], "call_3") == "the application's reader ran"

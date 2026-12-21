@@ -20,6 +20,7 @@ from crewai.tools.base_tool import BaseTool
 from crewai.utilities.types import LLMMessage
 
 
+READ_TOOL = "read_saved_result"
 _MAX_CHARS = 24_000
 _CUT = "\n… outline cut here: later items are not shown, but the saved result has them"
 # The columns an outline keeps first when items differ in more than seven fields.
@@ -154,7 +155,7 @@ def outline_older_results(
             f"[Earlier tool result saved as ref {ref}: {tool}({arguments}) returned "
             f"{len(content):,} characters. The whole result is saved; this outline "
             f"lists {listed} in it:\n{outline}\nTo use any of these items, get them "
-            f'whole with read_saved_result (ref "{ref}", matching their ids or words) '
+            f'whole with {READ_TOOL} (ref "{ref}", matching their ids or words) '
             f"instead of calling {tool} again. Call {tool} again only for something "
             "newer than this result or something it does not contain.]"
         )
@@ -194,7 +195,7 @@ class _ReadSavedResultArgs(BaseModel):
 class ReadSavedResult(BaseTool):
     """Returns whole items of the older tool results that a conversation sends as outlines."""
 
-    name: str = "read_saved_result"
+    name: str = READ_TOOL
     description: str = (
         "Reread a tool result from an earlier turn of this conversation. Earlier results are saved whole, "
         "so read what you need here instead of calling the tool that produced them again. Each appears as "
@@ -212,6 +213,15 @@ class ReadSavedResult(BaseTool):
             return (
                 f"No saved result has ref {ref!r}. Saved refs: {', '.join(self.saved)}."
             )
+        try:
+            return self._read(ref, text, matching)
+        except RecursionError:
+            return (
+                f"The items in ref {ref} are nested too deeply to show here. Call the "
+                "tool that produced the result again for what you need."
+            )
+
+    def _read(self, ref: str, text: str, matching: list[str] | None) -> str:
         items = [item for _, found in _item_lists(json.loads(text)) for item in found]
         words = [word.strip().lower() for word in matching or [] if word.strip()]
         lines = [json.dumps(_readable(item), ensure_ascii=False) for item in items]

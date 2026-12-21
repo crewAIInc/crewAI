@@ -82,3 +82,13 @@ def test_reread_items_leave_encoded_data_out_and_an_unknown_ref_names_the_saved_
         '{"id": "m1", "attachment": "[encoded data, 400 characters, left out]"}'
     )
     assert tool.run(ref="c9") == "No saved result has ref 'c9'. Saved refs: c1."
+
+
+def test_rereading_an_item_too_deeply_nested_to_show_says_so():
+    deep = "[" * 3_000 + "]" * 3_000
+    tool = ReadSavedResult(saved={"c1": '[{"id": "m1", "parts": ' + deep + '}, {"id": "m2"}]'})
+
+    assert tool.run(ref="c1", matching="m1") == (
+        "The items in ref c1 are nested too deeply to show here. Call the tool that produced the result again "
+        "for what you need."
+    )

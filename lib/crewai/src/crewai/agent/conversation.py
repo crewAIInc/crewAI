@@ -58,8 +58,13 @@ from crewai.tools.agent_state import (
     _steps_before_the_pause,
 )
 from crewai.tools.base_tool import BaseTool, Tool, _never_cache_function
-from crewai.tools.saved_results import ReadSavedResult, outline_older_results
+from crewai.tools.saved_results import (
+    READ_TOOL,
+    ReadSavedResult,
+    outline_older_results,
+)
 from crewai.utilities.message_utils import message_content_text
+from crewai.utilities.string_utils import sanitize_tool_name
 from crewai.utilities.types import LLMMessage
 
 
@@ -220,12 +225,13 @@ def _with_data_message(messages: list[LLMMessage], body: str) -> list[LLMMessage
 
 
 def _llm_history(
-    messages: list[ConversationMessage], saved: dict[str, str]
+    messages: list[ConversationMessage], saved: dict[str, str] | None
 ) -> list[LLMMessage]:
     """The conversation as the agent sees it, each reply after its tool calls.
 
     Only the latest reply that called tools keeps its results whole. Older
-    results that list items become outlines, saved whole in ``saved``.
+    results that list items become outlines, saved whole in ``saved``; with
+    no ``saved``, every result is sent whole.
     """
     latest = max(
         (i for i, message in enumerate(messages) if _TOOL_MESSAGES in message.metadata),
@@ -236,7 +242,7 @@ def _llm_history(
         tool_messages = message.metadata.get(_TOOL_MESSAGES, [])
         history.extend(
             tool_messages
-            if i == latest
+            if i == latest or saved is None
             else outline_older_results(tool_messages, saved)
         )
         # Restored messages carry every unset field as None; keep content,
@@ -503,12 +509,17 @@ def agent_flow(
         async def _run_agent(
             self, answered: tuple[dict[str, Any], bool, str] | None = None
         ) -> LiteAgentOutput:
-            saved: dict[str, str] = {}
+            agent = load_agent()
+            # Outlines name the reader: an agent with its own tool of that name
+            # gets every result whole.
+            taken = any(
+                sanitize_tool_name(t.name) == READ_TOOL for t in agent.tools or []
+            )
+            saved: dict[str, str] | None = None if taken else {}
             history = _llm_history(self.state.messages, saved)
             messages = history
             if not messages:
                 raise ValueError("messages must be a non-empty string or message list")
-            agent = load_agent()
             if saved:
                 agent = agent.model_copy(
                     update={
