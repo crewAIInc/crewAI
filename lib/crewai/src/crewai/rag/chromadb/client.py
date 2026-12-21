@@ -183,6 +183,12 @@ class ChromaDBClient(BaseClient):
             ...     )
             >>> asyncio.run(main())
         """
+        if _is_sync_client(self.client):
+            # A client built from config holds a sync connection; run the
+            # sync method in a thread instead of blocking the event loop.
+            await asyncio.to_thread(self.create_collection, **kwargs)
+            return
+
         if not _is_async_client(self.client):
             raise TypeError(
                 "Asynchronous method acreate_collection() requires an AsyncClientAPI. "
@@ -287,6 +293,11 @@ class ChromaDBClient(BaseClient):
             ...     )
             >>> asyncio.run(main())
         """
+        if _is_sync_client(self.client):
+            # A client built from config holds a sync connection; run the
+            # sync method in a thread instead of blocking the event loop.
+            return await asyncio.to_thread(self.get_or_create_collection, **kwargs)
+
         if not _is_async_client(self.client):
             raise TypeError(
                 "Asynchronous method aget_or_create_collection() requires an AsyncClientAPI. "
@@ -377,6 +388,12 @@ class ChromaDBClient(BaseClient):
             ValueError: If collection doesn't exist or documents list is empty.
             ConnectionError: If unable to connect to ChromaDB server.
         """
+        if _is_sync_client(self.client):
+            # A client built from config holds a sync connection; run the
+            # sync method in a thread instead of blocking the event loop.
+            await asyncio.to_thread(self.add_documents, **kwargs)
+            return
+
         if not _is_async_client(self.client):
             raise TypeError(
                 "Asynchronous method aadd_documents() requires an AsyncClientAPI. "
@@ -501,6 +518,11 @@ class ChromaDBClient(BaseClient):
             ValueError: If collection doesn't exist.
             ConnectionError: If unable to connect to ChromaDB server.
         """
+        if _is_sync_client(self.client):
+            # A client built from config holds a sync connection; run the
+            # sync method in a thread instead of blocking the event loop.
+            return await asyncio.to_thread(self.search, **kwargs)
+
         if not _is_async_client(self.client):
             raise TypeError(
                 "Asynchronous method asearch() requires an AsyncClientAPI. "
@@ -593,6 +615,12 @@ class ChromaDBClient(BaseClient):
             ...     await client.adelete_collection(collection_name="old_documents")
             >>> asyncio.run(main())
         """
+        if _is_sync_client(self.client):
+            # A client built from config holds a sync connection; run the
+            # sync method in a thread instead of blocking the event loop.
+            await asyncio.to_thread(self.delete_collection, **kwargs)
+            return
+
         if not _is_async_client(self.client):
             raise TypeError(
                 "Asynchronous method adelete_collection() requires an AsyncClientAPI. "
@@ -647,6 +675,12 @@ class ChromaDBClient(BaseClient):
             ...     await client.areset()  # Removes ALL data from ChromaDB
             >>> asyncio.run(main())
         """
+        if _is_sync_client(self.client):
+            # A client built from config holds a sync connection; run the
+            # sync method in a thread instead of blocking the event loop.
+            await asyncio.to_thread(self.reset)
+            return
+
         if not _is_async_client(self.client):
             raise TypeError(
                 "Asynchronous method areset() requires an AsyncClientAPI. "

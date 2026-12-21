@@ -1,5 +1,6 @@
 """Qdrant client implementation."""
 
+import asyncio
 from typing import Any, cast
 
 from qdrant_client.models import Distance, VectorParams
@@ -183,6 +184,12 @@ class QdrantClient(BaseClient):
             ValueError: If collection with the same name already exists.
             ConnectionError: If unable to connect to Qdrant server.
         """
+        if _is_sync_client(self.client):
+            # A client built from config holds a sync connection; run the
+            # sync method in a thread instead of blocking the event loop.
+            await asyncio.to_thread(self.create_collection, **kwargs)
+            return
+
         if not _is_async_client(self.client):
             raise ClientMethodMismatchError(
                 method_name="acreate_collection",
@@ -278,6 +285,11 @@ class QdrantClient(BaseClient):
         Raises:
             ConnectionError: If unable to connect to Qdrant server.
         """
+        if _is_sync_client(self.client):
+            # A client built from config holds a sync connection; run the
+            # sync method in a thread instead of blocking the event loop.
+            return await asyncio.to_thread(self.get_or_create_collection, **kwargs)
+
         if not _is_async_client(self.client):
             raise ClientMethodMismatchError(
                 method_name="aget_or_create_collection",
@@ -364,6 +376,12 @@ class QdrantClient(BaseClient):
             ValueError: If collection doesn't exist or documents list is empty.
             ConnectionError: If unable to connect to Qdrant server.
         """
+        if _is_sync_client(self.client):
+            # A client built from config holds a sync connection; run the
+            # sync method in a thread instead of blocking the event loop.
+            await asyncio.to_thread(self.add_documents, **kwargs)
+            return
+
         if not _is_async_client(self.client):
             raise ClientMethodMismatchError(
                 method_name="aadd_documents",
@@ -471,6 +489,11 @@ class QdrantClient(BaseClient):
             ValueError: If collection doesn't exist.
             ConnectionError: If unable to connect to Qdrant server.
         """
+        if _is_sync_client(self.client):
+            # A client built from config holds a sync connection; run the
+            # sync method in a thread instead of blocking the event loop.
+            return await asyncio.to_thread(self.search, **kwargs)
+
         if not _is_async_client(self.client):
             raise ClientMethodMismatchError(
                 method_name="asearch",
@@ -539,6 +562,12 @@ class QdrantClient(BaseClient):
             ValueError: If collection doesn't exist.
             ConnectionError: If unable to connect to Qdrant server.
         """
+        if _is_sync_client(self.client):
+            # A client built from config holds a sync connection; run the
+            # sync method in a thread instead of blocking the event loop.
+            await asyncio.to_thread(self.delete_collection, **kwargs)
+            return
+
         if not _is_async_client(self.client):
             raise ClientMethodMismatchError(
                 method_name="adelete_collection",
@@ -579,6 +608,12 @@ class QdrantClient(BaseClient):
         Raises:
             ConnectionError: If unable to connect to Qdrant server.
         """
+        if _is_sync_client(self.client):
+            # A client built from config holds a sync connection; run the
+            # sync method in a thread instead of blocking the event loop.
+            await asyncio.to_thread(self.reset)
+            return
+
         if not _is_async_client(self.client):
             raise ClientMethodMismatchError(
                 method_name="areset",
