@@ -242,7 +242,13 @@ def _tools_named_in_history(messages: list[LLMMessage]) -> list[dict[str, Any]]:
 
 
 class AnthropicThinkingConfig(BaseModel):
-    type: Literal["enabled", "disabled"]
+    """Extended thinking settings sent as the Messages API ``thinking`` param.
+
+    ``adaptive`` lets the model decide how much to think; it takes no
+    ``budget_tokens``.
+    """
+
+    type: Literal["enabled", "disabled", "adaptive"]
     budget_tokens: int | None = None
 
 
@@ -695,7 +701,7 @@ class AnthropicCompletion(BaseLLM):
 
         if self.thinking:
             if isinstance(self.thinking, AnthropicThinkingConfig):
-                params["thinking"] = self.thinking.model_dump()
+                params["thinking"] = self.thinking.model_dump(exclude_none=True)
             else:
                 params["thinking"] = self.thinking
 
