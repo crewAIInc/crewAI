@@ -644,6 +644,81 @@ def test_a_new_call_reusing_an_earlier_turns_id_is_not_kept():
     assert _turn_tool_messages(output, earlier, []) == []
 
 
+INBOX = {
+    "resultSizeEstimate": 2,
+    "messages": [
+        {"id": "m1", "from": "dana@acme.com", "subject": "Credit for the outage", "body": "We need the credit by Friday. " * 8,
+         "link": "https://mail.example/m1", "labelIds": ["INBOX"]},
+        {"id": "m2", "from": "news@globex.com", "subject": "Weekly digest", "body": "Ten things to read this week. " * 8,
+         "link": "https://mail.example/m2", "labelIds": ["INBOX"]},
+    ],
+}
+
+
+def inbox_tool():
+    import json
+
+    from crewai.tools import BaseTool
+
+    class ListEmails(BaseTool):
+        name: str = "list_emails"
+        description: str = "List the inbox."
+
+        def _run(self) -> str:
+            return json.dumps(INBOX)
+
+    return ListEmails()
+
+
+class ToolNamesLLM(NativeLLM):
+    def call(self, messages, **kwargs):
+        self.tool_names = getattr(self, "tool_names", [])
+        self.tool_names.append([tool["function"]["name"] for tool in kwargs.get("tools") or []])
+        return super().call(messages, **kwargs)
+
+
+def test_older_results_that_list_items_become_an_outline_the_agent_can_reread(monkeypatch):
+    import json
+
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+    read = [{"id": "call_4", "type": "function",
+             "function": {"name": "read_saved_result", "arguments": json.dumps({"ref": "call_1", "matching": "acme"})}}]
+    llm = ToolNamesLLM(
+        tool_call("call_1", "list_emails") + tool_call("call_2"), "Two emails.",
+        tool_call("call_3"), "Same account.",
+        read, "Dana wants the credit by Friday.",
+    )
+    agent = Agent(role="Assistant", goal="Help", backstory="Helpful", llm=llm,
+                  tools=[inbox_tool(), lookup_tool()], conversational=True)
+
+    agent.handle_turn("What's in my inbox?")
+    agent.handle_turn("Look up the account again")
+    agent.handle_turn("What did Dana ask for?")
+
+    def result(request, call_id):
+        return next(m["content"] for m in request if m.get("tool_call_id") == call_id)
+
+    # The latest reply that called tools keeps its results whole.
+    assert result(llm.received[2], "call_1") == json.dumps(INBOX)
+    assert "read_saved_result" not in llm.tool_names[2]
+    # Once older, a result that lists items is an outline of every item, without long text or links.
+    outline = result(llm.received[4], "call_1")
+    assert outline.startswith("[Earlier tool result saved as ref call_1: list_emails({}) returned")
+    assert "m1 | dana@acme.com | Credit for the outage" in outline
+    assert "m2 | news@globex.com | Weekly digest" in outline
+    assert "same in all: labelIds=INBOX" in outline
+    assert "We need the credit" not in outline and "https://" not in outline
+    # A result that lists nothing stays whole, older or not.
+    assert result(llm.received[4], "call_2") == "ACC-998877"
+    assert result(llm.received[4], "call_3") == "ACC-998877"
+    assert "read_saved_result" in llm.tool_names[4]
+    # The agent rereads whole items from the result the conversation kept.
+    reread = result(llm.received[5], "call_4")
+    assert reread.startswith("ref call_1: 1 of 2 item(s) contain any of ['acme']")
+    assert json.loads(reread.split("\n", 1)[1]) == INBOX["messages"][0]
+    assert agent.as_flow().state.messages[1].metadata["tool_messages"][1]["content"] == json.dumps(INBOX)
+
+
 def support_flow(agent):
     from crewai.flow import ConversationState, Flow, listen
 

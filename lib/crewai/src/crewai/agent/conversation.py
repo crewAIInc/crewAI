@@ -58,6 +58,7 @@ from crewai.tools.agent_state import (
     _steps_before_the_pause,
 )
 from crewai.tools.base_tool import BaseTool, Tool, _never_cache_function
+from crewai.tools.saved_results import ReadSavedResult, outline_older_results
 from crewai.utilities.message_utils import message_content_text
 from crewai.utilities.types import LLMMessage
 
@@ -218,11 +219,26 @@ def _with_data_message(messages: list[LLMMessage], body: str) -> list[LLMMessage
     return [*messages[:newest], data, *messages[newest:]]
 
 
-def _llm_history(messages: list[ConversationMessage]) -> list[LLMMessage]:
-    """The conversation as the agent sees it, each reply after its tool calls."""
+def _llm_history(
+    messages: list[ConversationMessage], saved: dict[str, str]
+) -> list[LLMMessage]:
+    """The conversation as the agent sees it, each reply after its tool calls.
+
+    Only the latest reply that called tools keeps its results whole. Older
+    results that list items become outlines, saved whole in ``saved``.
+    """
+    latest = max(
+        (i for i, message in enumerate(messages) if _TOOL_MESSAGES in message.metadata),
+        default=None,
+    )
     history: list[LLMMessage] = []
-    for message in messages:
-        history.extend(message.metadata.get(_TOOL_MESSAGES, []))
+    for i, message in enumerate(messages):
+        tool_messages = message.metadata.get(_TOOL_MESSAGES, [])
+        history.extend(
+            tool_messages
+            if i == latest
+            else outline_older_results(tool_messages, saved)
+        )
         # Restored messages carry every unset field as None; keep content,
         # which an assistant tool-call message sends as None.
         history.append(
@@ -487,11 +503,18 @@ def agent_flow(
         async def _run_agent(
             self, answered: tuple[dict[str, Any], bool, str] | None = None
         ) -> LiteAgentOutput:
-            history = _llm_history(self.state.messages)
+            saved: dict[str, str] = {}
+            history = _llm_history(self.state.messages, saved)
             messages = history
             if not messages:
                 raise ValueError("messages must be a non-empty string or message list")
             agent = load_agent()
+            if saved:
+                agent = agent.model_copy(
+                    update={
+                        "tools": [*(agent.tools or []), ReadSavedResult(saved=saved)]
+                    }
+                )
             data: list[str] = []
             turn: _AgentTurnState | None = None
             if state is not None:

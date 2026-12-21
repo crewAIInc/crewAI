@@ -1,0 +1,54 @@
+import json
+
+from crewai.tools.saved_results import ReadSavedResult, outline_older_results
+
+
+def exchange(content, name="search"):
+    return [
+        {"role": "assistant", "content": None,
+         "tool_calls": [{"id": "c1", "type": "function", "function": {"name": name, "arguments": "{}"}}]},
+        {"role": "tool", "content": content, "tool_call_id": "c1", "name": name},
+    ]
+
+
+def test_an_outline_lists_every_item_with_seven_columns_at_most():
+    items = [{f"field{n}": f"{n}-{i}" for n in range(8)} | {"id": f"m{i}", "subject": f"Subject {i}"} for i in range(60)]
+    saved = {}
+
+    outline = outline_older_results(exchange(json.dumps({"messages": items})), saved)[1]["content"]
+
+    lines = outline.split("\n")
+    assert "messages: 60 item(s)" in lines
+    assert lines[lines.index("messages: 60 item(s)") + 1] == "columns: field0 | field1 | field2 | field3 | field4 | id | subject"
+    assert all(f"m{i} | Subject {i}" in outline for i in range(60))
+    assert json.loads(saved["c1"])["messages"] == items
+
+
+def test_a_result_that_lists_nothing_is_sent_whole():
+    saved = {}
+
+    for content in ("Sent.", json.dumps({"id": "e1", "summary": "Board prep"})):
+        assert outline_older_results(exchange(content), saved) == exchange(content)
+    assert saved == {}
+
+
+def test_matches_too_big_to_show_whole_come_back_one_line_each():
+    items = [{"id": f"m{i}", "subject": f"Subject {i}", "body": "word " * 400} for i in range(40)]
+    tool = ReadSavedResult(saved={"c1": json.dumps(items)})
+
+    reread = tool.run(ref="c1")
+
+    assert reread.startswith("ref c1: 40 of 40 item(s); too many to show whole, so one line each.")
+    assert all(f"m{i} | Subject {i}" in reread for i in range(40))
+    assert "word word" not in reread
+
+
+def test_reread_items_leave_encoded_data_out_and_an_unknown_ref_names_the_saved_ones():
+    blob = "QUJD" * 100
+    tool = ReadSavedResult(saved={"c1": json.dumps([{"id": "m1", "attachment": blob}, {"id": "m2"}])})
+
+    assert tool.run(ref="c1", matching="m1") == (
+        "ref c1: 1 of 2 item(s) contain any of ['m1']\n"
+        '{"id": "m1", "attachment": "[encoded data, 400 characters, left out]"}'
+    )
+    assert tool.run(ref="c9") == "No saved result has ref 'c9'. Saved refs: c1."
