@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import asyncio
 import json
+import logging
 import re
 from typing import TYPE_CHECKING, Any, Final, TypedDict
 
@@ -11,7 +11,6 @@ from typing_extensions import Unpack
 
 from crewai.agents.agent_builder.utilities.base_output_converter import OutputConverter
 from crewai.utilities.i18n import I18N_DEFAULT
-from crewai.utilities.internal_instructor import InternalInstructor
 from crewai.utilities.pydantic_schema_utils import generate_model_description
 
 
@@ -23,6 +22,8 @@ if TYPE_CHECKING:
 
 _JSON_PATTERN: Final[re.Pattern[str]] = re.compile(r"({.*})", re.DOTALL)
 _I18N = I18N_DEFAULT
+
+logger = logging.getLogger(__name__)
 
 
 class ConverterError(Exception):
@@ -55,8 +56,10 @@ class Converter(OutputConverter):
         ``ato_pydantic`` so the validation/partial-JSON fallback logic stays in
         a single place.
         """
-        if isinstance(response, BaseModel):
+        if isinstance(response, self.model):
             return response
+        if isinstance(response, BaseModel):
+            response = response.model_dump_json()
         try:
             return self.model.model_validate_json(response)
         except ValidationError:
@@ -164,8 +167,13 @@ class Converter(OutputConverter):
 
         try:
             if self.llm.supports_function_calling():
-                return self._create_instructor().to_json()
-            return json.dumps(self.llm.call(self._build_messages()))
+                response = self.llm.call(
+                    messages=self._build_messages(),
+                    response_model=self.model,
+                )
+            else:
+                response = self.llm.call(self._build_messages())
+            return self._coerce_response_to_pydantic(response).model_dump_json()
         except HookAborted:
             raise
         except Exception as e:
@@ -174,33 +182,24 @@ class Converter(OutputConverter):
             return ConverterError(f"Failed to convert text into JSON, error: {e}.")
 
     async def ato_json(self, current_attempt: int = 1) -> str | ConverterError | Any:
-        """Async equivalent of ``to_json``.
-
-        The function-calling path delegates to ``InternalInstructor`` (currently
-        sync-only); we run it via ``asyncio.to_thread`` so the event loop stays
-        free.
-        """
+        """Async equivalent of ``to_json`` — uses ``acall`` so the event loop is not blocked."""
         from crewai.hooks.dispatch import HookAborted
 
         try:
             if self.llm.supports_function_calling():
-                return await asyncio.to_thread(self._create_instructor().to_json)
-            return json.dumps(await self.llm.acall(self._build_messages()))
+                response = await self.llm.acall(
+                    messages=self._build_messages(),
+                    response_model=self.model,
+                )
+            else:
+                response = await self.llm.acall(self._build_messages())
+            return self._coerce_response_to_pydantic(response).model_dump_json()
         except HookAborted:
             raise
         except Exception as e:
             if current_attempt < self.max_attempts:
                 return await self.ato_json(current_attempt + 1)
             return ConverterError(f"Failed to convert text into JSON, error: {e}.")
-
-    def _create_instructor(self) -> InternalInstructor[Any]:
-        """Create an instructor."""
-
-        return InternalInstructor(
-            llm=self.llm,
-            model=self.model,
-            content=self.text,
-        )
 
 
 def convert_to_model(
@@ -230,7 +229,7 @@ def convert_to_model(
 
     if isinstance(result, BaseModel):
         if isinstance(result, model):
-            return result.model_dump() if output_json else result
+            return result.model_dump(mode="json") if output_json else result
         result = result.model_dump_json()
 
     if converter_cls:
@@ -289,7 +288,7 @@ def validate_model(
     """
     exported_result = model.model_validate_json(result)
     if is_json_output:
-        return exported_result.model_dump()
+        return exported_result.model_dump(mode="json")
     return exported_result
 
 
@@ -328,10 +327,13 @@ def handle_partial_json(
         try:
             exported_result = model.model_validate(parsed)
             if is_json_output:
-                return exported_result.model_dump()
+                return exported_result.model_dump(mode="json")
             return exported_result
         except ValidationError:
-            raise
+            # With no agent there is no LLM to refit with; Converter relies on
+            # this to retry its own response. Otherwise refit it below.
+            if agent is None:
+                raise
         except Exception as e:
             if agent and getattr(agent, "verbose", True):
                 PRINTER.print(
@@ -345,6 +347,19 @@ def handle_partial_json(
         is_json_output=is_json_output,
         agent=agent,
         converter_cls=converter_cls,
+    )
+
+
+def _warn_conversion_failed(
+    converter: Converter, model: type[BaseModel], error: ConverterError
+) -> None:
+    # Logged whatever `verbose` is. Class names only: the error message can
+    # quote the model's output.
+    logger.warning(
+        "%s could not convert the output to %s (%s); keeping the raw output.",
+        type(converter).__name__,
+        model.__name__,
+        type(error.__cause__ or error).__name__,
     )
 
 
@@ -390,11 +405,16 @@ def convert_with_instructions(
         model=model,
         instructions=instructions,
     )
-    exported_result = (
-        converter.to_pydantic() if not is_json_output else converter.to_json()
-    )
+    exported_result: dict[str, Any] | BaseModel | str | ConverterError
+    try:
+        exported_result = (
+            converter.to_pydantic() if not is_json_output else converter.to_json()
+        )
+    except ConverterError as e:
+        exported_result = e
 
     if isinstance(exported_result, ConverterError):
+        _warn_conversion_failed(converter, model, exported_result)
         if agent and getattr(agent, "verbose", True):
             PRINTER.print(
                 content=f"Failed to convert result to model: {exported_result}",
@@ -423,7 +443,7 @@ async def async_convert_to_model(
 
     if isinstance(result, BaseModel):
         if isinstance(result, model):
-            return result.model_dump() if output_json else result
+            return result.model_dump(mode="json") if output_json else result
         result = result.model_dump_json()
 
     if converter_cls:
@@ -481,10 +501,13 @@ async def async_handle_partial_json(
         try:
             exported_result = model.model_validate(parsed)
             if is_json_output:
-                return exported_result.model_dump()
+                return exported_result.model_dump(mode="json")
             return exported_result
         except ValidationError:
-            raise
+            # With no agent there is no LLM to refit with; Converter relies on
+            # this to retry its own response. Otherwise refit it below.
+            if agent is None:
+                raise
         except Exception as e:
             if agent and getattr(agent, "verbose", True):
                 PRINTER.print(
@@ -526,13 +549,18 @@ async def async_convert_with_instructions(
         model=model,
         instructions=instructions,
     )
-    exported_result = (
-        await converter.ato_pydantic()
-        if not is_json_output
-        else await converter.ato_json()
-    )
+    exported_result: dict[str, Any] | BaseModel | str | ConverterError
+    try:
+        exported_result = (
+            await converter.ato_pydantic()
+            if not is_json_output
+            else await converter.ato_json()
+        )
+    except ConverterError as e:
+        exported_result = e
 
     if isinstance(exported_result, ConverterError):
+        _warn_conversion_failed(converter, model, exported_result)
         if agent and getattr(agent, "verbose", True):
             PRINTER.print(
                 content=f"Failed to convert result to model: {exported_result}",

@@ -34,6 +34,14 @@ def test_json_loader_preserves_internal_bom_and_malformed_fallback(
     """Only a leading BOM is removed; content and malformed fallback stay intact."""
     internal = _load(tmp_path, b'{"value":"a\xef\xbb\xbf b"}')
     malformed = _load(tmp_path, b"\xef\xbb\xbf{invalid json}")
-    assert "a\\ufeff b" in internal.content
+    assert "a\ufeff b" in internal.content
     assert "parse_error" in malformed.metadata
     assert malformed.content == "{invalid json}"
+
+
+def test_json_loader_parses_inline_utf8_bom() -> None:
+    """Inline/URL content carrying a BOM parses like BOM file input."""
+    result = JSONLoader().load(SourceContent(source='\ufeff{"message":"hello"}'))
+
+    assert result.metadata == {"format": "json", "type": "dict", "size": 1}
+    assert result.content == 'message: "hello"'

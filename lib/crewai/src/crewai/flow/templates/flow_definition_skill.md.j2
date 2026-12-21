@@ -44,10 +44,15 @@ Pick the simplest action that does the job.
 {% endif %}
 {% if include_tool_action %}
 - Use `call: tool` for packaged deterministic work: API calls, searches, lookups, scoring, file work, or custom CrewAI tools.
+- An integration app action can run as `call: tool` with `ref: <app>/<action>[@<connection>]`, the same selector an agent lists in `apps`. Use it when the inputs are flat values from state. Use an agent when the input must be built or decided.
 {% endif %}
 - Use `call: agent` for one AI worker that classifies, decides, summarizes, writes, or drafts. Put `role`, `goal`, `backstory`, and `input` under `with`. Do not add an action-level `inputs` map to an agent.
 - Repository-backed agents may set `from_repository` and omit inline `role`, `goal`, and `backstory`. Explicitly provided fields override repository values.
 - Use `call: crew` for coordinated AI work with multiple agents or tasks. Define the crew under `with`. Pass runtime values with the action-level `inputs` map.
+{% if include_artifacts %}
+- Save an agent's output as an artifact when people should open, download or share it (a report, a chart, a CSV). Set `artifact: true` under `with` to name it after the method and pick the kind from the output, or `artifact: {identifier: weekly-report, title: Weekly report, kind: html}` to set them. For a file the agent's tools write, add `file_path`; `image` and `file` kinds need it. For a PDF, set `kind: pdf` without `file_path` and have the agent write one full HTML page or markdown; it is rendered into the PDF without running scripts, so ask for charts as inline SVG and images as `data:` URLs; remote image URLs are not loaded. Attach the file from `${outputs.method_name.artifact.url}` (for example in an app action's `attachments`); link people to it with `${outputs.method_name.artifact.share_url}`.
+- Give an agent an artifact the run saved earlier with `input_files: {current_report: {artifact: <identifier>}}` under `with`, adding `version` for an older one. Use it when a resumed flow revises what it saved before a human review.
+{% endif %}
 {% if include_each_action %}
 - Use `call: each` when the same ordered mini-pipeline must run once per item. Give every step a `name`.
 {% endif %}
@@ -88,22 +93,14 @@ Use {% if include_tool_action %}tools, {% endif %}agents and crews{% if include_
 
 Use these expression forms correctly:
 
-{% if include_expression_action or include_each_action %}
-- Raw CEL: use in {% if include_expression_action and include_each_action %}`expr`, `in`, and `if`{% elif include_expression_action %}`expr`{% else %}`in` and `if`{% endif %}. Do not wrap raw CEL in `${...}`.
+{% if raw_cel_fields %}
+- Raw CEL: use in {{ raw_cel_fields }}. Do not wrap raw CEL in `${...}`.
 {% endif %}
-{% for rule in expression_contract_rules %}
-- {{ rule }}
-{% endfor %}
+{{ expression_rules }}
 
 Expression examples:
-{% for example in expression_contract_examples %}
 
-{{ example.title }}:
-
-```{{ example_language }}
-{{ example.code }}
-```
-{% endfor %}
+{{ expression_examples }}
 
 - Crew text: use `{name}` placeholders from crew inputs. Example: `Research {topic}`.
 - Crew inputs become prompt text only when agent or task text references matching `{name}` placeholders.
@@ -172,44 +169,9 @@ Dynamic value rules:
 ## API Reference
 
 Use this appendix to check exact field names, required fields, linked object types, and allowed action/state shapes. Linked type names point to another section in this reference.
-{% macro render_model(model) -%}
-{% if model.discriminator %}
 
-Shape:
-- `{{ model.discriminator.name }}: {{ model.discriminator.value }}`
-{% endif %}
+{{ api_reference }}
 
-Fields:
-{% for field in model.fields %}
-- `{{ field.name }}` ({% if field.required %}required{% else %}optional{% endif %}): {{ field.type }}{% if field.default %}; default {{ field.default }}{% endif %}{% if field.description %}. {{ field.description }}{% endif %}{% if field.examples %}{% if not field.description %}.{% endif %} Example{% if field.examples|length > 1 %}s{% endif %}: {{ field.examples | join(", ") }}{% endif +%}
-{% endfor %}
-{% for inline_model in model.inline_models %}
-
-#### {{ inline_model.label }}
-{{ render_model(inline_model) }}
-{% endfor %}
-{%- endmacro %}
-{% for section in sections %}
-
-### {{ section.label }}
-{% if section.kind == "union" %}
-
-Discriminated union by `{% if section.label == "State" %}type{% else %}call{% endif %}`.
-
-Allowed shapes:
-{% for model in section.models %}
-- [`{{ model.discriminator.name }}: {{ model.discriminator.value }}`]({{ model.anchor }})
-{% endfor %}
-{% for model in section.models %}
-
-### {{ model.label }}
-{{ render_model(model) }}
-{% endfor %}
-{% else %}
-{{ render_model(section.models[0]) }}
-{% endif %}
-
-{% endfor %}
 ### Cross-Field Rules
 
 - A method has exactly one `do` action object with one `call` discriminator.

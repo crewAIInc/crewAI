@@ -66,6 +66,20 @@ def test_custom_openai_flag_uses_native_openai_without_provider_prefix():
     assert rebuilt.base_url == "https://gateway.example/v1"
 
 
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"custom_openai": True, "base_url": "https://vllm.example/v1"},
+        {"base_url": "https://vllm.example/v1"},
+    ],
+)
+def test_openai_compatible_token_count_uses_character_fallback(kwargs):
+    """Compatible endpoints fall back when they lack Responses counting."""
+    llm = OpenAICompletion(model="custom-model", api_key="test-key", **kwargs)
+
+    assert llm.get_input_tokens_count("12345") == 2
+
+
 def test_custom_openai_flag_requires_custom_base_url():
     """Avoid routing arbitrary custom model ids to api.openai.com by mistake."""
     with patch.dict(os.environ, {"OPENAI_API_KEY": "test-key"}, clear=True):
@@ -801,6 +815,160 @@ def test_openai_responses_api_default_is_completions():
     assert llm.api == "completions"
 
 
+def test_openai_input_token_count_uses_responses_without_changing_generation_api():
+    """Counting uses Responses while generation keeps the configured API."""
+    llm = OpenAICompletion(model="gpt-4o", api="completions")
+    client = MagicMock()
+    client.responses.input_tokens.count.return_value = MagicMock(input_tokens=17)
+
+    with patch.object(llm, "_get_sync_client", return_value=client):
+        assert llm.get_input_tokens_count("Hello!") == 17
+
+    client.responses.input_tokens.count.assert_called_once_with(
+        model="gpt-4o",
+        input=[{"role": "user", "content": "Hello!"}],
+    )
+    assert llm.api == "completions"
+
+    with patch.object(
+        llm, "_call_completions", return_value="completion result"
+    ) as mock_completions:
+        assert llm.call("Hello!") == "completion result"
+
+    mock_completions.assert_called_once()
+
+
+def test_openai_input_token_count_uses_responses_file_format():
+    """File content is formatted for the Responses count endpoint."""
+    llm = OpenAICompletion(model="gpt-4o", api="completions")
+    client = MagicMock()
+    client.responses.input_tokens.count.return_value = MagicMock(input_tokens=17)
+
+    with (
+        patch.object(
+            llm,
+            "_format_messages",
+            return_value=[{"role": "user", "content": "Hello!"}],
+        ) as format_messages,
+        patch.object(llm, "_get_sync_client", return_value=client),
+    ):
+        assert llm.get_input_tokens_count("Hello!") == 17
+
+    format_messages.assert_called_once_with("Hello!", file_api="responses")
+
+
+@pytest.mark.parametrize(
+    ("previous_response_id", "auto_chain", "last_response_id"),
+    [
+        ("resp_explicit", False, None),
+        (None, True, "resp_auto_chain"),
+    ],
+)
+def test_openai_input_token_count_forwards_previous_response_id(
+    previous_response_id, auto_chain, last_response_id
+):
+    """Counting preserves the conversation context selected for generation."""
+    llm = OpenAICompletion(
+        model="gpt-4o",
+        previous_response_id=previous_response_id,
+        auto_chain=auto_chain,
+    )
+    llm._last_response_id = last_response_id
+    client = MagicMock()
+    client.responses.input_tokens.count.return_value = MagicMock(input_tokens=17)
+
+    with patch.object(llm, "_get_sync_client", return_value=client):
+        assert llm.get_input_tokens_count("Hello!") == 17
+
+    assert client.responses.input_tokens.count.call_args.kwargs[
+        "previous_response_id"
+    ] == (previous_response_id or last_response_id)
+
+
+def test_openai_input_token_count_forwards_responses_payload():
+    """Messages, multimodal content, and tools use the Responses request shape."""
+    llm = OpenAICompletion(model="gpt-4o", api="responses")
+    client = MagicMock()
+    client.responses.input_tokens.count.return_value = MagicMock(input_tokens=42)
+    messages = [
+        {"role": "system", "content": "Be concise."},
+        {
+            "role": "user",
+            "content": [
+                {"type": "input_text", "text": "Describe this image."},
+                {
+                    "type": "input_image",
+                    "image_url": "https://example.com/image.png",
+                },
+            ],
+        },
+    ]
+    tools = [
+        {
+            "name": "get_weather",
+            "description": "Get weather for a location.",
+            "parameters": {"type": "object", "properties": {}},
+        }
+    ]
+
+    with patch.object(llm, "_get_sync_client", return_value=client):
+        assert llm.get_input_tokens_count(messages, tools=tools) == 42
+
+    client.responses.input_tokens.count.assert_called_once_with(
+        model="gpt-4o",
+        instructions="Be concise.",
+        input=[messages[1]],
+        tools=[
+            {
+                "type": "function",
+                "name": "get_weather",
+                "description": "Get weather for a location.",
+                "parameters": {"type": "object", "properties": {}},
+            }
+        ],
+    )
+
+
+def test_openai_input_token_count_falls_back_after_api_errors(caplog):
+    """Count-endpoint errors fall back to the character estimate."""
+    llm = OpenAICompletion(model="gpt-4o")
+    client = MagicMock()
+    client.responses.input_tokens.count.side_effect = RuntimeError("count failed")
+
+    with patch.object(llm, "_get_sync_client", return_value=client):
+        assert llm.get_input_tokens_count("Hello!") == 2
+
+    assert "assuming one token per four characters" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("input_tokens", "expected"),
+    [(250, False), (251, True)],
+)
+def test_openai_tool_result_overflow_threshold_uses_input_token_count(
+    input_tokens: int, expected: bool
+):
+    """A result over one quarter of the usable context window is deferred."""
+    llm = OpenAICompletion(model="gpt-4o")
+
+    with (
+        patch.object(llm, "get_input_tokens_count", return_value=input_tokens),
+        patch.object(llm, "get_context_window_size", return_value=1_000),
+    ):
+        assert llm.is_tool_result_overflowing_threshold("tool output") == (
+            expected,
+            input_tokens,
+        )
+
+
+@pytest.mark.vcr(record_mode="once")
+def test_openai_input_token_count_live():
+    """OpenAI returns a positive input-token count for a real request."""
+    llm = OpenAICompletion(model="gpt-4o-mini")
+
+    assert llm.get_input_tokens_count("Count these input tokens.") > 0
+
+
 def test_openai_responses_api_prepare_params():
     """Test that Responses API params are prepared correctly."""
     llm = OpenAICompletion(
@@ -877,6 +1045,92 @@ def test_openai_completions_api_tool_format():
     assert "function" in tool
     assert tool["function"]["name"] == "get_weather"
     assert tool["function"]["description"] == "Get the weather for a location"
+
+
+def test_openai_completions_api_tool_with_dict_argument_is_not_strict():
+    """A dict-valued argument cannot be expressed in strict mode, so the tool
+    is sent non-strict with its value schema intact instead of as a closed
+    empty object the model could only fill with {}."""
+    llm = OpenAICompletion(model="gpt-4o", api="completions")
+
+    tools = [
+        {
+            "name": "fetch",
+            "description": "Fetch a URL",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string"},
+                    "headers": {
+                        "type": "object",
+                        "additionalProperties": {"type": "string"},
+                    },
+                },
+                "required": ["url", "headers"],
+            },
+        },
+        {
+            "name": "get_weather",
+            "description": "Get the weather for a location",
+            "parameters": {
+                "type": "object",
+                "properties": {"location": {"type": "string"}},
+                "required": ["location"],
+            },
+        },
+    ]
+
+    fetch, get_weather = llm._convert_tools_for_interference(tools)
+
+    assert fetch["function"]["strict"] is False
+    assert fetch["function"]["parameters"]["properties"]["headers"] == {
+        "type": "object",
+        "additionalProperties": {"type": "string"},
+    }
+    assert get_weather["function"]["strict"] is True
+    assert get_weather["function"]["parameters"]["additionalProperties"] is False
+
+
+def test_openai_responses_api_tool_with_dict_argument_is_not_strict():
+    """The Responses API treats a function tool as strict unless told otherwise,
+    so a tool with a dict argument has to be sent with strict turned off."""
+    llm = OpenAICompletion(model="gpt-5", api="responses")
+
+    tools = [
+        {
+            "name": "fetch",
+            "description": "Fetch a URL",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string"},
+                    "headers": {
+                        "type": "object",
+                        "additionalProperties": {"type": "string"},
+                    },
+                },
+                "required": ["url", "headers"],
+            },
+        },
+        {
+            "name": "get_weather",
+            "description": "Get the weather for a location",
+            "parameters": {
+                "type": "object",
+                "properties": {"location": {"type": "string"}},
+                "required": ["location"],
+            },
+        },
+    ]
+
+    fetch, get_weather = llm._convert_tools_for_responses(tools)
+
+    assert fetch["strict"] is False
+    assert fetch["parameters"]["properties"]["headers"] == {
+        "type": "object",
+        "additionalProperties": {"type": "string"},
+    }
+    assert "strict" not in get_weather
 
 
 def test_openai_responses_api_structured_output_format():
@@ -1091,6 +1345,40 @@ def test_openai_responses_api_defaults_missing_tool_call_arguments():
 
     assert params["input"][0]["arguments"] == "{}"
     assert params["input"][1]["arguments"] == "{}"
+
+
+def test_openai_chat_completions_sends_stop_sequences():
+    llm = OpenAICompletion(model="gpt-4o", stop=["\nObservation:"])
+
+    params = llm._prepare_completion_params([{"role": "user", "content": "hi"}])
+
+    assert params["stop"] == ["\nObservation:"]
+
+
+def test_openai_chat_completions_omits_stop_when_none_configured():
+    llm = OpenAICompletion(model="gpt-4o")
+
+    params = llm._prepare_completion_params([{"role": "user", "content": "hi"}])
+
+    assert "stop" not in params
+
+
+@pytest.mark.parametrize("model", ["gpt-5", "gpt-6-luna", "o1"])
+def test_openai_chat_completions_omits_stop_for_unsupported_models(model):
+    llm = OpenAICompletion(model=model, stop=["\nObservation:"])
+    assert llm.supports_stop_words() is False
+
+    params = llm._prepare_completion_params([{"role": "user", "content": "hi"}])
+
+    assert "stop" not in params
+
+
+def test_openai_responses_api_does_not_send_stop():
+    llm = OpenAICompletion(model="gpt-4o", api="responses", stop=["\nObservation:"])
+
+    params = llm._prepare_responses_params([{"role": "user", "content": "hi"}])
+
+    assert "stop" not in params
 
 
 def test_openai_responses_api_converts_tool_result_message():
@@ -1819,6 +2107,9 @@ def test_openai_gpt5_models_do_not_support_stop_words():
         "gpt-5.1-chat",
         "gpt-5.2",
         "gpt-5.2-chat",
+        "gpt-5.4-nano",
+        "gpt-6",
+        "gpt-6-luna",
     ]
 
     for model_name in gpt5_models:
@@ -1838,6 +2129,7 @@ def test_openai_non_gpt5_models_support_stop_words():
         "gpt-4.1",
         "gpt-4.1-mini",
         "gpt-4-turbo",
+        "gpt-3.5-turbo",
     ]
 
     for model_name in supported_models:
@@ -1874,21 +2166,23 @@ def test_openai_gpt5_still_applies_stop_words_client_side():
 def test_openai_gpt56_family_uses_official_context_window(model: str) -> None:
     """Native OpenAI must not inherit the shorter gpt-5 window for GPT-5.6."""
     llm = OpenAICompletion(model=model)
-    assert llm.get_context_window_size() == int(1_050_000 * CONTEXT_WINDOW_USAGE_RATIO)
+    assert llm.get_context_window_size() == int(922_000 * CONTEXT_WINDOW_USAGE_RATIO)
 
 
 def test_openai_prefixed_gpt56_luna_uses_official_context_window() -> None:
     llm = LLM(model="openai/gpt-5.6-luna")
     assert isinstance(llm, OpenAICompletion)
     assert llm.model == "gpt-5.6-luna"
-    assert llm.get_context_window_size() == int(1_050_000 * CONTEXT_WINDOW_USAGE_RATIO)
+    assert llm.get_context_window_size() == int(922_000 * CONTEXT_WINDOW_USAGE_RATIO)
 
 
 def test_openai_gpt5_and_gpt54_mini_keep_their_windows() -> None:
     gpt5 = OpenAICompletion(model="gpt-5")
     gpt54_mini = OpenAICompletion(model="gpt-5.4-mini")
-    assert gpt5.get_context_window_size() == int(400_000 * CONTEXT_WINDOW_USAGE_RATIO)
-    assert gpt54_mini.get_context_window_size() == int(400_000 * CONTEXT_WINDOW_USAGE_RATIO)
+    assert gpt5.get_context_window_size() == int(272_000 * CONTEXT_WINDOW_USAGE_RATIO)
+    assert gpt54_mini.get_context_window_size() == int(
+        272_000 * CONTEXT_WINDOW_USAGE_RATIO
+    )
 
 
 def test_openai_stop_words_still_applied_to_regular_responses():
@@ -2389,3 +2683,171 @@ def test_openai_no_detail_fields_omitted():
     assert usage["completion_tokens"] == 30
     assert "cached_prompt_tokens" not in usage
     assert "reasoning_tokens" not in usage
+
+
+def _usage(prompt_tokens: int, completion_tokens: int) -> MagicMock:
+    return MagicMock(
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        total_tokens=prompt_tokens + completion_tokens,
+        prompt_tokens_details=None,
+        completion_tokens_details=None,
+    )
+
+
+def _stream_chunk(
+    content: str | None,
+    *,
+    usage: Any = None,
+    finish_reason: str | None = None,
+    choices: bool = True,
+    tool_call: tuple[str | None, str | None, str] | None = None,
+) -> MagicMock:
+    """Build a streamed chunk; ``tool_call`` is (id, name, arguments fragment)."""
+    chunk = MagicMock()
+    chunk.id = "chatcmpl-1"
+    chunk.usage = usage
+    if not choices:
+        chunk.choices = []
+        return chunk
+    chunk.choices = [MagicMock()]
+    chunk.choices[0].delta = MagicMock()
+    chunk.choices[0].delta.content = content
+    chunk.choices[0].delta.tool_calls = None
+    chunk.choices[0].finish_reason = finish_reason
+    if tool_call is not None:
+        call = MagicMock()
+        call.index = 0
+        call.id, call.function.name, call.function.arguments = tool_call
+        chunk.choices[0].delta.tool_calls = [call]
+    return chunk
+
+
+def _chunks_that_all_carry_usage(
+    first: str = "Hello", last: str = " world"
+) -> list[MagicMock]:
+    """OpenAI reports usage only on a final chunk with empty choices. A vLLM
+    server asked for ``continuous_usage_stats`` attaches the running totals to
+    every chunk, so a delta must not be dropped for carrying usage."""
+    return [
+        _stream_chunk(first, usage=_usage(10, 2)),
+        _stream_chunk(last, finish_reason="stop", usage=_usage(10, 5)),
+        _stream_chunk(None, usage=_usage(10, 5), choices=False),
+    ]
+
+
+def _async_create(chunks: list[MagicMock]) -> Any:
+    async def mock_create(**kwargs: Any) -> Any:
+        async def stream() -> Any:
+            for chunk in chunks:
+                yield chunk
+
+        return stream()
+
+    return mock_create
+
+
+def test_openai_streaming_keeps_the_delta_of_a_chunk_that_also_carries_usage():
+    llm = LLM(model="openai/gpt-4o-mini", stream=True)
+
+    with patch.object(
+        llm._client.chat.completions,
+        "create",
+        return_value=iter(_chunks_that_all_carry_usage()),
+    ):
+        result = llm.call(messages=[{"role": "user", "content": "Say hello"}])
+
+    assert result == "Hello world"
+    usage = llm.get_token_usage_summary()
+    assert (usage.prompt_tokens, usage.completion_tokens, usage.total_tokens) == (
+        10,
+        5,
+        15,
+    )
+
+
+def test_openai_streaming_keeps_a_tool_call_whose_chunks_also_carry_usage():
+    llm = LLM(model="openai/gpt-4o-mini", stream=True)
+    chunks = [
+        _stream_chunk(
+            None,
+            tool_call=("call_abc123", "calculator", '{"expr'),
+            usage=_usage(10, 2),
+        ),
+        _stream_chunk(
+            None,
+            tool_call=(None, None, 'ession": "1+1"}'),
+            finish_reason="tool_calls",
+            usage=_usage(10, 5),
+        ),
+        _stream_chunk(None, usage=_usage(10, 5), choices=False),
+    ]
+
+    with patch.object(
+        llm._client.chat.completions, "create", return_value=iter(chunks)
+    ):
+        result = llm.call(
+            messages=[{"role": "user", "content": "Calculate 1+1"}],
+            tools=[
+                {
+                    "type": "function",
+                    "function": {
+                        "name": "calculator",
+                        "description": "Calculate expression",
+                        "parameters": {
+                            "type": "object",
+                            "properties": {"expression": {"type": "string"}},
+                        },
+                    },
+                }
+            ],
+            available_functions=None,
+        )
+
+    assert isinstance(result, list)
+    assert [call["id"] for call in result] == ["call_abc123"]
+    assert result[0]["function"]["name"] == "calculator"
+    assert result[0]["function"]["arguments"] == '{"expression": "1+1"}'
+    assert llm.get_token_usage_summary().total_tokens == 15
+
+
+@pytest.mark.asyncio
+async def test_openai_async_streaming_keeps_the_delta_of_a_chunk_that_also_carries_usage():
+    llm = LLM(model="openai/gpt-4o-mini", stream=True)
+
+    with patch.object(
+        llm._async_client.chat.completions,
+        "create",
+        side_effect=_async_create(_chunks_that_all_carry_usage()),
+    ):
+        result = await llm.acall(messages=[{"role": "user", "content": "Say hello"}])
+
+    assert result == "Hello world"
+    usage = llm.get_token_usage_summary()
+    assert (usage.prompt_tokens, usage.completion_tokens, usage.total_tokens) == (
+        10,
+        5,
+        15,
+    )
+
+
+@pytest.mark.asyncio
+async def test_openai_async_streaming_structured_output_keeps_the_delta_of_a_chunk_that_also_carries_usage():
+    from pydantic import BaseModel
+
+    class Greeting(BaseModel):
+        name: str
+
+    llm = LLM(model="openai/gpt-4o-mini", stream=True)
+    chunks = _chunks_that_all_carry_usage('{"name": "Wor', 'ld"}')
+
+    with patch.object(
+        llm._async_client.chat.completions, "create", side_effect=_async_create(chunks)
+    ):
+        result = await llm.acall(
+            messages=[{"role": "user", "content": "Say hello"}],
+            response_model=Greeting,
+        )
+
+    assert result == Greeting(name="World")
+    assert llm.get_token_usage_summary().total_tokens == 15

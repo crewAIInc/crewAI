@@ -24,9 +24,6 @@ def select_choice(prompt_message: str, choices: Sequence[str]) -> str | None:
         The selected choice from the list, or None if the user chooses to quit.
     """
 
-    provider_models = get_provider_data()
-    if not provider_models:
-        return None
     click.secho(prompt_message, fg="cyan")
     for idx, choice in enumerate(choices, start=1):
         click.secho(f"{idx}. {choice}", fg="cyan")
@@ -143,13 +140,14 @@ def read_cache_file(cache_file: Path) -> dict[str, Any] | None:
         cache_file: The path to the cache file.
 
     Returns:
-        The JSON content of the cache file or None if the JSON is invalid.
+        The JSON content of the cache file or None if the cache cannot be read.
     """
     try:
         with open(cache_file, "r") as f:
             data: dict[str, Any] = json.load(f)
             return data
-    except json.JSONDecodeError:
+    except (OSError, ValueError):
+        # A cache we cannot decode is a cache miss, not a crash.
         return None
 
 

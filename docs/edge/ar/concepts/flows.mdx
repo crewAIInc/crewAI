@@ -477,6 +477,21 @@ flow_2.kickoff(restore_from_state_id=flow_1.state.id)
 
 إذا لم يطابق `restore_from_state_id` المقدم أي حالة مستمرة، يعود kickoff بصمت إلى السلوك الافتراضي — نفس سلوك `inputs["id"]` عند عدم العثور عليه. الجمع بين `restore_from_state_id` و `from_checkpoint` يطلق `ValueError`؛ اختر مصدر ترطيب واحدًا. تثبيت `inputs["id"]` أثناء التفرع يشارك مفتاح الاستمرارية مع تدفق آخر — عادةً ما تريد استخدام `restore_from_state_id` فقط.
 
+### فحص سجل الحالة
+
+يحتفظ `SQLiteFlowPersistence` بكل لقطة يحفظها، بينما يعيد `load_state` أحدثها فقط. استخدم `list_state_history` للتنقل بين صفحات بيانات اللقطات الوصفية للتدفق — `id` الصف و `method_name` و `timestamp` — دون تحميل حمولات الحالة. تُرتَّب السجلات من الأقدم إلى الأحدث حسب `id` الصف؛ يجب أن تكون قيمة `limit` بين 1 و `MAX_HISTORY_LIMIT` (1000) وأن تكون قيمة `offset` غير سالبة. قيمة `id` في السجل هي معرّف صف في التخزين وليست `state.id` الخاص بالتدفق — لا يمكن تمريرها إلى `restore_from_state_id`. لأدوات الفحص مثل CLI، تفتح `SQLiteFlowPersistence.read_history` قاعدة البيانات للقراءة فقط وتعيد قائمة فارغة عندما لا يكون ملف قاعدة البيانات أو الجدول أو التدفق موجودًا. لا تنشئ قاعدة البيانات أو جداولها أبدًا، لكن قراءة قاعدة بيانات بوضع WAL قد تنشئ أو تترك ملفات جانبية `-wal`/`-shm` بجوارها، ويُطلَق `sqlite3.OperationalError` إذا تعذّر إنشاء هذه الملفات. يمكن للواجهات الخلفية الأخرى تجاوز `list_state_history`؛ التنفيذ الأساسي يطلق `NotImplementedError`.
+
+```python
+from crewai.flow.persistence import SQLiteFlowPersistence
+
+persistence = SQLiteFlowPersistence("flows.db")
+for record in persistence.list_state_history(flow.state.id, limit=20, offset=0):
+    print(record.id, record.method_name, record.timestamp)
+
+# Read-only: never creates the database or tables, never changes schema or data
+records = SQLiteFlowPersistence.read_history("flows.db", flow.state.id)
+```
+
 ### كيف تعمل
 
 1. **تعريف الحالة الفريد**
@@ -493,6 +508,105 @@ flow_2.kickoff(restore_from_state_id=flow_1.state.id)
    - رسائل خطأ شاملة لعمليات قاعدة البيانات
    - تحقق تلقائي من الحالة أثناء الحفظ والتحميل
    - ملاحظات واضحة عند مواجهة مشاكل في عمليات الاستمرارية
+
+### فحص الحالة المستمرة
+
+استخدم `crewai flow states` لسرد الحالات المحفوظة لتدفق، من الأقدم إلى الأحدث:
+
+```bash
+crewai flow states FLOW_UUID [--db PATH] [--limit N] [--offset N] [--json]
+```
+
+يعرض الأمر معرّف السجل واسم الدالة والوقت لكل حالة، ولكن ليس الحالة نفسها. يحدد `--limit` عدد الحالات المعروضة (50 افتراضيًا، و1000 كحد أقصى)، ويحدد `--offset` عدد الحالات المراد تخطيها، لذا يعرض `--offset 50` الصفحة الثانية. يعمل `--db` و`--json` كما يعملان مع `crewai flow state` أدناه. إذا لم تكن للتدفق حالات محفوظة، فلا يُعرض شيء.
+
+```bash
+crewai flow states 11111111-1111-4111-8111-111111111111
+```
+
+```text
+Storage:   flow state history (flow_states), not a checkpoint
+Source:    /path/to/flow_states.db
+Flow UUID: 11111111-1111-4111-8111-111111111111
+States:    2 shown (offset 0, limit 50)
+
+Record  Method  Time
+     1  draft   2026-11-15T10:00:00+00:00
+     2  review  2026-11-15T10:05:00+00:00
+
+Show one: crewai flow state 11111111-1111-4111-8111-111111111111 RECORD_ID
+```
+
+ثم مرّر أحد معرّفات السجلات هذه إلى `crewai flow state` لعرض تلك الحالة المحفوظة:
+
+```bash
+crewai flow state FLOW_UUID RECORD_ID [--db PATH] [--json]
+```
+
+- `FLOW_UUID` هو `state.id` الخاص بالتدفق.
+- `RECORD_ID` هو معرّف الصف للحالة المحفوظة في جدول `flow_states`. وهو ليس `state.id` الخاص بالتدفق.
+- `--db` هو ملف SQLite المراد قراءته. بدونه، يقرأ الأمر الملف الذي يكتب إليه `SQLiteFlowPersistence()` الافتراضي. يعتمد هذا الموقع على اسم المجلد الحالي، أو على `CREWAI_STORAGE_DIR` عند تعيينه، لذا شغّل الأمر من مجلد المشروع أو مرّر `--db`. إذا لم يكن الملف موجودًا، تعرض رسالة الخطأ المسار الذي تم التحقق منه.
+- `--json` يطبع السجل بصيغة JSON للاستخدام في السكربتات.
+
+```bash
+crewai flow state 11111111-1111-4111-8111-111111111111 2 --json
+```
+
+```json
+{
+  "storage": "flow_states",
+  "db": "/path/to/flow_states.db",
+  "flow_uuid": "11111111-1111-4111-8111-111111111111",
+  "record_id": 2,
+  "method_name": "review",
+  "timestamp": "2026-11-15T10:05:00+00:00",
+  "state": {
+    "id": "11111111-1111-4111-8111-111111111111",
+    "count": 2
+  }
+}
+```
+
+لمعرفة ما تغيّر بين حالتين محفوظتين لتدفق ما، مرّر معرّفَي سجلّين من سجلاته إلى `crewai flow diff`:
+
+```bash
+crewai flow diff FLOW_UUID BEFORE_ID AFTER_ID [--db PATH] [--json]
+```
+
+```bash
+crewai flow diff 11111111-1111-4111-8111-111111111111 1 2
+```
+
+```text
+Storage:   flow state history (flow_states), not a checkpoint
+Source:    /path/to/flow_states.db
+Flow UUID: 11111111-1111-4111-8111-111111111111
+Before:    record 1  draft  2026-11-15T10:00:00+00:00
+After:     record 2  review  2026-11-15T10:05:00+00:00
+
+~ count: 1 -> 2
+```
+
+تشير `+` إلى مفتاح مضاف، و`-` إلى مفتاح محذوف، و`~` إلى قيمة متغيّرة. تُقارن القواميس المتداخلة مفتاحًا بمفتاح، أما القائمة فتُعد قيمة واحدة. يعمل `--db` و`--json` كما في `crewai flow state`.
+
+المقارنة نفسها متاحة في الشيفرة:
+
+```python
+from crewai.flow.persistence import SQLiteFlowPersistence, compare_flow_states
+
+persistence = SQLiteFlowPersistence("flows.db")
+records = persistence.list_state_history(flow.state.id)
+diff = compare_flow_states(
+    persistence.load_state_from_history(flow.state.id, records[0].id),
+    persistence.load_state_from_history(flow.state.id, records[-1].id),
+)
+print(diff.render_text())
+```
+
+<Note>
+يحفظ `@persist` صفًا واحدًا في كل مرة تنتهي فيها دالة مستمرة، لذا فهذه حالات Flow لكل دالة. وهي ليست نقاط تحقق (checkpoints)؛ استخدم `crewai checkpoint` لاستعراضها.
+</Note>
+
+الأوامر الثلاثة جميعها للقراءة فقط. فهي لا تنشئ قاعدة البيانات أو مجلدها، ولا تكتب إليها، ولا تغيّر إعدادات السجل (journal) الخاصة بها، لذا من الآمن تشغيلها بينما لا يزال تدفق يكتب إلى الملف نفسه.
 
 ### اعتبارات مهمة
 
@@ -617,6 +731,8 @@ flow.kickoff()
 
 ```python Code
 import random
+from typing import Literal
+
 from crewai.flow.flow import Flow, listen, router, start
 from pydantic import BaseModel
 
@@ -632,7 +748,7 @@ class RouterFlow(Flow[ExampleState]):
         self.state.success_flag = random_boolean
 
     @router(start_method)
-    def second_method(self):
+    def second_method(self) -> Literal["success", "failed"]:
         if self.state.success_flag:
             return "success"
         else:
@@ -668,6 +784,8 @@ Fourth method running
 تستمع `third_method` و `fourth_method` لمخرجات `second_method` وتُنفَّذ بناءً على القيمة المُعادة.
 
 عند تشغيل هذا التدفق، ستتغير المخرجات بناءً على القيمة المنطقية العشوائية المولّدة بواسطة `start_method`.
+
+صرّح بتسميات الموجّه حتى تتمكن الأدوات من رؤية فروعه: حدّد نوع الإرجاع بـ `Literal[...]`، كما تفعل `second_method`، أو مرّرها صراحةً عبر `@router(start_method, emit=["success", "failed"])`. يقرأ `flow.plot()` و `crewai flow plot` التسميات من هناك؛ وبدونها لا يستطيع المخطط رسم فروع الموجّه.
 
 ### الإنسان في الحلقة (التغذية الراجعة البشرية)
 
@@ -988,6 +1106,12 @@ uv run kickoff
 
 سيُنفَّذ التدفق، ويجب أن ترى المخرجات في وحدة التحكم.
 
+لتشغيل التدفق بمدخلات أخرى، مرّرها ككائن JSON. يشغّل `crewai run` التدفق بها بالطريقة نفسها التي يُشغَّل بها التدفق المنشور، فتضبط حقول الحالة المطابقة:
+
+```bash
+crewai run --inputs '{"topic": "Quantum Computing"}'
+```
+
 ## رسم التدفقات
 
 يمكن أن يوفر تصوير سير عمل الذكاء الاصطناعي رؤى قيمة حول هيكل ومسارات تنفيذ تدفقاتك. تقدم CrewAI أداة تصوير قوية تتيح لك إنشاء رسوم بيانية تفاعلية لتدفقاتك، مما يسهّل فهم وتحسين سير عمل الذكاء الاصطناعي.
@@ -1035,13 +1159,13 @@ crewai flow plot
 
 إذا كنت مهتمًا باستكشاف أمثلة إضافية للتدفقات، لدينا مجموعة متنوعة من التوصيات في مستودع الأمثلة. إليك أربعة أمثلة تدفق محددة، كل منها يعرض حالات استخدام فريدة لمساعدتك في مطابقة نوع مشكلتك الحالية مع مثال محدد:
 
-1. **تدفق الرد التلقائي على البريد الإلكتروني**: يوضح هذا المثال حلقة لا نهائية حيث تعمل مهمة خلفية باستمرار لأتمتة ردود البريد الإلكتروني. إنها حالة استخدام رائعة للمهام التي تحتاج إلى التنفيذ بشكل متكرر دون تدخل يدوي. [عرض المثال](https://github.com/crewAIInc/crewAI-examples/tree/main/email_auto_responder_flow)
+1. **تدفق الرد التلقائي على البريد الإلكتروني**: يوضح هذا المثال حلقة لا نهائية حيث تعمل مهمة خلفية باستمرار لأتمتة ردود البريد الإلكتروني. إنها حالة استخدام رائعة للمهام التي تحتاج إلى التنفيذ بشكل متكرر دون تدخل يدوي. [عرض المثال](https://github.com/crewAIInc/crewAI-examples/tree/main/flows/email_auto_responder_flow)
 
-2. **تدفق تقييم العملاء المحتملين**: يعرض هذا التدفق إضافة تغذية راجعة بشرية والتعامل مع فروع شرطية مختلفة باستخدام الموجّه. إنه مثال ممتاز لكيفية دمج اتخاذ القرارات الديناميكية والرقابة البشرية في سير عملك. [عرض المثال](https://github.com/crewAIInc/crewAI-examples/tree/main/lead-score-flow)
+2. **تدفق تقييم العملاء المحتملين**: يعرض هذا التدفق إضافة تغذية راجعة بشرية والتعامل مع فروع شرطية مختلفة باستخدام الموجّه. إنه مثال ممتاز لكيفية دمج اتخاذ القرارات الديناميكية والرقابة البشرية في سير عملك. [عرض المثال](https://github.com/crewAIInc/crewAI-examples/tree/main/flows/lead-score-flow)
 
-3. **تدفق كتابة كتاب**: يتفوق هذا المثال في ربط فرق Crew متعددة معًا، حيث تُستخدم مخرجات فريق واحد بواسطة فريق آخر. على وجه التحديد، يقوم فريق واحد بوضع مخطط لكتاب كامل، ويقوم فريق آخر بإنشاء فصول بناءً على المخطط. في النهاية، يتم ربط كل شيء لإنتاج كتاب كامل. هذا التدفق مثالي للعمليات المعقدة متعددة الخطوات التي تتطلب تنسيقًا بين مهام مختلفة. [عرض المثال](https://github.com/crewAIInc/crewAI-examples/tree/main/write_a_book_with_flows)
+3. **تدفق كتابة كتاب**: يتفوق هذا المثال في ربط فرق Crew متعددة معًا، حيث تُستخدم مخرجات فريق واحد بواسطة فريق آخر. على وجه التحديد، يقوم فريق واحد بوضع مخطط لكتاب كامل، ويقوم فريق آخر بإنشاء فصول بناءً على المخطط. في النهاية، يتم ربط كل شيء لإنتاج كتاب كامل. هذا التدفق مثالي للعمليات المعقدة متعددة الخطوات التي تتطلب تنسيقًا بين مهام مختلفة. [عرض المثال](https://github.com/crewAIInc/crewAI-examples/tree/main/flows/write_a_book_with_flows)
 
-4. **تدفق مساعد الاجتماعات**: يوضح هذا التدفق كيفية بث حدث واحد لتشغيل إجراءات متابعة متعددة. على سبيل المثال، بعد اكتمال اجتماع، يمكن للتدفق تحديث لوحة Trello وإرسال رسالة Slack وحفظ النتائج. إنه مثال رائع للتعامل مع نتائج متعددة من حدث واحد، مما يجعله مثاليًا لإدارة المهام الشاملة وأنظمة الإشعارات. [عرض المثال](https://github.com/crewAIInc/crewAI-examples/tree/main/meeting_assistant_flow)
+4. **تدفق مساعد الاجتماعات**: يوضح هذا التدفق كيفية بث حدث واحد لتشغيل إجراءات متابعة متعددة. على سبيل المثال، بعد اكتمال اجتماع، يمكن للتدفق تحديث لوحة Trello وإرسال رسالة Slack وحفظ النتائج. إنه مثال رائع للتعامل مع نتائج متعددة من حدث واحد، مما يجعله مثاليًا لإدارة المهام الشاملة وأنظمة الإشعارات. [عرض المثال](https://github.com/crewAIInc/crewAI-examples/tree/main/flows/meeting_assistant_flow)
 
 من خلال استكشاف هذه الأمثلة، يمكنك الحصول على رؤى حول كيفية الاستفادة من تدفقات CrewAI لحالات استخدام متنوعة، من أتمتة المهام المتكررة إلى إدارة العمليات المعقدة متعددة الخطوات مع اتخاذ القرارات الديناميكية والتغذية الراجعة البشرية.
 

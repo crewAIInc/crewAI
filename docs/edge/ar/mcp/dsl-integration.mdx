@@ -12,7 +12,7 @@ mode: "wide"
 <Info>
   هذا هو **النهج الموصى به** لمعظم حالات استخدام MCP. للسيناريوهات المتقدمة
   التي تتطلب إدارة اتصال يدوية، راجع
-  [MCPServerAdapter](/ar/mcp/overview#advanced-mcpserveradapter).
+  [MCPServerAdapter](/ar/mcp/overview#متقدم-mcpserveradapter).
 </Info>
 
 ## الاستخدام الأساسي
@@ -229,6 +229,8 @@ agent = Agent(
 # MCP connection is made only when a tool is actually executed
 # This minimizes connection overhead and improves startup performance
 ```
+
+يفتح كل استدعاء للأداة اتصالاً جديداً ويغلقه عند انتهاء الاستدعاء. مع `MCPServerStdio`، يعني ذلك بدء عملية خادم جديدة لكل استدعاء، لذا لا تتشارك الاستدعاءات حالة الجلسة. للخوادم التي تحتفظ بالحالة في جلستها بين الاستدعاءات، استخدم [MCPServerAdapter](/ar/mcp/overview#متقدم-mcpserveradapter) الذي يُبقي اتصالاً واحداً مفتوحاً طوال كتلة `with`.
 
 ## التكامل مع الميزات الموجودة
 
