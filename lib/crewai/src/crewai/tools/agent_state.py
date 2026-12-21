@@ -72,10 +72,10 @@ _attached_data: ContextVar[_AttachedData | None] = ContextVar(
 DEFAULT_STATE_TOKEN_BUDGET = 25_000
 
 
-def _count_state_tokens(text: str, llm: Any, budget: int) -> int:
-    """How many tokens this text of the state is, for the agent's own model.
+def _count_tokens(text: str, llm: Any, budget: int) -> int:
+    """How many tokens a text is, for the agent's own model.
 
-    A state well under its budget by a quick estimate (one token per four
+    A text well under its budget by a quick estimate (one token per four
     characters, under half the budget) is not counted further. Nearer the
     budget, the agent's model counts it with its own tokenizer
     (``get_input_tokens_count``, which most providers answer exactly), so the
@@ -88,8 +88,8 @@ def _count_state_tokens(text: str, llm: Any, budget: int) -> int:
         return int(llm.get_input_tokens_count(text))
     except Exception as exc:
         logger.warning(
-            "Estimating the state's tokens as one per four characters: the model "
-            "could not count them (%s).",
+            "Estimating tokens as one per four characters: the model could not "
+            "count them (%s).",
             exc,
         )
         return estimate

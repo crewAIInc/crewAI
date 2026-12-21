@@ -51,14 +51,20 @@ from crewai.tools.agent_state import (
     _approval_run,
     _attached_data,
     _calls_before_the_pause,
-    _count_state_tokens,
+    _count_tokens,
     _data_message,
     _over_budget,
     _state_reader,
     _steps_before_the_pause,
 )
 from crewai.tools.base_tool import BaseTool, Tool, _never_cache_function
+from crewai.tools.saved_results import (
+    READ_TOOL,
+    ReadSavedResult,
+    outline_older_results,
+)
 from crewai.utilities.message_utils import message_content_text
+from crewai.utilities.string_utils import sanitize_tool_name
 from crewai.utilities.types import LLMMessage
 
 
@@ -218,11 +224,27 @@ def _with_data_message(messages: list[LLMMessage], body: str) -> list[LLMMessage
     return [*messages[:newest], data, *messages[newest:]]
 
 
-def _llm_history(messages: list[ConversationMessage]) -> list[LLMMessage]:
-    """The conversation as the agent sees it, each reply after its tool calls."""
+def _llm_history(
+    messages: list[ConversationMessage], saved: dict[str, str] | None, llm: Any = None
+) -> list[LLMMessage]:
+    """The conversation as the agent sees it, each reply after its tool calls.
+
+    Only the latest reply that called tools keeps its results whole. Older
+    results that list items become outlines, saved whole in ``saved``; with
+    no ``saved``, every result is sent whole.
+    """
+    latest = max(
+        (i for i, message in enumerate(messages) if _TOOL_MESSAGES in message.metadata),
+        default=None,
+    )
     history: list[LLMMessage] = []
-    for message in messages:
-        history.extend(message.metadata.get(_TOOL_MESSAGES, []))
+    for i, message in enumerate(messages):
+        tool_messages = message.metadata.get(_TOOL_MESSAGES, [])
+        history.extend(
+            tool_messages
+            if i == latest or saved is None
+            else outline_older_results(tool_messages, saved, llm)
+        )
         # Restored messages carry every unset field as None; keep content,
         # which an assistant tool-call message sends as None.
         history.append(
@@ -266,7 +288,7 @@ class _AgentTurnState:
 
     def listing(self) -> str:
         lines = self._lines()
-        size = _count_state_tokens("\n".join(lines), self._llm, self._budget)
+        size = _count_tokens("\n".join(lines), self._llm, self._budget)
         if size > self._budget:
             # Told every turn it stays over, not only when a write takes it there.
             lines.insert(0, _over_budget(size, self._budget))
@@ -381,7 +403,7 @@ class _AgentTurnState:
         }
         # Told when it writes, so it can choose what to drop: the state is kept
         # whole, never cut by the framework.
-        size = _count_state_tokens("\n".join(self._lines()), self._llm, self._budget)
+        size = _count_tokens("\n".join(self._lines()), self._llm, self._budget)
         if size > self._budget:
             result["warning"] = _over_budget(size, self._budget)
         return json.dumps(result, ensure_ascii=False)
@@ -487,11 +509,26 @@ def agent_flow(
         async def _run_agent(
             self, answered: tuple[dict[str, Any], bool, str] | None = None
         ) -> LiteAgentOutput:
-            history = _llm_history(self.state.messages)
+            agent = load_agent()
+            # Outlines name the reader: an agent with its own tool of that name
+            # gets every result whole.
+            taken = any(
+                sanitize_tool_name(t.name) == READ_TOOL for t in agent.tools or []
+            )
+            saved: dict[str, str] | None = None if taken else {}
+            history = _llm_history(self.state.messages, saved, agent.llm)
             messages = history
             if not messages:
                 raise ValueError("messages must be a non-empty string or message list")
-            agent = load_agent()
+            if saved:
+                agent = agent.model_copy(
+                    update={
+                        "tools": [
+                            *(agent.tools or []),
+                            ReadSavedResult(saved=saved, llm=agent.llm),
+                        ]
+                    }
+                )
             data: list[str] = []
             turn: _AgentTurnState | None = None
             if state is not None:
