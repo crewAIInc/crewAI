@@ -1180,6 +1180,17 @@ def _build_model_from_schema(  # type: ignore[no-any-unimported]
     return model
 
 
+_PYDANTIC_RESERVED_FIELD_NAMES = frozenset({"model_config", "model_post_init"})
+_PYDANTIC_PROTECTED_FIELD_PREFIXES = ("model_dump", "model_validate")
+
+
+def _is_pydantic_reserved_field_name(name: str) -> bool:
+    """Return whether Pydantic rejects or treats ``name`` specially as a field."""
+    return name in _PYDANTIC_RESERVED_FIELD_NAMES or name.startswith(
+        _PYDANTIC_PROTECTED_FIELD_PREFIXES
+    )
+
+
 def _python_field_names(properties: dict[str, Any]) -> dict[str, str]:
     """Map each JSON schema property name to a name Pydantic accepts as a field.
 
@@ -1187,15 +1198,25 @@ def _python_field_names(properties: dict[str, Any]) -> dict[str, str]:
     refuses it as a field, so a schema with ``_rationale`` (as some MCP servers
     send) could not be built at all. Such a property becomes ``rationale`` (or
     ``rationale_``, ``rationale__``... when that name is taken), and the
-    original name is kept as the field's alias. Other names are unchanged.
+    original name is kept as the field's alias. Property names that collide
+    with Pydantic's config or protected field names (for example
+    ``model_config``, ``model_dump`` and ``model_validate``) get a ``field_``
+    prefixed field name for the same reason. Other names are unchanged.
     """
     names: dict[str, str] = {}
-    taken = {name for name in properties if not name.startswith("_")}
+    taken = {
+        name
+        for name in properties
+        if not name.startswith("_") and not _is_pydantic_reserved_field_name(name)
+    }
     for name in properties:
-        if not name.startswith("_"):
+        if not name.startswith("_") and not _is_pydantic_reserved_field_name(name):
             names[name] = name
             continue
-        candidate = name.lstrip("_") or "field"
+        candidate = name.lstrip("_") if name.startswith("_") else name
+        candidate = candidate or "field"
+        if _is_pydantic_reserved_field_name(candidate):
+            candidate = f"field_{candidate}"
         while candidate in taken:
             candidate += "_"
         taken.add(candidate)

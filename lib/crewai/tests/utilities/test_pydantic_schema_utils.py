@@ -1944,3 +1944,76 @@ class TestLeadingUnderscorePropertyNames:
         schemas, _, _ = convert_tools_to_openai_schema([tool])
         properties = schemas[0]["function"]["parameters"]["properties"]
         assert {"domain", "_rationale", "_model"} <= set(properties)
+
+
+class TestPydanticReservedPropertyNames:
+    """Properties that collide with Pydantic config or protected names.
+
+    ``model_config`` is treated as model configuration and dropped, while
+    protected names such as ``model_dump`` and ``model_validate`` raise when
+    the model is built. These names must keep their place in the JSON schema.
+    """
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "model_config",
+            "model_post_init",
+            "model_dump",
+            "model_dump_json",
+            "model_validate",
+            "model_validate_json",
+            "model_validate_strings",
+        ],
+    )
+    def test_reserved_pydantic_property_names_round_trip(self, name: str) -> None:
+        schema = {
+            "type": "object",
+            "title": "ReservedSchema",
+            "properties": {
+                "query": {"type": "string"},
+                name: {"type": "string", "description": "Reserved name"},
+            },
+            "required": [name],
+        }
+        model = create_model_from_schema(schema)
+        schema_out = model.model_json_schema()
+        assert list(schema_out["properties"]) == ["query", name]
+        assert schema_out["properties"][name]["description"] == "Reserved name"
+        assert schema_out["required"] == [name]
+
+        instance = model.model_validate({"query": "q", name: "value"})
+        assert instance.model_dump() == {"query": "q", name: "value"}
+
+    def test_reserved_name_collision_with_explicit_field(self) -> None:
+        model = create_model_from_schema(
+            {
+                "type": "object",
+                "properties": {
+                    "model_dump": {"type": "string"},
+                    "field_model_dump": {"type": "string"},
+                },
+            }
+        )
+        instance = model.model_validate(
+            {"model_dump": "a", "field_model_dump": "b"}
+        )
+        assert instance.model_dump() == {
+            "model_dump": "a",
+            "field_model_dump": "b",
+        }
+
+    def test_nested_object_with_reserved_property(self) -> None:
+        model = create_model_from_schema(
+            {
+                "type": "object",
+                "properties": {
+                    "meta": {
+                        "type": "object",
+                        "properties": {"model_config": {"type": "string"}},
+                    }
+                },
+            }
+        )
+        instance = model.model_validate({"meta": {"model_config": "x"}})
+        assert instance.model_dump() == {"meta": {"model_config": "x"}}
