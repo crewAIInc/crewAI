@@ -88,6 +88,20 @@ def test_persistent_recreates_sandbox_after_ttl(client):
     client.sandboxes.destroy.assert_not_called()
 
 
+def test_persistent_timestamps_sandbox_before_create_returns(client):
+    tool = SandcoveryExecTool(persistent=True, ttl_seconds=60)
+    ticks = iter([1000.0, 5000.0])
+
+    with patch(
+        "crewai_tools.tools.sandcovery_sandbox_tool.sandcovery_base_tool.time.monotonic",
+        side_effect=lambda: next(ticks),
+    ):
+        sandbox_id, should_destroy = tool._acquire_sandbox()
+
+    assert (sandbox_id, should_destroy) == ("sbx_1", False)
+    assert tool._persistent_created_at == 1000.0
+
+
 def test_persistent_registers_atexit_handler_once(client):
     client.sandboxes.exec.return_value = ExecResult(
         exit_code=0, stdout="", stderr="", duration_ms=1
@@ -137,6 +151,17 @@ def test_file_binary_write_rejects_invalid_base64(client):
         tool._run(action="write", path="/tmp/x.bin", content="!!!", binary=True)
 
     client.sandboxes.write_file.assert_not_called()
+
+
+def test_file_binary_write_accepts_wrapped_base64(client):
+    tool = SandcoveryFileTool(sandbox_id="sbx_own")
+    data = bytes([0, 255, 1])
+    encoded = base64.b64encode(data).decode()
+    wrapped = f"{encoded[:2]}\n{encoded[2:]} \n"
+
+    tool._run(action="write", path="/tmp/x.bin", content=wrapped, binary=True)
+
+    client.sandboxes.write_file.assert_called_once_with("sbx_own", "/tmp/x.bin", data)
 
 
 def test_file_binary_round_trip(client):

@@ -130,8 +130,9 @@ class SandcoveryBaseTool(BaseTool):
                     or time.monotonic() - self._persistent_created_at
                     >= self.ttl_seconds
                 ):
+                    created_at = time.monotonic()
                     self._persistent_sandbox_id = self._create_sandbox()
-                    self._persistent_created_at = time.monotonic()
+                    self._persistent_created_at = created_at
                     if not self._atexit_registered:
                         atexit.register(self.close)
                         self._atexit_registered = True

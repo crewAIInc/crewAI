@@ -80,7 +80,7 @@ class SandcoveryFileTool(SandcoveryBaseTool):
                 }
             if action == "write":
                 payload = (
-                    base64.b64decode(content or "", validate=True)
+                    base64.b64decode("".join((content or "").split()), validate=True)
                     if binary
                     else (content or "").encode("utf-8")
                 )
