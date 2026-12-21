@@ -181,6 +181,17 @@ def detect_content_type_from_path(path: Path, filename: str | None = None) -> st
         return _fallback_content_type(fallback_filename, _read_magic_header(path))
 
 
+def validate_chunk_size(chunk_size: int) -> None:
+    """Reject non-positive chunk sizes.
+
+    ``read(0)`` yields no chunks at all (silently dropping the file's
+    contents) and ``read(-1)`` reads the whole file into memory, defeating
+    chunked streaming; ``range(..., 0)`` raises a cryptic error instead.
+    """
+    if chunk_size <= 0:
+        raise ValueError(f"chunk_size must be positive, got {chunk_size}")
+
+
 class _BinaryIOValidator:
     """Pydantic validator for BinaryIO types."""
 
@@ -293,6 +304,7 @@ class FilePath(BaseModel):
         Yields:
             Chunks of file content.
         """
+        validate_chunk_size(chunk_size)
         with open(self.path, "rb") as f:
             while chunk := f.read(chunk_size):
                 yield chunk
@@ -306,6 +318,7 @@ class FilePath(BaseModel):
         Yields:
             Chunks of file content.
         """
+        validate_chunk_size(chunk_size)
         async with aiofiles.open(self.path, "rb") as f:
             while chunk := await f.read(chunk_size):
                 yield chunk
@@ -346,6 +359,7 @@ class FileBytes(BaseModel):
         Yields:
             Chunks of bytes content.
         """
+        validate_chunk_size(chunk_size)
         for i in range(0, len(self.data), chunk_size):
             yield self.data[i : i + chunk_size]
 
@@ -425,6 +439,7 @@ class FileStream(BaseModel):
         Yields:
             Chunks of stream content.
         """
+        validate_chunk_size(chunk_size)
         position = self.stream.tell()
         self.stream.seek(0)
         try:
@@ -496,6 +511,7 @@ class AsyncFileStream(BaseModel):
         Yields:
             Chunks of stream content.
         """
+        validate_chunk_size(chunk_size)
         while chunk := await self.stream.read(chunk_size):
             yield chunk
 
