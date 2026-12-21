@@ -95,7 +95,7 @@ research = Task(
 )
 
 write = Task(
-    description='Write an engaging blog post about the AI industry, based on the research analyst's summary. Draw inspiration from the latest blog posts in the directory.',
+    description="Write an engaging blog post about the AI industry, based on the research analyst's summary. Draw inspiration from the latest blog posts in the directory.",
     expected_output='A 4-paragraph blog post formatted in markdown with engaging, informative, and accessible content, avoiding complex jargon.',
     agent=writer,
     output_file='blog-posts/new_post.md'  # 최종 블로그 글이 여기에 저장됩니다
@@ -138,7 +138,7 @@ crew.kickoff()
 | **FirecrawlCrawlWebsiteTool**     | Firecrawl을 사용해 웹페이지를 크롤링하는 도구입니다.                                                  |
 | **FirecrawlScrapeWebsiteTool**    | Firecrawl을 통해 웹페이지의 URL을 스크래핑하고 그 내용을 반환하는 도구입니다.                         |
 | **GithubSearchTool**              | GitHub 저장소 내에서 검색하는 RAG 도구로, 코드 및 문서 검색에 유용합니다.                             |
-| **SerperDevTool**                 | 개발 용도로 특화된 도구로, 특정 기능이 개발 중입니다.                                                 |
+| **SerperDevTool**                 | Serper.dev API를 사용해 웹 및 뉴스 검색을 수행하는 도구입니다.                                                 |
 | **TXTSearchTool**                 | 텍스트(.txt) 파일 내에서 검색하는 데 중점을 둔 RAG 도구로, 비구조적 데이터에 적합합니다.             |
 | **JSONSearchTool**                | JSON 파일 내에서 검색하도록 설계된 RAG 도구로, 구조화된 데이터 처리에 적합합니다.                      |
 | **LlamaIndexTool**                | LlamaIndex 도구의 사용을 가능하게 합니다.                                                            |
@@ -146,10 +146,10 @@ crew.kickoff()
 | **MongoDBVectorSearchTool**       | MongoDB Atlas 컬렉션에서 벡터 유사도 검색을 수행하는 RAG 도구로, 벡터 검색 인덱스를 생성하고 관리하는 선택적 헬퍼를 제공합니다. |
 | **PDFSearchTool**                 | PDF 문서 내에서 검색하는 RAG 도구로, 스캔된 문서를 처리하기에 이상적입니다.                           |
 | **PGSearchTool**                  | PostgreSQL 데이터베이스 내에서 검색하는 데 최적화된 RAG 도구로, 데이터베이스 쿼리에 적합합니다.       |
-| **Vision Tool**                   | DALL-E API를 사용해 이미지를 생성하는 도구입니다.                                                     |
+| **Vision Tool**                   | 비전 지원 LLM을 사용해 이미지를 분석하고 설명하는 도구입니다.                                                     |
 | **RagTool**                       | 다양한 데이터 소스 및 형식을 처리할 수 있는 범용 RAG 도구입니다.                                      |
 | **ScrapeElementFromWebsiteTool**  | 웹사이트에서 특정 요소만 스크래핑할 수 있는 도구로, 목표 데이터 추출에 유용합니다.                    |
-| **ScrapeWebsiteTool**             | 전체 웹사이트를 스크래핑할 수 있도록 도와주는 도구로, 포괄적인 데이터 수집에 이상적입니다.            |
+| **ScrapeWebsiteTool**             | 실행당 하나의 URL을 가져와 텍스트를 추출하며, 전체 웹사이트를 크롤링하지 않습니다.            |
 | **WebsiteSearchTool**             | 웹사이트 콘텐츠를 검색하는 RAG 도구로, 웹 데이터 추출에 최적화되어 있습니다.                          |
 | **XMLSearchTool**                 | XML 파일 내에서 검색하도록 설계된 RAG 도구로, 구조화된 데이터 형식에 적합합니다.                      |
 | **YoutubeChannelSearchTool**      | 유튜브 채널 내에서 검색하는 RAG 도구로, 동영상 콘텐츠 분석에 유용합니다.                              |

@@ -136,7 +136,9 @@ def test_affected_model_ids_use_their_specific_context_windows(
         # the rest of the GPT-5 family.
         ("gpt-5.6-cyber", LLM_CONTEXT_WINDOW_SIZES, 272_000),
         ("gpt-3.5-turbo", LLM_CONTEXT_WINDOW_SIZES, 16_385),
-        ("chat-latest", LLM_CONTEXT_WINDOW_SIZES, 400_000),
+        # 272k: LiteLLM's refresh for 1.15.46 likewise moved this from the 400k
+        # total window to the input window.
+        ("chat-latest", LLM_CONTEXT_WINDOW_SIZES, 272_000),
         ("azure_ai/gpt-oss-120b", LLM_CONTEXT_WINDOW_SIZES, 131_072),
         ("gpt-5.4-nano", LLM_CONTEXT_WINDOW_SIZES, 272_000),
         ("gemini-3.7-flash", LLM_CONTEXT_WINDOW_SIZES, 1_048_576),

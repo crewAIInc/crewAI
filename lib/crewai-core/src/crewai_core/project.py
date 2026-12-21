@@ -14,13 +14,14 @@ from typing import Any
 import uuid
 
 from rich.console import Console
-import tomli
 
 from crewai_core.lock_store import lock as store_lock
 
 
 if sys.version_info >= (3, 11):
     import tomllib
+else:
+    import tomli as tomllib
 
 console = Console()
 
@@ -38,14 +39,12 @@ def normalize_package_name(project_name: str) -> str:
 def read_toml(file_path: str | Path = "pyproject.toml") -> dict[str, Any]:
     """Read a TOML file from disk and return its parsed contents."""
     with open(file_path, "rb") as f:
-        return tomli.load(f)
+        return tomllib.load(f)
 
 
 def parse_toml(content: str) -> dict[str, Any]:
     """Parse a TOML string and return its parsed contents."""
-    if sys.version_info >= (3, 11):
-        return tomllib.loads(content)
-    return tomli.loads(content)
+    return tomllib.loads(content)
 
 
 def get_crewai_project_config(pyproject_data: dict[str, Any]) -> dict[str, Any]:
@@ -251,7 +250,7 @@ def _get_project_attribute(
             style="bold red",
         )
     except Exception as e:
-        if sys.version_info >= (3, 11) and isinstance(e, tomllib.TOMLDecodeError):
+        if isinstance(e, tomllib.TOMLDecodeError):
             console.print(
                 f"Error: {pyproject_path} is not a valid TOML file.", style="bold red"
             )
@@ -315,7 +314,7 @@ def get_project_id(pyproject_path: str | Path = "pyproject.toml") -> str | None:
     """
     try:
         pyproject_data = read_toml(pyproject_path)
-    except (OSError, tomli.TOMLDecodeError):
+    except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
         return None
 
     return _usable_project_id(get_crewai_project_config(pyproject_data))
@@ -393,7 +392,7 @@ def _get_or_create_project_id_locked(path: Path) -> str | None:
     """
     try:
         content = _read_preserving_newlines(path)
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
 
     # Parse here rather than relying on get_project_id, which reports malformed
@@ -401,7 +400,7 @@ def _get_or_create_project_id_locked(path: Path) -> str | None:
     # would corrupt it further, so bail instead.
     try:
         pyproject_data = parse_toml(content)
-    except (tomli.TOMLDecodeError, ValueError):
+    except (tomllib.TOMLDecodeError, ValueError):
         return None
 
     crewai_config = get_crewai_project_config(pyproject_data)
@@ -428,7 +427,7 @@ def _get_or_create_project_id_locked(path: Path) -> str | None:
     # of this feature.
     try:
         parse_toml(updated)
-    except (tomli.TOMLDecodeError, ValueError):
+    except (tomllib.TOMLDecodeError, ValueError):
         return None
 
     # Checked explicitly: os.replace only needs a writable *directory*, so an

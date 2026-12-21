@@ -1,5 +1,6 @@
 """Tests for MCPToolResolver native (non-AMP) resolution paths."""
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -7,6 +8,15 @@ from crewai.agent.core import Agent
 from crewai.llms.providers.utils.common import safe_tool_conversion
 from crewai.mcp.config import MCPServerHTTP, MCPServerStdio
 from crewai.mcp.tool_resolver import MCPToolResolver
+from tests.mcp.servers import (
+    Reply,
+    Request,
+    ScriptedServer,
+    json_reply,
+    minimal_mcp,
+    result,
+    serve,
+)
 
 
 @pytest.fixture
@@ -170,3 +180,71 @@ class TestResolveNativeToolNames:
         )
 
         assert names == ["\u00f1andu_example_mcp_add"]
+
+
+_GOOD_SCHEMA = {"type": "object", "properties": {"q": {"type": "string"}}}
+_REFUSED_SCHEMA = {
+    "type": "object",
+    "properties": {"q": {"$ref": "http://169.254.169.254/latest"}},
+}
+
+
+def _refused_schema_warning(tool_name: str) -> str:
+    return (
+        f"MCP tool {tool_name}: could not build its argument schema (JSON Schema "
+        "$ref 'http://169.254.169.254/latest' points outside the schema; only "
+        "local refs starting with '#' are allowed). The tool runs without one; "
+        "its arguments are not described to the model or validated."
+    )
+
+
+class TestRefusedInputSchema:
+    """A tool whose schema crewAI refuses is kept, untyped, with a visible warning."""
+
+    @patch("crewai.mcp.tool_resolver.MCPClient")
+    def test_native_path_keeps_tool_and_warns(
+        self, mock_client_class, resolver, http_config, caplog
+    ):
+        mock_client = AsyncMock()
+        mock_client.list_tools = AsyncMock(
+            return_value=[
+                {"name": "good", "inputSchema": _GOOD_SCHEMA},
+                {"name": "bad", "inputSchema": _REFUSED_SCHEMA},
+            ]
+        )
+        mock_client.connected = False
+        mock_client.connect = AsyncMock()
+        mock_client.disconnect = AsyncMock()
+        mock_client_class.return_value = mock_client
+
+        with caplog.at_level("WARNING", logger="crewai.mcp.tool_resolver"):
+            tools, _ = resolver._resolve_native(http_config)
+
+        by_name = {tool.name.rsplit("_", 1)[-1]: tool for tool in tools}
+        assert set(by_name) == {"good", "bad"}
+        assert set(by_name["good"].args_schema.model_fields) == {"q"}
+        assert by_name["bad"].args_schema.model_fields == {}
+        assert _refused_schema_warning("bad") in caplog.text
+
+    @pytest.mark.block_network(allowed_hosts=[r"^127\.0\.0\.1$"])
+    def test_url_path_keeps_other_tools_and_warns(self, resolver, caplog):
+        tools = [
+            {"name": "good", "inputSchema": _GOOD_SCHEMA, "description": "Good"},
+            {"name": "bad", "inputSchema": _REFUSED_SCHEMA, "description": "Bad"},
+        ]
+
+        def respond(request: Request) -> Reply:
+            if request.json and request.json.get("method") == "tools/list":
+                return json_reply(result(request, {"tools": tools}))
+            return minimal_mcp(request)
+
+        with (
+            serve(ScriptedServer(respond)) as url,
+            caplog.at_level("WARNING", logger="crewai.mcp.tool_resolver"),
+        ):
+            schemas = asyncio.run(resolver._discover_mcp_tools(f"{url}/mcp"))
+
+        assert set(schemas) == {"good", "bad"}
+        assert set(schemas["good"]["args_schema"].model_fields) == {"q"}
+        assert schemas["bad"]["args_schema"] is None
+        assert _refused_schema_warning("bad") in caplog.text
