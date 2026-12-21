@@ -119,3 +119,26 @@ async def test_concurrent_async_writes_all_land(client):
         collection_name="docs", query="python", limit=20, score_threshold=0.0
     )
     assert len(results) == 8
+
+
+@pytest.mark.asyncio
+async def test_using_async_methods_on_a_sync_client_warns_once(client, caplog):
+    with caplog.at_level("WARNING", logger="crewai.rag.chromadb.client"):
+        await client.aget_or_create_collection(collection_name="docs")
+        await client.aadd_documents(
+            collection_name="docs", documents=[{"content": "python"}]
+        )
+        await client.asearch(collection_name="docs", query="python")
+
+    warnings = [r for r in caplog.records if "synchronous" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "worker thread" in warnings[0].getMessage()
+
+
+def test_sync_methods_do_not_warn(client, caplog):
+    with caplog.at_level("WARNING", logger="crewai.rag.chromadb.client"):
+        client.get_or_create_collection(collection_name="docs")
+        client.add_documents(collection_name="docs", documents=[{"content": "python"}])
+        client.search(collection_name="docs", query="python")
+
+    assert not [r for r in caplog.records if "synchronous" in r.getMessage()]

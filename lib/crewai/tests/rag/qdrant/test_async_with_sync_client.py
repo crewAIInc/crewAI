@@ -143,3 +143,44 @@ async def test_async_methods_do_not_block_the_event_loop(client):
     # The ticker kept running during the 0.3s embedding call.
     assert len(ticks) == 5
     assert ticks[-1] - ticks[0] < 0.3
+
+
+@pytest.mark.asyncio
+async def test_using_async_methods_on_a_sync_client_warns_once(client, caplog):
+    with caplog.at_level("WARNING", logger="crewai.rag.qdrant.client"):
+        await client.aget_or_create_collection(collection_name="docs")
+        await client.aadd_documents(
+            collection_name="docs", documents=[{"content": "python"}]
+        )
+        await client.asearch(collection_name="docs", query="python")
+
+    warnings = [r for r in caplog.records if "synchronous" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "worker thread" in warnings[0].getMessage()
+
+
+def test_sync_methods_do_not_warn(client, caplog):
+    with caplog.at_level("WARNING", logger="crewai.rag.qdrant.client"):
+        client.get_or_create_collection(collection_name="docs")
+        client.add_documents(collection_name="docs", documents=[{"content": "python"}])
+        client.search(collection_name="docs", query="python")
+
+    assert not [r for r in caplog.records if "synchronous" in r.getMessage()]
+
+
+@pytest.mark.asyncio
+async def test_an_async_connection_does_not_warn(caplog):
+    from unittest.mock import AsyncMock, Mock
+
+    from crewai.rag.qdrant.client import QdrantClient
+    from qdrant_client import AsyncQdrantClient
+
+    connection = Mock(spec=AsyncQdrantClient)
+    connection.collection_exists = AsyncMock(return_value=False)
+    connection.create_collection = AsyncMock()
+    async_client = QdrantClient(client=connection, embedding_function=Mock())
+
+    with caplog.at_level("WARNING", logger="crewai.rag.qdrant.client"):
+        await async_client.acreate_collection(collection_name="docs")
+
+    assert not [r for r in caplog.records if "synchronous" in r.getMessage()]
