@@ -504,7 +504,9 @@ class Agent(BaseAgent):
         description="Function or string description of a guardrail to validate agent output",
     )
     guardrail_max_retries: int = Field(
-        default=3, description="Maximum number of retries when guardrail fails"
+        default=3,
+        ge=0,
+        description="Maximum number of retries when guardrail fails",
     )
     a2a: (
         list[A2AConfig | A2AServerConfig | A2AClientConfig]

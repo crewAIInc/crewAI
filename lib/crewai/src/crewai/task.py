@@ -352,10 +352,13 @@ class Task(BaseModel):
 
     max_retries: int | None = Field(
         default=None,
+        ge=0,
         description="[DEPRECATED] Maximum number of retries when guardrail fails. Use guardrail_max_retries instead. Will be removed in v1.0.0",
     )
     guardrail_max_retries: int = Field(
-        default=3, description="Maximum number of retries when guardrail fails"
+        default=3,
+        ge=0,
+        description="Maximum number of retries when guardrail fails",
     )
     retry_count: int = Field(default=0, description="Current number of retries")
     tool_failure_policy: ToolFailurePolicy | None = Field(
