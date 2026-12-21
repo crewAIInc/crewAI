@@ -4,9 +4,8 @@ Earlier releases found these folders with appdirs, and saved state (memory,
 flow state, consent, logins) lives in them, so any difference here moves a
 user's data. appdirs is a dev dependency only to serve as this reference.
 
-The Linux run emulates macOS and Windows. The Storage Paths workflow runs this
-file on real macOS and Windows, where the Windows folder comes from the
-known-folder API.
+CI runs on Linux and emulates macOS and Windows; run this file on those systems
+when changing ``crewai_core.paths``.
 """
 
 from __future__ import annotations
