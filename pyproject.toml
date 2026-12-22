@@ -178,7 +178,7 @@ info = "Commits must follow Conventional Commits 1.0.0."
 [tool.uv]
 exclude-newer = "3 days"
 # These security fixes are newer than the global supply-chain cutoff.
-exclude-newer-package = { msgpack = "2026-10-26T00:00:00Z", pydantic-settings = "2026-06-20T00:00:00Z", langsmith = "2026-06-20T00:00:00Z", certifi = "2026-10-21T00:00:00Z", uv = "2026-10-21T00:00:00Z", pypdf = "2026-10-29T00:00:00Z" }
+exclude-newer-package = { msgpack = "2026-10-26T00:00:00Z", pydantic-settings = "2026-06-20T00:00:00Z", langsmith = "2026-06-20T00:00:00Z", certifi = "2026-10-21T00:00:00Z", uv = "2026-10-21T00:00:00Z" }
 
 # composio-core pins rich<14 but textual requires rich>=14.
 # onnxruntime 1.24+ dropped Python 3.10 wheels; cap it so qdrant[fastembed] resolves on 3.10.
@@ -218,7 +218,13 @@ exclude-newer-package = { msgpack = "2026-10-26T00:00:00Z", pydantic-settings = 
 # GHSA-x3rh-gjgm-fmqc (cross-reference streams) and GHSA-4vqv-7265-gm2w (strict-mode exceptions), and
 # <6.21.4 has GHSA-5849-834g-hvw5, GHSA-mfr5-77xh-9j7h (infinite loops on xref trailer search and
 # dictionary cloning) and GHSA-cggf-277g-3q54 (page tree memory); force 6.21.4+.
-# pypdf's exclude-newer-package date admits 6.21.4 (2026-10-28).
+# pypdf <7.2.0 has GHSA-vxwm-8m4v-3m2w (memory use on crafted CMap entries); force 7.2.0+. pypdf 7.0 only
+# removed already-deprecated APIs; crewai-files and unstructured (which caps <7 before 0.27.40) use
+# PdfReader/PdfWriter, pages, add_page, write and generic objects, all unchanged.
+# wcmatch <13.0 has GHSA-5fhc-4v76-7q52 (ReDoS on untrusted paths), Python 3.11+ only. Every e2b release
+# caps wcmatch <13, so crewai-tools[e2b] users stay on 11.2 until e2b lifts it; e2b only calls
+# glob.glob(GLOBSTAR | DOTMATCH, root_dir=...), which 12/13 change only for Windows junctions.
+# Python 3.10 keeps e2b 2.20.3's wcmatch 10.x (no fix there).
 # filelock <4.2.1 has GHSA-v4x8-3wr5-3wq8, GHSA-9vhv-jxww-xfm5 (SQLite-backed ReadWriteLock), and
 # GHSA-567q-5qvw-pf92 (Windows soft-lock markers); <4.3.0 has 29 further GHSAs (e.g. GHSA-v72p-9mx4-gh3c,
 # GHSA-qg3h-xpfc-449f), the last of them fixed in 4.3.0; force 4.3.0+. 4.x requires Python 3.11+, so Python 3.10
@@ -358,7 +364,10 @@ override-dependencies = [
     "huggingface-hub>=2.4.0,<3; python_version >= '3.11'",
     "huggingface-hub>=1.31.0,<2; python_version < '3.11'",
     "cryptography>=50.0.0",
-    "pypdf>=6.21.4,<7",
+    "pypdf>=7.2.0,<8",
+    "wcmatch>=13.0; python_version >= '3.11'",
+    # The override replaces e2b 2.20.3's own requirement on 3.10, so restate it there.
+    "wcmatch>=10.1,<11; python_version < '3.11'",
     "uv>=0.13.4,<1",
     "certifi>=2026.10.18",
     "python-multipart>=0.0.27,<1",
