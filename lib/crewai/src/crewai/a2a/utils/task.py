@@ -561,12 +561,17 @@ def list_tasks(
     if page_token:
         try:
             cursor_id = base64.b64decode(page_token).decode()
+        except (ValueError, UnicodeDecodeError):
+            cursor_id = None
+        if cursor_id is not None:
+            # An unknown cursor (task deleted, filters changed) must not
+            # restart from the first page: that re-sends pages a cursor-
+            # following client already saw and can loop it forever.
+            start = len(filtered)
             for idx, task in enumerate(filtered):
                 if task.id == cursor_id:
                     start = idx + 1
                     break
-        except (ValueError, UnicodeDecodeError):
-            pass
 
     page = filtered[start : start + page_size]
 
@@ -574,7 +579,8 @@ def list_tasks(
     for task in page:
         task = task.model_copy(deep=True)
         if history_length is not None and task.history:
-            task.history = task.history[-history_length:]
+            # history_length=0 means no history; [-0:] would keep it all.
+            task.history = task.history[-history_length:] if history_length else []
         if not include_artifacts:
             task.artifacts = None
         result.append(task)
