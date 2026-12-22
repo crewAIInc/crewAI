@@ -386,6 +386,23 @@ def test_conditional_start_and_condition_waits_for_every_named_method():
     assert executed == ["alpha", "beta", "summarize"]
 
 
+def test_conditional_start_or_condition_fires_on_a_named_method():
+    executed = []
+
+    class OrStartFlow(Flow):
+        @start()
+        def alpha(self):
+            executed.append("alpha")
+
+        @start(or_("alpha", "omega"))
+        def follow_up(self):
+            executed.append("follow_up")
+
+    OrStartFlow().kickoff()
+
+    assert executed == ["alpha", "follow_up"]
+
+
 def test_conditional_start_ignores_methods_its_condition_does_not_name():
     executed = []
 
