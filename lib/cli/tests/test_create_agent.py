@@ -353,12 +353,24 @@ def test_config_agent_validates_without_package_directory(
     assert not (root / "src").exists()
 
 
-def test_create_format_option_rejects_non_agent_projects() -> None:
-    result = CliRunner().invoke(
-        crewai, ["create", "flow", "example", "--format", "json"]
-    )
+@pytest.mark.parametrize(
+    ("project", "fmt", "message"),
+    [
+        ("flow", "json", "--format json can only be used with agent projects"),
+        ("crew", "yaml", "--format yaml can only be used with agent projects"),
+        (
+            "tool",
+            "python",
+            "--format can only be used with crew, flow, and agent projects",
+        ),
+    ],
+)
+def test_create_format_option_rejects_unsupported_projects(
+    project: str, fmt: str, message: str
+) -> None:
+    result = CliRunner().invoke(crewai, ["create", project, "example", "--format", fmt])
     assert result.exit_code == 2
-    assert "--format can only be used with agent projects" in result.output
+    assert message in result.output
 
 
 def test_config_agent_install_keeps_editable_project_install(
@@ -417,11 +429,15 @@ def test_programmatic_create_agent_defaults_to_json_config(
     assert "Experimental" not in capsys.readouterr().out
 
 
-def test_create_help_shows_agent_json_default() -> None:
+def test_create_help_shows_default_format_per_project_type() -> None:
     result = CliRunner().invoke(crewai, ["create", "--help"])
     assert result.exit_code == 0
     assert "experimental" not in result.output.lower()
-    assert "[default: (json)]" in result.output
+    help_text = " ".join(result.output.split())
+    assert (
+        "Defaults: declarative for crews and agents (json), python for flows."
+        in help_text
+    )
 
 
 @pytest.mark.parametrize("format", ["yaml", "json"])
