@@ -1805,7 +1805,7 @@ class LLM(BaseLLM):
                     if available_functions:
                         result = self._handle_streaming_tool_calls(
                             tool_calls=tool_calls_list,
-                            accumulated_tool_args=accumulated_tool_args,
+                            accumulated_tool_args=defaultdict(AccumulatedToolArgs),
                             available_functions=available_functions,
                             from_task=from_task,
                             from_agent=from_agent,
