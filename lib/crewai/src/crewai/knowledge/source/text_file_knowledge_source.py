@@ -23,6 +23,7 @@ class TextFileKnowledgeSource(BaseFileKnowledgeSource):
         Add text file content to the knowledge source, chunk it, compute embeddings,
         and save the embeddings.
         """
+        self.chunks = []
         for text in self.content.values():
             new_chunks = self._chunk_text(text)
             self.chunks.extend(new_chunks)
@@ -30,6 +31,7 @@ class TextFileKnowledgeSource(BaseFileKnowledgeSource):
 
     async def aadd(self) -> None:
         """Add text file content asynchronously."""
+        self.chunks = []
         for text in self.content.values():
             new_chunks = self._chunk_text(text)
             self.chunks.extend(new_chunks)
