@@ -98,11 +98,17 @@ def extract_task_result_parts(a2a_task: A2ATask) -> list[str]:
                 break
 
     if a2a_task.artifacts:
+        # Servers (including CrewAI's own) commonly carry the same result
+        # text in both the agent history/status message and a result
+        # artifact; appending both duplicates the answer. Keep artifact
+        # parts that add new text, skip exact repeats of what the
+        # status/history already contributed.
+        already_extracted = set(result_parts)
         result_parts.extend(
             part.root.text
             for artifact in a2a_task.artifacts
             for part in artifact.parts
-            if part.root.kind == "text"
+            if part.root.kind == "text" and part.root.text not in already_extracted
         )
 
     return result_parts
