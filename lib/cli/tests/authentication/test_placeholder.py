@@ -620,9 +620,15 @@ def test_a_successful_login_replaces_the_temporary_account(
     monkeypatch, amp, credentials
 ):
     save_placeholder("pat_saved")
-    monkeypatch.setattr(AuthenticationCommand, "_select_organization", lambda self: None)
     monkeypatch.setattr(
-        AuthenticationCommand, "_login_to_tool_repository", lambda self: None
+        AuthenticationCommand,
+        "_select_organization",
+        lambda self, extra_headers=None: None,
+    )
+    monkeypatch.setattr(
+        AuthenticationCommand,
+        "_login_to_tool_repository",
+        lambda self, extra_headers=None: None,
     )
     monkeypatch.setattr(
         AuthenticationCommand,

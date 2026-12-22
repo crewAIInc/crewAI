@@ -463,6 +463,7 @@ Notes:
 - A login lasts 72 hours from its last use, and each use extends it by another 72 hours. 30 days after `crewai login` it ends however often you use it, and you log in again
 - `crewai logout` removes the saved login from this machine only. It does not end the session on the login provider, and the CLI enforces the 72-hour and 30-day limits itself, so a copy of the saved login used elsewhere stays valid until its refresh token expires
 - If you reset your configuration, run `crewai login` again to re-authenticate
+- If `CREWAI_REF` is set to a GA4 ref, for example `ga1:123456789.1733900000:1733900123`, when you log in the CLI sends it to CrewAI AMP so a brand-new account can be tied to the website visit that led here; anything else in that variable is ignored, not an error
 
 ### 12. API Keys
 

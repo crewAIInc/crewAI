@@ -134,6 +134,8 @@ Headers = TypedDict(
         "X-Crewai-Version": str,
         "Authorization": NotRequired[str],
         "X-Crewai-Organization-Id": NotRequired[str],
+        "X-Crewai-Login-Source": NotRequired[str],
+        "X-Crewai-Ref": NotRequired[str],
     },
 )
 
