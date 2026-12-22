@@ -195,6 +195,8 @@ All three tools accept these parameters at initialization:
 | `env` | `dict[str, str] \| None` | | Extra environment variables for this command. |
 | `timeout` | `int \| None` | | Maximum seconds to wait for the command. |
 
+`DaytonaExecTool` returns a dict with the keys `exit_code`, `result` and `artifacts`.
+
 ### `DaytonaPythonTool`
 
 | Parameter | Type | Required | Description |

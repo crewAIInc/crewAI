@@ -79,7 +79,7 @@ O `RagTool` aceita os seguintes parâmetros:
 
 - **summarize**: Opcional. Indica se o conteúdo recuperado deve ser resumido. O padrão é `False`.
 - **adapter**: Opcional. Um adaptador personalizado para a base de conhecimento. Se não for fornecido, será utilizado o CrewAIRagAdapter.
-- **config**: Opcional. Configuração do sistema RAG subjacente da CrewAI. Aceita um TypedDict `RagToolConfig` com as chaves opcionais `embedding_model` (ProviderSpec) e `vectordb` (VectorDbConfig). Todos os valores de configuração fornecidos programaticamente têm precedência sobre as variáveis de ambiente.
+- **config**: Opcional. Configuração do sistema RAG subjacente da CrewAI. Aceita um TypedDict `RagToolConfig` com as chaves opcionais `embedding_model` (ProviderSpec) e `vectordb` (VectorDbConfig). `VectorDbConfig` possui uma chave `provider` (`"chromadb"` ou `"qdrant"`) e uma chave `config` (`dict[str, Any]`). Todos os valores de configuração fornecidos programaticamente têm precedência sobre as variáveis de ambiente.
 
 ## Adicionando Conteúdo
 
@@ -316,7 +316,7 @@ Estes provedores usam o ChromaDB e exigem `pip install "crewai[chromadb]"`: `bed
     - `url` (str): URL do endpoint da API Ollama. Padrão: `http://localhost:11434/api/embeddings`
 
     **Variáveis de Ambiente:**
-    - `OLLAMA_MODEL` ou `EMBEDDINGS_OLLAMA_MODEL`: `model_name`
+    - `EMBEDDINGS_OLLAMA_MODEL_NAME`, `OLLAMA_MODEL_NAME`, `OLLAMA_MODEL` ou `model`: `model_name`
     - `OLLAMA_URL` ou `EMBEDDINGS_OLLAMA_URL`: `url`
   </Accordion>
 
@@ -335,7 +335,7 @@ Estes provedores usam o ChromaDB e exigem `pip install "crewai[chromadb]"`: `bed
 
     **Opções de Configuração:**
     - `model_name` (str): ID do modelo Bedrock. Padrão: `amazon.titan-embed-text-v1`. Opções: `amazon.titan-embed-text-v1`, `amazon.titan-embed-text-v2:0`, `cohere.embed-english-v3`, `cohere.embed-multilingual-v3`
-    - `session` (Any): Objeto de sessão Boto3 para autenticação da AWS
+    - `session` (Any): Objeto de sessão Boto3 para autenticação da AWS. Se omitido, uma sessão é criada com `boto3.Session()`; um `ImportError` é lançado se `boto3` não estiver instalado e um `ValueError` se a criação da sessão falhar
 
     **Variáveis de Ambiente:**
     - `AWS_ACCESS_KEY_ID`: Chave de acesso da AWS
@@ -453,7 +453,7 @@ Estes provedores usam o ChromaDB e exigem `pip install "crewai[chromadb]"`: `bed
 
     **Variáveis de Ambiente:**
     - `JINA_API_KEY` ou `EMBEDDINGS_JINA_API_KEY`: `api_key`
-    - `EMBEDDINGS_JINA_MODEL_NAME`: `model_name`
+    - `JINA_MODEL_NAME` ou `EMBEDDINGS_JINA_MODEL_NAME`: `model_name`
   </Accordion>
 
   <Accordion title="HuggingFace">
@@ -564,9 +564,9 @@ Estes provedores usam o ChromaDB e exigem `pip install "crewai[chromadb]"`: `bed
     - `device` (str): Dispositivo no qual executar. Padrão: `cpu`. Opções: `cpu`, `cuda`, `mps`, `xpu`
 
     **Variáveis de Ambiente:**
-    - `EMBEDDINGS_OPENCLIP_MODEL_NAME`: `model_name`
-    - `EMBEDDINGS_OPENCLIP_CHECKPOINT`: `checkpoint`
-    - `EMBEDDINGS_OPENCLIP_DEVICE`: `device`
+    - `OPENCLIP_MODEL_NAME` ou `EMBEDDINGS_OPENCLIP_MODEL_NAME`: `model_name`
+    - `OPENCLIP_CHECKPOINT` ou `EMBEDDINGS_OPENCLIP_CHECKPOINT`: `checkpoint`
+    - `OPENCLIP_DEVICE` ou `EMBEDDINGS_OPENCLIP_DEVICE`: `device`
   </Accordion>
 
   <Accordion title="Text2Vec">
@@ -585,7 +585,7 @@ Estes provedores usam o ChromaDB e exigem `pip install "crewai[chromadb]"`: `bed
     - `model_name` (str): Nome do modelo Text2Vec do HuggingFace. Padrão: `shibing624/text2vec-base-chinese`. Opções: `shibing624/text2vec-base-multilingual`, `shibing624/text2vec-base-chinese`
 
     **Variáveis de Ambiente:**
-    - `EMBEDDINGS_TEXT2VEC_MODEL_NAME`: `model_name`
+    - `TEXT2VEC_MODEL_NAME` ou `EMBEDDINGS_TEXT2VEC_MODEL_NAME`: `model_name`
   </Accordion>
 
   <Accordion title="Roboflow">
@@ -670,8 +670,9 @@ Estes provedores usam o ChromaDB e exigem `pip install "crewai[chromadb]"`: `bed
 
     **Opções de Configuração:**
     - `embedding_callable` (type[EmbeddingFunction]): Classe da função de embedding personalizada
+    - Chaves adicionais são aceitas e repassadas ao provedor personalizado como argumentos nomeados.
 
-    **Observação:** As funções de embedding personalizadas devem implementar o protocolo `EmbeddingFunction` definido em `crewai.rag.core.base_embeddings_callable`. O método `__call__` deve aceitar dados de entrada e retornar embeddings como uma lista de arrays numpy (ou um formato compatível que será normalizado). Os embeddings retornados são normalizados e validados automaticamente.
+    **Observação:** As funções de embedding personalizadas devem implementar o protocolo `EmbeddingFunction` definido em `crewai.rag.core.base_embeddings_callable`. O método `__call__` deve aceitar dados de entrada e retornar embeddings como uma lista de arrays numpy (ou um formato compatível que será normalizado). Quando sua classe herda de `EmbeddingFunction`, os embeddings retornados são normalizados e validados automaticamente, e um `ValueError` é lançado se `__call__` retornar `None` ou se o resultado falhar na normalização ou validação. `EmbeddingFunction` também define um método `embed_query` que chama `self.__call__(input=input)` e retorna o resultado.
   </Accordion>
 </AccordionGroup>
 

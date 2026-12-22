@@ -19,6 +19,8 @@ To use this tool, you need to install the Scrapfly SDK:
 uv add scrapfly-sdk
 ```
 
+If the `scrapfly-sdk` package is missing when you create the tool, it asks whether to install it and, if you confirm, runs `uv add scrapfly-sdk`. If you decline, it raises an `ImportError`.
+
 You'll also need to obtain a Scrapfly API key by registering at [scrapfly.io/register](https://www.scrapfly.io/register/).
 
 ## Steps to Get Started
@@ -103,9 +105,9 @@ The `ScrapflyScrapeWebsiteTool` accepts the following parameters:
 
 ### Run Parameters
 
-- **url**: Required. The URL of the website to scrape.
+- **url**: Required. The URL of the website to scrape. Only `http` and `https` URLs are accepted; `file://` URLs and other schemes raise a `ValueError`.
 - **scrape_format**: Optional. The format in which to extract the web page content. Options are "raw" (HTML), "markdown", or "text". Default is "markdown".
-- **scrape_config**: Optional. A dictionary containing additional Scrapfly scraping configuration options.
+- **scrape_config**: Optional. A dictionary containing additional Scrapfly scraping configuration options. Its keys are passed as extra keyword arguments to `ScrapeConfig`.
 - **ignore_scrape_failures**: Optional. Whether to ignore failures during scraping. If set to `True`, the tool will return `None` instead of raising an exception when scraping fails.
 
 ## Scrapfly Configuration Options

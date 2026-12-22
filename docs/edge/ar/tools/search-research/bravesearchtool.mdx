@@ -111,10 +111,10 @@ if "locations" in results:
 
 | المعامل | النوع | الافتراضي | الوصف |
 | --- | --- | --- | --- |
-| `api_key` | `str \| None` | `None` | مفتاح Brave API. يعود إلى متغير البيئة `BRAVE_API_KEY`. |
+| `api_key` | `str \| None` | `None` | مفتاح Brave API. يعود إلى متغير البيئة `BRAVE_API_KEY`. يرفع `ValueError` إذا لم يُحدَّد أي منهما. |
 | `headers` | `dict \| None` | `None` | رؤوس HTTP إضافية لإرسالها مع كل طلب (مثل `api-version`، رؤوس تحديد الموقع الجغرافي). |
 | `requests_per_second` | `float` | `1.0` | الحد الأقصى لمعدل الطلبات. ستنتظر الأداة بين الاستدعاءات للبقاء ضمن هذا الحد. |
-| `save_file` | `bool` | `False` | عند `True`، يتم كتابة كل استجابة في ملف `.txt` مختوم بالوقت. |
+| `save_file` | `bool` | `False` | عند `True`، يتم كتابة كل استجابة بتنسيق JSON في ملف `search_results_*.txt` مختوم بالوقت في الدليل الحالي. |
 | `raw` | `bool` | `False` | عند `True`، يتم إرجاع استجابة JSON الكاملة من API دون أي تنقيح. |
 | `timeout` | `int` | `30` | مهلة طلب HTTP بالثواني. |
 | `country` | `str \| None` | `None` | اختصار قديم لاستهداف جغرافي (مثل `"US"`). يُفضل استخدام معامل الاستعلام `country` مباشرة. |
@@ -199,7 +199,7 @@ if "locations" in results:
 
 | المعامل | الوصف |
 | --- | --- |
-| `ids` | **(مطلوب)** قائمة معرّفات فريدة للمواقع المطلوبة. |
+| `ids` | **(مطلوب)** قائمة معرّفات فريدة للمواقع المطلوبة (1-20 إدخالاً). |
 
 للمرجع الكامل للمعاملات والرؤوس، انظر [وثائق واجهة Brave POI Descriptions API](https://api-dashboard.search.brave.com/api-reference/web/poi_descriptions).
 

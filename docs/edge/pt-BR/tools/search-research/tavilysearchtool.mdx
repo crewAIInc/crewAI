@@ -15,6 +15,8 @@ To use the `TavilySearchTool`, you need to install the `tavily-python` library:
 uv add 'crewai[tools]' tavily-python
 ```
 
+Se `tavily-python` não estiver instalado, a ferramenta pede confirmação no terminal. Se você aceitar, ela executa `uv add tavily-python` e, em seguida, lança um `ImportError` pedindo que você reinicie.
+
 ## Environment Variables
 
 Ensure your Tavily API key is set as an environment variable:
@@ -85,6 +87,7 @@ The `TavilySearchTool` accepts the following arguments during initialization or 
 - `include_raw_content` (bool, optional): Whether to include the raw HTML content of the searched pages. Defaults to `False`.
 - `include_images` (bool, optional): Whether to include image results. Defaults to `False`.
 - `timeout` (int, optional): The request timeout in seconds. Defaults to `60`.
+- `proxies` (optional): Configurações de proxy, repassadas ao cliente Tavily e ao cliente Tavily assíncrono.
 
 ## Advanced Usage
 

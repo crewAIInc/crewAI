@@ -15,6 +15,8 @@ Install the CrewAI tools package:
 pip install 'crewai[tools]'
 ```
 
+If the `exa_py` package is missing when you create the tool, it asks whether to install it. If you confirm, it runs `uv add exa_py`. Otherwise it raises an `ImportError`.
+
 ## Environment Variables
 
 Set your Exa API key as an environment variable:

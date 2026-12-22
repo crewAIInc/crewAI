@@ -78,7 +78,7 @@ print(result)
 ```bash
 BEDROCK_AGENT_ID=your-agent-id           # Alternative to passing agent_id
 BEDROCK_AGENT_ALIAS_ID=your-agent-alias-id # Alternative to passing agent_alias_id
-AWS_REGION=your-aws-region               # Defaults to us-west-2
+AWS_REGION=your-aws-region               # Falls back to AWS_DEFAULT_REGION, then us-west-2
 AWS_ACCESS_KEY_ID=your-access-key        # Required for AWS authentication
 AWS_SECRET_ACCESS_KEY=your-secret-key    # Required for AWS authentication
 ```

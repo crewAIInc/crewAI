@@ -43,7 +43,7 @@ All three tools inherit lifecycle controls from `DaytonaBaseTool`:
 | **Persistent** | `persistent=True` | Lazily on first use | At process exit (via `atexit`), or manually via `tool.close()` |
 | **Attach** | `sandbox_id="<id>"` | Never — attaches to an existing sandbox | Never — the tool will not delete a sandbox it did not create |
 
-Ephemeral mode is the safe default: nothing leaks if the agent forgets to clean up. Use persistent mode when you want filesystem state or installed packages to carry across multiple tool calls — this is typical when pairing `DaytonaFileTool` with `DaytonaExecTool`.
+Ephemeral mode is the safe default: nothing leaks if the agent forgets to clean up. If a sandbox delete fails (after an ephemeral call or in `tool.close()`), the error is caught and logged at debug level, so the sandbox may remain undeleted. Use persistent mode when you want filesystem state or installed packages to carry across multiple tool calls — this is typical when pairing `DaytonaFileTool` with `DaytonaExecTool`. If you set `sandbox_id`, it takes precedence over `persistent`.
 
 ## Examples
 
@@ -194,6 +194,8 @@ All three tools accept these parameters at initialization:
 | `cwd` | `str \| None` | | Working directory inside the sandbox. |
 | `env` | `dict[str, str] \| None` | | Extra environment variables for this command. |
 | `timeout` | `int \| None` | | Maximum seconds to wait for the command. |
+
+`DaytonaExecTool` returns a dict with the keys `exit_code`, `result` and `artifacts`.
 
 ### `DaytonaPythonTool`
 

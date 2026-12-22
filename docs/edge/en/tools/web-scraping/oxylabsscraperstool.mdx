@@ -33,6 +33,8 @@ result = tool.run(query="AAAAABBBBCC")
 print(result)
 ```
 
+You can pass `username` and `password` to the constructor instead of setting the environment variables. If the response has no results, the tool returns a `ToolFailure` instead of raising. If the `oxylabs` package is not installed, the tool asks whether to install it and runs `uv add oxylabs` if you agree.
+
 ### Parameters
 
 - `query` - 10-symbol ASIN code.
@@ -136,10 +138,12 @@ result = tool.run(query="iPhone 16")
 print(result)
 ```
 
+If you do not pass both `username` and `password`, the tool reads `OXYLABS_USERNAME` and `OXYLABS_PASSWORD` from the environment. When the SDK response has no results, the tool builds a `ToolFailure` instead of returning content.
+
 ### Parameters
 
 - `query` - search keyword.
-- `domain` - domain localization for Google.
+- `domain` - the domain to limit the search results to.
 - `start_page` - starting page number.
 - `pages` - number of pages to retrieve.
 - `limit` - number of results to retrieve in each page.
@@ -196,6 +200,12 @@ print(result)
 - `context` - Additional advanced settings and controls for specialized requirements.
 - `parse` - returns parsed data when set to `true`, as long as a dedicated parser exists for the submitted URL's page type.
 - `parsing_instructions` - define your own parsing and data transformation logic that will be executed on an HTML scraping result.
+
+Only `url` is passed to `run`. Pass the other options in the `config` dict, as in the advanced example below.
+
+The constructor also accepts `username` and `password`. When either is not set, the tool reads `OXYLABS_USERNAME` and `OXYLABS_PASSWORD` from the environment and raises `ValueError` if either is missing or empty.
+
+If the `oxylabs` package is missing, the tool asks whether to install it and, on confirmation, runs `uv add oxylabs`.
 
 
 ### Advanced example

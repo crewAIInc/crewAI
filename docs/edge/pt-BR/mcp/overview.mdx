@@ -228,7 +228,7 @@ def another_agent(self):
     )
 ```
 
-A configuração de timeout se aplica a todas as chamadas de ferramentas MCP dentro do crew:
+O valor de `mcp_connect_timeout` é passado ao `MCPServerAdapter` como `connect_timeout` quando o crew cria o seu adaptador compartilhado:
 
 ```python
 @CrewBase

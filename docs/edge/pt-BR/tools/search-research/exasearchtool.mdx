@@ -20,6 +20,8 @@ Para incorporar esta ferramenta em seu projeto, siga as instruções de instala�
 pip install 'crewai[tools]'
 ```
 
+Se o pacote `exa_py` estiver ausente ao criar a ferramenta, ela pergunta se você deseja instalá-lo. Se você confirmar, ela executa `uv add exa_py`. Caso contrário, lança um `ImportError`.
+
 ## Exemplo
 
 O exemplo a seguir demonstra como inicializar a ferramenta e executar uma busca com uma consulta determinada:

@@ -173,13 +173,18 @@ result = crew.kickoff()
 
 ### PatronusEvalTool
 
-لا تتطلب `PatronusEvalTool` أي معاملات أثناء التهيئة. تقوم تلقائياً بجلب المقيّمين والمعايير المتاحة من API الخاص بـ Patronus.
+لا تتطلب `PatronusEvalTool` أي معاملات أثناء التهيئة. تقوم تلقائياً بجلب المقيّمين والمعايير المتاحة من API الخاص بـ Patronus. يؤدي إنشاء الأداة إلى إجراء استدعاءين لـ API الخاص بـ Patronus، ويُثير `KeyError` إذا لم يتم تعيين `PATRONUS_API_KEY`. كما تُصدر تحذيراً بأن الوكيل هو من يختار المقيّم والمعايير.
+
+تقبل المعامل الاختياري التالي أثناء التهيئة:
+
+- **evaluate_url**: اختياري. نقطة نهاية التقييم في Patronus. القيمة الافتراضية هي `https://api.patronus.ai/v1/evaluate`.
 
 ### PatronusPredefinedCriteriaEvalTool
 
 تقبل `PatronusPredefinedCriteriaEvalTool` المعاملات التالية أثناء التهيئة:
 
 - **evaluators**: مطلوب. قائمة من القواميس تحتوي على المقيّم والمعايير المراد استخدامها. مثال: `[{"evaluator": "judge", "criteria": "contains-code"}]`.
+- **evaluate_url**: اختياري. عنوان URL الذي يُرسل إليه طلب التقييم. القيمة الافتراضية هي `https://api.patronus.ai/v1/evaluate`.
 
 ### PatronusLocalEvaluatorTool
 
@@ -198,6 +203,8 @@ result = crew.kickoff()
 - **evaluated_model_input**: وصف مهمة الوكيل بنص بسيط.
 - **evaluated_model_output**: مخرجات الوكيل للمهمة.
 - **evaluated_model_retrieved_context**: سياق الوكيل.
+
+تتطلب `PatronusEvalTool` أيضاً قائمة **evaluators** عند استدعائها. إذا أعاد API التقييم الخاص بـ Patronus حالة غير 200، تُثير الأداة `Exception` تتضمن رمز الحالة ونص الاستجابة.
 
 بالنسبة لـ `PatronusLocalEvaluatorTool`، نفس المعاملات مطلوبة، لكن المقيّم والإجابة المرجعية يتم تحديدهما أثناء التهيئة.
 

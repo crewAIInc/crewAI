@@ -119,7 +119,7 @@ print(result)
 | `return_columns` | `list[str]` | `["content"]` | Columns to include in each result. Must contain at least one entry. |
 | `limit` | `int` | `3` | Maximum number of results (1–100). |
 | `distance_metric` | `str` | `"COSINE"` | Db2 distance metric. See supported values below. |
-| `max_distance` | `float \| None` | `None` | Drop results whose distance exceeds this value. |
+| `max_distance` | `float \| None` | `None` | Drop results whose distance exceeds this value. Applied after `limit`, so fewer than `limit` results can be returned. |
 | `custom_embedding_fn` | `Callable[[str], list[float]] \| None` | `None` | Custom embedding function. Overrides OpenAI when provided. |
 
 ## Supported Distance Metrics
@@ -180,7 +180,7 @@ result = db2_tool.run(
 )
 ```
 
-`filter_by` and `filter_value` must always be provided together. Providing only one raises a validation error.
+`filter_by` and `filter_value` must always be provided together. Providing only one raises a validation error. A `filter_value` of `None` counts as not provided, and a `filter_by` that is empty or whitespace-only also raises a validation error.
 
 ## Custom Embeddings
 

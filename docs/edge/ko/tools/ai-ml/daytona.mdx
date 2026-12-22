@@ -43,7 +43,7 @@ All three tools inherit lifecycle controls from `DaytonaBaseTool`:
 | **Persistent** | `persistent=True` | Lazily on first use | At process exit (via `atexit`), or manually via `tool.close()` |
 | **Attach** | `sandbox_id="<id>"` | Never — attaches to an existing sandbox | Never — the tool will not delete a sandbox it did not create |
 
-Ephemeral mode is the safe default: nothing leaks if the agent forgets to clean up. Use persistent mode when you want filesystem state or installed packages to carry across multiple tool calls — this is typical when pairing `DaytonaFileTool` with `DaytonaExecTool`.
+임시(Ephemeral) 모드는 안전한 기본값입니다. 에이전트가 정리를 잊더라도 아무것도 남지 않습니다. 샌드박스 삭제에 실패하면(임시 호출 이후 또는 `tool.close()`에서) 오류를 포착하여 debug 수준으로 로그에 기록하므로, 샌드박스가 삭제되지 않은 채 남아 있을 수 있습니다. 여러 도구 호출에 걸쳐 파일 시스템 상태나 설치된 패키지를 유지하려면 지속(Persistent) 모드를 사용하세요. 이는 `DaytonaFileTool`과 `DaytonaExecTool`을 함께 사용할 때 일반적입니다. `sandbox_id`를 설정하면 `persistent`보다 우선합니다.
 
 ## Examples
 
@@ -194,6 +194,8 @@ All three tools accept these parameters at initialization:
 | `cwd` | `str \| None` | | Working directory inside the sandbox. |
 | `env` | `dict[str, str] \| None` | | Extra environment variables for this command. |
 | `timeout` | `int \| None` | | Maximum seconds to wait for the command. |
+
+`DaytonaExecTool`은 `exit_code`, `result`, `artifacts` 키를 가진 dict를 반환합니다.
 
 ### `DaytonaPythonTool`
 
