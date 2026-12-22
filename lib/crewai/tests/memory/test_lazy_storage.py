@@ -491,3 +491,59 @@ def test_remember_recall_round_trip_through_a_lazily_built_backend() -> None:
     assert [m.record.content for m in matches] == ["We decided to use Python."]
     assert make.specs == ["lancedb"]
     assert make.built[0].records == [record]
+
+
+def test_deepcopy_after_assigning_storage_builds_no_lazy_backend() -> None:
+    make = _CountingFactory()
+    factory.set_memory_storage_factory(make)
+    mem = Memory(storage="lancedb")
+    mem._storage = _ListStorage()
+
+    deep = copy.deepcopy(mem)
+
+    assert make.specs == []
+    assert isinstance(deep._storage, _ListStorage)
+    deep.close()
+    mem.close()
+    assert make.specs == []
+
+
+def test_close_closes_a_built_backend_replaced_by_assignment() -> None:
+    make = _CountingFactory()
+    factory.set_memory_storage_factory(make)
+    mem = Memory(storage="lancedb")
+    lazy_backend = mem._storage
+    replacement = _ListStorage()
+    mem._storage = replacement
+
+    mem.close()
+
+    assert lazy_backend.closed is True
+    assert replacement.closed is True
+
+
+def test_close_does_not_double_close_a_wrapped_built_backend() -> None:
+    class CountingStorage(_ListStorage):
+        def __init__(self) -> None:
+            super().__init__()
+            self.close_calls = 0
+
+        def close(self) -> None:
+            self.close_calls += 1
+            super().close()
+
+    built: list[CountingStorage] = []
+
+    def make(spec: str) -> CountingStorage:
+        backend = CountingStorage()
+        built.append(backend)
+        return backend
+
+    factory.set_memory_storage_factory(make)
+    mem = Memory(storage="lancedb")
+    view = _RecordingView(mem._storage)
+    mem._storage = view
+
+    mem.close()
+
+    assert built[0].close_calls == 1

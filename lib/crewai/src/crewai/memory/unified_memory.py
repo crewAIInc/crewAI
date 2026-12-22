@@ -324,6 +324,12 @@ class Memory(BaseModel):
     @_storage.setter
     def _storage(self, backend: StorageBackend) -> None:
         self._storage_backend = backend
+        if self._lazy_storage is not None and self._lazy_storage.backend is None:
+            # Assignment takes over before first use: drop the holder so a
+            # later deepcopy does not build a backend nobody uses (and
+            # close() would never close). A built backend stays reachable
+            # so close() can still shut it down after replacement.
+            self._lazy_storage = None
 
     _MEMORY_DOCS_URL = "https://docs.crewai.com/concepts/memory"
 
@@ -441,10 +447,22 @@ class Memory(BaseModel):
         """Drain pending saves, flush storage, and shut down the background thread pool."""
         self.drain_writes()
         backend = self._storage_backend
-        if backend is None and self._lazy_storage is not None:
-            backend = self._lazy_storage.backend
+        lazy_backend = (
+            self._lazy_storage.backend if self._lazy_storage is not None else None
+        )
+        if backend is None:
+            backend = lazy_backend
         if backend is not None and hasattr(backend, "close"):
             backend.close()
+        if (
+            lazy_backend is not None
+            and lazy_backend is not backend
+            # A wrapping view assigned back over its own backend already
+            # closed it through the delegation above.
+            and getattr(backend, "inner", None) is not lazy_backend
+            and hasattr(lazy_backend, "close")
+        ):
+            lazy_backend.close()
         self._save_pool.shutdown(wait=True)
 
     def _encode_batch(
