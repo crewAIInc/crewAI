@@ -2124,7 +2124,9 @@ def test_task_callback_on_crew():
         execute.return_value = "ok"
         crew.kickoff()
 
-        assert list_ideas.callback is not None
+        # The crew callback must not be copied onto the task; it is
+        # invoked via the crew at execution time.
+        assert list_ideas.callback is None
         mock_callback.assert_called_once()
         args, _ = mock_callback.call_args
         assert isinstance(args[0], TaskOutput)
@@ -2196,6 +2198,52 @@ def test_task_same_callback_both_on_task_and_crew():
 
         assert list_ideas.callback is not None
         mock_callback.assert_called_once_with(list_ideas.output)
+
+
+def test_crew_task_callback_replacement_and_removal():
+    """Replacing/removing crew.task_callback must not leave a stale
+    callback firing from the task on later kickoffs."""
+    old_callback = MagicMock()
+    new_callback = MagicMock()
+
+    researcher_agent = Agent(
+        role="Researcher",
+        goal="Make the best research and analysis on content about AI and AI agents",
+        backstory="You're an expert researcher, specialized in technology, software engineering, AI and startups. You work as a freelancer and is now working on doing research and analysis for a new customer.",
+        allow_delegation=False,
+    )
+
+    list_ideas = Task(
+        description="Give me a list of 5 interesting ideas to explore for na article, what makes them unique and interesting.",
+        expected_output="Bullet point list of 5 important events.",
+        agent=researcher_agent,
+    )
+
+    crew = Crew(
+        agents=[researcher_agent],
+        process=Process.sequential,
+        tasks=[list_ideas],
+        task_callback=old_callback,
+    )
+
+    with patch.object(Agent, "execute_task") as execute:
+        execute.return_value = "ok"
+
+        crew.kickoff()
+        old_callback.assert_called_once()
+        assert list_ideas.callback is None
+
+        crew.task_callback = new_callback
+        crew.kickoff()
+        # Only the new callback fires; the replaced one must not fire again.
+        old_callback.assert_called_once()
+        new_callback.assert_called_once()
+
+        crew.task_callback = None
+        crew.kickoff()
+        # Neither callback fires after removal.
+        old_callback.assert_called_once()
+        new_callback.assert_called_once()
 
 
 @pytest.mark.vcr()
