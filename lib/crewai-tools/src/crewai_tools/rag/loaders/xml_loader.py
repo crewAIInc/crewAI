@@ -1,9 +1,47 @@
+from collections.abc import Iterable
 from typing import Any
 from xml.etree.ElementTree import ParseError, fromstring, parse
+from xml.parsers import expat
 
 from crewai_tools.rag.base_loader import BaseLoader, LoaderResult
 from crewai_tools.rag.loaders.utils import load_from_url
 from crewai_tools.rag.source_content import SourceContent
+
+
+_XML_CHUNK_BYTES = 8192
+
+
+class _DTDDeclaredError(ParseError):
+    """Raised when an XML document declares a DTD or entity."""
+
+
+class _RootReachedError(Exception):
+    """Sentinel raised once the root element starts cleanly without a DTD."""
+
+
+def _reject_dtd(chunks: Iterable[str | bytes], final_empty: str | bytes) -> None:
+    """Abort before ElementTree parses if the XML prolog declares a DTD or entity."""
+    parser = expat.ParserCreate()
+
+    def refuse(*_: object) -> None:
+        raise _DTDDeclaredError("DTD and entity declarations are not allowed in XML")
+
+    def stop(*_: object) -> None:
+        raise _RootReachedError
+
+    parser.StartDoctypeDeclHandler = refuse
+    parser.EntityDeclHandler = refuse
+    parser.StartElementHandler = stop
+
+    try:
+        for chunk in chunks:
+            parser.Parse(chunk, False)
+        parser.Parse(final_empty, True)
+    except _RootReachedError:
+        return
+    except expat.ExpatError:
+        # Let ElementTree raise its normal ParseError for malformed non-DTD XML.
+        return
 
 
 class XMLLoader(BaseLoader):
@@ -39,9 +77,18 @@ class XMLLoader(BaseLoader):
 
     def _parse_xml(self, content: str, source_ref: str) -> LoaderResult:
         try:
-            if content.lstrip("\ufeff").strip().startswith("<"):
+            if content.lstrip(" \t\r\n\ufeff").startswith("<"):
+                _reject_dtd(
+                    (
+                        content[i : i + _XML_CHUNK_BYTES]
+                        for i in range(0, len(content), _XML_CHUNK_BYTES)
+                    ),
+                    "",
+                )
                 root = fromstring(content)  # noqa: S314
             else:
+                with open(source_ref, "rb") as file:
+                    _reject_dtd(iter(lambda: file.read(_XML_CHUNK_BYTES), b""), b"")
                 root = parse(source_ref).getroot()  # noqa: S314
 
             text_parts = []
