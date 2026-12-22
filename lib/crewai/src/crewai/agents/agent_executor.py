@@ -189,6 +189,8 @@ def _fit_response_model(model: type[BaseModel], text: str) -> BaseModel | None:
 # still reaches the model in the message list when planning is off.
 _PLANNING_HISTORY_MESSAGES = 20
 _PLANNING_HISTORY_MESSAGE_CHARS = 2000
+# Steps before max_iter at which the model is told to wrap up.
+_BUDGET_WARNING_STEPS = 3
 
 
 def _earlier_turns_block(history: list[LLMMessage]) -> str:
@@ -431,6 +433,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
     _execution_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
     _finalize_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
     _finalize_called: bool = PrivateAttr(default=False)
+    _budget_warned: bool = PrivateAttr(default=False)
     _is_executing: bool = PrivateAttr(default=False)
     _has_been_invoked: bool = PrivateAttr(default=False)
     _instance_id: str = PrivateAttr(default_factory=lambda: str(uuid4())[:8])
@@ -2887,9 +2890,28 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             self.state.iterations, self.max_iter
         ) or repeated_tool_call_limit_reached(self._tool_call_counts):
             return "force_final_answer"
+        self._warn_when_budget_runs_low()
         if self.state.use_native_tools:
             return "continue_reasoning_native"
         return "continue_reasoning"
+
+    def _warn_when_budget_runs_low(self) -> None:
+        """Tell the model, once, that it is close to ``max_iter``.
+
+        Without notice the run is cut off mid-task and forced to answer.
+        """
+        remaining = self.max_iter - self.state.iterations
+        if (
+            self._budget_warned
+            or self.max_iter <= 2 * _BUDGET_WARNING_STEPS
+            or remaining > _BUDGET_WARNING_STEPS
+        ):
+            return
+        self._budget_warned = True
+        self._append_message_to_state(
+            I18N_DEFAULT.slice("iteration_budget_warning").format(remaining=remaining),
+            role="user",
+        )
 
     @router(execute_tool_action)
     def check_todo_completion(
@@ -3576,6 +3598,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         self._cleanup_deferred_tool_results()
         self._finalize_called = False
         self._context_compacted = False
+        self._budget_warned = False
         self._tool_call_counts.clear()
         if self.tools_handler:
             self.tools_handler.last_used_tool = None
@@ -3679,6 +3702,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             raise
         finally:
             self._cleanup_deferred_tool_results()
+            self._is_feedback_iteration = False
             self._is_executing = False
 
     async def invoke_async(self, inputs: dict[str, Any]) -> dict[str, Any]:
@@ -3740,6 +3764,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             raise
         finally:
             self._cleanup_deferred_tool_results()
+            self._is_feedback_iteration = False
             self._is_executing = False
 
     async def ainvoke(self, inputs: dict[str, Any]) -> dict[str, Any]:
@@ -4038,6 +4063,25 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         self.state.last_replan_reason = None
         self.state.observations = {}
         self.state.execution_log = []
+
+    def stage_feedback_retry(self, feedback: str) -> None:
+        """Make the next invoke continue this run with ``feedback`` as a new turn.
+
+        The rejected answer stays in the conversation, so the model sees what
+        it is asked to change instead of starting over from the request.
+
+        Args:
+            feedback: Why the last answer was rejected.
+        """
+        answer = self.state.current_answer
+        messages = self.state.messages
+        if isinstance(answer, AgentFinish) and (
+            not messages or messages[-1].get("role") != "assistant"
+        ):
+            self._append_message_to_state(answer.text)
+        self._append_message_to_state(feedback, role="user")
+        self._prepare_feedback_iteration()
+        self._resume_pending = True
 
     def _invoke_loop(self) -> AgentFinish:
         """Re-run the executor flow using the existing feedback messages."""

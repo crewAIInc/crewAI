@@ -205,6 +205,7 @@ def test_a_turn_pauses_on_a_listed_tool_with_the_call_as_the_reviewed_output(db)
 
 def test_the_agent_offers_the_listed_tool_under_its_own_name_and_arguments(db):
     tool, llm, agent = paused_on_a_logged_meeting()
+    agent.plan_tool = False
     flow = approval_flow(agent, db)
     flow.handle_turn("Log my meeting with Acme", session_id="s1")
 

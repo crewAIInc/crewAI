@@ -13,6 +13,8 @@
     "no_tools": "",
     "task_no_tools": "\nCurrent Task: {input}\n\nProvide your complete response:",
     "native_tools": "",
+    "iteration_budget_warning": "You have {remaining} step(s) left before you must give your final answer. Finish the most important remaining work now, then answer with what you have, saying what is not done.",
+    "working_rules": "\n\nHow to work:\n- Use your tools to do the work, not only to describe it. When the request asks you to change or produce something, do it with a tool call.\n- Check every tool result. If a call fails or returns something unexpected, read the error and try a different approach instead of repeating the same call.\n- Base your answer on what your tools returned. Never invent results.\n- Before your final answer, check that the request is fully met. If you cannot finish, say what is done and what is not.",
     "native_task": "\nCurrent Task: {input}",
     "post_tool_reasoning": "Analyze the tool result. If requirements are met, provide the Final Answer. Otherwise, call the next tool. Deliver only the answer without meta-commentary.",
     "format": "Decide if you need a tool or can provide the final answer. Use one at a time.\nTo use a tool, use:\nThought: [reasoning]\nAction: [name from {tool_names}]\nAction Input: [JSON object]\n\nTo provide the final answer, use:\nThought: [reasoning]\nFinal Answer: [complete response]",
@@ -63,6 +65,8 @@
       "default_action": "Please provide a detailed description of this image, including all visual elements, context, and any notable details you can observe."
     },
     "recall_memory": "Search through the team's shared memory for relevant information. Pass one or more queries to search for multiple things at once. Use this when you need to find facts, decisions, preferences, or past results that may have been stored previously. IMPORTANT: For questions that require counting, summing, or listing items across multiple conversations (e.g. 'how many X', 'total Y', 'list all Z'), you MUST search multiple times with different phrasings to ensure you find ALL relevant items before giving a final count or total. Do not rely on a single search — items may be described differently across conversations.",
+    "update_plan": "Write or update a short checklist for work that needs several distinct steps. Skip it for simple requests you can finish in one or two tool calls. Send the whole list every time, mark each step pending, in_progress or completed, and update it as you finish steps.",
+    "search_knowledge": "Search your knowledge sources (the documents, files and text you were given) for passages relevant to the request. Search before answering a question those sources may cover, and pass several queries to look for different things at once.",
     "save_to_memory": "Store one or more important facts, decisions, observations, or lessons in memory so they can be recalled later by you or other agents. Pass multiple items at once when you have several things worth remembering."
   },
   "memory": {

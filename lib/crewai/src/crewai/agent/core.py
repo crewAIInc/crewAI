@@ -388,6 +388,13 @@ class Agent(BaseAgent):
         default=None,
         description="Callback to be executed after each step of the agent execution.",
     )
+    plan_tool: bool = Field(
+        default=True,
+        description=(
+            "Give a standalone agent that has tools an update_plan tool for "
+            "multi-step work. Ignored when planning is enabled."
+        ),
+    )
     use_system_prompt: bool | None = Field(
         default=True,
         description="Use system prompt for the agent.",
@@ -1963,6 +1970,24 @@ class Agent(BaseAgent):
                 if sanitize_tool_name(mt.name) not in existing_names
             )
 
+        # A crew builds knowledge and injects it into the task prompt; a
+        # standalone agent builds it on first use and searches it on demand.
+        if self.knowledge_sources and self.knowledge is None:
+            self.set_knowledge()
+        if self.knowledge is not None:
+            from crewai.tools.knowledge_tools import create_knowledge_tool
+
+            raw_tools.append(
+                create_knowledge_tool(self.knowledge, get_knowledge_config(self))
+            )
+
+        # Only an agent that already works with tools gets one; adding the
+        # first tool would switch a tool-less agent's prompt format.
+        if raw_tools and self.plan_tool and not self.planning_enabled:
+            from crewai.tools.plan_tools import create_plan_tool
+
+            raw_tools.append(create_plan_tool())
+
         raw_tools = self._with_artifact_tool(raw_tools)
         # The model is sent only the file types its provider takes; the rest
         # would be dropped, so the agent reads those with read_file, as in a crew.
@@ -2377,9 +2402,16 @@ class Agent(BaseAgent):
         usage_baseline: UsageMetrics | None = None,
         artifact: Artifact | bool | None = None,
     ) -> LiteAgentOutput:
-        """Async :meth:`_finalize_kickoff`: saves the artifact off the event loop."""
-        output = self._guard_kickoff_output(
-            output, executor, inputs, response_format, usage_baseline
+        """Async :meth:`_finalize_kickoff`: guards and saves off the event loop."""
+        # A guardrail retry re-invokes the executor synchronously, which
+        # cannot run on the loop.
+        output = await asyncio.to_thread(
+            self._guard_kickoff_output,
+            output,
+            executor,
+            inputs,
+            response_format,
+            usage_baseline,
         )
         if artifact:
             # A store may upload over the network; keep the loop free.
@@ -2611,7 +2643,7 @@ class Agent(BaseAgent):
     ) -> LiteAgentOutput:
         """Execute the agent synchronously and build the output object."""
         with tool_failure_collector() as kickoff_failures:
-            result = cast(dict[str, Any], executor.invoke(inputs))
+            result = self._invoke_within_time_limit(executor, inputs)
         return self._build_output_from_result(
             result, executor, response_format, usage_baseline, kickoff_failures
         )
@@ -2624,10 +2656,44 @@ class Agent(BaseAgent):
         usage_baseline: UsageMetrics | None = None,
     ) -> LiteAgentOutput:
         """Execute the agent asynchronously and build the output object."""
+        validate_max_execution_time(self.max_execution_time)
         with tool_failure_collector() as kickoff_failures:
-            result = await executor.invoke_async(inputs)
+            try:
+                result = await asyncio.wait_for(
+                    executor.invoke_async(inputs), timeout=self.max_execution_time
+                )
+            except asyncio.TimeoutError as e:
+                raise self._kickoff_timeout_error() from e
         return self._build_output_from_result(
             result, executor, response_format, usage_baseline, kickoff_failures
+        )
+
+    def _invoke_within_time_limit(
+        self, executor: AgentExecutor, inputs: dict[str, str]
+    ) -> dict[str, Any]:
+        """Invoke ``executor``, raising TimeoutError past ``max_execution_time``."""
+        validate_max_execution_time(self.max_execution_time)
+        if self.max_execution_time is None:
+            return cast(dict[str, Any], executor.invoke(inputs))
+        ctx = contextvars.copy_context()
+        pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        try:
+            future = pool.submit(ctx.run, executor.invoke, inputs)
+            try:
+                return cast(
+                    dict[str, Any], future.result(timeout=self.max_execution_time)
+                )
+            except concurrent.futures.TimeoutError as e:
+                future.cancel()
+                raise self._kickoff_timeout_error() from e
+        finally:
+            # shutdown(wait=True) would block until the timed-out run returns.
+            pool.shutdown(wait=False, cancel_futures=True)
+
+    def _kickoff_timeout_error(self) -> TimeoutError:
+        return TimeoutError(
+            f"Agent '{self.role}' timed out after {self.max_execution_time} "
+            "seconds. Consider increasing max_execution_time."
         )
 
     def _process_kickoff_guardrail(
@@ -2682,9 +2748,8 @@ class Agent(BaseAgent):
                     f"Last error: {guardrail_result.error}"
                 )
 
-            executor._append_message_to_state(
-                guardrail_result.error or "Guardrail validation failed",
-                role="user",
+            executor.stage_feedback_retry(
+                guardrail_result.error or "Guardrail validation failed"
             )
 
             retried = self._execute_and_build_output(
