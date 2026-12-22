@@ -131,3 +131,15 @@ def test_an_outline_near_its_token_budget_is_cut_by_the_models_own_count():
     assert "this outline lists the first items in it:" in outline
     assert "m0 | Subject 0" in outline and "m149 | Subject 149" not in outline
     assert "outline cut here: later items are not shown, but the saved result has them" in outline
+
+
+def test_reread_returns_the_fields_outside_a_results_item_lists():
+    body = "Hi, " + "details " * 40 + "the invoice number is INV-4471."
+    email = {"id": "m1", "body": body, "attachments": [{"filename": "a.pdf"}]}
+    saved = {}
+
+    outline = outline_older_results(exchange(json.dumps(email)), saved)[1]["content"]
+    reread = ReadSavedResult(saved=saved).run(ref="c1", matching="INV-4471")
+
+    assert "other fields, returned by every reread: body" in outline
+    assert json.loads(reread.split("other fields: ", 1)[1].split("\n")[0]) == {"body": body}
