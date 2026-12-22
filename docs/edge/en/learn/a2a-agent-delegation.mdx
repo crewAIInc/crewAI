@@ -65,7 +65,7 @@ result = crew.kickoff()
 
 ## Client Configuration Options
 
-The `A2AClientConfig` class accepts the following parameters:
+The `A2AClientConfig` class accepts the following parameters. Any other parameter is rejected.
 
 <ParamField path="endpoint" type="str" required>
   The A2A agent endpoint URL (typically points to `.well-known/agent-card.json`)
@@ -117,11 +117,11 @@ The `A2AClientConfig` class accepts the following parameters:
 </ParamField>
 
 <ParamField path="transport_protocol" type="Literal['JSONRPC', 'GRPC', 'HTTP+JSON']" default="None">
-  **Deprecated**: Use `transport=ClientTransportConfig(preferred=...)` instead.
+  **Deprecated**: Use `transport=ClientTransportConfig(preferred=...)` instead. Setting it emits a `FutureWarning` and copies the value into `transport.preferred`. This field is excluded from serialization.
 </ParamField>
 
 <ParamField path="supported_transports" type="list[str]" default="None">
-  **Deprecated**: Use `transport=ClientTransportConfig(supported=...)` instead.
+  **Deprecated**: Use `transport=ClientTransportConfig(supported=...)` instead. Setting it emits a `FutureWarning` and copies the value into `transport.supported`. This field is excluded from serialization.
 </ParamField>
 
 ## Authentication
@@ -358,6 +358,8 @@ agent = Agent(
   </Tab>
 </Tabs>
 
+`PushNotificationConfig` requires `url`. The `id`, `token`, `authentication` and `result_store` fields are optional and default to `None`. `timeout` (default `300.0`) and `interval` (default `2.0`) must be greater than 0.
+
 ## Exposing Agents as A2A Servers
 
 You can expose your CrewAI agents as A2A-compliant servers, allowing other A2A clients to delegate tasks to them.
@@ -470,7 +472,7 @@ agent = Agent(
 </ParamField>
 
 <ParamField path="preferred_transport" type="Literal['JSONRPC', 'GRPC', 'HTTP+JSON']" default="None">
-  **Deprecated**: Use `transport=ServerTransportConfig(preferred=...)` instead.
+  **Deprecated**: Use `transport=ServerTransportConfig(preferred=...)` instead. Setting it emits a `FutureWarning` and overwrites `transport.preferred` with its value.
 </ParamField>
 
 <ParamField path="signatures" type="list[AgentCardSignature]" default="None">
@@ -516,7 +518,7 @@ A2A supports passing files and requesting structured output in both directions.
   </Card>
 
   <Card title="Limit Conversation Turns" icon="comments">
-    Use `max_turns` to prevent excessive back-and-forth. The agent will automatically conclude conversations before hitting the limit.
+    Use `max_turns` to prevent excessive back-and-forth. The prompt warns the LLM one turn before the limit and instructs it to conclude on the final turn.
   </Card>
 
   <Card title="Use Resilient Error Handling" icon="shield-check">
@@ -537,8 +539,8 @@ A2A supports passing files and requesting structured output in both directions.
 - **Bearer Token** - Simple token-based authentication
 - **OAuth2 Client Credentials** - OAuth2 flow for machine-to-machine communication
 - **OAuth2 Authorization Code** - OAuth2 flow requiring user authorization
-- **API Key** - Key-based authentication (header, query param, or cookie)
-- **HTTP Basic** - Username/password authentication
+- **API Key** - Key-based authentication (header, query param, or cookie). With `location="cookie"`, the `Cookie` header is set to `name=api_key`, replacing any existing `Cookie` header value. Accepts an optional `tls` field (`TLSConfig`, default `None`) for TLS/mTLS configuration.
+- **HTTP Basic** - Username/password authentication, sent as an `Authorization: Basic` header with the base64-encoded `username:password`
 - **HTTP Digest** - Digest authentication (requires `httpx-auth` package)
 
 ## Learn More

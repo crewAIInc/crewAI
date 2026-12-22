@@ -479,6 +479,8 @@ class ReviewFlow(Flow):
 O framework de flow **persiste automaticamente o estado** quando `HumanFeedbackPending` é lançado. Seu provider só precisa notificar o sistema externo e lançar a exceção—não são necessárias chamadas manuais de persistência.
 </Tip>
 
+O `provider` deve implementar `request_feedback`. Se você passar um provider que não o implementa, o flow lança um `ValueError` informando que ele não implementa o protocolo `HumanFeedbackProvider`.
+
 ### Tratando Flows Pausados
 
 Ao usar um provider assíncrono, `kickoff()` retorna um objeto `HumanFeedbackPending` em vez de lançar uma exceção:
@@ -542,6 +544,8 @@ class PendingFeedbackContext:
     requested_at: datetime
     answer_in_chat: bool   # Se um cliente de chat pode responder a esta revisão
 ```
+
+Chame `to_dict()` para serializar o contexto em um dict. Ele converte `method_output` e `metadata` para formas seguras para JSON.
 
 ### Exemplo Completo de Flow Assíncrono
 
@@ -629,10 +633,11 @@ Se você está usando um framework web assíncrono (FastAPI, aiohttp, Slack Bolt
 
 1. **Verifique o tipo de retorno**: `kickoff()` retorna `HumanFeedbackPending` quando pausado—não precisa de try/except
 2. **Use o método resume correto**: Use `resume()` em código síncrono, `await resume_async()` em código assíncrono
-3. **Armazene informações de callback**: Use `callback_info` para armazenar URLs de webhook, IDs de tickets, etc.
+3. **Armazene informações de callback**: Use `callback_info` para armazenar URLs de webhook, IDs de tickets, etc. Ele é armazenado como um dict vazio quando você passa `None`
 4. **Implemente idempotência**: Seu handler de resume deve ser idempotente por segurança
 5. **Persistência automática**: O estado é automaticamente salvo quando `HumanFeedbackPending` é lançado e usa `SQLiteFlowPersistence` por padrão
 6. **Persistência customizada**: Passe uma instância de persistência customizada para `from_pending()` se necessário
+7. **Substitua o texto da exceção**: Passe `message` para `HumanFeedbackPending` para definir o texto da exceção. Quando for `None`, o texto é construído a partir do ID do flow e do nome do método
 
 ## Aprendendo com Feedback
 
@@ -693,7 +698,7 @@ class ArticleReviewFlow(Flow):
 - **Sem escopo/categorias necessários**: Ao armazenar lições, apenas `source` é passado. O pipeline de codificação infere escopo, categorias e importância automaticamente.
 
 <Note>
-`learn=True` requer que o Flow tenha memória disponível. Flows obtêm memória automaticamente por padrão, mas se você a desabilitou com `_skip_auto_memory`, o aprendizado HITL será silenciosamente ignorado.
+`learn=True` requer que o Flow tenha memória disponível. Flows obtêm memória automaticamente por padrão, mas se você a desabilitou com `_skip_auto_memory`, o aprendizado HITL será silenciosamente ignorado. Nesse caso, `learn_strict` não tem efeito, porque nem a pré-revisão nem a destilação de lições são executadas. A destilação também é ignorada quando o texto do feedback está em branco.
 </Note>
 
 

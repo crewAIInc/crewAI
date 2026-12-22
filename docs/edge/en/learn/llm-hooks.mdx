@@ -202,7 +202,8 @@ from crewai.hooks import (
     unregister_hook,
 )
 
-# Unregister a specific hook
+# Unregister a specific hook. Returns True if it was removed, False if not found.
+# Also works with a function decorated with @on(..., agents=[...]).
 unregister_hook(InterceptionPoint.PRE_MODEL_CALL, my_hook)
 
 # Clear one point, or everything (e.g. between tests)
@@ -212,6 +213,12 @@ clear_all_hooks()
 # Inspect what's registered
 print(len(get_hooks(InterceptionPoint.PRE_MODEL_CALL)))
 ```
+
+`get_hooks` returns a copy of the global hooks for that point, so changing the
+returned list does not change the registry. It does not include
+execution-scoped hooks; `get_scoped_hooks` returns those.
+
+`clear_hooks` returns the number of global hooks it cleared for that point.
 
 The legacy management API (`register_before_llm_call_hook`,
 `unregister_before_llm_call_hook`, `clear_before_llm_call_hooks`,
@@ -242,13 +249,16 @@ def sanitize_response(context):
 
 Differences from `@on`:
 
-- **Blocking** is `return False` from a before hook — equivalent to raising
-  `HookAborted`, but without a custom reason or source for telemetry.
-- **Signatures** are point-specific: before hooks return `bool | None`, after
+- **Blocking** is `return False` from a before hook — it raises
+  `LegacyHookBlocked`, a `HookAborted` subclass with a fixed reason and the hook
+  as its source. Only exactly `False` blocks; any other return value does not.
+- **Signatures** are point-specific: `@before_llm_call` hooks are annotated as returning `None`, after
   hooks return `str | None`. The context object is the same
   `LLMCallHookContext`.
 - **Filters and crew-scoping** work the same way: `@before_llm_call(agents=[...])`,
   and applying the decorator to a `@CrewBase` method scopes it to that crew.
+  The `agents=` filter does not skip the hook when `ctx.agent` is `None`, as in
+  a direct LLM call.
 
 Prefer `@on` for new code; keep the legacy style where it is already in use —
 there is no behavioral penalty.
@@ -259,7 +269,7 @@ there is no behavioral penalty.
 2. **Modify in-place** — always mutate `ctx.messages`, never replace the list
 3. **Use type hints** — annotate with `LLMCallHookContext` for IDE support
 4. **Abort loudly** — raise `HookAborted` with a meaningful reason and source;
-   any other exception is swallowed (fail-open)
+   any other exception is swallowed (fail-open; a warning prints only when verbose)
 5. **Clear hooks in tests** — call `clear_all_hooks()` between test runs
 
 ## Troubleshooting

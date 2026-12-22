@@ -49,7 +49,8 @@ A anotação `@CrewBase` é usada para decorar a classe principal do crew. Esta 
 <Tip>
 `@CrewBase` faz bem mais do que registrar a classe:
 
-- **Inicialização de configuração:** busca `agents_config` e `tasks_config` (padrões `config/agents.yaml` e `config/tasks.yaml`) ao lado do arquivo da classe, carrega esses YAMLs na inicialização e utiliza dicionários vazios quando os arquivos não existem.
+- **Inicialização de configuração:** busca `agents_config` e `tasks_config` (padrões `config/agents.yaml` e `config/tasks.yaml`) ao lado do arquivo da classe (ou no diretório de trabalho atual se o arquivo da classe não puder ser determinado), carrega esses YAMLs na inicialização e utiliza dicionários vazios quando os arquivos não existem.
+- **Substituição de LLM:** quando o valor `llm` de um agente na configuração YAML é uma string que corresponde a um método decorado com `@llm`, ele é substituído pelo resultado desse método. Caso contrário, o valor original é mantido.
 - **Orquestração de decoradores:** mantém versões memoizadas dos métodos marcados com `@agent`, `@task`, `@before_kickoff` e `@after_kickoff` para que sejam instanciados uma única vez por crew e respeitem a ordem de declaração.
 - **Encadeamento de hooks:** conecta automaticamente os hooks preservados ao objeto `Crew` retornado pelo método `@crew`, garantindo que executem antes e depois de `.kickoff()`.
 - **Integração MCP:** quando a classe define `mcp_server_params`, `get_mcp_tools()` cria sob demanda um adaptador MCP, carrega as ferramentas declaradas e um hook interno pós-kickoff encerra o adaptador. Consulte a [visão geral de MCP](/pt-BR/mcp/overview) para detalhes de configuração.
@@ -86,7 +87,7 @@ def researcher(self) -> Agent:
     )
 ```
 
-A anotação `@agent` é usada para decorar métodos que definem e retornam objetos Agent.
+A anotação `@agent` é usada para decorar métodos que definem e retornam objetos Agent. O método decorado é memoizado por instância, com base em seus argumentos, de modo que chamadas repetidas com os mesmos argumentos retornam o resultado em cache quando ele não é `None`.
 
 ### 5. Definição de Tarefa
 

@@ -36,6 +36,14 @@ mode: "wide"
 1. LangGraph
 2. OpenAI Agents
 
+يوفر `LangGraphAgentAdapter` الطريقة `get_delegation_tools`، التي تبني أدوات تفويض من الـ Agents الأخرى التي تمررها إليه، باستخدام `AgentTools`.
+
+يقبل `OpenAIAgentAdapter` هذه الخيارات:
+
+- **`model`**: إذا لم تمرره، يستخدم المحوّل `gpt-6-luna`.
+- **`agent_config`**: يمرر المحوّل هذا القاموس إلى مُنشئ `Agent` الخاص بـ OpenAI كوسائط كلمات مفتاحية إضافية.
+- **`verbose`**: عندما تكون القيمة `True`، يستدعي المحوّل `enable_verbose_stdout_logging()` أثناء تنفيذ المهمة.
+
 ## تشغيل Crew مع Agents محوّلة:
 
 راجع الملف الإنجليزي الأصلي للحصول على مثال الكود الكامل الذي يوضح استخدام CrewAI Agent وOpenAI Agent Adapter وLangGraph Agent Adapter معًا في Crew واحد.

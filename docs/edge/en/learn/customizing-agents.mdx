@@ -22,7 +22,7 @@ Crafting an efficient CrewAI team hinges on the ability to dynamically tailor yo
 | **Verbose** *(Optional)*      | Enables detailed logging for debugging and optimization, providing insights into execution processes.                                                 |
 | **Allow Delegation** *(Optional)* | Controls task delegation to other agents, default is `False`.                                                                                    |
 | **Max Iter** *(Optional)*      | Limits the maximum number of iterations (`max_iter`) for a task to prevent infinite loops, with a default of 25.                                    |
-| **Max Execution Time** *(Optional)* | Sets the maximum time allowed for an agent to complete a task.                                                                                   |
+| **Max Execution Time** *(Optional)* | Sets the maximum time allowed for an agent to complete a task. When exceeded, a `TimeoutError` is raised. Defaults to `None` (no limit).                                                                                   |
 | **System Template** *(Optional)*   | Defines the system format for the agent.                                                                                                       |
 | **Prompt Template** *(Optional)*   | Defines the prompt format for the agent.                                                                                                       |
 | **Response Template** *(Optional)* | Defines the response format for the agent.                                                                                                     |
@@ -37,7 +37,7 @@ Beyond the basic attributes, CrewAI allows for deeper customization to enhance a
 ### Language Model Customization
 
 Agents can be customized with specific language models (`llm`) and function-calling language models (`function_calling_llm`), offering advanced control over their processing and decision-making abilities. 
-It's important to note that setting the `function_calling_llm` allows for overriding the default crew function-calling language model, providing a greater degree of customization.
+It's important to note that setting the `function_calling_llm` allows for overriding the default crew function-calling language model, providing a greater degree of customization. Note that `function_calling_llm` is deprecated and will be removed in a future release.
 
 ## Performance and Debugging Settings
 

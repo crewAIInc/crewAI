@@ -22,7 +22,7 @@ frame.id           # معرف إطار فريد
 frame.seq          # ترتيب محلي للتنفيذ، عند توفره
 frame.type         # نوع الحدث المصدر، مثل "flow_started"
 frame.channel      # "llm", "flow", "tools", "messages", "lifecycle", or "custom"
-frame.namespace    # نطاق المصدر/وقت التشغيل
+frame.namespace    # اسم القناة، ثم flow_name وmethod_name وsession_id وcall_id وtool_name وagent_role وtask_name عند تعيينها
 frame.timestamp    # طابع وقت الحدث
 frame.parent_id    # معرف الحدث الأب، عند توفره
 frame.previous_id  # معرف الحدث السابق، عند توفره
@@ -39,8 +39,8 @@ frame.content      # نص قابل للطباعة لإطارات التوكن، 
 | `flow` | دورة حياة Flow، وتنفيذ الدوال، والتوجيه، وأحداث الإيقاف/الاستئناف |
 | `tools` | أحداث استخدام الأدوات |
 | `messages` | أحداث سجل المحادثة |
-| `lifecycle` | أحداث دورة حياة وقت التشغيل التي لا تخص قناة أخرى |
-| `custom` | أحداث لا تُطابق قناة مدمجة |
+| `lifecycle` | أحداث لا تخص قناة أخرى ويحتوي نوعها على `error` أو `failed` |
+| `custom` | كل الأحداث الأخرى التي لا تُطابق قناة مدمجة |
 
 يحافظ `frame.type` على نوع الحدث المصدر، حتى يتمكن المستهلكون من التعامل مع أحداث محددة داخل القناة.
 

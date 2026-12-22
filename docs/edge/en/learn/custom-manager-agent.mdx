@@ -16,6 +16,8 @@ This feature enables the customization of the managerial role to better fit your
 
 The `manager_agent` attribute allows you to define a custom agent to manage the crew. This agent will oversee the entire process, ensuring that tasks are completed efficiently and to the highest standard.
 
+With the hierarchical process, do not include the manager agent in the crew's `agents` list; validation raises an error if you do. The manager agent can only have delegation tools (`BaseAgentTool`). If it has any other tool, CrewAI clears its tools and raises an exception ("Manager agent should not have tools").
+
 ### Example
 
 ```python Code

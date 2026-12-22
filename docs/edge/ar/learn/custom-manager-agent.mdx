@@ -13,6 +13,8 @@ mode: "wide"
 
 تتيح لك سمة `manager_agent` تعريف Agent مخصص لإدارة الـ Crew. سيشرف هذا الـ Agent على العملية بأكملها لضمان إتمام المهام بكفاءة وبأعلى المعايير.
 
+عند استخدام العملية الهرمية، لا تُدرج Agent المدير في قائمة `agents` الخاصة بالـ Crew، فالتحقق يرفع خطأ إذا فعلت ذلك. يمكن أن يمتلك Agent المدير أدوات التفويض فقط (`BaseAgentTool`). وإذا كانت لديه أي أداة أخرى، يقوم CrewAI بمسح أدواته ويرفع استثناءً ("Manager agent should not have tools").
+
 ```python Code
 import os
 from crewai import Agent, Task, Crew, Process
