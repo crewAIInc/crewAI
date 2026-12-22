@@ -365,6 +365,62 @@ def debug_tool_result(context: ToolCallHookContext) -> None:
     return None
 ```
 
+
+### 7. صلاحيات لكل وكيل
+
+ترى الخطافات الوكيل الذي يجري الاستدعاء، لذا يمكن لخطاف واحد أن يمنح كل وكيل أدواته وحدود وسائطه الخاصة ويرفض كل ما عدا ذلك:
+
+```python
+from pathlib import Path
+
+from crewai.hooks import on, HookAborted, InterceptionPoint, ToolCallHookContext
+
+# Tools each agent may call, with limits on their arguments.
+# An agent or tool that isn't listed is refused.
+PERMISSIONS = {
+    "Researcher": {"web_search": {}, "read_file": {"path_under": "data"}},
+    "Payments Clerk": {"make_purchase": {"max_amount": 5000}},  # minor units
+}
+
+def refusal(ctx: ToolCallHookContext) -> str | None:
+    """Why the call is refused, or None if it's allowed."""
+    role = getattr(ctx.agent, "role", None)
+    limits = PERMISSIONS.get(role, {}).get(ctx.tool_name)
+    if limits is None:
+        return f"{role!r} may not call {ctx.tool_name}"
+    if "path_under" in limits:
+        # resolve() follows ".." and symlinks, so "data/link -> ../secret" is caught.
+        base = Path(limits["path_under"]).resolve()
+        path = Path(ctx.tool_input["path"]).resolve()
+        if not path.is_relative_to(base):
+            return f"path {str(path)!r} is outside {str(base)!r}"
+    if "max_amount" in limits:
+        amount = ctx.tool_input["amount"]
+        # Whole minor units only: int(5000.99) is 5000, and True is an int.
+        if type(amount) is not int or not 0 <= amount <= limits["max_amount"]:
+            return f"amount {amount!r} is not a whole number from 0 to {limits['max_amount']}"
+    return None
+
+@on(InterceptionPoint.PRE_TOOL_CALL)
+def enforce_permissions(ctx: ToolCallHookContext) -> None:
+    try:
+        reason = refusal(ctx)
+    except Exception as error:
+        # Hooks fail open: any exception other than HookAborted is swallowed
+        # and the tool runs. Turn a failed check into a refusal instead.
+        reason = f"permission check failed: {error!r}"
+    if reason:
+        raise HookAborted(reason=reason, source="permissions")
+```
+
+يعتمد ذلك على ثلاثة أمور:
+
+- **الرفض افتراضيًا.** يُرفض أي وكيل أو أداة غير موجودة في `PERMISSIONS`، فتبقى الأداة المضافة لاحقًا مغلقة حتى يمنحها أحد.
+- **الإغلاق عند الفشل.** يُتجاوز الخطاف الذي يرفع أي استثناء غير `HookAborted` وتُنفَّذ الأداة. بدون `try`/`except`، يؤدي غياب الوسيط `amount` (خطأ `KeyError`) إلى تمرير عملية الشراء. التقط أخطاء الفحص وارفض الاستدعاء.
+- **افحص ما سيفعله الاستدعاء فعلًا، لا شكله.** حلّ المسار قبل مقارنته: تتبع `resolve()` المقاطع `..` والروابط الرمزية، بينما يقبل فحص البادئة النصية `data/link` حتى لو كان يشير إلى خارج `data/`. اقبل المبلغ بالنوع الدقيق الذي تحدّه فقط، إذ إن `int(5000.99)` يساوي `5000`. الرابط الذي يُنشأ أو يُغيَّر بعد الفحص يتجاوزه، لذا إن كان بإمكان الوكلاء الكتابة داخل `data/` فيجب أن تبقى أداة القراءة نفسها داخله.
+
+يعتمد الفحص على `agent.role`، وهو تسمية تُحدَّد في الشيفرة داخل العملية نفسها. الصلاحيات التي يجب أن تصمد عند تفويض العمل إلى وكيل أو عملية أخرى تحتاج إلى هوية لا يستطيع الوكيل تغييرها، ويُتحقق منها خارجه.
+
 ## إدارة الخطافات
 
 ### إلغاء تسجيل الخطافات
