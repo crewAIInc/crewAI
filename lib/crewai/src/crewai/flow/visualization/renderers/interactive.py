@@ -2,18 +2,93 @@
 
 import json
 from pathlib import Path
+import shutil
 import tempfile
-from typing import Any
+from typing import Any, ClassVar
 import webbrowser
 
 from crewai.flow.visualization.builder import calculate_execution_paths
 from crewai.flow.visualization.types import FlowStructure
+from jinja2 import Environment, FileSystemLoader, nodes, select_autoescape
+from jinja2.ext import Extension
+from jinja2.parser import Parser
+
+
+class CSSExtension(Extension):
+    """Jinja2 extension for rendering CSS link tags.
+
+    Provides {% css 'path/to/file.css' %} tag syntax.
+    """
+
+    tags: ClassVar[set[str]] = {"css"}  # type: ignore[misc]
+
+    def parse(self, parser: Parser) -> nodes.Node:
+        """Parse {% css 'styles.css' %} tag.
+
+        Args:
+            parser: Jinja2 parser instance.
+
+        Returns:
+            Output node with rendered CSS link tag.
+        """
+        lineno: int = next(parser.stream).lineno
+        args: list[nodes.Expr] = [parser.parse_expression()]
+        return nodes.Output([self.call_method("_render_css", args)]).set_lineno(lineno)
+
+    def _render_css(self, href: str) -> str:
+        """Render CSS link tag.
+
+        Args:
+            href: Path to CSS file.
+
+        Returns:
+            HTML link tag string.
+        """
+        return f'<link rel="stylesheet" href="{href}">'
+
+
+class JSExtension(Extension):
+    """Jinja2 extension for rendering script tags.
+
+    Provides {% js 'path/to/file.js' %} tag syntax.
+    """
+
+    tags: ClassVar[set[str]] = {"js"}  # type: ignore[misc]
+
+    def parse(self, parser: Parser) -> nodes.Node:
+        """Parse {% js 'script.js' %} tag.
+
+        Args:
+            parser: Jinja2 parser instance.
+
+        Returns:
+            Output node with rendered script tag.
+        """
+        lineno: int = next(parser.stream).lineno
+        args: list[nodes.Expr] = [parser.parse_expression()]
+        return nodes.Output([self.call_method("_render_js", args)]).set_lineno(lineno)
+
+    def _render_js(self, src: str) -> str:
+        """Render script tag.
+
+        Args:
+            src: Path to JavaScript file.
+
+        Returns:
+            HTML script tag string.
+        """
+        return f'<script src="{src}"></script>'
 
 
 CREWAI_ORANGE = "#FF5A50"
 DARK_GRAY = "#333333"
 WHITE = "#FFFFFF"
 GRAY = "#666666"
+BG_DARK = "#0d1117"
+BG_CARD = "#161b22"
+BORDER_SUBTLE = "#30363d"
+TEXT_PRIMARY = "#e6edf3"
+TEXT_SECONDARY = "#7d8590"
 
 
 def calculate_node_positions(
@@ -320,57 +395,84 @@ def render_interactive(
         edges_list.append(edge_data)
 
     template_dir = Path(__file__).parent.parent / "assets"
+    env = Environment(
+        loader=FileSystemLoader(template_dir),
+        autoescape=select_autoescape(["html", "xml", "css", "js"]),
+        variable_start_string="'{{",
+        variable_end_string="}}'",
+        extensions=[CSSExtension, JSExtension],
+    )
+
+    output_name = Path(filename).name
+    if output_name in {"", ".", ".."}:
+        raise ValueError(f"Invalid filename: {filename!r}")
 
     temp_dir = Path(tempfile.mkdtemp(prefix="crewai_flow_"))
-    output_path = temp_dir / Path(filename).name
-    css_filename = output_path.stem + "_style.css"
-    css_output_path = temp_dir / css_filename
-    js_filename = output_path.stem + "_script.js"
-    js_output_path = temp_dir / js_filename
+    try:
+        output_path = temp_dir / output_name
+        css_filename = output_path.stem + "_style.css"
+        css_output_path = temp_dir / css_filename
+        js_filename = output_path.stem + "_script.js"
+        js_output_path = temp_dir / js_filename
 
-    css_file = template_dir / "style.css"
-    css_content = css_file.read_text(encoding="utf-8")
+        css_file = template_dir / "style.css"
+        css_content = css_file.read_text(encoding="utf-8")
 
-    css_content = css_content.replace("'{{ WHITE }}'", WHITE)
-    css_content = css_content.replace("'{{ DARK_GRAY }}'", DARK_GRAY)
-    css_content = css_content.replace("'{{ GRAY }}'", GRAY)
-    css_content = css_content.replace("'{{ CREWAI_ORANGE }}'", CREWAI_ORANGE)
+        css_content = css_content.replace("'{{ WHITE }}'", WHITE)
+        css_content = css_content.replace("'{{ DARK_GRAY }}'", DARK_GRAY)
+        css_content = css_content.replace("'{{ GRAY }}'", GRAY)
+        css_content = css_content.replace("'{{ CREWAI_ORANGE }}'", CREWAI_ORANGE)
 
-    css_output_path.write_text(css_content, encoding="utf-8")
+        css_output_path.write_text(css_content, encoding="utf-8")
 
-    js_file = template_dir / "interactive.js"
-    js_content = js_file.read_text(encoding="utf-8")
+        js_file = template_dir / "interactive.js"
+        js_content = js_file.read_text(encoding="utf-8")
 
-    dag_nodes_json = json.dumps(dag["nodes"])
-    dag_full_json = json.dumps(dag)
+        dag_nodes_json = json.dumps(dag["nodes"])
+        dag_full_json = json.dumps(dag)
 
-    js_content = js_content.replace("{{ WHITE }}", WHITE)
-    js_content = js_content.replace("{{ DARK_GRAY }}", DARK_GRAY)
-    js_content = js_content.replace("{{ GRAY }}", GRAY)
-    js_content = js_content.replace("{{ CREWAI_ORANGE }}", CREWAI_ORANGE)
-    js_content = js_content.replace("'{{ nodeData }}'", dag_nodes_json)
-    js_content = js_content.replace("'{{ dagData }}'", dag_full_json)
-    js_content = js_content.replace("'{{ nodes_list_json }}'", json.dumps(nodes_list))
-    js_content = js_content.replace("'{{ edges_list_json }}'", json.dumps(edges_list))
+        js_content = js_content.replace("{{ WHITE }}", WHITE)
+        js_content = js_content.replace("{{ DARK_GRAY }}", DARK_GRAY)
+        js_content = js_content.replace("{{ GRAY }}", GRAY)
+        js_content = js_content.replace("{{ CREWAI_ORANGE }}", CREWAI_ORANGE)
+        js_content = js_content.replace("'{{ nodeData }}'", dag_nodes_json)
+        js_content = js_content.replace("'{{ dagData }}'", dag_full_json)
+        js_content = js_content.replace(
+            "'{{ nodes_list_json }}'", json.dumps(nodes_list)
+        )
+        js_content = js_content.replace(
+            "'{{ edges_list_json }}'", json.dumps(edges_list)
+        )
 
-    js_output_path.write_text(js_content, encoding="utf-8")
+        js_output_path.write_text(js_content, encoding="utf-8")
 
-    html_content = (template_dir / "interactive_flow.html.j2").read_text(
-        encoding="utf-8"
-    )
-    html_content = html_content.replace("'{{ css_path }}'", css_filename)
-    html_content = html_content.replace("'{{ js_path }}'", js_filename)
-    html_content = html_content.replace(
-        "'{{ dag_nodes_count }}'", str(len(dag["nodes"]))
-    )
-    html_content = html_content.replace(
-        "'{{ dag_edges_count }}'", str(len(dag["edges"]))
-    )
-    html_content = html_content.replace("'{{ execution_paths }}'", str(execution_paths))
+        template = env.get_template("interactive_flow.html.j2")
 
-    output_path.write_text(html_content, encoding="utf-8")
+        html_content = template.render(
+            CREWAI_ORANGE=CREWAI_ORANGE,
+            DARK_GRAY=DARK_GRAY,
+            WHITE=WHITE,
+            GRAY=GRAY,
+            BG_DARK=BG_DARK,
+            BG_CARD=BG_CARD,
+            BORDER_SUBTLE=BORDER_SUBTLE,
+            TEXT_PRIMARY=TEXT_PRIMARY,
+            TEXT_SECONDARY=TEXT_SECONDARY,
+            nodes_list_json=json.dumps(nodes_list),
+            edges_list_json=json.dumps(edges_list),
+            dag_nodes_count=len(dag["nodes"]),
+            dag_edges_count=len(dag["edges"]),
+            execution_paths=execution_paths,
+            css_path=css_filename,
+            js_path=js_filename,
+        )
 
-    if show:
-        webbrowser.open(f"file://{output_path.absolute()}")
+        output_path.write_text(html_content, encoding="utf-8")
 
-    return str(output_path.absolute())
+        if show:
+            webbrowser.open(f"file://{output_path.absolute()}")
+
+        return str(output_path.absolute())
+    except BaseException:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise
