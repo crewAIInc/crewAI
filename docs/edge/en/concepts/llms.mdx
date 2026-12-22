@@ -398,6 +398,8 @@ In this section, you'll find detailed examples that help you select, configure, 
     Thinking modes and accepted parameters vary across Claude generations.
     Check the selected model's capabilities before enabling `thinking`.
 
+    To set how much Claude thinks and writes, set `reasoning_effort` (`"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`); it is sent as Claude's effort. Left unset, the model's default applies. Which levels a model accepts, and its default, vary across Claude models: older ones reject effort, and some lack `xhigh` or `max`. Lower effort makes replies faster and cheaper; check the quality on your own tasks before you lower it.
+
     **When to Use Extended Thinking:**
     - Complex reasoning and multi-step problem solving
     - Mathematical calculations and proofs

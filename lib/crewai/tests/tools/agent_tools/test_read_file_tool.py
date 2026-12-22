@@ -514,3 +514,12 @@ class TestReadFileToolOfficeAndCsv:
         self.tool.set_files({"bundle": _sent_by_a_runtime(buffer.getvalue())})
 
         assert "Base64:" in self.tool._run(file_name="bundle")
+
+
+def test_read_xlsx_without_openpyxl_points_to_the_extra(monkeypatch):
+    monkeypatch.setitem(sys.modules, "openpyxl", None)
+
+    result = read_file_tool._read_xlsx_text(b"", "book.xlsx")
+
+    assert "book.xlsx" in result
+    assert "crewai[openpyxl]" in result

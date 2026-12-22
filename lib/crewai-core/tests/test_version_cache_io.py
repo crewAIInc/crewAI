@@ -12,9 +12,7 @@ import pytest
 @pytest.fixture
 def cache_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     path = tmp_path / "cache"
-    monkeypatch.setattr(
-        "crewai_core.version.appdirs.user_cache_dir", lambda _: str(path)
-    )
+    monkeypatch.setattr("crewai_core.version.user_cache_dir", lambda _: str(path))
     version._get_cache_file.cache_clear()
     yield path
     version._get_cache_file.cache_clear()

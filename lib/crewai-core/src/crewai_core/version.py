@@ -18,8 +18,9 @@ from typing import Any
 from urllib import request
 from urllib.error import URLError
 
-import appdirs
 from packaging.version import InvalidVersion, Version, parse
+
+from crewai_core.paths import user_cache_dir
 
 
 @cache
@@ -42,7 +43,7 @@ def get_crewai_version() -> str:
 @lru_cache(maxsize=1)
 def _get_cache_file() -> Path:
     """Return the cache path without requiring write access."""
-    return Path(appdirs.user_cache_dir("crewai")) / "version_cache.json"
+    return Path(user_cache_dir("crewai")) / "version_cache.json"
 
 
 def _is_cache_valid(cache_data: Mapping[str, Any]) -> bool:

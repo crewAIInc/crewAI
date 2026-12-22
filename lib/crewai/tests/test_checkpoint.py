@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 from contextlib import closing
 import json
 import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
+import textwrap
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -432,6 +437,29 @@ class TestJsonProviderFork:
             assert Path(path).read_bytes() == data.encode("utf-8")
             assert await provider.afrom_checkpoint(path) == data
 
+    @pytest.mark.asyncio
+    async def test_acheckpoint_writes_branch_and_parent(self, tmp_path: Path) -> None:
+        path = await JsonProvider().acheckpoint(
+            "{}", str(tmp_path), parent_id="p1", branch="exp"
+        )
+
+        assert Path(path).parent == tmp_path / "exp"
+        assert path.endswith("_p-p1.json")
+
+    @pytest.mark.asyncio
+    async def test_acheckpoint_rejects_branch_traversal(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="escapes checkpoint directory"):
+            await JsonProvider().acheckpoint(
+                "{}", str(tmp_path / "cp"), branch="../../etc"
+            )
+
+        assert list(tmp_path.iterdir()) == []
+
+    @pytest.mark.asyncio
+    async def test_afrom_checkpoint_missing_file_raises(self, tmp_path: Path) -> None:
+        with pytest.raises(FileNotFoundError, match="gone.json"):
+            await JsonProvider().afrom_checkpoint(str(tmp_path / "gone.json"))
+
     def test_checkpoint_fork_branch_subdir(self) -> None:
         provider = JsonProvider()
         with tempfile.TemporaryDirectory() as d:
@@ -600,6 +628,33 @@ class TestSqliteProviderFork:
                 ).fetchone()
             assert row[0] == id1
 
+    @pytest.mark.asyncio
+    async def test_acheckpoint_stores_branch_and_parent(self, tmp_path: Path) -> None:
+        provider = SqliteProvider()
+        db = str(tmp_path / "cp.db")
+
+        loc = await provider.acheckpoint(
+            '{"message": "olá"}', db, parent_id="p1", branch="exp"
+        )
+
+        with closing(sqlite3.connect(db)) as conn:
+            row = conn.execute(
+                "SELECT parent_id, branch FROM checkpoints WHERE id = ?",
+                (provider.extract_id(loc),),
+            ).fetchone()
+        assert row == ("p1", "exp")
+        assert json.loads(await provider.afrom_checkpoint(loc)) == {"message": "olá"}
+        assert json.loads(provider.from_checkpoint(loc)) == {"message": "olá"}
+
+    @pytest.mark.asyncio
+    async def test_afrom_checkpoint_unknown_id_raises(self, tmp_path: Path) -> None:
+        provider = SqliteProvider()
+        db = str(tmp_path / "cp.db")
+        await provider.acheckpoint("{}", db)
+
+        with pytest.raises(ValueError, match="Checkpoint not found: missing-id"):
+            await provider.afrom_checkpoint(f"{db}#missing-id")
+
     def _make_state(self) -> RuntimeState:
         from crewai import Agent, Crew
 
@@ -608,6 +663,86 @@ class TestSqliteProviderFork:
         return RuntimeState(root=[crew])
 
 
+@pytest.mark.parametrize(
+    ("provider", "blocking_call", "real_call"),
+    [
+        (JsonProvider(), "crewai.state.provider.json_provider.os.replace", os.replace),
+        (
+            SqliteProvider(),
+            "crewai.state.provider.sqlite_provider.sqlite3.connect",
+            sqlite3.connect,
+        ),
+    ],
+    ids=["json", "sqlite"],
+)
+@pytest.mark.asyncio
+async def test_async_checkpoint_leaves_the_event_loop_free(
+    provider: JsonProvider | SqliteProvider,
+    blocking_call: str,
+    real_call: Any,
+    tmp_path: Path,
+) -> None:
+    released = threading.Event()
+
+    def held(*args: Any, **kwargs: Any) -> Any:
+        assert released.wait(timeout=10), "the write blocked the event loop"
+        return real_call(*args, **kwargs)
+
+    with patch(blocking_call, side_effect=held):
+        write = asyncio.create_task(provider.acheckpoint("{}", str(tmp_path / "cp")))
+        await asyncio.sleep(0)
+        released.set()
+        location = await write
+
+    assert await provider.afrom_checkpoint(location) == "{}"
+
+
+@pytest.mark.parametrize(
+    "provider", [JsonProvider(), SqliteProvider()], ids=["json", "sqlite"]
+)
+@pytest.mark.asyncio
+async def test_async_restore_reads_the_checkpoint(
+    provider: JsonProvider | SqliteProvider, tmp_path: Path
+) -> None:
+    state = RuntimeState(root=[])
+    state._provider = provider
+    loc = await state.acheckpoint(str(tmp_path / "cp"))
+
+    restored = await RuntimeState.afrom_checkpoint(CheckpointConfig(restore_from=loc))
+
+    assert isinstance(restored._provider, type(provider))
+    assert restored._checkpoint_id == state._checkpoint_id
+
+
+def test_async_checkpoints_work_without_aiofiles_or_aiosqlite(tmp_path: Path) -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            textwrap.dedent(
+                """
+                import asyncio, json, sys
+                sys.modules['aiofiles'] = sys.modules['aiosqlite'] = None
+                from crewai.state.provider.json_provider import JsonProvider
+                from crewai.state.provider.sqlite_provider import SqliteProvider
+
+                async def round_trip(provider, location):
+                    saved = await provider.acheckpoint('{"a": 1}', location)
+                    return json.loads(await provider.afrom_checkpoint(saved))
+
+                print(asyncio.run(round_trip(JsonProvider(), sys.argv[1] + "/json")))
+                print(asyncio.run(round_trip(SqliteProvider(), sys.argv[1] + "/cp.db")))
+                """
+            ),
+            str(tmp_path),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[-2:] == ["{'a': 1}"] * 2
 
 
 class TestKickoffFromCheckpoint:
@@ -1265,6 +1400,19 @@ class TestJsonProviderAtomicWrite:
         assert [p.name for p in (tmp_path / "main").iterdir()] == [
             Path(location).name
         ]
+
+    @pytest.mark.asyncio
+    async def test_failed_async_write_leaves_no_checkpoint_file(
+        self, tmp_path: Path
+    ) -> None:
+        with patch(
+            "crewai.state.provider.json_provider.os.replace",
+            side_effect=OSError("disk full"),
+        ):
+            with pytest.raises(OSError, match="disk full"):
+                await JsonProvider().acheckpoint("{}", str(tmp_path))
+
+        assert list(tmp_path.rglob("*")) == [tmp_path / "main"]
 
 
 @pytest.mark.usefixtures("_fresh_runtime_state")
