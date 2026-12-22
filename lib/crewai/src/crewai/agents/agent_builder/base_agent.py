@@ -742,7 +742,12 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
             "actions",
         }
 
-        existing_llm = shallow_copy(self._llm_for_copy())
+        llm_for_copy = self._llm_for_copy()
+        existing_llm = (
+            llm_for_copy.isolated_copy()
+            if isinstance(llm_for_copy, BaseLLM)
+            else shallow_copy(llm_for_copy)
+        )
         copied_knowledge = shallow_copy(self.knowledge)
         copied_knowledge_storage = shallow_copy(self.knowledge_storage)
         existing_knowledge_sources = None
