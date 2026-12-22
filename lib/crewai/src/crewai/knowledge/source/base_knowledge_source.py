@@ -2,7 +2,8 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from typing_extensions import Self
 
 from crewai.knowledge.storage.base_knowledge_storage import BaseKnowledgeStorage
 from crewai.knowledge.storage.knowledge_storage import KnowledgeStorage
@@ -28,6 +29,27 @@ class BaseKnowledgeSource(BaseModel, ABC):
     metadata: dict[str, Any] = Field(default_factory=dict)  # Currently unused
     collection_name: str | None = Field(default=None)
 
+    @model_validator(mode="after")
+    def _validate_chunking(self) -> Self:
+        self._validate_chunk_params()
+        return self
+
+    def _validate_chunk_params(self) -> None:
+        """Reject chunking parameters that cannot produce chunks.
+
+        ``chunk_overlap == chunk_size`` made the ``range`` step in
+        ``_chunk_text`` zero (cryptic crash at ``add()`` time), and
+        ``chunk_overlap > chunk_size`` made it negative, so chunking
+        silently returned no chunks and the source stored nothing.
+        """
+        if self.chunk_size <= 0:
+            raise ValueError(f"chunk_size must be positive, got {self.chunk_size}")
+        if not 0 <= self.chunk_overlap < self.chunk_size:
+            raise ValueError(
+                "chunk_overlap must be >= 0 and < chunk_size "
+                f"({self.chunk_size}), got {self.chunk_overlap}"
+            )
+
     @abstractmethod
     def validate_content(self) -> Any:
         """Load and preprocess content from the source."""
@@ -46,6 +68,9 @@ class BaseKnowledgeSource(BaseModel, ABC):
         Stops once a chunk reaches the end of the text, so the last chunk is
         never just the tail of the one before it.
         """
+        # Re-checked here in case the fields were mutated after
+        # construction, which the model validator cannot see.
+        self._validate_chunk_params()
         if not text:
             return []
         return [
