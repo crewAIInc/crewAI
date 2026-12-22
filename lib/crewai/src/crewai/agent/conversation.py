@@ -66,6 +66,7 @@ from crewai.tools.saved_results import (
     ReadSavedResult,
     outline_older_results,
 )
+from crewai.utilities.i18n import I18N_DEFAULT
 from crewai.utilities.message_utils import message_content_text
 from crewai.utilities.string_utils import sanitize_tool_name
 from crewai.utilities.types import LLMMessage
@@ -300,6 +301,14 @@ async def _summarize_earlier_turns(
         # The turn is already answered. The next one sends these turns whole.
         logger.warning("Could not summarize the conversation's earlier turns: %s", exc)
         return
+    # The run's own summary tells the model to continue the task. Later turns get
+    # it as a block that its content can't close, however the tag is spelled.
+    before, after = I18N_DEFAULT.slice("summary").split("{merged_summary}")
+    for message in summary:
+        text = message_content_text(message).removeprefix(before).removesuffix(after)
+        message["content"] = I18N_DEFAULT.slice("history_summary").format(
+            summary=text.replace("<", "&lt;")
+        )
     earlier[-1].metadata[_HISTORY_SUMMARY] = summary
 
 

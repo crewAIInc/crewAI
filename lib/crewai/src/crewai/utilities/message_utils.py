@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+import re
+from typing import Any, Final, Literal
 
 from crewai.utilities.i18n import I18N_DEFAULT
 from crewai.utilities.types import LLMMessage
+
+
+# The tags that delimit the conversation and the summary in a summary request.
+_SUMMARY_PROMPT_TAG: Final[re.Pattern[str]] = re.compile(
+    r"<(?=\s*/?\s*(?:conversation|summary)\b)", re.IGNORECASE
+)
 
 
 def message_content_text(msg: LLMMessage) -> str:
@@ -64,14 +71,18 @@ def messages_content_text(messages: list[LLMMessage]) -> str:
 
 
 def build_summary_prompt(chunk: list[LLMMessage]) -> list[LLMMessage]:
-    """Build the LLM request used to summarize a conversation chunk."""
+    """Build the LLM request used to summarize a conversation chunk.
+
+    Messages can't close the conversation block or open a summary of their own.
+    """
+    conversation = _SUMMARY_PROMPT_TAG.sub("&lt;", messages_content_text(chunk))
     return [
         format_message_for_llm(
             I18N_DEFAULT.slice("summarizer_system_message"), "system"
         ),
         format_message_for_llm(
             I18N_DEFAULT.slice("summarize_instruction").format(
-                conversation=messages_content_text(chunk)
+                conversation=conversation
             )
         ),
     ]
