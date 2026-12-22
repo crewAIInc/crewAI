@@ -2311,8 +2311,6 @@ FooterKey .footer-key--key {
             except Exception:  # noqa: S110
                 pass
 
-    # ── Log panel rendering ──────────────────────────────────
-
     def _render_conversation(self) -> None:
         """Draw the conversation, redrawing each part only when it changed.
 
@@ -2331,8 +2329,9 @@ FooterKey .footer-key--key {
                 else:
                     t.append("\n  Assistant\n", style=f"bold {_C_PRIMARY}")
                 style = _C_TEXT if role == "assistant" else _C_DIM
-                for line in _format_json_in_text(_unescape_text(content)).split("\n"):
-                    t.append(f"  {line}\n", style=style)
+                lines = _format_json_in_text(_unescape_text(content)).split("\n")
+                # No newline at the end: it would add a blank line to the widget.
+                t.append("\n".join(f"  {line}" for line in lines), style=style)
                 scroll.mount(
                     Static(t, classes="conversation-message"),
                     before="#stream-content",
@@ -2374,6 +2373,8 @@ FooterKey .footer-key--key {
                 self.query_one("#scroll-area", VerticalScroll).scroll_end(animate=False)
             except Exception:  # noqa: S110
                 pass
+
+    # ── Log panel rendering ──────────────────────────────────
 
     def _render_log_panel(self) -> None:
         widget = self.query_one("#log-content", Static)

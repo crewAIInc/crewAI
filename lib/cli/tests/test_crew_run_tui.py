@@ -3695,7 +3695,8 @@ async def test_conversation_shows_finished_messages_and_the_reply_in_progress() 
         await pilot.pause()
         assert "The answer is 4." in _shown(app, ".conversation-message")
         assert _shown(app, "#stream-content").strip() == ""
-        assert len(app.query(".conversation-message")) == 2
+        # A blank line, the speaker, the text: no blank line added at the end.
+        assert [w.size.height for w in app.query(".conversation-message")] == [3, 3]
 
 
 @pytest.mark.asyncio
