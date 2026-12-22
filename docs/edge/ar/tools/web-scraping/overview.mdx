@@ -94,6 +94,20 @@ agent = Agent(
 )
 ```
 
+### تحقّق من السعر قبل تشغيل Crew
+
+ثبّت الحزمة الخارجية [crewai-gainflow](https://pypi.org/project/crewai-gainflow/) باستخدام `pip install crewai-gainflow`. اضبط متغير البيئة `GAINFLOW_API_KEY`.
+
+```python
+from crewai_gainflow import GainflowScrapeTool
+
+scrape = GainflowScrapeTool()
+page = scrape.run(url="https://linear.app/pricing", max_age_sec=0)
+print(page)
+```
+
+تحقّق من رابط المصدر وابحث عن الخطة والمبلغ والوحدة ودورة الفوترة معًا. يختلف السعر الشهري عند الدفع سنويًا عن اشتراك شهري. إذا لم تجد دورة الفوترة، فضع علامة على السعر لمراجعته. مرّر `tools=[scrape]` إلى `Agent` لإعادة استخدام الأداة. كل استدعاء مع `max_age_sec=0` يجلب الصفحة من جديد ويستهلك أرصدة Gainflow.
+
 ## **أفضل ممارسات الاستخراج**
 
 - **احترام robots.txt**: تحقق دائماً واتبع سياسات استخراج المواقع
