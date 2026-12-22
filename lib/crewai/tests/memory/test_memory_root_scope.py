@@ -1184,3 +1184,90 @@ class TestConsolidationIsolation:
         mock_storage.search.assert_called_once()
         call_kwargs = mock_storage.search.call_args.kwargs
         assert call_kwargs["scope_prefix"] == "/inner"
+
+
+class TestAsyncRememberParity:
+    """aremember / aremember_many take the same per-call arguments as the sync API."""
+
+    @pytest.mark.asyncio
+    async def test_aremember_per_call_root_scope_override(
+        self, tmp_path: Path, mock_embedder: MagicMock
+    ) -> None:
+        from crewai.memory.unified_memory import Memory
+
+        mem = Memory(
+            storage=str(tmp_path / "db"),
+            llm=MagicMock(),
+            embedder=mock_embedder,
+            root_scope="/default",
+        )
+
+        record = await mem.aremember(
+            "Fact A",
+            scope="/inner",
+            categories=["test"],
+            importance=0.7,
+            root_scope="/agent/researcher",
+        )
+
+        assert record is not None
+        assert record.scope == "/agent/researcher/inner"
+
+    @pytest.mark.asyncio
+    async def test_aremember_many_per_call_root_scope_override(
+        self, tmp_path: Path, mock_embedder: MagicMock
+    ) -> None:
+        from crewai.memory.unified_memory import Memory
+
+        mem = Memory(
+            storage=str(tmp_path / "db"),
+            llm=MagicMock(),
+            embedder=mock_embedder,
+            root_scope="/default",
+        )
+
+        await mem.aremember_many(
+            ["Fact A"],
+            scope="/inner",
+            categories=["test"],
+            importance=0.7,
+            root_scope="/agent/researcher",
+        )
+        mem.drain_writes()
+
+        mem_global = Memory(
+            storage=str(tmp_path / "db"),
+            llm=MagicMock(),
+            embedder=mock_embedder,
+        )
+        records = mem_global.list_records()
+        assert [r.scope for r in records] == ["/agent/researcher/inner"]
+
+    @pytest.mark.asyncio
+    async def test_aremember_agent_role_reaches_save_event(
+        self, tmp_path: Path, mock_embedder: MagicMock
+    ) -> None:
+        from crewai.events.types.memory_events import MemorySaveCompletedEvent
+        from crewai.memory.unified_memory import Memory
+
+        mem = Memory(
+            storage=str(tmp_path / "db"),
+            llm=MagicMock(),
+            embedder=mock_embedder,
+        )
+
+        with patch("crewai.memory.unified_memory.crewai_event_bus.emit") as emit:
+            await mem.aremember(
+                "Fact A",
+                scope="/inner",
+                categories=["test"],
+                importance=0.7,
+                agent_role="analyst",
+            )
+
+        completed = [
+            c.args[1]
+            for c in emit.call_args_list
+            if isinstance(c.args[1], MemorySaveCompletedEvent)
+        ]
+        assert [e.agent_role for e in completed] == ["analyst"]
