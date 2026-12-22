@@ -876,31 +876,40 @@ def test_a_chained_response_still_asks_the_provider() -> None:
     count.assert_called_once()
 
 
-@pytest.mark.parametrize(
-    ("module", "class_name", "kwargs"),
-    [
-        (
-            "crewai.llms.providers.anthropic.completion",
-            "AnthropicCompletion",
-            {"model": "claude-sonnet-4-5", "api_key": "sk-ant-test"},
-        ),
-        (
-            "crewai.llms.providers.gemini.completion",
-            "GeminiCompletion",
-            {"model": "gemini-2.5-flash", "api_key": "g-test"},
-        ),
-        (
-            "crewai.llms.providers.bedrock.completion",
-            "BedrockCompletion",
-            {
-                "model": "anthropic.claude-sonnet-4-5",
-                "aws_access_key_id": "a",
-                "aws_secret_access_key": "b",
-                "region_name": "us-east-1",
-            },
-        ),
-    ],
-)
+_NATIVE_COUNT_PROVIDERS = [
+    pytest.param(
+        "crewai.llms.providers.openai.completion",
+        "OpenAICompletion",
+        {"model": "gpt-4o", "api_key": "sk-test"},
+        id="openai",
+    ),
+    pytest.param(
+        "crewai.llms.providers.anthropic.completion",
+        "AnthropicCompletion",
+        {"model": "claude-sonnet-4-5", "api_key": "sk-ant-test"},
+        id="anthropic",
+    ),
+    pytest.param(
+        "crewai.llms.providers.gemini.completion",
+        "GeminiCompletion",
+        {"model": "gemini-2.5-flash", "api_key": "g-test"},
+        id="gemini",
+    ),
+    pytest.param(
+        "crewai.llms.providers.bedrock.completion",
+        "BedrockCompletion",
+        {
+            "model": "anthropic.claude-sonnet-4-5",
+            "aws_access_key_id": "a",
+            "aws_secret_access_key": "b",
+            "region_name": "us-east-1",
+        },
+        id="bedrock",
+    ),
+]
+
+
+@pytest.mark.parametrize(("module", "class_name", "kwargs"), _NATIVE_COUNT_PROVIDERS)
 def test_each_native_count_provider_skips_its_count_for_a_short_text_request(
     module: str, class_name: str, kwargs: dict[str, str]
 ) -> None:
@@ -972,5 +981,83 @@ def test_a_message_with_files_still_asks_the_provider() -> None:
         OpenAICompletion, "get_input_tokens_count", return_value=1
     ) as count:
         llm.is_context_window_overflowing_threshold(messages)
+
+    count.assert_called_once()
+
+
+def _large_schema_model() -> type:
+    from pydantic import Field, create_model
+
+    fields = {
+        f"field_{i}": (str, Field(description="d" * 200)) for i in range(40)
+    }
+    return create_model("LargeReport", **fields)
+
+
+@pytest.mark.parametrize(("module", "class_name", "kwargs"), _NATIVE_COUNT_PROVIDERS)
+def test_a_large_configured_response_format_still_asks_the_provider(
+    module: str, class_name: str, kwargs: dict[str, str]
+) -> None:
+    import importlib
+    from unittest.mock import patch
+
+    provider = getattr(importlib.import_module(module), class_name)
+    llm = provider(
+        **kwargs, response_format=_large_schema_model(), context_window_size=12_000
+    )
+
+    with patch.object(provider, "get_input_tokens_count", return_value=1) as count:
+        llm.is_context_window_overflowing_threshold([{"role": "user", "content": "hi"}])
+
+    count.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"notes": "n" * 8_000}, {"handle": object()}],
+    ids=["large", "not-json"],
+)
+def test_bedrock_additional_request_fields_count_or_keep_the_provider_count(
+    fields: dict[str, object],
+) -> None:
+    from unittest.mock import patch
+
+    from crewai.llms.providers.bedrock.completion import BedrockCompletion
+
+    llm = BedrockCompletion(
+        model="anthropic.claude-sonnet-4-5",
+        aws_access_key_id="a",
+        aws_secret_access_key="b",
+        region_name="us-east-1",
+        additional_model_request_fields=fields,
+        context_window_size=12_000,
+    )
+
+    with patch.object(
+        BedrockCompletion, "get_input_tokens_count", return_value=1
+    ) as count:
+        llm.is_context_window_overflowing_threshold([{"role": "user", "content": "hi"}])
+
+    count.assert_called_once()
+
+
+def test_an_llm_that_does_not_declare_its_added_input_keeps_the_count() -> None:
+    from unittest.mock import patch
+
+    from crewai.llms.base_llm import BaseLLM
+
+    class CustomLLM(BaseLLM):
+        def call(self, *args: object, **kwargs: object) -> str:
+            return "ok"
+
+    llm = CustomLLM(model="custom")
+
+    with patch.object(CustomLLM, "get_input_tokens_count", return_value=1) as count:
+        assert (
+            llm.is_context_window_overflowing_threshold(
+                [{"role": "user", "content": "hi"}]
+            )
+            is False
+        )
 
     count.assert_called_once()

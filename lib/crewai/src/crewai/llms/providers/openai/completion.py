@@ -53,6 +53,7 @@ from crewai.llms.base_llm import (
     JsonResponseFormat,
     LLMCallBlockedError,
     MissingAPIKeyError,
+    _configured_input,
     _without_placeholder,
     llm_call_context,
 )
@@ -597,10 +598,10 @@ class OpenAICompletion(BaseLLM):
         return client_params
 
     def _preflight_extra_input(self) -> str | None:
-        """Configured instructions; None when a response chain holds history."""
+        """Instructions and response format; None when a chain holds history."""
         if self.previous_response_id or self.auto_chain or self.auto_chain_reasoning:
             return None
-        return self.instructions or ""
+        return _configured_input(self.instructions, self.response_format)
 
     def get_input_tokens_count(
         self,

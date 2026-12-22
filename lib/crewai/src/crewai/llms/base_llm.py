@@ -536,12 +536,15 @@ class BaseLLM(BaseModel, ABC):
     def _preflight_extra_input(self) -> str | None:
         """Input this LLM adds to every request beyond its messages and tools.
 
+        Providers override this to opt in to the offline bound. The default
+        opts out, so an LLM whose added input is unknown keeps the count.
+
         Returns:
-            The added text, or None when the provider holds input this client
-            cannot see (server-side conversation state), so only the
-            provider's own count is safe.
+            The added text, or None when only the provider's own count is
+            safe: added input is unknown, or the provider holds input this
+            client cannot see (server-side conversation state).
         """
-        return ""
+        return None
 
     def summarize_messages(
         self,
@@ -1499,6 +1502,30 @@ def _input_tokens_upper_bound(
     except (TypeError, ValueError):
         return None
     return size + len(extra.encode()) + _REQUEST_OVERHEAD_TOKENS
+
+
+def _configured_input(*parts: object) -> str | None:
+    """Serialize input an LLM's own settings add to each request.
+
+    Returns:
+        The parts as text (a pydantic model as its JSON schema, other values
+        as JSON), or None when a part has no JSON form, so the caller keeps
+        the provider's count.
+    """
+    texts: list[str] = []
+    for part in parts:
+        if part is None:
+            continue
+        if isinstance(part, str):
+            texts.append(part)
+        elif isinstance(part, type) and issubclass(part, BaseModel):
+            texts.append(json.dumps(part.model_json_schema(), ensure_ascii=False))
+        else:
+            try:
+                texts.append(json.dumps(part, ensure_ascii=False))
+            except (TypeError, ValueError):
+                return None
+    return "\n".join(texts)
 
 
 def _messages_utf8_size(messages: str | list[LLMMessage]) -> int | None:
