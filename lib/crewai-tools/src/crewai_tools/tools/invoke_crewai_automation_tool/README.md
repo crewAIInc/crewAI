@@ -71,6 +71,7 @@ result = tool.run(year=2024, region="north-america", format="detailed")
 ```python
 from crewai import Agent, Task, Crew
 from crewai_tools import InvokeCrewAIAutomationTool
+from pydantic import Field
 
 # Create the automation tool
 market_research_tool = InvokeCrewAIAutomationTool(
@@ -78,7 +79,7 @@ market_research_tool = InvokeCrewAIAutomationTool(
     crew_bearer_token="your_bearer_token_here",
     crew_name="Market Research Automation",
     crew_description="Conducts comprehensive market research analysis",
-    inputs={
+    crew_inputs={
         "year": Field(..., description="Year to use for the market research"),
     }
 )
