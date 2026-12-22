@@ -2,7 +2,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import ConfigDict
+from pydantic import ConfigDict, field_serializer
 
 from crewai.events.base_events import BaseEvent
 from crewai.tools.tool_failure import ToolFailure, ToolFailurePolicy
@@ -28,6 +28,11 @@ class ToolUsageEvent(BaseEvent):
     from_agent: Any | None = None
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    @field_serializer("error", when_used="json", check_fields=False)
+    def _serialize_error(self, error: Any) -> Any:
+        """Keep raised exceptions JSON-serializable in event snapshots."""
+        return str(error) if isinstance(error, BaseException) else error
 
     def __init__(self, **data: Any) -> None:
         if data.get("from_task"):
@@ -119,6 +124,11 @@ class ToolExecutionErrorEvent(BaseEvent):
     tool_args: dict[str, Any]
     tool_class: Callable[..., Any]
     agent: Any | None = None
+
+    @field_serializer("error", when_used="json")
+    def _serialize_error(self, error: Any) -> Any:
+        """Keep raised exceptions JSON-serializable in event snapshots."""
+        return str(error) if isinstance(error, BaseException) else error
 
     def __init__(self, **data: Any) -> None:
         super().__init__(**data)

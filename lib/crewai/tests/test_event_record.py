@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from unittest.mock import patch
 
 import pytest
 
@@ -324,6 +325,39 @@ class TestSerialization:
         assert re.task_id == "t1"
         assert re.agent_role == "researcher"
         assert re.emission_sequence == 42
+
+    def test_tool_error_events_serialize_exceptions_for_checkpoints(self, tmp_path):
+        from crewai.events.types.tool_usage_events import ToolUsageErrorEvent
+        from crewai.state.checkpoint_config import CheckpointConfig
+        from crewai.state.checkpoint_listener import _do_checkpoint
+        from crewai.state.runtime import RuntimeState
+
+        event = ToolUsageErrorEvent(
+            tool_name="check",
+            tool_args={},
+            error=ValueError("service unavailable"),
+        )
+        state = RuntimeState(root=[])
+        state.event_record.add(event)
+
+        with patch("crewai.state.checkpoint_listener.crewai_event_bus.emit"):
+            _do_checkpoint(state, CheckpointConfig(location=str(tmp_path)), event)
+
+        checkpoint_path = next(tmp_path.glob("main/*.json"))
+        serialized = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+        serialized_error = serialized["event_record"]["nodes"][event.event_id][
+            "event"
+        ]["error"]
+        restored = RuntimeState.model_validate_json(
+            checkpoint_path.read_text(encoding="utf-8")
+        )
+
+        assert serialized_error == "service unavailable"
+        assert state.event_record.get(event.event_id).event.error is event.error
+        assert (
+            restored.event_record.get(event.event_id).event.error
+            == "service unavailable"
+        )
 
 
 
