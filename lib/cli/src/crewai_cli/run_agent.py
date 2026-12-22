@@ -163,12 +163,13 @@ def _exit_abandoning_turn() -> None:
     The turn still waiting on its provider cannot be cancelled, and Python
     joins its worker threads, then gives telemetry a final flush, before it
     exits: the terminal would hang for as long as the provider stalls. The
-    turn's trace is already discarded; only buffered telemetry is dropped.
+    turn's trace is already discarded; only buffered telemetry is dropped. The
+    exit code says the run was aborted, as when a crew's run is quit.
     """
     for stream in (sys.stdout, sys.stderr):
         with contextlib.suppress(Exception):
             stream.flush()
-    os._exit(0)
+    os._exit(_ABORTED_EXIT_CODE)
 
 
 def run_agent(inputs: str | None = None) -> None:

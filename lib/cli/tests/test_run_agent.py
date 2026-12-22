@@ -450,33 +450,41 @@ def test_a_real_agent_project_is_asked_for_its_models_key(
 
 _STALLED_CHAT_SCRIPT = """
 import asyncio, sys, time
-from crewai.flow import ConversationState, Flow, listen
-from crewai_cli import kickoff_flow, run_agent
+import crewai.project
+from crewai import Agent
+from crewai.llms.base_llm import BaseLLM
+from crewai_cli import input_prompt, run_agent
 from crewai_cli.crew_run_tui import CrewRunApp
 
-class StalledFlow(Flow[ConversationState]):
-    conversational = True
+class StalledLLM(BaseLLM):
+    def call(self, messages, **kwargs):
+        time.sleep(float(sys.argv[2]))  # a provider that does not answer
+        return "Final Answer: late"
 
-    @listen("converse")
-    def converse_turn(self):
-        time.sleep(120)  # a provider call that never answers
-        return "late"
+    async def acall(self, messages, **kwargs):
+        return self.call(messages, **kwargs)
 
-app = CrewRunApp(crew_name="Demo", conversational=True)
-app._flow = StalledFlow()
-if sys.argv[1] == "crewai-run":
-    kickoff_flow.on_abandoned_turn.set(run_agent._exit_abandoning_turn)
-app._on_abandoned_turn = kickoff_flow.on_abandoned_turn.get()
+agent = Agent(role="A", goal="G", backstory="B", llm=StalledLLM(model="stalled"), conversational=True)
 
-async def quit_mid_turn(pilot):
-    app.query_one("#conversation-input").value = "hi"
-    await pilot.press("enter")
-    await pilot.pause(0.5)
-    await pilot.press("q")
+def run_headless(app):
+    async def quit_mid_turn(pilot):
+        app.query_one("#conversation-input").value = "hi"
+        await pilot.press("enter")
+        await pilot.pause(0.5)
+        await pilot.press("q")
+    return asyncio.run(app.run_async(headless=True, auto_pilot=quit_mid_turn))
+
+# Only the terminal and the project's files are replaced.
+CrewRunApp.run = run_headless
+input_prompt.is_interactive = run_agent.is_interactive = lambda: True
+crewai.project.load_agent_project = lambda: agent
 
 sys.stdout.write("chat opened\\n")  # buffered: the pipe is not a terminal
-asyncio.run(app.run_async(headless=True, auto_pilot=quit_mid_turn))
-print("library caller resumed")
+if sys.argv[1] == "crewai-run":
+    run_agent.run_agent()
+else:
+    agent.chat(tui=True)
+print("caller resumed")
 """
 
 
@@ -527,7 +535,7 @@ def test_crewai_run_ends_promptly_when_quit_during_a_stalled_turn(tmp_path):
     env = _quiet_env()
     started = time.monotonic()
     result = subprocess.run(
-        [sys.executable, "-c", _STALLED_CHAT_SCRIPT, "crewai-run"],
+        [sys.executable, "-c", _STALLED_CHAT_SCRIPT, "crewai-run", "120"],
         capture_output=True,
         text=True,
         env=env,
@@ -536,9 +544,11 @@ def test_crewai_run_ends_promptly_when_quit_during_a_stalled_turn(tmp_path):
     )
     # Imports take a few seconds; the stalled turn alone would take 120.
     assert time.monotonic() - started < 30
-    assert result.returncode == 0, result.stderr
+    # The code the CLI uses for a run the user aborted, not a success.
+    assert result.returncode == 130, result.stderr
     # Output written before the exit was flushed, and nothing ran after it.
-    assert result.stdout == "chat opened\n"
+    assert result.stdout.startswith("chat opened\n")
+    assert "caller resumed" not in result.stdout
 
 
 @pytest.mark.asyncio
@@ -637,10 +647,9 @@ def test_a_program_quitting_during_a_stalled_turn_waits_for_it(tmp_path):
     once the turn returns instead of being ended."""
     import sys
 
-    script = _STALLED_CHAT_SCRIPT.replace("time.sleep(120)", "time.sleep(1)")
     env = _quiet_env()
     result = subprocess.run(
-        [sys.executable, "-c", script, "program"],
+        [sys.executable, "-c", _STALLED_CHAT_SCRIPT, "program", "1"],
         capture_output=True,
         text=True,
         env=env,
@@ -648,4 +657,4 @@ def test_a_program_quitting_during_a_stalled_turn_waits_for_it(tmp_path):
         timeout=60,
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout == "chat opened\nlibrary caller resumed\n"
+    assert result.stdout.endswith("caller resumed\n")
