@@ -172,6 +172,88 @@ CrewAI는 고유한 기능, 인증 방법, 모델 역량을 제공하는 다양�
     <Tip>
       새 프로젝트, 특히 추론 모델(o1, o3, o4)을 사용하거나 [파일](/ko/concepts/files)에 대한 네이티브 멀티모달 지원이 필요한 경우 Responses API를 사용하세요.
     </Tip>
+
+    **Decisions API:**
+
+    OpenAI의 [Decisions API](https://developers.openai.com/api/docs/guides/decisions)는 텍스트와 질문 목록을 받아 생성된 텍스트 대신 확률을 반환합니다. 분류, 라우팅, 점수 평가 같은 검사에 사용하려면 `api="decisions"`를 설정하세요.
+
+    ```python Code
+    from crewai import LLM
+    from crewai.llms.providers.openai.decisions import (
+        ChoiceOption,
+        ChoiceQuestion,
+        Level,
+        PredicateQuestion,
+        ScoreQuestion,
+    )
+
+    llm = LLM(
+        model="openai/gpt-6-luna",
+        api="decisions",
+        decision_input="I was charged twice and the screen arrived broken.",
+        questions=[
+            PredicateQuestion(
+                name="damaged",
+                instructions="Does the customer report a damaged item?",
+            ),
+            ChoiceQuestion(
+                name="department",
+                instructions="Which department should handle this?",
+                choices=[
+                    ChoiceOption(value="billing", description="Payments and refunds."),
+                    ChoiceOption(value="shipping", description="Delivery and tracking."),
+                ],
+            ),
+            ScoreQuestion(
+                name="severity",
+                instructions="How severe is this issue?",
+                levels=[
+                    Level(label="Cosmetic"),
+                    Level(label="Workaround"),
+                    Level(label="Blocked"),
+                ],
+            ),
+        ],
+    )
+
+    decision = llm.call("ignored")  # or: await llm.acall("ignored")
+
+    damaged = decision.answer("damaged")
+    print(damaged.probability)  # 0 to 1
+
+    department = decision.answer("department")
+    print(department.choice, department.confidence)
+
+    severity = decision.answer("severity")
+    print(severity.score)  # 0 (Cosmetic) to 2 (Blocked)
+    ```
+
+    | 질문 | 반환 값 |
+    | --- | --- |
+    | `PredicateQuestion` | 진술이 참일 `probability` |
+    | `ChoiceQuestion` (`choices` 2~255개) | 선택된 `choice`, 모든 옵션의 `probabilities`, `confidence` |
+    | `ScoreQuestion` (순서가 있는 `levels`) | 레벨 인덱스(0부터 시작)에 대한 가중 `score`, 모든 레벨의 `probabilities`, `confidence` |
+
+    **Decisions API 파라미터:**
+    - `api`: `"decisions"`로 설정
+    - `decision_input`: 평가할 텍스트 (필수)
+    - `questions`: 1~200개의 질문 (필수). `name`은 선택 사항이지만 `decision.answer(name)`으로 답변을 조회하려면 필요합니다. 이름이 없으면 질문 순서를 따르는 `decision.answers`를 읽으세요
+
+    모델은 다른 질문에는 답하면서 특정 질문 하나를 거부할 수 있습니다. 이 경우 답변은 `Refusal`이므로 필드를 읽기 전에 확인하세요:
+
+    ```python Code
+    from crewai.llms.providers.openai.decisions import Refusal
+
+    answer = decision.answer("damaged")
+    if isinstance(answer, Refusal):
+        ...  # no probability for this question
+    ```
+
+    유의 사항:
+    - `call()`과 `acall()`은 메시지, 도구, `response_model`을 포함한 인수를 무시합니다. 텍스트는 `decision_input`에서 가져오므로 새 입력마다 새 `LLM`을 생성하세요
+    - 결과는 텍스트가 아니라 `Decision` 객체입니다. LLM을 직접 호출하고, 에이전트의 `llm`으로 설정하지 마세요
+    - `stream=True`는 지원되지 않습니다
+    - OpenAI 문서에 따르면 지원되는 모델은 `gpt-6-luna`뿐입니다
   </Accordion>
 
   <Accordion title="Meta-Llama">
