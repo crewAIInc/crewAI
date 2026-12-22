@@ -1761,9 +1761,15 @@ class Crew(FlowTrackable, BaseModel):
         tools: list[BaseTool],
         task_agent: BaseAgent,
         agents: Sequence[BaseAgent],
+        allowed_tools: list[BaseTool] | None = None,
     ) -> list[BaseTool]:
         if hasattr(task_agent, "get_delegation_tools"):
             delegation_tools = task_agent.get_delegation_tools(agents)
+            for delegation_tool in delegation_tools:
+                if isinstance(delegation_tool, BaseAgentTool):
+                    # The task's own tool limit travels with the delegation
+                    # tool, so the coworker it calls runs under the same limit.
+                    delegation_tool.allowed_tools = allowed_tools
             return self._merge_tools(tools, delegation_tools)
         return tools
 
@@ -1844,7 +1850,7 @@ class Crew(FlowTrackable, BaseModel):
             if not tools:
                 tools = []
             tools = self._inject_delegation_tools(
-                tools, task.agent, agents_for_delegation
+                tools, task.agent, agents_for_delegation, task.tools or None
             )
         return tools
 
@@ -1876,10 +1882,12 @@ class Crew(FlowTrackable, BaseModel):
             # A previous run leaves the manager assigned to the task; that is
             # not a worker to delegate to.
             if task.agent and task.agent is not self.manager_agent:
-                tools = self._inject_delegation_tools(tools, task.agent, [task.agent])
+                tools = self._inject_delegation_tools(
+                    tools, task.agent, [task.agent], task.tools or None
+                )
             else:
                 tools = self._inject_delegation_tools(
-                    tools, self.manager_agent, self.agents
+                    tools, self.manager_agent, self.agents, task.tools or None
                 )
         return tools
 
