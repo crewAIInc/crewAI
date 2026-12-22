@@ -1,18 +1,28 @@
 """Tests for FileResolver."""
 
+import asyncio
+import logging
 import sys
 from types import ModuleType
+from unittest.mock import AsyncMock, Mock
 
 from crewai_files import FileBytes, ImageFile
+from crewai_files.cache.metrics import measure_operation
 from crewai_files.cache.upload_cache import UploadCache
+from crewai_files.core.constants import UPLOAD_MAX_RETRIES
 from crewai_files.core.resolved import InlineBase64, InlineBytes
 from crewai_files.processing.constraints import BEDROCK_CONSTRAINTS
-from crewai_files.processing.exceptions import UploaderConfigurationError
+from crewai_files.processing.exceptions import (
+    PermanentUploadError,
+    TransientUploadError,
+    UploaderConfigurationError,
+)
 from crewai_files.resolution.resolver import (
     FileResolver,
     FileResolverConfig,
     create_resolver,
 )
+from crewai_files.uploaders import UploadResult
 import pytest
 
 
@@ -279,3 +289,181 @@ class TestBedrockUploadPreference:
 
         assert config.prefer_upload is False
         assert not resolver._should_upload(image, "bedrock", BEDROCK_CONSTRAINTS, 1024)
+
+
+def _metric_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if r.name == "crewai_files.cache.metrics"]
+
+
+class TestUploadRetryMetrics:
+    """Handled upload failures must record success=False in operation metrics."""
+
+    def test_measure_operation_preserves_explicit_failure_on_normal_exit(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with (
+            caplog.at_level(logging.DEBUG, logger="crewai_files.cache.metrics"),
+            measure_operation(
+                "upload", filename="test.png", provider="openai"
+            ) as metrics,
+        ):
+            metrics.success = False
+            metrics.error = "rejected"
+            metrics.metadata["error_type"] = "permanent"
+
+        (record,) = _metric_records(caplog)
+        assert record.success is False
+        assert record.error == "rejected"
+        assert record.error_type == "permanent"
+        assert "failed after" in record.getMessage()
+
+    def test_sync_permanent_failure_records_unsuccessful_attempt(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        file = ImageFile(source=FileBytes(data=MINIMAL_PNG, filename="test.png"))
+        uploader = Mock()
+        uploader.upload.side_effect = PermanentUploadError("rejected")
+
+        with caplog.at_level(logging.DEBUG, logger="crewai_files.cache.metrics"):
+            result = FileResolver._upload_with_retry(uploader, file, "openai", 4)
+
+        assert result is None
+        assert uploader.upload.call_count == 1
+        (record,) = _metric_records(caplog)
+        assert record.success is False
+        assert record.error_type == "permanent"
+        assert record.error == "rejected"
+        assert record.attempt == 1
+        assert "failed after" in record.getMessage()
+
+    def test_sync_transient_retry_then_success_records_both_attempts(
+        self,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr("time.sleep", lambda _: None)
+        file = ImageFile(source=FileBytes(data=MINIMAL_PNG, filename="test.png"))
+        expected = UploadResult(
+            file_id="file_123", content_type="image/png", provider="openai"
+        )
+        uploader = Mock()
+        uploader.upload.side_effect = [TransientUploadError("rate limit"), expected]
+
+        with caplog.at_level(logging.DEBUG, logger="crewai_files.cache.metrics"):
+            result = FileResolver._upload_with_retry(uploader, file, "openai", 4)
+
+        assert result is expected
+        assert uploader.upload.call_count == 2
+        failed, succeeded = _metric_records(caplog)
+        assert (failed.success, failed.error_type, failed.error, failed.attempt) == (
+            False,
+            "transient",
+            "rate limit",
+            1,
+        )
+        assert (succeeded.success, succeeded.file_id, succeeded.attempt) == (
+            True,
+            "file_123",
+            2,
+        )
+        assert not hasattr(succeeded, "error_type")
+
+    def test_sync_unexpected_exception_records_unknown_failures(
+        self,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr("time.sleep", lambda _: None)
+        file = ImageFile(source=FileBytes(data=MINIMAL_PNG, filename="test.png"))
+        uploader = Mock()
+        uploader.upload.side_effect = RuntimeError("boom")
+
+        with caplog.at_level(logging.DEBUG, logger="crewai_files.cache.metrics"):
+            result = FileResolver._upload_with_retry(uploader, file, "openai", 4)
+
+        assert result is None
+        assert uploader.upload.call_count == UPLOAD_MAX_RETRIES
+        records = _metric_records(caplog)
+        assert len(records) == UPLOAD_MAX_RETRIES
+        for idx, record in enumerate(records, start=1):
+            assert record.success is False
+            assert record.error_type == "unknown"
+            assert record.error == "boom"
+            assert record.attempt == idx
+
+    @pytest.mark.asyncio
+    async def test_async_permanent_failure_records_unsuccessful_attempt(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        file = ImageFile(source=FileBytes(data=MINIMAL_PNG, filename="test.png"))
+        uploader = Mock()
+        uploader.aupload = AsyncMock(side_effect=PermanentUploadError("rejected"))
+
+        with caplog.at_level(logging.DEBUG, logger="crewai_files.cache.metrics"):
+            result = await FileResolver._aupload_with_retry(uploader, file, "openai", 4)
+
+        assert result is None
+        assert uploader.aupload.call_count == 1
+        (record,) = _metric_records(caplog)
+        assert record.success is False
+        assert record.error_type == "permanent"
+        assert record.error == "rejected"
+        assert record.attempt == 1
+
+    @pytest.mark.asyncio
+    async def test_async_transient_retry_then_success_records_both_attempts(
+        self,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+        file = ImageFile(source=FileBytes(data=MINIMAL_PNG, filename="test.png"))
+        expected = UploadResult(
+            file_id="file_456", content_type="image/png", provider="openai"
+        )
+        uploader = Mock()
+        uploader.aupload = AsyncMock(
+            side_effect=[TransientUploadError("timeout"), expected]
+        )
+
+        with caplog.at_level(logging.DEBUG, logger="crewai_files.cache.metrics"):
+            result = await FileResolver._aupload_with_retry(uploader, file, "openai", 4)
+
+        assert result is expected
+        assert uploader.aupload.call_count == 2
+        failed, succeeded = _metric_records(caplog)
+        assert (failed.success, failed.error_type, failed.error, failed.attempt) == (
+            False,
+            "transient",
+            "timeout",
+            1,
+        )
+        assert (succeeded.success, succeeded.file_id, succeeded.attempt) == (
+            True,
+            "file_456",
+            2,
+        )
+
+    @pytest.mark.asyncio
+    async def test_async_unexpected_exception_records_unknown_failures(
+        self,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+        file = ImageFile(source=FileBytes(data=MINIMAL_PNG, filename="test.png"))
+        uploader = Mock()
+        uploader.aupload = AsyncMock(side_effect=RuntimeError("boom"))
+
+        with caplog.at_level(logging.DEBUG, logger="crewai_files.cache.metrics"):
+            result = await FileResolver._aupload_with_retry(uploader, file, "openai", 4)
+
+        assert result is None
+        assert uploader.aupload.call_count == UPLOAD_MAX_RETRIES
+        records = _metric_records(caplog)
+        assert len(records) == UPLOAD_MAX_RETRIES
+        for idx, record in enumerate(records, start=1):
+            assert record.success is False
+            assert record.error_type == "unknown"
+            assert record.error == "boom"
+            assert record.attempt == idx

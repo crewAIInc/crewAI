@@ -107,7 +107,6 @@ def measure_operation(
 
     try:
         yield metrics
-        metrics.success = True
     except Exception as e:
         metrics.success = False
         metrics.error = str(e)
