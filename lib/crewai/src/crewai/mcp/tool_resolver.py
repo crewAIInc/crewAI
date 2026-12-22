@@ -264,6 +264,7 @@ class MCPToolResolver:
                         tool_name=tool_name,
                         tool_schema=schema,
                         server_name=server_name,
+                        original_tool_name=schema.get("original_name", tool_name),
                     )
                     tools.append(wrapper)
                 except Exception as e:
@@ -667,6 +668,9 @@ class MCPToolResolver:
                 schemas[sanitize_tool_name(tool.name)] = {
                     "description": tool.description,
                     "args_schema": args_schema,
+                    # The sanitized key is for display; tools/call must use
+                    # the exact name the server advertised.
+                    "original_name": tool.name,
                 }
             return schemas
 
