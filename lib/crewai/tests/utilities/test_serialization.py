@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
+from enum import Enum, IntEnum
 from typing import Any, List
 import uuid
 
@@ -237,3 +238,109 @@ def test_a_model_that_cannot_be_dumped_still_leaves_out_its_excluded_fields():
     assert "callback" in result["callback"]
     assert "secret" not in result
     assert "s3cret" not in str(result)
+
+
+class Status(Enum):
+    OK = "ok"
+
+
+class Count(IntEnum):
+    ONE = 1
+
+
+class Day(Enum):
+    NEW_YEAR = date(2024, 1, 1)
+
+
+class Pair(Enum):
+    VAL = (1, 2)
+
+
+class Ratio(Enum):
+    HALF = 0.5
+
+
+class Ident(Enum):
+    UID = uuid.UUID("123e4567-e89b-12d3-a456-426614174000")
+
+
+def test_enum_serializes_to_declared_value():
+    assert to_serializable({"status": Status.OK}) == {"status": "ok"}
+    assert to_serializable({"n": Count.ONE}) == {"n": 1}
+    assert to_serializable({"d": Day.NEW_YEAR}) == {"d": "2024-01-01"}
+    assert to_serializable({"t": Pair.VAL}) == {"t": [1, 2]}
+    assert to_serializable({"r": Ratio.HALF}) == {"r": 0.5}
+    assert to_serializable({"u": Ident.UID}) == {
+        "u": "123e4567-e89b-12d3-a456-426614174000"
+    }
+    assert to_serializable({"list": [Status.OK, Count.ONE]}) == {"list": ["ok", 1]}
+
+
+def test_enum_keys_are_deterministic():
+    assert to_serializable({Status.OK: 1}) == {"ok": 1}
+    assert to_serializable({Day.NEW_YEAR: 1}) == {"2024-01-01": 1}
+    assert to_serializable({Pair.VAL: 1}) == {"[1, 2]": 1}
+    assert to_serializable({Ratio.HALF: 1}) == {"0.5": 1}
+    assert to_serializable({Ident.UID: 1}) == {
+        "123e4567-e89b-12d3-a456-426614174000": 1
+    }
+    first = list(to_serializable({Status.OK: 1}).keys())[0]
+    assert first == "ok"
+
+
+def test_equivalent_enum_values_share_a_key():
+    """Two enums holding the same value must not produce different keys."""
+
+    class OtherRatio(Enum):
+        HALF = 0.5
+
+    class OtherIdent(Enum):
+        UID = uuid.UUID("123e4567-e89b-12d3-a456-426614174000")
+
+    ratio_key = list(to_serializable({Ratio.HALF: 1}).keys())[0]
+    other_ratio_key = list(to_serializable({OtherRatio.HALF: 1}).keys())[0]
+    assert ratio_key == other_ratio_key == "0.5"
+
+    ident_key = list(to_serializable({Ident.UID: 1}).keys())[0]
+    other_ident_key = list(to_serializable({OtherIdent.UID: 1}).keys())[0]
+    assert ident_key == other_ident_key == "123e4567-e89b-12d3-a456-426614174000"
+
+
+def test_enum_unwrap_keeps_depth_budget():
+    assert to_serializable(Status.OK, max_depth=1) == "ok"
+
+
+def test_enum_result_is_json_compatible():
+    import json
+
+    value = to_serializable({"a": Status.OK, "n": Count.ONE, Status.OK: 1})
+    assert json.loads(json.dumps(value)) == {"a": "ok", "n": 1, "ok": 1}
+
+
+def test_tuple_key_elements_normalize_like_top_level_keys():
+    # Elements inside a tuple key must collapse to their native forms, so
+    # equivalent tuples share one key — the property pinned at top level.
+    assert to_serializable({(Status.OK,): 1}) == {"[\"ok\"]": 1}
+    assert to_serializable({("ok",): 1}) == {"[\"ok\"]": 1}
+    assert to_serializable({(Count.ONE,): 1}) == {"[1]": 1}
+    assert to_serializable({(1,): 1}) == {"[1]": 1}
+    uid_key = "[\"123e4567-e89b-12d3-a456-426614174000\"]"
+    assert to_serializable({(Ident.UID,): 1}) == {uid_key: 1}
+    assert to_serializable({(uuid.UUID("123e4567-e89b-12d3-a456-426614174000"),): 1}) == {uid_key: 1}
+    assert to_serializable({(Day.NEW_YEAR,): 1}) == {"[\"2024-01-01\"]": 1}
+    assert to_serializable({(date(2024, 1, 1),): 1}) == {"[\"2024-01-01\"]": 1}
+    # Nested tuples recurse deterministically; string elements render with
+    # JSON quoting.
+    assert to_serializable({((1, 2), (3,)): 1}) == {"[[1, 2], [3]]": 1}
+    assert to_serializable({("a", "b"): 1}) == {"[\"a\", \"b\"]": 1}
+
+
+def test_bool_and_float_keys_keep_distinct_literal_forms():
+    """True, 1 and 1.0 compare and hash equal in Python, but one dict can
+    only ever hold a single one of them; the serializer keeps their distinct
+    literal key forms (JSON likewise keeps true, 1 and 1.0 distinct). Pinned
+    as intended behavior."""
+
+    assert to_serializable({True: 1}) == {"True": 1}
+    assert to_serializable({1: 1}) == {"1": 1}
+    assert to_serializable({1.0: 1}) == {"1.0": 1}
