@@ -123,12 +123,16 @@ class TestChromaDBUtils:
     def test_sanitize_collection_name_whitespace_only(self) -> None:
         """Test sanitizing a string with only whitespace."""
         sanitized = _sanitize_collection_name("   ")
-        assert (
-            sanitized == "a__z"
-        )  # Spaces become underscores, padded to meet requirements
+        # Spaces become underscores, padded to meet requirements; the
+        # lossy result then gets a hash suffix so it cannot collide with
+        # the already-valid name "a__z" (which stays "a__z" unchanged).
+        assert sanitized == "a__z_0aad7da7"
+        assert sanitized != _sanitize_collection_name("a__z")
         assert len(sanitized) >= MIN_COLLECTION_LENGTH
+        assert len(sanitized) <= MAX_COLLECTION_LENGTH
         assert sanitized[0].isalnum()
         assert sanitized[-1].isalnum()
+        assert all(c.isalnum() or c in ["_", "-"] for c in sanitized)
 
 
 class TestPrepareDocumentsForChromaDB:
