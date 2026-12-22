@@ -33,6 +33,7 @@ from typing_extensions import Self
 from crewai_core.otlp import OTLPSpanExporter
 from crewai_core.project import get_project_id
 from crewai_core.runtime_env import (
+    detect_ci_provider,
     detect_coding_agent,
     detect_cpu_band,
     detect_runtime_context,
@@ -205,6 +206,7 @@ def common_span_attributes() -> dict[str, str]:
     attributes = {
         "coding_agent": detect_coding_agent(),
         "runtime_context": detect_runtime_context(),
+        "ci_provider": detect_ci_provider(),
         "cpu_band": detect_cpu_band(),
     }
 
