@@ -1194,8 +1194,9 @@ def test_chat_opens_the_model_connection_while_the_user_types(monkeypatch):
     assert agent.llm.received == []
 
 
-def test_chat_starts_when_the_warm_up_fails(monkeypatch):
+def test_chat_starts_when_the_warm_up_fails(monkeypatch, caplog):
     monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+    caplog.set_level("DEBUG", logger="crewai.agent.conversation")
 
     class UnreachableLLM(RecordingLLM):
         def get_input_tokens_count(self, messages, tools=None, response_model=None):
@@ -1206,6 +1207,8 @@ def test_chat_starts_when_the_warm_up_fails(monkeypatch):
     outputs = []
     agent.chat(input_fn=lambda _: next(inputs), output_fn=outputs.append)
     assert outputs[-1].endswith("Public answer")
+    assert "Could not warm up the model connection" in caplog.text
+    assert "ConnectionError: offline" in caplog.text
 
 
 def test_a_message_sent_during_the_warm_up_does_not_wait_for_it(monkeypatch):

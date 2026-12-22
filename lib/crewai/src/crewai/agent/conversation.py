@@ -520,8 +520,8 @@ def _warm_up(llm: Any) -> None:
     def run() -> None:
         try:
             count("Hello")
-        except Exception:  # noqa: S110
-            pass
+        except Exception:
+            logger.debug("Could not warm up the model connection", exc_info=True)
 
     Thread(target=run, name="crewai-chat-warm-up", daemon=True).start()
 
