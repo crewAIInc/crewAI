@@ -153,6 +153,7 @@ def _tracing_disabled(tracing: bool | None) -> bool:
 
 def _start_tracing(execution_uuid: str, tracing: bool | None) -> None:
     from crewai.events.listeners.tracing.utils import (
+        _tell_coding_agent_how_to_trace,
         should_auto_collect_first_time_traces,
         should_enable_tracing,
     )
@@ -162,6 +163,7 @@ def _start_tracing(execution_uuid: str, tracing: bool | None) -> None:
         return
     enabled = should_enable_tracing(override=tracing)
     if not enabled and not should_auto_collect_first_time_traces():
+        _tell_coding_agent_how_to_trace()
         return
     from crewai.telemetry.tracing.grants import (
         GrantSpanExporter,
@@ -190,6 +192,7 @@ def _start_tracing(execution_uuid: str, tracing: bool | None) -> None:
             ephemeral_tracing(execution_uuid, first_time=not enabled)
         )
     else:
+        from crewai.telemetry.telemetry import Telemetry
         from crewai.telemetry.tracing.grants import TraceGrantError
 
         credential_source, amp_credential = resolved
@@ -204,6 +207,7 @@ def _start_tracing(execution_uuid: str, tracing: bool | None) -> None:
             # down with it. The run goes on untraced and says so — never falls
             # back to an anonymous upload of a run whose owner is logged in.
             logger.warning(_untraced_because(error, credential_source))
+            Telemetry().feature_usage_span(f"tracing:grant_failed:{error.reason}")
             stack.close()
             return
         exporter = GrantSpanExporter(client, grant)
