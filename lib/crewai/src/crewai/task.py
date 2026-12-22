@@ -1172,21 +1172,18 @@ Follow these guidelines:
             self._original_artifact_path = self.artifact.file_path
 
         if not inputs:
-            # No inputs this run: restore the caller's templates instead of
-            # leaving the previous run's interpolated values in place.
+            # No inputs this run: restore the caller's text templates instead
+            # of leaving the previous run's interpolated values in place.
+            # output_file / artifact file_path deliberately keep the last
+            # validated path: a rejected interpolation must not land on
+            # disk, and with no inputs there is nothing to interpolate, so
+            # restoring the raw template path would undo that validation.
+            # _input_description is likewise left alone here: "" marks a
+            # checkpoint-restored task whose caller's text is unknown and
+            # untrusted, and overwriting it would make an old checkpoint's
+            # plan trusted.
             self.description = self._original_description
             self.expected_output = self._original_expected_output
-            if self._original_output_file is not None:
-                self.output_file = self._original_output_file
-            if (
-                isinstance(self.artifact, Artifact)
-                and self._original_artifact_path is not None
-            ):
-                self.artifact = self.artifact.model_copy(
-                    update={"file_path": self._original_artifact_path}
-                )
-            if self._input_description != "":
-                self._input_description = self.description
             self._record_input_description()
             return
 

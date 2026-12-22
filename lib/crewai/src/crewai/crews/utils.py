@@ -355,10 +355,16 @@ def prepare_kickoff(
         all_files = {**flow_files, **(input_files or {})}
         if all_files:
             store_files(crew.id, all_files)
-        if not resuming:
+        if not resuming and crew._inputs is not None:
             # A fresh kickoff without inputs must not inherit the previous
             # run's inputs (incl. crewai_trigger_payload) or its interpolated
             # task/agent text. Checkpoint resume keeps its restored inputs.
+            # With no previous inputs there is nothing stale to forget, and
+            # touching the tasks here would record _original_description
+            # before planning appends its plan, so a checkpoint restore
+            # would later interpolate from the pre-plan template and drop
+            # the plan (and treat that template as the caller's trusted
+            # text) instead of keeping the restored description intact.
             crew._inputs = None
             crew._interpolate_inputs({})
     crew._set_tasks_callbacks()
