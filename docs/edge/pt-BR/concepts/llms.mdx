@@ -172,6 +172,88 @@ Nesta seção, você encontrará exemplos detalhados que ajudam a selecionar, co
     <Tip>
       Use a Responses API para novos projetos, especialmente ao trabalhar com modelos de raciocínio (o1, o3, o4) ou quando precisar de suporte multimodal nativo para [arquivos](/pt-BR/concepts/files).
     </Tip>
+
+    **Decisions API:**
+
+    A [Decisions API](https://developers.openai.com/api/docs/guides/decisions) da OpenAI recebe um texto e uma lista de perguntas e retorna probabilidades em vez de texto gerado. Defina `api="decisions"` para usá-la em verificações como classificação, roteamento ou pontuação.
+
+    ```python Code
+    from crewai import LLM
+    from crewai.llms.providers.openai.decisions import (
+        ChoiceOption,
+        ChoiceQuestion,
+        Level,
+        PredicateQuestion,
+        ScoreQuestion,
+    )
+
+    llm = LLM(
+        model="openai/gpt-6-luna",
+        api="decisions",
+        decision_input="I was charged twice and the screen arrived broken.",
+        questions=[
+            PredicateQuestion(
+                name="damaged",
+                instructions="Does the customer report a damaged item?",
+            ),
+            ChoiceQuestion(
+                name="department",
+                instructions="Which department should handle this?",
+                choices=[
+                    ChoiceOption(value="billing", description="Payments and refunds."),
+                    ChoiceOption(value="shipping", description="Delivery and tracking."),
+                ],
+            ),
+            ScoreQuestion(
+                name="severity",
+                instructions="How severe is this issue?",
+                levels=[
+                    Level(label="Cosmetic"),
+                    Level(label="Workaround"),
+                    Level(label="Blocked"),
+                ],
+            ),
+        ],
+    )
+
+    decision = llm.call("ignored")  # or: await llm.acall("ignored")
+
+    damaged = decision.answer("damaged")
+    print(damaged.probability)  # 0 to 1
+
+    department = decision.answer("department")
+    print(department.choice, department.confidence)
+
+    severity = decision.answer("severity")
+    print(severity.score)  # 0 (Cosmetic) to 2 (Blocked)
+    ```
+
+    | Pergunta | O que é retornado |
+    | --- | --- |
+    | `PredicateQuestion` | `probability` de a afirmação ser verdadeira |
+    | `ChoiceQuestion` (2 a 255 `choices`) | A opção escolhida em `choice`, as `probabilities` de cada opção e `confidence` |
+    | `ScoreQuestion` (`levels` ordenados) | Um `score` ponderado sobre os índices dos níveis (a partir de 0), as `probabilities` de cada nível e `confidence` |
+
+    **Parâmetros da Decisions API:**
+    - `api`: Defina como `"decisions"`
+    - `decision_input`: O texto a ser avaliado (obrigatório)
+    - `questions`: De 1 a 200 perguntas (obrigatório). `name` é opcional, mas é necessário para buscar uma resposta com `decision.answer(name)`. Sem nomes, leia `decision.answers`, que segue a ordem das perguntas
+
+    O modelo pode recusar uma única pergunta e responder às demais. Essa resposta é um `Refusal`, portanto verifique isso antes de ler seus campos:
+
+    ```python Code
+    from crewai.llms.providers.openai.decisions import Refusal
+
+    answer = decision.answer("damaged")
+    if isinstance(answer, Refusal):
+        ...  # no probability for this question
+    ```
+
+    Tenha em mente:
+    - `call()` e `acall()` ignoram seus argumentos, incluindo mensagens, ferramentas e `response_model`. O texto vem de `decision_input`, portanto crie um novo `LLM` para cada nova entrada
+    - O resultado é um objeto `Decision`, não texto. Chame o LLM diretamente; não o defina como o `llm` de um agente
+    - `stream=True` não é suportado
+    - A OpenAI documenta `gpt-6-luna` como o único modelo suportado
   </Accordion>
 
   <Accordion title="Meta-Llama">

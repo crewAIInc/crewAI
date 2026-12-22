@@ -220,6 +220,88 @@ mode: "wide"
       استخدم Responses API للمشاريع الجديدة، خاصة عند العمل مع نماذج الاستدلال (o1, o3, o4) أو عندما تحتاج دعمًا أصليًا متعدد الوسائط لـ [الملفات](/ar/concepts/files).
     </Tip>
 
+    **Decisions API:**
+
+    تستقبل [Decisions API](https://developers.openai.com/api/docs/guides/decisions) من OpenAI نصًا وقائمة أسئلة، وتُرجع احتمالات بدلًا من نص مُولَّد. اضبط `api="decisions"` لاستخدامها في عمليات مثل التصنيف أو التوجيه أو التقييم.
+
+    ```python Code
+    from crewai import LLM
+    from crewai.llms.providers.openai.decisions import (
+        ChoiceOption,
+        ChoiceQuestion,
+        Level,
+        PredicateQuestion,
+        ScoreQuestion,
+    )
+
+    llm = LLM(
+        model="openai/gpt-6-luna",
+        api="decisions",
+        decision_input="I was charged twice and the screen arrived broken.",
+        questions=[
+            PredicateQuestion(
+                name="damaged",
+                instructions="Does the customer report a damaged item?",
+            ),
+            ChoiceQuestion(
+                name="department",
+                instructions="Which department should handle this?",
+                choices=[
+                    ChoiceOption(value="billing", description="Payments and refunds."),
+                    ChoiceOption(value="shipping", description="Delivery and tracking."),
+                ],
+            ),
+            ScoreQuestion(
+                name="severity",
+                instructions="How severe is this issue?",
+                levels=[
+                    Level(label="Cosmetic"),
+                    Level(label="Workaround"),
+                    Level(label="Blocked"),
+                ],
+            ),
+        ],
+    )
+
+    decision = llm.call("ignored")  # or: await llm.acall("ignored")
+
+    damaged = decision.answer("damaged")
+    print(damaged.probability)  # 0 to 1
+
+    department = decision.answer("department")
+    print(department.choice, department.confidence)
+
+    severity = decision.answer("severity")
+    print(severity.score)  # 0 (Cosmetic) to 2 (Blocked)
+    ```
+
+    | السؤال | ما تحصل عليه |
+    | --- | --- |
+    | `PredicateQuestion` | قيمة `probability` لصحة العبارة |
+    | `ChoiceQuestion` (من 2 إلى 255 من `choices`) | الخيار المحدد `choice`، و`probabilities` لكل خيار، و`confidence` |
+    | `ScoreQuestion` (`levels` مرتبة) | قيمة `score` مرجّحة على فهارس المستويات (بدءًا من 0)، و`probabilities` لكل مستوى، و`confidence` |
+
+    **معاملات Decisions API:**
+    - `api`: اضبطه على `"decisions"`
+    - `decision_input`: النص المراد تقييمه (مطلوب)
+    - `questions`: من 1 إلى 200 سؤال (مطلوب). `name` اختياري، لكنك تحتاجه للبحث عن إجابة عبر `decision.answer(name)`. بدون أسماء، اقرأ `decision.answers` التي تتبع ترتيب الأسئلة
+
+    يمكن للنموذج أن يرفض سؤالًا واحدًا ويجيب عن الأسئلة الأخرى. تكون تلك الإجابة من نوع `Refusal`، لذا تحقق من ذلك قبل قراءة حقولها:
+
+    ```python Code
+    from crewai.llms.providers.openai.decisions import Refusal
+
+    answer = decision.answer("damaged")
+    if isinstance(answer, Refusal):
+        ...  # no probability for this question
+    ```
+
+    ضع في اعتبارك:
+    - تتجاهل `call()` و`acall()` معاملاتهما، بما فيها الرسائل والأدوات و`response_model`. يأتي النص من `decision_input`، لذا أنشئ `LLM` جديدًا لكل مُدخل جديد
+    - النتيجة كائن `Decision` وليست نصًا. استدعِ الـ LLM مباشرةً، ولا تعيّنه كـ `llm` لوكيل
+    - `stream=True` غير مدعوم
+    - تذكر وثائق OpenAI أن `gpt-6-luna` هو النموذج الوحيد المدعوم
+
     **ملاحظة:** لاستخدام OpenAI، ثبّت التبعيات المطلوبة:
     ```bash
     uv add "crewai[openai]"
