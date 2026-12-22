@@ -139,8 +139,8 @@ def _unknown_account(monkeypatch: pytest.MonkeyPatch, uid: int = 4242) -> None:
 
     fake_pwd.getpwuid = _missing  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "pwd", fake_pwd)
-    monkeypatch.setattr(eval_handshake.os, "name", "posix")
-    monkeypatch.setattr(eval_handshake.os, "getuid", lambda: uid, raising=False)
+    monkeypatch.setattr(os, "name", "posix")
+    monkeypatch.setattr(os, "getuid", lambda: uid, raising=False)
 
 
 def test_an_account_without_a_passwd_entry_has_no_trusted_home(

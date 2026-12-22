@@ -43,7 +43,7 @@ from openai.types.responses import (
     ResponseFunctionWebSearch,
     ResponseReasoningItem,
 )
-from pydantic import BaseModel, PrivateAttr, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from crewai.events.types.llm_events import LLMCallType
 from crewai.hooks.dispatch import HookAborted
@@ -64,6 +64,7 @@ from crewai.utilities.exceptions.context_window_exceeding_exception import (
     LLMContextLengthExceededError,
 )
 from crewai.utilities.pydantic_schema_utils import (
+    allows_additional_properties,
     generate_model_description,
     sanitize_tool_params_for_openai_strict,
 )
@@ -384,16 +385,16 @@ class OpenAICompletion(BaseLLM):
     model: str = "gpt-4o"
     organization: str | None = None
     project: str | None = None
-    timeout: float | None = None
-    max_retries: int = 2
+    timeout: float | None = Field(default=None, gt=0)
+    max_retries: int = Field(default=2, ge=0)
     default_headers: dict[str, str] | None = None
     default_query: dict[str, Any] | None = None
     client_params: dict[str, Any] | None = None
     top_p: float | None = None
     frequency_penalty: float | None = None
     presence_penalty: float | None = None
-    max_tokens: int | None = None
-    max_completion_tokens: int | None = None
+    max_tokens: int | None = Field(default=None, gt=0)
+    max_completion_tokens: int | None = Field(default=None, gt=0)
     seed: int | None = None
     stream: bool = False
     response_format: JsonResponseFormat | type[BaseModel] | None = None
@@ -1244,6 +1245,16 @@ class OpenAICompletion(BaseLLM):
                     responses_tool["parameters"] = parameters
                 else:
                     responses_tool["parameters"] = dict(parameters)
+
+                # The Responses API treats a function tool as strict unless told
+                # otherwise, and strict mode cannot express a dict argument.
+                if allows_additional_properties(responses_tool["parameters"]):
+                    logging.debug(
+                        "OpenAI: strict mode off for tool %s: its schema allows "
+                        "additional properties",
+                        name,
+                    )
+                    responses_tool["strict"] = False
 
             # Without tool_search the request stays as it was before the
             # option existed, so a defer_loading flag is not sent.
@@ -2413,6 +2424,9 @@ class OpenAICompletion(BaseLLM):
             params["logprobs"] = self.logprobs
         if self.top_logprobs is not None:
             params["top_logprobs"] = self.top_logprobs
+        stops = self.stop_sequences
+        if stops and self.supports_stop_words():
+            params["stop"] = stops
 
         # Not gated on `is_o1_model`: that is a literal "o1" substring test, so
         # gpt-5, o3 and o4-mini failed it and silently thought at the server
@@ -2473,9 +2487,22 @@ class OpenAICompletion(BaseLLM):
                 params_dict = (
                     parameters if isinstance(parameters, dict) else dict(parameters)
                 )
-                openai_tool["function"]["parameters"] = (
-                    sanitize_tool_params_for_openai_strict(params_dict)
-                )
+                # Strict mode requires additionalProperties=false on every
+                # object, so a dict-valued argument cannot be expressed in it:
+                # sanitizing would leave {} as the only value the model can
+                # send. Such tools are sent non-strict with the schema intact.
+                if allows_additional_properties(params_dict):
+                    logging.debug(
+                        "OpenAI: strict mode off for tool %s: its schema allows "
+                        "additional properties",
+                        name,
+                    )
+                    openai_tool["function"]["strict"] = False
+                    openai_tool["function"]["parameters"] = params_dict
+                else:
+                    openai_tool["function"]["parameters"] = (
+                        sanitize_tool_params_for_openai_strict(params_dict)
+                    )
 
             openai_tools.append(openai_tool)
         return openai_tools
@@ -2661,7 +2688,7 @@ class OpenAICompletion(BaseLLM):
             self._emit_call_failed_event(
                 error=error_msg, from_task=from_task, from_agent=from_agent
             )
-            raise e from e
+            raise
 
         return content
 
@@ -3104,7 +3131,7 @@ class OpenAICompletion(BaseLLM):
             self._emit_call_failed_event(
                 error=error_msg, from_task=from_task, from_agent=from_agent
             )
-            raise e from e
+            raise
 
         return content
 

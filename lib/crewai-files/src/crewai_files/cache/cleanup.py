@@ -56,6 +56,16 @@ def _safe_delete(
         return False
 
 
+def _remove_cache_entries(
+    cache: UploadCache,
+    provider_uploads: dict[ProviderType, list[CachedUpload]],
+) -> None:
+    """Remove the given uploads from the cache without touching providers."""
+    for provider, uploads in provider_uploads.items():
+        for upload in uploads:
+            cache.remove_by_file_id(upload.file_id, provider)
+
+
 def cleanup_uploaded_files(
     cache: UploadCache,
     *,
@@ -95,9 +105,7 @@ def cleanup_uploaded_files(
                     cleaned += 1
                     cache.remove_by_file_id(upload.file_id, provider)
     else:
-        for provider, uploads in provider_uploads.items():
-            for upload in uploads:
-                cache.remove_by_file_id(upload.file_id, provider)
+        _remove_cache_entries(cache, provider_uploads)
 
     cache.clear_expired()
 
@@ -226,6 +234,16 @@ async def _asafe_delete(
         return False
 
 
+async def _aremove_cache_entries(
+    cache: UploadCache,
+    provider_uploads: dict[ProviderType, list[CachedUpload]],
+) -> None:
+    """Async remove the given uploads from the cache without touching providers."""
+    for provider, uploads in provider_uploads.items():
+        for upload in uploads:
+            await cache.aremove_by_file_id(upload.file_id, provider)
+
+
 async def acleanup_uploaded_files(
     cache: UploadCache,
     *,
@@ -283,9 +301,7 @@ async def acleanup_uploaded_files(
         cleaned = sum(1 for r in results if r is True)
 
     else:
-        for provider, uploads in provider_uploads.items():
-            for upload in uploads:
-                await cache.aremove_by_file_id(upload.file_id, provider)
+        await _aremove_cache_entries(cache, provider_uploads)
 
     await cache.aclear_expired()
 
