@@ -3,8 +3,10 @@
 ## Description
 
 `X402BazaarTokenVerdictTool` is a pre-trade safety check for on-chain tokens. It asks
-[x402 Bazaar](https://402.com.tr)'s token-verdict service to screen a **Base**,
-**Arbitrum**, or **Solana** token and returns a `SAFE` / `CAUTION` / `AVOID` /
+[x402 Bazaar](https://402.com.tr)'s token-verdict service to screen a token on **Base**,
+**Arbitrum**, **Ethereum**, **Optimism**, **BNB Chain**, **Polygon**, **Avalanche**,
+**Linea**, **Unichain**, **Sonic**, **Scroll**, **Berachain**, **World Chain** or
+**Solana** and returns a `SAFE` / `CAUTION` / `AVOID` /
 `UNKNOWN` verdict with a confidence score, the reasons behind it, and a recommended
 max position size — the kind of check an agent should run before it buys or approves
 a token it does not already trust.
@@ -14,7 +16,8 @@ powers, LP-lock status, holder concentration, and Base B20 seize-and-freeze expo
 
 It works with **no wallet and no signup** by default (one free call per day per IP).
 When a funded EVM wallet is configured it pays **$0.03 USDC per call** over the
-[x402 protocol](https://www.x402.org/), settling on Base, for unmetered access.
+[x402 protocol](https://www.x402.org/), settling on Base, for unmetered access. The client signs only x402 Bazaar's own
+requirement: its payee, USDC on Base, at most $0.05.
 
 ## Installation
 
@@ -58,9 +61,11 @@ tool.run(address="EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v")  # USDC on Sola
 
 ## Arguments
 
-- `address`: a Base/Arbitrum `0x…` token address, or a Solana base58 mint.
-- `chain` (optional): `"base"` (default), `"arbitrum"`, or `"solana"`. A base58
-  address is treated as Solana even when `chain` is omitted.
+- `address`: an EVM `0x…` token address (set `chain`), or a Solana base58 mint.
+- `chain` (optional): `"base"` (default), `"arbitrum"`, `"ethereum"`, `"optimism"`,
+  `"bsc"`, `"polygon"`, `"avalanche"`, `"linea"`, `"unichain"`, `"sonic"`, `"scroll"`,
+  `"berachain"`, `"worldchain"` or `"solana"`. A base58 address is treated as Solana
+  even when `chain` is omitted; an unknown chain returns an `unsupported_chain` failure.
 - `amount_usd` (optional): intended trade size in USD; tunes the recommended max
   safe position size.
 

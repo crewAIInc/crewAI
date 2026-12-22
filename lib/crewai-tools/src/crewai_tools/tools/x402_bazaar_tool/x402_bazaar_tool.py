@@ -1,7 +1,7 @@
 """x402 Bazaar token-verdict: a pre-trade safety check for on-chain tokens.
 
-The tool asks x402 Bazaar's token-verdict service to screen a Base, Arbitrum, or
-Solana token and returns a SAFE / CAUTION / AVOID / UNKNOWN verdict with the reasons
+The tool asks x402 Bazaar's token-verdict service to screen a token on one of 13
+EVM chains or Solana and returns a SAFE / CAUTION / AVOID / UNKNOWN verdict with the reasons
 behind it and a recommended max position size. It works with no wallet by default
 (one free call per day per IP). When a funded EVM wallet is configured
 (``X402_EVM_PRIVATE_KEY``) and the optional x402 client packages are installed, it
@@ -23,15 +23,56 @@ _BASE_URL = "https://402.com.tr/api/x402"
 _SETTLEMENT_CHAIN = "eip155:8453"  # Base — every chain's verdict settles in USDC here
 _USDC_BASE = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
 _TIMEOUT_S = 40
+_PAY_TO = "0x973a31858f4d2125f48c880542da11a2796f12d6"  # x402 Bazaar's payee
+_MAX_PRICE_USD = 0.05  # token-verdict costs $0.03
+
+
+def _field(req: Any, *names: str) -> Any:
+    for name in names:
+        value = req.get(name) if isinstance(req, dict) else getattr(req, name, None)
+        if value is not None:
+            return value
+    return None
+
+
+def _pay_policy(_version: int, requirements: list[Any]) -> list[Any]:
+    """Keep only payments to x402 Bazaar, in USDC on Base, at or under the cap."""
+    cap = round(_MAX_PRICE_USD * 1_000_000)  # USDC has 6 decimals
+    kept = []
+    for req in requirements or []:
+        try:
+            amount = int(str(_field(req, "amount", "max_amount_required")))
+        except (TypeError, ValueError):
+            continue
+        if (
+            str(_field(req, "network")) == _SETTLEMENT_CHAIN
+            and str(_field(req, "asset") or "").lower() == _USDC_BASE.lower()
+            and str(_field(req, "pay_to", "payTo") or "").lower() == _PAY_TO
+            and 0 <= amount <= cap
+        ):
+            kept.append(req)
+    return kept
+
 
 # token-verdict endpoint + address parameter per chain.
 _CHAIN_ENDPOINTS: dict[str, tuple[str, str]] = {
     "base": ("token-verdict", "address"),
     "arbitrum": ("arb-token-verdict", "address"),
+    "ethereum": ("eth-token-verdict", "address"),
+    "optimism": ("op-token-verdict", "address"),
+    "bsc": ("bsc-token-verdict", "address"),
+    "polygon": ("polygon-token-verdict", "address"),
+    "avalanche": ("avax-token-verdict", "address"),
+    "linea": ("linea-token-verdict", "address"),
+    "unichain": ("unichain-token-verdict", "address"),
+    "sonic": ("sonic-token-verdict", "address"),
+    "scroll": ("scroll-token-verdict", "address"),
+    "berachain": ("bera-token-verdict", "address"),
+    "worldchain": ("world-token-verdict", "address"),
     "solana": ("sol-token-verdict", "mint"),
 }
 
-# A Base/Arbitrum 0x… address, or a Solana base58 mint.
+# An EVM 0x… address, or a Solana base58 mint.
 _ADDRESS_PATTERN = r"^(0x[a-fA-F0-9]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$"
 
 
@@ -43,12 +84,14 @@ class X402BazaarTokenVerdictSchema(BaseModel):
     address: str = Field(
         ...,
         pattern=_ADDRESS_PATTERN,
-        description="A Base/Arbitrum 0x… token address, or a Solana base58 mint.",
+        description="An EVM 0x… token address (set chain), or a Solana base58 mint.",
     )
     chain: str | None = Field(
         default=None,
         description=(
-            "Which chain the token is on: 'base' (default), 'arbitrum', or 'solana'. "
+            "Which chain the token is on: 'base' (default), 'arbitrum', 'ethereum', "
+            "'optimism', 'bsc', 'polygon', 'avalanche', 'linea', 'unichain', 'sonic', "
+            "'scroll', 'berachain', 'worldchain' or 'solana'. "
             "A base58 address is read as Solana automatically."
         ),
     )
@@ -71,15 +114,17 @@ def _paid_session() -> Any | None:
         return None
     try:
         from eth_account import Account
-        from x402.clients import x402Client
+        from x402 import x402ClientSync
         from x402.http.clients import x402_requests
         from x402.mechanisms.evm import EthAccountSigner
         from x402.mechanisms.evm.exact.register import register_exact_evm_client
 
-        client = x402Client()
+        client = x402ClientSync()
         register_exact_evm_client(
             client, EthAccountSigner(Account.from_key(private_key))
         )
+        # Sign nothing but x402 Bazaar's own price, payee and asset.
+        client.register_policy(_pay_policy)
         return x402_requests(client)
     except Exception:
         return None
@@ -91,14 +136,16 @@ class X402BazaarTokenVerdictTool(BaseTool):
     Returns a SAFE / CAUTION / AVOID / UNKNOWN verdict with a confidence score, the
     reasons behind it (honeypot, sell-tax, owner / mint / freeze powers, LP-lock,
     holder concentration, B20 seize-and-freeze), and a recommended max position size.
-    Works across Base, Arbitrum, and Solana; every verdict settles in USDC on Base.
+    Works across 13 EVM chains and Solana; every verdict settles in USDC on Base.
     """
 
     name: str = "X402 Bazaar Token Verdict"
     description: str = (
-        "Pre-trade safety check for a Base, Arbitrum, or Solana token before buying "
+        "Pre-trade safety check for a token on Base, Arbitrum, Ethereum, Optimism, "
+        "BNB Chain, Polygon, Avalanche, Linea, Unichain, Sonic, Scroll, Berachain, "
+        "World Chain or Solana before buying "
         "or approving it. Pass the token address (a base58 address is read as Solana; "
-        "otherwise set chain='base'|'arbitrum'|'solana', default 'base') and "
+        "otherwise set chain, e.g. 'base' (default), 'ethereum', 'bsc') and "
         "optionally amount_usd. Returns a SAFE / CAUTION / AVOID / UNKNOWN verdict "
         "with confidence, the reasons, and a recommended max position size. Uses x402 "
         "Bazaar: one free call per day per IP, or $0.03 USDC per call over x402 "
@@ -127,7 +174,16 @@ class X402BazaarTokenVerdictTool(BaseTool):
     ) -> dict[str, Any] | ToolFailure:
         """Return the verdict payload as a dict, or a ``ToolFailure``."""
         resolved_chain = chain or ("base" if address.startswith("0x") else "solana")
-        endpoint, param = _CHAIN_ENDPOINTS.get(resolved_chain, _CHAIN_ENDPOINTS["base"])
+        if resolved_chain not in _CHAIN_ENDPOINTS:
+            # Never fall back to another chain: a wrong-chain verdict is a wrong answer.
+            return ToolFailure(
+                message=(
+                    f"Unsupported chain {resolved_chain!r}; use one of "
+                    f"{', '.join(_CHAIN_ENDPOINTS)}."
+                ),
+                code="unsupported_chain",
+            )
+        endpoint, param = _CHAIN_ENDPOINTS[resolved_chain]
         url = f"{_BASE_URL}/{endpoint}"
         params: dict[str, Any] = {param: address}
         if amount_usd is not None:

@@ -70,6 +70,49 @@ def test_explicit_arbitrum_chain_and_amount() -> None:
     assert kwargs["params"]["amountUsd"] == 1000
 
 
+@pytest.mark.parametrize(
+    ("chain", "endpoint"),
+    [
+        ("ethereum", "eth-token-verdict"),
+        ("bsc", "bsc-token-verdict"),
+        ("berachain", "bera-token-verdict"),
+        ("worldchain", "world-token-verdict"),
+    ],
+)
+def test_evm_chains_route_to_their_endpoint(chain: str, endpoint: str) -> None:
+    with patch(f"{_MODULE}.requests.get") as get:
+        get.return_value = _mock_response(json_data={"verdict": "SAFE"})
+        X402BazaarTokenVerdictTool().run(address=_BASE_TOKEN, chain=chain)
+
+    assert get.call_args.args[0].endswith(f"/{endpoint}")
+    assert get.call_args.kwargs["params"]["address"] == _BASE_TOKEN
+
+
+def test_unknown_chain_fails_instead_of_falling_back_to_base() -> None:
+    with patch(f"{_MODULE}.requests.get") as get:
+        result = X402BazaarTokenVerdictTool().run(address=_BASE_TOKEN, chain="gnosis")
+
+    assert isinstance(result, ToolFailure)
+    assert result.code == "unsupported_chain"
+    get.assert_not_called()
+
+
+def test_pay_policy_keeps_only_our_price_payee_and_asset() -> None:
+    from crewai_tools.tools.x402_bazaar_tool.x402_bazaar_tool import (
+        _PAY_TO,
+        _USDC_BASE,
+        _pay_policy,
+    )
+
+    ok = {"network": "eip155:8453", "asset": _USDC_BASE, "pay_to": _PAY_TO, "amount": "30000"}
+    too_much = {**ok, "amount": "990000"}
+    other_payee = {**ok, "pay_to": "0x" + "99" * 20}
+    other_asset = {**ok, "asset": "0x" + "22" * 20}
+    other_network = {**ok, "network": "eip155:1"}
+
+    assert _pay_policy(2, [ok, too_much, other_payee, other_asset, other_network]) == [ok]
+
+
 def test_402_returns_payment_required_failure() -> None:
     with patch(f"{_MODULE}.requests.get") as get:
         get.return_value = _mock_response(status_code=402)
