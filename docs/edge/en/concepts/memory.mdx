@@ -804,7 +804,7 @@ All memory operations emit events with `source_type="unified_memory"`. You can l
 | Event | Description | Key Properties |
 | :---- | :---------- | :------------- |
 | **MemoryQueryStartedEvent** | Query begins | `query`, `limit` |
-| **MemoryQueryCompletedEvent** | Query succeeds | `query`, `results`, `query_time_ms` |
+| **MemoryQueryCompletedEvent** | Query succeeds | `query`, `results`, `limit`, `score_threshold`, `query_time_ms` |
 | **MemoryQueryFailedEvent** | Query fails | `query`, `error` |
 | **MemorySaveStartedEvent** | Save begins | `value`, `metadata` |
 | **MemorySaveCompletedEvent** | Save succeeds | `value`, `save_time_ms` |

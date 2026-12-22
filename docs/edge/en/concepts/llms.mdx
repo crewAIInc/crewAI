@@ -1494,8 +1494,11 @@ llm = LLM(
 
     **Important Notes:**
     - Both methods must return the received object or type of object.
+    - `BaseInterceptor` also provides async `aon_outbound` and `aon_inbound` methods. Their default implementations raise `NotImplementedError` unless you override them.
+    - `BaseInterceptor` instances can be used as Pydantic model fields. Any other value raises a `ValueError`.
     - Modifying received objects may result in unexpected behavior or application crashes.
     - Not all providers support interceptors - check the supported providers list above
+    - The Azure native provider raises `NotImplementedError` if you pass an `interceptor`.
 
     <Info>
       Interceptors operate at the transport layer. This is particularly useful for:

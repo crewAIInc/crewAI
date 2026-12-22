@@ -236,7 +236,7 @@ result = crew.kickoff()
     result = crew.kickoff(inputs={"strategy": "aggressive"})
     ```
 
-    تسمية `branch` اختيارية؛ يتم إنشاء واحدة إذا أغفلت.
+    تسمية `branch` اختيارية؛ يتم إنشاء واحدة إذا أغفلت، باسم يبدأ بـ `fork/`.
   </Accordion>
 
   <Accordion title="Checkpointing لـ Crew أو Flow أو Agent" icon="cubes">
@@ -477,7 +477,7 @@ result = crew.kickoff()
 </ParamField>
 
 <ParamField path="restore_from" type="Path | str | None" default="None">
-  نقطة الحفظ المراد استعادتها عند تمريرها عبر `from_checkpoint`.
+  نقطة الحفظ المراد استعادتها عند تمريرها عبر `from_checkpoint`. إذا كانت `None`، فإن `from_checkpoint` يعيّن `checkpoint` الخاص بالنسخة إلى تلك الإعدادات ويستمر التشغيل بشكل طبيعي.
 </ParamField>
 
 ### قيم حقل `checkpoint`
@@ -538,7 +538,7 @@ result = crew.kickoff()
 </ParamField>
 
 <ParamField path="SqliteProvider" type="provider">
-  ملف قاعدة بيانات واحد في `location` مع journaling WAL.
+  ملف قاعدة بيانات واحد في `location` مع journaling WAL. تنشئ `checkpoint()` و`acheckpoint()` المجلد الأب لـ `location` قبل الاتصال، وتقبلان الوسيطين المسميين `parent_id` و`branch` (الافتراضي `"main"`) اللذين يُخزَّنان في الصف، وتُرجعان سلسلة بصيغة `<location>#<checkpoint_id>`. تطلق `from_checkpoint()` الخطأ `ValueError` عندما لا يُعثر على معرّف نقطة الحفظ في قاعدة البيانات.
 </ParamField>
 
 ### سطر الأوامر

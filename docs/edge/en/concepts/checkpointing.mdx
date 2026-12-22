@@ -236,7 +236,7 @@ This walkthrough takes ~5 minutes. You will run a two-task crew, kill it midway,
     result = crew.kickoff(inputs={"strategy": "aggressive"})
     ```
 
-    The `branch` label is optional; one is generated if omitted.
+    The `branch` label is optional; one is generated if omitted, as a name starting with `fork/`.
   </Accordion>
 
   <Accordion title="Checkpoint a Crew, Flow, or Agent" icon="cubes">
@@ -477,7 +477,7 @@ This walkthrough takes ~5 minutes. You will run a two-task crew, kill it midway,
 </ParamField>
 
 <ParamField path="restore_from" type="Path | str | None" default="None">
-  Checkpoint to restore from when passed via `from_checkpoint`.
+  Checkpoint to restore from when passed via `from_checkpoint`. If it is `None`, `from_checkpoint` sets the instance's `checkpoint` to that config and the run proceeds normally.
 </ParamField>
 
 ### `checkpoint` field values
@@ -538,7 +538,7 @@ Accepted by `Crew`, `Flow`, and `Agent`.
 </ParamField>
 
 <ParamField path="SqliteProvider" type="provider">
-  Single database file at `location` with WAL journaling.
+  Single database file at `location` with WAL journaling. `checkpoint()` and `acheckpoint()` create the parent directory of `location` before connecting, accept `parent_id` and `branch` (default `"main"`) keyword arguments that are stored in the row, and return a `<location>#<checkpoint_id>` string. `from_checkpoint()` raises `ValueError` when the checkpoint ID is not found in the database.
 </ParamField>
 
 ### CLI

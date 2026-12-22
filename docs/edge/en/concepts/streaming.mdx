@@ -27,7 +27,7 @@ frame.id           # unique frame id
 frame.seq          # execution-local order, when available
 frame.type         # source event type, such as "llm_stream_chunk"
 frame.channel      # "llm", "flow", "tools", "messages", "lifecycle", or "custom"
-frame.namespace    # source/runtime namespace
+frame.namespace    # channel name, then flow_name, method_name, session_id, call_id, tool_name, agent_role, task_name when set
 frame.timestamp    # event timestamp
 frame.parent_id    # parent event id, when available
 frame.previous_id  # previous event id, when available
@@ -56,8 +56,8 @@ Frames are grouped into high-level channels:
 | `flow` | Flow lifecycle, method execution, routing, pause, and resume events |
 | `tools` | Tool usage start, finish, and error events |
 | `messages` | Conversation transcript events |
-| `lifecycle` | Runtime lifecycle events that do not belong to another channel |
-| `custom` | Events that do not map to a built-in channel |
+| `lifecycle` | Events that do not belong to another channel and whose type contains `error` or `failed` |
+| `custom` | All other events that do not map to a built-in channel |
 
 The stream itself remains one ordered timeline. Channel projections let consumers focus on only part of that timeline.
 

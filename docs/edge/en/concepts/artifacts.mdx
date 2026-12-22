@@ -197,7 +197,7 @@ class ReportFlow(Flow):
         return saved.url
 ```
 
-Pass `content` (a `str` or `bytes`) or `file_path`, not both. It returns a `SavedArtifact` with `id`, `identifier`, `title`, `kind`, `version`, `content_type`, `size`, `url` and `share_url`.
+Pass `content` (a `str` or `bytes`) or `file_path`, not both. The file at `file_path` must be inside the working directory. It returns a `SavedArtifact` with `id`, `identifier`, `title`, `kind`, `file_path`, `version`, `content_type`, `size`, `url` and `share_url`.
 
 ## Read a saved artifact
 
@@ -218,6 +218,7 @@ This matters most in a flow that pauses for human feedback. The flow can resume 
 
 - `load_artifact` reads from the current run, the same one a resumed flow continues.
 - If no artifact or version matches, it raises `ArtifactNotFoundError`.
+- If `identifier` does not match the pattern in [Identifiers and versions](#identifiers-and-versions), it raises `ValueError` before it reads anything.
 
 ## Identifiers and versions
 
@@ -256,13 +257,13 @@ On CrewAI AMP, the platform registers its own store at startup, so the same code
 
 Saving an artifact never fails the run:
 
-- The `save_artifact` tool returns the error text to the agent.
+- The `save_artifact` tool returns the error text to the agent, starting with `Error saving artifact:`.
 - `Task(artifact=...)` and `kickoff(artifact=...)` log a warning, and the run still completes. This includes a missing `file_path`.
 - Calling `save_artifact` from your own code raises the error, so you decide what to do.
 
 ## Events
 
-Every save emits `ArtifactCreatedEvent` on the event bus, with `id`, `identifier`, `version`, `title`, `kind`, `content_type`, `size` and `url`.
+Every save emits `ArtifactCreatedEvent` on the event bus, with `from_agent`, `from_task`, `id`, `identifier`, `version`, `title`, `kind`, `content_type`, `size` and `url`. It also carries optional `from_agent` and `from_task` fields, which `save_artifact` fills from its keyword arguments.
 
 ```python
 from crewai.events import ArtifactCreatedEvent, BaseEventListener

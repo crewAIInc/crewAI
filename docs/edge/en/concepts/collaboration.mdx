@@ -209,6 +209,8 @@ crew = Crew(
 )
 ```
 
+If an agent has `allow_delegation=True` in a hierarchical crew that has no manager agent, the crew raises `ValueError("Manager agent is required for hierarchical process.")`.
+
 ## Best Practices for Collaboration
 
 ### 1. **Clear Role Definition**

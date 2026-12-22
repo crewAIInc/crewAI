@@ -27,11 +27,13 @@ Knowledge in CrewAI는 AI 에이전트가 작업 중에 외부 정보 소스에 
 
 ### 벡터 저장소(RAG) 클라이언트 구성
 
-CrewAI는 벡터 저장소를 위한 공급자 중립적인 RAG 클라이언트 추상화를 제공합니다. 기본 공급자는 Qdrant이며, 실행할 서버 없이 디스크에 로컬로 저장됩니다. ChromaDB는 선택적 extra(`pip install "crewai[chromadb]"`)로 지원됩니다. 구성 유틸리티를 사용해 공급자를 전환할 수 있습니다.
+CrewAI는 벡터 저장소를 위한 공급자 중립적인 RAG 클라이언트 추상화를 제공합니다. 기본 공급자는 Qdrant이며, 실행할 서버 없이 디스크에 로컬로 저장됩니다. ChromaDB는 선택적 extra(`pip install "crewai[chromadb]"`)로 지원됩니다. 구성 유틸리티를 사용해 공급자를 전환할 수 있습니다. 구성을 설정하지 않은 경우 `get_rag_client()`는 먼저 기본 Qdrant 구성을 생성하여 저장한 다음 클라이언트를 만듭니다.
 
 현재 지원되는 항목:
 - Qdrant (기본값)
 - ChromaDB (`crewai[chromadb]` 필요)
+
+`set_rag_config`는 구성의 공급자가 등록되어 있지 않고 `chromadb` 또는 `qdrant`도 아닌 경우 `ValueError("Unsupported provider: ...")`를 발생시킵니다. 이 오류는 새 구성이 설정되기 전에 발생합니다.
 
 ```python Code
 from crewai.rag.config.utils import set_rag_config, get_rag_client, clear_rag_config
@@ -43,6 +45,11 @@ set_rag_config(QdrantConfig())
 qdrant_client = get_rag_client()
 
 # ChromaDB (requires: pip install "crewai[chromadb]")
+# ChromaDBConfig() embeds with OpenAI text-embedding-3-small (reads OPENAI_API_KEY)
+# unless you pass embedding_function. Without settings, it uses a persistent local
+# store (persist_directory from db_storage_path(), allow_reset=True,
+# anonymized_telemetry=False). limit (5), score_threshold (0.6) and batch_size (100)
+# are inherited from BaseRagConfig.
 from crewai.rag.chromadb.config import ChromaDBConfig
 set_rag_config(ChromaDBConfig())
 chromadb_client = get_rag_client()
@@ -59,7 +66,7 @@ results = client.search(collection_name="docs", query="collaborative agents", li
 clear_rag_config()  # optional reset
 ```
 
-Knowledge의 기본 제공 저장소는 여기에서 선택한 공급자를 사용합니다. ChromaDB 구성을 설정하지 않으면 Qdrant가 사용됩니다. 벡터 저장소를 직접 제어하거나 사용자 지정 검색 파이프라인이 필요할 때는 클라이언트를 직접 사용하세요.
+Knowledge의 기본 제공 저장소는 여기에서 선택한 공급자를 사용합니다. ChromaDB 구성을 설정하지 않으면 Qdrant가 사용됩니다. 벡터 저장소를 직접 제어하거나 사용자 지정 검색 파이프라인이 필요할 때는 클라이언트를 직접 사용하세요. `QdrantConfig`는 `limit`(기본값 5), `score_threshold`(기본값 0.6), `batch_size`(기본값 100)도 받을 수 있습니다.
 
 ### 기본 문자열 지식 예제
 
@@ -177,6 +184,8 @@ text_source = TextFileKnowledgeSource(
 )
 ```
 
+소스를 생성할 때 경로가 존재하지 않으면 `FileNotFoundError`가 발생합니다. `file_path` 필드는 더 이상 사용되지 않습니다(deprecated). 이 필드를 설정하면 경고가 기록되고 그 값이 `file_paths`에 할당됩니다. 소스에 `storage`가 없으면 `add()`와 `aadd()`는 `ValueError`를 발생시킵니다.
+
 ### PDF 지식 소스
 PDF를 읽으려면 `pdfplumber` 추가 종속성이 필요합니다: `pip install 'crewai[pdfplumber]'`.
 
@@ -187,6 +196,11 @@ pdf_source = PDFKnowledgeSource(
     file_paths=["document.pdf", "another.pdf"]
 )
 ```
+
+- `pdfplumber`를 설치하세요(`pip install pdfplumber`). 설치하지 않으면 PDF 콘텐츠를 로드할 때 `ImportError`가 발생합니다.
+- `file_paths`의 경로 중 존재하지 않는 것이 있으면 소스를 생성할 때 `FileNotFoundError`가 발생합니다.
+- `file_path` 필드는 더 이상 사용되지 않습니다(deprecated). 이 필드를 설정하면 경고가 기록되고 그 값이 `file_paths`로 복사됩니다.
+- 소스에 `storage`가 설정되어 있지 않으면 `add` 또는 `aadd`를 호출할 때 `ValueError`가 발생합니다.
 
 ### CSV 지식 소스
 ```python
@@ -214,6 +228,8 @@ json_source = JSONKnowledgeSource(
     file_paths=["data.json"]
 )
 ```
+
+`file_path`를 설정하면 소스가 더 이상 사용되지 않는다는(deprecated) 경고를 기록하고 그 값을 `file_paths`로 복사합니다.
 
 <Note>
   반드시 ./knowledge 폴더를 생성해 주세요. 모든 소스 파일(예: .txt, .pdf, .xlsx, .json)은 중앙 집중식 관리를 위해 이 폴더에 보관해야 합니다.
@@ -525,6 +541,10 @@ else:
     print("No knowledge storage found yet.")
 ```
 
+<Note>
+`crewai.utilities.paths`를 import하면 `DeprecationWarning`이 발생합니다. 대신 `crewai_core.paths`에서 `db_storage_path`를 import하세요. `db_storage_path()`를 호출할 때마다 디렉터리가 없으면 생성됩니다.
+</Note>
+
 ### 지식 저장 위치 제어
 
 #### 옵션 1: 환경 변수 (권장)
@@ -739,7 +759,7 @@ CrewAI는 knowledge 검색 과정에서 이벤트를 발생시키며, 이벤트 
 
 #### 사용 가능한 Knowledge 이벤트
 
-- **KnowledgeRetrievalStartedEvent**: 에이전트가 소스에서 knowledge를 검색하기 시작할 때 발생
+- **KnowledgeRetrievalStartedEvent**: 에이전트가 소스에서 knowledge를 검색하기 시작할 때 발생하며, 에이전트 또는 해당 crew에 knowledge가 구성된 경우에만 발생
 - **KnowledgeRetrievalCompletedEvent**: knowledge 검색이 완료되었을 때 발생하며, 사용된 쿼리와 검색된 콘텐츠를 포함
 - **KnowledgeQueryStartedEvent**: knowledge 소스에 쿼리를 시작할 때 발생
 - **KnowledgeQueryCompletedEvent**: 쿼리가 성공적으로 완료되었을 때 발생
@@ -759,7 +779,7 @@ class KnowledgeMonitorListener(BaseEventListener):
     def setup_listeners(self, crewai_event_bus):
         @crewai_event_bus.on(KnowledgeRetrievalStartedEvent)
         def on_knowledge_retrieval_started(source, event):
-            print(f"Agent '{event.agent.role}' started retrieving knowledge")
+            print(f"Agent '{event.agent_role}' started retrieving knowledge")
             
         @crewai_event_bus.on(KnowledgeRetrievalCompletedEvent)
         def on_knowledge_retrieval_completed(source, event):
@@ -776,6 +796,8 @@ knowledge_monitor = KnowledgeMonitorListener()
 ### 맞춤형 지식 소스
 
 CrewAI를 사용하면 `BaseKnowledgeSource` 클래스를 확장하여 모든 유형의 데이터에 대한 맞춤형 지식 소스를 만들 수 있습니다. 이제 우주 뉴스 기사를 가져오고 처리하는 실용적인 예제를 만들어보겠습니다.
+
+하위 클래스는 추상 메서드 `validate_content()`, `add()`, 그리고 비동기 `aadd()`를 구현해야 합니다. 기본 클래스는 `chunk_size`(기본값 4000), `chunk_overlap`(기본값 200), `collection_name`, `get_embeddings()` 및 `_chunk_text()` 헬퍼를 제공합니다. 저장소가 구성되어 있지 않으면 `_save_documents()`(비동기 코드에서는 `_asave_documents()`)가 `ValueError`를 발생시킵니다. 아래 예제에서 `load_content`는 예제에서 정의한 헬퍼이며 기본 클래스의 일부가 아닙니다.
 
 최근 우주 탐사 동향은 다음과 같습니다. 최신 우주 뉴스 기사들을 기반으로 정리하였습니다:
 
@@ -912,6 +934,8 @@ for i, chunk in enumerate(test_source.chunks[:3]):  # Show first 3 chunks
     print(f"Chunk {i+1}: {chunk[:50]}...")
 ```
 
+`add()`는 청크를 `chunks`에 추가한 다음 저장소에 저장합니다. 저장소가 구성되어 있지 않으면 청크가 추가된 후 `add()`가 `ValueError: No storage found to save documents.`를 발생시킵니다. 비동기로 청크를 나누고 저장하려면 `await source.aadd()`를 사용하세요. 동일한 방식으로 청크를 나누며, 저장소가 구성되어 있지 않으면 동일한 `ValueError`를 발생시킵니다.
+
 ### 일반적인 Knowledge Storage 문제
 
 **"파일을 찾을 수 없음" 오류:**
@@ -984,6 +1008,8 @@ crewai reset-memories --knowledge
 ```
 
 이 기능은 지식 소스를 업데이트했고, 에이전트들이 최신 정보를 사용하도록 보장하고 싶을 때 유용합니다.
+
+컬렉션 삭제에 실패하면 CrewAI는 오류를 기록하며 예외를 발생시키지 않습니다.
 
 ## 베스트 프랙티스
 

@@ -27,11 +27,13 @@ mode: "wide"
 
 ### إعداد عميل المتجه (RAG)
 
-يوفر CrewAI تجريدًا لعميل RAG محايد بالنسبة للمزود لمتاجر المتجهات. المزود الافتراضي هو Qdrant، ويُخزَّن محليًا على القرص دون الحاجة إلى تشغيل خادم. يتم دعم ChromaDB كإضافة اختيارية (`pip install "crewai[chromadb]"`). يمكنك التبديل بين المزودين باستخدام أدوات الإعداد.
+يوفر CrewAI تجريدًا لعميل RAG محايد بالنسبة للمزود لمتاجر المتجهات. المزود الافتراضي هو Qdrant، ويُخزَّن محليًا على القرص دون الحاجة إلى تشغيل خادم. يتم دعم ChromaDB كإضافة اختيارية (`pip install "crewai[chromadb]"`). يمكنك التبديل بين المزودين باستخدام أدوات الإعداد. إذا لم تضبط إعدادًا، فإن `get_rag_client()` تنشئ أولًا إعداد Qdrant الافتراضي وتخزّنه، ثم تبني العميل.
 
 المدعوم حاليًا:
 - Qdrant (افتراضي)
 - ChromaDB (يتطلب `crewai[chromadb]`)
+
+يرفع `set_rag_config` الخطأ `ValueError("Unsupported provider: ...")` عندما لا يكون مزود الإعداد مسجلًا وليس `chromadb` ولا `qdrant`. يُرفع الخطأ قبل ضبط الإعداد الجديد.
 
 ```python Code
 from crewai.rag.config.utils import set_rag_config, get_rag_client, clear_rag_config
@@ -43,6 +45,11 @@ set_rag_config(QdrantConfig())
 qdrant_client = get_rag_client()
 
 # ChromaDB (requires: pip install "crewai[chromadb]")
+# ChromaDBConfig() embeds with OpenAI text-embedding-3-small (reads OPENAI_API_KEY)
+# unless you pass embedding_function. Without settings, it uses a persistent local
+# store (persist_directory from db_storage_path(), allow_reset=True,
+# anonymized_telemetry=False). limit (5), score_threshold (0.6) and batch_size (100)
+# are inherited from BaseRagConfig.
 from crewai.rag.chromadb.config import ChromaDBConfig
 set_rag_config(ChromaDBConfig())
 chromadb_client = get_rag_client()
@@ -59,7 +66,7 @@ results = client.search(collection_name="docs", query="collaborative agents", li
 clear_rag_config()  # optional reset
 ```
 
-يستخدم التخزين المدمج في المعرفة المزود المحدد هنا: Qdrant ما لم تضبط إعداد ChromaDB. استخدم العميل مباشرة عندما تحتاج إلى تحكم في متجر المتجهات أو خطوط أنابيب استرجاع مخصصة.
+يستخدم التخزين المدمج في المعرفة المزود المحدد هنا: Qdrant ما لم تضبط إعداد ChromaDB. استخدم العميل مباشرة عندما تحتاج إلى تحكم في متجر المتجهات أو خطوط أنابيب استرجاع مخصصة. يقبل `QdrantConfig` أيضًا `limit` (الافتراضي 5) و`score_threshold` (الافتراضي 0.6) و`batch_size` (الافتراضي 100).
 
 ### مثال المعرفة النصية الأساسية
 
@@ -177,6 +184,8 @@ text_source = TextFileKnowledgeSource(
 )
 ```
 
+يرفع إنشاء المصدر الخطأ `FileNotFoundError` عندما يكون أحد المسارات غير موجود. الحقل `file_path` مهمل: يؤدي ضبطه إلى تسجيل تحذير وإسناد قيمته إلى `file_paths`. يرفع `add()` و`aadd()` الخطأ `ValueError` عندما لا يكون للمصدر `storage`.
+
 ### مصدر معرفة PDF
 تتطلب قراءة ملفات PDF الإضافة `pdfplumber`: `pip install 'crewai[pdfplumber]'`.
 
@@ -187,6 +196,11 @@ pdf_source = PDFKnowledgeSource(
     file_paths=["document.pdf", "another.pdf"]
 )
 ```
+
+- ثبّت `pdfplumber` (`pip install pdfplumber`). بدونه، يرفع تحميل محتوى PDF الخطأ `ImportError`.
+- يرفع إنشاء المصدر الخطأ `FileNotFoundError` إذا كان أحد المسارات في `file_paths` غير موجود.
+- الحقل `file_path` مهمل. يؤدي ضبطه إلى تسجيل تحذير ونسخ قيمته إلى `file_paths`.
+- يرفع استدعاء `add` أو `aadd` الخطأ `ValueError` إذا لم يكن للمصدر `storage` مضبوطًا.
 
 ### مصدر معرفة CSV
 ```python
@@ -214,6 +228,8 @@ json_source = JSONKnowledgeSource(
     file_paths=["data.json"]
 )
 ```
+
+إذا ضبطت `file_path`، يسجّل المصدر تحذير إهمال وينسخ قيمته إلى `file_paths`.
 
 <Note>
   يُرجى التأكد من إنشاء مجلد ./knowledge. يجب وضع جميع ملفات المصادر (مثل .txt و .pdf و .xlsx و .json) في هذا المجلد للإدارة المركزية.
@@ -523,6 +539,10 @@ else:
     print("No knowledge storage found yet.")
 ```
 
+<Note>
+يؤدي استيراد `crewai.utilities.paths` إلى إصدار `DeprecationWarning`. استورد `db_storage_path` من `crewai_core.paths` بدلًا من ذلك. كل استدعاء لـ `db_storage_path()` ينشئ المجلد إذا لم يكن موجودًا.
+</Note>
+
 ### التحكم في مواقع تخزين المعرفة
 
 #### الخيار 1: متغير البيئة (موصى به)
@@ -737,7 +757,7 @@ rewritten_query = "What movies did John watch last week?"
 
 #### أحداث المعرفة المتاحة
 
-- **KnowledgeRetrievalStartedEvent**: يُصدر عندما يبدأ وكيل في استرجاع المعرفة من المصادر
+- **KnowledgeRetrievalStartedEvent**: يُصدر عندما يبدأ وكيل في استرجاع المعرفة من المصادر، فقط إذا كان للوكيل أو لطاقمه معرفة مهيأة
 - **KnowledgeRetrievalCompletedEvent**: يُصدر عند اكتمال استرجاع المعرفة، بما في ذلك الاستعلام المُستخدم والمحتوى المُسترجع
 - **KnowledgeQueryStartedEvent**: يُصدر عند بدء استعلام مصادر المعرفة
 - **KnowledgeQueryCompletedEvent**: يُصدر عند اكتمال الاستعلام بنجاح
@@ -757,7 +777,7 @@ class KnowledgeMonitorListener(BaseEventListener):
     def setup_listeners(self, crewai_event_bus):
         @crewai_event_bus.on(KnowledgeRetrievalStartedEvent)
         def on_knowledge_retrieval_started(source, event):
-            print(f"Agent '{event.agent.role}' started retrieving knowledge")
+            print(f"Agent '{event.agent_role}' started retrieving knowledge")
 
         @crewai_event_bus.on(KnowledgeRetrievalCompletedEvent)
         def on_knowledge_retrieval_completed(source, event):
@@ -774,6 +794,8 @@ knowledge_monitor = KnowledgeMonitorListener()
 ### مصادر المعرفة المخصصة
 
 يتيح لك CrewAI إنشاء مصادر معرفة مخصصة لأي نوع من البيانات عن طريق توسيع فئة `BaseKnowledgeSource`. لنقم بإنشاء مثال عملي يجلب ويعالج مقالات أخبار الفضاء.
+
+يجب على الفئات الفرعية تنفيذ الدوال المجردة `validate_content()` و`add()` والدالة غير المتزامنة `aadd()`. توفر الفئة الأساسية `chunk_size` (الافتراضي 4000) و`chunk_overlap` (الافتراضي 200) و`collection_name` و`get_embeddings()` والدالة المساعدة `_chunk_text()`. ترفع `_save_documents()` (و`_asave_documents()` في الشيفرة غير المتزامنة) الخطأ `ValueError` إذا لم يكن هناك تخزين مهيأ. في المثال أدناه، `load_content` دالة مساعدة معرّفة في المثال وليست جزءًا من الفئة الأساسية.
 
 #### مثال مصدر معرفة أخبار الفضاء
 
@@ -1010,6 +1032,8 @@ for i, chunk in enumerate(test_source.chunks[:3]):  # Show first 3 chunks
     print(f"Chunk {i+1}: {chunk[:50]}...")
 ```
 
+يضيف `add()` القطع إلى `chunks` ثم يحفظها في التخزين. إذا لم يكن هناك تخزين مهيأ، يرفع `add()` الخطأ `ValueError: No storage found to save documents.` بعد إضافة القطع. لتقطيع النص وحفظه بشكل غير متزامن، استخدم `await source.aadd()`. فهو ينفذ التقطيع نفسه ويرفع الخطأ `ValueError` نفسه عندما لا يكون هناك تخزين مهيأ.
+
 ### مشاكل تخزين المعرفة الشائعة
 
 **أخطاء "الملف غير موجود":**
@@ -1082,6 +1106,8 @@ crewai reset-memories --knowledge
 ```
 
 هذا مفيد عندما تكون قد حدّثت مصادر المعرفة وتريد التأكد من أن الوكلاء يستخدمون أحدث المعلومات.
+
+إذا فشل حذف المجموعة، يسجّل CrewAI الخطأ ولا يرفعه.
 
 ## أفضل الممارسات
 

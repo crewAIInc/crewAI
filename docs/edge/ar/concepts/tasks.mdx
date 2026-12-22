@@ -57,9 +57,9 @@ crew = Crew(
 | **المدخلات البشرية** _(اختياري)_       | `human_input`           | `Optional[bool]`            | ما إذا كان يجب أن يراجع إنسان الإجابة النهائية للوكيل. الافتراضي False.                                          |
 | **Markdown** _(اختياري)_               | `markdown`              | `Optional[bool]`            | ما إذا كان يجب أن توجّه المهمة الوكيل لإعادة الإجابة النهائية بتنسيق Markdown. الافتراضي False.                  |
 | **الإعداد** _(اختياري)_                | `config`                | `Optional[Dict[str, Any]]`  | معاملات إعداد خاصة بالمهمة.                                                                                     |
-| **ملف المخرجات** _(اختياري)_           | `output_file`           | `Optional[str]`             | مسار الملف لتخزين مخرجات المهمة.                                                                                |
+| **ملف المخرجات** _(اختياري)_           | `output_file`           | `Optional[str]`             | مسار الملف لتخزين مخرجات المهمة. تُرفض المسارات التي تبدأ بـ `~` أو `$` بخطأ `ValueError`.                                                                                |
 | **إنشاء المجلد** _(اختياري)_           | `create_directory`      | `Optional[bool]`            | ما إذا كان يجب إنشاء المجلد لـ output_file إذا لم يكن موجودًا. الافتراضي True.                                   |
-| **مخرجات JSON** _(اختياري)_            | `output_json`           | `Optional[Type[BaseModel]]` | نموذج Pydantic لهيكلة مخرجات JSON.                                                                              |
+| **مخرجات JSON** _(اختياري)_            | `output_json`           | `Optional[Type[BaseModel]]` | نموذج Pydantic لهيكلة مخرجات JSON. يؤدي تعيين `output_json` و `output_pydantic` معًا إلى خطأ تحقق.                                                                              |
 | **مخرجات Pydantic** _(اختياري)_        | `output_pydantic`       | `Optional[Type[BaseModel]]` | نموذج Pydantic لمخرجات المهمة.                                                                                  |
 | **دالة الاسترجاع** _(اختياري)_         | `callback`              | `Optional[Any]`             | دالة/كائن يُنفَّذ بعد اكتمال المهمة.                                                                           |
 | **حارس** _(اختياري)_                   | `guardrail`             | `Optional[Callable]`        | دالة للتحقق من مخرجات المهمة قبل الانتقال إلى المهمة التالية.                                                   |
@@ -68,7 +68,7 @@ crew = Crew(
 
 <Note type="warning" title="مهمل: max_retries">
   خاصية المهمة `max_retries` مهملة وستتم إزالتها في v1.0.0.
-  استخدم `guardrail_max_retries` بدلاً منها للتحكم في محاولات الإعادة عند فشل الحارس.
+  استخدم `guardrail_max_retries` بدلاً منها للتحكم في محاولات الإعادة عند فشل الحارس. عند تعيين `max_retries` تحلّ قيمة `max_retries` محل قيمة `guardrail_max_retries`.
 </Note>
 
 ## إنشاء المهام
@@ -273,6 +273,7 @@ reporting_task = Task(
 | **json**        | تُعيد تمثيل سلسلة JSON لمخرجات المهمة إذا كان تنسيق المخرجات JSON، أو `None` إذا تعذّر تحويل المخرجات.                              |
 | **to_dict**     | تحوّل مخرجات JSON و Pydantic إلى قاموس.                                                         |
 | **str**         | تُعيد التمثيل النصي لمخرجات المهمة، مع أولوية Pydantic ثم JSON ثم الخام.                         |
+| **has_tool_failures** | تُعيد `True` إذا سجّلت المهمة أي إخفاقات في الأدوات، وإلا `False`. |
 
 ### الوصول إلى مخرجات المهمة
 
@@ -423,7 +424,7 @@ blog_task = Task(
 
 ### الحراس القائمون على LLM (أوصاف نصية)
 
-بدلاً من كتابة دوال تحقق مخصصة، يمكنك استخدام أوصاف نصية تستفيد من التحقق القائم على LLM. عندما تقدم سلسلة نصية لمعامل `guardrail` أو `guardrails`، ينشئ CrewAI تلقائيًا `LLMGuardrail` يستخدم LLM الخاص بالوكيل للتحقق من المخرجات بناءً على وصفك.
+بدلاً من كتابة دوال تحقق مخصصة، يمكنك استخدام أوصاف نصية تستفيد من التحقق القائم على LLM. عندما تقدم سلسلة نصية لمعامل `guardrail` أو `guardrails`، ينشئ CrewAI تلقائيًا `LLMGuardrail` يستخدم LLM الخاص بالوكيل للتحقق من المخرجات بناءً على وصفك. إذا لم يكن للمهمة وكيل، يُرفع `ValueError`.
 
 **المتطلبات**:
 
@@ -453,6 +454,8 @@ blog_task = Task(
 1. تحليل مخرجات المهمة مقابل وصفك
 2. إعادة `(True, output)` إذا امتثلت المخرجات للمعايير
 3. إعادة `(False, feedback)` مع تغذية راجعة محددة إذا فشل التحقق
+
+إذا رفعت عملية التحقق نفسها استثناءً، يُعيد الحارس `(False, "Error while validating the task output: ...")` بدلاً من رفعه. أما `HookAborted` فيُعاد رفعه.
 
 **مثال مع معايير تحقق مفصلة**:
 
@@ -1136,7 +1139,7 @@ audit_task:
 
 ### معالجة الأخطاء
 
-عندما يكون `create_directory=False` والمجلد غير موجود، سيرفع CrewAI خطأ `RuntimeError`:
+عندما يكون `create_directory=False` والمجلد غير موجود، سيرفع CrewAI خطأ `RuntimeError`. كما يرفع فشل الكتابة إلى `output_file` خطأ `RuntimeError` برسالة "Failed to save output file":
 
 ```python Code
 try:

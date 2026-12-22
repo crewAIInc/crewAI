@@ -77,7 +77,7 @@ class MeuListenerPersonalizado(BaseEventListener):
 
 Apenas definir sua classe de listener não é suficiente. É necessário criar uma instância dela e garantir que ela seja importada na sua aplicação. Isso garante que:
 
-1. Os event handlers estejam registrados no event bus
+1. Os event handlers estejam registrados no event bus (criar a instância chama `setup_listeners` e depois `crewai_event_bus.validate_dependencies()`)
 2. A instância do listener permaneça em memória (não seja coletada pelo garbage collector)
 3. O listener esteja ativo quando os eventos forem emitidos
 
@@ -187,7 +187,7 @@ O CrewAI fornece uma ampla variedade de eventos para escuta:
 
 ### Eventos de Crew
 
-- **CrewKickoffStartedEvent**: Emitido quando um Crew inicia a execução
+- **CrewKickoffStartedEvent**: Emitido quando um Crew inicia a execução, incluindo um replay. Contém o nome do crew e os inputs. Não é emitido quando um Crew retoma a partir de um checkpoint que já possui um ID de evento de kickoff.
 - **CrewKickoffCompletedEvent**: Emitido quando um Crew conclui a execução
 - **CrewKickoffFailedEvent**: Emitido quando um Crew falha ao concluir a execução
 - **CrewTestStartedEvent**: Emitido ao iniciar o teste de um Crew
@@ -201,7 +201,7 @@ O CrewAI fornece uma ampla variedade de eventos para escuta:
 ### Eventos de Agent
 
 - **AgentExecutionStartedEvent**: Emitido quando um Agent inicia a execução de uma tarefa
-- **AgentExecutionCompletedEvent**: Emitido quando um Agent conclui a execução de uma tarefa
+- **AgentExecutionCompletedEvent**: Emitido quando um Agent conclui a execução de uma tarefa. Quando o agente possui um security fingerprint, `source_fingerprint`, `source_type` (`"agent"`) e `fingerprint_metadata` (se o fingerprint tiver metadados) são definidos a partir dele.
 - **AgentExecutionErrorEvent**: Emitido quando um Agent encontra um erro durante a execução
 - **LiteAgentExecutionStartedEvent**: Emitido quando um LiteAgent inicia a execução. Contém as informações do agente, ferramentas e mensagens.
 - **LiteAgentExecutionCompletedEvent**: Emitido quando um LiteAgent conclui a execução. Contém as informações do agente e a saída.
@@ -238,7 +238,7 @@ O CrewAI fornece uma ampla variedade de eventos para escuta:
 
 ### Eventos de Knowledge
 
-- **KnowledgeRetrievalStartedEvent**: Emitido ao iniciar recuperação de conhecimento
+- **KnowledgeRetrievalStartedEvent**: Emitido ao iniciar recuperação de conhecimento, somente se o agente ou seu crew tiver knowledge configurado
 - **KnowledgeRetrievalCompletedEvent**: Emitido ao concluir recuperação de conhecimento
 - **KnowledgeQueryStartedEvent**: Emitido ao iniciar consulta de conhecimento
 - **KnowledgeQueryCompletedEvent**: Emitido ao concluir consulta de conhecimento
@@ -248,8 +248,7 @@ O CrewAI fornece uma ampla variedade de eventos para escuta:
 ### Eventos de Guardrail do LLM
 
 - **LLMGuardrailStartedEvent**: Emitido ao iniciar validação dos guardrails. Contém detalhes do guardrail aplicado e tentativas.
-- **LLMGuardrailCompletedEvent**: Emitido ao concluir validação dos guardrails. Contém detalhes sobre sucesso/falha na validação, resultados e mensagens de erro, se houver.
-- **LLMGuardrailFailedEvent**: Emitido quando a validação do guardrail falha. Contém a mensagem de erro e o número de tentativas.
+- **LLMGuardrailCompletedEvent**: Emitido ao concluir validação dos guardrails. Contém detalhes sobre sucesso/falha na validação, resultados, mensagens de erro, se houver, e o número de tentativas. Uma validação com falha é reportada aqui com `success=False` e uma mensagem de erro.
 
 ### Eventos de Flow
 
@@ -274,7 +273,7 @@ O CrewAI fornece uma ampla variedade de eventos para escuta:
 ### Eventos de LLM
 
 - **LLMCallStartedEvent**: Emitido ao iniciar uma chamada LLM
-- **LLMCallCompletedEvent**: Emitido ao concluir uma chamada LLM
+- **LLMCallCompletedEvent**: Emitido ao concluir uma chamada LLM. Contém a resposta, tipo de chamada, mensagens, uso, motivo de finalização e ID de resposta. `finish_reason` e `response_id` são definidos como `None` se receberem um valor que não seja string
 - **LLMCallFailedEvent**: Emitido ao falhar uma chamada LLM
 - **LLMStreamChunkEvent**: Emitido para cada chunk recebido durante respostas em streaming do LLM
 - **LLMThinkingChunkEvent**: Emitido quando um chunk de pensamento/raciocínio é recebido de um modelo de pensamento. Contém o texto do chunk e ID de resposta opcional.
@@ -381,7 +380,7 @@ A estrutura do objeto de evento depende do tipo do evento, mas todos herdam de `
 - **timestamp**: O horário em que o evento foi emitido
 - **type**: Identificador do tipo do evento
 
-Campos adicionais variam pelo tipo de evento. Por exemplo, `CrewKickoffCompletedEvent` inclui os campos `crew_name` e `output`.
+Campos adicionais variam pelo tipo de evento. Por exemplo, `CrewKickoffCompletedEvent` inclui os campos `crew_name`, `output` e `total_tokens`.
 
 ## Uso Avançado: Handlers Escopados
 
@@ -399,6 +398,12 @@ with crewai_event_bus.scoped_handlers():
 
 # Fora do contexto, o handler temporário é removido
 ```
+
+## Removendo Handlers e Dependências de Handlers
+
+Para remover um handler, chame `crewai_event_bus.off(event_type, handler)`. Ele remove o handler dos handlers síncronos, dos handlers assíncronos e das dependências para aquele tipo de evento.
+
+O decorador `on()` também aceita um argumento opcional `depends_on`. Ele é armazenado como uma lista `Depends` para o handler registrado.
 
 ## Casos de Uso
 

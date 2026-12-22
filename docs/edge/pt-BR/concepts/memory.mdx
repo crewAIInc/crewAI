@@ -800,7 +800,7 @@ Todas as operações de memória emitem eventos com `source_type="unified_memory
 | Evento | Descrição | Propriedades Principais |
 | :---- | :---------- | :------------- |
 | **MemoryQueryStartedEvent** | Consulta inicia | `query`, `limit` |
-| **MemoryQueryCompletedEvent** | Consulta bem-sucedida | `query`, `results`, `query_time_ms` |
+| **MemoryQueryCompletedEvent** | Consulta bem-sucedida | `query`, `results`, `limit`, `score_threshold`, `query_time_ms` |
 | **MemoryQueryFailedEvent** | Consulta falha | `query`, `error` |
 | **MemorySaveStartedEvent** | Save inicia | `value`, `metadata` |
 | **MemorySaveCompletedEvent** | Save bem-sucedido | `value`, `save_time_ms` |

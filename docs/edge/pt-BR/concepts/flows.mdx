@@ -493,7 +493,7 @@ records = SQLiteFlowPersistence.read_history("flows.db", flow.state.id)
    - Suporta tanto estados estruturados (Pydantic BaseModel) quanto não estruturados (dicionário)
 
 2. **Backend SQLite Padrão**
-   - O SQLiteFlowPersistence é o backend de armazenamento padrão
+   - O SQLiteFlowPersistence é o backend de armazenamento padrão, a menos que uma factory seja registrada com `set_flow_persistence_factory`
    - Os estados são salvos automaticamente em um banco de dados SQLite local
    - O tratamento de erros é robusto, oferecendo mensagens claras caso ocorram falhas nas operações de banco de dados
 
@@ -607,6 +607,7 @@ Os três comandos são somente leitura. Eles nunca criam o banco de dados nem su
 - **ID Automático**: O campo `id` é adicionado automaticamente se não estiver presente
 - **Recuperação de Estado**: Flows que falharem ou forem reiniciados podem recarregar automaticamente seu estado anterior
 - **Implementação Personalizada**: Você pode fornecer sua própria implementação de FlowPersistence para necessidades de armazenamento especializadas
+- **Backend na Instância**: Um backend de persistência definido na instância do Flow é usado para salvar no lugar do backend definido por `@persist`
 
 ### Vantagens Técnicas
 
@@ -672,6 +673,7 @@ Logger: Hello from the second method
 
 Ao executar esse Flow, o método `logger` será acionado pela saída tanto do `start_method` quanto do `second_method`.
 A função `or_` serve para escutar vários métodos e disparar o método ouvinte quando qualquer um emitir um resultado.
+Você também pode passar condições retornadas por `or_` ou `and_` como gatilhos. Um gatilho que não seja um nome de método, um callable nomeado ou uma condição lança `ValueError("Invalid condition")`.
 
 ### Lógica Condicional: `and`
 
@@ -712,6 +714,7 @@ flow.kickoff()
 
 Ao executar esse Flow, o método `logger` só será disparado quando ambos `start_method` e `second_method` emitirem uma saída.
 A função `and_` é usada para escutar vários métodos e acionar o método ouvinte apenas quando todas as condições forem atendidas.
+Os gatilhos podem ser nomes de métodos, callables ou condições `and_`/`or_` aninhadas. Qualquer outro tipo de gatilho lança `ValueError("Invalid condition")`.
 
 ### Router
 
@@ -775,7 +778,9 @@ Os métodos `third_method` e `fourth_method` escutam a saída do `second_method`
 
 Ao executar esse Flow, a saída será diferente dependendo do valor booleano aleatório gerado pelo `start_method`.
 
-Declare os rótulos do router para que as ferramentas vejam seus ramos: anote o tipo de retorno com `Literal[...]`, como o `second_method` faz, ou passe-os explicitamente com `@router(start_method, emit=["success", "failed"])`. `flow.plot()` e `crewai flow plot` leem os rótulos daí; sem eles, o gráfico não consegue desenhar os ramos do router.
+Declare os rótulos do router para que as ferramentas vejam seus ramos: anote o tipo de retorno com `Literal[...]`, como o `second_method` faz, ou passe-os explicitamente com `@router(start_method, emit=["success", "failed"])`. `emit` também aceita uma única string, que vira uma lista com um item. `flow.plot()` e `crewai flow plot` leem os rótulos daí; sem eles, o gráfico não consegue desenhar os ramos do router.
+
+Se um router retornar um membro de `Enum`, seu `.value` é usado como nome do evento. Se um router retornar `None`, nenhum evento de roteamento é adicionado.
 
 ### Human in the Loop (feedback humano)
 
@@ -1009,6 +1014,8 @@ crew, default_inputs = load_crew(
 )
 result = crew.kickoff(inputs={**default_inputs, "topic": "AI Agents"})
 ```
+
+`load_crew` procura os arquivos de agentes em uma pasta `agents` ao lado do arquivo da crew. Para usar outra pasta, passe `agents_dir`. `default_inputs` é o valor de `inputs` do `crew.jsonc`, ou um dict vazio se o arquivo não tiver a chave `inputs`.
 
 ### Conectando Crews no `main.py`
 
