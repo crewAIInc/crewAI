@@ -3724,3 +3724,42 @@ async def test_idle_conversation_ticks_redraw_nothing(monkeypatch) -> None:
             app._tick()
 
     assert redrawn == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_chat_turn_shows_its_error_until_the_next_turn(monkeypatch) -> None:
+    from crewai.flow import ConversationState, Flow, listen
+
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+
+    class FlakyFlow(Flow[ConversationState]):
+        conversational = True
+
+        @listen("converse")
+        def converse_turn(self) -> str:
+            if self.state.current_user_message == "first":
+                raise RuntimeError("provider timed out")
+            return "second reply"
+
+    app = CrewRunApp(crew_name="Demo", conversational=True)
+    app._flow = FlakyFlow()
+
+    async def send(message: str, done) -> None:
+        app.query_one("#conversation-input").value = message
+        await pilot.press("enter")
+        for _ in range(100):
+            await pilot.pause(0.05)
+            if done():
+                break
+        app._tick()
+        await pilot.pause()
+
+    async with app.run_test(size=(100, 40)) as pilot:
+        await send("first", lambda: app._status == "failed")
+        assert "provider timed out" in _shown(app, "#scroll-area Static")
+
+        await send(
+            "second", lambda: app._conversation_messages[-1:] == [("assistant", "second reply")]
+        )
+        assert "provider timed out" not in _shown(app, "#scroll-area Static")
+        assert "second reply" in _shown(app, "#scroll-area Static")
