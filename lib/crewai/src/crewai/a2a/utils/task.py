@@ -580,7 +580,9 @@ def list_tasks(
         task = task.model_copy(deep=True)
         if history_length is not None and task.history:
             # history_length=0 means no history; [-0:] would keep it all.
-            task.history = task.history[-history_length:] if history_length else []
+            # A negative value clamps to 0: history[-(-1):] would silently
+            # drop the oldest message instead of the newest.
+            task.history = task.history[-history_length:] if history_length > 0 else []
         if not include_artifacts:
             task.artifacts = None
         result.append(task)

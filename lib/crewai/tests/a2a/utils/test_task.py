@@ -493,6 +493,16 @@ class TestListTasks:
         assert total == 1
         assert page[0].history == []
 
+    def test_negative_history_length_returns_no_history(self) -> None:
+        from crewai.a2a.utils.task import list_tasks
+
+        page, _, total = list_tasks(
+            [self._task("t1", ["a", "b", "c"])], history_length=-1
+        )
+
+        assert total == 1
+        assert page[0].history == []
+
     def test_history_length_limits_to_most_recent(self) -> None:
         from crewai.a2a.utils.task import list_tasks
 
