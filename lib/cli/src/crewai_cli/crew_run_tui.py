@@ -40,7 +40,7 @@ from textual.widgets import Button, Footer, Header, Input, Static
 
 
 _SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
-# A chat turn this long without finishing gets a hint that it is still waiting.
+# A chat turn this long without finishing gets a hint that it is still running.
 _SLOW_TURN_SECONDS = 30
 
 # CrewAI brand palette
@@ -2111,10 +2111,11 @@ FooterKey .footer-key--key {
                 t.append("Flow is responding", style=f"bold {_C_PRIMARY}")
                 t.append(f"  {self._conversation_turn_elapsed()}", style=_C_DIM)
                 if time.time() - self._conversation_turn_started >= _SLOW_TURN_SECONDS:
-                    # The turn cannot be stopped from here; say it is still
-                    # waiting and how to leave, rather than look frozen.
+                    # The turn cannot be stopped from here; say how to leave
+                    # rather than look frozen. It may be waiting on the model
+                    # or running a tool.
                     t.append(
-                        "\nStill waiting on the model. Press q to quit.",
+                        "\nStill working. Press q to quit.",
                         style=_C_DIM,
                     )
             else:
