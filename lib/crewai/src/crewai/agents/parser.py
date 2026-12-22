@@ -98,8 +98,15 @@ def parse(text: str) -> AgentAction | AgentFinish:
     answer_match = _FINAL_ANSWER_REGEX.search(text)
     action_match = ACTION_INPUT_REGEX.search(text)
 
-    if answer_match:
-        final_answer = text[answer_match.end() :].strip()
+    if answer_match or (not action_match and FINAL_ANSWER_ACTION in text):
+        if answer_match:
+            final_answer = text[answer_match.end() :].strip()
+        else:
+            # No action matched, so a marker that is not at the start of a
+            # line (e.g. "Thought: I know it. Final Answer: 42") still
+            # finishes the run, as it did before. When an action does
+            # match, a marker inside its tool input stays content.
+            final_answer = text.split(FINAL_ANSWER_ACTION)[-1].strip()
         if final_answer.endswith("```"):
             count = final_answer.count("```")
             if count % 2 != 0:

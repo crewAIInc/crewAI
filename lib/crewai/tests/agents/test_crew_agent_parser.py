@@ -388,4 +388,12 @@ def test_final_answer_at_start_of_text_still_parses():
     assert result.output == "done"
 
 
+def test_inline_final_answer_without_action_still_finishes():
+    # A marker that is not at the start of a line still finishes the run
+    # when there is no action for it to be content of.
+    result = parser.parse("Thought: I know it. Final Answer: 42")
+    assert isinstance(result, AgentFinish)
+    assert result.output == "42"
+
+
 # TODO: ADD TEST TO MAKE SURE ** REMOVAL DOESN'T MESS UP ANYTHING
