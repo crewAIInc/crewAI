@@ -328,6 +328,7 @@ def _sanitize_collection_name(
     if not name:
         return DEFAULT_COLLECTION
 
+    original = name
     if _is_ipv4_pattern(name):
         name = f"ip_{name}"
 
@@ -345,5 +346,16 @@ def _sanitize_collection_name(
         sanitized = sanitized[:max_collection_length]
         if not sanitized[-1].isalnum():
             sanitized = sanitized[:-1] + "z"
+
+    if sanitized != original:
+        # Sanitizing was lossy: distinct names can collapse onto the same
+        # collection ("crew.research" vs "crew_research", names differing
+        # only past the truncation point, "A" vs "Axx"), silently mixing
+        # their data and letting reset/delete hit the other collection.
+        # Disambiguate with a short hash of the original name. Names that
+        # are already valid are returned unchanged.
+        suffix = "_" + hashlib.sha256(original.encode()).hexdigest()[:8]
+        if len(suffix) < max_collection_length:
+            sanitized = sanitized[: max_collection_length - len(suffix)] + suffix
 
     return sanitized

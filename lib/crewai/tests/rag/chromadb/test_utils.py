@@ -65,6 +65,34 @@ class TestChromaDBUtils:
         assert sanitized[-1].isalnum()
         assert all(c.isalnum() or c in ["_", "-"] for c in sanitized)
 
+    def test_sanitize_collection_name_no_collisions(self) -> None:
+        """Distinct names must not sanitize onto the same collection.
+
+        Lossy sanitizing previously collapsed e.g. "crew.research" and
+        "crew_research" (and names differing only past the truncation
+        point, or "A" vs "Axx") onto one collection, mixing their data.
+        """
+        pairs = [
+            ("crew.research", "crew_research"),
+            ("a" * 70 + "X", "a" * 70 + "Y"),
+            ("A", "Axx"),
+            ("agent@x", "agent_x"),
+        ]
+        for first, second in pairs:
+            assert _sanitize_collection_name(first) != _sanitize_collection_name(
+                second
+            )
+            for name in (first, second):
+                sanitized = _sanitize_collection_name(name)
+                assert len(sanitized) <= MAX_COLLECTION_LENGTH
+                assert sanitized[0].isalnum()
+                assert sanitized[-1].isalnum()
+
+    def test_sanitize_collection_name_valid_name_unchanged(self) -> None:
+        """Already-valid names keep their exact collection name."""
+        assert _sanitize_collection_name("valid_name-1") == "valid_name-1"
+        assert _sanitize_collection_name("crew_research") == "crew_research"
+
     def test_is_ipv4_pattern(self) -> None:
         """Test IPv4 pattern detection."""
         assert _is_ipv4_pattern("192.168.1.1") is True
