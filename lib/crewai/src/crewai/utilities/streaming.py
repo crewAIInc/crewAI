@@ -273,18 +273,27 @@ def create_frame_generator(
     thread = threading.Thread(target=ctx.run, args=(run_with_sink,), daemon=True)
     thread.start()
 
+    finished = False
     try:
         while True:
             item = state.sync_queue.get()
             if item is None:
+                finished = True
                 break
             if isinstance(item, Exception):
+                finished = True
                 raise item
             yield item
     finally:
-        thread.join()
-        if output_holder:
-            _finalize_frame_streaming(state, output_holder[0])
+        if finished:
+            thread.join()
+            if output_holder:
+                _finalize_frame_streaming(state, output_holder[0])
+        # Early close (consumer broke out / called close()): the worker
+        # thread cannot be force-killed, so detach it instead of joining.
+        # Joining here made close() block until the whole run finished,
+        # defeating cancellation; the thread is a daemon and its frames
+        # go to a queue nobody reads anymore.
 
 
 async def create_async_frame_generator(
@@ -503,19 +512,31 @@ def create_chunk_generator(
     thread = threading.Thread(target=ctx.run, args=(run_func,), daemon=True)
     thread.start()
 
+    finished = False
     try:
         while True:
             item = state.sync_queue.get()
             if item is None:
+                finished = True
                 break
             if isinstance(item, Exception):
+                finished = True
                 raise item
             yield item
     finally:
-        thread.join()
-        if output_holder:
-            _finalize_streaming(state, output_holder[0])
+        if finished:
+            thread.join()
+            if output_holder:
+                _finalize_streaming(state, output_holder[0])
+            else:
+                _unregister_handler(state.handler)
         else:
+            # Early close (consumer broke out / called close()): detach
+            # the worker instead of joining it. Joining made close()
+            # block until the whole run finished, defeating
+            # cancellation; a sync thread cannot be force-killed, but
+            # unregistering the handler stops further chunks from being
+            # queued and the daemon thread exits with the process.
             _unregister_handler(state.handler)
 
 
