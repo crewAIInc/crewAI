@@ -350,13 +350,13 @@ ROUTER_LLM = LLM(model="gpt-4o-mini")
 router_config = RouterConfig(
     prompt="Optional domain framing (policy, voice, persona).",
     response_format=MyRoute,        # optional; auto-generated otherwise
-    llm=ROUTER_LLM,                  # falls back to ConversationConfig.llm
+    llm=ROUTER_LLM,                  # falls back to ConversationConfig.intent_llm, then ConversationConfig.llm
     routes=["INTERNET_SEARCH", "CREWAI_DOCS"],   # optional; inferred from listeners
     route_descriptions={
         "INTERNET_SEARCH": "Override the docstring for this one route.",
     },
-    default_intent="converse",       # used when LLM call fails or no LLM available
-    fallback_intent="converse",      # used when LLM returns an invalid route
+    default_intent="converse",       # used when no LLM available
+    fallback_intent="converse",      # used when LLM call fails or returns an invalid route (default_intent if falsy)
     intent_field="intent",
 )
 ```

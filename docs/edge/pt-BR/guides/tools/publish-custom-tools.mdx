@@ -45,7 +45,7 @@ class GeolocateTool(BaseTool):
 
 ### Opção 2: Usar o Decorador `@tool`
 
-Para ferramentas mais simples, o decorador `@tool` transforma uma função em uma ferramenta CrewAI. A função **deve** ter uma docstring (usada como descrição da ferramenta) e anotações de tipo.
+Para ferramentas mais simples, o decorador `@tool` transforma uma função em uma ferramenta CrewAI. A função **deve** ter uma docstring (usada como descrição da ferramenta); um `ValueError` é lançado se ela estiver ausente. As anotações de tipo são recomendadas, mas não obrigatórias: parâmetros sem anotação são tipados como `Any`. O decorador também aceita os argumentos nomeados opcionais `result_as_answer` e `max_usage_count`, e pode ser usado apenas com opções nomeadas (por exemplo `@tool(result_as_answer=True)`), caso em que a ferramenta recebe o nome da função.
 
 ```python
 from crewai.tools import tool

@@ -141,7 +141,7 @@ The Python scaffold exports `agent = Agent(...)` from `src/python_support/agent.
 
 Both `.yml` and `.yaml` are supported. When renaming or moving a configuration, update `definition` and the wheel's `only-include` list together. Definition paths must stay inside the project root.
 
-Without an explicit `definition`, discovery accepts a single root `agent.py`, `agent.json`, `agent.yml`, or `agent.yaml`, or the conventional `src/<package>/agent.py`. Multiple discovered files produce an error; set `definition` to choose one.
+Without an explicit `definition`, discovery accepts a single root `agent.py`, `agent.json`, `agent.yml`, or `agent.yaml`, or the conventional `src/<package>/agent.py` when the package name matches the `project_name` argument to `load_agent_project` or the pyproject `[project].name`. Multiple discovered files produce an error; set `definition` to choose one.
 
 ## Add tools from the CLI
 

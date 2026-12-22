@@ -30,7 +30,7 @@ In this example, the prepare_data function modifies the inputs by adding a new k
 
 ## After Kickoff Hook
 
-The after kickoff hook is executed after the crew has completed its tasks. It receives the result object, which contains the outputs of the crew's execution. This hook is ideal for post-processing results, such as logging, data transformation, or further analysis.
+The after kickoff hook is executed after the crew has completed its tasks. It receives the result object, which contains the outputs of the crew's execution. Each callback's return value replaces the result passed to the next callback, so return the result unless you mean to replace it. This hook is ideal for post-processing results, such as logging, data transformation, or further analysis.
 
 Here's how you can define an after kickoff function in your `crew.py`:
 

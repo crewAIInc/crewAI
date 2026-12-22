@@ -19,8 +19,8 @@ These fingerprints can be used for:
 
 A fingerprint is an instance of the `Fingerprint` class from the `crewai.security` module. Each fingerprint contains:
 
-- A UUID string: A unique identifier for the component that is automatically generated and cannot be manually set
-- A creation timestamp: When the fingerprint was generated, automatically set and cannot be manually modified
+- A UUID string: A unique identifier for the component that is automatically generated. It is a read-only property, but it can be derived from a seed with `Fingerprint.generate(seed=...)` or set from `uuid_str` in the input to `Fingerprint.from_dict`
+- A creation timestamp: When the fingerprint was generated, automatically set. It is a read-only property, but `Fingerprint.from_dict` can set it from an ISO string in `created_at`
 - Metadata: A dictionary of additional information that can be customized
 
 Fingerprints are automatically generated and assigned when a component is created. Each component exposes its fingerprint through a read-only property.

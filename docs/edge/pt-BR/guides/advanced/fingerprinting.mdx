@@ -19,8 +19,8 @@ Essas impressões digitais podem ser usadas para:
 
 Uma impressão digital é uma instância da classe `Fingerprint` do módulo `crewai.security`. Cada impressão digital contém:
 
-- Uma string UUID: Um identificador único para o componente, gerado automaticamente e que não pode ser definido manualmente
-- Um timestamp de criação: Quando a impressão digital foi gerada, definido automaticamente e que não pode ser modificado manualmente
+- Uma string UUID: Um identificador único para o componente, gerado automaticamente. É uma propriedade de somente leitura, mas pode ser derivado de uma seed com `Fingerprint.generate(seed=...)` ou definido a partir de `uuid_str` na entrada de `Fingerprint.from_dict`
+- Um timestamp de criação: Quando a impressão digital foi gerada, definido automaticamente. É uma propriedade de somente leitura, mas `Fingerprint.from_dict` pode defini-lo a partir de uma string ISO em `created_at`
 - Metadados: Um dicionário de informações adicionais que pode ser customizado
 
 As impressões digitais são geradas e atribuídas automaticamente quando um componente é criado. Cada componente expõe sua impressão digital por meio de uma propriedade de somente leitura.

@@ -56,10 +56,10 @@ def after_hook(context: LLMCallHookContext) -> str | None:
 class LLMCallHookContext:
     executor: AgentExecutor  # 전체 실행자 참조
     messages: list               # 변경 가능한 메시지 목록
-    agent: Agent                 # 현재 에이전트
-    task: Task                   # 현재 작업
-    crew: Crew                   # 크루 인스턴스
-    llm: BaseLLM                 # LLM 인스턴스
+    agent: Agent | None          # 현재 에이전트 (직접 LLM 호출에서는 from_agent에서 가져오며, None일 수 있음)
+    task: Task | None            # 현재 작업 (직접 호출 또는 LiteAgent에서는 None)
+    crew: Crew | None            # 크루 인스턴스 (직접 호출 또는 LiteAgent에서는 None)
+    llm: BaseLLM | None | str | Any  # LLM 인스턴스
     iterations: int              # 현재 반복 횟수
     response: str | None         # LLM 응답 (후 훅용)
 ```

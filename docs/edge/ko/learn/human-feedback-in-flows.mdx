@@ -69,10 +69,10 @@ flow.kickoff()
 |----------|------|------|------|
 | `message` | `str` | 예 | 메서드 출력과 함께 인간에게 표시되는 메시지 |
 | `emit` | `Sequence[str]` | 아니오 | 가능한 outcome 목록. 피드백이 이 중 하나로 매핑되어 `@listen` 데코레이터를 트리거합니다 |
-| `llm` | `str \| BaseLLM` | `emit` 지정 시 | 피드백을 해석하고 outcome에 매핑하는 데 사용되는 LLM |
-| `default_outcome` | `str` | 아니오 | 피드백이 제공되지 않을 때 사용할 outcome. `emit`에 있어야 합니다 |
+| `llm` | `str \| BaseLLM` | 아니오 | 피드백을 해석하고 outcome에 매핑하는 데 사용되는 LLM. 생략하면 `create_llm(None)`을 통해 결정되므로, 데코레이터가 아닌 환경에서 가져올 수 있습니다 |
+| `default_outcome` | `str` | 아니오 | 피드백이 제공되지 않을 때 사용할 outcome. `emit`에 있어야 합니다. `emit`이 필요하며, `emit` 없이 전달하면 `ValueError`가 발생합니다. 피드백이 비어 있고 이 값이 설정되지 않은 경우 첫 번째 `emit` 값이 사용됩니다 |
 | `metadata` | `dict` | 아니오 | 엔터프라이즈 통합을 위한 추가 데이터 |
-| `provider` | `HumanFeedbackProvider` | 아니오 | 비동기/논블로킹 피드백을 위한 커스텀 프로바이더. [비동기 인간 피드백](#비동기-인간-피드백-논블로킹) 참조 |
+| `provider` | `HumanFeedbackProvider` | 아니오 | 비동기/논블로킹 피드백을 위한 커스텀 프로바이더. 전달하지 않으면 `flow_config.hitl_provider`가 설정되어 있을 때 이를 사용합니다. [비동기 인간 피드백](#비동기-인간-피드백-논블로킹) 참조 |
 | `learn` | `bool` | 아니오 | HITL 학습 활성화: 피드백에서 교훈을 추출하고 향후 출력을 사전 검토합니다. 기본값 `False`. [피드백에서 학습하기](#피드백에서-학습하기) 참조 |
 | `learn_source` | `str` | 아니오 | 교훈을 저장하고 불러올 메모리 `source`. 기본값 `"hitl"` |
 | `learn_strict` | `bool` | 아니오 | 사전 검토나 교훈 추출이 실패하면 대체 동작 대신 예외를 발생시킵니다. 기본값 `False` |
@@ -538,8 +538,8 @@ class PendingFeedbackContext:
     emit: list[str] | None # 라우팅을 위한 가능한 outcome
     default_outcome: str | None
     metadata: dict         # 커스텀 메타데이터
-    llm: str | None        # outcome 매핑을 위한 LLM
-    requested_at: datetime
+    llm: dict[str, Any] | str | None  # outcome 매핑을 위한 LLM
+    requested_at: datetime # 기본값은 현재 시간
     answer_in_chat: bool   # 채팅 클라이언트가 이 검토에 답할 수 있는지 여부
 ```
 
