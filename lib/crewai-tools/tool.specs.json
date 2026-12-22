@@ -31690,6 +31690,7 @@
               "provider": {
                 "enum": [
                   "chromadb",
+                  "lancedb",
                   "qdrant"
                 ],
                 "title": "Provider",
