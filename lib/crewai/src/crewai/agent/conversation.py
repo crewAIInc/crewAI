@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 import json
+import logging
 from threading import Lock
 from typing import Any, ClassVar, Literal, NoReturn, cast
 from uuid import uuid4
@@ -44,6 +46,7 @@ from crewai.flow.conversational import (
 from crewai.flow.persistence import persist
 from crewai.flow.types import FlowMethodName
 from crewai.lite_agent_output import LiteAgentOutput
+from crewai.llms.base_llm import BaseLLM, call_stream_override
 from crewai.tools.agent_state import (
     _DATA_TAG,
     _ApprovalRun,
@@ -63,12 +66,17 @@ from crewai.tools.saved_results import (
     ReadSavedResult,
     outline_older_results,
 )
-from crewai.utilities.message_utils import (
-    format_message_for_llm,
-    message_content_text,
-)
+from crewai.utilities.message_utils import message_content_text
 from crewai.utilities.string_utils import sanitize_tool_name
 from crewai.utilities.types import LLMMessage
+
+
+logger = logging.getLogger(__name__)
+
+# Once a conversation outgrows the model's context window, the last message a
+# summary covers keeps it here, and later turns send it in place of everything up
+# to that message, so the conversation is not summarized again on every turn.
+_HISTORY_SUMMARY = "history_summary"
 
 
 def _ran_before_the_pause(messages: list[LLMMessage]) -> list[LLMMessage]:
@@ -97,12 +105,6 @@ class AgentConversationState(ConversationState):
     # approval. The turn's reply keeps them with its own, so later turns see what was
     # read before the pause.
     paused_tool_messages: list[dict[str, Any]] = Field(default_factory=list)
-    # The summary that replaced the oldest messages once the conversation outgrew
-    # the model's context window, and how many of ``messages`` it covers. Later
-    # turns send it in their place, so the conversation is summarized once, not
-    # again on every turn.
-    history_summary: str | None = None
-    summarized_messages: int = 0
 
     @field_validator("messages", mode="before")
     @classmethod
@@ -240,13 +242,25 @@ def _llm_history(
 
     Only the latest reply that called tools keeps its results whole. Older
     results that list items become outlines, saved whole in ``saved``; with
-    no ``saved``, every result is sent whole.
+    no ``saved``, every result is sent whole. Messages covered by a summary
+    are left out, and the summary comes first.
     """
+    history: list[LLMMessage] = []
+    covered = max(
+        (
+            i
+            for i, message in enumerate(messages)
+            if _HISTORY_SUMMARY in message.metadata
+        ),
+        default=None,
+    )
+    if covered is not None:
+        history.extend(m.copy() for m in messages[covered].metadata[_HISTORY_SUMMARY])
+        messages = messages[covered + 1 :]
     latest = max(
         (i for i, message in enumerate(messages) if _TOOL_MESSAGES in message.metadata),
         default=None,
     )
-    history: list[LLMMessage] = []
     for i, message in enumerate(messages):
         tool_messages = message.metadata.get(_TOOL_MESSAGES, [])
         history.extend(
@@ -264,28 +278,29 @@ def _llm_history(
     return history
 
 
-def _new_history_summary(
-    messages: Sequence[LLMMessage], current: str | None
-) -> str | None:
-    """The summary a run's compaction put in place of its history, if it made one.
+async def _summarize_earlier_turns(
+    messages: list[ConversationMessage], llm: BaseLLM
+) -> None:
+    """Replace the turns before the newest request with a summary, for later turns.
 
-    Compaction replaces every message but the system prompt with one summary
-    message, so after it the first other message is that summary, and the
-    user's request it replaced no longer follows it. The summary a turn was sent
-    is still followed by that request.
+    Made from the stored messages, not from the run that outgrew the window: that
+    run also held results of ``keep_across_turns=False`` tools and the turn's
+    application data, which no later turn may see. Kept on the last message it
+    covers, so it goes away with that message if the application edits the history.
     """
-    from crewai.utilities.i18n import I18N_DEFAULT
-
-    rest = [m for m in messages if m.get("role") != "system"]
-    if not rest:
-        return None
-    text = message_content_text(rest[0])
-    prefix = I18N_DEFAULT.slice("summary").split("{merged_summary}")[0]
-    if not text.startswith(prefix):
-        return None
-    if text != current or not any(m.get("role") == "user" for m in rest[1:]):
-        return text
-    return None
+    earlier = messages[:-1]
+    if not earlier:
+        return
+    summary = _llm_history(earlier, None)
+    try:
+        # Not the user's answer, so it must not reach the stream of the turn.
+        with call_stream_override(llm, False):
+            await asyncio.to_thread(llm.summarize_messages, summary, [], False)
+    except Exception as exc:
+        # The turn is already answered. The next one sends these turns whole.
+        logger.warning("Could not summarize the conversation's earlier turns: %s", exc)
+        return
+    earlier[-1].metadata[_HISTORY_SUMMARY] = summary
 
 
 class _AgentTurnState:
@@ -550,16 +565,7 @@ def agent_flow(
             )
             saved: dict[str, str] | None = None if taken else {}
             sent = len(self.state.messages)
-            history = _llm_history(
-                self.state.messages[self.state.summarized_messages :],
-                saved,
-                agent.llm,
-            )
-            if self.state.history_summary is not None:
-                history = [
-                    format_message_for_llm(self.state.history_summary),
-                    *history,
-                ]
+            history = _llm_history(self.state.messages, saved, agent.llm)
             messages = history
             if not messages:
                 raise ValueError("messages must be a non-empty string or message list")
@@ -659,15 +665,6 @@ def agent_flow(
                 self.state.answered_tool_calls = cast("list[dict[str, Any]]", run.told)
             self._requested_call = requested[0] if requested else None
             self._result = result
-            # A run paused for approval resumes from the user's message, which
-            # its summary would cover; only a finished turn keeps one.
-            if not requested and (
-                summary := _new_history_summary(
-                    result.messages, self.state.history_summary
-                )
-            ):
-                self.state.history_summary = summary
-                self.state.summarized_messages = sent
             if requested:
                 # The run ended on a call with no output, which OpenAI rejects
                 # a chained (auto_chain) request on.
@@ -689,6 +686,10 @@ def agent_flow(
                     metadata={_TOOL_MESSAGES: tool_messages} if tool_messages else None,
                 )
                 _forget_old_tool_messages(self.state.messages)
+                if result._context_compacted and isinstance(agent.llm, BaseLLM):
+                    await _summarize_earlier_turns(
+                        self.state.messages[:sent], agent.llm
+                    )
             return result
 
         if approvals:

@@ -729,6 +729,8 @@ class LookupCustomer(BaseTool):
     keep_across_turns: bool = False
 ```
 
+모델의 컨텍스트 윈도우를 넘어선 대화는 한 번만 요약되며, 이후 턴은 새 메시지가 윈도우를 다시 채울 때까지 그 요약을 재사용합니다. 요약은 저장된 대화로 만들어지므로 `keep_across_turns=False`로 보류된 결과나 턴에 첨부된 애플리케이션 데이터는 절대 포함되지 않습니다. 사용자에게 보이는 기록에는 모든 메시지가 유지됩니다.
+
 일반 Agent의 기본값은 `conversational=False`입니다. 대화가 활성화되어도 직접 호출하는 `kickoff()`와 `kickoff_async()`는 독립적인 실행으로 유지됩니다. 세션 기록을 유지하려면 `handle_turn()`을 사용하세요. 기존 Crew/Task 실행은 현재 동작을 유지합니다.
 
 ## 이전 릴리스에서 에이전트 업그레이드
