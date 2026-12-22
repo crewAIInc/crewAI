@@ -27,8 +27,8 @@ from crewai_tools import MongoDBVectorSearchTool
 
 # To enable the tool to search any website the agent comes across or learns about during its operation
 tool = MongoDBVectorSearchTool(
-    database_name="example_database',
-    collection_name='example_collections',
+    database_name="example_database",
+    collection_name="example_collections",
     connection_string="<your_mongodb_connection_string>",
 )
 ```
@@ -41,12 +41,11 @@ from crewai_tools import MongoDBVectorSearchConfig, MongoDBVectorSearchTool
 # Setup custom embedding model and customize the parameters.
 query_config = MongoDBVectorSearchConfig(limit=10, oversampling_factor=2)
 tool = MongoDBVectorSearchTool(
-    database_name="example_database',
-    collection_name='example_collections',
+    database_name="example_database",
+    collection_name="example_collections",
     connection_string="<your_mongodb_connection_string>",
     query_config=query_config,
-    index_name="my_vector_index",
-    generative_model="gpt-4o-mini"
+    vector_index_name="my_vector_index",
 )
 
 # Adding the tool to an agent
@@ -63,16 +62,17 @@ rag_agent = Agent(
 Preloading the MongoDB database with documents:
 
 ```python
+import os
+
 from crewai_tools import MongoDBVectorSearchTool
 
-# Generate the documents and add them to the MongoDB database
-test_docs = client.collections.get("example_collections")
-
-# Create the tool.
+# Create the tool. dimensions must match the index created below
+# (3072 for the default text-embedding-3-large).
 tool = MongoDBVectorSearchTool(
-    database_name="example_database',
-    collection_name='example_collections',
+    database_name="example_database",
+    collection_name="example_collections",
     connection_string="<your_mongodb_connection_string>",
+    dimensions=3072,
 )
 
 # Add the text from a set of CrewAI knowledge documents.
@@ -80,7 +80,7 @@ texts = []
 for d in os.listdir("knowledge"):
     with open(os.path.join("knowledge", d), "r") as f:
         texts.append(f.read())
-tool.add_texts(text)
+tool.add_texts(texts)
 
 # Create the vector search index (if it wasn't already created in Atlas).
 tool.create_vector_search_index(dimensions=3072)
