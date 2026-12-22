@@ -808,6 +808,12 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
             self.backstory = interpolate_only(
                 input_string=self._original_backstory, inputs=inputs
             )
+        else:
+            # No inputs this run: restore templates rather than keeping the
+            # previous run's interpolated values.
+            self.role = self._original_role
+            self.goal = self._original_goal
+            self.backstory = self._original_backstory
 
     def set_cache_handler(self, cache_handler: CacheHandler) -> None:
         """Set the cache handler for the agent.

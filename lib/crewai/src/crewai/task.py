@@ -1172,8 +1172,21 @@ Follow these guidelines:
             self._original_artifact_path = self.artifact.file_path
 
         if not inputs:
-            # The description stays as the last inputs filled it in, and so
-            # does the text of it a caller wrote.
+            # No inputs this run: restore the caller's templates instead of
+            # leaving the previous run's interpolated values in place.
+            self.description = self._original_description
+            self.expected_output = self._original_expected_output
+            if self._original_output_file is not None:
+                self.output_file = self._original_output_file
+            if (
+                isinstance(self.artifact, Artifact)
+                and self._original_artifact_path is not None
+            ):
+                self.artifact = self.artifact.model_copy(
+                    update={"file_path": self._original_artifact_path}
+                )
+            if self._input_description != "":
+                self._input_description = self.description
             self._record_input_description()
             return
 
