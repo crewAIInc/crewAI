@@ -1687,3 +1687,31 @@ def test_preprocess_structured_data_preserves_signed_and_decimal_items(
     )
 
     assert result["numbers"] == expected
+
+
+def test_bedrock_system_messages_flatten_list_content():
+    llm = LLM(model="bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0")
+
+    _, system_message = llm._format_messages_for_converse(
+        [
+            {"role": "system", "content": "A"},
+            {"role": "system", "content": [{"type": "text", "text": "B"}]},
+            {"role": "user", "content": "Hello"},
+        ]
+    )
+
+    assert system_message == "A\n\nB"
+
+
+def test_bedrock_single_list_system_message_is_flattened_to_text():
+    llm = LLM(model="bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0")
+
+    _, system_message = llm._format_messages_for_converse(
+        [
+            {"role": "system", "content": [{"type": "text", "text": "B"}]},
+            {"role": "user", "content": "Hello"},
+        ]
+    )
+
+    assert system_message == "B"
+    assert [{"text": system_message}] == [{"text": "B"}]
