@@ -167,6 +167,8 @@ def test_the_first_failing_server_in_config_order_is_the_one_raised(resolver):
             resolver.resolve([MCPServerHTTP(url=url) for url in urls])
 
     assert raised.value.status_code == 404
+    # Listed together, the servers after the failing one are still contacted.
+    assert servers[2].requests
 
 
 def test_a_failing_amp_server_is_reported_and_the_rest_still_resolve(resolver):
