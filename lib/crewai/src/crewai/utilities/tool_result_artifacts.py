@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from io import StringIO
 from pathlib import Path
 from secrets import token_urlsafe
 from tempfile import TemporaryDirectory
@@ -99,13 +100,16 @@ class ToolResultArtifactStore:
         artifact_directory = self._directory / artifact_id
         artifact_directory.mkdir(mode=0o700)
         path = artifact_directory / "result.md"
-        preview_lines = content.splitlines(keepends=True)
-        preview = "".join(preview_lines[:TOOL_RESULT_PREVIEW_LINE_COUNT])
-        preview_truncated = len(preview_lines) > TOOL_RESULT_PREVIEW_LINE_COUNT
+        # The reader iterates the file, which ends lines only at \n, \r and \r\n.
+        # str.splitlines() also breaks at \u2028, \x0c and others, so split the
+        # same way the reader does. newline="" keeps the original line endings.
+        lines = StringIO(content, newline="").readlines()
+        preview = "".join(lines[:TOOL_RESULT_PREVIEW_LINE_COUNT])
+        preview_truncated = len(lines) > TOOL_RESULT_PREVIEW_LINE_COUNT
         if len(preview) > TOOL_RESULT_PREVIEW_MAX_CHARS:
             preview = preview[:TOOL_RESULT_PREVIEW_MAX_CHARS]
             preview_truncated = True
-        wrapped_lines = _wrap_long_lines(preview_lines)
+        wrapped_lines = _wrap_long_lines(lines)
         path.write_text("".join(wrapped_lines), encoding="utf-8", newline="")
         self._artifact_ids.add(artifact_id)
         line_count = len(wrapped_lines)
