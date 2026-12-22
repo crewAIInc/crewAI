@@ -133,6 +133,7 @@ from crewai.utilities.agent_utils import (
     track_delegation_if_needed,
 )
 from crewai.utilities.constants import TRAINING_DATA_FILE
+from crewai.utilities.file_handler import log_tool_call
 from crewai.utilities.file_store import aget_all_files, get_all_files
 from crewai.utilities.i18n import I18N_DEFAULT
 from crewai.utilities.message_utils import (
@@ -2775,6 +2776,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             tool_result=result,
             raw_tool_result=raw_tool_result,
         )
+        log_tool_call(after_hook_context, failure=tool_failure, blocked=hook_blocked)
         modified_result = run_after_tool_call_hooks(after_hook_context)
         if modified_result is not None:
             result = modified_result
