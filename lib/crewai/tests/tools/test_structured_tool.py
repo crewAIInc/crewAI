@@ -545,3 +545,74 @@ def test_structured_tool_invoke_exception_handling():
         tool.invoke({"should_fail": True})
 
     assert call_count == 1
+
+
+def test_from_function_preserves_pydantic_model_arguments():
+    """Annotated Pydantic model parameters should be passed as model instances, not dicts."""
+
+    class Payload(BaseModel):
+        city: str
+        days: int
+
+    def book(payload: Payload) -> str:
+        """Book a trip."""
+        assert isinstance(payload, Payload)
+        return f"{payload.city} for {payload.days} days"
+
+    tool = CrewStructuredTool.from_function(book)
+
+    assert tool.invoke({"payload": {"city": "Hangzhou", "days": 2}}) == (
+        "Hangzhou for 2 days"
+    )
+    assert tool.invoke('{"payload": {"city": "Beijing", "days": 3}}') == (
+        "Beijing for 3 days"
+    )
+    assert tool.invoke({"payload": Payload(city="Shanghai", days=1)}) == (
+        "Shanghai for 1 days"
+    )
+
+
+def test_from_function_preserves_nested_pydantic_models_in_collections():
+    """Nested Pydantic models inside lists and optional fields should stay model instances."""
+
+    class Item(BaseModel):
+        name: str
+        qty: int
+
+    def summarize(items: list[Item], fallback: Item | None = None) -> str:
+        """Summarize items."""
+        assert all(isinstance(item, Item) for item in items)
+        assert fallback is None or isinstance(fallback, Item)
+        names = [f"{item.name}:{item.qty}" for item in items]
+        if fallback is not None:
+            names.append(f"fallback={fallback.name}:{fallback.qty}")
+        return ", ".join(names)
+
+    tool = CrewStructuredTool.from_function(summarize)
+
+    result = tool.invoke(
+        {
+            "items": [{"name": "tea", "qty": 2}, {"name": "coffee", "qty": 1}],
+            "fallback": {"name": "water", "qty": 3},
+        }
+    )
+    assert result == "tea:2, coffee:1, fallback=water:3"
+
+
+@pytest.mark.asyncio
+async def test_from_function_ainvoke_preserves_pydantic_model_arguments():
+    """Async invocation should also pass validated Pydantic model instances."""
+
+    class Payload(BaseModel):
+        city: str
+        days: int
+
+    async def book_async(payload: Payload) -> str:
+        """Book a trip asynchronously."""
+        assert isinstance(payload, Payload)
+        return f"{payload.city} for {payload.days} days"
+
+    tool = CrewStructuredTool.from_function(book_async)
+
+    result = await tool.ainvoke({"payload": {"city": "Hangzhou", "days": 2}})
+    assert result == "Hangzhou for 2 days"
