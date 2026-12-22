@@ -367,6 +367,81 @@ def test_create_crew_rejects_declarative_flag(create_json_crew, runner):
     create_json_crew.assert_not_called()
 
 
+@mock.patch("crewai_cli.create_flow.create_flow")
+def test_create_flow_format_declarative(create_flow, runner):
+    result = runner.invoke(create, ["flow", "My Flow", "--format", "declarative"])
+
+    assert result.exit_code == 0, result.output
+    assert "deprecated" not in result.output
+    create_flow.assert_called_once_with(
+        "My Flow", declarative=True, provider=None, skip_provider=False
+    )
+
+
+@mock.patch("crewai_cli.create_flow.create_flow")
+def test_create_flow_declarative_flag_warns(create_flow, runner):
+    result = runner.invoke(create, ["flow", "My Flow", "--declarative"])
+
+    assert result.exit_code == 0, result.output
+    assert (
+        "The flag '--declarative' is deprecated. Use '--format declarative' instead."
+        in result.output
+    )
+
+
+@mock.patch("crewai_cli.create_crew.create_crew")
+def test_create_crew_format_python(create_crew, runner):
+    result = runner.invoke(create, ["crew", "My Crew", "--format", "python"])
+
+    assert result.exit_code == 0, result.output
+    assert "deprecated" not in result.output
+    create_crew.assert_called_once()
+
+
+@mock.patch("crewai_cli.create_crew.create_crew")
+def test_create_crew_classic_flag_warns(create_crew, runner):
+    result = runner.invoke(create, ["crew", "My Crew", "--classic"])
+
+    assert result.exit_code == 0, result.output
+    assert (
+        "The flag '--classic' is deprecated. Use '--format python' instead."
+        in result.output
+    )
+    create_crew.assert_called_once()
+
+
+@mock.patch("crewai_cli.create_json_crew.create_json_crew")
+def test_create_crew_format_declarative(create_json_crew, runner):
+    result = runner.invoke(create, ["crew", "My Crew", "--format", "declarative"])
+
+    assert result.exit_code == 0, result.output
+    create_json_crew.assert_called_once()
+
+
+def test_create_crew_rejects_json_format(runner):
+    result = runner.invoke(create, ["crew", "My Crew", "--format", "json"])
+
+    assert result.exit_code == 2
+    assert "can only be used with agent projects" in result.output
+
+
+def test_create_classic_conflicts_with_format(runner):
+    result = runner.invoke(
+        create, ["crew", "My Crew", "--classic", "--format", "declarative"]
+    )
+
+    assert result.exit_code == 2
+    assert "conflicts with --format" in result.output
+
+
+@mock.patch("crewai_cli.create_agent.create_agent")
+def test_create_agent_format_declarative_maps_to_json(create_agent, runner):
+    result = runner.invoke(create, ["agent", "My Agent", "--format", "declarative"])
+
+    assert result.exit_code == 0, result.output
+    create_agent.assert_called_once_with("My Agent", format="json")
+
+
 def test_create_requires_type_in_dmn_mode(runner):
     result = runner.invoke(create, env={"CREWAI_DMN": "True"})
 
