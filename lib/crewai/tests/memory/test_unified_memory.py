@@ -1424,3 +1424,55 @@ def test_private_record_still_visible_to_its_source_and_when_included(lancedb_pa
     assert [m.record.content for m in with_private] == ["private to worker-1"], (
         "include_private=True must still see everything"
     )
+
+
+def test_shallow_recall_backfills_past_invisible_private_records() -> None:
+    """Shallow recall must not starve visible records behind private ones.
+
+    The storage layer returns the top-`limit` hits by score; if those are
+    another source's private records, filtering them out afterwards must
+    still leave room for the public records ranked just below them (the
+    deep path already oversamples for exactly this reason).
+    """
+    from crewai.memory.unified_memory import Memory
+
+    class FakeStorage:
+        """Returns the top-`limit` records by score, like the real backends."""
+
+        def __init__(self, records: list[MemoryRecord]) -> None:
+            self.records = records  # already score-ordered, best first
+
+        def search(
+            self,
+            embedding: list[float],
+            scope_prefix: str | None = None,
+            categories: list[str] | None = None,
+            limit: int = 10,
+            min_score: float = 0.0,
+        ) -> list[tuple[MemoryRecord, float]]:
+            return [
+                (record, 1.0 - i * 0.01)
+                for i, record in enumerate(self.records[:limit])
+            ]
+
+    storage = FakeStorage(
+        [
+            MemoryRecord(content="private A", private=True, source="alice"),
+            MemoryRecord(content="private B", private=True, source="alice"),
+            MemoryRecord(content="public 1"),
+            MemoryRecord(content="public 2"),
+            MemoryRecord(content="public 3"),
+        ]
+    )
+    mem = Memory(
+        llm=MagicMock(),
+        storage=storage,
+        embedder=lambda texts: [[0.1, 0.2] for _ in texts],
+    )
+
+    results = mem.recall("query", limit=2, depth="shallow", source="bob")
+
+    assert [m.record.content for m in results] == ["public 1", "public 2"], (
+        "visible public records must backfill past invisible private ones, "
+        "without exceeding the requested limit"
+    )
