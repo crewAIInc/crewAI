@@ -1179,6 +1179,9 @@ def test_chat_opens_the_model_connection_while_the_user_types(monkeypatch):
     counted = threading.Event()
 
     class CountingLLM(RecordingLLM):
+        def _counts_tokens_remotely(self):
+            return True
+
         def get_input_tokens_count(self, messages, tools=None, response_model=None):
             counted.set()
             return 1
@@ -1199,6 +1202,9 @@ def test_chat_starts_when_the_warm_up_fails(monkeypatch, caplog):
     caplog.set_level("DEBUG", logger="crewai.agent.conversation")
 
     class UnreachableLLM(RecordingLLM):
+        def _counts_tokens_remotely(self):
+            return True
+
         def get_input_tokens_count(self, messages, tools=None, response_model=None):
             raise ConnectionError("offline")
 
@@ -1218,6 +1224,9 @@ def test_a_message_sent_during_the_warm_up_does_not_wait_for_it(monkeypatch):
     counting, release = threading.Event(), threading.Event()
 
     class SlowToConnectLLM(RecordingLLM):
+        def _counts_tokens_remotely(self):
+            return True
+
         def get_input_tokens_count(self, messages, tools=None, response_model=None):
             if threading.current_thread().name == "crewai-chat-warm-up":
                 counting.set()
@@ -1241,3 +1250,34 @@ def test_a_message_sent_during_the_warm_up_does_not_wait_for_it(monkeypatch):
         release.set()
     assert outputs[-1].endswith("Public answer")
     assert answered_while_warming_up == [True]
+
+
+@pytest.mark.parametrize(
+    ("model", "settings", "warmed"),
+    [
+        ("openai/gpt-6-luna", {}, True),
+        ("anthropic/claude-haiku-5-5", {}, True),
+        ("gemini/gemini-3-flash", {}, True),
+        ("openai/local-model", {"base_url": "http://localhost:9/v1"}, False),
+        ("azure/gpt-4o", {"endpoint": "https://example.openai.azure.com"}, False),
+    ],
+)
+def test_opening_a_chat_only_reaches_providers_that_count_tokens_remotely(monkeypatch, model, settings, warmed):
+    """The others would estimate: no connection opened, and a warning at the prompt."""
+    import threading
+
+    from crewai import LLM
+
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+    for name in ("OPENAI_BASE_URL", "OPENAI_API_BASE"):
+        monkeypatch.delenv(name, raising=False)
+    llm = LLM(model=model, api_key="test-key", **settings)
+    counted = threading.Event()
+    monkeypatch.setattr(type(llm), "get_input_tokens_count", lambda self, messages: counted.set())
+    agent = Agent(role="Assistant", goal="Help", backstory="Helpful", llm=llm, conversational=True)
+
+    def user(_):
+        assert counted.wait(timeout=5 if warmed else 0.3) is warmed
+        return "exit"
+
+    agent.chat(input_fn=user, output_fn=lambda _: None)

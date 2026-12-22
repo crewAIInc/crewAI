@@ -162,6 +162,9 @@ class GeminiCompletion(BaseLLM):
         """Gemini uses a single client for both sync and async calls."""
         return self._get_sync_client()
 
+    def _counts_tokens_remotely(self) -> bool:
+        return True
+
     def _preflight_extra_input(self) -> str | None:
         """The configured response format, sent when a call passes none."""
         return _configured_input(self.response_format)

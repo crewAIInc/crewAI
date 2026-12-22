@@ -534,6 +534,10 @@ class BaseLLM(BaseModel, ABC):
         input_tokens = self.get_input_tokens_count(messages, tools, response_model)
         return input_tokens > window
 
+    def _counts_tokens_remotely(self) -> bool:
+        """Whether a token count is a request to the provider, not an estimate."""
+        return False
+
     def _preflight_extra_input(self) -> str | None:
         """Input this LLM adds to every request beyond its messages and tools.
 

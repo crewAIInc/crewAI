@@ -508,18 +508,17 @@ class _AgentTurnState:
 def _warm_up(llm: Any) -> None:
     """Open the model's connection while the user writes the first message.
 
-    Most providers count tokens over the client the model call then uses, so one
-    count now moves the connection setup (DNS, TLS) and the client's lazy setup
-    out of the first turn. Best effort: a failure here only means the first turn
-    connects as it would have.
+    A provider that counts tokens remotely does it over the client the model
+    call then uses, so one count now moves the connection setup (DNS, TLS) and
+    the client's lazy setup out of the first turn. Best effort: a failure here
+    only means the first turn connects as it would have.
     """
-    count = getattr(llm, "get_input_tokens_count", None)
-    if count is None:
+    if not (isinstance(llm, BaseLLM) and llm._counts_tokens_remotely()):
         return
 
     def run() -> None:
         try:
-            count("Hello")
+            llm.get_input_tokens_count("Hello")
         except Exception:
             logger.debug("Could not warm up the model connection", exc_info=True)
 
