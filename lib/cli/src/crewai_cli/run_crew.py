@@ -66,6 +66,11 @@ import sys
 source_dir = os.environ.get("CREWAI_RUNNER_SOURCE_DIR")
 if source_dir:
     sys.path.insert(0, source_dir)
+    # Source crewai imports names only its own crewai-core defines, so the
+    # project's installed crewai-core must not shadow the checkout's.
+    core_source_dir = Path(source_dir).parents[1] / "crewai-core" / "src"
+    if core_source_dir.is_dir():
+        sys.path.insert(0, str(core_source_dir))
 
 # This interpreter never imports cli.py, so pin the machine's proxy and CA for
 # AMP requests here, before the selected runner loads the project's .env. A
@@ -1148,6 +1153,9 @@ def _print_evaluation_line(app: CrewRunApp, console: Any, teal: str) -> None:
             style="dim",
         )
         console.print(note)
+    held_back = evaluation.get("config_held_back")
+    if held_back:
+        console.print(Text(f"  {held_back}", style="yellow"))
 
     # Deploy only a run whose goal gate passed; a failed one is fixed first.
     after = (

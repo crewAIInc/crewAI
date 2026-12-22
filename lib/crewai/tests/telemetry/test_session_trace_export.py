@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
+from crewai_core.otlp import encode_spans
 from crewai.auth.token import AuthError
 from crewai.events.listeners.tracing import utils as tracing_utils
 from crewai.telemetry.tracing import ephemeral
@@ -29,7 +30,6 @@ from crewai.telemetry.tracing.grants import (
 )
 from crewai.telemetry.tracing.session import TraceSession
 from opentelemetry import trace
-from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
 from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import (
     ExportTraceServiceRequest,
 )
@@ -894,7 +894,7 @@ def test_buffer_evicts_oldest_spans_and_obeys_encoded_bytes(monkeypatch):
     provider.shutdown()
     finished = exporter.get_finished_spans()
     monkeypatch.setenv("CREWAI_EPHEMERAL_TRACE_MAX_SPANS", "2")
-    max_bytes = sum(encode_spans([span]).ByteSize() for span in finished[-2:])
+    max_bytes = sum(len(encode_spans([span])) for span in finished[-2:])
     monkeypatch.setenv("CREWAI_EPHEMERAL_TRACE_MAX_BYTES", str(max_bytes))
     buffer = EphemeralSpanBuffer()
     assert buffer.export(finished) == SpanExportResult.SUCCESS

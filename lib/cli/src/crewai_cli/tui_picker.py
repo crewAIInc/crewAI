@@ -40,6 +40,8 @@ def _read_key() -> str:
             return "enter"
         if ch == " ":
             return "space"
+        if ch == "\x1b":
+            return "esc"
         if ch == "\x03":
             raise KeyboardInterrupt
         return ch
