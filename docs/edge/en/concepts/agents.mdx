@@ -725,7 +725,7 @@ class LookupCustomer(BaseTool):
     keep_across_turns: bool = False
 ```
 
-A conversation that outgrows the model's context window is summarized once, and later turns reuse that summary until the newer messages fill the window again. The summary is made from the stored conversation, so it never includes results withheld with `keep_across_turns=False` or the application data attached to a turn. The user-facing history keeps every message.
+A conversation that outgrows the model's context window is summarized once, and later turns reuse that summary until the newer messages fill the window again. The summary is made from the stored conversation, so it never includes results withheld with `keep_across_turns=False` or the application data attached to a turn. What the user said in the summarized turns is still sent word for word, cut to fit a quarter of the context window if it is longer. The user-facing history keeps every message.
 
 Ordinary Agents default to `conversational=False`. Direct `kickoff()` and `kickoff_async()` calls remain independent executions even when conversation is enabled; use `handle_turn()` to retain the session history. Existing Crew/Task execution keeps its current behavior.
 

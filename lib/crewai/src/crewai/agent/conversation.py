@@ -53,6 +53,7 @@ from crewai.tools.agent_state import (
     _AttachedData,
     _approval_run,
     _attached_data,
+    _both_ends,
     _calls_before_the_pause,
     _count_tokens,
     _data_message,
@@ -236,6 +237,44 @@ def _with_data_message(messages: list[LLMMessage], body: str) -> list[LLMMessage
     return [*messages[:newest], data, *messages[newest:]]
 
 
+_SUMMARIZED = (
+    "The application summarized the earlier turns of this conversation, which are "
+    "no longer sent in full."
+)
+_USER_SAID = (
+    "Earlier in this conversation the user said the following, word for word and "
+    "oldest first. Those messages were already answered, so do not answer them "
+    "again, but the rules and limits in them still apply."
+)
+
+
+def _covered_user_messages(
+    messages: list[ConversationMessage], llm: Any
+) -> list[LLMMessage]:
+    """What the user said in the turns a summary covers, in the user's own words.
+
+    A model wrote the summary from tool results too, so it can't be what later
+    turns go by for the user's rules. Within a quarter of the context window:
+    past that, each message is cut to its share, then the whole to the budget.
+    """
+    said = [
+        message_content_text(message_to_llm_dict(message))
+        for message in messages
+        if message.role == "user"
+    ]
+    if not said:
+        return []
+    budget = llm.get_context_window_size() // 4
+    text = "\n".join(f"- {words}" for words in said)
+    size = _count_tokens(text, llm, budget)
+    if size > budget:
+        chars = len(text) * budget // size
+        share = max(chars // len(said), 200)
+        text = "\n".join(f"- {_both_ends(words, share)}" for words in said)
+        text = _both_ends(text, chars)
+    return [{"role": "user", "content": f"{_USER_SAID}\n\n{text}"}]
+
+
 def _llm_history(
     messages: list[ConversationMessage], saved: dict[str, str] | None, llm: Any = None
 ) -> list[LLMMessage]:
@@ -244,7 +283,7 @@ def _llm_history(
     Only the latest reply that called tools keeps its results whole. Older
     results that list items become outlines, saved whole in ``saved``; with
     no ``saved``, every result is sent whole. Messages covered by a summary
-    are left out, and the summary comes first.
+    are left out: what the user said in them comes first, then the summary.
     """
     history: list[LLMMessage] = []
     covered = max(
@@ -256,6 +295,8 @@ def _llm_history(
         default=None,
     )
     if covered is not None:
+        if llm is not None:
+            history.extend(_covered_user_messages(messages[: covered + 1], llm))
         history.extend(m.copy() for m in messages[covered].metadata[_HISTORY_SUMMARY])
         messages = messages[covered + 1 :]
     latest = max(
@@ -302,13 +343,11 @@ async def _summarize_earlier_turns(
         logger.warning("Could not summarize the conversation's earlier turns: %s", exc)
         return
     # The run's own summary tells the model to continue the task. Later turns get
-    # it as a block that its content can't close, however the tag is spelled.
+    # it as data: the user's requests reach them in the user's own words.
     before, after = I18N_DEFAULT.slice("summary").split("{merged_summary}")
     for message in summary:
         text = message_content_text(message).removeprefix(before).removesuffix(after)
-        message["content"] = I18N_DEFAULT.slice("history_summary").format(
-            summary=text.replace("<", "&lt;")
-        )
+        message["content"] = _data_message(_SUMMARIZED, text)["content"]
     earlier[-1].metadata[_HISTORY_SUMMARY] = summary
 
 

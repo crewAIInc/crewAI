@@ -658,7 +658,7 @@ class LookupCustomer(BaseTool):
     keep_across_turns: bool = False
 ```
 
-Uma conversa que ultrapassa a janela de contexto do modelo é resumida uma vez, e os turnos seguintes reutilizam esse resumo até que as mensagens mais novas encham a janela de novo. O resumo é feito a partir da conversa armazenada, então nunca inclui resultados retidos com `keep_across_turns=False` nem os dados da aplicação anexados a um turno. O histórico visível ao usuário mantém todas as mensagens.
+Uma conversa que ultrapassa a janela de contexto do modelo é resumida uma vez, e os turnos seguintes reutilizam esse resumo até que as mensagens mais novas encham a janela de novo. O resumo é feito a partir da conversa armazenada, então nunca inclui resultados retidos com `keep_across_turns=False` nem os dados da aplicação anexados a um turno. O que o usuário disse nos turnos resumidos continua sendo enviado palavra por palavra, cortado para caber em um quarto da janela de contexto se for mais longo. O histórico visível ao usuário mantém todas as mensagens.
 
 Agents comuns usam `conversational=False` por padrão. Chamadas diretas a `kickoff()` e `kickoff_async()` continuam sendo execuções independentes mesmo com a conversa ativada; use `handle_turn()` para manter o histórico da sessão. A execução existente de Crew/Task mantém seu comportamento atual.
 
