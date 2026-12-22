@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from functools import reduce
+import keyword
 import os
 from pathlib import Path, PureWindowsPath
+import re
 import shutil
 import sys
 import tempfile
@@ -12,13 +14,14 @@ from typing import Any
 import uuid
 
 from rich.console import Console
-import tomli
 
 from crewai_core.lock_store import lock as store_lock
 
 
 if sys.version_info >= (3, 11):
     import tomllib
+else:
+    import tomli as tomllib
 
 console = Console()
 
@@ -27,17 +30,21 @@ class ProjectDefinitionError(ValueError):
     """Invalid ``[tool.crewai].definition`` project configuration."""
 
 
+def normalize_package_name(project_name: str) -> str:
+    """Normalize a project name into its scaffolded Python package name."""
+    folder = project_name.replace(" ", "_").replace("-", "_").lower()
+    return re.sub(r"[^a-zA-Z0-9_]", "", folder)
+
+
 def read_toml(file_path: str | Path = "pyproject.toml") -> dict[str, Any]:
     """Read a TOML file from disk and return its parsed contents."""
     with open(file_path, "rb") as f:
-        return tomli.load(f)
+        return tomllib.load(f)
 
 
 def parse_toml(content: str) -> dict[str, Any]:
     """Parse a TOML string and return its parsed contents."""
-    if sys.version_info >= (3, 11):
-        return tomllib.loads(content)
-    return tomli.loads(content)
+    return tomllib.loads(content)
 
 
 def get_crewai_project_config(pyproject_data: dict[str, Any]) -> dict[str, Any]:
@@ -149,6 +156,65 @@ def resolve_project_definition_path(definition: str, project_root: Path | str) -
     return resolved_candidate
 
 
+def resolve_agent_project_entrypoint(
+    project_root: str | Path = ".", project_name: str | None = None
+) -> Path:
+    """Resolve one project-local Python, JSON, or YAML standalone agent.
+
+    An explicit ``[tool.crewai].definition`` takes precedence. Otherwise load
+    ``src/<package>/agent.py`` or a root ``agent.py``, ``agent.json``,
+    ``agent.yml``, or ``agent.yaml``. Multiple candidates require an explicit
+    definition so local and managed execution select the same agent.
+    """
+    root = Path(project_root).resolve()
+    config_path = root / "pyproject.toml"
+    config = read_toml(config_path) if config_path.is_file() else {}
+    supported_suffixes = {".py", ".json", ".yml", ".yaml"}
+    definition = configured_project_definition(
+        "agent", pyproject_data=config, project_root=root
+    )
+    if definition is not None:
+        if definition.suffix.lower() not in supported_suffixes:
+            raise ProjectDefinitionError(
+                "Agent definition must be a .py, .json, .yml, or .yaml file."
+            )
+        return definition
+
+    if project_name is None:
+        project_name = (config.get("project") or {}).get("name")
+    candidates = [root / f"agent{suffix}" for suffix in sorted(supported_suffixes)]
+    if project_name is not None:
+        if (
+            not isinstance(project_name, str)
+            or "/" in project_name
+            or "\\" in project_name
+        ):
+            raise ProjectDefinitionError(
+                "Agent project_name must be a Python package name."
+            )
+        project_name = normalize_package_name(project_name)
+        if not project_name.isidentifier() or keyword.iskeyword(project_name):
+            raise ProjectDefinitionError(
+                "Agent project_name must be a Python package name."
+            )
+        candidates.append(root / "src" / project_name / "agent.py")
+    matches = [path for path in candidates if path.is_file()]
+    if not matches:
+        raise ProjectDefinitionError(
+            "No agent definition found. Create agent.py, agent.json, agent.yml, "
+            "agent.yaml, or src/<package>/agent.py."
+        )
+    if len(matches) != 1:
+        paths = ", ".join(str(path.relative_to(root)) for path in matches)
+        raise ProjectDefinitionError(
+            f"Multiple agent definitions found: {paths}. "
+            "Set [tool.crewai] definition to choose one."
+        )
+    return resolve_project_definition_path(
+        definition=str(matches[0].relative_to(root)), project_root=root
+    )
+
+
 def _get_nested_value(data: dict[str, Any], keys: list[str]) -> Any:
     return reduce(dict.__getitem__, keys, data)
 
@@ -166,7 +232,7 @@ def _get_project_attribute(
     attribute = None
 
     try:
-        with open(pyproject_path, "r") as f:
+        with open(pyproject_path, "r", encoding="utf-8") as f:
             pyproject_content = parse_toml(f.read())
 
         dependencies = (
@@ -184,7 +250,7 @@ def _get_project_attribute(
             style="bold red",
         )
     except Exception as e:
-        if sys.version_info >= (3, 11) and isinstance(e, tomllib.TOMLDecodeError):
+        if isinstance(e, tomllib.TOMLDecodeError):
             console.print(
                 f"Error: {pyproject_path} is not a valid TOML file.", style="bold red"
             )
@@ -230,9 +296,10 @@ def get_project_description(
 
 
 _PROJECT_ID_KEY = "project_id"
+PROJECT_ID_ENV_VAR = "CREWAI_PROJECT_ID"
 
 
-def get_project_id(pyproject_path: str | Path = "pyproject.toml") -> str | None:
+def get_project_id(pyproject_path: str | Path | None = None) -> str | None:
     """Return ``[tool.crewai].project_id`` if the project has one.
 
     Read-only and safe to call from library code: it never creates or modifies
@@ -240,18 +307,56 @@ def get_project_id(pyproject_path: str | Path = "pyproject.toml") -> str | None:
     mint an id (see :func:`get_or_create_project_id`).
 
     Args:
-        pyproject_path: Path to the project's ``pyproject.toml``.
+        pyproject_path: Path to a specific ``pyproject.toml``. When omitted,
+            a UUID in ``CREWAI_PROJECT_ID`` wins, so a container or deployment
+            can name its project whatever its image ships. Otherwise the nearest
+            ``pyproject.toml`` with a ``[tool.crewai]`` table is found by walking
+            up from the current directory, so a run started from a subdirectory
+            still reports its project.
 
     Returns:
-        The project id, or None when the file is missing, unreadable, or has
-        no id configured.
+        The project id, or None when no id is configured or readable.
     """
     try:
+        if pyproject_path is None:
+            return _project_id_from_env() or _discover_project_id(Path.cwd())
         pyproject_data = read_toml(pyproject_path)
-    except (OSError, tomli.TOMLDecodeError):
+    except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
         return None
 
     return _usable_project_id(get_crewai_project_config(pyproject_data))
+
+
+def _discover_project_id(start: Path) -> str | None:
+    """Read the id of the nearest ``[tool.crewai]`` project at or above ``start``.
+
+    Stops at the first crewAI project, even when it has no id: a parent
+    project's id would misattribute a nested one. A file that exists but cannot
+    be read or parsed raises for the same reason, since it may be that project.
+    """
+    for directory in (start, *start.parents):
+        try:
+            pyproject_data = read_toml(directory / "pyproject.toml")
+        except FileNotFoundError:
+            continue
+        if _has_crewai_table(pyproject_data):
+            return _usable_project_id(get_crewai_project_config(pyproject_data))
+    return None
+
+
+def _project_id_from_env() -> str | None:
+    """Return ``CREWAI_PROJECT_ID`` only when it is a UUID.
+
+    Project ids are minted as UUIDs. Accepting anything else would let an
+    arbitrary environment value (a name, a path) reach telemetry.
+    """
+    value = os.environ.get(PROJECT_ID_ENV_VAR, "").strip()
+    if not value:
+        return None
+    try:
+        return str(uuid.UUID(value))
+    except ValueError:
+        return None
 
 
 def _has_crewai_table(pyproject_data: dict[str, Any]) -> bool:
@@ -279,7 +384,7 @@ def _usable_project_id(crewai_config: dict[str, Any]) -> str | None:
 
 
 def get_or_create_project_id(
-    pyproject_path: str | Path = "pyproject.toml",
+    pyproject_path: str | Path | None = None,
 ) -> str | None:
     """Return the project's id, minting and persisting one if absent.
 
@@ -292,12 +397,21 @@ def get_or_create_project_id(
     ``pyproject.toml`` during ``Crew.kickoff()`` would be surprising.
 
     Args:
-        pyproject_path: Path to the project's ``pyproject.toml``.
+        pyproject_path: Path to the project's ``pyproject.toml``. When omitted,
+            a UUID in ``CREWAI_PROJECT_ID`` is returned and nothing is written,
+            matching :func:`get_project_id`; otherwise the current directory's
+            file is used.
 
     Returns:
         The project id, or None when ``pyproject.toml`` is missing, malformed,
         or not writable. Best-effort - never raises.
     """
+    if pyproject_path is None:
+        env_project_id = _project_id_from_env()
+        if env_project_id:
+            return env_project_id
+        pyproject_path = "pyproject.toml"
+
     path = Path(pyproject_path)
     if not path.is_file():
         return None
@@ -326,7 +440,7 @@ def _get_or_create_project_id_locked(path: Path) -> str | None:
     """
     try:
         content = _read_preserving_newlines(path)
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
 
     # Parse here rather than relying on get_project_id, which reports malformed
@@ -334,7 +448,7 @@ def _get_or_create_project_id_locked(path: Path) -> str | None:
     # would corrupt it further, so bail instead.
     try:
         pyproject_data = parse_toml(content)
-    except (tomli.TOMLDecodeError, ValueError):
+    except (tomllib.TOMLDecodeError, ValueError):
         return None
 
     crewai_config = get_crewai_project_config(pyproject_data)
@@ -361,7 +475,7 @@ def _get_or_create_project_id_locked(path: Path) -> str | None:
     # of this feature.
     try:
         parse_toml(updated)
-    except (tomli.TOMLDecodeError, ValueError):
+    except (tomllib.TOMLDecodeError, ValueError):
         return None
 
     # Checked explicitly: os.replace only needs a writable *directory*, so an
