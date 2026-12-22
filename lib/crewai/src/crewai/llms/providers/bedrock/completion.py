@@ -14,7 +14,12 @@ from typing_extensions import Required
 
 from crewai.events.types.llm_events import LLMCallType
 from crewai.hooks.dispatch import HookAborted
-from crewai.llms.base_llm import BaseLLM, LLMCallBlockedError, llm_call_context
+from crewai.llms.base_llm import (
+    BaseLLM,
+    LLMCallBlockedError,
+    _configured_input,
+    llm_call_context,
+)
 from crewai.llms.providers.utils.common import (
     claude_supports_vision,
     safe_tool_conversion,
@@ -129,9 +134,12 @@ def _preprocess_structured_data(
                 if not line:
                     continue
 
-                # Strip common list markers: "- item", "* item", "• item", "1. item", "1) item"
-                cleaned = re.sub(r"^[-*•]\s*", "", line)
-                cleaned = re.sub(r"^\d+[.)]\s*", "", cleaned)
+                # Strip a single common list marker: "- item", "* item",
+                # "• item", "1. item", "1) item". The marker must be
+                # followed by whitespace, and only one marker is removed,
+                # so signed/decimal numbers ("-1.25", "2.50") and items
+                # that themselves start with a number keep their value.
+                cleaned = re.sub(r"^(?:[-*•]|\d+[.)])\s+", "", line)
                 cleaned = cleaned.strip()
 
                 if cleaned:
@@ -385,6 +393,12 @@ class BedrockCompletion(BaseLLM):
         """Async client is set up separately by ``_ensure_async_client``
         using ``aiobotocore`` inside an exit stack."""
         return self._async_client
+
+    def _preflight_extra_input(self) -> str | None:
+        """The configured response format and additional request fields."""
+        return _configured_input(
+            self.response_format, self.additional_model_request_fields
+        )
 
     def get_input_tokens_count(
         self,

@@ -51,11 +51,11 @@ CrewAI AOP에는 코드를 작성하지 않고도 에이전트 생성 및 구성
 | **시스템 템플릿** _(옵션)_               | `system_template`        | `Optional[str]`               | 에이전트 맞춤형 시스템 프롬프트 템플릿입니다.                                                                         |
 | **프롬프트 템플릿** _(옵션)_             | `prompt_template`        | `Optional[str]`               | 에이전트 맞춤형 프롬프트 템플릿입니다.                                                                                |
 | **응답 템플릿** _(옵션)_                 | `response_template`      | `Optional[str]`               | 에이전트 맞춤형 응답 템플릿입니다.                                                                                    |
-| **코드 실행 허용** _(옵션)_              | `allow_code_execution`   | `Optional[bool]`              | 에이전트의 코드 실행 활성화 여부입니다. 기본값은 False입니다.                                                          |
+| **코드 실행 허용** _(옵션)_              | `allow_code_execution`   | `Optional[bool]`              | 지원 중단되었으며 아무 효과가 없습니다. 기본값은 False입니다.                                                          |
 | **최대 재시도 횟수** _(옵션)_            | `max_retry_limit`        | `int`                         | 오류 발생 시 최대 재시도 횟수입니다. 기본값은 2입니다.                                                                 |
 | **컨텍스트 윈도우 준수** _(옵션)_         | `respect_context_window` | `bool`                        | 메시지를 컨텍스트 윈도우 크기 내로 유지하기 위하여 요약 기능을 사용합니다. 기본값은 True입니다.                         |
 | **향상된 압축 사용** _(옵션)_           | `use_better_compaction`  | `bool`                        | 너무 큰 네이티브 도구 결과를 임시 파일로 미루고 에이전트가 이를 나누어 읽습니다. 기본값은 True입니다.                     |
-| **코드 실행 모드** _(옵션)_              | `code_execution_mode`    | `Literal["safe", "unsafe"]`   | 코드 실행 모드: 'safe'(Docker 사용) 또는 'unsafe'(직접 실행). 기본값은 'safe'입니다.                                   |
+| **코드 실행 모드** _(옵션)_              | `code_execution_mode`    | `Literal["safe", "unsafe"]`   | 지원 중단되었으며 아무 효과가 없습니다. 기본값은 'safe'입니다.                                   |
 | **멀티모달** _(옵션)_                    | `multimodal`             | `bool`                        | 에이전트가 멀티모달 기능을 지원하는지 여부입니다. 기본값은 False입니다.                                                |
 | **날짜 자동 삽입** _(옵션)_              | `inject_date`            | `bool`                        | 에이전트 프롬프트에 현재 날짜를 자동으로 삽입할지 여부입니다. 기본값은 False입니다.                                     |
 | **날짜 형식** _(옵션)_                   | `date_format`            | `str`                         | inject_date 활성화 시 날짜 표시 형식 문자열입니다. 기본값은 "%Y-%m-%d"(ISO 포맷)입니다.                                 |
@@ -227,8 +227,6 @@ dev_agent = Agent(
     role="Senior Python Developer",
     goal="Write and debug Python code",
     backstory="Expert Python developer with 10 years of experience",
-    allow_code_execution=True,
-    code_execution_mode="safe",  # Uses Docker for safety
     max_execution_time=300,  # 5-minute timeout
     max_retry_limit=3  # More retries for complex code tasks
 )
@@ -722,7 +720,7 @@ agent.chat(tui=True)  # Full terminal UI
 
 한 대화에는 하나의 Agent를 재사용하세요. 첫 번째 턴이 세션 ID를 바인딩하며, 다른 ID로 변경하려 하면 기록이 모델에 전달되기 전에 `ValueError`가 발생합니다. 같은 Agent에서 겹치는 턴은 `RuntimeError`로 거부되며 REPL, TUI, 관리형 Flow 브리지의 스트리밍 턴도 포함됩니다. 독립적인 대화마다 별도의 Agent를 생성하세요. Python 및 Pydantic Agent 복사본은 진행 중인 턴에서 복사하더라도 새로운 기록과 세션 보호 상태로 시작합니다. 고급 영속성 설정에는 `agent.as_flow()`로 기본 세션에 접근할 수 있습니다. 기록은 기본적으로 메모리에 저장되며 프로세스 재시작 후 복구에는 명시적인 Flow 영속성이 필요합니다. 세션 ID는 상태를 식별하며, 애플리케이션은 저장된 세션에 대한 접근 권한을 별도로 확인해야 합니다.
 
-이후 턴에서는 이전 각 응답으로 이어진 도구 호출과 결과도 함께 볼 수 있으므로, Agent는 도구가 반환한 ID나 수치를 답변에 반복하지 않아도 다시 사용할 수 있습니다. 이 정보는 공개 대화 기록이 아닌 응답의 `metadata`에 저장되며, 가장 최근 10개의 응답만 보관합니다. 네이티브 도구 호출만 보관되며, 함수 호출을 지원하지 않는 LLM이 사용하는 텍스트 기반 도구 호출은 보관되지 않습니다. 기밀 데이터처럼 도구의 출력을 이후 턴에서 제외하려면 도구에 `keep_across_turns=False`를 설정하세요. 호출은 그대로 보관되고 결과는 자리표시자로 대체됩니다:
+이후 턴에서는 이전 각 응답으로 이어진 도구 호출과 결과도 함께 볼 수 있으므로, Agent는 도구가 반환한 ID나 수치를 답변에 반복하지 않아도 다시 사용할 수 있습니다. 이 정보는 공개 대화 기록이 아닌 응답의 `metadata`에 저장되며, 가장 최근 10개의 응답만 보관합니다. 도구를 호출한 가장 최근 응답은 결과를 그대로 보냅니다. 그보다 이전 응답에서 이메일, 일정, 행처럼 항목을 나열하는 결과는 항목마다 한 줄인 개요로 보내지며, Agent는 필요한 항목 전체를 ID나 여러 단어 중 하나로 돌려주는 `read_saved_result` 도구를 받습니다. 그 밖의 결과는 그대로 보냅니다. 네이티브 도구 호출만 보관되며, 함수 호출을 지원하지 않는 LLM이 사용하는 텍스트 기반 도구 호출은 보관되지 않습니다. 기밀 데이터처럼 도구의 출력을 이후 턴에서 제외하려면 도구에 `keep_across_turns=False`를 설정하세요. 호출은 그대로 보관되고 결과는 자리표시자로 대체됩니다:
 
 ```python
 class LookupCustomer(BaseTool):
@@ -730,6 +728,8 @@ class LookupCustomer(BaseTool):
     description: str = "Fetch a customer's record."
     keep_across_turns: bool = False
 ```
+
+모델의 컨텍스트 윈도우를 넘어선 대화는 한 번만 요약되며, 이후 턴은 새 메시지가 윈도우를 다시 채울 때까지 그 요약을 재사용합니다. 요약은 저장된 대화로 만들어지므로 `keep_across_turns=False`로 보류된 결과나 턴에 첨부된 애플리케이션 데이터는 절대 포함되지 않습니다. 요약된 턴에서 사용자가 한 말은 계속 원문 그대로 전송되며, 컨텍스트 윈도우의 4분의 1보다 길면 그에 맞게 잘립니다. 사용자에게 보이는 기록에는 모든 메시지가 유지됩니다.
 
 일반 Agent의 기본값은 `conversational=False`입니다. 대화가 활성화되어도 직접 호출하는 `kickoff()`와 `kickoff_async()`는 독립적인 실행으로 유지됩니다. 세션 기록을 유지하려면 `handle_turn()`을 사용하세요. 기존 Crew/Task 실행은 현재 동작을 유지합니다.
 
@@ -786,7 +786,7 @@ agent = Agent(
 
 ### 컨텍스트 윈도우 크기를 정하는 방법
 
-미루기와 요약은 모두 CrewAI가 모델에 사용하는 컨텍스트 윈도우, 즉 패키지에 포함된 LiteLLM 모델 카탈로그에 등록된 윈도우의 85%를 기준으로 판단합니다. 카탈로그에 없는 모델은 제공자 기본값을 사용합니다. OpenAI, Azure, Bedrock, OpenAI 호환(예: OpenRouter), LiteLLM 경유 모델의 기본값은 8,192 토큰이므로 85% 비율을 적용하면 CrewAI는 6,963을 사용하며, 두 기능 모두 모델의 실제 윈도우에 비해 훨씬 일찍 작동합니다. `get_context_window_size()`를 재정의하지 않은 사용자 정의 `BaseLLM` 하위 클래스는 4,096을 사용합니다. CrewAI가 사용하는 크기를 확인하려면 LLM에서 `get_context_window_size()`를 호출하세요. LLM은 실행할 때와 같은 방식으로 만들어지므로 제공자 API 키가 설정되어 있어야 합니다:
+미루기와 요약은 모두 CrewAI가 모델에 사용하는 컨텍스트 윈도우, 즉 패키지에 포함된 LiteLLM 모델 카탈로그에 등록된 윈도우의 85%를 기준으로 판단합니다. 카탈로그에 없는 모델은 제공자 기본값을 사용합니다. OpenAI, Azure, Bedrock, OpenAI 호환(예: OpenRouter), LiteLLM 경유 모델의 기본값은 8,192 토큰이므로 85% 비율을 적용하면 CrewAI는 6,963을 사용하며, 두 기능 모두 모델의 실제 윈도우에 비해 훨씬 일찍 작동합니다. `get_context_window_size()`를 재정의하지 않은 사용자 정의 `BaseLLM` 하위 클래스는 `context_window_size` 필드가 설정되어 있으면 그 값의 85%를, 설정되어 있지 않으면 4,096을 사용합니다. CrewAI가 사용하는 크기를 확인하려면 LLM에서 `get_context_window_size()`를 호출하세요. LLM은 실행할 때와 같은 방식으로 만들어지므로 제공자 API 키가 설정되어 있어야 합니다:
 
 ```python Code
 from crewai import LLM
@@ -852,7 +852,7 @@ print(llm.get_context_window_size())
    - 주기적으로 에이전트 메모리 정리
 
 3. **Code Execution Issues(코드 실행 문제)**: 코드 실행이 실패하는 경우:
-   - 안전 모드를 위해 Docker 설치 여부 확인
+   - `allow_code_execution`과 `code_execution_mode`는 더 이상 코드를 실행하지 않으므로 [E2B](https://e2b.dev) 또는 [Modal](https://modal.com) 같은 전용 샌드박스 서비스 사용
    - 실행 권한 확인
    - 코드 샌드박스 설정 검토
 

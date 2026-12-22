@@ -6,6 +6,7 @@ from concurrent.futures import Future
 from copy import copy as shallow_copy
 from hashlib import md5
 import json
+import logging
 from pathlib import Path
 import re
 from typing import (
@@ -151,6 +152,9 @@ def _resolve_agents(value: Any, info: Any) -> Any:
     if not isinstance(value, list):
         return value
     return [_resolve_agent(a, info) for a in value]
+
+
+_logger = logging.getLogger(__name__)
 
 
 class Crew(FlowTrackable, BaseModel):
@@ -332,7 +336,7 @@ class Crew(FlowTrackable, BaseModel):
     trained_agents_file: str | Path | None = Field(
         default=None,
         description=(
-            "Path to a trained-agents pickle produced by train(). "
+            "Path to trained-agents JSON data produced by train(). "
             "When set, agents load suggestions from this file during inference."
         ),
     )
@@ -949,7 +953,14 @@ class Crew(FlowTrackable, BaseModel):
         self, n_iterations: int, filename: str, inputs: dict[str, Any] | None = None
     ) -> None:
         """Trains the crew for a given number of iterations."""
+        _logger.warning(
+            "Crew.train() and `crewai train` are deprecated and will be removed "
+            "in crewai 2.0.0. Use `crewai eval` to evaluate your crew instead."
+        )
         inputs = inputs or {}
+        # Reject an unsupported filename (e.g. .pkl) up front; the cleanup in the
+        # except block below builds the same handler and would mask this error.
+        CrewTrainingHandler(filename)
         try:
             crewai_event_bus.emit(
                 self,
