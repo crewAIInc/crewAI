@@ -1258,6 +1258,11 @@ def test_a_message_sent_during_the_warm_up_does_not_wait_for_it(monkeypatch):
         ("openai/gpt-6-luna", {}, True),
         ("anthropic/claude-haiku-5-5", {}, True),
         ("gemini/gemini-3-flash", {}, True),
+        (
+            "bedrock/anthropic.claude-haiku-5-5",
+            {"aws_access_key_id": "test", "aws_secret_access_key": "test", "region_name": "us-east-1"},
+            True,
+        ),
         ("openai/local-model", {"base_url": "http://localhost:9/v1"}, False),
         ("azure/gpt-4o", {"endpoint": "https://example.openai.azure.com"}, False),
     ],
@@ -1281,3 +1286,37 @@ def test_opening_a_chat_only_reaches_providers_that_count_tokens_remotely(monkey
         return "exit"
 
     agent.chat(input_fn=user, output_fn=lambda _: None)
+
+
+@pytest.mark.parametrize(
+    ("interactive", "options", "error"),
+    [
+        (False, {}, "needs an interactive terminal"),
+        (True, {"prompt": "> "}, "only configurable in the plain chat"),
+    ],
+)
+def test_a_chat_that_cannot_open_never_reaches_the_provider(monkeypatch, interactive, options, error):
+    from crewai.agent import conversation
+
+    warmed = []
+    monkeypatch.setattr(conversation, "_warm_up", warmed.append)
+    monkeypatch.setattr("crewai_cli.input_prompt.is_interactive", lambda: interactive)
+    agent = Agent(role="Assistant", goal="Help", backstory="Helpful", llm=RecordingLLM(), conversational=True)
+
+    with pytest.raises(ValueError, match=error):
+        agent.chat(tui=True, **options)
+    assert warmed == []
+
+
+def test_the_terminal_ui_warms_up_before_it_opens(monkeypatch):
+    from crewai.agent import conversation
+
+    steps = []
+    monkeypatch.setattr(conversation, "_warm_up", lambda llm: steps.append(llm))
+    monkeypatch.setattr("crewai_cli.input_prompt.is_interactive", lambda: True)
+    monkeypatch.setattr(
+        "crewai_cli.kickoff_flow._run_conversational_flow_tui", lambda flow, **kwargs: steps.append("opened")
+    )
+    llm = RecordingLLM()
+    Agent(role="Assistant", goal="Help", backstory="Helpful", llm=llm, conversational=True).chat(tui=True)
+    assert steps == [llm, "opened"]

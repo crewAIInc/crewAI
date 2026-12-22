@@ -611,8 +611,10 @@ def agent_flow(
         def chat(self, *, session_id: str | None = None, **kwargs: Any) -> None:
             with self._conversation_turn_scope(session_id or self.state.id):
                 pass
-            _warm_up(load_agent().llm)
             super().chat(session_id=session_id, **kwargs)
+
+        def _chat_opening(self) -> None:
+            _warm_up(load_agent().llm)
 
         def route_turn(self, context: dict[str, Any]) -> str:
             return "converse"
