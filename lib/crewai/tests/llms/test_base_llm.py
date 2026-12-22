@@ -278,3 +278,13 @@ def test_function_call_dispatch_continues_after_none_return(
     assert result == expected_result
 
 
+
+
+def test_extra_kwargs_do_not_modify_callers_additional_params() -> None:
+    shared = {"a": 1}
+    llm = StubLLM(model="stub-model", additional_params=shared, my_extra=2)
+    assert llm.additional_params == {"a": 1, "my_extra": 2}
+    assert shared == {"a": 1}
+
+    other = StubLLM(model="stub-model", additional_params=shared, other_extra=3)
+    assert other.additional_params == {"a": 1, "other_extra": 3}
