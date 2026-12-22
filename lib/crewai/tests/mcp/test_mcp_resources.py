@@ -21,17 +21,20 @@ from crewai.mcp import (
 from crewai.mcp.client import _mcp_schema_cache
 from crewai.mcp.content import resource_contents_to_text
 from crewai.mcp.exceptions import MCPAuthenticationError
+from crewai.mcp.session import MCPServerError, MCPSession
 from crewai.mcp.tool_resolver import MCPToolResolver
 from crewai.mcp.transports.base import BaseTransport, TransportType
 from crewai.mcp.transports.http import HTTPTransport
+from crewai.mcp.types import (
+    BlobResourceContents,
+    JSONRPCMessage,
+    Resource,
+    TextResourceContents,
+)
 from crewai.tools.tool_failure import ToolFailure, ToolFailureReason
 from crewai.utilities.string_utils import sanitize_tool_name
 import httpx
 from mcp.server.fastmcp import FastMCP
-from mcp.shared.exceptions import McpError
-from mcp.shared.memory import create_connected_server_and_client_session
-import mcp.types as mcp_types
-from pydantic import AnyUrl
 import pytest
 import uvicorn
 
@@ -57,6 +60,9 @@ class _DummyTransport(BaseTransport):
     async def disconnect(self) -> None:
         self._connected = False
 
+    async def send(self, message: JSONRPCMessage) -> None:
+        return None
+
     async def __aenter__(self) -> "_DummyTransport":
         return await self.connect()
 
@@ -73,22 +79,18 @@ def _clear_mcp_cache_and_tracing(monkeypatch: pytest.MonkeyPatch) -> None:
 class TestResourceContentsToText:
     def test_joins_text_resources(self) -> None:
         contents = [
-            mcp_types.TextResourceContents(
-                uri=AnyUrl("docs://a"), mimeType="text/plain", text="alpha"
-            ),
-            mcp_types.TextResourceContents(
-                uri=AnyUrl("docs://b"), mimeType="text/markdown", text="beta"
-            ),
+            TextResourceContents(uri="docs://a", mimeType="text/plain", text="alpha"),
+            TextResourceContents(uri="docs://b", mimeType="text/markdown", text="beta"),
         ]
         assert resource_contents_to_text(contents) == "alpha\nbeta"
 
     def test_replaces_blob_with_placeholder_without_leaking_base64(self) -> None:
         contents = [
-            mcp_types.TextResourceContents(
-                uri=AnyUrl("docs://readme"), mimeType="text/plain", text="summary"
+            TextResourceContents(
+                uri="docs://readme", mimeType="text/plain", text="summary"
             ),
-            mcp_types.BlobResourceContents(
-                uri=AnyUrl("file:///diagram.png"),
+            BlobResourceContents(
+                uri="file:///diagram.png",
                 mimeType="image/png",
                 blob="SECRETBASE64DATA",
             ),
@@ -99,51 +101,104 @@ class TestResourceContentsToText:
         assert "SECRETBASE64DATA" not in rendered
 
 
+class _ScriptedRPCTransport(BaseTransport):
+    def __init__(self) -> None:
+        super().__init__()
+        self.url = "https://mcp.example.com/api"
+        self.requests: list[JSONRPCMessage] = []
+
+    @property
+    def transport_type(self) -> TransportType:
+        return TransportType.STREAMABLE_HTTP
+
+    async def connect(self) -> "_ScriptedRPCTransport":
+        self._open()
+        return self
+
+    async def disconnect(self) -> None:
+        self._close()
+
+    async def send(self, message: JSONRPCMessage) -> None:
+        self.requests.append(message)
+        if message.id is None:
+            return
+        if message.method == "initialize":
+            self._deliver(
+                JSONRPCMessage(
+                    id=message.id,
+                    result={
+                        "protocolVersion": "2025-11-25",
+                        "capabilities": {"resources": {}},
+                    },
+                )
+            )
+        elif message.method == "resources/list":
+            cursor = (message.params or {}).get("cursor")
+            if cursor is None:
+                self._deliver(
+                    JSONRPCMessage(
+                        id=message.id,
+                        result={
+                            "resources": [
+                                {
+                                    "name": "cfg",
+                                    "title": "Config",
+                                    "uri": "config://app",
+                                    "description": "App settings",
+                                    "mimeType": "application/json",
+                                }
+                            ],
+                            "nextCursor": "page2",
+                        },
+                    )
+                )
+            else:
+                self._deliver(
+                    JSONRPCMessage(
+                        id=message.id,
+                        result={
+                            "resources": [
+                                {
+                                    "name": "notes",
+                                    "uri": "docs://notes",
+                                    "description": "Notes",
+                                    "mimeType": "text/markdown",
+                                }
+                            ],
+                            "nextCursor": None,
+                        },
+                    )
+                )
+
+
 class TestMCPClientResources:
     def test_list_resources_paginates_and_normalizes(self) -> None:
-        transport = _DummyTransport()
-        transport._connected = True
-        client = MCPClient(transport)
-        client._initialized = True
+        transport = _ScriptedRPCTransport()
 
-        page1 = mcp_types.ListResourcesResult(
-            resources=[
-                mcp_types.Resource(
-                    name="cfg",
-                    title="Config",
-                    uri=AnyUrl("config://app"),
-                    description="App settings",
-                    mimeType="application/json",
-                )
-            ],
-            nextCursor="page2",
-        )
-        page2 = mcp_types.ListResourcesResult(
-            resources=[
-                mcp_types.Resource(
-                    name="notes",
-                    uri=AnyUrl("docs://notes"),
-                    description="Notes",
-                    mimeType="text/markdown",
-                )
-            ],
-            nextCursor=None,
-        )
-        session = MagicMock()
-        session.get_server_capabilities.return_value = mcp_types.ServerCapabilities(
-            resources=mcp_types.ResourcesCapability()
-        )
-        session.list_resources = AsyncMock(side_effect=[page1, page2])
-        client._session = session
+        async def _run() -> None:
+            async with transport, MCPSession(transport) as session:
+                await session.initialize()
+                client = MCPClient(transport)
+                client._session = session
+                client._initialized = True
 
-        items = asyncio.run(client.list_resources())
+                items = await client.list_resources()
 
-        assert [item["uri"] for item in items] == ["config://app", "docs://notes"]
-        assert items[0]["title"] == "Config"
-        assert items[0]["mimeType"] == "application/json"
-        assert session.list_resources.await_count == 2
-        assert session.list_resources.await_args_list[0].kwargs == {"cursor": None}
-        assert session.list_resources.await_args_list[1].kwargs == {"cursor": "page2"}
+                assert [item["uri"] for item in items] == [
+                    "config://app",
+                    "docs://notes",
+                ]
+                assert items[0]["title"] == "Config"
+                assert items[0]["mimeType"] == "application/json"
+
+            list_requests = [
+                req for req in transport.requests if req.method == "resources/list"
+            ]
+            assert len(list_requests) == 2
+            assert list_requests[0].params is None
+            assert list_requests[1].params == {"cursor": "page2"}
+
+        asyncio.run(_run())
 
     def test_list_resources_returns_empty_when_capability_absent(self) -> None:
         transport = _DummyTransport()
@@ -151,10 +206,7 @@ class TestMCPClientResources:
         client = MCPClient(transport)
         client._initialized = True
         session = MagicMock()
-        session.get_server_capabilities.return_value = mcp_types.ServerCapabilities(
-            tools=mcp_types.ToolsCapability(),
-            resources=None,
-        )
+        session.server_capabilities = {"tools": {}}
         session.list_resources = AsyncMock()
         client._session = session
 
@@ -167,13 +219,9 @@ class TestMCPClientResources:
         client = MCPClient(transport)
         client._initialized = True
         session = MagicMock()
-        session.get_server_capabilities.return_value = mcp_types.ServerCapabilities(
-            resources=mcp_types.ResourcesCapability()
-        )
+        session.server_capabilities = {"resources": {}}
         session.list_resource_templates = AsyncMock(
-            side_effect=McpError(
-                mcp_types.ErrorData(code=-32601, message="Method not found")
-            )
+            side_effect=MCPServerError(-32601, "Method not found")
         )
         client._session = session
 
@@ -185,12 +233,8 @@ class TestMCPClientResources:
         client = MCPClient(transport, cache_tools_list=True)
         client._initialized = True
         session = MagicMock()
-        session.get_server_capabilities.return_value = mcp_types.ServerCapabilities(
-            resources=mcp_types.ResourcesCapability()
-        )
-        session.list_resources = AsyncMock(
-            return_value=mcp_types.ListResourcesResult(resources=[])
-        )
+        session.server_capabilities = {"resources": {}}
+        session.list_resources = AsyncMock(return_value=[])
         client._session = session
 
         asyncio.run(client.list_resources())
@@ -203,13 +247,9 @@ class TestMCPClientResources:
         client = MCPClient(transport, cache_tools_list=True)
         client._initialized = True
         session = MagicMock()
-        session.get_server_capabilities.return_value = mcp_types.ServerCapabilities(
-            resources=mcp_types.ResourcesCapability()
-        )
+        session.server_capabilities = {"resources": {}}
         session.list_resources = AsyncMock(
-            return_value=mcp_types.ListResourcesResult(
-                resources=[mcp_types.Resource(name="cfg", uri=AnyUrl("config://app"))]
-            )
+            return_value=[Resource(name="cfg", uri="config://app")]
         )
         client._session = session
 
@@ -246,10 +286,10 @@ class TestMCPClientResources:
         ):
             asyncio.run(client.read_resource("docs://secret"))
 
-    def test_in_memory_fastmcp_session_reads_static_and_template_resources(
+    def test_http_fastmcp_session_reads_static_and_template_resources(
         self,
     ) -> None:
-        server = FastMCP("mem-res")
+        server = FastMCP("mem-res", stateless_http=True, json_response=True)
 
         @server.resource("config://app")
         def app_config() -> str:
@@ -263,15 +303,20 @@ class TestMCPClientResources:
         def binary_asset() -> bytes:
             return b"\x89PNG\r\n\x1a\n"
 
-        async def _run() -> None:
-            async with create_connected_server_and_client_session(
-                server._mcp_server
-            ) as session:
-                client = MCPClient(_DummyTransport())
-                client.transport._connected = True
-                client._session = session
-                client._initialized = True
+        app = server.streamable_http_app()
+        uvicorn_cfg = uvicorn.Config(app, host="127.0.0.1", port=0, log_level="error")
+        uv_server = uvicorn.Server(uvicorn_cfg)
+        thread = threading.Thread(target=uv_server.run, daemon=True)
+        thread.start()
+        deadline = time.monotonic() + 10
+        while not uv_server.started:
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+        port = uv_server.servers[0].sockets[0].getsockname()[1]
+        url = f"http://127.0.0.1:{port}/mcp"
 
+        async def _run() -> None:
+            async with MCPClient(HTTPTransport(url=url)) as client:
                 resources = await client.list_resources()
                 templates = await client.list_resource_templates()
                 read_static = await client.read_resource("config://app")
@@ -288,7 +333,11 @@ class TestMCPClientResources:
                 )
                 assert "blob" in read_blob["contents"][0]
 
-        asyncio.run(_run())
+        try:
+            asyncio.run(_run())
+        finally:
+            uv_server.should_exit = True
+            thread.join(timeout=10)
 
 
 class TestStaticResourceFilter:
