@@ -15,6 +15,7 @@ from crewai.llms.base_llm import (
     BaseLLM,
     LLMCallBlockedError,
     MissingAPIKeyError,
+    _configured_input,
     _without_placeholder,
     llm_call_context,
 )
@@ -160,6 +161,10 @@ class GeminiCompletion(BaseLLM):
     def _get_async_client(self) -> Any:
         """Gemini uses a single client for both sync and async calls."""
         return self._get_sync_client()
+
+    def _preflight_extra_input(self) -> str | None:
+        """The configured response format, sent when a call passes none."""
+        return _configured_input(self.response_format)
 
     def get_input_tokens_count(
         self,
