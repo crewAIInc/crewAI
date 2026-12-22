@@ -17,6 +17,7 @@ import json
 import logging
 import re
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
+import unicodedata
 import uuid
 
 from pydantic import (
@@ -1467,8 +1468,8 @@ class BaseLLM(BaseModel, ABC):
 # (tool-use system prompts and similar provider-side additions).
 _MESSAGE_OVERHEAD_TOKENS: Final[int] = 16
 _REQUEST_OVERHEAD_TOKENS: Final[int] = 1024
-# Headroom for tokenizers that normalize text before splitting it (Unicode
-# compatibility characters can grow), so the bound stays above the count.
+# Headroom for what the byte bound cannot see: tokens a provider adds for
+# formatting beyond the allowances above.
 _BOUND_SAFETY_FACTOR: Final[int] = 2
 
 
@@ -1481,7 +1482,8 @@ def _input_tokens_upper_bound(
     """Bound a text-only request's input tokens by its UTF-8 size, offline.
 
     Byte-level BPE and SentencePiece with byte fallback spend at least one
-    byte per token, so a request's serialized text bounds its token count.
+    byte per token of the text they split, so a request's serialized text
+    bounds its token count (see ``_utf8_bound`` for normalizing tokenizers).
     A request far under the window by this bound cannot overflow it, and the
     preflight skips the provider's count endpoint (one network round trip).
 
@@ -1495,13 +1497,23 @@ def _input_tokens_upper_bound(
         if size is None:
             return None
         if tools:
-            size += len(json.dumps(tools, ensure_ascii=False).encode())
+            size += _utf8_bound(json.dumps(tools, ensure_ascii=False))
         if response_model is not None:
             schema = response_model.model_json_schema()
-            size += len(json.dumps(schema, ensure_ascii=False).encode())
+            size += _utf8_bound(json.dumps(schema, ensure_ascii=False))
     except (TypeError, ValueError):
         return None
-    return size + len(extra.encode()) + _REQUEST_OVERHEAD_TOKENS
+    return size + _utf8_bound(extra) + _REQUEST_OVERHEAD_TOKENS
+
+
+def _utf8_bound(text: str) -> int:
+    """UTF-8 size of ``text`` as split by a tokenizer, normalizing or not.
+
+    Some tokenizers apply NFKC first (Anthropic's published one does), which
+    can expand a character many times (U+FDFA becomes 18 characters), so the
+    larger of the raw and normalized sizes bounds both kinds.
+    """
+    return max(len(text.encode()), len(unicodedata.normalize("NFKC", text).encode()))
 
 
 def _configured_input(*parts: object) -> str | None:
@@ -1530,7 +1542,7 @@ def _configured_input(*parts: object) -> str | None:
 
 def _messages_utf8_size(messages: str | list[LLMMessage]) -> int | None:
     if isinstance(messages, str):
-        return len(messages.encode())
+        return _utf8_bound(messages)
     size = 0
     for message in messages:
         if not isinstance(message, dict) or message.get("files"):
@@ -1541,7 +1553,7 @@ def _messages_utf8_size(messages: str | list[LLMMessage]) -> int | None:
             for part in content
         ):
             return None
-        size += _MESSAGE_OVERHEAD_TOKENS + len(
-            json.dumps(message, ensure_ascii=False).encode()
+        size += _MESSAGE_OVERHEAD_TOKENS + _utf8_bound(
+            json.dumps(message, ensure_ascii=False)
         )
     return size

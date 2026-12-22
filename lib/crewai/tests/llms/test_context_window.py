@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Callable
 import logging
 from unittest.mock import AsyncMock, MagicMock
 import uuid
@@ -1074,6 +1075,130 @@ def test_large_openai_additional_params_still_ask_the_provider(api: str) -> None
         api_key="sk-test",
         api=api,
         additional_params={"instructions": "i" * 8_000},
+        context_window_size=12_000,
+    )
+
+    with patch.object(
+        OpenAICompletion, "get_input_tokens_count", return_value=1
+    ) as count:
+        llm.is_context_window_overflowing_threshold([{"role": "user", "content": "hi"}])
+
+    count.assert_called_once()
+
+
+_ADVERSARIAL_TEXT = {
+    "english": "The quarterly report shows revenue grew 12% year over year. " * 50,
+    "cjk": "季度报告显示收入同比增长百分之十二。" * 50,
+    "emoji-zwj": "👨\u200d👩\u200d👧\u200d👦🏳️\u200d🌈" * 100,
+    "combining-marks": "e\u0301\u0302\u0303\u0304" * 200,
+    "fullwidth": "ＡＢＣＤ１２３４" * 100,
+    "nfkc-expanding": "\ufdfa\ufdfb" * 300,
+    "ligatures": "\ufb03\u3392\u33a1\u2474" * 200,
+}
+
+
+def _offline_tokenizers() -> dict[str, Callable[[str], int]]:
+    """Real tokenizers that litellm bundles, so counting needs no network."""
+    import os
+
+    litellm = pytest.importorskip("litellm")
+    tiktoken = pytest.importorskip("tiktoken")
+    tokenizers = pytest.importorskip("tokenizers")
+    bundled = os.path.join(
+        os.path.dirname(litellm.__file__), "litellm_core_utils", "tokenizers"
+    )
+    os.environ.setdefault("TIKTOKEN_CACHE_DIR", bundled)
+    claude = tokenizers.Tokenizer.from_file(
+        os.path.join(bundled, "anthropic_tokenizer.json")
+    )
+    counters: dict[str, Callable[[str], int]] = {
+        "anthropic (NFKC)": lambda text: len(claude.encode(text).ids)
+    }
+    for name in ("o200k_base", "cl100k_base"):
+        encoding = tiktoken.get_encoding(name)
+        counters[name] = lambda text, e=encoding: len(
+            e.encode(text, disallowed_special=())
+        )
+    return counters
+
+
+@pytest.mark.parametrize("case", sorted(_ADVERSARIAL_TEXT))
+def test_a_request_that_overflows_by_a_real_tokenizer_is_never_skipped(
+    case: str,
+) -> None:
+    from crewai.llms.base_llm import BaseLLM
+
+    messages = [{"role": "user", "content": _ADVERSARIAL_TEXT[case]}]
+
+    for tokenizer, count_tokens in _offline_tokenizers().items():
+        tokens = count_tokens(_ADVERSARIAL_TEXT[case])
+
+        class TokenizerLLM(BaseLLM):
+            def call(self, *args: object, **kwargs: object) -> str:
+                return "ok"
+
+            def _preflight_extra_input(self) -> str | None:
+                return ""
+
+            def get_input_tokens_count(self, *args: object, **kwargs: object) -> int:
+                return tokens
+
+            def get_context_window_size(self) -> int:
+                return tokens - 1
+
+        llm = TokenizerLLM(model="tokenizer")
+
+        assert llm.is_context_window_overflowing_threshold(messages) is True, (
+            f"{tokenizer} counts {tokens} tokens for {case!r}, over the window, "
+            "but the preflight skipped the count"
+        )
+
+
+@pytest.mark.parametrize(
+    ("module", "class_name", "kwargs"),
+    [
+        pytest.param(
+            "crewai.llms.providers.openai_compatible.completion",
+            "OpenAICompatibleCompletion",
+            {"model": "deepseek-chat", "provider": "deepseek", "api_key": "k"},
+            id="openai-compatible",
+        ),
+        pytest.param(
+            "crewai.llms.providers.snowflake.completion",
+            "SnowflakeCompletion",
+            {"model": "claude-3-5-sonnet", "api_key": "k", "account": "acct"},
+            id="snowflake",
+        ),
+    ],
+)
+def test_providers_that_count_locally_get_the_same_answer_as_their_estimate(
+    module: str, class_name: str, kwargs: dict[str, str]
+) -> None:
+    import importlib
+
+    provider = getattr(importlib.import_module(module), class_name)
+    llm = provider(**kwargs, context_window_size=4_000)
+    window = llm.get_context_window_size()
+
+    for chars in range(0, 8 * window, window // 4):
+        messages = [{"role": "user", "content": "x" * chars}]
+        estimate_overflows = llm.get_input_tokens_count(messages) > window
+
+        assert llm.is_context_window_overflowing_threshold(messages) is (
+            estimate_overflows
+        ), f"{chars} characters"
+
+
+def test_openai_builtin_tools_count_toward_the_bound() -> None:
+    from unittest.mock import patch
+
+    from crewai.llms.providers.openai.completion import OpenAICompletion
+
+    llm = OpenAICompletion(
+        model="gpt-4o",
+        api_key="sk-test",
+        api="responses",
+        builtin_tools=["web_search"] * 1_500,
         context_window_size=12_000,
     )
 
