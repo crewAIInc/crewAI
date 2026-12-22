@@ -64,3 +64,48 @@ class TestGoalAlignmentEvaluator(BaseEvaluationMetricsTest):
         assert isinstance(result, EvaluationScore)
         assert result.score is None
         assert "Failed to parse" in result.feedback
+
+    @patch("crewai.utilities.llm_utils.create_llm")
+    def test_missing_score_returns_none(
+        self, mock_create_llm, mock_agent, mock_task, execution_trace
+    ):
+        for reply in (
+            '{"feedback": "judge refused to rate this output"}',
+            '{"rating": 9, "feedback": "great"}',
+            '{"score": null, "feedback": "unscored"}',
+        ):
+            mock_llm = MagicMock(spec=LLM)
+            mock_llm.call.return_value = reply
+            mock_create_llm.return_value = mock_llm
+
+            evaluator = GoalAlignmentEvaluator(llm=mock_llm)
+            result = evaluator.evaluate(
+                agent=mock_agent,
+                task=mock_task,
+                execution_trace=execution_trace,
+                final_output="This is the final output",
+            )
+
+            assert isinstance(result, EvaluationScore)
+            assert result.score is None
+
+    @patch("crewai.utilities.llm_utils.create_llm")
+    def test_explicit_zero_score_is_preserved(
+        self, mock_create_llm, mock_agent, mock_task, execution_trace
+    ):
+        mock_llm = MagicMock(spec=LLM)
+        mock_llm.call.return_value = (
+            '{"score": 0, "feedback": "Complete misalignment."}'
+        )
+        mock_create_llm.return_value = mock_llm
+
+        evaluator = GoalAlignmentEvaluator(llm=mock_llm)
+        result = evaluator.evaluate(
+            agent=mock_agent,
+            task=mock_task,
+            execution_trace=execution_trace,
+            final_output="This is the final output",
+        )
+
+        assert isinstance(result, EvaluationScore)
+        assert result.score == 0.0
