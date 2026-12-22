@@ -242,7 +242,6 @@ def test_a_reused_agent_offers_each_kickoff_only_the_tools_its_caller_listed(
         backstory="b",
         llm=llm,
         mcps=[MCPServerHTTP(url=url, auth=ContextVarSigner())],
-        plan_tool=False,
     )
 
     for name in ("admin", "user"):

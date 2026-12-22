@@ -188,8 +188,6 @@ def assert_counted_every_row(text: str) -> None:
 
 
 def reader(llm: BaseLLM, **kwargs: Any) -> Agent:
-    # These tests check the spreadsheet tools alone.
-    kwargs.setdefault("plan_tool", False)
     return Agent(
         role="Ticket Spreadsheet Reader",
         goal="Extract every ticket",
@@ -381,7 +379,6 @@ def test_a_declarative_flow_agent_step_given_the_url_in_state(downloads, monkeyp
     def load_with_scripted_llm(*args: Any, **kwargs: Any) -> Any:
         agent, response_format = load(*args, **kwargs)
         agent.llm = llm
-        agent.plan_tool = False
         return agent, response_format
 
     monkeypatch.setattr(json_loader, "load_agent_from_definition", load_with_scripted_llm)

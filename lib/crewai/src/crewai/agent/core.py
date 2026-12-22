@@ -388,13 +388,6 @@ class Agent(BaseAgent):
         default=None,
         description="Callback to be executed after each step of the agent execution.",
     )
-    plan_tool: bool = Field(
-        default=True,
-        description=(
-            "Give a standalone agent that has tools an update_plan tool for "
-            "multi-step work. Ignored when planning is enabled."
-        ),
-    )
     use_system_prompt: bool | None = Field(
         default=True,
         description="Use system prompt for the agent.",
@@ -1980,13 +1973,6 @@ class Agent(BaseAgent):
             raw_tools.append(
                 create_knowledge_tool(self.knowledge, get_knowledge_config(self))
             )
-
-        # Only an agent that already works with tools gets one; adding the
-        # first tool would switch a tool-less agent's prompt format.
-        if raw_tools and self.plan_tool and not self.planning_enabled:
-            from crewai.tools.plan_tools import create_plan_tool
-
-            raw_tools.append(create_plan_tool())
 
         raw_tools = self._with_artifact_tool(raw_tools)
         # The model is sent only the file types its provider takes; the rest

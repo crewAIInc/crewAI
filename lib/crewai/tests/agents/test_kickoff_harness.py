@@ -13,7 +13,6 @@ from crewai import Agent
 from crewai.knowledge.source.string_knowledge_source import StringKnowledgeSource
 from crewai.llms.base_llm import BaseLLM
 from crewai.tools import BaseTool
-from crewai.tools.plan_tools import UpdatePlanTool
 
 
 class ScriptedLLM(BaseLLM):
@@ -168,49 +167,6 @@ def test_kickoff_searches_knowledge_sources_through_a_tool():
     assert result.raw == "Lutz"
 
 
-class TestPlanTool:
-    def test_agent_with_tools_is_offered_the_plan_tool(self):
-        llm = ScriptedLLM()
-        Agent(role="r", goal="g", backstory="b", llm=llm, tools=[EchoTool()]).kickoff(
-            "hi"
-        )
-
-        assert "update_plan" in _system(llm)
-
-    def test_agent_without_tools_is_not_offered_the_plan_tool(self):
-        llm = ScriptedLLM()
-        Agent(role="r", goal="g", backstory="b", llm=llm).kickoff("hi")
-
-        assert "update_plan" not in _system(llm)
-
-    def test_plan_tool_can_be_turned_off(self):
-        llm = ScriptedLLM()
-        Agent(
-            role="r",
-            goal="g",
-            backstory="b",
-            llm=llm,
-            tools=[EchoTool()],
-            plan_tool=False,
-        ).kickoff("hi")
-
-        assert "update_plan" not in _system(llm)
-
-    def test_plan_tool_renders_a_checklist(self):
-        result = UpdatePlanTool().run(
-            steps=[
-                {"step": "Find the data", "status": "completed"},
-                {"step": "Write the report", "status": "in_progress"},
-                {"step": "Check it"},
-            ]
-        )
-
-        assert "[x] Find the data" in result
-        assert "[>] Write the report" in result
-        assert "[ ] Check it" in result
-        assert "2 step(s) left" in result
-
-
 def test_agent_with_tools_gets_working_rules():
     llm = ScriptedLLM()
     Agent(role="r", goal="g", backstory="b", llm=llm, tools=[EchoTool()]).kickoff("hi")
@@ -258,12 +214,8 @@ class NativeScriptedLLM(ScriptedLLM):
     def __init__(self, replies: list[Any] | None = None, delay: float = 0.0):
         super().__init__(delay=delay)
         self.replies = replies or []
-        self.tools_offered: list[list[str]] = []
 
-    def call(self, messages: Any, tools: Any = None, **kwargs: Any) -> Any:
-        self.tools_offered.append(
-            [t.get("function", t).get("name", "") for t in (tools or [])]
-        )
+    def call(self, messages: Any, **kwargs: Any) -> Any:
         self.calls.append([dict(m) for m in messages])
         index = len(self.calls) - 1
         if index < len(self.replies):
@@ -293,13 +245,12 @@ class TestNativeToolCalling:
         assert "answer 1" in retry
         assert "Mention Argentina in the answer." in retry
 
-    def test_plan_tool_and_working_rules_are_offered(self):
+    def test_working_rules_are_in_the_system_prompt(self):
         llm = NativeScriptedLLM()
         Agent(role="r", goal="g", backstory="b", llm=llm, tools=[EchoTool()]).kickoff(
             "hi"
         )
 
-        assert "update_plan" in llm.tools_offered[0]
         assert "Check every tool result" in _system(llm)
 
     def test_kickoff_searches_knowledge(self):
