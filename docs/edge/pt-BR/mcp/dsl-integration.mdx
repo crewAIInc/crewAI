@@ -193,6 +193,8 @@ agente = Agent(
 # Isso minimiza o overhead de conexão e melhora a performance de inicialização
 ```
 
+Cada chamada de ferramenta abre sua própria conexão e a fecha quando a chamada retorna. Com `MCPServerStdio`, isso inicia um novo processo de servidor por chamada, portanto as chamadas não compartilham estado de sessão. Para servidores que mantêm estado na sessão entre chamadas, use [MCPServerAdapter](/pt-BR/mcp/overview), que mantém uma única conexão aberta durante todo o bloco `with`.
+
 ## Melhores Práticas
 
 ### 1. Use Ferramentas Específicas Quando Possível

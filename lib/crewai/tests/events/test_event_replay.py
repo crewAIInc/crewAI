@@ -167,7 +167,9 @@ class TestCheckpointResumeReplaysEvents:
                 captured_finished.append(event.method_name)
 
             ThreeStepFlow().kickoff(
-                from_checkpoint=CheckpointConfig(restore_from=location)
+                from_checkpoint=CheckpointConfig(
+                    restore_from=location, location=str(tmp_path / "resumed")
+                )
             )
 
         assert captured_started == ["step_a", "step_b", "step_c"]

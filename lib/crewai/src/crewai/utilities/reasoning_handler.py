@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import json
 import logging
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
@@ -25,6 +26,8 @@ if TYPE_CHECKING:
     from crewai.agent import Agent
     from crewai.agent.planning_config import PlanningConfig
     from crewai.task import Task
+    from crewai.tools.base_tool import BaseTool
+    from crewai.tools.structured_tool import CrewStructuredTool
 
 
 class ReasoningPlan(BaseModel):
@@ -126,6 +129,7 @@ class AgentReasoning:
         *,
         description: str | None = None,
         expected_output: str | None = None,
+        tools: Sequence[BaseTool | CrewStructuredTool] | None = None,
     ) -> None:
         """Initialize the AgentReasoning with an agent and optional task.
 
@@ -134,9 +138,15 @@ class AgentReasoning:
             task: The task for which the agent is planning (optional).
             description: Task description or input text (used if task is None).
             expected_output: Expected output (used if task is None).
+            tools: The tools the run will actually offer the model. The
+                executor passes its own list, which holds the tools added at
+                kickoff (memory, MCP, skills, files) that ``agent.tools`` and
+                ``task.tools`` lack; without it the plan is built around the
+                wrong tool list.
         """
         self.agent = agent
         self.task = task
+        self._tools = list(tools) if tools is not None else None
         self._description = description or (
             task.description if task else "Complete the requested task"
         )
@@ -544,14 +554,17 @@ class AgentReasoning:
             Comma-separated list of tool names.
         """
         try:
-            tools = []
-            if self.task:
-                tools = self.task.tools or []
-            if not tools:
-                tools = getattr(self.agent, "tools", []) or []
+            tools: Sequence[Any] = []
+            if self._tools is not None:
+                tools = self._tools
+            else:
+                if self.task:
+                    tools = self.task.tools or []
+                if not tools:
+                    tools = getattr(self.agent, "tools", []) or []
             if not tools:
                 return "No tools available"
-            return ", ".join([sanitize_tool_name(tool.name) for tool in tools])
+            return ", ".join(sanitize_tool_name(tool.name) for tool in tools)
         except (AttributeError, TypeError):
             return "No tools available"
 
