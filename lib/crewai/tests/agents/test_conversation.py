@@ -1206,3 +1206,35 @@ def test_chat_starts_when_the_warm_up_fails(monkeypatch):
     outputs = []
     agent.chat(input_fn=lambda _: next(inputs), output_fn=outputs.append)
     assert outputs[-1].endswith("Public answer")
+
+
+def test_a_message_sent_during_the_warm_up_does_not_wait_for_it(monkeypatch):
+    import threading
+
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+    counting, release = threading.Event(), threading.Event()
+
+    class SlowToConnectLLM(RecordingLLM):
+        def get_input_tokens_count(self, messages, tools=None, response_model=None):
+            if threading.current_thread().name == "crewai-chat-warm-up":
+                counting.set()
+                release.wait(30)
+            return 1
+
+    agent = Agent(role="Assistant", goal="Help", backstory="Helpful", llm=SlowToConnectLLM(), conversational=True)
+    outputs = []
+    answered_while_warming_up = []
+
+    def user(_):
+        assert counting.wait(timeout=5)
+        if not outputs:
+            return "Hello"
+        answered_while_warming_up.append(not release.is_set())
+        return "exit"
+
+    try:
+        agent.chat(input_fn=user, output_fn=outputs.append)
+    finally:
+        release.set()
+    assert outputs[-1].endswith("Public answer")
+    assert answered_while_warming_up == [True]
