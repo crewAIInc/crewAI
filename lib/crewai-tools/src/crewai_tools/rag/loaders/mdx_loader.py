@@ -33,11 +33,11 @@ class MDXLoader(BaseLoader):
 
     @staticmethod
     def _load_from_file(path: str) -> str:
-        with open(path, encoding="utf-8") as file:
+        with open(path, encoding="utf-8-sig") as file:
             return file.read()
 
     def _parse_mdx(self, content: str, source_ref: str) -> LoaderResult:
-        cleaned_content = content
+        cleaned_content = content.removeprefix("\ufeff")
 
         cleaned_content = _IMPORT_PATTERN.sub("", cleaned_content)
 
