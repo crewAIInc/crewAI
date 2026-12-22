@@ -874,3 +874,103 @@ def test_a_chained_response_still_asks_the_provider() -> None:
         )
 
     count.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("module", "class_name", "kwargs"),
+    [
+        (
+            "crewai.llms.providers.anthropic.completion",
+            "AnthropicCompletion",
+            {"model": "claude-sonnet-4-5", "api_key": "sk-ant-test"},
+        ),
+        (
+            "crewai.llms.providers.gemini.completion",
+            "GeminiCompletion",
+            {"model": "gemini-2.5-flash", "api_key": "g-test"},
+        ),
+        (
+            "crewai.llms.providers.bedrock.completion",
+            "BedrockCompletion",
+            {
+                "model": "anthropic.claude-sonnet-4-5",
+                "aws_access_key_id": "a",
+                "aws_secret_access_key": "b",
+                "region_name": "us-east-1",
+            },
+        ),
+    ],
+)
+def test_each_native_count_provider_skips_its_count_for_a_short_text_request(
+    module: str, class_name: str, kwargs: dict[str, str]
+) -> None:
+    import importlib
+    from unittest.mock import patch
+
+    provider = getattr(importlib.import_module(module), class_name)
+    llm = provider(**kwargs)
+    messages = [
+        {"role": "system", "content": "You are a careful analyst."},
+        {"role": "user", "content": "Summarize the report."},
+    ]
+
+    with patch.object(provider, "get_input_tokens_count") as count:
+        assert llm.is_context_window_overflowing_threshold(messages) is False
+
+    count.assert_not_called()
+
+
+def test_a_previous_response_id_still_asks_the_provider() -> None:
+    from unittest.mock import patch
+
+    from crewai.llms.providers.openai.completion import OpenAICompletion
+
+    llm = OpenAICompletion(
+        model="gpt-4o", api_key="sk-test", api="responses", previous_response_id="resp_1"
+    )
+
+    with patch.object(
+        OpenAICompletion, "get_input_tokens_count", return_value=1
+    ) as count:
+        llm.is_context_window_overflowing_threshold(
+            [{"role": "user", "content": "continue"}]
+        )
+
+    count.assert_called_once()
+
+
+def test_configured_instructions_count_toward_the_bound() -> None:
+    from unittest.mock import patch
+
+    from crewai.llms.providers.openai.completion import OpenAICompletion
+
+    llm = OpenAICompletion(
+        model="gpt-4o",
+        api_key="sk-test",
+        api="responses",
+        instructions="i" * 4_000,
+        context_window_size=6_000,
+    )
+
+    with patch.object(
+        OpenAICompletion, "get_input_tokens_count", return_value=1
+    ) as count:
+        llm.is_context_window_overflowing_threshold([{"role": "user", "content": "hi"}])
+
+    count.assert_called_once()
+
+
+def test_a_message_with_files_still_asks_the_provider() -> None:
+    from unittest.mock import patch
+
+    from crewai.llms.providers.openai.completion import OpenAICompletion
+
+    llm = OpenAICompletion(model="gpt-4o", api_key="sk-test")
+    messages = [{"role": "user", "content": "Read it.", "files": {"report": object()}}]
+
+    with patch.object(
+        OpenAICompletion, "get_input_tokens_count", return_value=1
+    ) as count:
+        llm.is_context_window_overflowing_threshold(messages)
+
+    count.assert_called_once()
