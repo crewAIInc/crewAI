@@ -61,8 +61,9 @@ The `LinkupSearchTool` accepts the following parameters:
 
 ### Run Parameters
 - **query**: Required. The search term or phrase.
-- **depth**: Optional. The search depth. Default is "standard".
-- **output_type**: Optional. The type of output. Default is "searchResults".
+- **depth**: Optional. The search depth: "standard" or "deep". Default is "standard".
+- **output_type**: Optional. The type of output: "searchResults", "sourcedAnswer" or "structured". Default is "searchResults".
+- **structured_output_schema**: Optional. An object JSON schema, as a dict or a JSON string, that shapes the result. Required when `output_type` is "structured".
 
 ## Advanced Usage
 
@@ -74,6 +75,21 @@ results = linkup_tool.run(
     query="Women Nobel Prize Physics",
     depth="deep",
     output_type="searchResults"
+)
+```
+
+To get a result shaped by your own JSON schema, set `output_type` to "structured" and pass `structured_output_schema`:
+
+```python Code
+results = linkup_tool.run(
+    query="Women Nobel Prize Physics",
+    output_type="structured",
+    structured_output_schema={
+        "type": "object",
+        "properties": {
+            "laureates": {"type": "array", "items": {"type": "string"}}
+        },
+    },
 )
 ```
 
@@ -92,6 +108,33 @@ The tool returns results in the following format:
     },
     // Additional results...
   ]
+}
+```
+
+With `output_type="sourcedAnswer"`, the tool returns an answer and its sources:
+
+```json
+{
+  "success": true,
+  "answer": "Answer text...",
+  "sources": [
+    {
+      "name": "Source Title",
+      "url": "https://example.com/source",
+      "snippet": "Relevant excerpt..."
+    }
+  ]
+}
+```
+
+With `output_type="structured"`, `results` holds the object Linkup returns for your schema:
+
+```json
+{
+  "success": true,
+  "results": {
+    "laureates": ["Marie Curie", "Maria Goeppert Mayer"]
+  }
 }
 ```
 
