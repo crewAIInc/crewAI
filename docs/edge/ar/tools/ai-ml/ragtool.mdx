@@ -310,6 +310,8 @@ rag_tool = RagTool(config=config, summarize=True)
     }
     ```
 
+    يتطلب `crewai[chromadb]` والحزمة `ollama`: `pip install "crewai[chromadb]" ollama`.
+
     **خيارات الإعداد:**
     - `model_name` (str): اسم نموذج Ollama (مثل `llama2`، `mistral`، `nomic-embed-text`)
     - `url` (str): عنوان URL لنقطة نهاية API الخاصة بـ Ollama. القيمة الافتراضية: `http://localhost:11434/api/embeddings`
