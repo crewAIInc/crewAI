@@ -3700,6 +3700,33 @@ async def test_conversation_shows_finished_messages_and_the_reply_in_progress() 
 
 
 @pytest.mark.asyncio
+async def test_a_reply_that_could_not_be_drawn_is_drawn_on_the_next_tick(monkeypatch) -> None:
+    from textual.css.query import NoMatches
+
+    app = CrewRunApp(crew_name="Demo", conversational=True)
+
+    async with app.run_test(size=(100, 40)):
+        app._tick_timer.stop()
+        app._is_streaming = True
+        app._streaming_text = "The answer is 4."
+
+        with monkeypatch.context() as patch:
+            original = Static.update
+
+            def update(self, *args, **kwargs):
+                if self.id == "stream-content":
+                    raise NoMatches("not on this screen")
+                return original(self, *args, **kwargs)
+
+            patch.setattr(Static, "update", update)
+            app._tick()
+        assert "The answer is 4." not in _shown(app, "#stream-content")
+
+        app._tick()
+        assert "The answer is 4." in _shown(app, "#stream-content")
+
+
+@pytest.mark.asyncio
 async def test_idle_conversation_ticks_redraw_nothing(monkeypatch) -> None:
     """A long conversation is not redrawn eight times a second while idle."""
     app = CrewRunApp(crew_name="Demo", conversational=True)

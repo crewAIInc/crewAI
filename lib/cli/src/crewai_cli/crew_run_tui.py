@@ -2354,7 +2354,6 @@ FooterKey .footer-key--key {
         )
         if drawn.get("reply") == reply:
             return
-        drawn["reply"] = reply
         t = Text()
         should_scroll = False
         if self._is_streaming and self._streaming_text:
@@ -2368,6 +2367,7 @@ FooterKey .footer-key--key {
             t.append("\n  Error\n", style=f"bold {_C_RED}")
             t.append(f"  {self._error}\n", style=_C_RED)
         self.query_one("#stream-content", Static).update(t)
+        drawn["reply"] = reply
         if should_scroll:
             try:
                 self.query_one("#scroll-area", VerticalScroll).scroll_end(animate=False)
