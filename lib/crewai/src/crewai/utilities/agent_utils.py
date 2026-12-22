@@ -12,6 +12,7 @@ import json
 import logging
 import re
 from typing import TYPE_CHECKING, Any, Final
+from uuid import uuid4
 import warnings
 
 from crewai_core.printer import ColoredText, Printer
@@ -42,7 +43,7 @@ from crewai.llms.base_llm import (
 )
 from crewai.telemetry.telemetry import Telemetry
 from crewai.tools import BaseTool as CrewAITool
-from crewai.tools.base_tool import BaseTool
+from crewai.tools.base_tool import BaseTool, never_cached
 from crewai.tools.structured_tool import (
     CrewStructuredTool,
     strip_composite_description_prefix,
@@ -273,12 +274,15 @@ def convert_tools_to_openai_schema(
 
     for tool in tools:
         parameters: dict[str, Any] = {}
+        strict = True
         if hasattr(tool, "args_schema") and tool.args_schema is not None:
             try:
                 schema_output = generate_model_description(
                     tool.args_schema, strip_null_types=False
                 )
-                parameters = schema_output.get("json_schema", {}).get("schema", {})
+                json_schema = schema_output.get("json_schema", {})
+                parameters = json_schema.get("schema", {})
+                strict = json_schema.get("strict", True)
                 parameters.pop("title", None)
                 parameters.pop("description", None)
             except Exception:
@@ -305,7 +309,7 @@ def convert_tools_to_openai_schema(
                 "name": sanitized_name,
                 "description": description,
                 "parameters": parameters,
-                "strict": True,
+                "strict": strict,
             },
         }
         openai_tools.append(schema)
@@ -1278,10 +1282,41 @@ def track_delegation_if_needed(
         task.increment_delegations(coworker)
 
 
+def generate_tool_call_id() -> str:
+    """Return a new tool-call ID for a call the provider did not give one.
+
+    The ID is random, so it never repeats within a kickoff or across
+    conversational turns, unlike a counter or a Python object id.
+    """
+    return f"call_{uuid4().hex[:24]}"
+
+
+def _ensure_tool_call_id(holder: Any, current: Any) -> str:
+    """Return ``current`` if set, else stamp a generated ID onto ``holder``.
+
+    Stamping keeps the ID stable when the same tool call is read again, so the
+    assistant message and its tool result reference the same ID.
+    """
+    if current:
+        return current  # type: ignore[no-any-return]
+    call_id = generate_tool_call_id()
+    # Stamping is best effort: a frozen or read-only call still gets a valid
+    # unique ID, it just is not reused if the same call is read again.
+    with contextlib.suppress(AttributeError, TypeError, ValueError):
+        if isinstance(holder, dict):
+            holder["id"] = call_id
+        else:
+            holder.id = call_id
+    return call_id
+
+
 def extract_tool_call_info(
     tool_call: Any,
 ) -> tuple[str, str, dict[str, Any] | str] | None:
     """Extract tool call ID, name, and arguments from various provider formats.
+
+    Provider IDs are kept. A call without one gets a generated ID that is
+    stored on the call, so repeated reads return the same ID.
 
     Args:
         tool_call: The tool call object to extract info from.
@@ -1291,7 +1326,7 @@ def extract_tool_call_info(
     """
     if hasattr(tool_call, "function"):
         # OpenAI-style: has .function.name and .function.arguments
-        call_id = getattr(tool_call, "id", f"call_{id(tool_call)}")
+        call_id = _ensure_tool_call_id(tool_call, getattr(tool_call, "id", None))
         return (
             call_id,
             sanitize_tool_name(tool_call.function.name),
@@ -1299,15 +1334,18 @@ def extract_tool_call_info(
         )
     if hasattr(tool_call, "function_call") and tool_call.function_call:
         # Gemini-style: has .function_call.name and .function_call.args
-        call_id = f"call_{id(tool_call)}"
+        function_call = tool_call.function_call
+        call_id = _ensure_tool_call_id(
+            function_call, getattr(function_call, "id", None)
+        )
         return (
             call_id,
-            sanitize_tool_name(tool_call.function_call.name),
-            dict(tool_call.function_call.args) if tool_call.function_call.args else {},
+            sanitize_tool_name(function_call.name),
+            dict(function_call.args) if function_call.args else {},
         )
     if hasattr(tool_call, "name") and hasattr(tool_call, "input"):
         # Anthropic format: has .name and .input (ToolUseBlock)
-        call_id = getattr(tool_call, "id", f"call_{id(tool_call)}")
+        call_id = _ensure_tool_call_id(tool_call, getattr(tool_call, "id", None))
         return call_id, sanitize_tool_name(tool_call.name), tool_call.input
     if isinstance(tool_call, dict):
         # Prefer the Responses API "call_id", then OpenAI "id", then Bedrock
@@ -1315,11 +1353,11 @@ def extract_tool_call_info(
         # both "id" (fc_...) and "call_id" (call_...) with different values, and the
         # matching function_call_output must reference "call_id" -- reading "id"
         # would produce a tool result that can't be correlated to its invocation.
-        call_id = (
+        call_id = _ensure_tool_call_id(
+            tool_call,
             tool_call.get("call_id")
             or tool_call.get("id")
-            or tool_call.get("toolUseId")
-            or f"call_{id(tool_call)}"
+            or tool_call.get("toolUseId"),
         )
         func_info = tool_call.get("function", {})
         func_name = func_info.get("name", "") or tool_call.get("name", "")
@@ -1649,6 +1687,7 @@ def execute_single_native_tool_call(
         and tools_handler
         and tools_handler.cache
         and output_tool is not None
+        and not never_cached(output_tool)
     ):
         cached_result = tools_handler.cache.read(tool=func_name, input=input_str)
         if cached_result is not None:
@@ -1739,6 +1778,7 @@ def execute_single_native_tool_call(
                 plan_step_description=plan_step_description,
                 started_at=started_at,
                 finished_at=datetime.now(),
+                from_cache=from_cache,
                 failure=reportable_failure(
                     tool_failure,
                     tool=structured_tool,
@@ -1800,30 +1840,41 @@ def parse_tool_call_args(
 
     Returns:
         ``(args_dict, None)`` on success, or ``(None, error_result)`` on
-        JSON parse failure where ``error_result`` is a ready-to-return dict
+        invalid JSON or a non-object value. ``error_result`` is a ready-to-return dict
         with the same shape as ``_execute_single_native_tool_call`` return
         values, carrying an ``INVALID_INPUT`` failure for the caller to report.
     """
+
+    def _invalid_args(message: str, code: str) -> tuple[None, dict[str, Any]]:
+        return None, {
+            "call_id": call_id,
+            "func_name": func_name,
+            "result": message,
+            "from_cache": False,
+            "original_tool": original_tool,
+            "tool_failure": ToolFailure(
+                message=message,
+                reason=ToolFailureReason.INVALID_INPUT,
+                code=code,
+            ),
+        }
+
     if isinstance(func_args, str):
         try:
-            return json.loads(func_args), None
+            func_args = json.loads(func_args)
         except json.JSONDecodeError as e:
-            message = (
+            return _invalid_args(
                 f"Error: Failed to parse tool arguments as JSON: {e}. "
-                f"Please provide valid JSON arguments for the '{func_name}' tool."
+                f"Please provide valid JSON arguments for the '{func_name}' tool.",
+                "json_decode_error",
             )
-            return None, {
-                "call_id": call_id,
-                "func_name": func_name,
-                "result": message,
-                "from_cache": False,
-                "original_tool": original_tool,
-                "tool_failure": ToolFailure(
-                    message=message,
-                    reason=ToolFailureReason.INVALID_INPUT,
-                    code="json_decode_error",
-                ),
-            }
+
+    if not isinstance(func_args, dict):
+        return _invalid_args(
+            f"Error: Tool arguments must be a JSON object for the '{func_name}' tool.",
+            "invalid_arguments_type",
+        )
+
     return func_args, None
 
 

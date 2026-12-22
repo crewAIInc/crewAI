@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import os
 from threading import Thread
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 from uuid import uuid4
@@ -28,6 +29,10 @@ from crewai.telemetry.tracing.grants import (
 )
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 import pytest
+
+
+# Runs here have no login: their traces go to the temporary account.
+pytestmark = pytest.mark.usefixtures("temporary_account")
 
 
 class _TraceTestLLM(BaseLLM):
@@ -452,7 +457,8 @@ class TestTraceListenerSetup:
 
         with trace_consent(consent):
             _traced_crew().kickoff()
-        assert [tier for tier, _ in trace_transport.grants] == ["ephemeral"]
+        # No login: the upload goes to the temporary account.
+        assert [tier for tier, _ in trace_transport.grants] == ["authenticated"]
         assert trace_transport.exporter.get_finished_spans()
 
     def test_trace_listener_with_authenticated_user(self, trace_transport, monkeypatch):
@@ -517,9 +523,15 @@ class TestTraceListenerSetup:
         assert trace_transport.grants == []
         assert trace_transport.exporter.get_finished_spans() == ()
         persisted.assert_called_once_with(
-            {"first_execution_done": True, "trace_consent": False}
+            {
+                "first_execution_done": True,
+                "trace_consent": False,
+                "trace_consent_asked": True,
+                "trace_consent_asked_at": pytest.approx(time.time(), abs=3600),
+            }
         )
 
+    @pytest.mark.usefixtures("own_login_store")
     def test_first_time_user_trace_collection_user_accepts(
         self, trace_transport, monkeypatch
     ):
@@ -537,12 +549,19 @@ class TestTraceListenerSetup:
         with trace_consent(consent):
             _traced_crew().kickoff()
         consent.assert_called_once()
-        assert [tier for tier, _ in trace_transport.grants] == ["ephemeral"]
+        # The fixture's saved login: the upload goes to its own account.
+        assert [tier for tier, _ in trace_transport.grants] == ["authenticated"]
         assert trace_transport.exporter.get_finished_spans()
         persisted.assert_called_once_with(
-            {"first_execution_done": True, "trace_consent": True}
+            {
+                "first_execution_done": True,
+                "trace_consent": True,
+                "trace_consent_asked": True,
+                "trace_consent_asked_at": pytest.approx(time.time(), abs=3600),
+            }
         )
 
+    @pytest.mark.usefixtures("own_login_store")
     def test_first_time_user_trace_consolidation_logic(
         self, trace_transport, monkeypatch
     ):
@@ -564,7 +583,7 @@ class TestTraceListenerSetup:
 
         with trace_consent(consent):
             _traced_crew().kickoff()
-        assert [tier for tier, _ in trace_transport.grants] == ["ephemeral"]
+        assert [tier for tier, _ in trace_transport.grants] == ["authenticated"]
         spans = trace_transport.exporter.get_finished_spans()
         assert [span.name for span in spans].count("execute crew") == 1
         assert len({span.context.trace_id for span in spans}) == 1
@@ -604,11 +623,11 @@ class TestTraceListenerSetup:
             mock_thread_instance.is_alive.assert_called_once()
 
     def test_first_time_handler_graceful_error_handling(self):
-        """Test graceful error handling in first-time trace logic"""
+        """A prompt that fails before anyone answers records no answer."""
 
         with (
             patch(
-                "crewai.events.listeners.tracing.utils.should_auto_collect_first_time_traces",
+                "crewai.events.listeners.tracing.first_time_trace_handler._prompt_can_be_shown",
                 return_value=True,
             ),
             patch(
@@ -616,7 +635,7 @@ class TestTraceListenerSetup:
                 side_effect=Exception("Prompt failed"),
             ),
             patch(
-                "crewai.events.listeners.tracing.first_time_trace_handler.mark_first_execution_completed"
+                "crewai.events.listeners.tracing.first_time_trace_handler._record_trace_answer"
             ) as mock_mark_completed,
         ):
             handler = FirstTimeTraceHandler()
@@ -625,7 +644,7 @@ class TestTraceListenerSetup:
 
             handler.handle_execution_completion()
 
-            mock_mark_completed.assert_called_once()
+            mock_mark_completed.assert_not_called()
 
     def test_trace_batch_marked_as_failed_on_finalize_error(self):
         """Test that trace batch is marked as failed when finalization returns non-200 status"""

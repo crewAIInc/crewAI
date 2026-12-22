@@ -97,6 +97,20 @@ def test_config_validation():
         SnowflakeConfig(account="test_account", user="test_user")
 
 
+def test_missing_connector_installs_the_extra(mock_config):
+    # The extra carries the version floors, so a bare package install would
+    # skip them.
+    module = "crewai_tools.tools.snowflake_search_tool.snowflake_search_tool"
+    with (
+        patch(f"{module}.SNOWFLAKE_AVAILABLE", False),
+        patch("click.confirm", return_value=True),
+        patch("subprocess.run") as run,
+    ):
+        SnowflakeSearchTool(config=mock_config)
+
+    run.assert_called_once_with(["uv", "add", "crewai-tools[snowflake]"], check=True)
+
+
 @pytest.mark.asyncio
 async def test_arun_executes_the_query(snowflake_tool, mock_snowflake_connection):
     """The async tool interface must not fall back to a missing _arun."""
