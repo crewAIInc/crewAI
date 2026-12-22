@@ -229,3 +229,39 @@ class TestToolCollection(unittest.TestCase):
         self.assertEqual(len(filtered), 2)
         self.assertEqual(filtered[0], self.calculator_tool)
         self.assertEqual(filtered[1], self.translator_tool)
+
+    def test_remove_duplicate_restores_shadowed_tool(self):
+        duplicate_tool = self._create_mock_tool("search", "Duplicate Search Tool")
+        self.tools.append(duplicate_tool)
+        self.assertEqual(self.tools["search"], duplicate_tool)
+
+        self.tools.remove(duplicate_tool)
+
+        self.assertEqual(self.tools["search"], self.search_tool)
+
+    def test_pop_duplicate_restores_shadowed_tool(self):
+        duplicate_tool = self._create_mock_tool("search", "Duplicate Search Tool")
+        self.tools.append(duplicate_tool)
+
+        self.assertEqual(self.tools.pop(), duplicate_tool)
+        self.assertEqual(self.tools["search"], self.search_tool)
+
+    def test_setitem_updates_name_cache(self):
+        new_tool = self._create_mock_tool("new", "New Tool")
+        self.tools[0] = new_tool
+
+        self.assertEqual(self.tools["new"], new_tool)
+        with self.assertRaises(KeyError):
+            _ = self.tools["search"]
+
+    def test_delitem_updates_name_cache(self):
+        del self.tools[0]
+
+        with self.assertRaises(KeyError):
+            _ = self.tools["search"]
+
+    def test_iadd_updates_name_cache(self):
+        new_tool = self._create_mock_tool("new", "New Tool")
+        self.tools += [new_tool]
+
+        self.assertEqual(self.tools["new"], new_tool)
