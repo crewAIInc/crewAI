@@ -35,7 +35,7 @@ class PDFKnowledgeSource(BaseFileKnowledgeSource):
             return pdfplumber
         except ImportError as e:
             raise ImportError(
-                "pdfplumber is not installed. Please install it with: pip install pdfplumber"
+                "pdfplumber is not installed. Please install it with: pip install 'crewai[pdfplumber]'"
             ) from e
 
     def add(self) -> None:

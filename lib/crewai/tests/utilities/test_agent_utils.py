@@ -237,6 +237,49 @@ def test_get_llm_response_preserves_a_single_pending_user_request() -> None:
     assert llm.call.call_args.args[0] == messages
 
 
+@pytest.mark.parametrize("mode", ["sync", "async"])
+@pytest.mark.parametrize(
+    ("overflows", "summarizer_error", "compacted"),
+    [(True, None, True), (False, None, False), (True, RuntimeError("down"), False)],
+)
+def test_the_executor_is_told_whether_its_messages_were_compacted(
+    mode: str, overflows: bool, summarizer_error: Exception | None, compacted: bool
+) -> None:
+    messages = [
+        {"role": "user", "content": "earlier context"},
+        {"role": "assistant", "content": "earlier response"},
+        {"role": "user", "content": "pending request"},
+    ]
+    executor = SimpleNamespace(
+        messages=messages,
+        respect_context_window=True,
+        before_llm_call_hooks=[],
+        after_llm_call_hooks=[],
+        request_within_rpm_limit=None,
+        _context_compacted=False,
+    )
+    llm = MagicMock()
+    llm.is_context_window_overflowing_threshold.return_value = overflows
+    llm.summarize_messages.side_effect = summarizer_error
+    llm.call.return_value = "response"
+    llm.acall = AsyncMock(return_value="response")
+    kwargs = {
+        "llm": llm,
+        "messages": messages,
+        "callbacks": [],
+        "printer": Printer(),
+        "executor_context": executor,
+        "verbose": False,
+    }
+
+    if mode == "sync":
+        get_llm_response(**kwargs)
+    else:
+        asyncio.run(aget_llm_response(**kwargs))
+
+    assert executor._context_compacted is compacted
+
+
 @pytest.mark.parametrize(
     "failure_source",
     ["preflight", "summarization"],
@@ -582,6 +625,40 @@ class TestConvertToolsToOpenaiSchema:
         assert schema["function"]["name"] == "minimal"
         # Parameters should be empty dict or have minimal schema
         assert isinstance(schema["function"]["parameters"], dict)
+
+    def test_dict_argument_keeps_its_schema_and_disables_strict(self) -> None:
+        """A dict argument cannot be expressed in strict mode, so its value
+        schema is kept and the tool is marked non-strict instead of closing
+        the argument to an empty object the model could only fill with {}."""
+
+        class FetchArgs(BaseModel):
+            url: str = Field(description="URL to fetch")
+            headers: dict[str, str] = Field(
+                default_factory=dict, description="HTTP headers to send"
+            )
+
+        class FetchTool(BaseTool):
+            name: str = "fetch"
+            description: str = "Fetch a URL"
+            args_schema: type[BaseModel] = FetchArgs
+
+            def _run(self, url: str, headers: dict[str, str] | None = None) -> str:
+                return url
+
+        schemas, _, _ = convert_tools_to_openai_schema([FetchTool()])
+
+        func = schemas[0]["function"]
+        assert func["strict"] is False
+        headers = func["parameters"]["properties"]["headers"]
+        assert headers["type"] == "object"
+        assert headers["additionalProperties"] == {"type": "string"}
+
+    def test_tool_without_dict_argument_stays_strict(self) -> None:
+        schemas, _, _ = convert_tools_to_openai_schema([CalculatorTool()])
+
+        func = schemas[0]["function"]
+        assert func["strict"] is True
+        assert func["parameters"]["additionalProperties"] is False
 
     def test_schema_structure_matches_openai_format(self) -> None:
         """Test that the schema structure matches OpenAI's expected format."""
@@ -980,6 +1057,14 @@ class TestParseToolCallArgs:
         )
         assert error is None
         assert args_dict == {"query": "hello", "options": {"limit": 10}}
+
+    @pytest.mark.parametrize("func_args", ["null", "[]", '"hello"', "42"])
+    def test_non_object_json_returns_error_dict(self, func_args: str) -> None:
+        args_dict, error = parse_tool_call_args(func_args, "run_code", "call_8")
+        assert args_dict is None
+        assert error is not None
+        assert "must be a JSON object" in error["result"]
+        assert error["tool_failure"].code == "invalid_arguments_type"
 
     def test_error_result_has_correct_keys(self) -> None:
         _, error = parse_tool_call_args("{bad json}", "tool", "call_7")

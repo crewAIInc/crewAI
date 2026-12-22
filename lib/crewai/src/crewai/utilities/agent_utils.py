@@ -43,7 +43,7 @@ from crewai.llms.base_llm import (
 )
 from crewai.telemetry.telemetry import Telemetry
 from crewai.tools import BaseTool as CrewAITool
-from crewai.tools.base_tool import BaseTool
+from crewai.tools.base_tool import BaseTool, never_cached
 from crewai.tools.structured_tool import (
     CrewStructuredTool,
     strip_composite_description_prefix,
@@ -274,12 +274,15 @@ def convert_tools_to_openai_schema(
 
     for tool in tools:
         parameters: dict[str, Any] = {}
+        strict = True
         if hasattr(tool, "args_schema") and tool.args_schema is not None:
             try:
                 schema_output = generate_model_description(
                     tool.args_schema, strip_null_types=False
                 )
-                parameters = schema_output.get("json_schema", {}).get("schema", {})
+                json_schema = schema_output.get("json_schema", {})
+                parameters = json_schema.get("schema", {})
+                strict = json_schema.get("strict", True)
                 parameters.pop("title", None)
                 parameters.pop("description", None)
             except Exception:
@@ -306,7 +309,7 @@ def convert_tools_to_openai_schema(
                 "name": sanitized_name,
                 "description": description,
                 "parameters": parameters,
-                "strict": True,
+                "strict": strict,
             },
         }
         openai_tools.append(schema)
@@ -586,8 +589,8 @@ def _summarize_context_before_llm_call(
     from_agent: BaseAgent | None = None,
     *,
     allow_single_user_compaction: bool = False,
-) -> None:
-    """Compact messages after a context-window check.
+) -> bool:
+    """Compact messages after a context-window check, and say whether it did.
 
     Conversational callers allow a single user message because the router
     serializes its entire context into one message. Agent callers preserve
@@ -601,7 +604,7 @@ def _summarize_context_before_llm_call(
         and len(non_system_messages) == 1
         and non_system_messages[0].get("role") == "user"
     ):
-        return
+        return False
 
     model = getattr(llm, "model", None)
     if not isinstance(model, str):
@@ -674,6 +677,7 @@ def _summarize_context_before_llm_call(
                 padding=(1, 2),
             )
         )
+    return True
 
 
 def _proactively_summarize_context(
@@ -688,11 +692,14 @@ def _proactively_summarize_context(
     from_agent: BaseAgent | None = None,
     *,
     allow_single_user_compaction: bool = False,
-) -> None:
-    """Try to summarize oversized context without blocking a valid LLM call."""
+) -> bool:
+    """Try to summarize oversized context without blocking a valid LLM call.
+
+    Returns whether the messages were replaced with a summary.
+    """
     try:
         if llm.is_context_window_overflowing_threshold(messages, tools, response_model):
-            _summarize_context_before_llm_call(
+            return _summarize_context_before_llm_call(
                 llm=llm,
                 messages=messages,
                 callbacks=callbacks,
@@ -709,6 +716,7 @@ def _proactively_summarize_context(
             "Proactive context preflight or summarization failed; continuing with the LLM call.",
             exc_info=True,
         )
+    return False
 
 
 def get_llm_response(
@@ -750,8 +758,10 @@ def get_llm_response(
     with _prepare_llm_call(
         executor_context, messages, printer, verbose=verbose
     ) as prepared_messages:
-        if getattr(executor_context, "respect_context_window", False):
-            _proactively_summarize_context(
+        if (
+            executor_context is not None
+            and getattr(executor_context, "respect_context_window", False)
+            and _proactively_summarize_context(
                 llm=llm,
                 messages=prepared_messages,
                 callbacks=callbacks,
@@ -762,6 +772,8 @@ def get_llm_response(
                 from_task=from_task,
                 from_agent=from_agent,
             )
+        ):
+            executor_context._context_compacted = True
         answer = _call_llm_retrying_empty(
             llm,
             lambda: llm.call(
@@ -826,8 +838,10 @@ async def aget_llm_response(
     with _prepare_llm_call(
         executor_context, messages, printer, verbose=verbose
     ) as prepared_messages:
-        if getattr(executor_context, "respect_context_window", False):
-            await asyncio.to_thread(
+        if (
+            executor_context is not None
+            and getattr(executor_context, "respect_context_window", False)
+            and await asyncio.to_thread(
                 _proactively_summarize_context,
                 llm=llm,
                 messages=prepared_messages,
@@ -839,6 +853,8 @@ async def aget_llm_response(
                 from_task=from_task,
                 from_agent=from_agent,
             )
+        ):
+            executor_context._context_compacted = True
         answer = await _acall_llm_retrying_empty(
             llm,
             lambda: llm.acall(
@@ -1684,6 +1700,7 @@ def execute_single_native_tool_call(
         and tools_handler
         and tools_handler.cache
         and output_tool is not None
+        and not never_cached(output_tool)
     ):
         cached_result = tools_handler.cache.read(tool=func_name, input=input_str)
         if cached_result is not None:
@@ -1836,30 +1853,41 @@ def parse_tool_call_args(
 
     Returns:
         ``(args_dict, None)`` on success, or ``(None, error_result)`` on
-        JSON parse failure where ``error_result`` is a ready-to-return dict
+        invalid JSON or a non-object value. ``error_result`` is a ready-to-return dict
         with the same shape as ``_execute_single_native_tool_call`` return
         values, carrying an ``INVALID_INPUT`` failure for the caller to report.
     """
+
+    def _invalid_args(message: str, code: str) -> tuple[None, dict[str, Any]]:
+        return None, {
+            "call_id": call_id,
+            "func_name": func_name,
+            "result": message,
+            "from_cache": False,
+            "original_tool": original_tool,
+            "tool_failure": ToolFailure(
+                message=message,
+                reason=ToolFailureReason.INVALID_INPUT,
+                code=code,
+            ),
+        }
+
     if isinstance(func_args, str):
         try:
-            return json.loads(func_args), None
+            func_args = json.loads(func_args)
         except json.JSONDecodeError as e:
-            message = (
+            return _invalid_args(
                 f"Error: Failed to parse tool arguments as JSON: {e}. "
-                f"Please provide valid JSON arguments for the '{func_name}' tool."
+                f"Please provide valid JSON arguments for the '{func_name}' tool.",
+                "json_decode_error",
             )
-            return None, {
-                "call_id": call_id,
-                "func_name": func_name,
-                "result": message,
-                "from_cache": False,
-                "original_tool": original_tool,
-                "tool_failure": ToolFailure(
-                    message=message,
-                    reason=ToolFailureReason.INVALID_INPUT,
-                    code="json_decode_error",
-                ),
-            }
+
+    if not isinstance(func_args, dict):
+        return _invalid_args(
+            f"Error: Tool arguments must be a JSON object for the '{func_name}' tool.",
+            "invalid_arguments_type",
+        )
+
     return func_args, None
 
 

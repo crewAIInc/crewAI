@@ -420,9 +420,7 @@ def _awaiting_dir() -> Path:
     account database, never from `HOME` or `XDG_DATA_HOME`: a project's `.env`
     can set those, and a token file it planted there must not count."""
     if os.name == "nt":
-        import appdirs
-
-        return Path(appdirs.user_data_dir("crewai", "CrewAI")) / "eval-awaiting"
+        return Path(_windows_data_dir()) / "eval-awaiting"
     try:
         import pwd
 
@@ -435,6 +433,19 @@ def _awaiting_dir() -> Path:
         else home / ".local" / "share"
     )
     return base / "crewai" / "eval-awaiting"
+
+
+def _windows_data_dir() -> str:
+    try:
+        from crewai_core.paths import user_data_dir
+    except ImportError:
+        # A project's crewai-core older than this CLI has no user_data_dir but
+        # still depends on appdirs. Remove once the JSON crew runner no longer
+        # meets a crewai-core released before user_data_dir.
+        import appdirs
+
+        return appdirs.user_data_dir("crewai", "CrewAI")
+    return user_data_dir("crewai")
 
 
 @contextmanager
@@ -515,7 +526,7 @@ def _an_evaluation_is_waiting() -> dict[str, str | None] | None:
         return None
     try:
         text = (_awaiting_dir() / value).read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
     said: Any = {}
     with contextlib.suppress(ValueError):
@@ -1673,6 +1684,8 @@ FooterKey .footer-key--key {
                 on_status=lambda payload: back(self._evaluation_progress, payload),
                 note=lambda text: back(self._evaluation_note, text),
                 log_in=lambda: self.call_from_thread(self._log_in_for_the_evaluation),
+                # no criteria file is written from a run that failed
+                run_failed=self._status == "failed",
             )
         except EvaluationStoppedError as stopped:
             reason, message = stopped.reason, str(stopped)
@@ -1780,6 +1793,8 @@ FooterKey .footer-key--key {
                     # the file the evaluation wrote, for the line printed once
                     # the app has gone (`_print_evaluation_line`)
                     "wrote_config": finished.get("wrote_eval_config"),
+                    # or why it did not write one from this run
+                    "config_held_back": finished.get("eval_config_held_back"),
                 }
             )
         else:

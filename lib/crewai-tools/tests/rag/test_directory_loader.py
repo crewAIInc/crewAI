@@ -158,3 +158,14 @@ class TestDirectoryLoader:
         assert result.content == ""
         assert result.metadata["total_files"] == 0
         assert result.metadata["processed_files"] == 0
+
+    def test_negative_max_files_rejected(self, temp_directory):
+        for i in range(5):
+            self._create_file(temp_directory, f"file{i}.txt")
+
+        loader = DirectoryLoader()
+        with pytest.raises(ValueError, match="max_files must be non-negative"):
+            loader.load(SourceContent(temp_directory), max_files=-1)
+
+        result = loader.load(SourceContent(temp_directory), max_files=0)
+        assert result.metadata["total_files"] == 0

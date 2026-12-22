@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 from contextlib import closing
+from datetime import datetime
 import json
 from pathlib import Path
 import sqlite3
 
 from click.testing import CliRunner
+from crewai_cli import flow_state_cli
+from crewai_cli.cli import crewai, flow_state, flow_states
 import pytest
-
-from crewai_cli.cli import flow_state
 
 
 FLOW_UUID = "11111111-1111-4111-8111-111111111111"
@@ -83,6 +84,172 @@ def test_json_output_is_the_stored_record(store: Path) -> None:
         "timestamp": "2026-11-15T10:00:00+00:00",
         "state": {"id": FLOW_UUID, "topic": "café", "count": 1},
     }
+
+
+@pytest.fixture
+def value_store(tmp_path: Path, value: object) -> Path:
+    return _create_store(
+        tmp_path / "flow_states.db",
+        [
+            (FLOW_UUID, "draft", "2026-11-15T10:00:00+00:00", '{"value": 0}'),
+            (
+                FLOW_UUID,
+                "review",
+                "2026-11-15T10:05:00+00:00",
+                json.dumps({"value": value}),
+            ),
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        pytest.param(float("nan"), None, id="nan"),
+        pytest.param(float("inf"), None, id="positive-infinity"),
+        pytest.param(-float("inf"), None, id="negative-infinity"),
+        pytest.param(
+            {"nested": {"score": float("nan")}},
+            {"nested": {"score": None}},
+            id="nested-dict",
+        ),
+        pytest.param([0, [float("inf")]], [0, [None]], id="nested-list"),
+        pytest.param(
+            {"a.b": [float("nan"), None, "NaN"], "x[0]": -float("inf")},
+            {"a.b": [None, None, "NaN"], "x[0]": None},
+            id="multiple-values-and-literal-keys",
+        ),
+    ],
+)
+@pytest.mark.parametrize(
+    "command, record_ids",
+    [
+        pytest.param("state", ("2",), id="state"),
+        pytest.param("diff", ("2", "1"), id="diff-before"),
+        pytest.param("diff", ("1", "2"), id="diff-after"),
+    ],
+)
+def test_json_replaces_non_finite_state_values(
+    value_store: Path,
+    command: str,
+    record_ids: tuple[str, ...],
+    expected: object,
+) -> None:
+    before = value_store.read_bytes()
+    result = CliRunner().invoke(
+        crewai,
+        ["flow", command, FLOW_UUID, *record_ids, "--db", str(value_store), "--json"],
+        catch_exceptions=False,
+    )
+
+    assert result.exit_code == 0, result.output
+    assert result.exception is None
+    output = json.loads(result.stdout, parse_constant=_reject_json_constant)
+    if command == "state":
+        assert output["record_id"] == 2
+        assert output["state"] == {"value": expected}
+    else:
+        side = "before" if record_ids[0] == "2" else "after"
+        other_side = "after" if side == "before" else "before"
+        assert output[side]["record_id"] == 2
+        assert output["identical"] is False
+        assert output["changes"] == [
+            {"path": ["value"], "kind": "changed", side: expected, other_side: 0}
+        ]
+    assert result.stderr == ""
+    assert value_store.read_bytes() == before
+
+
+def _reject_json_constant(token: str) -> None:
+    pytest.fail(f"Unexpected non-JSON constant: {token}")
+
+
+def test_flow_json_falls_back_to_string_for_unsupported_value(
+    capsys: pytest.CaptureFixture,
+) -> None:
+    payload = {"state": {"unsupported": {1}}}
+
+    flow_state_cli._echo_flow_json(payload)
+
+    captured = capsys.readouterr()
+    assert captured.out == str(payload) + "\n"
+    assert captured.err == ""
+
+
+@pytest.mark.parametrize("value", [17, 3.5, None, "NaN or Infinity"])
+@pytest.mark.parametrize("command", ["state", "diff"])
+def test_json_preserves_valid_state_values(
+    value_store: Path, value: object, command: str
+) -> None:
+    record_ids = ["2"] if command == "state" else ["1", "2"]
+    result = CliRunner().invoke(
+        crewai,
+        ["flow", command, FLOW_UUID, *record_ids, "--db", str(value_store), "--json"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr == ""
+    output = json.loads(result.stdout, parse_constant=_reject_json_constant)
+    common = {
+        "storage": "flow_states",
+        "db": str(value_store),
+        "flow_uuid": FLOW_UUID,
+    }
+    review = {
+        "record_id": 2,
+        "method_name": "review",
+        "timestamp": "2026-11-15T10:05:00+00:00",
+    }
+    if command == "state":
+        assert output == {**common, **review, "state": {"value": value}}
+    else:
+        assert output == {
+            **common,
+            "before": {
+                "record_id": 1,
+                "method_name": "draft",
+                "timestamp": "2026-11-15T10:00:00+00:00",
+            },
+            "after": review,
+            "identical": False,
+            "changes": [
+                {"path": ["value"], "kind": "changed", "before": 0, "after": value}
+            ],
+        }
+
+
+@pytest.mark.parametrize("value", [float("nan")], ids=["nan"])
+def test_json_diff_omits_unchanged_non_finite_values(value_store: Path) -> None:
+    result = CliRunner().invoke(
+        crewai,
+        ["flow", "diff", FLOW_UUID, "2", "2", "--db", str(value_store), "--json"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr == ""
+    output = json.loads(result.stdout, parse_constant=_reject_json_constant)
+    assert output["identical"] is True
+    assert output["changes"] == []
+
+
+@pytest.mark.parametrize("value", [float("nan")], ids=["nan"])
+@pytest.mark.parametrize(
+    "command, record_ids, expected",
+    [
+        ("state", ("2",), '"value": NaN'),
+        ("diff", ("1", "2"), "~ value: 0 -> NaN"),
+    ],
+)
+def test_text_still_displays_non_finite_state_values(
+    value_store: Path, command: str, record_ids: tuple[str, ...], expected: str
+) -> None:
+    result = CliRunner().invoke(
+        crewai, ["flow", command, FLOW_UUID, *record_ids, "--db", str(value_store)]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr == ""
+    assert expected in result.stdout
 
 
 def test_text_output_names_the_storage_kind_and_the_record(store: Path) -> None:
@@ -230,16 +397,11 @@ def test_reads_a_store_written_by_sqlite_flow_persistence(tmp_path: Path) -> Non
 
 @pytest.fixture
 def default_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Point the default store at tmp_path the way appdirs would resolve it."""
-    calls: list[tuple[str, str]] = []
-
-    def fake_user_data_dir(app_name: str, app_author: str) -> str:
-        calls.append((app_name, app_author))
-        return str(tmp_path / "data" / app_author / app_name)
-
+    """Point the default store at tmp_path."""
     monkeypatch.setenv("CREWAI_STORAGE_DIR", "my_project")
     monkeypatch.setattr(
-        "crewai_core.paths.appdirs.user_data_dir", fake_user_data_dir
+        "crewai_core.paths.user_data_dir",
+        lambda app: str(tmp_path / "data" / "CrewAI" / app),
     )
     return tmp_path / "data" / "CrewAI" / "my_project"
 
@@ -283,3 +445,279 @@ def test_default_matches_sqlite_flow_persistence(default_data_dir: Path) -> None
 
     assert exit_code == 0
     assert json.loads(output)["db"] == persistence.db_path
+
+
+# --- crewai flow states -------------------------------------------------------
+
+
+@pytest.fixture
+def history_store(tmp_path: Path) -> Path:
+    """Four saved states: three for FLOW_UUID, with one for OTHER_UUID between."""
+    return _create_store(
+        tmp_path / "flow_states.db",
+        [
+            (FLOW_UUID, "start", "2026-11-15T10:00:00+00:00", '{"step": 1}'),
+            (OTHER_UUID, "review", "2026-11-15T10:01:00+00:00", '{"step": 1}'),
+            (FLOW_UUID, "research", "2026-11-15T10:02:00+00:00", '{"step": 2}'),
+            (FLOW_UUID, "write_draft", "2026-11-15T10:03:00+00:00", '{"step": 3}'),
+        ],
+    )
+
+
+def _list(*args: str) -> tuple[int, str]:
+    result = CliRunner().invoke(flow_states, list(args))
+    return result.exit_code, result.output
+
+
+def _list_db(db: Path | str, *args: str) -> tuple[int, str]:
+    return _list("--db", str(db), *args)
+
+
+def test_states_json_lists_only_this_flow_oldest_first(history_store: Path) -> None:
+    exit_code, output = _list_db(history_store, FLOW_UUID, "--json")
+
+    assert exit_code == 0
+    assert json.loads(output) == {
+        "storage": "flow_states",
+        "db": str(history_store),
+        "flow_uuid": FLOW_UUID,
+        "limit": 50,
+        "offset": 0,
+        "records": [
+            {
+                "record_id": 1,
+                "method_name": "start",
+                "timestamp": "2026-11-15T10:00:00+00:00",
+            },
+            {
+                "record_id": 3,
+                "method_name": "research",
+                "timestamp": "2026-11-15T10:02:00+00:00",
+            },
+            {
+                "record_id": 4,
+                "method_name": "write_draft",
+                "timestamp": "2026-11-15T10:03:00+00:00",
+            },
+        ],
+    }
+
+
+def test_states_text_is_a_table_without_the_state(history_store: Path) -> None:
+    exit_code, output = _list_db(history_store, FLOW_UUID)
+
+    assert exit_code == 0
+    assert "flow state history (flow_states), not a checkpoint" in output
+    assert f"Source:    {history_store}" in output
+    assert f"Flow UUID: {FLOW_UUID}" in output
+    assert "States:    3 shown (offset 0, limit 50)" in output
+    assert "Record  Method       Time" in output
+    assert "     1  start        2026-11-15T10:00:00+00:00" in output
+    assert "     4  write_draft  2026-11-15T10:03:00+00:00" in output
+    assert "review" not in output
+    assert "step" not in output
+    assert f"Show one: crewai flow state {FLOW_UUID} RECORD_ID" in output
+    assert "More may follow" not in output
+
+
+def test_states_limit_and_offset_page_through_the_history(
+    history_store: Path,
+) -> None:
+    pages = [
+        json.loads(
+            _list_db(history_store, FLOW_UUID, "--limit", "2", *args, "--json")[1]
+        )
+        for args in ((), ("--offset", "2"))
+    ]
+
+    assert [[r["record_id"] for r in page["records"]] for page in pages] == [
+        [1, 3],
+        [4],
+    ]
+    assert [(page["limit"], page["offset"]) for page in pages] == [(2, 0), (2, 2)]
+
+
+def test_a_full_page_points_to_the_next_offset(history_store: Path) -> None:
+    exit_code, output = _list_db(
+        history_store, FLOW_UUID, "--limit", "2", "--offset", "1"
+    )
+
+    assert exit_code == 0
+    assert "States:    2 shown (offset 1, limit 2)" in output
+    assert "More may follow: pass --offset 3 for the next page." in output
+
+
+def test_a_flow_with_no_states_is_not_an_error(history_store: Path) -> None:
+    unknown = "33333333-3333-4333-8333-333333333333"
+
+    exit_code, output = _list_db(history_store, unknown)
+    json_code, json_output = _list_db(history_store, unknown, "--json")
+
+    assert exit_code == 0
+    assert "No saved states for this flow." in output
+    assert json_code == 0
+    assert json.loads(json_output)["records"] == []
+
+
+def test_an_offset_past_the_end_says_so(history_store: Path) -> None:
+    exit_code, output = _list_db(history_store, FLOW_UUID, "--offset", "3")
+
+    assert exit_code == 0
+    assert "No saved states after the first 3." in output
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("--limit", "0"),
+        ("--limit", "1001"),
+        ("--limit", "ten"),
+        ("--offset", "-1"),
+        ("--offset", str(2**63)),
+    ],
+)
+def test_states_rejects_out_of_range_paging(
+    history_store: Path, args: tuple[str, str]
+) -> None:
+    exit_code, output = _list_db(history_store, FLOW_UUID, *args)
+
+    assert exit_code == 2
+    assert args[0] in output
+
+
+def test_states_missing_database_is_not_created(tmp_path: Path) -> None:
+    missing = tmp_path / "missing.db"
+
+    exit_code, output = _list_db(missing, FLOW_UUID)
+
+    assert exit_code == 1
+    assert f"Flow state database not found: {missing}" in output
+    assert not missing.exists()
+
+
+def test_states_rejects_a_file_that_is_not_sqlite(tmp_path: Path) -> None:
+    not_sqlite = tmp_path / "notes.db"
+    not_sqlite.write_text("not a database")
+
+    exit_code, output = _list_db(not_sqlite, FLOW_UUID)
+
+    assert exit_code == 1
+    assert f"Not a SQLite database: {not_sqlite}" in output
+
+
+def test_states_sqlite_file_without_flow_states_is_unsupported(
+    tmp_path: Path,
+) -> None:
+    other = tmp_path / "other.db"
+    with closing(sqlite3.connect(other)) as conn, conn:
+        conn.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY)")
+
+    exit_code, output = _list_db(other, FLOW_UUID)
+
+    assert exit_code == 1
+    assert f"Unsupported flow state database {other}" in output
+    assert "flow_states" in output
+
+
+def test_listing_leaves_the_store_untouched(history_store: Path) -> None:
+    before_bytes = history_store.read_bytes()
+    before_files = sorted(path.name for path in history_store.parent.iterdir())
+
+    for args in (
+        (FLOW_UUID,),
+        (FLOW_UUID, "--json"),
+        (FLOW_UUID, "--limit", "1", "--offset", "5"),
+    ):
+        _list_db(history_store, *args)
+
+    assert history_store.read_bytes() == before_bytes
+    assert sorted(path.name for path in history_store.parent.iterdir()) == before_files
+    with closing(sqlite3.connect(history_store)) as conn:
+        assert conn.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+
+
+def test_states_still_in_the_write_ahead_log_are_listed(history_store: Path) -> None:
+    with closing(sqlite3.connect(history_store)) as writer:
+        writer.execute(
+            "INSERT INTO flow_states (flow_uuid, method_name, timestamp, state_json) "
+            "VALUES (?, ?, ?, ?)",
+            (FLOW_UUID, "publish", "2026-11-15T10:10:00+00:00", '{"step": 4}'),
+        )
+        writer.commit()
+        before_files = sorted(path.name for path in history_store.parent.iterdir())
+
+        exit_code, output = _list_db(history_store, FLOW_UUID, "--json")
+
+        assert sorted(path.name for path in history_store.parent.iterdir()) == (
+            before_files
+        )
+    assert exit_code == 0
+    assert json.loads(output)["records"][-1]["method_name"] == "publish"
+
+
+def test_states_db_defaults_to_the_sqlite_flow_persistence_store(
+    default_data_dir: Path,
+) -> None:
+    default_data_dir.mkdir(parents=True)
+    store = _create_store(
+        default_data_dir / "flow_states.db",
+        [(FLOW_UUID, "start", "2026-11-15T10:00:00+00:00", '{"step": 1}')],
+    )
+
+    exit_code, output = _list(FLOW_UUID, "--json")
+
+    assert exit_code == 0
+    listing = json.loads(output)
+    assert listing["db"] == str(store)
+    assert [r["record_id"] for r in listing["records"]] == [1]
+
+
+def test_states_missing_default_store_creates_nothing(
+    default_data_dir: Path,
+) -> None:
+    exit_code, output = _list(FLOW_UUID)
+
+    assert exit_code == 1
+    assert "pass --db" in output
+    assert not default_data_dir.parent.exists()
+
+
+@pytest.mark.parametrize(("limit", "offset"), [(50, 0), (2, 0), (2, 2), (1, 9)])
+def test_states_match_list_state_history(
+    tmp_path: Path, limit: int, offset: int
+) -> None:
+    """The listing returns what SQLiteFlowPersistence.list_state_history does."""
+    sqlite_persistence = pytest.importorskip("crewai.flow.persistence.sqlite")
+    persistence = sqlite_persistence.SQLiteFlowPersistence(
+        str(tmp_path / "flow_states.db")
+    )
+    # Older releases wrote naive UTC timestamps; both sides must read it as UTC.
+    with closing(sqlite3.connect(persistence.db_path)) as conn, conn:
+        conn.execute(
+            "INSERT INTO flow_states (flow_uuid, method_name, timestamp, state_json) "
+            "VALUES (?, ?, ?, ?)",
+            (FLOW_UUID, "legacy", "2026-11-15T09:59:00.123456", '{"step": 0}'),
+        )
+    for method in ("start", "research", "write_draft", "review", "publish"):
+        persistence.save_state(FLOW_UUID, method, {"id": FLOW_UUID, "step": method})
+    persistence.save_state(OTHER_UUID, "start", {"id": OTHER_UUID})
+
+    exit_code, output = _list_db(
+        persistence.db_path,
+        FLOW_UUID,
+        "--limit",
+        str(limit),
+        "--offset",
+        str(offset),
+        "--json",
+    )
+
+    assert exit_code == 0
+    expected = persistence.list_state_history(FLOW_UUID, limit=limit, offset=offset)
+    listed = json.loads(output)["records"]
+    assert [(r["record_id"], r["method_name"]) for r in listed] == [
+        (record.id, record.method_name) for record in expected
+    ]
+    assert [datetime.fromisoformat(r["timestamp"]) for r in listed] == [
+        record.timestamp for record in expected
+    ]

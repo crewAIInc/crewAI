@@ -128,3 +128,15 @@ class TestCSVLoader:
 
         with pytest.raises(ValueError, match="Error fetching content from URL"):
             loader.load(SourceContent("https://example.com/notfound.csv"))
+
+
+class TestCSVLoaderUtf8Bom:
+    def test_bom_does_not_pollute_first_header(self):
+        result = CSVLoader().load(
+            SourceContent(source="\ufeffname,age\nalice,30")
+        )
+
+        assert result.metadata["columns"] == ["name", "age"]
+        assert "Headers: name | age" in result.content
+        assert "Row 1: name: alice | age: 30" in result.content
+        assert "\ufeff" not in result.content
