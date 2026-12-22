@@ -382,3 +382,79 @@ class TestAsyncProcessAsyncTasks:
         """Test processing empty list of async tasks."""
         result = await test_crew._aprocess_async_tasks([])
         assert result == []
+
+
+class TestAsyncTaskDefaultContext:
+    """Async tasks should get the last sync output as default context."""
+
+    def _build_crew(self, test_agent: Agent) -> Crew:
+        tasks = [
+            Task(
+                description="first",
+                expected_output="First output",
+                agent=test_agent,
+            ),
+            Task(
+                description="second",
+                expected_output="Second output",
+                agent=test_agent,
+            ),
+            Task(
+                description="third-async",
+                expected_output="Third output",
+                agent=test_agent,
+                async_execution=True,
+            ),
+        ]
+        return Crew(agents=[test_agent], tasks=tasks, verbose=False)
+
+    def test_sync_execution_async_task_receives_last_sync_output(
+        self, test_agent: Agent, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """In _execute_tasks, an async task sees the previous sync output."""
+        seen: dict[str, str | None] = {}
+
+        def fake_execute_task(
+            self: Agent, task: Task, context: str | None = None, tools: object = None
+        ) -> str:
+            seen[task.description] = context
+            self._last_messages = []
+            return f"output-of-{task.description}"
+
+        monkeypatch.setattr(Agent, "execute_task", fake_execute_task)
+        crew = self._build_crew(test_agent)
+
+        crew._execute_tasks(crew.tasks)
+
+        async_context = seen["third-async"] or ""
+        assert "output-of-second" in async_context
+        assert "output-of-first" not in async_context
+
+    @pytest.mark.asyncio
+    async def test_async_execution_async_task_receives_last_sync_output(
+        self, test_agent: Agent, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """In _aexecute_tasks, an async task sees the previous sync output."""
+        seen: dict[str, str | None] = {}
+
+        async def fake_aexecute_sync(
+            self: Task,
+            agent: Agent | None = None,
+            context: str | None = None,
+            tools: object = None,
+        ) -> TaskOutput:
+            seen[self.description] = context
+            return TaskOutput(
+                description=self.description,
+                raw=f"output-of-{self.description}",
+                agent="Test Agent",
+            )
+
+        monkeypatch.setattr(Task, "aexecute_sync", fake_aexecute_sync)
+        crew = self._build_crew(test_agent)
+
+        await crew._aexecute_tasks(crew.tasks)
+
+        async_context = seen["third-async"] or ""
+        assert "output-of-second" in async_context
+        assert "output-of-first" not in async_context
