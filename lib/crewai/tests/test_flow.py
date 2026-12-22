@@ -325,6 +325,107 @@ def test_start_runtime_uses_flow_definition_without_legacy_start_metadata():
     assert execution_order == ["begin", "route", "branch", "done"]
 
 
+def test_conditional_start_naming_a_method_runs_when_that_method_completes():
+    """@start("init") fires after init, not only after a router label (#9194)."""
+    executed = []
+
+    class NamedStartFlow(Flow):
+        @start()
+        def init(self):
+            executed.append("init")
+
+        @start("init")
+        def maybe_begin(self):
+            executed.append("maybe_begin")
+
+        @listen(and_(init, maybe_begin))
+        def proceed(self):
+            executed.append("proceed")
+
+    NamedStartFlow().kickoff()
+
+    assert executed == ["init", "maybe_begin", "proceed"]
+
+
+def test_conditional_start_accepts_a_method_reference():
+    executed = []
+
+    class ReferenceStartFlow(Flow):
+        @start()
+        def init(self):
+            executed.append("init")
+
+        @start(init)
+        def maybe_begin(self):
+            executed.append("maybe_begin")
+
+    ReferenceStartFlow().kickoff()
+
+    assert executed == ["init", "maybe_begin"]
+
+
+def test_conditional_start_and_condition_waits_for_every_named_method():
+    executed = []
+
+    class AndStartFlow(Flow):
+        @start()
+        def alpha(self):
+            executed.append("alpha")
+            return "a"
+
+        @listen(alpha)
+        def beta(self, _):
+            executed.append("beta")
+
+        @start(and_(alpha, beta))
+        def summarize(self):
+            executed.append("summarize")
+
+    AndStartFlow().kickoff()
+
+    assert executed == ["alpha", "beta", "summarize"]
+
+
+def test_conditional_start_ignores_methods_its_condition_does_not_name():
+    executed = []
+
+    class UnrelatedStartFlow(Flow):
+        @start()
+        def begin(self):
+            executed.append("begin")
+            return "stop"
+
+        @listen(begin)
+        def other(self, _):
+            executed.append("other")
+
+        @start("launch")
+        def never(self):
+            executed.append("never")
+
+    UnrelatedStartFlow().kickoff()
+
+    assert executed == ["begin", "other"]
+
+
+def test_conditional_start_naming_a_method_runs_on_async_kickoff():
+    executed = []
+
+    class AsyncNamedStartFlow(Flow):
+        @start()
+        async def init(self):
+            await asyncio.sleep(0)
+            executed.append("init")
+
+        @start("init")
+        async def maybe_begin(self):
+            executed.append("maybe_begin")
+
+    asyncio.run(AsyncNamedStartFlow().kickoff_async())
+
+    assert executed == ["init", "maybe_begin"]
+
+
 def test_listen_runtime_uses_flow_definition_without_legacy_listener_metadata():
     execution_order = []
 
