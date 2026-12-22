@@ -589,7 +589,7 @@ release CLI (`devtools release`) handles the freeze automatically; see
 
 CrewAI uses anonymous telemetry to collect usage data with the main purpose of helping us improve the library by focusing our efforts on the most used features, integrations and tools.
 
-It's pivotal to understand that **NO data is collected** concerning prompts, task descriptions, agents' backstories or goals, usage of tools, API calls, responses, any data processed by the agents, or secrets and environment variables, with the exception of the conditions mentioned. When the `share_crew` feature is enabled, detailed data including task descriptions, agents' backstories or goals, and other specific attributes are collected to provide deeper insights while respecting user privacy. Users can disable telemetry by setting the environment variable OTEL_SDK_DISABLED to true.
+It's pivotal to understand that **NO data is collected** concerning prompts, task descriptions, agents' backstories or goals, usage of tools, API calls, responses, any data processed by the agents, or secrets and environment variables, with the exception of the conditions mentioned. When the `share_crew` feature is enabled, detailed data including task descriptions, agents' backstories or goals, and other specific attributes are collected to provide deeper insights while respecting user privacy. Users can disable telemetry by setting the environment variable `OTEL_SDK_DISABLED` to `true`.
 
 Data collected includes:
 
@@ -732,7 +732,7 @@ A: CrewAI is primarily Python-based but easily integrates with services and APIs
 
 ### Q: Does CrewAI offer educational resources for beginners?
 
-A: Yes, CrewAI provides extensive beginner-friendly tutorials, courses, and documentation through learn.crewai.com, supporting developers at all skill levels.
+A: Yes, CrewAI provides extensive beginner-friendly tutorials, courses, and documentation through [learn.crewai.com](https://learn.crewai.com), supporting developers at all skill levels.
 
 ### Q: Can CrewAI automate human-in-the-loop workflows?
 
