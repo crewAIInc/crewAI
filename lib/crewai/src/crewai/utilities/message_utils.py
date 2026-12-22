@@ -34,7 +34,11 @@ def format_message_for_llm(
 
 
 def messages_content_text(messages: list[LLMMessage]) -> str:
-    """Render conversation messages with role labels for a text prompt."""
+    """Render conversation messages with role labels for a text prompt.
+
+    Lines after a message's first are indented, so a tool result can't pass a
+    line of its own off as a message from the user.
+    """
     lines: list[str] = []
     for message in messages:
         role = message.get("role", "user")
@@ -54,6 +58,7 @@ def messages_content_text(messages: list[LLMMessage]) -> str:
                 if isinstance(call, dict) and isinstance(call.get("function"), dict)
             ]
             body = f"[Called tools: {', '.join(names)}]" if names else ""
+        body = "\n    ".join(body.splitlines())
         lines.append(f"{prefix} {body}")
     return "\n\n".join(lines)
 
