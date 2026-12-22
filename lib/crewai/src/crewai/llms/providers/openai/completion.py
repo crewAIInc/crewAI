@@ -598,10 +598,13 @@ class OpenAICompletion(BaseLLM):
         return client_params
 
     def _preflight_extra_input(self) -> str | None:
-        """Instructions and response format; None when a chain holds history."""
+        """Instructions, response format and additional params, which every
+        request carries; None when a response chain holds history."""
         if self.previous_response_id or self.auto_chain or self.auto_chain_reasoning:
             return None
-        return _configured_input(self.instructions, self.response_format)
+        return _configured_input(
+            self.instructions, self.response_format, self.additional_params
+        )
 
     def get_input_tokens_count(
         self,

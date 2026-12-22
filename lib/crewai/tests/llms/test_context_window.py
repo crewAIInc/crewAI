@@ -1061,3 +1061,25 @@ def test_an_llm_that_does_not_declare_its_added_input_keeps_the_count() -> None:
         )
 
     count.assert_called_once()
+
+
+@pytest.mark.parametrize("api", ["completions", "responses"])
+def test_large_openai_additional_params_still_ask_the_provider(api: str) -> None:
+    from unittest.mock import patch
+
+    from crewai.llms.providers.openai.completion import OpenAICompletion
+
+    llm = OpenAICompletion(
+        model="gpt-4o",
+        api_key="sk-test",
+        api=api,
+        additional_params={"instructions": "i" * 8_000},
+        context_window_size=12_000,
+    )
+
+    with patch.object(
+        OpenAICompletion, "get_input_tokens_count", return_value=1
+    ) as count:
+        llm.is_context_window_overflowing_threshold([{"role": "user", "content": "hi"}])
+
+    count.assert_called_once()
