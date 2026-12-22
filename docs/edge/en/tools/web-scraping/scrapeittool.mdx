@@ -1,0 +1,44 @@
+---
+title: "ScrapeIt Tools"
+description: "Read a web page as Markdown or search Google for structured results with ScrapeIt."
+icon: "spider"
+---
+
+Use `ScrapeitScrapeTool` when you have a URL and need its content. Use `ScrapeitSearchTool` when you have a query and need a list of relevant pages. Both tools are provided by the separately maintained [crewai-scrapeit package](https://pypi.org/project/crewai-scrapeit/).
+
+## Setup
+
+```shell
+uv add crewai-scrapeit
+```
+
+Create a key in the [ScrapeIt dashboard](https://app.scrapeit.io/app/settings/api-keys) and set the `SCRAPEIT_API_KEY` environment variable in your agent's runtime. Requests use [ScrapeIt credits](https://docs.scrapeit.io/guide/billing-and-credits).
+
+## Read a page
+
+Pass an absolute HTTP or HTTPS URL. The default output is Markdown. Set `output_format` to `"text"` or `"html"` for other formats.
+
+```python
+from crewai_scrapeit import ScrapeitScrapeTool
+
+reader = ScrapeitScrapeTool()
+print(reader.run(url="https://example.com/"))
+```
+
+## Search and read with an agent
+
+The search tool accepts a `query` and optional `country`, `language`, and `page` parameters. It returns structured search results as JSON. Give an agent both tools so it can find a source and read it before answering.
+
+```python
+from crewai import Agent
+from crewai_scrapeit import ScrapeitScrapeTool, ScrapeitSearchTool
+
+researcher = Agent(
+    role="Documentation researcher",
+    goal="Find current documentation and cite the source URL for each answer.",
+    backstory="You check relevant pages before summarizing search results.",
+    tools=[ScrapeitSearchTool(), ScrapeitScrapeTool()],
+)
+```
+
+See the [ScrapeIt integration guide](https://docs.scrapeit.io/products/ai-frameworks#crewai) for more examples.
