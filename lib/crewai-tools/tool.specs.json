@@ -35541,6 +35541,144 @@
         "title": "YoutubeVideoSearchToolSchema",
         "type": "object"
       }
+    },
+    {
+      "description": "Check the risk of a crypto token or wallet before trading it. Returns a grade from A (low risk) to F, a 0-100 score, plain-language reasons, the checks that passed or failed, and a market snapshot. Supports Solana and EVM chains (ethereum, base, bsc, arbitrum, polygon). A risk signal only, not financial advice.",
+      "env_vars": [
+        {
+          "default": null,
+          "description": "ZapToll API key. Get a free one with 5,000 credits: POST https://zaptoll.com/v1/keys",
+          "name": "ZAPTOLL_API_KEY",
+          "required": true
+        },
+        {
+          "default": null,
+          "description": "Optional proxy base URL for ZapToll",
+          "name": "ZAPTOLL_BASE_URL",
+          "required": false
+        }
+      ],
+      "humanized_name": "ZapToll Token Risk Check",
+      "init_params_schema": {
+        "$defs": {
+          "EnvVar": {
+            "properties": {
+              "default": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Default"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "required": {
+                "default": true,
+                "title": "Required",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "description"
+            ],
+            "title": "EnvVar",
+            "type": "object"
+          },
+          "ToolFailurePolicy": {
+            "description": "How an agent reacts when one of its tools reports a failure.",
+            "enum": [
+              "ignore",
+              "warn",
+              "raise"
+            ],
+            "title": "ToolFailurePolicy",
+            "type": "string"
+          }
+        },
+        "description": "Pre-trade risk grade (A to F) for a crypto token or wallet, via ZapToll.\n\nZapToll is a pay-per-call data API for AI agents. This tool calls its\n`token_verdict` endpoint, which costs 20 credits ($0.02) per check. New API\nkeys start with 5,000 free credits and need no card:\n`curl -X POST https://zaptoll.com/v1/keys`.\n\nThe grade is a risk signal built from on-chain and market checks. It is not\nfinancial advice and does not guarantee a token is safe.",
+        "properties": {
+          "base_url": {
+            "title": "Base Url",
+            "type": "string"
+          },
+          "timeout": {
+            "default": 60,
+            "title": "Timeout",
+            "type": "integer"
+          }
+        },
+        "required": [],
+        "title": "ZapTollTokenVerdictTool",
+        "type": "object"
+      },
+      "name": "ZapTollTokenVerdictTool",
+      "package_dependencies": [],
+      "run_params_schema": {
+        "description": "Input for ZapToll Token Verdict.",
+        "properties": {
+          "address": {
+            "description": "Token mint or contract address, or a wallet address. Solana base58 or EVM 0x address.",
+            "title": "Address",
+            "type": "string"
+          },
+          "chain": {
+            "anyOf": [
+              {
+                "enum": [
+                  "solana",
+                  "ethereum",
+                  "base",
+                  "bsc",
+                  "arbitrum",
+                  "polygon"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Chain to check. Defaults to solana for a base58 address and ethereum for a 0x address.",
+            "title": "Chain"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "auto",
+                  "token",
+                  "wallet"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "'auto' (default) detects a token or a wallet. Set 'token' or 'wallet' to insist on one.",
+            "title": "Kind"
+          }
+        },
+        "required": [
+          "address"
+        ],
+        "title": "ZapTollTokenVerdictToolSchema",
+        "type": "object"
+      }
     }
   ]
 }
