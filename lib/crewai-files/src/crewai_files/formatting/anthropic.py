@@ -18,6 +18,18 @@ from crewai_files.core.types import FileInput
 class AnthropicFormatter:
     """Formats resolved files into Anthropic content blocks."""
 
+    @staticmethod
+    def supports_content_type(content_type: str) -> bool:
+        """Return whether ``format_block`` can build a block for a MIME type.
+
+        Args:
+            content_type: MIME type of the file.
+
+        Returns:
+            True for images and PDFs, the types this formatter has a block for.
+        """
+        return AnthropicFormatter._get_block_type(content_type) is not None
+
     def format_block(
         self,
         file: FileInput,

@@ -18,9 +18,12 @@ def split_files_for_llm(
 ) -> tuple[dict[str, FileInput], dict[str, FileInput]]:
     """Split input files into those sent to the model and those it can't take.
 
-    A file is sent to the model only when its provider accepts that content
-    type. The rest are dropped from the request, so an agent reads them with
-    the read_file tool instead.
+    By default a file is sent to the model only when CrewAI's table lists its
+    content type for the provider. The rest are dropped from the request, so an
+    agent reads them with the read_file tool instead. A file's ``native``
+    field overrides that: ``True`` sends it to the model whatever the table
+    says (as long as the model takes files at all), and ``False`` always has
+    the agent read it with the tool.
 
     Args:
         llm: The agent's LLM.
@@ -32,8 +35,9 @@ def split_files_for_llm(
     """
     from crewai.llms.base_llm import BaseLLM
 
+    takes_files = isinstance(llm, BaseLLM) and llm.supports_multimodal()
     supported_types: list[str] = []
-    if isinstance(llm, BaseLLM) and llm.supports_multimodal():
+    if takes_files:
         try:
             from crewai_files import get_supported_content_types
         except ImportError:
@@ -54,7 +58,13 @@ def split_files_for_llm(
         # Only file objects are sorted; a raw value passes through as before.
         if not isinstance(getattr(file_input, "content_type", None), str):
             continue
-        if any(file_input.content_type.startswith(t) for t in supported_types):
+        choice = getattr(file_input, "native", None)
+        if choice is False:
+            needs_tool[name] = file_input
+        elif (choice is True and takes_files) or (
+            choice is None
+            and any(file_input.content_type.startswith(t) for t in supported_types)
+        ):
             native[name] = file_input
         else:
             needs_tool[name] = file_input
