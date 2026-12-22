@@ -24,6 +24,8 @@ dev = [
     "types-requests~=2.31.0.6",
     "types-pyyaml==6.0.*",
     "types-regex==2026.1.15.*",
+    # The reference crewai_core.paths is tested against (test_paths_match_appdirs.py).
+    "appdirs==1.4.4",
     "types-appdirs==1.4.*",
     "boto3-stubs[bedrock-runtime]==1.42.40",
     "types-psycopg2==2.9.21.20251012",
@@ -189,6 +191,10 @@ exclude-newer-package = { msgpack = "2026-10-26T00:00:00Z", pydantic-settings = 
 # langchain-text-splitters <1.1.2 has GHSA-fv5p-p927-qmxr (SSRF bypass in split_text_from_url).
 # transformers 4.57.6 has CVE-2026-1839; force 5.4+ (docling 2.84 allows huggingface-hub>=1).
 # transformers <5.17.0 has GHSA-x9r9-c232-4q39 (custom_generate code fetched before trust_remote_code check); force 5.17.0+.
+# transformers <5.25.0 has GHSA-p9cj-vqc4-6qf6 (`transformers serve` loads models past its pin); force 5.25.0+.
+# It requires Python 3.11+, so Python 3.10 remains on 5.17.0+ until support is dropped.
+# transformers 5.25.0+ needs huggingface-hub 2.4+; litellm 1.105 and fastembed 0.7.x cap it <2, but the
+# functions they call are unchanged in 2.x.
 # cryptography 46.0.6 has CVE-2026-39892; force 46.0.7+.
 # cryptography <=48.0.x has GHSA-m2h6-j472-rp4c, GHSA-jwv3-5hgf-82ww; fixed in 49.0.0.
 # cryptography <50.0.0 has GHSA-g6cj-pr64-35w5 (PKCS#7 Bleichenbacher oracle); force 50.0.0+.
@@ -256,8 +262,8 @@ exclude-newer-package = { msgpack = "2026-10-26T00:00:00Z", pydantic-settings = 
 # aiohttp <=3.14.3 has GHSA-5wr8-gcqf-gqf3, GHSA-2g87-pp6c-29x5, and
 # GHSA-494j-54xm-rwp3; force 3.14.4+.
 # docling-core 2.74.0 has GHSA-j5xp-7m2f-49jv, GHSA-jmmv-h3mp-59v8; force 2.74.1+.
-# docling-slim 2.132 (GHSA-q43m-vhcp-mhvm) requires docling-core>=2.98,<3. The
-# override replaces that requirement, so the floor is 2.98.0.
+# docling-slim 2.144 requires docling-core>=2.103.1,<3. The
+# override replaces that requirement, so the floor is 2.103.1.
 # pip <26.1.1 has GHSA-58qw-9mgm-455v (archive handling); OSV considers 26.1.1 unaffected.
 # paramiko <5.0.0 has GHSA-r374-rxx8-8654 (SHA-1 in rsakey.py); OSV considers 5.0.0 unaffected. Transitive via composio-core.
 # starlette <1.3.1 has PYSEC-2026-161, GHSA-jp82-jpqv-5vv3, and GHSA-82w8-qh3p-5jfq. Transitive via fastapi.
@@ -295,8 +301,10 @@ exclude-newer-package = { msgpack = "2026-10-26T00:00:00Z", pydantic-settings = 
 # snowflake-connector-python >=4.0.0,<4.7.1 has GHSA-5cc2-282f-jjq2 (CVE-2026-15925):
 # TLS hostnames are not verified, so a network attacker can impersonate the endpoint;
 # fixed in 4.7.1. <4.7.3 also has GHSA-qqj6-54q6-cxv6 (auth tokens, query-result
-# keys, and presigned URLs written to diagnostic logs). The floor lives in
-# lib/crewai-tools/pyproject.toml (crewai-tools[snowflake]) and is repeated here.
+# keys, and presigned URLs written to diagnostic logs). <4.8.1 also has
+# GHSA-wfjf-896m-7r59 (SQL injection in write_pandas when identifier quoting is
+# disabled); 4.8.1 needs Python >=3.11, so there is no 3.10 fix. The floor lives
+# in lib/crewai-tools/pyproject.toml (crewai-tools[snowflake]) and is repeated here.
 # fsspec >=0.9.0,<2026.6.0 has GHSA-27vj-qcqg-25rc (unsandboxed Jinja in
 # ReferenceFileSystem); force 2026.6.0+. Transitive via huggingface-hub and torch.
 # multidict >=6.7.0,<6.9.1 has GHSA-54p9-h82j-f925 (C-extension items-view ref leak);
@@ -345,7 +353,10 @@ override-dependencies = [
     "langchain-text-splitters>=1.1.2,<2",
     "urllib3>=2.8.0",
     "virtualenv>=21.14.11",
-    "transformers>=5.17.0; python_version >= '3.10'",
+    "transformers>=5.25.0; python_version >= '3.11'",
+    "transformers>=5.17.0; python_version < '3.11'",
+    "huggingface-hub>=2.4.0,<3; python_version >= '3.11'",
+    "huggingface-hub>=1.31.0,<2; python_version < '3.11'",
     "cryptography>=50.0.0",
     "pypdf>=6.21.4,<7",
     "uv>=0.13.4,<1",
@@ -363,7 +374,7 @@ override-dependencies = [
     "aiohttp>=3.14.4",
     # [chunking] carried here because override-dependencies replace the whole
     # requirement; without it the docling extra's chunking deps get stripped.
-    "docling-core[chunking]>=2.98.0,<3",
+    "docling-core[chunking]>=2.103.1,<3",
     "paramiko>=5.0.0",
     "starlette>=1.3.1",
     "msgpack>=1.2.3",
@@ -379,7 +390,8 @@ override-dependencies = [
     "pymongo>=4.18.3; python_version >= '3.11'",
     "pymongo>=4.18.2,<4.18.3; python_version < '3.11'",
     "dnspython>=2.9.2; python_version >= '3.11'", # GHSA-vvf4-9x63-8xvv (2.9.2 needs Python >=3.11; no 3.10 fix)
-    "snowflake-connector-python>=4.7.3,<5",
+    "snowflake-connector-python>=4.8.1,<5; python_version >= '3.11'",
+    "snowflake-connector-python>=4.7.3,<5; python_version < '3.11'", # no 3.10 fix for GHSA-wfjf-896m-7r59
     "snowflake-sqlalchemy>=1.11.0",
     "soupsieve>=4.0; python_full_version >= '3.11.5'",
     "soupsieve>=2.10; python_full_version < '3.11.5'",

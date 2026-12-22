@@ -758,6 +758,7 @@ memory = Memory(
 ## واجهة التخزين
 
 - **الافتراضي**: LanceDB، مخزّن تحت `$CREWAI_STORAGE_DIR/memory` إذا تم تعيين متغير البيئة، وإلا تحت `memory` في مجلد بيانات المستخدم الخاص بالنظام الأساسي (أو المسار الذي تمرره كـ `storage="path/to/dir"`).
+- **يُنشأ عند أول استخدام**: تُبنى واجهة التخزين عند أول قراءة من الذاكرة أو كتابة إليها، وليس عند إنشاء `Memory()` أو Crew أو Flow. ويظل موقع التخزين محددًا عند الإنشاء. لذا يظهر أي خطأ في إعداد التخزين عند أول استخدام: يرفعه الاستدعاء المباشر لـ `memory.recall()` أو `memory.remember()`، بينما تُبلغ عنه `remember_many()` ووكلاء الـ crew على شكل `MemorySaveFailedEvent` أو `MemoryRetrievalFailedEvent` ويتابعون العمل بدون ذاكرة.
 - **مواصفات السلاسل النصية**: تُعرض السلسلة النصية الممررة كـ `storage` أولًا على مصنع تخزين مسجّل. إذا لم يتعامل معها أي مصنع، فإن `"qdrant-edge"` يختار `QdrantEdgeStorage`، و`"lancedb"` يختار تخزين LanceDB الافتراضي، وتُستخدم أي سلسلة أخرى كمسار LanceDB.
 - **واجهة مخصصة**: نفّذ بروتوكول `StorageBackend` (انظر `crewai.memory.storage.backend`) ومرّر مثيلًا إلى `Memory(storage=your_backend)`. لعمليات النشر الإنتاجية، يمكنك استخدام `MongoDBStorageBackend` من حزمة `crewai-mongodb-memory`. لمعرفة المزيد، راجع [دليل تطبيق MongoDB](https://www.mongodb.com/docs/atlas/ai-integrations/crewai/agent-memory/).
 
