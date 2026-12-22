@@ -933,8 +933,8 @@ class Crew(FlowTrackable, BaseModel):
         task_agent = next(
             agt for agt in self.agents if agt.role == task_config["agent"]
         )
-        del task_config["agent"]
-        return Task(**task_config, agent=task_agent)
+        remaining_config = {k: v for k, v in task_config.items() if k != "agent"}
+        return Task(**remaining_config, agent=task_agent)
 
     def _setup_for_training(self, filename: str) -> None:
         """Sets up the crew for training."""
@@ -2231,6 +2231,9 @@ class Crew(FlowTrackable, BaseModel):
 
         exclude = {
             "id",
+            # The agents and tasks are cloned below, so the copy must not
+            # build them again from the original config.
+            "config",
             "_rpm_controller",
             "_logger",
             "_execution_span",
