@@ -43,7 +43,7 @@ from openai.types.responses import (
     ResponseFunctionWebSearch,
     ResponseReasoningItem,
 )
-from pydantic import BaseModel, PrivateAttr, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from crewai.events.types.llm_events import LLMCallType
 from crewai.hooks.dispatch import HookAborted
@@ -53,6 +53,7 @@ from crewai.llms.base_llm import (
     JsonResponseFormat,
     LLMCallBlockedError,
     MissingAPIKeyError,
+    _configured_input,
     _without_placeholder,
     llm_call_context,
 )
@@ -385,16 +386,16 @@ class OpenAICompletion(BaseLLM):
     model: str = "gpt-4o"
     organization: str | None = None
     project: str | None = None
-    timeout: float | None = None
-    max_retries: int = 2
+    timeout: float | None = Field(default=None, gt=0)
+    max_retries: int = Field(default=2, ge=0)
     default_headers: dict[str, str] | None = None
     default_query: dict[str, Any] | None = None
     client_params: dict[str, Any] | None = None
     top_p: float | None = None
     frequency_penalty: float | None = None
     presence_penalty: float | None = None
-    max_tokens: int | None = None
-    max_completion_tokens: int | None = None
+    max_tokens: int | None = Field(default=None, gt=0)
+    max_completion_tokens: int | None = Field(default=None, gt=0)
     seed: int | None = None
     stream: bool = False
     response_format: JsonResponseFormat | type[BaseModel] | None = None
@@ -595,6 +596,18 @@ class OpenAICompletion(BaseLLM):
             client_params.update(self.client_params)
 
         return client_params
+
+    def _preflight_extra_input(self) -> str | None:
+        """Instructions, response format, built-in tools and additional params,
+        which every request carries; None when a response chain holds history."""
+        if self.previous_response_id or self.auto_chain or self.auto_chain_reasoning:
+            return None
+        return _configured_input(
+            self.instructions,
+            self.response_format,
+            self.builtin_tools,
+            self.additional_params,
+        )
 
     def get_input_tokens_count(
         self,
@@ -2688,7 +2701,7 @@ class OpenAICompletion(BaseLLM):
             self._emit_call_failed_event(
                 error=error_msg, from_task=from_task, from_agent=from_agent
             )
-            raise e from e
+            raise
 
         return content
 
@@ -3131,7 +3144,7 @@ class OpenAICompletion(BaseLLM):
             self._emit_call_failed_event(
                 error=error_msg, from_task=from_task, from_agent=from_agent
             )
-            raise e from e
+            raise
 
         return content
 

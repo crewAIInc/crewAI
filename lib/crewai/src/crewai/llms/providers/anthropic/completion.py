@@ -14,6 +14,7 @@ from crewai.llms.base_llm import (
     JsonResponseFormat,
     LLMCallBlockedError,
     MissingAPIKeyError,
+    _configured_input,
     _without_placeholder,
     llm_call_context,
 )
@@ -58,6 +59,8 @@ TOOL_SEARCH_TOOL_TYPES: Final[tuple[str, ...]] = (
 
 ANTHROPIC_FILES_API_BETA: Final = "files-api-2025-04-14"
 ANTHROPIC_STRUCTURED_OUTPUTS_BETA: Final = "structured-outputs-2025-11-13"
+# crewAI's reasoning_effort levels that Claude does not have: its lowest effort is "low".
+_CLAUDE_EFFORT: Final = {"none": "low", "minimal": "low"}
 # Anthropic requires max_tokens. Offered models all accept at least 32000.
 # Longest prefix wins. Unknown IDs use 32000 so they stay in-range.
 _MAX_OUTPUT_TOKENS_BY_PREFIX: Final[tuple[tuple[str, int], ...]] = (
@@ -279,6 +282,11 @@ class AnthropicCompletion(BaseLLM):
     client_params: dict[str, Any] | None = None
     interceptor: BaseInterceptor[httpx.Request, httpx.Response] | None = None
     thinking: AnthropicThinkingConfig | None = None
+    # How much Claude thinks and writes: low, medium, high, xhigh or max, sent as
+    # its effort. Unset, the model's own default applies.
+    reasoning_effort: (
+        Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"] | None
+    ) = None
     response_format: JsonResponseFormat | type[BaseModel] | None = None
     tool_search: AnthropicToolSearchConfig | None = None
     is_claude_3: bool = False
@@ -349,6 +357,10 @@ class AnthropicCompletion(BaseLLM):
         if self._async_client is None:
             self._async_client = self._build_async_client()
         return self._async_client
+
+    def _preflight_extra_input(self) -> str | None:
+        """The configured response format, sent when a call passes none."""
+        return _configured_input(self.response_format)
 
     def get_input_tokens_count(
         self,
@@ -444,7 +456,20 @@ class AnthropicCompletion(BaseLLM):
             config["top_p"] = self.top_p
         if self.timeout is not None:
             config["timeout"] = self.timeout
+        if self.reasoning_effort is not None:
+            config["reasoning_effort"] = self.reasoning_effort
         return config
+
+    def _with_effort(
+        self, extra_body: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
+        """The request's extra body, with reasoning_effort as Claude's effort when set."""
+        if self.reasoning_effort is None:
+            return extra_body
+        effort = _CLAUDE_EFFORT.get(self.reasoning_effort, self.reasoning_effort)
+        body = dict(extra_body or {})
+        body["output_config"] = {**body.get("output_config", {}), "effort": effort}
+        return body
 
     def _get_client_params(self, include_http_client: bool = True) -> dict[str, Any]:
         """Get client parameters.
@@ -1084,6 +1109,29 @@ class AnthropicCompletion(BaseLLM):
                         self._stamp_cache_control_on_message(fm)
                         break
 
+        # And the end of the request. A turn only appends to it, the model's
+        # tool calls and then their results, so the next call reads all of
+        # this from the cache instead of paying again for every result so far.
+        # Only when a user message asked for caching: a call that marks just
+        # its system prompt is often a one-off, and a write it never reads
+        # costs more than no cache at all.
+        last = formatted_messages[-1]
+        stamped = 0
+        for fm in formatted_messages:
+            content = fm.get("content")
+            if isinstance(content, list):
+                stamped += sum(
+                    isinstance(block, dict) and "cache_control" in block
+                    for block in content
+                )
+        if (
+            cache_match_contents
+            and last.get("role") == "user"
+            and last.get("content")
+            and stamped + cache_system < 4
+        ):
+            self._stamp_cache_control_on_message(last)
+
         # Convert system to content-block form when caching is requested.
         system_payload: str | list[dict[str, Any]] | None = system_message
         if system_message and cache_system:
@@ -1157,16 +1205,18 @@ class AnthropicCompletion(BaseLLM):
             if betas:
                 params["betas"] = betas
                 response = self._get_sync_client().beta.messages.create(
-                    **params, extra_body=extra_body
+                    **params, extra_body=self._with_effort(extra_body)
                 )
             else:
-                response = self._get_sync_client().messages.create(**params)
+                response = self._get_sync_client().messages.create(
+                    **params, extra_body=self._with_effort()
+                )
 
         except Exception as e:
             if is_context_length_exceeded(e):
                 logging.error(f"Context window exceeded: {e}")
                 raise LLMContextLengthExceededError(str(e)) from e
-            raise e from e
+            raise
 
         usage = self._extract_anthropic_token_usage(response)
         self._track_token_usage_internal(usage)
@@ -1316,10 +1366,12 @@ class AnthropicCompletion(BaseLLM):
 
         stream_context = (
             self._get_sync_client().beta.messages.stream(
-                **stream_params, extra_body=extra_body
+                **stream_params, extra_body=self._with_effort(extra_body)
             )
             if betas
-            else self._get_sync_client().messages.stream(**stream_params)
+            else self._get_sync_client().messages.stream(
+                **stream_params, extra_body=self._with_effort()
+            )
         )
         with stream_context as stream:
             response_id = None
@@ -1715,16 +1767,18 @@ class AnthropicCompletion(BaseLLM):
             if betas:
                 params["betas"] = betas
                 response = await self._get_async_client().beta.messages.create(
-                    **params, extra_body=extra_body
+                    **params, extra_body=self._with_effort(extra_body)
                 )
             else:
-                response = await self._get_async_client().messages.create(**params)
+                response = await self._get_async_client().messages.create(
+                    **params, extra_body=self._with_effort()
+                )
 
         except Exception as e:
             if is_context_length_exceeded(e):
                 logging.error(f"Context window exceeded: {e}")
                 raise LLMContextLengthExceededError(str(e)) from e
-            raise e from e
+            raise
 
         usage = self._extract_anthropic_token_usage(response)
         self._track_token_usage_internal(usage)
@@ -1860,10 +1914,12 @@ class AnthropicCompletion(BaseLLM):
 
         stream_context = (
             self._get_async_client().beta.messages.stream(
-                **stream_params, extra_body=extra_body
+                **stream_params, extra_body=self._with_effort(extra_body)
             )
             if betas
-            else self._get_async_client().messages.stream(**stream_params)
+            else self._get_async_client().messages.stream(
+                **stream_params, extra_body=self._with_effort()
+            )
         )
         async with stream_context as stream:
             response_id = None

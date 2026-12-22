@@ -589,8 +589,8 @@ def _summarize_context_before_llm_call(
     from_agent: BaseAgent | None = None,
     *,
     allow_single_user_compaction: bool = False,
-) -> None:
-    """Compact messages after a context-window check.
+) -> bool:
+    """Compact messages after a context-window check, and say whether it did.
 
     Conversational callers allow a single user message because the router
     serializes its entire context into one message. Agent callers preserve
@@ -604,7 +604,7 @@ def _summarize_context_before_llm_call(
         and len(non_system_messages) == 1
         and non_system_messages[0].get("role") == "user"
     ):
-        return
+        return False
 
     model = getattr(llm, "model", None)
     if not isinstance(model, str):
@@ -677,6 +677,7 @@ def _summarize_context_before_llm_call(
                 padding=(1, 2),
             )
         )
+    return True
 
 
 def _proactively_summarize_context(
@@ -691,11 +692,14 @@ def _proactively_summarize_context(
     from_agent: BaseAgent | None = None,
     *,
     allow_single_user_compaction: bool = False,
-) -> None:
-    """Try to summarize oversized context without blocking a valid LLM call."""
+) -> bool:
+    """Try to summarize oversized context without blocking a valid LLM call.
+
+    Returns whether the messages were replaced with a summary.
+    """
     try:
         if llm.is_context_window_overflowing_threshold(messages, tools, response_model):
-            _summarize_context_before_llm_call(
+            return _summarize_context_before_llm_call(
                 llm=llm,
                 messages=messages,
                 callbacks=callbacks,
@@ -712,6 +716,7 @@ def _proactively_summarize_context(
             "Proactive context preflight or summarization failed; continuing with the LLM call.",
             exc_info=True,
         )
+    return False
 
 
 def get_llm_response(
@@ -753,8 +758,10 @@ def get_llm_response(
     with _prepare_llm_call(
         executor_context, messages, printer, verbose=verbose
     ) as prepared_messages:
-        if getattr(executor_context, "respect_context_window", False):
-            _proactively_summarize_context(
+        if (
+            executor_context is not None
+            and getattr(executor_context, "respect_context_window", False)
+            and _proactively_summarize_context(
                 llm=llm,
                 messages=prepared_messages,
                 callbacks=callbacks,
@@ -765,6 +772,8 @@ def get_llm_response(
                 from_task=from_task,
                 from_agent=from_agent,
             )
+        ):
+            executor_context._context_compacted = True
         answer = _call_llm_retrying_empty(
             llm,
             lambda: llm.call(
@@ -829,8 +838,10 @@ async def aget_llm_response(
     with _prepare_llm_call(
         executor_context, messages, printer, verbose=verbose
     ) as prepared_messages:
-        if getattr(executor_context, "respect_context_window", False):
-            await asyncio.to_thread(
+        if (
+            executor_context is not None
+            and getattr(executor_context, "respect_context_window", False)
+            and await asyncio.to_thread(
                 _proactively_summarize_context,
                 llm=llm,
                 messages=prepared_messages,
@@ -842,6 +853,8 @@ async def aget_llm_response(
                 from_task=from_task,
                 from_agent=from_agent,
             )
+        ):
+            executor_context._context_compacted = True
         answer = await _acall_llm_retrying_empty(
             llm,
             lambda: llm.acall(

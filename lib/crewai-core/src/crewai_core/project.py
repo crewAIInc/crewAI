@@ -14,13 +14,14 @@ from typing import Any
 import uuid
 
 from rich.console import Console
-import tomli
 
 from crewai_core.lock_store import lock as store_lock
 
 
 if sys.version_info >= (3, 11):
     import tomllib
+else:
+    import tomli as tomllib
 
 console = Console()
 
@@ -38,14 +39,12 @@ def normalize_package_name(project_name: str) -> str:
 def read_toml(file_path: str | Path = "pyproject.toml") -> dict[str, Any]:
     """Read a TOML file from disk and return its parsed contents."""
     with open(file_path, "rb") as f:
-        return tomli.load(f)
+        return tomllib.load(f)
 
 
 def parse_toml(content: str) -> dict[str, Any]:
     """Parse a TOML string and return its parsed contents."""
-    if sys.version_info >= (3, 11):
-        return tomllib.loads(content)
-    return tomli.loads(content)
+    return tomllib.loads(content)
 
 
 def get_crewai_project_config(pyproject_data: dict[str, Any]) -> dict[str, Any]:
@@ -251,7 +250,7 @@ def _get_project_attribute(
             style="bold red",
         )
     except Exception as e:
-        if sys.version_info >= (3, 11) and isinstance(e, tomllib.TOMLDecodeError):
+        if isinstance(e, tomllib.TOMLDecodeError):
             console.print(
                 f"Error: {pyproject_path} is not a valid TOML file.", style="bold red"
             )
@@ -297,9 +296,10 @@ def get_project_description(
 
 
 _PROJECT_ID_KEY = "project_id"
+PROJECT_ID_ENV_VAR = "CREWAI_PROJECT_ID"
 
 
-def get_project_id(pyproject_path: str | Path = "pyproject.toml") -> str | None:
+def get_project_id(pyproject_path: str | Path | None = None) -> str | None:
     """Return ``[tool.crewai].project_id`` if the project has one.
 
     Read-only and safe to call from library code: it never creates or modifies
@@ -307,18 +307,56 @@ def get_project_id(pyproject_path: str | Path = "pyproject.toml") -> str | None:
     mint an id (see :func:`get_or_create_project_id`).
 
     Args:
-        pyproject_path: Path to the project's ``pyproject.toml``.
+        pyproject_path: Path to a specific ``pyproject.toml``. When omitted,
+            a UUID in ``CREWAI_PROJECT_ID`` wins, so a container or deployment
+            can name its project whatever its image ships. Otherwise the nearest
+            ``pyproject.toml`` with a ``[tool.crewai]`` table is found by walking
+            up from the current directory, so a run started from a subdirectory
+            still reports its project.
 
     Returns:
-        The project id, or None when the file is missing, unreadable, or has
-        no id configured.
+        The project id, or None when no id is configured or readable.
     """
     try:
+        if pyproject_path is None:
+            return _project_id_from_env() or _discover_project_id(Path.cwd())
         pyproject_data = read_toml(pyproject_path)
-    except (OSError, tomli.TOMLDecodeError, UnicodeDecodeError):
+    except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
         return None
 
     return _usable_project_id(get_crewai_project_config(pyproject_data))
+
+
+def _discover_project_id(start: Path) -> str | None:
+    """Read the id of the nearest ``[tool.crewai]`` project at or above ``start``.
+
+    Stops at the first crewAI project, even when it has no id: a parent
+    project's id would misattribute a nested one. A file that exists but cannot
+    be read or parsed raises for the same reason, since it may be that project.
+    """
+    for directory in (start, *start.parents):
+        try:
+            pyproject_data = read_toml(directory / "pyproject.toml")
+        except FileNotFoundError:
+            continue
+        if _has_crewai_table(pyproject_data):
+            return _usable_project_id(get_crewai_project_config(pyproject_data))
+    return None
+
+
+def _project_id_from_env() -> str | None:
+    """Return ``CREWAI_PROJECT_ID`` only when it is a UUID.
+
+    Project ids are minted as UUIDs. Accepting anything else would let an
+    arbitrary environment value (a name, a path) reach telemetry.
+    """
+    value = os.environ.get(PROJECT_ID_ENV_VAR, "").strip()
+    if not value:
+        return None
+    try:
+        return str(uuid.UUID(value))
+    except ValueError:
+        return None
 
 
 def _has_crewai_table(pyproject_data: dict[str, Any]) -> bool:
@@ -346,7 +384,7 @@ def _usable_project_id(crewai_config: dict[str, Any]) -> str | None:
 
 
 def get_or_create_project_id(
-    pyproject_path: str | Path = "pyproject.toml",
+    pyproject_path: str | Path | None = None,
 ) -> str | None:
     """Return the project's id, minting and persisting one if absent.
 
@@ -359,12 +397,21 @@ def get_or_create_project_id(
     ``pyproject.toml`` during ``Crew.kickoff()`` would be surprising.
 
     Args:
-        pyproject_path: Path to the project's ``pyproject.toml``.
+        pyproject_path: Path to the project's ``pyproject.toml``. When omitted,
+            a UUID in ``CREWAI_PROJECT_ID`` is returned and nothing is written,
+            matching :func:`get_project_id`; otherwise the current directory's
+            file is used.
 
     Returns:
         The project id, or None when ``pyproject.toml`` is missing, malformed,
         or not writable. Best-effort - never raises.
     """
+    if pyproject_path is None:
+        env_project_id = _project_id_from_env()
+        if env_project_id:
+            return env_project_id
+        pyproject_path = "pyproject.toml"
+
     path = Path(pyproject_path)
     if not path.is_file():
         return None
@@ -401,7 +448,7 @@ def _get_or_create_project_id_locked(path: Path) -> str | None:
     # would corrupt it further, so bail instead.
     try:
         pyproject_data = parse_toml(content)
-    except (tomli.TOMLDecodeError, ValueError):
+    except (tomllib.TOMLDecodeError, ValueError):
         return None
 
     crewai_config = get_crewai_project_config(pyproject_data)
@@ -428,7 +475,7 @@ def _get_or_create_project_id_locked(path: Path) -> str | None:
     # of this feature.
     try:
         parse_toml(updated)
-    except (tomli.TOMLDecodeError, ValueError):
+    except (tomllib.TOMLDecodeError, ValueError):
         return None
 
     # Checked explicitly: os.replace only needs a writable *directory*, so an

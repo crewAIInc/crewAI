@@ -23,6 +23,7 @@ from typing import (
 )
 import warnings
 
+from crewai_core.constants import PICKLE_UNSUPPORTED_MESSAGE
 from crewai_core.platform_apps import (
     PlatformAppsUnavailableError,
     UnresolvedPlatformAppsWarning,
@@ -105,6 +106,7 @@ from crewai.skills.models import INSTRUCTIONS, Skill as SkillModel
 from crewai.state.checkpoint_config import CheckpointConfig, apply_checkpoint
 from crewai.telemetry import Telemetry
 from crewai.tools.agent_state import (
+    DEFAULT_STATE_TOKEN_BUDGET,
     _answered_call_messages,
     _approval_run_of,
     _with_approval_stand_ins,
@@ -357,6 +359,18 @@ class Agent(BaseAgent):
     external_editable_state: list[str] = Field(
         default_factory=list,
         description="State fields a caller of a chat turn may set.",
+    )
+    state_token_budget: int = Field(
+        default=DEFAULT_STATE_TOKEN_BUDGET,
+        gt=0,
+        description=(
+            "How large the state the agent is shown may grow, in tokens of "
+            "the agent's model (counted by the model when a quick estimate "
+            "puts the state over half the budget). Over it, the state tools and "
+            "the state listing tell the agent to remove what is finished or "
+            "summarize it, and a planning run gives its planner, steps and step "
+            "reviewer the start and the end of it."
+        ),
     )
     tools_requiring_approval: list[str] = Field(
         default_factory=list,
@@ -1704,11 +1718,36 @@ class Agent(BaseAgent):
             else os.getenv(CREWAI_TRAINED_AGENTS_FILE_ENV, TRAINED_AGENTS_DATA_FILE)
         )
 
+        legacy_file = os.path.splitext(trained_file)[0] + ".pkl"
+        if (
+            not os.path.exists(trained_file)
+            and trained_file == TRAINED_AGENTS_DATA_FILE
+            and os.path.exists(legacy_file)
+        ):
+            warnings.warn(
+                f"Ignoring {legacy_file}: "
+                + PICKLE_UNSUPPORTED_MESSAGE.format(file_name=legacy_file),
+                UserWarning,
+                stacklevel=2,
+            )
+
         if data := CrewTrainingHandler(trained_file).load():
             if trained_data_output := data.get(self.role):
+                suggestions = (
+                    trained_data_output.get("suggestions")
+                    if isinstance(trained_data_output, dict)
+                    else None
+                )
+                if not isinstance(suggestions, list) or not all(
+                    isinstance(item, str) for item in suggestions
+                ):
+                    raise ValueError(
+                        f"Trained data for agent '{self.role}' in {trained_file} "
+                        "must contain a list of string suggestions."
+                    )
                 task_prompt += (
                     "\n\nYou MUST follow these instructions: \n - "
-                    + "\n - ".join(trained_data_output["suggestions"])
+                    + "\n - ".join(suggestions)
                 )
         return task_prompt
 
@@ -2560,6 +2599,7 @@ class Agent(BaseAgent):
             },
             getattr(executor, "_withheld_artifact_aliases", set()),
         )
+        agent_output._context_compacted = getattr(executor, "_context_compacted", False)
         return agent_output
 
     def _execute_and_build_output(

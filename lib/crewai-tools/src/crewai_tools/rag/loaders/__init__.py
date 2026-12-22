@@ -8,6 +8,7 @@ from crewai_tools.rag.loaders.notebook_loader import NotebookLoader
 from crewai_tools.rag.loaders.pdf_loader import PDFLoader
 from crewai_tools.rag.loaders.text_loader import TextFileLoader, TextLoader
 from crewai_tools.rag.loaders.webpage_loader import WebPageLoader
+from crewai_tools.rag.loaders.xlsx_loader import XLSXLoader
 from crewai_tools.rag.loaders.xml_loader import XMLLoader
 from crewai_tools.rag.loaders.youtube_channel_loader import YoutubeChannelLoader
 from crewai_tools.rag.loaders.youtube_video_loader import YoutubeVideoLoader
@@ -25,6 +26,7 @@ __all__ = [
     "TextFileLoader",
     "TextLoader",
     "WebPageLoader",
+    "XLSXLoader",
     "XMLLoader",
     "YoutubeChannelLoader",
     "YoutubeVideoLoader",
