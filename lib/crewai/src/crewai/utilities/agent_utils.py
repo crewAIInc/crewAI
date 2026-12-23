@@ -1873,6 +1873,9 @@ def parse_tool_call_args(
         }
 
     if isinstance(func_args, str):
+        if not func_args.strip():
+            # Several providers send "" instead of "{}" for no-argument tools.
+            return {}, None
         try:
             func_args = json.loads(func_args)
         except json.JSONDecodeError as e:
