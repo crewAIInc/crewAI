@@ -167,21 +167,25 @@ def _sets_transport(key: str) -> bool:
     }
 
 
-_STARTUP_ENV = startup_environment()
+# Where the system does not tell what the process was started with, the environment as
+# it is at this import stands in, except for the AMP that may receive the login: a
+# worker behind a proxy must still reach AMP.
+_STARTED_WITH = startup_environment()
+_STARTUP_ENV = dict(os.environ) if _STARTED_WITH is None else _STARTED_WITH
 
 # The proxy and CA variables this process was started with. AMP requests carry the
 # saved login, so they take their proxy and CA from here, never from the live
 # environment: a project's .env, loaded by `crewai run`, by `crewai.llm` on import or
 # by the project's own script, must not choose where the login travels or which CA
 # vouches for AMP. The CLI imports this module at startup, before any command reads a
-# .env, for a system that does not tell what a process was started with.
+# .env.
 _MACHINE_TRANSPORT_ENV: dict[str, str] = {
     key: value for key, value in _STARTUP_ENV.items() if _sets_transport(key)
 }
 
 # The AMP this machine's own environment names, from the same place for the same
 # reason: a project's .env may point requests at another AMP, but not the saved login.
-_MACHINE_PLUS_URL: str | None = _STARTUP_ENV.get("CREWAI_PLUS_URL")
+_MACHINE_PLUS_URL: str | None = (_STARTED_WITH or {}).get("CREWAI_PLUS_URL")
 
 # Where this machine's settings are found (USERPROFILE on Windows), and with them the
 # AMP it is configured for.

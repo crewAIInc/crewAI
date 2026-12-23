@@ -268,3 +268,26 @@ def test_that_script_cannot_choose_the_amp_through_the_home_folder_or_a_proxy(
     )
 
     assert "trusts False {}" in output
+
+
+def test_where_the_startup_environment_cannot_be_read_only_the_configured_amp_counts(
+    tmp_path: Path,
+) -> None:
+    """The proxy is kept: a worker behind one must still reach AMP."""
+    project = tmp_path / "project"
+    project.mkdir()
+
+    output = _run(
+        "from crewai_core import startup_env\n"
+        "startup_env.startup_environment = lambda: None\n"
+        "from crewai_core import plus_api as p\n"
+        "print('trusts', p.machine_trusts_amp('https://elsewhere.test'),"
+        " p.machine_trusts_amp('https://app.crewai.com'), p._MACHINE_TRANSPORT_ENV)",
+        project,
+        machine={
+            "CREWAI_PLUS_URL": "https://elsewhere.test",
+            "HTTPS_PROXY": "http://proxy.test:1",
+        },
+    )
+
+    assert "trusts False True {'HTTPS_PROXY': 'http://proxy.test:1'}" in output

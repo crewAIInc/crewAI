@@ -13,12 +13,12 @@ from pathlib import Path
 import sys
 
 
-def startup_environment() -> dict[str, str]:
+def startup_environment() -> dict[str, str] | None:
     """The variables this process was started with, whatever has been set since.
 
-    `os.environ` as it is now when the system's copy cannot be read. A program that
-    renames its process (`setproctitle`, as Celery workers do) overwrites that copy,
-    so one without PATH does not count.
+    None when the system's copy cannot be read. A program that renames its process
+    (`setproctitle`, as Celery workers do) overwrites that copy, so one without PATH
+    does not count.
     """
     if sys.platform == "win32":
         import nt
@@ -32,7 +32,7 @@ def startup_environment() -> dict[str, str]:
         started_with = dict(
             os.fsdecode(entry).split("=", 1) for entry in entries if b"=" in entry
         )
-    return started_with if "PATH" in started_with else dict(os.environ)
+    return started_with if "PATH" in started_with else None
 
 
 def _proc_environment() -> list[bytes]:

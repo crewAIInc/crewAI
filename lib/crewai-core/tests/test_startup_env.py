@@ -56,14 +56,13 @@ def test_it_is_the_environment_from_before_the_program_changed_it(
     [[], [b"", b""], [b"celery worker", b"title=x"]],
     ids=["none", "wiped", "title"],
 )
-def test_without_the_systems_copy_it_is_the_environment_as_it_is_now(
+def test_without_the_systems_copy_there_is_no_answer(
     monkeypatch: pytest.MonkeyPatch, entries: list[bytes]
 ) -> None:
     monkeypatch.setattr(startup_env.sys, "platform", "linux")
     monkeypatch.setattr(startup_env, "_proc_environment", lambda: entries)
-    monkeypatch.setenv("SET_SINCE", "yes")
 
-    assert startup_env.startup_environment() == dict(os.environ)
+    assert startup_env.startup_environment() is None
 
 
 def test_on_windows_names_are_upper_case_as_in_os_environ(
