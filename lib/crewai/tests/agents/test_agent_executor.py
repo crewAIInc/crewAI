@@ -2662,6 +2662,57 @@ class TestDeferredNativeToolResults:
             if executor._tool_result_artifact_store is not None:
                 executor._tool_result_artifact_store.cleanup()
 
+    def test_recommended_read_of_single_line_result_stays_bounded(self):
+        import re
+
+        from crewai.tools.agent_tools.deferred_tool_result_reader import (
+            DeferredToolResultReader,
+        )
+        from crewai.utilities.tool_result_artifacts import MAX_ARTIFACT_LINE_CHARS
+
+        llm = Mock()
+        llm.is_tool_result_overflowing_threshold.return_value = (True, 125_000)
+        llm.get_context_window_size.return_value = 100_000
+        executor = _build_executor(llm=llm, original_tools=[])
+        executor._tool_result_artifact_store = None
+        tool_output = "x" * 500_000
+
+        reference = executor._prepare_tool_result_for_context(
+            {
+                "func_name": "fetch_json",
+                "result": tool_output,
+                "tool_args": {"url": "https://example.com/data.json"},
+                "original_tool": None,
+                "tool_failure": None,
+            }
+        )
+
+        try:
+            artifact_store = executor._tool_result_artifact_store
+            assert artifact_store is not None
+            reader = next(
+                tool
+                for tool in executor.original_tools
+                if isinstance(tool, DeferredToolResultReader)
+            )
+            artifact = next(artifact_store.directory.glob("*/result.md"))
+            alias = artifact.relative_to(artifact_store.directory).as_posix()
+            match = re.search(r"line_count=(\d+)", reference)
+            assert match is not None
+            recommended_line_count = int(match.group(1))
+
+            section = reader.run(
+                file_path=alias,
+                start_line=1,
+                line_count=recommended_line_count,
+            )
+
+            assert len(section) <= recommended_line_count * MAX_ARTIFACT_LINE_CHARS
+            assert len(section) < len(tool_output)
+        finally:
+            if executor._tool_result_artifact_store is not None:
+                executor._tool_result_artifact_store.cleanup()
+
     def test_multiple_overflowed_results_reuse_one_file_reader(self):
         from crewai.tools.agent_tools.deferred_tool_result_reader import (
             DeferredToolResultReader,
