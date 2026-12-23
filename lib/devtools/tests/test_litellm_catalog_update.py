@@ -6,7 +6,11 @@ import json
 from pathlib import Path
 import subprocess
 
-from crewai_devtools.litellm_catalog_update import CATALOG_URL, update_catalog
+from crewai_devtools.litellm_catalog_update import (
+    CATALOG_URL,
+    trim_catalog,
+    update_catalog,
+)
 import pytest
 
 
@@ -30,7 +34,9 @@ def test_update_catalog_replaces_the_snapshot_after_a_valid_download(
     ) -> subprocess.CompletedProcess[str]:
         seen.append(args)
         output = Path(args[args.index("--output") + 1])
-        output.write_bytes(b'{"sample_spec": {"max_input_tokens": 1}}')
+        output.write_bytes(
+            b'{"sample_spec": {"max_input_tokens": 1, "input_cost_per_token": 0}}'
+        )
         return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
 
     monkeypatch.setattr(
@@ -77,3 +83,52 @@ def test_update_catalog_keeps_the_existing_snapshot_when_the_download_fails(
 
     assert destination.read_text(encoding="utf-8") == '{"old": true}\n'
     assert not list(destination.parent.glob(".model_prices_and_context_window.*.json"))
+
+
+def test_trim_catalog_keeps_every_model_and_only_the_fields_crewai_reads() -> None:
+    catalog = {
+        "gpt-example": {
+            "litellm_provider": "openai",
+            "max_input_tokens": 16_000,
+            "max_output_tokens": 4_000,
+            "input_cost_per_token": 1e-06,
+        },
+        "openai/no-limit": {"litellm_provider": "openai", "max_input_tokens": None},
+        "no-fields": {"mode": "chat"},
+    }
+
+    trimmed = trim_catalog(catalog)
+
+    assert json.loads(trimmed) == {
+        "gpt-example": {"litellm_provider": "openai", "max_input_tokens": 16_000},
+        "openai/no-limit": {"litellm_provider": "openai"},
+        "no-fields": {},
+    }
+    assert len(trimmed.splitlines()) == len(catalog) + 2
+
+
+def test_update_catalog_keeps_the_existing_snapshot_when_the_payload_is_not_a_catalog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    destination = _destination(tmp_path)
+    destination.parent.mkdir(parents=True)
+    destination.write_text('{"old": true}\n', encoding="utf-8")
+
+    def fake_run(
+        args: list[str], **_kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        Path(args[args.index("--output") + 1]).write_bytes(b'{"error": "moved"}')
+        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(
+        "crewai_devtools.litellm_catalog_update.shutil.which",
+        lambda _name: "/usr/bin/curl",
+    )
+    monkeypatch.setattr(
+        "crewai_devtools.litellm_catalog_update.subprocess.run", fake_run
+    )
+
+    with pytest.raises(ValueError, match="not a LiteLLM model prices object"):
+        update_catalog(tmp_path)
+
+    assert destination.read_text(encoding="utf-8") == '{"old": true}\n'
