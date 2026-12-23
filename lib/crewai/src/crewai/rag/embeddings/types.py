@@ -89,14 +89,23 @@ EmbedderConfig: TypeAlias = (
 # Settings that hold a credential, in any provider's config. A checkpoint is a plain
 # file, so they are left out of it and read from the environment again on restore.
 _CREDENTIALS: Final = frozenset(
-    {"api_key", "credentials", "password", "projects_token", "session", "token"}
+    {
+        "api_key",
+        "connection_params",
+        "credentials",
+        "default_headers",
+        "password",
+        "projects_token",
+        "session",
+        "token",
+    }
 )
 
 
 def without_credentials(spec: dict[str, Any]) -> dict[str, Any]:
-    """An embedder's settings as they are saved, wherever its credentials are."""
+    """An embedder's settings as they are saved, without credentials at any depth."""
     return {
-        key: without_credentials(value) if key == "config" and value else value
+        key: without_credentials(value) if isinstance(value, dict) else value
         for key, value in spec.items()
         if key not in _CREDENTIALS
     }

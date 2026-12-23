@@ -1157,10 +1157,11 @@ class TestCrewCheckpointKeepsAgentSettings:
         assert len(prompts) == 2, "the agent was answered after calling the tool"
         assert _SENT == []
 
-    def test_an_a2a_login_is_not_saved(self, tmp_path: Path) -> None:
+    def test_a2a_is_not_saved(self, tmp_path: Path) -> None:
         pytest.importorskip("a2a")
         from crewai.a2a import A2AClientConfig
         from crewai.a2a.auth.client_schemes import BearerTokenAuth
+        from crewai.a2a.updates import PushNotificationConfig
 
         agent = Agent(
             role="r",
@@ -1169,16 +1170,41 @@ class TestCrewCheckpointKeepsAgentSettings:
             llm="gpt-6-luna",
             a2a=A2AClientConfig(
                 endpoint="https://agent.example/card.json",
-                auth=BearerTokenAuth(token="secret-token"),
+                auth=BearerTokenAuth(token="secret-login"),
+                updates=PushNotificationConfig(
+                    url="https://app.example/callback",
+                    token="secret-token",
+                    signature="secret-signature",
+                ),
             ),
         )
 
         restored, saved = self._save_and_restore(self._crew(agent), tmp_path)
 
-        assert "secret-token" not in saved
-        assert str(restored.agents[0].a2a.endpoint) == "https://agent.example/card.json"
-        assert restored.agents[0].a2a.auth is None
-        assert agent.a2a.auth.token == "secret-token"
+        assert "secret-" not in saved
+        assert restored.agents[0].a2a is None
+        assert agent.a2a.auth.token == "secret-login"
+
+    @pytest.mark.parametrize(
+        "config",
+        [
+            {"api_key": "secret"},
+            {"default_headers": {"Authorization": "secret"}},
+            {"connection_params": {"user": "u", "password": "secret"}},
+            {"params": {"nested": {"token": "secret"}}},
+        ],
+    )
+    def test_embedder_credentials_are_dropped_at_any_depth(
+        self, config: dict[str, Any]
+    ) -> None:
+        from crewai.rag.embeddings.types import without_credentials
+
+        saved = without_credentials(
+            {"provider": "p", "config": {"model_name": "m", **config}}
+        )
+
+        assert "secret" not in str(saved)
+        assert saved["config"]["model_name"] == "m"
 
     def test_no_embedder_key_is_saved(self, tmp_path: Path) -> None:
         from crewai.knowledge.knowledge import Knowledge

@@ -143,13 +143,14 @@ def _serialize_agent_ref(value: Any, handler: SerializerFunctionWrapHandler) -> 
     """An agent with every ``Agent`` setting, not only those ``BaseAgent`` declares.
 
     A restore always builds an ``Agent``, so another kind of agent keeps the base
-    fields and what a subclass adds is left out.
+    fields and what a subclass adds is left out. So is ``a2a``: its logins, tokens
+    and signing keys do not belong in a plain file, and it cannot be rebuilt without.
     """
     from crewai.agent.core import Agent
 
     if not isinstance(value, Agent):
         return handler(value)
-    return TypeAdapter(Agent).dump_python(value, mode="json")
+    return TypeAdapter(Agent).dump_python(value, mode="json", exclude={"a2a"})
 
 
 _EXECUTOR_TYPE_REGISTRY: dict[str, str] = {
