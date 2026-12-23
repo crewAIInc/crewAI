@@ -79,7 +79,7 @@ from crewai.utilities.file_store import (
     get_all_files,
     store_task_files,
 )
-from crewai.utilities.types import LLMMessage
+from crewai.utilities.message_utils import run_messages
 
 
 try:
@@ -397,8 +397,6 @@ class Task(BaseModel):
     _thread: threading.Thread | None = PrivateAttr(default=None)
     # Which of the agent's models this execution runs on, kept for guardrail retries.
     _routed_to: str | None = PrivateAttr(default=None)
-    # This execution's messages: the agent may be running other tasks as well.
-    _run_messages: list[LLMMessage] | None = PrivateAttr(default=None)
     model_config = {"arbitrary_types_allowed": True}
 
     @field_validator("guardrail")
@@ -777,11 +775,6 @@ class Task(BaseModel):
         self.start_time = datetime.datetime.now()
         return await self._aexecute_core(agent, context, tools)
 
-    def _messages_from(self, agent: BaseAgent) -> list[LLMMessage]:
-        if self._run_messages is not None:
-            return self._run_messages
-        return cast("list[LLMMessage]", agent.last_messages)  # type: ignore[attr-defined]
-
     async def _aexecute_core(
         self,
         agent: BaseAgent | None,
@@ -801,7 +794,6 @@ class Task(BaseModel):
 
             self.prompt_context = context
             self._routed_to = None
-            self._run_messages = None
             tools = tools or self.tools or []
 
             self.processed_by_agents.add(agent.role)
@@ -827,7 +819,10 @@ class Task(BaseModel):
             dispatch(InterceptionPoint.PRE_STEP, pre_step_ctx)
             context = pre_step_ctx.payload
 
-            with tool_failure_collector() as execution_failures:
+            with (
+                tool_failure_collector() as execution_failures,
+                run_messages(self) as messages,
+            ):
                 result = await agent.aexecute_task(
                     task=self,
                     context=context,
@@ -863,7 +858,7 @@ class Task(BaseModel):
                 json_dict=json_output,
                 agent=agent.role,
                 output_format=self._get_output_format(),
-                messages=self._messages_from(agent),
+                messages=messages or agent.last_messages,  # type: ignore[attr-defined]
                 tool_failures=list(execution_failures),
             )
 
@@ -957,7 +952,6 @@ class Task(BaseModel):
 
             self.prompt_context = context
             self._routed_to = None
-            self._run_messages = None
             tools = tools or self.tools or []
 
             self.processed_by_agents.add(agent.role)
@@ -983,7 +977,10 @@ class Task(BaseModel):
             dispatch(InterceptionPoint.PRE_STEP, pre_step_ctx)
             context = pre_step_ctx.payload
 
-            with tool_failure_collector() as execution_failures:
+            with (
+                tool_failure_collector() as execution_failures,
+                run_messages(self) as messages,
+            ):
                 result = agent.execute_task(
                     task=self,
                     context=context,
@@ -1019,7 +1016,7 @@ class Task(BaseModel):
                 json_dict=json_output,
                 agent=agent.role,
                 output_format=self._get_output_format(),
-                messages=self._messages_from(agent),
+                messages=messages or agent.last_messages,  # type: ignore[attr-defined]
                 tool_failures=list(execution_failures),
             )
 
@@ -1604,7 +1601,10 @@ Follow these guidelines:
                     content=f"Guardrail {guardrail_index if guardrail_index is not None else ''} blocked (attempt {attempt + 1}/{max_attempts}), retrying due to: {guardrail_result.error}\n",
                     color="yellow",
                 )
-            with tool_failure_collector() as retry_failures:
+            with (
+                tool_failure_collector() as retry_failures,
+                run_messages(self) as messages,
+            ):
                 result = agent.execute_task(
                     task=self,
                     context=context,
@@ -1635,7 +1635,7 @@ Follow these guidelines:
                 json_dict=json_output,
                 agent=agent.role,
                 output_format=self._get_output_format(),
-                messages=self._messages_from(agent),
+                messages=messages or agent.last_messages,  # type: ignore[attr-defined]
                 tool_failures=merge_tool_failures(accumulated_failures, retry_failures),
             )
             accumulated_failures = list(task_output.tool_failures)
@@ -1718,7 +1718,10 @@ Follow these guidelines:
                     content=f"Guardrail {guardrail_index if guardrail_index is not None else ''} blocked (attempt {attempt + 1}/{max_attempts}), retrying due to: {guardrail_result.error}\n",
                     color="yellow",
                 )
-            with tool_failure_collector() as retry_failures:
+            with (
+                tool_failure_collector() as retry_failures,
+                run_messages(self) as messages,
+            ):
                 result = await agent.aexecute_task(
                     task=self,
                     context=context,
@@ -1749,7 +1752,7 @@ Follow these guidelines:
                 json_dict=json_output,
                 agent=agent.role,
                 output_format=self._get_output_format(),
-                messages=self._messages_from(agent),
+                messages=messages or agent.last_messages,  # type: ignore[attr-defined]
                 tool_failures=merge_tool_failures(accumulated_failures, retry_failures),
             )
             accumulated_failures = list(task_output.tool_failures)

@@ -157,7 +157,7 @@ from crewai.utilities.input_files import (
     with_read_file_tool,
 )
 from crewai.utilities.llm_utils import create_llm, overlay_llm_for
-from crewai.utilities.message_utils import message_content_text
+from crewai.utilities.message_utils import message_content_text, record_run_messages
 from crewai.utilities.prompts import Prompts, StandardPromptResult, SystemPromptResult
 from crewai.utilities.pydantic_schema_utils import generate_model_description
 from crewai.utilities.string_utils import sanitize_tool_name
@@ -1104,7 +1104,7 @@ class Agent(BaseAgent):
         )
 
         save_last_messages(self)
-        task._run_messages = self._last_messages
+        record_run_messages(task, self._last_messages)
         self._cleanup_mcp_clients()
 
         return result

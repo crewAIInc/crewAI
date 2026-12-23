@@ -175,29 +175,34 @@ def test_a_tool_result_used_as_the_answer_stays_in_its_task(monkeypatch):
 
 
 @pytest.mark.parametrize("is_async", [False, True])
-def test_the_same_task_can_run_twice_at_once(is_async):
-    both_asked = threading.Barrier(2, timeout=10)
+def test_the_same_task_can_run_twice_at_once(is_async, monkeypatch):
+    both_answered = threading.Barrier(2, timeout=10)
+    export = Task._export_output
 
-    class Meets(MeetingLLM):
-        def call(self, messages: Any, *_: Any, **__: Any) -> str:
-            both_asked.wait()
-            return self._spend("ALPHA")
+    def once_both_answered(self: Task, result: str) -> Any:
+        both_answered.wait()
+        return export(self, result)
 
-        async def acall(self, messages: Any, *_: Any, **__: Any) -> str:
-            return await asyncio.to_thread(self.call, messages)
+    async def once_both_answered_async(self: Task, result: str) -> Any:
+        return await asyncio.to_thread(once_both_answered, self, result)
 
-    agent = Agent(role="r", goal="g", backstory="b", llm=Meets(model="fake"))
-    task = make_tasks(agent)[0]
+    monkeypatch.setattr(Task, "_export_output", once_both_answered)
+    monkeypatch.setattr(Task, "_aexport_output", once_both_answered_async)
+    agent = make_agent()
+    task = Task(description="Say the name", expected_output="It", agent=agent)
 
     async def twice() -> list[Any]:
-        return await asyncio.gather(task.aexecute_sync(), task.aexecute_sync())
+        return await asyncio.gather(
+            *(task.aexecute_sync(context=name) for name in TOKENS)
+        )
 
     if is_async:
         outputs = asyncio.run(twice())
     else:
-        outputs = in_threads([task.execute_sync, task.execute_sync])
+        outputs = in_threads([lambda n=n: task.execute_sync(context=n) for n in TOKENS])
 
-    assert [o.raw for o in outputs] == ["ALPHA", "ALPHA"]
+    assert [o.raw for o in outputs] == ["ALPHA", "BRAVO"]
+    assert [requests_in(o.messages) for o in outputs] == [["ALPHA"], ["BRAVO"]]
     assert agent._current_run is None
 
 
