@@ -326,7 +326,7 @@ A ferramenta retorna o texto desse arquivo, e nada mais. Ela só lê:
 
 Uma leitura recusada volta ao agente como uma mensagem explicando o motivo. Skills instaladas do Skills Repository funcionam do mesmo jeito: seus arquivos são lidos da pasta para onde foram baixadas. Diga no `SKILL.md` qual arquivo ler e quando, por exemplo "Leia `references/rates.md` antes de informar um preço."
 
-Uma skill sempre ativa, ativada com `activate_skill()`, funciona do mesmo jeito: seus arquivos são listados no prompt depois das instruções, e o agente recebe `load_skill` para lê-los. Uma skill sempre ativa sem arquivos em `scripts/`, `references/` ou `assets/` não adiciona nenhuma ferramenta. Uma string inline também não, porque não tem pasta.
+Uma skill sempre ativa, ativada com `activate_skill()`, funciona do mesmo jeito: seus arquivos são listados no prompt depois das instruções, e o agente recebe `load_skill` para lê-los. Uma lista longa de arquivos é encurtada, com a contagem dos que ficaram de fora; o agente ainda pode ler um deles quando o `SKILL.md` o menciona. Uma skill sempre ativa sem arquivos em `scripts/`, `references/` ou `assets/` não adiciona nenhuma ferramenta. Uma string inline também não, porque não tem pasta.
 
 ---
 

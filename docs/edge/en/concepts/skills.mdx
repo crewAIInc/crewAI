@@ -370,7 +370,7 @@ The tool returns that file's text, and nothing else. It only reads:
 
 A refused read comes back to the agent as a message saying why. Skills installed from the Skills Repository work the same way: their files are read from the folder they were downloaded to. Say in `SKILL.md` which file to read and when, for example "Read `references/rates.md` before quoting a price."
 
-An always-on skill activated with `activate_skill()` works the same way: its files are listed after its instructions in the prompt, and the agent gets `load_skill` to read them. An always-on skill with no files under `scripts/`, `references/`, or `assets/` adds no tool. Neither does an inline string, which has no folder.
+An always-on skill activated with `activate_skill()` works the same way: its files are listed after its instructions in the prompt, and the agent gets `load_skill` to read them. A long file list is cut short, with a count of the files left out; the agent can still read one of those when `SKILL.md` names it. An always-on skill with no files under `scripts/`, `references/`, or `assets/` adds no tool. Neither does an inline string, which has no folder.
 
 ---
 

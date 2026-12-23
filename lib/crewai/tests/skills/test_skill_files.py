@@ -15,7 +15,7 @@ import pytest
 
 from crewai import Agent, Crew, Task
 from crewai.events.event_bus import crewai_event_bus
-from crewai.events.types.skill_events import SkillUsedEvent
+from crewai.events.types.skill_events import SkillLoadFailedEvent, SkillUsedEvent
 from crewai.llms.base_llm import BaseLLM
 from crewai.skills.loader import activate_skill, load_resources, load_skill
 from crewai.skills.models import RESOURCES, Skill
@@ -458,6 +458,54 @@ def test_an_always_on_skill_without_files_gets_no_loader(
     assert loaders == []
     assert "PRICING_INSTRUCTIONS" in prompt
     assert "load_skill" not in prompt
+
+
+def test_an_unreadable_always_on_skill_folder_is_reported(
+    skill_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def denied(skill: Skill) -> Skill:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr("crewai.skills.loader.load_skill_resources", denied)
+    received: list[SkillLoadFailedEvent] = []
+    with crewai_event_bus.scoped_handlers():
+
+        @crewai_event_bus.on(SkillLoadFailedEvent)
+        def _handler(source: Any, event: SkillLoadFailedEvent) -> None:
+            received.append(event)
+
+        loaders, prompt = _tools_and_prompt(
+            _always_on_agent([activate_skill(load_skill_metadata(skill_dir))])
+        )
+        assert crewai_event_bus.flush(timeout=10)
+
+    assert loaders == []
+    assert "PRICING_INSTRUCTIONS" in prompt
+    assert received[0].skill_name == "pricing-estimator"
+    assert received[0].skill_path == skill_dir
+    assert "Permission denied" in received[0].error
+    assert "pricing-estimator" in caplog.text
+
+
+def test_a_long_file_list_is_cut_and_says_how_many_are_left_out(
+    skill_dir: Path,
+) -> None:
+    for i in range(2000):
+        (skill_dir / "references" / f"page-{i:04}.md").touch()
+
+    [loader], prompt = _tools_and_prompt(
+        _always_on_agent([activate_skill(load_skill_metadata(skill_dir))])
+    )
+
+    listed = prompt.count("page-")
+    assert 0 < listed < 2000
+    assert len(prompt) < 6_000
+    # rates.md sorts after every page, so it is one of the files left out.
+    assert f"({2001 - listed} more files not listed)" in prompt
+    result = loader.run(skill_name="pricing-estimator", file="references/rates.md")
+    assert result == RATES
 
 
 def test_an_inline_skill_never_exposes_the_working_directory(

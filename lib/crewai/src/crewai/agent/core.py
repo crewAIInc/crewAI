@@ -852,7 +852,7 @@ class Agent(BaseAgent):
         self.skills = cast(
             list[Path | SkillModel | str] | None,
             [
-                list_always_on_files(skill)
+                list_always_on_files(skill, source=self)
                 for skill in load_skills(items, source=self, activate=False)
             ]
             or None,
