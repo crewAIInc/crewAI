@@ -63,8 +63,8 @@ import sys
 # `python -c` puts the project folder first on sys.path, so a file or folder there
 # named like a library (yaml, json) would be imported in its place. It comes off
 # before anything else is imported; ProjectModules serves it from then on.
-project_dir = os.getcwd()
-sys.path[:] = [entry for entry in sys.path if entry not in ("", project_dir)]
+project_dir = os.path.realpath(os.getcwd())
+sys.path[:] = [entry for entry in sys.path if os.path.realpath(entry) != project_dir]
 
 from importlib.machinery import PathFinder
 import importlib.util

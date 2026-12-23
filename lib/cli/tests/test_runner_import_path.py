@@ -37,8 +37,20 @@ LIBRARIES = [
 ]
 
 
+@pytest.fixture(params=[False, True], ids=["", "on-pythonpath-by-a-link"])
+def pythonpath(
+    request: pytest.FixtureRequest, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whether PYTHONPATH also names the project folder, by another path to it."""
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    if request.param:
+        link = tmp_path / "link"
+        link.symlink_to(tmp_path / "project", target_is_directory=True)
+        monkeypatch.setenv("PYTHONPATH", str(link))
+
+
 @pytest.fixture
-def project(tmp_path: Path) -> Path:
+def project(tmp_path: Path, pythonpath: None) -> Path:
     """A JSON crew with a folder named like each library, noting its name if it runs."""
     root = tmp_path / "project"
     (root / "agents").mkdir(parents=True)
@@ -77,7 +89,6 @@ def _python(code: str, project: Path, *args: str) -> subprocess.CompletedProcess
         "OPENAI_API_KEY": "test-key",
         run_crew._CREWAI_CLI_RUNNER_PACKAGE_DIR_ENV: str(Path(run_crew.__file__).parent),
     }
-    env.pop("PYTHONPATH", None)
     return subprocess.run(
         [sys.executable, "-c", code, *args],
         cwd=project,

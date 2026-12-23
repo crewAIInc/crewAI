@@ -114,7 +114,8 @@ import sys
 
 # `python -c` puts the project folder first on sys.path. Validation runs none of the
 # project's code, so no file there may be imported, whatever library it is named like.
-sys.path[:] = [entry for entry in sys.path if entry not in ("", os.getcwd())]
+project_dir = os.path.realpath(os.getcwd())
+sys.path[:] = [entry for entry in sys.path if os.path.realpath(entry) != project_dir]
 
 import json
 
