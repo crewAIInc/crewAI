@@ -2,19 +2,30 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import importlib
 import os
 from pathlib import Path
 import subprocess
 import sys
 import textwrap
+from typing import Any, get_type_hints
 
 import numpy as np
 from pydantic import ValidationError
 import pytest
 
 from crewai.knowledge.source.string_knowledge_source import StringKnowledgeSource
+from crewai.a2a.auth import AuthenticatedUser, ServerAuthScheme
 import crewai.rag.core.types as rag_types
+from crewai.rag.core.base_embeddings_callable import (
+    EmbeddingFunction,
+    normalize_embeddings,
+    validate_embeddings,
+)
+from crewai.rag.embeddings.providers.custom.embedding_callable import (
+    CustomEmbeddingFunction,
+)
 
 
 _IMPORT_CREWAI = textwrap.dedent(
@@ -97,7 +108,7 @@ def test_rag_types_still_offers_every_name(name: str) -> None:
         ("crewai.rag.core.types", _RAG_TYPES),
         (
             "crewai.a2a.auth",
-            {"AuthenticatedUser", "EnterpriseTokenAuth", "OIDCAuth", "SimpleTokenAuth"},
+            {"EnterpriseTokenAuth", "OIDCAuth", "SimpleTokenAuth"},
         ),
     ],
 )
@@ -117,6 +128,22 @@ def test_rag_types_rejects_an_unknown_name() -> None:
         match="module 'crewai.rag.core.types' has no attribute 'Missing'",
     ):
         rag_types.Missing  # noqa: B018
+
+
+@pytest.mark.parametrize(
+    ("function", "returns"),
+    [
+        (normalize_embeddings, rag_types.Embeddings | None),
+        (validate_embeddings, rag_types.Embeddings),
+        (EmbeddingFunction.embed_query, rag_types.Embeddings),
+        (ServerAuthScheme.authenticate, AuthenticatedUser),
+        (CustomEmbeddingFunction.embed_query, rag_types.Embeddings),
+    ],
+)
+def test_type_hints_still_resolve(
+    function: Callable[..., Any], returns: object
+) -> None:
+    assert get_type_hints(function)["return"] == returns
 
 
 def test_chunk_embeddings_accept_arrays() -> None:

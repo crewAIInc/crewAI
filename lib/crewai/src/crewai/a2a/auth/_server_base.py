@@ -1,4 +1,4 @@
-"""Base class of the server-side authentication schemes.
+"""Base class and result type of the server-side authentication schemes.
 
 Apart from ``server_schemes`` so that ``crewai.a2a.config``, which every
 ``import crewai`` loads, does not load PyJWT and cryptography with it.
@@ -7,13 +7,25 @@ Apart from ``server_schemes`` so that ``crewai.a2a.config``, which every
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, ClassVar
+from dataclasses import dataclass
+from typing import Any, ClassVar
 
 from pydantic import BaseModel, ConfigDict
 
 
-if TYPE_CHECKING:
-    from crewai.a2a.auth.server_schemes import AuthenticatedUser
+@dataclass
+class AuthenticatedUser:
+    """Result of successful authentication.
+
+    Attributes:
+        token: The original token that was validated.
+        scheme: Name of the authentication scheme used.
+        claims: JWT claims from OIDC or OAuth2 authentication.
+    """
+
+    token: str
+    scheme: str
+    claims: dict[str, Any] | None = None
 
 
 class ServerAuthScheme(ABC, BaseModel):

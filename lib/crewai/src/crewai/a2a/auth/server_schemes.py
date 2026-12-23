@@ -11,11 +11,10 @@ Supported authentication methods:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import hmac
 import logging
 import os
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
 import httpx
 import jwt
@@ -30,7 +29,7 @@ from pydantic import (
 )
 from typing_extensions import Self
 
-from crewai.a2a.auth._server_base import ServerAuthScheme
+from crewai.a2a.auth._server_base import AuthenticatedUser, ServerAuthScheme
 
 
 if TYPE_CHECKING:
@@ -88,21 +87,6 @@ JWTAlgorithm = Literal[
     "PS384",
     "PS512",
 ]
-
-
-@dataclass
-class AuthenticatedUser:
-    """Result of successful authentication.
-
-    Attributes:
-        token: The original token that was validated.
-        scheme: Name of the authentication scheme used.
-        claims: JWT claims from OIDC or OAuth2 authentication.
-    """
-
-    token: str
-    scheme: str
-    claims: dict[str, Any] | None = None
 
 
 def _tokens_equal(provided: str, expected: str) -> bool:

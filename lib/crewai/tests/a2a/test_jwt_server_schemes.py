@@ -11,7 +11,7 @@ from fastapi import HTTPException
 import jwt
 import pytest
 
-import crewai.a2a.auth as a2a_auth
+from crewai.a2a import auth as a2a_auth
 from crewai.a2a.auth import server_schemes
 from crewai.a2a.auth.server_schemes import OAuth2ServerAuth, OIDCAuth
 from crewai.a2a.config import A2AServerConfig

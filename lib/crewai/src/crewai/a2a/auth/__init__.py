@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING, Any
 
-from crewai.a2a.auth._server_base import ServerAuthScheme
+from crewai.a2a.auth._server_base import AuthenticatedUser, ServerAuthScheme
 from crewai.a2a.auth.client_schemes import (
     APIKeyAuth,
     AuthScheme,
@@ -18,7 +18,6 @@ from crewai.a2a.auth.client_schemes import (
 
 if TYPE_CHECKING:
     from crewai.a2a.auth.server_schemes import (
-        AuthenticatedUser,
         EnterpriseTokenAuth,
         OIDCAuth,
         SimpleTokenAuth,

@@ -9,21 +9,17 @@ Migration guide: https://docs.cloud.google.com/vertex-ai/generative-ai/docs/depr
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar, cast
+from typing import Any, ClassVar, cast
 import warnings
 
 from typing_extensions import Unpack
 
+from crewai.rag.core import types as rag_types
 from crewai.rag.core.base_embeddings_callable import EmbeddingFunction
-from crewai.rag.core.types import Documents
 from crewai.rag.embeddings.providers.google.types import VertexAIProviderConfig
 
 
-if TYPE_CHECKING:
-    from crewai.rag.core.types import Embeddings
-
-
-class GoogleGenAIVertexEmbeddingFunction(EmbeddingFunction[Documents]):
+class GoogleGenAIVertexEmbeddingFunction(EmbeddingFunction[rag_types.Documents]):
     """Embedding function for Google Vertex AI with dual SDK support.
 
     This class supports both:
@@ -188,7 +184,7 @@ class GoogleGenAIVertexEmbeddingFunction(EmbeddingFunction[Documents]):
         """Return the name of the embedding function for ChromaDB compatibility."""
         return "google-vertex"
 
-    def __call__(self, input: Documents) -> Embeddings:
+    def __call__(self, input: rag_types.Documents) -> rag_types.Embeddings:
         """Generate embeddings for input documents.
 
         Args:
@@ -204,7 +200,7 @@ class GoogleGenAIVertexEmbeddingFunction(EmbeddingFunction[Documents]):
             return self._call_legacy(input)
         return self._call_genai(input)
 
-    def _call_legacy(self, input: list[str]) -> Embeddings:
+    def _call_legacy(self, input: list[str]) -> rag_types.Embeddings:
         """Generate embeddings using the legacy SDK."""
         import numpy as np
 
@@ -215,9 +211,9 @@ class GoogleGenAIVertexEmbeddingFunction(EmbeddingFunction[Documents]):
                 np.array(embedding_result[0].values, dtype=np.float32)
             )
 
-        return cast("Embeddings", embeddings_list)
+        return cast("rag_types.Embeddings", embeddings_list)
 
-    def _call_genai(self, input: list[str]) -> Embeddings:
+    def _call_genai(self, input: list[str]) -> rag_types.Embeddings:
         """Generate embeddings using the new google-genai SDK."""
         config_kwargs: dict[str, Any] = {
             "task_type": self._task_type,
@@ -236,4 +232,4 @@ class GoogleGenAIVertexEmbeddingFunction(EmbeddingFunction[Documents]):
         if response.embeddings is None:
             raise ValueError("No embeddings returned from the API")
         embeddings = [emb.values for emb in response.embeddings]
-        return cast("Embeddings", embeddings)
+        return cast("rag_types.Embeddings", embeddings)
