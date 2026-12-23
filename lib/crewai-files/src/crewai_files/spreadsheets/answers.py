@@ -140,32 +140,35 @@ def _exact_key(value: object) -> tuple[str, object]:
     return ("text", str(value))
 
 
-def _exact_label(key: tuple[str, object]) -> str:
+def _exact_label(key: object) -> str:
     """The display label for an ``_exact_key``, precise enough to tell keys apart."""
+    if not isinstance(key, tuple) or len(key) != 2:
+        return text_of(key)
     tag, value = key
     if tag == "empty":
         return "(empty)"
     if tag == "bool":
         return "true" if value else "false"
-    if tag == "number":
-        number = float(value)  # type: ignore[arg-type]
+    if tag == "number" and isinstance(
+        value, (int, float, np.integer, np.floating)
+    ):
+        number = float(value)
         if math.isfinite(number) and number == int(number) and abs(number) < 1e15:
             return str(int(number))
         return repr(value) if isinstance(value, int) else repr(number)
-    if tag == "datetime":
-        moment = value  # type: ignore[assignment]
-        if (moment.hour, moment.minute, moment.second, moment.microsecond) == (
+    if tag == "datetime" and isinstance(value, datetime.datetime):
+        if (value.hour, value.minute, value.second, value.microsecond) == (
             0,
             0,
             0,
             0,
         ):
-            return moment.strftime("%Y-%m-%d")
-        if moment.second or moment.microsecond:
-            return moment.isoformat(sep=" ")
-        return moment.strftime("%Y-%m-%d %H:%M")
-    if tag == "date":
-        return value.isoformat()  # type: ignore[union-attr]
+            return value.strftime("%Y-%m-%d")
+        if value.second or value.microsecond:
+            return value.isoformat(sep=" ")
+        return value.strftime("%Y-%m-%d %H:%M")
+    if tag == "date" and isinstance(value, datetime.date):
+        return value.isoformat()
     return text_of(value)
 
 
@@ -818,7 +821,9 @@ def _group_by(table: Table, frame: pd.DataFrame, q: Query, head: str) -> list[st
     ]
     for key, row in page.iterrows():
         if by:
-            parts = key if len(by) > 1 else (key,)
+            parts: tuple[object, ...] = (
+                key if len(by) > 1 and isinstance(key, tuple) else (key,)
+            )
             labels = [_exact_label(part) for part in parts]
         else:
             labels = [str(key)]
