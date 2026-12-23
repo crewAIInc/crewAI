@@ -24,6 +24,7 @@ from crewai.llms.providers.utils.common import (
     claude_supports_vision,
     safe_tool_conversion,
 )
+from crewai.types.usage_metrics import UsageMetrics
 from crewai.utilities.agent_utils import (
     generate_tool_call_id,
     is_context_length_exceeded,
@@ -2280,11 +2281,15 @@ class BedrockCompletion(BaseLLM):
         )
         cached_tokens = raw_cached if isinstance(raw_cached, int) else 0
 
-        self._token_usage["prompt_tokens"] += input_tokens
-        self._token_usage["completion_tokens"] += output_tokens
-        self._token_usage["total_tokens"] += total_tokens
-        self._token_usage["successful_requests"] += 1
-        self._token_usage["cached_prompt_tokens"] += cached_tokens
+        self._add_usage(
+            UsageMetrics(
+                prompt_tokens=input_tokens,
+                completion_tokens=output_tokens,
+                total_tokens=total_tokens,
+                successful_requests=1,
+                cached_prompt_tokens=cached_tokens,
+            )
+        )
 
     def supports_function_calling(self) -> bool:
         """Check if the model supports function calling."""

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
 from contextvars import copy_context
 from copy import copy
 import logging
@@ -32,7 +32,13 @@ from crewai.agents.agent_builder.base_agent import (
 )
 from crewai.hooks.dispatch import HookAborted
 from crewai.llm import LLM
-from crewai.llms.base_llm import BaseLLM, call_stream_override, llm_call_context
+from crewai.llms.base_llm import (
+    BaseLLM,
+    call_stream_override,
+    count_run_usage,
+    llm_call_context,
+)
+from crewai.types.usage_metrics import UsageMetrics
 from crewai.utilities.llm_utils import create_llm
 from crewai.utilities.message_utils import message_content_text
 from crewai.utilities.types import LLMMessage
@@ -169,6 +175,18 @@ def has_choice(agent: Any) -> bool:
     return choices is not None and agent.llm is choices[0].llm
 
 
+def copy_for_run(agent: AgentT, **update: Any) -> AgentT:
+    """A copy of ``agent`` whose run leaves nothing on the original."""
+    run = agent.model_copy(
+        update={"agent_executor": None, "tools_results": [], **update}
+    )
+    for name, method in list(vars(run).items()):
+        # A2A wraps methods on the instance; the copy's still run the original agent.
+        if isinstance(method, MethodType):
+            run.__dict__[name] = MethodType(method.__func__, run)
+    return run
+
+
 def routed(
     agent: AgentT, request: str | Sequence[LLMMessage], keep: str | None = None
 ) -> AgentT:
@@ -182,18 +200,17 @@ def routed(
     source = cast("Agent", agent)
     choices = cast("list[LLMChoice]", source.llm_choices)
     labels = _labels(choices)
-    usage = None
+    usage: UsageMetrics | None = None
     if keep is None:
         decider = source.router_llm or source.llm
         for llm in llms_of(source):
             # Raises for a missing key now, not on the first run that gets this model.
             getattr(llm, "_get_sync_client", lambda: None)()
         jev = _jev_client() if isinstance(decider, str) else None
-        metered = decider if isinstance(decider, BaseLLM) else None
-        before = metered.get_token_usage_summary() if metered else None
-        label = _pick(source, choices, decider, jev, request)
-        if metered and before:
-            usage = metered.get_token_usage_summary().delta_since(before)
+        with (
+            count_run_usage(decider) if isinstance(decider, BaseLLM) else nullcontext()
+        ) as usage:
+            label = _pick(source, choices, decider, jev, request)
     elif keep in labels:
         label = keep
     else:
@@ -206,18 +223,7 @@ def routed(
             label,
         )
     chosen = cast(BaseLLM, choices[labels.index(label)].llm)
-    run = source.model_copy(
-        update={
-            "llm": chosen,
-            "llm_choices": None,
-            "router_llm": None,
-            "agent_executor": None,
-        }
-    )
-    for name, method in list(vars(run).items()):
-        # A2A wraps methods on the instance; the copy's still run the original agent.
-        if isinstance(method, MethodType):
-            run.__dict__[name] = MethodType(method.__func__, run)
+    run = copy_for_run(source, llm=chosen, llm_choices=None, router_llm=None)
     run._routed_to = label
     run._routing_usage = usage
     return cast(AgentT, run)

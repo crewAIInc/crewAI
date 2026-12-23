@@ -159,6 +159,9 @@ _call_stop_override_var: contextvars.ContextVar[dict[int, list[str]] | None] = (
 _call_stream_override_var: contextvars.ContextVar[dict[int, bool] | None] = (
     contextvars.ContextVar("_call_stream_override_var", default=None)
 )
+_run_usage_var: contextvars.ContextVar[tuple[tuple[BaseLLM, UsageMetrics], ...]] = (
+    contextvars.ContextVar("_run_usage_var", default=())
+)
 
 
 @contextmanager
@@ -208,6 +211,25 @@ def call_stream_override(llm: BaseLLM, stream: bool) -> Generator[None, None, No
         yield
     finally:
         _call_stream_override_var.reset(token)
+
+
+@contextmanager
+def count_run_usage(llm: BaseLLM) -> Generator[UsageMetrics, None, None]:
+    """Count what this run spends on ``llm``, which other runs may be using too."""
+    spent = UsageMetrics()
+    token = _run_usage_var.set((*_run_usage_var.get(), (llm, spent)))
+    try:
+        yield spent
+    finally:
+        _run_usage_var.reset(token)
+
+
+def run_usage(llm: BaseLLM) -> UsageMetrics | None:
+    """What the innermost run counting ``llm`` has spent so far, if there is one."""
+    for counted, spent in reversed(_run_usage_var.get()):
+        if counted is llm:
+            return spent.model_copy()
+    return None
 
 
 def get_current_call_id() -> str:
@@ -1314,8 +1336,14 @@ class BaseLLM(BaseModel, ABC):
             usage_data: Token usage data from the API response
         """
         metrics = UsageMetrics.from_provider_dict(usage_data)
-        if metrics is None:
-            return
+        if metrics is not None:
+            self._add_usage(metrics)
+
+    def _add_usage(self, metrics: UsageMetrics) -> None:
+        """Add one call to this LLM's totals and to the runs it belongs to."""
+        for llm, spent in _run_usage_var.get():
+            if llm is self:
+                spent.add_usage_metrics(metrics)
 
         self._token_usage["prompt_tokens"] += metrics.prompt_tokens
         self._token_usage["completion_tokens"] += metrics.completion_tokens
@@ -1330,10 +1358,8 @@ class BaseLLM(BaseModel, ABC):
 
         The counters are cumulative for the lifetime of this instance: they
         grow across every call made through it, including calls issued by
-        different agents sharing the instance. For usage scoped to a single
-        call, snapshot before and after and use
-        ``UsageMetrics.delta_since`` (agent kickoff results already report
-        per-call usage this way).
+        different agents sharing the instance. An agent kickoff's result
+        reports the usage of that kickoff alone.
 
         Returns:
             UsageMetrics with this instance's lifetime token usage totals.
