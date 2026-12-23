@@ -38,6 +38,22 @@ class SkillCacheManager:
         self._root = cache_root or _CACHE_ROOT
 
     def _skill_dir(self, org: str, name: str) -> Path:
+        # org/name become path segments and store()/invalidate() rmtree the
+        # result, so a traversing segment ("..", "a/b", "/abs") would delete
+        # or overwrite directories outside the cache. parse_skill_ref
+        # validates refs, but this manager and download_skill(org, name)
+        # are public entry points that take the segments directly.
+        for segment in (org, name):
+            if (
+                not segment
+                or segment in (".", "..")
+                or "/" in segment
+                or "\\" in segment
+                or "\x00" in segment
+            ):
+                raise ValueError(
+                    f"Skill org/name must be single path segments, got: {segment!r}"
+                )
         return self._root / org / name
 
     def get_cached_path(

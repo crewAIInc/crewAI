@@ -51,6 +51,19 @@ class TestSkillCacheManager:
         cache = SkillCacheManager(cache_root=tmp_path)
         assert cache.get_cached_path("acme", "my-skill") is None
 
+    def test_traversing_segments_are_rejected(self, tmp_path: Path) -> None:
+        cache_root = tmp_path / "cache"
+        cache_root.mkdir()
+        victim = tmp_path / "victim"
+        victim.mkdir()
+        (victim / "keep.txt").write_text("keep")
+        cache = SkillCacheManager(cache_root=cache_root)
+        with pytest.raises(ValueError, match="single path segments"):
+            cache.invalidate("..", "victim")
+        with pytest.raises(ValueError, match="single path segments"):
+            cache.store("acme", "../victim", "1.0.0", b"")
+        assert (victim / "keep.txt").read_text() == "keep"
+
     def test_store_and_retrieve(self, tmp_path: Path) -> None:
         cache = SkillCacheManager(cache_root=tmp_path)
         archive = _make_tar_gz({"SKILL.md": "---\nname: my-skill\n---\nHello"})
