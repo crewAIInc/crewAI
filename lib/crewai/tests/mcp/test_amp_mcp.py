@@ -548,3 +548,20 @@ class TestResolveExternalToolFilter:
         tools = resolver._resolve_external("https://mcp.example.com/api#nonexistent")
 
         assert len(tools) == 0
+
+
+class TestAmpSpecificToolExactMatch:
+    def test_suffix_named_tools_are_not_granted(self, resolver):
+        """Requesting "read" must not also grant "admin_read"/"delete_read"."""
+        config = MCPServerHTTP(url="https://mcp.example.com/api")
+        listing = [
+            {"name": "read", "description": "read own doc"},
+            {"name": "admin_read", "description": "read ANY doc (admin)"},
+            {"name": "delete_read", "description": "destructive"},
+        ]
+
+        tools = resolver._resolve_amp(
+            [("docs", "read")], {"docs": (config, listing)}
+        )
+
+        assert [tool.original_tool_name for tool in tools] == ["read"]

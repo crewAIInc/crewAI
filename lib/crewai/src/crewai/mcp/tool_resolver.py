@@ -212,9 +212,15 @@ class MCPToolResolver:
                 continue
 
             if specific_tool:
+                # Exact match on the tool's own name: a suffix match on the
+                # prefixed name would also grant e.g. "admin_read" and
+                # "delete_read" when only "read" was requested.
                 sanitized = sanitize_tool_name(specific_tool)
                 all_tools.extend(
-                    t for t in slug_tools if t.name.endswith(f"_{sanitized}")
+                    t
+                    for t in slug_tools
+                    if sanitize_tool_name(getattr(t, "original_tool_name", t.name))
+                    == sanitized
                 )
             else:
                 all_tools.extend(slug_tools)
