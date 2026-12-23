@@ -59,7 +59,7 @@ def test_it_is_the_environment_from_before_the_program_changed_it(
 def test_without_the_systems_copy_there_is_no_answer(
     monkeypatch: pytest.MonkeyPatch, entries: list[bytes]
 ) -> None:
-    monkeypatch.setattr(startup_env.sys, "platform", "linux")
+    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(startup_env, "_proc_environment", lambda: entries)
 
     assert startup_env.startup_environment() is None
@@ -68,7 +68,7 @@ def test_without_the_systems_copy_there_is_no_answer(
 def test_on_windows_names_are_upper_case_as_in_os_environ(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(startup_env.sys, "platform", "win32")
+    monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setitem(
         sys.modules,
         "nt",
