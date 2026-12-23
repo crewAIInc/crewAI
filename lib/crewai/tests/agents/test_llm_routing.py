@@ -470,14 +470,14 @@ def redact(context: Any) -> None:
 
 class FakeOpenAI:
     def __init__(self, choice: str):
-        self.choice = choice
+        self.answer: dict[str, Any] = {"name": "model", "choice": choice}
         self.body: dict[str, Any] = {}
 
     def post(self, path: str, *, body: dict[str, Any], **_: Any) -> dict[str, Any]:
         assert path == "/decisions"
         self.body = body
         return {
-            "answers": [{"name": "model", "choice": self.choice}],
+            "answers": [self.answer],
             "usage": {"input_tokens": 40, "output_tokens": 0, "total_tokens": 40},
         }
 
@@ -526,8 +526,78 @@ def test_a_hook_that_refuses_the_call_stops_the_run(before_call):
 def test_luna_on_another_server_is_asked_as_a_regular_model():
     luna = LLM(model="gpt-6-luna", base_url="https://gateway.example/v1")
 
-    assert llm_routing._is_openai_decision_model(LLM(model="gpt-6-luna"))
-    assert not llm_routing._is_openai_decision_model(luna)
+    assert llm_routing._uses_decisions_api(LLM(model="gpt-6-luna"))
+    assert not llm_routing._uses_decisions_api(luna)
+
+
+def test_luna_declining_to_pick_runs_the_first_model(caplog):
+    client = FakeOpenAI("")
+    client.answer = {"name": "model", "type": "refusal"}
+    agent = make_agent(["gpt-6-luna", "gpt-6.1-sol"])
+    agent.llm._client = client
+
+    run = routed(agent, "Review the lease")
+
+    assert run.llm.model == "gpt-6-luna"
+    assert "gpt-6-luna declined to answer" in caplog.text
+    assert run._routing_usage.total_tokens == 40
+
+
+class Refused(Exception):
+    def __init__(self, status_code: int):
+        self.status_code = status_code
+
+
+@pytest.fixture
+def new_model(monkeypatch):
+    """An OpenAI model crewAI knows nothing about yet, and what it is sent."""
+    monkeypatch.setattr(llm_routing, "_served_by_decisions", {})
+    llm = LLM(model="gpt-7-nova")
+    sent: list[str] = []
+
+    def respond(error: Exception | None) -> None:
+        class Client(FakeOpenAI):
+            def post(self, path: str, *, body: dict[str, Any], **_: Any) -> Any:
+                sent.append(body["input"])
+                if error:
+                    raise error
+                return super().post(path, body=body)
+
+        llm._client = Client("heavy")
+
+    return llm, sent, respond
+
+
+def test_a_new_openai_model_uses_the_decisions_api_once_it_is_served(
+    new_model, light, heavy
+):
+    llm, sent, respond = new_model
+    respond(None)
+    agent = make_agent([light, heavy], router_llm=llm)
+
+    assert [routed(agent, "Review the lease").llm for _ in range(2)] == [heavy, heavy]
+    assert sent[0] == "Hello", "the check holds nothing of the user's"
+    assert len(sent) == 3, "one check, then one request a run"
+
+
+@pytest.mark.parametrize("status, checks", [(404, 1), (403, 1), (500, 2)])
+def test_a_model_without_the_decisions_api_picks_with_a_regular_call(
+    monkeypatch, new_model, light, heavy, status, checks
+):
+    llm, sent, respond = new_model
+    respond(Refused(status))
+    asked: list[Any] = []
+
+    def ask_llm(decider: Any, *_: Any) -> str:
+        asked.append(decider)
+        return "heavy"
+
+    monkeypatch.setattr(llm_routing, "_ask_llm", ask_llm)
+    agent = make_agent([light, heavy], router_llm=llm)
+
+    assert [routed(agent, "Review the lease").llm for _ in range(2)] == [heavy, heavy]
+    assert len(asked) == 2
+    assert sent == ["Hello"] * checks, "only a refusal is remembered"
 
 
 def test_jev_without_its_key_fails_the_run(monkeypatch, light, heavy):

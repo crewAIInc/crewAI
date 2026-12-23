@@ -62,6 +62,8 @@ _HEAVIER: Final = (
 _MAX_MESSAGES: Final = 6
 _MAX_CHARS: Final = 4000
 _TIMEOUT_SECONDS: Final = 15.0
+# What is known about each OpenAI model so far.
+_served_by_decisions: dict[str, bool] = {"gpt-6-luna": True}
 
 AgentT = TypeVar("AgentT", bound="BaseAgent")
 
@@ -247,7 +249,7 @@ def _pick(
             {"role": "system", "content": f"{_QUESTION}\n\nModels:\n{listed}"},
             {"role": "user", "content": _view(agent, request)},
         ]
-        if jev is None and not _is_openai_decision_model(decider):
+        if jev is None and not _uses_decisions_api(decider):
             return _ask_llm(decider, messages, list(options), agent)
         # These two don't go through ``LLM.call``, which is where hooks can change or
         # refuse what is sent. Jev is not an LLM, so hooks see the agent's own there.
@@ -321,14 +323,48 @@ def _ask_llm(
     return cast(str, cast(Any, response).model)
 
 
-def _is_openai_decision_model(llm: Any) -> bool:
-    """Whether OpenAI's Decisions API serves this model: today, only GPT-6 Luna."""
+def _uses_decisions_api(llm: Any) -> bool:
+    """Whether OpenAI's Decisions API serves this model.
+
+    OpenAI doesn't list which models it serves, so a model is asked one fixed question
+    the first time it is seen.
+    """
     from crewai.llms.providers.openai.completion import OpenAICompletion
 
-    return (
-        type(llm) is OpenAICompletion
-        and llm.model == "gpt-6-luna"
-        and not llm._on_compatible_server()
+    if type(llm) is not OpenAICompletion or llm._on_compatible_server():
+        return False
+    if llm.model not in _served_by_decisions:
+        try:
+            _post_decision(llm, "Hello", "Is this a greeting?", {"yes": "", "no": ""})
+            _served_by_decisions[llm.model] = True
+        except Exception as e:
+            # Anything else, such as a busy server, says nothing about the model.
+            if getattr(e, "status_code", None) not in (403, 404):
+                return False
+            _served_by_decisions[llm.model] = False
+    return _served_by_decisions[llm.model]
+
+
+def _post_decision(llm: Any, text: str, question: str, options: dict[str, str]) -> Any:
+    return llm._get_sync_client().post(
+        "/decisions",
+        cast_to=object,
+        body={
+            "model": llm.model,
+            "input": text,
+            "questions": [
+                {
+                    "type": "choice",
+                    "name": "model",
+                    "instructions": question,
+                    "choices": [
+                        {"value": name, "description": note}
+                        for name, note in options.items()
+                    ],
+                }
+            ],
+        },
+        options={"timeout": _TIMEOUT_SECONDS, "max_retries": 0},
     )
 
 
@@ -340,32 +376,16 @@ def _ask_openai_decisions(
     with llm_call_context():
         llm._emit_call_started_event(messages=text, from_agent=agent)
         try:
-            data = llm._get_sync_client().post(
-                "/decisions",
-                cast_to=object,
-                body={
-                    "model": llm.model,
-                    "input": text,
-                    "questions": [
-                        {
-                            "type": "choice",
-                            "name": "model",
-                            "instructions": _QUESTION,
-                            "choices": [
-                                {"value": name, "description": note}
-                                for name, note in options.items()
-                            ],
-                        }
-                    ],
-                },
-                options={"timeout": _TIMEOUT_SECONDS, "max_retries": 0},
-            )
-            picked = data["answers"][0]["choice"]
+            data = _post_decision(llm, text, _QUESTION, options)
+            usage = data.get("usage") or {}
+            llm._track_token_usage_internal(usage)
+            answer = data["answers"][0]
+            if answer.get("type") == "refusal":
+                raise ValueError(f"{llm.model} declined to answer")
+            picked = answer["choice"]
         except Exception as e:
             llm._emit_call_failed_event(error=str(e), from_agent=agent)
             raise
-        usage = data.get("usage") or {}
-        llm._track_token_usage_internal(usage)
         llm._emit_call_completed_event(
             response=picked,
             call_type=LLMCallType.LLM_CALL,

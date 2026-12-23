@@ -454,7 +454,7 @@ O Jev, da TypeSafe, é outro. Ele precisa de `uv add typesafe-sdk` e `TYPESAFE_A
 router_llm="typesafe-ai/jev-latest"
 ```
 
-Qualquer outro LLM também funciona como `router_llm`, com uma requisição comum.
+Qualquer outro LLM também funciona como `router_llm`. O crewAI verifica uma vez se a Decisions API da OpenAI atende um modelo da OpenAI e, se atender, escolhe por ela. Os demais modelos escolhem com uma requisição comum.
 
 ### No `agent.json`
 

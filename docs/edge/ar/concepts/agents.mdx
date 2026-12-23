@@ -481,7 +481,7 @@ Jev من TypeSafe نموذج قرار آخر. يحتاج إلى `uv add typesafe
 router_llm="typesafe-ai/jev-latest"
 ```
 
-يمكن أيضًا استخدام أي LLM آخر في `router_llm`، بطلب عادي.
+يمكن أيضًا استخدام أي LLM آخر في `router_llm`. يتحقق crewAI مرة واحدة مما إذا كانت Decisions API من OpenAI تدعم نموذج OpenAI، فيختار عبرها إن كانت تدعمه. وتختار بقية النماذج بطلب عادي.
 
 ### في `agent.json`
 

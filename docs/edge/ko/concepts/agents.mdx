@@ -433,7 +433,7 @@ TypeSafe의 Jev도 결정 모델입니다. `uv add typesafe-sdk`와 `TYPESAFE_AP
 router_llm="typesafe-ai/jev-latest"
 ```
 
-다른 LLM도 `router_llm`으로 사용할 수 있으며, 이때는 일반 요청을 보냅니다.
+다른 LLM도 `router_llm`으로 사용할 수 있습니다. OpenAI 모델이면 OpenAI의 Decisions API가 지원하는지 crewAI가 한 번 확인하고, 지원하면 그 API로 선택합니다. 그 외의 모델은 일반 요청으로 선택합니다.
 
 ### `agent.json`에서 사용하기
 

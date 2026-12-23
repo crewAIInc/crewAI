@@ -415,7 +415,7 @@ TypeSafe's Jev is another one. It needs `uv add typesafe-sdk` and `TYPESAFE_API_
 router_llm="typesafe-ai/jev-latest"
 ```
 
-Any other LLM works as `router_llm` too, with a regular request.
+Any other LLM works as `router_llm` too. crewAI checks once whether OpenAI's Decisions API serves an OpenAI model, and picks through it if so. Every other model picks with a regular request.
 
 ### In `agent.json`
 
