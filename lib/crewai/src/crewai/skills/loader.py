@@ -243,20 +243,28 @@ def load_skills(
 
 
 def build_skill_catalog(skills: Iterable[Skill]) -> dict[str, Skill]:
-    """Label the metadata-only skills an execution can still load.
+    """Label the skills an execution can still load something from.
+
+    These are the metadata-only skills, whose instructions are not in the
+    prompt, and the always-on skills with files the model can read.
 
     Skills resolved from different orgs or search paths can share a frontmatter
     name. Colliding names are qualified by their parent directory — the org for
     registry skills — so the catalog can address each of them individually.
 
     Args:
-        skills: Skills to catalog. Skills already at INSTRUCTIONS level are
-            skipped because their instructions are rendered on every execution.
+        skills: Skills to catalog. Always-on skills with no files are skipped:
+            their instructions, rendered on every execution, are all they have.
 
     Returns:
         Catalog labels mapped to their skill, in first-seen order.
     """
-    pending = [skill for skill in skills if skill.disclosure_level < INSTRUCTIONS]
+    pending = [
+        skill
+        for skill in skills
+        if skill.disclosure_level < INSTRUCTIONS
+        or any((skill.resource_files or {}).values())
+    ]
     ambiguous = {
         name
         for name, count in Counter(skill.name for skill in pending).items()
@@ -276,6 +284,27 @@ def build_skill_catalog(skills: Iterable[Skill]) -> dict[str, Skill]:
             attempt += 1
         catalog[label] = skill
     return catalog
+
+
+def list_always_on_files(skill: Skill) -> Skill:
+    """Promote an always-on skill that has files, so the agent can read them.
+
+    Args:
+        skill: Skill at any level.
+
+    Returns:
+        Skill at RESOURCES level, or the skill unchanged when it is
+        metadata-only, has no instructions, or has no readable files.
+        Placeholders such as ``.gitkeep`` don't count as files.
+    """
+    if skill.disclosure_level != INSTRUCTIONS or not skill.instructions:
+        return skill
+    try:
+        listed = load_resources(skill)
+    except OSError:
+        return skill
+    files = [f for names in (listed.resource_files or {}).values() for f in names]
+    return listed if any(not Path(f).name.startswith(".") for f in files) else skill
 
 
 def load_resources(skill: Skill) -> Skill:

@@ -111,7 +111,7 @@ from crewai.llms.base_llm import BaseLLM
 from crewai.mcp.config import MCPServerConfig
 from crewai.rag.embeddings.types import EmbedderConfig, SavedEmbedderConfig
 from crewai.security.fingerprint import Fingerprint
-from crewai.skills.loader import load_skills
+from crewai.skills.loader import list_always_on_files, load_skills
 from crewai.skills.models import INSTRUCTIONS, Skill as SkillModel
 from crewai.state.checkpoint_config import CheckpointConfig, apply_checkpoint
 from crewai.telemetry import Telemetry
@@ -823,7 +823,9 @@ class Agent(BaseAgent):
         Path strings, Path objects, inline SKILL.md strings, and registry refs
         are loaded through the shared skill loader. Pre-loaded Skill objects
         keep their current disclosure level so callers can attach METADATA-only
-        skills and progressively activate them later.
+        skills and progressively activate them later, except that an always-on
+        skill with files is promoted to RESOURCES level so the agent can read
+        them.
 
         Args:
             resolved_crew_skills: Pre-resolved crew skills. When provided,
@@ -849,7 +851,11 @@ class Agent(BaseAgent):
 
         self.skills = cast(
             list[Path | SkillModel | str] | None,
-            load_skills(items, source=self, activate=False) or None,
+            [
+                list_always_on_files(skill)
+                for skill in load_skills(items, source=self, activate=False)
+            ]
+            or None,
         )
 
     def _add_skill_loader_tool(

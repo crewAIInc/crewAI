@@ -369,7 +369,7 @@ The tool returns that file's text, and nothing else. It only reads:
 
 A refused read comes back to the agent as a message saying why. Skills installed from the Skills Repository work the same way: their files are read from the folder they were downloaded to. Say in `SKILL.md` which file to read and when, for example "Read `references/rates.md` before quoting a price."
 
-This applies to skills the agent loads at runtime. Always-on skills (inline strings or skills activated with `activate_skill()`) don't get the `load_skill` tool.
+An always-on skill activated with `activate_skill()` works the same way: its files are listed after its instructions in the prompt, and the agent gets `load_skill` to read them. An always-on skill with no files under `scripts/`, `references/`, or `assets/` adds no tool. Neither does an inline string, which has no folder.
 
 ---
 
@@ -407,7 +407,7 @@ Skills use **progressive disclosure** — only loading what's needed at each sta
 | :--------- | :------------------------------------ | :---------------------------------------- |
 | Discovery  | Name, description, frontmatter fields | Agent setup or `discover_skills()`        |
 | Activation | Full SKILL.md body text               | Relevant runtime request or `activate_skill()` |
-| Resources  | Resource directory catalog            | Runtime `load_skill` call or `load_resources()` |
+| Resources  | Resource directory catalog            | Runtime `load_skill` call, `load_resources()`, or agent setup for an always-on skill |
 
 With `skills=["./skills"]`, the directory is discovered at setup but the full
 instructions are not placed in every prompt. The agent reviews the metadata on

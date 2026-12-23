@@ -13,12 +13,14 @@ from typing import Any
 
 import pytest
 
-from crewai import Agent
+from crewai import Agent, Crew, Task
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.types.skill_events import SkillUsedEvent
 from crewai.llms.base_llm import BaseLLM
-from crewai.skills.models import RESOURCES
+from crewai.skills.loader import activate_skill, load_resources, load_skill
+from crewai.skills.models import RESOURCES, Skill
 from crewai.skills.parser import load_skill_metadata
+from crewai.tools import tool
 from crewai.skills.tool import _MAX_FILE_BYTES, LoadSkillTool, create_skill_loader_tool
 
 
@@ -318,3 +320,167 @@ def test_an_agent_answers_from_a_reference_file_it_read_through_the_loader(
     output = agent.kickoff("How much is the gold plan?")
 
     assert output.raw == "gold costs 42.50 EUR"
+
+
+def _always_on_agent(skills: list[Skill | str] | None, **kwargs: Any) -> Agent:
+    return Agent(
+        role="Pricing assistant",
+        goal="Quote prices.",
+        backstory="Quotes only from the rate card.",
+        skills=skills,
+        **kwargs,
+    )
+
+
+def _tools_and_prompt(agent: Agent) -> tuple[list[LoadSkillTool], str]:
+    """Return the skill loaders and the system prompt an execution would get."""
+    agent.create_agent_executor()
+    assert agent.agent_executor is not None
+    loaders = [
+        tool
+        for tool in agent.agent_executor.original_tools
+        if isinstance(tool, LoadSkillTool)
+    ]
+    prompt = agent.agent_executor.prompt
+    return loaders, prompt.get("system") or prompt.get("prompt")
+
+
+def test_an_agent_reads_a_file_of_an_always_on_skill(skill_dir: Path) -> None:
+    agent = _always_on_agent(
+        [activate_skill(load_skill_metadata(skill_dir))],
+        llm=_RateCardLLM(model="rate-card-test"),
+        max_iter=3,
+    )
+
+    output = agent.kickoff("How much is the gold plan?")
+
+    assert output.raw == "gold costs 42.50 EUR"
+
+
+def test_an_agent_reads_a_file_of_an_always_on_crew_skill(skill_dir: Path) -> None:
+    agent = _always_on_agent(None, llm=_RateCardLLM(model="rate-card-test"), max_iter=3)
+    crew = Crew(
+        agents=[agent],
+        tasks=[
+            Task(
+                description="How much is the gold plan?",
+                expected_output="A price.",
+                agent=agent,
+            )
+        ],
+        skills=[activate_skill(load_skill_metadata(skill_dir))],
+    )
+
+    assert crew.kickoff().raw == "gold costs 42.50 EUR"
+
+
+def test_an_always_on_skills_files_are_listed_in_the_prompt(skill_dir: Path) -> None:
+    loaders, prompt = _tools_and_prompt(
+        _always_on_agent([activate_skill(load_skill_metadata(skill_dir))])
+    )
+
+    assert len(loaders) == 1
+    assert prompt.count("PRICING_INSTRUCTIONS") == 1
+    assert "- **references/**: rates.md" in prompt
+    assert f"call `{loaders[0].name}`" in prompt
+    assert "<available_skills>" not in prompt
+
+
+def test_the_file_hint_names_a_renamed_loader(skill_dir: Path) -> None:
+    @tool("load_skill")
+    def taken(name: str) -> str:
+        """A user's tool that already has the loader's name."""
+        return name
+
+    [loader], prompt = _tools_and_prompt(
+        _always_on_agent(
+            [activate_skill(load_skill_metadata(skill_dir))], tools=[taken]
+        )
+    )
+
+    assert loader.name != "load_skill"
+    assert f"call `{loader.name}`" in prompt
+
+
+@pytest.mark.parametrize("left", ["nothing", "placeholder", "outside link"])
+def test_an_always_on_skill_without_files_gets_no_loader(
+    tmp_path: Path, left: str
+) -> None:
+    skill_dir = _write_skill(tmp_path)
+    rates = skill_dir / "references" / "rates.md"
+    if left == "outside link":
+        rates.rename(tmp_path / "rates.md")
+        rates.symlink_to(tmp_path / "rates.md")
+    else:
+        rates.unlink()
+    if left == "placeholder":
+        (skill_dir / "references" / ".gitkeep").touch()
+
+    loaders, prompt = _tools_and_prompt(
+        _always_on_agent([activate_skill(load_skill_metadata(skill_dir))])
+    )
+
+    assert loaders == []
+    assert "PRICING_INSTRUCTIONS" in prompt
+    assert "load_skill" not in prompt
+
+
+def test_an_inline_skill_never_exposes_the_working_directory(
+    skill_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(skill_dir)
+    [inline] = load_skill(SKILL_MD)
+
+    for skill in (inline, load_resources(inline)):
+        loaders, prompt = _tools_and_prompt(_always_on_agent([skill]))
+        assert loaders == []
+        assert "rates.md\n" not in prompt
+
+
+def test_an_always_on_skill_is_read_by_the_name_in_the_prompt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A registry skill of the same name makes the catalog qualify both names."""
+    always_on = _write_skill(tmp_path / "acme")
+    on_demand = _write_skill(tmp_path / "skills")
+    (on_demand / "references" / "rates.md").write_text("OTHER", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    [loader], prompt = _tools_and_prompt(
+        _always_on_agent(
+            [
+                activate_skill(load_skill_metadata(always_on)),
+                "@globex/pricing-estimator",
+            ]
+        )
+    )
+
+    always_on_block = prompt[: prompt.index("<available_skills>")]
+    assert '<skill name="acme/pricing-estimator">' in always_on_block
+    result = loader.run(
+        skill_name="acme/pricing-estimator", file="references/rates.md"
+    )
+    assert result == RATES
+
+
+def test_an_on_demand_skill_beside_an_always_on_one_is_still_only_described(
+    skill_dir: Path, tmp_path: Path
+) -> None:
+    other = tmp_path / "other" / "travel-planning"
+    other.mkdir(parents=True)
+    (other / "SKILL.md").write_text(
+        "---\nname: travel-planning\ndescription: Plan trips.\n---\nTRAVEL_BODY",
+        encoding="utf-8",
+    )
+
+    [loader], prompt = _tools_and_prompt(
+        _always_on_agent(
+            [activate_skill(load_skill_metadata(skill_dir)), str(other.parent)]
+        )
+    )
+
+    available = prompt[prompt.index("<available_skills>") :]
+    assert "travel-planning" in available
+    assert "pricing-estimator" not in available
+    assert "TRAVEL_BODY" not in prompt
+    assert "TRAVEL_BODY" in loader.run(skill_name="travel-planning")

@@ -182,11 +182,12 @@ def load_skill_resources(skill: Skill) -> Skill:
     ]
     resource_files: dict[ResourceDirName, list[str]] = {}
     for dir_name, resource_dir in resource_dirs:
-        if resource_dir.is_dir():
+        # An inline skill's path is ".", the working directory, not a skill folder.
+        if skill.path != Path(".") and resource_dir.is_dir():
             resource_files[dir_name] = sorted(
                 str(f.relative_to(resource_dir))
                 for f in resource_dir.rglob("*")
-                if f.is_file()
+                if f.is_file() and f.resolve().is_relative_to(skill.path.resolve())
             )
 
     return skill.with_disclosure_level(

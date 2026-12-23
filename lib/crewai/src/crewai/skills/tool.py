@@ -133,7 +133,7 @@ def create_skill_loader_tool(
     task: Any = None,
     reserved_names: Collection[str] = (),
 ) -> LoadSkillTool | None:
-    """Create a loader tool when metadata-only skills are available.
+    """Create a loader tool when a skill has instructions or files left to load.
 
     Args:
         skills: Skills configured on the agent.
@@ -143,7 +143,7 @@ def create_skill_loader_tool(
             the loader must not collide with.
 
     Returns:
-        The loader tool, or None when every skill is already disclosed.
+        The loader tool, or None when no skill has anything left to load.
     """
     catalog = build_skill_catalog(skills or [])
     if not catalog:
