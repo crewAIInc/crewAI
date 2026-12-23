@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import threading
+import time
 from typing import Any
 
 from pydantic import PrivateAttr
@@ -112,7 +114,7 @@ def test_overlapping_tasks_keep_their_own_messages(is_async):
 
     assert [o.raw for o in outputs] == ["ALPHA", "BRAVO"]
     assert [requests_in(o.messages) for o in outputs] == [["ALPHA"], ["BRAVO"]]
-    assert agent._running_task is None
+    assert agent._current_run is None
 
 
 @pytest.mark.parametrize("entry", ["kickoff", "task"])
@@ -161,13 +163,42 @@ def test_a_tool_result_used_as_the_answer_stays_in_its_task(monkeypatch):
         return execute(self, prompt, task)
 
     monkeypatch.setattr(Agent, "_execute_without_timeout", with_tool_result)
-    # ALPHA is the one that overlaps, so it is the one that runs on a copy.
     alpha, bravo = make_tasks(agent)
-    assert agent._start_task(bravo)
 
-    outputs = in_threads([alpha.execute_sync, bravo.execute_sync])
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(bravo.execute_sync)
+        while not agent.llm._arrived:
+            time.sleep(0.01)
+        second = pool.submit(alpha.execute_sync)
 
-    assert [o.raw for o in outputs] == ["SECRET", "BRAVO"]
+    assert [second.result().raw, first.result().raw] == ["SECRET", "BRAVO"]
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_the_same_task_can_run_twice_at_once(is_async):
+    both_asked = threading.Barrier(2, timeout=10)
+
+    class Meets(MeetingLLM):
+        def call(self, messages: Any, *_: Any, **__: Any) -> str:
+            both_asked.wait()
+            return self._spend("ALPHA")
+
+        async def acall(self, messages: Any, *_: Any, **__: Any) -> str:
+            return await asyncio.to_thread(self.call, messages)
+
+    agent = Agent(role="r", goal="g", backstory="b", llm=Meets(model="fake"))
+    task = make_tasks(agent)[0]
+
+    async def twice() -> list[Any]:
+        return await asyncio.gather(task.aexecute_sync(), task.aexecute_sync())
+
+    if is_async:
+        outputs = asyncio.run(twice())
+    else:
+        outputs = in_threads([task.execute_sync, task.execute_sync])
+
+    assert [o.raw for o in outputs] == ["ALPHA", "ALPHA"]
+    assert agent._current_run is None
 
 
 def test_a_tool_result_used_as_the_answer_is_not_the_next_tasks_answer():
@@ -222,7 +253,7 @@ def test_a_task_alone_runs_on_the_agent_itself_and_so_does_its_retry(monkeypatch
     assert make_tasks(agent)[0].execute_sync().raw == "ALPHA"
     assert len(ran_on) == 2
     assert all(ran is agent for ran in ran_on)
-    assert agent._running_task is None
+    assert agent._current_run is None
 
 
 def test_a_failed_task_frees_the_agent(monkeypatch):
@@ -235,7 +266,7 @@ def test_a_failed_task_frees_the_agent(monkeypatch):
 
     with pytest.raises(ValueError, match="broken"):
         make_tasks(agent)[0].execute_sync()
-    assert agent._running_task is None
+    assert agent._current_run is None
 
 
 @pytest.mark.parametrize("again", ["another task", "the same task"])
@@ -286,10 +317,10 @@ def test_a_timed_out_task_still_running_is_kept_apart_from_the_next(is_async, ag
     assert "FIRST" not in json.dumps(output.messages, default=str)
     assert requests_in(output.messages) == [then.description]
     for _ in range(100):
-        if agent._running_task is None:
+        if agent._current_run is None:
             break
-        threading.Event().wait(0.05)
-    assert agent._running_task is None
+        time.sleep(0.05)
+    assert agent._current_run is None
 
 
 def test_a_run_counts_the_runs_inside_it():

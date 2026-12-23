@@ -234,7 +234,7 @@ def _validate_state_model(value: Any) -> Any:
     return value
 
 
-_start_task_lock = Lock()
+_start_run_lock = Lock()
 
 
 def _task_request(task: Task, context: str | None) -> str:
@@ -349,11 +349,9 @@ class Agent(BaseAgent):
     # A2A's, is already running around the call.
     _routed_to: str | None = PrivateAttr(default=None)
     _routing_usage: UsageMetrics | None = PrivateAttr(default=None)
-    # The task this agent is running, or the worker one left behind when it timed out.
-    # A task that starts meanwhile runs on a copy.
-    _running_task: Task | concurrent.futures.Future[Any] | None = PrivateAttr(
-        default=None
-    )
+    # Set while this agent runs a task, and until the worker of one that timed out is
+    # done. A task that starts meanwhile runs on a copy.
+    _current_run: object | None = PrivateAttr(default=None)
     _mcp_resolver: MCPToolResolver | None = PrivateAttr(default=None)
     _last_messages: list[LLMMessage] = PrivateAttr(default_factory=list)
     _conversation_flow: Any = PrivateAttr(default=None)
@@ -1158,6 +1156,7 @@ class Agent(BaseAgent):
             Result from retried execution.
         """
         self._check_execution_error(e, task)
+        self._current_run = None  # The retry takes the agent for itself.
         return self.execute_task(task, context, tools)
 
     async def _handle_execution_error_async(
@@ -1179,6 +1178,7 @@ class Agent(BaseAgent):
             Result from retried execution.
         """
         self._check_execution_error(e, task)
+        self._current_run = None  # The retry takes the agent for itself.
         return await self.aexecute_task(task, context, tools)
 
     def message(self, content: str, **kwargs: Any) -> str:
@@ -1228,7 +1228,8 @@ class Agent(BaseAgent):
             RuntimeError: If the agent execution fails for other reasons.
         """
         run = routed(self, _task_request(task, context), task._routed_to)
-        if run is self and not self._start_task(task):
+        this_run = self._start_run() if run is self else None
+        if run is self and this_run is None:
             run = copy_for_run(self)
         if run is not self:
             task._routed_to = run._routed_to
@@ -1247,21 +1248,21 @@ class Agent(BaseAgent):
             finally:
                 exit_spreadsheet_scope(scope)
         finally:
-            self._end_task(task)
+            self._end_run(this_run)
 
-    def _start_task(self, task: Task) -> bool:
-        """Take this agent for ``task``, unless it is running another one."""
-        with _start_task_lock:
-            if self._running_task is None or self._running_task is task:
-                self._running_task = task
-                return True
-            return False
+    def _start_run(self) -> object | None:
+        """Take this agent for one run of a task; None when it is already taken."""
+        with _start_run_lock:
+            if self._current_run is not None:
+                return None
+            self._current_run = object()
+            return self._current_run
 
-    def _end_task(self, task: Task | concurrent.futures.Future[Any]) -> None:
-        # A retry runs inside the attempt that failed and has already ended the task.
-        with _start_task_lock:
-            if self._running_task is task:
-                self._running_task = None
+    def _end_run(self, run: object | None) -> None:
+        """Free this agent, unless ``run`` has already given it up."""
+        with _start_run_lock:
+            if self._current_run is run:
+                self._current_run = None
 
     def _execute_task(
         self,
@@ -1352,8 +1353,8 @@ class Agent(BaseAgent):
             except concurrent.futures.TimeoutError as e:
                 if not future.cancel():
                     # The worker runs on, so the agent stays taken until it is done.
-                    self._running_task = future
-                    future.add_done_callback(self._end_task)
+                    self._current_run = future
+                    future.add_done_callback(self._end_run)
                 raise TimeoutError(
                     f"Task '{task.description}' execution timed out after {timeout} seconds. Consider increasing max_execution_time or optimizing the task."
                 ) from e
@@ -1425,7 +1426,8 @@ class Agent(BaseAgent):
         run = await asyncio.to_thread(
             routed, self, _task_request(task, context), task._routed_to
         )
-        if run is self and not self._start_task(task):
+        this_run = self._start_run() if run is self else None
+        if run is self and this_run is None:
             run = copy_for_run(self)
         if run is not self:
             task._routed_to = run._routed_to
@@ -1447,7 +1449,7 @@ class Agent(BaseAgent):
             finally:
                 exit_spreadsheet_scope(scope)
         finally:
-            self._end_task(task)
+            self._end_run(this_run)
 
     async def _aexecute_task(
         self,
@@ -2252,7 +2254,7 @@ class Agent(BaseAgent):
         copied._conversation_flow = None
         # A copy starts idle; it does not share a kickoff that is running.
         copied._kickoff_executor = None
-        copied._running_task = None
+        copied._current_run = None
         return copied
 
     def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Self:
