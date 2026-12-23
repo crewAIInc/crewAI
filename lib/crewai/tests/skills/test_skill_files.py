@@ -140,6 +140,29 @@ def test_a_symlink_that_leads_outside_the_skill_is_refused(
     assert result == _no_file("references/leak.md")
 
 
+@pytest.mark.parametrize("file", [".env", ".git/config", "references/.env"])
+def test_a_hidden_file_is_neither_listed_nor_read(
+    loader: LoadSkillTool, skill_dir: Path, file: str
+) -> None:
+    hidden = skill_dir / file
+    hidden.parent.mkdir(exist_ok=True)
+    hidden.write_text("TOP_SECRET", encoding="utf-8")
+
+    listing = loader.run(skill_name="pricing-estimator")
+    result = loader.run(skill_name="pricing-estimator", file=file)
+
+    assert ".env" not in listing
+    assert result == _no_file(file)
+
+
+def test_a_file_beside_skill_md_is_still_read(
+    loader: LoadSkillTool, skill_dir: Path
+) -> None:
+    (skill_dir / "forms.md").write_text("FORMS", encoding="utf-8")
+
+    assert loader.run(skill_name="pricing-estimator", file="forms.md") == "FORMS"
+
+
 def test_a_missing_file_points_back_to_the_skills_file_list(
     loader: LoadSkillTool,
 ) -> None:
@@ -402,7 +425,19 @@ def test_the_file_hint_names_a_renamed_loader(skill_dir: Path) -> None:
     assert f"call `{loader.name}`" in prompt
 
 
-@pytest.mark.parametrize("left", ["nothing", "placeholder", "outside link"])
+@pytest.mark.parametrize(
+    "left",
+    [
+        "nothing",
+        "placeholder",
+        pytest.param(
+            "outside link",
+            marks=pytest.mark.skipif(
+                os.name == "nt", reason="symlinks need privileges on Windows"
+            ),
+        ),
+    ],
+)
 def test_an_always_on_skill_without_files_gets_no_loader(
     tmp_path: Path, left: str
 ) -> None:

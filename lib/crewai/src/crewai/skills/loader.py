@@ -295,7 +295,6 @@ def list_always_on_files(skill: Skill) -> Skill:
     Returns:
         Skill at RESOURCES level, or the skill unchanged when it is
         metadata-only, has no instructions, or has no readable files.
-        Placeholders such as ``.gitkeep`` don't count as files.
     """
     if skill.disclosure_level != INSTRUCTIONS or not skill.instructions:
         return skill
@@ -303,8 +302,7 @@ def list_always_on_files(skill: Skill) -> Skill:
         listed = load_resources(skill)
     except OSError:
         return skill
-    files = [f for names in (listed.resource_files or {}).values() for f in names]
-    return listed if any(not Path(f).name.startswith(".") for f in files) else skill
+    return listed if any((listed.resource_files or {}).values()) else skill
 
 
 def load_resources(skill: Skill) -> Skill:

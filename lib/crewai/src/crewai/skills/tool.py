@@ -16,6 +16,7 @@ from crewai.skills.loader import (
     load_resources,
 )
 from crewai.skills.models import Skill
+from crewai.skills.parser import is_skill_file
 from crewai.tools.base_tool import BaseTool
 from crewai.utilities.string_utils import sanitize_tool_name
 
@@ -87,9 +88,8 @@ class LoadSkillTool(BaseTool):
 def _read_skill_file(skill: Skill, label: str, file: str) -> str:
     """Return one file's text, or a refusal the model can act on."""
     try:
-        root = skill.path.resolve()
-        target = (root / file).resolve()
-        if not target.is_relative_to(root) or not target.is_file():
+        target = (skill.path / file).resolve()
+        if not is_skill_file(skill, target):
             return (
                 f"Skill {label!r} has no file {file!r}. "
                 "Load the skill without `file` to see its files."

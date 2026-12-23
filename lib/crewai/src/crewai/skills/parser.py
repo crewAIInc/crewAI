@@ -158,6 +158,20 @@ def load_skill_instructions(skill: Skill) -> Skill:
     )
 
 
+def is_skill_file(skill: Skill, path: Path) -> bool:
+    """Whether *path* is a file an agent may read as part of *skill*.
+
+    Links that lead outside the skill's folder and hidden files (``.env``,
+    ``.git/``, ``.gitkeep``) are not.
+    """
+    root, target = skill.path.resolve(), path.resolve()
+    return (
+        target.is_relative_to(root)
+        and target.is_file()
+        and not any(part.startswith(".") for part in target.relative_to(root).parts)
+    )
+
+
 def load_skill_resources(skill: Skill) -> Skill:
     """Promote a skill to RESOURCES disclosure level.
 
@@ -187,7 +201,7 @@ def load_skill_resources(skill: Skill) -> Skill:
             resource_files[dir_name] = sorted(
                 str(f.relative_to(resource_dir))
                 for f in resource_dir.rglob("*")
-                if f.is_file() and f.resolve().is_relative_to(skill.path.resolve())
+                if is_skill_file(skill, f)
             )
 
     return skill.with_disclosure_level(
