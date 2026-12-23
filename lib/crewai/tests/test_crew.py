@@ -289,6 +289,7 @@ def test_crew_built_from_config_can_be_copied():
     assert [task.description for task in crew_copy.tasks] == ["Find ideas"]
     assert crew_copy.tasks[0] is not crew.tasks[0]
     assert crew_copy.tasks[0].agent is crew_copy.agents[0]
+    assert crew_copy.tasks[0].agent.role == "Researcher"
 
 
 def test_crew_config_with_wrong_keys():
