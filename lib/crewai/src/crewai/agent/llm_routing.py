@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+from contextlib import AbstractContextManager
 from contextvars import copy_context
 from copy import copy
 import logging
@@ -203,8 +204,6 @@ def routed(
             label,
         )
     chosen = cast(BaseLLM, choices[labels.index(label)].llm)
-    if cast(BaseLLM, source.llm).stream:
-        chosen.stream = True
     run = source.model_copy(
         update={
             "llm": chosen,
@@ -220,6 +219,14 @@ def routed(
     run._routed_to = label
     run._routing_usage = usage
     return cast(AgentT, run)
+
+
+def streaming_like(agent: Any, run: Any) -> AbstractContextManager[None]:
+    """Streams ``run`` when ``agent`` streams: a crew sets that on ``agent.llm`` only.
+
+    For this run alone, since other agents may use the same LLM.
+    """
+    return call_stream_override(run.llm, bool(run.llm.stream or agent.llm.stream))
 
 
 def _pick(

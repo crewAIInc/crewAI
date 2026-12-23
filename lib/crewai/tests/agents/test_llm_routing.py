@@ -36,6 +36,7 @@ class StubLLM(BaseLLM):
         self.pick = pick
         self.tool = tool
         self.asked: list[Any] = []
+        self.streamed: list[bool | None] = []
         self.ran = 0
 
     def call(self, messages: Any, *_: Any, **kwargs: Any) -> Any:
@@ -50,6 +51,7 @@ class StubLLM(BaseLLM):
             picked = self.pick(messages) if callable(self.pick) else self.pick
             return answer(model=picked)
         self.ran += 1
+        self.streamed.append(self._effective_stream())
         if self.tool and kwargs.get("tools") and self.ran == 1:
             return [
                 {
@@ -255,6 +257,27 @@ def test_a_crew_task_runs_on_the_picked_model(light, heavy, run_async):
     assert agent.llm is light
     assert "Review the lease" in light.asked[0][-1]["content"]
     assert "Review the lease" in str(result.tasks_output[0].messages)
+
+
+@pytest.mark.parametrize("run_async", [False, True])
+@pytest.mark.parametrize("entry", ["task", "kickoff"])
+def test_the_picked_model_streams_when_the_agent_does_and_only_then(
+    light, heavy, entry, run_async
+):
+    light.stream = True
+    agent = make_agent([light, heavy])
+
+    if entry == "task":
+        run = agent.aexecute_task if run_async else agent.execute_task
+        answer = run(make_task(agent))
+    else:
+        answer = (agent.kickoff_async if run_async else agent.kickoff)("hi")
+    if run_async:
+        asyncio.run(answer)
+    make_agent(heavy).kickoff("hi")
+
+    assert heavy.streamed[0] is True
+    assert not heavy.streamed[-1], "another agent's use of the model is unchanged"
 
 
 @pytest.mark.parametrize("run_async", [False, True])

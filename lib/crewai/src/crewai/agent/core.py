@@ -49,6 +49,7 @@ from crewai.agent.llm_routing import (
     routed,
     serialize_router_llm,
     split_choices,
+    streaming_like,
 )
 from crewai.agent.planning_config import PlanningConfig
 from crewai.agent.spreadsheet_inputs import (
@@ -1218,7 +1219,8 @@ class Agent(BaseAgent):
         if run is not self:
             task._routed_to = run._routed_to
             try:
-                return Agent.execute_task(run, task, context, tools)
+                with streaming_like(self, run):
+                    return Agent.execute_task(run, task, context, tools)
             finally:
                 self._last_messages = run._last_messages
                 self._tool_failures = run._tool_failures
@@ -1392,7 +1394,8 @@ class Agent(BaseAgent):
         if run is not self:
             task._routed_to = run._routed_to
             try:
-                return await Agent.aexecute_task(run, task, context, tools)
+                with streaming_like(self, run):
+                    return await Agent.aexecute_task(run, task, context, tools)
             finally:
                 self._last_messages = run._last_messages
                 self._tool_failures = run._tool_failures
@@ -2392,9 +2395,10 @@ class Agent(BaseAgent):
                     # On this agent: an index built on the copy would not be kept.
                     self.set_knowledge()
                     run.knowledge = self.knowledge
-                return Agent.kickoff(
-                    run, messages, response_format, input_files, artifact=artifact
-                )
+                with streaming_like(self, run):
+                    return Agent.kickoff(
+                        run, messages, response_format, input_files, artifact=artifact
+                    )
             finally:
                 end_execution(execution_token)
 
@@ -2934,13 +2938,14 @@ class Agent(BaseAgent):
             execution_token = begin_execution()
             try:
                 routed_agent = await asyncio.to_thread(routed, self, messages)
-                return await Agent.kickoff_async(
-                    routed_agent,
-                    messages,
-                    response_format,
-                    input_files,
-                    artifact=artifact,
-                )
+                with streaming_like(self, routed_agent):
+                    return await Agent.kickoff_async(
+                        routed_agent,
+                        messages,
+                        response_format,
+                        input_files,
+                        artifact=artifact,
+                    )
             finally:
                 end_execution(execution_token)
 
