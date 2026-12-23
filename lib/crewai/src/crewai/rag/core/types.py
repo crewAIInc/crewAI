@@ -6,19 +6,37 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 if TYPE_CHECKING:
     from crewai.rag.core._array_types import (
-        DType32 as DType32,
-        DType64 as DType64,
-        DTypeCommon as DTypeCommon,
-        Embeddable as Embeddable,
-        Embedding as Embedding,
-        Embeddings as Embeddings,
-        FloatingType as FloatingType,
-        Images as Images,
-        IntegerType as IntegerType,
-        NumberType as NumberType,
-        ScalarType as ScalarType,
+        DType32,
+        DType64,
+        DTypeCommon,
+        Embeddable,
+        Embedding,
+        Embeddings,
+        FloatingType,
+        Images,
+        IntegerType,
+        NumberType,
+        ScalarType,
     )
 
+
+__all__ = [
+    "DType32",
+    "DType64",
+    "DTypeCommon",
+    "Documents",
+    "Embeddable",
+    "Embedding",
+    "Embeddings",
+    "FloatingType",
+    "Images",
+    "IntegerType",
+    "NumberType",
+    "PyEmbedding",
+    "PyEmbeddings",
+    "ScalarType",
+    "T",
+]
 
 T = TypeVar("T")
 
@@ -27,26 +45,14 @@ PyEmbeddings = list[PyEmbedding]
 
 Documents = list[str]
 
-_ARRAY_TYPES = frozenset(
-    {
-        "DType32",
-        "DType64",
-        "DTypeCommon",
-        "Embeddable",
-        "Embedding",
-        "Embeddings",
-        "FloatingType",
-        "Images",
-        "IntegerType",
-        "NumberType",
-        "ScalarType",
-    }
-)
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *__all__})
 
 
 def __getattr__(name: str) -> Any:
     """Load the numpy-based types on first use; ``import crewai`` needs none of them."""
-    if name not in _ARRAY_TYPES:
+    if name not in __all__:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     from crewai.rag.core import _array_types
 

@@ -43,14 +43,13 @@ __all__ = [
 ]
 
 
+def __dir__() -> list[str]:
+    return sorted({*globals(), *__all__})
+
+
 def __getattr__(name: str) -> Any:
     """Load the server schemes, and PyJWT with them, on first use."""
-    if name not in {
-        "AuthenticatedUser",
-        "EnterpriseTokenAuth",
-        "OIDCAuth",
-        "SimpleTokenAuth",
-    }:
+    if name not in __all__:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     from crewai.a2a.auth import server_schemes
 

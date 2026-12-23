@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import os
 from pathlib import Path
 import subprocess
@@ -66,27 +67,48 @@ def test_import_crewai_loads_no_array_or_login_library(tmp_path: Path) -> None:
     assert _run("import", tmp_path) == "[]"
 
 
-@pytest.mark.parametrize(
-    "name",
-    [
-        "DType32",
-        "DType64",
-        "DTypeCommon",
-        "Documents",
-        "Embeddable",
-        "Embedding",
-        "Embeddings",
-        "FloatingType",
-        "Images",
-        "IntegerType",
-        "NumberType",
-        "PyEmbedding",
-        "PyEmbeddings",
-        "ScalarType",
-    ],
-)
+_RAG_TYPES = {
+    "DType32",
+    "DType64",
+    "DTypeCommon",
+    "Documents",
+    "Embeddable",
+    "Embedding",
+    "Embeddings",
+    "FloatingType",
+    "Images",
+    "IntegerType",
+    "NumberType",
+    "PyEmbedding",
+    "PyEmbeddings",
+    "ScalarType",
+    "T",
+}
+
+
+@pytest.mark.parametrize("name", sorted(_RAG_TYPES))
 def test_rag_types_still_offers_every_name(name: str) -> None:
     assert getattr(rag_types, name) is not None
+
+
+@pytest.mark.parametrize(
+    ("module", "names"),
+    [
+        ("crewai.rag.core.types", _RAG_TYPES),
+        (
+            "crewai.a2a.auth",
+            {"AuthenticatedUser", "EnterpriseTokenAuth", "OIDCAuth", "SimpleTokenAuth"},
+        ),
+    ],
+)
+def test_star_import_and_dir_still_list_the_lazy_names(
+    module: str, names: set[str]
+) -> None:
+    star_imported: dict[str, object] = {}
+    exec(f"from {module} import *", star_imported)
+
+    assert names <= star_imported.keys()
+    assert names <= set(dir(importlib.import_module(module)))
 
 
 def test_rag_types_rejects_an_unknown_name() -> None:
