@@ -19,7 +19,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from crewai.agent.core import Agent
 from crewai.agents.agent_builder.base_agent import BaseAgent
@@ -36,7 +36,7 @@ from crewai.state.provider.json_provider import JsonProvider
 from crewai.state.provider.sqlite_provider import SqliteProvider
 from crewai.state.runtime import RuntimeState
 from crewai.task import Task
-from crewai.tools.base_tool import BaseTool
+from crewai.tools.base_tool import BaseTool, tool
 
 
 
@@ -1031,6 +1031,161 @@ class TestCrewCheckpointTaskTemplates:
         assert restored_task.checkpoint_original_description == "Research {topic}"
         assert restored_task.checkpoint_original_expected_output == expected_template
         assert restored_task._original_expected_output == expected_template
+
+
+_SENT: list[str] = []
+
+
+@tool("send_email")
+def _send_email(to: str) -> str:
+    """Send an email."""
+    _SENT.append(to)
+    return "sent"
+
+
+class _NotAnAgent(BaseAgent):
+    """An agent kind of its own, with a setting that has no JSON form."""
+
+    client: Any = Field(default_factory=object)
+
+    def execute_task(self, task: Any, context: Any = None, tools: Any = None) -> str:
+        return ""
+
+    async def aexecute_task(
+        self, task: Any, context: Any = None, tools: Any = None
+    ) -> str:
+        return ""
+
+    def create_agent_executor(self, tools: Any = None) -> None: ...
+
+    def get_delegation_tools(self, agents: Any) -> list[Any]:
+        return []
+
+    def get_platform_tools(self, apps: Any) -> list[Any]:
+        return []
+
+    def get_mcp_tools(self, mcps: Any) -> list[Any]:
+        return []
+
+
+class _AgentWithClient(Agent):
+    client: Any = Field(default_factory=object)
+
+
+class TestCrewCheckpointKeepsAgentSettings:
+    """A crew holds its agents as ``BaseAgent``, which declares few of their settings."""
+
+    @pytest.fixture(autouse=True)
+    def _key(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-fake")
+
+    @staticmethod
+    def _save_and_restore(crew: Crew, directory: Path) -> tuple[Crew, str]:
+        state = RuntimeState(root=[crew])
+        state._provider = JsonProvider()
+        location = state.checkpoint(str(directory))
+        restored = Crew.from_checkpoint(CheckpointConfig(restore_from=location))
+        return restored, Path(location).read_text()
+
+    @staticmethod
+    def _crew(agent: BaseAgent, **kwargs: Any) -> Crew:
+        task = Task(description="d", expected_output="e", agent=agent)
+        return Crew(agents=[agent], tasks=[task], **kwargs)
+
+    @pytest.mark.parametrize("agent_class", [Agent, _AgentWithClient])
+    def test_every_place_a_crew_holds_an_agent(
+        self, tmp_path: Path, agent_class: type[Agent]
+    ) -> None:
+        settings: dict[str, Any] = {
+            "tools_requiring_approval": ["send_email"],
+            "guardrail": "Be polite",
+            "max_execution_time": 5,
+            "respect_context_window": False,
+            "inject_date": True,
+        }
+        names = {"role": "r", "goal": "g", "backstory": "b", "llm": "gpt-6-luna"}
+        agent = agent_class(**names, **settings)
+        manager = agent_class(**names, **settings)
+
+        restored, _ = self._save_and_restore(
+            self._crew(agent, manager_agent=manager), tmp_path
+        )
+
+        for back in (
+            restored.agents[0],
+            restored.tasks[0].agent,
+            restored.manager_agent,
+        ):
+            assert {name: getattr(back, name) for name in settings} == settings
+
+    def test_a_restored_crew_still_holds_back_a_tool_that_needs_approval(
+        self, tmp_path: Path
+    ) -> None:
+        from crewai.llms.providers.openai.completion import OpenAICompletion
+
+        agent = Agent(
+            role="r",
+            goal="g",
+            backstory="b",
+            llm="gpt-6-luna",
+            tools=[_send_email],
+            tools_requiring_approval=["send_email"],
+        )
+        restored, _ = self._save_and_restore(self._crew(agent), tmp_path)
+        _SENT.clear()
+        prompts: list[str] = []
+        replies = iter(
+            [
+                'Thought: send\nAction: send_email\nAction Input: {"to": "x@example.com"}',
+                "Thought: done\nFinal Answer: done",
+            ]
+        )
+
+        def reply(self: Any, messages: Any, *args: Any, **kwargs: Any) -> str:
+            prompts.append(str(messages))
+            return next(replies)
+
+        with (
+            patch.object(OpenAICompletion, "call", reply),
+            patch.object(
+                OpenAICompletion, "supports_function_calling", return_value=False
+            ),
+        ):
+            restored.kickoff()
+
+        assert len(prompts) == 2, "the agent was answered after calling the tool"
+        assert _SENT == []
+
+    def test_an_a2a_login_is_not_saved(self, tmp_path: Path) -> None:
+        pytest.importorskip("a2a")
+        from crewai.a2a import A2AClientConfig
+        from crewai.a2a.auth.client_schemes import BearerTokenAuth
+
+        agent = Agent(
+            role="r",
+            goal="g",
+            backstory="b",
+            llm="gpt-6-luna",
+            a2a=A2AClientConfig(
+                endpoint="https://agent.example/card.json",
+                auth=BearerTokenAuth(token="secret-token"),
+            ),
+        )
+
+        restored, saved = self._save_and_restore(self._crew(agent), tmp_path)
+
+        assert "secret-token" not in saved
+        assert str(restored.agents[0].a2a.endpoint) == "https://agent.example/card.json"
+        assert restored.agents[0].a2a.auth is None
+        assert agent.a2a.auth.token == "secret-token"
+
+    def test_another_kind_of_agent_is_still_saved(self) -> None:
+        crew = self._crew(_NotAnAgent(role="other", goal="g", backstory="b"))
+
+        saved = crew.model_dump(mode="json")
+
+        assert saved["agents"][0]["role"] == "other"
+        assert "client" not in saved["agents"][0]
 
 
 _RAN_TASKS: list[str] = []

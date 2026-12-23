@@ -6,7 +6,7 @@ This module is separate from experimental.a2a to avoid circular imports.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, ClassVar, Literal, cast
+from typing import Annotated, Any, ClassVar, Literal, cast
 import warnings
 
 from pydantic import (
@@ -14,6 +14,7 @@ from pydantic import (
     ConfigDict,
     Field,
     FilePath,
+    PlainSerializer,
     PrivateAttr,
     SecretStr,
     field_serializer,
@@ -26,6 +27,10 @@ from crewai.a2a.auth.server_schemes import ServerAuthScheme
 from crewai.a2a.extensions.base import ValidatedA2AExtension
 from crewai.a2a.types import ProtocolVersion, TransportType, Url
 from crewai.utilities.pydantic_schema_utils import serialize_model_class
+
+
+# A checkpoint is a plain file, and an auth scheme could not be rebuilt from one.
+_NOT_SAVED = PlainSerializer(lambda _: None, return_type=None, when_used="json")
 
 
 try:
@@ -389,7 +394,7 @@ class A2AConfig(BaseModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     endpoint: Url = Field(description="A2A agent endpoint URL")
-    auth: ClientAuthScheme | None = Field(
+    auth: Annotated[ClientAuthScheme | None, _NOT_SAVED] = Field(
         default=None,
         description="Authentication scheme",
     )
@@ -483,7 +488,7 @@ class A2AClientConfig(BaseModel):
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     endpoint: Url = Field(description="A2A agent endpoint URL")
-    auth: ClientAuthScheme | None = Field(
+    auth: Annotated[ClientAuthScheme | None, _NOT_SAVED] = Field(
         default=None,
         description="Authentication scheme",
     )
@@ -681,7 +686,7 @@ class A2AServerConfig(BaseModel):
         exclude=True,
         deprecated=True,
     )
-    auth: ServerAuthScheme | None = Field(
+    auth: Annotated[ServerAuthScheme | None, _NOT_SAVED] = Field(
         default=None,
         description="Authentication scheme for A2A endpoints. Defaults to SimpleTokenAuth using AUTH_TOKEN env var.",
     )

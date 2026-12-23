@@ -17,6 +17,9 @@ from pydantic import (
     Field,
     PrivateAttr,
     SerializeAsAny,
+    SerializerFunctionWrapHandler,
+    TypeAdapter,
+    WrapSerializer,
     field_validator,
     model_validator,
 )
@@ -134,6 +137,19 @@ def _resolve_agent(value: Any, info: Any) -> Any:
     from crewai.agent.core import Agent
 
     return Agent.model_validate(value, context=getattr(info, "context", None))
+
+
+def _serialize_agent_ref(value: Any, handler: SerializerFunctionWrapHandler) -> Any:
+    """An agent with every ``Agent`` setting, not only those ``BaseAgent`` declares.
+
+    A restore always builds an ``Agent``, so another kind of agent keeps the base
+    fields and what a subclass adds is left out.
+    """
+    from crewai.agent.core import Agent
+
+    if not isinstance(value, Agent):
+        return handler(value)
+    return TypeAdapter(Agent).dump_python(value, mode="json")
 
 
 _EXECUTOR_TYPE_REGISTRY: dict[str, str] = {
@@ -834,3 +850,6 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
 
     def set_skills(self, resolved_crew_skills: list[Any] | None = None) -> None:
         pass
+
+
+AgentRef = Annotated[BaseAgent, WrapSerializer(_serialize_agent_ref, when_used="json")]

@@ -48,6 +48,7 @@ from crewai_core.printer import PrinterColor
 
 from crewai.agent import Agent
 from crewai.agents.agent_builder.base_agent import (
+    AgentRef,
     BaseAgent,
     _resolve_agent,
     _serialize_llm_ref,
@@ -244,7 +245,7 @@ class Crew(FlowTrackable, BaseModel):
     )
     tasks: list[Task] = Field(default_factory=list)
     agents: Annotated[
-        list[BaseAgent],
+        list[AgentRef],
         BeforeValidator(_resolve_agents),
     ] = Field(default_factory=list)
     process: Process = Field(default=Process.sequential)
@@ -281,7 +282,7 @@ class Crew(FlowTrackable, BaseModel):
         PlainSerializer(_serialize_llm_ref, return_type=dict | None, when_used="json"),
     ] = Field(description="Language model that will run the agent.", default=None)
     manager_agent: Annotated[
-        BaseAgent | None,
+        AgentRef | None,
         BeforeValidator(_resolve_agent),
     ] = Field(description="Custom agent that will be used as manager.", default=None)
     function_calling_llm: Annotated[
