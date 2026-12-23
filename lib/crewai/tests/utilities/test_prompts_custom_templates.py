@@ -63,3 +63,20 @@ def test_system_section_holds_persona_not_task(use_native: bool):
     system, _ = prompt.split("USER>>>")
     assert "You are the role." in system
     assert "Your personal goal is: the goal" in system
+
+
+def test_persona_placeholders_inside_values_are_literal() -> None:
+    from types import SimpleNamespace
+
+    from crewai.utilities.prompts import Prompts
+
+    agent = SimpleNamespace(
+        goal="win {role} prize",
+        role="Chef {backstory}",
+        backstory="SECRET-BACKSTORY",
+        inject_date=False,
+        skills=None,
+    )
+    text = Prompts(agent=agent, has_tools=False)._build_prompt(["role_playing"])
+    assert "win {role} prize" in text
+    assert "Chef {backstory}" in text
