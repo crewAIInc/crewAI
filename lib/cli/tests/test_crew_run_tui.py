@@ -1027,6 +1027,29 @@ def test_conversation_turn_done_records_assistant_message() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_slow_chat_turn_shows_how_long_it_has_waited() -> None:
+    app = CrewRunApp(crew_name="Demo", conversational=True)
+
+    async with app.run_test(size=(100, 40)):
+        app._tick_timer.stop()
+        app._conversation_turn_in_progress = True
+
+        def header() -> str:
+            app._tick()
+            return str(app.query_one("#task-header", Static).content)
+
+        app._conversation_turn_started = time.time() - 7
+        assert "7s" in header()
+        assert "Still working" not in header()
+
+        app._conversation_turn_started = time.time() - 65
+        shown = header()
+        assert "1:05" in shown
+        assert "Still working. Press q to quit." in shown
+        assert "1:05" in str(app.query_one("#sidebar-content", Static).content)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("defer_trace_finalization", [False, True])
 async def test_conversation_input_submits_turn(defer_trace_finalization) -> None:
     from crewai.flow import ConversationState, Flow, listen

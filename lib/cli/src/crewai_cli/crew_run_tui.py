@@ -40,6 +40,8 @@ from textual.widgets import Button, Footer, Header, Input, Static
 
 
 _SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+# A chat turn this long without finishing gets a hint that it is still running.
+_SLOW_TURN_SECONDS = 30
 
 # CrewAI brand palette
 _C_PRIMARY = "#FF5A50"  # crewai.primary (coral red)
@@ -824,6 +826,7 @@ FooterKey .footer-key--key {
         self._conversation_drawn: dict[str, Any] = {}
         self._conversation_turns = 0
         self._conversation_turn_in_progress = False
+        self._conversation_turn_started = 0.0
         self._conversation_previous_defer_trace_finalization: bool | None = None
         self._conversation_defer_trace_finalization = True
         self._conversation_stream: bool | None = None
@@ -1246,6 +1249,7 @@ FooterKey .footer-key--key {
         with self._lock:
             self._conversation_messages.append(("user", message))
             self._conversation_turn_in_progress = True
+            self._conversation_turn_started = time.time()
             self._conversation_turns += 1
             self._status = "working"
             self._current_step = ("yellow", "Thinking…", "")
@@ -1937,6 +1941,14 @@ FooterKey .footer-key--key {
     def _spinner(self) -> str:
         return _SPINNER[self._frame % len(_SPINNER)]
 
+    def _conversation_turn_elapsed(self) -> str:
+        """How long the current chat turn has run, as 7s or 1:05."""
+        elapsed = int(time.time() - self._conversation_turn_started)
+        if elapsed < 60:
+            return f"{elapsed}s"
+        mins, secs = divmod(elapsed, 60)
+        return f"{mins}:{secs:02d}"
+
     # ── Sidebar rendering ───────────────────────────────────
 
     def _render_sidebar(self) -> None:
@@ -1949,7 +1961,8 @@ FooterKey .footer-key--key {
             t.append("\n")
             if self._conversation_turn_in_progress:
                 t.append(f"  {self._spinner()} ", style=_C_PRIMARY)
-                t.append("Working\n", style=f"bold {_C_TEXT}")
+                t.append("Working", style=f"bold {_C_TEXT}")
+                t.append(f"  {self._conversation_turn_elapsed()}\n", style=_C_DIM)
             elif self._status == "failed":
                 t.append("  ✘ Failed\n", style=_C_RED)
             else:
@@ -2109,6 +2122,15 @@ FooterKey .footer-key--key {
             elif self._conversation_turn_in_progress:
                 t.append(f"{self._spinner()} ", style=_C_PRIMARY)
                 t.append("Flow is responding", style=f"bold {_C_PRIMARY}")
+                t.append(f"  {self._conversation_turn_elapsed()}", style=_C_DIM)
+                if time.time() - self._conversation_turn_started >= _SLOW_TURN_SECONDS:
+                    # The turn cannot be stopped from here; say how to leave
+                    # rather than look frozen. It may be waiting on the model
+                    # or running a tool.
+                    t.append(
+                        "\nStill working. Press q to quit.",
+                        style=_C_DIM,
+                    )
             else:
                 t.append("● ", style=f"bold {_C_GREEN}")
                 t.append("Conversational flow ready", style=f"bold {_C_GREEN}")
