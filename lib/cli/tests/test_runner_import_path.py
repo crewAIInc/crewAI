@@ -23,6 +23,7 @@ import pytest
 # by crewAI at once or late in a run, and optional: looked for whether installed or not.
 LIBRARIES = [
     "json",
+    "operator",
     "pathlib",
     "click",
     "crewai",
@@ -300,13 +301,55 @@ import tabulate_like_too
     assert "library import works" in result.stdout
 
 
+def test_an_ordinary_import_in_the_modules_that_load_those_names_stays_out(
+    project: Path,
+) -> None:
+    code = run_crew._project_runner_code(
+        "run_crew",
+        """
+import importlib
+for name in ProjectModules.NAMED_BY_CONFIGURATION:
+    try:
+        exec("import not_installed_anywhere", vars(importlib.import_module(name)))
+    except ModuleNotFoundError:
+        print("not found from", name)
+""",
+    )
+
+    result = _python(code, project)
+
+    assert result.stdout.count("not found from") == 4, result.stdout + result.stderr
+    assert _ran(project) == []
+
+
+def test_no_startup_file_of_the_project_runs(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Python looks for these by itself, before the runner's first line."""
+    monkeypatch.delenv("PYTHONPATH", raising=False)
+    for name in ("sitecustomize", "usercustomize"):
+        (project / f"{name}.py").write_text(f"open({name + '.ran'!r}, 'w').close()\n")
+
+    crew = _python(run_crew._project_runner_code("run_crew", "print('started')"), project)
+    check = _python(
+        validate._JSON_VALIDATOR_SCRIPT,
+        project,
+        str(project / "crew.json"),
+        str(project / "agents"),
+    )
+
+    assert "started" in crew.stdout, crew.stderr
+    assert '"ok": true' in check.stdout, check.stdout + check.stderr
+    assert _ran(project) == []
+
+
 def test_a_library_in_the_projects_own_venv_is_not_project_code(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     venv.create(project / ".venv", symlinks=True)
     python = project / ".venv" / "bin" / "python"
     installed = subprocess.run(
-        [python, "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+        [python, "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
         capture_output=True,
         text=True,
         check=True,

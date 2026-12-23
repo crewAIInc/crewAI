@@ -105,10 +105,13 @@ class ProjectModules:
     def find_spec(cls, name, path=None, target=None):
         if path is not None or name in cls.CREWAI:
             return None
-        frame = sys._getframe(1)
+        frame, by_name = sys._getframe(1), False
         while frame and frame.f_globals.get("__name__", "").startswith("importlib"):
+            # importlib.import_module(), not an `import` statement.
+            by_name = frame.f_globals["__name__"] == "importlib"
             frame = frame.f_back
-        named = frame and frame.f_globals.get("__name__") in cls.NAMED_BY_CONFIGURATION
+        importer = frame and frame.f_globals.get("__name__")
+        named = by_name and importer in cls.NAMED_BY_CONFIGURATION
         while frame and not named and not cls.is_project_code(frame.f_code.co_filename):
             frame = frame.f_back
         return PathFinder.find_spec(name, [project_dir]) if frame else None
