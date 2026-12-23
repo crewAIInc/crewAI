@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from urllib import request
 from urllib.error import URLError
 
 import crewai_core.version as version_module
@@ -32,9 +33,9 @@ def test_stale_cache_does_not_label_the_installed_version_yanked(
 ) -> None:
     """A stale cache describes a previous install; without network, report unknown."""
 
-    def _fail(*_args, **_kwargs):
+    def _fail(*_args: object, **_kwargs: object) -> None:
         raise URLError("offline")
 
-    monkeypatch.setattr(version_module.request, "urlopen", _fail)
+    monkeypatch.setattr(request, "urlopen", _fail)
 
     assert version_module.is_current_version_yanked() == (False, "")
