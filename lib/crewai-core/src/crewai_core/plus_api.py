@@ -180,6 +180,12 @@ _MACHINE_TRANSPORT_ENV: dict[str, str] = {
 # reason: a project's .env may point requests at another AMP, but not the saved login.
 _MACHINE_PLUS_URL: str | None = os.environ.get("CREWAI_PLUS_URL")
 
+# Where this machine's settings are found (USERPROFILE on Windows), and with them the
+# AMP it is configured for.
+_MACHINE_HOME: dict[str, str | None] = {
+    name: os.environ.get(name) for name in ("HOME", "USERPROFILE")
+}
+
 
 def machine_trusts_amp(base_url: str) -> bool:
     """May the saved login go to BASE_URL?
@@ -208,15 +214,16 @@ def restore_machine_transport(environ: MutableMapping[str, str]) -> None:
 
 
 def restore_machine_environment(environ: MutableMapping[str, str]) -> None:
-    """``restore_machine_transport``, and the AMP this machine names, for the
-    environment of a crewAI process about to start.
+    """``restore_machine_transport``, and the AMP and home folder this machine
+    names, for the environment of a crewAI process about to start.
 
     That process reads each project's .env itself.
     """
     restore_machine_transport(environ)
-    environ.pop("CREWAI_PLUS_URL", None)
-    if _MACHINE_PLUS_URL is not None:
-        environ["CREWAI_PLUS_URL"] = _MACHINE_PLUS_URL
+    for name, value in {"CREWAI_PLUS_URL": _MACHINE_PLUS_URL, **_MACHINE_HOME}.items():
+        environ.pop(name, None)
+        if value is not None:
+            environ[name] = value
 
 
 def _os_proxies() -> dict[str, str]:

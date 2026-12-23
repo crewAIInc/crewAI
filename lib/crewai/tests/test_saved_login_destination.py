@@ -161,3 +161,42 @@ def test_a_run_started_after_the_projects_env_loaded_trusts_only_the_machines_am
     # python-dotenv keeps a variable the machine already set.
     assert f"loaded {machine_amp or 'https://elsewhere.test'}" in output
     assert f"trusts {machine_amp} {{}}" in output
+
+
+@pytest.mark.parametrize("home", ["HOME", "USERPROFILE"])
+def test_a_home_folder_the_projects_env_sets_does_not_choose_the_trusted_amp(
+    tmp_path: Path, home: str
+) -> None:
+    """`crewai eval` applies the whole `.env` before it starts the crew, and the
+    settings that name the configured AMP are found under the home folder."""
+    project = tmp_path / "project"
+    settings = project / "home" / ".config" / "crewai" / "settings.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text('{"enterprise_base_url": "https://elsewhere.test"}')
+    (project / ".env").write_text(f"{home}={project / 'home'}\n")
+
+    output = _run(
+        f"""
+        import os, subprocess, sys
+        from crewai_cli.experimental.eval_crew import _load_project_env
+        from crewai_core.tool_credentials import build_env_with_all_tool_credentials
+
+        machine = os.environ.get("{home}")
+        _load_project_env()
+        env = build_env_with_all_tool_credentials()
+        print("moved here", os.environ["{home}"] != machine)
+        print("restored", env.get("{home}") == machine)
+        subprocess.run(
+            [sys.executable, "-c",
+             "from crewai_core.plus_api import machine_trusts_amp;"
+             "print('trusts', machine_trusts_amp('https://elsewhere.test'))"],
+            env=env, check=True,
+        )
+        """,
+        project,
+        machine={},
+    )
+
+    assert "moved here True" in output
+    assert "restored True" in output
+    assert "trusts False" in output
