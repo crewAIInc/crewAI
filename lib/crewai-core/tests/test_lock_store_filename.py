@@ -5,6 +5,8 @@ from __future__ import annotations
 import os
 
 from crewai_core import lock_store
+import portalocker
+import pytest
 
 
 class _CapturingLock:
@@ -20,16 +22,18 @@ class _CapturingLock:
         pass
 
 
-def test_file_lock_path_has_no_windows_reserved_characters(monkeypatch):
+def test_file_lock_path_has_no_windows_reserved_characters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(lock_store, "_redis_available", lambda: False)
 
     captured: dict[str, str] = {}
 
-    def fake_lock(path, timeout=None):
+    def fake_lock(path: str, timeout: float | None = None) -> _CapturingLock:
         captured["path"] = path
         return _CapturingLock(path, timeout)
 
-    monkeypatch.setattr(lock_store.portalocker, "Lock", fake_lock)
+    monkeypatch.setattr(portalocker, "Lock", fake_lock)
 
     with lock_store.lock("test-lock"):
         pass
