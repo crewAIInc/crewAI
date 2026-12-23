@@ -55,3 +55,20 @@ def test_artifact_only_result_is_returned() -> None:
     )
 
     assert extract_task_result_parts(task) == ["only artifact"]
+
+
+def test_duplicate_artifact_text_is_kept_once() -> None:
+    """Two artifacts carrying the same text must not duplicate the result,
+    even when neither copy appeared in the history/status message."""
+    task = A2ATask(
+        id="t1",
+        context_id="c1",
+        status=TaskStatus(state=TaskState.completed),
+        artifacts=[
+            new_text_artifact("result_t1", "same text"),
+            new_text_artifact("result_t1_copy", "same text"),
+        ],
+        history=[_user_message("q?")],
+    )
+
+    assert extract_task_result_parts(task) == ["same text"]
