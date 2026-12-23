@@ -117,20 +117,52 @@ class CrewPlanner:
             output_pydantic=PlannerTaskPydanticOutput,
         )
 
-    @staticmethod
-    def _get_agent_knowledge(task: Task) -> list[str]:
-        """Safely retrieve knowledge source content from the task's agent.
+    # Per-source cap for knowledge previews in the planner prompt. File
+    # sources hold whole documents (dict[Path, str]); embedding them
+    # verbatim can blow past the planner model's context window.
+    _KNOWLEDGE_PREVIEW_LIMIT = 500
+
+    @classmethod
+    def _summarize_knowledge_content(cls, content: object) -> str:
+        """Render one knowledge source as a bounded preview string."""
+        limit = cls._KNOWLEDGE_PREVIEW_LIMIT
+        if isinstance(content, dict):
+            # File source: name every file, preview each text within a
+            # shared budget so all files stay visible.
+            items = list(content.items())
+            if not items:
+                return ""
+            per_file = max(50, limit // len(items))
+            parts = []
+            for path, text in items:
+                text = str(text)
+                preview = text[:per_file]
+                if len(text) > per_file:
+                    preview += "… [truncated]"
+                parts.append(f"{path}: {preview}")
+            return "; ".join(parts)
+        text = content if isinstance(content, str) else str(content)
+        if len(text) > limit:
+            return text[:limit] + "… [truncated]"
+        return text
+
+    @classmethod
+    def _get_agent_knowledge(cls, task: Task) -> list[str]:
+        """Safely retrieve knowledge source previews from the task's agent.
 
         Args:
             task: The task containing an agent with potential knowledge sources
 
         Returns:
-            A list of knowledge source strings
+            A list of truncated knowledge source preview strings, one per
+            source so every source is represented in the summary.
         """
         try:
             if task.agent and task.agent.knowledge_sources:
                 return [
-                    getattr(source, "content", str(source))
+                    cls._summarize_knowledge_content(
+                        getattr(source, "content", str(source))
+                    )
                     for source in task.agent.knowledge_sources
                 ]
         except AttributeError:

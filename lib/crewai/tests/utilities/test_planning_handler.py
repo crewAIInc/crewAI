@@ -374,3 +374,48 @@ def test_tasks_summary_includes_every_knowledge_source() -> None:
     assert "FIRST-SOURCE" in summary
     assert "SECOND-SOURCE" in summary
     assert "THIRD-SOURCE" in summary
+
+
+def test_tasks_summary_truncates_long_knowledge_content() -> None:
+    agent = Agent(
+        role="Agent",
+        goal="Goal",
+        backstory="Backstory",
+        knowledge_sources=[
+            StringKnowledgeSource(content="HEAD-MARKER " + "x" * 5000 + " TAIL-MARKER")
+        ],
+    )
+    task = Task(description="Task", expected_output="Output", agent=agent)
+    summary = CrewPlanner(tasks=[task])._create_tasks_summary()
+    assert "HEAD-MARKER" in summary
+    assert "TAIL-MARKER" not in summary
+    assert "truncated" in summary
+
+
+def test_tasks_summary_truncates_file_knowledge_content(tmp_path) -> None:
+    from crewai.knowledge.source.text_file_knowledge_source import (
+        TextFileKnowledgeSource,
+    )
+
+    first = tmp_path / "first.txt"
+    second = tmp_path / "second.txt"
+    first.write_text("FIRST-HEAD " + "a" * 5000 + " FIRST-TAIL", encoding="utf-8")
+    second.write_text("SECOND-HEAD " + "b" * 5000 + " SECOND-TAIL", encoding="utf-8")
+    source = TextFileKnowledgeSource(file_paths=[first, second])
+    agent = Agent(
+        role="Agent",
+        goal="Goal",
+        backstory="Backstory",
+        knowledge_sources=[source],
+    )
+    task = Task(description="Task", expected_output="Output", agent=agent)
+    summary = CrewPlanner(tasks=[task])._create_tasks_summary()
+    # Every file is named with a short preview; full texts stay out of the
+    # planner prompt.
+    assert "first.txt" in summary
+    assert "second.txt" in summary
+    assert "FIRST-HEAD" in summary
+    assert "SECOND-HEAD" in summary
+    assert "FIRST-TAIL" not in summary
+    assert "SECOND-TAIL" not in summary
+    assert "PosixPath" not in summary
