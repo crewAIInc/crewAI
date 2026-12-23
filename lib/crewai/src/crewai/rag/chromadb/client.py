@@ -150,6 +150,11 @@ class ChromaDBClient(BaseClient):
         hashed, legacy = candidates
         if hashed == legacy:
             return hashed
+        if not _is_async_client(self.client):
+            raise TypeError(
+                "Asynchronous collection name resolution requires an "
+                "AsyncClientAPI. Use _resolve_collection_name() for ClientAPI."
+            )
         resolved = hashed
         try:
             await self.client.get_collection(name=hashed)
