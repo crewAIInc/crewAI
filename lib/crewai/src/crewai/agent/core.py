@@ -315,6 +315,10 @@ class Agent(BaseAgent):
     model_config = ConfigDict()
 
     _times_executed: int = PrivateAttr(default=0)
+    # Depth of _handle_execution_error re-entries into execute_task. The
+    # retry counter above is per task execution: it resets when a task
+    # starts from outside the retry loop, not on retry re-entry.
+    _task_retry_depth: int = PrivateAttr(default=0)
     # The construction-time ``llm_overlay`` read happened; see post_init_setup.
     _overlay_read: bool = PrivateAttr(default=False)
     # The llm the agent was declared with, resolved before any overlay read: what
@@ -430,6 +434,7 @@ class Agent(BaseAgent):
     )
     max_retry_limit: int = Field(
         default=2,
+        ge=0,
         description="Maximum number of retries for an agent to execute a task when an error occurs.",
     )
     multimodal: bool = Field(
@@ -1093,7 +1098,11 @@ class Agent(BaseAgent):
             Result from retried execution.
         """
         self._check_execution_error(e, task)
-        return self.execute_task(task, context, tools)
+        self._task_retry_depth += 1
+        try:
+            return self.execute_task(task, context, tools)
+        finally:
+            self._task_retry_depth -= 1
 
     async def _handle_execution_error_async(
         self,
@@ -1114,7 +1123,11 @@ class Agent(BaseAgent):
             Result from retried execution.
         """
         self._check_execution_error(e, task)
-        return await self.aexecute_task(task, context, tools)
+        self._task_retry_depth += 1
+        try:
+            return await self.aexecute_task(task, context, tools)
+        finally:
+            self._task_retry_depth -= 1
 
     def message(self, content: str, **kwargs: Any) -> str:
         """Send a single message and get a response.
@@ -1162,6 +1175,8 @@ class Agent(BaseAgent):
             ValueError: If the max execution time is not a positive integer.
             RuntimeError: If the agent execution fails for other reasons.
         """
+        if self._task_retry_depth == 0:
+            self._times_executed = 0
         spreadsheets = read_spreadsheet_inputs(task_input_text(task))
         scope = enter_spreadsheet_scope(spreadsheets)
         try:
@@ -1325,6 +1340,8 @@ class Agent(BaseAgent):
             ValueError: If the max execution time is not a positive integer.
             RuntimeError: If the agent execution fails for other reasons.
         """
+        if self._task_retry_depth == 0:
+            self._times_executed = 0
         # Downloading and parsing block, so they stay off the event loop.
         spreadsheets = await asyncio.to_thread(
             read_spreadsheet_inputs, task_input_text(task)
