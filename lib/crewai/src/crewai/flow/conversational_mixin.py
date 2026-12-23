@@ -792,6 +792,9 @@ class _ConversationalMixin:
                 exc_info=True,
             )
 
+    def _chat_opening(self) -> None:
+        """Called by ``chat()`` once its options are valid, before any input."""
+
     def chat(
         self,
         *,
@@ -842,6 +845,7 @@ class _ConversationalMixin:
                     "Prompt formatting, input_fn, output_fn and skip_empty "
                     "are only configurable in the plain chat() REPL"
                 )
+            self._chat_opening()
             _run_conversational_flow_tui(
                 self,
                 stream=stream,
@@ -852,6 +856,7 @@ class _ConversationalMixin:
             )
             return
 
+        self._chat_opening()
         exit_set = {command.lower() for command in exit_commands}
         previous_defer = getattr(self, "defer_trace_finalization", False)
         if defer_trace_finalization:
