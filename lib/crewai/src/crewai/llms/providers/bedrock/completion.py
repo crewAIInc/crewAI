@@ -60,10 +60,15 @@ STRUCTURED_OUTPUT_TOOL_NAME = "structured_output"
 
 # Claude models that reject a forced toolChoice ("any" or a named "tool") on
 # Bedrock with a 400. For these, structured_output is offered without forcing.
+# Anthropic lists them under "Forcing tool use":
+# https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools#forcing-tool-use
 _FORCED_TOOL_CHOICE_UNSUPPORTED = (
     "claude-opus-5-5",
     "claude-sonnet-5-5",
     "claude-fable-5-1",
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
+    "claude-fable-5-2",
 )
 
 

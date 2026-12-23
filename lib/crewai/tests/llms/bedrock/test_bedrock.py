@@ -1726,6 +1726,9 @@ def _run_converse_handler(llm, handler, block, response_model):
         ("global.anthropic.claude-opus-5-5", False),
         ("us.anthropic.claude-sonnet-5-5", False),
         ("us.anthropic.claude-fable-5-1", False),
+        ("us.anthropic.claude-opus-5-6", False),
+        ("global.anthropic.claude-sonnet-5-6", False),
+        ("global.anthropic.claude-fable-5-2", False),
         ("us.anthropic.claude-opus-5", True),
     ],
 )
