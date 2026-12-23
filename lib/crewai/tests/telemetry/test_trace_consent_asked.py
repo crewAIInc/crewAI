@@ -15,7 +15,6 @@ import threading
 from unittest.mock import Mock
 from uuid import uuid4
 
-import appdirs
 from crewai.events.listeners.tracing import utils
 from crewai.events.listeners.tracing.first_time_trace_handler import (
     FirstTimeTraceHandler,
@@ -32,7 +31,7 @@ from crewai.telemetry.tracing.grants import (
 from click.testing import CliRunner
 from crewai.telemetry.telemetry import Telemetry
 from crewai_cli.cli import traces_disable, traces_enable
-from crewai_core import user_data
+from crewai_core import paths, user_data
 from crewai_core.plus_api import PlusAPI
 import httpx
 from crewai_core.runtime_env import CODING_AGENT_ENV_MARKERS, GENERIC_AGENT_ENV_VARS
@@ -68,8 +67,8 @@ ANSWERED_YES = {**ASKED_YES, "trace_consent_asked_at": RECENTLY}
 def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CREWAI_STORAGE_DIR", "crewai_trace_consent_asked")
     monkeypatch.setattr(
-        "crewai_core.paths.appdirs.user_data_dir",
-        lambda app, author: str(tmp_path / app),
+        "crewai_core.paths.user_data_dir",
+        lambda app: str(tmp_path / app),
     )
     for name in (
         "CREWAI_TRACING_ENABLED",
@@ -781,7 +780,7 @@ def test_the_traces_commands_save_when_the_answer_was_given(
 TRACE_URL = "https://app.crewai.com/crewai_plus/otel_traces/run"
 SIGN_IN_URL = "https://app.crewai.com/trace_sign_in?code=one-time"
 LINK_LINE = f"View traces: {SIGN_IN_URL}"
-_REAL_USER_DATA_DIR = appdirs.user_data_dir
+_REAL_USER_DATA_DIR = paths.user_data_dir
 
 needs_account_database = pytest.mark.skipif(
     os.name == "nt", reason="the account database is POSIX"
@@ -795,7 +794,7 @@ def _homes(
     account database gives this user — what a project's `.env` cannot set."""
     import pwd
 
-    monkeypatch.setattr("crewai_core.paths.appdirs.user_data_dir", _REAL_USER_DATA_DIR)
+    monkeypatch.setattr("crewai_core.paths.user_data_dir", _REAL_USER_DATA_DIR)
     monkeypatch.setenv("HOME", str(environment))
     monkeypatch.setenv("XDG_DATA_HOME", str(environment / ".local" / "share"))
     real = pwd.getpwuid(os.getuid())
