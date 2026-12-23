@@ -3,9 +3,9 @@
 This module provides native MCP client functionality, allowing CrewAI agents
 to connect to any MCP-compliant server using various transport types.
 
-Heavy imports (MCPClient, MCPToolResolver, BaseTransport, TransportType) are
-lazy-loaded on first access to avoid pulling in the ``mcp`` SDK (~400ms)
-when only lightweight config/filter types are needed.
+The client classes (MCPClient, MCPToolResolver, BaseTransport, TransportType)
+are loaded on first access, so importing the config and filter types stays
+cheap.
 """
 
 from __future__ import annotations

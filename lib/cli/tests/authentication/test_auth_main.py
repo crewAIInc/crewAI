@@ -120,8 +120,12 @@ class TestAuthenticationCommand:
         self.auth_command._display_auth_instructions(device_code_data)
 
         expected_calls = [
-            call("1. Navigate to: ", "https://example.com/auth"),
-            call("2. Enter the following code: ", "123456"),
+            call(
+                "1. Open this page (your browser should open it for you):",
+                "https://example.com/auth",
+            ),
+            call("2. Check that it shows this code, already filled in:", "123456"),
+            call("The code expires in 10 minutes. Press Ctrl-C to cancel."),
         ]
         mock_console_print.assert_has_calls(expected_calls)
         mock_webbrowser.open.assert_called_once_with("https://example.com/auth")
@@ -180,14 +184,16 @@ class TestAuthenticationCommand:
             jwks_url=jwt_config["jwks_url"],
             issuer=jwt_config["issuer"],
             audience=jwt_config["audience"],
+            timeout=30,
         )
 
-        if has_expiration:
-            mock_save_tokens.assert_called_once_with(
-                "test_access_token", future_timestamp
-            )
-        else:
-            mock_save_tokens.assert_called_once_with("test_access_token", 0)
+        mock_save_tokens.assert_called_once_with(
+            "test_access_token",
+            future_timestamp if has_expiration else 0,
+            refresh_token=None,
+            token_url=f"https://{CREWAI_ENTERPRISE_DEFAULT_OAUTH2_DOMAIN}/oauth2/token",
+            keep_login_time=False,
+        )
 
     @patch("crewai_cli.tools.main.ToolCommand")
     @patch("crewai_cli.authentication.main.Settings")
