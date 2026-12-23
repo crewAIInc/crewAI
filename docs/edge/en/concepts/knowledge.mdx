@@ -27,11 +27,12 @@ Also, use relative paths from the `knowledge` directory when creating the source
 
 ### Vector store (RAG) client configuration
 
-CrewAI exposes a provider-neutral RAG client abstraction for vector stores. The default provider is Qdrant, stored locally on disk with no server to run. ChromaDB is supported as an optional extra (`pip install "crewai[chromadb]"`). You can switch providers using configuration utilities.
+CrewAI exposes a provider-neutral RAG client abstraction for vector stores. The default provider is Qdrant, stored locally on disk with no server to run. ChromaDB is supported as an optional extra (`pip install "crewai[chromadb]"`). LanceDB is also supported and is included with CrewAI. You can switch providers using configuration utilities.
 
 Supported today:
 - Qdrant (default)
 - ChromaDB (requires `crewai[chromadb]`)
+- LanceDB (opt-in with `LanceDBConfig`)
 
 ```python Code
 from crewai.rag.config.utils import set_rag_config, get_rag_client, clear_rag_config
@@ -47,8 +48,14 @@ from crewai.rag.chromadb.config import ChromaDBConfig
 set_rag_config(ChromaDBConfig())
 chromadb_client = get_rag_client()
 
+# LanceDB (included with crewai). LanceDBConfig() stores data on local disk;
+# pass uri to choose the location and embedding_function to use another embedder.
+from crewai.rag.lancedb.config import LanceDBConfig
+set_rag_config(LanceDBConfig())
+lancedb_client = get_rag_client()
+
 # Example operations (same API for any provider)
-client = qdrant_client  # or chromadb_client
+client = qdrant_client  # or chromadb_client, lancedb_client
 client.create_collection(collection_name="docs")
 client.add_documents(
     collection_name="docs",
@@ -59,7 +66,7 @@ results = client.search(collection_name="docs", query="collaborative agents", li
 clear_rag_config()  # optional reset
 ```
 
-Knowledge’s built-in storage uses the provider selected here: Qdrant unless you set a ChromaDB configuration. Use the client directly when you need vector-store control or custom retrieval pipelines.
+Knowledge’s built-in storage uses the provider selected here: Qdrant unless you set a ChromaDB or LanceDB configuration. Use the client directly when you need vector-store control or custom retrieval pipelines.
 
 ### Basic String Knowledge Example
 

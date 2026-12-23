@@ -193,14 +193,17 @@ class RagTool(BaseTool):
         """Normalize the RagToolConfig into a provider-specific config object.
 
         Defaults to local Qdrant with OpenAI's text-embedding-3-small when no
-        provider is supplied. ``chromadb`` needs the ``crewai[chromadb]`` extra.
+        provider is supplied. ``chromadb`` needs the ``crewai[chromadb]`` extra;
+        ``lancedb`` is included with CrewAI.
         """
         vectordb_cfg = cast(VectorDbConfig, (config or {}).get("vectordb", {}))
         configured_provider = vectordb_cfg.get("provider")
-        provider: Literal["chromadb", "qdrant"] = configured_provider or "qdrant"
+        provider: Literal["chromadb", "lancedb", "qdrant"] = (
+            configured_provider or "qdrant"
+        )
         provider_config: dict[str, Any] = vectordb_cfg.get("config", {})
 
-        supported = ("chromadb", "qdrant")
+        supported = ("chromadb", "lancedb", "qdrant")
         if provider not in supported:
             raise ValueError(
                 f"Unsupported vector database provider: '{provider}'. "
@@ -222,7 +225,7 @@ class RagTool(BaseTool):
 
     @staticmethod
     def _create_provider_config(
-        provider: Literal["chromadb", "qdrant"],
+        provider: Literal["chromadb", "lancedb", "qdrant"],
         provider_config: dict[str, Any],
         embedding_function: EmbeddingFunction[Any] | None,
     ) -> Any:
@@ -234,6 +237,14 @@ class RagTool(BaseTool):
             if embedding_function is not None:
                 kwargs["embedding_function"] = embedding_function
             return ChromaDBConfig(**kwargs)
+
+        if provider == "lancedb":
+            from crewai.rag.lancedb.config import LanceDBConfig
+
+            kwargs = dict(provider_config)
+            if embedding_function is not None:
+                kwargs["embedding_function"] = embedding_function
+            return LanceDBConfig(**kwargs)
 
         if provider == "qdrant":
             from crewai.rag.qdrant.config import QdrantConfig

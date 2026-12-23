@@ -142,7 +142,7 @@ def knowledge_expert(self) -> Agent:
 
 ## Vector Database
 
-`RagTool` stores content in a local Qdrant database by default, with OpenAI's `text-embedding-3-small` as the embedder. To use ChromaDB, install it with `pip install "crewai[chromadb]"` and set `"provider": "chromadb"` in the `vectordb` config.
+`RagTool` stores content in a local Qdrant database by default, with OpenAI's `text-embedding-3-small` as the embedder. To use ChromaDB, install it with `pip install "crewai[chromadb]"` and set `"provider": "chromadb"` in the `vectordb` config. LanceDB is included with CrewAI: set `"provider": "lancedb"` to use it, and pass `"uri"` in `config` to choose where the data is stored.
 
 <Note>
 Content that an earlier version stored in ChromaDB is not read by the Qdrant default. Add it again, or set the `chromadb` provider.
