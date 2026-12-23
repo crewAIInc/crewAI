@@ -66,6 +66,8 @@ class LiteAgentOutput(BaseModel):
     # turns: calls to a ``keep_across_turns=False`` tool and reads of its
     # deferred result.
     _withheld_call_ids: frozenset[str] = PrivateAttr(default_factory=frozenset)
+    # Whether the run outgrew the context window and summarized its messages.
+    _context_compacted: bool = PrivateAttr(default=False)
 
     @property
     def has_tool_failures(self) -> bool:

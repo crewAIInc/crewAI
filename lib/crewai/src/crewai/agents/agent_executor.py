@@ -452,6 +452,8 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
     # Deferred artifacts holding a keep_across_turns=False tool's result. Kept
     # past cleanup so the kickoff output can withhold reads of them.
     _withheld_artifact_aliases: set[str] = PrivateAttr(default_factory=set)
+    # Whether this run's messages were replaced with a summary of them.
+    _context_compacted: bool = PrivateAttr(default=False)
 
     @model_validator(mode="after")
     def _setup_executor(self) -> Self:
@@ -3476,6 +3478,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             callbacks=self.callbacks,
             verbose=self.agent.verbose,
         )
+        self._context_compacted = True
 
         self.state.iterations += 1
 
@@ -3572,6 +3575,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         """
         self._cleanup_deferred_tool_results()
         self._finalize_called = False
+        self._context_compacted = False
         self._tool_call_counts.clear()
         if self.tools_handler:
             self.tools_handler.last_used_tool = None
