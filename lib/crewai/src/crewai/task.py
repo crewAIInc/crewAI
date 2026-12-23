@@ -39,7 +39,7 @@ from pydantic.functional_serializers import PlainSerializer
 from pydantic_core import PydanticCustomError
 from typing_extensions import Self
 
-from crewai.agents.agent_builder.base_agent import BaseAgent, _resolve_agent
+from crewai.agents.agent_builder.base_agent import AgentRef, BaseAgent, _resolve_agent
 from crewai.artifacts import (
     Artifact,
     SavedArtifact,
@@ -232,7 +232,7 @@ class Task(BaseModel):
         description="Callback to be executed after the task is completed.", default=None
     )
     agent: Annotated[
-        BaseAgent | None,
+        AgentRef | None,
         BeforeValidator(_resolve_agent),
     ] = Field(description="Agent responsible for execution the task.", default=None)
     context: list[Task] | None | _NotSpecified = Field(

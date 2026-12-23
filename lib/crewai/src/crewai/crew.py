@@ -48,6 +48,7 @@ from crewai_core.printer import PrinterColor
 
 from crewai.agent import Agent
 from crewai.agents.agent_builder.base_agent import (
+    AgentRef,
     BaseAgent,
     _resolve_agent,
     _serialize_llm_ref,
@@ -95,7 +96,7 @@ from crewai.llms.base_llm import BaseLLM
 from crewai.memory.memory_scope import MemoryScope, MemorySlice, _ensure_memory_kind
 from crewai.memory.unified_memory import Memory
 from crewai.process import Process
-from crewai.rag.embeddings.types import EmbedderConfig
+from crewai.rag.embeddings.types import SavedEmbedderConfig
 from crewai.rag.types import SearchResult
 from crewai.security.fingerprint import Fingerprint
 from crewai.security.security_config import SecurityConfig
@@ -244,7 +245,7 @@ class Crew(FlowTrackable, BaseModel):
     )
     tasks: list[Task] = Field(default_factory=list)
     agents: Annotated[
-        list[BaseAgent],
+        list[AgentRef],
         BeforeValidator(_resolve_agents),
     ] = Field(default_factory=list)
     process: Process = Field(default=Process.sequential)
@@ -267,7 +268,7 @@ class Crew(FlowTrackable, BaseModel):
         default=False,
         description="Give every agent a save_artifact tool for files the user can view and share.",
     )
-    embedder: EmbedderConfig | None = Field(
+    embedder: SavedEmbedderConfig = Field(
         default=None,
         description="Configuration for the embedder to be used for the crew.",
     )
@@ -281,7 +282,7 @@ class Crew(FlowTrackable, BaseModel):
         PlainSerializer(_serialize_llm_ref, return_type=dict | None, when_used="json"),
     ] = Field(description="Language model that will run the agent.", default=None)
     manager_agent: Annotated[
-        BaseAgent | None,
+        AgentRef | None,
         BeforeValidator(_resolve_agent),
     ] = Field(description="Custom agent that will be used as manager.", default=None)
     function_calling_llm: Annotated[
@@ -444,10 +445,11 @@ class Crew(FlowTrackable, BaseModel):
         from crewai.state.runtime import RuntimeState
 
         state = RuntimeState.from_checkpoint(config, context={"from_checkpoint": True})
-        crewai_event_bus.set_runtime_state(state)
         entity: Crew | None = state._entity_to_restore(cls)
         if entity is None:
             raise ValueError(f"No Crew found in checkpoint: {config.restore_from}")
+        state._check_agent_settings(entity)
+        crewai_event_bus.set_runtime_state(state)
         if entity.execution_context is not None:
             apply_restored_execution_context(entity.execution_context)
         entity._restore_runtime()

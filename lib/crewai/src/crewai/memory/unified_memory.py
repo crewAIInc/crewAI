@@ -15,7 +15,15 @@ import time
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from crewai_core.paths import db_storage_dir
-from pydantic import BaseModel, ConfigDict, Field, PlainValidator, PrivateAttr
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PlainValidator,
+    PrivateAttr,
+    SerializerFunctionWrapHandler,
+    WrapSerializer,
+)
 
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.types.memory_events import (
@@ -40,6 +48,7 @@ from crewai.memory.types import (
 from crewai.memory.utils import join_scope_paths
 from crewai.rag.embeddings.factory import build_embedder
 from crewai.rag.embeddings.providers.openai.types import OpenAIProviderSpec
+from crewai.rag.embeddings.types import without_credentials
 
 
 if TYPE_CHECKING:
@@ -52,6 +61,10 @@ if TYPE_CHECKING:
 def _passthrough(v: Any) -> Any:
     """PlainValidator that accepts any value, bypassing strict union discrimination."""
     return v
+
+
+def _serialize_embedder(value: Any, handler: SerializerFunctionWrapHandler) -> Any:
+    return without_credentials(value) if isinstance(value, dict) else handler(value)
 
 
 def _default_embedder() -> OpenAIEmbeddingFunction:
@@ -157,9 +170,11 @@ class Memory(BaseModel):
         default="lancedb",
         description="Storage backend instance or path string.",
     )
-    embedder: Any = Field(
-        default=None,
-        description="Embedding callable, provider config dict, or None for default OpenAI.",
+    embedder: Annotated[Any, WrapSerializer(_serialize_embedder, when_used="json")] = (
+        Field(
+            default=None,
+            description="Embedding callable, provider config dict, or None for default OpenAI.",
+        )
     )
     recency_weight: float = Field(
         default=0.3,
