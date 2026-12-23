@@ -48,6 +48,7 @@ class CrewEvaluator:
         # ``llm`` and ``openai_model_name`` predate ``eval_llm``. They were
         # accepted but never read, so a caller that passed either one silently
         # got the default model instead of the evaluator it asked for.
+        self.llm: BaseLLM | str | None
         if eval_llm is not None:
             self.llm = eval_llm
         elif llm is not None:
