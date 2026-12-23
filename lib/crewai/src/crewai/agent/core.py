@@ -349,8 +349,11 @@ class Agent(BaseAgent):
     # A2A's, is already running around the call.
     _routed_to: str | None = PrivateAttr(default=None)
     _routing_usage: UsageMetrics | None = PrivateAttr(default=None)
-    # The task this agent is running; one that overlaps it runs on a copy.
-    _running_task: Task | None = PrivateAttr(default=None)
+    # The task this agent is running, or the worker one left behind when it timed out.
+    # A task that starts meanwhile runs on a copy.
+    _running_task: Task | concurrent.futures.Future[Any] | None = PrivateAttr(
+        default=None
+    )
     _mcp_resolver: MCPToolResolver | None = PrivateAttr(default=None)
     _last_messages: list[LLMMessage] = PrivateAttr(default_factory=list)
     _conversation_flow: Any = PrivateAttr(default=None)
@@ -925,6 +928,7 @@ class Agent(BaseAgent):
         get_env_context()
 
         self.reset_tool_failures()
+        self.tools_results = []
 
         if self.tools_handler:
             self.tools_handler.last_used_tool = None
@@ -1253,7 +1257,7 @@ class Agent(BaseAgent):
                 return True
             return False
 
-    def _end_task(self, task: Task) -> None:
+    def _end_task(self, task: Task | concurrent.futures.Future[Any]) -> None:
         # A retry runs inside the attempt that failed and has already ended the task.
         with _start_task_lock:
             if self._running_task is task:
@@ -1346,7 +1350,10 @@ class Agent(BaseAgent):
             try:
                 return future.result(timeout=timeout)
             except concurrent.futures.TimeoutError as e:
-                future.cancel()
+                if not future.cancel():
+                    # The worker runs on, so the agent stays taken until it is done.
+                    self._running_task = future
+                    future.add_done_callback(self._end_task)
                 raise TimeoutError(
                     f"Task '{task.description}' execution timed out after {timeout} seconds. Consider increasing max_execution_time or optimizing the task."
                 ) from e

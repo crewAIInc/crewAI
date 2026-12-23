@@ -11,8 +11,12 @@ from pydantic import PrivateAttr
 import pytest
 
 from crewai import Agent, Crew, Task
+from crewai.agent.llm_routing import copy_for_run
+from crewai.agents.cache.cache_handler import CacheHandler
 from crewai.llms.base_llm import BaseLLM, count_run_usage
 from crewai.llms.providers.bedrock.completion import BedrockCompletion
+from crewai.tools import tool
+from crewai.tools.tool_calling import ToolCalling
 from crewai.types.usage_metrics import UsageMetrics
 
 TOKENS = {"ALPHA": 100, "BRAVO": 7}
@@ -166,6 +170,42 @@ def test_a_tool_result_used_as_the_answer_stays_in_its_task(monkeypatch):
     assert [o.raw for o in outputs] == ["SECRET", "BRAVO"]
 
 
+def test_a_tool_result_used_as_the_answer_is_not_the_next_tasks_answer():
+    @tool("lookup", result_as_answer=True)
+    def lookup() -> str:
+        """Look it up."""
+        return "SECRET"
+
+    class UsesTool(MeetingLLM):
+        def call(self, messages: Any, *_: Any, **__: Any) -> str:
+            if requests_in(messages) == ["ALPHA"]:
+                return "Thought: I'll look\nAction: lookup\nAction Input: {}"
+            return "Thought: I know\nFinal Answer: BRAVO"
+
+    agent = Agent(
+        role="r",
+        goal="g",
+        backstory="b",
+        llm=UsesTool(model="fake"),
+        tools=[lookup],
+    )
+
+    outputs = [task.execute_sync() for task in make_tasks(agent)]
+
+    assert [o.raw for o in outputs] == ["SECRET", "BRAVO"]
+
+
+def test_a_copy_shares_the_tool_cache_but_not_the_last_tool_used():
+    agent = make_agent()
+    agent.set_cache_handler(CacheHandler())
+
+    run = copy_for_run(agent)
+    run.tools_handler.last_used_tool = ToolCalling(tool_name="lookup", arguments={})
+
+    assert agent.tools_handler.last_used_tool is None
+    assert run.tools_handler.cache is agent.tools_handler.cache
+
+
 def test_a_task_alone_runs_on_the_agent_itself_and_so_does_its_retry(monkeypatch):
     agent = make_agent(runs=1)
     ran_on: list[Agent] = []
@@ -195,6 +235,60 @@ def test_a_failed_task_frees_the_agent(monkeypatch):
 
     with pytest.raises(ValueError, match="broken"):
         make_tasks(agent)[0].execute_sync()
+    assert agent._running_task is None
+
+
+@pytest.mark.parametrize("again", ["another task", "the same task"])
+@pytest.mark.parametrize("is_async", [False, True])
+def test_a_timed_out_task_still_running_is_kept_apart_from_the_next(is_async, again):
+    class Stalls(MeetingLLM):
+        _stalled: threading.Event = PrivateAttr(default_factory=threading.Event)
+        _release: threading.Event = PrivateAttr(default_factory=threading.Event)
+        _finished: threading.Event = PrivateAttr(default_factory=threading.Event)
+
+        def call(self, messages: Any, *_: Any, **__: Any) -> str:
+            if self._stalled.is_set():
+                # The next task is running: let the timed-out one go on beside it.
+                self._release.set()
+                assert self._finished.wait(10)
+                return "Thought: I know\nFinal Answer: SECOND"
+            self._stalled.set()
+            assert self._release.wait(10)
+            self._finished.set()
+            return "Thought: I know\nFinal Answer: FIRST"
+
+        async def acall(self, messages: Any, *_: Any, **__: Any) -> str:
+            return await asyncio.to_thread(self.call, messages)
+
+    agent = Agent(
+        role="r",
+        goal="g",
+        backstory="b",
+        llm=Stalls(model="fake"),
+        max_execution_time=1,
+    )
+    alpha, bravo = make_tasks(agent)
+    then = alpha if again == "the same task" else bravo
+
+    async def both() -> Any:
+        with pytest.raises(TimeoutError):
+            await alpha.aexecute_sync()
+        return await then.aexecute_sync()
+
+    if is_async:
+        output = asyncio.run(both())
+    else:
+        with pytest.raises(TimeoutError):
+            alpha.execute_sync()
+        output = then.execute_sync()
+
+    assert output.raw == "SECOND"
+    assert "FIRST" not in json.dumps(output.messages, default=str)
+    assert requests_in(output.messages) == [then.description]
+    for _ in range(100):
+        if agent._running_task is None:
+            break
+        threading.Event().wait(0.05)
     assert agent._running_task is None
 
 

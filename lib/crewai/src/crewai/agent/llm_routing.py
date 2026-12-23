@@ -177,8 +177,15 @@ def has_choice(agent: Any) -> bool:
 
 def copy_for_run(agent: AgentT, **update: Any) -> AgentT:
     """A copy of ``agent`` whose run leaves nothing on the original."""
+    # It has its own record of the last tool used, over the same cache.
+    handler = agent.tools_handler and agent.tools_handler.model_copy()
     run = agent.model_copy(
-        update={"agent_executor": None, "tools_results": [], **update}
+        update={
+            "agent_executor": None,
+            "tools_handler": handler,
+            "tools_results": [],
+            **update,
+        }
     )
     for name, method in list(vars(run).items()):
         # A2A wraps methods on the instance; the copy's still run the original agent.
