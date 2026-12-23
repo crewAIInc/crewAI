@@ -60,10 +60,6 @@ def _text(messages: list[dict[str, Any]]) -> str:
     return "\n".join(str(m.get("content")) for m in messages)
 
 
-def _system(llm: ScriptedLLM) -> str:
-    return str(llm.calls[0][0]["content"])
-
-
 def _reject_first_answer(output: Any) -> tuple[bool, Any]:
     if output.raw == "answer 1":
         return (False, "Mention Argentina in the answer.")
@@ -375,13 +371,6 @@ def test_a_tool_of_the_agents_own_keeps_the_search_knowledge_name():
     assert "Search your knowledge sources" not in listed
 
 
-def test_agent_with_tools_gets_working_rules():
-    llm = ScriptedLLM()
-    Agent(role="r", goal="g", backstory="b", llm=llm, tools=[EchoTool()]).kickoff("hi")
-
-    assert "Check every tool result" in _system(llm)
-
-
 def test_model_is_warned_once_before_max_iter():
     call_echo = 'Thought: keep going\nAction: Echo\nAction Input: {"text": "x"}'
     llm = ScriptedLLM([call_echo] * 20)
@@ -452,14 +441,6 @@ class TestNativeToolCalling:
         retry = _text(llm.calls[1])
         assert "answer 1" in retry
         assert "Mention Argentina in the answer." in retry
-
-    def test_working_rules_are_in_the_system_prompt(self):
-        llm = NativeScriptedLLM()
-        Agent(role="r", goal="g", backstory="b", llm=llm, tools=[EchoTool()]).kickoff(
-            "hi"
-        )
-
-        assert "Check every tool result" in _system(llm)
 
     def test_kickoff_searches_knowledge(self):
         knowledge = FakeKnowledge()

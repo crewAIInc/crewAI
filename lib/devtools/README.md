@@ -31,7 +31,7 @@ devtools release 1.10.3 --skip-litellm-catalog-update  # skip the catalog PR
 
 **Flow:**
 
-1. Downloads the LiteLLM model catalog into `lib/crewai/src/crewai/llms/litellm_catalog/model_prices_and_context_window.json` and opens a `chore: update litellm model catalog` PR against main, polling until merged (skipped when the catalog is unchanged)
+1. Downloads the LiteLLM model catalog, keeps each model's provider and input limit, writes it to `lib/crewai/src/crewai/llms/litellm_catalog/model_prices_and_context_window.json` and opens a `chore: update litellm model catalog` PR against main, polling until merged (skipped when the catalog is unchanged)
 2. Bumps `__version__` and dependency pins across all `lib/` packages
 3. Runs `uv sync`
 4. Creates version bump PR against main, polls until merged
