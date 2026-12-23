@@ -655,9 +655,19 @@ def _describe(table: Table, frame: pd.DataFrame, q: Query, head: str) -> list[st
     return lines
 
 
+def _is_missing(value: object) -> bool:
+    if value is None or value is pd.NaT or value is pd.NA:
+        return True
+    if isinstance(value, (float, np.floating)):
+        return math.isnan(value)
+    if isinstance(value, (np.datetime64, np.timedelta64)):
+        return bool(np.isnat(value))
+    return False
+
+
 def _group_cell(value: object) -> str:
     """Format group labels only after values have been counted or aggregated."""
-    if pd.isna(value):
+    if _is_missing(value):
         return "(empty)"
     if isinstance(value, (float, np.floating)) and not value.is_integer():
         value = str(value)
