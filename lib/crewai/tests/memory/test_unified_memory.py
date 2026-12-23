@@ -1424,3 +1424,78 @@ def test_private_record_still_visible_to_its_source_and_when_included(lancedb_pa
     assert [m.record.content for m in with_private] == ["private to worker-1"], (
         "include_private=True must still see everything"
     )
+
+
+def test_forget_waits_for_inflight_background_save() -> None:
+    """forget() must not delete before a pending remember_many lands.
+
+    Otherwise the in-flight save writes after the delete and the forgotten
+    memory resurrects. recall() and reset() already drain writes first.
+    """
+    from crewai.memory.unified_memory import Memory
+
+    class Storage:
+        def __init__(self) -> None:
+            self.records: dict = {}
+
+        def search(self, emb, scope_prefix=None, categories=None, limit=5, min_score=0.0):
+            return []
+
+        def save(self, records) -> None:
+            for r in records:
+                self.records[r.id] = r
+
+        def delete(self, scope_prefix=None, categories=None, record_ids=None,
+                   older_than=None, metadata_filter=None):
+            ids = [
+                rid
+                for rid, r in self.records.items()
+                if scope_prefix is None or r.scope.startswith(scope_prefix)
+            ]
+            for rid in ids:
+                del self.records[rid]
+            return len(ids)
+
+        def list_records(self, scope_prefix=None, limit=200, offset=0):
+            return list(self.records.values())
+
+    entered, release = threading.Event(), threading.Event()
+
+    def embedder(texts):
+        entered.set()
+        release.wait(10)
+        return [[1.0, 0.0] for _ in texts]
+
+    class LLM:
+        def supports_function_calling(self) -> bool:
+            return False
+
+        def call(self, messages, **kw):
+            raise AssertionError("LLM should not be called")
+
+    storage = Storage()
+    mem = Memory(llm=LLM(), storage=storage, embedder=embedder)
+    try:
+        mem.remember_many(
+            ["to be forgotten"], scope="/s", categories=["c"], importance=0.5
+        )
+        assert entered.wait(10), "background save never started"
+
+        result: dict = {}
+        forget_thread = threading.Thread(
+            target=lambda: result.__setitem__("deleted", mem.forget(scope="/s"))
+        )
+        forget_thread.start()
+        # Give forget() a chance to (incorrectly) delete before the save
+        # lands, then let the save proceed.
+        forget_thread.join(timeout=1.0)
+        release.set()
+        forget_thread.join(timeout=10)
+        assert not forget_thread.is_alive()
+        mem.drain_writes()
+
+        assert result["deleted"] == 1
+        assert storage.list_records() == []
+    finally:
+        release.set()
+        mem.close()
