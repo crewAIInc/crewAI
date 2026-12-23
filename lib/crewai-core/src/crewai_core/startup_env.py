@@ -6,7 +6,6 @@ loaded with `load_dotenv()`. The operating system keeps the original.
 
 from __future__ import annotations
 
-import ctypes
 from itertools import takewhile
 import os
 from pathlib import Path
@@ -43,7 +42,12 @@ def _proc_environment() -> list[bytes]:
 
 
 def _macos_environment() -> list[bytes]:
-    sysctl = ctypes.CDLL(None).sysctl
+    try:
+        import ctypes  # a Python compiled without libffi has none
+
+        sysctl = ctypes.CDLL(None).sysctl
+    except (ImportError, OSError, AttributeError):
+        return []
     name = (ctypes.c_int * 3)(1, 49, os.getpid())  # CTL_KERN, KERN_PROCARGS2
     size = ctypes.c_size_t()
     if sysctl(name, 3, None, ctypes.byref(size), None, 0) != 0:

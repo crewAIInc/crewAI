@@ -90,3 +90,30 @@ def test_an_unreadable_proc_file_counts_as_no_copy(
     monkeypatch.setattr(Path, "read_bytes", refuse)
 
     assert startup_env._proc_environment() == []
+
+
+def test_a_python_built_without_ctypes_still_imports_crewai_core() -> None:
+    """Such builds exist: ctypes needs libffi when Python is compiled."""
+    result = subprocess.run(  # noqa: S603
+        [
+            sys.executable,
+            "-c",
+            "import sys\n"
+            "sys.modules['ctypes'] = None\n"
+            "import crewai_core.plus_api\n"
+            "print('imported')\n",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert "imported" in result.stdout, result.stderr
+
+
+def test_a_system_without_the_call_counts_as_no_copy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("ctypes.CDLL", lambda name: SimpleNamespace())
+
+    assert startup_env._macos_environment() == []
