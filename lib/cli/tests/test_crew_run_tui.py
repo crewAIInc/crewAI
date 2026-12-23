@@ -213,6 +213,194 @@ def test_view_traces_says_which_of_the_two_reasons_there_is_no_link(
     assert said in notices[0]
 
 
+_AMP = "https://amp.test"
+_SIGN_IN_URL = f"{_AMP}/trace_sign_in?code=one-time"
+_EXPIRES = datetime(2030, 1, 8, tzinfo=timezone.utc)
+_EXECUTION_ID = "11111111-1111-1111-1111-111111111111"
+
+
+@pytest.fixture
+def amp_store(tmp_path, monkeypatch):
+    """CrewAI AMP at _AMP, with this machine's credentials in tmp_path."""
+    from crewai_core.token_manager import TokenManager
+
+    store = tmp_path / "account" / "crewai" / "credentials"
+    store.mkdir(parents=True)
+    monkeypatch.setattr(
+        TokenManager, "_get_secure_storage_path", staticmethod(lambda: store)
+    )
+    monkeypatch.setattr(
+        "crewai_core.token_manager.account_data_dir", lambda: tmp_path / "account"
+    )
+    monkeypatch.setenv("CREWAI_PLUS_URL", _AMP)
+
+
+def _save_placeholder(token: str):
+    from crewai_core.auth.placeholder import Placeholder
+    from crewai_core.token_manager import TokenManager
+
+    placeholder = Placeholder(
+        token=token,
+        organization_uuid="org-uuid",
+        expires_at=_EXPIRES,
+        claim_url=f"{_AMP}/claim?code=for-{token}",
+        origin=_AMP,
+    )
+    TokenManager(file_path="placeholder.enc").save_tokens(
+        json.dumps(
+            {
+                "token": token,
+                "organization_uuid": placeholder.organization_uuid,
+                "expires_at": _EXPIRES.isoformat(),
+                "claim_url": placeholder.claim_url,
+                "origin": _AMP,
+            }
+        ),
+        int(_EXPIRES.timestamp()),
+    )
+    return placeholder
+
+
+async def _run_that_uploads(app: CrewRunApp, upload) -> list[str]:
+    """A run whose trace upload the app is asked about, then UPLOAD (what
+    crewAI's upload leaves behind), then the run's end; what the app said."""
+    notices: list[str] = []
+    app.notify = lambda message, **kwargs: notices.append(message)  # type: ignore[method-assign]
+    app._tracing_was_asked_for = lambda: True  # type: ignore[method-assign]
+    async with app.run_test(size=(100, 40)) as pilot:
+        assert app._request_trace_consent() is True
+        upload()
+        app._on_crew_done("final output")
+        await pilot.pause()
+    return notices
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("amp_store")
+async def test_an_account_the_upload_created_is_announced_in_the_app() -> None:
+    """crewAI's own announcement is silenced under the app, so the app shows it,
+    in the same words, with the claim link."""
+    notices = await _run_that_uploads(
+        CrewRunApp(), lambda: _save_placeholder("pat_new")
+    )
+
+    assert notices == [
+        "Created a temporary CrewAI account for this project; it expires on "
+        "2030-01-08.\nKeep it by signing up at "
+        "https://amp.test/claim?code=for-pat_new, or run `crewai login` to use "
+        "your own account instead."
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("amp_store")
+async def test_an_account_saved_before_the_upload_is_not_announced() -> None:
+    _save_placeholder("pat_saved")
+
+    notices = await _run_that_uploads(CrewRunApp(), lambda: None)
+
+    assert notices == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("amp_store")
+async def test_a_run_whose_upload_was_never_asked_about_announces_nothing() -> None:
+    """A logged-in run's trace is not buffered, so nobody asks about it."""
+    app = CrewRunApp()
+    notices: list[str] = []
+    app.notify = lambda message, **kwargs: notices.append(message)  # type: ignore[method-assign]
+    async with app.run_test(size=(100, 40)) as pilot:
+        _save_placeholder("pat_other")
+        app._on_crew_done("final output")
+        await pilot.pause()
+
+    assert notices == []
+
+
+@pytest.mark.parametrize(
+    ("account", "opened_url"),
+    [
+        ("temporary", _SIGN_IN_URL),
+        ("login", f"{_AMP}/crewai_plus/otel_traces/{_EXECUTION_ID}"),
+    ],
+)
+@pytest.mark.usefixtures("amp_store")
+def test_view_traces_opens_the_sign_in_link_for_a_temporary_account(
+    monkeypatch, tmp_path, account, opened_url
+) -> None:
+    """crewAI uploads the run as the app runs it (messages silenced) and records
+    it; the button then opens a temporary account's one-time sign-in link, and
+    a login's own trace page."""
+    from crewai.events.listeners.tracing.utils import (
+        set_suppress_tracing_messages,
+        set_tui_mode,
+    )
+    from crewai.telemetry.tracing import last_run
+    from crewai.telemetry.tracing.grants import (
+        GrantSpanExporter,
+        PlaceholderGrantClient,
+        TraceGrantClient,
+    )
+    from crewai_core.plus_api import PlusAPI
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+        InMemorySpanExporter,
+    )
+
+    def amp(self, method, endpoint, *, json=None, timeout=None, **kwargs):
+        if endpoint.endswith("/sign_in_links"):
+            return httpx.Response(201, json={"url": _SIGN_IN_URL})
+        return httpx.Response(
+            200,
+            json={
+                "token": "grant-token",
+                "collector_url": "https://collector.test/v1/traces",
+                "execution_uuid": _EXECUTION_ID,
+                "tier": "authenticated",
+                "expires_at": "2099-01-01T00:00:00+00:00",
+                "trace_url": f"{_AMP}/crewai_plus/otel_traces/{_EXECUTION_ID}",
+            },
+        )
+
+    monkeypatch.setattr(PlusAPI, "_make_request", amp)
+    monkeypatch.setattr(
+        GrantSpanExporter,
+        "_exporter",
+        staticmethod(lambda grant: InMemorySpanExporter()),
+    )
+    monkeypatch.setattr(last_run, "project_dir", lambda: tmp_path)
+    monkeypatch.setattr(last_run, "recording_enabled", lambda: True)
+    client = (
+        PlaceholderGrantClient(_save_placeholder("pat_new"), _AMP)
+        if account == "temporary"
+        else TraceGrantClient("login-token", base_url=_AMP)
+    )
+    exporter = GrantSpanExporter(client, client.create(_EXECUTION_ID))
+    monkeypatch.setenv("OTEL_SDK_DISABLED", "false")
+    span = TracerProvider().get_tracer("test").start_span("execute flow")
+    span.end()
+    set_tui_mode(True)
+    set_suppress_tracing_messages(True)
+    try:
+        exporter.export([span])
+        exporter.record_export()
+    finally:
+        set_suppress_tracing_messages(False)
+        set_tui_mode(False)
+
+    app = CrewRunApp()
+    app._status = "completed"
+    app._telemetry = Mock()
+    app._execution_uuid = _EXECUTION_ID
+    opened: list[str] = []
+    monkeypatch.setattr(CrewRunApp, "_open_report", lambda self, url: opened.append(url))
+    monkeypatch.setattr(app, "notify", Mock())
+
+    app.action_view_traces()
+
+    assert opened == [opened_url]
+
+
 def test_deploy_button_click_records_telemetry() -> None:
     app = CrewRunApp()
     app._status = "completed"
@@ -566,6 +754,31 @@ def test_the_app_says_where_the_trace_goes_only_when_its_evaluation_turned_traci
         assert notices == []
 
 
+def test_the_windows_data_folder_is_crewai_cores(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from crewai_core import paths
+
+    monkeypatch.setattr(paths, "user_data_dir", lambda app: f"core/{app}")
+
+    assert crew_run_tui._windows_data_dir() == "core/crewai"
+
+
+def test_the_windows_data_folder_survives_an_older_crewai_core(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A project's crewai-core from before ``user_data_dir`` still ships appdirs,
+    which found the same folder."""
+    import appdirs
+    from crewai_core import paths
+
+    monkeypatch.delattr(paths, "user_data_dir")
+
+    assert crew_run_tui._windows_data_dir() == appdirs.user_data_dir(
+        "crewai", "CrewAI"
+    )
+
+
 def test_a_child_app_reads_the_note_off_the_token_file(monkeypatch) -> None:
     """In a child process there is no holder: the file the command wrote says it."""
     notices: list[str] = []
@@ -704,6 +917,24 @@ def test_a_project_env_cannot_say_an_evaluation_is_waiting(monkeypatch, value) -
     assert crew_run_tui._an_evaluation_is_waiting() is None
 
 
+def test_a_non_utf8_token_file_says_no_evaluation_is_waiting(
+    monkeypatch, tmp_path
+) -> None:
+    """A token file we cannot decode carries no handshake: the child reports no
+    evaluation waiting instead of crashing, and a readable file still counts."""
+    monkeypatch.setattr(crew_run_tui, "_awaiting_dir", lambda: tmp_path)
+    token = "a" * 32
+    (tmp_path / token).write_bytes(b'{"tracing_turned_on": "caf\xe9"}')
+    monkeypatch.setenv("CREWAI_EVAL_AWAITING_RUN", token)
+
+    assert crew_run_tui._an_evaluation_is_waiting() is None
+
+    (tmp_path / token).write_text('{"tracing_turned_on": true}', encoding="utf-8")
+    said = crew_run_tui._an_evaluation_is_waiting()
+    assert said is not None
+    assert said["tracing_turned_on"] == "true"
+
+
 def test_the_token_stops_counting_when_the_command_is_done(monkeypatch) -> None:
     with crew_run_tui.evaluating_after_run():
         passed = crew_run_tui.os.environ["CREWAI_EVAL_AWAITING_RUN"]
@@ -793,6 +1024,29 @@ def test_conversation_turn_done_records_assistant_message() -> None:
     assert app._conversation_turn_in_progress is False
     assert app._status == "chatting"
     assert isinstance(app._crew_result, RawResult)
+
+
+@pytest.mark.asyncio
+async def test_a_slow_chat_turn_shows_how_long_it_has_waited() -> None:
+    app = CrewRunApp(crew_name="Demo", conversational=True)
+
+    async with app.run_test(size=(100, 40)):
+        app._tick_timer.stop()
+        app._conversation_turn_in_progress = True
+
+        def header() -> str:
+            app._tick()
+            return str(app.query_one("#task-header", Static).content)
+
+        app._conversation_turn_started = time.time() - 7
+        assert "7s" in header()
+        assert "Still working" not in header()
+
+        app._conversation_turn_started = time.time() - 65
+        shown = header()
+        assert "1:05" in shown
+        assert "Still working. Press q to quit." in shown
+        assert "1:05" in str(app.query_one("#sidebar-content", Static).content)
 
 
 @pytest.mark.asyncio
@@ -2682,6 +2936,8 @@ def _amp_deploy_doubles(monkeypatch, *, statuses):
     calls: list[str] = []
 
     class FakeDeployCommand:
+        placeholder = None  # logged in: no temporary account
+
         def create_crew(self, **kwargs) -> None:
             calls.append("create")
             status = statuses.pop(0)
@@ -3059,20 +3315,41 @@ async def test_not_now_on_the_evaluate_screen_runs_nothing() -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_end_of_run_sharing_screen_is_unchanged() -> None:
-    """Sharing a finished run's trace still asks on its own screen, which a
-    20-second wait dismisses (its caller times out): only Evaluate changed."""
+@pytest.mark.parametrize(("key", "shared"), [("y", True), ("n", False), ("escape", False)])
+async def test_the_end_of_run_sharing_screen_offers_a_link(key, shared) -> None:
+    """Sharing a finished run's trace asks on its own screen what the upload
+    gives, who can open it, and that waiting is Not now; y views the trace, n
+    or Esc is Not now."""
     screen = crew_run_tui.TraceConsentScreen()
     app = _ScreenHost(screen)
     async with app.run_test() as pilot:
         await pilot.pause()
-        text = str(screen.query_one("#consent-text", Static).render())
-        label = str(screen.query_one("#btn-consent-yes", Button).label)
-        no_label = str(screen.query_one("#btn-consent-no", Button).label)
+        text = " ".join(screen._build_content().plain.split())
+        yes = str(screen.query_one("#btn-consent-yes", Button).label)
+        no = str(screen.query_one("#btn-consent-no", Button).label)
+        await pilot.press(key)
+        await pilot.pause()
 
-    assert (label, no_label) == ("Share Trace", "Cancel")
-    assert "Share this execution trace with CrewAI?" in text
-    assert "Cancel or wait 20 seconds" in text
+    assert app.answers == [shared]
+    assert (yes, no) == ("View trace", "Not now")
+    assert text == (
+        "See this run step by step? "
+        "Use CrewAI AMP to observe every agent decision, tool call and LLM call. "
+        "No answer in 20 seconds is Not now."
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_turn_tracing_on_screen_keeps_cancel() -> None:
+    """The turn-tracing-on screen keeps Cancel; the Evaluate screen says Not
+    now (#9805) and the end-of-run question says Not now."""
+    screen = crew_run_tui.TurnTracingOnScreen()
+    app = _ScreenHost(screen)
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        no = str(screen.query_one("#btn-consent-no", Button).label)
+
+    assert no == "Cancel"
 
 
 @pytest.mark.parametrize("tracing", ["turned off", "never turned on", "on"])
@@ -3406,3 +3683,133 @@ def test_other_refusals_on_this_screen_offer_no_login(
     assert rejected_login.suspended == []
     assert app._evaluation["state"] == "failed"
     assert rejected_login.stops == [f"cli_usage:eval_stopped:{reason}"]
+
+
+def _shown(app: CrewRunApp, selector: str) -> str:
+    return "\n".join(str(widget.content) for widget in app.query(selector).results(Static))
+
+
+@pytest.mark.asyncio
+async def test_conversation_shows_finished_messages_and_the_reply_in_progress() -> None:
+    app = CrewRunApp(crew_name="Demo", conversational=True)
+
+    async with app.run_test(size=(100, 40)) as pilot:
+        app._tick_timer.stop()
+        app._tick()
+        assert "Start the conversation below." in _shown(app, "#main-content")
+
+        app._conversation_messages.append(("user", "What is 2+2?"))
+        app._is_streaming = True
+        app._streaming_text = "The answer"
+        app._tick()
+        await pilot.pause()
+        assert "What is 2+2?" in _shown(app, ".conversation-message")
+        assert "The answer" in _shown(app, "#stream-content")
+        assert "Start the conversation below." not in _shown(app, "#main-content")
+
+        app._streaming_text += " is 4."
+        app._tick()
+        assert "The answer is 4." in _shown(app, "#stream-content")
+
+        app._is_streaming = False
+        app._streaming_text = ""
+        app._conversation_messages.append(("assistant", "The answer is 4."))
+        app._tick()
+        await pilot.pause()
+        assert "The answer is 4." in _shown(app, ".conversation-message")
+        assert _shown(app, "#stream-content").strip() == ""
+        # A blank line, the speaker, the text: no blank line added at the end.
+        assert [w.size.height for w in app.query(".conversation-message")] == [3, 3]
+
+
+@pytest.mark.asyncio
+async def test_a_reply_that_could_not_be_drawn_is_drawn_on_the_next_tick(monkeypatch) -> None:
+    from textual.css.query import NoMatches
+
+    app = CrewRunApp(crew_name="Demo", conversational=True)
+
+    async with app.run_test(size=(100, 40)):
+        app._tick_timer.stop()
+        app._is_streaming = True
+        app._streaming_text = "The answer is 4."
+
+        with monkeypatch.context() as patch:
+            original = Static.update
+
+            def update(self, *args, **kwargs):
+                if self.id == "stream-content":
+                    raise NoMatches("not on this screen")
+                return original(self, *args, **kwargs)
+
+            patch.setattr(Static, "update", update)
+            app._tick()
+        assert "The answer is 4." not in _shown(app, "#stream-content")
+
+        app._tick()
+        assert "The answer is 4." in _shown(app, "#stream-content")
+
+
+@pytest.mark.asyncio
+async def test_idle_conversation_ticks_redraw_nothing(monkeypatch) -> None:
+    """A long conversation is not redrawn eight times a second while idle."""
+    app = CrewRunApp(crew_name="Demo", conversational=True)
+
+    async with app.run_test(size=(100, 40)) as pilot:
+        app._tick_timer.stop()
+        for i in range(50):
+            app._conversation_messages += [("user", f"q{i}"), ("assistant", '{"a": [1, 2]}')]
+        app._tick()
+        await pilot.pause()
+
+        redrawn = []
+        original = Static.update
+
+        def update(self, *args, **kwargs):
+            if self.id in {"main-content", "stream-content"} or self.has_class("conversation-message"):
+                redrawn.append(self.id)
+            return original(self, *args, **kwargs)
+
+        monkeypatch.setattr(Static, "update", update)
+        for _ in range(5):
+            app._tick()
+
+    assert redrawn == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_chat_turn_shows_its_error_until_the_next_turn(monkeypatch) -> None:
+    from crewai.flow import ConversationState, Flow, listen
+
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+
+    class FlakyFlow(Flow[ConversationState]):
+        conversational = True
+
+        @listen("converse")
+        def converse_turn(self) -> str:
+            if self.state.current_user_message == "first":
+                raise RuntimeError("provider timed out")
+            return "second reply"
+
+    app = CrewRunApp(crew_name="Demo", conversational=True)
+    app._flow = FlakyFlow()
+
+    async def send(message: str, done) -> None:
+        app.query_one("#conversation-input").value = message
+        await pilot.press("enter")
+        for _ in range(100):
+            await pilot.pause(0.05)
+            if done():
+                break
+        app._tick()
+        await pilot.pause()
+
+    async with app.run_test(size=(100, 40)) as pilot:
+        await send("first", lambda: app._status == "failed")
+        assert "provider timed out" in _shown(app, "#scroll-area Static")
+
+        await send(
+            "second", lambda: app._conversation_messages[-1:] == [("assistant", "second reply")]
+        )
+        assert "provider timed out" not in _shown(app, "#scroll-area Static")
+        assert "second reply" in _shown(app, "#scroll-area Static")

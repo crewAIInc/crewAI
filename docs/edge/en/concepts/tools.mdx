@@ -97,7 +97,7 @@ research = Task(
 )
 
 write = Task(
-    description='Write an engaging blog post about the AI industry, based on the research analyst's summary. Draw inspiration from the latest blog posts in the directory.',
+    description="Write an engaging blog post about the AI industry, based on the research analyst's summary. Draw inspiration from the latest blog posts in the directory.",
     expected_output='A 4-paragraph blog post formatted in markdown with engaging, informative, and accessible content, avoiding complex jargon.',
     agent=writer,
     output_file='blog-posts/new_post.md'  # The final blog post will be saved here
@@ -140,7 +140,7 @@ Here is a list of the available tools and their descriptions:
 | **FirecrawlCrawlWebsiteTool**    | A tool for crawling webpages using Firecrawl.                                                  |
 | **FirecrawlScrapeWebsiteTool**   | A tool for scraping webpages URL using Firecrawl and returning its contents.                   |
 | **GithubSearchTool**             | A RAG tool for searching within GitHub repositories, useful for code and documentation search. |
-| **SerperDevTool**                | A specialized tool for development purposes, with specific functionalities under development.  |
+| **SerperDevTool**                | A tool for web and news searches using the Serper.dev API.  |
 | **TXTSearchTool**                | A RAG tool focused on searching within text (.txt) files, suitable for unstructured data.      |
 | **JSONSearchTool**               | A RAG tool designed for searching within JSON files, catering to structured data handling.     |
 | **LlamaIndexTool**               | Enables the use of LlamaIndex tools.                                                           |
@@ -148,10 +148,10 @@ Here is a list of the available tools and their descriptions:
 | **MongoDBVectorSearchTool**      | A RAG tool for vector similarity search on MongoDB Atlas collections, with optional helpers to create and manage vector search indexes. |
 | **PDFSearchTool**                | A RAG tool aimed at searching within PDF documents, ideal for processing scanned documents.    |
 | **PGSearchTool**                 | A RAG tool optimized for searching within PostgreSQL databases, suitable for database queries. |
-| **Vision Tool**                  | A tool for generating images using the DALL-E API.                                             |
+| **Vision Tool**                  | A tool for analyzing and describing images using a vision-capable LLM.                                             |
 | **RagTool**                      | A general-purpose RAG tool capable of handling various data sources and types.                 |
 | **ScrapeElementFromWebsiteTool** | Enables scraping specific elements from websites, useful for targeted data extraction.         |
-| **ScrapeWebsiteTool**            | Facilitates scraping entire websites, ideal for comprehensive data collection.                 |
+| **ScrapeWebsiteTool**            | Fetches a single URL per run and extracts its text; it does not crawl entire websites.                 |
 | **WebsiteSearchTool**            | A RAG tool for searching website content, optimized for web data extraction.                   |
 | **XMLSearchTool**                | A RAG tool designed for searching within XML files, suitable for structured data formats.      |
 | **YoutubeChannelSearchTool**     | A RAG tool for searching within YouTube channels, useful for video content analysis.           |

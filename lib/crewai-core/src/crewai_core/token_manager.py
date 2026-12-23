@@ -16,6 +16,8 @@ from cryptography.fernet import Fernet
 import portalocker
 import portalocker.exceptions
 
+from crewai_core.paths import account_data_dir
+
 
 _FERNET_KEY_LENGTH: Final[Literal[44]] = 44
 
@@ -29,6 +31,20 @@ _LOGIN_LIMIT: Final = timedelta(days=30)
 # The last-use time is rewritten at most this often, so a run that reads the login
 # many times rewrites the token file about once.
 _LAST_USE_RESOLUTION: Final = timedelta(minutes=1)
+
+
+def secure_storage_is_own() -> bool:
+    """Is the folder ``TokenManager`` keeps credentials in this account's own?
+
+    It is found under ``HOME`` (``LOCALAPPDATA`` on Windows), which a project's
+    ``.env`` can set, so a store found elsewhere may hold somebody else's
+    credentials. ``account_data_dir`` is found from the OS user database.
+    """
+    # Windows keeps the store directly in LocalAppData, the parent of
+    # account_data_dir; elsewhere account_data_dir holds it.
+    own = account_data_dir().parent if os.name == "nt" else account_data_dir()
+    store = Path(os.path.realpath(TokenManager._get_secure_storage_path()))
+    return store.parent.parent == Path(os.path.realpath(own))
 
 
 class TokenManager:
