@@ -150,7 +150,7 @@ class CrewPlanner:
                 f"[{', '.join(str(tool) for tool in task.agent.tools)}]"
                 if task.agent and task.agent.tools
                 else '"agent has no tools"',
-                f',\n                "agent_knowledge": "[\\"{knowledge_list[0]}\\"]"'
+                f',\n                "agent_knowledge": {knowledge_list!r}'
                 if knowledge_list and str(knowledge_list) != "None"
                 else "",
             )

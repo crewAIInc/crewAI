@@ -156,7 +156,7 @@ class TestInternalCrewPlanner:
         assert task.description in tasks_summary
         assert task.expected_output in tasks_summary
         assert '"agent_tools": [tool1, tool2]' in tasks_summary
-        assert '"agent_knowledge": "[\\"Test knowledge content\\"]"' in tasks_summary
+        assert "\"agent_knowledge\": ['Test knowledge content']" in tasks_summary
         assert task.agent.role in tasks_summary
         assert task.agent.goal in tasks_summary
 
@@ -356,3 +356,21 @@ class TestCrewPlanningIntegration:
 
         assert "[FIRST PLAN]" in task.description
         assert "[SECOND PLAN]" not in task.description
+
+
+def test_tasks_summary_includes_every_knowledge_source() -> None:
+    agent = Agent(
+        role="Agent",
+        goal="Goal",
+        backstory="Backstory",
+        knowledge_sources=[
+            StringKnowledgeSource(content="FIRST-SOURCE"),
+            StringKnowledgeSource(content="SECOND-SOURCE"),
+            StringKnowledgeSource(content="THIRD-SOURCE"),
+        ],
+    )
+    task = Task(description="Task", expected_output="Output", agent=agent)
+    summary = CrewPlanner(tasks=[task])._create_tasks_summary()
+    assert "FIRST-SOURCE" in summary
+    assert "SECOND-SOURCE" in summary
+    assert "THIRD-SOURCE" in summary
