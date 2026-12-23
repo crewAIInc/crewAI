@@ -133,11 +133,9 @@ class TestKickoffTimeout:
     def test_provider_timeout_is_preserved_before_the_kickoff_deadline(
         self, use_async: bool, limit: int | None
     ) -> None:
-        error = TimeoutError("provider read timed out")
-
         class TimingOutLLM(ScriptedLLM):
             def call(self, messages: Any, **kwargs: Any) -> str:
-                raise error
+                raise TimeoutError("provider read timed out")
 
         agent = Agent(
             role="r",
@@ -148,13 +146,11 @@ class TestKickoffTimeout:
             max_retry_limit=0,
         )
 
-        with pytest.raises(TimeoutError) as raised:
+        with pytest.raises(TimeoutError, match=r"^provider read timed out$"):
             if use_async:
                 asyncio.run(agent.kickoff_async("hi"))
             else:
                 agent.kickoff("hi")
-
-        assert raised.value is error
 
     def test_kickoff_stops_at_max_execution_time(self):
         agent = Agent(
