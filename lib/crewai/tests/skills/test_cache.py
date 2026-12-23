@@ -64,6 +64,29 @@ class TestSkillCacheManager:
             cache.store("acme", "../victim", "1.0.0", b"")
         assert (victim / "keep.txt").read_text() == "keep"
 
+    @pytest.mark.parametrize(
+        ("org", "name"),
+        [
+            # Windows drive-relative segments: on Windows, joining these
+            # onto the cache root drops or escapes the root ("C:.." joins
+            # as the drive-relative ".."), so store()/invalidate() would
+            # rmtree outside the cache. Rejected on every platform.
+            ("C:..", "C:.."),
+            ("D:name", "my-skill"),
+            ("acme", "C:.."),
+            ("acme", "ab:c"),
+            ("acme", "name:ads"),
+            # Win32 strips trailing dots/spaces, so ".. " aliases "..".
+            (".. ", "victim"),
+        ],
+    )
+    def test_windows_drive_relative_segments_are_rejected(
+        self, tmp_path: Path, org: str, name: str
+    ) -> None:
+        cache = SkillCacheManager(cache_root=tmp_path)
+        with pytest.raises(ValueError, match="single path segments"):
+            cache.invalidate(org, name)
+
     def test_store_and_retrieve(self, tmp_path: Path) -> None:
         cache = SkillCacheManager(cache_root=tmp_path)
         archive = _make_tar_gz({"SKILL.md": "---\nname: my-skill\n---\nHello"})

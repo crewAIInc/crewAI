@@ -14,7 +14,7 @@ import tarfile
 from typing import TypedDict
 import zipfile
 
-from crewai.skills.validation import versions_match
+from crewai.skills.validation import is_single_path_segment, versions_match
 
 
 _logger = logging.getLogger(__name__)
@@ -39,22 +39,31 @@ class SkillCacheManager:
 
     def _skill_dir(self, org: str, name: str) -> Path:
         # org/name become path segments and store()/invalidate() rmtree the
-        # result, so a traversing segment ("..", "a/b", "/abs") would delete
-        # or overwrite directories outside the cache. parse_skill_ref
+        # result, so a traversing segment ("..", "a/b", "/abs", or a
+        # Windows drive-relative "C:.." / "D:name") would delete or
+        # overwrite directories outside the cache. parse_skill_ref
         # validates refs, but this manager and download_skill(org, name)
         # are public entry points that take the segments directly.
         for segment in (org, name):
-            if (
-                not segment
-                or segment in (".", "..")
-                or "/" in segment
-                or "\\" in segment
-                or "\x00" in segment
-            ):
+            if not is_single_path_segment(segment):
                 raise ValueError(
                     f"Skill org/name must be single path segments, got: {segment!r}"
                 )
-        return self._root / org / name
+        skill_dir = self._root / org / name
+        # Defense in depth: even with safe segments, a symlinked org
+        # directory could redirect the join outside the cache (or onto
+        # the cache root itself), so require the resolved path to stay
+        # strictly inside the resolved root before any caller touches it.
+        root_resolved = self._root.resolve()
+        skill_dir_resolved = skill_dir.resolve()
+        if skill_dir_resolved == root_resolved or not skill_dir_resolved.is_relative_to(
+            root_resolved
+        ):
+            raise ValueError(
+                f"Skill org/name must resolve inside the cache root, "
+                f"got: {org!r}/{name!r}"
+            )
+        return skill_dir
 
     def get_cached_path(
         self, org: str, name: str, version: str | None = None
