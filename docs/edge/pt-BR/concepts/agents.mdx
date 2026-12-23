@@ -431,6 +431,33 @@ Ou passe uma lista, do mais leve para o mais forte. Cada modelo depois do primei
 llm=["gpt-6-luna", "anthropic/claude-sonnet-5-6"]
 ```
 
+### Use um modelo de decisão para escolher
+
+Um modelo de decisão responde a uma única pergunta, "qual destes serve?", em vez de escrever texto, por isso é rápido e barato. Defina-o como `router_llm` e ele lê suas notas para escolher um modelo a cada execução. O GPT-6 Luna faz isso pela Decisions API da OpenAI e precisa de `OPENAI_API_KEY`:
+
+```python Code
+assistant = Agent(
+    role="Contract assistant",
+    goal="Help the legal team",
+    backstory="Precise and brief.",
+    llm={
+        "anthropic/claude-haiku-5-5": "Quick lookups and short replies",
+        "anthropic/claude-opus-5-6": "Contract review and anything with legal risk",
+    },
+    router_llm="gpt-6-luna",  # only picks; the models above do the work
+)
+```
+
+O Jev, da TypeSafe, é outro. Ele precisa de `uv add typesafe-sdk` e `TYPESAFE_API_KEY`:
+
+```python Code
+router_llm="typesafe-ai/jev-latest"
+```
+
+Qualquer outro LLM também funciona como `router_llm`, com uma requisição comum.
+
+### No `agent.json`
+
 Os mesmos campos funcionam no `agent.json`:
 
 ```json agent.json
@@ -439,11 +466,13 @@ Os mesmos campos funcionam no `agent.json`:
     "gpt-6-luna": "Everyday requests: lookups, short replies, scheduling",
     "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing"
   },
-  "router_llm": "typesafe-ai/jev-latest"
+  "router_llm": "gpt-6-luna"
 }
 ```
 
-- Por padrão, o primeiro modelo escolhe. O GPT-6 Luna escolhe pela Decisions API da OpenAI, o que acrescenta uma fração de segundo. Defina `router_llm` para que outro modelo escolha: qualquer LLM ou o Jev da TypeSafe (`typesafe-ai/jev-latest`, com `uv add typesafe-sdk` e `TYPESAFE_API_KEY`).
+### Como funciona
+
+- Sem `router_llm`, o primeiro modelo escolhe.
 - O modelo que escolhe lê o papel e o objetivo do agente, além da tarefa ou das últimas mensagens. Portanto, um `router_llm` de outro provedor também as recebe. Os hooks `before_llm_call` também se aplicam a essa requisição.
 - O modelo é o mesmo durante toda a execução, inclusive quando ela continua depois de uma aprovação.
 - Se a escolha falhar ou levar mais de 15 segundos, o primeiro modelo é usado e um aviso é registrado. A falta da chave de API de qualquer um dos modelos faz a primeira execução falhar.

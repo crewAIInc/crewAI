@@ -458,6 +458,33 @@ assistant = Agent(
 llm=["gpt-6-luna", "anthropic/claude-sonnet-5-6"]
 ```
 
+### استخدام نموذج قرار للاختيار
+
+يجيب نموذج القرار عن سؤال واحد، "أيها الأنسب؟"، بدلًا من كتابة نص، لذلك فهو سريع وقليل التكلفة. عيّنه في `router_llm` فيقرأ ملاحظاتك ويختار نموذجًا لكل تشغيل. يقوم GPT-6 Luna بذلك عبر Decisions API من OpenAI ويحتاج إلى `OPENAI_API_KEY`:
+
+```python Code
+assistant = Agent(
+    role="Contract assistant",
+    goal="Help the legal team",
+    backstory="Precise and brief.",
+    llm={
+        "anthropic/claude-haiku-5-5": "Quick lookups and short replies",
+        "anthropic/claude-opus-5-6": "Contract review and anything with legal risk",
+    },
+    router_llm="gpt-6-luna",  # only picks; the models above do the work
+)
+```
+
+Jev من TypeSafe نموذج قرار آخر. يحتاج إلى `uv add typesafe-sdk` و`TYPESAFE_API_KEY`:
+
+```python Code
+router_llm="typesafe-ai/jev-latest"
+```
+
+يمكن أيضًا استخدام أي LLM آخر في `router_llm`، بطلب عادي.
+
+### في `agent.json`
+
 تعمل الحقول نفسها في `agent.json`:
 
 ```json agent.json
@@ -466,11 +493,13 @@ llm=["gpt-6-luna", "anthropic/claude-sonnet-5-6"]
     "gpt-6-luna": "Everyday requests: lookups, short replies, scheduling",
     "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing"
   },
-  "router_llm": "typesafe-ai/jev-latest"
+  "router_llm": "gpt-6-luna"
 }
 ```
 
-- النموذج الأول هو الذي يختار افتراضيًا. يختار GPT-6 Luna عبر Decisions API من OpenAI، وهذا يضيف جزءًا من الثانية. اضبط `router_llm` ليختار نموذج آخر: أي LLM، أو Jev من TypeSafe (`typesafe-ai/jev-latest`، مع `uv add typesafe-sdk` و`TYPESAFE_API_KEY`).
+### كيف يعمل
+
+- بدون `router_llm`، يختار النموذج الأول.
 - يقرأ النموذج الذي يختار دور الوكيل وهدفه، إضافةً إلى المهمة أو آخر الرسائل. لذلك إذا كان `router_llm` من مزوّد آخر فسيستلمها ذلك المزوّد أيضًا. تنطبق خطافات `before_llm_call` على هذا الطلب كذلك.
 - يبقى النموذج نفسه طوال التشغيل، حتى عندما يستمر بعد موافقة.
 - إذا فشل الاختيار أو استغرق أكثر من 15 ثانية، يعمل النموذج الأول ويُسجَّل تحذير. غياب مفتاح API لأي من النماذج يُفشل أول تشغيل.

@@ -410,6 +410,33 @@ assistant = Agent(
 llm=["gpt-6-luna", "anthropic/claude-sonnet-5-6"]
 ```
 
+### 결정 모델로 선택하기
+
+결정 모델은 글을 쓰는 대신 "이 중 무엇이 맞는가?"라는 질문 하나에 답하므로 빠르고 저렴합니다. `router_llm`으로 설정하면 작성한 설명을 읽고 실행마다 모델을 선택합니다. GPT-6 Luna는 OpenAI의 Decisions API로 선택하며 `OPENAI_API_KEY`가 필요합니다:
+
+```python Code
+assistant = Agent(
+    role="Contract assistant",
+    goal="Help the legal team",
+    backstory="Precise and brief.",
+    llm={
+        "anthropic/claude-haiku-5-5": "Quick lookups and short replies",
+        "anthropic/claude-opus-5-6": "Contract review and anything with legal risk",
+    },
+    router_llm="gpt-6-luna",  # only picks; the models above do the work
+)
+```
+
+TypeSafe의 Jev도 결정 모델입니다. `uv add typesafe-sdk`와 `TYPESAFE_API_KEY`가 필요합니다:
+
+```python Code
+router_llm="typesafe-ai/jev-latest"
+```
+
+다른 LLM도 `router_llm`으로 사용할 수 있으며, 이때는 일반 요청을 보냅니다.
+
+### `agent.json`에서 사용하기
+
 `agent.json`에서도 같은 필드를 사용할 수 있습니다:
 
 ```json agent.json
@@ -418,11 +445,13 @@ llm=["gpt-6-luna", "anthropic/claude-sonnet-5-6"]
     "gpt-6-luna": "Everyday requests: lookups, short replies, scheduling",
     "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing"
   },
-  "router_llm": "typesafe-ai/jev-latest"
+  "router_llm": "gpt-6-luna"
 }
 ```
 
-- 기본적으로 첫 번째 모델이 선택합니다. GPT-6 Luna는 OpenAI의 Decisions API로 선택하며, 1초 미만의 시간이 추가됩니다. 다른 모델이 선택하게 하려면 `router_llm`을 설정하세요. 모든 LLM 또는 TypeSafe의 Jev(`typesafe-ai/jev-latest`, `uv add typesafe-sdk`와 `TYPESAFE_API_KEY` 필요)를 사용할 수 있습니다.
+### 동작 방식
+
+- `router_llm`이 없으면 첫 번째 모델이 선택합니다.
 - 선택하는 모델은 에이전트의 역할과 목표, 그리고 작업 내용이나 최근 메시지 몇 개를 읽습니다. 따라서 `router_llm`이 다른 제공업체의 모델이면 그 제공업체에도 이 내용이 전달됩니다. `before_llm_call` 훅은 이 요청에도 적용됩니다.
 - 승인 후 이어지는 경우를 포함해 실행 전체에서 같은 모델을 사용합니다.
 - 선택에 실패하거나 15초가 넘게 걸리면 첫 번째 모델로 실행하고 경고를 기록합니다. 모델 중 하나라도 API 키가 없으면 첫 실행이 실패합니다.

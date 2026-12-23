@@ -392,6 +392,33 @@ Or pass a list, lightest first. Each model after the first is then used only for
 llm=["gpt-6-luna", "anthropic/claude-sonnet-5-6"]
 ```
 
+### Use a Decision Model to Pick
+
+A decision model answers one question, "which of these fits?", instead of writing text, so it is fast and cheap. Set one as `router_llm` and it reads your notes to pick a model for each run. GPT-6 Luna does this through OpenAI's Decisions API and needs `OPENAI_API_KEY`:
+
+```python Code
+assistant = Agent(
+    role="Contract assistant",
+    goal="Help the legal team",
+    backstory="Precise and brief.",
+    llm={
+        "anthropic/claude-haiku-5-5": "Quick lookups and short replies",
+        "anthropic/claude-opus-5-6": "Contract review and anything with legal risk",
+    },
+    router_llm="gpt-6-luna",  # only picks; the models above do the work
+)
+```
+
+TypeSafe's Jev is another one. It needs `uv add typesafe-sdk` and `TYPESAFE_API_KEY`:
+
+```python Code
+router_llm="typesafe-ai/jev-latest"
+```
+
+Any other LLM works as `router_llm` too, with a regular request.
+
+### In `agent.json`
+
 The same fields work in `agent.json`:
 
 ```json agent.json
@@ -400,11 +427,13 @@ The same fields work in `agent.json`:
     "gpt-6-luna": "Everyday requests: lookups, short replies, scheduling",
     "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing"
   },
-  "router_llm": "typesafe-ai/jev-latest"
+  "router_llm": "gpt-6-luna"
 }
 ```
 
-- By default the first model picks. GPT-6 Luna picks through OpenAI's Decisions API, which adds a fraction of a second. Set `router_llm` to have another model pick: any LLM, or TypeSafe's Jev (`typesafe-ai/jev-latest`, with `uv add typesafe-sdk` and `TYPESAFE_API_KEY`).
+### How It Behaves
+
+- Without `router_llm`, the first model picks.
 - The model that picks reads the agent's role and goal, plus the task or the last few messages. A `router_llm` from another provider therefore receives them too. `before_llm_call` hooks apply to this request as well.
 - The model stays the same for the whole run, including when a run continues after an approval.
 - If the choice fails or takes more than 15 seconds, the first model runs and a warning is logged. A missing API key for any of the models fails the first run.
