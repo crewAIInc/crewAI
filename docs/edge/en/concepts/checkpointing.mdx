@@ -67,6 +67,8 @@ The resumed run keeps checkpointing with the config it was saved with, and its n
 
 An LLM is saved by its model name and rebuilt as a provider LLM. A custom `BaseLLM` subclass comes back as a provider LLM with that model name, so set it again after `from_checkpoint()` and before `kickoff()`.
 
+API keys and AWS credentials of an LLM are not saved. The restored LLM reads them from the environment again. If you passed a key in code, set the LLM again after `from_checkpoint()`. Secrets you put in other LLM settings, such as `default_headers` or `client_params`, are still saved.
+
 A checkpoint saves a callback as the dotted path of a module-level function, such as `"my_project.hooks.on_task_done"`, and imports it again on restore. A checkpoint is data, so CrewAI imports these paths only when the `CREWAI_DESERIALIZE_CALLBACKS=1` environment variable is set. Without it, restoring a checkpoint that names a callback raises a `ValueError`. Set it only for checkpoint files you trust.
 
 These are not saved and do not run after a restore:
