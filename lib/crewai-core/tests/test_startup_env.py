@@ -98,10 +98,7 @@ def test_a_python_built_without_ctypes_still_imports_crewai_core() -> None:
         [
             sys.executable,
             "-c",
-            "import sys\n"
-            "sys.modules['ctypes'] = None\n"
-            "import crewai_core.plus_api\n"
-            "print('imported')\n",
+            "import sys; sys.modules['ctypes'] = None; import crewai_core.plus_api; print('imported')",
         ],
         capture_output=True,
         text=True,
