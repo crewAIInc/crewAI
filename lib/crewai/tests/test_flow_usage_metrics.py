@@ -142,13 +142,14 @@ class TestUsageDictToMetrics:
                     successful_requests=1,
                 ),
             ),
-            # Garbage / non-int values coerce to 0 instead of crashing
+            # Garbage / non-int values coerce to 0 instead of crashing; the
+            # provider total is the only surviving count and is kept.
             (
                 {"prompt_tokens": "n/a", "completion_tokens": None, "total_tokens": 7},
                 UsageMetrics(
                     prompt_tokens=0,
                     completion_tokens=0,
-                    total_tokens=0,
+                    total_tokens=7,
                     successful_requests=1,
                 ),
             ),
