@@ -11,18 +11,17 @@ Supported authentication methods:
 
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
 from dataclasses import dataclass
 import hmac
 import logging
 import os
-from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import httpx
+import jwt
+from jwt import PyJWKClient
 from pydantic import (
-    BaseModel,
     BeforeValidator,
-    ConfigDict,
     Field,
     HttpUrl,
     PrivateAttr,
@@ -31,10 +30,11 @@ from pydantic import (
 )
 from typing_extensions import Self
 
+from crewai.a2a.auth._server_base import ServerAuthScheme
+
 
 if TYPE_CHECKING:
     from a2a.types import OAuth2SecurityScheme
-    from jwt import PyJWKClient
     from jwt.types import Options
 
 
@@ -103,31 +103,6 @@ class AuthenticatedUser:
     token: str
     scheme: str
     claims: dict[str, Any] | None = None
-
-
-class ServerAuthScheme(ABC, BaseModel):
-    """Base class for server-side authentication schemes.
-
-    Each scheme validates incoming requests and returns an AuthenticatedUser
-    on success, or raises HTTPException on failure.
-    """
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
-
-    @abstractmethod
-    async def authenticate(self, token: str) -> AuthenticatedUser:
-        """Authenticate the provided token.
-
-        Args:
-            token: The bearer token to authenticate.
-
-        Returns:
-            AuthenticatedUser on successful authentication.
-
-        Raises:
-            HTTPException: If authentication fails.
-        """
-        ...
 
 
 def _tokens_equal(provided: str, expected: str) -> bool:
@@ -263,8 +238,6 @@ class OIDCAuth(ServerAuthScheme):
     @model_validator(mode="after")
     def _init_jwk_client(self) -> Self:
         """Initialize the JWK client after model creation."""
-        from jwt import PyJWKClient
-
         jwks_url = (
             str(self.jwks_url)
             if self.jwks_url
@@ -290,8 +263,6 @@ class OIDCAuth(ServerAuthScheme):
                 status_code=HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="OIDC not initialized",
             )
-
-        import jwt
 
         try:
             signing_key = self._jwk_client.get_signing_key_from_jwt(token)
@@ -476,8 +447,6 @@ class OAuth2ServerAuth(ServerAuthScheme):
                 )
 
         if self.jwks_url:
-            from jwt import PyJWKClient
-
             self._jwk_client = PyJWKClient(
                 str(self.jwks_url), lifespan=self.jwks_cache_ttl
             )
@@ -510,8 +479,6 @@ class OAuth2ServerAuth(ServerAuthScheme):
                 status_code=HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="OAuth2 JWKS not initialized",
             )
-
-        import jwt
 
         try:
             signing_key = self._jwk_client.get_signing_key_from_jwt(token)

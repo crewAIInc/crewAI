@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
+from types import SimpleNamespace, UnionType
 from typing import Any
 
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -11,7 +11,10 @@ from fastapi import HTTPException
 import jwt
 import pytest
 
+import crewai.a2a.auth as a2a_auth
+from crewai.a2a.auth import server_schemes
 from crewai.a2a.auth.server_schemes import OAuth2ServerAuth, OIDCAuth
+from crewai.a2a.config import A2AServerConfig
 
 
 ISSUER = "https://issuer.example"
@@ -91,3 +94,28 @@ async def test_a_token_signed_by_another_key_is_refused(
         await scheme.authenticate(_token(OTHER_KEY))
 
     assert error.value.status_code == 401
+
+
+@pytest.mark.parametrize("name", a2a_auth.__all__)
+def test_the_package_still_offers_every_scheme(name: str) -> None:
+    assert isinstance(getattr(a2a_auth, name), type | UnionType)
+
+
+@pytest.mark.parametrize(
+    "name", ["EnterpriseTokenAuth", "OIDCAuth", "ServerAuthScheme", "SimpleTokenAuth"]
+)
+def test_the_package_and_the_module_share_one_class(name: str) -> None:
+    assert getattr(a2a_auth, name) is getattr(server_schemes, name)
+
+
+def test_the_package_rejects_an_unknown_name() -> None:
+    with pytest.raises(
+        AttributeError, match="module 'crewai.a2a.auth' has no attribute 'Missing'"
+    ):
+        a2a_auth.Missing  # noqa: B018
+
+
+def test_an_agent_server_config_accepts_a_scheme() -> None:
+    scheme = OIDCAuth(issuer=ISSUER, audience=AUDIENCE)
+
+    assert A2AServerConfig(auth=scheme).auth is scheme
