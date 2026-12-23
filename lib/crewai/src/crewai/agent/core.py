@@ -2816,6 +2816,9 @@ class Agent(BaseAgent):
         spreadsheets = await asyncio.to_thread(
             read_spreadsheet_inputs, kickoff_input_text(messages)
         )
+        if self.knowledge_sources and self.knowledge is None:
+            # Indexing embeds every source, so it stays off the loop too.
+            await asyncio.to_thread(self.set_knowledge)
         execution_token = begin_execution()
         scope = enter_spreadsheet_scope(spreadsheets)
         try:

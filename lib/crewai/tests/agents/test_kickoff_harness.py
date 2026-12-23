@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from typing import Any
 from unittest.mock import patch
@@ -141,13 +142,11 @@ class FakeKnowledge:
 
 def test_kickoff_searches_knowledge_sources_through_a_tool():
     knowledge = FakeKnowledge()
-    llm = ScriptedLLM(
-        [
-            "Thought: look it up\nAction: Search knowledge\n"
-            'Action Input: {"queries": ["capital of Zubrowka"]}',
-            "Thought: done\nFinal Answer: Lutz",
-        ]
+    search = (
+        "Thought: look it up\nAction: Search knowledge\n"
+        'Action Input: {"queries": ["capital of Zubrowka"]}'
     )
+    llm = ScriptedLLM([search, "Thought: done\nFinal Answer: Lutz"])
     agent = Agent(
         role="r",
         goal="g",
@@ -165,6 +164,31 @@ def test_kickoff_searches_knowledge_sources_through_a_tool():
     assert knowledge.queries == [["capital of Zubrowka"]]
     assert "Lutz" in _text(llm.calls[1])
     assert result.raw == "Lutz"
+
+
+def test_async_kickoff_builds_knowledge_off_the_event_loop():
+    built_on: list[int] = []
+    agent = Agent(
+        role="r",
+        goal="g",
+        backstory="b",
+        llm=ScriptedLLM(),
+        knowledge_sources=[StringKnowledgeSource(content="unused")],
+    )
+
+    def build_knowledge(self: Agent, crew_embedder: Any = None) -> None:
+        built_on.append(threading.get_ident())
+        self.knowledge = FakeKnowledge()
+
+    async def run() -> int:
+        with patch.object(Agent, "set_knowledge", build_knowledge):
+            await agent.kickoff_async("hi")
+        return threading.get_ident()
+
+    loop_thread = asyncio.run(run())
+
+    assert len(built_on) == 1
+    assert built_on[0] != loop_thread
 
 
 def test_agent_with_tools_gets_working_rules():
