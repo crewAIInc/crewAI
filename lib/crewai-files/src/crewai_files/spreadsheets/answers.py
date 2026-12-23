@@ -149,9 +149,7 @@ def _exact_label(key: object) -> str:
         return "(empty)"
     if tag == "bool":
         return "true" if value else "false"
-    if tag == "number" and isinstance(
-        value, (int, float, np.integer, np.floating)
-    ):
+    if tag == "number" and isinstance(value, (int, float, np.integer, np.floating)):
         number = float(value)
         if math.isfinite(number) and number == int(number) and abs(number) < 1e15:
             return str(int(number))
