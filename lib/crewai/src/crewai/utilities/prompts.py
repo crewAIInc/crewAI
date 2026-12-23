@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -257,8 +258,15 @@ class Prompts(BaseModel):
             else:
                 prompt = f"{system}\n{prompt}"
 
-        return (
-            prompt.replace("{goal}", self.agent.goal)
-            .replace("{role}", self.agent.role)
-            .replace("{backstory}", self.agent.backstory)
+        # Substitute in one pass: a goal/role/backstory that itself contains
+        # "{role}"-style text is literal user content, not another placeholder.
+        values = {
+            "{goal}": self.agent.goal,
+            "{role}": self.agent.role,
+            "{backstory}": self.agent.backstory,
+        }
+        return re.sub(
+            r"\{(?:goal|role|backstory)\}",
+            lambda match: values[match.group(0)],
+            prompt,
         )
