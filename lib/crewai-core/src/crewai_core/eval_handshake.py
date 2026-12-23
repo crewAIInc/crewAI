@@ -97,12 +97,24 @@ def evaluation_trusts_amp(base_url: str | None) -> bool:
 
 
 def amp_origin(url: str | None) -> str | None:
+    """The origin of URL: scheme and host, with userinfo dropped and a
+    default port spelled out (``https://host:443``) read as the same origin
+    as ``https://host``, so equivalent URLs compare equal."""
     parsed = urlparse(str(url or ""))
-    return (
-        f"{parsed.scheme}://{parsed.netloc}".lower()
-        if parsed.scheme and parsed.netloc
-        else None
-    )
+    if not parsed.scheme or not parsed.hostname:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:  # a port that is not a number
+        return None
+    scheme = parsed.scheme.lower()
+    host = parsed.hostname.lower()
+    if ":" in host:  # an IPv6 literal
+        host = f"[{host}]"
+    is_default_port = (scheme, port) in (("https", 443), ("http", 80))
+    if port is None or is_default_port:
+        return f"{scheme}://{host}"
+    return f"{scheme}://{host}:{port}"
 
 
 def _encrypted(origin: str) -> bool:

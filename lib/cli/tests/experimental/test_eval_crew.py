@@ -588,6 +588,10 @@ def test_an_amp_exported_in_this_shell_is_trusted(project, monkeypatch, capsys):
         ("https://amp.test", "https://amp.test"),
         ("https://AMP.Test/crewai_plus/", "https://amp.test"),
         ("http://localhost:8000/x", "http://localhost:8000"),
+        ("https://user:pass@AMP.Test:443/x", "https://amp.test"),
+        ("http://localhost:80/x", "http://localhost"),
+        ("https://amp.test:8443/x", "https://amp.test:8443"),
+        ("https://amp.test:notaport/x", None),
         ("app.crewai.com", None),  # no scheme: not an origin, never trusted
         ("", None),
         (None, None),
