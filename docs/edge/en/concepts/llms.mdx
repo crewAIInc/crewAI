@@ -240,6 +240,8 @@ In this section, you'll find detailed examples that help you select, configure, 
     - `auto_chain`: Automatically track and use response IDs for multi-turn conversations
     - `auto_chain_reasoning`: Track encrypted reasoning items for ZDR (Zero Data Retention) compliance
 
+    **Reasoning with tools:** GPT-6 Luna does not reason while it uses function tools unless you ask for it. Set `reasoning_effort`, for example `LLM(model="gpt-6-luna", reasoning_effort="medium")`, and CrewAI sends those calls to the Responses API, where the model can do both. Answers take longer and cost more.
+
     <Tip>
       Use the Responses API for new projects, especially when working with reasoning models (o1, o3, o4) or when you need native multimodal support for [files](/en/concepts/files).
     </Tip>
