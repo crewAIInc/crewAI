@@ -126,6 +126,29 @@ finally:
         print("Streamable HTTP MCP server adapter was not connected. No stop needed or start failed.")
 ```
 
+### 3. الاتصال بخادم عام بلا مصادقة
+
+يمكنك الاتصال بخادم MCP عام للقراءة فقط عبر Streamable HTTP من دون مفتاح API. يوفر Health Vietnam مراجع صحية تعليمية وحسابات حتمية. يتطلب الخادم عنوان User-Agent وصفياً. استخدم هذا المثال لأغراض تعليمية فقط، ولا ترسل معلومات تحدد هوية المرضى، ولا تعتبر النتائج تشخيصاً.
+
+
+```python
+from crewai import Agent
+from crewai.mcp import MCPServerHTTP
+
+health_agent = Agent(
+    role="Multilingual Health Information Assistant",
+    goal="Look up public health guides and run deterministic wellness calculations",
+    backstory="Informational assistant using read-only public clinical references. It does not diagnose and should never receive patient-identifying data.",
+    mcps=[
+        MCPServerHTTP(
+            url="https://healthvietnam.com/mcp",
+            headers={"User-Agent": "CrewAI-MCP/1.0"},
+        )
+    ],
+)
+```
+يوفر خادم MCP أدوات للقراءة فقط مثل search_medical_guides وlist_health_topics. يؤدي إنشاء الوكيل إلى إعداد اتصال MCP، بينما يتطلب تشغيل مهمة بيانات اعتماد النموذج التي يضبطها CrewAI.
+
 ## اعتبارات الأمان
 
 عند استخدام نقل Streamable HTTP، فإن أفضل ممارسات أمان الويب العامة ضرورية:
