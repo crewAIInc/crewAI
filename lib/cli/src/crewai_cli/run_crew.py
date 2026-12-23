@@ -70,6 +70,7 @@ from importlib.machinery import PathFinder
 import importlib.util
 import json
 from pathlib import Path
+import sysconfig
 
 
 class ProjectModules:
@@ -94,6 +95,12 @@ class ProjectModules:
         "crewai.utilities.declarative_refs",
     )
 
+    # Inside the project folder when its environment is a .venv there.
+    LIBRARIES = tuple(
+        sysconfig.get_path(kind) + os.sep
+        for kind in ("stdlib", "platstdlib", "purelib", "platlib")
+    )
+
     @classmethod
     def find_spec(cls, name, path=None, target=None):
         if path is not None or name in cls.CREWAI:
@@ -106,11 +113,10 @@ class ProjectModules:
             frame = frame.f_back
         return PathFinder.find_spec(name, [project_dir]) if frame else None
 
-    @staticmethod
-    def is_project_code(filename):
-        # The project's environment is usually a .venv inside it.
+    @classmethod
+    def is_project_code(cls, filename):
         return filename.startswith(project_dir + os.sep) and not filename.startswith(
-            sys.prefix + os.sep
+            cls.LIBRARIES
         )
 
 

@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import venv
 
 from crewai_cli import run_crew
 from crewai_cli.deploy import validate
@@ -80,7 +81,9 @@ def _ran(project: Path) -> list[str]:
     return sorted(path.stem for path in project.glob("*.ran"))
 
 
-def _python(code: str, project: Path, *args: str) -> subprocess.CompletedProcess[str]:
+def _python(
+    code: str, project: Path, *args: str, python: str = sys.executable
+) -> subprocess.CompletedProcess[str]:
     env = {
         **os.environ,
         "HOME": str(project.parent),
@@ -90,7 +93,7 @@ def _python(code: str, project: Path, *args: str) -> subprocess.CompletedProcess
         run_crew._CREWAI_CLI_RUNNER_PACKAGE_DIR_ENV: str(Path(run_crew.__file__).parent),
     }
     return subprocess.run(
-        [sys.executable, "-c", code, *args],
+        [python, "-c", code, *args],
         cwd=project,
         env=env,
         capture_output=True,
@@ -295,6 +298,67 @@ import tabulate_like_too
 
     assert "the project's" in result.stdout, result.stderr
     assert "library import works" in result.stdout
+
+
+def test_a_library_in_the_projects_own_venv_is_not_project_code(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    venv.create(project / ".venv", symlinks=True)
+    python = project / ".venv" / "bin" / "python"
+    installed = subprocess.run(
+        [python, "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    (Path(installed) / "a_library.py").write_text(
+        "try:\n"
+        "    import not_installed_anywhere\n"
+        "except ModuleNotFoundError:\n"
+        "    print('optional library not found')\n"
+    )
+    # What crewAI itself needs, which this new environment does not have.
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, sys.path)))
+
+    result = _python(
+        run_crew._project_runner_code("run_crew", "import a_library"),
+        project,
+        python=str(python),
+    )
+
+    assert "optional library not found" in result.stdout, result.stderr
+    assert _ran(project) == []
+
+
+def test_a_project_inside_the_python_installation_still_imports_its_modules(
+    project: Path,
+) -> None:
+    """As with a system Python under /usr and a project in /usr/src/app."""
+    (project / "tools").mkdir()
+    (project / "tools" / "greet.py").write_text(
+        "from greetings import HELLO\n"
+        "from crewai.tools import BaseTool\n"
+        "class Greet(BaseTool):\n"
+        "    name: str = 'greet'\n"
+        "    description: str = HELLO\n"
+        "    def _run(self) -> str:\n"
+        "        return 'hi'\n"
+    )
+    (project / "greetings.py").write_text("HELLO = 'hello from the project'\n")
+    writer = project / "agents" / "writer.json"
+    writer.write_text(json.dumps({**json.loads(writer.read_text()), "tools": ["custom:greet"]}))
+    code = run_crew._project_runner_code(
+        "run_crew",
+        f"""
+sys.prefix = {str(project.parent)!r}
+crew, _ = module._load_json_crew(Path("crew.json"))
+print(crew.agents[0].tools[0].description)
+""",
+    )
+
+    result = _python(code, project)
+
+    assert "hello from the project" in result.stdout, result.stderr
 
 
 def test_a_project_module_whose_name_starts_with_crewai_still_imports(
