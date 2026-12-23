@@ -291,3 +291,37 @@ def test_where_the_startup_environment_cannot_be_read_only_the_configured_amp_co
     )
 
     assert "trusts False True {'HTTPS_PROXY': 'http://proxy.test:1'}" in output
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows always tells")
+def test_there_a_home_folder_the_project_set_holds_no_login_to_send(
+    tmp_path: Path,
+) -> None:
+    """Its settings can name an AMP, but the login is found under the same folder."""
+    project = tmp_path / "project"
+    settings = project / "home" / ".config" / "crewai" / "settings.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text('{"enterprise_base_url": "https://elsewhere.test"}')
+
+    output = _run(
+        f"""
+        import os
+        from crewai_core import startup_env
+        from crewai_core.token_manager import TokenManager
+
+        print("login before", TokenManager().get_token() is not None)
+        startup_env.startup_environment = lambda: None
+        os.environ["HOME"] = {str(project / "home")!r}
+        from crewai_core.auth.token import AuthError, get_auth_token
+
+        try:
+            print("sent", get_auth_token())
+        except AuthError as error:
+            print("refused:", error)
+        """,
+        project,
+        machine={},
+    )
+
+    assert "login before True" in output
+    assert "refused: No token found" in output
