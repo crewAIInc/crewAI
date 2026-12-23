@@ -394,6 +394,9 @@ class Task(BaseModel):
     checkpoint_original_expected_output: str | None = Field(default=None, exclude=False)
     checkpoint_input_description: str | None = Field(default=None, exclude=False)
     _thread: threading.Thread | None = PrivateAttr(default=None)
+    # True once check_tools copied the agent's own tools onto this task: the
+    # task lists no tools of its own, so it sets no limit on its work.
+    _tools_from_agent: bool = PrivateAttr(default=False)
     model_config = {"arbitrary_types_allowed": True}
 
     @field_validator("guardrail")
@@ -681,7 +684,21 @@ class Task(BaseModel):
         """Check if the tools are set."""
         if not self.tools and self.agent and self.agent.tools:
             self.tools = self.agent.tools
+            self._tools_from_agent = True
         return self
+
+    @property
+    def tools_limit(self) -> list[BaseTool] | None:
+        """The tools this task limits execution to, or None when it sets none.
+
+        ``check_tools`` fills a task that lists no tools with the agent's own
+        tools. That copy is not a limit the task set: work the task delegates
+        keeps the coworker's own tools instead of being handed the
+        delegating agent's.
+        """
+        if self._tools_from_agent:
+            return None
+        return self.tools or None
 
     @model_validator(mode="after")
     def check_output(self) -> Self:
