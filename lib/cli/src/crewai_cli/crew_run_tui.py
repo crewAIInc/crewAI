@@ -40,6 +40,8 @@ from textual.widgets import Button, Footer, Header, Input, Static
 
 
 _SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+# A chat turn this long without finishing gets a hint that it is still running.
+_SLOW_TURN_SECONDS = 30
 
 # CrewAI brand palette
 _C_PRIMARY = "#FF5A50"  # crewai.primary (coral red)
@@ -634,6 +636,11 @@ Screen {
     height: auto;
 }
 
+#stream-content, .conversation-message {
+    padding: 0 2;
+    height: auto;
+}
+
 #conversation-input {
     display: none;
     height: 3;
@@ -816,13 +823,23 @@ FooterKey .footer-key--key {
         self._flow: Any = None
         self._is_conversational = conversational
         self._conversation_messages: list[tuple[str, str]] = []
+        # How many finished messages have their own widget, and what the rest
+        # of the conversation was last drawn from, so a tick redraws only what
+        # changed.
+        self._conversation_shown = 0
+        self._conversation_drawn: dict[str, Any] = {}
         self._conversation_turns = 0
         self._conversation_turn_in_progress = False
+        self._conversation_turn_started = 0.0
         self._conversation_previous_defer_trace_finalization: bool | None = None
         self._conversation_defer_trace_finalization = True
         self._conversation_stream: bool | None = None
         self._conversation_turn_kwargs: dict[str, Any] = {}
         self._conversation_exit_commands = {"exit", "quit"}
+        self._on_abandoned_turn: Callable[[], None] | None = None
+        # Cleared while a turn's worker thread runs, which outlasts a quit.
+        self._conversation_turn_idle = threading.Event()
+        self._conversation_turn_idle.set()
         self._default_inputs: dict[str, Any] | None = None
         self._crew_result: Any = None
         self._crew_json_path: Any = None
@@ -886,6 +903,9 @@ FooterKey .footer-key--key {
                 yield Static(id="task-header")
                 with VerticalScroll(id="scroll-area"):
                     yield Static(id="main-content")
+                    # A conversation's reply in progress, drawn apart from the
+                    # finished messages so streaming redraws only the reply.
+                    yield Static(id="stream-content")
                 yield Input(
                     placeholder="Message the flow...",
                     id="conversation-input",
@@ -1237,6 +1257,7 @@ FooterKey .footer-key--key {
         with self._lock:
             self._conversation_messages.append(("user", message))
             self._conversation_turn_in_progress = True
+            self._conversation_turn_started = time.time()
             self._conversation_turns += 1
             self._status = "working"
             self._current_step = ("yellow", "Thinking…", "")
@@ -1246,6 +1267,7 @@ FooterKey .footer-key--key {
             self._current_llm_text = ""
 
         event.input.disabled = True
+        self._conversation_turn_idle.clear()
         self._run_conversation_turn_worker(message)
 
     @work(thread=True, exclusive=True, group="conversation")
@@ -1283,6 +1305,7 @@ FooterKey .footer-key--key {
                 # A first turn only stores its deferred trace when it returns.
                 # Release it here even after the UI has already closed.
                 self._finalize_conversational_session(discard=True)
+            self._conversation_turn_idle.set()
 
     def _on_conversation_turn_done(self, result: Any) -> None:
         with self._lock:
@@ -1383,6 +1406,17 @@ FooterKey .footer-key--key {
                 should_refresh = True
         if should_refresh:
             self._refresh_log_panel()
+
+    async def run_async(self, **kwargs: Any) -> Any:
+        result = await super().run_async(**kwargs)
+        # The terminal is restored by now. A turn still waiting on its provider
+        # cannot be cancelled, and closing the event loop joins its worker.
+        if (
+            self._on_abandoned_turn is not None
+            and not self._conversation_turn_idle.is_set()
+        ):
+            self._on_abandoned_turn()
+        return result
 
     async def action_quit(self) -> None:
         if (
@@ -1928,6 +1962,14 @@ FooterKey .footer-key--key {
     def _spinner(self) -> str:
         return _SPINNER[self._frame % len(_SPINNER)]
 
+    def _conversation_turn_elapsed(self) -> str:
+        """How long the current chat turn has run, as 7s or 1:05."""
+        elapsed = int(time.time() - self._conversation_turn_started)
+        if elapsed < 60:
+            return f"{elapsed}s"
+        mins, secs = divmod(elapsed, 60)
+        return f"{mins}:{secs:02d}"
+
     # ── Sidebar rendering ───────────────────────────────────
 
     def _render_sidebar(self) -> None:
@@ -1940,7 +1982,8 @@ FooterKey .footer-key--key {
             t.append("\n")
             if self._conversation_turn_in_progress:
                 t.append(f"  {self._spinner()} ", style=_C_PRIMARY)
-                t.append("Working\n", style=f"bold {_C_TEXT}")
+                t.append("Working", style=f"bold {_C_TEXT}")
+                t.append(f"  {self._conversation_turn_elapsed()}\n", style=_C_DIM)
             elif self._status == "failed":
                 t.append("  ✘ Failed\n", style=_C_RED)
             else:
@@ -2100,6 +2143,15 @@ FooterKey .footer-key--key {
             elif self._conversation_turn_in_progress:
                 t.append(f"{self._spinner()} ", style=_C_PRIMARY)
                 t.append("Flow is responding", style=f"bold {_C_PRIMARY}")
+                t.append(f"  {self._conversation_turn_elapsed()}", style=_C_DIM)
+                if time.time() - self._conversation_turn_started >= _SLOW_TURN_SECONDS:
+                    # The turn cannot be stopped from here; say how to leave
+                    # rather than look frozen. It may be waiting on the model
+                    # or running a tool.
+                    t.append(
+                        "\nStill working. Press q to quit.",
+                        style=_C_DIM,
+                    )
             else:
                 t.append("● ", style=f"bold {_C_GREEN}")
                 t.append("Conversational flow ready", style=f"bold {_C_GREEN}")
@@ -2207,44 +2259,13 @@ FooterKey .footer-key--key {
     # ── Main content rendering ──────────────────────────────
 
     def _render_main_content(self) -> None:
+        if self._is_conversational:
+            self._render_conversation()
+            return
+
         widget = self.query_one("#main-content", Static)
         t = Text()
         should_scroll = False
-
-        if self._is_conversational:
-            if not self._conversation_messages and not self._is_streaming:
-                t.append("  Start the conversation below.\n", style=_C_MUTED)
-            for role, content in self._conversation_messages:
-                if role == "user":
-                    t.append("\n  You\n", style=f"bold {_C_TEAL}")
-                else:
-                    t.append("\n  Assistant\n", style=f"bold {_C_PRIMARY}")
-                rendered = _format_json_in_text(_unescape_text(content))
-                for line in rendered.split("\n"):
-                    style = _C_TEXT if role == "assistant" else _C_DIM
-                    t.append(f"  {line}\n", style=style)
-
-            if self._is_streaming and self._streaming_text:
-                text = _unescape_text(self._filtered_streaming_text())
-                if text.strip():
-                    t.append("\n  Assistant\n", style=f"bold {_C_PRIMARY}")
-                    for line in text.rstrip().split("\n")[-40:]:
-                        t.append(f"  {line}\n", style=_C_TEXT)
-                    should_scroll = True
-
-            if self._status == "failed" and self._error:
-                t.append("\n  Error\n", style=f"bold {_C_RED}")
-                t.append(f"  {self._error}\n", style=_C_RED)
-
-            widget.update(t)
-            if should_scroll:
-                try:
-                    self.query_one("#scroll-area", VerticalScroll).scroll_end(
-                        animate=False
-                    )
-                except Exception:  # noqa: S110
-                    pass
-            return
 
         # Plan section
         if self._plan and self._plan.get("steps"):
@@ -2330,6 +2351,69 @@ FooterKey .footer-key--key {
                     or scroll.scroll_y >= scroll.max_scroll_y - 50
                 ):
                     scroll.scroll_end(animate=False)
+            except Exception:  # noqa: S110
+                pass
+
+    def _render_conversation(self) -> None:
+        """Draw the conversation, redrawing each part only when it changed.
+
+        Finished messages never change, so each is formatted once into its own
+        widget. The reply being streamed has its own widget too, so a streaming
+        tick redraws that reply rather than the whole conversation, and an idle
+        tick redraws nothing.
+        """
+        new = self._conversation_messages[self._conversation_shown :]
+        if new:
+            scroll = self.query_one("#scroll-area", VerticalScroll)
+            for role, content in new:
+                t = Text()
+                if role == "user":
+                    t.append("\n  You\n", style=f"bold {_C_TEAL}")
+                else:
+                    t.append("\n  Assistant\n", style=f"bold {_C_PRIMARY}")
+                style = _C_TEXT if role == "assistant" else _C_DIM
+                lines = _format_json_in_text(_unescape_text(content)).split("\n")
+                # No newline at the end: it would add a blank line to the widget.
+                t.append("\n".join(f"  {line}" for line in lines), style=style)
+                scroll.mount(
+                    Static(t, classes="conversation-message"),
+                    before="#stream-content",
+                )
+            self._conversation_shown = len(self._conversation_messages)
+
+        drawn = self._conversation_drawn
+        empty = not self._conversation_shown and not self._is_streaming
+        if drawn.get("empty") != empty:
+            self.query_one("#main-content", Static).update(
+                Text("  Start the conversation below.\n", style=_C_MUTED)
+                if empty
+                else Text()
+            )
+            drawn["empty"] = empty
+
+        reply = (
+            self._is_streaming and self._streaming_text,
+            self._status == "failed" and self._error,
+        )
+        if drawn.get("reply") == reply:
+            return
+        t = Text()
+        should_scroll = False
+        if self._is_streaming and self._streaming_text:
+            text = _unescape_text(self._filtered_streaming_text())
+            if text.strip():
+                t.append("\n  Assistant\n", style=f"bold {_C_PRIMARY}")
+                for line in text.rstrip().split("\n")[-40:]:
+                    t.append(f"  {line}\n", style=_C_TEXT)
+                should_scroll = True
+        if self._status == "failed" and self._error:
+            t.append("\n  Error\n", style=f"bold {_C_RED}")
+            t.append(f"  {self._error}\n", style=_C_RED)
+        self.query_one("#stream-content", Static).update(t)
+        drawn["reply"] = reply
+        if should_scroll:
+            try:
+                self.query_one("#scroll-area", VerticalScroll).scroll_end(animate=False)
             except Exception:  # noqa: S110
                 pass
 

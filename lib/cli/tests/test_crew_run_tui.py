@@ -1027,6 +1027,29 @@ def test_conversation_turn_done_records_assistant_message() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_slow_chat_turn_shows_how_long_it_has_waited() -> None:
+    app = CrewRunApp(crew_name="Demo", conversational=True)
+
+    async with app.run_test(size=(100, 40)):
+        app._tick_timer.stop()
+        app._conversation_turn_in_progress = True
+
+        def header() -> str:
+            app._tick()
+            return str(app.query_one("#task-header", Static).content)
+
+        app._conversation_turn_started = time.time() - 7
+        assert "7s" in header()
+        assert "Still working" not in header()
+
+        app._conversation_turn_started = time.time() - 65
+        shown = header()
+        assert "1:05" in shown
+        assert "Still working. Press q to quit." in shown
+        assert "1:05" in str(app.query_one("#sidebar-content", Static).content)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("defer_trace_finalization", [False, True])
 async def test_conversation_input_submits_turn(defer_trace_finalization) -> None:
     from crewai.flow import ConversationState, Flow, listen
@@ -3660,3 +3683,133 @@ def test_other_refusals_on_this_screen_offer_no_login(
     assert rejected_login.suspended == []
     assert app._evaluation["state"] == "failed"
     assert rejected_login.stops == [f"cli_usage:eval_stopped:{reason}"]
+
+
+def _shown(app: CrewRunApp, selector: str) -> str:
+    return "\n".join(str(widget.content) for widget in app.query(selector).results(Static))
+
+
+@pytest.mark.asyncio
+async def test_conversation_shows_finished_messages_and_the_reply_in_progress() -> None:
+    app = CrewRunApp(crew_name="Demo", conversational=True)
+
+    async with app.run_test(size=(100, 40)) as pilot:
+        app._tick_timer.stop()
+        app._tick()
+        assert "Start the conversation below." in _shown(app, "#main-content")
+
+        app._conversation_messages.append(("user", "What is 2+2?"))
+        app._is_streaming = True
+        app._streaming_text = "The answer"
+        app._tick()
+        await pilot.pause()
+        assert "What is 2+2?" in _shown(app, ".conversation-message")
+        assert "The answer" in _shown(app, "#stream-content")
+        assert "Start the conversation below." not in _shown(app, "#main-content")
+
+        app._streaming_text += " is 4."
+        app._tick()
+        assert "The answer is 4." in _shown(app, "#stream-content")
+
+        app._is_streaming = False
+        app._streaming_text = ""
+        app._conversation_messages.append(("assistant", "The answer is 4."))
+        app._tick()
+        await pilot.pause()
+        assert "The answer is 4." in _shown(app, ".conversation-message")
+        assert _shown(app, "#stream-content").strip() == ""
+        # A blank line, the speaker, the text: no blank line added at the end.
+        assert [w.size.height for w in app.query(".conversation-message")] == [3, 3]
+
+
+@pytest.mark.asyncio
+async def test_a_reply_that_could_not_be_drawn_is_drawn_on_the_next_tick(monkeypatch) -> None:
+    from textual.css.query import NoMatches
+
+    app = CrewRunApp(crew_name="Demo", conversational=True)
+
+    async with app.run_test(size=(100, 40)):
+        app._tick_timer.stop()
+        app._is_streaming = True
+        app._streaming_text = "The answer is 4."
+
+        with monkeypatch.context() as patch:
+            original = Static.update
+
+            def update(self, *args, **kwargs):
+                if self.id == "stream-content":
+                    raise NoMatches("not on this screen")
+                return original(self, *args, **kwargs)
+
+            patch.setattr(Static, "update", update)
+            app._tick()
+        assert "The answer is 4." not in _shown(app, "#stream-content")
+
+        app._tick()
+        assert "The answer is 4." in _shown(app, "#stream-content")
+
+
+@pytest.mark.asyncio
+async def test_idle_conversation_ticks_redraw_nothing(monkeypatch) -> None:
+    """A long conversation is not redrawn eight times a second while idle."""
+    app = CrewRunApp(crew_name="Demo", conversational=True)
+
+    async with app.run_test(size=(100, 40)) as pilot:
+        app._tick_timer.stop()
+        for i in range(50):
+            app._conversation_messages += [("user", f"q{i}"), ("assistant", '{"a": [1, 2]}')]
+        app._tick()
+        await pilot.pause()
+
+        redrawn = []
+        original = Static.update
+
+        def update(self, *args, **kwargs):
+            if self.id in {"main-content", "stream-content"} or self.has_class("conversation-message"):
+                redrawn.append(self.id)
+            return original(self, *args, **kwargs)
+
+        monkeypatch.setattr(Static, "update", update)
+        for _ in range(5):
+            app._tick()
+
+    assert redrawn == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_chat_turn_shows_its_error_until_the_next_turn(monkeypatch) -> None:
+    from crewai.flow import ConversationState, Flow, listen
+
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+
+    class FlakyFlow(Flow[ConversationState]):
+        conversational = True
+
+        @listen("converse")
+        def converse_turn(self) -> str:
+            if self.state.current_user_message == "first":
+                raise RuntimeError("provider timed out")
+            return "second reply"
+
+    app = CrewRunApp(crew_name="Demo", conversational=True)
+    app._flow = FlakyFlow()
+
+    async def send(message: str, done) -> None:
+        app.query_one("#conversation-input").value = message
+        await pilot.press("enter")
+        for _ in range(100):
+            await pilot.pause(0.05)
+            if done():
+                break
+        app._tick()
+        await pilot.pause()
+
+    async with app.run_test(size=(100, 40)) as pilot:
+        await send("first", lambda: app._status == "failed")
+        assert "provider timed out" in _shown(app, "#scroll-area Static")
+
+        await send(
+            "second", lambda: app._conversation_messages[-1:] == [("assistant", "second reply")]
+        )
+        assert "provider timed out" not in _shown(app, "#scroll-area Static")
+        assert "second reply" in _shown(app, "#scroll-area Static")
