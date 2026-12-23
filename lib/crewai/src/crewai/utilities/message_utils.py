@@ -18,32 +18,34 @@ _SUMMARY_PROMPT_TAG: Final[re.Pattern[str]] = re.compile(
 )
 
 
-_run_messages: ContextVar[tuple[object, list[LLMMessage]] | None] = ContextVar(
+_run_messages: ContextVar[tuple[object, list[list[LLMMessage]]] | None] = ContextVar(
     "crewai_run_messages", default=None
 )
 
 
 @contextmanager
-def run_messages(task: object) -> Generator[list[LLMMessage], None, None]:
+def run_messages(task: object) -> Generator[list[list[LLMMessage]], None, None]:
     """Collect the messages of one run of ``task``, isolated from concurrent ones.
 
     Works like ``tool_failure_collector``: the agent, and the task itself, may be
-    running elsewhere at the same time.
+    running elsewhere at the same time. Holds one conversation per recording, the last
+    being the run's. None at all means the agent doesn't record, which is not the same
+    as an empty conversation.
     """
-    messages: list[LLMMessage] = []
-    token = _run_messages.set((task, messages))
+    conversations: list[list[LLMMessage]] = []
+    token = _run_messages.set((task, conversations))
     try:
-        yield messages
+        yield conversations
     finally:
         _run_messages.reset(token)
 
 
 def record_run_messages(task: object, messages: list[LLMMessage]) -> None:
-    """Give the current run of ``task`` its messages; a retry replaces them."""
+    """Give the current run of ``task`` its messages."""
     active = _run_messages.get()
     # A coworker asked for help during the run has a task of its own.
     if active is not None and active[0] is task:
-        active[1][:] = messages
+        active[1].append(messages)
 
 
 def message_content_text(msg: LLMMessage) -> str:

@@ -213,6 +213,42 @@ def test_the_same_task_can_run_twice_at_once(is_async, monkeypatch):
     assert agent._current_run is None
 
 
+@pytest.mark.parametrize("retried", [False, True])
+@pytest.mark.parametrize("is_async", [False, True])
+def test_a_run_without_messages_does_not_get_another_runs(
+    is_async, retried, monkeypatch
+):
+    agent = make_agent(runs=1)
+    checks = iter([(False, "again"), (True, "ALPHA")])
+    guardrail = {"guardrail": lambda _: next(checks)} if retried else {}
+    task = make_tasks(agent, **guardrail)[0]
+
+    def another_run_finishes(result: str) -> Any:
+        agent._last_messages = [{"role": "user", "content": "BRAVO"}]
+        return None, None
+
+    async def another_run_finishes_async(result: str) -> Any:
+        return another_run_finishes(result)
+
+    def save_nothing(agent: Agent) -> None:
+        agent._last_messages = []
+
+    monkeypatch.setattr(core, "save_last_messages", save_nothing)
+    monkeypatch.setattr(Task, "_export_output", lambda _, r: another_run_finishes(r))
+    monkeypatch.setattr(
+        Task, "_aexport_output", lambda _, r: another_run_finishes_async(r)
+    )
+
+    if is_async:
+        output = asyncio.run(task.aexecute_sync())
+    else:
+        output = task.execute_sync()
+
+    assert output.raw == "ALPHA"
+    assert agent.llm.get_token_usage_summary().successful_requests == 1 + retried
+    assert output.messages == []
+
+
 def test_a_tool_result_used_as_the_answer_is_not_the_next_tasks_answer():
     @tool("lookup", result_as_answer=True)
     def lookup() -> str:
