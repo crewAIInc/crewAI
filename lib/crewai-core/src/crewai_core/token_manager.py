@@ -5,18 +5,22 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from functools import cached_property
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
-from typing import Final, Literal, cast
+from typing import TYPE_CHECKING, Final, Literal, cast
 
-from cryptography.fernet import Fernet
 import portalocker
 import portalocker.exceptions
 
 from crewai_core.paths import account_data_dir
+
+
+if TYPE_CHECKING:
+    from cryptography.fernet import Fernet
 
 
 _FERNET_KEY_LENGTH: Final[Literal[44]] = 44
@@ -58,7 +62,17 @@ class TokenManager:
         """
         self.file_path = file_path
         self.key = self._get_or_create_key()
-        self.fernet = Fernet(self.key)
+
+    @cached_property
+    def fernet(self) -> Fernet:
+        """The cipher for the token file.
+
+        Built on first use: ``import crewai`` creates a TokenManager, and with no
+        saved login it has nothing to decrypt.
+        """
+        from cryptography.fernet import Fernet
+
+        return Fernet(self.key)
 
     def _get_or_create_key(self) -> bytes:
         """Get or create the encryption key."""
@@ -67,6 +81,8 @@ class TokenManager:
         key = self._read_secure_file(key_filename)
         if key is not None and len(key) == _FERNET_KEY_LENGTH:
             return key
+
+        from cryptography.fernet import Fernet
 
         new_key = Fernet.generate_key()
         if self._atomic_create_secure_file(key_filename, new_key):

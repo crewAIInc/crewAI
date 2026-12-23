@@ -19,8 +19,6 @@ import os
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal
 
 import httpx
-import jwt
-from jwt import PyJWKClient
 from pydantic import (
     BaseModel,
     BeforeValidator,
@@ -36,6 +34,7 @@ from typing_extensions import Self
 
 if TYPE_CHECKING:
     from a2a.types import OAuth2SecurityScheme
+    from jwt import PyJWKClient
     from jwt.types import Options
 
 
@@ -264,6 +263,8 @@ class OIDCAuth(ServerAuthScheme):
     @model_validator(mode="after")
     def _init_jwk_client(self) -> Self:
         """Initialize the JWK client after model creation."""
+        from jwt import PyJWKClient
+
         jwks_url = (
             str(self.jwks_url)
             if self.jwks_url
@@ -289,6 +290,8 @@ class OIDCAuth(ServerAuthScheme):
                 status_code=HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="OIDC not initialized",
             )
+
+        import jwt
 
         try:
             signing_key = self._jwk_client.get_signing_key_from_jwt(token)
@@ -473,6 +476,8 @@ class OAuth2ServerAuth(ServerAuthScheme):
                 )
 
         if self.jwks_url:
+            from jwt import PyJWKClient
+
             self._jwk_client = PyJWKClient(
                 str(self.jwks_url), lifespan=self.jwks_cache_ttl
             )
@@ -505,6 +510,8 @@ class OAuth2ServerAuth(ServerAuthScheme):
                 status_code=HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="OAuth2 JWKS not initialized",
             )
+
+        import jwt
 
         try:
             signing_key = self._jwk_client.get_signing_key_from_jwt(token)

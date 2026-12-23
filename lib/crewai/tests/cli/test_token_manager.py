@@ -43,7 +43,7 @@ class TestTokenManager(unittest.TestCase):
         with (
             patch.object(self.token_manager, "_read_secure_file", return_value=None) as mock_read,
             patch.object(self.token_manager, "_atomic_create_secure_file", return_value=True) as mock_atomic_create,
-            patch("crewai_core.token_manager.Fernet.generate_key", return_value=mock_key) as mock_generate,
+            patch("cryptography.fernet.Fernet.generate_key", return_value=mock_key) as mock_generate,
         ):
             result = self.token_manager._get_or_create_key()
 
@@ -60,7 +60,7 @@ class TestTokenManager(unittest.TestCase):
         with (
             patch.object(self.token_manager, "_read_secure_file", side_effect=[None, their_key]) as mock_read,
             patch.object(self.token_manager, "_atomic_create_secure_file", return_value=False) as mock_atomic_create,
-            patch("crewai_core.token_manager.Fernet.generate_key", return_value=our_key),
+            patch("cryptography.fernet.Fernet.generate_key", return_value=our_key),
         ):
             result = self.token_manager._get_or_create_key()
 

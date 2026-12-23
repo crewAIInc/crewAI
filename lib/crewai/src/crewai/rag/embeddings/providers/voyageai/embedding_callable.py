@@ -1,12 +1,18 @@
 """VoyageAI embedding function implementation."""
 
-from typing import cast
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, cast
 
 from typing_extensions import Unpack
 
 from crewai.rag.core.base_embeddings_callable import EmbeddingFunction
-from crewai.rag.core.types import Documents, Embeddings
+from crewai.rag.core.types import Documents
 from crewai.rag.embeddings.providers.voyageai.types import VoyageAIProviderConfig
+
+
+if TYPE_CHECKING:
+    from crewai.rag.core.types import Embeddings
 
 
 class VoyageAIEmbeddingFunction(EmbeddingFunction[Documents]):
@@ -60,4 +66,4 @@ class VoyageAIEmbeddingFunction(EmbeddingFunction[Documents]):
             output_dimension=self._config.get("output_dimension"),
         )
 
-        return cast(Embeddings, result.embeddings)
+        return cast("Embeddings", result.embeddings)

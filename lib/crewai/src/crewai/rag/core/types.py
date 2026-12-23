@@ -1,29 +1,53 @@
 """Core type definitions for RAG systems."""
 
 from collections.abc import Sequence
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
-import numpy as np
-from numpy import floating, integer, number
-from numpy.typing import NDArray
+
+if TYPE_CHECKING:
+    from crewai.rag.core._array_types import (
+        DType32 as DType32,
+        DType64 as DType64,
+        DTypeCommon as DTypeCommon,
+        Embeddable as Embeddable,
+        Embedding as Embedding,
+        Embeddings as Embeddings,
+        FloatingType as FloatingType,
+        Images as Images,
+        IntegerType as IntegerType,
+        NumberType as NumberType,
+        ScalarType as ScalarType,
+    )
 
 
 T = TypeVar("T")
 
 PyEmbedding = Sequence[float] | Sequence[int]
 PyEmbeddings = list[PyEmbedding]
-Embedding = NDArray[np.int32 | np.float32]
-Embeddings = list[Embedding]
 
 Documents = list[str]
-Images = list[np.ndarray[Any, np.dtype[np.generic]]]
-Embeddable = Documents | Images
 
-ScalarType = TypeVar("ScalarType", bound=np.generic)
-IntegerType = TypeVar("IntegerType", bound=integer)
-FloatingType = TypeVar("FloatingType", bound=floating)
-NumberType = TypeVar("NumberType", bound=number)
+_ARRAY_TYPES = frozenset(
+    {
+        "DType32",
+        "DType64",
+        "DTypeCommon",
+        "Embeddable",
+        "Embedding",
+        "Embeddings",
+        "FloatingType",
+        "Images",
+        "IntegerType",
+        "NumberType",
+        "ScalarType",
+    }
+)
 
-DType32 = TypeVar("DType32", np.int32, np.float32)
-DType64 = TypeVar("DType64", np.int64, np.float64)
-DTypeCommon = TypeVar("DTypeCommon", np.int32, np.int64, np.float32, np.float64)
+
+def __getattr__(name: str) -> Any:
+    """Load the numpy-based types on first use; ``import crewai`` needs none of them."""
+    if name not in _ARRAY_TYPES:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from crewai.rag.core import _array_types
+
+    return getattr(_array_types, name)

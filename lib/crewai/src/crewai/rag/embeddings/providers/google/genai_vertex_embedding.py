@@ -7,14 +7,20 @@ The deprecated vertexai.language_models module will be removed after June 24, 20
 Migration guide: https://docs.cloud.google.com/vertex-ai/generative-ai/docs/deprecations/genai-vertexai-sdk
 """
 
-from typing import Any, ClassVar, cast
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 import warnings
 
 from typing_extensions import Unpack
 
 from crewai.rag.core.base_embeddings_callable import EmbeddingFunction
-from crewai.rag.core.types import Documents, Embeddings
+from crewai.rag.core.types import Documents
 from crewai.rag.embeddings.providers.google.types import VertexAIProviderConfig
+
+
+if TYPE_CHECKING:
+    from crewai.rag.core.types import Embeddings
 
 
 class GoogleGenAIVertexEmbeddingFunction(EmbeddingFunction[Documents]):
@@ -209,7 +215,7 @@ class GoogleGenAIVertexEmbeddingFunction(EmbeddingFunction[Documents]):
                 np.array(embedding_result[0].values, dtype=np.float32)
             )
 
-        return cast(Embeddings, embeddings_list)
+        return cast("Embeddings", embeddings_list)
 
     def _call_genai(self, input: list[str]) -> Embeddings:
         """Generate embeddings using the new google-genai SDK."""
@@ -230,4 +236,4 @@ class GoogleGenAIVertexEmbeddingFunction(EmbeddingFunction[Documents]):
         if response.embeddings is None:
             raise ValueError("No embeddings returned from the API")
         embeddings = [emb.values for emb in response.embeddings]
-        return cast(Embeddings, embeddings)
+        return cast("Embeddings", embeddings)

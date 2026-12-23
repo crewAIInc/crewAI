@@ -1,19 +1,21 @@
 """Base embeddings callable utilities for RAG systems."""
 
-from typing import Protocol, TypeVar, runtime_checkable
+from __future__ import annotations
 
-import numpy as np
+from typing import TYPE_CHECKING, Protocol, TypeVar, runtime_checkable
 
-from crewai.rag.core.types import (
-    Embeddable,
-    Embedding,
-    Embeddings,
-    PyEmbedding,
-)
+
+if TYPE_CHECKING:
+    from crewai.rag.core.types import (
+        Embeddable,
+        Embedding,
+        Embeddings,
+        PyEmbedding,
+    )
 
 
 T = TypeVar("T")
-D = TypeVar("D", bound=Embeddable, contravariant=True)
+D = TypeVar("D", bound="Embeddable", contravariant=True)
 
 
 def normalize_embeddings(
@@ -31,6 +33,8 @@ def normalize_embeddings(
     Raises:
         ValueError: If embeddings are empty or in an unsupported format.
     """
+    import numpy as np
+
     if isinstance(target, np.ndarray):
         if target.ndim == 1:
             return [target.astype(np.float32)]
@@ -75,6 +79,8 @@ def validate_embeddings(embeddings: Embeddings) -> Embeddings:
     Raises:
         ValueError: If embeddings format or content is invalid.
     """
+    import numpy as np
+
     if not isinstance(embeddings, list):
         raise ValueError(
             f"Expected embeddings to be a list, got {type(embeddings).__name__}"

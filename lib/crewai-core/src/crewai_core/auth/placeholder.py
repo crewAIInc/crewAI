@@ -25,7 +25,6 @@ import sys
 from typing import Literal
 from urllib.parse import urlparse
 
-from cryptography.fernet import InvalidToken
 import httpx
 from rich.console import Console
 from rich.text import Text
@@ -85,6 +84,8 @@ def saved_placeholder(base_url: str) -> Placeholder | None:
     """The saved temporary account, when BASE_URL's AMP issued it and it has not expired."""
     if not secure_storage_is_own():
         return None
+    from cryptography.fernet import InvalidToken
+
     try:
         # TokenManager drops it once `expires_at` has passed.
         stored = _store().get_token()

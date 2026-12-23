@@ -1,13 +1,19 @@
 """IBM WatsonX embedding function implementation."""
 
-from typing import Any, cast
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, cast
 
 from crewai_core.printer import PRINTER
 from typing_extensions import Unpack
 
 from crewai.rag.core.base_embeddings_callable import EmbeddingFunction
-from crewai.rag.core.types import Documents, Embeddings
+from crewai.rag.core.types import Documents
 from crewai.rag.embeddings.providers.ibm.types import WatsonXProviderConfig
+
+
+if TYPE_CHECKING:
+    from crewai.rag.core.types import Embeddings
 
 
 class WatsonXEmbeddingFunction(EmbeddingFunction[Documents]):
@@ -158,7 +164,7 @@ class WatsonXEmbeddingFunction(EmbeddingFunction[Documents]):
 
         try:
             embeddings = embedding.embed_documents(input)
-            return cast(Embeddings, embeddings)
+            return cast("Embeddings", embeddings)
         except Exception as e:
             if self._verbose:
                 PRINTER.print(f"Error during WatsonX embedding: {e}", color="red")
