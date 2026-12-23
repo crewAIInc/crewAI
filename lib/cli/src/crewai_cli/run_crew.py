@@ -62,7 +62,7 @@ import sys
 
 # `python -c` puts the project folder first on sys.path, so a file or folder there
 # named like a library (yaml, json) would be imported in its place. It comes off
-# before anything else is imported; ProjectModules serves it from then on.
+# before anything else is imported; ProjectModules decides about it from then on.
 project_dir = os.path.realpath(os.getcwd())
 sys.path[:] = [entry for entry in sys.path if os.path.realpath(entry) != project_dir]
 
@@ -73,11 +73,11 @@ from pathlib import Path
 import sysconfig
 
 
-class ProjectModules:
-    # The project folder, still searched first, but only for the project: an import
-    # made while its own code runs, or of a module its configuration names. For any
-    # other, such as crewAI looking for an optional library that is not installed, the
-    # folder is not there: a file in it that nothing refers to must not run.
+class ProjectModules(PathFinder):
+    # Python's own search of sys.path, except that the project folder is only there
+    # for the project: for an import its own code makes, or of a module its
+    # configuration names. For any other, such as a library looking for another one,
+    # a file in that folder which nothing in the project refers to must not run.
 
     CREWAI = (
         "crewai",
@@ -103,27 +103,40 @@ class ProjectModules:
 
     @classmethod
     def find_spec(cls, name, path=None, target=None):
-        if path is not None or name in cls.CREWAI:
-            return None
+        if path is not None:
+            return PathFinder.find_spec(name, path, target)
+        search = [entry for entry in sys.path if os.path.realpath(entry) != project_dir]
         frame, by_name = sys._getframe(1), False
         while frame and frame.f_globals.get("__name__", "").startswith("importlib"):
             # importlib.import_module(), not an `import` statement.
             by_name = frame.f_globals["__name__"] == "importlib"
             frame = frame.f_back
         importer = frame and frame.f_globals.get("__name__")
-        named = by_name and importer in cls.NAMED_BY_CONFIGURATION
-        while frame and not named and not cls.is_project_code(frame.f_code.co_filename):
-            frame = frame.f_back
-        return PathFinder.find_spec(name, [project_dir]) if frame else None
+        if name in cls.CREWAI or not frame:
+            pass
+        elif cls.is_project_code(frame) or (
+            by_name and importer in cls.NAMED_BY_CONFIGURATION
+        ):
+            search.insert(0, project_dir)
+        elif by_name:
+            # A library the project handed a name to, as for pydantic's ImportString.
+            while frame and not cls.is_project_code(frame):
+                frame = frame.f_back
+            if frame:
+                search.append(project_dir)
+        return PathFinder.find_spec(name, search, target)
 
     @classmethod
-    def is_project_code(cls, filename):
+    def is_project_code(cls, frame):
+        filename = frame.f_code.co_filename
         return filename.startswith(project_dir + os.sep) and not filename.startswith(
             cls.LIBRARIES
         )
 
 
-sys.meta_path.insert(sys.meta_path.index(PathFinder), ProjectModules)
+sys.meta_path[sys.meta_path.index(PathFinder)] = ProjectModules
+# For worker processes the project starts: they get this path but not this class.
+sys.path.append(project_dir)
 
 source_dir = os.environ.get("CREWAI_RUNNER_SOURCE_DIR")
 if source_dir:

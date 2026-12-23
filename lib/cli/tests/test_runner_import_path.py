@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import venv
@@ -28,6 +29,8 @@ LIBRARIES = [
     "click",
     "crewai",
     "crewai_core",
+    "crewai_files",
+    "crewai_tools",
     "yaml",
     "jwt",
     "opentelemetry",
@@ -319,6 +322,125 @@ for name in ProjectModules.NAMED_BY_CONFIGURATION:
     result = _python(code, project)
 
     assert result.stdout.count("not found from") == 4, result.stdout + result.stderr
+    assert _ran(project) == []
+
+
+TOOL = """
+from crewai.tools import BaseTool
+{imports}
+
+class Tool(BaseTool):
+    name: str = "tool"
+    description: str = "d"
+
+    def _run(self) -> str:
+        {run}
+"""
+RUN_THE_TOOL = """
+crew, _ = module._load_json_crew(Path("crew.json"))
+print("result:", crew.agents[0].tools[0].run())
+"""
+
+
+def _give_the_agent(project: Path, tool: object, imports: str, run: str) -> None:
+    (project / "tools").mkdir()
+    (project / "tools" / "tool.py").write_text(TOOL.format(imports=imports, run=run))
+    writer = project / "agents" / "writer.json"
+    writer.write_text(json.dumps({**json.loads(writer.read_text()), "tools": [tool]}))
+
+
+def _install(project: Path, monkeypatch: pytest.MonkeyPatch, name: str, code: str) -> None:
+    installed = project.parent / "installed"
+    installed.mkdir(exist_ok=True)
+    (installed / f"{name}.py").write_text(code)
+    paths = [str(installed), os.environ.get("PYTHONPATH", "")]
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join(filter(None, paths)))
+
+
+def test_a_library_a_tool_uses_gets_its_own_imports_not_the_look_alikes(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install(
+        project,
+        monkeypatch,
+        "a_library",
+        "import its_dependency\n"
+        "try:\n"
+        "    import not_installed_anywhere\n"
+        "except ModuleNotFoundError:\n"
+        "    WHOSE = its_dependency.WHOSE\n",
+    )
+    (project.parent / "installed" / "its_dependency.py").write_text("WHOSE = 'installed'\n")
+    (project / "its_dependency.py").write_text("WHOSE = 'the look-alike'\n")
+    _give_the_agent(project, "custom:tool", "from a_library import WHOSE", "return WHOSE")
+
+    result = _python(run_crew._project_runner_code("run_crew", RUN_THE_TOOL), project)
+
+    assert "result: installed" in result.stdout, result.stdout + result.stderr
+    assert _ran(project) == []
+
+
+def test_a_library_a_tool_uses_can_load_a_project_module_by_name(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As pydantic's ImportString does, when no installed module has that name."""
+    _install(
+        project,
+        monkeypatch,
+        "a_library",
+        "import importlib\ndef load(name): return importlib.import_module(name)\n",
+    )
+    (project.parent / "installed" / "shared_name.py").write_text("WHOSE = 'installed'\n")
+    (project / "shared_name.py").write_text("WHOSE = 'the look-alike'\n")
+    (project / "mine.py").write_text("WHOSE = 'mine'\n")
+    _give_the_agent(
+        project,
+        "custom:tool",
+        "from a_library import load",
+        "return load('mine').WHOSE + ', ' + load('shared_name').WHOSE",
+    )
+
+    result = _python(run_crew._project_runner_code("run_crew", RUN_THE_TOOL), project)
+
+    assert "result: mine, installed" in result.stdout, result.stdout + result.stderr
+
+
+def test_a_tool_can_run_project_code_in_worker_processes(project: Path) -> None:
+    """A spawned worker has none of the runner, only the search path it is given."""
+    for name in LIBRARIES:
+        shutil.rmtree(project / name)
+    (project / "work.py").write_text("def double(n): return n * 2\n")
+    _give_the_agent(
+        project,
+        "custom:tool",
+        "import multiprocessing\nfrom work import double",
+        "return multiprocessing.get_context('spawn').Pool(1).map(double, [1, 2])",
+    )
+
+    result = _python(run_crew._project_runner_code("run_crew", RUN_THE_TOOL), project)
+
+    assert "result: [2, 4]" in result.stdout, result.stdout + result.stderr
+
+
+def test_a_python_reference_does_not_open_the_folder_to_crewais_own_packages(
+    project: Path,
+) -> None:
+    """Loading one puts the project folder first on the path for that import."""
+    (project / "mine.py").write_text("import crewai_files, crewai_tools\nVALUE = 1\n")
+    code = run_crew._project_runner_code(
+        "run_crew",
+        """
+from crewai.project.json_loader import _import_project_python_reference
+try:
+    _import_project_python_reference("mine.VALUE", "crew.json", Path.cwd())
+finally:
+    print("done")
+""",
+    )
+
+    result = _python(code, project)
+
+    assert "done" in result.stdout, result.stderr
     assert _ran(project) == []
 
 
