@@ -629,6 +629,9 @@ def agent_flow(
             self, answered: tuple[dict[str, Any], bool, str] | None = None
         ) -> LiteAgentOutput:
             agent = load_agent()
+            # On the agent itself: a turn runs a copy of it, and an index built
+            # on the copy would be built again on the next turn.
+            await agent._abuild_knowledge()
             # Outlines name the reader: an agent with its own tool of that name
             # gets every result whole.
             taken = any(
