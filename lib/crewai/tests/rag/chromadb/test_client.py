@@ -767,3 +767,92 @@ class TestChromaDBClient:
             client=mock_client, embedding_function=mock_embedding, default_batch_size=50
         )
         assert custom_client.default_batch_size == 50
+
+
+class TestLegacyCollectionNameFallback:
+    """Names that needed lossy sanitizing ("crew.research") used to resolve
+    to the plain sanitized name ("crew_research") before the hash suffix
+    was added. Existing collections under the legacy name must stay
+    reachable instead of being orphaned by the rename."""
+
+    @staticmethod
+    def _existing(names):
+        from chromadb.errors import NotFoundError
+
+        def get_collection(name=None, **kwargs):
+            if name in names:
+                return Mock(name=name)
+            raise NotFoundError(f"Collection [{name}] does not exist")
+
+        return get_collection
+
+    def test_get_or_create_falls_back_to_legacy_collection(
+        self, client, mock_chromadb_client
+    ):
+        mock_chromadb_client.get_collection.side_effect = self._existing(
+            {"crew_research"}
+        )
+
+        client.get_or_create_collection(collection_name="crew.research")
+
+        assert (
+            mock_chromadb_client.get_or_create_collection.call_args.kwargs["name"]
+            == "crew_research"
+        )
+
+    def test_get_or_create_uses_hashed_name_without_legacy(
+        self, client, mock_chromadb_client
+    ):
+        from crewai.rag.chromadb.utils import _sanitize_collection_name
+
+        mock_chromadb_client.get_collection.side_effect = self._existing(set())
+
+        client.get_or_create_collection(collection_name="crew.research")
+
+        assert mock_chromadb_client.get_or_create_collection.call_args.kwargs[
+            "name"
+        ] == _sanitize_collection_name("crew.research")
+
+    def test_get_or_create_prefers_existing_hashed_collection(
+        self, client, mock_chromadb_client
+    ):
+        from crewai.rag.chromadb.utils import _sanitize_collection_name
+
+        hashed = _sanitize_collection_name("crew.research")
+        mock_chromadb_client.get_collection.side_effect = self._existing(
+            {hashed, "crew_research"}
+        )
+
+        client.get_or_create_collection(collection_name="crew.research")
+
+        assert (
+            mock_chromadb_client.get_or_create_collection.call_args.kwargs["name"]
+            == hashed
+        )
+
+    @pytest.mark.asyncio
+    async def test_aget_or_create_falls_back_to_legacy_collection(
+        self, async_client, mock_async_chromadb_client
+    ):
+        existing = self._existing({"crew_research"})
+
+        async def get_collection(name=None, **kwargs):
+            return existing(name=name)
+
+        mock_async_chromadb_client.get_collection = AsyncMock(
+            side_effect=get_collection
+        )
+        mock_async_chromadb_client.get_or_create_collection = AsyncMock(
+            return_value=Mock()
+        )
+
+        await async_client.aget_or_create_collection(
+            collection_name="crew.research"
+        )
+
+        assert (
+            mock_async_chromadb_client.get_or_create_collection.call_args.kwargs[
+                "name"
+            ]
+            == "crew_research"
+        )
