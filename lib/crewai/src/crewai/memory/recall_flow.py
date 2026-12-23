@@ -263,8 +263,13 @@ class RecallFlow(Flow[RecallState]):
                     exc_info=True,
                 )
                 candidates = []
-        if not candidates:
-            candidates = [scope_prefix]
+        # list_scopes() returns immediate children only, and suggested scopes
+        # name child scopes too, so neither list contains the requested scope
+        # itself. Records stored exactly at scope_prefix (the common
+        # remember(scope=...) case) would never be searched once any child
+        # scope exists. Always search the requested scope as well; prefix
+        # search covers its children and synthesize dedupes by record id.
+        candidates = [scope_prefix, *[c for c in candidates if c != scope_prefix]]
         selected_scopes = candidates[:20]
         self.state.candidate_scopes = selected_scopes
         return selected_scopes
