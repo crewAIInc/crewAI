@@ -58,7 +58,7 @@ class TestMCPToolResolverRunningEventLoop:
             _mcp_schema_cache.pop(server_url, None)
 
     @pytest.mark.asyncio
-    async def test_resolve_native_disconnects_on_failure_when_loop_is_running(
+    async def test_list_tools_disconnects_on_failure_when_loop_is_running(
         self, resolver
     ):
         mock_client = AsyncMock()
@@ -67,38 +67,24 @@ class TestMCPToolResolverRunningEventLoop:
         async def _connect():
             mock_client.connected = True
 
-        mock_client.connect = AsyncMock(side_effect=_connect)
-        mock_client.list_tools = AsyncMock(
-            return_value=[{"name": "ping", "description": "Ping"}]
-        )
-
-        disconnect_calls = 0
-
         async def _disconnect():
-            nonlocal disconnect_calls
-            disconnect_calls += 1
-            if disconnect_calls == 1:
-                # Simulate connect/list_tools cleanup leaving client connected
-                raise RuntimeError("initial disconnect failed")
             mock_client.connected = False
 
-        def _failing_filter(_tool):
-            raise ValueError("bad filter")
-
+        mock_client.connect = AsyncMock(side_effect=_connect)
+        mock_client.list_tools = AsyncMock(side_effect=RuntimeError("list failed"))
         mock_client.disconnect = AsyncMock(side_effect=_disconnect)
-        config = MCPServerHTTP(
-            url="https://mcp.example.com/api",
-            tool_filter=_failing_filter,
-        )
+        config = MCPServerHTTP(url="https://mcp.example.com/api")
 
-        with (
-            patch("crewai.mcp.tool_resolver.MCPClient", return_value=mock_client),
-            pytest.raises(
-                (ConnectionError, MCPConnectionError),
-                match="Failed to get native MCP tools",
-            ),
-        ):
-            resolver._resolve_native(config)
+        with patch("crewai.mcp.tool_resolver.MCPClient", return_value=mock_client):
+            listings = resolver._list_tools([config])
 
-        assert disconnect_calls == 2
+        assert len(listings) == 1
+        assert isinstance(listings[0], RuntimeError)
+        mock_client.disconnect.assert_awaited_once()
         assert mock_client.connected is False
+
+        with pytest.raises(
+            (ConnectionError, MCPConnectionError),
+            match="Failed to get native MCP tools",
+        ):
+            resolver._resolve_native(config, listings[0])

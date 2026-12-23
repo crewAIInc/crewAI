@@ -23,6 +23,7 @@ from pydantic import (
 
 from crewai.constants import DEFAULT_LLM_MODEL
 from crewai.flow import Flow, human_feedback, listen, persist, start
+from crewai.flow.human_feedback import human_feedback as compat_human_feedback
 from crewai.flow.human_feedback import (
     HumanFeedbackCollapseError,
     HumanFeedbackConfig,
@@ -151,6 +152,19 @@ class TestHumanFeedbackConfig:
         assert config.llm == "gpt-4"
         assert config.default_outcome == "a"
         assert config.metadata == {"key": "value"}
+
+
+def test_compat_import_path_records_answer_in_chat():
+    class ChatReviewFlow(Flow):
+        @start()
+        @compat_human_feedback(
+            message="Approve?", emit=["approved"], answer_in_chat=True
+        )
+        def review(self):
+            return "draft"
+
+    feedback = ChatReviewFlow.flow_definition().methods["review"].human_feedback
+    assert feedback.answer_in_chat is True
 
 
 class TestResolveLlmInstance:
@@ -1309,3 +1323,123 @@ class TestHumanFeedbackFinalOutputPreservation:
         # Final output should be None (the method's real return), not "approved"
         assert result is None, f"Expected None, got {result!r}"
         assert flow.last_human_feedback.outcome == "approved"
+
+
+def _exact_option_flow() -> tuple[Flow, list[str]]:
+    routed: list[str] = []
+
+    class ExactOptionFlow(Flow):
+        @start()
+        @human_feedback(message="Approve?", emit=["approved", "rejected"])
+        def review(self):
+            return "draft"
+
+        @listen("approved")
+        def on_approved(self):
+            routed.append("approved")
+
+        @listen("rejected")
+        def on_rejected(self):
+            routed.append("rejected")
+
+    return ExactOptionFlow(), routed
+
+
+@pytest.mark.usefixtures("no_llm_configured")
+class TestExactOptionInline:
+    """An answer collected during the run that exactly names an emit option."""
+
+    def test_exact_option_routes_with_no_llm_configured(self):
+        flow, routed = _exact_option_flow()
+
+        with patch.object(flow, "_request_human_feedback", return_value=" rejected "):
+            flow.kickoff()
+
+        assert routed == ["rejected"]
+        assert flow.last_human_feedback.outcome == "rejected"
+        assert flow.last_human_feedback.feedback == " rejected "
+
+    def test_exact_option_from_a_provider_routes_with_no_llm_configured(self):
+        class ButtonProvider:
+            def request_feedback(self, context, flow):
+                return "approved\n"
+
+        routed: list[str] = []
+
+        class ProviderFlow(Flow):
+            @start()
+            @human_feedback(
+                message="Approve?",
+                emit=["approved", "rejected"],
+                provider=ButtonProvider(),
+            )
+            def review(self):
+                return "draft"
+
+            @listen("approved")
+            def on_approved(self):
+                routed.append("approved")
+
+        ProviderFlow().kickoff()
+
+        assert routed == ["approved"]
+
+    @pytest.mark.parametrize("feedback", ["Approved", "approved, ship it"])
+    def test_anything_else_is_classified_by_the_model(self, feedback: str):
+        flow, routed = _exact_option_flow()
+
+        with (
+            patch.object(flow, "_request_human_feedback", return_value=feedback),
+            patch.object(flow, "_collapse_to_outcome", return_value="rejected"),
+        ):
+            flow.kickoff()
+
+        assert routed == ["rejected"]
+
+    def test_exact_option_does_not_build_the_steps_llm(self):
+        routed: list[str] = []
+
+        class UnbuildableLlmFlow(Flow):
+            @start()
+            @human_feedback(
+                message="Approve?",
+                emit=["approved", "rejected"],
+                llm="anthropic/claude-sonnet-4-5",
+            )
+            def review(self):
+                return "draft"
+
+            @listen("approved")
+            def on_approved(self):
+                routed.append("approved")
+
+        flow = UnbuildableLlmFlow()
+        with (
+            patch.object(flow, "_request_human_feedback", return_value="approved"),
+            patch(
+                "crewai.flow.runtime._resolve_llm_instance",
+                side_effect=ImportError("Anthropic native provider not available"),
+            ),
+        ):
+            flow.kickoff()
+
+        assert routed == ["approved"]
+
+    def test_free_text_with_no_llm_configured_still_fails_to_classify(self):
+        flow, routed = _exact_option_flow()
+
+        with patch.object(flow, "_request_human_feedback", return_value="Approved"):
+            with pytest.raises(
+                HumanFeedbackCollapseError, match="Could not classify human feedback"
+            ):
+                flow.kickoff()
+
+        assert routed == []
+
+    def test_empty_answer_still_takes_the_first_option(self):
+        flow, routed = _exact_option_flow()
+
+        with patch.object(flow, "_request_human_feedback", return_value="   "):
+            flow.kickoff()
+
+        assert routed == ["approved"]

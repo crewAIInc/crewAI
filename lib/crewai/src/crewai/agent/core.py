@@ -23,6 +23,7 @@ from typing import (
 )
 import warnings
 
+from crewai_core.constants import PICKLE_UNSUPPORTED_MESSAGE
 from crewai_core.platform_apps import (
     PlatformAppsUnavailableError,
     UnresolvedPlatformAppsWarning,
@@ -104,6 +105,12 @@ from crewai.skills.loader import load_skills
 from crewai.skills.models import INSTRUCTIONS, Skill as SkillModel
 from crewai.state.checkpoint_config import CheckpointConfig, apply_checkpoint
 from crewai.telemetry import Telemetry
+from crewai.tools.agent_state import (
+    DEFAULT_STATE_TOKEN_BUDGET,
+    _answered_call_messages,
+    _approval_run_of,
+    _with_approval_stand_ins,
+)
 from crewai.tools.agent_tools.agent_tools import AgentTools
 from crewai.tools.tool_failure import (
     ToolExecutionFailedError,
@@ -131,6 +138,12 @@ from crewai.utilities.env import get_env_context
 from crewai.utilities.guardrail import process_guardrail, serialize_guardrail_for_json
 from crewai.utilities.guardrail_types import GuardrailCallable, GuardrailType
 from crewai.utilities.i18n import I18N_DEFAULT
+from crewai.utilities.input_files import (
+    READ_FILE,
+    describe_input_files,
+    split_files_for_llm,
+    with_read_file_tool,
+)
 from crewai.utilities.llm_utils import create_llm, overlay_llm_for
 from crewai.utilities.message_utils import message_content_text
 from crewai.utilities.prompts import Prompts, StandardPromptResult, SystemPromptResult
@@ -153,6 +166,7 @@ if TYPE_CHECKING:
     from crewai.agents.agent_builder.base_agent import PlatformAppOrAction
     from crewai.flow.flow import Flow
     from crewai.mcp.tool_resolver import MCPToolResolver
+    from crewai.state.runtime import RuntimeState
     from crewai.task import Task
     from crewai.tools.base_tool import BaseTool
     from crewai.tools.structured_tool import CrewStructuredTool
@@ -199,6 +213,15 @@ def _serialize_executor_class(value: Any) -> str:
     return value.__name__ if isinstance(value, type) else str(value)
 
 
+def _validate_state_model(value: Any) -> Any:
+    # JSON/YAML agents and checkpoints give the state as a JSON Schema.
+    if isinstance(value, dict):
+        from crewai.utilities.pydantic_schema_utils import create_model_from_schema
+
+        return create_model_from_schema(value)
+    return value
+
+
 def _request_index(carried: list[LLMMessage]) -> int:
     """Index of the message that is this turn's request.
 
@@ -214,6 +237,37 @@ def _request_index(carried: list[LLMMessage]) -> int:
         if carried[index].get("role") == "user":
             return index
     return len(carried) - 1
+
+
+def _withheld_tool_call_ids(
+    messages: list[LLMMessage], tool_names: set[str], artifact_paths: set[str]
+) -> frozenset[str]:
+    """Ids of the tool calls whose results a conversation must not keep.
+
+    These are calls to a ``keep_across_turns=False`` tool, and reads of a
+    deferred artifact that holds one of those tools' results: the reader runs
+    under its own name, so only the artifact path it was asked for ties it to
+    the withheld tool.
+    """
+    withheld: set[str] = set()
+    for message in messages:
+        for call in message.get("tool_calls") or []:
+            function = call.get("function") or {}
+            arguments = function.get("arguments")
+            try:
+                parsed = (
+                    json.loads(arguments) if isinstance(arguments, str) else arguments
+                )
+            except ValueError:
+                parsed = None
+            reads_withheld = (
+                isinstance(parsed, dict) and parsed.get("file_path") in artifact_paths
+            )
+            if call.get("id") and (
+                function.get("name") in tool_names or reads_withheld
+            ):
+                withheld.add(call["id"])
+    return frozenset(withheld)
 
 
 def _carries_payload(message: LLMMessage) -> bool:
@@ -272,9 +326,59 @@ class Agent(BaseAgent):
     _mcp_resolver: MCPToolResolver | None = PrivateAttr(default=None)
     _last_messages: list[LLMMessage] = PrivateAttr(default_factory=list)
     _conversation_flow: Any = PrivateAttr(default=None)
+    _restored_conversation_state: dict[str, Any] | None = PrivateAttr(default=None)
+    _restored_conversation_lineage: RuntimeState | None = PrivateAttr(default=None)
     conversational: bool = Field(
         default=False,
-        description="Experimental: enable standalone conversations through a Flow session.",
+        description="Enable standalone conversations through a Flow session.",
+    )
+    state: Annotated[
+        type[BaseModel] | None,
+        BeforeValidator(_validate_state_model),
+        PlainSerializer(
+            # By field name: the agent's state lists name fields, not aliases.
+            lambda model: model.model_json_schema(by_alias=False) if model else None,
+            return_type=dict | None,
+            when_used="json",
+        ),
+    ] = Field(
+        default=None,
+        description=(
+            "The model of a conversational agent's state, saved "
+            "between turns, shown to the agent and changed with its state tools."
+        ),
+    )
+    agent_hidden_state: list[str] = Field(
+        default_factory=list,
+        description="State fields the agent can't see or change.",
+    )
+    agent_readonly_state: list[str] = Field(
+        default_factory=list,
+        description="State fields the agent sees but can't change.",
+    )
+    external_editable_state: list[str] = Field(
+        default_factory=list,
+        description="State fields a caller of a chat turn may set.",
+    )
+    state_token_budget: int = Field(
+        default=DEFAULT_STATE_TOKEN_BUDGET,
+        gt=0,
+        description=(
+            "How large the state the agent is shown may grow, in tokens of "
+            "the agent's model (counted by the model when a quick estimate "
+            "puts the state over half the budget). Over it, the state tools and "
+            "the state listing tell the agent to remove what is finished or "
+            "summarize it, and a planning run gives its planner, steps and step "
+            "reviewer the start and the end of it."
+        ),
+    )
+    tools_requiring_approval: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Tools that run only after a person approves the call, named with or "
+            "without their MCP server prefix. In a conversation turn the agent "
+            "pauses for the approval."
+        ),
     )
     max_execution_time: int | None = Field(
         default=None,
@@ -496,6 +600,37 @@ class Agent(BaseAgent):
                 max_attempts=1,
             )
 
+        return self
+
+    @model_validator(mode="after")
+    def _validate_state_fields(self) -> Self:
+        from crewai.flow.conversational import ConversationState
+
+        lists = {
+            "agent_hidden_state": self.agent_hidden_state,
+            "agent_readonly_state": self.agent_readonly_state,
+            "external_editable_state": self.external_editable_state,
+        }
+        if self.state is None:
+            named = [name for name, fields in lists.items() if fields]
+            if named:
+                raise ValueError(f"{', '.join(named)} needs a state model: set state=")
+            return self
+        reserved = sorted(
+            set(self.state.model_fields).intersection(ConversationState.model_fields)
+        )
+        if reserved:
+            raise ValueError(
+                f"state cannot declare the conversation's own fields: {', '.join(reserved)}"
+            )
+        for name, fields in lists.items():
+            unknown = [
+                field for field in fields if field not in self.state.model_fields
+            ]
+            if unknown:
+                raise ValueError(
+                    f"{name} lists fields the state does not declare: {', '.join(unknown)}"
+                )
         return self
 
     @property
@@ -1367,7 +1502,9 @@ class Agent(BaseAgent):
         """Create the AgentExecutor for the agent."""
         configured_tools = tools if tools is not None else self.tools or []
         raw_tools = self._with_artifact_tool(list(configured_tools), task=task)
-        raw_tools = self._add_skill_loader_tool(raw_tools, task=task)
+        raw_tools = _with_approval_stand_ins(
+            self, self._add_skill_loader_tool(raw_tools, task=task)
+        )
         parsed_tools = parse_tools(raw_tools)
 
         prompt, stop_words, rpm_limit_fn = self._build_execution_prompt(raw_tools)
@@ -1581,11 +1718,36 @@ class Agent(BaseAgent):
             else os.getenv(CREWAI_TRAINED_AGENTS_FILE_ENV, TRAINED_AGENTS_DATA_FILE)
         )
 
+        legacy_file = os.path.splitext(trained_file)[0] + ".pkl"
+        if (
+            not os.path.exists(trained_file)
+            and trained_file == TRAINED_AGENTS_DATA_FILE
+            and os.path.exists(legacy_file)
+        ):
+            warnings.warn(
+                f"Ignoring {legacy_file}: "
+                + PICKLE_UNSUPPORTED_MESSAGE.format(file_name=legacy_file),
+                UserWarning,
+                stacklevel=2,
+            )
+
         if data := CrewTrainingHandler(trained_file).load():
             if trained_data_output := data.get(self.role):
+                suggestions = (
+                    trained_data_output.get("suggestions")
+                    if isinstance(trained_data_output, dict)
+                    else None
+                )
+                if not isinstance(suggestions, list) or not all(
+                    isinstance(item, str) for item in suggestions
+                ):
+                    raise ValueError(
+                        f"Trained data for agent '{self.role}' in {trained_file} "
+                        "must contain a list of string suggestions."
+                    )
                 task_prompt += (
                     "\n\nYou MUST follow these instructions: \n - "
-                    + "\n - ".join(trained_data_output["suggestions"])
+                    + "\n - ".join(suggestions)
                 )
         return task_prompt
 
@@ -1737,6 +1899,43 @@ class Agent(BaseAgent):
             spreadsheets = read_spreadsheet_inputs(kickoff_input_text(messages))
         self.reset_tool_failures()
 
+        all_files: dict[str, Any] = {}
+        history: list[LLMMessage] = []
+        trailing: list[LLMMessage] = []
+        if isinstance(messages, str):
+            formatted_messages = messages
+            recall_text = messages
+        else:
+            # A message with no text still carries meaning when it holds tool
+            # calls or is a tool result; dropping those leaves a `tool` message
+            # with no preceding `assistant` tool_calls, which providers reject.
+            carried = [msg for msg in messages if _carries_payload(msg)]
+            # The executor's prompt needs one request string, so exactly one
+            # message is promoted to it and the rest keep their roles as
+            # history. Joining them all into one string told the model the
+            # assistant's own replies were the user's.
+            request_index = _request_index(carried)
+            request = carried[request_index] if carried else None
+            formatted_messages = message_content_text(request) if request else ""
+            # Split, rather than one history list: the promoted request keeps
+            # its position in the conversation. Sending everything before it
+            # would hoist a trailing tool pair above the question it answers,
+            # which is the wrong chronology even where a provider tolerates it.
+            if request is not None:
+                history = carried[:request_index]
+                trailing = carried[request_index + 1 :]
+            recall_text = "\n".join(
+                message_content_text(msg) for msg in carried if msg.get("content")
+            )
+            # Only the request's attachments go on the current turn; a history
+            # message keeps its own, so unioning them all would send prior
+            # attachments twice.
+            if request is not None and request.get("files"):
+                all_files.update(request["files"])
+
+        if input_files:
+            all_files.update(input_files)
+
         if self.tools_handler:
             self.tools_handler.last_used_tool = None
 
@@ -1746,14 +1945,12 @@ class Agent(BaseAgent):
                 if self.tools is None:
                     self.tools = []
                 self.tools.extend(platform_tools)
-        if self.mcps:
-            mcps = self.get_mcp_tools(self.mcps)
-            if mcps:
-                if self.tools is None:
-                    self.tools = []
-                self.tools.extend(mcps)
+        # Listed per kickoff and kept off self.tools: a signed list belongs to its caller.
+        mcp_tools = self.get_mcp_tools(self.mcps) if self.mcps else []
 
-        raw_tools = with_spreadsheet_tools(list(self.tools or []), spreadsheets)
+        raw_tools = with_spreadsheet_tools(
+            [*(self.tools or []), *mcp_tools], spreadsheets
+        )
 
         agent_memory = getattr(self, "memory", None)
         if agent_memory is not None:
@@ -1767,7 +1964,17 @@ class Agent(BaseAgent):
             )
 
         raw_tools = self._with_artifact_tool(raw_tools)
-        raw_tools = self._add_skill_loader_tool(raw_tools)
+        # The model is sent only the file types its provider takes; the rest
+        # would be dropped, so the agent reads those with read_file, as in a crew.
+        native_files, files_needing_tool = split_files_for_llm(self.llm, all_files)
+        read_file_name = READ_FILE
+        if files_needing_tool:
+            raw_tools, read_file_name = with_read_file_tool(
+                raw_tools, files_needing_tool
+            )
+        raw_tools = _with_approval_stand_ins(
+            self, self._add_skill_loader_tool(raw_tools)
+        )
         parsed_tools = parse_tools(raw_tools)
 
         agent_info = {
@@ -1825,42 +2032,15 @@ class Agent(BaseAgent):
                 response_model=response_format,
             )
 
-        all_files: dict[str, Any] = {}
-        history: list[LLMMessage] = []
-        trailing: list[LLMMessage] = []
-        if isinstance(messages, str):
-            formatted_messages = messages
-            recall_text = messages
-        else:
-            # A message with no text still carries meaning when it holds tool
-            # calls or is a tool result; dropping those leaves a `tool` message
-            # with no preceding `assistant` tool_calls, which providers reject.
-            carried = [msg for msg in messages if _carries_payload(msg)]
-            # The executor's prompt needs one request string, so exactly one
-            # message is promoted to it and the rest keep their roles as
-            # history. Joining them all into one string told the model the
-            # assistant's own replies were the user's.
-            request_index = _request_index(carried)
-            request = carried[request_index] if carried else None
-            formatted_messages = message_content_text(request) if request else ""
-            # Split, rather than one history list: the promoted request keeps
-            # its position in the conversation. Sending everything before it
-            # would hoist a trailing tool pair above the question it answers,
-            # which is the wrong chronology even where a provider tolerates it.
-            if request is not None:
-                history = carried[:request_index]
-                trailing = carried[request_index + 1 :]
-            recall_text = "\n".join(
-                message_content_text(msg) for msg in carried if msg.get("content")
-            )
-            # Only the request's attachments go on the current turn; a history
-            # message keeps its own, so unioning them all would send prior
-            # attachments twice.
-            if request is not None and request.get("files"):
-                all_files.update(request["files"])
+        if self._resume_executor_state is not None:
+            executor.resume_from_state(self._resume_executor_state)
+            self._resume_executor_state = None
+        self._kickoff_executor = executor
 
-        if input_files:
-            all_files.update(input_files)
+        if files_listing := describe_input_files(
+            native_files, files_needing_tool, read_file_name
+        ):
+            formatted_messages += "\n\n" + files_listing
 
         if spreadsheets.overview:
             formatted_messages += "\n\n" + spreadsheets.overview
@@ -1915,8 +2095,15 @@ class Agent(BaseAgent):
             "tool_names": get_tool_names(parsed_tools),
             "tools": render_text_description_and_args(parsed_tools),
         }
-        if all_files:
-            inputs["files"] = all_files
+        # Only what the model takes is attached: read_file reads the rest, and a
+        # model that takes no files at all refuses any message carrying one.
+        attached = {
+            name: file
+            for name, file in all_files.items()
+            if name not in files_needing_tool
+        }
+        if attached:
+            inputs["files"] = attached
         if history:
             inputs["history"] = history
         if trailing:
@@ -1927,14 +2114,48 @@ class Agent(BaseAgent):
     def __copy__(self) -> Self:
         copied = super().__copy__()
         copied._conversation_flow = None
+        # A copy starts idle; it does not share a kickoff that is running.
+        copied._kickoff_executor = None
         return copied
 
     def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Self:
         # Sessions contain locks and a loader bound to their original Agent.
         return BaseModel.__deepcopy__(self.__copy__(), memo)
 
+    def _restore_runtime(self, state: RuntimeState) -> None:
+        """Re-create runtime objects, and a conversation, after a restore.
+
+        A conversational Agent's history lives in its conversation Flow, which
+        the checkpoint stores next to the Agent under the Agent's role. It is
+        applied when ``as_flow()`` builds the Flow, so the next turn continues
+        that conversation. Its turns, not a half-finished kickoff, are what
+        the conversation resumes from.
+
+        Args:
+            state: The restored RuntimeState.
+        """
+        from crewai.flow.flow import Flow
+
+        super()._restore_runtime(state)
+        if not self.conversational:
+            return
+        self._resume_executor_state = None
+        # The restored state itself, not a copy of its lineage, so the
+        # branch ``fork`` gives it after the restore applies to the next turn.
+        self._restored_conversation_lineage = state
+        self._restored_conversation_state = next(
+            (
+                entity.checkpoint_state
+                for entity in state.root
+                if isinstance(entity, Flow)
+                and entity.name == self.role
+                and entity.checkpoint_state is not None
+            ),
+            None,
+        )
+
     def as_flow(self) -> Flow[Any]:
-        """Return this Agent's experimental conversational Flow session.
+        """Return this Agent's conversational Flow session.
 
         Requires ``conversational=True``. Reuse the returned Flow for multiple
         turns, or configure its persistence to restore sessions across processes.
@@ -1946,11 +2167,40 @@ class Agent(BaseAgent):
             if self._conversation_flow is None:
                 from crewai.agent.conversation import agent_flow
 
-                self._conversation_flow = agent_flow(lambda: self, name=self.role)()
+                flow_cls = agent_flow(
+                    lambda: self,
+                    name=self.role,
+                    state=self.state,
+                    external_editable_state=self.external_editable_state,
+                    approvals=bool(self.tools_requiring_approval),
+                )
+
+                def _build() -> Flow[Any]:
+                    # The Flow registers itself in the current runtime state
+                    # when created. Each turn runs in its own state, so keep
+                    # it out of the caller's, where a later unrelated kickoff
+                    # would checkpoint it.
+                    crewai_event_bus.reset_runtime_state()
+                    return flow_cls(checkpoint=self.checkpoint)
+
+                self._conversation_flow = contextvars.copy_context().run(_build)
+                if self._restored_conversation_state is not None:
+                    self._conversation_flow._restore_state(
+                        self._restored_conversation_state
+                    )
+                    self._restored_conversation_state = None
+                if self._restored_conversation_lineage is not None:
+                    # The next turn's checkpoints chain onto the restored one.
+                    object.__setattr__(
+                        self._conversation_flow,
+                        "_last_turn_lineage",
+                        self._restored_conversation_lineage,
+                    )
+                    self._restored_conversation_lineage = None
         return cast("Flow[Any]", self._conversation_flow)
 
     def handle_turn(self, message: str, **kwargs: Any) -> Any:
-        """Run a turn with the history of this experimental Agent conversation.
+        """Run a turn with the history of this Agent conversation.
 
         ``kwargs`` are forwarded to ``Flow.handle_turn``, including session and
         persistence restore options. One Agent owns one session; use a new Agent
@@ -1964,7 +2214,7 @@ class Agent(BaseAgent):
         return context.run(flow.handle_turn, message, **kwargs)
 
     def chat(self, *, tui: bool = False, **kwargs: Any) -> None:
-        """Start an experimental conversation using the same options as Flow.chat.
+        """Start a conversation using the same options as Flow.chat.
 
         Requires ``conversational=True``. Use ``tui=True`` for the terminal UI,
         or omit it for a plain REPL. Other options are forwarded to Flow.chat.
@@ -2049,9 +2299,8 @@ class Agent(BaseAgent):
             )
 
             try:
-                if self.checkpoint_kickoff_event_id is not None:
-                    self._kickoff_event_id = self.checkpoint_kickoff_event_id
-                    self.checkpoint_kickoff_event_id = None
+                if self._resume_kickoff:
+                    self._resume_kickoff = False
                 else:
                     started_event = LiteAgentExecutionStartedEvent(
                         agent_info=agent_info,
@@ -2079,6 +2328,7 @@ class Agent(BaseAgent):
             except Exception as e:
                 self._emit_kickoff_error(agent_info, e)
         finally:
+            self._kickoff_executor = None
             exit_spreadsheet_scope(scope)
             end_execution(execution_token)
 
@@ -2144,7 +2394,9 @@ class Agent(BaseAgent):
         response_format: type[Any] | None,
         usage_baseline: UsageMetrics | None,
     ) -> LiteAgentOutput:
-        if self.guardrail is None:
+        run = _approval_run_of(self)
+        # A run stopped for an approval has no answer to check yet.
+        if self.guardrail is None or (run is not None and run.requested):
             return output
         return self._process_kickoff_guardrail(
             output=output,
@@ -2321,7 +2573,7 @@ class Agent(BaseAgent):
 
         todo_results = LiteAgentOutput.from_todo_items(executor.state.todos.items)
 
-        return LiteAgentOutput(
+        agent_output = LiteAgentOutput(
             raw=raw_str,
             pydantic=formatted_result,
             agent_role=self.role,
@@ -2333,6 +2585,22 @@ class Agent(BaseAgent):
             last_replan_reason=executor.state.last_replan_reason,
             tool_failures=list(kickoff_failures or []),
         )
+        # Match the names tool calls carry: native tool calling registers a
+        # second tool whose name collides as `<name>_2`.
+        registered = getattr(executor, "_tool_name_mapping", None) or {
+            sanitize_tool_name(tool.name): tool for tool in executor.original_tools
+        }
+        agent_output._withheld_call_ids = _withheld_tool_call_ids(
+            agent_output.messages,
+            {
+                name
+                for name, tool in registered.items()
+                if not getattr(tool, "keep_across_turns", True)
+            },
+            getattr(executor, "_withheld_artifact_aliases", set()),
+        )
+        agent_output._context_compacted = getattr(executor, "_context_compacted", False)
+        return agent_output
 
     def _execute_and_build_output(
         self,
@@ -2505,9 +2773,8 @@ class Agent(BaseAgent):
             )
 
             try:
-                if self.checkpoint_kickoff_event_id is not None:
-                    self._kickoff_event_id = self.checkpoint_kickoff_event_id
-                    self.checkpoint_kickoff_event_id = None
+                if self._resume_kickoff:
+                    self._resume_kickoff = False
                 else:
                     started_event = LiteAgentExecutionStartedEvent(
                         agent_info=agent_info,
@@ -2516,6 +2783,20 @@ class Agent(BaseAgent):
                     )
                     crewai_event_bus.emit(self, event=started_event)
                     self._kickoff_event_id = started_event.event_id
+
+                run = _approval_run_of(self)
+                if run is not None and (answered := run.answered) is not None:
+                    # Used up, so the same agent started again in this run
+                    # doesn't run the call twice.
+                    run.answered = None
+                    # Off the loop, like the loop's own tool calls: a tool may
+                    # run a coroutine with asyncio.run, as MCP tools do.
+                    run.told.extend(
+                        await asyncio.to_thread(
+                            _answered_call_messages, executor, *answered
+                        )
+                    )
+                    inputs["trailing"] = [*inputs.get("trailing", []), *run.told]
 
                 usage_baseline = self._current_usage_summary()
                 output = await self._execute_and_build_output_async(
@@ -2535,6 +2816,7 @@ class Agent(BaseAgent):
             except Exception as e:
                 self._emit_kickoff_error(agent_info, e)
         finally:
+            self._kickoff_executor = None
             exit_spreadsheet_scope(scope)
             end_execution(execution_token)
 
