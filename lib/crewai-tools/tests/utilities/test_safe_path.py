@@ -115,6 +115,14 @@ class TestValidateDirectoryPath:
         with pytest.raises(ValueError, match="not a directory"):
             validate_directory_path("file.txt", str(tmp_path))
 
+    def test_not_a_directory_error_redacts_absolute_prefix(self, tmp_path):
+        (tmp_path / "file.txt").touch()
+        with pytest.raises(ValueError) as exc_info:
+            validate_directory_path("file.txt", str(tmp_path))
+
+        assert str(tmp_path) not in str(exc_info.value)
+        assert "file.txt" in str(exc_info.value)
+
     def test_rejects_traversal(self, tmp_path):
         with pytest.raises(ValueError, match="outside the allowed directory"):
             validate_directory_path("../../", str(tmp_path))
