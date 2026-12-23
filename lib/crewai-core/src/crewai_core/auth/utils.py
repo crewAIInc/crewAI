@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
+import jwt
+from jwt import PyJWKClient
+
 from crewai_core.auth.constants import ALGORITHMS
 
 
@@ -25,10 +28,8 @@ def validate_jwt_token(
     Raises:
         Exception: If the token is invalid for any reason.
     """
-    import jwt
-
     try:
-        jwk_client = jwt.PyJWKClient(jwks_url, timeout=timeout)
+        jwk_client = PyJWKClient(jwks_url, timeout=timeout)
         signing_key = jwk_client.get_signing_key_from_jwt(jwt_token)
 
         _unverified_decoded_token = jwt.decode(

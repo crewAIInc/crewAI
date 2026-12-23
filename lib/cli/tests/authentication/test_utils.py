@@ -6,11 +6,11 @@ import jwt
 from crewai_cli.authentication.utils import validate_jwt_token
 
 
-@patch("jwt.PyJWKClient", return_value=MagicMock())
-@patch("jwt.decode")
+@patch("crewai_core.auth.utils.PyJWKClient", return_value=MagicMock())
+@patch("crewai_core.auth.utils.jwt")
 class TestUtils(unittest.TestCase):
-    def test_validate_jwt_token(self, mock_decode, mock_pyjwkclient):
-        mock_decode.return_value = {"exp": 1719859200}
+    def test_validate_jwt_token(self, mock_jwt, mock_pyjwkclient):
+        mock_jwt.decode.return_value = {"exp": 1719859200}
 
         mock_pyjwkclient.return_value.get_signing_key_from_jwt.return_value = MagicMock(
             key="mock_signing_key"
@@ -25,7 +25,7 @@ class TestUtils(unittest.TestCase):
             audience="app_id_xxxx",
         )
 
-        mock_decode.assert_called_with(
+        mock_jwt.decode.assert_called_with(
             jwt_token,
             "mock_signing_key",
             algorithms=["RS256"],
@@ -43,8 +43,8 @@ class TestUtils(unittest.TestCase):
         mock_pyjwkclient.assert_called_once_with("https://mock_jwks_url", timeout=30)
         self.assertEqual(decoded_token, {"exp": 1719859200})
 
-    def test_validate_jwt_token_expired(self, mock_decode, mock_pyjwkclient):
-        mock_decode.side_effect = jwt.ExpiredSignatureError
+    def test_validate_jwt_token_expired(self, mock_jwt, mock_pyjwkclient):
+        mock_jwt.decode.side_effect = jwt.ExpiredSignatureError
         with self.assertRaises(Exception):  # noqa: B017
             validate_jwt_token(
                 jwt_token="aaaaa.bbbbbb.cccccc",  # noqa: S106
@@ -53,8 +53,8 @@ class TestUtils(unittest.TestCase):
                 audience="app_id_xxxx",
             )
 
-    def test_validate_jwt_token_invalid_audience(self, mock_decode, mock_pyjwkclient):
-        mock_decode.side_effect = jwt.InvalidAudienceError
+    def test_validate_jwt_token_invalid_audience(self, mock_jwt, mock_pyjwkclient):
+        mock_jwt.decode.side_effect = jwt.InvalidAudienceError
         with self.assertRaises(Exception):  # noqa: B017
             validate_jwt_token(
                 jwt_token="aaaaa.bbbbbb.cccccc",  # noqa: S106
@@ -63,8 +63,8 @@ class TestUtils(unittest.TestCase):
                 audience="app_id_xxxx",
             )
 
-    def test_validate_jwt_token_invalid_issuer(self, mock_decode, mock_pyjwkclient):
-        mock_decode.side_effect = jwt.InvalidIssuerError
+    def test_validate_jwt_token_invalid_issuer(self, mock_jwt, mock_pyjwkclient):
+        mock_jwt.decode.side_effect = jwt.InvalidIssuerError
         with self.assertRaises(Exception):  # noqa: B017
             validate_jwt_token(
                 jwt_token="aaaaa.bbbbbb.cccccc",  # noqa: S106
@@ -74,9 +74,9 @@ class TestUtils(unittest.TestCase):
             )
 
     def test_validate_jwt_token_missing_required_claims(
-        self, mock_decode, mock_pyjwkclient
+        self, mock_jwt, mock_pyjwkclient
     ):
-        mock_decode.side_effect = jwt.MissingRequiredClaimError
+        mock_jwt.decode.side_effect = jwt.MissingRequiredClaimError
         with self.assertRaises(Exception):  # noqa: B017
             validate_jwt_token(
                 jwt_token="aaaaa.bbbbbb.cccccc",  # noqa: S106
@@ -85,8 +85,8 @@ class TestUtils(unittest.TestCase):
                 audience="app_id_xxxx",
             )
 
-    def test_validate_jwt_token_jwks_error(self, mock_decode, mock_pyjwkclient):
-        mock_decode.side_effect = jwt.exceptions.PyJWKClientError
+    def test_validate_jwt_token_jwks_error(self, mock_jwt, mock_pyjwkclient):
+        mock_jwt.decode.side_effect = jwt.exceptions.PyJWKClientError
         with self.assertRaises(Exception):  # noqa: B017
             validate_jwt_token(
                 jwt_token="aaaaa.bbbbbb.cccccc",  # noqa: S106
@@ -95,8 +95,8 @@ class TestUtils(unittest.TestCase):
                 audience="app_id_xxxx",
             )
 
-    def test_validate_jwt_token_invalid_token(self, mock_decode, mock_pyjwkclient):
-        mock_decode.side_effect = jwt.InvalidTokenError
+    def test_validate_jwt_token_invalid_token(self, mock_jwt, mock_pyjwkclient):
+        mock_jwt.decode.side_effect = jwt.InvalidTokenError
         with self.assertRaises(Exception):  # noqa: B017
             validate_jwt_token(
                 jwt_token="aaaaa.bbbbbb.cccccc",  # noqa: S106

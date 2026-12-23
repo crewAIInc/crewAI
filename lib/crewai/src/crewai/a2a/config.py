@@ -21,8 +21,8 @@ from pydantic import (
 )
 from typing_extensions import Self, deprecated
 
-from crewai.a2a.auth._server_base import ServerAuthScheme
 from crewai.a2a.auth.client_schemes import ClientAuthScheme
+from crewai.a2a.auth.server_schemes import ServerAuthScheme
 from crewai.a2a.extensions.base import ValidatedA2AExtension
 from crewai.a2a.types import ProtocolVersion, TransportType, Url
 from crewai.utilities.pydantic_schema_utils import serialize_model_class

@@ -1,9 +1,8 @@
-"""`import crewai` leaves numpy, cryptography and jwt for their first use."""
+"""What `import crewai` loads: not numpy, but always the login libraries."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
-import importlib
 import os
 from pathlib import Path
 import subprocess
@@ -16,7 +15,6 @@ from pydantic import ValidationError
 import pytest
 
 from crewai.knowledge.source.string_knowledge_source import StringKnowledgeSource
-from crewai.a2a.auth import AuthenticatedUser, ServerAuthScheme
 import crewai.rag.core.types as rag_types
 from crewai.rag.core.base_embeddings_callable import (
     EmbeddingFunction,
@@ -35,47 +33,39 @@ _IMPORT_CREWAI = textwrap.dedent(
     # Installed by an extra, and it imports cryptography and jwt itself.
     sys.modules["redis"] = None
 
-    from crewai_core.token_manager import TokenManager
-
-    if sys.argv[1] == "create-key":
-        TokenManager()
-        sys.exit()
-
     import crewai
 
-    print(sorted({"cryptography", "jwt", "numpy"} & set(sys.modules)))
+    print(sorted({"cryptography.fernet", "jwt", "numpy"} & set(sys.modules)))
     """
 )
 
 
-def _run(step: str, home: Path) -> str:
+def test_import_crewai_loads_the_login_libraries_and_not_numpy(tmp_path: Path) -> None:
+    """The login libraries must load before a run puts the project folder on
+    sys.path: loaded later, a project's own `cryptography` or `jwt` would be
+    imported instead and handed the saved login."""
     env = {
         **os.environ,
-        "HOME": str(home),
-        "LOCALAPPDATA": str(home),
+        "HOME": str(tmp_path),
+        "LOCALAPPDATA": str(tmp_path),
         "CREWAI_DISABLE_TELEMETRY": "true",
     }
     # Set by conftest, and it skips the tracing setup a first run gets.
     env.pop("CREWAI_TESTING", None)
+
     # A subprocess, so no import from another test can leak in.
     result = subprocess.run(
-        [sys.executable, "-c", _IMPORT_CREWAI, step],
-        cwd=home,
+        [sys.executable, "-c", _IMPORT_CREWAI],
+        cwd=tmp_path,
         env=env,
         capture_output=True,
         text=True,
         timeout=120,
         check=False,
     )
+
     assert result.returncode == 0, result.stderr
-    return result.stdout.strip()
-
-
-def test_import_crewai_loads_no_array_or_login_library(tmp_path: Path) -> None:
-    # The first import on a machine creates the token key, which needs cryptography.
-    _run("create-key", tmp_path)
-
-    assert _run("import", tmp_path) == "[]"
+    assert result.stdout.strip() == "['cryptography.fernet', 'jwt']"
 
 
 _RAG_TYPES = {
@@ -102,24 +92,12 @@ def test_rag_types_still_offers_every_name(name: str) -> None:
     assert getattr(rag_types, name) is not None
 
 
-@pytest.mark.parametrize(
-    ("module", "names"),
-    [
-        ("crewai.rag.core.types", _RAG_TYPES),
-        (
-            "crewai.a2a.auth",
-            {"EnterpriseTokenAuth", "OIDCAuth", "SimpleTokenAuth"},
-        ),
-    ],
-)
-def test_star_import_and_dir_still_list_the_lazy_names(
-    module: str, names: set[str]
-) -> None:
+def test_star_import_and_dir_still_list_the_lazy_rag_types() -> None:
     star_imported: dict[str, object] = {}
-    exec(f"from {module} import *", star_imported)
+    exec("from crewai.rag.core.types import *", star_imported)
 
-    assert names <= star_imported.keys()
-    assert names <= set(dir(importlib.import_module(module)))
+    assert _RAG_TYPES <= star_imported.keys()
+    assert _RAG_TYPES <= set(dir(rag_types))
 
 
 def test_rag_types_rejects_an_unknown_name() -> None:
@@ -136,7 +114,6 @@ def test_rag_types_rejects_an_unknown_name() -> None:
         (normalize_embeddings, rag_types.Embeddings | None),
         (validate_embeddings, rag_types.Embeddings),
         (EmbeddingFunction.embed_query, rag_types.Embeddings),
-        (ServerAuthScheme.authenticate, AuthenticatedUser),
         (CustomEmbeddingFunction.embed_query, rag_types.Embeddings),
     ],
 )
