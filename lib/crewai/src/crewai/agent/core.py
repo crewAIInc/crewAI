@@ -99,7 +99,7 @@ from crewai.lite_agent_output import LiteAgentOutput
 from crewai.llm_overlay import active as overlay_active
 from crewai.llms.base_llm import BaseLLM
 from crewai.mcp.config import MCPServerConfig
-from crewai.rag.embeddings.types import EmbedderConfig
+from crewai.rag.embeddings.types import EmbedderConfig, SavedEmbedderConfig
 from crewai.security.fingerprint import Fingerprint
 from crewai.skills.loader import load_skills
 from crewai.skills.models import INSTRUCTIONS, Skill as SkillModel
@@ -472,7 +472,7 @@ class Agent(BaseAgent):
         description="[DEPRECATED: Use planning_config.max_attempts instead] Maximum number of reasoning attempts before executing the task. If None, will try until ready.",
         deprecated=True,
     )
-    embedder: EmbedderConfig | None = Field(
+    embedder: SavedEmbedderConfig = Field(
         default=None,
         description="Embedder configuration for the agent.",
     )

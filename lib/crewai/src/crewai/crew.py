@@ -96,7 +96,7 @@ from crewai.llms.base_llm import BaseLLM
 from crewai.memory.memory_scope import MemoryScope, MemorySlice, _ensure_memory_kind
 from crewai.memory.unified_memory import Memory
 from crewai.process import Process
-from crewai.rag.embeddings.types import EmbedderConfig
+from crewai.rag.embeddings.types import SavedEmbedderConfig
 from crewai.rag.types import SearchResult
 from crewai.security.fingerprint import Fingerprint
 from crewai.security.security_config import SecurityConfig
@@ -268,7 +268,7 @@ class Crew(FlowTrackable, BaseModel):
         default=False,
         description="Give every agent a save_artifact tool for files the user can view and share.",
     )
-    embedder: EmbedderConfig | None = Field(
+    embedder: SavedEmbedderConfig = Field(
         default=None,
         description="Configuration for the embedder to be used for the crew.",
     )

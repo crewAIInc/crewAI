@@ -1179,6 +1179,79 @@ class TestCrewCheckpointKeepsAgentSettings:
         assert restored.agents[0].a2a.auth is None
         assert agent.a2a.auth.token == "secret-token"
 
+    def test_no_embedder_key_is_saved(self, tmp_path: Path) -> None:
+        from crewai.knowledge.knowledge import Knowledge
+        from crewai.memory.unified_memory import Memory
+
+        embedder: Any = {
+            "provider": "openai",
+            "config": {"api_key": "secret-key", "model_name": "text-embedding-3-small"},
+        }
+        kept = {"provider": "openai", "config": {"model_name": "text-embedding-3-small"}}
+        agent = Agent(
+            role="r", goal="g", backstory="b", llm="gpt-6-luna", embedder=embedder
+        )
+        crew = self._crew(agent, embedder=embedder, memory=Memory(embedder=embedder))
+
+        restored, saved = self._save_and_restore(crew, tmp_path)
+
+        assert "secret-key" not in saved
+        for back in (restored, restored.agents[0], restored.memory):
+            assert back.embedder == kept
+        assert agent.embedder == embedder
+
+        knowledge = Knowledge(collection_name="c", sources=[], storage=MagicMock())
+        knowledge.embedder = embedder
+        assert "secret-key" not in str(
+            knowledge.model_dump(mode="json", include={"embedder"})
+        )
+
+    def test_an_embedder_with_no_json_form_is_left_out_with_a_warning(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        from chromadb.api.types import EmbeddingFunction
+
+        class Embed(EmbeddingFunction[Any]):
+            def __init__(self) -> None: ...
+
+            def __call__(self, input: Any) -> Any:
+                return []
+
+        agent = Agent(
+            role="r",
+            goal="g",
+            backstory="b",
+            llm="gpt-6-luna",
+            embedder={"provider": "custom", "config": {"embedding_callable": Embed}},
+        )
+
+        restored, _ = self._save_and_restore(self._crew(agent), tmp_path)
+
+        assert restored.agents[0].embedder is None
+        assert "set it again after restoring" in caplog.text
+
+    @pytest.mark.parametrize("written_by, warns", [("1.15.54", True), ("99.0", False)])
+    def test_a_checkpoint_without_the_settings_says_so_on_restore(
+        self,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        written_by: str,
+        warns: bool,
+    ) -> None:
+        monkeypatch.setattr("crewai.state.runtime.get_crewai_version", lambda: "99.0")
+        agent = Agent(role="r", goal="g", backstory="b", llm="gpt-6-luna")
+        data = RuntimeState(root=[self._crew(agent)]).model_dump(mode="json")
+        data["crewai_version"] = written_by
+        for saved in data["entities"][0]["agents"]:
+            del saved["tools_requiring_approval"]
+        location = tmp_path / "old.json"
+        location.write_text(json.dumps(data))
+
+        Crew.from_checkpoint(CheckpointConfig(restore_from=str(location)))
+
+        assert ("tools_requiring_approval" in caplog.text) is warns
+
     def test_another_kind_of_agent_is_still_saved(self) -> None:
         crew = self._crew(_NotAnAgent(role="other", goal="g", backstory="b"))
 

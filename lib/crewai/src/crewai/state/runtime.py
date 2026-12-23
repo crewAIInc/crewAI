@@ -159,6 +159,18 @@ def _migrate(data: dict[str, Any]) -> dict[str, Any]:
         for entity in data.get("entities") or []:
             _backfill_discriminators(entity)
 
+    if stored <= Version("1.15.54") and any(
+        "tools_requiring_approval" not in agent
+        for entity in data.get("entities") or []
+        for agent in entity.get("agents") or []
+    ):
+        logger.warning(
+            "This checkpoint was written by crewAI %s, which did not save all settings "
+            "of a crew's agents. The restored agents have no tools_requiring_approval, "
+            "guardrail or planning_config: set them again before running the crew.",
+            stored,
+        )
+
     return data
 
 
