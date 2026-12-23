@@ -77,6 +77,7 @@ class InvokeCrewAIAutomationTool(BaseTool):
         crew_description: str,
         max_polling_time: int = 10 * 60,
         crew_inputs: dict[str, Any] | None = None,
+        **kwargs: Any,
     ):
         """Initialize the InvokeCrewAIAutomationTool.
 
@@ -87,7 +88,9 @@ class InvokeCrewAIAutomationTool(BaseTool):
             crew_description: Description of the crew to invoke
             max_polling_time: Maximum time in seconds to wait for task completion (default: 600 seconds = 10 minutes)
             crew_inputs: Optional dictionary defining custom input schema fields
+            **kwargs: Other BaseTool options, such as result_as_answer or max_usage_count
         """
+        args_schema: type[BaseModel] = InvokeCrewAIAutomationInput
         if crew_inputs:
             fields = {}
 
@@ -99,8 +102,6 @@ class InvokeCrewAIAutomationTool(BaseTool):
                     fields[field_name] = (str, field_def)
 
             args_schema = create_model("DynamicInvokeCrewAIAutomationInput", **fields)  # type: ignore[call-overload]
-        else:
-            args_schema = InvokeCrewAIAutomationInput
 
         super().__init__(
             name=crew_name,
@@ -109,6 +110,7 @@ class InvokeCrewAIAutomationTool(BaseTool):
             crew_api_url=crew_api_url,
             crew_bearer_token=crew_bearer_token,
             max_polling_time=max_polling_time,
+            **kwargs,
         )
 
     def _kickoff_crew(self, inputs: dict[str, Any]) -> dict[str, Any]:

@@ -184,6 +184,50 @@ async def test_mcp_tool_execution_in_async_context(mock_tool_definitions):
         assert mock_client_class.call_count == 2
 
 
+def test_mcp_tool_runs_with_null_or_an_object_for_a_nullable_object_argument():
+    """A server may describe an optional object as ``"type": ["object", "null"]``."""
+    http_config = MCPServerHTTP(url="https://api.example.com/mcp")
+    mock_client = _make_mock_client(
+        [
+            {
+                "name": "search",
+                "description": "Search listings",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string"},
+                        "filter": {
+                            "type": ["object", "null"],
+                            "properties": {"city": {"type": "string"}},
+                            "required": ["city"],
+                        },
+                    },
+                    "required": ["query", "filter"],
+                },
+            }
+        ]
+    )
+
+    with patch("crewai.mcp.tool_resolver.MCPClient", return_value=mock_client):
+        agent = Agent(
+            role="Test Agent",
+            goal="Test goal",
+            backstory="Test backstory",
+            mcps=[http_config],
+        )
+        (tool,) = agent.get_mcp_tools([http_config])
+
+        assert tool.run(query="flats", filter=None) == "test result"
+        assert tool.run(query="flats", filter={"city": "Lisbon"}) == "test result"
+        with pytest.raises(ValueError, match=r"filter\.city\n  Field required"):
+            tool.run(query="flats", filter={})
+
+    assert [call.args for call in mock_client.call_tool_result.call_args_list] == [
+        ("search", {"query": "flats", "filter": None}),
+        ("search", {"query": "flats", "filter": {"city": "Lisbon"}}),
+    ]
+
+
 def test_each_invocation_gets_fresh_client(mock_tool_definitions):
     """Every tool.run() must create its own MCPClient (no shared state)."""
     http_config = MCPServerHTTP(url="https://api.example.com/mcp")

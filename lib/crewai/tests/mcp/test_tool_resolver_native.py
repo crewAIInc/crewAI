@@ -8,6 +8,15 @@ from crewai.agent.core import Agent
 from crewai.llms.providers.utils.common import safe_tool_conversion
 from crewai.mcp.config import MCPServerHTTP, MCPServerStdio
 from crewai.mcp.tool_resolver import MCPToolResolver
+from tests.mcp.servers import (
+    Reply,
+    Request,
+    ScriptedServer,
+    json_reply,
+    minimal_mcp,
+    result,
+    serve,
+)
 
 
 @pytest.fixture
@@ -44,10 +53,9 @@ class TestResolveNativeEmptyTools:
         mock_log = MagicMock()
         resolver._logger = MagicMock(log=mock_log)
 
-        tools, clients = resolver._resolve_native(http_config)
+        tools = resolver.resolve([http_config])
 
         assert tools == []
-        assert clients == []
         warning_calls = [
             call for call in mock_log.call_args_list if call.args[0] == "warning"
         ]
@@ -77,10 +85,9 @@ class TestResolveNativeEmptyTools:
         mock_log = MagicMock()
         resolver._logger = MagicMock(log=mock_log)
 
-        tools, clients = resolver._resolve_native(config)
+        tools = resolver.resolve([config])
 
         assert tools == []
-        assert clients == []
         warning_calls = [
             call for call in mock_log.call_args_list if call.args[0] == "warning"
         ]
@@ -98,7 +105,7 @@ class TestResolveNativeRuntimeError:
         mock_asyncio_run.side_effect = RuntimeError("some other failure")
 
         with pytest.raises(ConnectionError, match="Failed to get native MCP tools"):
-            resolver._resolve_native(http_config)
+            resolver.resolve([http_config])
 
 
 class TestResolveNativeToolNames:
@@ -115,7 +122,7 @@ class TestResolveNativeToolNames:
 
         if isinstance(config, str):
             config = MCPServerHTTP(url=config)
-        tools, _ = resolver._resolve_native(config)
+        tools = resolver.resolve([config])
         return [tool.name for tool in tools]
 
     @patch("crewai.mcp.tool_resolver.MCPClient")
@@ -209,7 +216,7 @@ class TestRefusedInputSchema:
         mock_client_class.return_value = mock_client
 
         with caplog.at_level("WARNING", logger="crewai.mcp.tool_resolver"):
-            tools, _ = resolver._resolve_native(http_config)
+            tools = resolver.resolve([http_config])
 
         by_name = {tool.name.rsplit("_", 1)[-1]: tool for tool in tools}
         assert set(by_name) == {"good", "bad"}
@@ -217,33 +224,23 @@ class TestRefusedInputSchema:
         assert by_name["bad"].args_schema.model_fields == {}
         assert _refused_schema_warning("bad") in caplog.text
 
+    @pytest.mark.block_network(allowed_hosts=[r"^127\.0\.0\.1$"])
     def test_url_path_keeps_other_tools_and_warns(self, resolver, caplog):
         tools = [
-            MagicMock(name="good", inputSchema=_GOOD_SCHEMA, description="Good"),
-            MagicMock(name="bad", inputSchema=_REFUSED_SCHEMA, description="Bad"),
+            {"name": "good", "inputSchema": _GOOD_SCHEMA, "description": "Good"},
+            {"name": "bad", "inputSchema": _REFUSED_SCHEMA, "description": "Bad"},
         ]
-        for tool, name in zip(tools, ("good", "bad"), strict=True):
-            tool.name = name
-        session = AsyncMock()
-        session.list_tools = AsyncMock(return_value=MagicMock(tools=tools))
-        session_cm = MagicMock()
-        session_cm.__aenter__ = AsyncMock(return_value=session)
-        session_cm.__aexit__ = AsyncMock(return_value=False)
-        transport_cm = MagicMock()
-        transport_cm.__aenter__ = AsyncMock(return_value=(None, None, None))
-        transport_cm.__aexit__ = AsyncMock(return_value=False)
+
+        def respond(request: Request) -> Reply:
+            if request.json and request.json.get("method") == "tools/list":
+                return json_reply(result(request, {"tools": tools}))
+            return minimal_mcp(request)
 
         with (
-            patch(
-                "mcp.client.streamable_http.streamablehttp_client",
-                return_value=transport_cm,
-            ),
-            patch("mcp.ClientSession", return_value=session_cm),
+            serve(ScriptedServer(respond)) as url,
             caplog.at_level("WARNING", logger="crewai.mcp.tool_resolver"),
         ):
-            schemas = asyncio.run(
-                resolver._discover_mcp_tools("https://mcp.example.com/api")
-            )
+            schemas = asyncio.run(resolver._discover_mcp_tools(f"{url}/mcp"))
 
         assert set(schemas) == {"good", "bad"}
         assert set(schemas["good"]["args_schema"].model_fields) == {"q"}
