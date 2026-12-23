@@ -4,16 +4,17 @@ This module provides utilities for filtering tools from MCP servers,
 including static allow/block lists and dynamic context-aware filtering.
 """
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
+import inspect
+import logging
 import re
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from urllib.parse import urlparse
 
 from pydantic import BaseModel, Field
 
 
-if TYPE_CHECKING:
-    pass
+logger = logging.getLogger(__name__)
 
 
 class ToolFilterContext(BaseModel):
@@ -32,8 +33,8 @@ class ToolFilterContext(BaseModel):
 
 
 ToolFilter = (
-    Callable[[ToolFilterContext, dict[str, Any]], bool]
-    | Callable[[dict[str, Any]], bool]
+    Callable[[ToolFilterContext, dict[str, Any]], bool | Awaitable[bool]]
+    | Callable[[dict[str, Any]], bool | Awaitable[bool]]
 )
 
 
@@ -130,8 +131,8 @@ def create_static_tool_filter(
 
 
 def create_dynamic_tool_filter(
-    filter_func: Callable[[ToolFilterContext, dict[str, Any]], bool],
-) -> Callable[[ToolFilterContext, dict[str, Any]], bool]:
+    filter_func: Callable[[ToolFilterContext, dict[str, Any]], bool | Awaitable[bool]],
+) -> Callable[[ToolFilterContext, dict[str, Any]], bool | Awaitable[bool]]:
     """Create a dynamic tool filter function.
 
     This function wraps a dynamic filter function that has access
@@ -166,8 +167,8 @@ def create_dynamic_tool_filter(
 
 
 ResourceFilter = (
-    Callable[[ToolFilterContext, dict[str, Any]], bool]
-    | Callable[[dict[str, Any]], bool]
+    Callable[[ToolFilterContext, dict[str, Any]], bool | Awaitable[bool]]
+    | Callable[[dict[str, Any]], bool | Awaitable[bool]]
 )
 
 
@@ -304,6 +305,25 @@ def create_static_resource_filter(
     )
 
 
+def _invoke_mcp_filter(
+    filter_fn: ToolFilter | ResourceFilter,
+    item: dict[str, Any],
+    agent: Any,
+    server_name: str,
+    run_context: dict[str, Any] | None = None,
+) -> bool | Awaitable[bool]:
+    """Invoke a 1-arg or 2-arg MCP filter without coercing its return value."""
+    try:
+        context = ToolFilterContext(
+            agent=agent,
+            server_name=server_name,
+            run_context=run_context,
+        )
+        return filter_fn(context, item)  # type: ignore[call-arg, arg-type]
+    except (TypeError, AttributeError):
+        return filter_fn(item)  # type: ignore[call-arg, arg-type]
+
+
 def apply_mcp_filter(
     filter_fn: ToolFilter | ResourceFilter | None,
     item: dict[str, Any],
@@ -311,16 +331,39 @@ def apply_mcp_filter(
     server_name: str,
     run_context: dict[str, Any] | None = None,
 ) -> bool:
-    """Evaluate a static or dynamic MCP filter against a tool or resource descriptor."""
+    """Evaluate a synchronous static or dynamic MCP filter.
+
+    Fails closed (returning ``False``) if the filter returns an awaitable,
+    preventing unawaited coroutines from evaluating truthy.
+    """
     if not callable(filter_fn):
         return True
 
-    try:
-        context = ToolFilterContext(
-            agent=agent,
-            server_name=server_name,
-            run_context=run_context,
+    result = _invoke_mcp_filter(filter_fn, item, agent, server_name, run_context)
+    if inspect.isawaitable(result):
+        if inspect.iscoroutine(result):
+            result.close()
+        logger.warning(
+            "Async MCP filter %r called in synchronous context for server %s; denying access.",
+            filter_fn,
+            server_name,
         )
-        return bool(filter_fn(context, item))  # type: ignore[call-arg, arg-type]
-    except (TypeError, AttributeError):
-        return bool(filter_fn(item))  # type: ignore[call-arg, arg-type]
+        return False
+    return bool(result)
+
+
+async def apply_mcp_filter_async(
+    filter_fn: ToolFilter | ResourceFilter | None,
+    item: dict[str, Any],
+    agent: Any,
+    server_name: str,
+    run_context: dict[str, Any] | None = None,
+) -> bool:
+    """Evaluate a synchronous or asynchronous MCP filter against a tool or resource."""
+    if not callable(filter_fn):
+        return True
+
+    result = _invoke_mcp_filter(filter_fn, item, agent, server_name, run_context)
+    if inspect.isawaitable(result):
+        return bool(await result)
+    return bool(result)

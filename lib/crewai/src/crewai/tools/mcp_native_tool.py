@@ -14,7 +14,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from crewai.mcp.content import content_blocks_to_text, validate_resource_uri
-from crewai.mcp.filters import ResourceFilter, apply_mcp_filter
+from crewai.mcp.filters import ResourceFilter, apply_mcp_filter_async
 from crewai.tools import BaseTool
 from crewai.tools.tool_failure import ToolFailure, ToolFailureReason
 
@@ -221,14 +221,14 @@ class MCPNativeListResourcesTool(BaseTool):
         filtered_resources = [
             item
             for item in resources
-            if apply_mcp_filter(
+            if await apply_mcp_filter_async(
                 self._resource_filter, item, self._agent, self._server_name
             )
         ]
         filtered_templates = [
             item
             for item in templates
-            if apply_mcp_filter(
+            if await apply_mcp_filter_async(
                 self._resource_filter, item, self._agent, self._server_name
             )
         ]
@@ -280,7 +280,7 @@ class MCPNativeReadResourceTool(BaseTool):
                 details={"server": self._server_name, "uri": uri},
             )
 
-        if not apply_mcp_filter(
+        if not await apply_mcp_filter_async(
             self._resource_filter,
             {"uri": cleaned},
             self._agent,

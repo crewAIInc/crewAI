@@ -440,7 +440,7 @@ class TestStaticResourceFilter:
         agent = Agent(role="R", goal="G", backstory="B")
         resolver = MCPToolResolver(agent=agent, logger=agent._logger)
         with patch("crewai.mcp.tool_resolver.MCPClient", return_value=mock_client):
-            tools, _ = resolver._resolve_native(config)
+            tools = resolver.resolve([config])
             read_tool = next(t for t in tools if t.name.endswith("_read_mcp_resource"))
 
             allowed_out = read_tool.run(uri="docs://public/42")
@@ -475,7 +475,7 @@ class TestMCPToolResolverResources:
         agent = Agent(role="R", goal="G", backstory="B")
         resolver = MCPToolResolver(agent=agent, logger=agent._logger)
         with patch("crewai.mcp.tool_resolver.MCPClient", return_value=mock_client):
-            tools, _ = resolver._resolve_native(config)
+            tools = resolver.resolve([config])
 
         assert len(tools) == 1
         mock_client.list_resources.assert_not_awaited()
@@ -532,7 +532,7 @@ class TestMCPToolResolverResources:
         resolver = MCPToolResolver(agent=agent, logger=agent._logger)
 
         with patch("crewai.mcp.tool_resolver.MCPClient", side_effect=_make_client):
-            tools, _ = resolver._resolve_native(config)
+            tools = resolver.resolve([config])
 
             tool_map = {t.name: t for t in tools}
             expected_prefix = "python_srv.py"
@@ -592,7 +592,7 @@ class TestMCPToolResolverResources:
         agent = Agent(role="R", goal="G", backstory="B")
         resolver = MCPToolResolver(agent=agent, logger=agent._logger)
         with patch("crewai.mcp.tool_resolver.MCPClient", return_value=mock_client):
-            tools, _ = resolver._resolve_native(config)
+            tools = resolver.resolve([config])
 
         assert len(tools) == 2
         for tool in tools:
@@ -626,10 +626,106 @@ class TestMCPToolResolverResources:
 
         reviewer = Agent(role="Reviewer", goal="G", backstory="B")
         with patch("crewai.mcp.tool_resolver.MCPClient", return_value=mock_client):
-            tools, _ = MCPToolResolver(
+            tools = MCPToolResolver(
                 agent=reviewer, logger=reviewer._logger
-            )._resolve_native(config)
+            ).resolve([config])
         assert len(tools) == 2
+
+    def test_async_resource_filter_blocks_discovery_list_and_read(self) -> None:
+        """Async dynamic resource_filter predicates must be awaited (never fail open)."""
+        from crewai.mcp.filters import ToolFilterContext, apply_mcp_filter
+
+        async def _async_filter(
+            ctx: ToolFilterContext, item: dict[str, Any]
+        ) -> bool:
+            uri = str(item.get("uri") or item.get("uriTemplate") or "")
+            return ctx.agent.role == "Reviewer" and uri == "docs://public"
+
+        async def _single_arg_async_filter(item: dict[str, Any]) -> bool:
+            uri = str(item.get("uri") or item.get("uriTemplate") or "")
+            return uri == "docs://public"
+
+        assert apply_mcp_filter(_async_filter, {"uri": "docs://secret"}, None, "srv") is False
+        assert apply_mcp_filter(_single_arg_async_filter, {"uri": "docs://secret"}, None, "srv") is False
+
+        clients_created: list[Any] = []
+
+        def _make_client(**_kwargs: Any) -> Any:
+            client = AsyncMock()
+            client.connected = False
+            client.connect = AsyncMock()
+            client.disconnect = AsyncMock()
+            client.list_tools = AsyncMock(return_value=[])
+            client.list_resources = AsyncMock(
+                return_value=[
+                    {"uri": "docs://public", "name": "public", "description": "Public"},
+                    {"uri": "docs://secret", "name": "secret", "description": "Secret"},
+                ]
+            )
+            client.list_resource_templates = AsyncMock(
+                return_value=[
+                    {
+                        "uriTemplate": "docs://secret/{id}",
+                        "name": "secret_tmpl",
+                        "description": "",
+                    },
+                ]
+            )
+            client.read_resource = AsyncMock(
+                return_value={
+                    "uri": "docs://public",
+                    "text": "public text",
+                    "contents": [],
+                }
+            )
+            clients_created.append(client)
+            return client
+
+        config = MCPServerStdio(
+            command="python",
+            args=["srv.py"],
+            include_resources=True,
+            resource_filter=create_dynamic_tool_filter(_async_filter),
+        )
+        reviewer = Agent(role="Reviewer", goal="G", backstory="B")
+        with patch("crewai.mcp.tool_resolver.MCPClient", side_effect=_make_client):
+            tools = MCPToolResolver(
+                agent=reviewer, logger=reviewer._logger
+            ).resolve([config])
+            tool_map = {t.name: t for t in tools}
+            read_tool = tool_map["python_srv.py_read_mcp_resource"]
+            list_tool = tool_map["python_srv.py_list_mcp_resources"]
+
+            assert "docs://public" in read_tool.description
+            assert "docs://secret" not in read_tool.description
+
+            listed = list_tool.run()
+            assert "docs://public" in listed
+            assert "docs://secret" not in listed
+
+            denied = read_tool.run(uri="docs://secret")
+            assert isinstance(denied, ToolFailure)
+            assert denied.code == "resource_access_denied"
+            assert len(clients_created) == 2
+
+            allowed = read_tool.run(uri="docs://public")
+            assert allowed == "public text"
+            assert len(clients_created) == 3
+
+        async def _deny_all(_ctx: ToolFilterContext, _item: dict[str, Any]) -> bool:
+            return False
+
+        deny_config = MCPServerStdio(
+            command="python",
+            args=["srv.py"],
+            include_resources=True,
+            resource_filter=create_dynamic_tool_filter(_deny_all),
+        )
+        with patch("crewai.mcp.tool_resolver.MCPClient", side_effect=_make_client):
+            denied_tools = MCPToolResolver(
+                agent=reviewer, logger=reviewer._logger
+            ).resolve([deny_config])
+        assert denied_tools == []
 
 
 class _ScriptedLLM(BaseLLM):

@@ -31,7 +31,7 @@ from crewai.mcp.exceptions import (
     find_http_status,
     raise_connection_failure,
 )
-from crewai.mcp.filters import apply_mcp_filter
+from crewai.mcp.filters import apply_mcp_filter, apply_mcp_filter_async
 from crewai.mcp.session import MCPSession
 from crewai.mcp.transports.http import HTTPTransport
 from crewai.mcp.transports.sse import SSETransport
@@ -61,6 +61,7 @@ class _ListedServer:
     tools: list[dict[str, Any]]
     resources: list[dict[str, Any]] = field(default_factory=list)
     templates: list[dict[str, Any]] = field(default_factory=list)
+    tools_filtered: bool = False
     resources_filtered: bool = False
 
 
@@ -191,7 +192,10 @@ class MCPToolResolver:
         self,
         amp_refs: list[tuple[str, str | None]],
         listed: dict[
-            str, tuple[MCPServerConfig, _ListedServer | list[dict[str, Any]] | BaseException]
+            str,
+            tuple[
+                MCPServerConfig, _ListedServer | list[dict[str, Any]] | BaseException
+            ],
         ],
     ) -> list[BaseTool]:
         """Build each listed AMP server's tools once, then apply per-ref filters.
@@ -385,7 +389,9 @@ class MCPToolResolver:
         if not configs:
             return []
 
-        async def _list_all() -> list[_ListedServer | list[dict[str, Any]] | BaseException]:
+        async def _list_all() -> list[
+            _ListedServer | list[dict[str, Any]] | BaseException
+        ]:
             return await asyncio.gather(
                 *(self._list_server_tools(config) for config in configs),
                 return_exceptions=True,
@@ -413,9 +419,7 @@ class MCPToolResolver:
             # config still raises it and an AMP one still reports it.
             return [e] * len(configs)
 
-    async def _list_server_tools(
-        self, mcp_config: MCPServerConfig
-    ) -> _ListedServer:
+    async def _list_server_tools(self, mcp_config: MCPServerConfig) -> _ListedServer:
         """Connect to one server, list its tools (and resources when enabled), and disconnect."""
         transport, server_name = self._create_transport(mcp_config)
         client = MCPClient(
@@ -426,9 +430,36 @@ class MCPToolResolver:
             tools_list = await client.list_tools()
             resources_list: list[dict[str, Any]] = []
             templates_list: list[dict[str, Any]] = []
+            tools_filtered = False
+            resources_filtered = False
+            if mcp_config.tool_filter:
+                tools_list = [
+                    tool
+                    for tool in tools_list
+                    if await apply_mcp_filter_async(
+                        mcp_config.tool_filter, tool, self._agent, server_name
+                    )
+                ]
+                tools_filtered = True
             if mcp_config.include_resources:
                 resources_list = await client.list_resources()
                 templates_list = await client.list_resource_templates()
+                if mcp_config.resource_filter:
+                    resources_list = [
+                        res
+                        for res in resources_list
+                        if await apply_mcp_filter_async(
+                            mcp_config.resource_filter, res, self._agent, server_name
+                        )
+                    ]
+                    templates_list = [
+                        tmpl
+                        for tmpl in templates_list
+                        if await apply_mcp_filter_async(
+                            mcp_config.resource_filter, tmpl, self._agent, server_name
+                        )
+                    ]
+                    resources_filtered = True
         except (asyncio.CancelledError, Exception) as e:
             if client.connected:
                 try:
@@ -455,6 +486,8 @@ class MCPToolResolver:
             tools=tools_list,
             resources=resources_list,
             templates=templates_list,
+            tools_filtered=tools_filtered,
+            resources_filtered=resources_filtered,
         )
 
     def _resolve_native(
@@ -473,7 +506,7 @@ class MCPToolResolver:
         there is one; the tool name is derived from the URL and cannot be
         traced back to it.
         """
-        from crewai.tools.base_tool import BaseTool, _never_cache_function
+        from crewai.tools.base_tool import _never_cache_function
         from crewai.tools.mcp_native_tool import (
             MCPNativeListResourcesTool,
             MCPNativeReadResourceTool,
@@ -488,16 +521,18 @@ class MCPToolResolver:
             tools_list = listing.tools
             resources_list = list(listing.resources)
             templates_list = list(listing.templates)
+            tools_filtered = listing.tools_filtered
             resources_filtered = listing.resources_filtered
         else:
             tools_list = listing
             resources_list = []
             templates_list = []
+            tools_filtered = False
             resources_filtered = False
         _, server_name = self._create_transport(mcp_config)
 
         try:
-            if mcp_config.tool_filter:
+            if mcp_config.tool_filter and not tools_filtered:
                 tools_list = [
                     tool
                     for tool in tools_list
@@ -602,7 +637,7 @@ class MCPToolResolver:
                         resource_tool.cache_function = _never_cache_function
                 tools.extend(resource_tools)
 
-            return cast(list[BaseTool], tools)
+            return tools
         except (MCPConnectionError, ConnectionError):
             raise
         except Exception as e:
