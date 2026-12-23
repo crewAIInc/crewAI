@@ -32,6 +32,15 @@ def sanitize_scope_name(name: str) -> str:
     derived from the original name, so distinct names never collapse onto
     the same scope (previously every all-non-ASCII name became 'unknown').
     Pure-ASCII names are unchanged.
+
+    Compatibility note: this changes the scope for existing non-ASCII names
+    even when they never collided (e.g. 'café_worker' moves from
+    '/crew/caf-_worker' to '/crew/caf-_worker-<hash8>'). Records written
+    under the old scope are not migrated automatically -- the old shared
+    'unknown' scope cannot be attributed to a single crew -- so after
+    upgrading, recall for such crews starts at the new scope; old records
+    remain in storage under their previous scope path and can be read or
+    exported by querying that explicit scope.
     """
     if not name:
         return "unknown"
