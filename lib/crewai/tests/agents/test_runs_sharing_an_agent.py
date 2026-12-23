@@ -13,6 +13,7 @@ from pydantic import PrivateAttr
 import pytest
 
 from crewai import Agent, Crew, Task
+from crewai.agent import core
 from crewai.agent.llm_routing import copy_for_run
 from crewai.agents.cache.cache_handler import CacheHandler
 from crewai.llms.base_llm import BaseLLM, count_run_usage
@@ -74,6 +75,13 @@ def make_tasks(agent: Agent, **kwargs: Any) -> list[Task]:
 def requests_in(messages: Any) -> list[str]:
     sent = json.dumps(messages, default=str)
     return [name for name in TOKENS if name in sent]
+
+
+def wait_until(happened: Any) -> None:
+    deadline = time.monotonic() + 10
+    while not happened():
+        assert time.monotonic() < deadline, "it never happened"
+        time.sleep(0.01)
 
 
 def in_threads(calls: list[Any]) -> list[Any]:
@@ -167,8 +175,7 @@ def test_a_tool_result_used_as_the_answer_stays_in_its_task(monkeypatch):
 
     with ThreadPoolExecutor(2) as pool:
         first = pool.submit(bravo.execute_sync)
-        while not agent.llm._arrived:
-            time.sleep(0.01)
+        wait_until(lambda: agent.llm._arrived)
         second = pool.submit(alpha.execute_sync)
 
     assert [second.result().raw, first.result().raw] == ["SECRET", "BRAVO"]
@@ -321,11 +328,80 @@ def test_a_timed_out_task_still_running_is_kept_apart_from_the_next(is_async, ag
     assert output.raw == "SECOND"
     assert "FIRST" not in json.dumps(output.messages, default=str)
     assert requests_in(output.messages) == [then.description]
-    for _ in range(100):
-        if agent._current_run is None:
-            break
-        time.sleep(0.05)
+    wait_until(lambda: agent._current_run is None)
+
+
+def test_a_timed_out_worker_that_fails_later_leaves_the_next_runs_apart():
+    steps = {name: threading.Event() for name in ("asked", "fail", "answer")}
+    all_asked = threading.Barrier(2, timeout=10)
+
+    class FailsLate(MeetingLLM):
+        def call(self, messages: Any, *_: Any, **__: Any) -> str:
+            if not steps["asked"].is_set():
+                steps["asked"].set()
+                assert steps["fail"].wait(10)
+                raise ValueError("too late")
+            [request] = requests_in(messages)
+            all_asked.wait()
+            return self._spend(request)
+
+    agent = Agent(
+        role="r",
+        goal="g",
+        backstory="b",
+        llm=FailsLate(model="fake"),
+        max_execution_time=1,
+    )
+    first = Task(description="Start", expected_output="It", agent=agent)
+    with pytest.raises(TimeoutError):
+        first.execute_sync()
+    left_behind = agent._current_run
+    # The next two overlap each other, and the first of them the worker as well.
+    agent.max_execution_time = None
+    second, third = make_tasks(agent)
+
+    with ThreadPoolExecutor(2) as pool:
+        while_it_ran = pool.submit(second.execute_sync)
+        wait_until(lambda: all_asked.n_waiting)
+        steps["fail"].set()
+        wait_until(lambda: agent._current_run is not left_behind)
+        after_it_failed = pool.submit(third.execute_sync)
+    outputs = [while_it_ran.result(), after_it_failed.result()]
+
+    assert [requests_in(o.messages) for o in outputs] == [["ALPHA"], ["BRAVO"]]
     assert agent._current_run is None
+
+
+@pytest.mark.parametrize("is_async", [False, True])
+def test_a_retry_does_not_free_an_agent_another_run_has_taken(is_async, monkeypatch):
+    agent = make_agent(runs=1, max_retry_limit=2)
+    task = make_tasks(agent)[0]
+    taken: list[Any] = []
+    ran_on: list[Agent] = []
+    pick = core.routed
+
+    def fail(self: Agent, *_: Any) -> Any:
+        ran_on.append(self)
+        raise ValueError("again")
+
+    async def afail(self: Agent, *_: Any) -> Any:
+        return fail(self)
+
+    def take_it_before_the_retry(source: Agent, *args: Any) -> Agent:
+        if len(ran_on) == 1 and not taken:
+            taken.append(agent._start_run())
+        return pick(source, *args)
+
+    monkeypatch.setattr(Agent, "_execute_without_timeout", fail)
+    monkeypatch.setattr(Agent, "_aexecute_without_timeout", afail)
+    monkeypatch.setattr(core, "routed", take_it_before_the_retry)
+
+    with pytest.raises(ValueError, match="again"):
+        asyncio.run(task.aexecute_sync()) if is_async else task.execute_sync()
+
+    assert [ran is agent for ran in ran_on] == [True, False, False]
+    assert taken[0] is not None
+    assert agent._current_run is taken[0]
 
 
 def test_a_run_counts_the_runs_inside_it():
