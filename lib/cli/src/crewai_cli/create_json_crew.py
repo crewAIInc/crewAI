@@ -1096,15 +1096,16 @@ def _platform_app_name(app: str) -> str:
 
 def _get_logged_in_platform_token() -> str:
     """Fetch the selected organization's integration token from the saved login."""
-    login_token = get_auth_token()
     settings = Settings()
+    base_url = settings.enterprise_base_url or DEFAULT_CREWAI_ENTERPRISE_URL
+    login_token = get_auth_token(base_url=base_url)
     organization_id = settings.org_uuid
     if not organization_id:
         raise _NoOrganizationSelectedError("No CrewAI organization is selected")
     api = PlusAPI(
         api_key=login_token,
         organization_id=organization_id,
-        base_url=settings.enterprise_base_url or DEFAULT_CREWAI_ENTERPRISE_URL,
+        base_url=base_url,
     )
     return api.get_integration_token()
 
