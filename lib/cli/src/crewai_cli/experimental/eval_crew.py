@@ -1056,13 +1056,12 @@ def _amp_client(trusted: set[str], *, note: Callable[[str], None] = _note) -> Pl
     follows it. The credential does not: it goes only to an AMP this machine is
     logged in to, over a connection that encrypts it. Anywhere else the run is
     read anonymously."""
-    client = PlusAPI(api_key=saved_login())
-    if client.api_key is None:
-        return _anonymous(client)
-
+    # Read even when it will not be sent: a login that cannot be read stops here.
+    login = saved_login()
+    client = PlusAPI()
     origin = _origin(client.base_url)
     if origin in trusted and _encrypted(origin):
-        return client
+        return PlusAPI(api_key=login) if login else _anonymous(client)
 
     why = (
         "is not an AMP this machine is logged in to"
@@ -1073,7 +1072,7 @@ def _amp_client(trusted: set[str], *, note: Callable[[str], None] = _note) -> Pl
         f"Reading anonymously: {client.base_url} {why}. "
         "Run `crewai enterprise configure <url>` to log in to it."
     )
-    return _anonymous(PlusAPI())
+    return _anonymous(client)
 
 
 def _anonymous(client: PlusAPI) -> PlusAPI:

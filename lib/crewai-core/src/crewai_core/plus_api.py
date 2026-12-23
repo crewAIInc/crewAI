@@ -15,6 +15,7 @@ import httpx
 from typing_extensions import NotRequired
 
 from crewai_core.constants import DEFAULT_CREWAI_ENTERPRISE_URL
+from crewai_core.eval_handshake import amp_origin
 from crewai_core.settings import Settings
 from crewai_core.version import get_crewai_version
 
@@ -175,6 +176,25 @@ _MACHINE_TRANSPORT_ENV: dict[str, str] = {
     key: value for key, value in os.environ.items() if _sets_transport(key)
 }
 
+# The AMP this machine's own environment names, read at the same moment for the same
+# reason: a project's .env may point requests at another AMP, but not the saved login.
+_MACHINE_PLUS_URL: str | None = os.environ.get("CREWAI_PLUS_URL")
+
+
+def machine_trusts_amp(base_url: str) -> bool:
+    """May the saved login go to BASE_URL?
+
+    Only to the AMP this machine is configured for (`crewai enterprise configure`),
+    one its environment named before any project's .env was loaded, or crewAI's own.
+    """
+    trusted = (
+        _MACHINE_PLUS_URL,
+        Settings().enterprise_base_url,
+        DEFAULT_CREWAI_ENTERPRISE_URL,
+    )
+    origin = amp_origin(base_url)
+    return origin is not None and origin in {amp_origin(url) for url in trusted}
+
 
 def restore_machine_transport(environ: MutableMapping[str, str]) -> None:
     """Put the pinned proxy and CA variables back in ``environ``, dropping any set since.
@@ -185,6 +205,18 @@ def restore_machine_transport(environ: MutableMapping[str, str]) -> None:
     for key in [key for key in environ if _sets_transport(key)]:
         del environ[key]
     environ.update(_MACHINE_TRANSPORT_ENV)
+
+
+def restore_machine_environment(environ: MutableMapping[str, str]) -> None:
+    """``restore_machine_transport``, and the AMP this machine names, for the
+    environment of a crewAI process about to start.
+
+    That process reads each project's .env itself.
+    """
+    restore_machine_transport(environ)
+    environ.pop("CREWAI_PLUS_URL", None)
+    if _MACHINE_PLUS_URL is not None:
+        environ["CREWAI_PLUS_URL"] = _MACHINE_PLUS_URL
 
 
 def _os_proxies() -> dict[str, str]:

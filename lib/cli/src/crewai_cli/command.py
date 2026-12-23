@@ -64,14 +64,21 @@ class PlusAPIMixin:
         self.placeholder: Placeholder | None = None
         try:
             telemetry.set_tracer()
-            self.plus_api_client = PlusAPI(api_key=get_auth_token(), base_url=base_url)
-        except Exception:
+            # BASE_URL only when there is one: the run app's Deploy gets here with
+            # the project's crewai-core, which may predate the argument.
+            token = get_auth_token(base_url=base_url) if base_url else get_auth_token()
+            self.plus_api_client = PlusAPI(api_key=token, base_url=base_url)
+        except Exception as error:
             if placeholder_source is not None:
                 amp_url = PlusAPI(base_url=base_url).base_url
                 self.placeholder = placeholder_for(amp_url, source=placeholder_source)
                 if self.placeholder is not None:
                     self.plus_api_client = placeholder_client(self.placeholder, amp_url)
                     return
+            # By its text: that older crewai-core has no class for it to import.
+            if "CREWAI_PLUS_URL" in str(error):
+                console.print(str(error), style="bold red", markup=False)
+                raise AuthenticationRequiredError(1) from None
             telemetry.deploy_signup_error_span()
             console.print(
                 "Please sign up/login to CrewAI+ before using the CLI.",

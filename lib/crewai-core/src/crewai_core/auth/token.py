@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import time
 
 from crewai_core.auth.oauth2 import REFRESH_MARGIN_SECONDS, AuthenticationCommand
+from crewai_core.plus_api import machine_trusts_amp
 from crewai_core.telemetry import Telemetry
 from crewai_core.token_manager import TokenManager
 
@@ -39,7 +41,22 @@ class AuthError(Exception):
     """Raised when authentication fails."""
 
 
-def get_auth_token(*, refresh: bool = True) -> str:
+class UntrustedAmpError(AuthError):
+    """Raised when there is a saved login, but not for the AMP it would go to."""
+
+    def __init__(self, base_url: str) -> None:
+        # The URL is a project's to choose, so it is quoted and kept out of the
+        # command: that line gets pasted into a shell.
+        super().__init__(
+            f"Your CrewAI login was not sent to {base_url!r}. CREWAI_PLUS_URL was set "
+            "to it by this project (its .env or code), not by this machine. If it is "
+            "your CrewAI AMP, run `crewai enterprise configure <url>` with its "
+            "address, or export CREWAI_PLUS_URL in your shell. If not, remove "
+            "CREWAI_PLUS_URL from the project's .env."
+        )
+
+
+def get_auth_token(*, refresh: bool = True, base_url: str | None = None) -> str:
     """Return the saved authentication token; raise ``AuthError`` if missing.
 
     Args:
@@ -48,8 +65,12 @@ def get_auth_token(*, refresh: bool = True) -> str:
             record the call as a use of the saved login, which keeps it for 72
             more hours. Pass False where only the saved token is wanted, no
             request may be sent and the token file must not be written.
+        base_url: The AMP the token is for, when it is not the one ``PlusAPI``
+            finds by itself (``CREWAI_PLUS_URL``, else the configured one).
 
     Raises:
+        UntrustedAmpError: If that AMP was chosen by a project, not this machine
+            (see ``crewai_core.plus_api.machine_trusts_amp``).
         AuthError: If there is no usable token, including when renewal failed.
     """
     token_manager = TokenManager()
@@ -64,6 +85,11 @@ def get_auth_token(*, refresh: bool = True) -> str:
         if refresh and (limit := token_manager.ended_by()):
             Telemetry().feature_usage_span(f"login:expired:{limit}")
         raise AuthError("No token found, make sure you are logged in")
+    amp = base_url or os.environ.get("CREWAI_PLUS_URL")
+    if amp and not machine_trusts_amp(amp):
+        if refresh:
+            Telemetry().feature_usage_span("login:withheld:untrusted_amp")
+        raise UntrustedAmpError(amp)
     if refresh:
         # Only a call on its way to AMP extends the login. Readers that pass
         # refresh=False, such as TraceBatchManager while `import crewai` runs,
