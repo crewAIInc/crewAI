@@ -1380,9 +1380,22 @@ Follow these guidelines:
         # A string is either JSON a converter produced or the original answer
         # that conversion fell back to; keep the validated result when it fits.
         if isinstance(model_output, str):
+            from crewai.hooks.dispatch import HookAborted
+
             try:
                 model_output = validate_model(model_output, model, is_json_output)
             except ValidationError:
+                return None, None
+            except HookAborted:
+                raise
+            except Exception as e:
+                # A validator can raise anything. Class names only: the error
+                # message can quote the model's output.
+                Task.logger.warning(
+                    "Could not convert the output to %s (%s); keeping the raw output.",
+                    model.__name__,
+                    type(e).__name__,
+                )
                 return None, None
         if isinstance(model_output, BaseModel):
             return model_output, None

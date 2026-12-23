@@ -9,7 +9,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from crewai import Agent, Crew, Task
 from crewai.events import crewai_event_bus
@@ -154,12 +154,13 @@ def _run_crew(
     mode: str,
     tools: list[BaseTool] | None = None,
     max_rpm: int | None = None,
+    model: type[BaseModel] = Findings,
 ) -> Any:
     agent = _agent(llm, tools, max_rpm)
     task = Task(
         description="Why did the nightly export fail?",
         expected_output="The failing job, quoted exactly",
-        output_pydantic=Findings,
+        output_pydantic=model,
         agent=agent,
     )
     crew = Crew(
@@ -336,6 +337,48 @@ class AbortsSchemaRequestLLM(ScriptedLLM):
         if kwargs.get("response_model") is not None and kwargs.get("from_agent"):
             raise HookAborted("policy denied", source="test-policy")
         return reply
+
+
+class KeyedFindings(Findings):
+    """Its validator reads a key that off-schema JSON lacks, raising KeyError."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def strip_quote(cls, data: dict[str, Any]) -> dict[str, Any]:
+        return {**data, "quote": data["quote"].strip()}
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("reply_fits", [True, False], ids=["fits", "off_schema"])
+def test_validator_error_on_the_final_answer_does_not_fail_the_crew(
+    mode: str, reply_fits: bool
+) -> None:
+    answer = json.dumps({"text": QUOTE})
+    exact = KeyedFindings(**EXACT.model_dump())
+    llm = ScriptedLLM(
+        final_answer=answer,
+        structured_reply=exact if reply_fits else answer,
+    )
+
+    result = _run_crew(llm, mode, model=KeyedFindings)
+
+    assert result.pydantic == (exact if reply_fits else None)
+    if not reply_fits:
+        assert result.raw == answer
+
+
+def test_hook_abort_in_a_validator_of_the_final_answer_is_not_swallowed() -> None:
+    class AbortingFindings(Findings):
+        @model_validator(mode="before")
+        @classmethod
+        def abort(cls, data: Any) -> Any:
+            raise HookAborted("denied")
+
+    llm = ScriptedLLM(final_answer=json.dumps({"text": QUOTE}))
+
+    with pytest.raises(HookAborted, match="denied"):
+        _run_crew(llm, "sync", model=AbortingFindings)
+    assert llm.schema_calls == []
 
 
 def test_hook_abort_on_the_schema_request_is_not_swallowed() -> None:
