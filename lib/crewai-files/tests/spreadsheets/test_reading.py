@@ -535,6 +535,25 @@ class TestText:
         book = parse(b'Amount\n"1,234.50"\n12\n', "a.csv")
         assert book.sheets[0].table().frame["Amount"].tolist() == [1234.5, 12.0]
 
+    @pytest.mark.parametrize("year", [2026, 2500])
+    def test_dates_with_and_without_offsets_share_a_utc_timeline(
+        self, year: int
+    ) -> None:
+        rows = (
+            f"start,key\n{year}-03-01,1\n{year}-03-02T00:30:00+02:00,2\n"
+            f"{year}-03-03T09:15,3\n{year}-03-04T12:00Z,4\n"
+        )
+        table = parse(rows.encode(), "events.csv").sheets[0].table()
+
+        assert table.kinds["start"] == "date"
+        assert table.skipped["start"] == 0
+        assert table.frame["start"].tolist() == [
+            datetime.datetime(year, 3, 1),
+            datetime.datetime(year, 3, 1, 22, 30),
+            datetime.datetime(year, 3, 3, 9, 15),
+            datetime.datetime(year, 3, 4, 12),
+        ]
+
     def test_text_dates_become_dates_when_nine_in_ten_parse(self):
         rows = "\n".join(f"0{d}.03.2026;x" for d in range(1, 10))
         table = (
