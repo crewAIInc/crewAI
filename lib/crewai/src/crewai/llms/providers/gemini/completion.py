@@ -15,11 +15,15 @@ from crewai.llms.base_llm import (
     BaseLLM,
     LLMCallBlockedError,
     MissingAPIKeyError,
+    _configured_input,
     _without_placeholder,
     llm_call_context,
 )
 from crewai.llms.hooks.base import BaseInterceptor
-from crewai.utilities.agent_utils import is_context_length_exceeded
+from crewai.utilities.agent_utils import (
+    generate_tool_call_id,
+    is_context_length_exceeded,
+)
 from crewai.utilities.exceptions.context_window_exceeding_exception import (
     LLMContextLengthExceededError,
 )
@@ -157,6 +161,13 @@ class GeminiCompletion(BaseLLM):
     def _get_async_client(self) -> Any:
         """Gemini uses a single client for both sync and async calls."""
         return self._get_sync_client()
+
+    def _counts_tokens_remotely(self) -> bool:
+        return True
+
+    def _preflight_extra_input(self) -> str | None:
+        """The configured response format, sent when a call passes none."""
+        return _configured_input(self.response_format)
 
     def get_input_tokens_count(
         self,
@@ -566,6 +577,12 @@ class GeminiCompletion(BaseLLM):
             config_params["top_k"] = self.top_k
         if self.max_output_tokens is not None:
             config_params["max_output_tokens"] = self.max_output_tokens
+        if self.seed is not None:
+            config_params["seed"] = self.seed
+        if self.frequency_penalty is not None:
+            config_params["frequency_penalty"] = self.frequency_penalty
+        if self.presence_penalty is not None:
+            config_params["presence_penalty"] = self.presence_penalty
         if self.stop_sequences:
             config_params["stop_sequences"] = self.stop_sequences
 
@@ -1105,7 +1122,11 @@ class GeminiCompletion(BaseLLM):
                 for part in candidate.content.parts:
                     if part.function_call:
                         call_index = len(function_calls)
-                        call_id = f"call_{call_index}"
+                        # Stamp the ID on the part so the executor, which reads
+                        # it from the returned raw part, records the same ID
+                        # this chunk event carries.
+                        call_id = part.function_call.id or generate_tool_call_id()
+                        part.function_call.id = call_id
                         args_dict = (
                             dict(part.function_call.args)
                             if part.function_call.args
@@ -1291,7 +1312,7 @@ class GeminiCompletion(BaseLLM):
             if is_context_length_exceeded(e):
                 logging.error(f"Context window exceeded: {e}")
                 raise LLMContextLengthExceededError(str(e)) from e
-            raise e from e
+            raise
 
         self._track_token_usage_internal(usage)
 
@@ -1384,7 +1405,7 @@ class GeminiCompletion(BaseLLM):
             if is_context_length_exceeded(e):
                 logging.error(f"Context window exceeded: {e}")
                 raise LLMContextLengthExceededError(str(e)) from e
-            raise e from e
+            raise
 
         self._track_token_usage_internal(usage)
 
