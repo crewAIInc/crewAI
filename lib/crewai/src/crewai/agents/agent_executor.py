@@ -10,6 +10,7 @@ import inspect
 import json
 import logging
 import threading
+import time
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypeVar, cast
 from uuid import uuid4
 
@@ -434,6 +435,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
     _finalize_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
     _finalize_called: bool = PrivateAttr(default=False)
     _budget_warned: bool = PrivateAttr(default=False)
+    _deadline: float | None = PrivateAttr(default=None)
     _is_executing: bool = PrivateAttr(default=False)
     _has_been_invoked: bool = PrivateAttr(default=False)
     _instance_id: str = PrivateAttr(default_factory=lambda: str(uuid4())[:8])
@@ -4063,6 +4065,34 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         self.state.last_replan_reason = None
         self.state.observations = {}
         self.state.execution_log = []
+
+    def stop_after(self, seconds: float | None) -> None:
+        """Give the kickoff ``seconds`` from now in all, or no limit for None."""
+        self._deadline = None if seconds is None else time.monotonic() + seconds
+
+    def time_left(self) -> float | None:
+        """Seconds left of the kickoff's time limit, or None when it has none."""
+        return None if self._deadline is None else self._deadline - time.monotonic()
+
+    async def _execute_method(
+        self,
+        method_name: FlowMethodName,
+        method: Callable[..., Any],
+        *args: Any,
+        **kwargs: Any,
+    ) -> tuple[Any, str | None]:
+        """Run one step of the loop, unless the kickoff's time is already up.
+
+        A timed-out kickoff has raised to its caller, but a worker thread
+        cannot be stopped from outside, so the run ends itself here before it
+        calls the model or a tool again. A call already under way finishes.
+        """
+        time_left = self.time_left()
+        if time_left is not None and time_left <= 0:
+            raise TimeoutError(
+                f"The run's time limit passed; stopped before '{method_name}'."
+            )
+        return await super()._execute_method(method_name, method, *args, **kwargs)
 
     def stage_feedback_retry(self, feedback: str) -> None:
         """Make the next invoke continue this run with ``feedback`` as a new turn.

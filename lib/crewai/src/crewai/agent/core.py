@@ -1595,6 +1595,9 @@ class Agent(BaseAgent):
         self.agent_executor.request_within_rpm_limit = rpm_limit_fn
         if isinstance(self.agent_executor, AgentExecutor):
             self.agent_executor.use_better_compaction = self.use_better_compaction
+            # A task is timed around execute_task: a limit left by a resumed
+            # kickoff on this executor must not stop it.
+            self.agent_executor.stop_after(None)
 
     def get_delegation_tools(self, agents: Sequence[BaseAgent]) -> list[BaseTool]:
         agent_tools = AgentTools(agents=agents)
@@ -1970,9 +1973,14 @@ class Agent(BaseAgent):
         if self.knowledge is not None:
             from crewai.tools.knowledge_tools import create_knowledge_tool
 
-            raw_tools.append(
-                create_knowledge_tool(self.knowledge, get_knowledge_config(self))
+            knowledge_tool = create_knowledge_tool(
+                self.knowledge, get_knowledge_config(self)
             )
+            # As with memory, a tool of the agent's own keeps the name.
+            if sanitize_tool_name(knowledge_tool.name) not in {
+                sanitize_tool_name(t.name) for t in raw_tools
+            }:
+                raw_tools.append(knowledge_tool)
 
         raw_tools = self._with_artifact_tool(raw_tools)
         # The model is sent only the file types its provider takes; the rest
@@ -2047,6 +2055,9 @@ class Agent(BaseAgent):
             executor.resume_from_state(self._resume_executor_state)
             self._resume_executor_state = None
         self._kickoff_executor = executor
+        # One limit for the whole kickoff, guardrail retries included.
+        validate_max_execution_time(self.max_execution_time)
+        executor.stop_after(self.max_execution_time)
 
         if files_listing := describe_input_files(
             native_files, files_needing_tool, read_file_name
@@ -2642,13 +2653,12 @@ class Agent(BaseAgent):
         usage_baseline: UsageMetrics | None = None,
     ) -> LiteAgentOutput:
         """Execute the agent asynchronously and build the output object."""
-        validate_max_execution_time(self.max_execution_time)
         with tool_failure_collector() as kickoff_failures:
             try:
                 result = await asyncio.wait_for(
-                    executor.invoke_async(inputs), timeout=self.max_execution_time
+                    executor.invoke_async(inputs), timeout=executor.time_left()
                 )
-            except asyncio.TimeoutError as e:
+            except (asyncio.TimeoutError, TimeoutError) as e:
                 raise self._kickoff_timeout_error() from e
         return self._build_output_from_result(
             result, executor, response_format, usage_baseline, kickoff_failures
@@ -2657,24 +2667,38 @@ class Agent(BaseAgent):
     def _invoke_within_time_limit(
         self, executor: AgentExecutor, inputs: dict[str, str]
     ) -> dict[str, Any]:
-        """Invoke ``executor``, raising TimeoutError past ``max_execution_time``."""
-        validate_max_execution_time(self.max_execution_time)
-        if self.max_execution_time is None:
+        """Invoke ``executor``, raising TimeoutError once the kickoff's time is up.
+
+        The limit covers the whole kickoff: a guardrail retry gets what is left
+        of it, not a fresh one.
+        """
+        time_left = executor.time_left()
+        if time_left is None:
             return cast(dict[str, Any], executor.invoke(inputs))
+        if time_left <= 0:
+            raise self._kickoff_timeout_error()
         ctx = contextvars.copy_context()
         pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         try:
             future = pool.submit(ctx.run, executor.invoke, inputs)
             try:
-                return cast(
-                    dict[str, Any], future.result(timeout=self.max_execution_time)
-                )
-            except concurrent.futures.TimeoutError as e:
+                return cast(dict[str, Any], future.result(timeout=time_left))
+            except (concurrent.futures.TimeoutError, TimeoutError) as e:
+                # The worker cannot be stopped from here: the executor ends the
+                # run itself before its next step.
                 future.cancel()
                 raise self._kickoff_timeout_error() from e
         finally:
             # shutdown(wait=True) would block until the timed-out run returns.
             pool.shutdown(wait=False, cancel_futures=True)
+
+    async def _abuild_knowledge(self) -> None:
+        """Index ``knowledge_sources`` once, off the event loop.
+
+        Indexing embeds every source over the network.
+        """
+        if self.knowledge_sources and self.knowledge is None:
+            await asyncio.to_thread(self.set_knowledge)
 
     def _kickoff_timeout_error(self) -> TimeoutError:
         return TimeoutError(
@@ -2816,9 +2840,7 @@ class Agent(BaseAgent):
         spreadsheets = await asyncio.to_thread(
             read_spreadsheet_inputs, kickoff_input_text(messages)
         )
-        if self.knowledge_sources and self.knowledge is None:
-            # Indexing embeds every source, so it stays off the loop too.
-            await asyncio.to_thread(self.set_knowledge)
+        await self._abuild_knowledge()
         execution_token = begin_execution()
         scope = enter_spreadsheet_scope(spreadsheets)
         try:

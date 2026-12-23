@@ -8,6 +8,7 @@ import time
 from typing import Any
 from unittest.mock import patch
 
+from pydantic import BaseModel
 import pytest
 
 from crewai import Agent
@@ -129,6 +130,93 @@ class TestKickoffTimeout:
         assert asyncio.run(run()) < 2.5
 
 
+class CountingTool(BaseTool):
+    name: str = "Echo"
+    description: str = "Echoes its input."
+    called_at: list[float] = []
+
+    def _run(self, text: str = "") -> str:
+        self.called_at.append(time.monotonic())
+        return f"echo: {text}"
+
+
+class TestTimeLimitCoversTheWholeKickoff:
+    def test_a_timed_out_run_calls_no_more_tools(self):
+        # A new input each time: a repeated call would be answered from cache.
+        calls = [
+            f'Thought: keep going\nAction: Echo\nAction Input: {{"text": "{i}"}}'
+            for i in range(30)
+        ]
+        tool = CountingTool(called_at=[])
+        agent = Agent(
+            role="r",
+            goal="g",
+            backstory="b",
+            llm=ScriptedLLM(calls, delay=0.3),
+            tools=[tool],
+            max_iter=30,
+            max_execution_time=1,
+        )
+
+        with patch(
+            "crewai.agents.agent_executor.repeated_tool_call_limit_reached",
+            return_value=False,
+        ):
+            with pytest.raises(TimeoutError, match="timed out after 1 seconds"):
+                agent.kickoff("Loop forever")
+            timed_out_at = time.monotonic()
+            time.sleep(1.5)
+
+        assert tool.called_at
+        assert max(tool.called_at) <= timed_out_at
+
+    def test_guardrail_retries_share_one_time_limit(self):
+        llm = ScriptedLLM(delay=0.4)
+        agent = Agent(
+            role="r",
+            goal="g",
+            backstory="b",
+            llm=llm,
+            guardrail=lambda output: (False, "Try again."),
+            guardrail_max_retries=10,
+            max_execution_time=1,
+        )
+
+        start = time.monotonic()
+        with pytest.raises(TimeoutError, match="timed out after 1 seconds"):
+            agent.kickoff("hi")
+        assert time.monotonic() - start < 2.5
+
+    def test_async_guardrail_retries_share_one_time_limit(self):
+        agent = Agent(
+            role="r",
+            goal="g",
+            backstory="b",
+            llm=ScriptedLLM(delay=0.4),
+            guardrail=lambda output: (False, "Try again."),
+            guardrail_max_retries=10,
+            max_execution_time=1,
+        )
+
+        async def run() -> float:
+            start = time.monotonic()
+            with pytest.raises(TimeoutError, match="timed out after 1 seconds"):
+                await agent.kickoff_async("hi")
+            return time.monotonic() - start
+
+        assert asyncio.run(run()) < 2.5
+
+    def test_a_task_does_not_inherit_a_kickoffs_time_limit(self):
+        agent = Agent(role="r", goal="g", backstory="b", llm=ScriptedLLM())
+        agent.create_agent_executor()
+        # As a kickoff resumed from a checkpoint leaves it, on the same executor.
+        agent.agent_executor.stop_after(0)
+
+        agent.create_agent_executor()
+
+        assert agent.agent_executor.time_left() is None
+
+
 class FakeKnowledge:
     def __init__(self) -> None:
         self.queries: list[list[str]] = []
@@ -189,6 +277,73 @@ def test_async_kickoff_builds_knowledge_off_the_event_loop():
 
     assert len(built_on) == 1
     assert built_on[0] != loop_thread
+
+
+class Notes(BaseModel):
+    note: str = ""
+
+
+def test_chat_turns_build_knowledge_once(monkeypatch):
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+    builds: list[int] = []
+    # With state, every turn runs a copy of the agent.
+    agent = Agent(
+        role="r",
+        goal="g",
+        backstory="b",
+        llm=ScriptedLLM(),
+        conversational=True,
+        state=Notes,
+        knowledge_sources=[StringKnowledgeSource(content="unused")],
+    )
+
+    def build_knowledge(self: Agent, crew_embedder: Any = None) -> None:
+        builds.append(id(self))
+        self.knowledge = FakeKnowledge()
+
+    with patch.object(Agent, "set_knowledge", build_knowledge):
+        for turn in range(3):
+            agent.handle_turn(f"turn {turn}", session_id="s1")
+
+    assert builds == [id(agent)]
+
+
+class OwnSearchTool(BaseTool):
+    name: str = "Search knowledge"
+    description: str = "The agent's own search."
+
+    def _run(self, queries: list[str] | str = "") -> str:
+        return "from the agent's own tool"
+
+
+def test_a_tool_of_the_agents_own_keeps_the_search_knowledge_name():
+    knowledge = FakeKnowledge()
+    llm = ScriptedLLM(
+        [
+            'Thought: look it up\nAction: Search knowledge\nAction Input: {"queries": ["x"]}',
+            "Thought: done\nFinal Answer: ok",
+        ]
+    )
+    agent = Agent(
+        role="r",
+        goal="g",
+        backstory="b",
+        llm=llm,
+        tools=[OwnSearchTool()],
+        knowledge_sources=[StringKnowledgeSource(content="unused")],
+    )
+
+    def build_knowledge(self: Agent, crew_embedder: Any = None) -> None:
+        self.knowledge = knowledge
+
+    with patch.object(Agent, "set_knowledge", build_knowledge):
+        agent.kickoff("Search for x")
+
+    assert knowledge.queries == []
+    assert "from the agent's own tool" in _text(llm.calls[1])
+    listed = _text(llm.calls[0])
+    assert "The agent's own search." in listed
+    assert "Search your knowledge sources" not in listed
 
 
 def test_agent_with_tools_gets_working_rules():
