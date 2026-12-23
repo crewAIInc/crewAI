@@ -1,0 +1,422 @@
+---
+title: "مشاريع Agent مستقلة (تجريبية)"
+description: "إنشاء مشروع Agent مستقل وتشغيله باستخدام JSON أو YAML أو Python."
+---
+
+<Warning>
+مشاريع Agent المستقلة تجريبية. قد يتغير مخطط المشروع وواجهة API الخاصة بالتحميل. تتطلب هذه المعاينة إصدارات متوافقة من CLI وSDK تتضمن هذه الميزة؛ كما تتطلب عمليات النشر المُدارة بيئة تشغيل Enterprise متوافقة. لا تعني الأمثلة أن الميزة مدعومة في إصدار أقدم مثبت لديك.
+</Warning>
+
+يعرّف مشروع Agent المستقل Agent واحدًا ويتلقى رسائله عند استدعاء kickoff. يُنشأ المشروع افتراضيًا بصيغة JSON، ويمكن اختيار YAML أو Python صراحةً كبديل. لا تحتاج إلى `main.py` أو Crew أو Flow أو دالة factory.
+
+## إنشاء مشروع
+
+```shell Terminal
+crewai create agent support_agent
+cd support_agent
+cp .env.example .env
+```
+
+اضبط `OPENAI_API_KEY` في `.env` للنموذج الافتراضي `openai/gpt-6-luna`، ثم ثبّت المشروع وشغّله:
+
+يختار القالب Responses API (`api: responses`) لاستدعاء الأدوات بهذا النموذج. في مشاريع YAML/JSON، عدّل `llm.model` و`llm.api` في التعريف؛ أما قالب Python فيقرأ `MODEL` من `.env` ويختار Responses API.
+
+```shell Terminal
+crewai install
+crewai run
+crewai run --inputs '{"messages":"What are the support hours?"}'
+```
+
+ينشئ `crewai install` ملف `uv.lock`. أضفه إلى Git مع المشروع. احتفظ بملف `.env` محليًا واستخدم إعدادات البيئة الخاصة بالنشر لبيانات اعتماد المزوّد.
+
+## المحادثات المحلية
+
+يضبط المشروع المُنشأ `conversational: true`، أو `Agent(conversational=True)` في Python. في الطرفية، يفتح `crewai run` واجهة المحادثة الحالية. تستخدم كل رسالة Agent المحدد وأدواته مع سجل الجلسة. اضبط القيمة على false لاستخدام استدعاءات kickoff المستقلة فقط.
+
+```shell Terminal
+crewai run
+```
+
+```python
+from crewai.project import load_agent_project
+
+agent = load_agent_project("./support_agent")
+agent.handle_turn("Remember that my project is Cedar Finch.")
+reply = agent.handle_turn("What is my project's name?")
+print(reply.raw)
+```
+
+يكشف SDK التجريبي الجلسة نفسها عبر `agent.handle_turn(...)` و`agent.as_flow()`. يبقى السجل في الذاكرة افتراضيًا؛ اضبط استمرارية Flow صراحةً لاستعادته عبر العمليات. استخدم نسخة Agent منفصلة لكل محادثة مستقلة. يحدد الخيار `session_id` جلسة Flow أو يستعيدها؛ ولا يحوّل Agent واحدًا إلى خادم متزامن متعدد الجلسات.
+
+## بنية المشروع
+
+```text
+support_agent/
+├── agent.json
+├── pyproject.toml
+├── uv.lock
+├── .env.example
+├── .gitignore
+├── README.md
+├── tools/
+│   ├── __init__.py
+│   ├── support_hours.py
+│   ├── lookup_plan.py
+│   └── support_checklist.py
+└── skills/
+    └── .gitkeep
+```
+
+لا يحتوي المشروع القائم على الإعدادات على حزمة شيفرة مصدرية. يتضمن القالب ثلاث أدوات محلية لخدمة دعم خيالية ومجلد مهارات فارغًا؛ ولا يتطلب خدمات أو بيانات اعتماد إضافية غير مفتاح مزوّد النموذج.
+
+يحدد ملف `pyproject.toml` المُنشأ تعريف Agent ويضمّن الإعدادات وأي أدوات محلية في الحزمة:
+
+```toml
+[tool.crewai]
+type = "agent"
+definition = "agent.json"
+
+[tool.hatch.build.targets.wheel]
+only-include = ["agent.json", "tools", "skills"]
+```
+
+## تعريف Agent
+
+الهوية الافتراضية هي Agent عام الأغراض مدعوم بـ CrewAI. عدّل `role` و`goal` و`backstory` لتخصيصه. أدوات الدعم المضمّنة أمثلة تُستخدم عند الحاجة فقط؛ استبدلها أو أزلها لحالات استخدام أخرى. لا تُثبّت أي مهارات افتراضيًا.
+
+عدّل `agent.json`:
+
+```json
+{
+  "conversational": true,
+  "role": "General-purpose AI agent",
+  "goal": "Help users accomplish tasks accurately using the available tools and skills.",
+  "backstory": "# Identity\nYou are a general-purpose AI agent powered by CrewAI.\n\n# Customization\nYour behavior and capabilities are defined by this project's agent definition, tools, and skills. Customize these files for the user's needs. The included support tools are examples; use them only when relevant. Be clear about the capabilities available in this project and do not claim external actions without a tool result.",
+  "llm": {
+    "model": "openai/gpt-6-luna",
+    "api": "responses"
+  },
+  "tools": [
+    "custom:support_hours",
+    "custom:lookup_plan",
+    "custom:support_checklist"
+  ],
+  "skills": [
+    "./skills"
+  ],
+  "max_iter": 8
+}
+```
+
+هذه حقول مُنشئ Agent. مرّر الطلب عبر `messages` وقت التشغيل؛ ولا تضف حقل `input` ثابتًا إلى التعريف.
+
+### اختيار YAML أو Python
+
+```shell Terminal
+crewai create agent yaml_support --format yaml
+crewai create agent python_support --format python
+```
+
+ينشئ قالب YAML ملف `agent.yaml` بالحقول نفسها:
+
+```yaml
+conversational: true
+role: General-purpose AI agent
+goal: Help users accomplish tasks accurately using the available tools and skills.
+backstory: |-
+  # Identity
+  You are a general-purpose AI agent powered by CrewAI.
+
+  # Customization
+  Your behavior and capabilities are defined by this project's agent definition, tools, and skills. Customize these files for the user's needs. The included support tools are examples; use them only when relevant. Be clear about the capabilities available in this project and do not claim external actions without a tool result.
+llm:
+  model: openai/gpt-6-luna
+  api: responses
+tools:
+  - custom:support_hours
+  - custom:lookup_plan
+  - custom:support_checklist
+skills:
+  - ./skills
+max_iter: 8
+```
+
+يصدّر قالب Python المتغير `agent = Agent(...)` من `src/python_support/agent.py`. استخدمه عندما يتطلب تعريف Agent منطقًا برمجيًا بلغة Python.
+
+كل من `.yml` و`.yaml` مدعوم. عند إعادة تسمية ملف الإعدادات أو نقله، حدّث `definition` وقائمة `only-include` الخاصة بملف wheel معًا. يجب أن تبقى مسارات التعريف داخل جذر المشروع.
+
+إذا لم تحدد `definition` صراحةً، يبحث النظام عن ملف واحد في الجذر باسم `agent.py` أو `agent.json` أو `agent.yml` أو `agent.yaml`، أو عن المسار المعتاد `src/<package>/agent.py`. يؤدي العثور على ملفات متعددة إلى خطأ؛ اضبط `definition` لاختيار أحدها.
+
+## إضافة الأدوات من CLI
+
+في الطرفية، يفتح `crewai create agent` لمشروع بصيغة JSON أو YAML منتقي الأدوات نفسه الذي يفتحه `crewai create crew`، بما في ذلك تطبيقات CrewAI Platform. شغّل `crewai tool add` داخل المشروع لإضافة المزيد من الأدوات لاحقًا، إما من المنتقي أو بالاسم:
+
+```shell Terminal
+crewai tool add
+crewai tool add SerperDevTool platform:gmail/send-email
+```
+
+يضيف الأمر الأدوات إلى قائمة `tools` في التعريف، ويغيّر الاعتمادية `crewai` إلى `crewai[tools]` عندما تحتاجها إحدى الأدوات؛ شغّل `crewai install` بعد ذلك. يتم التحقق من تطبيقات CrewAI Platform على AMP قبل إضافتها، ويُحفظ Enterprise Action Auth Token في `.env`. شغّل `crewai tool setup` للتحقق من تطبيقات المنصة الموجودة بالفعل في التعريف، على سبيل المثال بعد استنساخ المشروع. أما Agents بلغة Python فتُعدَّل في `agent.py` بدلًا من ذلك.
+
+## إضافة أداة مخصصة
+
+استخدم الملف المُضمّن `tools/support_hours.py` كنقطة بداية لأداة أخرى:
+
+```python
+from crewai.tools import BaseTool
+
+
+class SupportHoursTool(BaseTool):
+    name: str = "support_hours"
+    description: str = "Return the fictional service's published support hours."
+
+    def _run(self) -> str:
+        return "Support is available Monday to Friday, 09:00-17:00 UTC."
+```
+
+يسجل التعريف المُنشأ الأدوات ومجلد المهارات صراحةً؛ ويستخدم YAML قوائم السلاسل النصية نفسها:
+
+```json
+{
+  "tools": [
+    "custom:support_hours",
+    "custom:lookup_plan",
+    "custom:support_checklist"
+  ],
+  "skills": [
+    "./skills"
+  ]
+}
+```
+
+يحمّل `custom:support_hours` صنفًا مشتقًا من `BaseTool` من `tools/support_hours.py`. أضف أي اعتماديات للأداة إلى `pyproject.toml` وحدّث ملف القفل باستخدام `crewai install`. حمّل شيفرة المشاريع الموثوقة فقط: تنفذ الأدوات المخصصة ومراجع Python شيفرة Python أثناء التحميل.
+
+## الأدوات والمهارات المرجعية
+
+تستخدم الأمثلة المُنشأة بيانات محلية خيالية. ولا تفحص الحسابات أو تعيد تعيين كلمات المرور أو تصدر مبالغ مستردة أو تنشئ تذاكر.
+
+| الأداة | المدخل | النتيجة |
+| --- | --- | --- |
+| `support_hours` | لا شيء | ساعات الدعم المنشورة بتوقيت UTC |
+| `lookup_plan` | `plan`: `starter` أو `pro` | عدد المقاعد وقناة الدعم |
+| `support_checklist` | `topic`: `sign-in` أو `billing` | خطوات استكشاف الأخطاء |
+
+يبدأ مجلد `skills/` فارغًا، مع ملف `.gitkeep` فقط للاحتفاظ به في Git والحزم المبنية. أضف `skills/<name>/SKILL.md` مع حقلي `name` و`description` في الترويسة لإنشاء مهارة. تُكتشف المهارات المضافة كبيانات وصفية؛ ويمكن لـ Agent استخدام `load_skill` لتحميل التعليمات المناسبة عند الحاجة.
+
+تُحل مسارات المهارات المحلية في YAML/JSON نسبةً إلى جذر المشروع، بما في ذلك عند استدعاء `load_agent_project(path)` من مجلد آخر. يحتفظ قالب Python بمجلدي `tools/` و`skills/` داخل `src/<package>/` ويربط مسار المهارات بملف `agent.py`. يتضمن ملف wheel وأرشيف النشر هذه الملفات.
+
+جرّب طلبًا يجمع إمكانات المثال:
+
+```shell Terminal
+crewai run --inputs '{"messages":"I use the Pro plan and cannot sign in. Use the available tools to explain what I should try and when support is available. Write a short customer reply."}'
+```
+
+## تمرير سجل رسائل
+
+يقبل `messages` أيضًا قائمة غير فارغة من الرسائل التي تتضمن role/content:
+
+```shell Terminal
+crewai run --inputs '{"messages":[{"role":"user","content":"Use support_hours to verify the published support hours."}]}'
+```
+
+ينشئ كل استدعاء kickoff كائن Agent جديدًا ونسخًا جديدة من الأدوات المحلية المخصصة العادية. لا تحتفظ هذه المشاريع بسجل المحادثة تلقائيًا بين استدعاءات kickoff. قد تشير مراجع Python العامة الحالية إلى كائنات singleton على مستوى الوحدة؛ ولا يعزل المُحمّل حالتها القابلة للتغيير.
+
+للاستخدام البرمجي، يتبع مُحمّل SDK التجريبي قواعد اختيار المشروع نفسها:
+
+```python
+from crewai.project import load_agent_project
+
+agent = load_agent_project("./support_agent")
+result = agent.kickoff("What are the support hours?")
+print(result.raw)
+```
+
+## التحقق من المعاينة ونشرها
+
+```shell Terminal
+crewai deploy validate
+```
+
+يتحقق التحقق من YAML/JSON من الحقول وصياغة مراجع Python وتعريفات الأدوات دون تنفيذ شيفرة Python الخاصة بالمشروع أو إنشاء Agents أو أدوات أو عملاء المزوّدين. تُستورد نقاط الدخول المكتوبة بلغة Python وقد تنفّذ شيفرة المشروع. لا يشغّل التحقق kickoff. يتضمن مسار إنشاء الأرشيف المعتاد التعريف والأدوات والمهارات وملف القفل، مع استبعاد `.env` و`.venv`.
+
+للنشر باستخدام بيئة تشغيل Enterprise متوافقة مع المعاينة، اتبع سير عمل النشر الحالي الموضح في [مرجع CLI](/edge/ar/concepts/cli). تقبل API المُدارة المدخلات نفسها:
+
+```json
+{"inputs": {"messages": "What are the support hours?"}}
+```
+
+## عمليات نشر مُدارة تدعم المحادثة
+
+مع بيئة تشغيل Enterprise التجريبية المتوافقة، يضبط محوّل Agent الداخلي `conversational = True`. تستخدم المحادثة Agent المحدد وأدواته في كل دور. ابدأ جلسة، ثم أعد استخدام `session_id` في الرسائل اللاحقة:
+
+```http
+POST /chat/start
+Authorization: Bearer <deployment-token>
+Content-Type: application/json
+
+{}
+```
+
+```http
+POST /chat/<session_id>/message
+Authorization: Bearer <deployment-token>
+Content-Type: application/json
+
+{"message": "Remember that my project is Cedar Finch.", "stream": false}
+```
+
+```http
+GET /chat/<session_id>/history
+Authorization: Bearer <deployment-token>
+```
+
+تعيد كل رسالة `kickoff_id` مختلفًا؛ استعلم عن `/status/<kickoff_id>` حتى يكتمل الدور قبل إرسال رسالة أخرى. تحتفظ الجلسة بسجل رسائل المستخدم والمساعد وتمرره إلى Agent جديد في كل دور. يتضمن سجل المحادثة الإجابة الموجهة للمستخدم، بينما تحتفظ نتائج التنفيذ بمخرجات Agent المنظمة وبيانات الاستخدام. تعتمد مدة الجلسة واستمرارية بياناتها على إعدادات التخزين في بيئة التشغيل المنشورة. لكل جلسة سجل منفصل.
+
+يبقى `POST /kickoff` متاحًا لعمليات التنفيذ المستقلة. يفتح `crewai run` محليًا واجهة المحادثة، بينما ينفذ `crewai run --inputs` استدعاء kickoff واحدًا. يفعّل المشروع المُنشأ علم المحادثة في تعريف Agent؛ ولا تحتاج إلى كتابة Flow أو `main.py`.
+
+جرى اختبار هذه المعاينة باستخدام API تعمل محليًا وعامل Celery. لا يزال بث الرموز، والاستعادة/نقاط التحقق، وتوفير بنية تشغيل مخصصة لـ Agent، والتوافق مع حاويات الإنتاج وإصداراته خارج النطاق الذي جرى التحقق منه.
+
+## حالة الوكيل
+
+ميزة تجريبية. يمكن لـ Agent محادثة أن يحتفظ بحالة ذات أنواع محددة: مرّر نموذج Pydantic إلى `state=`. تُحفظ الحالة بين الأدوار. في كل دور يتلقاها الوكيل كبيانات، سطرًا لكل مسار، في رسالة محددة بالوسم `<application_data>` توضع مباشرة قبل أحدث رسالة من المستخدم؛ وتُبنى هذه الرسالة من جديد في كل دور ولا تُحفظ أبدًا في المحادثة. ويحصل الوكيل أيضًا على أداتين لتغيير الحالة:
+
+- `update_state` تستبدل حقولًا كاملة. لها وسيط اختياري واحد لكل حقل يُسمح للوكيل بتغييره.
+- `patch_state` تضيف عنصرًا واحدًا أو تستبدله أو تزيله عند مسار عُرض على الوكيل، مثل `/todos/0/done`، أو `/todos/-` للإضافة في النهاية. القيم نص JSON. كل مسار في الاستدعاء الواحد يعني ما كان يعنيه حين رأى الوكيل الحالة: تُطبَّق عمليات الاستبدال أولًا، ثم عمليات الإضافة والإزالة من النهاية إلى البداية.
+
+الوكيل الذي لا يُسمح له بتغيير أي حقل، لأن كل الحقول مخفية أو للقراءة فقط، لا يحصل على أي من الأداتين: يقرأ حالته ويُخبَر بأن التطبيق وحده يستطيع تغييرها.
+
+يُتحقق من كل تغيير باستخدام نموذجك قبل حفظه. والتغيير المرفوض يخبر الوكيل بالسبب.
+
+الحقول التي يستطيع الوكيل تغييرها مدخلات غير موثوقة: يستطيع المستخدم أن يدفع الوكيل إلى كتابة أي شيء فيها. تحقّق منها في أدواتك بدلًا من الوثوق بها، واحفظ القيم التي تعتمد عليها أدواتك، مثل هوية المستخدم، في حقول مخفية أو للقراءة فقط يضبطها خادمك.
+
+```python
+from pydantic import BaseModel
+
+from crewai import Agent
+
+
+class Todo(BaseModel):
+    text: str
+    done: bool = False
+
+
+class DeskState(BaseModel):
+    user_id: str | None = None
+    groups: list[str] = []
+    plan_tier: str = "free"
+    todos: list[Todo] = []
+
+
+agent = Agent(
+    role="Desk assistant",
+    goal="Keep track of what the user needs to do",
+    backstory="You are concise and accurate.",
+    conversational=True,
+    state=DeskState,
+    external_editable_state=["user_id", "groups", "plan_tier"],
+    agent_hidden_state=["user_id", "groups"],
+    agent_readonly_state=["plan_tier"],
+)
+agent.handle_turn(
+    "Add 'call Acme' to my todos.",
+    state={"user_id": "u-123", "groups": ["sales"], "plan_tier": "pro"},
+)
+print(agent.as_flow().state.todos)
+```
+
+| الإعداد | ما يفعله |
+|---|---|
+| `agent_hidden_state` | لا يستطيع الوكيل رؤية هذه الحقول أو تغييرها. يتلقى الـ patch الموجّه إلى أحدها الرد نفسه الذي يتلقاه مسار غير موجود، ونتائج الأدوات لا تتضمنها. |
+| `agent_readonly_state` | يرى الوكيل هذه الحقول، معلَّمة بأنها للقراءة فقط، لكنه لا يستطيع تغييرها. |
+| `external_editable_state` | يمكن لمستدعي دور المحادثة تعيين هذه الحقول باستخدام `handle_turn(..., state=...)`، كما في [Flow المحادثة](/edge/ar/guides/flows/conversational-flows). تُطبَّق قيمة المستدعي في بداية كل دور. |
+
+يجب أن تسمي كل قائمة حقولًا من الحالة، ولا يمكن للحالة أن تعلن حقول المحادثة نفسها (`messages` و`id` وبقية `ConversationState`)؛ ويرفع Agent الخطأ `ValueError` عند إعلانه. تُحفظ الحالة باستمرارية Flow كما يفعل `@persist`: افتراضيًا في ملف SQLite. يُحفظ كل شيء تحت معرّف الجلسة ويشمل ذلك رسائل المحادثة، لذا فإن وكيلين لهما حالة ويستخدمان معرّف الجلسة نفسه مع المخزن نفسه يتشاركان محادثة واحدة: امنح كل محادثة معرّف جلسة خاصًا بها. أما Agent بلا `state` فلا يحفظ شيئًا بين العمليات، ولا يحصل على أدوات الحالة ولا على تعليمات إضافية ولا على رسالة بيانات. ولا يستخدم `kickoff()` المنفرد ولا الوكلاء داخل Crew هذه الحالة.
+
+### قراءة الحالة من أدواتك
+
+تستدعي الأداة `current_state()` لتحصل على نسخة من حالة المحادثة التي تعمل فيها. تُقرأ النسخة لحظة الاستدعاء، لذا تتضمن التغييرات التي أجراها الوكيل في وقت سابق من الدور، وتتضمن الحقول المخفية. تغيير النسخة لا يغيّر شيئًا. وخارج الدور ترفع `RuntimeError`.
+
+```python
+from crewai.tools import BaseTool, current_state
+
+ACCOUNTS = {"sales": ["Acme Corp", "Globex"], "finance": ["Initech payroll"]}
+
+
+class ListMyAccounts(BaseTool):
+    name: str = "list_my_accounts"
+    description: str = "List the accounts the current user may see."
+
+    def _run(self) -> str:
+        state = current_state()
+        return ", ".join(a for group in state.groups for a in ACCOUNTS.get(group, []))
+```
+
+### الوكلاء بصيغة JSON وYAML
+
+مرّر `state` على شكل JSON Schema. وتأخذ القوائم الثلاث أسماء الحقول نفسها.
+
+```json agent.json
+{
+  "role": "Desk assistant",
+  "goal": "Keep track of what the user needs to do",
+  "backstory": "You are concise and accurate.",
+  "conversational": true,
+  "state": {
+    "type": "object",
+    "properties": {
+      "user_id": {"type": "string", "default": ""},
+      "todos": {"type": "array", "items": {"type": "string"}, "default": []}
+    }
+  },
+  "external_editable_state": ["user_id"],
+  "agent_hidden_state": ["user_id"]
+}
+```
+
+<Warning>
+- تُحفظ الحالة بين الأدوار وتظهر في التتبعات، لذا فهي ليست مكانًا للأسرار. المخفي لا يعني السري: الحقل مخفي عن الوكيل فقط، ويظل المستدعون يحصلون عليه.
+- الحقل المدرج في `external_editable_state` قابل للكتابة من قِبل أي شخص يملك الرمز المميز (token).
+- مع AG-UI تصل الحالة من المتصفح. يجب أن يعيّن خادمك حقول الهوية مثل `user_id` في كل طلب يمرّره، وإلا فقد يرسل متصفح مستخدم نهائي هوية شخص آخر. وعندما يستدعي المتصفح AMP مباشرةً برمز مستخدم AMP، لا يوجد خادم يعيّن الحالة، فلا تمرّر الهوية بهذه الطريقة.
+- للإخفاء أثر جانبي: لا يستطيع الوكيل تصحيح ادعاء خاطئ من المستخدم عن نفسه. عندما طلب مستخدم من فريق المبيعات "حساباتي المالية"، سرد الوكيل حسابات المستخدم الحقيقية لكنه سمّاها حسابات مالية.
+</Warning>
+
+## الموافقة على الأدوات
+
+ميزة تجريبية. اذكر في `tools_requiring_approval` الأدوات التي لا يجوز تشغيلها إلا بعد أن يوافق الشخص الذي في المحادثة على الاستدعاء. يطابق الاسم الأداة مع بادئة خادم MCP الخاص بها أو بدونها، لذا يطابق `crm_log_meeting` الأداة `mcp_example_com_hubspot_crm_log_meeting`، وهو الاسم الذي يعطيه crewAI لتلك الأداة من الخادم أدناه.
+
+```json agent.json
+{
+  "role": "Account assistant",
+  "goal": "Keep the CRM up to date",
+  "backstory": "You are concise.",
+  "conversational": true,
+  "mcps": ["https://mcp.example.com/hubspot"],
+  "tools_requiring_approval": ["crm_log_meeting"]
+}
+```
+
+عندما يستدعي الوكيل أداة مدرجة في دور من أدوار المحادثة، لا يعمل شيء ويتوقف الدور مؤقتًا حتى يؤكد الشخص الذي في المحادثة الاستدعاء أو يرفضه. يرى هذا الشخص الاستدعاء باسم الأداة الكامل، مثل `{"tool": "mcp_example_com_hubspot_crm_log_meeting", "arguments": {"account": "Acme", "notes": "Renewal in May"}}`، مع الخيارين `approve` و`reject`، ويرد في المحادثة. خارج AMP، يعيد الدور `HumanFeedbackPending` ويمرر تطبيقك رد الشخص إلى `resume()`، كما في أي flow متوقف مؤقتًا.
+
+<Note>
+تأكيد الأداة ليس مراجعة بشرية ضمن الحلقة (human-in-the-loop): لا يرد عليه إلا الشخص الذي في المحادثة. لا يمر أبدًا عبر مزوّد `@human_feedback`، لذلك لا ينشئ على CrewAI AMP مراجعة في قائمة المراجعات، ولا يرسل بريدًا إلكترونيًا، ولا تنطبق عليه قواعد المعتمِدين. على AMP يعمل مع الوكلاء المُدارين (managed agents) فقط.
+</Note>
+
+| الرد | ما يحدث |
+|---|---|
+| `approve` | تعمل الأداة مرة واحدة بالوسائط المعروضة، عبر مسار الأدوات المعتاد للوكيل، فتراها الخطافات (hooks) وأحداث الأدوات والتتبعات. يحصل الوكيل على النتيجة ويرد. |
+| `reject` أو عدم الرد | لا يعمل شيء. يُخبَر الوكيل بأن المستخدم رفض الاستدعاء. |
+| أي نص آخر | لا يعمل شيء. يُخبَر الوكيل بأن المستخدم رفض الاستدعاء، ويتلقى كلمات المستخدم رسالةً من المستخدم نفسه، فيمكنه اقتراح استدعاء معدّل يطلب الموافقة من جديد. |
+
+يتلقى الوكيل النتيجة كبيانات، في رسالة محددة بالوسم `<application_data>` بعد رسالة المستخدم: الاستدعاء، ثم نتيجته أو أن المستخدم رفضه. وتأتي بعدها الكلمات التي رد بها المستخدم رسالةً من المستخدم نفسه. وحتى ينتهي الدور، يتلقى كل تشغيل لاحق للوكيل هذه الرسائل لكل استدعاء أُجيب عنه في الدور. ولا تُحفظ هذه الرسائل في المحادثة.
+
+ما يعمل هو الاستدعاء المحفوظ مع الإيقاف المؤقت، وليس أبدًا استدعاءً مُرسلًا مع رسالة. لا تُخزَّن نتائج الأداة المدرجة في ذاكرة التخزين المؤقت أبدًا. وبينما ينتظر استدعاءٌ الرد، تُرفض أي رسالة جديدة في المحادثة نفسها بخطأ: أجب عن الاستدعاء أولًا.
+
+يُحفظ الاستدعاء المنتظر مع الدور المتوقف مؤقتًا في تخزين الـ flow، فيمكن للشخص أن يجيب عنه لاحقًا، دون حد زمني، ولكن فقط ما دام ذلك التخزين يحتفظ به. على CrewAI AMP، تحتاج عُمّال (workers) النشر إلى تخزين flow دائم يبقى بعد إعادة التشغيل وإعادة النشر، ويتشاركونه جميعًا عندما يكون هناك أكثر من عامل واحد. ومن دونه، يضيع الاستدعاء المنتظر عند إعادة تشغيل العامل، وعلى الشخص أن يطلب من جديد.
+
+القيود:
+
+- عندما يطلب النموذج عدة أدوات دفعة واحدة، تعمل الاستدعاءات التي تسبق أول أداة مدرجة ولا يعمل الباقي. تصل الاستدعاءات التي عملت قبل الإيقاف المؤقت، في تلك الدفعة أو في وقت سابق من التشغيل نفسه، إلى التشغيل التالي للوكيل كبيانات، فلا يكررها. لا يؤكدها أحد ولا يلغيها الرفض، لذا أدرج كل أداة تُغيّر شيئًا.
+- الاستدعاء الذي يتجاوز 16,000 حرف بصيغة JSON لا يُعرض للتأكيد أبدًا: يُخبَر الوكيل بأن يختصره، فيرى الشخص الاستدعاء كاملًا دائمًا. ولا يوقف مثل هذا الاستدعاء الدفعة: تُنفَّذ استدعاءات النموذج الأخرى التي تليه في الرد نفسه.
+- أداتان مدرجتان تعنيان موافقتين، واحدة تلو الأخرى.
+- تصل نتيجة الاستدعاء الموافق عليه إلى الوكيل كاملة، حتى لو كانت كبيرة إلى حد أن الوكيل كان سيقرؤها على أجزاء من ملف في غير هذه الحالة.
+- خارج دور المحادثة، كما في `kickoff()` لمرة واحدة أو في خطوة وكيل داخل Flow عادي أو داخل Crew أو في وكيل تشغّله إحدى أدوات الوكيل، لا تعمل الأداة المدرجة أبدًا: يُخبَر الوكيل بأنها تحتاج إلى موافقة.

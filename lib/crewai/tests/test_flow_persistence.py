@@ -836,3 +836,56 @@ def test_install_persistence_routes_persist_saves_to_installed_backend(tmp_path)
     assert saved is not None
     assert saved["counter"] == 7
     assert saved["message"] == "via-installed"
+
+
+def test_class_persist_saves_state_after_inherited_methods(tmp_path):
+    """A @persist subclass runs and saves the base class's flow methods."""
+    persistence = SQLiteFlowPersistence(os.path.join(tmp_path, "inherited.db"))
+
+    class BaseFlow(Flow[StateStub]):
+        @start()
+        def begin(self):
+            self.state.counter += 1
+
+        @listen(begin)
+        def finish(self):
+            self.state.message = "done"
+
+    @persist(persistence)
+    class ChildFlow(BaseFlow):
+        pass
+
+    flow = ChildFlow()
+    flow.kickoff()
+
+    saved_state = persistence.load_state(flow.state.id)
+    assert saved_state is not None
+    assert saved_state["counter"] == 1
+    assert saved_state["message"] == "done"
+
+
+def test_class_persist_saves_reply_from_inherited_conversational_handler(tmp_path):
+    """An inherited @listen handler's reply is stored for a @persist subclass."""
+    from crewai.flow import ConversationState
+
+    persistence = SQLiteFlowPersistence(os.path.join(tmp_path, "chat.db"))
+
+    class BaseChat(Flow[ConversationState]):
+        conversational = True
+
+        def route_turn(self, context):
+            return "reply"
+
+        @listen("reply")
+        def handle_reply(self) -> str:
+            return f"echo: {self.state.current_user_message}"
+
+    @persist(persistence)
+    class ChildChat(BaseChat):
+        pass
+
+    assert ChildChat().handle_turn("hi", session_id="s1") == "echo: hi"
+
+    saved_state = persistence.load_state("s1")
+    assert saved_state is not None
+    assert [m["content"] for m in saved_state["messages"]] == ["hi", "echo: hi"]

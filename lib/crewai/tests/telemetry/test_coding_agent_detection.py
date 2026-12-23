@@ -27,6 +27,12 @@ from crewai.utilities.constants import (
     OPENCODE_ENV_VARS,
     RUNTIME_CONTEXT_ENV_MARKERS,
 )
+from crewai_core.runtime_env import (
+    CI_ENV_VARS,
+    CI_PROVIDER_ENV_MARKERS,
+    KNOWN_CI_PROVIDERS,
+    detect_ci_provider,
+)
 
 
 # Derived from the shared tables rather than restated, so adding an assistant
@@ -651,13 +657,63 @@ def test_all_common_attributes_land_on_exported_spans(clean_env, monkeypatch, ot
 def test_runtime_markers_are_detected_by_presence(clean_env, monkeypatch):
     """An empty value still means the platform set the marker.
 
-    Some platforms export a bare `CI=`; truthiness checks would drop those
-    runs to the TTY fallback and mislabel them as ordinary local executions.
+    Truthiness checks would drop those runs to the TTY fallback and mislabel
+    them as ordinary local executions.
     """
     monkeypatch.setattr("os.path.exists", lambda path: False)
-    clean_env.setenv("CI", "")
+    clean_env.setenv("GITLAB_CI", "")
 
     assert detect_runtime_context() == "ci"
+    assert detect_ci_provider() == "gitlab"
+
+
+@pytest.mark.parametrize("value", ["false", "FALSE", "0", "no", "off", "", "  "])
+def test_falsy_generic_ci_is_not_ci(clean_env, monkeypatch, value):
+    """`CI=false` is an opt-out, and used to label ordinary runs as CI."""
+    monkeypatch.setattr("os.path.exists", lambda path: False)
+    clean_env.setenv("CI", value)
+
+    assert detect_runtime_context() != "ci"
+    assert detect_ci_provider() == "none"
+
+
+@pytest.mark.parametrize("value", ["true", "TRUE", "1", "yes", "on", "some-provider"])
+def test_generic_ci_is_ci_from_an_unnamed_provider(clean_env, value):
+    clean_env.setenv("CI", value)
+
+    assert detect_runtime_context() == "ci"
+    assert detect_ci_provider() == "other"
+
+
+@pytest.mark.parametrize(
+    ("env_var", "provider"),
+    [(var, name) for name, env_vars in CI_PROVIDER_ENV_MARKERS for var in env_vars],
+)
+def test_provider_marker_names_the_provider_over_generic_ci(
+    clean_env, env_var, provider
+):
+    """Providers set CI too; the specific marker must win."""
+    clean_env.setenv("CI", "true")
+    clean_env.setenv(env_var, "true")
+
+    assert detect_ci_provider() == provider
+    assert detect_runtime_context() == "ci"
+
+
+def test_ci_provider_is_always_a_known_literal(clean_env):
+    for var in CI_ENV_VARS:
+        clean_env.setenv(var, "private-value-77")
+        assert detect_ci_provider() in KNOWN_CI_PROVIDERS
+        clean_env.delenv(var)
+    assert detect_ci_provider() == "none"
+
+
+def test_common_attributes_carry_ci_provider(clean_env, monkeypatch):
+    clean_env.setenv("GITHUB_ACTIONS", "true")
+
+    attributes = _common_attributes(monkeypatch)
+
+    assert attributes["ci_provider"] == "github_actions"
 
 
 def test_managed_platforms_are_not_reported_as_serverless(clean_env):
