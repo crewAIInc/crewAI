@@ -53,6 +53,17 @@ class TestSanitizeScopeName:
     def test_mixed_ascii_and_non_ascii_names_stay_distinct(self) -> None:
         assert sanitize_scope_name("研究A") != sanitize_scope_name("财务A")
 
+    def test_nfd_and_nfc_forms_match(self):
+        assert sanitize_scope_name("cafe\u0301_worker") == sanitize_scope_name(
+            "caf\u00e9_worker"
+        )
+
+    def test_combining_marks_do_not_collide(self):
+        assert sanitize_scope_name("e\u0301") != sanitize_scope_name("e\u0300")
+        assert sanitize_scope_name("cafe\u0301_worker") != sanitize_scope_name(
+            "cafe\u0300_worker"
+        )
+
     def test_name_with_underscores(self) -> None:
         # Underscores are preserved
         assert sanitize_scope_name("test_agent") == "test_agent"

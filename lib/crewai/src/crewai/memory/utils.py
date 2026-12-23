@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 
 
 def sanitize_scope_name(name: str) -> str:
@@ -34,10 +35,13 @@ def sanitize_scope_name(name: str) -> str:
     """
     if not name:
         return "unknown"
-    lowered = name.lower().strip()
+    lowered = unicodedata.normalize("NFC", name).lower().strip()
     sanitized = re.sub(r"[^a-z0-9_-]", "-", lowered)
     sanitized = re.sub(r"-+", "-", sanitized).strip("-")
-    if any(ch.isalnum() and not ch.isascii() for ch in lowered):
+    if any(
+        not ch.isascii() and (ch.isalnum() or unicodedata.combining(ch))
+        for ch in lowered
+    ):
         digest = hashlib.sha256(lowered.encode("utf-8")).hexdigest()[:8]
         return f"{sanitized or 'unknown'}-{digest}"
     return sanitized or "unknown"
