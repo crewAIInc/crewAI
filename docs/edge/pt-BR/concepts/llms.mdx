@@ -169,7 +169,7 @@ Nesta seção, você encontrará exemplos detalhados que ajudam a selecionar, co
     - `auto_chain`: Rastrear e usar automaticamente IDs de resposta para conversas multi-turno
     - `auto_chain_reasoning`: Rastrear itens de raciocínio criptografados para conformidade ZDR (Zero Data Retention)
 
-    **Raciocínio com ferramentas:** alguns modelos, como o GPT-6 Luna, só raciocinam com ferramentas de função na Responses API. Quando a OpenAI recusa uma chamada assim no Chat Completions, o CrewAI a envia para a Responses API, e o modelo continua raciocinando. Para respostas mais rápidas e baratas, sem raciocínio, defina `reasoning_effort="none"`.
+    **Raciocínio com ferramentas:** o GPT-6 Luna não raciocina enquanto usa ferramentas de função, a menos que você peça. Defina `reasoning_effort`, por exemplo `LLM(model="gpt-6-luna", reasoning_effort="medium")`, e o CrewAI envia essas chamadas para a Responses API, onde o modelo faz as duas coisas. As respostas demoram mais e custam mais.
 
     <Tip>
       Use a Responses API para novos projetos, especialmente ao trabalhar com modelos de raciocínio (o1, o3, o4) ou quando precisar de suporte multimodal nativo para [arquivos](/pt-BR/concepts/files).
