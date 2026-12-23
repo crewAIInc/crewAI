@@ -91,10 +91,11 @@ _LEARNED_RESPONSES_ONLY_MODELS: set[tuple[str, str]] = set()
 # itself are different models, and one must not silence the other.
 _LEARNED_NO_REASONING_EFFORT_MODELS: set[tuple[str, str]] = set()
 
-# (endpoint, model) pairs whose function tools /v1/chat/completions served only
-# with `reasoning_effort="none"` (GPT-5.6, GPT-6 Luna), after rejecting the
-# server-default effort. Later tool calls send "none" up front, so each one does
-# not pay the rejected round trip again.
+# (endpoint, model) pairs whose function tools an OpenAI-compatible server served
+# only with `reasoning_effort="none"`, after rejecting the server-default effort.
+# Later tool calls send "none" up front, so each one does not pay the rejected
+# round trip again. OpenAI's own tool calls move to /v1/responses instead, where
+# the model keeps its reasoning.
 _LEARNED_TOOLS_WITHOUT_REASONING_MODELS: set[tuple[str, str]] = set()
 
 # Upstream status codes carried inside a 200 body, mapped to the exception the SDK
@@ -766,8 +767,12 @@ class OpenAICompletion(BaseLLM):
 
             if self._rejects_reasoning_effort_with_tools(cause):
                 retry_params = self._reasoning_effort_none_params(completion_params)
-                if retry_params is not None and self._offers_reasoning_effort_none(
-                    cause
+                # OpenAI serves the same call on /v1/responses with the model's
+                # reasoning; another server may not have that endpoint.
+                if (
+                    self._on_compatible_server()
+                    and retry_params is not None
+                    and self._offers_reasoning_effort_none(cause)
                 ):
                     logging.debug(
                         'Retrying %r with reasoning_effort="none": function tools '
@@ -932,8 +937,12 @@ class OpenAICompletion(BaseLLM):
 
             if self._rejects_reasoning_effort_with_tools(cause):
                 retry_params = self._reasoning_effort_none_params(completion_params)
-                if retry_params is not None and self._offers_reasoning_effort_none(
-                    cause
+                # OpenAI serves the same call on /v1/responses with the model's
+                # reasoning; another server may not have that endpoint.
+                if (
+                    self._on_compatible_server()
+                    and retry_params is not None
+                    and self._offers_reasoning_effort_none(cause)
                 ):
                     try:
                         result = await dispatch(retry_params)
