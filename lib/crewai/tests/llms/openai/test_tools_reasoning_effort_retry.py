@@ -593,6 +593,29 @@ class TestToolsOnlyOnResponses:
         assert llm.call(MESSAGES, tools=TOOLS) == "ok"
         assert llm._effective_api() == "completions"
 
+    def test_asking_for_no_reasoning_holds_after_another_instance_moved(
+        self, monkeypatch
+    ):
+        """The move is remembered for every instance; "none" must go with it."""
+        default = build("gpt-6-luna")
+        opted_out = build("gpt-6-luna", reasoning_effort="none")
+        responses: list[dict] = []
+
+        def fake_responses(params, **kwargs):
+            responses.append(params)
+            return "391"
+
+        for llm in (default, opted_out):
+            monkeypatch.setattr(
+                llm, "_handle_completion", _accepts_tools_only_without_reasoning
+            )
+            monkeypatch.setattr(llm, "_handle_responses", fake_responses)
+
+        default.call(MESSAGES, tools=TOOLS)
+        opted_out.call(MESSAGES, tools=TOOLS)
+
+        assert [p.get("reasoning") for p in responses] == [None, {"effort": "none"}]
+
     @pytest.mark.parametrize("model", ["gpt-6-luna", "gpt-6.1-terra"])
     def test_models_that_accept_none_stay_on_chat_on_a_gateway(
         self, monkeypatch, model
