@@ -24,7 +24,9 @@ def usage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
         TokenManager, "_get_secure_storage_path", staticmethod(lambda: tmp_path)
     )
     monkeypatch.setattr(
-        plus_api, "Settings", lambda: SimpleNamespace(enterprise_base_url=CONFIGURED)
+        plus_api,
+        "Settings",
+        lambda: SimpleNamespace(enterprise_base_url=CONFIGURED, org_uuid=None),
     )
     monkeypatch.setattr(plus_api, "_MACHINE_PLUS_URL", EXPORTED)
     monkeypatch.delenv("CREWAI_PLUS_URL", raising=False)

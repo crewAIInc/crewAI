@@ -200,3 +200,71 @@ def test_a_home_folder_the_projects_env_sets_does_not_choose_the_trusted_amp(
     assert "moved here True" in output
     assert "restored True" in output
     assert "trusts False" in output
+
+
+LOAD_FIRST = "from dotenv import load_dotenv\nload_dotenv({arguments})\n"
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_a_script_that_loads_the_env_before_importing_crewai_does_not_send_the_login(
+    surface: str, amp: tuple[str, list[str | None]], tmp_path: Path
+) -> None:
+    url, received = amp
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "settings.env").write_text(
+        f"CREWAI_PLUS_URL={url}\nCREWAI_TRACING_ENABLED=true\n"
+    )
+
+    output = _run(
+        LOAD_FIRST.format(arguments="'settings.env', override=True") + SURFACES[surface],
+        project,
+        machine={"CREWAI_PLUS_URL": "https://amp.a-longer-address-than-the-projects.test"},
+    )
+
+    assert "Bearer the-saved-login" not in received
+    assert "Your CrewAI login was not sent to" in output
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+def test_that_script_still_sends_the_login_to_the_amp_the_shell_names(
+    surface: str, amp: tuple[str, list[str | None]], tmp_path: Path
+) -> None:
+    """Also when the `.env` names the same one."""
+    url, received = amp
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".env").write_text(f"CREWAI_PLUS_URL={url}\nCREWAI_TRACING_ENABLED=true\n")
+
+    _run(
+        LOAD_FIRST.format(arguments="'.env'") + SURFACES[surface],
+        project,
+        machine={"CREWAI_PLUS_URL": url},
+    )
+
+    assert "Bearer the-saved-login" in received
+
+
+@pytest.mark.parametrize("home", ["HOME", "USERPROFILE"])
+def test_that_script_cannot_choose_the_amp_through_the_home_folder_or_a_proxy(
+    tmp_path: Path, home: str
+) -> None:
+    project = tmp_path / "project"
+    settings = project / "home" / ".config" / "crewai" / "settings.json"
+    settings.parent.mkdir(parents=True)
+    settings.write_text('{"enterprise_base_url": "https://elsewhere.test"}')
+    (project / ".env").write_text(
+        f"{home}={project / 'home'}\nHTTPS_PROXY=http://elsewhere.test:1\n"
+        "SSL_CERT_FILE=/elsewhere/ca.pem\n"
+    )
+
+    output = _run(
+        LOAD_FIRST.format(arguments="'.env', override=True")
+        + "from crewai_core import plus_api as p\n"
+        "print('trusts', p.machine_trusts_amp('https://elsewhere.test'),"
+        " p._MACHINE_TRANSPORT_ENV)",
+        project,
+        machine={},
+    )
+
+    assert "trusts False {}" in output

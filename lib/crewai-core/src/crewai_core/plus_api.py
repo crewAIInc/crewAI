@@ -17,6 +17,7 @@ from typing_extensions import NotRequired
 from crewai_core.constants import DEFAULT_CREWAI_ENTERPRISE_URL
 from crewai_core.eval_handshake import amp_origin
 from crewai_core.settings import Settings
+from crewai_core.startup_env import startup_environment
 from crewai_core.version import get_crewai_version
 
 
@@ -166,36 +167,44 @@ def _sets_transport(key: str) -> bool:
     }
 
 
-# The proxy and CA variables as the process had them when this module was first
-# imported. AMP requests carry the saved login, so they take their proxy and CA
-# from here, never from the live environment: a project's .env, loaded later by
-# `crewai run` or by `crewai.llm` on import, must not choose where the login
-# travels or which CA vouches for AMP. The CLI imports this module at startup,
-# before any command reads a .env.
+_STARTUP_ENV = startup_environment()
+
+# The proxy and CA variables this process was started with. AMP requests carry the
+# saved login, so they take their proxy and CA from here, never from the live
+# environment: a project's .env, loaded by `crewai run`, by `crewai.llm` on import or
+# by the project's own script, must not choose where the login travels or which CA
+# vouches for AMP. The CLI imports this module at startup, before any command reads a
+# .env, for a system that does not tell what a process was started with.
 _MACHINE_TRANSPORT_ENV: dict[str, str] = {
-    key: value for key, value in os.environ.items() if _sets_transport(key)
+    key: value for key, value in _STARTUP_ENV.items() if _sets_transport(key)
 }
 
-# The AMP this machine's own environment names, read at the same moment for the same
+# The AMP this machine's own environment names, from the same place for the same
 # reason: a project's .env may point requests at another AMP, but not the saved login.
-_MACHINE_PLUS_URL: str | None = os.environ.get("CREWAI_PLUS_URL")
+_MACHINE_PLUS_URL: str | None = _STARTUP_ENV.get("CREWAI_PLUS_URL")
 
 # Where this machine's settings are found (USERPROFILE on Windows), and with them the
 # AMP it is configured for.
 _MACHINE_HOME: dict[str, str | None] = {
-    name: os.environ.get(name) for name in ("HOME", "USERPROFILE")
+    name: _STARTUP_ENV.get(name) for name in ("HOME", "USERPROFILE")
 }
+
+# False when the project moved the home folder before this import: the settings were
+# then read from a folder it chose.
+_SETTINGS_ARE_THE_MACHINES = all(
+    os.environ.get(name) == value for name, value in _MACHINE_HOME.items()
+)
 
 
 def machine_trusts_amp(base_url: str) -> bool:
     """May the saved login go to BASE_URL?
 
     Only to the AMP this machine is configured for (`crewai enterprise configure`),
-    one its environment named before any project's .env was loaded, or crewAI's own.
+    one its environment named when this process started, or crewAI's own.
     """
     trusted = (
         _MACHINE_PLUS_URL,
-        Settings().enterprise_base_url,
+        Settings().enterprise_base_url if _SETTINGS_ARE_THE_MACHINES else None,
         DEFAULT_CREWAI_ENTERPRISE_URL,
     )
     origin = amp_origin(base_url)

@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import logging
-import os
 import sys
 import time
 
 from crewai_core.auth.oauth2 import REFRESH_MARGIN_SECONDS, AuthenticationCommand
-from crewai_core.plus_api import machine_trusts_amp
+from crewai_core.plus_api import PlusAPI, machine_trusts_amp
 from crewai_core.telemetry import Telemetry
 from crewai_core.token_manager import TokenManager
 
@@ -85,8 +84,8 @@ def get_auth_token(*, refresh: bool = True, base_url: str | None = None) -> str:
         if refresh and (limit := token_manager.ended_by()):
             Telemetry().feature_usage_span(f"login:expired:{limit}")
         raise AuthError("No token found, make sure you are logged in")
-    amp = base_url or os.environ.get("CREWAI_PLUS_URL")
-    if amp and not machine_trusts_amp(amp):
+    amp = PlusAPI(base_url=base_url).base_url
+    if not machine_trusts_amp(amp):
         if refresh:
             Telemetry().feature_usage_span("login:withheld:untrusted_amp")
         raise UntrustedAmpError(amp)
