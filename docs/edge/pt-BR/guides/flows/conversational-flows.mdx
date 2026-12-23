@@ -84,6 +84,8 @@ flow.handle_turn("Where is my order?", session_id=session_id)
 flow.handle_turn("What about returns?", session_id=session_id)
 ```
 
+Um turno de um `session_id` diferente nunca vê a conversa da sessão anterior. Ele começa a partir do estado `@persist` dessa sessão, ou de um estado novo quando nada foi salvo para ela; por isso, sem persistence, uma instância de Flow mantém uma conversa por vez.
+
 ## Streaming de um turno
 
 Use `stream_turn()` quando uma UI ou um runtime precisar de eventos estruturados para um turno de chat. Ele retorna uma sessão de stream com frames ordenados para roteamento do Flow, chunks do LLM, atividade de tools e mensagens da conversa.
@@ -121,6 +123,8 @@ Decorar uma subclasse de `Flow` com `ConversationConfig` anexa os padrões de ch
 ## Helpers `ChatState` de mais baixo nível
 
 `ChatState`, o `ConversationalConfig` legado e os helpers de `crewai.flow.conversation` continuam disponíveis para importação em orquestração avançada, testes ou wrappers customizados. Eles são separados da API `ConversationState` / `ConversationConfig` e não adicionam os argumentos nomeados `user_message=` ou `session_id=` a `Flow.kickoff()`.
+
+Código antigo que importa `ConversationState`, `ConversationConfig` ou os outros tipos conversacionais de `crewai.experimental` ou `crewai.experimental.conversational` continua funcionando; esses caminhos são aliases de `crewai.flow`. Em código novo, importe de `crewai.flow`.
 
 ```python
 from crewai.flow import ChatState

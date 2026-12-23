@@ -7,6 +7,7 @@ import requests
 
 from crewai_tools.security.safe_path import validate_url
 from crewai_tools.tools.rag.rag_tool import RagTool
+from crewai_tools.utilities.api_url import api_url
 
 
 class SerplyWebpageToMarkdownToolSchema(BaseModel):
@@ -22,7 +23,11 @@ class SerplyWebpageToMarkdownTool(RagTool):
     name: str = "Webpage to Markdown"
     description: str = "A tool to perform convert a webpage to markdown to make it easier for LLMs to understand"
     args_schema: type[BaseModel] = SerplyWebpageToMarkdownToolSchema
-    request_url: str = "https://api.serply.io/v1/request"
+    request_url: str = Field(
+        default_factory=lambda: api_url(
+            "SERPLY_BASE_URL", "https://api.serply.io", "/v1/request"
+        )
+    )
     proxy_location: Literal[
         "US", "CA", "IE", "GB", "FR", "DE", "SE", "IN", "JP", "KR", "SG", "AU", "BR"
     ] = "US"
@@ -38,6 +43,11 @@ class SerplyWebpageToMarkdownTool(RagTool):
                 name="SERPLY_API_KEY",
                 description="API key for Serply services",
                 required=True,
+            ),
+            EnvVar(
+                name="SERPLY_BASE_URL",
+                description="API url for Serply",
+                required=False,
             ),
         ]
     )

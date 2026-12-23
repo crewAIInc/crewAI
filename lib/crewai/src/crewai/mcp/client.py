@@ -7,18 +7,11 @@ from datetime import datetime
 import hashlib
 import json
 import logging
-import sys
 import time
 from typing import Any, NamedTuple, TypeVar
 from urllib.parse import urlparse
 
 from typing_extensions import Self
-
-
-if sys.version_info >= (3, 11):
-    from builtins import BaseExceptionGroup
-else:
-    from exceptiongroup import BaseExceptionGroup
 
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.types.mcp_events import (
@@ -35,14 +28,17 @@ from crewai.mcp.exceptions import (
     error_for_status,
     error_type_for_status,
     find_http_status,
-    find_transport_failure,
     tool_execution_error_type,
 )
+from crewai.mcp.session import MCPSession
 from crewai.mcp.transports.base import BaseTransport
 from crewai.mcp.transports.http import HTTPTransport
 from crewai.mcp.transports.sse import SSETransport
 from crewai.mcp.transports.stdio import StdioTransport
 from crewai.utilities.string_utils import sanitize_tool_name
+
+
+_logger = logging.getLogger(__name__)
 
 
 class _MCPToolResult(NamedTuple):
@@ -110,7 +106,7 @@ class MCPClient:
         self.discovery_timeout = discovery_timeout
         self.max_retries = max_retries
         self.cache_tools_list = cache_tools_list
-        self._session: Any = None
+        self._session: MCPSession | None = None
         self._initialized = False
         self._exit_stack = AsyncExitStack()
         self._was_connected = False
@@ -121,7 +117,7 @@ class MCPClient:
         return self.transport.connected and self._initialized
 
     @property
-    def session(self) -> Any:
+    def session(self) -> MCPSession:
         """Get the MCP session."""
         if self._session is None:
             raise RuntimeError("Client not connected. Call connect() first.")
@@ -164,7 +160,6 @@ class MCPClient:
             MCPHTTPError: If the server refused the connection with any other
                 HTTP status.
             MCPConnectionError: If the connection failed for any other reason.
-            ImportError: If MCP SDK not available.
         """
         if self.connected:
             return self
@@ -186,23 +181,12 @@ class MCPClient:
         )
 
         try:
-            from mcp import ClientSession
-
-            # Use AsyncExitStack to manage transport and session contexts together
-            # This ensures they're in the same async scope and prevents cancel scope errors
-            # Always enter transport context via exit stack (it handles already-connected state)
             await self._exit_stack.enter_async_context(self.transport)
-
-            self._session = ClientSession(
-                self.transport.read_stream,
-                self.transport.write_stream,
+            self._session = await self._exit_stack.enter_async_context(
+                MCPSession(self.transport)
             )
 
-            await self._exit_stack.enter_async_context(self._session)
-
             # MCP protocol requires session.initialize() before any other request.
-            # Failures propagate to the handlers below, which unwind the transport
-            # once and inspect what that unwinding reveals about the cause.
             await asyncio.wait_for(
                 self._session.initialize(),
                 timeout=self.connect_timeout,
@@ -227,27 +211,8 @@ class MCPClient:
             )
 
             return self
-        except ImportError as e:
-            await self._cleanup_on_error()
-            error_msg = (
-                "MCP library not available. Please install with: pip install mcp"
-            )
-            self._emit_connection_failed(
-                server_name,
-                server_url,
-                transport_type,
-                error_msg,
-                "import_error",
-                started_at,
-            )
-            raise ImportError(error_msg) from e
         except asyncio.TimeoutError as e:
-            cleanup_error = await self._cleanup_on_error()
-            status_code = find_http_status(e, cleanup_error)
-            if status_code is not None:
-                raise self._report_connection_failure(
-                    server_info, started_at, status_code=status_code
-                ) from e
+            await self._cleanup_on_error()
             error_msg = f"MCP connection timed out after {self.connect_timeout} seconds. The server may be slow or unreachable."
             self._emit_connection_failed(
                 server_name,
@@ -258,20 +223,8 @@ class MCPClient:
                 started_at,
             )
             raise MCPConnectionError(error_msg) from e
-        except asyncio.CancelledError as e:
-            # A failing transport cancels this coroutine, so cancellation alone
-            # says nothing. Unwinding the transport is what reveals the cause.
-            cleanup_error = await self._cleanup_on_error()
-            status_code = find_http_status(e, cleanup_error)
-            if status_code is not None:
-                raise self._report_connection_failure(
-                    server_info, started_at, status_code=status_code
-                ) from e
-            if (failure := find_transport_failure(cleanup_error)) is not None:
-                raise self._report_connection_failure(
-                    server_info, started_at, error=failure
-                ) from failure
-            # Nothing failed, so this is a real cancellation: never swallow it.
+        except asyncio.CancelledError:
+            await self._cleanup_on_error()
             self._emit_connection_failed(
                 server_name,
                 server_url,
@@ -281,16 +234,15 @@ class MCPClient:
                 started_at,
             )
             raise
-        except (BaseExceptionGroup, Exception) as e:
-            cleanup_error = await self._cleanup_on_error()
-            status_code = find_http_status(e, cleanup_error)
+        except Exception as e:
+            await self._cleanup_on_error()
+            status_code = find_http_status(e)
             if status_code is not None:
                 raise self._report_connection_failure(
                     server_info, started_at, status_code=status_code
                 ) from e
-            failure = find_transport_failure(e, cleanup_error) or e
             raise self._report_connection_failure(
-                server_info, started_at, error=failure
+                server_info, started_at, error=e
             ) from e
 
     def _report_connection_failure(
@@ -361,25 +313,13 @@ class MCPClient:
             ),
         )
 
-    async def _cleanup_on_error(self) -> BaseException | None:
-        """Cleanup resources when an error occurs during connection.
-
-        Returns:
-            The exception raised while unwinding the transport, if any. The
-            transport reports the server's refusal here rather than to the
-            coroutine that was waiting, so the caller inspects this for an
-            HTTP status instead of treating it as a cleanup problem.
-        """
+    async def _cleanup_on_error(self) -> None:
+        """Release the transport and session after a failed connection."""
         try:
             await self._exit_stack.aclose()
-        except asyncio.CancelledError as e:
-            return e
-        except (Exception, BaseExceptionGroup) as e:
-            # Groups are caught explicitly because one holding only BaseExceptions
-            # is not an Exception, yet can still carry the server's refusal.
-            return e
-        else:
-            return None
+        except Exception as e:
+            # The failed connection is what the caller is told about.
+            _logger.debug("Error releasing a failed MCP connection: %s", e)
         finally:
             self._session = None
             self._initialized = False
@@ -396,7 +336,7 @@ class MCPClient:
             raise
         except MCPConnectionError:
             raise
-        except (Exception, BaseExceptionGroup) as e:
+        except Exception as e:
             raise RuntimeError(f"Error during MCP client disconnect: {e}") from e
         finally:
             self._session = None
@@ -419,27 +359,25 @@ class MCPClient:
         use_cache = use_cache if use_cache is not None else self.cache_tools_list
         # The cache is keyed by URL, so a per-request signer's tools must not be shared.
         use_cache = use_cache and getattr(self.transport, "auth", None) is None
-        if use_cache:
-            cache_key = self._get_cache_key("tools")
-            if cache_key in _mcp_schema_cache:
-                cached_data, cache_time = _mcp_schema_cache[cache_key]
-                if time.time() - cache_time < _cache_ttl:
-                    return cached_data
+        cache_key = self._get_cache_key("tools") if use_cache else None
+        if cache_key is not None and cache_key in _mcp_schema_cache:
+            cached_data, cache_time = _mcp_schema_cache[cache_key]
+            if time.time() - cache_time < _cache_ttl:
+                return cached_data
 
         tools = await self._retry_operation(
             self._list_tools_impl,
             timeout=self.discovery_timeout,
         )
 
-        if use_cache:
-            cache_key = self._get_cache_key("tools")
+        if cache_key is not None:
             _mcp_schema_cache[cache_key] = (tools, time.time())
 
         return tools
 
     async def _list_tools_impl(self) -> list[dict[str, Any]]:
         """Internal implementation of list_tools."""
-        tools_result = await asyncio.wait_for(
+        tools = await asyncio.wait_for(
             self.session.list_tools(),
             timeout=self.discovery_timeout,
         )
@@ -448,10 +386,10 @@ class MCPClient:
             {
                 "name": sanitize_tool_name(tool.name),
                 "original_name": tool.name,
-                "description": getattr(tool, "description", ""),
-                "inputSchema": getattr(tool, "inputSchema", {}),
+                "description": tool.description,
+                "inputSchema": tool.inputSchema,
             }
-            for tool in tools_result.tools
+            for tool in tools
         ]
 
     async def call_tool(
@@ -623,12 +561,12 @@ class MCPClient:
             timeout=self.execution_timeout,
         )
 
-        is_error = getattr(result, "isError", False) or False
+        if result.content:
+            return _MCPToolResult(
+                content_blocks_to_text(result.content), result.isError
+            )
 
-        if hasattr(result, "content") and result.content:
-            return _MCPToolResult(content_blocks_to_text(result.content), is_error)
-
-        return _MCPToolResult(str(result), is_error)
+        return _MCPToolResult(str(result), result.isError)
 
     async def list_prompts(self) -> list[dict[str, Any]]:
         """List available prompts from MCP server.
@@ -646,7 +584,7 @@ class MCPClient:
 
     async def _list_prompts_impl(self) -> list[dict[str, Any]]:
         """Internal implementation of list_prompts."""
-        prompts_result = await asyncio.wait_for(
+        prompts = await asyncio.wait_for(
             self.session.list_prompts(),
             timeout=self.discovery_timeout,
         )
@@ -654,10 +592,10 @@ class MCPClient:
         return [
             {
                 "name": prompt.name,
-                "description": getattr(prompt, "description", ""),
-                "arguments": getattr(prompt, "arguments", []),
+                "description": prompt.description,
+                "arguments": prompt.arguments,
             }
-            for prompt in prompts_result.prompts
+            for prompt in prompts
         ]
 
     async def get_prompt(
@@ -764,14 +702,15 @@ class MCPClient:
 
         raise ConnectionError(f"Operation failed: {last_error}")
 
-    def _get_cache_key(self, resource_type: str) -> str:
+    def _get_cache_key(self, resource_type: str) -> str | None:
         """Generate cache key for resource.
 
         Args:
             resource_type: Type of resource (e.g., "tools", "prompts").
 
         Returns:
-            Cache key string.
+            Cache key string, or None when the transport's server and
+            credentials cannot be told apart (a custom transport).
         """
         # Keyed by credentials too: a server can list different tools per caller.
         if isinstance(self.transport, StdioTransport):
@@ -784,8 +723,8 @@ class MCPClient:
             key = f"sse:{self.transport.url}"
             credentials = self.transport.headers
         else:
-            key = f"{self.transport.transport_type}:unknown"
-            credentials = {}
+            # Every instance of a custom transport would share one key.
+            return None
         fingerprint = hashlib.sha256(
             json.dumps(sorted(credentials.items())).encode()
         ).hexdigest()
