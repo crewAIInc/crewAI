@@ -51,7 +51,6 @@ COMPONENTS = Literal[
     "tools",
     "no_tools",
     "native_tools",
-    "working_rules",
     "task",
     "native_task",
     "task_no_tools",
@@ -101,7 +100,6 @@ class Prompts(BaseModel):
         if self.has_tools:
             if not self.use_native_tool_calling:
                 slices.append("tools")
-            slices.append("working_rules")
         else:
             slices.append("no_tools")
         system: str = (
