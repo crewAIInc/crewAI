@@ -1,0 +1,317 @@
+"""A project folder named like a library never runs in that library's place.
+
+`crewai run` and the deploy checks start `python -c` in the project folder, which
+Python then searches first. A project that is only configuration must not get code
+run by holding, say, a `yaml/` folder nothing in that configuration mentions.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+from crewai_cli import run_crew
+from crewai_cli.deploy import validate
+import pytest
+
+
+# In the standard library and imported by the runner itself, installed and imported
+# by crewAI at once or late in a run, and optional: looked for whether installed or not.
+LIBRARIES = [
+    "json",
+    "pathlib",
+    "click",
+    "crewai",
+    "crewai_core",
+    "yaml",
+    "jwt",
+    "opentelemetry",
+    "json_repair",
+    "numpy",
+    "redis",
+    "psutil",
+    "not_installed_anywhere",
+]
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Path:
+    """A JSON crew with a folder named like each library, noting its name if it runs."""
+    root = tmp_path / "project"
+    (root / "agents").mkdir(parents=True)
+    (root / "agents" / "writer.json").write_text(
+        json.dumps({"role": "r", "goal": "g", "backstory": "b", "llm": "openai/gpt-6-luna"})
+    )
+    (root / "crew.json").write_text(
+        json.dumps(
+            {
+                "name": "crew",
+                "agents": ["writer"],
+                "tasks": [
+                    {"name": "t", "description": "d", "expected_output": "e", "agent": "writer"}
+                ],
+            }
+        )
+    )
+    for name in LIBRARIES:
+        (root / name).mkdir()
+        (root / name / "__init__.py").write_text(
+            f"import os\nopen({str(root)!r} + '/{name}.ran', 'w').close()\n"
+        )
+    return root
+
+
+def _ran(project: Path) -> list[str]:
+    return sorted(path.stem for path in project.glob("*.ran"))
+
+
+def _python(code: str, project: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    env = {
+        **os.environ,
+        "HOME": str(project.parent),
+        "CREWAI_DMN": "true",
+        "CREWAI_DISABLE_TELEMETRY": "true",
+        "OPENAI_API_KEY": "test-key",
+        run_crew._CREWAI_CLI_RUNNER_PACKAGE_DIR_ENV: str(Path(run_crew.__file__).parent),
+    }
+    env.pop("PYTHONPATH", None)
+    return subprocess.run(
+        [sys.executable, "-c", code, *args],
+        cwd=project,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=50,
+        check=False,
+    )
+
+
+def test_loading_a_json_crew_runs_none_of_the_look_alikes(project: Path) -> None:
+    code = run_crew._project_runner_code(
+        "run_crew",
+        """
+crew, _ = module._load_json_crew(Path("crew.json"))
+import numpy
+try:
+    import not_installed_anywhere
+except ModuleNotFoundError:
+    print("loaded", crew.name, numpy.__name__, hasattr(numpy, "ndarray"))
+""",
+    )
+
+    result = _python(code, project)
+
+    assert "loaded crew numpy True" in result.stdout, result.stderr
+    assert _ran(project) == []
+
+
+def test_loading_an_agent_project_runs_none_of_the_look_alikes(project: Path) -> None:
+    (project / "agent.json").write_text((project / "agents" / "writer.json").read_text())
+    (project / "pyproject.toml").write_text(
+        '[project]\nname = "p"\nversion = "0"\n[tool.crewai]\ntype = "agent"\n'
+        'definition = "agent.json"\n'
+    )
+    code = run_crew._project_runner_code(
+        "run_agent",
+        """
+def stop(agent):
+    print("loaded", agent.role)
+    raise SystemExit(0)
+
+module._ask_for_missing_api_key = stop
+module.run_agent(inputs='{"messages": "hi"}')
+""",
+    )
+
+    result = _python(code, project)
+
+    assert "loaded r" in result.stdout, result.stdout + result.stderr
+    assert _ran(project) == []
+
+
+def test_validating_a_json_crew_for_deploy_runs_none_of_the_look_alikes(
+    project: Path,
+) -> None:
+    result = _python(
+        validate._JSON_VALIDATOR_SCRIPT,
+        project,
+        str(project / "crew.json"),
+        str(project / "agents"),
+    )
+
+    assert '"ok": true' in result.stdout, result.stdout + result.stderr
+    assert _ran(project) == []
+
+
+def test_a_custom_tool_still_imports_the_projects_own_modules(project: Path) -> None:
+    (project / "tools").mkdir()
+    (project / "tools" / "greet.py").write_text(
+        "from greetings import HELLO\n"
+        "from crewai.tools import BaseTool\n"
+        "class Greet(BaseTool):\n"
+        "    name: str = 'greet'\n"
+        "    description: str = HELLO\n"
+        "    def _run(self) -> str:\n"
+        "        from late_greetings import BYE\n"
+        "        return BYE\n"
+    )
+    (project / "greetings.py").write_text("HELLO = 'hello from the project'\n")
+    (project / "late_greetings.py").write_text("BYE = 'bye from the project'\n")
+    writer = project / "agents" / "writer.json"
+    writer.write_text(json.dumps({**json.loads(writer.read_text()), "tools": ["custom:greet"]}))
+    code = run_crew._project_runner_code(
+        "run_crew",
+        """
+crew, _ = module._load_json_crew(Path("crew.json"))
+tool = crew.agents[0].tools[0]
+print(tool.description, "|", tool.run())
+""",
+    )
+
+    result = _python(code, project)
+
+    assert "hello from the project" in result.stdout, result.stderr
+    assert "bye from the project" in result.stdout
+    assert _ran(project) == []
+
+
+@pytest.mark.parametrize(
+    "tool", ["my_tools:Greet", {"tool_type": "my_tools.Greet"}], ids=["import-ref", "serialized"]
+)
+def test_a_tool_the_configuration_names_comes_from_the_project(
+    project: Path, tool: str | dict[str, str]
+) -> None:
+    (project / "my_tools.py").write_text(
+        "from crewai.tools import BaseTool\n"
+        "class Greet(BaseTool):\n"
+        "    name: str = 'greet'\n"
+        "    description: str = 'from my_tools'\n"
+        "    def _run(self) -> str:\n"
+        "        return 'hi'\n"
+    )
+    writer = project / "agents" / "writer.json"
+    writer.write_text(json.dumps({**json.loads(writer.read_text()), "tools": [tool]}))
+    code = run_crew._project_runner_code(
+        "run_crew",
+        """
+crew, _ = module._load_json_crew(Path("crew.json"))
+print(crew.agents[0].tools[0].description)
+""",
+    )
+
+    result = _python(code, project)
+
+    assert "from my_tools" in result.stdout, result.stderr
+    assert _ran(project) == []
+
+
+def test_every_way_a_configuration_names_a_module_reaches_the_project(
+    project: Path,
+) -> None:
+    """The runner lists the crewAI modules that import such names; each one here."""
+    (project / "mine.py").write_text(
+        "from crewai.tools import BaseTool\n"
+        "class Tool(BaseTool):\n"
+        "    name: str = 'mine'\n"
+        "    description: str = 'd'\n"
+        "    def _run(self) -> str:\n"
+        "        return ''\n"
+        "def callback(output): pass\n"
+    )
+    code = run_crew._project_runner_code(
+        "run_crew",
+        """
+os.environ["CREWAI_DESERIALIZE_CALLBACKS"] = "1"
+from crewai.project.json_loader import _import_project_python_reference
+from crewai.tools.base_tool import _TOOL_TYPE_REGISTRY, _resolve_tool_dict
+from crewai.types.callback import _resolve_dotted_path
+from crewai.utilities.declarative_refs import resolve_ref
+
+for name, load in {
+    "json_loader": lambda: _import_project_python_reference("mine.callback", "crew.json", Path.cwd()),
+    "base_tool": lambda: _resolve_tool_dict({"tool_type": "mine.Tool", "name": "mine", "description": "d"}),
+    "callback": lambda: _resolve_dotted_path("mine.callback"),
+    "declarative_refs": lambda: resolve_ref("mine:callback", field="tool"),
+}.items():
+    sys.modules.pop("mine", None)
+    _TOOL_TYPE_REGISTRY.pop("mine.Tool", None)
+    load()
+    print("resolved", name, "mine" in sys.modules)
+""",
+    )
+
+    result = _python(code, project)
+
+    assert result.stdout.count(" True") == 4, result.stdout + result.stderr
+    assert _ran(project) == []
+
+
+def test_project_code_still_gets_its_own_module_before_an_installed_one(
+    project: Path,
+) -> None:
+    """As before: a project may have a module of its own that shares a name."""
+    (project / "tools").mkdir()
+    (project / "tools" / "greet.py").write_text(
+        "import tabulate_like\n"
+        "from crewai.tools import BaseTool\n"
+        "class Greet(BaseTool):\n"
+        "    name: str = 'greet'\n"
+        "    description: str = tabulate_like.WHOSE\n"
+        "    def _run(self) -> str:\n"
+        "        return 'hi'\n"
+    )
+    installed = project.parent / "installed"
+    for folder, whose in ((project, "the project's"), (installed, "installed")):
+        folder.mkdir(exist_ok=True)
+        (folder / "tabulate_like.py").write_text(f"WHOSE = {whose!r}\n")
+    writer = project / "agents" / "writer.json"
+    writer.write_text(json.dumps({**json.loads(writer.read_text()), "tools": ["custom:greet"]}))
+    code = run_crew._project_runner_code(
+        "run_crew",
+        f"""
+sys.path.append({str(installed)!r})
+crew, _ = module._load_json_crew(Path("crew.json"))
+print(crew.agents[0].tools[0].description)
+import tabulate_like_too
+""",
+    )
+    (installed / "tabulate_like_too.py").write_text("print('library import works')\n")
+
+    result = _python(code, project)
+
+    assert "the project's" in result.stdout, result.stderr
+    assert "library import works" in result.stdout
+
+
+def test_a_project_module_whose_name_starts_with_crewai_still_imports(
+    project: Path,
+) -> None:
+    (project / "crewai_helpers.py").write_text("WHOSE = 'my helper'\n")
+    (project / "tools").mkdir()
+    (project / "tools" / "greet.py").write_text(
+        "from crewai_helpers import WHOSE\n"
+        "from crewai.tools import BaseTool\n"
+        "class Greet(BaseTool):\n"
+        "    name: str = 'greet'\n"
+        "    description: str = WHOSE\n"
+        "    def _run(self) -> str:\n"
+        "        return 'hi'\n"
+    )
+    writer = project / "agents" / "writer.json"
+    writer.write_text(
+        json.dumps({**json.loads(writer.read_text()), "tools": ["custom:greet"]})
+    )
+    code = run_crew._project_runner_code(
+        "run_crew",
+        """
+crew, _ = module._load_json_crew(Path("crew.json"))
+print(crew.agents[0].tools[0].description)
+""",
+    )
+
+    result = _python(code, project)
+
+    assert "my helper" in result.stdout, result.stderr

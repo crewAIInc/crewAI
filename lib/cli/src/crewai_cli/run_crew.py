@@ -57,11 +57,64 @@ Install the full CrewAI package:
 The quotes are required in zsh so `crewai[tools]` is not treated as a glob.
 """
 _PROJECT_RUNNER_BOOTSTRAP_CODE = """
+import os
+import sys
+
+# `python -c` puts the project folder first on sys.path, so a file or folder there
+# named like a library (yaml, json) would be imported in its place. It comes off
+# before anything else is imported; ProjectModules serves it from then on.
+project_dir = os.getcwd()
+sys.path[:] = [entry for entry in sys.path if entry not in ("", project_dir)]
+
+from importlib.machinery import PathFinder
 import importlib.util
 import json
-import os
 from pathlib import Path
-import sys
+
+
+class ProjectModules:
+    # The project folder, still searched first, but only for the project: an import
+    # made while its own code runs, or of a module its configuration names. For any
+    # other, such as crewAI looking for an optional library that is not installed, the
+    # folder is not there: a file in it that nothing refers to must not run.
+
+    CREWAI = (
+        "crewai",
+        "crewai_cli",
+        "crewai_core",
+        "crewai_files",
+        "crewai_tools",
+    )
+
+    # Where crewAI imports a module the configuration names ("my_tools:MyTool").
+    NAMED_BY_CONFIGURATION = (
+        "crewai.project.json_loader",
+        "crewai.tools.base_tool",
+        "crewai.types.callback",
+        "crewai.utilities.declarative_refs",
+    )
+
+    @classmethod
+    def find_spec(cls, name, path=None, target=None):
+        if path is not None or name in cls.CREWAI:
+            return None
+        frame = sys._getframe(1)
+        while frame and frame.f_globals.get("__name__", "").startswith("importlib"):
+            frame = frame.f_back
+        named = frame and frame.f_globals.get("__name__") in cls.NAMED_BY_CONFIGURATION
+        while frame and not named and not cls.is_project_code(frame.f_code.co_filename):
+            frame = frame.f_back
+        return PathFinder.find_spec(name, [project_dir]) if frame else None
+
+    @staticmethod
+    def is_project_code(filename):
+        # The project's environment is usually a .venv inside it.
+        return filename.startswith(project_dir + os.sep) and not filename.startswith(
+            sys.prefix + os.sep
+        )
+
+
+sys.meta_path.insert(sys.meta_path.index(PathFinder), ProjectModules)
 
 source_dir = os.environ.get("CREWAI_RUNNER_SOURCE_DIR")
 if source_dir:
@@ -75,19 +128,12 @@ if source_dir:
 # This interpreter never imports cli.py, so pin the machine's proxy and CA for
 # AMP requests here, before the selected runner loads the project's .env. A
 # crewai-core too old to have plus_api pins nothing and ignores proxies anyway;
-# any other import failure is real and must surface here. `python -c` puts the
-# project folder first on sys.path, so the pin is imported with it off the path:
-# a project folder named crewai_core must not decide where the saved login
-# travels. The path is restored after, so project code still imports its own.
-search_path = sys.path[:]
-sys.path[:] = [entry for entry in sys.path if entry not in ("", os.getcwd())]
+# any other import failure is real and must surface here.
 try:
     import crewai_core.plus_api
 except ModuleNotFoundError as error:
     if error.name != "crewai_core.plus_api":
         raise
-finally:
-    sys.path[:] = search_path
 
 package_dir = Path(os.environ["CREWAI_CLI_RUNNER_PACKAGE_DIR"])
 package_spec = importlib.util.spec_from_file_location(

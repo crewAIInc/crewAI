@@ -109,8 +109,14 @@ _KNOWN_API_KEY_HINTS: dict[str, str] = {
 
 _JSON_VALIDATION_MARKER = "CREWAI_JSON_VALIDATION_RESULT="
 _JSON_VALIDATOR_SCRIPT = f"""
-import json
+import os
 import sys
+
+# `python -c` puts the project folder first on sys.path. Validation runs none of the
+# project's code, so no file there may be imported, whatever library it is named like.
+sys.path[:] = [entry for entry in sys.path if entry not in ("", os.getcwd())]
+
+import json
 
 try:
     from crewai.project.json_loader import validate_crew_project
