@@ -95,3 +95,10 @@ class TestTrainingConverter:
         response = "The quality score is 8.5 out of 10"
         result = self.converter._process_field_value(response, float)
         assert result == 8.5
+
+
+    def test_process_field_value_negative_float(self):
+        assert self.converter._process_field_value("-3.5", float) == -3.5
+        assert self.converter._process_field_value("score: -0.25", float) == -0.25
+        assert self.converter._process_field_value(".5", float) == 0.5
+        assert self.converter._process_field_value("1e3", float) == 1000.0
