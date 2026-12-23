@@ -597,6 +597,9 @@ class OpenAICompletion(BaseLLM):
 
         return client_params
 
+    def _counts_tokens_remotely(self) -> bool:
+        return not self._on_compatible_server()
+
     def _preflight_extra_input(self) -> str | None:
         """Instructions, response format, built-in tools and additional params,
         which every request carries; None when a response chain holds history."""

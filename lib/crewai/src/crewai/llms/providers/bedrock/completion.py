@@ -394,6 +394,9 @@ class BedrockCompletion(BaseLLM):
         using ``aiobotocore`` inside an exit stack."""
         return self._async_client
 
+    def _counts_tokens_remotely(self) -> bool:
+        return True
+
     def _preflight_extra_input(self) -> str | None:
         """The configured response format and additional request fields."""
         return _configured_input(

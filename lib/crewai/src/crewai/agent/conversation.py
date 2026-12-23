@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 import json
 import logging
-from threading import Lock
+from threading import Lock, Thread
 from typing import Any, ClassVar, Literal, NoReturn, cast
 from uuid import uuid4
 
@@ -505,6 +505,26 @@ class _AgentTurnState:
         return json.dumps(result, ensure_ascii=False)
 
 
+def _warm_up(llm: Any) -> None:
+    """Open the model's connection while the user writes the first message.
+
+    A provider that counts tokens remotely does it over the client the model
+    call then uses, so one count now moves the connection setup (DNS, TLS) and
+    the client's lazy setup out of the first turn. Best effort: a failure here
+    only means the first turn connects as it would have.
+    """
+    if not (isinstance(llm, BaseLLM) and llm._counts_tokens_remotely()):
+        return
+
+    def run() -> None:
+        try:
+            llm.get_input_tokens_count("Hello")
+        except Exception:
+            logger.debug("Could not warm up the model connection", exc_info=True)
+
+    Thread(target=run, name="crewai-chat-warm-up", daemon=True).start()
+
+
 def agent_flow(
     load_agent: Callable[[], Agent],
     *,
@@ -592,6 +612,9 @@ def agent_flow(
             with self._conversation_turn_scope(session_id or self.state.id):
                 pass
             super().chat(session_id=session_id, **kwargs)
+
+        def _chat_opening(self) -> None:
+            _warm_up(load_agent().llm)
 
         def route_turn(self, context: dict[str, Any]) -> str:
             return "converse"
