@@ -47,6 +47,7 @@ if TYPE_CHECKING:
 from crewai_core.printer import PrinterColor
 
 from crewai.agent import Agent
+from crewai.agent.llm_routing import llms_of
 from crewai.agents.agent_builder.base_agent import (
     BaseAgent,
     _resolve_agent,
@@ -2321,9 +2322,8 @@ class Crew(FlowTrackable, BaseModel):
 
         for agent in self.agents:
             if isinstance(agent.llm, BaseLLM):
-                llm_usage = agent.llm.get_token_usage_summary()
-
-                total_usage_metrics.add_usage_metrics(llm_usage)
+                for llm in llms_of(agent):
+                    total_usage_metrics.add_usage_metrics(llm.get_token_usage_summary())
             else:
                 if hasattr(agent, "_token_process"):
                     token_sum = agent._token_process.get_summary()
@@ -2334,9 +2334,8 @@ class Crew(FlowTrackable, BaseModel):
             total_usage_metrics.add_usage_metrics(token_sum)
 
         if self.manager_agent:
-            if isinstance(self.manager_agent.llm, BaseLLM):
-                llm_usage = self.manager_agent.llm.get_token_usage_summary()
-                total_usage_metrics.add_usage_metrics(llm_usage)
+            for llm in llms_of(self.manager_agent):
+                total_usage_metrics.add_usage_metrics(llm.get_token_usage_summary())
 
         self.usage_metrics = total_usage_metrics
         return total_usage_metrics

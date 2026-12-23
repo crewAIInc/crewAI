@@ -407,6 +407,49 @@ analyst = Agent(
   múltiplos passos.
 </Note>
 
+## Escolhendo um Modelo para Cada Execução
+
+Dê vários modelos a um agente e um deles é escolhido para cada execução: um `kickoff()`, uma tarefa de crew ou um turno de conversa. Nomeie cada modelo e diga quando usá-lo:
+
+```python Code
+from crewai import Agent
+
+assistant = Agent(
+    role="Chief of staff",
+    goal="Keep the week under control",
+    backstory="Precise and brief.",
+    llm={
+        "gpt-6-luna": "Everyday requests: lookups, short replies, scheduling",
+        "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing",
+    },
+)
+```
+
+Ou passe uma lista, do mais leve para o mais forte. Cada modelo depois do primeiro só é usado em trabalhos que os anteriores provavelmente errariam. Use a lista também quando um modelo precisa de configurações próprias, pois ela aceita objetos `LLM`:
+
+```python Code
+llm=["gpt-6-luna", "anthropic/claude-sonnet-5-6"]
+```
+
+Os mesmos campos funcionam no `agent.json`:
+
+```json agent.json
+{
+  "llm": {
+    "gpt-6-luna": "Everyday requests: lookups, short replies, scheduling",
+    "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing"
+  },
+  "router_llm": "typesafe-ai/jev-latest"
+}
+```
+
+- Por padrão, o primeiro modelo escolhe. O GPT-6 Luna escolhe pela Decisions API da OpenAI, o que acrescenta uma fração de segundo. Defina `router_llm` para que outro modelo escolha: qualquer LLM ou o Jev da TypeSafe (`typesafe-ai/jev-latest`, com `uv add typesafe-sdk` e `TYPESAFE_API_KEY`).
+- O modelo é o mesmo durante toda a execução, inclusive quando ela continua depois de uma aprovação.
+- Se a escolha falhar, o primeiro modelo é usado e um aviso é registrado. A falta da chave de API de qualquer um dos modelos faz a primeira execução falhar.
+- `agent.llm` continua sendo o primeiro modelo. Atribuir outro modelo a ele desativa a escolha.
+- O uso de tokens conta todos os modelos e a requisição que escolhe um deles. O uso do próprio Jev não é contado.
+- Um checkpoint de crew feito durante uma tarefa assim reinicia a tarefa, em vez de continuá-la do meio.
+
 ## Gerenciamento da Janela de Contexto
 
 O CrewAI inclui um gerenciamento automático sofisticado de janela de contexto para lidar com situações onde as conversas excedem o limite de tokens do modelo de linguagem. Esse poderoso recurso é controlado pelo parâmetro `respect_context_window`.

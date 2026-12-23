@@ -434,6 +434,49 @@ class LookupCustomer(BaseTool):
 
 أزال الإصدار 1.15.29 `CrewAgentExecutor` وغيّر طريقة تعامل كل وكيل مع نتائج الأدوات الكبيرة والمحادثات الطويلة واستدعاءات الأدوات المتكررة. تنطبق هذه التغييرات على الوكلاء داخل crew وداخل Flow وعند استدعائهم عبر `kickoff()`. والاستثناء هو خطوات الخطة لدى الوكيل الذي [يخطّط](/ar/concepts/planning): فلا تُؤجَّل نتائج أدواتها، ولا تُلخَّص محادثتها، ويبدأ عدّ الاستدعاءات المتكررة من جديد في كل خطوة. إذا كنت تنتقل من 1.15.28 أو أقدم، فراجع كل تغيير أدناه.
 
+### اختيار نموذج لكل تشغيل
+
+أعطِ الوكيل عدة نماذج ليُختار واحد منها لكل تشغيل: استدعاء `kickoff()` أو مهمة في طاقم أو دور في محادثة. سمِّ كل نموذج واذكر متى يُستخدم:
+
+```python Code
+from crewai import Agent
+
+assistant = Agent(
+    role="Chief of staff",
+    goal="Keep the week under control",
+    backstory="Precise and brief.",
+    llm={
+        "gpt-6-luna": "Everyday requests: lookups, short replies, scheduling",
+        "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing",
+    },
+)
+```
+
+أو مرّر قائمة تبدأ بالأخف. عندها يُستخدم كل نموذج بعد الأول فقط للأعمال التي يُرجَّح أن تخطئ فيها النماذج التي قبله. استخدم القائمة أيضًا عندما يحتاج نموذج إلى إعدادات خاصة، فهي تقبل كائنات `LLM`:
+
+```python Code
+llm=["gpt-6-luna", "anthropic/claude-sonnet-5-6"]
+```
+
+تعمل الحقول نفسها في `agent.json`:
+
+```json agent.json
+{
+  "llm": {
+    "gpt-6-luna": "Everyday requests: lookups, short replies, scheduling",
+    "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing"
+  },
+  "router_llm": "typesafe-ai/jev-latest"
+}
+```
+
+- النموذج الأول هو الذي يختار افتراضيًا. يختار GPT-6 Luna عبر Decisions API من OpenAI، وهذا يضيف جزءًا من الثانية. اضبط `router_llm` ليختار نموذج آخر: أي LLM، أو Jev من TypeSafe (`typesafe-ai/jev-latest`، مع `uv add typesafe-sdk` و`TYPESAFE_API_KEY`).
+- يبقى النموذج نفسه طوال التشغيل، حتى عندما يستمر بعد موافقة.
+- إذا فشل الاختيار، يعمل النموذج الأول ويُسجَّل تحذير. غياب مفتاح API لأي من النماذج يُفشل أول تشغيل.
+- يبقى `agent.llm` هو النموذج الأول. تعيين نموذج آخر له يوقف الاختيار.
+- يشمل استخدام الرموز كل النماذج والطلب الذي يختار أحدها. لا يُحسب استخدام Jev نفسه.
+- نقطة حفظ الطاقم المأخوذة أثناء تشغيل مهمة كهذه تعيد المهمة من بدايتها بدل متابعتها من منتصفها.
+
 ### إزالة `CrewAgentExecutor`
 
 `AgentExecutor` هو منفّذ الوكلاء الوحيد. وهو الافتراضي منذ 1.14.5، لذا فإن الوكيل الذي لم يضبط `executor_class` قط كان يعمل عليه بالفعل.

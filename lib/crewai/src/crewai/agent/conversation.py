@@ -23,6 +23,7 @@ from pydantic import (
 )
 
 from crewai.agent.core import Agent
+from crewai.agent.llm_routing import routed
 from crewai.flow import (
     ConversationConfig,
     ConversationState,
@@ -107,6 +108,8 @@ class AgentConversationState(ConversationState):
     # approval. The turn's reply keeps them with its own, so later turns see what was
     # read before the pause.
     paused_tool_messages: list[dict[str, Any]] = Field(default_factory=list)
+    # Which of the agent's models this turn runs on, kept for its later runs.
+    llm_position: int | None = None
 
     @field_validator("messages", mode="before")
     @classmethod
@@ -632,6 +635,19 @@ def agent_flow(
             # On the agent itself: a turn runs a copy of it, and an index built
             # on the copy would be built again on the next turn.
             await agent._abuild_knowledge()
+            agent = await asyncio.to_thread(
+                routed,
+                agent,
+                cast(
+                    "list[LLMMessage]",
+                    [
+                        {"role": m.role, "content": m.content}
+                        for m in self.state.messages
+                    ],
+                ),
+                self.state.llm_position if answered else None,
+            )
+            self.state.llm_position = agent._llm_position
             # Outlines name the reader: an agent with its own tool of that name
             # gets every result whole.
             taken = any(

@@ -734,6 +734,8 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
             "tools_handler",
             "cache_handler",
             "llm",
+            "llm_choices",
+            "router_llm",
             "knowledge_sources",
             "knowledge_storage",
             "knowledge",
@@ -776,6 +778,8 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
             copied_data.pop("cache", None)
             if self._constructor_cache_opt_in:
                 copied_data["cache"] = True
+        if router_llm := getattr(self, "router_llm", None):
+            copied_data["router_llm"] = shallow_copy(router_llm)
         return type(self)(
             **copied_data,
             llm=existing_llm,

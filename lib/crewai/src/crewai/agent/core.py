@@ -30,6 +30,7 @@ from crewai_core.platform_apps import (
 )
 from crewai_core.printer import set_suppress_console_output
 from pydantic import (
+    AfterValidator,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -41,6 +42,14 @@ from pydantic import (
 from pydantic.functional_serializers import PlainSerializer
 from typing_extensions import Self, TypeIs
 
+from crewai.agent.llm_routing import (
+    LLMChoice,
+    has_choice,
+    resolve_router_llm,
+    routed,
+    serialize_router_llm,
+    split_choices,
+)
 from crewai.agent.planning_config import PlanningConfig
 from crewai.agent.spreadsheet_inputs import (
     SpreadsheetInputs,
@@ -222,6 +231,12 @@ def _validate_state_model(value: Any) -> Any:
     return value
 
 
+def _task_request(task: Task, context: str | None) -> str:
+    """What a task asks for, as the model picking the llm reads it."""
+    asked = f"{task.description}\n\nExpected output: {task.expected_output}"
+    return f"{asked}\n\nContext: {context}" if context else asked
+
+
 def _request_index(carried: list[LLMMessage]) -> int:
     """Index of the message that is this turn's request.
 
@@ -323,6 +338,9 @@ class Agent(BaseAgent):
     # The instance the overlay built and put on ``llm``; any other ``llm`` found
     # there later was assigned by the caller and is the declared one from then on.
     _overlay_built: BaseLLM | None = PrivateAttr(default=None)
+    # On the copy a routed run uses: which of llm_choices it got, and what asking cost.
+    _llm_position: int | None = PrivateAttr(default=None)
+    _routing_usage: UsageMetrics | None = PrivateAttr(default=None)
     _mcp_resolver: MCPToolResolver | None = PrivateAttr(default=None)
     _last_messages: list[LLMMessage] = PrivateAttr(default_factory=list)
     _conversation_flow: Any = PrivateAttr(default=None)
@@ -396,7 +414,32 @@ class Agent(BaseAgent):
         str | BaseLLM | None,
         BeforeValidator(_validate_llm_ref),
         PlainSerializer(_serialize_llm_ref, return_type=dict | None, when_used="json"),
-    ] = Field(description="Language model that will run the agent.", default=None)
+    ] = Field(
+        description=(
+            "Language model that will run the agent. Pass a list of models, lightest "
+            "first, or a dictionary of model name to a note on when to use it, to have "
+            "one picked for each run."
+        ),
+        default=None,
+    )
+    llm_choices: list[LLMChoice] | None = Field(
+        default=None,
+        description="The models to pick from, set by passing several as llm.",
+    )
+    router_llm: Annotated[
+        str | BaseLLM | None,
+        BeforeValidator(_validate_llm_ref),
+        AfterValidator(resolve_router_llm),
+        PlainSerializer(
+            serialize_router_llm, return_type=str | dict | None, when_used="json"
+        ),
+    ] = Field(
+        default=None,
+        description=(
+            "Model that picks which llm runs, when llm names several. The first llm "
+            "by default."
+        ),
+    )
     function_calling_llm: Annotated[
         str | BaseLLM | None,
         BeforeValidator(_validate_llm_ref),
@@ -543,8 +586,8 @@ class Agent(BaseAgent):
         # Copy so the caller's mapping keeps its ``config`` key.
         v = process_config(dict(v), cls)
         if from_repository := v.get("from_repository"):
-            return load_agent_from_repository(from_repository) | v
-        return v
+            v = load_agent_from_repository(from_repository) | v
+        return split_choices(v)
 
     @model_validator(mode="after")
     def post_init_setup(self) -> Self:
@@ -559,6 +602,11 @@ class Agent(BaseAgent):
             self.llm = create_llm(self.llm)
         else:
             declared = create_llm(self.llm)
+            if self.llm_choices and declared:
+                first = self.llm_choices[0].llm
+                # Restored from a checkpoint, the two are equal but not the same.
+                if isinstance(first, BaseLLM) and first.model == declared.model:
+                    declared = first
             self._declared_llm = declared
             self.llm = self._resolved_overlay(declared)
             self._overlay_read = True
@@ -653,6 +701,8 @@ class Agent(BaseAgent):
             declared = self._declared_now()
             if declared is not None:
                 return declared
+        if self.llm_choices and self.llm is self.llm_choices[0].llm:
+            return self.llm_choices
         return self.llm
 
     def interpolate_inputs(self, inputs: dict[str, Any]) -> None:
@@ -1162,6 +1212,14 @@ class Agent(BaseAgent):
             ValueError: If the max execution time is not a positive integer.
             RuntimeError: If the agent execution fails for other reasons.
         """
+        run = routed(self, _task_request(task, context))
+        if run is not self:
+            try:
+                return run.execute_task(task, context, tools)
+            finally:
+                self._last_messages = run._last_messages
+                self._tool_failures = run._tool_failures
+
         spreadsheets = read_spreadsheet_inputs(task_input_text(task))
         scope = enter_spreadsheet_scope(spreadsheets)
         try:
@@ -1325,6 +1383,14 @@ class Agent(BaseAgent):
             ValueError: If the max execution time is not a positive integer.
             RuntimeError: If the agent execution fails for other reasons.
         """
+        run = await asyncio.to_thread(routed, self, _task_request(task, context))
+        if run is not self:
+            try:
+                return await run.aexecute_task(task, context, tools)
+            finally:
+                self._last_messages = run._last_messages
+                self._tool_failures = run._tool_failures
+
         # Downloading and parsing block, so they stay off the event loop.
         spreadsheets = await asyncio.to_thread(
             read_spreadsheet_inputs, task_input_text(task)
@@ -2312,6 +2378,20 @@ class Agent(BaseAgent):
                 messages, response_format, input_files, artifact=artifact
             )
 
+        if has_choice(self):
+            execution_token = begin_execution()
+            try:
+                run = routed(self, messages)
+                if self.knowledge_sources and self.knowledge is None:
+                    # On this agent: an index built on the copy would not be kept.
+                    self.set_knowledge()
+                    run.knowledge = self.knowledge
+                return run.kickoff(
+                    messages, response_format, input_files, artifact=artifact
+                )
+            finally:
+                end_execution(execution_token)
+
         spreadsheets = read_spreadsheet_inputs(kickoff_input_text(messages))
         execution_token = begin_execution()
         scope = enter_spreadsheet_scope(spreadsheets)
@@ -2591,6 +2671,8 @@ class Agent(BaseAgent):
         usage_metrics = self._current_usage_summary()
         if usage_baseline is not None:
             usage_metrics = usage_metrics.delta_since(usage_baseline)
+        if self._routing_usage is not None:
+            usage_metrics.add_usage_metrics(self._routing_usage)
 
         raw_str = (
             raw_output
@@ -2841,11 +2923,21 @@ class Agent(BaseAgent):
         if isinstance(artifact, Artifact):
             check_artifact_source(artifact)
 
+        await self._abuild_knowledge()
+        if has_choice(self):
+            execution_token = begin_execution()
+            try:
+                routed_agent = await asyncio.to_thread(routed, self, messages)
+                return await routed_agent.kickoff_async(
+                    messages, response_format, input_files, artifact=artifact
+                )
+            finally:
+                end_execution(execution_token)
+
         # Downloading and parsing block, so they stay off the event loop.
         spreadsheets = await asyncio.to_thread(
             read_spreadsheet_inputs, kickoff_input_text(messages)
         )
-        await self._abuild_knowledge()
         execution_token = begin_execution()
         scope = enter_spreadsheet_scope(spreadsheets)
         try:

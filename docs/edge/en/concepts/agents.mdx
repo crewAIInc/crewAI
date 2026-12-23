@@ -368,6 +368,49 @@ analyst = Agent(
   interactions, improving its ability to handle complex, multi-step tasks.
 </Note>
 
+## Choosing a Model for Each Run
+
+Give an agent several models and one is picked for each run: a `kickoff()`, a crew task or a chat turn. Name each model and say when to use it:
+
+```python Code
+from crewai import Agent
+
+assistant = Agent(
+    role="Chief of staff",
+    goal="Keep the week under control",
+    backstory="Precise and brief.",
+    llm={
+        "gpt-6-luna": "Everyday requests: lookups, short replies, scheduling",
+        "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing",
+    },
+)
+```
+
+Or pass a list, lightest first. Each model after the first is then used only for work the ones before it would likely get wrong. Use a list too when a model needs its own settings, since it also takes `LLM` objects:
+
+```python Code
+llm=["gpt-6-luna", "anthropic/claude-sonnet-5-6"]
+```
+
+The same fields work in `agent.json`:
+
+```json agent.json
+{
+  "llm": {
+    "gpt-6-luna": "Everyday requests: lookups, short replies, scheduling",
+    "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing"
+  },
+  "router_llm": "typesafe-ai/jev-latest"
+}
+```
+
+- By default the first model picks. GPT-6 Luna picks through OpenAI's Decisions API, which adds a fraction of a second. Set `router_llm` to have another model pick: any LLM, or TypeSafe's Jev (`typesafe-ai/jev-latest`, with `uv add typesafe-sdk` and `TYPESAFE_API_KEY`).
+- The model stays the same for the whole run, including when a run continues after an approval.
+- If the choice fails, the first model runs and a warning is logged. A missing API key for any of the models fails the first run.
+- `agent.llm` stays the first model. Setting it to another model turns the choice off.
+- Token usage counts every model and the request that picks one. Jev's own usage is not counted.
+- A crew checkpoint taken while such a task runs restarts that task, instead of continuing it midway.
+
 ## Context Window Management
 
 CrewAI includes sophisticated automatic context window management to handle situations where conversations exceed the language model's token limits. This powerful feature is controlled by the `respect_context_window` parameter.
