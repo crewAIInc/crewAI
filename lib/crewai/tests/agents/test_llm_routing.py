@@ -257,6 +257,32 @@ def test_a_crew_task_runs_on_the_picked_model(light, heavy, run_async):
     assert "Review the lease" in str(result.tasks_output[0].messages)
 
 
+@pytest.mark.parametrize("run_async", [False, True])
+def test_a_guardrail_retry_keeps_the_model(light, heavy, run_async):
+    answers: list[str] = []
+
+    def second_time_lucky(output: Any):
+        answers.append(output.raw)
+        light.pick = "light"
+        return len(answers) > 1, output.raw
+
+    agent = make_agent([light, heavy])
+    task = make_task(agent, guardrail=second_time_lucky)
+
+    def run() -> None:
+        if run_async:
+            asyncio.run(task.aexecute_sync())
+        else:
+            task.execute_sync()
+
+    run()
+    assert answers == ["from heavy", "from heavy"]
+    assert len(light.asked) == 1
+
+    run()
+    assert answers[2] == "from light", "a new execution chooses again"
+
+
 def test_crew_usage_counts_every_model_and_the_choice(light, heavy):
     agent = make_agent([light, heavy])
 
@@ -510,7 +536,7 @@ def test_jev_decides_through_its_own_client(
             pass
 
         def system_one(
-            self, state: Any, questions: Any, *, model: Any, timeout: float
+            self, state: Any, questions: Any, *, model: Any, **_: Any
         ) -> Answers:
             seen.update(state=state, question=questions["model"], model=model)
             return Answers()

@@ -351,7 +351,7 @@ def _ask_openai_decisions(
                         }
                     ],
                 },
-                options={"timeout": _TIMEOUT_SECONDS},
+                options={"timeout": _TIMEOUT_SECONDS, "max_retries": 0},
             )
             picked = data["answers"][0]["choice"]
         except Exception as e:
@@ -382,7 +382,7 @@ def _jev_client() -> TypeSafeClient:
 def _ask_jev(
     client: TypeSafeClient, model: str, text: str, options: dict[str, str]
 ) -> str:
-    from typesafe_sdk import Choice
+    from typesafe_sdk import Choice, RetryPolicy
 
     question = Choice(instructions=_QUESTION, criteria=options)
     version = model.removeprefix(JEV_PREFIX)
@@ -393,5 +393,6 @@ def _ask_jev(
             # "typesafe-ai/jev" is the SDK's default version.
             model=None if version == "jev" else version,
             timeout=_TIMEOUT_SECONDS,
+            retry=RetryPolicy(max_retries=0),
         )
     return response.choices["model"].choice

@@ -1214,8 +1214,9 @@ class Agent(BaseAgent):
             ValueError: If the max execution time is not a positive integer.
             RuntimeError: If the agent execution fails for other reasons.
         """
-        run = routed(self, _task_request(task, context))
+        run = routed(self, _task_request(task, context), task._routed_to)
         if run is not self:
+            task._routed_to = run._routed_to
             try:
                 return Agent.execute_task(run, task, context, tools)
             finally:
@@ -1385,8 +1386,11 @@ class Agent(BaseAgent):
             ValueError: If the max execution time is not a positive integer.
             RuntimeError: If the agent execution fails for other reasons.
         """
-        run = await asyncio.to_thread(routed, self, _task_request(task, context))
+        run = await asyncio.to_thread(
+            routed, self, _task_request(task, context), task._routed_to
+        )
         if run is not self:
+            task._routed_to = run._routed_to
             try:
                 return await Agent.aexecute_task(run, task, context, tools)
             finally:
