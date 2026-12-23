@@ -1,6 +1,6 @@
 """Tests for async tool_filter handling in MCPToolResolver."""
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from crewai.agent.core import Agent
@@ -58,7 +58,7 @@ class TestAsyncToolFilter:
             tool_filter=block_dangerous,
         )
 
-        tools, _clients = resolver._resolve_native(config)
+        tools = resolver.resolve([config])
 
         assert [tool.name for tool in tools] == ["mcp_example_com_api_read_file"]
 
@@ -78,7 +78,7 @@ class TestAsyncToolFilter:
             tool_filter=block_dangerous,
         )
 
-        tools, _clients = resolver._resolve_native(config)
+        tools = resolver.resolve([config])
 
         assert [tool.name for tool in tools] == ["mcp_example_com_api_read_file"]
 
@@ -93,7 +93,7 @@ class TestAsyncToolFilter:
             tool_filter=lambda tool: not tool["name"].startswith("danger_"),
         )
 
-        tools, _clients = resolver._resolve_native(config)
+        tools = resolver.resolve([config])
 
         assert [tool.name for tool in tools] == ["mcp_example_com_api_read_file"]
 
@@ -120,7 +120,7 @@ class TestAsyncToolFilter:
         )
 
         with pytest.raises(ConnectionError) as excinfo:
-            resolver._resolve_native(config)
+            resolver.resolve([config])
 
         # The failure that surfaces must be the filter's own TypeError, not the
         # "missing 1 required positional argument" one a blind retry would raise.
@@ -155,6 +155,6 @@ class TestAsyncToolFilter:
             tool_filter=nested_filter,
         )
 
-        tools, _clients = resolver._resolve_native(config)
+        tools = resolver.resolve([config])
 
         assert tools == []

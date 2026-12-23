@@ -15,6 +15,7 @@ from crewai_tools.tools import (
     PDFSearchTool,
     TXTSearchTool,
     WebsiteSearchTool,
+    XLSXSearchTool,
     XMLSearchTool,
     YoutubeChannelSearchTool,
     YoutubeVideoSearchTool,
@@ -149,6 +150,18 @@ def test_csv_search_tool():
         assert "test csv" in result.lower()
     finally:
         os.unlink(temp_file_path)
+
+
+def test_xlsx_search_tool(mock_adapter):
+    mock_adapter.query.return_value = "this is a test"
+
+    tool = XLSXSearchTool(xlsx="test.xlsx", adapter=mock_adapter)
+    result = tool._run(search_query="test content")
+    assert "this is a test" in result.lower()
+    mock_adapter.add.assert_called_once_with("test.xlsx", data_type=DataType.XLSX)
+    mock_adapter.query.assert_called_once_with(
+        "test content", similarity_threshold=0.6, limit=5
+    )
 
 
 @pytest.mark.vcr()
