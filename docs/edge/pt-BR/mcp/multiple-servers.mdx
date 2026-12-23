@@ -15,6 +15,8 @@ Para conectar-se a múltiplos servidores, você fornece uma lista de dicionário
 
 Os tipos de transporte suportados para cada servidor na lista incluem `stdio`, `sse` e `streamable-http`.
 
+`MCPServerAdapter` e `StdioServerParameters` precisam do extra `mcp` de `crewai-tools`: `uv pip install 'crewai-tools[mcp]'`.
+
 ```python
 from crewai import Agent, Task, Crew, Process
 from crewai_tools import MCPServerAdapter

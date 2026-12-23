@@ -14,6 +14,8 @@ mode: "wide"
 - **التنفيذ المحلي**: يدير نقل Stdio عملية تعمل محلياً لخادم MCP.
 - **`StdioServerParameters`**: تُستخدم هذه الفئة من مكتبة `mcp` لإعداد الأمر والوسيطات ومتغيرات البيئة لتشغيل خادم Stdio.
 
+يحتاج `MCPServerAdapter` و`StdioServerParameters` إلى الإضافة `mcp` من `crewai-tools`: `uv pip install 'crewai-tools[mcp]'`.
+
 ## الاتصال عبر Stdio
 
 يمكنك الاتصال بخادم MCP المبني على Stdio باستخدام نهجين رئيسيين لإدارة دورة حياة الاتصال:

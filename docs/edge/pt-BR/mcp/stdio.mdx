@@ -14,6 +14,8 @@ O transporte Stdio (Entrada/Saída Padrão) é projetado para conectar o `MCPSer
 - **Execução Local**: O transporte Stdio gerencia um processo localmente em execução para o servidor MCP.
 - **`StdioServerParameters`**: Esta classe da biblioteca `mcp` é usada para configurar o comando, argumentos e variáveis de ambiente para iniciar o servidor Stdio.
 
+`MCPServerAdapter` e `StdioServerParameters` precisam do extra `mcp` de `crewai-tools`: `uv pip install 'crewai-tools[mcp]'`.
+
 ## Conectando via Stdio
 
 Você pode se conectar a um servidor MCP baseado em Stdio usando duas abordagens principais para gerenciar o ciclo de vida da conexão:

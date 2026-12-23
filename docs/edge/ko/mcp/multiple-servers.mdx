@@ -15,6 +15,8 @@ mode: "wide"
 
 각 서버에 대해 지원되는 transport 타입은 `stdio`, `sse`, 그리고 `streamable-http`입니다.
 
+`MCPServerAdapter`와 `StdioServerParameters`를 사용하려면 `crewai-tools`의 `mcp` extra가 필요합니다: `uv pip install 'crewai-tools[mcp]'`.
+
 ```python
 from crewai import Agent, Task, Crew, Process
 from crewai_tools import MCPServerAdapter

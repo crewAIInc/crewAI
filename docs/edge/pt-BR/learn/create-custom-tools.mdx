@@ -95,7 +95,7 @@ async def fetch_webpage(url: str) -> str:
 Para maior controle, herde de `BaseTool` e implemente os métodos `_run` (síncrono) e `_arun` (assíncrono):
 
 ```python Code
-import requests
+import requests  # uv add requests
 import httpx
 from crewai.tools import BaseTool
 from pydantic import BaseModel, Field

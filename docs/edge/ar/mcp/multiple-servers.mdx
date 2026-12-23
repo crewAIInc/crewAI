@@ -15,6 +15,8 @@ mode: "wide"
 
 تتضمن أنواع النقل المدعومة لكل خادم في القائمة `stdio` و `sse` و `streamable-http`.
 
+يحتاج `MCPServerAdapter` و`StdioServerParameters` إلى الإضافة `mcp` من `crewai-tools`: `uv pip install 'crewai-tools[mcp]'`.
+
 ```python
 from crewai import Agent, Task, Crew, Process
 from crewai_tools import MCPServerAdapter

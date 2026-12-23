@@ -462,6 +462,7 @@ Notes:
 - With the default provider you stay logged in: when the access token expires, the CLI renews it with a refresh token saved, encrypted, next to it. If the renewal is refused, run `crewai login` again
 - A login lasts 72 hours from its last use, and each use extends it by another 72 hours. 30 days after `crewai login` it ends however often you use it, and you log in again
 - `crewai logout` removes the saved login from this machine only. It does not end the session on the login provider, and the CLI enforces the 72-hour and 30-day limits itself, so a copy of the saved login used elsewhere stays valid until its refresh token expires
+- Your saved login is sent only to a CrewAI AMP address your machine chose. If yours isn't `app.crewai.com`, run `crewai enterprise configure <url>` or export `CREWAI_PLUS_URL` in your shell. A `CREWAI_PLUS_URL` set only in a project's `.env` or code doesn't count, and your login isn't sent there. Requests to CrewAI AMP also ignore a proxy or CA certificate set only in a project's `.env`
 - If you reset your configuration, run `crewai login` again to re-authenticate
 
 ### 12. API Keys
