@@ -1258,27 +1258,80 @@ class TestCrewCheckpointKeepsAgentSettings:
         assert restored.agents[0].embedder is None
         assert "set it again after restoring" in caplog.text
 
-    @pytest.mark.parametrize("written_by, warns", [("1.15.54", True), ("99.0", False)])
-    def test_a_checkpoint_without_the_settings_says_so_on_restore(
+    @staticmethod
+    def _without_the_settings(entity: Any, written_by: str, directory: Path) -> str:
+        """A checkpoint as a release wrote it before it saved these settings."""
+
+        def strip(value: Any) -> Any:
+            if isinstance(value, dict):
+                return {
+                    key: strip(item)
+                    for key, item in value.items()
+                    if key != "tools_requiring_approval"
+                }
+            return [strip(item) for item in value] if isinstance(value, list) else value
+
+        data = strip(RuntimeState(root=[entity]).model_dump(mode="json"))
+        location = directory / "old.json"
+        location.write_text(json.dumps({**data, "crewai_version": written_by}))
+        return str(location)
+
+    @pytest.mark.parametrize("held_by", ["agent", "task", "mcp"])
+    @pytest.mark.parametrize("written_by", ["1.15.48", "1.15.54"])
+    def test_a_checkpoint_that_may_have_lost_an_approval_does_not_resume(
+        self, tmp_path: Path, written_by: str, held_by: str
+    ) -> None:
+        held: dict[str, Any] = {}
+        if held_by == "agent":
+            held["tools"] = [_send_email]
+        if held_by == "mcp":
+            held["mcps"] = ["https://mcp.example/sse"]
+        agent = Agent(role="r", goal="g", backstory="b", llm="gpt-6-luna", **held)
+        crew = self._crew(agent)
+        if held_by == "task":
+            crew.tasks[0].tools = [_send_email]
+        config = CheckpointConfig(
+            restore_from=self._without_the_settings(crew, written_by, tmp_path)
+        )
+
+        for resume in (
+            lambda: Crew.from_checkpoint(config),
+            lambda: Crew.fork(config),
+            lambda: crew.kickoff(from_checkpoint=config),
+        ):
+            with pytest.raises(ValueError, match="Run the crew again from the start"):
+                resume()
+
+    @pytest.mark.parametrize(
+        "written_by, tools", [("1.15.54", []), ("1.15.47", [_send_email])]
+    )
+    def test_an_older_checkpoint_with_no_approval_to_lose_resumes_with_a_warning(
         self,
         tmp_path: Path,
         caplog: pytest.LogCaptureFixture,
-        monkeypatch: pytest.MonkeyPatch,
         written_by: str,
-        warns: bool,
+        tools: list[Any],
     ) -> None:
-        monkeypatch.setattr("crewai.state.runtime.get_crewai_version", lambda: "99.0")
-        agent = Agent(role="r", goal="g", backstory="b", llm="gpt-6-luna")
-        data = RuntimeState(root=[self._crew(agent)]).model_dump(mode="json")
-        data["crewai_version"] = written_by
-        for saved in data["entities"][0]["agents"]:
-            del saved["tools_requiring_approval"]
-        location = tmp_path / "old.json"
-        location.write_text(json.dumps(data))
+        agent = Agent(
+            role="r", goal="g", backstory="b", llm="gpt-6-luna", tools=tools
+        )
+        location = self._without_the_settings(self._crew(agent), written_by, tmp_path)
 
-        Crew.from_checkpoint(CheckpointConfig(restore_from=str(location)))
+        restored = Crew.from_checkpoint(CheckpointConfig(restore_from=location))
 
-        assert ("tools_requiring_approval" in caplog.text) is warns
+        assert restored.agents[0].role == "r"
+        assert "did not save every setting" in caplog.text
+
+    def test_a_new_checkpoint_resumes_without_a_warning(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        agent = Agent(
+            role="r", goal="g", backstory="b", llm="gpt-6-luna", tools=[_send_email]
+        )
+
+        self._save_and_restore(self._crew(agent), tmp_path)
+
+        assert "did not save every setting" not in caplog.text
 
     def test_another_kind_of_agent_is_still_saved(self) -> None:
         crew = self._crew(_NotAnAgent(role="other", goal="g", backstory="b"))

@@ -54,6 +54,7 @@ logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from crewai import Entity
+    from crewai.crew import Crew
 
 
 def _sync_checkpoint_fields(entity: object) -> None:
@@ -159,18 +160,6 @@ def _migrate(data: dict[str, Any]) -> dict[str, Any]:
         for entity in data.get("entities") or []:
             _backfill_discriminators(entity)
 
-    if stored <= Version("1.15.54") and any(
-        "tools_requiring_approval" not in agent
-        for entity in data.get("entities") or []
-        for agent in entity.get("agents") or []
-    ):
-        logger.warning(
-            "This checkpoint was written by crewAI %s, which did not save all settings "
-            "of a crew's agents. The restored agents have no tools_requiring_approval, "
-            "guardrail or planning_config: set them again before running the crew.",
-            stored,
-        )
-
     return data
 
 
@@ -237,6 +226,9 @@ class RuntimeState(RootModel):  # type: ignore[type-arg]
     _parent_id: str | None = PrivateAttr(default=None)
     _branch: str = PrivateAttr(default="main")
     _write_lock: threading.RLock = PrivateAttr(default_factory=threading.RLock)
+    _written_by: Version = PrivateAttr(
+        default_factory=lambda: Version(get_crewai_version())
+    )
     _source_entity_index: int | None = PrivateAttr(default=None)
 
     @property
@@ -252,6 +244,37 @@ class RuntimeState(RootModel):  # type: ignore[type-arg]
     def event_record(self) -> EventRecord:
         """The execution event record."""
         return self._event_record
+
+    def _check_agent_settings(self, crew: Crew) -> None:
+        """Refuse a crew whose agents may have lost a tool approval.
+
+        Through 1.15.54 a crew's checkpoint left out every setting that ``Agent``
+        adds to ``BaseAgent``. ``tools_requiring_approval`` came in 1.15.48, and a
+        restored crew usually runs at once, so a warning would come too late.
+        """
+        agents = [crew.manager_agent, *crew.agents, *(t.agent for t in crew.tasks)]
+        lost = [
+            agent
+            for agent in agents
+            if agent and "tools_requiring_approval" not in agent.model_fields_set
+        ]
+        if not lost or self._written_by > Version("1.15.54"):
+            return
+        has_tools = any(task.tools for task in crew.tasks) or any(
+            agent.tools or agent.mcps or agent.apps for agent in lost
+        )
+        if has_tools and self._written_by >= Version("1.15.48"):
+            raise ValueError(
+                f"This checkpoint was written by crewAI {self._written_by}, which did "
+                "not save which tools of a crew need approval, so resuming it could "
+                "run one without asking. Run the crew again from the start."
+            )
+        logger.warning(
+            "This checkpoint was written by crewAI %s, which did not save every "
+            "setting of a crew's agents. The crew resumes without their guardrail, "
+            "planning_config and other settings.",
+            self._written_by,
+        )
 
     def _entity_to_restore(self, entity_type: type[Any]) -> Any:
         """Return the entity of ``entity_type`` a restore should resume.
@@ -288,6 +311,7 @@ class RuntimeState(RootModel):  # type: ignore[type-arg]
             state = handler(data["entities"])
             if record_data:
                 state._event_record = EventRecord.model_validate(record_data)
+            state._written_by = Version(data.get("crewai_version") or "0.0.0")
             state._parent_id = data.get("parent_id")
             state._branch = data.get("branch", "main")
             state._source_entity_index = data.get("source_entity_index")

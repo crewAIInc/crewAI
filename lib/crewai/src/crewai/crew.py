@@ -445,10 +445,11 @@ class Crew(FlowTrackable, BaseModel):
         from crewai.state.runtime import RuntimeState
 
         state = RuntimeState.from_checkpoint(config, context={"from_checkpoint": True})
-        crewai_event_bus.set_runtime_state(state)
         entity: Crew | None = state._entity_to_restore(cls)
         if entity is None:
             raise ValueError(f"No Crew found in checkpoint: {config.restore_from}")
+        state._check_agent_settings(entity)
+        crewai_event_bus.set_runtime_state(state)
         if entity.execution_context is not None:
             apply_restored_execution_context(entity.execution_context)
         entity._restore_runtime()
