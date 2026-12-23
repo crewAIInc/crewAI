@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 import time
 from typing import Any
@@ -230,6 +231,47 @@ class TestTimeLimitCoversTheWholeKickoff:
             return time.monotonic() - start
 
         assert asyncio.run(run()) < 2.5
+
+    @pytest.mark.parametrize("is_async", [False, True])
+    def test_a_timed_out_run_logs_no_error_when_it_stops(self, is_async, caplog):
+        # The time runs out during the retry, which both kinds run on a worker.
+        llm = ScriptedLLM(delay=0.7)
+        agent = Agent(
+            role="r",
+            goal="g",
+            backstory="b",
+            llm=llm,
+            guardrail=lambda output: (False, "Try again."),
+            max_execution_time=1,
+        )
+
+        with pytest.raises(TimeoutError, match="timed out after 1 seconds"):
+            if is_async:
+                asyncio.run(agent.kickoff_async("hi"))
+            else:
+                agent.kickoff("hi")
+        time.sleep(1)
+
+        assert len(llm.calls) == 2  # the call under way finished, then the run stopped
+        assert [r.message for r in caplog.records if r.levelno >= logging.ERROR] == []
+
+    def test_a_failure_inside_the_time_limit_is_still_logged(self, caplog):
+        class FailingLLM(ScriptedLLM):
+            def call(self, messages: Any, **kwargs: Any) -> str:
+                raise TimeoutError("the provider timed out")
+
+        agent = Agent(
+            role="r",
+            goal="g",
+            backstory="b",
+            llm=FailingLLM(),
+            max_execution_time=30,
+        )
+
+        with pytest.raises(TimeoutError):
+            agent.kickoff("hi")
+
+        assert "the provider timed out" in caplog.text
 
     def test_a_task_does_not_inherit_a_kickoffs_time_limit(self):
         agent = Agent(role="r", goal="g", backstory="b", llm=ScriptedLLM())

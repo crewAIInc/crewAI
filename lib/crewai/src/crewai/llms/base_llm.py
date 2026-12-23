@@ -296,7 +296,8 @@ class BaseLLM(BaseModel, ABC):
     frequency_penalty: float | None = None
     presence_penalty: float | None = None
     n: int | None = None
-    api_key: str | None = None
+    # Credentials are never written out: checkpoints and agent JSON are plain files.
+    api_key: str | None = Field(default=None, exclude=True)
     base_url: str | None = None
     provider: str = Field(default="openai")
     prefer_upload: bool = False

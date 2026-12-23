@@ -22,8 +22,10 @@ import pytest
 from pydantic import BaseModel, Field
 
 from crewai.agent.core import Agent
+from crewai.agent.planning_config import PlanningConfig
 from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.crew import Crew
+from crewai.llm import LLM
 from crewai.llms.base_llm import BaseLLM
 from crewai.flow.flow import _INITIAL_STATE_CLASS_MARKER, Flow, listen, start
 from crewai.state.checkpoint_config import DEFAULT_CHECKPOINT_EVENTS, CheckpointConfig
@@ -1001,6 +1003,81 @@ class TestCustomLLMCheckpointRestore:
         assert isinstance(llm, BaseLLM)
         assert not inspect.isabstract(type(llm))
         assert llm.model == "stub"
+
+
+class TestCheckpointsHoldNoCredentials:
+    """A checkpoint is a plain file, so an LLM comes back with the environment's key."""
+
+    @pytest.fixture(autouse=True)
+    def credentials(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        for name in (
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "GEMINI_API_KEY",
+            "AWS_ACCESS_KEY_ID",
+            "AWS_SECRET_ACCESS_KEY",
+            "AWS_SESSION_TOKEN",
+        ):
+            monkeypatch.setenv(name, f"secret-{name}")
+
+    @pytest.mark.parametrize(
+        "model",
+        [
+            "openai/gpt-6-luna",
+            "anthropic/claude-sonnet-5-6",
+            "gemini/gemini-2.5-pro",
+            "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
+        ],
+    )
+    def test_no_provider_writes_its_key(self, model: str) -> None:
+        llm = LLM(model=model)
+
+        assert "secret-" in repr(vars(llm)), "the key was read"
+        assert "secret-" not in str(llm.model_dump())
+        assert "secret-" not in llm.model_dump_json()
+
+    def test_a_restored_agent_reads_its_keys_again(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        agent = Agent(
+            role="r",
+            goal="g",
+            backstory="b",
+            llm=["openai/gpt-6-luna", "anthropic/claude-sonnet-5-6"],
+            router_llm=LLM(model="openai/gpt-6-luna", api_key="secret-in-code"),
+            planning_config=PlanningConfig(llm=LLM(model="openai/gpt-6-luna")),
+        )
+        location = self._save(agent, tmp_path)
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "rotated")
+
+        restored = Agent.from_checkpoint(CheckpointConfig(restore_from=location))
+
+        light, heavy = (choice.llm for choice in restored.llm_choices)
+        assert light._get_sync_client().api_key == "secret-OPENAI_API_KEY"
+        assert heavy._get_sync_client().api_key == "rotated"
+
+    def test_a_restored_crew_reads_its_keys_again(self, tmp_path: Path) -> None:
+        agent = Agent(role="r", goal="g", backstory="b", llm="openai/gpt-6-luna")
+        task = Task(description="d", expected_output="e", agent=agent)
+        crew = Crew(
+            agents=[agent],
+            tasks=[task],
+            manager_llm=LLM(model="openai/gpt-6-luna", api_key="secret-in-code"),
+        )
+        location = self._save(crew, tmp_path)
+
+        restored = Crew.from_checkpoint(CheckpointConfig(restore_from=location))
+
+        for llm in (restored.agents[0].llm, restored.manager_llm):
+            assert llm._get_sync_client().api_key == "secret-OPENAI_API_KEY"
+
+    @staticmethod
+    def _save(entity: Agent | Crew, directory: Path) -> str:
+        state = RuntimeState(root=[entity])
+        state._provider = JsonProvider()
+        location = state.checkpoint(str(directory))
+        assert "secret-" not in Path(location).read_text()
+        return location
 
 
 class TestCrewCheckpointTaskTemplates:

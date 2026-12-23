@@ -18,7 +18,7 @@ from crewai_core.constants import (
 
 # Imported first so AMP requests pin the machine's proxy and CA settings before
 # any command loads a project's .env (see crewai_core.plus_api).
-from crewai_core.plus_api import restore_machine_transport
+from crewai_core.plus_api import restore_machine_environment
 from crewai_core.token_manager import TokenManager
 
 from crewai_cli.api_keys import PASTED_KEYS_ENV
@@ -363,11 +363,11 @@ def create(
         if click.confirm("  Run it now?", default=True):
             # A new process started in the project, not run_crew() here: `crewai run`
             # reads the project from the cwd, and telemetry caches the project id
-            # once per process. It gets the proxy and CA settings crewAI started
+            # once per process. It gets the proxy, CA and AMP settings crewAI started
             # with, as in a new shell: a classic crew's provider fetch replaces
             # SSL_CERT_FILE.
             env = dict(os.environ)
-            restore_machine_transport(env)
+            restore_machine_environment(env)
             run = subprocess.Popen(  # noqa: S603 - fixed argv, no shell
                 [sys.executable, "-m", "crewai_cli.cli", "run"], cwd=project, env=env
             )

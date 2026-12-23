@@ -386,6 +386,79 @@ analyst = Agent(
 `memory`가 활성화되면 에이전트는 여러 상호작용에 걸쳐 컨텍스트를 유지하게 되어, 복잡하고 여러 단계로 이루어진 작업을 처리하는 능력이 향상됩니다.
 </Note>
 
+## 실행마다 모델 선택하기
+
+에이전트에 여러 모델을 지정하면 실행마다 하나가 선택됩니다. 실행은 `kickoff()`, crew 작업 또는 대화 턴 하나를 뜻합니다. 각 모델의 이름과 사용할 때를 적으세요:
+
+```python Code
+from crewai import Agent
+
+assistant = Agent(
+    role="Chief of staff",
+    goal="Keep the week under control",
+    backstory="Precise and brief.",
+    llm={
+        "gpt-6-luna": "Everyday requests: lookups, short replies, scheduling",
+        "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing",
+    },
+)
+```
+
+또는 가벼운 모델부터 순서대로 목록을 전달하세요. 이 경우 두 번째 이후의 모델은 앞의 모델이 틀릴 가능성이 높은 작업에만 사용됩니다. 목록은 `LLM` 객체도 받으므로, 모델에 별도 설정이 필요할 때도 목록을 사용하세요:
+
+```python Code
+llm=["gpt-6-luna", "anthropic/claude-sonnet-5-6"]
+```
+
+### 결정 모델로 선택하기
+
+결정 모델은 글을 쓰는 대신 "이 중 무엇이 맞는가?"라는 질문 하나에 답하므로 빠르고 저렴합니다. `router_llm`으로 설정하면 작성한 설명을 읽고 실행마다 모델을 선택합니다. GPT-6 Luna는 OpenAI의 Decisions API로 선택하며 `OPENAI_API_KEY`가 필요합니다:
+
+```python Code
+assistant = Agent(
+    role="Contract assistant",
+    goal="Help the legal team",
+    backstory="Precise and brief.",
+    llm={
+        "anthropic/claude-haiku-5-5": "Quick lookups and short replies",
+        "anthropic/claude-opus-5-6": "Contract review and anything with legal risk",
+    },
+    router_llm="gpt-6-luna",  # only picks; the models above do the work
+)
+```
+
+TypeSafe의 Jev도 결정 모델입니다. `uv add typesafe-sdk`와 `TYPESAFE_API_KEY`가 필요합니다:
+
+```python Code
+router_llm="typesafe-ai/jev-latest"
+```
+
+다른 LLM도 `router_llm`으로 사용할 수 있습니다. OpenAI 모델이면 OpenAI의 Decisions API가 지원하는지 crewAI가 한 번 확인하고, 지원하면 그 API로 선택합니다. 그 외의 모델은 일반 요청으로 선택합니다.
+
+### `agent.json`에서 사용하기
+
+`agent.json`에서도 같은 필드를 사용할 수 있습니다:
+
+```json agent.json
+{
+  "llm": {
+    "gpt-6-luna": "Everyday requests: lookups, short replies, scheduling",
+    "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing"
+  },
+  "router_llm": "gpt-6-luna"
+}
+```
+
+### 동작 방식
+
+- `router_llm`이 없으면 첫 번째 모델이 선택합니다.
+- 선택하는 모델은 에이전트의 역할과 목표, 그리고 작업 내용이나 최근 메시지 몇 개를 읽습니다. 따라서 `router_llm`이 다른 제공업체의 모델이면 그 제공업체에도 이 내용이 전달됩니다. `before_llm_call` 훅은 이 요청에도 적용됩니다.
+- 승인 후 이어지는 경우를 포함해 실행 전체에서 같은 모델을 사용합니다.
+- 선택에 실패하거나 15초가 넘게 걸리면 첫 번째 모델로 실행하고 경고를 기록합니다. 모델 중 하나라도 API 키가 없으면 첫 실행이 실패합니다.
+- `agent.llm`은 항상 첫 번째 모델입니다. 다른 모델로 바꾸면 선택 기능이 꺼집니다.
+- 토큰 사용량에는 모든 모델과 모델을 고르는 요청이 포함됩니다. Jev 자체의 사용량은 포함되지 않습니다.
+- 이런 작업이 실행되는 동안 만든 crew 체크포인트는 작업을 중간부터 이어가지 않고 처음부터 다시 시작합니다.
+
 ## 컨텍스트 윈도우 관리
 
 CrewAI는 대화가 언어 모델의 토큰 한도를 초과하는 상황을 처리하기 위해 정교한 자동 컨텍스트 윈도우 관리 기능을 포함하고 있습니다. 이 강력한 기능은 `respect_context_window` 매개변수로 제어됩니다.
