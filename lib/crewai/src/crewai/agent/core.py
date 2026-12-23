@@ -2758,8 +2758,13 @@ class Agent(BaseAgent):
                     f"Last error: {guardrail_result.error}"
                 )
 
+            # A validator's words reach the model as data about its answer,
+            # in a block they cannot close, not as a new request to act on.
+            feedback = guardrail_result.error or "Guardrail validation failed"
             executor.stage_feedback_retry(
-                guardrail_result.error or "Guardrail validation failed"
+                I18N_DEFAULT.errors("guardrail_feedback").format(
+                    feedback=feedback.replace("<", "&lt;")
+                )
             )
 
             retried = self._execute_and_build_output(
