@@ -405,8 +405,9 @@ The same fields work in `agent.json`:
 ```
 
 - By default the first model picks. GPT-6 Luna picks through OpenAI's Decisions API, which adds a fraction of a second. Set `router_llm` to have another model pick: any LLM, or TypeSafe's Jev (`typesafe-ai/jev-latest`, with `uv add typesafe-sdk` and `TYPESAFE_API_KEY`).
+- The model that picks reads the agent's role and goal, plus the task or the last few messages. A `router_llm` from another provider therefore receives them too. `before_llm_call` hooks apply to this request as well.
 - The model stays the same for the whole run, including when a run continues after an approval.
-- If the choice fails, the first model runs and a warning is logged. A missing API key for any of the models fails the first run.
+- If the choice fails or takes more than 15 seconds, the first model runs and a warning is logged. A missing API key for any of the models fails the first run.
 - `agent.llm` stays the first model. Setting it to another model turns the choice off.
 - Token usage counts every model and the request that picks one. Jev's own usage is not counted.
 - A crew checkpoint taken while such a task runs restarts that task, instead of continuing it midway.

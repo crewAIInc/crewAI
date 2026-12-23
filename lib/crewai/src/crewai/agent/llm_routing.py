@@ -8,9 +8,12 @@ runs sharing an agent never change each other's model.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
+from contextvars import copy_context
 from copy import copy
 import logging
+from types import MethodType
 from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, TypeVar, cast
 
 from pydantic import (
@@ -148,6 +151,15 @@ def serialize_router_llm(value: Any) -> str | dict[str, Any] | None:
     return value if isinstance(value, str) else _serialize_llm_ref(value)
 
 
+def _labels(choices: list[LLMChoice]) -> list[str]:
+    """What each model is called when picking; a repeated name gets its place."""
+    labels: list[str] = []
+    for n, choice in enumerate(choices):
+        name = cast(BaseLLM, choice.llm).model
+        labels.append(f"{name} ({n + 1})" if name in labels else name)
+    return labels
+
+
 def has_choice(agent: Any) -> bool:
     choices = getattr(agent, "llm_choices", None)
     # Another ``llm`` set on the agent since is the caller's choice for every run.
@@ -155,19 +167,20 @@ def has_choice(agent: Any) -> bool:
 
 
 def routed(
-    agent: AgentT, request: str | Sequence[LLMMessage], position: int | None = None
+    agent: AgentT, request: str | Sequence[LLMMessage], keep: str | None = None
 ) -> AgentT:
     """A copy of ``agent`` for one run, on the model picked for ``request``.
 
-    ``position`` is the model an earlier part of the same run was given, which is then
-    kept. An agent with one model is returned as it is.
+    ``keep`` is the label of the model an earlier part of the same run was given, which
+    is then used again. An agent with one model is returned as it is.
     """
     if not has_choice(agent):
         return agent
     source = cast("Agent", agent)
     choices = cast("list[LLMChoice]", source.llm_choices)
+    labels = _labels(choices)
     usage = None
-    if position is None:
+    if keep is None:
         decider = source.router_llm or source.llm
         for llm in llms_of(source):
             # Raises for a missing key now, not on the first run that gets this model.
@@ -175,13 +188,21 @@ def routed(
         jev = _jev_client() if isinstance(decider, str) else None
         metered = decider if isinstance(decider, BaseLLM) else None
         before = metered.get_token_usage_summary() if metered else None
-        position = _pick(source, choices, decider, jev, request)
+        label = _pick(source, choices, decider, jev, request)
         if metered and before:
             usage = metered.get_token_usage_summary().delta_since(before)
-    elif position >= len(choices):
-        # The agent lists fewer models than when the run paused.
-        position = 0
-    chosen = cast(BaseLLM, choices[position].llm)
+    elif keep in labels:
+        label = keep
+    else:
+        label = labels[0]
+        _logger.warning(
+            "Agent %r no longer lists %s, which this run started on, so it continues "
+            "on %s",
+            agent.role,
+            keep,
+            label,
+        )
+    chosen = cast(BaseLLM, choices[labels.index(label)].llm)
     if cast(BaseLLM, source.llm).stream:
         chosen.stream = True
     run = source.model_copy(
@@ -192,7 +213,11 @@ def routed(
             "agent_executor": None,
         }
     )
-    run._llm_position = position
+    for name, method in list(vars(run).items()):
+        # A2A wraps methods on the instance; the copy's still run the original agent.
+        if isinstance(method, MethodType):
+            run.__dict__[name] = MethodType(method.__func__, run)
+    run._routed_to = label
     run._routing_usage = usage
     return cast(AgentT, run)
 
@@ -203,21 +228,36 @@ def _pick(
     decider: Any,
     jev: TypeSafeClient | None,
     request: str | Sequence[LLMMessage],
-) -> int:
-    options: dict[str, str] = {}
-    for n, choice in enumerate(choices):
-        name = cast(BaseLLM, choice.llm).model
-        label = f"{name} ({n + 1})" if name in options else name
-        options[label] = choice.use_when or (_HEAVIER if n else _LIGHTEST)
-    try:
-        text = _view(agent, request)
+) -> str:
+    options = {
+        label: choice.use_when or (_HEAVIER if n else _LIGHTEST)
+        for n, (label, choice) in enumerate(zip(_labels(choices), choices, strict=True))
+    }
+
+    def ask() -> str:
+        listed = "\n".join(f"- {name}: {note}" for name, note in options.items())
+        messages: list[LLMMessage] = [
+            {"role": "system", "content": f"{_QUESTION}\n\nModels:\n{listed}"},
+            {"role": "user", "content": _view(agent, request)},
+        ]
+        if jev is None and not _is_openai_decision_model(decider):
+            return _ask_llm(decider, messages, list(options), agent)
+        # These two don't go through ``LLM.call``, which is where hooks can change or
+        # refuse what is sent. Jev is not an LLM, so hooks see the agent's own there.
+        hooked = cast(BaseLLM, agent.llm if jev is not None else decider)
+        hooked._invoke_before_llm_call_hooks(messages, agent)
+        text = "\n\n".join(
+            message_content_text(m) for m in messages if m.get("role") != "system"
+        )
         if jev is not None:
-            picked = _ask_jev(jev, decider, text, options)
-        elif _is_openai_decision_model(decider):
-            picked = _ask_openai_decisions(decider, text, options, agent)
-        else:
-            picked = _ask_llm(decider, text, options, agent)
-        return list(options).index(picked)
+            return _ask_jev(jev, decider, text, options)
+        return _ask_openai_decisions(decider, text, options, agent)
+
+    try:
+        picked = _within_time_limit(ask)
+        if picked not in options:
+            raise ValueError(f"{picked!r} is not one of the agent's models")
+        return picked
     except HookAborted:
         raise
     except Exception as e:
@@ -227,7 +267,19 @@ def _pick(
             next(iter(options)),
             e,
         )
-        return 0
+        return next(iter(options))
+
+
+def _within_time_limit(ask: Callable[[], str]) -> str:
+    """``ask()``, given up on after a while: most LLMs have no time limit of their own."""
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
+        return pool.submit(copy_context().run, ask).result(timeout=_TIMEOUT_SECONDS)
+    except FutureTimeoutError as e:
+        raise TimeoutError(f"no answer within {_TIMEOUT_SECONDS:g} seconds") from e
+    finally:
+        # Waiting here would wait for the request that was given up on.
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def _shorten(text: str) -> str:
@@ -250,19 +302,13 @@ def _view(agent: Agent, request: str | Sequence[LLMMessage]) -> str:
     return "\n\n".join([f"Agent: {agent.role}. Goal: {_shorten(agent.goal)}", *lines])
 
 
-def _ask_llm(llm: BaseLLM, text: str, options: dict[str, str], agent: Agent) -> str:
-    listed = "\n".join(f"- {name}: {note}" for name, note in options.items())
-    answer = create_model("ModelForThisRun", model=(Literal[tuple(options)], ...))
+def _ask_llm(
+    llm: BaseLLM, messages: list[LLMMessage], labels: list[str], agent: Agent
+) -> str:
+    answer = create_model("ModelForThisRun", model=(Literal[tuple(labels)], ...))
     # An agent that streams must not stream this to its reader.
     with call_stream_override(llm, False):
-        response = llm.call(
-            [
-                {"role": "system", "content": f"{_QUESTION}\n\nModels:\n{listed}"},
-                {"role": "user", "content": text},
-            ],
-            response_model=answer,
-            from_agent=agent,
-        )
+        response = llm.call(messages, response_model=answer, from_agent=agent)
     if isinstance(response, str):
         response = answer.model_validate_json(response)
     return cast(str, cast(Any, response).model)
@@ -346,5 +392,6 @@ def _ask_jev(
             {"model": question},
             # "typesafe-ai/jev" is the SDK's default version.
             model=None if version == "jev" else version,
+            timeout=_TIMEOUT_SECONDS,
         )
     return response.choices["model"].choice

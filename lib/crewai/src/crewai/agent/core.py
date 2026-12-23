@@ -339,7 +339,9 @@ class Agent(BaseAgent):
     # there later was assigned by the caller and is the declared one from then on.
     _overlay_built: BaseLLM | None = PrivateAttr(default=None)
     # On the copy a routed run uses: which of llm_choices it got, and what asking cost.
-    _llm_position: int | None = PrivateAttr(default=None)
+    # Its methods are called through the class: a wrapper on the instance, such as
+    # A2A's, is already running around the call.
+    _routed_to: str | None = PrivateAttr(default=None)
     _routing_usage: UsageMetrics | None = PrivateAttr(default=None)
     _mcp_resolver: MCPToolResolver | None = PrivateAttr(default=None)
     _last_messages: list[LLMMessage] = PrivateAttr(default_factory=list)
@@ -1215,7 +1217,7 @@ class Agent(BaseAgent):
         run = routed(self, _task_request(task, context))
         if run is not self:
             try:
-                return run.execute_task(task, context, tools)
+                return Agent.execute_task(run, task, context, tools)
             finally:
                 self._last_messages = run._last_messages
                 self._tool_failures = run._tool_failures
@@ -1386,7 +1388,7 @@ class Agent(BaseAgent):
         run = await asyncio.to_thread(routed, self, _task_request(task, context))
         if run is not self:
             try:
-                return await run.aexecute_task(task, context, tools)
+                return await Agent.aexecute_task(run, task, context, tools)
             finally:
                 self._last_messages = run._last_messages
                 self._tool_failures = run._tool_failures
@@ -2386,8 +2388,8 @@ class Agent(BaseAgent):
                     # On this agent: an index built on the copy would not be kept.
                     self.set_knowledge()
                     run.knowledge = self.knowledge
-                return run.kickoff(
-                    messages, response_format, input_files, artifact=artifact
+                return Agent.kickoff(
+                    run, messages, response_format, input_files, artifact=artifact
                 )
             finally:
                 end_execution(execution_token)
@@ -2928,8 +2930,12 @@ class Agent(BaseAgent):
             execution_token = begin_execution()
             try:
                 routed_agent = await asyncio.to_thread(routed, self, messages)
-                return await routed_agent.kickoff_async(
-                    messages, response_format, input_files, artifact=artifact
+                return await Agent.kickoff_async(
+                    routed_agent,
+                    messages,
+                    response_format,
+                    input_files,
+                    artifact=artifact,
                 )
             finally:
                 end_execution(execution_token)

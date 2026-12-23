@@ -6,6 +6,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import threading
 from typing import Any
+from unittest.mock import patch
 
 from pydantic import BaseModel, ValidationError
 import pytest
@@ -13,8 +14,14 @@ import pytest
 from crewai import LLM, Agent, Crew, Task
 from crewai.agent import llm_routing
 from crewai.agent.conversation import agent_flow
+from crewai.a2a.config import A2AConfig
 from crewai.agent.llm_routing import routed
 from crewai.flow.persistence import SQLiteFlowPersistence
+from crewai.hooks import (
+    HookAborted,
+    register_before_llm_call_hook,
+    unregister_before_llm_call_hook,
+)
 from crewai.llm_overlay import llm_overlay
 from crewai.llms.base_llm import BaseLLM, MissingAPIKeyError
 from crewai.project.crew_definition import CrewAgentDefinition
@@ -191,6 +198,22 @@ def test_a_failed_choice_runs_the_first_model(pick, heavy, caplog):
     assert "Could not choose a model" in caplog.text
 
 
+def test_a_choice_that_takes_too_long_runs_the_first_model(monkeypatch, heavy, caplog):
+    monkeypatch.setattr(llm_routing, "_TIMEOUT_SECONDS", 0.05)
+    given_up = threading.Event()
+
+    def stall(_: Any) -> str:
+        given_up.wait(10)
+        return "heavy"
+
+    light = StubLLM("light", pick=stall)
+    try:
+        assert make_agent([light, heavy]).kickoff("hi").raw == "from light"
+    finally:
+        given_up.set()
+    assert "no answer within 0.05 seconds" in caplog.text
+
+
 def test_a_missing_key_fails_the_first_run_whichever_model_is_picked(
     monkeypatch, light
 ):
@@ -274,6 +297,42 @@ def test_tasks_sharing_an_agent_can_run_on_different_models_at_once(heavy):
     assert [run.result() for run in runs] == ["from light", "from heavy"]
 
 
+def test_an_llm_shared_by_two_agents_is_counted_once(light, heavy):
+    agents = [make_agent([light, heavy]), make_agent([light, heavy])]
+    crew = Crew(agents=agents, tasks=[make_task(agent) for agent in agents])
+
+    crew.kickoff()
+
+    # Each task: one request to choose, one to answer.
+    assert crew.usage_metrics.successful_requests == 4
+
+
+@pytest.mark.parametrize("run_async", [False, True])
+@pytest.mark.parametrize("entry", ["task", "kickoff"])
+def test_an_agent_with_a2a_delegates_once_and_still_chooses(
+    light, heavy, entry, run_async
+):
+    agent = make_agent(
+        [light, heavy], a2a=A2AConfig(endpoint="http://remote.invalid/card")
+    )
+    fetch = "crewai.a2a.wrapper._{}fetch_agent_cards_concurrently"
+    with (
+        patch(fetch.format(""), return_value=({}, {})) as cards,
+        patch(fetch.format("a"), return_value=({}, {})) as async_cards,
+    ):
+        if entry == "task":
+            run = agent.aexecute_task if run_async else agent.execute_task
+            answer = run(make_task(agent))
+        else:
+            answer = (agent.kickoff_async if run_async else agent.kickoff)("hi")
+        if run_async:
+            answer = asyncio.run(answer)
+
+    assert "from heavy" in str(answer)
+    assert (len(light.asked), light.ran) == (1, 0)
+    assert cards.call_count + async_cards.call_count == 1
+
+
 def test_a_copied_agent_still_chooses(light, heavy):
     copied = make_agent([light, heavy], router_llm=StubLLM("r", pick="heavy")).copy()
 
@@ -328,7 +387,36 @@ def test_each_chat_turn_chooses_and_an_approved_one_keeps_its_model(tmp_path):
     assert (len(light.asked), light.ran, heavy.ran) == (1, 0, 2)
 
 
+def test_a_continued_run_finds_its_model_by_name(light, heavy, caplog):
+    reordered = make_agent([heavy, light])
+
+    assert routed(reordered, "hi", keep="light").llm is light
+    assert not caplog.text
+    assert routed(reordered, "hi", keep="retired").llm is heavy
+    assert "no longer lists retired" in caplog.text
+    assert light.asked == []
+
+
 # Decision models
+
+
+@pytest.fixture
+def before_call():
+    """Registers hooks for one test."""
+    hooks: list[Any] = []
+
+    def register(hook: Any) -> None:
+        register_before_llm_call_hook(hook)
+        hooks.append(hook)
+
+    yield register
+    for hook in hooks:
+        unregister_before_llm_call_hook(hook)
+
+
+def redact(context: Any) -> None:
+    for message in context.messages:
+        message["content"] = message["content"].replace("lease", "[redacted]")
 
 
 class FakeOpenAI:
@@ -361,6 +449,31 @@ def test_luna_decides_through_openais_decisions_api(monkeypatch):
     assert run._routing_usage.total_tokens == 40
 
 
+def test_a_hook_changes_what_luna_is_sent(before_call):
+    before_call(redact)
+    client = FakeOpenAI("gpt-6.1-sol")
+    agent = make_agent(["gpt-6-luna", "gpt-6.1-sol"])
+    agent.llm._client = client
+
+    assert routed(agent, "Review the lease").llm.model == "gpt-6.1-sol"
+    assert "Review the [redacted]" in client.body["input"]
+    assert "lease" not in str(client.body)
+
+
+def test_a_hook_that_refuses_the_call_stops_the_run(before_call):
+    def refuse(_: Any) -> None:
+        raise HookAborted("not allowed")
+
+    before_call(refuse)
+    client = FakeOpenAI("gpt-6.1-sol")
+    agent = make_agent(["gpt-6-luna", "gpt-6.1-sol"])
+    agent.llm._client = client
+
+    with pytest.raises(HookAborted):
+        routed(agent, "Review the lease")
+    assert client.body == {}, "nothing was sent"
+
+
 def test_luna_on_another_server_is_asked_as_a_regular_model():
     luna = LLM(model="gpt-6-luna", base_url="https://gateway.example/v1")
 
@@ -381,7 +494,7 @@ def test_jev_without_its_key_fails_the_run(monkeypatch, light, heavy):
     [("typesafe-ai/jev", None), ("typesafe-ai/jev-latest", "jev-latest")],
 )
 def test_jev_decides_through_its_own_client(
-    monkeypatch, light, heavy, router_llm, version
+    monkeypatch, before_call, light, heavy, router_llm, version
 ):
     typesafe_sdk = pytest.importorskip("typesafe_sdk")
     seen: dict[str, Any] = {}
@@ -396,14 +509,17 @@ def test_jev_decides_through_its_own_client(
         def __exit__(self, *_: Any) -> None:
             pass
 
-        def system_one(self, state: Any, questions: Any, *, model: Any) -> Answers:
+        def system_one(
+            self, state: Any, questions: Any, *, model: Any, timeout: float
+        ) -> Answers:
             seen.update(state=state, question=questions["model"], model=model)
             return Answers()
 
     monkeypatch.setattr(typesafe_sdk, "TypeSafeClient", Client)
+    before_call(redact)
     agent = make_agent([light, heavy], router_llm=router_llm)
 
     assert routed(agent, "Review the lease").llm is heavy
     assert seen["model"] == version
     assert set(seen["question"].criteria) == {"light", "heavy"}
-    assert "Review the lease" in seen["state"]
+    assert "Review the [redacted]" in seen["state"]

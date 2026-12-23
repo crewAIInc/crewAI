@@ -109,7 +109,7 @@ class AgentConversationState(ConversationState):
     # read before the pause.
     paused_tool_messages: list[dict[str, Any]] = Field(default_factory=list)
     # Which of the agent's models this turn runs on, kept for its later runs.
-    llm_position: int | None = None
+    routed_to: str | None = None
 
     @field_validator("messages", mode="before")
     @classmethod
@@ -645,9 +645,9 @@ def agent_flow(
                         for m in self.state.messages
                     ],
                 ),
-                self.state.llm_position if answered else None,
+                self.state.routed_to if answered else None,
             )
-            self.state.llm_position = agent._llm_position
+            self.state.routed_to = agent._routed_to
             # Outlines name the reader: an agent with its own tool of that name
             # gets every result whole.
             taken = any(
