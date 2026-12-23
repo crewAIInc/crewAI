@@ -368,6 +368,79 @@ analyst = Agent(
   interactions, improving its ability to handle complex, multi-step tasks.
 </Note>
 
+## Choosing a Model for Each Run
+
+Give an agent several models and one is picked for each run: a `kickoff()`, a crew task or a chat turn. Name each model and say when to use it:
+
+```python Code
+from crewai import Agent
+
+assistant = Agent(
+    role="Chief of staff",
+    goal="Keep the week under control",
+    backstory="Precise and brief.",
+    llm={
+        "gpt-6-luna": "Everyday requests: lookups, short replies, scheduling",
+        "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing",
+    },
+)
+```
+
+Or pass a list, lightest first. Each model after the first is then used only for work the ones before it would likely get wrong. Use a list too when a model needs its own settings, since it also takes `LLM` objects:
+
+```python Code
+llm=["gpt-6-luna", "anthropic/claude-sonnet-5-6"]
+```
+
+### Use a Decision Model to Pick
+
+A decision model answers one question, "which of these fits?", instead of writing text, so it is fast and cheap. Set one as `router_llm` and it reads your notes to pick a model for each run. GPT-6 Luna does this through OpenAI's Decisions API and needs `OPENAI_API_KEY`:
+
+```python Code
+assistant = Agent(
+    role="Contract assistant",
+    goal="Help the legal team",
+    backstory="Precise and brief.",
+    llm={
+        "anthropic/claude-haiku-5-5": "Quick lookups and short replies",
+        "anthropic/claude-opus-5-6": "Contract review and anything with legal risk",
+    },
+    router_llm="gpt-6-luna",  # only picks; the models above do the work
+)
+```
+
+TypeSafe's Jev is another one. It needs `uv add typesafe-sdk` and `TYPESAFE_API_KEY`:
+
+```python Code
+router_llm="typesafe-ai/jev-latest"
+```
+
+Any other LLM works as `router_llm` too. crewAI checks once whether OpenAI's Decisions API serves an OpenAI model, and picks through it if so. Every other model picks with a regular request.
+
+### In `agent.json`
+
+The same fields work in `agent.json`:
+
+```json agent.json
+{
+  "llm": {
+    "gpt-6-luna": "Everyday requests: lookups, short replies, scheduling",
+    "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing"
+  },
+  "router_llm": "gpt-6-luna"
+}
+```
+
+### How It Behaves
+
+- Without `router_llm`, the first model picks.
+- The model that picks reads the agent's role and goal, plus the task or the last few messages. A `router_llm` from another provider therefore receives them too. `before_llm_call` hooks apply to this request as well.
+- The model stays the same for the whole run, including when a run continues after an approval.
+- If the choice fails or takes more than 15 seconds, the first model runs and a warning is logged. A missing API key for any of the models fails the first run.
+- `agent.llm` stays the first model. Setting it to another model turns the choice off.
+- Token usage counts every model and the request that picks one. Jev's own usage is not counted.
+- A crew checkpoint taken while such a task runs restarts that task, instead of continuing it midway.
+
 ## Context Window Management
 
 CrewAI includes sophisticated automatic context window management to handle situations where conversations exceed the language model's token limits. This powerful feature is controlled by the `respect_context_window` parameter.

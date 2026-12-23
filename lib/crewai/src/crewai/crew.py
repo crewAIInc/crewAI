@@ -47,6 +47,7 @@ if TYPE_CHECKING:
 from crewai_core.printer import PrinterColor
 
 from crewai.agent import Agent
+from crewai.agent.llm_routing import llms_of
 from crewai.agents.agent_builder.base_agent import (
     AgentRef,
     BaseAgent,
@@ -2321,11 +2322,11 @@ class Crew(FlowTrackable, BaseModel):
         """Calculates and returns the usage metrics."""
         total_usage_metrics = UsageMetrics()
 
+        # By instance: agents can share one LLM, which counts for all of them.
+        llms: dict[int, BaseLLM] = {}
         for agent in self.agents:
             if isinstance(agent.llm, BaseLLM):
-                llm_usage = agent.llm.get_token_usage_summary()
-
-                total_usage_metrics.add_usage_metrics(llm_usage)
+                llms.update((id(llm), llm) for llm in llms_of(agent))
             else:
                 if hasattr(agent, "_token_process"):
                     token_sum = agent._token_process.get_summary()
@@ -2336,9 +2337,9 @@ class Crew(FlowTrackable, BaseModel):
             total_usage_metrics.add_usage_metrics(token_sum)
 
         if self.manager_agent:
-            if isinstance(self.manager_agent.llm, BaseLLM):
-                llm_usage = self.manager_agent.llm.get_token_usage_summary()
-                total_usage_metrics.add_usage_metrics(llm_usage)
+            llms.update((id(llm), llm) for llm in llms_of(self.manager_agent))
+        for llm in llms.values():
+            total_usage_metrics.add_usage_metrics(llm.get_token_usage_summary())
 
         self.usage_metrics = total_usage_metrics
         return total_usage_metrics

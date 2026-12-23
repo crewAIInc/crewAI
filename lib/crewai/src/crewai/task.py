@@ -394,6 +394,8 @@ class Task(BaseModel):
     checkpoint_original_expected_output: str | None = Field(default=None, exclude=False)
     checkpoint_input_description: str | None = Field(default=None, exclude=False)
     _thread: threading.Thread | None = PrivateAttr(default=None)
+    # Which of the agent's models this execution runs on, kept for guardrail retries.
+    _routed_to: str | None = PrivateAttr(default=None)
     model_config = {"arbitrary_types_allowed": True}
 
     @field_validator("guardrail")
@@ -790,6 +792,7 @@ class Task(BaseModel):
                 )
 
             self.prompt_context = context
+            self._routed_to = None
             tools = tools or self.tools or []
 
             self.processed_by_agents.add(agent.role)
@@ -944,6 +947,7 @@ class Task(BaseModel):
                 )
 
             self.prompt_context = context
+            self._routed_to = None
             tools = tools or self.tools or []
 
             self.processed_by_agents.add(agent.role)
