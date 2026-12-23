@@ -630,6 +630,11 @@ Screen {
     height: auto;
 }
 
+#stream-content, .conversation-message {
+    padding: 0 2;
+    height: auto;
+}
+
 #conversation-input {
     display: none;
     height: 3;
@@ -812,6 +817,11 @@ FooterKey .footer-key--key {
         self._flow: Any = None
         self._is_conversational = conversational
         self._conversation_messages: list[tuple[str, str]] = []
+        # How many finished messages have their own widget, and what the rest
+        # of the conversation was last drawn from, so a tick redraws only what
+        # changed.
+        self._conversation_shown = 0
+        self._conversation_drawn: dict[str, Any] = {}
         self._conversation_turns = 0
         self._conversation_turn_in_progress = False
         self._conversation_previous_defer_trace_finalization: bool | None = None
@@ -882,6 +892,9 @@ FooterKey .footer-key--key {
                 yield Static(id="task-header")
                 with VerticalScroll(id="scroll-area"):
                     yield Static(id="main-content")
+                    # A conversation's reply in progress, drawn apart from the
+                    # finished messages so streaming redraws only the reply.
+                    yield Static(id="stream-content")
                 yield Input(
                     placeholder="Message the flow...",
                     id="conversation-input",
@@ -2203,44 +2216,13 @@ FooterKey .footer-key--key {
     # ── Main content rendering ──────────────────────────────
 
     def _render_main_content(self) -> None:
+        if self._is_conversational:
+            self._render_conversation()
+            return
+
         widget = self.query_one("#main-content", Static)
         t = Text()
         should_scroll = False
-
-        if self._is_conversational:
-            if not self._conversation_messages and not self._is_streaming:
-                t.append("  Start the conversation below.\n", style=_C_MUTED)
-            for role, content in self._conversation_messages:
-                if role == "user":
-                    t.append("\n  You\n", style=f"bold {_C_TEAL}")
-                else:
-                    t.append("\n  Assistant\n", style=f"bold {_C_PRIMARY}")
-                rendered = _format_json_in_text(_unescape_text(content))
-                for line in rendered.split("\n"):
-                    style = _C_TEXT if role == "assistant" else _C_DIM
-                    t.append(f"  {line}\n", style=style)
-
-            if self._is_streaming and self._streaming_text:
-                text = _unescape_text(self._filtered_streaming_text())
-                if text.strip():
-                    t.append("\n  Assistant\n", style=f"bold {_C_PRIMARY}")
-                    for line in text.rstrip().split("\n")[-40:]:
-                        t.append(f"  {line}\n", style=_C_TEXT)
-                    should_scroll = True
-
-            if self._status == "failed" and self._error:
-                t.append("\n  Error\n", style=f"bold {_C_RED}")
-                t.append(f"  {self._error}\n", style=_C_RED)
-
-            widget.update(t)
-            if should_scroll:
-                try:
-                    self.query_one("#scroll-area", VerticalScroll).scroll_end(
-                        animate=False
-                    )
-                except Exception:  # noqa: S110
-                    pass
-            return
 
         # Plan section
         if self._plan and self._plan.get("steps"):
@@ -2326,6 +2308,69 @@ FooterKey .footer-key--key {
                     or scroll.scroll_y >= scroll.max_scroll_y - 50
                 ):
                     scroll.scroll_end(animate=False)
+            except Exception:  # noqa: S110
+                pass
+
+    def _render_conversation(self) -> None:
+        """Draw the conversation, redrawing each part only when it changed.
+
+        Finished messages never change, so each is formatted once into its own
+        widget. The reply being streamed has its own widget too, so a streaming
+        tick redraws that reply rather than the whole conversation, and an idle
+        tick redraws nothing.
+        """
+        new = self._conversation_messages[self._conversation_shown :]
+        if new:
+            scroll = self.query_one("#scroll-area", VerticalScroll)
+            for role, content in new:
+                t = Text()
+                if role == "user":
+                    t.append("\n  You\n", style=f"bold {_C_TEAL}")
+                else:
+                    t.append("\n  Assistant\n", style=f"bold {_C_PRIMARY}")
+                style = _C_TEXT if role == "assistant" else _C_DIM
+                lines = _format_json_in_text(_unescape_text(content)).split("\n")
+                # No newline at the end: it would add a blank line to the widget.
+                t.append("\n".join(f"  {line}" for line in lines), style=style)
+                scroll.mount(
+                    Static(t, classes="conversation-message"),
+                    before="#stream-content",
+                )
+            self._conversation_shown = len(self._conversation_messages)
+
+        drawn = self._conversation_drawn
+        empty = not self._conversation_shown and not self._is_streaming
+        if drawn.get("empty") != empty:
+            self.query_one("#main-content", Static).update(
+                Text("  Start the conversation below.\n", style=_C_MUTED)
+                if empty
+                else Text()
+            )
+            drawn["empty"] = empty
+
+        reply = (
+            self._is_streaming and self._streaming_text,
+            self._status == "failed" and self._error,
+        )
+        if drawn.get("reply") == reply:
+            return
+        t = Text()
+        should_scroll = False
+        if self._is_streaming and self._streaming_text:
+            text = _unescape_text(self._filtered_streaming_text())
+            if text.strip():
+                t.append("\n  Assistant\n", style=f"bold {_C_PRIMARY}")
+                for line in text.rstrip().split("\n")[-40:]:
+                    t.append(f"  {line}\n", style=_C_TEXT)
+                should_scroll = True
+        if self._status == "failed" and self._error:
+            t.append("\n  Error\n", style=f"bold {_C_RED}")
+            t.append(f"  {self._error}\n", style=_C_RED)
+        self.query_one("#stream-content", Static).update(t)
+        drawn["reply"] = reply
+        if should_scroll:
+            try:
+                self.query_one("#scroll-area", VerticalScroll).scroll_end(animate=False)
             except Exception:  # noqa: S110
                 pass
 
