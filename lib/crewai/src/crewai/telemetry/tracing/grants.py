@@ -15,9 +15,9 @@ from uuid import UUID
 
 import click
 from crewai_core.auth.placeholder import Placeholder
+from crewai_core.otlp import encode_spans
 from crewai_core.plus_api import PlusAPI
 import httpx
-from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export import SpanExportResult, SpanExporter
 from rich.console import Console
@@ -90,7 +90,7 @@ def _fit_span(span: ReadableSpan, size: int) -> ReadableSpan | None:
         markers.pop(f"{key}.original_size_bytes", None)
         attributes.setdefault(f"{key}.original_size_bytes", length)
         attributes.update(markers)
-        size = encode_spans([_with_attributes(span, attributes)]).ByteSize()
+        size = len(encode_spans([_with_attributes(span, attributes)]))
     return None
 
 
@@ -388,7 +388,7 @@ class GrantSpanExporter(SpanExporter):
         ]
         while pending:
             batch = pending.pop()
-            size = encode_spans(batch).ByteSize()
+            size = len(encode_spans(batch))
             if size > MAX_EXPORT_BODY_BYTES:
                 if len(batch) == 1:
                     fitted = _fit_span(batch[0], size)

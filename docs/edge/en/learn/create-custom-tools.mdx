@@ -184,15 +184,15 @@ CrewAI supports async tools for non-blocking I/O operations. This is useful when
 The simplest way to create an async tool is using the `@tool` decorator with an async function:
 
 ```python Code
-import aiohttp
+import httpx
 from crewai.tools import tool
 
 @tool("Async Web Fetcher")
 async def fetch_webpage(url: str) -> str:
     """Fetch content from a webpage asynchronously."""
-    async with aiohttp.ClientSession() as session:
-        async with session.get(url) as response:
-            return await response.text()
+    async with httpx.AsyncClient() as client:
+        response = await client.get(url)
+        return response.text
 ```
 
 #### Subclassing `BaseTool` with Async Support
@@ -201,7 +201,7 @@ For more control, subclass `BaseTool` and implement both `_run` (sync) and `_aru
 
 ```python Code
 import requests
-import aiohttp
+import httpx
 from crewai.tools import BaseTool
 from pydantic import BaseModel, Field
 
@@ -220,9 +220,9 @@ class WebFetcherTool(BaseTool):
 
     async def _arun(self, url: str) -> str:
         """Asynchronous implementation for non-blocking I/O."""
-        async with aiohttp.ClientSession() as session:
-            async with session.get(url) as response:
-                return await response.text()
+        async with httpx.AsyncClient() as client:
+            response = await client.get(url)
+            return response.text
 ```
 
 By adhering to these guidelines and incorporating new functionalities and collaboration tools into your tool creation and management processes,

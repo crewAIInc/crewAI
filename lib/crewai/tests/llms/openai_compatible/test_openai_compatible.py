@@ -8,6 +8,12 @@ import pytest
 
 from crewai.llm import LLM
 from crewai.llms.base_llm import MissingAPIKeyError
+from crewai.llms.context_window import (
+    CONTEXT_WINDOW_USAGE_RATIO,
+    DEFAULT_CONTEXT_WINDOW_SIZE,
+    LLM_CONTEXT_WINDOW_SIZES,
+)
+from crewai.llms.providers.openai.completion import OpenAICompletion
 from crewai.llms.providers.openai_compatible.completion import (
     OPENAI_COMPATIBLE_PROVIDERS,
     OpenAICompatibleCompletion,
@@ -242,6 +248,45 @@ class TestOpenAICompatibleCompletion:
             completion = OpenAICompatibleCompletion(model="llama3", provider="ollama")
             assert completion.base_url == "http://custom-ollama:11434/v1"
 
+    def test_api_base_overrides_env_and_config(self):
+        """Test api_base is used as the endpoint, like base_url."""
+        with patch.dict(
+            os.environ,
+            {"DEEPSEEK_API_KEY": "test-key", "DEEPSEEK_BASE_URL": "https://env.deepseek.com/v1"},
+        ):
+            completion = OpenAICompatibleCompletion(
+                model="deepseek-chat",
+                provider="deepseek",
+                api_base="https://proxy.example.com/v1",
+            )
+            assert completion.base_url == "https://proxy.example.com/v1"
+            assert (
+                completion._get_client_params()["base_url"]
+                == "https://proxy.example.com/v1"
+            )
+
+    def test_explicit_base_url_wins_over_api_base(self):
+        """Test base_url keeps precedence over api_base."""
+        with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "test-key"}):
+            completion = OpenAICompatibleCompletion(
+                model="deepseek-chat",
+                provider="deepseek",
+                base_url="https://explicit.deepseek.com/v1",
+                api_base="https://proxy.example.com/v1",
+            )
+            assert completion.base_url == "https://explicit.deepseek.com/v1"
+
+    def test_ollama_api_base_normalized(self):
+        """Test a remote Ollama api_base is used and normalized to include /v1."""
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("OLLAMA_HOST", None)
+            llm = LLM(model="ollama/llama3", api_base="http://remote-ollama:11434")
+            assert isinstance(llm, OpenAICompatibleCompletion)
+            assert llm.base_url == "http://remote-ollama:11434/v1"
+            assert (
+                llm._get_client_params()["base_url"] == "http://remote-ollama:11434/v1"
+            )
+
     def test_openrouter_headers(self):
         """Test OpenRouter has HTTP-Referer header."""
         with patch.dict(os.environ, {"OPENROUTER_API_KEY": "test-key"}):
@@ -267,6 +312,93 @@ class TestOpenAICompatibleCompletion:
         """Test that function calling is supported."""
         completion = OpenAICompatibleCompletion(model="llama3", provider="ollama")
         assert completion.supports_function_calling() is True
+
+
+def _catalogued_models(provider: str) -> dict[str, int]:
+    """Catalog context windows listed under ``provider/``, keyed by model id."""
+    prefix = f"{provider}/"
+    return {
+        name.removeprefix(prefix): limit
+        for name, limit in LLM_CONTEXT_WINDOW_SIZES.items()
+        if name.startswith(prefix)
+    }
+
+
+def _provider_env(provider: str) -> dict[str, str]:
+    config = OPENAI_COMPATIBLE_PROVIDERS[provider]
+    return {config.api_key_env: "test-key"} if config.api_key_env else {}
+
+
+_CATALOGUED_PROVIDERS = [
+    provider for provider in OPENAI_COMPATIBLE_PROVIDERS if _catalogued_models(provider)
+]
+
+
+class TestContextWindow:
+    """Context windows come from each provider's own catalog entries."""
+
+    def test_catalog_covers_several_providers(self):
+        assert len(_CATALOGUED_PROVIDERS) >= 3
+
+    @pytest.mark.parametrize("provider", _CATALOGUED_PROVIDERS)
+    def test_every_catalogued_model_uses_its_provider_entry(self, provider):
+        with patch.dict(os.environ, _provider_env(provider)):
+            base = OpenAICompatibleCompletion(model="placeholder", provider=provider)
+        for model, limit in _catalogued_models(provider).items():
+            # Building a client per model is slow, so reuse one and swap the id.
+            # model_copy skips validators; the lookup reads only provider,
+            # model and context_window_size, so that is safe here.
+            completion = base.model_copy(update={"model": model})
+            assert completion.get_context_window_size() == int(
+                limit * CONTEXT_WINDOW_USAGE_RATIO
+            ), f"{provider}/{model}"
+
+    @pytest.mark.parametrize("provider", list(OPENAI_COMPATIBLE_PROVIDERS))
+    def test_configured_window_wins_over_the_catalog(self, provider):
+        model = next(iter(_catalogued_models(provider)), "any-model")
+        with patch.dict(os.environ, _provider_env(provider)):
+            completion = OpenAICompatibleCompletion(
+                model=model, provider=provider, context_window_size=1000
+            )
+        assert completion.get_context_window_size() == int(
+            1000 * CONTEXT_WINDOW_USAGE_RATIO
+        )
+
+    @pytest.mark.parametrize(
+        ("provider", "model"),
+        [
+            ("hosted_vllm", "meta-llama/Llama-3.1-8B-Instruct"),
+            ("hosted_vllm", "Qwen/Qwen2.5-7B-Instruct"),
+            ("ollama", "llama3.1:8b"),
+            ("openrouter", "some-vendor/an-uncatalogued-model"),
+            ("deepinfra", "Llama-3.3-70B-Instruct"),
+        ],
+    )
+    def test_models_not_listed_under_the_provider_keep_the_openai_lookup(
+        self, provider, model
+    ):
+        """Without a ``provider/model`` catalog entry nothing changes.
+
+        Self-hosted servers often run a smaller window than the catalog
+        lists for the same model elsewhere, so other providers' entries are
+        not borrowed.
+        """
+        with patch.dict(os.environ, _provider_env(provider)):
+            completion = OpenAICompatibleCompletion(model=model, provider=provider)
+        assert f"{provider}/{model}" not in LLM_CONTEXT_WINDOW_SIZES
+        assert completion.get_context_window_size() == (
+            OpenAICompletion.get_context_window_size(completion)
+        )
+
+    @pytest.mark.parametrize(
+        "model", ["an-uncatalogued-model", "some-vendor/an-uncatalogued-model"]
+    )
+    def test_uncatalogued_model_falls_back_to_the_default(self, model):
+        with patch.dict(os.environ, _provider_env("deepinfra")):
+            completion = OpenAICompatibleCompletion(model=model, provider="deepinfra")
+        assert completion.get_context_window_size() == int(
+            DEFAULT_CONTEXT_WINDOW_SIZE * CONTEXT_WINDOW_USAGE_RATIO
+        )
 
 
 class TestLLMIntegration:
