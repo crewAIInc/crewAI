@@ -19,6 +19,8 @@ uv add 'crewai[tools]' tavily-python
 
 ```bash
 export TAVILY_API_KEY='your-tavily-api-key'
+# Optional: send requests through a proxy instead of https://api.tavily.com
+export TAVILY_BASE_URL='https://your-proxy.example.com'
 ```
 
 ## مثال على الاستخدام
@@ -71,6 +73,7 @@ print(result)
 - `include_images` (Optional[bool]): ما إذا كان يجب تضمين الصور في نتائج الاستخراج. الافتراضي هو `False`.
 - `extract_depth` (Literal["basic", "advanced"]): عمق الاستخراج. استخدم `"basic"` للاستخراج السريع السطحي أو `"advanced"` للاستخراج الأكثر شمولاً. الافتراضي هو `"basic"`.
 - `timeout` (int): الحد الأقصى للوقت بالثواني لانتظار إكمال طلب الاستخراج. الافتراضي هو `60`.
+- `proxies` (Optional[Dict[str, str]]): خوادم بروكسي اختيارية لاستخدامها في طلبات Tavily API. الافتراضي هو `None`.
 
 ## الاستخدام المتقدم
 
@@ -117,7 +120,7 @@ extractor_tool = TavilyExtractorTool(
 - **عمق قابل للتكوين**: الاختيار بين أوضاع الاستخراج الأساسي (السريع) والمتقدم (الشامل)
 - **دعم الصور**: تضمين الصور اختيارياً في نتائج الاستخراج
 - **مخرجات منظمة**: إرجاع JSON منسّق يحتوي على المحتوى المستخرج
-- **معالجة الأخطاء**: معالجة قوية لمهلات الشبكة وأخطاء الاستخراج
+- **معالجة الأخطاء**: لا تلتقط الأداة الأخطاء الصادرة عن عميل Tavily، لذا تنتقل مهلات الشبكة وأخطاء الاستخراج إلى المستدعي
 
 ## تنسيق الاستجابة
 

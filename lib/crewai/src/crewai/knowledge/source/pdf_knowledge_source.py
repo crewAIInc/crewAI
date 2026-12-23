@@ -35,7 +35,7 @@ class PDFKnowledgeSource(BaseFileKnowledgeSource):
             return pdfplumber
         except ImportError as e:
             raise ImportError(
-                "pdfplumber is not installed. Please install it with: pip install pdfplumber"
+                "pdfplumber is not installed. Please install it with: pip install 'crewai[pdfplumber]'"
             ) from e
 
     def add(self) -> None:
@@ -54,10 +54,3 @@ class PDFKnowledgeSource(BaseFileKnowledgeSource):
             new_chunks = self._chunk_text(text)
             self.chunks.extend(new_chunks)
         await self._asave_documents()
-
-    def _chunk_text(self, text: str) -> list[str]:
-        """Utility method to split text into chunks."""
-        return [
-            text[i : i + self.chunk_size]
-            for i in range(0, len(text), self.chunk_size - self.chunk_overlap)
-        ]

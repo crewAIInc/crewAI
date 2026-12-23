@@ -94,6 +94,7 @@ from crewai.events.types.agent_events import (
     LiteAgentExecutionErrorEvent,
     LiteAgentExecutionStartedEvent,
 )
+from crewai.events.types.artifact_events import ArtifactCreatedEvent
 from crewai.events.types.flow_events import (
     ConversationMessageAddedEvent,
     ConversationRouteSelectedEvent,
@@ -210,6 +211,12 @@ def register_handlers(
         (
             SkillUsedEvent,
             lambda source, event: handle_skill_used(providers, ctx, source, event),
+        ),
+        (
+            ArtifactCreatedEvent,
+            lambda source, event: handle_artifact_created(
+                providers, ctx, source, event
+            ),
         ),
         (
             SkillDiscoveryStartedEvent,
@@ -582,6 +589,25 @@ def _datetime_to_nanoseconds(dt: datetime) -> int:
 
 def _serialize(value: Any) -> str:
     return json.dumps(to_serializable(value))
+
+
+def _task_template(task: Any, field: str, private: str) -> str | None:
+    """The task's ``field`` as declared (``private``), before the kickoff
+    inputs filled its ``{placeholders}`` — only when it differs from the text
+    the task ran with.
+
+    The filled-in text changes with every input; the declared one does not, so
+    a reader that groups runs of a task (an evaluation's criteria, say) keys
+    them by this and fills each run's own inputs back in.
+    """
+    template = getattr(task, private, None)
+    if (
+        isinstance(template, str)
+        and template
+        and template != getattr(task, field, None)
+    ):
+        return template
+    return None
 
 
 def _task_output_format(task: Any, output: Any = None) -> str:
@@ -957,6 +983,12 @@ def handle_task_started(
             name=task.name,
             description=task.description,
             expected_output=task.expected_output,
+            description_template=_task_template(
+                task, "description", "_original_description"
+            ),
+            expected_output_template=_task_template(
+                task, "expected_output", "_original_expected_output"
+            ),
             output_format=_task_output_format(task),
         ),
         **semantic_conventions.gen_ai(
@@ -1047,6 +1079,12 @@ def handle_task_failed(
             name=task.name,
             description=task.description,
             expected_output=task.expected_output,
+            description_template=_task_template(
+                task, "description", "_original_description"
+            ),
+            expected_output_template=_task_template(
+                task, "expected_output", "_original_expected_output"
+            ),
             output_format=_task_output_format(task),
         ),
     }
@@ -3075,6 +3113,41 @@ def handle_skill_used(
 
     providers.emit_log(
         f"Skill used: {event.skill_name}",
+        level="INFO",
+        span=span,
+        attributes=attrs,
+        ctx=ctx,
+    )
+
+
+def handle_artifact_created(
+    providers: TelemetryProviders,
+    ctx: TelemetryExecutionContext,
+    source: Any,
+    event: Any,
+) -> None:
+    """Record a saved artifact version, with the agent and task that saved it."""
+    attrs = {
+        **semantic_conventions.crewai_span(
+            event_name=event.type, subject=event.title or event.identifier
+        ),
+        **semantic_conventions.crewai_artifact(
+            id=event.id,
+            identifier=event.identifier,
+            version=event.version,
+            kind=event.kind,
+            content_type=event.content_type,
+            size=event.size,
+            url=event.url,
+        ),
+        **semantic_conventions.crewai_agent(role=event.agent_role),
+        **semantic_conventions.crewai_task(id=event.task_id, name=event.task_name),
+    }
+
+    span = _instant_span(providers, ctx, "save artifact", event, attrs)
+
+    providers.emit_log(
+        f"Artifact saved: {event.identifier} v{event.version}",
         level="INFO",
         span=span,
         attributes=attrs,
