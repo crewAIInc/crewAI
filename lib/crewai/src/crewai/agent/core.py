@@ -2599,6 +2599,7 @@ class Agent(BaseAgent):
             },
             getattr(executor, "_withheld_artifact_aliases", set()),
         )
+        agent_output._context_compacted = getattr(executor, "_context_compacted", False)
         return agent_output
 
     def _execute_and_build_output(
