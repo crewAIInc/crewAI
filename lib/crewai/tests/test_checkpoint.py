@@ -1056,7 +1056,8 @@ class _NotAnAgent(BaseAgent):
     ) -> str:
         return ""
 
-    def create_agent_executor(self, tools: Any = None) -> None: ...
+    def create_agent_executor(self, tools: Any = None) -> None:
+        return None
 
     def get_delegation_tools(self, agents: Any) -> list[Any]:
         return []
@@ -1212,7 +1213,8 @@ class TestCrewCheckpointKeepsAgentSettings:
         from chromadb.api.types import EmbeddingFunction
 
         class Embed(EmbeddingFunction[Any]):
-            def __init__(self) -> None: ...
+            def __init__(self) -> None:
+                return None
 
             def __call__(self, input: Any) -> Any:
                 return []
