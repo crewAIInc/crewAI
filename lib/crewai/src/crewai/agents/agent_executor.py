@@ -4089,9 +4089,13 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         """
         time_left = self.time_left()
         if time_left is not None and time_left <= 0:
-            raise TimeoutError(
+            stopped = TimeoutError(
                 f"The run's time limit passed; stopped before '{method_name}'."
             )
+            # The kickoff raises its own TimeoutError, so the flow runtime must
+            # not log this stop as a second error.
+            stopped._flow_listener_logged = True  # type: ignore[attr-defined]
+            raise stopped
         return await super()._execute_method(method_name, method, *args, **kwargs)
 
     def stage_feedback_retry(self, feedback: str) -> None:
