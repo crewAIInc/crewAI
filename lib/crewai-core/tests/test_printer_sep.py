@@ -7,7 +7,7 @@ import io
 from crewai_core.printer import RESET, ColoredText, Printer
 
 
-def test_print_honors_sep_between_colored_parts():
+def test_print_honors_sep_between_colored_parts() -> None:
     buffer = io.StringIO()
 
     Printer.print(
