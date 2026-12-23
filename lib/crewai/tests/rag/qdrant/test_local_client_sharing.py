@@ -142,7 +142,7 @@ def test_client_works_from_another_thread_when_sqlite_checks_threads(
 
 def _default_config(monkeypatch, tmp_path):
     """A config that uses the default storage folder, placed under tmp_path."""
-    monkeypatch.setattr("appdirs.user_data_dir", lambda name, *_: str(tmp_path / name))
+    monkeypatch.setattr("crewai_core.paths.user_data_dir", lambda name: str(tmp_path / name))
     config = QdrantConfig(embedding_function=_config(tmp_path).embedding_function)
     return config, os.path.realpath(config.options["path"])
 

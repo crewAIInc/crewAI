@@ -731,6 +731,13 @@ def test(
 @click.pass_context
 def install(context: click.Context) -> None:
     """Install the Crew."""
+    # Backfills a project_id for projects that have [tool.crewai] but no id yet.
+    # See train() for why this is safe in a command the user invoked. Skipped in
+    # CI, where the checkout is thrown away and every job would mint a new id.
+    from crewai_core.runtime_env import detect_runtime_context
+
+    if detect_runtime_context() != "ci":
+        get_or_create_project_id()
     from crewai_cli.install_crew import install_crew
 
     try:
@@ -1408,6 +1415,9 @@ def chat() -> None:
     """Start a conversation with the Crew, collecting user-supplied inputs,
     and using the Chat LLM to generate responses.
     """
+    # Backfills a project_id for projects that have [tool.crewai] but no id yet.
+    # See train() for why this is safe in a command the user invoked.
+    get_or_create_project_id()
     click.secho(
         "\nStarting a conversation with the Crew\nType 'exit' or Ctrl+C to quit.\n",
     )

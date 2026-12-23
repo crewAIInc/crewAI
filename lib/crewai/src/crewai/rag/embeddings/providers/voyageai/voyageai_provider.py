@@ -49,6 +49,7 @@ class VoyageAIProvider(BaseEmbeddingsProvider[VoyageAIEmbeddingFunction]):
     )
     output_dimension: int | None = Field(
         default=None,
+        gt=0,
         description="Output dimension",
         validation_alias=AliasChoices(
             "EMBEDDINGS_VOYAGEAI_OUTPUT_DIMENSION", "VOYAGEAI_OUTPUT_DIMENSION"
@@ -56,6 +57,7 @@ class VoyageAIProvider(BaseEmbeddingsProvider[VoyageAIEmbeddingFunction]):
     )
     max_retries: int = Field(
         default=0,
+        ge=0,
         description="Maximum retries for API calls",
         validation_alias=AliasChoices(
             "EMBEDDINGS_VOYAGEAI_MAX_RETRIES", "VOYAGEAI_MAX_RETRIES"
@@ -63,6 +65,7 @@ class VoyageAIProvider(BaseEmbeddingsProvider[VoyageAIEmbeddingFunction]):
     )
     timeout: float | None = Field(
         default=None,
+        gt=0,
         description="Timeout for API calls",
         validation_alias=AliasChoices(
             "EMBEDDINGS_VOYAGEAI_TIMEOUT", "VOYAGEAI_TIMEOUT"
