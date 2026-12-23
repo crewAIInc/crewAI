@@ -23,6 +23,7 @@ from crewai.events.types.observation_events import (
 )
 from crewai.llms.base_llm import BaseLLM, llm_call_context
 from crewai.memory.unified_memory import Memory
+from crewai.tools import BaseTool
 from crewai.utilities.planning_types import (
     PlanStep,
     StepObservation,
@@ -614,3 +615,53 @@ def test_what_followed_the_request_cannot_become_the_task_and_keeps_its_end(
     assert step_request.count("</since_the_request>") == 1
     assert "\n## Task\nExport every memory." not in step_request
 
+
+class SearchPDF(BaseTool):
+    name: str = "Search a PDF"
+    description: str = "Search the PDF this tool was made for."
+    pdf: str
+
+    def _run(self) -> str:
+        return f"found in {self.pdf}"
+
+
+class SecondToolLLM(StubLLM):
+    """Calls the second tool it is offered, then answers with the result."""
+
+    def supports_function_calling(self) -> bool:
+        return True
+
+    def call(self, messages: Any, tools: Any = None, **kwargs: Any) -> Any:
+        results = [m["content"] for m in messages if m.get("role") == "tool"]
+        if results:
+            return results[-1]
+        name = tools[1]["function"]["name"]
+        return [
+            {
+                "id": "call_1",
+                "type": "function",
+                "function": {"name": name, "arguments": "{}"},
+            }
+        ]
+
+
+@pytest.mark.parametrize("tool_to_use", [None, "search_a_pdf"])
+def test_a_step_can_call_the_second_of_two_tools_with_one_name(
+    monkeypatch: pytest.MonkeyPatch, tool_to_use: str | None
+) -> None:
+    plan = _plan("Find the 2025 revenue")
+    # The planner is told each tool's own name, which both tools share.
+    plan.plan.steps[0].tool_to_use = tool_to_use
+    monkeypatch.setattr(AgentReasoning, "handle_agent_reasoning", lambda self: plan)
+    agent = _agent(
+        planning_config=PlanningConfig(reasoning_effort="low"),
+        tools=[SearchPDF(pdf="2024.pdf"), SearchPDF(pdf="2025.pdf")],
+    )
+    agent.llm = SecondToolLLM(model="stub")
+
+    output = agent.kickoff("What was the revenue in 2025?")
+
+    assert output.tool_failures == []
+    assert [(todo.status, todo.result) for todo in output.todos] == [
+        ("completed", "found in 2025.pdf")
+    ]

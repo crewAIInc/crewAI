@@ -127,11 +127,12 @@ class StepExecutor:
         )
         self._openai_tools: list[dict[str, Any]] = []
         self._available_functions: dict[str, Callable[..., Any]] = {}
+        self._tool_name_mapping: dict[str, BaseTool | CrewStructuredTool] = {}
         if self._use_native_tools and self.original_tools:
             (
                 self._openai_tools,
                 self._available_functions,
-                _,
+                self._tool_name_mapping,
             ) = setup_native_tools(self.original_tools)
 
     def execute(
@@ -586,6 +587,13 @@ class StepExecutor:
         if expected_tool_name not in available_tool_names:
             return
         called_names = {sanitize_tool_name(name) for name in tool_calls_made}
+        # The planner names tools by their own name, not the ``<name>_2`` a
+        # second tool with that name is offered under.
+        called_names |= {
+            sanitize_tool_name(self._tool_name_mapping[name].name)
+            for name in tool_calls_made
+            if name in self._tool_name_mapping
+        }
         if expected_tool_name not in called_names:
             raise ValueError(
                 f"Expected tool '{expected_tool_name}' was not called "
@@ -696,6 +704,7 @@ class StepExecutor:
                 verbose=bool(self.agent and self.agent.verbose),
                 plan_step_number=todo.step_number,
                 plan_step_description=todo.description,
+                tool_name_mapping=self._tool_name_mapping,
             )
 
             if call_result.func_name:
