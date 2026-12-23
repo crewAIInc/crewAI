@@ -88,6 +88,35 @@ def wrong_approach(ctx: LLMCallHookContext) -> None:
     ctx.messages = [{"role": "system", "content": "Be concise"}]
 ```
 
+### Choosing the Model for a Call
+
+Set `ctx.llm` in a `PRE_MODEL_CALL` hook to send that one call to another model.
+The choice lasts one call: the next call starts from the agent's own `llm`
+again, so the hook decides every time.
+
+```python
+from crewai import LLM
+from crewai.hooks import on, InterceptionPoint, LLMCallHookContext
+
+strong = LLM(model="anthropic/claude-sonnet-4-5")
+
+@on(InterceptionPoint.PRE_MODEL_CALL, agents=["Researcher"])
+def first_call_on_the_strong_model(ctx: LLMCallHookContext) -> None:
+    if ctx.iterations == 0:
+        ctx.llm = strong
+```
+
+- Create each model once, outside the hook, and assign the instance. Assigning
+  anything else raises `TypeError`.
+- It applies to the calls an agent makes in a crew, a flow or `Agent.kickoff()`.
+  Setting `ctx.llm` on a direct `llm.call()` has no effect.
+- The chosen model must support the same kind of tool calling as the agent's
+  own model.
+- `POST_MODEL_CALL` hooks see the model that answered as `ctx.llm`.
+- A call's token usage is counted on the model that handled it. Read a chosen
+  model's usage from its own `get_token_usage_summary()`; it is not part of the
+  agent's totals.
+
 ## Registration Methods
 
 ### 1. Global Hooks

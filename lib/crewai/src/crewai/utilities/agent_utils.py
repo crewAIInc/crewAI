@@ -479,38 +479,51 @@ def enforce_rpm_limit(
 @contextlib.contextmanager
 def _prepare_llm_call(
     executor_context: AgentExecutor | LiteAgent | None,
+    llm: LLM | BaseLLM,
     messages: list[LLMMessage],
     printer: Printer,
     verbose: bool = True,
-) -> Iterator[list[LLMMessage]]:
-    """Shared pre-call logic: run before hooks and resolve messages.
+) -> Iterator[tuple[list[LLMMessage], LLM | BaseLLM]]:
+    """Shared pre-call logic: run before hooks, resolve messages and the model.
 
     Yields for the duration of the LLM call so the LLM layer knows the hooks
     already ran with this executor's context and does not dispatch them twice.
 
     Args:
         executor_context: Optional executor context for hook invocation.
+        llm: The model the caller wants to use.
         messages: The messages to send to the LLM.
         printer: Printer instance for output.
         verbose: Whether to print output.
 
     Yields:
-        The resolved messages list (may come from executor_context).
+        The resolved messages list (may come from executor_context) and the
+        model for this call: ``llm``, unless a before hook chose another one
+        by setting ``context.llm``.
 
     Raises:
         ValueError: If a before hook blocks the call.
+        TypeError: If a before hook set ``context.llm`` to something that is
+            not an LLM instance.
     """
     from crewai.hooks.llm_hooks import model_call_hooks_dispatched
 
     if executor_context is None:
-        yield messages
+        yield messages, llm
         return
 
-    if not _setup_before_llm_call_hooks(executor_context, printer, verbose=verbose):
+    chosen: list[BaseLLM] = []
+    if not _setup_before_llm_call_hooks(
+        executor_context, printer, verbose=verbose, chosen_llm=chosen
+    ):
         raise LLMCallBlockedError("LLM call blocked by before_llm_call hook")
 
-    with model_call_hooks_dispatched():
-        yield executor_context.messages
+    with contextlib.ExitStack() as stack:
+        if chosen:
+            llm = chosen[0]
+            stack.enter_context(_llm_stop_words_applied(llm, executor_context))
+        stack.enter_context(model_call_hooks_dispatched())
+        yield executor_context.messages, llm
 
 
 def _report_empty_llm_answer(
@@ -756,8 +769,8 @@ def get_llm_response(
         EmptyLLMResponseError: If the answer and its single retry were empty.
     """
     with _prepare_llm_call(
-        executor_context, messages, printer, verbose=verbose
-    ) as prepared_messages:
+        executor_context, llm, messages, printer, verbose=verbose
+    ) as (prepared_messages, llm):
         if (
             executor_context is not None
             and getattr(executor_context, "respect_context_window", False)
@@ -795,7 +808,7 @@ def get_llm_response(
         )
 
     return _setup_after_llm_call_hooks(
-        executor_context, answer, printer, verbose=verbose
+        executor_context, answer, printer, verbose=verbose, llm=llm
     )
 
 
@@ -836,8 +849,8 @@ async def aget_llm_response(
         EmptyLLMResponseError: If the answer and its single retry were empty.
     """
     with _prepare_llm_call(
-        executor_context, messages, printer, verbose=verbose
-    ) as prepared_messages:
+        executor_context, llm, messages, printer, verbose=verbose
+    ) as (prepared_messages, llm):
         if (
             executor_context is not None
             and getattr(executor_context, "respect_context_window", False)
@@ -876,7 +889,7 @@ async def aget_llm_response(
         )
 
     return _setup_after_llm_call_hooks(
-        executor_context, answer, printer, verbose=verbose
+        executor_context, answer, printer, verbose=verbose, llm=llm
     )
 
 
@@ -1895,6 +1908,7 @@ def _setup_before_llm_call_hooks(
     executor_context: AgentExecutor | LiteAgent | None,
     printer: Printer,
     verbose: bool = True,
+    chosen_llm: list[BaseLLM] | None = None,
 ) -> bool:
     """Setup and invoke before_llm_call hooks for the executor context.
 
@@ -1902,6 +1916,8 @@ def _setup_before_llm_call_hooks(
         executor_context: The executor context to setup the hooks for.
         printer: Printer instance for error logging.
         verbose: Whether to print output.
+        chosen_llm: When given, receives the model a hook chose for this call
+            by setting ``context.llm``. Left empty when no hook chose one.
 
     Returns:
         True if LLM execution should proceed, False if a hook blocked it by
@@ -1909,6 +1925,8 @@ def _setup_before_llm_call_hooks(
 
     Raises:
         HookAborted: If a hook raised it, so the deny reaches the caller intact.
+        TypeError: If a hook set ``context.llm`` to something that is not an
+            LLM instance.
     """
     if executor_context:
         from crewai.hooks.dispatch import (
@@ -1950,6 +1968,15 @@ def _setup_before_llm_call_hooks(
                 )
             return False
 
+        if chosen_llm is not None and hook_context.llm is not executor_context.llm:
+            if not isinstance(hook_context.llm, BaseLLM):
+                raise TypeError(
+                    "A before_llm_call hook set context.llm to "
+                    f"{type(hook_context.llm).__name__}. It must be an LLM "
+                    "instance, such as LLM(model=...)."
+                )
+            chosen_llm.append(hook_context.llm)
+
         if not isinstance(executor_context.messages, list):
             if verbose:
                 printer.print(
@@ -1973,6 +2000,7 @@ def _setup_after_llm_call_hooks(
     answer: str | BaseModel,
     printer: Printer,
     verbose: bool = True,
+    llm: LLM | BaseLLM | None = None,
 ) -> str | BaseModel:
     """Setup and invoke after_llm_call hooks for the executor context.
 
@@ -1981,6 +2009,7 @@ def _setup_after_llm_call_hooks(
         answer: The LLM response (string or Pydantic model).
         printer: Printer instance for error logging.
         verbose: Whether to print output.
+        llm: The model that answered. Hooks see it as ``context.llm``.
 
     Returns:
         The potentially modified response (string or Pydantic model).
@@ -2015,6 +2044,8 @@ def _setup_after_llm_call_hooks(
             hook_response = str(answer)
 
         hook_context = LLMCallHookContext(executor_context, response=hook_response)
+        if llm is not None:
+            hook_context.llm = llm
         run_hooks(
             InterceptionPoint.POST_MODEL_CALL,
             hook_context,
