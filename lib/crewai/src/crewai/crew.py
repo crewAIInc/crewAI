@@ -6,6 +6,7 @@ from concurrent.futures import Future
 from copy import copy as shallow_copy
 from hashlib import md5
 import json
+import logging
 from pathlib import Path
 import re
 from typing import (
@@ -42,17 +43,6 @@ if TYPE_CHECKING:
     from opentelemetry.trace import Span
 
     from crewai.context import ExecutionContext
-
-try:
-    from crewai_files import get_supported_content_types
-
-    HAS_CREWAI_FILES = True
-except ImportError:
-    HAS_CREWAI_FILES = False
-
-    def get_supported_content_types(provider: str, api: str | None = None) -> list[str]:
-        return []
-
 
 from crewai_core.printer import PrinterColor
 
@@ -138,6 +128,7 @@ from crewai.utilities.formatter import (
     aggregate_raw_outputs_from_tasks,
 )
 from crewai.utilities.i18n import get_i18n
+from crewai.utilities.input_files import split_files_for_llm
 from crewai.utilities.llm_utils import create_llm
 from crewai.utilities.logger import Logger
 from crewai.utilities.planning_handler import CrewPlanner
@@ -161,6 +152,9 @@ def _resolve_agents(value: Any, info: Any) -> Any:
     if not isinstance(value, list):
         return value
     return [_resolve_agent(a, info) for a in value]
+
+
+_logger = logging.getLogger(__name__)
 
 
 class Crew(FlowTrackable, BaseModel):
@@ -269,6 +263,10 @@ class Crew(FlowTrackable, BaseModel):
             "or a Memory/MemoryScope/MemorySlice instance for custom configuration."
         ),
     )
+    artifacts: bool = Field(
+        default=False,
+        description="Give every agent a save_artifact tool for files the user can view and share.",
+    )
     embedder: EmbedderConfig | None = Field(
         default=None,
         description="Configuration for the embedder to be used for the crew.",
@@ -338,7 +336,7 @@ class Crew(FlowTrackable, BaseModel):
     trained_agents_file: str | Path | None = Field(
         default=None,
         description=(
-            "Path to a trained-agents pickle produced by train(). "
+            "Path to trained-agents JSON data produced by train(). "
             "When set, agents load suggestions from this file during inference."
         ),
     )
@@ -441,19 +439,19 @@ class Crew(FlowTrackable, BaseModel):
         Returns:
             A Crew instance. Call kickoff() to resume from the last completed task.
         """
-        from crewai.context import apply_execution_context
+        from crewai.context import apply_restored_execution_context
         from crewai.events.event_bus import crewai_event_bus
         from crewai.state.runtime import RuntimeState
 
         state = RuntimeState.from_checkpoint(config, context={"from_checkpoint": True})
         crewai_event_bus.set_runtime_state(state)
-        for entity in state.root:
-            if isinstance(entity, cls):
-                if entity.execution_context is not None:
-                    apply_execution_context(entity.execution_context)
-                entity._restore_runtime()
-                return entity
-        raise ValueError(f"No Crew found in checkpoint: {config.restore_from}")
+        entity: Crew | None = state._entity_to_restore(cls)
+        if entity is None:
+            raise ValueError(f"No Crew found in checkpoint: {config.restore_from}")
+        if entity.execution_context is not None:
+            apply_restored_execution_context(entity.execution_context)
+        entity._restore_runtime()
+        return entity
 
     @classmethod
     def fork(
@@ -532,6 +530,15 @@ class Crew(FlowTrackable, BaseModel):
                 task._original_expected_output = (
                     task.checkpoint_original_expected_output
                 )
+            # None only in a checkpoint from before 1.15.38, whose description
+            # can hold a plan or chat history: read spreadsheet URLs from the
+            # template the caller wrote alone. Remove once checkpoints from
+            # 1.15.37 and older are no longer resumed.
+            task._input_description = (
+                task.checkpoint_original_description or ""
+                if task.checkpoint_input_description is None
+                else task.checkpoint_input_description
+            )
         if self.checkpoint_inputs is not None:
             self._inputs = self.checkpoint_inputs
         if self.checkpoint_kickoff_event_id is not None:
@@ -946,7 +953,14 @@ class Crew(FlowTrackable, BaseModel):
         self, n_iterations: int, filename: str, inputs: dict[str, Any] | None = None
     ) -> None:
         """Trains the crew for a given number of iterations."""
+        _logger.warning(
+            "Crew.train() and `crewai train` are deprecated and will be removed "
+            "in crewai 2.0.0. Use `crewai eval` to evaluate your crew instead."
+        )
         inputs = inputs or {}
+        # Reject an unsupported filename (e.g. .pkl) up front; the cleanup in the
+        # except block below builds the same handler and would mask this error.
+        CrewTrainingHandler(filename)
         try:
             crewai_event_bus.emit(
                 self,
@@ -1484,7 +1498,7 @@ class Crew(FlowTrackable, BaseModel):
         for idx, task in enumerate(self.tasks):
             task_number = idx + 1
             if task_number in plan_map:
-                task.description += plan_map[task_number]
+                task._append_model_text(plan_map[task_number])
             else:
                 self._logger.log(
                     "warning",
@@ -1701,30 +1715,16 @@ class Crew(FlowTrackable, BaseModel):
         if resolved_memory is not None:
             tools = self._add_memory_tools(tools, resolved_memory)
 
+        if self.artifacts or getattr(agent, "artifacts", False):
+            from crewai.artifacts import SaveArtifactTool
+
+            tools = self._merge_tools(tools, [SaveArtifactTool(agent=agent, task=task)])
+
         files = get_all_files(self.id, task.id)
         if files:
-            supported_types: list[str] = []
-            if (
-                agent
-                and isinstance(agent.llm, BaseLLM)
-                and agent.llm.supports_multimodal()
-            ):
-                provider = (
-                    getattr(agent.llm, "provider", None)
-                    or getattr(agent.llm, "model", None)
-                    or "openai"
-                )
-                api = getattr(agent.llm, "api", None)
-                supported_types = get_supported_content_types(provider, api)
-
-            def is_auto_injected(content_type: str) -> bool:
-                return any(content_type.startswith(t) for t in supported_types)
-
-            files_needing_tool = {
-                name: f
-                for name, f in files.items()
-                if not is_auto_injected(f.content_type)
-            }
+            _, files_needing_tool = split_files_for_llm(
+                agent.llm if agent else None, files
+            )
             if files_needing_tool:
                 tools = self._add_file_tools(tools, files_needing_tool)
 

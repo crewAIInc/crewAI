@@ -12,10 +12,12 @@ from contextlib import contextmanager
 import contextvars
 from datetime import datetime
 from functools import wraps
+import inspect
 import json
 import logging
 import re
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
+import unicodedata
 import uuid
 
 from pydantic import (
@@ -84,8 +86,9 @@ class LLMCallBlockedError(ValueError):
     """
 
 
-# Written to .env by `crewai create flow`; it passes a presence check and only
-# fails later at the provider as an authentication error.
+# Projects created by older versions of `crewai create flow` may still have it in
+# .env; it passes a presence check and only fails later at the provider as an
+# authentication error.
 _API_KEY_PLACEHOLDER: Final[str] = "YOUR_API_KEY"
 
 
@@ -96,9 +99,10 @@ def _without_placeholder(api_key: str | None) -> str | None:
 class MissingAPIKeyError(ValueError):
     """An LLM provider needs an API key and none is configured.
 
-    Raised when the key is unset or still holds the ``YOUR_API_KEY`` placeholder
-    that ``crewai create flow`` writes to ``.env``. A ``ValueError`` so existing
-    ``except ValueError`` handlers keep catching it.
+    Raised when the key is unset or still holds the ``YOUR_API_KEY`` placeholder,
+    which projects created by older versions of ``crewai create flow`` may contain
+    in ``.env``. A ``ValueError`` so existing ``except ValueError`` handlers keep
+    catching it.
 
     Attributes:
         env_var: The environment variable the provider reads the key from.
@@ -521,8 +525,31 @@ class BaseLLM(BaseModel, ABC):
         Returns:
             Whether the pending request exceeds the usable context window.
         """
+        window = self.get_context_window_size()
+        extra = self._preflight_extra_input()
+        if extra is not None:
+            bound = _input_tokens_upper_bound(messages, tools, response_model, extra)
+            if bound is not None and bound * _BOUND_SAFETY_FACTOR <= window:
+                return False
         input_tokens = self.get_input_tokens_count(messages, tools, response_model)
-        return input_tokens > self.get_context_window_size()
+        return input_tokens > window
+
+    def _counts_tokens_remotely(self) -> bool:
+        """Whether a token count is a request to the provider, not an estimate."""
+        return False
+
+    def _preflight_extra_input(self) -> str | None:
+        """Input this LLM adds to every request beyond its messages and tools.
+
+        Providers override this to opt in to the offline bound. The default
+        opts out, so an LLM whose added input is unknown keeps the count.
+
+        Returns:
+            The added text, or None when only the provider's own count is
+            safe: added input is unknown, or the provider holds input this
+            client cannot see (server-side conversation state).
+        """
+        return None
 
     def summarize_messages(
         self,
@@ -996,70 +1023,142 @@ class BaseLLM(BaseModel, ABC):
             return None
 
         try:
-            started_at = datetime.now()
-
-            crewai_event_bus.emit(
-                self,
-                event=ToolUsageStartedEvent(
-                    tool_name=function_name,
-                    tool_args=function_args,
-                    from_agent=from_agent,
-                    from_task=from_task,
-                ),
+            started_at = self._emit_tool_execution_started(
+                function_name, function_args, from_task, from_agent
             )
-
-            fn = available_functions[function_name]
-            result = fn(**function_args)
-
-            crewai_event_bus.emit(
-                self,
-                event=ToolUsageFinishedEvent(
-                    output=result,
-                    tool_name=function_name,
-                    tool_args=function_args,
-                    started_at=started_at,
-                    finished_at=datetime.now(),
-                    from_task=from_task,
-                    from_agent=from_agent,
-                ),
+            result = available_functions[function_name](**function_args)
+            return self._finish_tool_execution(
+                result, function_name, function_args, started_at, from_task, from_agent
             )
+        except Exception as e:
+            self._fail_tool_execution(
+                e, function_name, function_args, from_task, from_agent
+            )
+            return None
 
-            self._emit_call_completed_event(
-                response=result,
-                call_type=LLMCallType.TOOL_CALL,
+    async def _ahandle_tool_execution(
+        self,
+        function_name: str,
+        function_args: dict[str, Any],
+        available_functions: dict[str, Any],
+        from_task: Task | None = None,
+        from_agent: BaseAgent | None = None,
+    ) -> str | None:
+        """Async variant of ``_handle_tool_execution``.
+
+        Awaits the function's result when it is awaitable, so coroutine
+        functions run to completion instead of returning a coroutine object.
+
+        Returns:
+            Result of function execution or None if function not found
+        """
+        if function_name not in available_functions:
+            logging.warning(
+                f"Function '{function_name}' not found in available functions"
+            )
+            return None
+
+        try:
+            started_at = self._emit_tool_execution_started(
+                function_name, function_args, from_task, from_agent
+            )
+            result = available_functions[function_name](**function_args)
+            if inspect.isawaitable(result):
+                result = await result
+            return self._finish_tool_execution(
+                result, function_name, function_args, started_at, from_task, from_agent
+            )
+        except Exception as e:
+            self._fail_tool_execution(
+                e, function_name, function_args, from_task, from_agent
+            )
+            return None
+
+    def _emit_tool_execution_started(
+        self,
+        function_name: str,
+        function_args: dict[str, Any],
+        from_task: Task | None,
+        from_agent: BaseAgent | None,
+    ) -> datetime:
+        """Emit the tool-started event and return the start time."""
+        started_at = datetime.now()
+        crewai_event_bus.emit(
+            self,
+            event=ToolUsageStartedEvent(
+                tool_name=function_name,
+                tool_args=function_args,
+                from_agent=from_agent,
+                from_task=from_task,
+            ),
+        )
+        return started_at
+
+    def _finish_tool_execution(
+        self,
+        result: Any,
+        function_name: str,
+        function_args: dict[str, Any],
+        started_at: datetime,
+        from_task: Task | None,
+        from_agent: BaseAgent | None,
+    ) -> str | None:
+        """Emit tool-finished and LLM tool-call completion events for a result."""
+        crewai_event_bus.emit(
+            self,
+            event=ToolUsageFinishedEvent(
+                output=result,
+                tool_name=function_name,
+                tool_args=function_args,
+                started_at=started_at,
+                finished_at=datetime.now(),
                 from_task=from_task,
                 from_agent=from_agent,
-            )
+            ),
+        )
 
-            return str(result) if not isinstance(result, str) else result
+        self._emit_call_completed_event(
+            response=result,
+            call_type=LLMCallType.TOOL_CALL,
+            from_task=from_task,
+            from_agent=from_agent,
+        )
 
-        except Exception as e:
-            error_msg = f"Error executing function '{function_name}': {e!s}"
-            logging.error(error_msg)
+        if result is None:
+            return None
+        return result if isinstance(result, str) else str(result)
 
-            if not hasattr(crewai_event_bus, "emit"):
-                raise ValueError(
-                    "crewai_event_bus does not have an emit method"
-                ) from None
+    def _fail_tool_execution(
+        self,
+        error: Exception,
+        function_name: str,
+        function_args: dict[str, Any],
+        from_task: Task | None,
+        from_agent: BaseAgent | None,
+    ) -> None:
+        """Emit tool-error and LLM failure events for a failed tool call."""
+        error_msg = f"Error executing function '{function_name}': {error!s}"
+        logging.error(error_msg)
 
-            crewai_event_bus.emit(
-                self,
-                event=ToolUsageErrorEvent(
-                    tool_name=function_name,
-                    tool_args=function_args,
-                    error=error_msg,
-                    from_task=from_task,
-                    from_agent=from_agent,
-                ),
-            )
+        if not hasattr(crewai_event_bus, "emit"):
+            raise ValueError("crewai_event_bus does not have an emit method") from None
 
-            self._emit_call_failed_event(
+        crewai_event_bus.emit(
+            self,
+            event=ToolUsageErrorEvent(
+                tool_name=function_name,
+                tool_args=function_args,
                 error=error_msg,
                 from_task=from_task,
                 from_agent=from_agent,
-            )
+            ),
+        )
 
-            return None
+        self._emit_call_failed_event(
+            error=error_msg,
+            from_task=from_task,
+            from_agent=from_agent,
+        )
 
     def _format_messages(
         self, messages: str | list[LLMMessage], *, file_api: str | None = None
@@ -1367,3 +1466,98 @@ class BaseLLM(BaseModel, ABC):
         )
 
         return hook_context.response if hook_context.response is not None else response
+
+
+# Tokens a chat format adds per message (role, separators) and per request
+# (tool-use system prompts and similar provider-side additions).
+_MESSAGE_OVERHEAD_TOKENS: Final[int] = 16
+_REQUEST_OVERHEAD_TOKENS: Final[int] = 1024
+# Headroom for what the byte bound cannot see: tokens a provider adds for
+# formatting beyond the allowances above.
+_BOUND_SAFETY_FACTOR: Final[int] = 2
+
+
+def _input_tokens_upper_bound(
+    messages: str | list[LLMMessage],
+    tools: list[dict[str, BaseTool]] | None,
+    response_model: type[BaseModel] | None,
+    extra: str,
+) -> int | None:
+    """Bound a text-only request's input tokens by its UTF-8 size, offline.
+
+    Byte-level BPE and SentencePiece with byte fallback spend at least one
+    byte per token of the text they split, so a request's serialized text
+    bounds its token count (see ``_utf8_bound`` for normalizing tokenizers).
+    A request far under the window by this bound cannot overflow it, and the
+    preflight skips the provider's count endpoint (one network round trip).
+
+    Returns:
+        The bound, or None when a message carries anything but text (images,
+        files, audio) or a value JSON cannot encode, whose token cost the byte
+        size does not bound.
+    """
+    try:
+        size = _messages_utf8_size(messages)
+        if size is None:
+            return None
+        if tools:
+            size += _utf8_bound(json.dumps(tools, ensure_ascii=False))
+        if response_model is not None:
+            schema = response_model.model_json_schema()
+            size += _utf8_bound(json.dumps(schema, ensure_ascii=False))
+    except (TypeError, ValueError):
+        return None
+    return size + _utf8_bound(extra) + _REQUEST_OVERHEAD_TOKENS
+
+
+def _utf8_bound(text: str) -> int:
+    """UTF-8 size of ``text`` as split by a tokenizer, normalizing or not.
+
+    Some tokenizers apply NFKC first (Anthropic's published one does), which
+    can expand a character many times (U+FDFA becomes 18 characters), so the
+    larger of the raw and normalized sizes bounds both kinds.
+    """
+    return max(len(text.encode()), len(unicodedata.normalize("NFKC", text).encode()))
+
+
+def _configured_input(*parts: object) -> str | None:
+    """Serialize input an LLM's own settings add to each request.
+
+    Returns:
+        The parts as text (a pydantic model as its JSON schema, other values
+        as JSON), or None when a part has no JSON form, so the caller keeps
+        the provider's count.
+    """
+    texts: list[str] = []
+    for part in parts:
+        if part is None:
+            continue
+        if isinstance(part, str):
+            texts.append(part)
+        elif isinstance(part, type) and issubclass(part, BaseModel):
+            texts.append(json.dumps(part.model_json_schema(), ensure_ascii=False))
+        else:
+            try:
+                texts.append(json.dumps(part, ensure_ascii=False))
+            except (TypeError, ValueError):
+                return None
+    return "\n".join(texts)
+
+
+def _messages_utf8_size(messages: str | list[LLMMessage]) -> int | None:
+    if isinstance(messages, str):
+        return _utf8_bound(messages)
+    size = 0
+    for message in messages:
+        if not isinstance(message, dict) or message.get("files"):
+            return None
+        content = message.get("content")
+        if isinstance(content, list) and any(
+            not (isinstance(part, dict) and part.get("type") == "text")
+            for part in content
+        ):
+            return None
+        size += _MESSAGE_OVERHEAD_TOKENS + _utf8_bound(
+            json.dumps(message, ensure_ascii=False)
+        )
+    return size

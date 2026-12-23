@@ -37,6 +37,7 @@ from crewai.utilities.agent_utils import (
     handle_max_iterations_exceeded,
     execute_single_native_tool_call,
     extract_tool_call_info,
+    generate_tool_call_id,
     is_tool_call_list,
     message_content_text,
     NativeToolCallResult,
@@ -234,6 +235,49 @@ def test_get_llm_response_preserves_a_single_pending_user_request() -> None:
 
     summarize.assert_not_called()
     assert llm.call.call_args.args[0] == messages
+
+
+@pytest.mark.parametrize("mode", ["sync", "async"])
+@pytest.mark.parametrize(
+    ("overflows", "summarizer_error", "compacted"),
+    [(True, None, True), (False, None, False), (True, RuntimeError("down"), False)],
+)
+def test_the_executor_is_told_whether_its_messages_were_compacted(
+    mode: str, overflows: bool, summarizer_error: Exception | None, compacted: bool
+) -> None:
+    messages = [
+        {"role": "user", "content": "earlier context"},
+        {"role": "assistant", "content": "earlier response"},
+        {"role": "user", "content": "pending request"},
+    ]
+    executor = SimpleNamespace(
+        messages=messages,
+        respect_context_window=True,
+        before_llm_call_hooks=[],
+        after_llm_call_hooks=[],
+        request_within_rpm_limit=None,
+        _context_compacted=False,
+    )
+    llm = MagicMock()
+    llm.is_context_window_overflowing_threshold.return_value = overflows
+    llm.summarize_messages.side_effect = summarizer_error
+    llm.call.return_value = "response"
+    llm.acall = AsyncMock(return_value="response")
+    kwargs = {
+        "llm": llm,
+        "messages": messages,
+        "callbacks": [],
+        "printer": Printer(),
+        "executor_context": executor,
+        "verbose": False,
+    }
+
+    if mode == "sync":
+        get_llm_response(**kwargs)
+    else:
+        asyncio.run(aget_llm_response(**kwargs))
+
+    assert executor._context_compacted is compacted
 
 
 @pytest.mark.parametrize(
@@ -582,6 +626,40 @@ class TestConvertToolsToOpenaiSchema:
         # Parameters should be empty dict or have minimal schema
         assert isinstance(schema["function"]["parameters"], dict)
 
+    def test_dict_argument_keeps_its_schema_and_disables_strict(self) -> None:
+        """A dict argument cannot be expressed in strict mode, so its value
+        schema is kept and the tool is marked non-strict instead of closing
+        the argument to an empty object the model could only fill with {}."""
+
+        class FetchArgs(BaseModel):
+            url: str = Field(description="URL to fetch")
+            headers: dict[str, str] = Field(
+                default_factory=dict, description="HTTP headers to send"
+            )
+
+        class FetchTool(BaseTool):
+            name: str = "fetch"
+            description: str = "Fetch a URL"
+            args_schema: type[BaseModel] = FetchArgs
+
+            def _run(self, url: str, headers: dict[str, str] | None = None) -> str:
+                return url
+
+        schemas, _, _ = convert_tools_to_openai_schema([FetchTool()])
+
+        func = schemas[0]["function"]
+        assert func["strict"] is False
+        headers = func["parameters"]["properties"]["headers"]
+        assert headers["type"] == "object"
+        assert headers["additionalProperties"] == {"type": "string"}
+
+    def test_tool_without_dict_argument_stays_strict(self) -> None:
+        schemas, _, _ = convert_tools_to_openai_schema([CalculatorTool()])
+
+        func = schemas[0]["function"]
+        assert func["strict"] is True
+        assert func["parameters"]["additionalProperties"] is False
+
     def test_schema_structure_matches_openai_format(self) -> None:
         """Test that the schema structure matches OpenAI's expected format."""
         tools = [CalculatorTool()]
@@ -757,6 +835,27 @@ class TestMessageContentText:
 
         assert message_content_text(msg) == "real text"
 
+    def test_non_dict_blocks_are_skipped(self) -> None:
+        """A list may contain non-dict blocks from a model; they carry no text."""
+        msg: dict[str, Any] = {
+            "role": "user",
+            "content": [None, "x", 123, {"type": "text", "text": "real text"}],
+        }
+
+        assert message_content_text(msg) == "real text"
+
+    def test_non_dict_blocks_only_are_named_not_repr(self) -> None:
+        msg: dict[str, Any] = {
+            "role": "user",
+            "content": [None, "x", 123],
+        }
+
+        text = message_content_text(msg)
+
+        assert text == "[multimodal content]"
+        assert "None" not in text
+        assert "123" not in text
+
     def test_list_content_without_text_is_named_not_repr(self) -> None:
         msg: dict[str, Any] = {
             "role": "user",
@@ -851,6 +950,67 @@ class TestExtractToolCallInfoResponsesApiShape:
         assert func_args == {}
 
 
+class TestExtractToolCallInfoGeneratedIds:
+    """Tool calls without a provider ID get unique IDs that stay stable."""
+
+    @staticmethod
+    def _gemini_part(call_id: str | None = None) -> SimpleNamespace:
+        return SimpleNamespace(
+            function_call=SimpleNamespace(
+                id=call_id, name="get_weather", args={"city": "Paris"}
+            )
+        )
+
+    def test_generated_ids_never_repeat(self) -> None:
+        ids = {generate_tool_call_id() for _ in range(1000)}
+        assert len(ids) == 1000
+        assert all(call_id.startswith("call_") for call_id in ids)
+
+    def test_gemini_style_keeps_sdk_id(self) -> None:
+        call_id, func_name, func_args = extract_tool_call_info(
+            self._gemini_part("sdk-id-1")
+        )
+        assert call_id == "sdk-id-1"
+        assert func_name == "get_weather"
+        assert func_args == {"city": "Paris"}
+
+    def test_gemini_style_without_id_differs_across_responses(self) -> None:
+        # Each loop drops its part, so Python can reuse the address; an ID
+        # derived from id() would then repeat across responses.
+        ids = [extract_tool_call_info(self._gemini_part())[0] for _ in range(50)]
+        assert len(set(ids)) == 50
+
+    def test_gemini_style_without_id_is_stable_for_the_same_call(self) -> None:
+        part = self._gemini_part()
+        first = extract_tool_call_info(part)[0]
+        assert extract_tool_call_info(part)[0] == first
+        assert part.function_call.id == first
+
+    def test_dict_without_id_differs_across_responses(self) -> None:
+        ids = [
+            extract_tool_call_info({"name": "get_weather", "arguments": "{}"})[0]
+            for _ in range(50)
+        ]
+        assert len(set(ids)) == 50
+
+    def test_dict_without_id_is_stable_for_the_same_call(self) -> None:
+        tool_call = {"name": "get_weather", "arguments": "{}"}
+        first = extract_tool_call_info(tool_call)[0]
+        assert extract_tool_call_info(tool_call)[0] == first
+
+    def test_openai_style_without_id_differs_across_responses(self) -> None:
+        ids = [
+            extract_tool_call_info(
+                SimpleNamespace(
+                    id=None,
+                    function=SimpleNamespace(name="get_weather", arguments="{}"),
+                )
+            )[0]
+            for _ in range(50)
+        ]
+        assert len(set(ids)) == 50
+
+
 class TestParseToolCallArgs:
     """Unit tests for parse_tool_call_args."""
 
@@ -897,6 +1057,14 @@ class TestParseToolCallArgs:
         )
         assert error is None
         assert args_dict == {"query": "hello", "options": {"limit": 10}}
+
+    @pytest.mark.parametrize("func_args", ["null", "[]", '"hello"', "42"])
+    def test_non_object_json_returns_error_dict(self, func_args: str) -> None:
+        args_dict, error = parse_tool_call_args(func_args, "run_code", "call_8")
+        assert args_dict is None
+        assert error is not None
+        assert "must be a JSON object" in error["result"]
+        assert error["tool_failure"].code == "invalid_arguments_type"
 
     def test_error_result_has_correct_keys(self) -> None:
         _, error = parse_tool_call_args("{bad json}", "tool", "call_7")
