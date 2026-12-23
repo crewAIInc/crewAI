@@ -178,6 +178,8 @@ text_source = TextFileKnowledgeSource(
 ```
 
 ### مصدر معرفة PDF
+تتطلب قراءة ملفات PDF الإضافة `pdfplumber`: `pip install 'crewai[pdfplumber]'`.
+
 ```python
 from crewai.knowledge.source.pdf_knowledge_source import PDFKnowledgeSource
 
@@ -423,8 +425,8 @@ agent = Agent(
 ```
 
 <Tip>
-  `results_limit`: هو عدد المستندات ذات الصلة المُعادة. القيمة الافتراضية هي 3.
-  `score_threshold`: هو الحد الأدنى لدرجة اعتبار المستند ذا صلة. القيمة الافتراضية هي 0.35.
+  `results_limit`: هو عدد المستندات ذات الصلة المُعادة. القيمة الافتراضية هي 5.
+  `score_threshold`: هو الحد الأدنى لدرجة اعتبار المستند ذا صلة. القيمة الافتراضية هي 0.6. في ChromaDB لا تُطبَّق العتبة إلا عندما تكون قيمتها غير صفرية، لذا فإن `score_threshold=0` لا يُصفّي النتائج هناك.
   تتراوح الدرجات من 0 إلى 1 في كل من Qdrant وChromaDB (يُعاد قياس تشابه جيب التمام على النحو `(cosine + 1) / 2`)، لذا فإن العتبة نفسها تعني الشيء نفسه في كليهما.
 </Tip>
 
@@ -433,11 +435,11 @@ agent = Agent(
 <ParamField body="sources" type="List[BaseKnowledgeSource]" required="Yes">
     قائمة مصادر المعرفة التي توفر المحتوى للتخزين والاستعلام. يمكن أن تشمل ملفات PDF و CSV و Excel و JSON والملفات النصية أو المحتوى النصي.
 </ParamField>
-<ParamField body="collection_name" type="str">
-    اسم المجموعة التي سيتم تخزين المعرفة فيها. يُستخدم لتحديد مجموعات معرفة مختلفة. القيمة الافتراضية هي "knowledge" إذا لم يتم تحديدها.
+<ParamField body="collection_name" type="str" required="Yes">
+    اسم المجموعة التي سيتم تخزين المعرفة فيها. يُستخدم لتحديد مجموعات معرفة مختلفة. مطلوب عند إنشاء `Knowledge` مباشرةً؛ وإذا مررت `None` أو قيمة فارغة، تُسمّى المجموعة "knowledge".
 </ParamField>
 <ParamField body="storage" type="Optional[KnowledgeStorage]">
-إعداد تخزين مخصص لإدارة كيفية تخزين المعرفة واسترجاعها. إذا لم يتم تحديده، سيتم إنشاء تخزين افتراضي.
+إعداد تخزين مخصص لإدارة كيفية تخزين المعرفة واسترجاعها. إذا لم يتم تحديده، سيتم إنشاء تخزين افتراضي، مع استخدام المصنع المسجّل عبر `set_knowledge_storage_factory` إن وُجد. تُسجَّل الأخطاء أثناء البحث أو إعادة التعيين بدلاً من رفعها؛ ويعيد البحث الفاشل قائمة فارغة.
 </ParamField>
 
 ## شفافية تخزين المعرفة
@@ -699,7 +701,7 @@ agent = Agent(
 #### كيف تعمل إعادة صياغة الاستعلام
 
 1. عندما ينفذ وكيل مهمة بمصادر معرفة متاحة، يتم تشغيل دالة `_get_knowledge_search_query`
-2. يُستخدم LLM الخاص بالوكيل لتحويل موجّه المهمة الأصلي إلى استعلام بحث محسّن
+2. يُستخدم LLM الخاص بالوكيل لتحويل موجّه المهمة الأصلي إلى استعلام بحث محسّن، ولكن فقط عندما يكون نسخة من `BaseLLM`؛ وإلا فلا يُنتَج أي استعلام بحث ولا تُسترجع أي معرفة
 3. يُستخدم هذا الاستعلام المحسّن بعد ذلك لاسترجاع المعلومات ذات الصلة من مصادر المعرفة
 
 #### فوائد إعادة صياغة الاستعلام
@@ -761,7 +763,7 @@ class KnowledgeMonitorListener(BaseEventListener):
         def on_knowledge_retrieval_completed(source, event):
             print(f"Agent '{event.agent.role}' completed knowledge retrieval")
             print(f"Query: {event.query}")
-            print(f"Retrieved {len(event.retrieved_knowledge)} knowledge chunks")
+            print(f"Retrieved {len(event.retrieved_knowledge)} characters of knowledge")
 
 # Create an instance of your listener
 knowledge_monitor = KnowledgeMonitorListener()

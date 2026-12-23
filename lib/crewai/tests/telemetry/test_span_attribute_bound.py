@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 import json
 
 from crewai import Agent, Crew, Task
+from crewai_core.otlp import encode_spans
 from crewai.events.types.task_events import TaskCompletedEvent, TaskStartedEvent
 from crewai.events.types.tool_usage_events import (
     ToolUsageFinishedEvent,
@@ -24,7 +25,6 @@ from crewai.tasks.task_output import TaskOutput
 from crewai.telemetry.tracing import gen_ai_shapes, handlers, semantic_conventions
 from crewai.telemetry.tracing.context import TelemetryExecutionContext
 from crewai.telemetry.tracing.grants import MAX_EXPORT_BODY_BYTES
-from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -342,7 +342,7 @@ def test_a_span_with_every_content_attribute_at_the_bound_fits_one_wharf_request
     provider.shutdown()
 
     assert sum(1 for key in finished[0].attributes if key.endswith(".truncated")) == 7
-    assert encode_spans(finished).ByteSize() < MAX_EXPORT_BODY_BYTES
+    assert len(encode_spans(finished)) < MAX_EXPORT_BODY_BYTES
 
 
 def test_a_role_bearing_plain_attribute_is_cut_plainly_never_reshaped() -> None:

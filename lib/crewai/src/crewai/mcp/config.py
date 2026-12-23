@@ -4,7 +4,8 @@ This module provides Pydantic models for configuring MCP servers with
 various transport types, similar to OpenAI's Agents SDK.
 """
 
-from pydantic import BaseModel, Field
+import httpx
+from pydantic import BaseModel, ConfigDict, Field
 
 from crewai.mcp.filters import ToolFilter
 
@@ -66,6 +67,8 @@ class MCPServerHTTP(BaseModel):
         ```
     """
 
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
     url: str = Field(
         ..., description="Server URL (e.g., 'https://api.example.com/mcp')."
     )
@@ -76,6 +79,12 @@ class MCPServerHTTP(BaseModel):
     streamable: bool = Field(
         default=True,
         description="Whether to use streamable HTTP transport (default: True).",
+    )
+    auth: httpx.Auth | None = Field(
+        default=None,
+        exclude=True,
+        repr=False,
+        description="Optional httpx.Auth run on every HTTP request to the server.",
     )
     tool_filter: ToolFilter | None = Field(
         default=None,
