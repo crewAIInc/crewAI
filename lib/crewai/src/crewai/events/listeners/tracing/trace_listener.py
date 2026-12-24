@@ -145,7 +145,7 @@ from crewai.events.utils.console_formatter import ConsoleFormatter
 from crewai.version import get_crewai_version
 
 
-# Listed by name: other settings, such as ``mcps`` or ``embedder``, can hold keys.
+# Listed by name: others, such as ``mcps`` or a custom prompt, can hold keys.
 _AGENT_SETTINGS = {
     "allow_code_execution",
     "allow_delegation",
@@ -167,12 +167,9 @@ _AGENT_SETTINGS = {
     "max_tokens",
     "multimodal",
     "planning",
-    "prompt_template",
     "reasoning",
     "respect_context_window",
-    "response_template",
     "state_token_budget",
-    "system_template",
     "tool_failure_policy",
     "tools_requiring_approval",
     "use_better_compaction",
@@ -186,11 +183,8 @@ _PLANNING_SETTINGS = {
     "max_step_iterations",
     "max_steps",
     "observe_steps",
-    "plan_prompt",
     "reasoning_effort",
-    "refine_prompt",
     "step_timeout",
-    "system_prompt",
 }
 
 

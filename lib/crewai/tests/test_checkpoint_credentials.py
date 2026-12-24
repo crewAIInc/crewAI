@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, SecretStr, model_validator
 import pytest
 
 from crewai import Agent, CheckpointConfig, Crew, Task
+from crewai.events.event_bus import crewai_event_bus
 from crewai.llms.base_llm import BaseLLM
 from crewai.mcp.config import MCPServerHTTP, MCPServerSSE, MCPServerStdio
 from crewai.state.runtime import RuntimeState
@@ -48,6 +49,12 @@ class StrictTool(BaseTool):
 
     def _run(self, query: str) -> str:
         return f"{self.api_key}:{query}"
+
+
+@pytest.fixture(autouse=True)
+def _fresh_runtime_state() -> None:
+    """A checkpoint also saves what earlier tests left in the shared state."""
+    crewai_event_bus.reset_runtime_state()
 
 
 @pytest.fixture(autouse=True)
