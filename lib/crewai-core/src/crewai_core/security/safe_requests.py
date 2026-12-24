@@ -23,6 +23,10 @@ from crewai_core.security.ssrf_adapter import (
 )
 
 
+class ResponseTooLargeError(ValueError):
+    """The response body is larger than the caller's byte limit."""
+
+
 _REDIRECT_STATUS_CODES = {301, 302, 303, 307, 308}
 _STREAM_CHUNK_SIZE = 65536
 _SENSITIVE_HEADER_NAMES = {
@@ -279,7 +283,7 @@ def _get_bounded(
             if total > max_bytes:
                 # Names the URL that served the body, which after a redirect is
                 # not the one that was requested.
-                raise ValueError(
+                raise ResponseTooLargeError(
                     f"Response body from '{response.url}' exceeds the "
                     f"{max_bytes} byte limit."
                 )
