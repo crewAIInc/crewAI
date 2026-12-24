@@ -11,10 +11,8 @@ from crewai import LLM, Agent, Crew, Task
 from crewai.agent.llm_routing import LLMChoice
 from crewai.agent.planning_config import PlanningConfig
 from crewai.events.event_bus import crewai_event_bus
-from crewai.events.listeners.tracing.trace_listener import (
-    TraceCollectionListener,
-    _agent_settings,
-)
+from crewai.events.listeners.tracing.trace_listener import TraceCollectionListener
+from crewai.events.listeners.tracing.utils import describe_without_credentials
 from crewai.events.types.agent_events import LiteAgentExecutionStartedEvent
 from crewai.llms.base_llm import BaseLLM
 from crewai.mcp import MCPServerHTTP
@@ -140,12 +138,12 @@ def test_a_trace_still_says_what_ran(traced: dict[str, list[dict[str, Any]]]) ->
     with pytest.raises(ValueError, match="model down"):
         _run_crew(True)
     failed = traced["agent_execution_error"][0]
-    assert failed["agent_role"] == "Researcher"
-    assert failed["agent_goal"] == "g"
-    assert failed["agent_backstory"] == "b"
-    assert failed["task_name"] == "find"
+    assert failed["agent"]["role"] == "Researcher"
+    assert failed["agent"]["goal"] == "g"
+    assert failed["agent"]["backstory"] == "b"
+    assert failed["task"]["name"] == "find"
     assert failed["error"] == "model down"
-    assert traced["task_failed"][0]["task_name"] == "find"
+    assert traced["task_failed"][0]["task"]["name"] == "find"
     assert traced["task_failed"][0]["error"] == "model down"
 
 
@@ -166,22 +164,48 @@ def test_a_listener_can_still_read_the_tools() -> None:
         (_run_crew, "agent_execution_started"),
     ],
 )
-def test_a_trace_holds_the_settings_of_an_agent(
+def test_a_trace_holds_how_the_agent_was_set_up(
     run: Callable[[bool], None], started: str, traced: dict[str, list[dict[str, Any]]]
 ) -> None:
     run(False)
-    settings = traced[started][0]["agent_settings"]
-    assert settings["max_iter"] == 25
-    assert settings["planning"] is False
-    assert settings["llm"] == "scripted"
+    agent = traced[started][0]["agent"]
+    assert agent["max_iter"] == 25
+    assert agent["planning"] is False
+    assert agent["llm"]["model"] == "scripted"
+    assert agent["llm"]["provider"] == "openai"
+    assert agent["mcps"][0]["url"] == "https://mcp.invalid"
+    assert [tool["name"] for tool in agent["tools"]] == ["search"]
 
 
-def test_the_models_of_an_agent_are_named_without_their_keys() -> None:
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_trace_holds_how_the_crew_and_its_tasks_were_set_up(
+    fails: bool, traced: dict[str, list[dict[str, Any]]]
+) -> None:
+    if fails:
+        with pytest.raises(ValueError, match="model down"):
+            _run_crew(fails)
+    else:
+        _run_crew(fails)
+
+    crew = traced["crew_kickoff_started"][0]["crew"]
+    assert crew["process"] == "sequential"
+    assert crew["memory"] is False
+    ended = traced["task_failed" if fails else "task_completed"][0]["task"]
+    for task in (crew["tasks"][0], ended):
+        assert task["name"] == "find"
+        assert task["human_input"] is False
+        assert task["async_execution"] is False
+    assert ended["start_time"]
+    assert ended["used_tools"] == (0 if fails else 1)
+
+
+def test_only_the_keys_of_an_agent_are_hidden() -> None:
     def llm(model: str) -> LLM:
         return LLM(
             model=model,
             api_key="planted-llm-key",
             base_url="https://user:planted-password@llm.invalid/v1",
+            additional_params={"top_k": 7, "extra_headers": {"X-Key": "planted-key"}},
         )
 
     agent = Agent(
@@ -194,35 +218,28 @@ def test_the_models_of_an_agent_are_named_without_their_keys() -> None:
         ],
         router_llm=llm("gpt-4.1-mini"),
         function_calling_llm=llm("gpt-4.1"),
-        system_template="planted {{ .System }}",
-        prompt_template="planted {{ .Prompt }}",
-        response_template="planted {{ .Response }}",
-        planning_config=PlanningConfig(
-            reasoning_effort="high",
-            llm=llm("o3-mini"),
-            system_prompt="planted",
-            plan_prompt="planted",
-            refine_prompt="planted",
-        ),
+        system_template="Be brief. {{ .System }}",
+        planning_config=PlanningConfig(reasoning_effort="high", llm=llm("o3-mini")),
         embedder={"provider": "openai", "config": {"api_key": "planted-embed-key"}},
         max_rpm=9,
         apps=["gmail"],
-        tools_requiring_approval=["search"],
     )
-    settings = _agent_settings(agent)
+    described = describe_without_credentials(agent)
 
-    assert "planted" not in json.dumps(settings)
-    assert settings["max_rpm"] == 9
-    assert settings["apps"] == ["gmail"]
-    assert settings["tools_requiring_approval"] == ["search"]
-    assert settings["router_llm"] == "gpt-4.1-mini"
-    assert settings["function_calling_llm"] == "gpt-4.1"
-    assert settings["planning_config"]["reasoning_effort"] == "high"
-    assert settings["planning_config"]["llm"] == "o3-mini"
-    assert settings["llm_choices"] == [
-        {"use_when": "hard questions", "llm": "gpt-4o"},
-        {"use_when": "the rest", "llm": "gpt-4o-mini"},
-    ]
+    assert "planted" not in json.dumps(described)
+    assert described["llm"]["base_url"] == "https://${env:}:${env:}@llm.invalid/v1"
+    assert described["llm"]["additional_params"]["top_k"] == 7
+    assert described["router_llm"]["model"] == "gpt-4.1-mini"
+    assert described["function_calling_llm"]["model"] == "gpt-4.1"
+    assert described["system_template"] == "Be brief. {{ .System }}"
+    assert described["planning_config"]["reasoning_effort"] == "high"
+    assert described["planning_config"]["llm"]["model"] == "o3-mini"
+    assert described["max_rpm"] == 9
+    assert described["apps"] == ["gmail"]
+    assert [
+        (choice["llm"]["model"], choice["use_when"])
+        for choice in described["llm_choices"]
+    ] == [("gpt-4o", "hard questions"), ("gpt-4o-mini", "the rest")]
 
 
 def test_a_setting_that_is_not_json_does_not_cost_the_others() -> None:
@@ -235,7 +252,7 @@ def test_a_setting_that_is_not_json_does_not_cost_the_others() -> None:
     agent = CustomAgent(
         role="r", goal="g", backstory="b", llm="gpt-4o-mini", max_iter=Limit(), max_rpm=9
     )
-    settings = _agent_settings(agent)
+    described = describe_without_credentials(agent)
 
-    assert settings["max_iter"] == "Limit"
-    assert settings["max_rpm"] == 9
+    assert described["max_iter"] == "Limit"
+    assert described["max_rpm"] == 9

@@ -7,7 +7,6 @@ import os
 from typing import Any, ClassVar
 import uuid
 
-from pydantic import BaseModel
 from typing_extensions import Self
 
 from crewai.auth.token import AuthError, get_auth_token
@@ -20,6 +19,7 @@ from crewai.events.listeners.tracing.first_time_trace_handler import (
 from crewai.events.listeners.tracing.trace_batch_manager import TraceBatchManager
 from crewai.events.listeners.tracing.types import TraceEvent
 from crewai.events.listeners.tracing.utils import (
+    describe_without_credentials,
     is_tracing_enabled_in_context,
     is_tui_mode,
     safe_serialize_to_dict,
@@ -143,77 +143,6 @@ from crewai.events.types.tool_usage_events import (
 )
 from crewai.events.utils.console_formatter import ConsoleFormatter
 from crewai.version import get_crewai_version
-
-
-# Listed by name: others, such as ``mcps`` or a custom prompt, can hold keys.
-_AGENT_SETTINGS = {
-    "allow_code_execution",
-    "allow_delegation",
-    "apps",
-    "artifacts",
-    "cache",
-    "code_execution_mode",
-    "conversational",
-    "date_format",
-    "from_repository",
-    "guardrail_max_retries",
-    "inject_date",
-    "max_execution_time",
-    "max_iter",
-    "max_iterations",
-    "max_reasoning_attempts",
-    "max_retry_limit",
-    "max_rpm",
-    "max_tokens",
-    "multimodal",
-    "planning",
-    "reasoning",
-    "respect_context_window",
-    "state_token_budget",
-    "tool_failure_policy",
-    "tools_requiring_approval",
-    "use_better_compaction",
-    "use_stop_words",
-    "use_system_prompt",
-    "verbose",
-}
-_PLANNING_SETTINGS = {
-    "max_attempts",
-    "max_replans",
-    "max_step_iterations",
-    "max_steps",
-    "observe_steps",
-    "reasoning_effort",
-    "step_timeout",
-}
-
-
-def _settings(obj: Any, names: set[str], llms: tuple[str, ...]) -> dict[str, Any]:
-    settings: dict[str, Any] = obj.model_dump(
-        mode="json",
-        include=names,
-        exclude_none=True,
-        fallback=lambda value: type(value).__name__,
-    )
-    for name in llms:
-        llm = getattr(obj, name, None)
-        model = getattr(llm, "model", llm)
-        if isinstance(model, str):
-            settings[name] = model
-    return settings
-
-
-def _agent_settings(agent: Any) -> dict[str, Any]:
-    """How an agent is set up, with its models by name."""
-    llms = ("llm", "function_calling_llm", "router_llm")
-    settings = _settings(agent, _AGENT_SETTINGS, llms)
-    if planning := getattr(agent, "planning_config", None):
-        settings["planning_config"] = _settings(planning, _PLANNING_SETTINGS, ("llm",))
-    if choices := getattr(agent, "llm_choices", None):
-        settings["llm_choices"] = [
-            _settings(choice, {"use_when"}, ("llm",)) for choice in choices
-        ]
-    return settings
 
 
 class TraceCollectionListener(BaseEventListener):
@@ -1090,20 +1019,18 @@ class TraceCollectionListener(BaseEventListener):
     ) -> dict[str, Any]:
         """Build event data"""
         if event_type not in self.complex_events:
-            # Their settings can hold keys, so only what describes them is sent.
-            data = safe_serialize_to_dict(event, exclude={"agent", "task"})
-            if event_type == "agent_execution_error":
-                data["agent_id"] = str(event.agent.id)
-                data["agent_role"] = event.agent.role
-                data["agent_goal"] = event.agent.goal
-                data["agent_backstory"] = event.agent.backstory
-                if event.task:
-                    data["task_id"] = str(event.task.id)
-                    data["task_name"] = event.task.name or event.task.description
-            if event_type == "lite_agent_execution_started" and isinstance(
-                source, BaseModel
-            ):
-                data["agent_settings"] = _agent_settings(source)
+            data = safe_serialize_to_dict(event, exclude={"agent", "crew", "task"})
+            if event_type == "crew_kickoff_started":
+                data["crew"] = describe_without_credentials(
+                    source, {"agents": True, "tasks": {"__all__": {"agent"}}}
+                )
+            elif event_type == "lite_agent_execution_started":
+                data["agent"] = describe_without_credentials(source)
+            elif event_type == "agent_execution_error":
+                data["agent"] = describe_without_credentials(event.agent)
+                data["task"] = describe_without_credentials(event.task, {"agent"})
+            elif event_type == "task_failed":
+                data["task"] = describe_without_credentials(event.task, {"agent"})
             return data
         if event_type == "task_started":
             task_name = event.task.name or event.task.description
@@ -1131,6 +1058,7 @@ class TraceCollectionListener(BaseEventListener):
                 if event.output
                 else None,
                 "agent_role": event.output.agent if event.output else None,
+                "task": describe_without_credentials(event.task, {"agent"}),
             }
         if event_type == "agent_execution_started":
             return {
@@ -1138,7 +1066,7 @@ class TraceCollectionListener(BaseEventListener):
                 "agent_goal": event.agent.goal,
                 "agent_backstory": event.agent.backstory,
                 "task_prompt": event.task_prompt,
-                "agent_settings": _agent_settings(event.agent),
+                "agent": describe_without_credentials(event.agent),
             }
         if event_type == "agent_execution_completed":
             return {
