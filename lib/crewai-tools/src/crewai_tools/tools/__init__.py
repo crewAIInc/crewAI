@@ -189,6 +189,9 @@ from crewai_tools.tools.serply_api_tool.serply_web_search_tool import (
 from crewai_tools.tools.serply_api_tool.serply_webpage_to_markdown_tool import (
     SerplyWebpageToMarkdownTool,
 )
+from crewai_tools.tools.signalexchange_tool.signalexchange_tool import (
+    SignalExchangeTool,
+)
 from crewai_tools.tools.singlestore_search_tool import SingleStoreSearchTool
 from crewai_tools.tools.snowflake_search_tool import (
     SnowflakeConfig,
@@ -321,6 +324,7 @@ __all__ = [
     "SerplyScholarSearchTool",
     "SerplyWebSearchTool",
     "SerplyWebpageToMarkdownTool",
+    "SignalExchangeTool",
     "SingleStoreSearchTool",
     "SnowflakeConfig",
     "SnowflakeSearchTool",
