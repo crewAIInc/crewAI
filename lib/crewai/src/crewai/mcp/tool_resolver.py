@@ -11,10 +11,12 @@ into a standalone MCPToolResolver. It handles three flavours of MCP reference:
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable, Coroutine
+import concurrent.futures
 import contextvars
 import logging
 import time
-from typing import TYPE_CHECKING, Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final, TypeVar, cast
 from urllib.parse import urlparse
 
 from crewai.mcp.client import MCPClient
@@ -50,6 +52,7 @@ MCP_MAX_RETRIES: Final[int] = 3
 
 _mcp_schema_cache: dict[str, Any] = {}
 _cache_ttl: Final[int] = 300  # 5 minutes
+_T = TypeVar("_T")
 
 
 class MCPToolResolver:
@@ -115,18 +118,42 @@ class MCPToolResolver:
 
         return all_tools
 
+    @staticmethod
+    def _run_async(coro_fn: Callable[[], Coroutine[Any, Any, _T]]) -> _T:
+        """Run an async callable even when an event loop is already active."""
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = False
+        else:
+            running_loop = True
+
+        if running_loop:
+            ctx = contextvars.copy_context()
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+                return executor.submit(ctx.run, lambda: asyncio.run(coro_fn())).result()
+
+        return asyncio.run(coro_fn())
+
     def cleanup(self) -> None:
         """Disconnect all MCP client connections."""
         if not self._clients:
             return
 
+        clients = list(self._clients)
+
         async def _disconnect_all() -> None:
-            for client in self._clients:
+            for client in clients:
                 if client and hasattr(client, "connected") and client.connected:
-                    await client.disconnect()
+                    try:
+                        await client.disconnect()
+                    except Exception as e:
+                        self._logger.log(
+                            "error", f"Error during MCP client disconnect: {e}"
+                        )
 
         try:
-            asyncio.run(_disconnect_all())
+            self._run_async(_disconnect_all)
         except Exception as e:
             self._logger.log("error", f"Error during MCP client cleanup: {e}")
         finally:
@@ -378,22 +405,7 @@ class MCPToolResolver:
             )
 
         try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            running_loop = False
-        else:
-            running_loop = True
-
-        try:
-            if not running_loop:
-                # Outside the except above, so a listing error keeps its own context.
-                return asyncio.run(_list_all())
-
-            import concurrent.futures
-
-            ctx = contextvars.copy_context()
-            with concurrent.futures.ThreadPoolExecutor() as executor:
-                return executor.submit(ctx.run, asyncio.run, _list_all()).result()
+            return self._run_async(_list_all)
         except (asyncio.CancelledError, Exception) as e:
             # The loop itself failed: each server carries the error, so a native
             # config still raises it and an AMP one still reports it.
@@ -597,7 +609,9 @@ class MCPToolResolver:
                 return cached_data  # type: ignore[no-any-return]
 
         try:
-            schemas = asyncio.run(self._get_mcp_tool_schemas_async(server_params))
+            schemas = self._run_async(
+                lambda: self._get_mcp_tool_schemas_async(server_params)
+            )
             _mcp_schema_cache[cache_key] = (schemas, current_time)
             return schemas
         except MCPConnectionError:
