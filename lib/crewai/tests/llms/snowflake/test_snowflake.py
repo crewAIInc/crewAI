@@ -450,3 +450,64 @@ class TestSnowflakeRequests:
         assert create.call_args.kwargs["messages"] == [
             {"role": "user", "content": "Hello"}
         ]
+
+
+class TestClaudeToolTurnSanitizing:
+    def test_complete_tool_turn_keeps_assistant_text_and_arguments(self):
+        messages = [
+            {"role": "user", "content": "weather?"},
+            {
+                "role": "assistant",
+                "content": "Let me check Paris weather",
+                "tool_calls": [
+                    {
+                        "id": "t1",
+                        "type": "function",
+                        "function": {
+                            "name": "get_weather",
+                            "arguments": '{"city": "Paris"}',
+                        },
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "t1",
+                "name": "get_weather",
+                "content": "sunny 20C",
+            },
+            {"role": "user", "content": "and tomorrow?"},
+        ]
+
+        sanitized = SnowflakeCompletion._remove_incomplete_claude_tool_uses(
+            messages  # type: ignore[arg-type]
+        )
+
+        joined = "\n".join(str(m.get("content")) for m in sanitized)
+        assert "Let me check Paris weather" in joined
+        assert '"city": "Paris"' in joined
+        assert "sunny 20C" in joined
+
+    def test_dangling_tool_turn_keeps_assistant_text(self):
+        messages = [
+            {"role": "user", "content": "weather?"},
+            {
+                "role": "assistant",
+                "content": "Checking Paris first",
+                "tool_calls": [
+                    {
+                        "id": "t1",
+                        "type": "function",
+                        "function": {"name": "get_weather", "arguments": "{}"},
+                    }
+                ],
+            },
+            {"role": "user", "content": "never mind"},
+        ]
+
+        sanitized = SnowflakeCompletion._remove_incomplete_claude_tool_uses(
+            messages  # type: ignore[arg-type]
+        )
+
+        assert {"role": "assistant", "content": "Checking Paris first"} in sanitized
+        assert all(not m.get("tool_calls") for m in sanitized)
