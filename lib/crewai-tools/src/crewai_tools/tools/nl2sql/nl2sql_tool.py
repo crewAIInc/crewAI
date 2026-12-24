@@ -91,10 +91,22 @@ _SQL_SERVER_STATEMENTS = _CTE_WRITE_INDICATORS | {
     "EXECUTE",
     "GRANT",
     "KILL",
+    # These run or change something on this server or a linked one.
+    "OPENDATASOURCE",
+    "OPENQUERY",
+    "OPENROWSET",
+    "RECONFIGURE",
     "RESTORE",
     "REVOKE",
     "SHUTDOWN",
+    "TRIGGER",
+    "UPDATETEXT",
+    "WRITETEXT",
 }
+
+# PostgreSQL's dblink functions write over their own connection, which a
+# read-only transaction does not cover.
+_DBLINK_CALL_RE = re.compile(r'\bdblink\w*"?\s*\(', re.IGNORECASE)
 
 _QUOTED_RE = re.compile(
     r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|\[(?:[^\]]|\]\])*\]"""
@@ -113,6 +125,8 @@ def _dialect(db_uri: str) -> str:
 
 def _find_hidden_write(stmt: str, command: str, dialect: str) -> str | None:
     """Return a write that follows the first keyword of a read, or None."""
+    if _DBLINK_CALL_RE.search(stmt):
+        return "dblink"
     # Where a backslash can escape a quote, what looks quoted may not be.
     unquoted = stmt if re.search(r"\\['\"]", stmt) else _QUOTED_RE.sub(" ", stmt)
     words = {word.upper() for word in _WORD_RE.findall(unquoted)}
@@ -295,7 +309,8 @@ class NL2SQLTool(BaseTool):
     blocked in read-only mode.
 
     On PostgreSQL, MySQL, MariaDB and SQLite, read-only queries also run in a
-    session where the database itself refuses writes.  On other databases only
+    session where the database itself refuses writes.  That session does not
+    cover a function that opens its own connection, and on other databases only
     the query's text is checked, so use a database user that cannot write.
 
     The ``_fetch_all_available_columns`` helper uses parameterised queries so

@@ -26,7 +26,7 @@ Qualquer tentativa de executar uma operação de escrita (`INSERT`, `UPDATE`, `D
 
 Consultas com múltiplas instruções contendo ponto e vírgula (ex.: `SELECT 1; DROP TABLE users`) também são bloqueadas no modo somente leitura para prevenir ataques de injeção.
 
-No PostgreSQL, MySQL, MariaDB e SQLite, a ferramenta também executa cada consulta em uma sessão somente leitura, então o próprio banco recusa alterações nos seus dados, inclusive as feitas por uma função chamada em um `SELECT`. Pelo mesmo motivo, `SELECT ... FOR UPDATE` e `nextval()` são recusados.
+No PostgreSQL, MySQL, MariaDB e SQLite, a ferramenta também executa cada consulta em uma sessão somente leitura, então o próprio banco recusa alterações nos seus dados, inclusive as feitas por uma função chamada em um `SELECT`. Pelo mesmo motivo, `SELECT ... FOR UPDATE` e `nextval()` são recusados. Uma função que abre a própria conexão, como o `dblink` do PostgreSQL, não é coberta por essa sessão. A ferramenta recusa chamadas ao `dblink`, mas só as permissões do usuário do banco limitam funções assim.
 
 Em qualquer outro banco, apenas o texto da consulta é verificado. Conecte-se com um usuário do banco que não possa escrever. Faça o mesmo para o acesso a arquivos do servidor, que uma sessão somente leitura não limita.
 

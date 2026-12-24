@@ -847,6 +847,41 @@ class TestHiddenWrites:
             ("mssql+pyodbc://x", "SELECT 1 DROP TABLE users", "DROP"),
             ("mssql+pyodbc://x", "SELECT 1 EXEC('DROP TABLE users')", "EXEC"),
             ("mssql+pyodbc://x", "SELECT 'a' DELETE users", "DELETE"),
+            ("mssql+pyodbc://x", "SELECT 1 DISABLE TRIGGER ALL ON t", "TRIGGER"),
+            ("mssql+pyodbc://x", "SELECT 1 UPDATETEXT t.a @p 0 0 'x'", "UPDATETEXT"),
+            ("mssql+pyodbc://x", "SELECT 1 WRITETEXT t.a @p 'x'", "WRITETEXT"),
+            ("mssql+pyodbc://x", "SELECT 1 RECONFIGURE", "RECONFIGURE"),
+            (
+                "mssql+pyodbc://x",
+                "SELECT * FROM OPENQUERY(s, 'DELETE FROM users')",
+                "OPENQUERY",
+            ),
+            (
+                "mssql+pyodbc://x",
+                "SELECT * FROM OPENROWSET('p', 'c', 'DELETE FROM users')",
+                "OPENROWSET",
+            ),
+            (
+                "mssql+pyodbc://x",
+                "SELECT * FROM OPENDATASOURCE('p', 'c').db.dbo.users",
+                "OPENDATASOURCE",
+            ),
+            (
+                "postgresql://x",
+                "SELECT dblink_exec('dbname=b', 'DELETE FROM users')",
+                "dblink",
+            ),
+            (
+                "postgresql+psycopg://x",
+                'SELECT * FROM public."dblink" ('
+                "'dbname=b', 'DELETE FROM users') AS t(a int)",
+                "dblink",
+            ),
+            (
+                "redshift+psycopg2://x",
+                "WITH d AS (SELECT DBLINK_SEND_QUERY ('c', 'x')) SELECT * FROM d",
+                "dblink",
+            ),
         ],
     )
     def test_is_blocked(self, db_uri, query, found):
@@ -860,6 +895,7 @@ class TestHiddenWrites:
             ("postgresql://x", "WITH d AS MATERIALIZED (SELECT 1) SELECT * FROM d"),
             ("postgresql://x", "EXPLAIN (ANALYZE true) SELECT * FROM users"),
             ("postgresql://x", "EXPLAIN DELETE FROM users"),
+            ("postgresql://x", "SELECT dblink_id FROM dblink_runs"),
             ("mysql://x", "WITH d AS (SELECT 1.5 AS n) SELECT TRUNCATE(n, 0) FROM d"),
             ("mysql://x", "DESCRIBE users"),
             ("mysql://x", "SELECT `into` FROM users"),
