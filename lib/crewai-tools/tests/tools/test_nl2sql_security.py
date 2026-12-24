@@ -13,11 +13,13 @@ import pytest
 pytest.importorskip("sqlalchemy")
 
 from sqlalchemy import create_engine, text  # noqa: E402
+from sqlalchemy.exc import OperationalError  # noqa: E402
 
 from crewai_tools.tools.nl2sql.nl2sql_tool import NL2SQLTool  # noqa: E402
 
 
 SQLITE_URI = "sqlite://"  # in-memory
+MODULE = "crewai_tools.tools.nl2sql.nl2sql_tool"
 
 
 def _make_tool(allow_dml: bool = False, **kwargs) -> NL2SQLTool:
@@ -679,3 +681,192 @@ class TestSQLCommentInjection:
 
         with engine.connect() as conn:
             assert conn.execute(text("SELECT id FROM items")).fetchall() == []
+
+
+def _file_tool(path, **kwargs) -> NL2SQLTool:
+    """Return a tool on a SQLite file holding three users."""
+    uri = f"sqlite:///{path}"
+    engine = create_engine(uri)
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE users (id INTEGER)"))
+        conn.execute(text("INSERT INTO users VALUES (1), (2), (3)"))
+    engine.dispose()
+    with patch.object(NL2SQLTool, "_fetch_available_tables", return_value=[]):
+        return NL2SQLTool(db_uri=uri, **kwargs)
+
+
+def _user_ids(tool: NL2SQLTool) -> list[int]:
+    engine = create_engine(tool.db_uri)
+    with engine.connect() as conn:
+        ids = [row[0] for row in conn.execute(text("SELECT id FROM users"))]
+    engine.dispose()
+    return ids
+
+
+def _tool_for(db_uri: str) -> NL2SQLTool:
+    tool = _make_tool()
+    tool.db_uri = db_uri
+    return tool
+
+
+class TestDatabaseRefusesWrites:
+    """The database refuses writes even when the text check is not involved."""
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "DELETE FROM users",
+            "WITH d AS MATERIALIZED (SELECT 1) DELETE FROM users",
+            "UPDATE users SET id = 0",
+            "CREATE TABLE other (id INTEGER)",
+            "DROP TABLE users",
+        ],
+    )
+    def test_sqlite_refuses_writes(self, tmp_path, query):
+        tool = _file_tool(tmp_path / "users.db")
+        with pytest.raises(OperationalError, match="readonly database"):
+            tool.execute_sql(query)
+        assert _user_ids(tool) == [1, 2, 3]
+
+    def test_sqlite_still_reads(self, tmp_path):
+        tool = _file_tool(tmp_path / "users.db")
+        assert tool.run("SELECT count(*) AS n FROM users") == [{"n": 3}]
+
+    def test_sqlite_writes_when_dml_is_allowed(self, tmp_path):
+        tool = _file_tool(tmp_path / "users.db", allow_dml=True)
+        tool.run("WITH d AS MATERIALIZED (SELECT 1) DELETE FROM users WHERE id = 1")
+        assert _user_ids(tool) == [2, 3]
+
+    @pytest.mark.parametrize("allow_dml", [False, True])
+    def test_postgresql_connections_are_read_only(self, allow_dml):
+        """The option SQLAlchemy turns into a read-only PostgreSQL transaction."""
+        engines = []
+
+        def recording_create_engine(*args, **kwargs):
+            engines.append(create_engine(*args, **kwargs))
+            return engines[-1]
+
+        tool = _make_tool(allow_dml=allow_dml)
+        with patch(f"{MODULE}.create_engine", recording_create_engine):
+            tool.execute_sql("SELECT 1")
+        options = engines[0].get_execution_options()
+        assert options["postgresql_readonly"] is not allow_dml
+
+
+class _FakeMySQL:
+    """A session that records statements and can refuse the read-only one."""
+
+    def __init__(self, error_code: int | None = None):
+        self.statements: list[str] = []
+        self.error_code = error_code
+
+    def connection(self):
+        return self
+
+    def execute(self, statement, params=None):
+        sql = str(statement)
+        if sql.startswith("START") and self.error_code:
+            raise OperationalError(sql, {}, Exception(self.error_code, "refused"))
+        self.statements.append(sql)
+        return MagicMock(returns_rows=False)
+
+    def rollback(self):
+        pass
+
+    def close(self):
+        pass
+
+
+@pytest.mark.parametrize("scheme", ["mysql+pymysql", "mariadb+mysqldb"])
+class TestMySQLReadOnlyTransaction:
+    def _run(self, scheme, session, allow_dml=False):
+        tool = _tool_for(f"{scheme}://localhost/db")
+        tool.allow_dml = allow_dml
+        with (
+            patch(f"{MODULE}.create_engine"),
+            patch(f"{MODULE}.sessionmaker", return_value=lambda: session),
+        ):
+            tool.execute_sql("SELECT 1")
+
+    def test_starts_before_the_query(self, scheme):
+        session = _FakeMySQL()
+        self._run(scheme, session)
+        assert session.statements == ["START TRANSACTION READ ONLY", "SELECT 1"]
+
+    def test_is_not_used_when_dml_is_allowed(self, scheme):
+        session = _FakeMySQL()
+        self._run(scheme, session, allow_dml=True)
+        assert session.statements == ["SELECT 1"]
+
+    def test_a_database_without_them_still_reads_with_a_warning(self, scheme, caplog):
+        session = _FakeMySQL(error_code=1235)
+        self._run(scheme, session)
+        assert session.statements == ["SELECT 1"]
+        assert "no read-only transactions" in caplog.text
+
+    def test_any_other_failure_stops_the_query(self, scheme):
+        session = _FakeMySQL(error_code=2013)
+        with pytest.raises(OperationalError, match="refused"):
+            self._run(scheme, session)
+        assert session.statements == []
+
+
+class TestHiddenWrites:
+    """Writes that do not start the statement, on databases of every kind."""
+
+    @pytest.mark.parametrize(
+        ("db_uri", "query", "found"),
+        [
+            (
+                "snowflake://x",
+                "WITH d AS MATERIALIZED (DELETE FROM users RETURNING id) SELECT 1",
+                "DELETE",
+            ),
+            (
+                "snowflake://x",
+                "WITH d AS NOT MATERIALIZED (SELECT 1) DELETE FROM users",
+                "DELETE",
+            ),
+            (
+                "snowflake://x",
+                "WITH a AS (SELECT 1) UPDATE users SET id = "
+                "(WITH b AS (SELECT 1) SELECT 1)",
+                "UPDATE",
+            ),
+            ("postgresql://x", "EXPLAIN (ANALYZE true) DELETE FROM users", "DELETE"),
+            (
+                "postgresql://x",
+                "EXPLAIN (VERBOSE, ANALYZE on) DELETE FROM users",
+                "DELETE",
+            ),
+            ("postgresql://x", "SELECT * INTO copied FROM users", "INTO"),
+            ("postgresql://x", "EXPLAIN ANALYZE SELECT 1 INTO copied", "INTO"),
+            ("mysql://x", "DESC ANALYZE DELETE FROM users", "DELETE"),
+            ("mysql://x", "SELECT * FROM users INTO OUTFILE '/tmp/x'", "INTO"),
+            ("mysql://x", r"SELECT 'a\'' INTO OUTFILE '/tmp/x'", "INTO"),
+            ("mssql+pyodbc://x", "SELECT 1 DROP TABLE users", "DROP"),
+            ("mssql+pyodbc://x", "SELECT 1 EXEC('DROP TABLE users')", "EXEC"),
+            ("mssql+pyodbc://x", "SELECT 'a' DELETE users", "DELETE"),
+        ],
+    )
+    def test_is_blocked(self, db_uri, query, found):
+        with pytest.raises(ValueError, match=f"read-only mode and blocked.*'{found}'"):
+            _tool_for(db_uri)._validate_query(query)
+
+    @pytest.mark.parametrize(
+        ("db_uri", "query"),
+        [
+            ("postgresql://x", "WITH d AS (SELECT 1 AS update) SELECT d.update FROM d"),
+            ("postgresql://x", "WITH d AS MATERIALIZED (SELECT 1) SELECT * FROM d"),
+            ("postgresql://x", "EXPLAIN (ANALYZE true) SELECT * FROM users"),
+            ("postgresql://x", "EXPLAIN DELETE FROM users"),
+            ("mysql://x", "WITH d AS (SELECT 1.5 AS n) SELECT TRUNCATE(n, 0) FROM d"),
+            ("mysql://x", "DESCRIBE users"),
+            ("mysql://x", "SELECT `into` FROM users"),
+            ("mssql+pyodbc://x", "SELECT [update], \"drop\" FROM users"),
+            ("mssql+pyodbc://x", "SELECT updated_at FROM users WHERE a = 'delete me'"),
+            ("snowflake://x", "WITH d AS (SELECT 'it''s into' AS s) SELECT s FROM d"),
+        ],
+    )
+    def test_reads_are_not_blocked(self, db_uri, query):
+        _tool_for(db_uri)._validate_query(query)

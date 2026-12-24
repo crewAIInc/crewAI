@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from collections.abc import Iterator
 import logging
 import os
@@ -16,7 +18,8 @@ from pydantic import BaseModel, Field, model_validator
 
 try:
     from sqlalchemy import create_engine, text
-    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.exc import DBAPIError
+    from sqlalchemy.orm import Session, sessionmaker
 
     SQLALCHEMY_AVAILABLE = True
 except ImportError:
@@ -28,6 +31,9 @@ logger = logging.getLogger(__name__)
 # NOTE: WITH is intentionally excluded — writable CTEs start with WITH, so the
 # CTE body must be inspected separately (see _validate_statement).
 _READ_ONLY_COMMANDS = {"SELECT", "SHOW", "DESCRIBE", "DESC", "EXPLAIN"}
+
+# On MySQL, DESCRIBE and DESC are other names for EXPLAIN.
+_EXPLAIN_COMMANDS = {"EXPLAIN", "DESCRIBE", "DESC"}
 
 # Commands that mutate state and are blocked by default
 _WRITE_COMMANDS = {
@@ -74,6 +80,53 @@ _CTE_WRITE_INDICATORS = {
     "MERGE",
 }
 
+# SQL Server needs no semicolon between statements, so these can start a second
+# one anywhere in a query. All are reserved words there, never bare column names.
+_SQL_SERVER_STATEMENTS = _CTE_WRITE_INDICATORS | {
+    "BACKUP",
+    "COMMIT",
+    "DBCC",
+    "DENY",
+    "EXEC",
+    "EXECUTE",
+    "GRANT",
+    "KILL",
+    "RESTORE",
+    "REVOKE",
+    "SHUTDOWN",
+}
+
+_QUOTED_RE = re.compile(
+    r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|\[(?:[^\]]|\]\])*\]"""
+)
+# INSERT(…) and TRUNCATE(…) are functions on MySQL.
+_WORD_RE = re.compile(r"\b(?!(?:INSERT|TRUNCATE)\s*\()\w+", re.IGNORECASE)
+
+# MySQL's errors for an unsupported feature and for a syntax error.
+_MYSQL_UNSUPPORTED = {1235, 1064}
+
+
+def _dialect(db_uri: str) -> str:
+    """The database a SQLAlchemy URI names, without its driver."""
+    return db_uri.split(":", 1)[0].split("+", 1)[0]
+
+
+def _find_hidden_write(stmt: str, command: str, dialect: str) -> str | None:
+    """Return a write that follows the first keyword of a read, or None."""
+    # Where a backslash can escape a quote, what looks quoted may not be.
+    unquoted = stmt if re.search(r"\\['\"]", stmt) else _QUOTED_RE.sub(" ", stmt)
+    words = {word.upper() for word in _WORD_RE.findall(unquoted)}
+    if "INTO" in words:
+        return "INTO"
+    if dialect == "mssql":
+        writes = words & _SQL_SERVER_STATEMENTS
+    # PostgreSQL allows these words as plain column names, and refuses writes itself.
+    elif command == "WITH" and dialect != "postgresql":
+        writes = words & _CTE_WRITE_INDICATORS
+    else:
+        return None
+    return min(writes, default=None)
+
 
 def _has_sql_comment(sql: str, db_uri: str) -> bool:
     """Return True if *sql* contains a comment marker anywhere.
@@ -86,16 +139,17 @@ def _has_sql_comment(sql: str, db_uri: str) -> bool:
     MySQL/MariaDB, and is a JSON operator on PostgreSQL, so it counts only there.
     """
     markers = ["--", "/*"]
-    if db_uri.split(":", 1)[0].split("+", 1)[0] in ("mysql", "mariadb"):
+    if _dialect(db_uri) in ("mysql", "mariadb"):
         markers.append("#")
     return any(marker in sql for marker in markers)
 
 
-_AS_PAREN_RE = re.compile(r"\bAS\s*\(", re.IGNORECASE)
+_AS_PAREN_RE = re.compile(r"\bAS\s*(?:(?:NOT\s+)?MATERIALIZED\s*)?\(", re.IGNORECASE)
 
 
 def _iter_as_paren_matches(stmt: str) -> Iterator[re.Match[str]]:
-    """Yield regex matches for ``AS\\s*(`` outside of string literals."""
+    """Yield matches for ``AS (`` or ``AS [NOT] MATERIALIZED (`` outside of string
+    literals."""
     in_string: set[int] = set()
     i = 0
     while i < len(stmt):
@@ -183,12 +237,13 @@ def _extract_main_query_after_cte(stmt: str) -> str | None:
 
 
 def _resolve_explain_command(stmt: str) -> str | None:
-    """Resolve the underlying command from an EXPLAIN [ANALYZE] [VERBOSE] statement.
+    """Resolve the underlying command from an EXPLAIN [ANALYZE] [VERBOSE] statement,
+    or from DESCRIBE or DESC, which mean the same on MySQL.
 
     Returns the real command (e.g., 'DELETE') if ANALYZE is present, else None.
     Handles both space-separated and parenthesized syntax.
     """
-    rest = stmt.strip()[len("EXPLAIN") :].strip()
+    _, _, rest = " ".join(stmt.split()).partition(" ")
     if not rest:
         return None
 
@@ -199,8 +254,10 @@ def _resolve_explain_command(stmt: str) -> str | None:
         close = rest.find(")")
         if close != -1:
             options_str = rest[1:close].upper()
+            # The option can carry a value: ``(ANALYZE true, VERBOSE)``.
             analyze_found = any(
-                opt.strip() in ("ANALYZE", "ANALYSE") for opt in options_str.split(",")
+                opt.split()[:1] in (["ANALYZE"], ["ANALYSE"])
+                for opt in options_str.split(",")
             )
             rest = rest[close + 1 :].strip()
     else:
@@ -236,6 +293,10 @@ class NL2SQLTool(BaseTool):
     Writable CTEs (``WITH d AS (DELETE …) SELECT …``) and
     ``EXPLAIN ANALYZE <write-stmt>`` are treated as write operations and are
     blocked in read-only mode.
+
+    On PostgreSQL, MySQL, MariaDB and SQLite, read-only queries also run in a
+    session where the database itself refuses writes.  On other databases only
+    the query's text is checked, so use a database user that cannot write.
 
     The ``_fetch_all_available_columns`` helper uses parameterised queries so
     that table names coming from the database catalogue cannot be used as an
@@ -328,6 +389,8 @@ class NL2SQLTool(BaseTool):
 
         for stmt in statements:
             self._validate_statement(stmt)
+            if not self.allow_dml:
+                self._refuse_hidden_write(stmt)
 
     def _validate_statement(self, stmt: str) -> None:
         """Validate a single SQL statement (no semicolons)."""
@@ -343,7 +406,7 @@ class NL2SQLTool(BaseTool):
         # parenthesized ("EXPLAIN (ANALYZE) DELETE …", "EXPLAIN (ANALYZE, VERBOSE) DELETE …").
         # EXPLAIN ANALYZE actually executes the underlying query — resolve the
         # real command so write operations are caught.
-        if command == "EXPLAIN":
+        if command in _EXPLAIN_COMMANDS:
             resolved = _resolve_explain_command(stmt)
             if resolved:
                 command = resolved
@@ -410,6 +473,22 @@ class NL2SQLTool(BaseTool):
                     f"mode."
                 )
 
+    def _refuse_hidden_write(self, stmt: str) -> None:
+        """Raise ValueError if a statement that starts as a read also writes."""
+        command = self._extract_command(stmt)
+        if command in _EXPLAIN_COMMANDS:
+            executed = _resolve_explain_command(stmt)
+            if executed is None:
+                return
+            command = executed
+        write = _find_hidden_write(stmt, command, _dialect(self.db_uri))
+        if write:
+            raise ValueError(
+                f"NL2SQLTool is configured in read-only mode and blocked a query "
+                f"containing '{write}'. To allow write operations set "
+                f"allow_dml=True or CREWAI_NL2SQL_ALLOW_DML=true."
+            )
+
     @staticmethod
     def _extract_command(sql_query: str) -> str:
         """Return the uppercased first keyword of *sql_query*."""
@@ -440,6 +519,27 @@ class NL2SQLTool(BaseTool):
         )
 
     # Core execution
+
+    def _make_read_only(self, session: Session) -> None:
+        """Have MySQL, MariaDB or SQLite refuse writes in *session*."""
+        connection = session.connection()
+        dialect = _dialect(self.db_uri)
+        if dialect == "sqlite":
+            connection.execute(text("PRAGMA query_only = ON"))
+        elif dialect in ("mysql", "mariadb"):
+            try:
+                connection.execute(text("START TRANSACTION READ ONLY"))
+            except DBAPIError as exc:
+                # Some databases that speak MySQL's protocol have no read-only
+                # transactions. The query's text was still checked.
+                if exc.orig is None or exc.orig.args[0] not in _MYSQL_UNSUPPORTED:
+                    raise
+                logger.warning(
+                    "NL2SQLTool: this database has no read-only transactions, so "
+                    "only the check on the query's text keeps it read-only. Use a "
+                    "database user that cannot write."
+                )
+                session.rollback()
 
     def _run(self, sql_query: str) -> list[dict[str, Any]] | str:
         try:
@@ -489,7 +589,7 @@ class NL2SQLTool(BaseTool):
             cmd = self._extract_command(s)
             if cmd in _WRITE_COMMANDS:
                 return True
-            if cmd == "EXPLAIN":
+            if cmd in _EXPLAIN_COMMANDS:
                 # Resolve the underlying command for EXPLAIN ANALYZE
                 resolved = _resolve_explain_command(s)
                 if resolved and resolved in _WRITE_COMMANDS:
@@ -504,10 +604,14 @@ class NL2SQLTool(BaseTool):
 
         is_write = any(_is_write_stmt(s) for s in _stmts)
 
-        engine = create_engine(self.db_uri)
-        Session = sessionmaker(bind=engine)  # noqa: N806
-        session = Session()
+        # PostgreSQL's transactions; other databases ignore the option.
+        engine = create_engine(
+            self.db_uri, execution_options={"postgresql_readonly": not self.allow_dml}
+        )
+        session = sessionmaker(bind=engine)()
         try:
+            if not self.allow_dml:
+                self._make_read_only(session)
             result = session.execute(text(sql_query), params or {})
 
             if self.allow_dml and is_write:
