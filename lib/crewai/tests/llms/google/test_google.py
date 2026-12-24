@@ -1501,3 +1501,83 @@ def test_gemini_no_thinking_tokens_defaults_to_zero():
     usage = llm._extract_token_usage(mock_response)
     assert usage["reasoning_tokens"] == 0
     assert usage["cached_prompt_tokens"] == 0
+
+def _structured_output_tool_part():
+    part = MagicMock()
+    part.function_call.name = "structured_output"
+    part.function_call.args = {"topic": "Venus"}
+    part.text = None
+    return part
+
+
+def test_gemini_user_tool_named_structured_output_executes_without_response_model():
+    """A user tool named structured_output must run when no response model is set."""
+    llm = LLM(model="google/gemini-2.0-flash-001")
+    part = _structured_output_tool_part()
+    response = MagicMock()
+    response.response_id = None
+    response.candidates = [MagicMock()]
+    response.candidates[0].finish_reason = None
+    response.candidates[0].content.parts = [part]
+
+    calls = []
+
+    def structured_output(topic: str) -> str:
+        calls.append(topic)
+        return f"summary for {topic}"
+
+    result = llm._process_response_with_tools(
+        response=response,
+        contents=[],
+        available_functions={"structured_output": structured_output},
+    )
+
+    assert calls == ["Venus"]
+    assert "summary for Venus" in result
+
+
+def test_gemini_user_tool_named_structured_output_returned_without_handler():
+    """Without a handler, the call is returned to the executor, not dropped."""
+    llm = LLM(model="google/gemini-2.0-flash-001")
+    llm.tools = [{"name": "structured_output"}]
+    part = _structured_output_tool_part()
+    response = MagicMock()
+    response.response_id = None
+    response.candidates = [MagicMock()]
+    response.candidates[0].finish_reason = None
+    response.candidates[0].content.parts = [part]
+
+    with patch.object(llm, "_emit_call_completed_event"):
+        result = llm._process_response_with_tools(response=response, contents=[])
+
+    assert result == [part]
+
+
+def test_gemini_streaming_user_tool_named_structured_output_executes():
+    """Streaming finalize must not drop a user structured_output tool call."""
+    llm = LLM(model="google/gemini-2.0-flash-001")
+    calls = []
+
+    def structured_output(topic: str) -> str:
+        calls.append(topic)
+        return f"summary for {topic}"
+
+    function_calls = {
+        0: {
+            "id": "call-1",
+            "name": "structured_output",
+            "args": {"topic": "Venus"},
+            "raw_part": _structured_output_tool_part(),
+        }
+    }
+
+    result = llm._finalize_streaming_response(
+        full_response="",
+        function_calls=function_calls,
+        usage_data=None,
+        contents=[],
+        available_functions={"structured_output": structured_output},
+    )
+
+    assert calls == ["Venus"]
+    assert "summary for Venus" in result
