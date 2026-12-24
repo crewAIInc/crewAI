@@ -1018,7 +1018,8 @@ class TraceCollectionListener(BaseEventListener):
     ) -> dict[str, Any]:
         """Build event data"""
         if event_type not in self.complex_events:
-            return safe_serialize_to_dict(event)
+            # Their settings can hold keys, and the event already names both.
+            return safe_serialize_to_dict(event, exclude={"agent", "task"})
         if event_type == "task_started":
             task_name = event.task.name or event.task.description
             task_display_name = (
