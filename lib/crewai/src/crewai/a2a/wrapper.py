@@ -121,10 +121,13 @@ def wrap_agent_with_a2a_instance(
         task: Task,
         context: str | None = None,
         tools: list[BaseTool] | None = None,
+        _retry_count: int = 0,
     ) -> str:
         """Execute task with A2A delegation support (sync)."""
-        if not self.a2a:
-            return original_execute_task(self, task, context, tools)  # type: ignore[no-any-return]
+        if not self.a2a or _retry_count > 0:
+            return original_execute_task(  # type: ignore[no-any-return]
+                self, task, context, tools, _retry_count=_retry_count
+            )
 
         a2a_agents, agent_response_model = get_a2a_agents_and_response_model(self.a2a)
 
@@ -145,10 +148,13 @@ def wrap_agent_with_a2a_instance(
         task: Task,
         context: str | None = None,
         tools: list[BaseTool] | None = None,
+        _retry_count: int = 0,
     ) -> str:
         """Execute task with A2A delegation support (async)."""
-        if not self.a2a:
-            return await original_aexecute_task(self, task, context, tools)  # type: ignore[no-any-return]
+        if not self.a2a or _retry_count > 0:
+            return await original_aexecute_task(  # type: ignore[no-any-return]
+                self, task, context, tools, _retry_count=_retry_count
+            )
 
         a2a_agents, agent_response_model = get_a2a_agents_and_response_model(self.a2a)
 

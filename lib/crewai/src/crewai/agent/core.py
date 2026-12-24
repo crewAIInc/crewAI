@@ -1087,6 +1087,10 @@ class Agent(BaseAgent):
         Returns:
             The processed result.
         """
+        # A completed task ends its retry budget; a later run of the same Task
+        # object starts fresh.
+        self._times_executed = 0
+
         if self.max_rpm and self._rpm_controller:
             self._rpm_controller.stop_rpm_counter()
 
@@ -1115,12 +1119,16 @@ class Agent(BaseAgent):
 
         return result
 
-    def _check_execution_error(self, e: Exception, task: Task) -> None:
+    def _check_execution_error(self, e: Exception, task: Task, retry_count: int) -> int:
         """Check if an execution error should be re-raised immediately.
 
         Args:
             e: The exception that occurred.
             task: The task being executed.
+            retry_count: Failed attempts already made by this execution chain.
+
+        Returns:
+            The failed-attempt count including this one.
 
         Raises:
             Exception: If the error is from litellm, a passthrough, or retries are exhausted.
@@ -1139,9 +1147,11 @@ class Agent(BaseAgent):
         )
         if e.__class__.__module__.startswith("litellm"):
             raise e
-        self._times_executed += 1
-        if self._times_executed > self.max_retry_limit:
+        next_retry_count = retry_count + 1
+        self._times_executed = next_retry_count
+        if next_retry_count > self.max_retry_limit:
             raise e
+        return next_retry_count
 
     def _handle_execution_error(
         self,
@@ -1149,6 +1159,7 @@ class Agent(BaseAgent):
         task: Task,
         context: str | None,
         tools: list[BaseTool] | None,
+        retry_count: int,
     ) -> Any:
         """Handle execution errors with retry logic (sync path).
 
@@ -1157,13 +1168,14 @@ class Agent(BaseAgent):
             task: The task being executed.
             context: Task context.
             tools: Task tools.
+            retry_count: Failed attempts already made by this execution chain.
 
         Returns:
             Result from retried execution.
         """
-        self._check_execution_error(e, task)
+        next_retry_count = self._check_execution_error(e, task, retry_count)
         self._current_run = None  # The retry takes the agent for itself.
-        return self.execute_task(task, context, tools)
+        return self.execute_task(task, context, tools, _retry_count=next_retry_count)
 
     async def _handle_execution_error_async(
         self,
@@ -1171,6 +1183,7 @@ class Agent(BaseAgent):
         task: Task,
         context: str | None,
         tools: list[BaseTool] | None,
+        retry_count: int,
     ) -> Any:
         """Handle execution errors with retry logic (async path).
 
@@ -1179,13 +1192,16 @@ class Agent(BaseAgent):
             task: The task being executed.
             context: Task context.
             tools: Task tools.
+            retry_count: Failed attempts already made by this execution chain.
 
         Returns:
             Result from retried execution.
         """
-        self._check_execution_error(e, task)
+        next_retry_count = self._check_execution_error(e, task, retry_count)
         self._current_run = None  # The retry takes the agent for itself.
-        return await self.aexecute_task(task, context, tools)
+        return await self.aexecute_task(
+            task, context, tools, _retry_count=next_retry_count
+        )
 
     def message(self, content: str, **kwargs: Any) -> str:
         """Send a single message and get a response.
@@ -1217,6 +1233,7 @@ class Agent(BaseAgent):
         task: Task,
         context: str | None = None,
         tools: list[BaseTool] | None = None,
+        _retry_count: int = 0,
     ) -> Any:
         """Execute a task with the agent.
 
@@ -1224,6 +1241,8 @@ class Agent(BaseAgent):
             task: Task to execute.
             context: Context to execute the task in.
             tools: Tools to use for the task.
+            _retry_count: Failed attempts already made for this task. Retries
+                pass it through; external callers should leave it at 0.
 
         Returns:
             Output of the agent
@@ -1241,16 +1260,22 @@ class Agent(BaseAgent):
             task._routed_to = run._routed_to
             try:
                 with streaming_like(self, run):
-                    return Agent.execute_task(run, task, context, tools)
+                    return Agent.execute_task(
+                        run, task, context, tools, _retry_count=_retry_count
+                    )
             finally:
                 self._last_messages = run._last_messages
                 self._tool_failures = run._tool_failures
+                self._times_executed = run._times_executed
 
+        self._times_executed = _retry_count
         try:
             spreadsheets = read_spreadsheet_inputs(task_input_text(task))
             scope = enter_spreadsheet_scope(spreadsheets)
             try:
-                return self._execute_task(task, context, tools, spreadsheets)
+                return self._execute_task(
+                    task, context, tools, spreadsheets, _retry_count
+                )
             finally:
                 exit_spreadsheet_scope(scope)
         finally:
@@ -1276,6 +1301,7 @@ class Agent(BaseAgent):
         context: str | None,
         tools: list[BaseTool] | None,
         spreadsheets: SpreadsheetInputs,
+        _retry_count: int = 0,
     ) -> Any:
         task_prompt = self._prepare_task_execution(task, context)
 
@@ -1325,7 +1351,7 @@ class Agent(BaseAgent):
             raise e
         except Exception as e:
             # The retry runs a whole execute_task of its own, result already finalized.
-            return self._handle_execution_error(e, task, context, tools)
+            return self._handle_execution_error(e, task, context, tools, _retry_count)
 
         return self._finalize_task_execution(task, result)
 
@@ -1413,6 +1439,7 @@ class Agent(BaseAgent):
         task: Task,
         context: str | None = None,
         tools: list[BaseTool] | None = None,
+        _retry_count: int = 0,
     ) -> Any:
         """Execute a task with the agent asynchronously.
 
@@ -1420,6 +1447,8 @@ class Agent(BaseAgent):
             task: Task to execute.
             context: Context to execute the task in.
             tools: Tools to use for the task.
+            _retry_count: Failed attempts already made for this task. Retries
+                pass it through; external callers should leave it at 0.
 
         Returns:
             Output of the agent.
@@ -1439,11 +1468,15 @@ class Agent(BaseAgent):
             task._routed_to = run._routed_to
             try:
                 with streaming_like(self, run):
-                    return await Agent.aexecute_task(run, task, context, tools)
+                    return await Agent.aexecute_task(
+                        run, task, context, tools, _retry_count=_retry_count
+                    )
             finally:
                 self._last_messages = run._last_messages
                 self._tool_failures = run._tool_failures
+                self._times_executed = run._times_executed
 
+        self._times_executed = _retry_count
         try:
             # Downloading and parsing block, so they stay off the event loop.
             spreadsheets = await asyncio.to_thread(
@@ -1451,7 +1484,9 @@ class Agent(BaseAgent):
             )
             scope = enter_spreadsheet_scope(spreadsheets)
             try:
-                return await self._aexecute_task(task, context, tools, spreadsheets)
+                return await self._aexecute_task(
+                    task, context, tools, spreadsheets, _retry_count
+                )
             finally:
                 exit_spreadsheet_scope(scope)
         finally:
@@ -1463,6 +1498,7 @@ class Agent(BaseAgent):
         context: str | None,
         tools: list[BaseTool] | None,
         spreadsheets: SpreadsheetInputs,
+        _retry_count: int = 0,
     ) -> Any:
         task_prompt = self._prepare_task_execution(task, context)
 
@@ -1505,7 +1541,9 @@ class Agent(BaseAgent):
             raise e
         except Exception as e:
             # The retry runs a whole aexecute_task of its own, result already finalized.
-            return await self._handle_execution_error_async(e, task, context, tools)
+            return await self._handle_execution_error_async(
+                e, task, context, tools, _retry_count
+            )
 
         return self._finalize_task_execution(task, result)
 
