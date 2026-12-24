@@ -389,8 +389,9 @@ class OAuth2ServerAuth(ServerAuthScheme):
         introspection_url: Token introspection endpoint (RFC 7662). Alternative to JWKS.
         introspection_client_id: Client ID for introspection endpoint authentication.
         introspection_client_secret: Client secret for introspection endpoint.
-        audience: Expected audience claim for JWT validation.
-        issuer: Expected issuer claim for JWT validation.
+        audience: Expected audience of the token, in its JWT claims or introspection
+            response. A token that names no audience is then rejected.
+        issuer: Expected issuer of the token, checked in the same places.
         algorithms: Allowed JWT signing algorithms.
         required_claims: Claims that must be present in the token.
         jwks_cache_ttl: TTL for JWKS cache in seconds.
@@ -430,11 +431,11 @@ class OAuth2ServerAuth(ServerAuthScheme):
     )
     audience: str | None = Field(
         default=None,
-        description="Expected audience claim for JWT validation",
+        description="Expected audience of the token",
     )
     issuer: str | None = Field(
         default=None,
-        description="Expected issuer claim for JWT validation",
+        description="Expected issuer of the token",
     )
     algorithms: list[str] = Field(
         default_factory=lambda: ["RS256"],
@@ -476,6 +477,20 @@ class OAuth2ServerAuth(ServerAuthScheme):
             self._jwk_client = PyJWKClient(
                 str(self.jwks_url), lifespan=self.jwks_cache_ttl
             )
+            # Not required: some providers issue access tokens with no audience.
+            if self.audience is None:
+                logger.warning(
+                    "OAuth2ServerAuth has no audience set: it accepts tokens that "
+                    "name no audience, whichever app they were issued for, and "
+                    "rejects all others. Set audience to the one your provider "
+                    "puts in tokens for this server."
+                )
+            if self.issuer is None:
+                logger.warning(
+                    "OAuth2ServerAuth has no issuer set: it accepts tokens from any "
+                    "issuer that signs with the keys at jwks_url. Set issuer to "
+                    "your provider's issuer."
+                )
 
         return self
 
@@ -639,6 +654,27 @@ class OAuth2ServerAuth(ServerAuthScheme):
             raise HTTPException(
                 status_code=HTTP_401_UNAUTHORIZED,
                 detail="Token is not active",
+            )
+
+        audience = introspection_result.get("aud")
+        audiences = audience if isinstance(audience, list) else [audience]
+        if self.audience is not None and self.audience not in audiences:
+            logger.debug(
+                "OAuth2 authentication failed",
+                extra={"reason": "invalid_audience", "scheme": "oauth2"},
+            )
+            raise HTTPException(
+                status_code=HTTP_401_UNAUTHORIZED,
+                detail="Invalid token audience",
+            )
+        if self.issuer is not None and introspection_result.get("iss") != self.issuer:
+            logger.debug(
+                "OAuth2 authentication failed",
+                extra={"reason": "invalid_issuer", "scheme": "oauth2"},
+            )
+            raise HTTPException(
+                status_code=HTTP_401_UNAUTHORIZED,
+                detail="Invalid token issuer",
             )
 
         return AuthenticatedUser(
