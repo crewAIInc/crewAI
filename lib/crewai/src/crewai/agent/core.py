@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Coroutine, Sequence
 import concurrent.futures
+from contextlib import AbstractContextManager, nullcontext
 import contextvars
 import inspect
 import json
@@ -44,6 +45,7 @@ from typing_extensions import Self, TypeIs
 
 from crewai.agent.llm_routing import (
     LLMChoice,
+    copy_for_run,
     has_choice,
     resolve_router_llm,
     routed,
@@ -107,7 +109,7 @@ from crewai.knowledge.knowledge import Knowledge
 from crewai.knowledge.source.base_knowledge_source import BaseKnowledgeSource
 from crewai.lite_agent_output import LiteAgentOutput
 from crewai.llm_overlay import active as overlay_active
-from crewai.llms.base_llm import BaseLLM
+from crewai.llms.base_llm import BaseLLM, count_run_usage, run_usage
 from crewai.mcp.config import MCPServerConfig
 from crewai.rag.embeddings.types import EmbedderConfig, SavedEmbedderConfig
 from crewai.security.fingerprint import Fingerprint
@@ -155,7 +157,7 @@ from crewai.utilities.input_files import (
     with_read_file_tool,
 )
 from crewai.utilities.llm_utils import create_llm, overlay_llm_for
-from crewai.utilities.message_utils import message_content_text
+from crewai.utilities.message_utils import message_content_text, record_run_messages
 from crewai.utilities.prompts import Prompts, StandardPromptResult, SystemPromptResult
 from crewai.utilities.pydantic_schema_utils import generate_model_description
 from crewai.utilities.string_utils import sanitize_tool_name
@@ -230,6 +232,9 @@ def _validate_state_model(value: Any) -> Any:
 
         return create_model_from_schema(value)
     return value
+
+
+_start_run_lock = Lock()
 
 
 def _task_request(task: Task, context: str | None) -> str:
@@ -344,6 +349,9 @@ class Agent(BaseAgent):
     # A2A's, is already running around the call.
     _routed_to: str | None = PrivateAttr(default=None)
     _routing_usage: UsageMetrics | None = PrivateAttr(default=None)
+    # Set while this agent runs a task, and until the worker of one that timed out is
+    # done. A task that starts meanwhile runs on a copy.
+    _current_run: object | None = PrivateAttr(default=None)
     _mcp_resolver: MCPToolResolver | None = PrivateAttr(default=None)
     _last_messages: list[LLMMessage] = PrivateAttr(default_factory=list)
     _conversation_flow: Any = PrivateAttr(default=None)
@@ -918,6 +926,7 @@ class Agent(BaseAgent):
         get_env_context()
 
         self.reset_tool_failures()
+        self.tools_results = []
 
         if self.tools_handler:
             self.tools_handler.last_used_tool = None
@@ -1095,6 +1104,7 @@ class Agent(BaseAgent):
         )
 
         save_last_messages(self)
+        record_run_messages(task, self._last_messages)
         self._cleanup_mcp_clients()
 
         return result
@@ -1146,6 +1156,7 @@ class Agent(BaseAgent):
             Result from retried execution.
         """
         self._check_execution_error(e, task)
+        self._current_run = None  # The retry takes the agent for itself.
         return self.execute_task(task, context, tools)
 
     async def _handle_execution_error_async(
@@ -1167,6 +1178,7 @@ class Agent(BaseAgent):
             Result from retried execution.
         """
         self._check_execution_error(e, task)
+        self._current_run = None  # The retry takes the agent for itself.
         return await self.aexecute_task(task, context, tools)
 
     def message(self, content: str, **kwargs: Any) -> str:
@@ -1216,6 +1228,9 @@ class Agent(BaseAgent):
             RuntimeError: If the agent execution fails for other reasons.
         """
         run = routed(self, _task_request(task, context), task._routed_to)
+        this_run = self._start_run() if run is self else None
+        if run is self and this_run is None:
+            run = copy_for_run(self)
         if run is not self:
             task._routed_to = run._routed_to
             try:
@@ -1225,12 +1240,29 @@ class Agent(BaseAgent):
                 self._last_messages = run._last_messages
                 self._tool_failures = run._tool_failures
 
-        spreadsheets = read_spreadsheet_inputs(task_input_text(task))
-        scope = enter_spreadsheet_scope(spreadsheets)
         try:
-            return self._execute_task(task, context, tools, spreadsheets)
+            spreadsheets = read_spreadsheet_inputs(task_input_text(task))
+            scope = enter_spreadsheet_scope(spreadsheets)
+            try:
+                return self._execute_task(task, context, tools, spreadsheets)
+            finally:
+                exit_spreadsheet_scope(scope)
         finally:
-            exit_spreadsheet_scope(scope)
+            self._end_run(this_run)
+
+    def _start_run(self) -> object | None:
+        """Take this agent for one run of a task; None when it is already taken."""
+        with _start_run_lock:
+            if self._current_run is not None:
+                return None
+            self._current_run = object()
+            return self._current_run
+
+    def _end_run(self, run: object | None) -> None:
+        """Free this agent, unless ``run`` has already given it up."""
+        with _start_run_lock:
+            if self._current_run is run:
+                self._current_run = None
 
     def _execute_task(
         self,
@@ -1319,7 +1351,10 @@ class Agent(BaseAgent):
             try:
                 return future.result(timeout=timeout)
             except concurrent.futures.TimeoutError as e:
-                future.cancel()
+                if not future.cancel():
+                    # The worker runs on, so the agent stays taken until it is done.
+                    self._current_run = future
+                    future.add_done_callback(self._end_run)
                 raise TimeoutError(
                     f"Task '{task.description}' execution timed out after {timeout} seconds. Consider increasing max_execution_time or optimizing the task."
                 ) from e
@@ -1391,6 +1426,9 @@ class Agent(BaseAgent):
         run = await asyncio.to_thread(
             routed, self, _task_request(task, context), task._routed_to
         )
+        this_run = self._start_run() if run is self else None
+        if run is self and this_run is None:
+            run = copy_for_run(self)
         if run is not self:
             task._routed_to = run._routed_to
             try:
@@ -1400,15 +1438,18 @@ class Agent(BaseAgent):
                 self._last_messages = run._last_messages
                 self._tool_failures = run._tool_failures
 
-        # Downloading and parsing block, so they stay off the event loop.
-        spreadsheets = await asyncio.to_thread(
-            read_spreadsheet_inputs, task_input_text(task)
-        )
-        scope = enter_spreadsheet_scope(spreadsheets)
         try:
-            return await self._aexecute_task(task, context, tools, spreadsheets)
+            # Downloading and parsing block, so they stay off the event loop.
+            spreadsheets = await asyncio.to_thread(
+                read_spreadsheet_inputs, task_input_text(task)
+            )
+            scope = enter_spreadsheet_scope(spreadsheets)
+            try:
+                return await self._aexecute_task(task, context, tools, spreadsheets)
+            finally:
+                exit_spreadsheet_scope(scope)
         finally:
-            exit_spreadsheet_scope(scope)
+            self._end_run(this_run)
 
     async def _aexecute_task(
         self,
@@ -2213,6 +2254,7 @@ class Agent(BaseAgent):
         copied._conversation_flow = None
         # A copy starts idle; it does not share a kickoff that is running.
         copied._kickoff_executor = None
+        copied._current_run = None
         return copied
 
     def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Self:
@@ -2422,20 +2464,21 @@ class Agent(BaseAgent):
                     crewai_event_bus.emit(self, event=started_event)
                     self._kickoff_event_id = started_event.event_id
 
-                usage_baseline = self._current_usage_summary()
-                output = self._execute_and_build_output(
-                    executor, inputs, response_format, usage_baseline
-                )
-                return self._finalize_kickoff(
-                    output,
-                    executor,
-                    inputs,
-                    response_format,
-                    messages,
-                    agent_info,
-                    usage_baseline,
-                    artifact,
-                )
+                with self._counting_usage():
+                    usage_baseline = self._current_usage_summary()
+                    output = self._execute_and_build_output(
+                        executor, inputs, response_format, usage_baseline
+                    )
+                    return self._finalize_kickoff(
+                        output,
+                        executor,
+                        inputs,
+                        response_format,
+                        messages,
+                        agent_info,
+                        usage_baseline,
+                        artifact,
+                    )
 
             except Exception as e:
                 self._emit_kickoff_error(agent_info, e)
@@ -2603,16 +2646,24 @@ class Agent(BaseAgent):
         except Exception as e:
             self._logger.log("error", f"Failed to save kickoff result to memory: {e}")
 
-    def _current_usage_summary(self) -> UsageMetrics:
-        """Snapshot the cumulative usage counters backing this agent's LLM.
+    def _counting_usage(self) -> AbstractContextManager[Any]:
+        """Counts this run's calls apart from others on the same LLM."""
+        # An LLM with a summary of its own may not count its calls the usual way.
+        if (
+            isinstance(self.llm, BaseLLM)
+            and getattr(type(self.llm), "get_token_usage_summary", None)
+            is BaseLLM.get_token_usage_summary
+        ):
+            return count_run_usage(self.llm)
+        return nullcontext()
 
-        The counters live on the LLM instance (or the agent's token process
-        for non-BaseLLM models) and grow for the object's lifetime — across
-        calls and across agents sharing the instance. Per-call usage is the
-        delta between two snapshots.
+    def _current_usage_summary(self) -> UsageMetrics:
+        """Usage so far, in this run or else over the LLM's lifetime.
+
+        A run's usage is the delta between two of these.
         """
         if isinstance(self.llm, BaseLLM):
-            return self.llm.get_token_usage_summary()
+            return run_usage(self.llm) or self.llm.get_token_usage_summary()
         return self._token_process.get_summary()
 
     def _build_output_from_result(
@@ -2986,20 +3037,21 @@ class Agent(BaseAgent):
                     )
                     inputs["trailing"] = [*inputs.get("trailing", []), *run.told]
 
-                usage_baseline = self._current_usage_summary()
-                output = await self._execute_and_build_output_async(
-                    executor, inputs, response_format, usage_baseline
-                )
-                return await self._afinalize_kickoff(
-                    output,
-                    executor,
-                    inputs,
-                    response_format,
-                    messages,
-                    agent_info,
-                    usage_baseline,
-                    artifact,
-                )
+                with self._counting_usage():
+                    usage_baseline = self._current_usage_summary()
+                    output = await self._execute_and_build_output_async(
+                        executor, inputs, response_format, usage_baseline
+                    )
+                    return await self._afinalize_kickoff(
+                        output,
+                        executor,
+                        inputs,
+                        response_format,
+                        messages,
+                        agent_info,
+                        usage_baseline,
+                        artifact,
+                    )
 
             except Exception as e:
                 self._emit_kickoff_error(agent_info, e)
