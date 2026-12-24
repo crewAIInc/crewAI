@@ -1350,6 +1350,8 @@ class TestConversationalFlow:
             flow.handle_turn("turn 1")
 
         feature_usage_span.assert_any_call("flow:conversation_turn")
+        features = [c.args[0] for c in feature_usage_span.call_args_list]
+        assert "standalone_agent:conversation_turn" not in features
 
     def test_route_event_uses_no_message_index_for_empty_transcript(self) -> None:
         """Route events do not reference index zero when no message exists."""
@@ -1597,6 +1599,84 @@ class TestHandleTurnReplyFallback:
             if message.role == "assistant"
         ]
         assert assistant_messages == ["computed reply"]
+
+
+class _NotesFlow(ConversationalFlow):
+    def route_turn(self, context: dict[str, Any]) -> str | None:
+        return "reply"
+
+    @listen("reply")
+    def handle_reply(self) -> str:
+        message = self.state.current_user_message
+        self.append_agent_result("researcher", f"notes on {message}")
+        return f"echo: {message}"
+
+
+def _contents(messages: Any) -> list[Any]:
+    return [
+        message.content if hasattr(message, "content") else message["content"]
+        for message in messages
+    ]
+
+
+class TestSessionSwitchOnOneFlow:
+    """A turn for another session must not see the previous session's state."""
+
+    @pytest.mark.parametrize("entry", ["handle_turn", "stream_turn"])
+    def test_new_session_starts_empty(self, entry: str) -> None:
+        flow = _NotesFlow()
+        flow.handle_turn("my card is 4242", session_id="alice")
+
+        if entry == "handle_turn":
+            flow.handle_turn("hi", session_id="bob")
+        else:
+            stream = flow.stream_turn("hi", session_id="bob")
+            with stream:
+                list(stream.events)
+
+        assert flow.state.id == "bob"
+        assert _contents(flow.state.messages) == ["hi", "echo: hi"]
+        assert _contents(flow.state.agent_threads["researcher"]) == ["notes on hi"]
+
+    def test_persisted_sessions_keep_their_own_history(self, tmp_path: Any) -> None:
+        store = SQLiteFlowPersistence(str(tmp_path / "sessions.db"))
+
+        # @persist saves after the decorated class's own methods only, so the
+        # handler is declared here rather than inherited from _NotesFlow.
+        @persist(store)
+        class PersistedNotesFlow(ConversationalFlow):
+            def route_turn(self, context: dict[str, Any]) -> str | None:
+                return "reply"
+
+            @listen("reply")
+            def handle_reply(self) -> str:
+                return f"echo: {self.state.current_user_message}"
+
+        flow = PersistedNotesFlow()
+        flow.handle_turn("my card is 4242", session_id="alice")
+        flow.handle_turn("hi", session_id="bob")
+        flow.handle_turn("and again", session_id="alice")
+
+        assert _contents(store.load_state("bob")["messages"]) == ["hi", "echo: hi"]
+        assert _contents(flow.state.messages) == [
+            "my card is 4242",
+            "echo: my card is 4242",
+            "and again",
+            "echo: and again",
+        ]
+
+    def test_turns_without_a_session_id_continue_the_conversation(self) -> None:
+        flow = _NotesFlow()
+        flow.handle_turn("one", session_id="alice")
+
+        flow.handle_turn("two")
+
+        assert _contents(flow.state.messages) == [
+            "one",
+            "echo: one",
+            "two",
+            "echo: two",
+        ]
 
 
 class TestPersistCustomListenReplies:

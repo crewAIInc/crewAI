@@ -90,6 +90,7 @@ class InvokeCrewAIAutomationTool(BaseTool):
             crew_inputs: Optional dictionary defining custom input schema fields
             **kwargs: Other BaseTool options, such as result_as_answer or max_usage_count
         """
+        args_schema: type[BaseModel] = InvokeCrewAIAutomationInput
         if crew_inputs:
             fields = {}
 
@@ -101,8 +102,6 @@ class InvokeCrewAIAutomationTool(BaseTool):
                     fields[field_name] = (str, field_def)
 
             args_schema = create_model("DynamicInvokeCrewAIAutomationInput", **fields)  # type: ignore[call-overload]
-        else:
-            args_schema = InvokeCrewAIAutomationInput
 
         super().__init__(
             name=crew_name,

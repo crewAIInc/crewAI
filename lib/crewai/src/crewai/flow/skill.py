@@ -7,7 +7,6 @@ from pathlib import Path
 import re
 from typing import Any, Literal
 
-from jinja2 import Environment, FileSystemLoader
 import yaml
 
 from crewai.flow.expressions import (
@@ -40,12 +39,10 @@ FIELD_TYPE_OVERRIDES: dict[tuple[str, str], str] = {
 }
 
 _TEMPLATES_DIR = Path(__file__).parent / "templates"
-_ENVIRONMENT = Environment(  # noqa: S701 - renders trusted Markdown, not HTML.
-    loader=FileSystemLoader(_TEMPLATES_DIR),
-    trim_blocks=True,
-    lstrip_blocks=True,
-    keep_trailing_newline=False,
-)
+_BLOCK_TAG = re.compile(r"\{% (?:if (?P<name>\w+)|(?P<end>else|endif)) %\}")
+_INLINE_IF = re.compile(r"\{% if (\w+) %\}(.*?)\{% endif %\}")
+_PLACEHOLDER = re.compile(r"\{\{ (\w+) \}\}")
+_TAG_OPENER = re.compile(r"\{[{%#]")
 
 
 def render_skill_markdown(
@@ -56,12 +53,105 @@ def render_skill_markdown(
     if examples_format not in ("yaml", "json"):
         raise ValueError("Flow skill examples_format must be 'yaml' or 'json'")
 
-    skips_set = frozenset(skips)
-    rendered = _ENVIRONMENT.get_template("flow_definition_skill.md.j2").render(
-        template_context(skips_set, examples_format)
+    context = template_context(frozenset(skips), examples_format)
+    context["raw_cel_fields"] = {
+        (True, True): "`expr`, `in`, and `if`",
+        (True, False): "`expr`",
+        (False, True): "`in` and `if`",
+        (False, False): "",
+    }[context["include_expression_action"], context["include_each_action"]]
+    context["expression_rules"] = "\n".join(
+        f"- {rule}" for rule in context["expression_contract_rules"]
     )
-    rendered = re.sub(r"\n{3,}", "\n\n", rendered)
+    context["expression_examples"] = "\n\n".join(
+        f"{example['title']}:\n\n```{examples_format}\n{example['code']}\n```"
+        for example in context["expression_contract_examples"]
+    )
+    context["api_reference"] = "\n".join(_render_reference(context["sections"]))
+
+    template = (_TEMPLATES_DIR / "flow_definition_skill.md.j2").read_text(
+        encoding="utf-8"
+    )
+    rendered = re.sub(r"\n{3,}", "\n\n", _render_template(template, context))
     return rendered.strip() + "\n"
+
+
+def _render_template(template: str, context: dict[str, Any]) -> str:
+    """Fill the skill template.
+
+    The template uses three forms and nothing else: ``{{ name }}``, an inline
+    ``{% if name %}text{% endif %}``, and ``{% if name %}``, ``{% else %}`` and
+    ``{% endif %}`` each alone on a line. Any other tag, and any ``if``,
+    ``else`` or ``endif`` without its pair, raises ``ValueError``.
+    """
+    lines: list[str] = []
+    # One entry per open block: whether it is shown, and whether its else has passed.
+    blocks: list[tuple[bool, bool]] = []
+    for number, line in enumerate(template.splitlines(), 1):
+        tag = _BLOCK_TAG.fullmatch(line.strip())
+        if tag is None:
+            if _TAG_OPENER.search(_PLACEHOLDER.sub("", _INLINE_IF.sub(r"\2", line))):
+                raise ValueError(
+                    f"Flow skill template line {number} has an unsupported tag: "
+                    f"{line.strip()}"
+                )
+            if all(shown for shown, _ in blocks):
+                line = _INLINE_IF.sub(lambda m: m[2] if context[m[1]] else "", line)
+                lines.append(_PLACEHOLDER.sub(lambda m: context[m[1]], line))
+        elif name := tag["name"]:
+            blocks.append((bool(context[name]), False))
+        elif not blocks or (tag["end"] == "else" and blocks[-1][1]):
+            raise ValueError(
+                f"Flow skill template line {number} has {tag[0]} without an "
+                "{% if %} to pair with"
+            )
+        elif tag["end"] == "else":
+            blocks[-1] = (not blocks[-1][0], True)
+        else:
+            blocks.pop()
+    if blocks:
+        raise ValueError("Flow skill template has an {% if %} that is never closed")
+    return "\n".join(lines)
+
+
+def _render_reference(sections: list[dict[str, Any]]) -> list[str]:
+    lines: list[str] = []
+    for section in sections:
+        lines += ["", f"### {section['label']}"]
+        if section["kind"] != "union":
+            lines += _render_model(section["models"][0])
+            continue
+        lines += ["", "Discriminated union by `call`.", "", "Allowed shapes:"]
+        for model in section["models"]:
+            shape = model["discriminator"]
+            lines.append(f"- [`{shape['name']}: {shape['value']}`]({model['anchor']})")
+        for model in section["models"]:
+            lines += ["", f"### {model['label']}", *_render_model(model)]
+    return lines
+
+
+def _render_model(model: dict[str, Any]) -> list[str]:
+    lines: list[str] = []
+    if shape := model["discriminator"]:
+        lines += ["", "Shape:", f"- `{shape['name']}: {shape['value']}`"]
+    lines += ["", "Fields:", *map(_render_field, model["fields"])]
+    for inline_model in model["inline_models"]:
+        lines += ["", f"#### {inline_model['label']}", *_render_model(inline_model)]
+    return lines
+
+
+def _render_field(field: dict[str, Any]) -> str:
+    required = "required" if field["required"] else "optional"
+    line = f"- `{field['name']}` ({required}): {field['type']}"
+    if field["default"]:
+        line += f"; default {field['default']}"
+    if field["description"]:
+        line += f". {field['description']}"
+    if examples := field["examples"]:
+        plural = "s" if len(examples) > 1 else ""
+        line += f"{'' if field['description'] else '.'} Example{plural}: "
+        line += ", ".join(examples)
+    return line
 
 
 def template_context(

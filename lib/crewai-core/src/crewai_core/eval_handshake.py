@@ -97,7 +97,10 @@ def evaluation_trusts_amp(base_url: str | None) -> bool:
 
 
 def amp_origin(url: str | None) -> str | None:
-    parsed = urlparse(str(url or ""))
+    try:
+        parsed = urlparse(str(url or ""))
+    except ValueError:  # e.g. an unclosed "[" in the host
+        return None
     return (
         f"{parsed.scheme}://{parsed.netloc}".lower()
         if parsed.scheme and parsed.netloc

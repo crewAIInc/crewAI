@@ -24,6 +24,7 @@ Those calls move to the Responses API, and the model is remembered so its later
 calls go there directly.
 """
 
+import asyncio
 import gzip
 import json
 import logging
@@ -621,6 +622,66 @@ class TestToolsOnlyOnResponses:
 
         assert llm._call_completions(MESSAGES, tools=TOOLS) == "391"
         assert llm._effective_api() == "completions"
+
+
+class TestAskingForReasoning:
+    """GPT-6 Luna reasons with tools only when ``reasoning_effort`` is set."""
+
+    @staticmethod
+    def _serve(llm: OpenAICompletion, monkeypatch) -> tuple[list[dict], list[dict]]:
+        chat: list[dict] = []
+        responses: list[dict] = []
+        kind = "streaming_" if llm.stream else ""
+
+        def fake_chat(params, **kwargs):
+            chat.append(params)
+            return _accepts_tools_only_without_reasoning(params)
+
+        def fake_responses(params, **kwargs):
+            responses.append(params)
+            return "391"
+
+        async def fake_achat(params, **kwargs):
+            return fake_chat(params)
+
+        async def fake_aresponses(params, **kwargs):
+            return fake_responses(params)
+
+        monkeypatch.setattr(llm, f"_handle_{kind}completion", fake_chat)
+        monkeypatch.setattr(llm, f"_handle_{kind}responses", fake_responses)
+        monkeypatch.setattr(llm, f"_ahandle_{kind}completion", fake_achat)
+        monkeypatch.setattr(llm, f"_ahandle_{kind}responses", fake_aresponses)
+        return chat, responses
+
+    @pytest.mark.parametrize("run_async", [False, True])
+    @pytest.mark.parametrize("stream", [False, True])
+    def test_the_effort_is_kept(self, monkeypatch, stream, run_async):
+        llm = build("gpt-6-luna", reasoning_effort="high", stream=stream)
+        chat, responses = self._serve(llm, monkeypatch)
+
+        for _ in range(2):
+            if run_async:
+                answer = asyncio.run(llm.acall(MESSAGES, tools=TOOLS))
+            else:
+                answer = llm.call(MESSAGES, tools=TOOLS)
+            assert answer == "391"
+
+        assert len(chat) == 1, "the rejected call is paid once"
+        assert [p["reasoning"] for p in responses] == [{"effort": "high"}] * 2
+
+    @pytest.mark.parametrize("asked_first", [False, True])
+    def test_one_instance_asking_changes_no_other(self, monkeypatch, asked_first):
+        default = build("gpt-6-luna")
+        asked = build("gpt-6-luna", reasoning_effort="high")
+        chat, moved = self._serve(default, monkeypatch)
+        _, responses = self._serve(asked, monkeypatch)
+
+        for llm in (asked, default) if asked_first else (default, asked):
+            llm.call(MESSAGES, tools=TOOLS)
+
+        assert chat[-1]["reasoning_effort"] == "none"
+        assert moved == []
+        assert [p["reasoning"] for p in responses] == [{"effort": "high"}]
 
 
 class TestLearnedPerEndpoint:
