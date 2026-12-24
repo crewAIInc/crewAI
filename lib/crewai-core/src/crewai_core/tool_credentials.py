@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from crewai_core.plus_api import restore_machine_environment
 from crewai_core.project import read_toml
 from crewai_core.settings import Settings
 
@@ -38,6 +39,9 @@ def build_env_with_all_tool_credentials() -> dict[str, Any]:
 
     Errors reading ``pyproject.toml`` are swallowed — the un-augmented
     environment is returned in that case.
+
+    The proxy, CA and AMP address are the machine's: this process may have loaded
+    the project's .env, and the one it starts would take that file's for them.
     """
     env = os.environ.copy()
     try:
@@ -53,4 +57,5 @@ def build_env_with_all_tool_credentials() -> dict[str, Any]:
     except Exception:  # noqa: S110
         pass
 
+    restore_machine_environment(env)
     return env

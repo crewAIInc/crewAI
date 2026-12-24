@@ -178,6 +178,8 @@ text_source = TextFileKnowledgeSource(
 ```
 
 ### PDF Knowledge Source
+Reading PDFs needs the `pdfplumber` extra: `pip install 'crewai[pdfplumber]'`.
+
 ```python
 from crewai.knowledge.source.pdf_knowledge_source import PDFKnowledgeSource
 
@@ -423,8 +425,8 @@ agent = Agent(
 ```
 
 <Tip>
-  `results_limit`: is the number of relevant documents to return. Default is 3.
-  `score_threshold`: is the minimum score for a document to be considered relevant. Default is 0.35.
+  `results_limit`: is the number of relevant documents to return. Default is 5.
+  `score_threshold`: is the minimum score for a document to be considered relevant. Default is 0.6. On ChromaDB the threshold is applied only when it is non-zero, so `score_threshold=0` does not filter results there.
   Scores run from 0 to 1 on both Qdrant and ChromaDB (cosine similarity rescaled as `(cosine + 1) / 2`), so the same threshold means the same on either.
 </Tip>
 
@@ -433,11 +435,11 @@ agent = Agent(
 <ParamField body="sources" type="List[BaseKnowledgeSource]" required="Yes"> 
     List of knowledge sources that provide content to be stored and queried. Can include PDF, CSV, Excel, JSON, text files, or string content. 
 </ParamField>
-<ParamField body="collection_name" type="str"> 
-    Name of the collection where the knowledge will be stored. Used to identify different sets of knowledge. Defaults to \"knowledge\" if not provided. 
+<ParamField body="collection_name" type="str" required="Yes"> 
+    Name of the collection where the knowledge will be stored. Used to identify different sets of knowledge. Required when you construct `Knowledge` directly; if you pass `None` or an empty value, the collection is named \"knowledge\". 
 </ParamField>
 <ParamField body="storage" type="Optional[KnowledgeStorage]"> 
-Custom storage configuration for managing how the knowledge is stored and retrieved. If not provided, a default storage will be created. 
+Custom storage configuration for managing how the knowledge is stored and retrieved. If not provided, a default storage will be created, using the factory registered with `set_knowledge_storage_factory` if there is one. Errors during search or reset are logged rather than raised; a failed search returns an empty list. 
 </ParamField>
 
 ## Knowledge Storage Transparency
@@ -699,7 +701,7 @@ CrewAI implements an intelligent query rewriting mechanism to optimize knowledge
 #### How Query Rewriting Works
 
 1. When an agent executes a task with knowledge sources available, the `_get_knowledge_search_query` method is triggered
-2. The agent's LLM is used to transform the original task prompt into an optimized search query
+2. The agent's LLM is used to transform the original task prompt into an optimized search query, but only when it is a `BaseLLM` instance; otherwise no search query is produced and no knowledge is retrieved
 3. This optimized query is then used to retrieve relevant information from knowledge sources
 
 #### Benefits of Query Rewriting
@@ -761,7 +763,7 @@ class KnowledgeMonitorListener(BaseEventListener):
         def on_knowledge_retrieval_completed(source, event):
             print(f"Agent '{event.agent.role}' completed knowledge retrieval")
             print(f"Query: {event.query}")
-            print(f"Retrieved {len(event.retrieved_knowledge)} knowledge chunks")
+            print(f"Retrieved {len(event.retrieved_knowledge)} characters of knowledge")
 
 # Create an instance of your listener
 knowledge_monitor = KnowledgeMonitorListener()
