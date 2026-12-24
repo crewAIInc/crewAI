@@ -47,6 +47,7 @@ from crewai.state.event_record import EventRecord
 from crewai.state.provider.core import BaseProvider
 from crewai.state.provider.json_provider import JsonProvider
 from crewai.state.provider.sqlite_provider import SqliteProvider
+from crewai.utilities.saved_credentials import checkpoint_credentials
 
 
 logger = logging.getLogger(__name__)
@@ -292,11 +293,13 @@ class RuntimeState(RootModel):  # type: ignore[type-arg]
 
     @model_serializer(mode="plain")
     def _serialize(self) -> dict[str, Any]:
+        with checkpoint_credentials():
+            entities = [e.model_dump(mode="json") for e in self.root]
         return {
             "crewai_version": get_crewai_version(),
             "parent_id": self._parent_id,
             "branch": self._branch,
-            "entities": [e.model_dump(mode="json") for e in self.root],
+            "entities": entities,
             "event_record": self._event_record.model_dump(mode="json"),
         }
 

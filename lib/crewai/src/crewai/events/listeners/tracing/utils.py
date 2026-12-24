@@ -1,6 +1,7 @@
 from collections.abc import Callable
 import contextvars
 from contextvars import ContextVar, Token
+import dataclasses
 from datetime import datetime
 import getpass
 import hashlib
@@ -32,7 +33,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
 
-from crewai.utilities.saved_credentials import save_credentials
+from crewai.utilities.saved_credentials import hide_credentials
 from crewai.utilities.serialization import to_serializable
 
 
@@ -62,6 +63,7 @@ __all__ = [
     "tracing_asked_for",
     "truncate_messages",
     "update_user_data",
+    "without_credentials",
 ]
 
 
@@ -494,18 +496,50 @@ def safe_serialize_to_dict(obj: Any, exclude: set[str] | None = None) -> dict[st
         return {"serialization_error": str(e), "object_type": type(obj).__name__}
 
 
-def describe_without_credentials(obj: Any, exclude: Any = None) -> dict[str, Any]:
-    """Describe a crew, agent or task for a trace, hiding the credentials it holds."""
-    if not isinstance(obj, BaseModel):
-        return {}
-    try:
-        data = obj.model_dump(
-            mode="json", exclude=exclude, fallback=lambda value: type(value).__name__
-        )
-    except Exception as e:
-        # The message can quote a setting.
-        return {"serialization_error": type(e).__name__}
-    return cast(dict[str, Any], save_credentials(data))
+# What an event carries of its run: the objects whose settings can hold credentials.
+_RUN_OBJECTS = ("agent", "agent_info", "crew", "task")
+# What a run said and did, where a name such as "page_token" is no credential.
+_NOT_SETTINGS = frozenset(
+    {"agent_executor", "execution_logs", "output", "tools_handler", "tools_results"}
+)
+
+
+def _settings(value: Any, seen: set[int]) -> Any:
+    """Return the settings of a run's objects by name, each object once."""
+    if isinstance(value, str):
+        return value
+    if id(value) in seen:
+        return None
+    seen.add(id(value))
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [_settings(item, seen) for item in value]
+    if isinstance(value, BaseModel) or (
+        dataclasses.is_dataclass(value) and not isinstance(value, type)
+    ):
+        value = vars(value)
+    if not isinstance(value, dict):
+        return None
+    return {
+        str(name): _settings(item, seen)
+        for name, item in value.items()
+        if name not in _NOT_SETTINGS
+    }
+
+
+def without_credentials(data: dict[str, Any], event: Any) -> dict[str, Any]:
+    """Replace, in an event's trace data, the credentials of its agent, task or crew.
+
+    The data keeps its shape. An object too deep in it to be listed is there as its
+    ``repr``, so the credentials are read from the objects, not from the data.
+    """
+    held = [
+        value
+        for name in _RUN_OBJECTS
+        if (value := getattr(event, name, None)) is not None
+    ]
+    if not held:
+        return data
+    return cast(dict[str, Any], hide_credentials(data, _settings(held, set())))
 
 
 def truncate_messages(

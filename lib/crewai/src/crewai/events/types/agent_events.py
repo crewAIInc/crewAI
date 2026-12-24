@@ -5,12 +5,12 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Annotated, Any, Literal
 
-from pydantic import BeforeValidator, ConfigDict, model_validator
+from pydantic import ConfigDict, WrapSerializer, model_validator
 from typing_extensions import Self
 
 from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.events.base_events import BaseEvent
-from crewai.tools.base_tool import BaseTool
+from crewai.tools.base_tool import BaseTool, save_tool
 from crewai.tools.structured_tool import CrewStructuredTool
 from crewai.utilities.types import LLMMessage
 
@@ -67,19 +67,17 @@ class AgentExecutionErrorEvent(BaseEvent):
         return self
 
 
-def _without_tool_settings(info: Any) -> Any:
-    """Keep what a tool offers and leave out its settings, which can hold keys."""
-    if not isinstance(info, dict) or not info.get("tools"):
-        return info
+def _save_agent_info(info: dict[str, Any], handler: Any) -> Any:
     tools = [
-        tool.to_structured_tool() if isinstance(tool, BaseTool) else tool
-        for tool in info["tools"]
+        save_tool(tool) if isinstance(tool, BaseTool) else tool
+        for tool in info.get("tools") or []
     ]
-    return {**info, "tools": tools}
+    return handler({**info, "tools": tools} if tools else info)
 
 
-# Not a serializer: traces dump events with ``serialize_as_any``, which skips those.
-AgentInfo = Annotated[dict[str, Any], BeforeValidator(_without_tool_settings)]
+AgentInfo = Annotated[
+    dict[str, Any], WrapSerializer(_save_agent_info, when_used="json")
+]
 
 
 class LiteAgentExecutionStartedEvent(BaseEvent):

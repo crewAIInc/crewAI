@@ -2,29 +2,32 @@
 
 A checkpoint is a plain file, so a credential is saved as a reference to the
 environment variable that holds it, such as ``${env:EXA_API_KEY}``, and read
-from there again on restore. One that no variable holds is left out.
+from there again on restore. A checkpoint is read back to resume a run, so one that
+no variable holds stays in it. Anywhere else such a credential is left out.
 
-An edited checkpoint could name any variable and send it anywhere, so references
-are read only when ``CREWAI_DESERIALIZE_CALLBACKS`` says the file is trusted.
+Data that describes a run, such as a trace, keeps its shape:
+:func:`hide_credentials` replaces only the credentials in it.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 import os
 import re
 from typing import Any
-
-from crewai.types.callback import _trusted_deserialize
 
 
 _REFERENCE = re.compile(r"(?P<literal>\$)?\$\{env:(?P<name>\w*)\}")
 # How to get back what a restore could not.
 RESTORE_HINT = (
-    "Set it again, or keep it in an environment variable and, if you trust the "
-    "checkpoint, set CREWAI_DESERIALIZE_CALLBACKS=1 to read it from there"
+    "Set it again, or keep it in an environment variable, where a restore reads it"
 )
 # Names no variable: the credential was left out.
 _LEFT_OUT = "${env:}"
+# Where one was left out, but not text that only looked like it before it was saved.
+_LEFT_OUT_SAVED = re.compile(r"(?<!\$)\$\{env:\}")
 # How Pydantic writes a SecretStr.
 _MASKED = "**********"
 # A shorter value can equal an unrelated variable by chance, and is no key.
@@ -68,11 +71,43 @@ _PREFIX = re.compile(
 )
 
 
+# Whether a checkpoint is being written.
+_CHECKPOINT: ContextVar[bool] = ContextVar("_CHECKPOINT", default=False)
+
+
+@contextmanager
+def checkpoint_credentials() -> Iterator[None]:
+    """Save credentials as a checkpoint holds them, for as long as the block runs."""
+    token = _CHECKPOINT.set(True)
+    try:
+        yield
+    finally:
+        _CHECKPOINT.reset(token)
+
+
+def in_checkpoint() -> bool:
+    """Return whether a checkpoint is being written."""
+    return _CHECKPOINT.get()
+
+
+# The variables of one save_credentials call, which can look up hundreds of values.
+_VARIABLES: ContextVar[dict[str, str] | None] = ContextVar("_VARIABLES", default=None)
+
+
+def _variables() -> dict[str, str]:
+    """Return the name of the variable that holds each value, the first if several do."""
+    return {
+        held: name
+        for name, held in sorted(os.environ.items(), reverse=True)
+        if re.fullmatch(r"\w+", name)
+    }
+
+
 def _reference(value: str) -> str:
     if len(value) >= _MIN_LENGTH:
-        for name, held in sorted(os.environ.items()):
-            if held == value and re.fullmatch(r"\w+", name):
-                return f"${{env:{name}}}"
+        name = (_VARIABLES.get() or _variables()).get(value)
+        if name:
+            return f"${{env:{name}}}"
     return _LEFT_OUT
 
 
@@ -142,6 +177,23 @@ def _save_list(items: list[Any]) -> list[Any]:
     return saved
 
 
+def _kept(original: Any, saved: Any) -> Any:
+    """Return ``saved`` with each text a credential was left out of as it was."""
+    if isinstance(original, dict) and isinstance(saved, dict):
+        return {name: _kept(original.get(name), item) for name, item in saved.items()}
+    if isinstance(original, list) and isinstance(saved, list):
+        return [_kept(old, new) for old, new in zip(original, saved, strict=True)]
+    if (
+        isinstance(original, str)
+        and isinstance(saved, str)
+        and original != _MASKED
+        and _LEFT_OUT_SAVED.search(saved)
+    ):
+        # Text that already looks like a reference comes back as it was.
+        return _REFERENCE.sub(lambda match: "$" + match[0], original)
+    return saved
+
+
 def save_credentials(value: Any, *, credential: bool = False) -> Any:
     """Return JSON data with each credential in it replaced by a reference.
 
@@ -150,8 +202,16 @@ def save_credentials(value: Any, *, credential: bool = False) -> Any:
         credential: Whether every string in ``value`` is a credential.
 
     Returns:
-        The data to write to the checkpoint.
+        The data to write. In a checkpoint, a credential that no variable holds
+        is still in it. Anywhere else it is left out.
     """
+    if _VARIABLES.get() is None:
+        token = _VARIABLES.set(_variables())
+        try:
+            saved = save_credentials(value, credential=credential)
+        finally:
+            _VARIABLES.reset(token)
+        return _kept(value, saved) if _CHECKPOINT.get() else saved
     if isinstance(value, str):
         return _save_credential(value) if credential else _save_text(value)
     if isinstance(value, list):
@@ -185,7 +245,7 @@ def restore_credentials(value: Any, missing: list[str], name: str = "") -> Any:
     Args:
         value: Data written by :func:`save_credentials`.
         missing: Receives the name of each setting whose credential was left
-            out, whose variable is not set or may not be read.
+            out or whose variable is not set.
         name: The setting ``value`` belongs to.
 
     Returns:
@@ -213,7 +273,7 @@ def restore_credentials(value: Any, missing: list[str], name: str = "") -> Any:
         nonlocal unset
         if match["literal"]:
             return match[0][1:]
-        found = os.environ.get(match["name"]) if _trusted_deserialize() else None
+        found = os.environ.get(match["name"])
         unset = unset or found is None
         return found or ""
 
@@ -222,3 +282,79 @@ def restore_credentials(value: Any, missing: list[str], name: str = "") -> Any:
         return text
     missing.append(name)
     return None if _PREFIX.fullmatch(text) else text
+
+
+# A reference, but not text that only looked like one before it was saved.
+_SAVED_REFERENCE = re.compile(r"(?<!\$)\$\{env:\w*\}")
+
+
+def _replaced(original: str, saved: str) -> list[str]:
+    """Return the parts of ``original`` that ``saved`` holds as a reference."""
+    kept = [part.replace("$${env:", "${env:") for part in _SAVED_REFERENCE.split(saved)]
+    if len(kept) == 1:
+        return []
+    match = re.fullmatch("(.+?)".join(map(re.escape, kept)), original, re.DOTALL)
+    # Without a match the parts cannot be told apart, so all of it is one.
+    return list(match.groups()) if match else [original]
+
+
+def hide_credentials(data: Any, settings: Any) -> Any:
+    """Return ``data`` with the credentials of ``settings`` replaced, and nothing else.
+
+    ``data`` describes what has ``settings`` and can have any shape, as a trace has.
+    A credential is replaced under the name it has in ``settings``. One long enough
+    not to be part of another word is replaced wherever else it is written, such as
+    in the ``repr`` of a tool.
+
+    Args:
+        data: JSON data.
+        settings: JSON data, as for :func:`save_credentials`.
+
+    Returns:
+        A copy of ``data`` of the same shape.
+    """
+    named: dict[tuple[str | None, str], str] = {}
+    written: dict[str, str] = {}
+
+    def collect(original: Any, saved: Any, name: str | None = None) -> None:
+        if isinstance(original, dict) and isinstance(saved, dict):
+            for key, item in original.items():
+                collect(item, saved.get(key), key)
+        elif isinstance(original, list) and isinstance(saved, list):
+            for item, saved_item in zip(original, saved, strict=False):
+                collect(item, saved_item, name)
+        elif isinstance(original, str) and isinstance(saved, str) and original != saved:
+            named[name, original] = saved
+            references = _SAVED_REFERENCE.findall(saved)
+            for part, reference in zip(
+                _replaced(original, saved), references, strict=False
+            ):
+                prefix = _PREFIX.match(part)
+                for text in (part, part[len(prefix[0]) if prefix else 0 :]):
+                    if len(text) >= _MIN_LENGTH:
+                        written[text] = reference
+
+    collect(settings, save_credentials(settings))
+    if not named:
+        return data
+    # Longest first, so that a credential inside another does not split it.
+    anywhere = re.compile(
+        "|".join(re.escape(text) for text in sorted(written, key=len, reverse=True))
+    )
+
+    def hide(value: Any, name: str | None = None) -> Any:
+        if isinstance(value, str):
+            if (name, value) in named:
+                return named[name, value]
+            return (
+                anywhere.sub(lambda match: written[match[0]], value)
+                if written
+                else value
+            )
+        if isinstance(value, list):
+            return [hide(item, name) for item in value]
+        if isinstance(value, dict):
+            return {key: hide(item, key) for key, item in value.items()}
+        return value
+
+    return hide(data)

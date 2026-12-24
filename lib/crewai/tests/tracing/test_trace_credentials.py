@@ -1,4 +1,4 @@
-"""The keys of tools and MCP servers stay out of trace data."""
+"""Trace data keeps what it held in 1.15.54, with only the keys in it replaced."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from crewai.agent.planning_config import PlanningConfig
 from crewai.events.base_events import BaseEvent
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.listeners.tracing.trace_listener import TraceCollectionListener
-from crewai.events.listeners.tracing.utils import describe_without_credentials
 from crewai.events.types.agent_events import LiteAgentExecutionStartedEvent
 from crewai.events.types.tool_usage_events import (
     ToolExecutionErrorEvent,
@@ -22,7 +21,7 @@ from crewai.events.types.tool_usage_events import (
 from crewai.llms.base_llm import BaseLLM
 from crewai.mcp import MCPServerHTTP
 from crewai.tools import BaseTool
-from crewai.utilities.streaming import stream_frame_from_event
+from crewai.utilities.saved_credentials import hide_credentials
 import pytest
 
 
@@ -159,25 +158,14 @@ def test_a_listener_can_still_read_the_tools() -> None:
         agent_info={"role": "r", "tools": [tool]}, tools=None, messages="hi"
     )
     assert event.agent_info["tools"][0].name == "search"
-    assert "planted" not in json.dumps(event.model_dump(), default=str)
+    assert event.model_dump()["agent_info"]["tools"][0]["name"] == "search"
     assert "planted" not in event.model_dump_json()
 
 
 @pytest.mark.parametrize(
-    "export",
-    [
-        lambda event: event.model_dump(),
-        lambda event: event.to_json(),
-        lambda event: stream_frame_from_event(event).data,
-    ],
-    ids=["model_dump", "to_json", "stream"],
-)
-@pytest.mark.parametrize(
     "event_type", [ToolUsageStartedEvent, ToolExecutionErrorEvent]
 )
-def test_an_exported_tool_event_names_its_agent_without_carrying_it(
-    event_type: type[BaseEvent], export: Callable[[BaseEvent], dict[str, Any]]
-) -> None:
+def test_a_tool_event_carries_its_agent(event_type: type[BaseEvent]) -> None:
     agent = _agent(fails=False)
     details: dict[str, Any] = (
         {"agent_role": agent.role}
@@ -187,58 +175,56 @@ def test_an_exported_tool_event_names_its_agent_without_carrying_it(
     event = event_type(
         agent=agent, tool_name="search", tool_args={"query": "x"}, **details
     )
-    exported = export(event)
 
     assert event.agent is agent
-    assert "agent" not in exported
-    assert "planted" not in json.dumps(exported, default=str)
-    assert exported["tool_name"] == "search"
-    assert exported["agent_role"] == details.get("agent_role")
+    for exported in (event.model_dump(), event.to_json()):
+        assert exported["agent"]["role"] == "Researcher"
+        assert exported["tool_name"] == "search"
 
 
-@pytest.mark.parametrize(
-    ("run", "started"),
-    [
-        (_run_agent, "lite_agent_execution_started"),
-        (_run_crew, "agent_execution_started"),
-    ],
-)
-def test_a_trace_holds_how_the_agent_was_set_up(
-    run: Callable[[bool], None], started: str, traced: dict[str, list[dict[str, Any]]]
+def test_a_trace_of_a_tool_call_describes_its_agent_without_the_keys(
+    traced: dict[str, list[dict[str, Any]]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    run(False)
-    agent = traced[started][0]["agent"]
-    assert agent["max_iter"] == 25
-    assert agent["planning"] is False
-    assert agent["llm"]["model"] == "scripted"
-    assert agent["llm"]["provider"] == "openai"
+    monkeypatch.setenv("SEARCH_KEY", "planted-tool-key")
+    _run_crew(False)
+    started = traced["tool_usage_started"][0]
+    agent = started["agent"]
+    tool = agent["tools"][0]
+
+    assert (started["tool_name"], started["agent_role"]) == ("search", "Researcher")
+    assert (agent["role"], agent["goal"], agent["max_iter"]) == ("Researcher", "g", 25)
+    assert (tool["name"], tool["description"]) == ("search", "Search the web")
+    # The name of the variable that holds a key says which key it was.
+    assert tool["api_key"] == "${env:SEARCH_KEY}"
     assert agent["mcps"][0]["url"] == "https://mcp.invalid"
-    assert [tool["name"] for tool in agent["tools"]] == ["search"]
+    assert agent["llm"]["model"] == "scripted"
+    assert agent["crew"]["tasks"][0]["name"] == "find"
 
 
-@pytest.mark.parametrize("fails", [False, True])
-def test_a_trace_holds_how_the_crew_and_its_tasks_were_set_up(
-    fails: bool, traced: dict[str, list[dict[str, Any]]]
+def test_a_trace_of_a_failure_describes_its_agent_and_task_without_the_keys(
+    traced: dict[str, list[dict[str, Any]]],
 ) -> None:
-    if fails:
-        with pytest.raises(ValueError, match="model down"):
-            _run_crew(fails)
-    else:
-        _run_crew(fails)
+    with pytest.raises(ValueError, match="model down"):
+        _run_crew(True)
 
-    crew = traced["crew_kickoff_started"][0]["crew"]
-    assert crew["process"] == "sequential"
-    assert crew["memory"] is False
-    ended = traced["task_failed" if fails else "task_completed"][0]["task"]
-    for task in (crew["tasks"][0], ended):
-        assert task["name"] == "find"
-        assert task["human_input"] is False
-        assert task["async_execution"] is False
-    assert ended["start_time"]
-    assert ended["used_tools"] == (0 if fails else 1)
+    for failed in (traced["agent_execution_error"][0], traced["task_failed"][0]):
+        task = failed["task"]
+        assert (task["name"], task["description"]) == ("find", "d")
+        assert task["agent"]["role"] == "Researcher"
+        assert task["agent"]["tools"][0]["api_key"] == "${env:}"
 
 
-def test_only_the_keys_of_an_agent_are_hidden() -> None:
+def test_a_trace_of_an_agent_run_lists_its_tools_without_the_keys(
+    traced: dict[str, list[dict[str, Any]]],
+) -> None:
+    _run_agent(False)
+    for kind in ("lite_agent_execution_started", "lite_agent_execution_completed"):
+        tool = traced[kind][0]["agent_info"]["tools"][0]
+        assert (tool["name"], tool["api_key"]) == ("search", "${env:}")
+        assert {"description", "args_schema", "max_usage_count"} <= tool.keys()
+
+
+def test_only_the_keys_of_an_agent_are_replaced() -> None:
     def llm(model: str) -> LLM:
         return LLM(
             model=model,
@@ -263,9 +249,14 @@ def test_only_the_keys_of_an_agent_are_hidden() -> None:
         max_rpm=9,
         apps=["gmail"],
     )
-    described = describe_without_credentials(agent)
+    event = ToolUsageStartedEvent(
+        agent=agent, tool_name="search", tool_args={"query": "x"}
+    )
+    described = TraceCollectionListener()._build_event_data(event.type, event, None)[
+        "agent"
+    ]
 
-    assert "planted" not in json.dumps(described)
+    assert "planted" not in json.dumps(described, default=str)
     assert described["llm"]["base_url"] == "https://${env:}:${env:}@llm.invalid/v1"
     assert described["llm"]["additional_params"]["top_k"] == 7
     assert described["router_llm"]["model"] == "gpt-4.1-mini"
@@ -273,25 +264,46 @@ def test_only_the_keys_of_an_agent_are_hidden() -> None:
     assert described["system_template"] == "Be brief. {{ .System }}"
     assert described["planning_config"]["reasoning_effort"] == "high"
     assert described["planning_config"]["llm"]["model"] == "o3-mini"
+    assert described["embedder"]["provider"] == "openai"
     assert described["max_rpm"] == 9
     assert described["apps"] == ["gmail"]
-    assert [
-        (choice["llm"]["model"], choice["use_when"])
-        for choice in described["llm_choices"]
-    ] == [("gpt-4o", "hard questions"), ("gpt-4o-mini", "the rest")]
+    # A model this deep is there as text, where its key is replaced too.
+    first, second = described["llm_choices"]
+    assert first["use_when"] == "hard questions" and "'gpt-4o'" in first["llm"]
+    assert second["use_when"] == "the rest" and "'gpt-4o-mini'" in second["llm"]
 
 
-def test_a_setting_that_is_not_json_does_not_cost_the_others() -> None:
-    class Limit:
-        api_key = "planted"
+def test_a_key_is_replaced_under_its_name_and_wherever_else_it_is_written() -> None:
+    settings = {
+        "tools": [{"name": "search", "api_key": "planted-tool-key"}],
+        "llm": {"provider": "ollama", "api_key": "ollama"},
+    }
+    data = {
+        "agent": {
+            "tools": "[SearchTool(name='search', api_key='planted-tool-key')]",
+            "llm": {"provider": "ollama", "api_key": "ollama"},
+        },
+        "tool_args": {"query": "is planted-tool-key valid?", "page_token": "page-0002"},
+    }
 
-    class CustomAgent(Agent):
-        max_iter: Any = 25
+    assert hide_credentials(data, settings) == {
+        "agent": {
+            "tools": "[SearchTool(name='search', api_key='${env:}')]",
+            # A short key is also an ordinary word, so only its own setting hides it.
+            "llm": {"provider": "ollama", "api_key": "${env:}"},
+        },
+        "tool_args": {"query": "is ${env:} valid?", "page_token": "page-0002"},
+    }
+    assert hide_credentials(data, {"llm": {"provider": "ollama"}}) is data
 
-    agent = CustomAgent(
-        role="r", goal="g", backstory="b", llm="gpt-4o-mini", max_iter=Limit(), max_rpm=9
+
+def test_what_a_run_said_is_not_read_as_a_key() -> None:
+    agent = _agent(fails=False)
+    agent.tools_results = [{"result": "r", "next_page_token": "page-0002-of-0009"}]
+    event = ToolUsageStartedEvent(
+        agent=agent, tool_name="search", tool_args={"page_token": "page-0002-of-0009"}
     )
-    described = describe_without_credentials(agent)
+    data = TraceCollectionListener()._build_event_data(event.type, event, None)
 
-    assert described["max_iter"] == "Limit"
-    assert described["max_rpm"] == 9
+    assert data["tool_args"] == {"page_token": "page-0002-of-0009"}
+    assert "planted" not in json.dumps(data, default=str)

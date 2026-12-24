@@ -2,9 +2,12 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, BeforeValidator, Field
+from pydantic import BaseModel, BeforeValidator, Field, WrapSerializer
 
-from crewai.agents.agent_builder.base_agent import _validate_llm_ref
+from crewai.agents.agent_builder.base_agent import (
+    _llm_for_checkpoint,
+    _validate_llm_ref,
+)
 from crewai.llms.base_llm import BaseLLM
 
 
@@ -143,6 +146,10 @@ class PlanningConfig(BaseModel):
     llm: Annotated[
         str | BaseLLM | None,
         BeforeValidator(_validate_llm_ref),
+        WrapSerializer(
+            lambda value, handler: _llm_for_checkpoint(value, handler(value)),
+            when_used="json",
+        ),
     ] = Field(
         default=None,
         description="LLM to use for planning. Uses agent's LLM if None.",

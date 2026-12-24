@@ -19,12 +19,12 @@ from crewai.events.listeners.tracing.first_time_trace_handler import (
 from crewai.events.listeners.tracing.trace_batch_manager import TraceBatchManager
 from crewai.events.listeners.tracing.types import TraceEvent
 from crewai.events.listeners.tracing.utils import (
-    describe_without_credentials,
     is_tracing_enabled_in_context,
     is_tui_mode,
     safe_serialize_to_dict,
     should_auto_collect_first_time_traces,
     should_enable_tracing,
+    without_credentials,
 )
 from crewai.events.types.a2a_events import (
     A2AAgentCardFetchedEvent,
@@ -1019,19 +1019,7 @@ class TraceCollectionListener(BaseEventListener):
     ) -> dict[str, Any]:
         """Build event data"""
         if event_type not in self.complex_events:
-            data = safe_serialize_to_dict(event, exclude={"agent", "crew", "task"})
-            if event_type == "crew_kickoff_started":
-                data["crew"] = describe_without_credentials(
-                    source, {"agents": True, "tasks": {"__all__": {"agent"}}}
-                )
-            elif event_type == "lite_agent_execution_started":
-                data["agent"] = describe_without_credentials(source)
-            elif event_type == "agent_execution_error":
-                data["agent"] = describe_without_credentials(event.agent)
-                data["task"] = describe_without_credentials(event.task, {"agent"})
-            elif event_type == "task_failed":
-                data["task"] = describe_without_credentials(event.task, {"agent"})
-            return data
+            return without_credentials(safe_serialize_to_dict(event), event)
         if event_type == "task_started":
             task_name = event.task.name or event.task.description
             task_display_name = (
@@ -1058,7 +1046,6 @@ class TraceCollectionListener(BaseEventListener):
                 if event.output
                 else None,
                 "agent_role": event.output.agent if event.output else None,
-                "task": describe_without_credentials(event.task, {"agent"}),
             }
         if event_type == "agent_execution_started":
             return {
@@ -1066,7 +1053,6 @@ class TraceCollectionListener(BaseEventListener):
                 "agent_goal": event.agent.goal,
                 "agent_backstory": event.agent.backstory,
                 "task_prompt": event.task_prompt,
-                "agent": describe_without_credentials(event.agent),
             }
         if event_type == "agent_execution_completed":
             return {

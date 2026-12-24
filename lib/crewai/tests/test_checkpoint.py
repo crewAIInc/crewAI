@@ -1006,7 +1006,7 @@ class TestCustomLLMCheckpointRestore:
 
 
 class TestCheckpointsHoldNoCredentials:
-    """A checkpoint is a plain file, so an LLM comes back with the environment's key."""
+    """An LLM comes back with its key: read from the environment again if it is there."""
 
     @pytest.fixture(autouse=True)
     def credentials(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1055,6 +1055,9 @@ class TestCheckpointsHoldNoCredentials:
         light, heavy = (choice.llm for choice in restored.llm_choices)
         assert light._get_sync_client().api_key == "secret-OPENAI_API_KEY"
         assert heavy._get_sync_client().api_key == "rotated"
+        assert restored.router_llm._get_sync_client().api_key == "secret-in-code"
+        planner = restored.planning_config.llm
+        assert planner._get_sync_client().api_key == "secret-OPENAI_API_KEY"
 
     def test_a_restored_crew_reads_its_keys_again(self, tmp_path: Path) -> None:
         agent = Agent(role="r", goal="g", backstory="b", llm="openai/gpt-6-luna")
@@ -1065,18 +1068,43 @@ class TestCheckpointsHoldNoCredentials:
             manager_llm=LLM(model="openai/gpt-6-luna", api_key="secret-in-code"),
         )
         location = self._save(crew, tmp_path)
+        assert "${env:OPENAI_API_KEY}" in Path(location).read_text()
 
         restored = Crew.from_checkpoint(CheckpointConfig(restore_from=location))
 
-        for llm in (restored.agents[0].llm, restored.manager_llm):
-            assert llm._get_sync_client().api_key == "secret-OPENAI_API_KEY"
+        own, manager = restored.agents[0].llm, restored.manager_llm
+        assert own._get_sync_client().api_key == "secret-OPENAI_API_KEY"
+        # One that no variable holds comes back as it was saved, as in 1.15.54.
+        assert manager._get_sync_client().api_key == "secret-in-code"
+
+    def test_aws_credentials_come_back(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        model = "bedrock/anthropic.claude-3-haiku-20240307-v1:0"
+        agent = Agent(
+            role="r",
+            goal="g",
+            backstory="b",
+            llm=LLM(model=model, aws_secret_access_key="secret-in-code"),
+        )
+        location = self._save(agent, tmp_path)
+        monkeypatch.setenv("AWS_ACCESS_KEY_ID", "rotated")
+
+        llm = Agent.from_checkpoint(CheckpointConfig(restore_from=location)).llm
+
+        assert (llm.aws_access_key_id, llm.aws_secret_access_key) == (
+            "rotated",
+            "secret-in-code",
+        )
+        assert llm.aws_session_token == "secret-AWS_SESSION_TOKEN"
 
     @staticmethod
     def _save(entity: Agent | Crew, directory: Path) -> str:
         state = RuntimeState(root=[entity])
         state._provider = JsonProvider()
         location = state.checkpoint(str(directory))
-        assert "secret-" not in Path(location).read_text()
+        # A key that a variable holds is saved as the name of the variable.
+        assert "secret-" not in Path(location).read_text().replace("secret-in-code", "")
         return location
 
 
@@ -1283,7 +1311,7 @@ class TestCrewCheckpointKeepsAgentSettings:
         assert "secret" not in str(saved)
         assert saved["config"]["model_name"] == "m"
 
-    def test_no_embedder_key_is_saved(self, tmp_path: Path) -> None:
+    def test_an_embedder_comes_back_with_its_key(self, tmp_path: Path) -> None:
         from crewai.knowledge.knowledge import Knowledge
         from crewai.memory.unified_memory import Memory
 
@@ -1297,12 +1325,14 @@ class TestCrewCheckpointKeepsAgentSettings:
         )
         crew = self._crew(agent, embedder=embedder, memory=Memory(embedder=embedder))
 
-        restored, saved = self._save_and_restore(crew, tmp_path)
+        restored, _ = self._save_and_restore(crew, tmp_path)
 
-        assert "secret-key" not in saved
+        # A checkpoint is read back, so the embedder is as it was saved in 1.15.54.
         for back in (restored, restored.agents[0], restored.memory):
-            assert back.embedder == kept
-        assert agent.embedder == embedder
+            assert back.embedder == embedder
+        # No other dump holds the key.
+        for dumped in (crew, agent, crew.memory):
+            assert dumped.model_dump(mode="json")["embedder"] == kept
 
         knowledge = Knowledge(collection_name="c", sources=[], storage=MagicMock())
         knowledge.embedder = embedder

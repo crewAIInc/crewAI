@@ -1,4 +1,4 @@
-"""Credentials of tools and MCP servers stay out of checkpoint files."""
+"""How a checkpoint saves the credentials of tools and MCP servers, and reads them back."""
 
 from __future__ import annotations
 
@@ -58,10 +58,21 @@ def _fresh_runtime_state() -> None:
 
 
 @pytest.fixture(autouse=True)
-def _trusted_without_keys(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("CREWAI_DESERIALIZE_CALLBACKS", "1")
-    for name in ("SEARCH_API_KEY", "STRICT_KEY", "MCP_TOKEN"):
+def _no_setting_and_no_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in (
+        "CREWAI_DESERIALIZE_CALLBACKS",
+        "SEARCH_API_KEY",
+        "STRICT_KEY",
+        "MCP_TOKEN",
+    ):
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture
+def lost_key(monkeypatch: pytest.MonkeyPatch) -> str:
+    """A key that ``LOST_KEY`` holds, until a test removes the variable."""
+    monkeypatch.setenv("LOST_KEY", "planted-lost-key")
+    return "planted-lost-key"
 
 
 def _agent(**settings: Any) -> Agent:
@@ -131,12 +142,43 @@ def test_key_written_in_code_is_left_out_and(
     assert "token" in data["args_schema"]["properties"]
 
 
-def test_optional_key_restores_unset_with_a_warning(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_key_that_no_variable_holds_is_restored_as_it_was(tmp_path: Path) -> None:
+    agent = _agent(
+        tools=[
+            SearchTool(api_key="planted-key", login=Login(password="planted-word")),
+            StrictTool(api_key="planted-strict"),
+        ],
+        mcps=[
+            "https://a.test/mcp?api_key=planted-1&profile=x",
+            MCPServerHTTP(
+                url="https://b.test/mcp", headers={"Authorization": "Bearer planted-2"}
+            ),
+            MCPServerStdio(
+                command="run",
+                args=["--token", "planted-3", "-e", "API_KEY=planted-4", "--fast"],
+                env={"ANY": "planted-5"},
+            ),
+        ],
+    )
+    _, config = _save(_crew(agent), tmp_path)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        restored = Crew.from_checkpoint(config).agents[0]
+    assert not [w for w in caught if "restored without" in str(w.message)]
+    search, strict = restored.tools
+    assert (search.api_key, search.login) == ("planted-key", agent.tools[0].login)
+    assert strict.run(query="q") == "planted-strict:q"
+    assert restored.mcps == agent.mcps
+
+
+def test_optional_key_whose_variable_is_gone_restores_unset_with_a_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lost_key: str
 ) -> None:
-    crew = _crew(_agent(tools=[SearchTool(api_key="planted-key")]))
+    crew = _crew(_agent(tools=[SearchTool(api_key=lost_key)]))
     text, config = _save(crew, tmp_path)
     assert "planted" not in text
+    monkeypatch.delenv("LOST_KEY")
 
     with pytest.warns(UserWarning, match="restored without api_key"):
         restored = Crew.from_checkpoint(config)
@@ -176,7 +218,7 @@ def test_tool_that_needs_a_missing_key_does_not_block_the_restore(
     assert again.run(query="q") == "strict-key-again:q"
 
 
-def test_an_untrusted_checkpoint_reads_no_variable(
+def test_a_variable_is_read_back_without_any_setting(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("STRICT_KEY", "planted-strict-key")
@@ -185,28 +227,24 @@ def test_an_untrusted_checkpoint_reads_no_variable(
         url=f"https://a.test?api_key={key}", headers={"Authorization": f"Bearer {key}"}
     )
     agent = _agent(tools=[StrictTool(api_key=key)], mcps=[server])
-    _, config = _save(_crew(agent), tmp_path)
+    text, config = _save(_crew(agent), tmp_path)
 
-    monkeypatch.delenv("CREWAI_DESERIALIZE_CALLBACKS")
-    with pytest.warns(UserWarning, match="CREWAI_DESERIALIZE_CALLBACKS=1"):
+    assert "planted" not in text
+    assert "CREWAI_DESERIALIZE_CALLBACKS" not in os.environ
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
         restored = Crew.from_checkpoint(config).agents[0]
-    assert restored.mcps == [MCPServerHTTP(url="https://a.test?api_key=", headers={})]
-    with pytest.raises(RuntimeError, match="CREWAI_DESERIALIZE_CALLBACKS=1"):
-        restored.tools[0].run(query="q")
-
-    monkeypatch.setenv("CREWAI_DESERIALIZE_CALLBACKS", "1")
-    restored = Crew.from_checkpoint(config).agents[0]
+    assert not [w for w in caught if "restored without" in str(w.message)]
     assert restored.mcps == [server]
     assert restored.tools[0].run(query="q") == f"{key}:q"
 
 
-def test_a_tool_that_reads_its_own_variable_needs_no_trust(
+def test_a_tool_that_reads_its_own_variable_reads_it_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("SEARCH_API_KEY", "planted-search-key")
     text, config = _save(_crew(_agent(tools=[SearchTool()])), tmp_path)
     assert "planted" not in text
-    monkeypatch.delenv("CREWAI_DESERIALIZE_CALLBACKS")
     tool = Crew.from_checkpoint(config).agents[0].tools[0]
     assert tool.api_key == "planted-search-key"
 
@@ -219,8 +257,11 @@ def test_invalid_tool_data_without_a_missing_key_still_raises(tmp_path: Path) ->
         Crew.from_checkpoint(config)
 
 
-def test_invalid_setting_is_reported_even_when_a_key_is_missing(tmp_path: Path) -> None:
-    text, config = _save(_crew(_agent(tools=[StrictTool(api_key="planted")])), tmp_path)
+def test_invalid_setting_is_reported_even_when_a_key_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lost_key: str
+) -> None:
+    text, config = _save(_crew(_agent(tools=[StrictTool(api_key=lost_key)])), tmp_path)
+    monkeypatch.delenv("LOST_KEY")
     path = Path(str(config.restore_from))
     assert '"limit":10' in text
     path.write_text(text.replace('"limit":10', '"limit":"many"'))
@@ -259,9 +300,15 @@ class ConnectingTool(StrictTool):
     ],
 )
 def test_the_error_of_a_tool_without_its_key_is_shown(
-    tool_class: type[StrictTool], limit: int, shown: str, tmp_path: Path
+    tool_class: type[StrictTool],
+    limit: int,
+    shown: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    lost_key: str,
 ) -> None:
-    text, config = _save(_crew(_agent(tools=[tool_class(api_key="planted")])), tmp_path)
+    text, config = _save(_crew(_agent(tools=[tool_class(api_key=lost_key)])), tmp_path)
+    monkeypatch.delenv("LOST_KEY")
     Path(str(config.restore_from)).write_text(
         text.replace('"limit":10', f'"limit":{limit}')
     )
@@ -276,15 +323,19 @@ def test_the_error_of_a_tool_without_its_key_is_shown(
 def test_a_model_error_without_a_missing_key_still_raises(tmp_path: Path) -> None:
     crew = _crew(_agent(tools=[SearchTool(), PickyTool(api_key="planted")]))
     text, config = _save(crew, tmp_path)
-    text = text.replace('"limit":10', '"limit":13').replace('"${env:}"', '"a-key"')
-    Path(str(config.restore_from)).write_text(text)
+    Path(str(config.restore_from)).write_text(
+        text.replace('"limit":10', '"limit":13')
+    )
     with pytest.raises(ValueError, match="13 is not a limit"):
         Crew.from_checkpoint(config)
 
 
-def test_missing_password_inside_a_group(tmp_path: Path) -> None:
-    tool = SearchTool(login=Login(password="planted"))
+def test_missing_password_inside_a_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lost_key: str
+) -> None:
+    tool = SearchTool(login=Login(password=lost_key))
     text, config = _save(_crew(_agent(tools=[tool])), tmp_path)
+    monkeypatch.delenv("LOST_KEY")
     with pytest.warns(UserWarning, match="login.password"):
         restored = Crew.from_checkpoint(config)
     assert restored.agents[0].tools[0].name == "search"
@@ -300,10 +351,13 @@ def test_text_that_looks_like_a_reference_is_kept(
 ) -> None:
     monkeypatch.setenv("STRICT_KEY", "planted-strict-key")
     url = "https://a.test/${env:STRICT_KEY}/$${env:STRICT_KEY}"
-    agent = _agent(tools=[SearchTool(base_url=url)], mcps=[url, MCPServerHTTP(url=url)])
+    agent = _agent(
+        tools=[SearchTool(base_url=url, api_key=url)],
+        mcps=[url, MCPServerHTTP(url=url)],
+    )
     _, config = _save(_crew(agent), tmp_path)
     restored = Crew.from_checkpoint(config).agents[0]
-    assert restored.tools[0].base_url == url
+    assert (restored.tools[0].base_url, restored.tools[0].api_key) == (url, url)
     assert restored.mcps == [url, MCPServerHTTP(url=url)]
 
 
@@ -350,24 +404,26 @@ def test_mcp_credentials_from_the_environment_are_read_back(
     ]
 
 
-def test_mcp_credentials_written_in_code_are_left_out(
-    tmp_path: Path
+def test_mcp_credentials_whose_variable_is_gone_are_left_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lost_key: str
 ) -> None:
     agent = _agent(
         mcps=[
-            "https://a.test/mcp?api_key=planted-1&profile=x",
+            f"https://a.test/mcp?api_key={lost_key}&profile=x",
             MCPServerHTTP(
-                url="https://b.test/mcp", headers={"Authorization": "Bearer planted-2"}
+                url="https://b.test/mcp",
+                headers={"Authorization": f"Bearer {lost_key}"},
             ),
             MCPServerStdio(
                 command="run",
-                args=["--token", "planted-3", "-e", "API_KEY=planted-4", "--fast"],
-                env={"ANY": "planted-5"},
+                args=["--token", lost_key, "-e", f"API_KEY={lost_key}", "--fast"],
+                env={"ANY": lost_key},
             ),
         ]
     )
     text, config = _save(_crew(agent), tmp_path)
     assert "planted" not in text
+    monkeypatch.delenv("LOST_KEY")
 
     with pytest.warns(UserWarning, match="headers.Authorization") as caught:
         restored = Crew.from_checkpoint(config).agents[0].mcps
@@ -408,19 +464,29 @@ def test_a_run_saves_no_credentials_in_its_events(run: str, tmp_path: Path) -> N
         crew.checkpoint = config
         crew.kickoff()
 
-    files = [path.read_text() for path in tmp_path.rglob("*.json")]
-    assert any("search" in text for text in files)
-    assert not any("planted" in text for text in files)
+    events = [
+        json.dumps(json.loads(path.read_text())["event_record"])
+        for path in tmp_path.rglob("*.json")
+    ]
+    assert any("search" in text for text in events)
+    assert not any("planted" in text for text in events)
 
 
-def test_standalone_agent_and_direct_dumps(tmp_path: Path) -> None:
-    server = MCPServerHTTP(url="https://b.test", headers={"X-Key": "planted-1"})
-    agent = _agent(tools=[SearchTool(api_key="planted-2")], mcps=[server])
+def test_standalone_agent_and_direct_dumps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = "planted-mcp-token"
+    monkeypatch.setenv("MCP_TOKEN", key)
+    server = MCPServerHTTP(url="https://b.test", headers={"X-Key": key})
+    agent = _agent(tools=[SearchTool(api_key=key)], mcps=[server])
     path = RuntimeState(root=[agent]).checkpoint(str(tmp_path))
     assert "planted" not in Path(path.split("#")[0]).read_text()
     # The live objects keep working, and only a saved agent hides its keys.
-    assert agent.tools[0].api_key == "planted-2"
-    assert server.model_dump(mode="json")["headers"] == {"X-Key": "planted-1"}
+    assert agent.tools[0].api_key == key
+    assert server.model_dump(mode="json")["headers"] == {"X-Key": key}
+    # Outside a checkpoint nothing reads a dump back, so it holds no key at all.
+    dumped = _agent(tools=[SearchTool(api_key="planted-in-code")]).model_dump_json()
+    assert "planted" not in dumped
 
 
 @pytest.mark.parametrize(
@@ -476,11 +542,12 @@ def test_login_of_a_web_url(
     assert data["mcps"][0] == expected
     assert data["mcps"][1]["url"] == expected
 
+    # A checkpoint is read back, so it keeps a login that no variable holds.
     text, config = _save(_crew(agent), tmp_path)
-    assert "planted" not in text
+    assert ("planted" in text) == ("${env:}" in saved)
     restored = Crew.from_checkpoint(config).agents[0]
-    if "${env:}" not in saved:
-        assert restored.mcps == [url, MCPServerHTTP(url=url)]
+    assert restored.tools[0].base_url == url
+    assert restored.mcps == [url, MCPServerHTTP(url=url)]
 
 
 def test_login_of_other_urls() -> None:

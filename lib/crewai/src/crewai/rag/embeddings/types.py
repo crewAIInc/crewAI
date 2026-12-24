@@ -1,5 +1,6 @@
 """Type definitions for the embeddings module."""
 
+import json
 import logging
 from typing import Annotated, Any, Final, Literal, TypeAlias
 
@@ -32,6 +33,7 @@ from crewai.rag.embeddings.providers.sentence_transformer.types import (
 )
 from crewai.rag.embeddings.providers.text2vec.types import Text2VecProviderSpec
 from crewai.rag.embeddings.providers.voyageai.types import VoyageAIProviderSpec
+from crewai.utilities.saved_credentials import in_checkpoint
 
 
 logger = logging.getLogger(__name__)
@@ -86,8 +88,7 @@ EmbedderConfig: TypeAlias = (
     ProviderSpec | BaseEmbeddingsProvider[Any] | type[BaseEmbeddingsProvider[Any]]
 )
 
-# Settings that hold a credential, in any provider's config. A checkpoint is a plain
-# file, so they are left out of it and read from the environment again on restore.
+# Settings that hold a credential, in any provider's config.
 _CREDENTIALS: Final = frozenset(
     {
         "api_key",
@@ -102,13 +103,31 @@ _CREDENTIALS: Final = frozenset(
 )
 
 
+def _is_data(value: Any) -> bool:
+    try:
+        json.dumps(value)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
 def without_credentials(spec: dict[str, Any]) -> dict[str, Any]:
-    """An embedder's settings as they are saved, without credentials at any depth."""
-    return {
-        key: without_credentials(value) if isinstance(value, dict) else value
-        for key, value in spec.items()
-        if key not in _CREDENTIALS
-    }
+    """An embedder's settings as they are saved.
+
+    A checkpoint is read back to resume a run, so it keeps the credentials that are
+    data, as in 1.15.54. Any other dump is without credentials at any depth.
+    """
+    kept = in_checkpoint()
+    saved: dict[str, Any] = {}
+    for key, value in spec.items():
+        if key in _CREDENTIALS:
+            if kept and _is_data(value):
+                saved[key] = value
+        else:
+            saved[key] = (
+                without_credentials(value) if isinstance(value, dict) else value
+            )
+    return saved
 
 
 def _serialize_embedder(value: Any) -> dict[str, Any] | None:
