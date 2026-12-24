@@ -5,13 +5,11 @@ from __future__ import annotations
 import os
 from typing import Any
 
-import numpy as np
-
+from crewai.rag.core import types as rag_types
 from crewai.rag.core.base_embeddings_callable import EmbeddingFunction
-from crewai.rag.core.types import Documents, Embeddings
 
 
-class OpenAIEmbeddingFunction(EmbeddingFunction[Documents]):
+class OpenAIEmbeddingFunction(EmbeddingFunction[rag_types.Documents]):
     """Embedding function backed by the OpenAI SDK.
 
     Also serves Azure OpenAI (``api_type="azure"``) and OpenAI-compatible
@@ -95,7 +93,7 @@ class OpenAIEmbeddingFunction(EmbeddingFunction[Documents]):
         """Return the name of the embedding function for ChromaDB compatibility."""
         return "openai"
 
-    def __call__(self, input: Documents) -> Embeddings:
+    def __call__(self, input: rag_types.Documents) -> rag_types.Embeddings:
         """Embed documents with a single embeddings request.
 
         Args:
@@ -107,6 +105,8 @@ class OpenAIEmbeddingFunction(EmbeddingFunction[Documents]):
         Raises:
             ValueError: If no documents are given.
         """
+        import numpy as np
+
         if not input:
             raise ValueError("OpenAI embeddings input cannot be empty.")
 

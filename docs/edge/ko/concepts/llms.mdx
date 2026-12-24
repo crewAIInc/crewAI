@@ -169,6 +169,8 @@ CrewAI는 고유한 기능, 인증 방법, 모델 역량을 제공하는 다양�
     - `auto_chain`: 멀티턴 대화를 위한 응답 ID 자동 추적 및 사용
     - `auto_chain_reasoning`: ZDR(제로 데이터 보존) 준수를 위한 암호화된 추론 항목 추적
 
+    **도구와 함께 추론하기:** GPT-6 Luna는 요청하지 않으면 함수 도구를 사용하는 동안 추론하지 않습니다. `LLM(model="gpt-6-luna", reasoning_effort="medium")`처럼 `reasoning_effort`를 설정하면 CrewAI가 해당 호출을 둘 다 지원하는 Responses API로 보냅니다. 응답 시간과 비용은 늘어납니다.
+
     <Tip>
       새 프로젝트, 특히 추론 모델(o1, o3, o4)을 사용하거나 [파일](/ko/concepts/files)에 대한 네이티브 멀티모달 지원이 필요한 경우 Responses API를 사용하세요.
     </Tip>

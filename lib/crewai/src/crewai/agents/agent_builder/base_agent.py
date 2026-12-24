@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Annotated, Any, Final, Literal
 import uuid
+import warnings
 
 from crewai_core.platform_apps import PlatformApp
 from pydantic import (
@@ -17,6 +18,11 @@ from pydantic import (
     Field,
     PrivateAttr,
     SerializeAsAny,
+    SerializerFunctionWrapHandler,
+    TypeAdapter,
+    ValidationInfo,
+    WrapSerializer,
+    field_serializer,
     field_validator,
     model_validator,
 )
@@ -55,6 +61,11 @@ from crewai.utilities.config import process_config
 from crewai.utilities.i18n import I18N, get_i18n
 from crewai.utilities.logger import Logger
 from crewai.utilities.rpm_controller import RPMController
+from crewai.utilities.saved_credentials import (
+    RESTORE_HINT,
+    restore_credentials,
+    save_credentials,
+)
 from crewai.utilities.string_utils import interpolate_only
 
 
@@ -134,6 +145,20 @@ def _resolve_agent(value: Any, info: Any) -> Any:
     from crewai.agent.core import Agent
 
     return Agent.model_validate(value, context=getattr(info, "context", None))
+
+
+def _serialize_agent_ref(value: Any, handler: SerializerFunctionWrapHandler) -> Any:
+    """An agent with every ``Agent`` setting, not only those ``BaseAgent`` declares.
+
+    A restore always builds an ``Agent``, so another kind of agent keeps the base
+    fields and what a subclass adds is left out. So is ``a2a``: its logins, tokens
+    and signing keys do not belong in a plain file, and it cannot be rebuilt without.
+    """
+    from crewai.agent.core import Agent
+
+    if not isinstance(value, Agent):
+        return handler(value)
+    return TypeAdapter(Agent).dump_python(value, mode="json", exclude={"a2a"})
 
 
 _EXECUTOR_TYPE_REGISTRY: dict[str, str] = {
@@ -571,6 +596,39 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
 
         return list(set(validated_apps))
 
+    @field_serializer("mcps", when_used="json")
+    def _serialize_mcps(
+        self, mcps: list[str | MCPServerConfig] | None
+    ) -> list[str | dict[str, Any]] | None:
+        if mcps is None:
+            return None
+        return [
+            save_credentials(
+                mcp if isinstance(mcp, str) else mcp.model_dump(mode="json")
+            )
+            for mcp in mcps
+        ]
+
+    @field_validator("mcps", mode="before")
+    @classmethod
+    def _restore_mcp_credentials(cls, mcps: Any, info: ValidationInfo) -> Any:
+        if not (info.context or {}).get("from_checkpoint") or not isinstance(
+            mcps, list
+        ):
+            return mcps
+        missing: list[str] = []
+        restored = [
+            restore_credentials(mcp, missing, "" if isinstance(mcp, dict) else "url")
+            for mcp in mcps
+        ]
+        if missing:
+            warnings.warn(
+                f"MCP servers were restored without {', '.join(missing)}, which a "
+                f"checkpoint does not hold. {RESTORE_HINT}.",
+                stacklevel=2,
+            )
+        return restored
+
     @field_validator("mcps")
     @classmethod
     def validate_mcps(
@@ -734,6 +792,8 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
             "tools_handler",
             "cache_handler",
             "llm",
+            "llm_choices",
+            "router_llm",
             "knowledge_sources",
             "knowledge_storage",
             "knowledge",
@@ -776,6 +836,8 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
             copied_data.pop("cache", None)
             if self._constructor_cache_opt_in:
                 copied_data["cache"] = True
+        if router_llm := getattr(self, "router_llm", None):
+            copied_data["router_llm"] = shallow_copy(router_llm)
         return type(self)(
             **copied_data,
             llm=existing_llm,
@@ -834,3 +896,6 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
 
     def set_skills(self, resolved_crew_skills: list[Any] | None = None) -> None:
         pass
+
+
+AgentRef = Annotated[BaseAgent, WrapSerializer(_serialize_agent_ref, when_used="json")]
