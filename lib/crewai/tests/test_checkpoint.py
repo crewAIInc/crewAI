@@ -1340,6 +1340,45 @@ class TestCrewCheckpointKeepsAgentSettings:
             knowledge.model_dump(mode="json", include={"embedder"})
         )
 
+    def test_an_embedder_key_from_the_environment_is_read_from_it_again(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        from crewai.memory.unified_memory import Memory
+
+        monkeypatch.setenv("EMBEDDER_KEY", "secret-in-the-env")
+        settings = {
+            "model_name": "text-embedding-3-small",
+            "default_headers": {"X-Key": "secret-in-code", "Accept": "text/plain"},
+        }
+        embedder: Any = {
+            "provider": "openai",
+            "config": {"api_key": "secret-in-the-env", **settings},
+        }
+        agent = Agent(
+            role="r", goal="g", backstory="b", llm="gpt-6-luna", embedder=embedder
+        )
+        crew = self._crew(agent, embedder=embedder, memory=Memory(embedder=embedder))
+        state = RuntimeState(root=[crew])
+        state._provider = JsonProvider()
+        location = state.checkpoint(str(tmp_path))
+        saved = Path(location).read_text()
+
+        assert "secret-in-the-env" not in saved
+        assert saved.count('"api_key":"${env:EMBEDDER_KEY}"') == 4
+        restored = Crew.from_checkpoint(CheckpointConfig(restore_from=location))
+        for back in (restored, restored.agents[0], restored.memory):
+            assert back.embedder == embedder
+
+        # Without the variable the key is not there, and the rest still is.
+        monkeypatch.delenv("EMBEDDER_KEY")
+        restored = Crew.from_checkpoint(CheckpointConfig(restore_from=location))
+        for back in (restored, restored.agents[0], restored.memory):
+            assert back.embedder == {"provider": "openai", "config": settings}
+        assert "An embedder was restored without api_key" in caplog.text
+
     def test_an_embedder_with_no_json_form_is_left_out_with_a_warning(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:

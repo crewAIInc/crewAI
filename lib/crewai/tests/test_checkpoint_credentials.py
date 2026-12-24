@@ -51,6 +51,24 @@ class StrictTool(BaseTool):
         return f"{self.api_key}:{query}"
 
 
+class SchemaTool(SearchTool):
+    """Has a setting named like the arguments of a JSON schema."""
+
+    properties: dict[str, Any] = Field(default_factory=dict)
+
+
+class Credentials(BaseModel):
+    """Login details for the service."""
+
+    user: str = "someone"
+
+
+class Arguments(BaseModel):
+    credentials: Credentials
+    headers: dict[str, str] = Field(description="Sent with each request")
+    token: str = Field("", description="Where the next page starts")
+
+
 @pytest.fixture(autouse=True)
 def _fresh_runtime_state() -> None:
     """A checkpoint also saves what earlier tests left in the shared state."""
@@ -495,6 +513,7 @@ def test_standalone_agent_and_direct_dumps(
         {"model": "m", "max_tokens": 100, "text_key": "body", "token": ""},
         {"url": "https://a.test/x?page=2#key", "text": "a: b=c", "n": None},
         {"schema": {"properties": {"password": {"type": "string"}}}},
+        {"args_schema": Arguments.model_json_schema()},
         {"args": ["-y", "@scope/server", "--port", "80", "--mode=fast"]},
         {"text": "mail me@a.test: see http://a.test/b"},
         {"url": "https://a.test:80?to=me@b.test", "db": "postgresql://me@db/app"},
@@ -578,3 +597,43 @@ def test_database_url_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> N
     saved = save_credentials({"db_uri": url})
     assert saved == {"db_uri": "${env:DATABASE_URL}"}
     assert restore_credentials(saved, []) == {"db_uri": url}
+
+
+def test_a_url_keeps_its_reference_next_to_a_login_typed_in_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("URL_KEY", "planted-in-the-env")
+    url = "https://me:planted-in-code@a.test/mcp?api_key=planted-in-the-env"
+    agent = _agent(tools=[SearchTool(base_url=url)], mcps=[MCPServerHTTP(url=url)])
+
+    text, config = _save(_crew(agent), tmp_path)
+
+    assert "planted-in-the-env" not in text
+    assert "https://me:planted-in-code@a.test/mcp?api_key=${env:URL_KEY}" in text
+    # The variable is read when the run resumes, so a new key is the one used.
+    monkeypatch.setenv("URL_KEY", "planted-new-key")
+    restored = Crew.from_checkpoint(config).agents[0]
+    resumed = "https://me:planted-in-code@a.test/mcp?api_key=planted-new-key"
+    assert restored.tools[0].base_url == resumed
+    assert restored.mcps == [MCPServerHTTP(url=resumed)]
+
+
+def test_a_setting_named_like_a_json_schema_hides_nothing_next_to_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SEARCH_API_KEY", "planted-in-the-env")
+    properties = {"headers": {"type": "object"}, "retries": 3}
+    agent = _agent(
+        tools=[
+            SchemaTool(properties=properties),
+            SchemaTool(name="other", api_key="planted-in-code"),
+        ]
+    )
+    assert "planted" not in agent.model_dump_json()
+
+    text, config = _save(_crew(agent), tmp_path)
+
+    assert "planted-in-the-env" not in text
+    first, second = Crew.from_checkpoint(config).agents[0].tools
+    assert (first.api_key, first.properties) == ("planted-in-the-env", properties)
+    assert (second.api_key, second.properties) == ("planted-in-code", {})

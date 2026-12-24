@@ -1018,8 +1018,11 @@ class TraceCollectionListener(BaseEventListener):
         self, event_type: str, event: Any, source: Any
     ) -> dict[str, Any]:
         """Build event data"""
+        return without_credentials(self._event_data(event_type, event, source), event)
+
+    def _event_data(self, event_type: str, event: Any, source: Any) -> dict[str, Any]:
         if event_type not in self.complex_events:
-            return without_credentials(safe_serialize_to_dict(event), event)
+            return safe_serialize_to_dict(event)
         if event_type == "task_started":
             task_name = event.task.name or event.task.description
             task_display_name = (

@@ -65,6 +65,8 @@ _URL_PARAMETER = re.compile(
     r"(?P<value>[^&#\s]+)",
     re.IGNORECASE,
 )
+# Where a JSON schema names its own arguments and models.
+_SCHEMA_NAMES = frozenset({"properties", "$defs", "definitions"})
 # What can precede a credential: "Bearer x" or "Authorization: Bearer x".
 _PREFIX = re.compile(
     r"([\w-]+:\s*)?((bearer|basic|token|apikey)(\s+|$))?", re.IGNORECASE
@@ -177,8 +179,27 @@ def _save_list(items: list[Any]) -> list[Any]:
     return saved
 
 
+# A reference, but not text that only looked like one before it was saved.
+_SAVED_REFERENCE = re.compile(r"(?<!\$)\$\{env:\w*\}")
+
+
+def _replaced(original: str, saved: str) -> list[str] | None:
+    """Return the part of ``original`` behind each reference in ``saved``.
+
+    None if the parts cannot be told apart.
+    """
+    kept = [part.replace("$${env:", "${env:") for part in _SAVED_REFERENCE.split(saved)]
+    match = re.fullmatch("(.+?)".join(map(re.escape, kept)), original, re.DOTALL)
+    return list(match.groups()) if match else None
+
+
+def _literal(text: str) -> str:
+    """Return text that looks like a reference so that it comes back as it was."""
+    return _REFERENCE.sub(lambda match: "$" + match[0], text)
+
+
 def _kept(original: Any, saved: Any) -> Any:
-    """Return ``saved`` with each text a credential was left out of as it was."""
+    """Return ``saved`` with each credential that was left out of it as it was."""
     if isinstance(original, dict) and isinstance(saved, dict):
         return {name: _kept(original.get(name), item) for name, item in saved.items()}
     if isinstance(original, list) and isinstance(saved, list):
@@ -189,17 +210,30 @@ def _kept(original: Any, saved: Any) -> Any:
         and original != _MASKED
         and _LEFT_OUT_SAVED.search(saved)
     ):
-        # Text that already looks like a reference comes back as it was.
-        return _REFERENCE.sub(lambda match: "$" + match[0], original)
+        parts = _replaced(original, saved)
+        if parts is None:
+            return _literal(original)
+        # One that a variable holds stays a reference next to one that none holds.
+        behind = iter(parts)
+
+        def keep(match: re.Match[str]) -> str:
+            part = next(behind)
+            return _literal(part) if match[0] == _LEFT_OUT else match[0]
+
+        return _SAVED_REFERENCE.sub(keep, saved)
     return saved
 
 
-def save_credentials(value: Any, *, credential: bool = False) -> Any:
+def save_credentials(
+    value: Any, *, credential: bool = False, arguments: bool = False
+) -> Any:
     """Return JSON data with each credential in it replaced by a reference.
 
     Args:
         value: The settings to save, as JSON data.
         credential: Whether every string in ``value`` is a credential.
+        arguments: Whether the names in ``value`` are those of a JSON schema's
+            arguments, which say nothing about a credential.
 
     Returns:
         The data to write. In a checkpoint, a credential that no variable holds
@@ -218,11 +252,13 @@ def save_credentials(value: Any, *, credential: bool = False) -> Any:
         if credential:
             return [save_credentials(item, credential=True) for item in value]
         return _save_list(value)
-    if not isinstance(value, dict) or "properties" in value:
-        # A JSON schema describes arguments that can be named like a credential.
+    if not isinstance(value, dict):
         return value
     saved = {}
     for name, item in value.items():
+        if arguments and isinstance(item, dict):
+            saved[name] = save_credentials(item)
+            continue
         named = _CREDENTIAL_GROUP if isinstance(item, dict) else _CREDENTIAL_NAME
         in_group = (
             credential
@@ -234,7 +270,9 @@ def save_credentials(value: Any, *, credential: bool = False) -> Any:
             )
         )
         saved[name] = save_credentials(
-            item, credential=in_group or bool(named.search(name))
+            item,
+            credential=in_group or bool(named.search(name)),
+            arguments=name in _SCHEMA_NAMES,
         )
     return saved
 
@@ -284,27 +322,13 @@ def restore_credentials(value: Any, missing: list[str], name: str = "") -> Any:
     return None if _PREFIX.fullmatch(text) else text
 
 
-# A reference, but not text that only looked like one before it was saved.
-_SAVED_REFERENCE = re.compile(r"(?<!\$)\$\{env:\w*\}")
-
-
-def _replaced(original: str, saved: str) -> list[str]:
-    """Return the parts of ``original`` that ``saved`` holds as a reference."""
-    kept = [part.replace("$${env:", "${env:") for part in _SAVED_REFERENCE.split(saved)]
-    if len(kept) == 1:
-        return []
-    match = re.fullmatch("(.+?)".join(map(re.escape, kept)), original, re.DOTALL)
-    # Without a match the parts cannot be told apart, so all of it is one.
-    return list(match.groups()) if match else [original]
-
-
 def hide_credentials(data: Any, settings: Any) -> Any:
     """Return ``data`` with the credentials of ``settings`` replaced, and nothing else.
 
     ``data`` describes what has ``settings`` and can have any shape, as a trace has.
     A credential is replaced under the name it has in ``settings``. One long enough
     not to be part of another word is replaced wherever else it is written, such as
-    in the ``repr`` of a tool.
+    in the ``repr`` of a tool, and a shorter one where it is written after its name.
 
     Args:
         data: JSON data.
@@ -326,8 +350,9 @@ def hide_credentials(data: Any, settings: Any) -> Any:
         elif isinstance(original, str) and isinstance(saved, str) and original != saved:
             named[name, original] = saved
             references = _SAVED_REFERENCE.findall(saved)
+            # Parts that cannot be told apart are one credential.
             for part, reference in zip(
-                _replaced(original, saved), references, strict=False
+                _replaced(original, saved) or [original], references, strict=False
             ):
                 prefix = _PREFIX.match(part)
                 for text in (part, part[len(prefix[0]) if prefix else 0 :]):
@@ -341,16 +366,28 @@ def hide_credentials(data: Any, settings: Any) -> Any:
     anywhere = re.compile(
         "|".join(re.escape(text) for text in sorted(written, key=len, reverse=True))
     )
+    # A shorter one, as ``name='value'`` or ``'name': 'value'``.
+    after_name = [
+        (
+            re.compile(
+                rf"""((?<!\w){re.escape(name)}['"]?\s*[:=]\s*['"]?)"""
+                rf"{re.escape(text)}(?!\w)"
+            ),
+            r"\g<1>" + saved.replace("\\", r"\\"),
+        )
+        for (name, text), saved in named.items()
+        if name and len(text) < _MIN_LENGTH
+    ]
 
     def hide(value: Any, name: str | None = None) -> Any:
         if isinstance(value, str):
             if (name, value) in named:
                 return named[name, value]
-            return (
-                anywhere.sub(lambda match: written[match[0]], value)
-                if written
-                else value
-            )
+            if written:
+                value = anywhere.sub(lambda match: written[match[0]], value)
+            for pattern, replacement in after_name:
+                value = pattern.sub(replacement, value)
+            return value
         if isinstance(value, list):
             return [hide(item, name) for item in value]
         if isinstance(value, dict):

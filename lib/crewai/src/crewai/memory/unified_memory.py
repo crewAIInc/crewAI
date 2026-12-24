@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Annotated, Any, Literal
 from crewai_core.paths import db_storage_dir
 from pydantic import (
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     PlainValidator,
@@ -48,7 +49,7 @@ from crewai.memory.types import (
 from crewai.memory.utils import join_scope_paths
 from crewai.rag.embeddings.factory import build_embedder
 from crewai.rag.embeddings.providers.openai.types import OpenAIProviderSpec
-from crewai.rag.embeddings.types import without_credentials
+from crewai.rag.embeddings.types import restore_embedder, without_credentials
 
 
 if TYPE_CHECKING:
@@ -170,11 +171,13 @@ class Memory(BaseModel):
         default="lancedb",
         description="Storage backend instance or path string.",
     )
-    embedder: Annotated[Any, WrapSerializer(_serialize_embedder, when_used="json")] = (
-        Field(
-            default=None,
-            description="Embedding callable, provider config dict, or None for default OpenAI.",
-        )
+    embedder: Annotated[
+        Any,
+        BeforeValidator(restore_embedder),
+        WrapSerializer(_serialize_embedder, when_used="json"),
+    ] = Field(
+        default=None,
+        description="Embedding callable, provider config dict, or None for default OpenAI.",
     )
     recency_weight: float = Field(
         default=0.3,

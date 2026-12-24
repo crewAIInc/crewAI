@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable
+import dataclasses
 import json
 from typing import Any
 
@@ -13,13 +14,19 @@ from crewai.agent.planning_config import PlanningConfig
 from crewai.events.base_events import BaseEvent
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.listeners.tracing.trace_listener import TraceCollectionListener
-from crewai.events.types.agent_events import LiteAgentExecutionStartedEvent
+from crewai.events.types.agent_events import (
+    AgentExecutionCompletedEvent,
+    AgentExecutionStartedEvent,
+    LiteAgentExecutionStartedEvent,
+)
+from crewai.events.types.task_events import TaskCompletedEvent, TaskStartedEvent
 from crewai.events.types.tool_usage_events import (
     ToolExecutionErrorEvent,
     ToolUsageStartedEvent,
 )
 from crewai.llms.base_llm import BaseLLM
 from crewai.mcp import MCPServerHTTP
+from crewai.tasks.task_output import TaskOutput
 from crewai.tools import BaseTool
 from crewai.utilities.saved_credentials import hide_credentials
 import pytest
@@ -307,3 +314,94 @@ def test_what_a_run_said_is_not_read_as_a_key() -> None:
 
     assert data["tool_args"] == {"page_token": "page-0002-of-0009"}
     assert "planted" not in json.dumps(data, default=str)
+
+
+def _said(text: str) -> dict[str, BaseEvent]:
+    """Each event whose trace data is put together by hand, with ``text`` in it."""
+    agent = _agent(fails=False)
+    task = Task(name="find", description="d", expected_output="e", agent=agent)
+    output = TaskOutput(description="d", raw=text, agent="Researcher")
+    return {
+        "task_started": TaskStartedEvent(context=text, task=task),
+        "task_completed": TaskCompletedEvent(output=output, task=task),
+        "agent_execution_started": AgentExecutionStartedEvent(
+            agent=agent, task=task, tools=None, task_prompt=text
+        ),
+        "agent_execution_completed": AgentExecutionCompletedEvent(
+            agent=agent, task=task, output=text
+        ),
+    }
+
+
+@pytest.mark.parametrize(
+    ("kind", "field"),
+    [
+        ("task_started", "context"),
+        ("task_completed", "output_raw"),
+        ("agent_execution_started", "task_prompt"),
+        ("agent_execution_completed", "output"),
+    ],
+)
+def test_a_key_in_what_a_run_said_is_replaced(kind: str, field: str) -> None:
+    listener = TraceCollectionListener()
+    event = _said("401 for https://a.test/v1?api_key=planted-tool-key")[kind]
+    plain = _said("no key in this")[kind]
+
+    data = listener._build_event_data(kind, event, event.task)
+    same = listener._build_event_data(kind, plain, plain.task)
+
+    assert data[field] == "401 for https://a.test/v1?api_key=${env:}"
+    assert same[field] == "no key in this"
+    assert data.keys() == same.keys()
+    assert {name: data[name] for name in data if name not in (field, "task_id")} == {
+        name: same[name] for name in same if name not in (field, "task_id")
+    }
+
+
+@dataclasses.dataclass(slots=True)
+class Limits:
+    per_minute: int = 5
+    token: str = "planted-limits-token"
+
+
+class LimitedTool(SearchTool):
+    limits: Any = None
+    password: str = "abc123"
+
+
+def test_a_tool_with_any_kind_of_setting_is_traced_without_its_keys() -> None:
+    agent = _agent(fails=False)
+    agent.tools = [LimitedTool(limits=Limits())]
+    task = Task(name="find", description="d", expected_output="e", agent=agent)
+    agent.crew = Crew(agents=[agent], tasks=[task])
+    event = ToolUsageStartedEvent(
+        agent=agent, tool_name="search", tool_args={"query": "x"}
+    )
+
+    data = TraceCollectionListener()._build_event_data(event.type, event, None)
+
+    assert data["agent"]["tools"][0]["limits"] == {"per_minute": 5, "token": "${env:}"}
+    assert data["agent"]["tools"][0]["password"] == "${env:}"
+    # Under the crew the tool is there as text, where a short password is replaced
+    # after its name.
+    text = json.dumps(data["agent"]["crew"], default=str)
+    assert "Limits(per_minute=5, token='${env:}')" in text
+    assert "password='${env:}'" in text
+    assert "planted" not in text and "abc123" not in text
+
+
+def test_a_short_credential_is_replaced_only_after_its_name() -> None:
+    settings = {"name": "abc123", "password": "abc123", "limit": 10}
+    data = {
+        "password": "abc123",
+        "tool": "DbTool(name='abc123', password='abc123', old_password='abc123')",
+        "config": '{"password": "abc123", "user": "abc123"}',
+        "said": "abc123 is the name, and password=abc1234 is another one",
+    }
+
+    assert hide_credentials(data, settings) == {
+        "password": "${env:}",
+        "tool": "DbTool(name='abc123', password='${env:}', old_password='abc123')",
+        "config": '{"password": "${env:}", "user": "abc123"}',
+        "said": "abc123 is the name, and password=abc1234 is another one",
+    }

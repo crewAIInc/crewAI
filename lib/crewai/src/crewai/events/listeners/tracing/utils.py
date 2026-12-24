@@ -513,10 +513,14 @@ def _settings(value: Any, seen: set[int]) -> Any:
     seen.add(id(value))
     if isinstance(value, (list, tuple, set, frozenset)):
         return [_settings(item, seen) for item in value]
-    if isinstance(value, BaseModel) or (
-        dataclasses.is_dataclass(value) and not isinstance(value, type)
-    ):
+    if isinstance(value, BaseModel):
         value = vars(value)
+    elif dataclasses.is_dataclass(value) and not isinstance(value, type):
+        # One with slots has no ``vars``.
+        value = {
+            field.name: getattr(value, field.name, None)
+            for field in dataclasses.fields(value)
+        }
     if not isinstance(value, dict):
         return None
     return {
