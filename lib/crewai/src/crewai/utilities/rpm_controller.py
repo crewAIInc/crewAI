@@ -18,6 +18,7 @@ class RPMController(BaseModel):
     )
     logger: Logger = Field(default_factory=lambda: Logger(verbose=False))
     _current_rpm: int = PrivateAttr(default=0)
+    _window_start: float = PrivateAttr(default=0.0)
     _timer: "threading.Timer | None" = PrivateAttr(default=None)
     _lock: "threading.Lock | None" = PrivateAttr(default=None)
     _shutdown_flag: bool = PrivateAttr(default=False)
@@ -45,16 +46,23 @@ class RPMController(BaseModel):
             return True
 
         def _check_and_increment() -> bool:
-            if self.max_rpm is not None and self._current_rpm < self.max_rpm:
+            if self.max_rpm is None:
+                return True
+            elapsed = time.monotonic() - self._window_start
+            if elapsed >= 60.0:
+                # The window already rolled over (the timer may lag).
+                self._start_window()
+                elapsed = 0.0
+            if self._current_rpm < self.max_rpm:
                 self._current_rpm += 1
                 return True
-            if self.max_rpm is not None:
-                self.logger.log(
-                    "info", "Max RPM reached, waiting for next minute to start."
-                )
-                self._wait_for_next_minute()
-                self._current_rpm = 1
-                return True
+            self.logger.log(
+                "info", "Max RPM reached, waiting for next minute to start."
+            )
+            # Sleep only what is left of this window, not a full minute.
+            self._wait_for_next_minute(max(0.0, 60.0 - elapsed))
+            self._start_window()
+            self._current_rpm = 1
             return True
 
         if self._lock:
@@ -70,17 +78,30 @@ class RPMController(BaseModel):
             self._timer.cancel()
             self._timer = None
 
-    def _wait_for_next_minute(self) -> None:
-        time.sleep(60)
+    def _wait_for_next_minute(self, seconds: float = 60.0) -> None:
+        time.sleep(seconds)
         self._current_rpm = 0
 
-    def _reset_request_count(self) -> None:
+    def _start_window(self) -> None:
+        """Begin a fresh minute window. Caller holds the lock (or is init)."""
+        self._current_rpm = 0
+        self._window_start = time.monotonic()
+        if self._timer:
+            self._timer.cancel()
+        if not self._shutdown_flag:
+            # The timer carries its window's start so a stale timer (from a
+            # window a waiter already rolled over) cannot zero the new one.
+            self._timer = threading.Timer(
+                60.0, self._reset_request_count, args=(self._window_start,)
+            )
+            self._timer.daemon = True
+            self._timer.start()
+
+    def _reset_request_count(self, window_start: float | None = None) -> None:
         def _reset() -> None:
-            self._current_rpm = 0
-            if not self._shutdown_flag:
-                self._timer = threading.Timer(60.0, self._reset_request_count)
-                self._timer.daemon = True
-                self._timer.start()
+            if window_start is not None and window_start != self._window_start:
+                return
+            self._start_window()
 
         if self._lock:
             with self._lock:
