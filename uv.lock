@@ -1662,6 +1662,15 @@ wheels = [
 ]
 
 [[package]]
+name = "crawlcheck"
+version = "1.19.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/18/de/70fc35fcdf6e261a25ba86409e1595cd521ba3adc2de98b5556e4d3c2bc8/crawlcheck-1.19.1.tar.gz", hash = "sha256:d792ed4570b44e34bc9fb400f24ed88ab52f98d3d0a05dd84fc88fb0f7d827a2", size = 88135, upload-time = "2026-12-16T23:41:32.053Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a9/2e/49c7d10d50750c4629d33498552e4d5800e9c6beeac108519eaac474dfe2/crawlcheck-1.19.1-py3-none-any.whl", hash = "sha256:212d432f10f7c31367c5dd0f0e8f165c4ab46cb0cebc46036cb2840352513ed2", size = 88691, upload-time = "2026-12-16T23:41:30.821Z" },
+]
+
+[[package]]
 name = "crewai"
 source = { editable = "lib/crewai" }
 dependencies = [
@@ -2006,6 +2015,9 @@ contextual = [
 couchbase = [
     { name = "couchbase" },
 ]
+crawlcheck = [
+    { name = "crawlcheck" },
+]
 databricks-sdk = [
     { name = "databricks-sdk" },
 ]
@@ -2129,6 +2141,7 @@ requires-dist = [
     { name = "composio-core", marker = "extra == 'composio-core'", specifier = ">=0.6.11.post1" },
     { name = "contextual-client", marker = "extra == 'contextual'", specifier = ">=0.1.0" },
     { name = "couchbase", marker = "extra == 'couchbase'", specifier = ">=4.6.0" },
+    { name = "crawlcheck", marker = "extra == 'crawlcheck'", specifier = ">=1.7.0" },
     { name = "crewai", editable = "lib/crewai" },
     { name = "cryptography", marker = "extra == 'snowflake'", specifier = ">=43.0.3" },
     { name = "databricks-sdk", marker = "extra == 'databricks-sdk'", specifier = ">=0.46.0" },
@@ -2190,7 +2203,7 @@ requires-dist = [
     { name = "weaviate-client", marker = "extra == 'weaviate-client'", specifier = ">=4.10.2" },
     { name = "youtube-transcript-api", specifier = "~=1.2.2" },
 ]
-provides-extras = ["apify", "azure-documentdb", "beautifulsoup4", "bedrock", "browserbase", "composio-core", "contextual", "couchbase", "databricks-sdk", "daytona", "e2b", "exa-py", "firecrawl-py", "github", "hyperbrowser", "linkup-sdk", "mcp", "mongodb", "multion", "mysql", "oracledb", "oxylabs", "patronus", "postgresql", "qdrant-client", "rag", "scrapegraph-py", "scrapfly-sdk", "selenium", "serpapi", "singlestore", "snowflake", "spider-client", "sqlalchemy", "stagehand", "tavily-python", "typesafe-sdk", "weaviate-client", "xml"]
+provides-extras = ["apify", "azure-documentdb", "beautifulsoup4", "bedrock", "browserbase", "composio-core", "contextual", "couchbase", "crawlcheck", "databricks-sdk", "daytona", "e2b", "exa-py", "firecrawl-py", "github", "hyperbrowser", "linkup-sdk", "mcp", "mongodb", "multion", "mysql", "oracledb", "oxylabs", "patronus", "postgresql", "qdrant-client", "rag", "scrapegraph-py", "scrapfly-sdk", "selenium", "serpapi", "singlestore", "snowflake", "spider-client", "sqlalchemy", "stagehand", "tavily-python", "typesafe-sdk", "weaviate-client", "xml"]
 
 [[package]]
 name = "cryptography"
