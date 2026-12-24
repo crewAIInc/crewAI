@@ -190,7 +190,10 @@ _PLANNING_SETTINGS = {
 
 def _settings(obj: Any, names: set[str], llms: tuple[str, ...]) -> dict[str, Any]:
     settings: dict[str, Any] = obj.model_dump(
-        mode="json", include=names, exclude_none=True
+        mode="json",
+        include=names,
+        exclude_none=True,
+        fallback=lambda value: type(value).__name__,
     )
     for name in llms:
         llm = getattr(obj, name, None)

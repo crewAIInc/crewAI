@@ -223,3 +223,19 @@ def test_the_models_of_an_agent_are_named_without_their_keys() -> None:
         {"use_when": "hard questions", "llm": "gpt-4o"},
         {"use_when": "the rest", "llm": "gpt-4o-mini"},
     ]
+
+
+def test_a_setting_that_is_not_json_does_not_cost_the_others() -> None:
+    class Limit:
+        api_key = "planted"
+
+    class CustomAgent(Agent):
+        max_iter: Any = 25
+
+    agent = CustomAgent(
+        role="r", goal="g", backstory="b", llm="gpt-4o-mini", max_iter=Limit(), max_rpm=9
+    )
+    settings = _agent_settings(agent)
+
+    assert settings["max_iter"] == "Limit"
+    assert settings["max_rpm"] == 9
