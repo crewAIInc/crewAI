@@ -60,6 +60,11 @@ class Converter(OutputConverter):
             return response
         if isinstance(response, BaseModel):
             response = response.model_dump_json()
+        if isinstance(response, dict):
+            # Some LLMs return already-parsed structured data; validate it
+            # directly instead of feeding a dict to model_validate_json,
+            # whose TypeError would escape the ValidationError retry path.
+            return self.model.model_validate(response)
         try:
             return self.model.model_validate_json(response)
         except ValidationError:
