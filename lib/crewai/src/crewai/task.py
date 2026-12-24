@@ -6,7 +6,6 @@ from concurrent.futures import Future
 import contextvars
 from copy import copy as shallow_copy
 import datetime
-from hashlib import md5
 import inspect
 import json
 import logging
@@ -39,7 +38,12 @@ from pydantic.functional_serializers import PlainSerializer
 from pydantic_core import PydanticCustomError
 from typing_extensions import Self
 
-from crewai.agents.agent_builder.base_agent import AgentRef, BaseAgent, _resolve_agent
+from crewai.agents.agent_builder.base_agent import (
+    AgentRef,
+    BaseAgent,
+    _identity_key,
+    _resolve_agent,
+)
 from crewai.artifacts import (
     Artifact,
     SavedArtifact,
@@ -726,7 +730,7 @@ class Task(BaseModel):
         expected_output = self._original_expected_output or self.expected_output
         source = [description, expected_output]
 
-        return md5("|".join(source).encode(), usedforsecurity=False).hexdigest()
+        return _identity_key(source)
 
     @property
     def execution_duration(self) -> float | None:
