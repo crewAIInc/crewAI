@@ -838,7 +838,7 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
                 copied_data["cache"] = True
         if router_llm := getattr(self, "router_llm", None):
             copied_data["router_llm"] = shallow_copy(router_llm)
-        return type(self)(
+        copied = type(self)(
             **copied_data,
             llm=existing_llm,
             tools=self.tools,
@@ -846,6 +846,13 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
             knowledge=copied_knowledge,
             knowledge_storage=copied_knowledge_storage,
         )
+        # model_dump() omits private attributes, so a copy would keep this
+        # agent's interpolated text without the template it was built from and
+        # could never re-interpolate with new inputs. Carry the templates.
+        copied._original_role = self._original_role
+        copied._original_goal = self._original_goal
+        copied._original_backstory = self._original_backstory
+        return copied
 
     def _llm_for_copy(self) -> Any:
         """The llm a copy is built with; ``Agent`` overrides it for ``llm_overlay``."""
