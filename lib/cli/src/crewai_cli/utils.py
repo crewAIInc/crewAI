@@ -72,18 +72,24 @@ def warn_deprecated(
 # crewai-core may predate these functions (added in 1.15.11), so import on call.
 # Remove once the runner stops loading this CLI against a project's own crewai-core.
 def get_or_create_project_id(
-    pyproject_path: str | Path = "pyproject.toml",
+    pyproject_path: str | Path | None = None,
 ) -> str | None:
     """Return the project's id, minting and persisting one if absent."""
     from crewai_core.project import get_or_create_project_id as _get_or_create
 
+    if pyproject_path is None:
+        # No argument, so an older crewai-core falls back to its own default.
+        return _get_or_create()
     return _get_or_create(pyproject_path)
 
 
-def get_project_id(pyproject_path: str | Path = "pyproject.toml") -> str | None:
+def get_project_id(pyproject_path: str | Path | None = None) -> str | None:
     """Return ``[tool.crewai].project_id`` if the project has one."""
     from crewai_core.project import get_project_id as _get_project_id
 
+    if pyproject_path is None:
+        # No argument, so an older crewai-core falls back to its own default.
+        return _get_project_id()
     return _get_project_id(pyproject_path)
 
 
@@ -198,7 +204,7 @@ def render_template(src: Path, replacements: Mapping[str, str]) -> str:
 def fetch_and_json_env_file(env_file_path: str = ".env") -> dict[str, Any]:
     """Fetch the environment variables from a .env file and return them as a dictionary."""
     try:
-        with open(env_file_path, "r") as f:
+        with open(env_file_path, "r", encoding="utf-8") as f:
             env_content = f.read()
 
         env_dict = {}
@@ -259,7 +265,7 @@ def load_env_vars(folder_path: Path) -> dict[str, Any]:
     env_file_path = folder_path / ".env"
     env_vars = {}
     if env_file_path.exists():
-        with open(env_file_path, "r") as file:
+        with open(env_file_path, "r", encoding="utf-8") as file:
             for line in file:
                 key, _, value = line.strip().partition("=")
                 if key and value:
@@ -282,7 +288,7 @@ def write_env_file(folder_path: Path, env_vars: dict[str, Any]) -> None:
             f"Not writing API keys to {env_file_path}: it is a symlink."
         )
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
-    with os.fdopen(os.open(env_file_path, flags, 0o600), "w") as file:
+    with os.fdopen(os.open(env_file_path, flags, 0o600), "w", encoding="utf-8") as file:
         if sys.platform != "win32":
             # os.open's mode applies only when it creates the file.
             os.fchmod(file.fileno(), 0o600)

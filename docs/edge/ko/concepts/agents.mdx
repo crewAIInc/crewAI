@@ -38,7 +38,7 @@ CrewAI AOP에는 코드를 작성하지 않고도 에이전트 생성 및 구성
 | **역할**                                | `role`                   | `str`                         | 에이전트의 기능과 전문 분야를 정의합니다.                                                                              |
 | **목표**                                | `goal`                   | `str`                         | 에이전트의 의사결정을 이끄는 개별 목표입니다.                                                                          |
 | **배경 이야기**                         | `backstory`              | `str`                         | 에이전트에게 맥락과 개성을 부여하여 상호작용을 풍부하게 합니다.                                                        |
-| **LLM** _(옵션)_                        | `llm`                    | `Union[str, LLM, Any]`        | 에이전트를 구동하는 언어 모델입니다. `OPENAI_MODEL_NAME`에 지정된 모델 또는 "gpt-4"가 기본값입니다.                    |
+| **LLM** _(옵션)_                        | `llm`                    | `Union[str, LLM, Any]`        | 에이전트를 구동하는 언어 모델입니다. `OPENAI_MODEL_NAME`에 지정된 모델 또는 "gpt-6-luna"가 기본값입니다.                    |
 | **도구** _(옵션)_                       | `tools`                  | `List[BaseTool]`              | 에이전트가 사용할 수 있는 기능 혹은 역량입니다. 기본값은 빈 리스트입니다.                                               |
 | **Function Calling LLM** _(옵션)_       | `function_calling_llm`   | `Optional[Any]`               | 도구 호출을 위한 언어 모델로, 지정 시 crew의 LLM을 재정의합니다.                                                       |
 | **최대 반복 횟수** _(옵션)_             | `max_iter`               | `int`                         | 에이전트가 최선의 답변을 제공하기 전 최대 반복 수입니다. 기본값은 20입니다.                                             |
@@ -51,11 +51,11 @@ CrewAI AOP에는 코드를 작성하지 않고도 에이전트 생성 및 구성
 | **시스템 템플릿** _(옵션)_               | `system_template`        | `Optional[str]`               | 에이전트 맞춤형 시스템 프롬프트 템플릿입니다.                                                                         |
 | **프롬프트 템플릿** _(옵션)_             | `prompt_template`        | `Optional[str]`               | 에이전트 맞춤형 프롬프트 템플릿입니다.                                                                                |
 | **응답 템플릿** _(옵션)_                 | `response_template`      | `Optional[str]`               | 에이전트 맞춤형 응답 템플릿입니다.                                                                                    |
-| **코드 실행 허용** _(옵션)_              | `allow_code_execution`   | `Optional[bool]`              | 에이전트의 코드 실행 활성화 여부입니다. 기본값은 False입니다.                                                          |
+| **코드 실행 허용** _(옵션)_              | `allow_code_execution`   | `Optional[bool]`              | 지원 중단되었으며 아무 효과가 없습니다. 기본값은 False입니다.                                                          |
 | **최대 재시도 횟수** _(옵션)_            | `max_retry_limit`        | `int`                         | 오류 발생 시 최대 재시도 횟수입니다. 기본값은 2입니다.                                                                 |
 | **컨텍스트 윈도우 준수** _(옵션)_         | `respect_context_window` | `bool`                        | 메시지를 컨텍스트 윈도우 크기 내로 유지하기 위하여 요약 기능을 사용합니다. 기본값은 True입니다.                         |
 | **향상된 압축 사용** _(옵션)_           | `use_better_compaction`  | `bool`                        | 너무 큰 네이티브 도구 결과를 임시 파일로 미루고 에이전트가 이를 나누어 읽습니다. 기본값은 True입니다.                     |
-| **코드 실행 모드** _(옵션)_              | `code_execution_mode`    | `Literal["safe", "unsafe"]`   | 코드 실행 모드: 'safe'(Docker 사용) 또는 'unsafe'(직접 실행). 기본값은 'safe'입니다.                                   |
+| **코드 실행 모드** _(옵션)_              | `code_execution_mode`    | `Literal["safe", "unsafe"]`   | 지원 중단되었으며 아무 효과가 없습니다. 기본값은 'safe'입니다.                                   |
 | **멀티모달** _(옵션)_                    | `multimodal`             | `bool`                        | 에이전트가 멀티모달 기능을 지원하는지 여부입니다. 기본값은 False입니다.                                                |
 | **날짜 자동 삽입** _(옵션)_              | `inject_date`            | `bool`                        | 에이전트 프롬프트에 현재 날짜를 자동으로 삽입할지 여부입니다. 기본값은 False입니다.                                     |
 | **날짜 형식** _(옵션)_                   | `date_format`            | `str`                         | inject_date 활성화 시 날짜 표시 형식 문자열입니다. 기본값은 "%Y-%m-%d"(ISO 포맷)입니다.                                 |
@@ -181,7 +181,7 @@ agent = Agent(
     goal="Analyze and interpret complex datasets to provide actionable insights",
     backstory="With over 10 years of experience in data science and machine learning, "
               "you excel at finding patterns in complex datasets.",
-    llm="gpt-4",  # 기본값: OPENAI_MODEL_NAME 또는 "gpt-4"
+    llm="gpt-6-luna",  # 기본값: OPENAI_MODEL_NAME 또는 "gpt-6-luna"
     function_calling_llm=None,  # 옵션: 도구 호출을 위한 별도의 LLM
     verbose=False,  # 기본값: False
     allow_delegation=False,  # 기본값: False
@@ -227,8 +227,6 @@ dev_agent = Agent(
     role="Senior Python Developer",
     goal="Write and debug Python code",
     backstory="Expert Python developer with 10 years of experience",
-    allow_code_execution=True,
-    code_execution_mode="safe",  # Uses Docker for safety
     max_execution_time=300,  # 5-minute timeout
     max_retry_limit=3  # More retries for complex code tasks
 )
@@ -304,7 +302,7 @@ multimodal_agent = Agent(
 
 #### 중요 파라미터
 - `role`, `goal`, 그리고 `backstory`는 필수이며 에이전트의 행동을 결정합니다
-- `llm`은 사용되는 언어 모델을 결정합니다 (기본값: OpenAI의 GPT-4)
+- `llm`은 사용되는 언어 모델을 결정합니다 (기본값: OpenAI의 `gpt-6-luna`)
 
 #### 메모리 및 컨텍스트
 - `memory`: 대화 이력을 유지하도록 활성화합니다
@@ -387,6 +385,79 @@ analyst = Agent(
 <Note>
 `memory`가 활성화되면 에이전트는 여러 상호작용에 걸쳐 컨텍스트를 유지하게 되어, 복잡하고 여러 단계로 이루어진 작업을 처리하는 능력이 향상됩니다.
 </Note>
+
+## 실행마다 모델 선택하기
+
+에이전트에 여러 모델을 지정하면 실행마다 하나가 선택됩니다. 실행은 `kickoff()`, crew 작업 또는 대화 턴 하나를 뜻합니다. 각 모델의 이름과 사용할 때를 적으세요:
+
+```python Code
+from crewai import Agent
+
+assistant = Agent(
+    role="Chief of staff",
+    goal="Keep the week under control",
+    backstory="Precise and brief.",
+    llm={
+        "gpt-6-luna": "Everyday requests: lookups, short replies, scheduling",
+        "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing",
+    },
+)
+```
+
+또는 가벼운 모델부터 순서대로 목록을 전달하세요. 이 경우 두 번째 이후의 모델은 앞의 모델이 틀릴 가능성이 높은 작업에만 사용됩니다. 목록은 `LLM` 객체도 받으므로, 모델에 별도 설정이 필요할 때도 목록을 사용하세요:
+
+```python Code
+llm=["gpt-6-luna", "anthropic/claude-sonnet-5-6"]
+```
+
+### 결정 모델로 선택하기
+
+결정 모델은 글을 쓰는 대신 "이 중 무엇이 맞는가?"라는 질문 하나에 답하므로 빠르고 저렴합니다. `router_llm`으로 설정하면 작성한 설명을 읽고 실행마다 모델을 선택합니다. GPT-6 Luna는 OpenAI의 Decisions API로 선택하며 `OPENAI_API_KEY`가 필요합니다:
+
+```python Code
+assistant = Agent(
+    role="Contract assistant",
+    goal="Help the legal team",
+    backstory="Precise and brief.",
+    llm={
+        "anthropic/claude-haiku-5-5": "Quick lookups and short replies",
+        "anthropic/claude-opus-5-6": "Contract review and anything with legal risk",
+    },
+    router_llm="gpt-6-luna",  # only picks; the models above do the work
+)
+```
+
+TypeSafe의 Jev도 결정 모델입니다. `uv add typesafe-sdk`와 `TYPESAFE_API_KEY`가 필요합니다:
+
+```python Code
+router_llm="typesafe-ai/jev-latest"
+```
+
+다른 LLM도 `router_llm`으로 사용할 수 있습니다. OpenAI 모델이면 OpenAI의 Decisions API가 지원하는지 crewAI가 한 번 확인하고, 지원하면 그 API로 선택합니다. 그 외의 모델은 일반 요청으로 선택합니다.
+
+### `agent.json`에서 사용하기
+
+`agent.json`에서도 같은 필드를 사용할 수 있습니다:
+
+```json agent.json
+{
+  "llm": {
+    "gpt-6-luna": "Everyday requests: lookups, short replies, scheduling",
+    "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing"
+  },
+  "router_llm": "gpt-6-luna"
+}
+```
+
+### 동작 방식
+
+- `router_llm`이 없으면 첫 번째 모델이 선택합니다.
+- 선택하는 모델은 에이전트의 역할과 목표, 그리고 작업 내용이나 최근 메시지 몇 개를 읽습니다. 따라서 `router_llm`이 다른 제공업체의 모델이면 그 제공업체에도 이 내용이 전달됩니다. `before_llm_call` 훅은 이 요청에도 적용됩니다.
+- 승인 후 이어지는 경우를 포함해 실행 전체에서 같은 모델을 사용합니다.
+- 선택에 실패하거나 15초가 넘게 걸리면 첫 번째 모델로 실행하고 경고를 기록합니다. 모델 중 하나라도 API 키가 없으면 첫 실행이 실패합니다.
+- `agent.llm`은 항상 첫 번째 모델입니다. 다른 모델로 바꾸면 선택 기능이 꺼집니다.
+- 토큰 사용량에는 모든 모델과 모델을 고르는 요청이 포함됩니다. Jev 자체의 사용량은 포함되지 않습니다.
+- 이런 작업이 실행되는 동안 만든 crew 체크포인트는 작업을 중간부터 이어가지 않고 처음부터 다시 시작합니다.
 
 ## 컨텍스트 윈도우 관리
 
@@ -689,13 +760,9 @@ print(result.raw)
 에이전트는 자신의 입력에 있는 URL만 열고, 모델이나 도구가 만든 URL은 절대 열지 않습니다. 입력은 코드가 에이전트에 전달하는 내용이므로, 이전 flow 단계의 결과처럼 그 안에 넣은 모델 출력도 입력으로 간주되어 그 안의 스프레드시트 URL을 읽습니다. 다운로드는 사설 및 내부 네트워크 주소를 거부하며, 파일은 최대 50 MB, 1,000만 셀까지 가능합니다. 에이전트는 실행당 최대 10개의 스프레드시트를 읽으며, 이 다운로드들은 `max_execution_time`에 포함되지 않는 60초 제한을 함께 사용합니다. 레거시 `.xls`, OpenDocument `.ods`, 암호로 보호된 통합 문서는 읽을 수 없으며, 에이전트에게 그 사실이 전달됩니다. extra가 없으면 스프레드시트 URL은 입력 속의 텍스트일 뿐입니다.
 </Note>
 
-## 대화형 Agent (실험적)
+## 대화형 Agent
 
 직접 사용하는 Agent에 대화형 Flow 세션을 제공하려면 `conversational=True`를 설정하세요. `handle_turn()`은 매 턴 세션의 사용자/어시스턴트 기록을 설정된 Agent와 도구에 전달하고 일반 Agent 출력을 반환합니다.
-
-<Warning>
-이 API는 실험적이며 호환되는 SDK 빌드가 필요합니다. 릴리스 전에 계약이 변경될 수 있습니다.
-</Warning>
 
 ```python
 from crewai import Agent, LLM
@@ -704,7 +771,7 @@ agent = Agent(
     role="Assistant",
     goal="Help the user accurately.",
     backstory="A general-purpose assistant.",
-    llm=LLM(model="openai/gpt-6.1-sol", api="responses"),
+    llm=LLM(model="openai/gpt-6-luna", api="responses"),
     conversational=True,
 )
 
@@ -720,11 +787,22 @@ agent.chat()          # Plain terminal REPL
 agent.chat(tui=True)  # Full terminal UI
 ```
 
-`tui=True`에는 대화형 터미널과 호환되는 CLI 빌드가 필요합니다. 두 모드 모두 `session_id`, `exit_commands` 및 `handle_turn()`에 전달할 옵션을 받습니다. 사용자 지정 프롬프트, 입출력 함수와 `skip_empty`는 REPL 전용 옵션입니다. 대화를 시작하기 위해 Flow를 생성하거나 전달할 필요가 없습니다.
+`tui=True`에는 대화형 터미널이 필요합니다. 두 모드 모두 `session_id`, `exit_commands` 및 `handle_turn()`에 전달할 옵션을 받습니다. 사용자 지정 프롬프트, 입출력 함수와 `skip_empty`는 REPL 전용 옵션입니다. 대화를 시작하기 위해 Flow를 생성하거나 전달할 필요가 없습니다.
 
 일반 REPL과 TUI 모두 응답을 자동으로 스트리밍하므로 `LLM(stream=True)`를 설정할 필요가 없습니다. 토큰 스트리밍을 끄려면 `agent.chat(stream=False)`를 사용하거나(`tui=True`에서도 지원) `LLM(stream=False)`를 명시하세요. 채팅에서 명시한 `stream=True`는 LLM 설정보다 우선합니다. 스트리밍은 각 턴에만 적용되며 LLM 설정이나 독립적인 `kickoff()` 동작을 변경하지 않습니다. 사용자 지정 `output_fn`은 턴마다 완료된 응답 하나를 받습니다. 사용자 지정 스트리밍 전송에는 `stream_turn()`을 사용하세요.
 
 한 대화에는 하나의 Agent를 재사용하세요. 첫 번째 턴이 세션 ID를 바인딩하며, 다른 ID로 변경하려 하면 기록이 모델에 전달되기 전에 `ValueError`가 발생합니다. 같은 Agent에서 겹치는 턴은 `RuntimeError`로 거부되며 REPL, TUI, 관리형 Flow 브리지의 스트리밍 턴도 포함됩니다. 독립적인 대화마다 별도의 Agent를 생성하세요. Python 및 Pydantic Agent 복사본은 진행 중인 턴에서 복사하더라도 새로운 기록과 세션 보호 상태로 시작합니다. 고급 영속성 설정에는 `agent.as_flow()`로 기본 세션에 접근할 수 있습니다. 기록은 기본적으로 메모리에 저장되며 프로세스 재시작 후 복구에는 명시적인 Flow 영속성이 필요합니다. 세션 ID는 상태를 식별하며, 애플리케이션은 저장된 세션에 대한 접근 권한을 별도로 확인해야 합니다.
+
+이후 턴에서는 이전 각 응답으로 이어진 도구 호출과 결과도 함께 볼 수 있으므로, Agent는 도구가 반환한 ID나 수치를 답변에 반복하지 않아도 다시 사용할 수 있습니다. 이 정보는 공개 대화 기록이 아닌 응답의 `metadata`에 저장되며, 가장 최근 10개의 응답만 보관합니다. 도구를 호출한 가장 최근 응답은 결과를 그대로 보냅니다. 그보다 이전 응답에서 이메일, 일정, 행처럼 항목을 나열하는 결과는 항목마다 한 줄인 개요로 보내지며, Agent는 필요한 항목 전체를 ID나 여러 단어 중 하나로 돌려주는 `read_saved_result` 도구를 받습니다. 그 밖의 결과는 그대로 보냅니다. 네이티브 도구 호출만 보관되며, 함수 호출을 지원하지 않는 LLM이 사용하는 텍스트 기반 도구 호출은 보관되지 않습니다. 기밀 데이터처럼 도구의 출력을 이후 턴에서 제외하려면 도구에 `keep_across_turns=False`를 설정하세요. 호출은 그대로 보관되고 결과는 자리표시자로 대체됩니다:
+
+```python
+class LookupCustomer(BaseTool):
+    name: str = "lookup_customer"
+    description: str = "Fetch a customer's record."
+    keep_across_turns: bool = False
+```
+
+모델의 컨텍스트 윈도우를 넘어선 대화는 한 번만 요약되며, 이후 턴은 새 메시지가 윈도우를 다시 채울 때까지 그 요약을 재사용합니다. 요약은 저장된 대화로 만들어지므로 `keep_across_turns=False`로 보류된 결과나 턴에 첨부된 애플리케이션 데이터는 절대 포함되지 않습니다. 요약된 턴에서 사용자가 한 말은 계속 원문 그대로 전송되며, 컨텍스트 윈도우의 4분의 1보다 길면 그에 맞게 잘립니다. 사용자에게 보이는 기록에는 모든 메시지가 유지됩니다.
 
 일반 Agent의 기본값은 `conversational=False`입니다. 대화가 활성화되어도 직접 호출하는 `kickoff()`와 `kickoff_async()`는 독립적인 실행으로 유지됩니다. 세션 기록을 유지하려면 `handle_turn()`을 사용하세요. 기존 Crew/Task 실행은 현재 동작을 유지합니다.
 
@@ -781,7 +859,7 @@ agent = Agent(
 
 ### 컨텍스트 윈도우 크기를 정하는 방법
 
-미루기와 요약은 모두 CrewAI가 모델에 사용하는 컨텍스트 윈도우, 즉 패키지에 포함된 LiteLLM 모델 카탈로그에 등록된 윈도우의 85%를 기준으로 판단합니다. 카탈로그에 없는 모델은 제공자 기본값을 사용합니다. OpenAI, Azure, Bedrock, OpenAI 호환(예: OpenRouter), LiteLLM 경유 모델의 기본값은 8,192 토큰이므로 85% 비율을 적용하면 CrewAI는 6,963을 사용하며, 두 기능 모두 모델의 실제 윈도우에 비해 훨씬 일찍 작동합니다. `get_context_window_size()`를 재정의하지 않은 사용자 정의 `BaseLLM` 하위 클래스는 4,096을 사용합니다. CrewAI가 사용하는 크기를 확인하려면 LLM에서 `get_context_window_size()`를 호출하세요. LLM은 실행할 때와 같은 방식으로 만들어지므로 제공자 API 키가 설정되어 있어야 합니다:
+미루기와 요약은 모두 CrewAI가 모델에 사용하는 컨텍스트 윈도우, 즉 패키지에 포함된 LiteLLM 모델 카탈로그에 등록된 윈도우의 85%를 기준으로 판단합니다. 카탈로그에 없는 모델은 제공자 기본값을 사용합니다. OpenAI, Azure, Bedrock, OpenAI 호환(예: OpenRouter), LiteLLM 경유 모델의 기본값은 8,192 토큰이므로 85% 비율을 적용하면 CrewAI는 6,963을 사용하며, 두 기능 모두 모델의 실제 윈도우에 비해 훨씬 일찍 작동합니다. `get_context_window_size()`를 재정의하지 않은 사용자 정의 `BaseLLM` 하위 클래스는 `context_window_size` 필드가 설정되어 있으면 그 값의 85%를, 설정되어 있지 않으면 4,096을 사용합니다. CrewAI가 사용하는 크기를 확인하려면 LLM에서 `get_context_window_size()`를 호출하세요. LLM은 실행할 때와 같은 방식으로 만들어지므로 제공자 API 키가 설정되어 있어야 합니다:
 
 ```python Code
 from crewai import LLM
@@ -847,7 +925,7 @@ print(llm.get_context_window_size())
    - 주기적으로 에이전트 메모리 정리
 
 3. **Code Execution Issues(코드 실행 문제)**: 코드 실행이 실패하는 경우:
-   - 안전 모드를 위해 Docker 설치 여부 확인
+   - `allow_code_execution`과 `code_execution_mode`는 더 이상 코드를 실행하지 않으므로 [E2B](https://e2b.dev) 또는 [Modal](https://modal.com) 같은 전용 샌드박스 서비스 사용
    - 실행 권한 확인
    - 코드 샌드박스 설정 검토
 

@@ -1,12 +1,11 @@
 # {{package_name}}
 
-An experimental general-purpose CrewAI Agent with three local example tools and an empty skills directory.
+A general-purpose CrewAI Agent with three local example tools and an empty skills directory.
 The example describes a fictional service and does not access real accounts or external systems.
-Standalone agent project formats and CLI support may change. Use matching preview CLI and SDK builds that include this feature.
 
-YAML is the default for `crewai create agent {{package_name}}`.
-Choose JSON with `--format json`, or a Python Agent with `--format python`.
-The default model is `openai/gpt-6.1-sol` through the Responses API.
+JSON is the default for `crewai create agent {{package_name}}`.
+Choose YAML with `--format yaml`, or a Python Agent with `--format python`.
+The default model is `openai/gpt-6-luna` through the Responses API.
 
 ```text
 {{package_name}}/

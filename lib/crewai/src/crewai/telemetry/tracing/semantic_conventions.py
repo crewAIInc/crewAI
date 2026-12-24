@@ -67,6 +67,13 @@ TASK_OUTPUT_PYDANTIC_PRODUCED = "crewai.task.output_pydantic_produced"
 """Whether the task's output actually carries a parsed Pydantic object."""
 TASK_OUTPUT_JSON_PRODUCED = "crewai.task.output_json_produced"
 """Whether the task's output actually carries a parsed JSON dict."""
+TASK_DESCRIPTION_TEMPLATE = "crewai.task.description_template"
+"""The task's description as declared, before the kickoff inputs filled its
+``{placeholders}``. Set only when it differs from ``crewai.task.description``."""
+TASK_EXPECTED_OUTPUT_TEMPLATE = "crewai.task.expected_output_template"
+"""The task's expected output as declared, before the kickoff inputs filled its
+``{placeholders}``. Set only when it differs from ``crewai.task.expected_output``,
+so a reader can key a run of the task by what it declared, whatever the inputs."""
 TOOL_FROM_CACHE = "crewai.tool.from_cache"
 """Whether the tool result came from the tool cache rather than a live run."""
 
@@ -371,6 +378,8 @@ def crewai_task(
     name: str | None = None,
     description: str | None = None,
     expected_output: str | None = None,
+    description_template: str | None = None,
+    expected_output_template: str | None = None,
     output: str | None = None,
     output_format: str | None = None,
     output_pydantic_produced: bool | None = None,
@@ -383,6 +392,8 @@ def crewai_task(
             "crewai.task.name": name,
             "crewai.task.description": description,
             "crewai.task.expected_output": expected_output,
+            TASK_DESCRIPTION_TEMPLATE: description_template,
+            TASK_EXPECTED_OUTPUT_TEMPLATE: expected_output_template,
             "crewai.task.output": output,
             TASK_OUTPUT_FORMAT: output_format,
             TASK_OUTPUT_PYDANTIC_PRODUCED: output_pydantic_produced,
@@ -613,6 +624,29 @@ def crewai_skill(
             "crewai.skill.search_path": search_path,
             "crewai.skill.skills_found": skills_found,
             "crewai.skill.skill_names": skill_names,
+        }
+    )
+
+
+def crewai_artifact(
+    *,
+    id: str | None = None,
+    identifier: str | None = None,
+    version: int | None = None,
+    kind: str | None = None,
+    content_type: str | None = None,
+    size: int | None = None,
+    url: str | None = None,
+) -> dict[str, Any]:
+    return _filter_none(
+        {
+            "crewai.artifact.id": id,
+            "crewai.artifact.identifier": identifier,
+            "crewai.artifact.version": version,
+            "crewai.artifact.kind": kind,
+            "crewai.artifact.content_type": content_type,
+            "crewai.artifact.size": size,
+            "crewai.artifact.url": url,
         }
     )
 

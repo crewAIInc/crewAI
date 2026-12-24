@@ -6,16 +6,29 @@ from contextlib import AsyncExitStack
 import json
 import logging
 import os
-from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast
+import re
+from typing import TYPE_CHECKING, Any, Final, Literal, TypedDict, cast
 
-from pydantic import BaseModel, PrivateAttr, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 from typing_extensions import Required
 
 from crewai.events.types.llm_events import LLMCallType
 from crewai.hooks.dispatch import HookAborted
-from crewai.llms.base_llm import BaseLLM, LLMCallBlockedError, llm_call_context
-from crewai.llms.providers.utils.common import safe_tool_conversion
-from crewai.utilities.agent_utils import is_context_length_exceeded
+from crewai.llms.base_llm import (
+    BaseLLM,
+    LLMCallBlockedError,
+    _configured_input,
+    llm_call_context,
+)
+from crewai.llms.providers.utils.common import (
+    claude_supports_vision,
+    safe_tool_conversion,
+)
+from crewai.types.usage_metrics import UsageMetrics
+from crewai.utilities.agent_utils import (
+    generate_tool_call_id,
+    is_context_length_exceeded,
+)
 from crewai.utilities.exceptions.context_window_exceeding_exception import (
     LLMContextLengthExceededError,
 )
@@ -50,6 +63,10 @@ except ImportError:
 
 
 STRUCTURED_OUTPUT_TOOL_NAME = "structured_output"
+
+_DEFAULT_READ_TIMEOUT: Final[float] = 300
+# botocore's ``max_attempts`` counts the first request, so 2 retries = 3 attempts.
+_DEFAULT_MAX_RETRIES: Final[int] = 2
 
 
 def _normalize_litellm_bedrock_kwargs(data: dict[str, Any]) -> dict[str, Any]:
@@ -118,9 +135,12 @@ def _preprocess_structured_data(
                 if not line:
                     continue
 
-                # Strip common list markers: "- item", "* item", "• item", "1. item", "1) item"
-                cleaned = re.sub(r"^[-*•]\s*", "", line)
-                cleaned = re.sub(r"^\d+[.)]\s*", "", cleaned)
+                # Strip a single common list marker: "- item", "* item",
+                # "• item", "1. item", "1) item". The marker must be
+                # followed by whitespace, and only one marker is removed,
+                # so signed/decimal numbers ("-1.25", "2.50") and items
+                # that themselves start with a number keep their value.
+                cleaned = re.sub(r"^(?:[-*•]|\d+[.)])\s+", "", line)
                 cleaned = cleaned.strip()
 
                 if cleaned:
@@ -224,6 +244,13 @@ class BedrockConverseStreamRequestBody(TypedDict, total=False):
     additionalModelResponseFieldPaths: list[str]
 
 
+# GPT-6 IDs include point releases (``openai.gpt-6.1-*``), so the family ends at
+# ``.`` or ``-``; Nova IDs carry a ``-v<n>`` version.
+_BEDROCK_VISION_MODEL: Final[re.Pattern[str]] = re.compile(
+    r"openai\.gpt-6[.-]|amazon\.nova-(?:lite|pro|premier|2-lite)-v\d"
+)
+
+
 class BedrockCompletion(BaseLLM):
     """AWS Bedrock native completion implementation using the Converse API.
 
@@ -249,10 +276,12 @@ class BedrockCompletion(BaseLLM):
 
     llm_type: Literal["bedrock"] = "bedrock"
     model: str = "anthropic.claude-3-5-sonnet-20241022-v2:0"
-    aws_access_key_id: str | None = None
-    aws_secret_access_key: str | None = None
-    aws_session_token: str | None = None
+    aws_access_key_id: str | None = Field(default=None, exclude=True)
+    aws_secret_access_key: str | None = Field(default=None, exclude=True)
+    aws_session_token: str | None = Field(default=None, exclude=True)
     region_name: str | None = None
+    timeout: float | None = None
+    max_retries: int | None = None
     max_tokens: int | None = None
     top_p: float | None = None
     top_k: int | None = None
@@ -335,19 +364,26 @@ class BedrockCompletion(BaseLLM):
         self._async_exit_stack = AsyncExitStack() if AIOBOTOCORE_AVAILABLE else None
         return self
 
-    def _build_sync_client(self) -> Any:
-        config = Config(
-            read_timeout=300,
-            retries={"max_attempts": 3, "mode": "adaptive"},
+    def _build_client_config(self) -> Config:
+        """Build the botocore config shared by the sync and async clients."""
+        timeout = _DEFAULT_READ_TIMEOUT if self.timeout is None else self.timeout
+        max_retries = (
+            _DEFAULT_MAX_RETRIES if self.max_retries is None else self.max_retries
+        )
+        return Config(
+            read_timeout=timeout,
+            retries={"max_attempts": max_retries + 1, "mode": "adaptive"},
             tcp_keepalive=True,
         )
+
+    def _build_sync_client(self) -> Any:
         session = Session(
             aws_access_key_id=self.aws_access_key_id,
             aws_secret_access_key=self.aws_secret_access_key,
             aws_session_token=self.aws_session_token,
             region_name=self.region_name,
         )
-        return session.client("bedrock-runtime", config=config)
+        return session.client("bedrock-runtime", config=self._build_client_config())
 
     def _get_sync_client(self) -> Any:
         if self._client is None:
@@ -358,6 +394,15 @@ class BedrockCompletion(BaseLLM):
         """Async client is set up separately by ``_ensure_async_client``
         using ``aiobotocore`` inside an exit stack."""
         return self._async_client
+
+    def _counts_tokens_remotely(self) -> bool:
+        return True
+
+    def _preflight_extra_input(self) -> str | None:
+        """The configured response format and additional request fields."""
+        return _configured_input(
+            self.response_format, self.additional_model_request_fields
+        )
 
     def get_input_tokens_count(
         self,
@@ -439,6 +484,10 @@ class BedrockCompletion(BaseLLM):
         config = super().to_config_dict()
         if self.region_name and self.region_name != "us-east-1":
             config["region_name"] = self.region_name
+        if self.timeout is not None:
+            config["timeout"] = self.timeout
+        if self.max_retries is not None:
+            config["max_retries"] = self.max_retries
         if self.max_tokens is not None:
             config["max_tokens"] = self.max_tokens
         if self.top_p is not None:
@@ -1311,6 +1360,7 @@ class BedrockCompletion(BaseLLM):
                     aws_access_key_id=self.aws_access_key_id,
                     aws_secret_access_key=self.aws_secret_access_key,
                     aws_session_token=self.aws_session_token,
+                    config=self._build_client_config(),
                 )
             )
             self._async_client = client
@@ -1969,7 +2019,7 @@ class BedrockCompletion(BaseLLM):
                         func = tc.get("function", {})
                         tool_use_block = {
                             "toolUse": {
-                                "toolUseId": tc.get("id", f"call_{id(tc)}"),
+                                "toolUseId": tc.get("id") or generate_tool_call_id(),
                                 "name": func.get("name", ""),
                                 "input": func.get("arguments", {})
                                 if isinstance(func.get("arguments"), dict)
@@ -2057,7 +2107,21 @@ class BedrockCompletion(BaseLLM):
                 },
             )
 
-        return converse_messages, system_message
+        # Converse requires roles to alternate; a user message can follow tool
+        # results or another user message (an agent's per-turn data message).
+        merged: list[LLMMessage] = []
+        for message in converse_messages:
+            if merged and merged[-1]["role"] == message["role"]:
+                merged[-1] = {
+                    "role": message["role"],
+                    "content": [
+                        *cast("list[dict[str, Any]]", merged[-1]["content"]),
+                        *cast("list[dict[str, Any]]", message["content"]),
+                    ],
+                }
+            else:
+                merged.append(message)
+        return merged, system_message
 
     @staticmethod
     def _messages_contain_tool_content(messages: list[LLMMessage]) -> bool:
@@ -2217,11 +2281,15 @@ class BedrockCompletion(BaseLLM):
         )
         cached_tokens = raw_cached if isinstance(raw_cached, int) else 0
 
-        self._token_usage["prompt_tokens"] += input_tokens
-        self._token_usage["completion_tokens"] += output_tokens
-        self._token_usage["total_tokens"] += total_tokens
-        self._token_usage["successful_requests"] += 1
-        self._token_usage["cached_prompt_tokens"] += cached_tokens
+        self._add_usage(
+            UsageMetrics(
+                prompt_tokens=input_tokens,
+                completion_tokens=output_tokens,
+                total_tokens=total_tokens,
+                successful_requests=1,
+                cached_prompt_tokens=cached_tokens,
+            )
+        )
 
     def supports_function_calling(self) -> bool:
         """Check if the model supports function calling."""
@@ -2254,32 +2322,21 @@ class BedrockCompletion(BaseLLM):
     def supports_multimodal(self) -> bool:
         """Check if the model supports multimodal inputs.
 
-        Claude 3+, Nova Lite/Pro/Premier and OpenAI GPT-6 (Sol, Luna, Astra)
-        on Bedrock support vision.
+        Claude 3+, Nova Lite/Pro/Premier/2 Lite and OpenAI GPT-6 (Sol, Luna,
+        Astra) on Bedrock support vision, also behind a geo inference profile
+        prefix (``us.``, ``eu.``, ``global.``, ...).
 
         Returns:
             True if the model supports images.
         """
+        from crewai.llms.context_window import _REGION_PREFIXES
+
         model_lower = self.model.lower()
-        vision_models = (
-            "anthropic.claude-3",
-            "anthropic.claude-sonnet-4",
-            "anthropic.claude-opus-4",
-            "anthropic.claude-haiku-4",
-            "openai.gpt-6",
-            "us.openai.gpt-6",
-            "global.openai.gpt-6",
-            "amazon.nova-lite",
-            "amazon.nova-pro",
-            "amazon.nova-premier",
-            "us.amazon.nova-lite",
-            "us.amazon.nova-pro",
-            "us.amazon.nova-premier",
-            "us.anthropic.claude-sonnet-4",
-            "us.anthropic.claude-opus-4",
-            "us.anthropic.claude-haiku-4",
-        )
-        return any(model_lower.startswith(m) for m in vision_models)
+        if model_lower.startswith(_REGION_PREFIXES):
+            model_lower = model_lower.split(".", 1)[1]
+        if model_lower.startswith("anthropic."):
+            return claude_supports_vision(model_lower.removeprefix("anthropic."))
+        return _BEDROCK_VISION_MODEL.match(model_lower) is not None
 
     def _is_nova_model(self) -> bool:
         """Check if the model is an Amazon Nova model.

@@ -24,6 +24,7 @@ Those calls move to the Responses API, and the model is remembered so its later
 calls go there directly.
 """
 
+import asyncio
 import gzip
 import json
 import logging
@@ -36,6 +37,7 @@ from openai import BadRequestError
 from crewai import Agent, Crew, Task
 from crewai.llms.providers.openai.completion import (
     _LEARNED_RESPONSES_ONLY_MODELS,
+    _LEARNED_TOOLS_WITHOUT_REASONING_MODELS,
     OpenAICompletion,
 )
 from crewai.tools import tool
@@ -130,10 +132,12 @@ def responses_only_tools_error() -> BadRequestError:
 
 @pytest.fixture(autouse=True)
 def _clear_learned_models():
-    """Keep the process-wide learned set from leaking between tests."""
+    """Keep the process-wide learned sets from leaking between tests."""
     _LEARNED_RESPONSES_ONLY_MODELS.clear()
+    _LEARNED_TOOLS_WITHOUT_REASONING_MODELS.clear()
     yield
     _LEARNED_RESPONSES_ONLY_MODELS.clear()
+    _LEARNED_TOOLS_WITHOUT_REASONING_MODELS.clear()
 
 
 class TestErrorDetection:
@@ -322,6 +326,86 @@ class TestRetryBehaviour:
 
         assert await llm._acall_completions(MESSAGES, tools=TOOLS) == "ok"
         assert seen[1]["reasoning_effort"] == "none"
+
+
+def _accepts_tools_only_without_reasoning(params: dict, **kwargs):
+    """Chat completions as GPT-6 Luna serves it: tools need reasoning_effort="none"."""
+    if params.get("tools") and params.get("reasoning_effort") != "none":
+        raise tools_effort_error("gpt-6-luna")
+    return "ok"
+
+
+class TestToolsWithoutReasoningAreRemembered:
+    """The rejected round trip is paid once per model and endpoint, not per call."""
+
+    def test_the_next_tool_call_sends_none_up_front(self, monkeypatch):
+        seen: list[dict] = []
+
+        def handle(params, **kwargs):
+            seen.append(params)
+            return _accepts_tools_only_without_reasoning(params)
+
+        for _ in range(2):
+            llm = build("gpt-6-luna")
+            monkeypatch.setattr(llm, "_handle_completion", handle)
+            assert llm._call_completions(MESSAGES, tools=TOOLS) == "ok"
+
+        assert [p.get("reasoning_effort") for p in seen] == [None, "none", "none"]
+
+    def test_a_streamed_tool_call_learns_it_too(self, monkeypatch):
+        seen: list[dict] = []
+
+        def handle(params, **kwargs):
+            seen.append(params)
+            return _accepts_tools_only_without_reasoning(params)
+
+        for _ in range(2):
+            llm = build("gpt-6-luna", stream=True)
+            monkeypatch.setattr(llm, "_handle_streaming_completion", handle)
+            assert llm._call_completions(MESSAGES, tools=TOOLS) == "ok"
+
+        assert [p.get("reasoning_effort") for p in seen] == [None, "none", "none"]
+
+    @pytest.mark.asyncio
+    async def test_the_async_path_learns_it_too(self, monkeypatch):
+        seen: list[dict] = []
+
+        async def handle(params, **kwargs):
+            seen.append(params)
+            return _accepts_tools_only_without_reasoning(params)
+
+        for _ in range(2):
+            llm = build("gpt-6-luna")
+            monkeypatch.setattr(llm, "_ahandle_completion", handle)
+            assert await llm._acall_completions(MESSAGES, tools=TOOLS) == "ok"
+
+        assert [p.get("reasoning_effort") for p in seen] == [None, "none", "none"]
+
+    def test_a_call_without_tools_keeps_its_reasoning(self, monkeypatch):
+        llm = build("gpt-6-luna")
+        monkeypatch.setattr(llm, "_handle_completion", _accepts_tools_only_without_reasoning)
+        llm._call_completions(MESSAGES, tools=TOOLS)
+
+        params = build("gpt-6-luna")._prepare_completion_params(MESSAGES)
+
+        assert "reasoning_effort" not in params
+
+    def test_a_lesson_from_one_endpoint_stays_there(self, monkeypatch):
+        llm = build("gpt-6-luna", base_url="https://gateway.example/v1")
+        monkeypatch.setattr(llm, "_handle_completion", _accepts_tools_only_without_reasoning)
+        llm._call_completions(MESSAGES, tools=TOOLS)
+
+        params = build("gpt-6-luna")._prepare_completion_params(MESSAGES, tools=TOOLS)
+
+        assert "reasoning_effort" not in params
+
+    def test_a_model_that_refuses_none_is_not_recorded(self, monkeypatch):
+        llm = build("gpt-6.1-sol")
+        monkeypatch.setattr(llm, "_handle_completion", _rejects_tools_like_gpt_6_1_sol)
+        monkeypatch.setattr(llm, "_call_responses", lambda **kwargs: "via responses")
+
+        assert llm._call_completions(MESSAGES, tools=TOOLS) == "via responses"
+        assert not _LEARNED_TOOLS_WITHOUT_REASONING_MODELS
 
 
 def _rejects_tools_like_gpt_6_1_sol(params: dict, **kwargs):
@@ -540,6 +624,66 @@ class TestToolsOnlyOnResponses:
         assert llm._effective_api() == "completions"
 
 
+class TestAskingForReasoning:
+    """GPT-6 Luna reasons with tools only when ``reasoning_effort`` is set."""
+
+    @staticmethod
+    def _serve(llm: OpenAICompletion, monkeypatch) -> tuple[list[dict], list[dict]]:
+        chat: list[dict] = []
+        responses: list[dict] = []
+        kind = "streaming_" if llm.stream else ""
+
+        def fake_chat(params, **kwargs):
+            chat.append(params)
+            return _accepts_tools_only_without_reasoning(params)
+
+        def fake_responses(params, **kwargs):
+            responses.append(params)
+            return "391"
+
+        async def fake_achat(params, **kwargs):
+            return fake_chat(params)
+
+        async def fake_aresponses(params, **kwargs):
+            return fake_responses(params)
+
+        monkeypatch.setattr(llm, f"_handle_{kind}completion", fake_chat)
+        monkeypatch.setattr(llm, f"_handle_{kind}responses", fake_responses)
+        monkeypatch.setattr(llm, f"_ahandle_{kind}completion", fake_achat)
+        monkeypatch.setattr(llm, f"_ahandle_{kind}responses", fake_aresponses)
+        return chat, responses
+
+    @pytest.mark.parametrize("run_async", [False, True])
+    @pytest.mark.parametrize("stream", [False, True])
+    def test_the_effort_is_kept(self, monkeypatch, stream, run_async):
+        llm = build("gpt-6-luna", reasoning_effort="high", stream=stream)
+        chat, responses = self._serve(llm, monkeypatch)
+
+        for _ in range(2):
+            if run_async:
+                answer = asyncio.run(llm.acall(MESSAGES, tools=TOOLS))
+            else:
+                answer = llm.call(MESSAGES, tools=TOOLS)
+            assert answer == "391"
+
+        assert len(chat) == 1, "the rejected call is paid once"
+        assert [p["reasoning"] for p in responses] == [{"effort": "high"}] * 2
+
+    @pytest.mark.parametrize("asked_first", [False, True])
+    def test_one_instance_asking_changes_no_other(self, monkeypatch, asked_first):
+        default = build("gpt-6-luna")
+        asked = build("gpt-6-luna", reasoning_effort="high")
+        chat, moved = self._serve(default, monkeypatch)
+        _, responses = self._serve(asked, monkeypatch)
+
+        for llm in (asked, default) if asked_first else (default, asked):
+            llm.call(MESSAGES, tools=TOOLS)
+
+        assert chat[-1]["reasoning_effort"] == "none"
+        assert moved == []
+        assert [p["reasoning"] for p in responses] == [{"effort": "high"}]
+
+
 class TestLearnedPerEndpoint:
     """What one endpoint taught never reroutes the same model name elsewhere."""
 
@@ -604,9 +748,13 @@ def _streamed_function_call() -> list[SimpleNamespace]:
         name="multiply",
         arguments='{"a": 17, "b": 23}',
     )
+    response = SimpleNamespace(
+        id="resp_1", status="completed", output=[item], usage=None
+    )
     return [
-        SimpleNamespace(type="response.created", response=SimpleNamespace(id="resp_1")),
+        SimpleNamespace(type="response.created", response=response),
         SimpleNamespace(type="response.output_item.done", item=item),
+        SimpleNamespace(type="response.completed", response=response),
     ]
 
 

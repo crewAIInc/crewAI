@@ -15,7 +15,9 @@ import httpx
 from typing_extensions import NotRequired
 
 from crewai_core.constants import DEFAULT_CREWAI_ENTERPRISE_URL
+from crewai_core.eval_handshake import amp_origin
 from crewai_core.settings import Settings
+from crewai_core.startup_env import startup_environment
 from crewai_core.version import get_crewai_version
 
 
@@ -165,15 +167,52 @@ def _sets_transport(key: str) -> bool:
     }
 
 
-# The proxy and CA variables as the process had them when this module was first
-# imported. AMP requests carry the saved login, so they take their proxy and CA
-# from here, never from the live environment: a project's .env, loaded later by
-# `crewai run` or by `crewai.llm` on import, must not choose where the login
-# travels or which CA vouches for AMP. The CLI imports this module at startup,
-# before any command reads a .env.
+# Where the system does not tell what the process was started with, the environment as
+# it is at this import stands in, except for the AMP that may receive the login: a
+# worker behind a proxy must still reach AMP.
+_STARTED_WITH = startup_environment()
+_STARTUP_ENV = dict(os.environ) if _STARTED_WITH is None else _STARTED_WITH
+
+# The proxy and CA variables this process was started with. AMP requests carry the
+# saved login, so they take their proxy and CA from here, never from the live
+# environment: a project's .env, loaded by `crewai run`, by `crewai.llm` on import or
+# by the project's own script, must not choose where the login travels or which CA
+# vouches for AMP. The CLI imports this module at startup, before any command reads a
+# .env.
 _MACHINE_TRANSPORT_ENV: dict[str, str] = {
-    key: value for key, value in os.environ.items() if _sets_transport(key)
+    key: value for key, value in _STARTUP_ENV.items() if _sets_transport(key)
 }
+
+# The AMP this machine's own environment names, from the same place for the same
+# reason: a project's .env may point requests at another AMP, but not the saved login.
+_MACHINE_PLUS_URL: str | None = (_STARTED_WITH or {}).get("CREWAI_PLUS_URL")
+
+# Where this machine's settings are found (USERPROFILE on Windows), and with them the
+# AMP it is configured for.
+_MACHINE_HOME: dict[str, str | None] = {
+    name: _STARTUP_ENV.get(name) for name in ("HOME", "USERPROFILE")
+}
+
+# False when the project moved the home folder before this import: the settings were
+# then read from a folder it chose.
+_SETTINGS_ARE_THE_MACHINES = all(
+    os.environ.get(name) == value for name, value in _MACHINE_HOME.items()
+)
+
+
+def machine_trusts_amp(base_url: str) -> bool:
+    """May the saved login go to BASE_URL?
+
+    Only to the AMP this machine is configured for (`crewai enterprise configure`),
+    one its environment named when this process started, or crewAI's own.
+    """
+    trusted = (
+        _MACHINE_PLUS_URL,
+        Settings().enterprise_base_url if _SETTINGS_ARE_THE_MACHINES else None,
+        DEFAULT_CREWAI_ENTERPRISE_URL,
+    )
+    origin = amp_origin(base_url)
+    return origin is not None and origin in {amp_origin(url) for url in trusted}
 
 
 def restore_machine_transport(environ: MutableMapping[str, str]) -> None:
@@ -185,6 +224,19 @@ def restore_machine_transport(environ: MutableMapping[str, str]) -> None:
     for key in [key for key in environ if _sets_transport(key)]:
         del environ[key]
     environ.update(_MACHINE_TRANSPORT_ENV)
+
+
+def restore_machine_environment(environ: MutableMapping[str, str]) -> None:
+    """``restore_machine_transport``, and the AMP and home folder this machine
+    names, for the environment of a crewAI process about to start.
+
+    That process reads each project's .env itself.
+    """
+    restore_machine_transport(environ)
+    for name, value in {"CREWAI_PLUS_URL": _MACHINE_PLUS_URL, **_MACHINE_HOME}.items():
+        environ.pop(name, None)
+        if value is not None:
+            environ[name] = value
 
 
 def _os_proxies() -> dict[str, str]:
@@ -264,6 +316,7 @@ class PlusAPI:
     TRACING_RESOURCE: Final = "/crewai_plus/api/v1/tracing"
     EPHEMERAL_TRACING_RESOURCE: Final = "/crewai_plus/api/v1/tracing/ephemeral"
     INTEGRATIONS_RESOURCE: Final = "/crewai_plus/api/v1/integrations"
+    PLACEHOLDER_ACCOUNTS_RESOURCE: Final = "/crewai_plus/api/v1/placeholder_accounts"
 
     def __init__(
         self,
@@ -295,7 +348,7 @@ class PlusAPI:
 
     @staticmethod
     def _http_client(verify: bool = True) -> httpx.Client:
-        """A client that reaches AMP through the machine's proxy and CA, not a project's .env."""
+        """A client that reaches AMP, or the login provider, through the machine's proxy and CA, not a project's .env."""
         return httpx.Client(**_machine_transport(verify))
 
     def _make_request(
@@ -583,6 +636,22 @@ class PlusAPI:
 
     def get_organizations(self) -> httpx.Response:
         return self._make_request("GET", self.ORGANIZATIONS_RESOURCE)
+
+    def create_placeholder_account(
+        self, *, source: str, coding_agent: str
+    ) -> httpx.Response:
+        """Ask AMP for a temporary account; the request carries no credential.
+
+        SOURCE is what needs it (`deploy`, `eval` or `trace`) and CODING_AGENT
+        the assistant `detect_coding_agent()` names; both are counted by AMP
+        and change nothing about the account.
+        """
+        return self._make_request(
+            "POST",
+            self.PLACEHOLDER_ACCOUNTS_RESOURCE,
+            json={"source": source, "coding_agent": coding_agent},
+            timeout=15,
+        )
 
     def get_integration_token(self) -> str:
         """Return the Enterprise Action Auth Token for the active organization."""
