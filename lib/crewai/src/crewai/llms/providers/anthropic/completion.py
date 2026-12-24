@@ -234,6 +234,25 @@ def _tool_use_input(block: _AnthropicToolUseBlock) -> dict[str, Any]:
     )
 
 
+def _tool_calls_may_run(message: Any) -> bool:
+    """Whether Anthropic's stop reason lets a reply's tool calls run.
+
+    Anthropic expects callers to run a reply's ``tool_use`` blocks only when the reply stopped for
+    ``tool_use``. A reply cut short by ``max_tokens`` or ``schema_enforcement_failed`` still carries
+    them, but their input is incomplete, so running them calls the tool with arguments that never
+    arrived and defaults for the rest. A reply that reports no stop reason keeps the previous
+    behaviour, so providers reached through a proxy that omits it are unaffected.
+    """
+    stop_reason = getattr(message, "stop_reason", None)
+    if stop_reason is None or stop_reason == "tool_use":
+        return True
+    logging.warning(
+        "Anthropic stopped with stop_reason=%r, so the reply's tool calls were not run: their input may be incomplete.",
+        stop_reason,
+    )
+    return False
+
+
 def _tools_named_in_history(messages: list[LLMMessage]) -> list[dict[str, Any]]:
     """Return an open-schema definition for each tool the history's tool_use blocks name."""
     names: dict[str, None] = {}
@@ -1267,7 +1286,7 @@ class AnthropicCompletion(BaseLLM):
         if response.content:
             tool_uses = _tool_use_blocks(list(response.content))
 
-            if tool_uses:
+            if tool_uses and _tool_calls_may_run(response):
                 # Without available_functions, return tool calls so the executor can
                 # manage execution with proper message history and post-tool reasoning prompts
                 if not available_functions:
@@ -1501,7 +1520,7 @@ class AnthropicCompletion(BaseLLM):
         if final_message.content:
             tool_uses = _tool_use_blocks(list(final_message.content))
 
-            if tool_uses:
+            if tool_uses and _tool_calls_may_run(final_message):
                 if not available_functions:
                     self._emit_call_completed_event(
                         response=list(tool_uses),
@@ -1829,7 +1848,7 @@ class AnthropicCompletion(BaseLLM):
         if response.content:
             tool_uses = _tool_use_blocks(list(response.content))
 
-            if tool_uses:
+            if tool_uses and _tool_calls_may_run(response):
                 if not available_functions:
                     self._emit_call_completed_event(
                         response=list(tool_uses),
@@ -2039,7 +2058,7 @@ class AnthropicCompletion(BaseLLM):
         if final_message.content:
             tool_uses = _tool_use_blocks(list(final_message.content))
 
-            if tool_uses:
+            if tool_uses and _tool_calls_may_run(final_message):
                 if not available_functions:
                     self._emit_call_completed_event(
                         response=list(tool_uses),
