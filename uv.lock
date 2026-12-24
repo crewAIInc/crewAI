@@ -11028,11 +11028,11 @@ wheels = [
 
 [[package]]
 name = "types-aiofiles"
-version = "25.1.0.20260518"
+version = "25.1.0.20261220"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/df/42/f5b9b90162d2196f016b87228d6bf43f2c2c0c6501bfd5415001b3eb68bb/types_aiofiles-25.1.0.20260518.tar.gz", hash = "sha256:c0c95eb78755d4fa7b397d4f0332c632714dd7cd0d17f49b96e31d4d7a8d8c76", size = 14891, upload-time = "2026-05-18T06:05:27.804Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/14/1b/433285a9fd13b81326e5f2bb87340a82b31dc23384d6944403dbc5cad0ee/types_aiofiles-25.1.0.20261220.tar.gz", hash = "sha256:fd83171435932ef39dfb771d1d6df510f9f364c0e67da00952c0e4ad88c448fc", size = 15117, upload-time = "2026-12-20T07:18:04.244Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ca/3d/7a9ed9faafeae3aa3b5bc22fa5b979ff9cf3c83ecbe919b58eae07795b8c/types_aiofiles-25.1.0.20260518-py3-none-any.whl", hash = "sha256:f776bdfb4bec17f743d9ef042e61edf03bdcc7821fc08556fba9b63d873fdea9", size = 14377, upload-time = "2026-05-18T06:05:26.871Z" },
+    { url = "https://files.pythonhosted.org/packages/25/78/a7ed64f1d2587ef54af758212362f17acea1443b96addc311f7d075308f9/types_aiofiles-25.1.0.20261220-py3-none-any.whl", hash = "sha256:6280974a6131148711fbf8eed2c78a5e8a60676258a575cd0c72990d43c45a1b", size = 14401, upload-time = "2026-12-20T07:18:03.155Z" },
 ]
 
 [[package]]
