@@ -14,6 +14,7 @@ from typing import (
     TypeVar,
     overload,
 )
+import warnings
 
 from pydantic import (
     BaseModel,
@@ -45,6 +46,7 @@ from crewai.types.callback import (
     _trusted_deserialize,
     callable_to_string,
 )
+from crewai.utilities.saved_credentials import restore_credentials, save_credentials
 from crewai.utilities.string_utils import sanitize_tool_name
 
 
@@ -97,7 +99,65 @@ def _resolve_tool_dict(value: dict[str, Any]) -> Any:
         # crewAI's own cache functions need no import, so restoring them must
         # not require the opt-in.
         data["cache_function"] = _BUILTIN_CACHE_FUNCTIONS[saved]
-    return tool_cls.model_validate(data)  # type: ignore[attr-defined]
+
+    missing: list[str] = []
+    own = _own_settings(data)
+    data = {name: item for name, item in data.items() if name not in own}
+    data.update(restore_credentials(own, missing))
+    try:
+        tool = tool_cls.model_validate(data)  # type: ignore[attr-defined]
+    except Exception:
+        if not missing:
+            raise
+        return _tool_without_credentials(value, data, missing)
+    unset = [name for name in missing if not getattr(tool, name, None)]
+    if unset:
+        warnings.warn(
+            f"Tool {tool.name!r} was restored without {', '.join(unset)}, which a "
+            "checkpoint does not hold. Set it again on the tool.",
+            stacklevel=2,
+        )
+    return tool
+
+
+def _own_settings(data: dict[str, Any]) -> dict[str, Any]:
+    """The settings a tool class adds to those every tool has."""
+    return {
+        name: value
+        for name, value in data.items()
+        if name not in BaseTool.model_fields and name != "tool_type"
+    }
+
+
+def save_tool(tool: BaseTool) -> dict[str, Any]:
+    """The JSON data a checkpoint holds for a tool, without its credentials."""
+    if tool._saved_as is not None:
+        return tool._saved_as
+    data = tool.model_dump(mode="json")
+    return {**data, **save_credentials(_own_settings(data))}
+
+
+def _tool_without_credentials(
+    saved: dict[str, Any], data: dict[str, Any], missing: list[str]
+) -> Tool[..., Any]:
+    """Stand in for a tool that cannot be built without its credentials.
+
+    The run is restored, so the tool can be set again, and the next checkpoint
+    still holds the original tool.
+    """
+    reason = (
+        f"a checkpoint does not hold its {', '.join(missing)}. Set the tool again, "
+        "or keep the value in an environment variable"
+    )
+    warnings.warn(f"Tool {data.get('name')!r} cannot be used: {reason}.", stacklevel=2)
+
+    def unavailable(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError(f"This tool was not restored from the checkpoint: {reason}.")
+
+    settings = {name: data[name] for name in BaseTool.model_fields if name in data}
+    tool: Tool[..., Any] = Tool.model_validate({**settings, "func": unavailable})
+    tool._saved_as = saved
+    return tool
 
 
 def _default_cache_function(_args: Any = None, _result: Any = None) -> bool:
@@ -233,7 +293,7 @@ class BaseTool(BaseModel, ABC):
             _validate_tool,
             default_schema,
             serialization=core_schema.plain_serializer_function_ser_schema(
-                lambda v: v.model_dump(mode="json"),
+                save_tool,
                 info_arg=False,
                 when_used="json",
             ),
@@ -308,6 +368,8 @@ class BaseTool(BaseModel, ABC):
         description="Current number of times this tool has been used.",
     )
     _usage_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
+    # The saved data of the tool this one stands in for after a restore.
+    _saved_as: dict[str, Any] | None = PrivateAttr(default=None)
 
     @computed_field  # type: ignore[prop-decorator]
     @property

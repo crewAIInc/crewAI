@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Annotated, Any, Final, Literal
 import uuid
+import warnings
 
 from crewai_core.platform_apps import PlatformApp
 from pydantic import (
@@ -20,6 +21,7 @@ from pydantic import (
     SerializerFunctionWrapHandler,
     TypeAdapter,
     WrapSerializer,
+    field_serializer,
     field_validator,
     model_validator,
 )
@@ -58,6 +60,7 @@ from crewai.utilities.config import process_config
 from crewai.utilities.i18n import I18N, get_i18n
 from crewai.utilities.logger import Logger
 from crewai.utilities.rpm_controller import RPMController
+from crewai.utilities.saved_credentials import restore_credentials, save_credentials
 from crewai.utilities.string_utils import interpolate_only
 
 
@@ -587,6 +590,37 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
             validated_apps.append(app)
 
         return list(set(validated_apps))
+
+    @field_serializer("mcps", when_used="json")
+    def _serialize_mcps(
+        self, mcps: list[str | MCPServerConfig] | None
+    ) -> list[str | dict[str, Any]] | None:
+        if mcps is None:
+            return None
+        return [
+            save_credentials(
+                mcp if isinstance(mcp, str) else mcp.model_dump(mode="json")
+            )
+            for mcp in mcps
+        ]
+
+    @field_validator("mcps", mode="before")
+    @classmethod
+    def _restore_mcp_credentials(cls, mcps: Any) -> Any:
+        if not isinstance(mcps, list):
+            return mcps
+        missing: list[str] = []
+        restored = [
+            restore_credentials(mcp, missing, "" if isinstance(mcp, dict) else "url")
+            for mcp in mcps
+        ]
+        if missing:
+            warnings.warn(
+                f"MCP servers were restored without {', '.join(missing)}, which a "
+                "checkpoint does not hold. Set `mcps` again on the agent.",
+                stacklevel=2,
+            )
+        return restored
 
     @field_validator("mcps")
     @classmethod
