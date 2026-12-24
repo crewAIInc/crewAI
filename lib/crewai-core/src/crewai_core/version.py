@@ -8,6 +8,7 @@ helpers here without re-implementing them.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import suppress
 from datetime import datetime, timedelta
 from functools import cache, lru_cache
 import importlib.metadata
@@ -41,10 +42,8 @@ def get_crewai_version() -> str:
 
 @lru_cache(maxsize=1)
 def _get_cache_file() -> Path:
-    """Return the path to the version cache file, creating the dir if needed."""
-    cache_dir = Path(user_cache_dir("crewai"))
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    return cache_dir / "version_cache.json"
+    """Return the cache path without requiring write access."""
+    return Path(user_cache_dir("crewai")) / "version_cache.json"
 
 
 def _is_cache_valid(cache_data: Mapping[str, Any]) -> bool:
@@ -113,14 +112,12 @@ def _is_version_yanked(
 def get_latest_version_from_pypi(timeout: int = 2) -> str | None:
     """Return the latest non-yanked PyPI version of CrewAI, or ``None`` on failure."""
     cache_file = _get_cache_file()
-    if cache_file.exists():
-        try:
+    with suppress(json.JSONDecodeError, OSError):
+        if cache_file.exists():
             cache_data = json.loads(cache_file.read_text())
             if _is_cache_valid(cache_data) and "current_version" in cache_data:
                 version: str | None = cache_data.get("version")
                 return version
-        except (json.JSONDecodeError, OSError):
-            pass
 
     try:
         with request.urlopen(
@@ -140,7 +137,10 @@ def get_latest_version_from_pypi(timeout: int = 2) -> str | None:
                 "current_version_yanked": is_yanked,
                 "current_version_yanked_reason": yanked_reason,
             }
-            cache_file.write_text(json.dumps(cache_data))
+            # A read-only cache should not discard a successful lookup.
+            with suppress(OSError):
+                cache_file.parent.mkdir(parents=True, exist_ok=True)
+                cache_file.write_text(json.dumps(cache_data))
 
             return latest_version
     except (URLError, json.JSONDecodeError, KeyError, OSError):
@@ -150,8 +150,8 @@ def get_latest_version_from_pypi(timeout: int = 2) -> str | None:
 def is_current_version_yanked() -> tuple[bool, str]:
     """Return ``(yanked, reason)`` for the currently installed version."""
     cache_file = _get_cache_file()
-    if cache_file.exists():
-        try:
+    with suppress(json.JSONDecodeError, OSError):
+        if cache_file.exists():
             cache_data = json.loads(cache_file.read_text())
             if _is_cache_valid(cache_data) and "current_version" in cache_data:
                 current = get_crewai_version()
@@ -160,8 +160,6 @@ def is_current_version_yanked() -> tuple[bool, str]:
                         bool(cache_data.get("current_version_yanked", False)),
                         str(cache_data.get("current_version_yanked_reason", "")),
                     )
-        except (json.JSONDecodeError, OSError):
-            pass
 
     get_latest_version_from_pypi()
 
