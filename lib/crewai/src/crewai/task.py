@@ -31,7 +31,6 @@ from pydantic import (
     BeforeValidator,
     Field,
     PrivateAttr,
-    ValidationError,
     field_validator,
     model_validator,
 )
@@ -55,6 +54,7 @@ from crewai.events.types.task_events import (
     TaskFailedEvent,
     TaskStartedEvent,
 )
+from crewai.hooks.dispatch import HookAborted
 from crewai.llms.base_llm import BaseLLM
 from crewai.security import Fingerprint, SecurityConfig
 from crewai.tasks.output_format import OutputFormat
@@ -1375,7 +1375,9 @@ Follow these guidelines:
         if isinstance(model_output, str):
             try:
                 model_output = validate_model(model_output, model, is_json_output)
-            except ValidationError:
+            except HookAborted:
+                raise
+            except Exception:
                 return None, None
         if isinstance(model_output, BaseModel):
             return model_output, None
