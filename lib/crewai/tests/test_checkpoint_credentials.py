@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 import warnings
 
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, model_validator
 import pytest
 
 from crewai import Agent, CheckpointConfig, Crew, Task
@@ -218,6 +218,60 @@ def test_invalid_setting_is_reported_even_when_a_key_is_missing(tmp_path: Path) 
     assert '"limit":10' in text
     path.write_text(text.replace('"limit":10', '"limit":"many"'))
     with pytest.raises(ValueError, match="limit"):
+        Crew.from_checkpoint(config)
+
+
+class PickyTool(StrictTool):
+    name: str = "picky"
+    api_key: str = ""
+
+    @model_validator(mode="after")
+    def _check(self) -> PickyTool:
+        if self.limit == 13:
+            raise ValueError("13 is not a limit")
+        if not self.api_key:
+            raise ValueError("No key provided")
+        return self
+
+
+class ConnectingTool(StrictTool):
+    name: str = "connecting"
+    api_key: str = ""
+
+    def model_post_init(self, context: Any) -> None:
+        if not self.api_key:
+            raise ConnectionError("cannot log in to planted-host")
+
+
+@pytest.mark.parametrize(
+    ("tool_class", "limit", "shown"),
+    [
+        (PickyTool, 10, "No key provided"),
+        (PickyTool, 13, "13 is not a limit"),
+        (ConnectingTool, 10, "ConnectionError"),
+    ],
+)
+def test_the_error_of_a_tool_without_its_key_is_shown(
+    tool_class: type[StrictTool], limit: int, shown: str, tmp_path: Path
+) -> None:
+    text, config = _save(_crew(_agent(tools=[tool_class(api_key="planted")])), tmp_path)
+    Path(str(config.restore_from)).write_text(
+        text.replace('"limit":10', f'"limit":{limit}')
+    )
+    with pytest.warns(UserWarning, match=shown) as caught:
+        tool = Crew.from_checkpoint(config).agents[0].tools[0]
+    assert not any("planted" in str(warning.message) for warning in caught)
+    with pytest.raises(RuntimeError, match=shown) as raised:
+        tool.run(query="q")
+    assert raised.value.__cause__ is not None
+
+
+def test_a_model_error_without_a_missing_key_still_raises(tmp_path: Path) -> None:
+    crew = _crew(_agent(tools=[SearchTool(), PickyTool(api_key="planted")]))
+    text, config = _save(crew, tmp_path)
+    text = text.replace('"limit":10', '"limit":13').replace('"${env:}"', '"a-key"')
+    Path(str(config.restore_from)).write_text(text)
+    with pytest.raises(ValueError, match="13 is not a limit"):
         Crew.from_checkpoint(config)
 
 

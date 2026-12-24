@@ -123,7 +123,7 @@ def _resolve_tool_dict(
     except Exception as error:
         if not missing or _has_other_errors(error, missing):
             raise
-        return _tool_without_credentials(value, data, missing)
+        return _tool_without_credentials(value, data, missing, error)
     unset = [name for name in missing if not getattr(tool, name, None)]
     if unset:
         warnings.warn(
@@ -167,18 +167,31 @@ def save_tool(tool: BaseTool) -> dict[str, Any]:
 
 
 def _tool_without_credentials(
-    saved: dict[str, Any], data: dict[str, Any], missing: list[str]
+    saved: dict[str, Any],
+    data: dict[str, Any],
+    missing: list[str],
+    error: Exception,
 ) -> Tool[..., Any]:
     """Stand in for a tool that cannot be built without its credentials.
 
     The run is restored, so the tool can be set again, and the next checkpoint
-    still holds the original tool.
+    still holds the original tool. Tools report a missing credential in many ways,
+    such as a failed login, so ``error`` is shown in case it is about something else.
     """
+    # Another exception's text can hold a connection string, so only its type is shown.
+    cause = (
+        "; ".join(item["msg"] for item in error.errors())
+        if isinstance(error, ValidationError)
+        else type(error).__name__
+    )
     reason = f"a checkpoint does not hold its {', '.join(missing)}. {RESTORE_HINT}"
+    reason = f"{reason}. Building it failed with: {cause}"
     warnings.warn(f"Tool {data.get('name')!r} cannot be used: {reason}.", stacklevel=2)
 
     def unavailable(*_args: Any, **_kwargs: Any) -> Any:
-        raise RuntimeError(f"This tool was not restored from the checkpoint: {reason}.")
+        raise RuntimeError(
+            f"This tool was not restored from the checkpoint: {reason}."
+        ) from error
 
     settings = {name: data[name] for name in BaseTool.model_fields if name in data}
     tool: Tool[..., Any] = Tool.model_validate({**settings, "func": unavailable})
