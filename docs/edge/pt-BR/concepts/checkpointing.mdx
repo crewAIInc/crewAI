@@ -67,6 +67,8 @@ A execução retomada continua gravando checkpoints com a configuração com que
 
 Um LLM é salvo pelo nome do modelo e reconstruído como um LLM de provedor. Uma subclasse personalizada de `BaseLLM` volta como um LLM de provedor com esse nome de modelo, então defina-a novamente depois de `from_checkpoint()` e antes de `kickoff()`.
 
+As chaves de API e as credenciais da AWS de um LLM não são salvas. O LLM restaurado as lê novamente do ambiente. Se você passou uma chave no código, defina o LLM de novo depois de `from_checkpoint()`. Segredos colocados em outras configurações do LLM, como `default_headers` ou `client_params`, continuam sendo salvos.
+
 Um checkpoint salva um callback como o caminho pontuado de uma função de nível de módulo, como `"my_project.hooks.on_task_done"`, e o importa novamente na restauração. Um checkpoint é dado, então o CrewAI só importa esses caminhos quando a variável de ambiente `CREWAI_DESERIALIZE_CALLBACKS=1` está definida. Sem ela, restaurar um checkpoint que nomeia um callback lança um `ValueError`. Defina-a apenas para arquivos de checkpoint em que você confia.
 
 Estes itens não são salvos e não rodam após uma restauração:
@@ -76,6 +78,8 @@ Estes itens não são salvos e não rodam após uma restauração:
 - Hooks `@before_kickoff` e `@after_kickoff` em uma classe `@CrewBase`.
 
 Uma ferramenta criada com `@tool` é salva com o caminho de importação da sua função. Uma restauração usa essa função quando o módulo dela já está importado, e nunca importa o módulo a menos que `CREWAI_DESERIALIZE_CALLBACKS=1` esteja definido. Uma ferramenta cuja função não é encontrada, ou cuja função é uma lambda ou está definida dentro de outra função, é restaurada, mas lança um `RuntimeError` quando chamada. Importe o módulo que define suas ferramentas antes de restaurar, ou atribua `agent.tools` novamente depois de `Agent.from_checkpoint()`. Ferramentas que herdam de `BaseTool` são restauradas a partir da sua classe, como antes.
+
+Os agentes de uma crew são salvos com suas configurações, como `tools_requiring_approval`, `guardrail` e `planning_config`. Checkpoints gravados pelo crewAI 1.15.54 ou anterior não têm essas configurações para os agentes de uma crew. Se a crew tem ferramentas e o checkpoint foi gravado pelas versões 1.15.48 a 1.15.54, uma delas podia precisar de aprovação, então restaurar a crew lança um `ValueError`: execute-a novamente do início. As outras crews são retomadas sem as configurações e registram um aviso. Um flow não é afetado, pois constrói suas crews a partir do seu código. A configuração `a2a` dos agentes de uma crew nunca é salva, então defina-a novamente também. As credenciais, `default_headers` e `connection_params` em uma configuração de `embedder` também não são salvos. O embedder restaurado lê sua chave de API do ambiente; defina o restante novamente.
 
 Um checkpoint registra a versão do crewAI que o gravou. Restaurar um checkpoint gravado por uma versão mais nova do crewAI lança um `ValueError`, porque uma versão mais antiga pode descartar silenciosamente estado que não conhece. Atualize o crewAI para restaurá-lo. Checkpoints de versões mais antigas são migrados para a versão atual. Um checkpoint só salva `on_events` quando você o define, então uma execução restaurada usa o padrão da versão instalada.
 
@@ -418,6 +422,8 @@ Este passo a passo leva cerca de 5 minutos. Você executará uma crew de duas ta
 
     O painel esquerdo agrupa checkpoints por branch; forks aninham sob seu pai. Selecionar um checkpoint abre o painel de detalhes com metadados, estado da entidade e progresso das tarefas. **Resume** continua a execução; **Fork** inicia uma nova branch.
 
+    Para um Flow ou agente conversacional, **Resume** restaura a conversa em vez de reexecutá-la: a CLI imprime as mensagens até o momento e depois lê suas próximas mensagens no terminal, um turno por mensagem, até você digitar `exit` ou `quit`. **Fork** faz o mesmo em uma nova branch, para que os novos turnos fiquem separados da conversa original. Um checkpoint gravado durante um turno que não terminou, por exemplo porque o processo foi interrompido no meio de uma mensagem, continua a partir do último turno concluído, e o turno inacabado é descartado. Um agente conversacional é restaurado apenas a partir do checkpoint. O checkpoint de um Flow conversacional guarda seu estado, mas não sua classe, então execute o comando no projeto do Flow, cujo script `kickoff` define o Flow. O checkpoint de um agente standalone continua o kickoff em que foi gravado; um gravado quando nenhum kickoff estava em execução não tem nada para retomar.
+
     <Frame caption="Aba de visão geral — metadados, estado da entidade e resumo da execução.">
       <img src="/images/checkpoint-tui-detail-overview.png" alt="Checkpoint detail overview tab" />
     </Frame>
@@ -532,7 +538,7 @@ Aceito por `Crew`, `Flow` e `Agent`.
 ### Provedores de armazenamento
 
 <ParamField path="JsonProvider" type="provider">
-  Um arquivo por checkpoint, nomeado `<timestamp>_<uuid>.json` dentro de `location`. Gravado de forma atômica.
+  Um arquivo por checkpoint, nomeado `<YYYYMMDDTHHMMSS>_<8-hex-uuid>_p-<parent-id-or-none>.json` dentro de `<location>/<branch>/` (a branch padrão é `main`). Gravado de forma atômica.
 </ParamField>
 
 <ParamField path="SqliteProvider" type="provider">
@@ -547,3 +553,4 @@ Aceito por `Crew`, `Flow` e `Agent`.
 | `crewai checkpoint --location <path>` | Inicia a TUI em uma localização específica. |
 | `crewai checkpoint list <path>` | Lista checkpoints. |
 | `crewai checkpoint info <path>` | Inspeciona um arquivo de checkpoint ou a entrada mais recente em um banco SQLite. |
+| `crewai checkpoint resume [<id>]` | Retoma o checkpoint mais recente em `--location`, ou o indicado. Uma conversa continua no terminal. |

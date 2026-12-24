@@ -15,6 +15,7 @@ from crewai.llms.base_llm import (
     BaseLLM,
     LLMCallBlockedError,
     MissingAPIKeyError,
+    _configured_input,
     _without_placeholder,
     llm_call_context,
 )
@@ -160,6 +161,13 @@ class GeminiCompletion(BaseLLM):
     def _get_async_client(self) -> Any:
         """Gemini uses a single client for both sync and async calls."""
         return self._get_sync_client()
+
+    def _counts_tokens_remotely(self) -> bool:
+        return True
+
+    def _preflight_extra_input(self) -> str | None:
+        """The configured response format, sent when a call passes none."""
+        return _configured_input(self.response_format)
 
     def get_input_tokens_count(
         self,
@@ -1304,7 +1312,7 @@ class GeminiCompletion(BaseLLM):
             if is_context_length_exceeded(e):
                 logging.error(f"Context window exceeded: {e}")
                 raise LLMContextLengthExceededError(str(e)) from e
-            raise e from e
+            raise
 
         self._track_token_usage_internal(usage)
 
@@ -1397,7 +1405,7 @@ class GeminiCompletion(BaseLLM):
             if is_context_length_exceeded(e):
                 logging.error(f"Context window exceeded: {e}")
                 raise LLMContextLengthExceededError(str(e)) from e
-            raise e from e
+            raise
 
         self._track_token_usage_internal(usage)
 

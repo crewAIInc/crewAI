@@ -1,6 +1,6 @@
 ---
 title: "CrewAI에서 MCP 서버를 도구로 활용하기"
-description: "`crewai-tools` 라이브러리를 사용하여 MCP 서버를 CrewAI agent에 도구로 통합하는 방법을 알아봅니다."
+description: "MCP 서버를 CrewAI agent에 도구로 통합하는 방법을 알아봅니다."
 icon: plug
 mode: "wide"
 ---
@@ -23,10 +23,9 @@ agent = Agent(
     goal="정보를 연구하고 분석",
     backstory="외부 도구에 접근할 수 있는 전문가 연구원",
     mcps=[
-        "https://mcp.exa.ai/mcp?api_key=your_key",           # 외부 MCP 서버
-        "https://api.weather.com/mcp#get_forecast",          # 서버의 특정 도구
-        "snowflake",                                         # 카탈로그에서 연결된 MCP
-        "stripe#list_invoices"                               # 연결된 MCP의 특정 도구
+        "https://mcp.exa.ai/mcp",                    # 공개 MCP 서버
+        # "https://mcp.exa.ai/mcp#web_search_exa",   # 서버의 특정 도구만
+        # "snowflake",                               # CrewAI AMP에 연결된 MCP 서버
     ]
 )
 # MCP 도구들이 이제 자동으로 에이전트에서 사용 가능합니다!
@@ -57,7 +56,11 @@ CrewAI와 MCP 통합에 대한 종합적인 안내를 위해 이 비디오 튜�
 
 ## 설치
 
-`crewai-tools`와 함께 MCP를 사용하기 전에, 아래 명령어를 통해 `mcp` 추가 `crewai-tools` 종속성을 설치해야 합니다:
+서버 URL과 로컬 서버의 경우 `mcps` 필드는 `crewai`만으로 동작합니다. CrewAI가 Model Context Protocol을 직접 구현하므로 별도의 MCP 라이브러리를 설치할 필요가 없습니다.
+
+CrewAI AMP에 연결된 MCP 서버는 이름으로 참조하며(`mcps=["snowflake"]`), `crewai[tools]`와 Enterprise Action Auth Token(보통 `CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN`에 설정)도 필요합니다.
+
+`MCPServerAdapter`는 `mcp` 라이브러리를 사용합니다. `crewai-tools`의 `mcp` extra로 설치하세요:
 
 ```shell
 uv pip install 'crewai-tools[mcp]'
