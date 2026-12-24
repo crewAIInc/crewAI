@@ -9,17 +9,26 @@ import os
 import re
 from typing import TYPE_CHECKING, Any, Final, Literal, TypedDict, cast
 
-from pydantic import BaseModel, PrivateAttr, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 from typing_extensions import Required
 
 from crewai.events.types.llm_events import LLMCallType
 from crewai.hooks.dispatch import HookAborted
-from crewai.llms.base_llm import BaseLLM, LLMCallBlockedError, llm_call_context
+from crewai.llms.base_llm import (
+    BaseLLM,
+    LLMCallBlockedError,
+    _configured_input,
+    llm_call_context,
+)
 from crewai.llms.providers.utils.common import (
     claude_supports_vision,
     safe_tool_conversion,
 )
-from crewai.utilities.agent_utils import is_context_length_exceeded
+from crewai.types.usage_metrics import UsageMetrics
+from crewai.utilities.agent_utils import (
+    generate_tool_call_id,
+    is_context_length_exceeded,
+)
 from crewai.utilities.exceptions.context_window_exceeding_exception import (
     LLMContextLengthExceededError,
 )
@@ -126,9 +135,12 @@ def _preprocess_structured_data(
                 if not line:
                     continue
 
-                # Strip common list markers: "- item", "* item", "• item", "1. item", "1) item"
-                cleaned = re.sub(r"^[-*•]\s*", "", line)
-                cleaned = re.sub(r"^\d+[.)]\s*", "", cleaned)
+                # Strip a single common list marker: "- item", "* item",
+                # "• item", "1. item", "1) item". The marker must be
+                # followed by whitespace, and only one marker is removed,
+                # so signed/decimal numbers ("-1.25", "2.50") and items
+                # that themselves start with a number keep their value.
+                cleaned = re.sub(r"^(?:[-*•]|\d+[.)])\s+", "", line)
                 cleaned = cleaned.strip()
 
                 if cleaned:
@@ -264,9 +276,9 @@ class BedrockCompletion(BaseLLM):
 
     llm_type: Literal["bedrock"] = "bedrock"
     model: str = "anthropic.claude-3-5-sonnet-20241022-v2:0"
-    aws_access_key_id: str | None = None
-    aws_secret_access_key: str | None = None
-    aws_session_token: str | None = None
+    aws_access_key_id: str | None = Field(default=None, exclude=True)
+    aws_secret_access_key: str | None = Field(default=None, exclude=True)
+    aws_session_token: str | None = Field(default=None, exclude=True)
     region_name: str | None = None
     timeout: float | None = None
     max_retries: int | None = None
@@ -382,6 +394,15 @@ class BedrockCompletion(BaseLLM):
         """Async client is set up separately by ``_ensure_async_client``
         using ``aiobotocore`` inside an exit stack."""
         return self._async_client
+
+    def _counts_tokens_remotely(self) -> bool:
+        return True
+
+    def _preflight_extra_input(self) -> str | None:
+        """The configured response format and additional request fields."""
+        return _configured_input(
+            self.response_format, self.additional_model_request_fields
+        )
 
     def get_input_tokens_count(
         self,
@@ -1998,7 +2019,7 @@ class BedrockCompletion(BaseLLM):
                         func = tc.get("function", {})
                         tool_use_block = {
                             "toolUse": {
-                                "toolUseId": tc.get("id", f"call_{id(tc)}"),
+                                "toolUseId": tc.get("id") or generate_tool_call_id(),
                                 "name": func.get("name", ""),
                                 "input": func.get("arguments", {})
                                 if isinstance(func.get("arguments"), dict)
@@ -2260,11 +2281,15 @@ class BedrockCompletion(BaseLLM):
         )
         cached_tokens = raw_cached if isinstance(raw_cached, int) else 0
 
-        self._token_usage["prompt_tokens"] += input_tokens
-        self._token_usage["completion_tokens"] += output_tokens
-        self._token_usage["total_tokens"] += total_tokens
-        self._token_usage["successful_requests"] += 1
-        self._token_usage["cached_prompt_tokens"] += cached_tokens
+        self._add_usage(
+            UsageMetrics(
+                prompt_tokens=input_tokens,
+                completion_tokens=output_tokens,
+                total_tokens=total_tokens,
+                successful_requests=1,
+                cached_prompt_tokens=cached_tokens,
+            )
+        )
 
     def supports_function_calling(self) -> bool:
         """Check if the model supports function calling."""

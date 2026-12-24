@@ -1,24 +1,22 @@
 """Base embeddings callable utilities for RAG systems."""
 
+from __future__ import annotations
+
 from typing import Protocol, TypeVar, runtime_checkable
 
-import numpy as np
-
-from crewai.rag.core.types import (
-    Embeddable,
-    Embedding,
-    Embeddings,
-    PyEmbedding,
-)
+from crewai.rag.core import types as rag_types
 
 
 T = TypeVar("T")
-D = TypeVar("D", bound=Embeddable, contravariant=True)
+D = TypeVar("D", bound="rag_types.Embeddable", contravariant=True)
 
 
 def normalize_embeddings(
-    target: Embedding | list[Embedding] | PyEmbedding | list[PyEmbedding],
-) -> Embeddings | None:
+    target: rag_types.Embedding
+    | list[rag_types.Embedding]
+    | rag_types.PyEmbedding
+    | list[rag_types.PyEmbedding],
+) -> rag_types.Embeddings | None:
     """Normalize various embedding formats to a standard list of numpy arrays.
 
     Args:
@@ -31,6 +29,8 @@ def normalize_embeddings(
     Raises:
         ValueError: If embeddings are empty or in an unsupported format.
     """
+    import numpy as np
+
     if isinstance(target, np.ndarray):
         if target.ndim == 1:
             return [target.astype(np.float32)]
@@ -63,7 +63,7 @@ def maybe_cast_one_to_many(target: T | list[T] | None) -> list[T] | None:
     return target if isinstance(target, list) else [target]
 
 
-def validate_embeddings(embeddings: Embeddings) -> Embeddings:
+def validate_embeddings(embeddings: rag_types.Embeddings) -> rag_types.Embeddings:
     """Validate embeddings format and content.
 
     Args:
@@ -75,6 +75,8 @@ def validate_embeddings(embeddings: Embeddings) -> Embeddings:
     Raises:
         ValueError: If embeddings format or content is invalid.
     """
+    import numpy as np
+
     if not isinstance(embeddings, list):
         raise ValueError(
             f"Expected embeddings to be a list, got {type(embeddings).__name__}"
@@ -115,7 +117,7 @@ class EmbeddingFunction(Protocol[D]):
     Embedding functions convert input data (documents or images) into vector embeddings.
     """
 
-    def __call__(self, input: D) -> Embeddings:
+    def __call__(self, input: D) -> rag_types.Embeddings:
         """Convert input data to embeddings.
 
         Args:
@@ -131,7 +133,7 @@ class EmbeddingFunction(Protocol[D]):
         super().__init_subclass__()
         original_call = cls.__call__
 
-        def wrapped_call(self: EmbeddingFunction[D], input: D) -> Embeddings:
+        def wrapped_call(self: EmbeddingFunction[D], input: D) -> rag_types.Embeddings:
             result = original_call(self, input)
             if result is None:
                 raise ValueError("Embedding function returned None")
@@ -142,7 +144,7 @@ class EmbeddingFunction(Protocol[D]):
 
         cls.__call__ = wrapped_call  # type: ignore[method-assign]
 
-    def embed_query(self, input: D) -> Embeddings:
+    def embed_query(self, input: D) -> rag_types.Embeddings:
         """
         Get the embeddings for a query input.
         This method is optional, and if not implemented, the default behavior is to call __call__.
