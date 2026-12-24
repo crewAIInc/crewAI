@@ -10,7 +10,7 @@ requires-python = ">=3.10, <3.14"
 dependencies = [
     "crewai-core==1.15.54",
     "click>=8.1.7,<9",
-    "pydantic>=2.11.9,<3",
+    "pydantic>=2.14.4,<3",
     "httpx~=0.28.1",
     "rich>=13.7.1",
     "tomli~=2.0.2; python_version < '3.11'",
