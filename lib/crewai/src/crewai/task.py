@@ -1372,10 +1372,18 @@ Follow these guidelines:
     ) -> tuple[BaseModel | None, dict[str, Any] | None]:
         # A string is either JSON a converter produced or the original answer
         # that conversion fell back to; keep the validated result when it fits.
+        from crewai.hooks.dispatch import HookAborted
+
         if isinstance(model_output, str):
             try:
                 model_output = validate_model(model_output, model, is_json_output)
             except ValidationError:
+                return None, None
+            except HookAborted:
+                raise
+            except Exception:
+                # A validator of the model can raise errors other than
+                # ValidationError (for example KeyError); keep the raw answer.
                 return None, None
         if isinstance(model_output, BaseModel):
             return model_output, None
