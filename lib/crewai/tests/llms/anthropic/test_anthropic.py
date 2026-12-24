@@ -2589,3 +2589,136 @@ def test_anthropic_effort_keeps_other_output_settings():
         "output_config": {"format": {"type": "json_schema"}, "effort": "medium"},
         "other": 1,
     }
+
+
+def _cut_short_tool_use_message(stop_reason):
+    """A reply cut short inside a tool call: the block arrived, its input did not."""
+    mock_response = MagicMock()
+    mock_response.content = [
+        {
+            "type": "tool_use",
+            "id": "toolu_123",
+            "name": "search_web",
+            "input": {},
+        }
+    ]
+    mock_response.usage = MagicMock(input_tokens=10, output_tokens=2)
+    mock_response.stop_reason = stop_reason
+    mock_response.id = "msg_123"
+    return mock_response
+
+
+@pytest.mark.parametrize("stop_reason", ["max_tokens", "schema_enforcement_failed"])
+def test_anthropic_streaming_cut_short_reply_does_not_run_tool_calls(stop_reason):
+    """A stream cut short inside a tool call must not run that tool with the arguments that arrived."""
+    from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+    llm = AnthropicCompletion(model="claude-fable-5", stream=True)
+    mock_client = MagicMock()
+    mock_client.messages.stream.return_value = _SyncAnthropicStream(
+        _dict_tool_use_stream_events(), _cut_short_tool_use_message(stop_reason)
+    )
+    llm._client = mock_client
+    llm._emit_stream_chunk_event = MagicMock()
+    executed = MagicMock()
+
+    result = llm.call(
+        "Search for CrewAI", tools=_MANY_TOOLS, available_functions={"search_web": executed}
+    )
+
+    executed.assert_not_called()
+    assert result == ""
+
+
+@pytest.mark.parametrize("stop_reason", ["max_tokens", "schema_enforcement_failed"])
+def test_anthropic_streaming_cut_short_reply_does_not_return_tool_calls(stop_reason):
+    """Without available_functions the cut short tool call is not handed to the caller either."""
+    from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+    llm = AnthropicCompletion(model="claude-fable-5", stream=True)
+    mock_client = MagicMock()
+    mock_client.messages.stream.return_value = _SyncAnthropicStream(
+        _dict_tool_use_stream_events(), _cut_short_tool_use_message(stop_reason)
+    )
+    llm._client = mock_client
+    llm._emit_stream_chunk_event = MagicMock()
+
+    result = llm.call("Search for CrewAI", tools=_MANY_TOOLS)
+
+    assert result == ""
+
+
+@pytest.mark.asyncio
+async def test_anthropic_async_streaming_cut_short_reply_does_not_run_tool_calls():
+    from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+    llm = AnthropicCompletion(model="claude-fable-5", stream=True)
+    mock_client = MagicMock()
+    mock_client.messages.stream.return_value = _AsyncAnthropicStream(
+        _dict_tool_use_stream_events(), _cut_short_tool_use_message("max_tokens")
+    )
+    llm._async_client = mock_client
+    llm._emit_stream_chunk_event = MagicMock()
+    executed = MagicMock()
+
+    result = await llm.acall(
+        "Search for CrewAI", tools=_MANY_TOOLS, available_functions={"search_web": executed}
+    )
+
+    executed.assert_not_called()
+    assert result == ""
+
+
+@pytest.mark.parametrize("stop_reason", ["max_tokens", "schema_enforcement_failed"])
+def test_anthropic_cut_short_reply_does_not_run_tool_calls(stop_reason):
+    """The same guard holds for a reply that arrives in one piece."""
+    from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+    llm = AnthropicCompletion(model="claude-fable-5")
+    mock_client = MagicMock()
+    mock_client.messages.create.return_value = _cut_short_tool_use_message(stop_reason)
+    llm._client = mock_client
+    executed = MagicMock()
+
+    result = llm.call(
+        "Search for CrewAI", tools=_MANY_TOOLS, available_functions={"search_web": executed}
+    )
+
+    executed.assert_not_called()
+    assert result == ""
+
+
+def test_anthropic_tool_use_reply_still_runs_tool_calls():
+    """A reply that stopped for tool_use keeps running its tool as before."""
+    from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+    llm = AnthropicCompletion(model="claude-fable-5")
+    mock_client = MagicMock()
+    mock_client.messages.create.return_value = _dict_tool_use_response()
+    llm._client = mock_client
+    executed = MagicMock(return_value="results")
+
+    result = llm.call(
+        "Search for CrewAI", tools=_MANY_TOOLS, available_functions={"search_web": executed}
+    )
+
+    executed.assert_called_once()
+    assert result == "results"
+
+
+def test_anthropic_reply_without_stop_reason_still_runs_tool_calls():
+    """A provider behind a proxy that reports no stop reason keeps its tool calls, as before."""
+    from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+    llm = AnthropicCompletion(model="claude-fable-5")
+    mock_client = MagicMock()
+    mock_client.messages.create.return_value = _cut_short_tool_use_message(None)
+    llm._client = mock_client
+    executed = MagicMock(return_value="results")
+
+    result = llm.call(
+        "Search for CrewAI", tools=_MANY_TOOLS, available_functions={"search_web": executed}
+    )
+
+    executed.assert_called_once()
+    assert result == "results"
