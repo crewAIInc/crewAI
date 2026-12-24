@@ -928,6 +928,8 @@ def _local_ref_target(ref: _LocalRef, root: Any) -> Any:
     for part in unquote(fragment.lstrip("/")).split("/") if fragment else ():
         if target is ref:
             target = ref.node
+        elif target is root and isinstance(target, _LocalRef):
+            target = target.node
         elif isinstance(target, _LocalRef):
             target = _local_ref_target(target, root)
         key = part.replace("~1", "/").replace("~0", "~")
@@ -1066,7 +1068,10 @@ def create_model_from_schema(  # type: ignore[no-any-unimported]
     """
     _check_refs_are_local(json_schema)
     try:
-        json_schema = dict(_replace_local_refs(json_schema))
+        resolved = _replace_local_refs(json_schema)
+        if not isinstance(resolved, dict):
+            raise _UnresolvableRefError("Resolved root schema must be an object")
+        json_schema = resolved
     except (_UnresolvableRefError, RecursionError):
         json_schema = _inline_top_level_ref(json_schema)
 

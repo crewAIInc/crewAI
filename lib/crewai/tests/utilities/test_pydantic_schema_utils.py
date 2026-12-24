@@ -1823,6 +1823,61 @@ class TestCreateModelFromSchemaRecursive:
         instance = model(val="hello", b={"val": 42})
         assert instance.val == "hello"
 
+    def test_root_self_ref_property_uses_returned_model_class(self) -> None:
+        schema = {
+            "title": "TreeNode",
+            "type": "object",
+            "properties": {
+                "value": {"type": "string"},
+                "child": {"$ref": "#"},
+            },
+            "required": ["value"],
+        }
+        TreeNode = create_model_from_schema(schema)
+        leaf = TreeNode(value="leaf")
+        root = TreeNode(value="root", child=leaf)
+        assert isinstance(root.child, TreeNode)
+        assert root.child.value == "leaf"
+
+    def test_root_self_ref_array_items_uses_returned_model_class(self) -> None:
+        schema = {
+            "title": "TreeNode",
+            "type": "object",
+            "properties": {
+                "value": {"type": "string"},
+                "children": {"type": "array", "items": {"$ref": "#"}},
+            },
+            "required": ["value"],
+        }
+        TreeNode = create_model_from_schema(schema)
+        leaf = TreeNode(value="leaf", children=[])
+        root = TreeNode(value="root", children=[leaf])
+        assert isinstance(root.children[0], TreeNode)
+        assert root.children[0].value == "leaf"
+
+    def test_top_level_ref_recursive_model_accepts_own_instances(self) -> None:
+        model = create_model_from_schema(
+            deepcopy(RECURSIVE_NODE_SCHEMA), model_name="Node"
+        )
+        child = model(name="child", children=[])
+        root = model(name="root", children=[child])
+        assert isinstance(root.children[0], model)
+        assert root.children[0].name == "child"
+
+    def test_root_self_ref_does_not_mutate_caller_schema(self) -> None:
+        schema = {
+            "title": "TreeNode",
+            "type": "object",
+            "properties": {
+                "value": {"type": "string"},
+                "child": {"$ref": "#"},
+            },
+            "required": ["value"],
+        }
+        before = deepcopy(schema)
+        create_model_from_schema(schema)
+        assert schema == before
+
 
 class TestLeadingUnderscorePropertyNames:
     """Some MCP servers add properties such as ``_rationale`` to every tool.
