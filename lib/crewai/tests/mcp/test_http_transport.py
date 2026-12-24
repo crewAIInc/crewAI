@@ -491,3 +491,28 @@ async def test_sending_before_connecting_is_an_error():
         await HTTPTransport(url="http://127.0.0.1:9/mcp").send(
             JSONRPCMessage(id=0, method="ping")
         )
+
+
+@pytest.mark.asyncio
+async def test_202_on_initialize_raises_without_storing_session():
+    def respond(request: Request) -> Reply:
+        return Reply(status=202, headers={"mcp-session-id": "stale-session"})
+
+    with serve(ScriptedServer(respond)) as url:
+        transport = HTTPTransport(url=f"{url}/mcp")
+        client = MCPClient(transport, execution_timeout=2, max_retries=1)
+        with pytest.raises(MCPConnectionError, match="202"):
+            await asyncio.wait_for(client.connect(), timeout=2)
+
+    assert transport._session_id is None
+    assert transport._initialize is None
+    assert client.connected is False
+
+
+@pytest.mark.asyncio
+async def test_202_on_tool_call_raises_without_hanging():
+    server = answering_tool_calls_with(lambda _request: Reply(status=202))
+    with serve(server) as url:
+        async with client_for(url) as client:
+            with pytest.raises(MCPConnectionError, match="202"):
+                await asyncio.wait_for(client.call_tool("echo"), timeout=2)
