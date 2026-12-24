@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import codecs
 from contextlib import suppress
+import os
+import select
 import shutil
 import sys
 from typing import overload
@@ -19,6 +22,8 @@ _GREEN = "\033[1;32m"
 _RESET = "\033[0m"
 _HIDE_CURSOR = "\033[?25l"
 _SHOW_CURSOR = "\033[?25h"
+# How long to wait after Esc for the rest of an arrow key's escape sequence.
+_ESCAPE_SEQUENCE_TIMEOUT = 0.1
 
 
 def _is_interactive() -> bool:
@@ -52,15 +57,17 @@ def _read_key() -> str:
     fd = sys.stdin.fileno()
     old = termios.tcgetattr(fd)
     try:
-        tty.setcbreak(fd)
-        ch = sys.stdin.read(1)
+        # TCSANOW: the default TCSAFLUSH would drop keys typed since the last read.
+        tty.setcbreak(fd, termios.TCSANOW)
+        ch = _read_char(fd)
         if ch == "\x1b":
-            seq = sys.stdin.read(2)
-            if seq == "[A":
-                return "up"
-            if seq == "[B":
-                return "down"
-            return "esc"
+            # A lone Esc has nothing after it; an arrow key's sequence follows at once.
+            if not _input_waiting(fd):
+                return "esc"
+            seq = _read_char(fd)
+            if seq == "[" and _input_waiting(fd):
+                seq += _read_char(fd)
+            return {"[A": "up", "[B": "down"}.get(seq, "esc")
         if ch in ("\r", "\n"):
             return "enter"
         if ch == " ":
@@ -70,6 +77,19 @@ def _read_key() -> str:
         return ch
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+
+def _input_waiting(fd: int) -> bool:
+    return bool(select.select([fd], [], [], _ESCAPE_SEQUENCE_TIMEOUT)[0])
+
+
+def _read_char(fd: int) -> str:
+    """One character straight from FD, so ``select`` sees everything not yet read."""
+    decoder = codecs.getincrementaldecoder(sys.stdin.encoding or "utf-8")("replace")
+    while byte := os.read(fd, 1):
+        if ch := decoder.decode(byte):
+            return ch
+    return ""
 
 
 def _clear_lines(n: int) -> None:
