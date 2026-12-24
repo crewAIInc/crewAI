@@ -219,11 +219,13 @@ rag_tool = RagTool(config=config, summarize=True)
 
     **خيارات الإعداد:**
     - `api_key` (str): مفتاح API لـ OpenAI
-    - `model_name` (str): النموذج المستخدم. القيمة الافتراضية: `text-embedding-ada-002`. الخيارات: `text-embedding-3-small`، `text-embedding-3-large`، `text-embedding-ada-002`
+    - `model_name` (str): النموذج المستخدم. القيمة الافتراضية: `text-embedding-3-large`. الخيارات: `text-embedding-3-small`، `text-embedding-3-large`، `text-embedding-ada-002`
     - `dimensions` (int): عدد أبعاد التضمين
     - `organization_id` (str): معرّف منظمة OpenAI
     - `api_base` (str): عنوان URL مخصص لقاعدة API
     - `api_version` (str): إصدار API
+    - `api_type` (str): نوع API. عند تعيينه إلى `azure`، تكون `api_version` و`deployment_id` و`api_base` مطلوبة
+    - `deployment_id` (str): معرّف النشر، مطلوب عندما يكون `api_type` هو `azure`
     - `default_headers` (dict): ترويسات مخصصة لطلبات API
 
     **متغيرات البيئة:**
@@ -364,14 +366,14 @@ rag_tool = RagTool(config=config, summarize=True)
     - `api_key` (str): مفتاح API لـ Azure OpenAI
     - `api_base` (str): نقطة نهاية مورد Azure OpenAI
     - `api_version` (str): إصدار API. مثال: `2024-02-01`
-    - `model_name` (str): اسم النموذج. القيمة الافتراضية: `text-embedding-ada-002`
+    - `model_name` (str): اسم النموذج. القيمة الافتراضية: `text-embedding-3-large`
     - `api_type` (str): نوع API. القيمة الافتراضية: `azure`
     - `dimensions` (int): أبعاد المخرجات
     - `default_headers` (dict): ترويسات مخصصة
 
     **متغيرات البيئة:**
-    - `AZURE_OPENAI_API_KEY` أو `EMBEDDINGS_AZURE_API_KEY`: `api_key`
-    - `AZURE_OPENAI_ENDPOINT` أو `EMBEDDINGS_AZURE_API_BASE`: `api_base`
+    - `OPENAI_API_KEY` أو `EMBEDDINGS_OPENAI_API_KEY`: `api_key`
+    - `OPENAI_API_BASE` أو `EMBEDDINGS_OPENAI_API_BASE`: `api_base`
     - `EMBEDDINGS_AZURE_DEPLOYMENT_ID`: `deployment_id`
     - `EMBEDDINGS_AZURE_API_VERSION`: `api_version`
     - `EMBEDDINGS_AZURE_MODEL_NAME`: `model_name`

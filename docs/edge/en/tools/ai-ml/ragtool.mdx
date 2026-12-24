@@ -220,11 +220,13 @@ These providers use ChromaDB and need `pip install "crewai[chromadb]"`: `bedrock
 
     **Config Options:**
     - `api_key` (str): OpenAI API key
-    - `model_name` (str): Model to use. Default: `text-embedding-ada-002`. Options: `text-embedding-3-small`, `text-embedding-3-large`, `text-embedding-ada-002`
+    - `model_name` (str): Model to use. Default: `text-embedding-3-large`. Options: `text-embedding-3-small`, `text-embedding-3-large`, `text-embedding-ada-002`
     - `dimensions` (int): Number of dimensions for the embedding
     - `organization_id` (str): OpenAI organization ID
     - `api_base` (str): Custom API base URL
     - `api_version` (str): API version
+    - `api_type` (str): API type. When `azure`, `api_version`, `deployment_id` and `api_base` are required
+    - `deployment_id` (str): Deployment ID, required when `api_type` is `azure`
     - `default_headers` (dict): Custom headers for API requests
 
     **Environment Variables:**
@@ -365,14 +367,14 @@ These providers use ChromaDB and need `pip install "crewai[chromadb]"`: `bedrock
     - `api_key` (str): Azure OpenAI API key
     - `api_base` (str): Azure OpenAI resource endpoint
     - `api_version` (str): API version. Example: `2024-02-01`
-    - `model_name` (str): Model name. Default: `text-embedding-ada-002`
+    - `model_name` (str): Model name. Default: `text-embedding-3-large`
     - `api_type` (str): API type. Default: `azure`
     - `dimensions` (int): Output dimensions
     - `default_headers` (dict): Custom headers
 
     **Environment Variables:**
-    - `AZURE_OPENAI_API_KEY` or `EMBEDDINGS_AZURE_API_KEY`: `api_key`
-    - `AZURE_OPENAI_ENDPOINT` or `EMBEDDINGS_AZURE_API_BASE`: `api_base`
+    - `OPENAI_API_KEY` or `EMBEDDINGS_OPENAI_API_KEY`: `api_key`
+    - `OPENAI_API_BASE` or `EMBEDDINGS_OPENAI_API_BASE`: `api_base`
     - `EMBEDDINGS_AZURE_DEPLOYMENT_ID`: `deployment_id`
     - `EMBEDDINGS_AZURE_API_VERSION`: `api_version`
     - `EMBEDDINGS_AZURE_MODEL_NAME`: `model_name`

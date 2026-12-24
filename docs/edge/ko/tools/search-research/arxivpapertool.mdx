@@ -25,7 +25,7 @@ API 키가 필요하지 않습니다. 이 도구는 공개 arXiv Atom API를 사
 
 1. 도구를 초기화합니다.
 2. `search_query`를 제공합니다 (예: "transformer neural network").
-3. 선택적으로 생성자에서 `max_results`(1–100)를 설정하고 PDF 다운로드를 활성화할 수 있습니다.
+3. 선택적으로 생성자에서 PDF 다운로드를 활성화하고, 도구를 실행할 때 `max_results`(1–100)를 설정할 수 있습니다.
 
 ## 예시
 
@@ -86,10 +86,12 @@ print(tool.run(search_query="mixture of experts", max_results=3))
 
 이 도구는 다음과 같이 사람이 읽을 수 있는 논문 목록을 반환합니다:
 - 제목
-- 링크 (초록 페이지)
+- 저자
+- 게시 날짜
+- PDF URL (또는 `N/A`)
 - 요약/설명 (생략됨)
 
-`download_pdfs=True`로 설정하면, PDF 파일이 디스크에 저장되며 요약에 저장된 파일이 언급됩니다.
+`download_pdfs=True`로 설정하면, PDF 파일이 디스크에 저장됩니다.
 
 ## 사용 참고 사항
 
@@ -109,3 +111,4 @@ print(tool.run(search_query="mixture of experts", max_results=3))
 ## 오류 처리
 
 - 네트워크 문제, 잘못된 XML, 그리고 OS 오류는 안내 메시지로 처리됩니다.
+- PDF 다운로드를 포함하여 어느 단계든 실패하면, 도구는 논문 결과 대신 `Failed to fetch or download Arxiv papers:`로 시작하는 단일 메시지를 반환합니다.

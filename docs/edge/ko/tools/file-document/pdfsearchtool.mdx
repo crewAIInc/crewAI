@@ -41,7 +41,7 @@ tool = PDFSearchTool(pdf='path/to/your/document.pdf')
 
 ## 인수
 
-- `pdf`: **선택 사항** 검색할 PDF 경로입니다. 초기화 시 또는 `run` 메서드의 인수로 제공할 수 있습니다. 초기화 시 제공되면, 도구는 지정된 문서로 검색 범위를 제한합니다.
+- `pdf`: **선택 사항** 검색할 PDF 경로입니다. 초기화 시 또는 `run` 메서드의 인수로 제공할 수 있습니다. 초기화 시 제공되면, 도구는 해당 PDF를 추가하며 검색은 쿼리만 받습니다. 검색에는 문서별 필터가 적용되지 않으므로, 이후 `run` 메서드의 인수로 전달된 모든 PDF를 포함하여 동일한 컬렉션(기본값: `rag_tool_collection`)의 다른 문서에서도 결과가 나올 수 있습니다.
 
 ## 커스텀 모델 및 임베딩
 
@@ -53,7 +53,7 @@ from chromadb.config import Settings  # Chroma 영속성 설정
 
 tool = PDFSearchTool(
     config={
-        # 필수: 임베딩 제공자와 설정
+        # 선택: 임베딩 제공자와 설정
         "embedding_model": {
             # 사용 가능 공급자: "openai", "azure", "google-generativeai", "google-vertex",
             # "voyageai", "cohere", "huggingface", "jina", "sentence-transformer",

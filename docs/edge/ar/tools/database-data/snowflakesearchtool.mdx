@@ -96,13 +96,13 @@ snowflake_tool = SnowflakeSearchTool(
 
 يقبل صنف `SnowflakeConfig` المعاملات التالية:
 
-- **account**: مطلوب. معرّف حساب Snowflake.
+- **account**: مطلوب. معرّف حساب Snowflake. يجب أن يطابق `^[a-zA-Z0-9\-_]+$`.
 - **user**: مطلوب. اسم مستخدم Snowflake.
 - **password**: اختياري*. كلمة مرور Snowflake.
-- **private_key_path**: اختياري*. مسار ملف المفتاح الخاص (بديل لكلمة المرور).
-- **warehouse**: مطلوب. اسم مستودع Snowflake.
-- **database**: مطلوب. قاعدة البيانات الافتراضية.
-- **snowflake_schema**: مطلوب. المخطط الافتراضي.
+- **private_key_path**: اختياري*. مسار ملف المفتاح الخاص (بديل لكلمة المرور). يُحمَّل الملف كمفتاح خاص بصيغة PEM بدون عبارة مرور؛ لا يحتوي `SnowflakeConfig` على حقل لعبارة المرور.
+- **warehouse**: اختياري. اسم مستودع Snowflake.
+- **database**: اختياري. قاعدة البيانات الافتراضية.
+- **snowflake_schema**: اختياري. المخطط الافتراضي.
 - **role**: اختياري. دور Snowflake.
 - **session_parameters**: اختياري. معاملات جلسة مخصصة كقاموس.
 

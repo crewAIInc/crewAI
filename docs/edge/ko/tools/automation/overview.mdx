@@ -40,7 +40,9 @@ from crewai_tools import ApifyActorTool, ComposioTool, MultiOnTool
 
 # Create automation tools
 apify_automation = ApifyActorTool()
-platform_integration = ComposioTool()
+# ComposioTool is built from a Composio action, not instantiated bare;
+# ComposioTool.from_app(...) returns a list of tools instead
+platform_integration = ComposioTool.from_action(action)
 browser_automation = MultiOnTool()
 
 # Add to your agent

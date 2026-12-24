@@ -40,7 +40,7 @@ tool = XMLSearchTool()
 # OU
 
 # Inicializa a ferramenta com um caminho específico para arquivo XML
-# para busca exclusiva dentro desse documento
+# para adicionar esse documento à coleção da ferramenta
 tool = XMLSearchTool(xml='path/to/your/xmlfile.xml')
 ```
 
@@ -51,7 +51,7 @@ Este parâmetro é opcional durante a inicialização da ferramenta, mas deve se
 
 ## Modelo customizado e embeddings
 
-Por padrão, a ferramenta utiliza a OpenAI tanto para embeddings quanto para sumarização. Para personalizar o modelo, você pode usar um dicionário de configuração conforme o exemplo a seguir:
+Por padrão, a ferramenta utiliza a OpenAI (`text-embedding-3-small`) para embeddings, e a sumarização está desativada (`summarize` tem como padrão `False`). Para personalizar o modelo, você pode usar um dicionário de configuração conforme o exemplo a seguir:
 
 ```python Code  
 from chromadb.config import Settings

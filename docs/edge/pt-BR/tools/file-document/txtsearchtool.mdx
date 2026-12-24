@@ -49,7 +49,7 @@ tool = TXTSearchTool(txt='path/to/text/file.txt')
 ## Argumentos
 - `txt` (str): **Opcional**. O caminho para o arquivo de texto que você deseja pesquisar.
 Este argumento só é necessário se a ferramenta não foi inicializada com um arquivo de texto específico;
-caso contrário, a pesquisa será realizada no arquivo de texto fornecido inicialmente.
+caso contrário, a pesquisa é executada sobre a coleção da ferramenta (padrão: "rag_tool_collection"), que inclui o arquivo de texto fornecido inicialmente. Um `txt` passado no momento da chamada é adicionado a essa coleção antes da pesquisa.
 
 ## Modelo e embeddings personalizados
 
@@ -72,7 +72,7 @@ tool = TXTSearchTool(
             },
         },
 
-        # Obrigatório: configuração do banco vetorial
+        # Opcional: configuração do banco vetorial (o padrão é qdrant)
         "vectordb": {
             "provider": "chromadb",  # requer crewai[chromadb]; o padrão é "qdrant"
             "config": {

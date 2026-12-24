@@ -40,7 +40,7 @@ tool = PDFSearchTool(pdf='path/to/your/document.pdf')
 
 ## المعاملات
 
-- `pdf`: **اختياري** مسار ملف PDF للبحث. يمكن تقديمه عند التهيئة أو ضمن معاملات طريقة `run`. إذا قُدم عند التهيئة، تقتصر الأداة في بحثها على المستند المحدد.
+- `pdf`: **اختياري** مسار ملف PDF للبحث. يمكن تقديمه عند التهيئة أو ضمن معاملات طريقة `run`. إذا قُدم عند التهيئة، تضيف الأداة ملف PDF هذا ولا يتطلب البحث سوى استعلام. لا يطبق البحث أي تصفية لكل مستند، لذا قد تأتي النتائج أيضاً من مستندات أخرى في المجموعة نفسها (الافتراضية: `rag_tool_collection`)، بما في ذلك أي ملف PDF يُمرَّر لاحقاً ضمن معاملات طريقة `run`.
 
 ## النموذج والتضمينات المخصصة
 
@@ -49,7 +49,7 @@ tool = PDFSearchTool(pdf='path/to/your/document.pdf')
 ```python Code
 from crewai_tools import PDFSearchTool
 
-# - embedding_model (required): choose provider + provider-specific config
+# - embedding_model (optional): choose provider + provider-specific config
 # - vectordb (optional, defaults to Qdrant): choose vector DB and pass its config
 
 tool = PDFSearchTool(

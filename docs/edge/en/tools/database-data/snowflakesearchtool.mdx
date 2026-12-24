@@ -96,13 +96,13 @@ snowflake_tool = SnowflakeSearchTool(
 
 The `SnowflakeConfig` class accepts the following parameters:
 
-- **account**: Required. Snowflake account identifier.
+- **account**: Required. Snowflake account identifier. Must match `^[a-zA-Z0-9\-_]+$`.
 - **user**: Required. Snowflake username.
 - **password**: Optional*. Snowflake password.
-- **private_key_path**: Optional*. Path to private key file (alternative to password).
-- **warehouse**: Required. Snowflake warehouse name.
-- **database**: Required. Default database.
-- **snowflake_schema**: Required. Default schema.
+- **private_key_path**: Optional*. Path to private key file (alternative to password). The file is loaded as a PEM private key without a passphrase; `SnowflakeConfig` has no passphrase field.
+- **warehouse**: Optional. Snowflake warehouse name.
+- **database**: Optional. Default database.
+- **snowflake_schema**: Optional. Default schema.
 - **role**: Optional. Snowflake role.
 - **session_parameters**: Optional. Custom session parameters as a dictionary.
 

@@ -52,8 +52,13 @@ mongodb_vector_search = MongoDBVectorSearchTool(
     database_name="<database>",
     collection_name="<collection>",
 )
-qdrant_vector_search = QdrantVectorSearchTool()
-nl_to_sql = NL2SQLTool()
+qdrant_vector_search = QdrantVectorSearchTool(
+    qdrant_config=QdrantConfig(
+        qdrant_url="your_qdrant_url",
+        collection_name="your_collection"
+    )
+)
+nl_to_sql = NL2SQLTool(db_uri="<DATABASE_URI>")
 
 # Add to your agent
 agent = Agent(

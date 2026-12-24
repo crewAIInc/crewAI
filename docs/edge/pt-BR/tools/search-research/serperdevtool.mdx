@@ -47,14 +47,16 @@ Para utilizar o `SerperDevTool` de forma eficaz, siga estes passos:
 
 O `SerperDevTool` possui vários parâmetros que serão passados para a API:
 
-- **search_url**: O endpoint da URL para a API de busca. (Padrão é `https://google.serper.dev/search`)
+- **base_url**: O prefixo do endpoint da Serper; o tipo de busca é anexado para formar a URL da requisição. (Padrão é `https://google.serper.dev`)
+- **search_type**: `search` ou `news`; qualquer outro valor gera um `ValueError`. O padrão é `search`.
+- **save_file**: Se `True`, grava os resultados formatados em JSON em um arquivo `search_results_*.txt` com data e hora no diretório atual. O padrão é `False`.
 
 - **country**: Opcional. Especifica o país para os resultados de busca.
 - **location**: Opcional. Especifica a localização para os resultados de busca.
 - **locale**: Opcional. Especifica o local para os resultados de busca.
 - **n_results**: Número de resultados de busca a serem retornados. O padrão é `10`.
 
-Os valores para `country`, `location`, `locale` e `search_url` podem ser encontrados no [Serper Playground](https://serper.dev/playground).
+Os valores para `country`, `location` e `locale` podem ser encontrados no [Serper Playground](https://serper.dev/playground).
 
 ## Exemplo com Parâmetros
 
@@ -64,7 +66,6 @@ Aqui está um exemplo demonstrando como usar a ferramenta com parâmetros adicio
 from crewai_tools import SerperDevTool
 
 tool = SerperDevTool(
-    search_url="https://google.serper.dev/scholar",
     n_results=2,
 )
 
