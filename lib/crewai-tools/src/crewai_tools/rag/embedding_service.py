@@ -27,7 +27,7 @@ class EmbeddingConfig(BaseModel):
     )
     max_retries: int = Field(default=3, description="Maximum number of retries")
     batch_size: int = Field(
-        default=100, description="Batch size for processing multiple texts"
+        default=100, gt=0, description="Batch size for processing multiple texts"
     )
     extra_config: dict[str, Any] = Field(
         default_factory=dict, description="Additional provider-specific configuration"
@@ -310,6 +310,11 @@ class EmbeddingService:
             for i in range(0, len(valid_texts), self.config.batch_size):
                 batch = valid_texts[i : i + self.config.batch_size]
                 batch_embeddings = self._embedding_function(batch)  # type: ignore
+                if len(batch_embeddings) != len(batch):
+                    raise ValueError(
+                        f"Embedding batch returned {len(batch_embeddings)} vectors "
+                        f"for {len(batch)} texts"
+                    )
                 all_embeddings.extend(list(e) for e in batch_embeddings)
 
             return all_embeddings
