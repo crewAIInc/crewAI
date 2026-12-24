@@ -48,7 +48,11 @@ from crewai.types.callback import (
     _trusted_deserialize,
     callable_to_string,
 )
-from crewai.utilities.saved_credentials import restore_credentials, save_credentials
+from crewai.utilities.saved_credentials import (
+    RESTORE_HINT,
+    restore_credentials,
+    save_credentials,
+)
 from crewai.utilities.string_utils import sanitize_tool_name
 
 
@@ -124,7 +128,7 @@ def _resolve_tool_dict(
     if unset:
         warnings.warn(
             f"Tool {tool.name!r} was restored without {', '.join(unset)}, which a "
-            "checkpoint does not hold. Set it again on the tool.",
+            f"checkpoint does not hold. {RESTORE_HINT}.",
             stacklevel=2,
         )
     return tool
@@ -170,10 +174,7 @@ def _tool_without_credentials(
     The run is restored, so the tool can be set again, and the next checkpoint
     still holds the original tool.
     """
-    reason = (
-        f"a checkpoint does not hold its {', '.join(missing)}. Set the tool again, "
-        "or keep the value in an environment variable"
-    )
+    reason = f"a checkpoint does not hold its {', '.join(missing)}. {RESTORE_HINT}"
     warnings.warn(f"Tool {data.get('name')!r} cannot be used: {reason}.", stacklevel=2)
 
     def unavailable(*_args: Any, **_kwargs: Any) -> Any:

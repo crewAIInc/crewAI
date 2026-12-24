@@ -3,6 +3,9 @@
 A checkpoint is a plain file, so a credential is saved as a reference to the
 environment variable that holds it, such as ``${env:EXA_API_KEY}``, and read
 from there again on restore. One that no variable holds is left out.
+
+An edited checkpoint could name any variable and send it anywhere, so references
+are read only when ``CREWAI_DESERIALIZE_CALLBACKS`` says the file is trusted.
 """
 
 from __future__ import annotations
@@ -11,8 +14,15 @@ import os
 import re
 from typing import Any
 
+from crewai.types.callback import _trusted_deserialize
+
 
 _REFERENCE = re.compile(r"(?P<literal>\$)?\$\{env:(?P<name>\w*)\}")
+# How to get back what a restore could not.
+RESTORE_HINT = (
+    "Set it again, or keep it in an environment variable and, if you trust the "
+    "checkpoint, set CREWAI_DESERIALIZE_CALLBACKS=1 to read it from there"
+)
 # Names no variable: the credential was left out.
 _LEFT_OUT = "${env:}"
 # How Pydantic writes a SecretStr.
@@ -175,7 +185,7 @@ def restore_credentials(value: Any, missing: list[str], name: str = "") -> Any:
     Args:
         value: Data written by :func:`save_credentials`.
         missing: Receives the name of each setting whose credential was left
-            out or whose variable is not set.
+            out, whose variable is not set or may not be read.
         name: The setting ``value`` belongs to.
 
     Returns:
@@ -203,8 +213,9 @@ def restore_credentials(value: Any, missing: list[str], name: str = "") -> Any:
         nonlocal unset
         if match["literal"]:
             return match[0][1:]
-        unset = unset or match["name"] not in os.environ
-        return os.environ.get(match["name"], "")
+        found = os.environ.get(match["name"]) if _trusted_deserialize() else None
+        unset = unset or found is None
+        return found or ""
 
     text = _REFERENCE.sub(read, value)
     if not unset:

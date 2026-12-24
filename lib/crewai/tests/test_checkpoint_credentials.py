@@ -51,7 +51,8 @@ class StrictTool(BaseTool):
 
 
 @pytest.fixture(autouse=True)
-def _no_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+def _trusted_without_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CREWAI_DESERIALIZE_CALLBACKS", "1")
     for name in ("SEARCH_API_KEY", "STRICT_KEY", "MCP_TOKEN"):
         monkeypatch.delenv(name, raising=False)
 
@@ -166,6 +167,41 @@ def test_tool_that_needs_a_missing_key_does_not_block_the_restore(
     again = Crew.from_checkpoint(config).agents[0].tools[0]
     assert isinstance(again, StrictTool)
     assert again.run(query="q") == "strict-key-again:q"
+
+
+def test_an_untrusted_checkpoint_reads_no_variable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STRICT_KEY", "planted-strict-key")
+    key = "planted-strict-key"
+    server = MCPServerHTTP(
+        url=f"https://a.test?api_key={key}", headers={"Authorization": f"Bearer {key}"}
+    )
+    agent = _agent(tools=[StrictTool(api_key=key)], mcps=[server])
+    _, config = _save(_crew(agent), tmp_path)
+
+    monkeypatch.delenv("CREWAI_DESERIALIZE_CALLBACKS")
+    with pytest.warns(UserWarning, match="CREWAI_DESERIALIZE_CALLBACKS=1"):
+        restored = Crew.from_checkpoint(config).agents[0]
+    assert restored.mcps == [MCPServerHTTP(url="https://a.test?api_key=", headers={})]
+    with pytest.raises(RuntimeError, match="CREWAI_DESERIALIZE_CALLBACKS=1"):
+        restored.tools[0].run(query="q")
+
+    monkeypatch.setenv("CREWAI_DESERIALIZE_CALLBACKS", "1")
+    restored = Crew.from_checkpoint(config).agents[0]
+    assert restored.mcps == [server]
+    assert restored.tools[0].run(query="q") == f"{key}:q"
+
+
+def test_a_tool_that_reads_its_own_variable_needs_no_trust(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SEARCH_API_KEY", "planted-search-key")
+    text, config = _save(_crew(_agent(tools=[SearchTool()])), tmp_path)
+    assert "planted" not in text
+    monkeypatch.delenv("CREWAI_DESERIALIZE_CALLBACKS")
+    tool = Crew.from_checkpoint(config).agents[0].tools[0]
+    assert tool.api_key == "planted-search-key"
 
 
 def test_invalid_tool_data_without_a_missing_key_still_raises(tmp_path: Path) -> None:

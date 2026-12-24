@@ -61,7 +61,11 @@ from crewai.utilities.config import process_config
 from crewai.utilities.i18n import I18N, get_i18n
 from crewai.utilities.logger import Logger
 from crewai.utilities.rpm_controller import RPMController
-from crewai.utilities.saved_credentials import restore_credentials, save_credentials
+from crewai.utilities.saved_credentials import (
+    RESTORE_HINT,
+    restore_credentials,
+    save_credentials,
+)
 from crewai.utilities.string_utils import interpolate_only
 
 
@@ -620,7 +624,7 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
         if missing:
             warnings.warn(
                 f"MCP servers were restored without {', '.join(missing)}, which a "
-                "checkpoint does not hold. Set `mcps` again on the agent.",
+                f"checkpoint does not hold. {RESTORE_HINT}.",
                 stacklevel=2,
             )
         return restored

@@ -69,7 +69,7 @@ An LLM is saved by its model name and rebuilt as a provider LLM. A custom `BaseL
 
 API keys and AWS credentials of an LLM are not saved. The restored LLM reads them from the environment again. If you passed a key in code, set the LLM again after `from_checkpoint()`. Secrets you put in other LLM settings, such as `default_headers` or `client_params`, are still saved.
 
-Credentials of tools and MCP servers are not saved either. This covers settings named like a credential, such as `api_key`, `token` or `password`, `SecretStr` values, the `headers` and `env` of an MCP server, and passwords or keys inside a URL. If an environment variable holds the same value when the checkpoint is written, the checkpoint stores its name, such as `${env:EXA_API_KEY}`, and the restore reads the variable again. So keep these values in environment variables, and set the same variables where you resume:
+Credentials of tools and MCP servers are not saved either. This covers settings named like a credential, such as `api_key`, `token` or `password`, `SecretStr` values, the `headers` and `env` of an MCP server, and passwords or keys inside a URL. If an environment variable holds the same value when the checkpoint is written, the checkpoint stores its name, such as `${env:EXA_API_KEY}`. The restore reads that variable only when `CREWAI_DESERIALIZE_CALLBACKS=1` is set, because an edited checkpoint could name any variable and send it elsewhere. So keep these values in environment variables, and where you resume a checkpoint you trust, set the same variables and `CREWAI_DESERIALIZE_CALLBACKS=1`:
 
 ```python
 MCPServerHTTP(
@@ -78,7 +78,7 @@ MCPServerHTTP(
 )
 ```
 
-A value written directly in code is left out, and the restore warns which one is missing. Set the tool or `agent.mcps` again after `from_checkpoint()`. A tool that cannot be built without the value is restored but raises a `RuntimeError` when called. A credential in a setting with another name, such as `my_code`, is still saved: declare it as a `SecretStr`. Tool arguments, tool results and messages are saved as they are.
+A tool that reads its own variable by default, such as `SerperDevTool` with `SERPER_API_KEY`, needs no setting. Without the setting, or for a value written directly in code, the restore warns which value is missing. Set the tool or `agent.mcps` again after `from_checkpoint()`. A tool that cannot be built without the value is restored but raises a `RuntimeError` when called. A credential in a setting with another name, such as `my_code`, is still saved: declare it as a `SecretStr`. Tool arguments, tool results and messages are saved as they are.
 
 A checkpoint saves a callback as the dotted path of a module-level function, such as `"my_project.hooks.on_task_done"`, and imports it again on restore. A checkpoint is data, so CrewAI imports these paths only when the `CREWAI_DESERIALIZE_CALLBACKS=1` environment variable is set. Without it, restoring a checkpoint that names a callback raises a `ValueError`. Set it only for checkpoint files you trust.
 
