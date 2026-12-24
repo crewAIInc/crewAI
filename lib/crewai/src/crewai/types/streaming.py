@@ -160,11 +160,16 @@ class StreamSession(StreamSessionBase[T]):
     ) -> Iterator[StreamFrame]:
         """Iterate over frames, optionally filtered by channel."""
         selected = set(channels) if channels is not None else None
+        # Replay frames cached by an earlier subscription first, so a
+        # projection taken after partial consumption or an error still
+        # sees the whole stream from the start.
+        for frame in list(self._frames):
+            if selected is None or frame.channel in selected:
+                yield frame
         if self._exhausted:
-            for frame in self._frames:
-                if selected is None or frame.channel in selected:
-                    yield frame
             return
+        if self._error is not None:
+            raise self._error
         if self._sync_iterator is None:
             raise RuntimeError("Sync iterator not available")
         try:
@@ -242,11 +247,16 @@ class AsyncStreamSession(StreamSessionBase[T]):
     ) -> AsyncIterator[StreamFrame]:
         """Iterate over frames, optionally filtered by channel."""
         selected = set(channels) if channels is not None else None
+        # Replay frames cached by an earlier subscription first, so a
+        # projection taken after partial consumption or an error still
+        # sees the whole stream from the start.
+        for frame in list(self._frames):
+            if selected is None or frame.channel in selected:
+                yield frame
         if self._exhausted:
-            for frame in self._frames:
-                if selected is None or frame.channel in selected:
-                    yield frame
             return
+        if self._error is not None:
+            raise self._error
         if self._async_iterator is None:
             raise RuntimeError("Async iterator not available")
         try:
