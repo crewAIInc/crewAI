@@ -29,8 +29,8 @@ def test_paths_creates_storage_dir(
 ) -> None:
     monkeypatch.setenv("CREWAI_STORAGE_DIR", str(tmp_path / "store"))
     monkeypatch.setattr(
-        "crewai_core.paths.appdirs.user_data_dir",
-        lambda app, author: str(tmp_path / app),
+        "crewai_core.paths.user_data_dir",
+        lambda app: str(tmp_path / app),
     )
     out = paths.db_storage_path()
     assert Path(out).exists()
@@ -63,8 +63,8 @@ def test_lock_acquires_and_releases() -> None:
 def test_user_data_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CREWAI_STORAGE_DIR", "crewai_core_test_user_data")
     monkeypatch.setattr(
-        "crewai_core.paths.appdirs.user_data_dir",
-        lambda app, author: str(tmp_path / app),
+        "crewai_core.paths.user_data_dir",
+        lambda app: str(tmp_path / app),
     )
     user_data.update_user_data({"trace_consent": True, "first_execution_done": True})
     data = user_data._load_user_data()
@@ -85,8 +85,8 @@ def test_user_data_decline_blocks(
 ) -> None:
     monkeypatch.setenv("CREWAI_STORAGE_DIR", "crewai_core_test_decline")
     monkeypatch.setattr(
-        "crewai_core.paths.appdirs.user_data_dir",
-        lambda app, author: str(tmp_path / app),
+        "crewai_core.paths.user_data_dir",
+        lambda app: str(tmp_path / app),
     )
     user_data.update_user_data(
         {
@@ -108,8 +108,8 @@ def test_user_data_non_utf8_returns_empty(
     """A user-data file with invalid UTF-8 bytes is treated as corrupt, not fatal."""
     monkeypatch.setenv("CREWAI_STORAGE_DIR", "crewai_core_test_non_utf8")
     monkeypatch.setattr(
-        "crewai_core.paths.appdirs.user_data_dir",
-        lambda app, author: str(tmp_path / app),
+        "crewai_core.paths.user_data_dir",
+        lambda app: str(tmp_path / app),
     )
     user_data._user_data_file().write_bytes(b"\xff\xfe\x00\x00")
     assert user_data._load_user_data() == {}

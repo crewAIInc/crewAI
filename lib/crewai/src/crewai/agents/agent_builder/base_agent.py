@@ -17,6 +17,9 @@ from pydantic import (
     Field,
     PrivateAttr,
     SerializeAsAny,
+    SerializerFunctionWrapHandler,
+    TypeAdapter,
+    WrapSerializer,
     field_validator,
     model_validator,
 )
@@ -136,6 +139,20 @@ def _resolve_agent(value: Any, info: Any) -> Any:
     return Agent.model_validate(value, context=getattr(info, "context", None))
 
 
+def _serialize_agent_ref(value: Any, handler: SerializerFunctionWrapHandler) -> Any:
+    """An agent with every ``Agent`` setting, not only those ``BaseAgent`` declares.
+
+    A restore always builds an ``Agent``, so another kind of agent keeps the base
+    fields and what a subclass adds is left out. So is ``a2a``: its logins, tokens
+    and signing keys do not belong in a plain file, and it cannot be rebuilt without.
+    """
+    from crewai.agent.core import Agent
+
+    if not isinstance(value, Agent):
+        return handler(value)
+    return TypeAdapter(Agent).dump_python(value, mode="json", exclude={"a2a"})
+
+
 _EXECUTOR_TYPE_REGISTRY: dict[str, str] = {
     "base": "crewai.agents.agent_builder.base_agent_executor.BaseAgentExecutor",
     "agent": "crewai.agents.agent_executor.AgentExecutor",
@@ -250,6 +267,11 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
     _original_backstory: str | None = PrivateAttr(default=None)
     _token_process: TokenProcess = PrivateAttr(default_factory=TokenProcess)
     _kickoff_event_id: str | None = PrivateAttr(default=None)
+    _kickoff_executor: Any = PrivateAttr(default=None)
+    # Set only by a restore: the checkpoint fields are rewritten on the live
+    # agent at every checkpoint, so reading them would resume stale runs.
+    _resume_kickoff: bool = PrivateAttr(default=False)
+    _resume_executor_state: dict[str, Any] | None = PrivateAttr(default=None)
     _tool_failures: list[ToolFailureRecord] = PrivateAttr(default_factory=list)
     id: UUID4 = Field(default_factory=uuid.uuid4, frozen=True)
     role: str = Field(description="Role of the agent")
@@ -404,6 +426,11 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
     )
     execution_context: ExecutionContext | None = Field(default=None)
     checkpoint_kickoff_event_id: str | None = Field(default=None)
+    checkpoint_executor_state: dict[str, Any] | None = Field(
+        default=None,
+        description="State of a standalone kickoff in progress when the "
+        "checkpoint was written. Restoring it lets kickoff() continue the run.",
+    )
 
     @classmethod
     def from_checkpoint(cls, config: CheckpointConfig) -> Self:
@@ -416,20 +443,20 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
         Returns:
             An Agent instance. Call kickoff() to resume execution.
         """
-        from crewai.context import apply_execution_context
+        from crewai.context import apply_restored_execution_context
         from crewai.state.runtime import RuntimeState
 
         state = RuntimeState.from_checkpoint(config, context={"from_checkpoint": True})
         crewai_event_bus.set_runtime_state(state)
-        for entity in state.root:
-            if isinstance(entity, cls):
-                if entity.execution_context is not None:
-                    apply_execution_context(entity.execution_context)
-                entity._restore_runtime(state)
-                return entity
-        raise ValueError(
-            f"No {cls.__name__} found in checkpoint: {config.restore_from}"
-        )
+        entity: Self | None = state._entity_to_restore(cls)
+        if entity is None:
+            raise ValueError(
+                f"No {cls.__name__} found in checkpoint: {config.restore_from}"
+            )
+        if entity.execution_context is not None:
+            apply_restored_execution_context(entity.execution_context)
+        entity._restore_runtime(state)
+        return entity
 
     @classmethod
     def fork(cls, config: CheckpointConfig, branch: str | None = None) -> Self:
@@ -460,6 +487,8 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
             self.agent_executor._resuming = True
         if self.checkpoint_kickoff_event_id is not None:
             self._kickoff_event_id = self.checkpoint_kickoff_event_id
+            self._resume_kickoff = True
+        self._resume_executor_state = self.checkpoint_executor_state
         self._rebind_memory_view()
         self._restore_event_scope(state)
 
@@ -722,6 +751,8 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
             "tools_handler",
             "cache_handler",
             "llm",
+            "llm_choices",
+            "router_llm",
             "knowledge_sources",
             "knowledge_storage",
             "knowledge",
@@ -764,6 +795,8 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
             copied_data.pop("cache", None)
             if self._constructor_cache_opt_in:
                 copied_data["cache"] = True
+        if router_llm := getattr(self, "router_llm", None):
+            copied_data["router_llm"] = shallow_copy(router_llm)
         return type(self)(
             **copied_data,
             llm=existing_llm,
@@ -822,3 +855,6 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
 
     def set_skills(self, resolved_crew_skills: list[Any] | None = None) -> None:
         pass
+
+
+AgentRef = Annotated[BaseAgent, WrapSerializer(_serialize_agent_ref, when_used="json")]

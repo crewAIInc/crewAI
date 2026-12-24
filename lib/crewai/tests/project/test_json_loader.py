@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from crewai.llms.base_llm import BaseLLM
 from crewai.project.json_loader import (
@@ -418,6 +418,39 @@ class TestLoadAgent:
                 load_agent(agent_file, project_root=tmp_path)
             else:
                 validate_agent_definition(agent_file, project_root=tmp_path)
+
+    def test_load_agent_builds_a2a_response_model_from_a_schema_with_refs(
+        self, tmp_path: Path
+    ):
+        agent_def = {
+            "role": "Researcher",
+            "goal": "Find information",
+            "backstory": "Expert researcher.",
+            "a2a": {
+                "endpoint": "http://localhost:9999/.well-known/agent-card.json",
+                "response_model": {
+                    "type": "object",
+                    "properties": {"home": {"$ref": "#/$defs/Address"}},
+                    "required": ["home"],
+                    "$defs": {
+                        "Address": {
+                            "type": "object",
+                            "properties": {"city": {"type": "string"}},
+                            "required": ["city"],
+                        }
+                    },
+                },
+            },
+        }
+        agent_file = tmp_path / "agent.json"
+        agent_file.write_text(json.dumps(agent_def))
+
+        response_model = load_agent(agent_file).a2a.response_model
+
+        reply = response_model.model_validate({"home": {"city": "Recife"}})
+        assert reply.home.city == "Recife"
+        with pytest.raises(ValidationError, match=r"home\.city\n  Field required"):
+            response_model.model_validate({"home": {}})
 
     def test_load_agent_rejects_runtime_fields(self, tmp_path: Path):
         agent_def = {
