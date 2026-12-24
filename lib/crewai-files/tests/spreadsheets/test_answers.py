@@ -516,6 +516,29 @@ class TestValueCounts:
 
 
 class TestGroupBy:
+    def test_group_by_count_sorts_by_the_number_of_rows(self) -> None:
+        book = parse(b"count,sku\na,11\nb,18\nb,20\n", "items.csv")
+
+        result = ask(book, "items.csv", operation="group_by", by=["count"])
+
+        assert body(result).splitlines()[-2:] == ["b | 2", "a | 1"]
+
+    def test_group_by_key_can_share_a_label_with_an_aggregate(self) -> None:
+        book = parse(
+            b"region,sum units,units\nwest,a,4\neast,b,3\neast,b,5\n", "items.csv"
+        )
+
+        result = ask(
+            book,
+            "items.csv",
+            operation="group_by",
+            by=["region", "sum units"],
+            aggregations=[{"fn": "sum", "column": "units"}],
+            sort="asc",
+        )
+
+        assert body(result).splitlines()[-2:] == ["west | a | 4", "east | b | 8"]
+
     def test_count_sum_and_max_per_group(self):
         result = ask(
             operation="group_by",
