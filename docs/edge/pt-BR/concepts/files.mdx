@@ -69,6 +69,8 @@ from crewai_files import ImageFile
 image = ImageFile(source="https://example.com/image.png")
 ```
 
+Quando o próprio crewAI baixa o arquivo, ele recusa endereços privados e internos, incluindo `localhost`. Para permitir um host interno, liste o hostname em [`CREWAI_TOOLS_ALLOWED_PRIVATE_HOSTS`](/pt-BR/tools/file-document/urlreadtool#permitir-um-host-interno).
+
 ### De Bytes
 
 ```python

@@ -10,6 +10,7 @@ import mimetypes
 import os
 from pathlib import Path
 import re
+import time
 from typing import Annotated, Any, BinaryIO, Protocol, cast, runtime_checkable
 
 import aiofiles
@@ -24,7 +25,11 @@ from pydantic import (
 from pydantic_core import CoreSchema, core_schema
 from typing_extensions import TypeIs
 
-from crewai_files.core.constants import DEFAULT_MAX_FILE_SIZE_BYTES, MAGIC_BUFFER_SIZE
+from crewai_files.core.constants import (
+    DEFAULT_MAX_FILE_SIZE_BYTES,
+    DOWNLOAD_SECONDS,
+    MAGIC_BUFFER_SIZE,
+)
 
 
 OCTET_STREAM = "application/octet-stream"
@@ -550,7 +555,9 @@ class FileUrl(BaseModel):
             from crewai_core.security.safe_requests import safe_get_bounded
 
             content, content_type, _ = safe_get_bounded(
-                self.url, max_bytes=DEFAULT_MAX_FILE_SIZE_BYTES
+                self.url,
+                max_bytes=DEFAULT_MAX_FILE_SIZE_BYTES,
+                deadline=time.monotonic() + DOWNLOAD_SECONDS,
             )
             self._content = content
             if content_type:

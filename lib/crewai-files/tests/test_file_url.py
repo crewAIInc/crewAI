@@ -99,9 +99,8 @@ class TestFileUrl:
         ) as fetch:
             content = url.read()
 
-        fetch.assert_called_once_with(
-            "https://example.com/image.png", max_bytes=DEFAULT_MAX_FILE_SIZE_BYTES
-        )
+        assert fetch.call_args.args == ("https://example.com/image.png",)
+        assert fetch.call_args.kwargs["max_bytes"] == DEFAULT_MAX_FILE_SIZE_BYTES
         assert content == b"fake image content"
 
     def test_read_caches_content(self):
@@ -163,12 +162,31 @@ class TestFileUrl:
         ],
     )
     def test_read_refuses_internal_addresses(self, target):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="private/reserved IP"):
             FileUrl(url=target).read()
+
+    def test_read_gives_up_on_a_download_that_takes_too_long(self, monkeypatch):
+        monkeypatch.setattr("crewai_files.core.sources.DOWNLOAD_SECONDS", 0.0)
+
+        with pytest.raises(ValueError, match="did not finish by the deadline"):
+            FileUrl(url=_PUBLIC_URL).read()
+
+    def test_read_reaches_an_allowed_internal_host(self, monkeypatch):
+        monkeypatch.setenv("CREWAI_TOOLS_ALLOWED_PRIVATE_HOSTS", "localhost")
+        served = MagicMock(
+            status_code=200,
+            headers={"Content-Type": "image/png"},
+            history=[],
+            url="http://localhost/image.png",
+        )
+        served.iter_content.return_value = [b"fake ", b"image"]
+
+        with patch("crewai_core.security.safe_requests._raw_get", return_value=served):
+            assert FileUrl(url="http://localhost/image.png").read() == b"fake image"
 
     @pytest.mark.asyncio
     async def test_aread_refuses_internal_addresses(self):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="private/reserved IP"):
             await FileUrl(url="http://169.254.169.254/latest/meta-data/").aread()
 
     def test_read_refuses_a_redirect_to_an_internal_address(self):
@@ -181,7 +199,7 @@ class TestFileUrl:
         with patch(
             "crewai_core.security.safe_requests._raw_get", return_value=redirect
         ) as raw_get:
-            with pytest.raises(ValueError):
+            with pytest.raises(ValueError, match="private/reserved IP"):
                 FileUrl(url=_PUBLIC_URL).read()
 
         assert raw_get.call_count == 1

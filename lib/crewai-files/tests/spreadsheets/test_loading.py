@@ -7,6 +7,7 @@ import io
 import subprocess
 import sys
 import tracemalloc
+from unittest.mock import MagicMock
 import zipfile
 
 from crewai_files import AudioFile, File, FileBytes, FilePath, FileUrl, TextFile
@@ -223,6 +224,31 @@ class TestDownload:
         with pytest.raises(reading.SpreadsheetError) as raised:
             spreadsheets.load_spreadsheet(File(source=FileUrl(url=target)))
         assert raised.value.reason == "download"
+        assert "private/reserved IP" in str(raised.value.__cause__)
+
+    def test_a_redirect_to_an_internal_address_is_refused(self, monkeypatch):
+        redirect = MagicMock(
+            status_code=302,
+            headers={"Location": "http://127.0.0.1/sales.csv"},
+            url="http://93.184.216.34/sales.csv",
+        )
+        monkeypatch.setattr(
+            "crewai_core.security.safe_requests._raw_get", lambda *a, **k: redirect
+        )
+
+        with pytest.raises(reading.SpreadsheetError) as raised:
+            spreadsheets.load_spreadsheet(File(source=FileUrl(url=redirect.url)))
+        assert "private/reserved IP" in str(raised.value.__cause__)
+
+    def test_a_download_that_takes_too_long_is_given_up(self, monkeypatch):
+        monkeypatch.setattr(spreadsheets, "_DOWNLOAD_SECONDS", 0.0)
+
+        with pytest.raises(reading.SpreadsheetError) as raised:
+            spreadsheets.load_spreadsheet(
+                File(source=FileUrl(url="http://93.184.216.34/sales.csv"))
+            )
+        assert raised.value.reason == "download"
+        assert "did not finish by the deadline" in str(raised.value.__cause__)
 
 
 def test_the_workbook_cache_is_bounded(monkeypatch):
