@@ -394,12 +394,16 @@ class ReadFileTool(BaseTool):
             "application/x-yaml",
         )
 
-        if any(content_type.startswith(t) for t in text_types):
-            return content.decode("utf-8")
-
-        # Text whose type was given as something else, e.g. application/csv or
-        # application/octet-stream for a file named without an extension.
-        if not content_type.startswith(_NOT_TEXT_PREFIXES):
+        # A declared text type can still hold non-UTF-8 bytes (e.g. a
+        # Latin-1 notes.txt), and text whose type was given as something
+        # else (e.g. application/csv, or application/octet-stream for a
+        # file named without an extension) can still be text. One
+        # _as_text check covers both: bytes that are not valid UTF-8, or
+        # that contain NULs, fall through to the base64 result instead of
+        # raising UnicodeDecodeError out of the tool call.
+        if any(content_type.startswith(t) for t in text_types) or not (
+            content_type.startswith(_NOT_TEXT_PREFIXES)
+        ):
             text = _as_text(content)
             if text is not None:
                 return text

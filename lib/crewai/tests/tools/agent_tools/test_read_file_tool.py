@@ -70,6 +70,41 @@ class TestReadFileTool:
 
         assert result == json_content
 
+    def test_run_non_utf8_text_file_returns_base64(self) -> None:
+        """A declared text file with non-UTF-8 bytes falls back to base64.
+
+        Latin-1/Windows-1252 text (e.g. b"caf\\xe9") is identified as
+        text/plain by name, so decoding it as UTF-8 used to raise
+        UnicodeDecodeError out of the tool call instead of returning a
+        readable result.
+        """
+        data = b"caf\xe9"
+        self.tool.set_files(
+            {"notes.txt": TextFile(source=FileBytes(data=data, filename="notes.txt"))}
+        )
+
+        result = self.tool._run(file_name="notes.txt")
+
+        assert "[Binary file: notes.txt" in result
+        assert "Base64: " in result
+        assert base64.b64decode(result.split("Base64: ")[1]) == data
+
+    def test_run_text_file_with_nul_bytes_returns_base64(self) -> None:
+        """Declared text containing NUL bytes is treated as binary.
+
+        _as_text rejects NULs, so such a file flips from the old raw
+        passthrough to the base64 result; pin that behaviour.
+        """
+        data = b"a\x00b"
+        self.tool.set_files(
+            {"notes.txt": TextFile(source=FileBytes(data=data, filename="notes.txt"))}
+        )
+
+        result = self.tool._run(file_name="notes.txt")
+
+        assert "[Binary file: notes.txt" in result
+        assert base64.b64decode(result.split("Base64: ")[1]) == data
+
     def test_run_binary_file_returns_base64(self) -> None:
         """Test reading a binary file returns base64 encoded content."""
         # Minimal valid PNG structure for proper MIME detection
