@@ -7,6 +7,9 @@ these bytes (crewAI's telemetry, AMP's tracing) were built against it.
 
 from __future__ import annotations
 
+import enum
+import sys
+
 from crewai_core.otlp import encode_spans
 from opentelemetry.attributes import BoundedAttributes
 from opentelemetry.exporter.otlp.proto.common.trace_encoder import (
@@ -164,3 +167,110 @@ def test_the_bytes_decode_to_the_spans_that_were_encoded() -> None:
     assert decoded.parent_span_id == (2).to_bytes(8, "big")
     assert decoded.attributes[0].value.int_value == 7
     assert decoded.status.message == "boom"
+
+
+class _Priority(enum.IntEnum):
+    MIN = -(2**63)
+    NEGATIVE = -42
+    ZERO = 0
+    HIGH = 3
+    LARGE = 256
+    MAX = 2**63 - 1
+
+
+class _OutOfRangeEnum(enum.IntEnum):
+    TOO_HIGH = 2**63
+    TOO_LOW = -(2**63) - 1
+
+
+class _Permissions(enum.IntFlag):
+    READ = 1
+    WRITE = 2
+    ADMIN = 256
+
+
+class _CustomInt(int):
+    pass
+
+
+@pytest.mark.timeout(5)
+def test_int_subclass_attributes_match_plain_ints_and_reference() -> None:
+    enum_attrs: dict[str, object] = {
+        "enum-min": _Priority.MIN,
+        "enum-neg": _Priority.NEGATIVE,
+        "enum-zero": _Priority.ZERO,
+        "enum-high": _Priority.HIGH,
+        "enum-large": _Priority.LARGE,
+        "enum-max": _Priority.MAX,
+        "flag-combined": _Permissions.READ | _Permissions.ADMIN,
+        "custom-int": _CustomInt(42),
+        "enum-list": [_Priority.HIGH, _Priority.NEGATIVE],
+        "enum-nested": {"priority": _Priority.HIGH, "flags": _Permissions.WRITE},
+    }
+    plain_attrs: dict[str, object] = {
+        "enum-min": -(2**63),
+        "enum-neg": -42,
+        "enum-zero": 0,
+        "enum-high": 3,
+        "enum-large": 256,
+        "enum-max": 2**63 - 1,
+        "flag-combined": 257,
+        "custom-int": 42,
+        "enum-list": [3, -42],
+        "enum-nested": {"priority": 3, "flags": 2},
+    }
+    enum_span = span(
+        resource=Resource({"service.name": "crewAI-telemetry", "tier": _Priority.HIGH}),
+        attributes=enum_attrs,
+        events=(Event("step", {"priority": _Priority.HIGH}, timestamp=10),),
+        links=(Link(context(0x9), {"priority": _Priority.LARGE}),),
+    )
+    plain_span = span(
+        resource=Resource({"service.name": "crewAI-telemetry", "tier": 3}),
+        attributes=plain_attrs,
+        events=(Event("step", {"priority": 3}, timestamp=10),),
+        links=(Link(context(0x9), {"priority": 256}),),
+    )
+
+    encoded = encode_spans([enum_span])
+    assert encoded == encode_spans([plain_span])
+    assert encoded == reference_encode_spans([enum_span]).SerializeToString()
+
+
+@pytest.mark.timeout(5)
+def test_out_of_range_int_subclasses_are_dropped_per_attribute() -> None:
+    test_span = span(
+        attributes={
+            "too-high-enum": _OutOfRangeEnum.TOO_HIGH,
+            "too-low-enum": _OutOfRangeEnum.TOO_LOW,
+            "too-high-custom": _CustomInt(2**63),
+            "too-low-custom": _CustomInt(-(2**63) - 1),
+            "kept": _Priority.HIGH,
+        }
+    )
+
+    assert (
+        encode_spans([test_span])
+        == reference_encode_spans([test_span]).SerializeToString()
+    )
+
+
+if sys.version_info >= (3, 11):
+
+    class _StrictFlags(enum.IntFlag, boundary=enum.STRICT):
+        LARGE = 256
+
+    class _ConformFlags(enum.IntFlag, boundary=enum.CONFORM):
+        LARGE = 256
+
+    @pytest.mark.timeout(5)
+    @pytest.mark.parametrize("flag_value", [_StrictFlags.LARGE, _ConformFlags.LARGE])
+    def test_bounded_intflag_encodes_multibyte_varint_identically(
+        flag_value: enum.IntFlag,
+    ) -> None:
+        flag_span = span(attributes={"flag": flag_value})
+        plain_span = span(attributes={"flag": int(flag_value)})
+
+        encoded = encode_spans([flag_span])
+        assert encoded == encode_spans([plain_span])
+        assert encoded == reference_encode_spans([flag_span]).SerializeToString()
