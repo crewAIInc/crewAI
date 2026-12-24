@@ -782,7 +782,21 @@ def _dates(texts: Column, dayfirst: bool) -> Column:
     slashes = ("%d/%m/%Y", "%m/%d/%Y") if dayfirst else ("%m/%d/%Y", "%d/%m/%Y")
     best = pd.Series(pd.NaT, index=texts.index, dtype=_DATES)
     for form in ("ISO8601", "%d.%m.%Y", *slashes, "%d.%m.%y"):
-        parsed = pd.to_datetime(texts, errors="coerce", format=form).astype(_DATES)
+        if form == "ISO8601":
+            # pandas 2 can apply a row's offset to the following unzoned
+            # timestamp even with utc=True. Parse the two sets separately.
+            zoned = texts.str.contains(r"^\d{4}[\d-]*[Tt ][\d:., ]+[Zz+-]")
+            parsed = pd.to_datetime(
+                texts.mask(zoned), errors="coerce", format=form
+            ).astype(_DATES)
+            if zoned.any():
+                parsed[zoned] = (
+                    pd.to_datetime(texts[zoned], errors="coerce", format=form, utc=True)
+                    .dt.tz_convert(None)
+                    .astype(_DATES)
+                )
+        else:
+            parsed = pd.to_datetime(texts, errors="coerce", format=form).astype(_DATES)
         # pandas 2 parses to nanoseconds, whose range ends in 2262; Python places
         # the dates it couldn't.
         missed = texts[parsed.isna()]
@@ -798,12 +812,18 @@ def _dates(texts: Column, dayfirst: bool) -> Column:
 
 def date_from_text(text: str, form: str) -> datetime.datetime | None:
     """``text`` as a date in ``form`` (or "ISO8601"), with Python's parser, whose
-    range runs to the year 9999; None when it doesn't read."""
+    range runs to the year 9999. Return offset timestamps as naive UTC."""
     try:
         if form == "ISO8601":
-            return datetime.datetime.fromisoformat(text)
+            # Python 3.10 needs an explicit offset for UTC.
+            if text.endswith("Z"):
+                text = text[:-1] + "+00:00"
+            moment = datetime.datetime.fromisoformat(text)
+            if moment.tzinfo is not None:
+                return moment.astimezone(datetime.timezone.utc).replace(tzinfo=None)
+            return moment
         return datetime.datetime.strptime(text, form)
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
 
 
