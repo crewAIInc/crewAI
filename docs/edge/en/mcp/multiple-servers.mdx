@@ -15,7 +15,7 @@ To connect to multiple servers, you provide a list of server parameter dictionar
 
 Supported transport types for each server in the list include `stdio`, `sse`, and `streamable-http`.
 
-`MCPServerAdapter` and `StdioServerParameters` need the `mcp` extra of `crewai-tools`: `uv pip install 'crewai-tools[mcp]'`.
+`MCPServerAdapter` and `StdioServerParameters` need the `mcp` extra of `crewai-tools`: `uv pip install 'crewai-tools[mcp]'`. The `mcps` field on an agent doesn't need it.
 
 ```python
 from crewai import Agent, Task, Crew, Process

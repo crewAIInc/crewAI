@@ -1,6 +1,6 @@
 ---
 title: "CrewAI에서 MCP 서버를 도구로 활용하기"
-description: "`crewai-tools` 라이브러리를 사용하여 MCP 서버를 CrewAI agent에 도구로 통합하는 방법을 알아봅니다."
+description: "MCP 서버를 CrewAI agent에 도구로 통합하는 방법을 알아봅니다."
 icon: plug
 mode: "wide"
 ---
@@ -57,7 +57,9 @@ CrewAI와 MCP 통합에 대한 종합적인 안내를 위해 이 비디오 튜�
 
 ## 설치
 
-`mcps` 필드는 `crewai`만으로 동작합니다. CrewAI가 Model Context Protocol을 직접 구현하므로 별도의 MCP 라이브러리를 설치할 필요가 없습니다.
+서버 URL과 로컬 서버의 경우 `mcps` 필드는 `crewai`만으로 동작합니다. CrewAI가 Model Context Protocol을 직접 구현하므로 별도의 MCP 라이브러리를 설치할 필요가 없습니다.
+
+CrewAI AMP에 연결된 MCP 서버는 이름으로 참조하며(`mcps=["snowflake"]`), `crewai[tools]`와 `CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN`에 설정한 Enterprise Action Auth Token도 필요합니다.
 
 `MCPServerAdapter`는 `mcp` 라이브러리를 사용합니다. `crewai-tools`의 `mcp` extra로 설치하세요:
 
