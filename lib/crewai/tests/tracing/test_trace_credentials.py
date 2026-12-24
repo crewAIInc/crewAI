@@ -134,6 +134,12 @@ def test_a_trace_still_says_what_ran(traced: dict[str, list[dict[str, Any]]]) ->
 
     with pytest.raises(ValueError, match="model down"):
         _run_crew(True)
+    failed = traced["agent_execution_error"][0]
+    assert failed["agent_role"] == "Researcher"
+    assert failed["agent_goal"] == "g"
+    assert failed["agent_backstory"] == "b"
+    assert failed["task_name"] == "find"
+    assert failed["error"] == "model down"
     assert traced["task_failed"][0]["task_name"] == "find"
     assert traced["task_failed"][0]["error"] == "model down"
 
