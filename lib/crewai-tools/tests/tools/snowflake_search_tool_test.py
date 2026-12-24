@@ -109,3 +109,97 @@ def test_missing_connector_installs_the_extra(mock_config):
         SnowflakeSearchTool(config=mock_config)
 
     run.assert_called_once_with(["uv", "add", "crewai-tools[snowflake]"], check=True)
+
+
+class _FakeCursor:
+    """Cursor that reports the database and schema selected by USE statements."""
+
+    def __init__(self, initial_schema: str | None = None) -> None:
+        self._database: str | None = None
+        self._schema: str | None = initial_schema
+        self._description: list[tuple[str]] | None = None
+
+    def execute(self, sql: str, timeout: int | None = None) -> None:
+        if sql.startswith("USE DATABASE "):
+            self._database = sql.rsplit(" ", 1)[-1]
+            self._schema = "PUBLIC"
+            self._description = None
+        elif sql.startswith("USE SCHEMA "):
+            self._schema = sql.rsplit(" ", 1)[-1]
+            self._description = None
+        else:
+            self._description = [("value",)]
+
+    @property
+    def description(self) -> list[tuple[str]] | None:
+        return self._description
+
+    def fetchall(self) -> list[tuple[str | None]]:
+        return [(f"{self._database}.{self._schema}",)]
+
+    def close(self) -> None:
+        pass
+
+
+class _FakeConnection:
+    def __init__(self, initial_schema: str | None = None) -> None:
+        self._cursor = _FakeCursor(initial_schema=initial_schema)
+
+    def cursor(self) -> _FakeCursor:
+        return self._cursor
+
+
+def test_overrides_do_not_reuse_results_cached_for_another_database(
+    snowflake_tool,
+):
+    """The cache key must reflect the per-call database override."""
+    import crewai_tools.tools.snowflake_search_tool.snowflake_search_tool as sf
+
+    sf._query_cache.clear()
+    connection = _FakeConnection()
+
+    async def _get_connection():
+        return connection
+
+    with patch.object(snowflake_tool, "_get_connection", new=_get_connection):
+        first = asyncio.run(
+            snowflake_tool._run(query="SELECT value", database="db_one")
+        )
+        second = asyncio.run(
+            snowflake_tool._run(query="SELECT value", database="db_two")
+        )
+
+    sf._query_cache.clear()
+
+    assert first == [{"value": "db_one.PUBLIC"}]
+    assert second == [{"value": "db_two.PUBLIC"}]
+
+
+def test_database_only_override_does_not_collide_with_configured_schema(
+    snowflake_tool,
+):
+    """USE DATABASE resets schema to PUBLIC, so it must not reuse the configured schema key."""
+    import crewai_tools.tools.snowflake_search_tool.snowflake_search_tool as sf
+
+    sf._query_cache.clear()
+    connection = _FakeConnection(initial_schema=snowflake_tool.config.snowflake_schema)
+
+    async def _get_connection():
+        return connection
+
+    with patch.object(snowflake_tool, "_get_connection", new=_get_connection):
+        first = asyncio.run(
+            snowflake_tool._run(query="SELECT value", database="db_one")
+        )
+        second = asyncio.run(
+            snowflake_tool._run(
+                query="SELECT value",
+                database="db_one",
+                snowflake_schema=snowflake_tool.config.snowflake_schema,
+            )
+        )
+
+    sf._query_cache.clear()
+
+    assert first == [{"value": "db_one.PUBLIC"}]
+    assert second == [{"value": f"db_one.{snowflake_tool.config.snowflake_schema}"}]
