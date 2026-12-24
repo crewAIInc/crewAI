@@ -507,8 +507,10 @@ class MCPClient:
         """Clean tool arguments by removing None values and fixing formats.
 
         Empty lists and dicts are kept: they are values the caller chose
-        (e.g. ``labels=[]`` to clear all labels), not omitted arguments,
-        and dropping ``{}`` list items would shift the remaining items.
+        (e.g. ``labels=[]`` to clear all labels), not omitted arguments.
+        List items are never dropped either -- not even ``None`` -- since
+        removing one would shift every later item out of position. Only
+        ``None`` dict values (omitted arguments) are cleaned away.
 
         Args:
             arguments: Raw tool arguments.
@@ -538,17 +540,23 @@ class MCPClient:
             if isinstance(value, dict):
                 cleaned[key] = self._clean_tool_arguments(value)
             elif isinstance(value, list):
-                cleaned_list = []
-                for item in value:
-                    if isinstance(item, dict):
-                        cleaned_list.append(self._clean_tool_arguments(item))
-                    elif item is not None:
-                        cleaned_list.append(item)
-                cleaned[key] = cleaned_list
+                cleaned[key] = self._clean_list_items(value)
             else:
                 cleaned[key] = value
 
         return cleaned
+
+    def _clean_list_items(self, items: list[Any]) -> list[Any]:
+        """Clean dicts nested in a list without dropping any item."""
+        cleaned_items: list[Any] = []
+        for item in items:
+            if isinstance(item, dict):
+                cleaned_items.append(self._clean_tool_arguments(item))
+            elif isinstance(item, list):
+                cleaned_items.append(self._clean_list_items(item))
+            else:
+                cleaned_items.append(item)
+        return cleaned_items
 
     async def _call_tool_impl(
         self, tool_name: str, arguments: dict[str, Any]

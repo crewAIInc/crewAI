@@ -47,6 +47,8 @@ async def test_call_tool_keeps_explicitly_empty_arguments() -> None:
                 "items": [{}, {"a": 1}],
                 "nested": {"tags": []},
                 "sources": [],
+                "positions": [1, None, 2],
+                "matrix": [[1, None], []],
                 "dropped": None,
             },
         )
@@ -59,4 +61,8 @@ async def test_call_tool_keeps_explicitly_empty_arguments() -> None:
         "items": [{}, {"a": 1}],
         "nested": {"tags": []},
         "sources": [],
+        # A None inside a list holds a position; dropping it would
+        # shift everything after it, same as dropping a {} item.
+        "positions": [1, None, 2],
+        "matrix": [[1, None], []],
     }
