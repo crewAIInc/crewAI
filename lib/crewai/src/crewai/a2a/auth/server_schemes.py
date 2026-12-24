@@ -491,6 +491,13 @@ class OAuth2ServerAuth(ServerAuthScheme):
                     "issuer that signs with the keys at jwks_url. Set issuer to "
                     "your provider's issuer."
                 )
+        elif self.audience is None:
+            logger.warning(
+                "OAuth2ServerAuth has no audience set: it accepts every token the "
+                "introspection endpoint calls active, which can include tokens "
+                "issued for other apps. If the endpoint returns aud, set audience "
+                "to the one for this server."
+            )
 
         return self
 

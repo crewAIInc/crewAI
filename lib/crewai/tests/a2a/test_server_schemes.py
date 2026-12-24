@@ -178,6 +178,7 @@ def _introspection_auth(
         ({"aud": "api://other", "iss": ISSUER}, "Invalid token audience"),
         ({"aud": ["api://other"], "iss": ISSUER}, "Invalid token audience"),
         ({"aud": f"{AUDIENCE}-staging", "iss": ISSUER}, "Invalid token audience"),
+        ({"aud": {AUDIENCE: 1}, "iss": ISSUER}, "Invalid token audience"),
         ({"iss": ISSUER}, "Invalid token audience"),
         ({"aud": AUDIENCE, "iss": "https://other.example.com"}, "Invalid token issuer"),
         ({"aud": AUDIENCE}, "Invalid token issuer"),
@@ -201,11 +202,17 @@ async def test_oauth2_introspection_rejects_a_token_not_meant_for_this_server(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("aud", [AUDIENCE, ["api://other", AUDIENCE]])
 async def test_oauth2_introspection_accepts_a_token_meant_for_this_server(
-    monkeypatch: pytest.MonkeyPatch, aud: str | list[str]
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    aud: str | list[str],
 ) -> None:
     response = {"active": True, "aud": aud, "iss": ISSUER, "sub": "caller"}
-    auth = _introspection_auth(monkeypatch, response, audience=AUDIENCE, issuer=ISSUER)
+    with caplog.at_level(logging.WARNING, logger=server_schemes.__name__):
+        auth = _introspection_auth(
+            monkeypatch, response, audience=AUDIENCE, issuer=ISSUER
+        )
 
+    assert not caplog.records
     user = await auth.authenticate("opaque")
 
     assert user.scheme == "oauth2"
@@ -214,17 +221,17 @@ async def test_oauth2_introspection_accepts_a_token_meant_for_this_server(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("claims", [{}, {"aud": "api://other", "iss": "other"}])
-async def test_oauth2_introspection_with_neither_set_trusts_the_endpoint(
+async def test_oauth2_introspection_with_no_audience_trusts_the_endpoint_and_warns(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
     claims: dict[str, str],
 ) -> None:
-    """The endpoint decides which tokens are active for this server (RFC 7662, 4)."""
     with caplog.at_level(logging.WARNING, logger=server_schemes.__name__):
         auth = _introspection_auth(monkeypatch, {"active": True, **claims})
 
     assert (await auth.authenticate("opaque")).claims == {"active": True, **claims}
-    assert not caplog.records
+    assert [r.levelname for r in caplog.records] == ["WARNING"]
+    assert "every token the introspection endpoint calls active" in caplog.text
 
 
 @pytest.mark.parametrize(
