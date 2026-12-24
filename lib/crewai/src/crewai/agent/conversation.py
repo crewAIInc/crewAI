@@ -157,7 +157,12 @@ def _child(target: Any, token: str) -> Any:
     raise LookupError(token)
 
 
-def _apply_patch(document: dict[str, Any], patch: _StatePatch, value: Any) -> None:
+def _apply_patch(
+    document: dict[str, Any],
+    patch: _StatePatch,
+    value: Any,
+    removed: set[tuple[int, int]],
+) -> None:
     *parents, last = patch.path.strip("/").split("/")
     target: Any = document
     for token in parents:
@@ -180,7 +185,12 @@ def _apply_patch(document: dict[str, Any], patch: _StatePatch, value: Any) -> No
         elif patch.op == "replace":
             target[index] = value
         else:
-            del target[index]
+            # All paths in this call refer to the original list. A repeated
+            # removal must not delete the item that shifted into its place.
+            slot = (id(target), index)
+            if slot not in removed:
+                del target[index]
+                removed.add(slot)
     else:
         raise LookupError(last)
 
@@ -466,6 +476,7 @@ class _AgentTurnState:
         )
         with self._lock:
             document = self._fields()
+            removed: set[tuple[int, int]] = set()
             for patch in [p for p in patches if p.op == "replace"] + [
                 p for _, p in resizing
             ]:
@@ -478,7 +489,7 @@ class _AgentTurnState:
                 except json.JSONDecodeError as exc:
                     return f"Not updated: the value for {patch.path} is not valid JSON ({exc.msg})."
                 try:
-                    _apply_patch(document, patch, value)
+                    _apply_patch(document, patch, value, removed)
                 except LookupError:
                     return f"Not updated: there is no {patch.path} in the state."
             return self._commit(document, set(tops))

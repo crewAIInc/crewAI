@@ -469,6 +469,51 @@ def test_patch_applies_edits_first_then_removals_from_the_end(db):
     ]
 
 
+@pytest.mark.parametrize(
+    ("first", "second", "remaining"),
+    [("1", "1", "acd"), ("1", "01", "acd"), ("3", "3", "abc")],
+)
+def test_duplicate_removals_in_one_patch_delete_only_the_original_item(
+    db: SQLiteFlowPersistence, first: str, second: str, remaining: str
+) -> None:
+    llm = ScriptedLLM(
+        patch(("remove", f"/todos/{first}"), ("remove", f"/todos/{second}")),
+        "Done.",
+    )
+
+    run_turn(llm, db, state=TODOS)
+
+    assert [todo.text for todo in saved(db).todos] == list(remaining)
+
+
+def test_one_patch_can_remove_the_same_index_from_different_lists(
+    db: SQLiteFlowPersistence,
+) -> None:
+    llm = ScriptedLLM(patch(("remove", "/todos/0"), ("remove", "/groups/0")), "Done.")
+    run_turn(
+        llm,
+        db,
+        state={**TODOS, "groups": ["sales", "support"]},
+        lists={"external_editable_state": ["todos", "groups"]},
+    )
+
+    state = saved(db)
+    assert [todo.text for todo in state.todos] == ["b", "c", "d"]
+    assert state.groups == ["support"]
+
+
+def test_separate_patches_can_remove_the_same_index_again(
+    db: SQLiteFlowPersistence,
+) -> None:
+    llm = ScriptedLLM(
+        patch(("remove", "/todos/1")), patch(("remove", "/todos/1")), "Done."
+    )
+
+    run_turn(llm, db, state=TODOS)
+
+    assert [todo.text for todo in saved(db).todos] == ["a", "d"]
+
+
 def test_patch_replaces_and_removes_whole_fields(db):
     llm = ScriptedLLM(patch(("replace", "/todos", '[{"text": "only"}]')), "Done.")
     run_turn(llm, db, state=TODOS)
