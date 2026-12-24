@@ -3338,21 +3338,25 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                         ]
                         await asyncio.gather(*tasks)
 
-                if current_trigger in router_results:
-                    for method_name in self._start_method_names():
-                        if self._start_condition_triggered_by(
-                            method_name, current_trigger
-                        ) and method_name not in ran_for_trigger.get(
-                            str(current_trigger), set()
-                        ):
-                            if method_name in self._completed_methods:
-                                # Cyclic re-execution: temporarily clear resumption flag so the method actually re-runs
-                                was_resuming = self._is_execution_resuming
-                                self._is_execution_resuming = False
-                                await self._execute_start_method(method_name)
-                                self._is_execution_resuming = was_resuming
-                            else:
-                                await self._execute_start_method(method_name)
+                # A conditional @start(...) fires on any trigger whose name its
+                # condition names -- a completed method as well as a router
+                # label -- so check it for every trigger, not router results
+                # only. Unconditional starts return no condition here and are
+                # executed at kickoff instead.
+                for method_name in self._start_method_names():
+                    if self._start_condition_triggered_by(
+                        method_name, current_trigger
+                    ) and method_name not in ran_for_trigger.get(
+                        str(current_trigger), set()
+                    ):
+                        if method_name in self._completed_methods:
+                            # Cyclic re-execution: temporarily clear resumption flag so the method actually re-runs
+                            was_resuming = self._is_execution_resuming
+                            self._is_execution_resuming = False
+                            await self._execute_start_method(method_name)
+                            self._is_execution_resuming = was_resuming
+                        else:
+                            await self._execute_start_method(method_name)
 
     def _condition_met(
         self,
