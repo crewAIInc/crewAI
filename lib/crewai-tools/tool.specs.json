@@ -17871,18 +17871,6 @@
                 "default": null,
                 "title": "Api Base"
               },
-              "api_key": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null,
-                "title": "Api Key"
-              },
               "api_version": {
                 "anyOf": [
                   {
