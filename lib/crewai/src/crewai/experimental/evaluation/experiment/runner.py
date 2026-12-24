@@ -4,7 +4,9 @@ from collections import defaultdict
 from hashlib import md5
 from typing import TYPE_CHECKING, Any
 
+from crewai.agent import Agent
 from crewai.agents.agent_builder.base_agent import BaseAgent
+from crewai.events.event_bus import crewai_event_bus
 from crewai.experimental.evaluation import AgentEvaluator, create_default_evaluator
 from crewai.experimental.evaluation.base_evaluator import (
     AgentAggregatedEvaluationResult,
@@ -19,7 +21,6 @@ from crewai.experimental.evaluation.experiment.result_display import (
 
 
 if TYPE_CHECKING:
-    from crewai.agent import Agent
     from crewai.crew import Crew
 
 
@@ -80,6 +81,9 @@ class ExperimentRunner:
                 for agent in agents:
                     if isinstance(agent, Agent):
                         agent.kickoff(**inputs)
+                        # The evaluators run in event handlers. Unlike
+                        # Crew.kickoff, Agent.kickoff does not wait for them.
+                        crewai_event_bus.flush(timeout=None)
                     else:
                         raise TypeError(
                             f"Agent {agent} is not an instance of Agent and cannot be kicked off directly"
