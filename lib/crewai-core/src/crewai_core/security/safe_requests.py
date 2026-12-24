@@ -1,4 +1,4 @@
-"""SSRF-safe HTTP fetching for crewai-tools.
+"""SSRF-safe HTTP fetching.
 
 ``safe_get`` validates each URL and redirect hop, then fetches through a
 session that pins TCP to the checked IP and ignores environment proxies.

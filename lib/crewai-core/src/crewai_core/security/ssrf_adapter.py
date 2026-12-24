@@ -142,7 +142,7 @@ def create_validated_connection(
 # Duplicates of the sockets connected inside cut_connections_at(), and whether
 # its deadline has passed; None outside one.
 _watched_sockets: ContextVar[tuple[list[socket.socket], threading.Event] | None] = (
-    ContextVar("crewai_tools_watched_sockets", default=None)
+    ContextVar("crewai_watched_sockets", default=None)
 )
 
 
