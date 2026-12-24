@@ -69,6 +69,8 @@ from crewai_files import ImageFile
 image = ImageFile(source="https://example.com/image.png")
 ```
 
+crewAI가 파일을 직접 다운로드할 때는 `localhost`를 포함한 사설 및 내부 주소를 거부합니다. 내부 호스트를 허용하려면 호스트 이름을 [`CREWAI_TOOLS_ALLOWED_PRIVATE_HOSTS`](/ko/tools/file-document/urlreadtool#내부-호스트-허용)에 나열하세요.
+
 ### 바이트에서
 
 ```python
