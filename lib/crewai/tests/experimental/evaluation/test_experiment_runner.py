@@ -259,3 +259,20 @@ class TestExperimentRunner:
             ("good", 9.0, True),
             ("bad", 2.0, False),
         ]
+
+    @patch("crewai.experimental.evaluation.experiment.runner.create_default_evaluator")
+    def test_run_with_agents_reports_slow_event_handlers(
+        self, mock_create_evaluator, capsys
+    ):
+        mock_create_evaluator.return_value.get_agent_evaluation.return_value = {}
+        agent = MagicMock(spec=Agent)
+        dataset = [{"inputs": {"messages": "nine"}, "expected_score": 5}]
+
+        with patch(
+            "crewai.experimental.evaluation.experiment.runner.crewai_event_bus.flush",
+            side_effect=[False, True],
+        ) as flush:
+            ExperimentRunner(dataset=dataset).run(agents=[agent])
+
+        assert flush.call_count == 2
+        assert "Still waiting for event handlers" in capsys.readouterr().out

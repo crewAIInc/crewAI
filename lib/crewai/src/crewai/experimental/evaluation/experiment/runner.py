@@ -83,7 +83,13 @@ class ExperimentRunner:
                         agent.kickoff(**inputs)
                         # The evaluators run in event handlers. Unlike
                         # Crew.kickoff, Agent.kickoff does not wait for them.
-                        crewai_event_bus.flush(timeout=None)
+                        # Wait before the next agent starts, or its trace
+                        # records the judge calls of this one. The flush covers
+                        # every handler on the bus, not only the evaluators.
+                        while not crewai_event_bus.flush(timeout=60):
+                            self.display.console.print(
+                                "[yellow]Still waiting for event handlers to finish...[/yellow]"
+                            )
                     else:
                         raise TypeError(
                             f"Agent {agent} is not an instance of Agent and cannot be kicked off directly"
