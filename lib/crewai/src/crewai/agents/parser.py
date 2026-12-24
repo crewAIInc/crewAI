@@ -93,7 +93,7 @@ def parse(text: str) -> AgentAction | AgentFinish:
     action_match = ACTION_INPUT_REGEX.search(text)
 
     if includes_answer:
-        final_answer = text.split(FINAL_ANSWER_ACTION)[-1].strip()
+        final_answer = text.split(FINAL_ANSWER_ACTION, 1)[1].strip()
         if final_answer.endswith("```"):
             count = final_answer.count("```")
             if count % 2 != 0:
