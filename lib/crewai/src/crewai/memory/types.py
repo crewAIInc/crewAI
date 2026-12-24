@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 # When searching the vector store, we ask for more results than the caller
@@ -15,6 +15,18 @@ from pydantic import BaseModel, Field
 # For example, if the caller asks for 10 results and this is 2, we fetch 20
 # from the vector store and then trim down after scoring.
 _RECALL_OVERSAMPLE_FACTOR = 2
+
+
+def to_naive_utc(value: datetime) -> datetime:
+    """Convert an aware datetime to naive UTC; pass naive values through.
+
+    The memory system stores and compares naive UTC timestamps, so aware
+    inputs (e.g. ``datetime.now(timezone.utc)`` or a JSON ``Z`` suffix) are
+    normalized at the boundary instead of crashing later comparisons.
+    """
+    if value.tzinfo is not None:
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value
 
 
 class MemoryRecord(BaseModel):
@@ -71,6 +83,11 @@ class MemoryRecord(BaseModel):
             "or when include_private=True is passed."
         ),
     )
+
+    @field_validator("created_at", "last_accessed")
+    @classmethod
+    def _normalize_timestamps(cls, value: datetime) -> datetime:
+        return to_naive_utc(value)
 
 
 class MemoryMatch(BaseModel):
