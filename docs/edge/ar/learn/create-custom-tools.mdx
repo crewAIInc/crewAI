@@ -65,13 +65,13 @@ cached_tool.cache_function = my_cache_strategy
 يدعم CrewAI الأدوات غير المتزامنة لعمليات I/O غير المحجوبة.
 
 ```python Code
-import aiohttp
+import httpx
 from crewai.tools import tool
 
 @tool("Async Web Fetcher")
 async def fetch_webpage(url: str) -> str:
     """Fetch content from a webpage asynchronously."""
-    async with aiohttp.ClientSession() as session:
-        async with session.get(url) as response:
-            return await response.text()
+    async with httpx.AsyncClient() as client:
+        response = await client.get(url)
+        return response.text
 ```

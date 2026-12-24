@@ -47,7 +47,9 @@ if TYPE_CHECKING:
 from crewai_core.printer import PrinterColor
 
 from crewai.agent import Agent
+from crewai.agent.llm_routing import llms_of
 from crewai.agents.agent_builder.base_agent import (
+    AgentRef,
     BaseAgent,
     _resolve_agent,
     _serialize_llm_ref,
@@ -95,7 +97,7 @@ from crewai.llms.base_llm import BaseLLM
 from crewai.memory.memory_scope import MemoryScope, MemorySlice, _ensure_memory_kind
 from crewai.memory.unified_memory import Memory
 from crewai.process import Process
-from crewai.rag.embeddings.types import EmbedderConfig
+from crewai.rag.embeddings.types import SavedEmbedderConfig
 from crewai.rag.types import SearchResult
 from crewai.security.fingerprint import Fingerprint
 from crewai.security.security_config import SecurityConfig
@@ -244,7 +246,7 @@ class Crew(FlowTrackable, BaseModel):
     )
     tasks: list[Task] = Field(default_factory=list)
     agents: Annotated[
-        list[BaseAgent],
+        list[AgentRef],
         BeforeValidator(_resolve_agents),
     ] = Field(default_factory=list)
     process: Process = Field(default=Process.sequential)
@@ -267,7 +269,7 @@ class Crew(FlowTrackable, BaseModel):
         default=False,
         description="Give every agent a save_artifact tool for files the user can view and share.",
     )
-    embedder: EmbedderConfig | None = Field(
+    embedder: SavedEmbedderConfig = Field(
         default=None,
         description="Configuration for the embedder to be used for the crew.",
     )
@@ -281,7 +283,7 @@ class Crew(FlowTrackable, BaseModel):
         PlainSerializer(_serialize_llm_ref, return_type=dict | None, when_used="json"),
     ] = Field(description="Language model that will run the agent.", default=None)
     manager_agent: Annotated[
-        BaseAgent | None,
+        AgentRef | None,
         BeforeValidator(_resolve_agent),
     ] = Field(description="Custom agent that will be used as manager.", default=None)
     function_calling_llm: Annotated[
@@ -444,10 +446,11 @@ class Crew(FlowTrackable, BaseModel):
         from crewai.state.runtime import RuntimeState
 
         state = RuntimeState.from_checkpoint(config, context={"from_checkpoint": True})
-        crewai_event_bus.set_runtime_state(state)
         entity: Crew | None = state._entity_to_restore(cls)
         if entity is None:
             raise ValueError(f"No Crew found in checkpoint: {config.restore_from}")
+        state._check_agent_settings(entity)
+        crewai_event_bus.set_runtime_state(state)
         if entity.execution_context is not None:
             apply_restored_execution_context(entity.execution_context)
         entity._restore_runtime()
@@ -2319,11 +2322,11 @@ class Crew(FlowTrackable, BaseModel):
         """Calculates and returns the usage metrics."""
         total_usage_metrics = UsageMetrics()
 
+        # By instance: agents can share one LLM, which counts for all of them.
+        llms: dict[int, BaseLLM] = {}
         for agent in self.agents:
             if isinstance(agent.llm, BaseLLM):
-                llm_usage = agent.llm.get_token_usage_summary()
-
-                total_usage_metrics.add_usage_metrics(llm_usage)
+                llms.update((id(llm), llm) for llm in llms_of(agent))
             else:
                 if hasattr(agent, "_token_process"):
                     token_sum = agent._token_process.get_summary()
@@ -2334,9 +2337,9 @@ class Crew(FlowTrackable, BaseModel):
             total_usage_metrics.add_usage_metrics(token_sum)
 
         if self.manager_agent:
-            if isinstance(self.manager_agent.llm, BaseLLM):
-                llm_usage = self.manager_agent.llm.get_token_usage_summary()
-                total_usage_metrics.add_usage_metrics(llm_usage)
+            llms.update((id(llm), llm) for llm in llms_of(self.manager_agent))
+        for llm in llms.values():
+            total_usage_metrics.add_usage_metrics(llm.get_token_usage_summary())
 
         self.usage_metrics = total_usage_metrics
         return total_usage_metrics
