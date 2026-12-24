@@ -1,4 +1,4 @@
-"""Path and URL validation utilities for crewai-tools.
+"""Path and URL validation utilities.
 
 Provides validation for file paths and URLs to prevent unauthorized
 file access and server-side request forgery (SSRF) when tools accept
@@ -201,12 +201,12 @@ _NAT64_PREFIX = ipaddress.ip_network("64:ff9b::/96")
 def is_blocked_ip(ip_str: str) -> bool:
     """Return True if *ip_str* is private, reserved, or otherwise unsafe to fetch.
 
-    Default-deny: anything that is not globally routable is blocked, plus the
-    explicit lists above for ranges ``is_global`` may allow or that changed
-    between Python versions. IPv6 forms that wrap an IPv4 address (IPv4-mapped
-    and NAT64) are checked as the embedded IPv4. Other transition ranges
-    (6to4, Teredo, local-use NAT64, IPv4-compatible/translated) are blocked
-    outright.
+    Default-deny: anything that is not globally routable is blocked, plus
+    multicast (which ``is_global`` allows) and the explicit lists above for
+    ranges ``is_global`` may allow or that changed between Python versions.
+    IPv6 forms that wrap an IPv4 address (IPv4-mapped and NAT64) are checked as
+    the embedded IPv4. Other transition ranges (6to4, Teredo, local-use NAT64,
+    IPv4-compatible/translated) are blocked outright.
     """
     try:
         addr = ipaddress.ip_address(ip_str)
@@ -222,7 +222,11 @@ def is_blocked_ip(ip_str: str) -> bool:
             if isinstance(addr, ipaddress.IPv4Address)
             else _BLOCKED_IPV6_NETWORKS
         )
-        return not addr.is_global or any(addr in network for network in networks)
+        return (
+            not addr.is_global
+            or addr.is_multicast
+            or any(addr in network for network in networks)
+        )
     except ValueError:
         return True  # If we can't parse, block it
 
@@ -337,6 +341,12 @@ def validate_url(url: str) -> str:
 
     if not parsed.hostname:
         raise ValueError(f"URL has no hostname: '{url}'")
+
+    # urlparse reads ``http://127.0.0.1\@example.com/`` as host example.com,
+    # but browsers and urllib3 end the host at the backslash and connect to
+    # 127.0.0.1.
+    if "\\" in parsed.netloc:
+        raise ValueError(f"URL has a backslash in its host: '{url}'")
 
     try:
         addrinfos = socket.getaddrinfo(
