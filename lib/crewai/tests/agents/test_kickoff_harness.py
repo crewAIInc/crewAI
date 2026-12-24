@@ -18,6 +18,20 @@ from crewai.llms.base_llm import BaseLLM
 from crewai.tools import BaseTool
 
 
+@pytest.fixture(autouse=True)
+def _wait_for_timed_out_runs():
+    """A run past its time limit goes on in its worker until the call under way ends.
+
+    It then fires the process-wide hooks, so without this a later test receives them.
+    """
+    before = set(threading.enumerate())
+    yield
+    for thread in set(threading.enumerate()) - before:
+        if thread.name.startswith("ThreadPoolExecutor"):
+            thread.join(timeout=10)
+            assert not thread.is_alive()
+
+
 class ScriptedLLM(BaseLLM):
     """Replies from a script in ReAct text and records every request."""
 
