@@ -2,14 +2,14 @@
 
 import asyncio
 
-import httpx
-from pydantic import ValidationError
-import pytest
-
 from crewai.mcp.client import MCPClient
 from crewai.mcp.exceptions import MCPConnectionError
 from crewai.mcp.transports.http import HTTPTransport
 from crewai.mcp.types import JSONRPCMessage
+import httpx
+from pydantic import ValidationError
+import pytest
+
 from tests.mcp.servers import (
     Reply,
     Request,
@@ -69,16 +69,14 @@ async def test_resume_loop_stops_after_two_streams_without_progress():
 @pytest.mark.asyncio
 async def test_resume_loop_stops_after_two_streams_with_only_malformed_messages():
     server = server_resuming_with(
-        lambda request: Reply(
-            events=[event('{"jsonrpc": "2.0", "id": {}}', id="e2")]
-        )
+        lambda request: Reply(events=[event('{"jsonrpc": "2.0", "id": {}}', id="e2")])
     )
     with serve(server) as url:
         async with client_for(url) as client:
             with pytest.raises(
                 MCPConnectionError,
-                match="closed the response stream before answering. "
-                "A message on it was not valid JSON-RPC",
+                match=r"closed the response stream before answering. "
+                r"A message on it was not valid JSON-RPC",
             ) as raised:
                 await client.call_tool("echo")
 
@@ -177,9 +175,7 @@ async def test_a_resume_stream_that_breaks_mid_read_counts_as_a_failed_resume():
         ):
             await asyncio.wait_for(
                 transport.send(
-                    JSONRPCMessage(
-                        id=1, method="tools/call", params={"name": "echo"}
-                    )
+                    JSONRPCMessage(id=1, method="tools/call", params={"name": "echo"})
                 ),
                 timeout=5,
             )
