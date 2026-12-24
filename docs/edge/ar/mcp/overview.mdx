@@ -1,6 +1,6 @@
 ---
 title: "خوادم MCP كأدوات في CrewAI"
-description: "تعلم كيفية دمج خوادم MCP كأدوات في وكلاء CrewAI باستخدام مكتبة `crewai-tools`."
+description: "تعلم كيفية دمج خوادم MCP كأدوات في وكلاء CrewAI."
 icon: plug
 mode: "wide"
 ---
@@ -27,10 +27,9 @@ agent = Agent(
     goal="Research and analyze information",
     backstory="Expert researcher with access to external tools",
     mcps=[
-        "https://mcp.exa.ai/mcp?api_key=your_key",           # External MCP server
-        "https://api.weather.com/mcp#get_forecast",          # Specific tool from server
-        "snowflake",                                         # Connected MCP from catalog
-        "stripe#list_invoices"                               # Specific tool from connected MCP
+        "https://mcp.exa.ai/mcp",                    # Public MCP server
+        # "https://mcp.exa.ai/mcp#web_search_exa",   # Only one of its tools
+        # "snowflake",                               # MCP server connected in CrewAI AMP
     ]
 )
 # MCP tools are now automatically available to your agent!
@@ -101,7 +100,9 @@ agent = Agent(
 
 ## التثبيت
 
-يعمل الحقل `mcps` مع `crewai` وحده. يتحدث CrewAI بروتوكول Model Context Protocol بنفسه، لذلك لا توجد مكتبة MCP يجب تثبيتها.
+مع عناوين URL للخوادم والخوادم المحلية، يعمل الحقل `mcps` مع `crewai` وحده. يتحدث CrewAI بروتوكول Model Context Protocol بنفسه، لذلك لا توجد مكتبة MCP يجب تثبيتها.
+
+أما خادم MCP المتصل في CrewAI AMP، الذي تشير إليه باسمه (`mcps=["snowflake"]`)، فيحتاج أيضًا إلى `crewai[tools]` وإلى Enterprise Action Auth Token الخاص بك، الذي يُعيَّن عادةً في `CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN`.
 
 يستخدم `MCPServerAdapter` مكتبة `mcp`. ثبّتها عبر الإضافة `mcp` في `crewai-tools`:
 
@@ -123,10 +124,7 @@ research_agent = Agent(
     role="Research Analyst",
     goal="Find and analyze information using advanced search tools",
     backstory="Expert researcher with access to multiple data sources",
-    mcps=[
-        "https://mcp.exa.ai/mcp?api_key=your_key&profile=your_profile",
-        "snowflake#run_query"
-    ]
+    mcps=["https://mcp.exa.ai/mcp"]
 )
 
 # Create task

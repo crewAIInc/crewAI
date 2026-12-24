@@ -1,6 +1,6 @@
 ---
 title: "Servidores MCP como Ferramentas no CrewAI"
-description: "Aprenda como integrar servidores MCP como ferramentas nos seus agentes CrewAI usando a biblioteca `crewai-tools`."
+description: "Aprenda como integrar servidores MCP como ferramentas nos seus agentes CrewAI."
 icon: plug
 mode: "wide"
 ---
@@ -23,10 +23,9 @@ agent = Agent(
     goal="Pesquisar e analisar informações",
     backstory="Pesquisador especialista com acesso a ferramentas externas",
     mcps=[
-        "https://mcp.exa.ai/mcp?api_key=sua_chave",           # Servidor MCP externo
-        "https://api.weather.com/mcp#get_forecast",           # Ferramenta específica do servidor
-        "snowflake",                                          # MCP conectado do catálogo
-        "stripe#list_invoices"                                # Ferramenta específica de MCP conectado
+        "https://mcp.exa.ai/mcp",                    # Servidor MCP público
+        # "https://mcp.exa.ai/mcp#web_search_exa",   # Apenas uma das ferramentas dele
+        # "snowflake",                               # Servidor MCP conectado no CrewAI AMP
     ]
 )
 # Ferramentas MCP agora estão automaticamente disponíveis para seu agente!
@@ -57,7 +56,9 @@ Assista a este tutorial em vídeo para um guia abrangente sobre a integração d
 
 ## Instalação
 
-O campo `mcps` funciona apenas com o `crewai`. O CrewAI implementa o Model Context Protocol por conta própria, portanto não há biblioteca MCP para instalar.
+Para URLs de servidores e servidores locais, o campo `mcps` só precisa do `crewai`. O CrewAI implementa o Model Context Protocol por conta própria, portanto não há biblioteca MCP para instalar.
+
+Um servidor MCP conectado no CrewAI AMP, que você referencia pelo nome (`mcps=["snowflake"]`), também precisa do `crewai[tools]` e do seu Enterprise Action Auth Token, normalmente definido em `CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN`.
 
 O `MCPServerAdapter` usa a biblioteca `mcp`. Instale-a com o extra `mcp` do `crewai-tools`:
 
