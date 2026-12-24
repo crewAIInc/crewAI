@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Callable
 import json
 from typing import Any
@@ -68,14 +69,16 @@ def _run_crew(fails: bool) -> None:
 
 
 @pytest.fixture
-def traced(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict[str, Any]]:
-    """The trace data of each event type, built as the event is emitted."""
-    traced: dict[str, dict[str, Any]] = {}
+def traced(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[dict[str, Any]]]:
+    """The trace data of every event by type, built as the event is emitted."""
+    traced: dict[str, list[dict[str, Any]]] = defaultdict(list)
     listener = TraceCollectionListener()
     emit = crewai_event_bus.emit
 
     def record(source: Any, event: Any) -> Any:
-        traced[event.type] = listener._build_event_data(event.type, event, source)
+        traced[event.type].append(
+            listener._build_event_data(event.type, event, source)
+        )
         return emit(source, event)
 
     monkeypatch.setattr(crewai_event_bus, "emit", record)
@@ -105,7 +108,7 @@ def test_no_key_reaches_a_trace(
     run: Callable[[bool], None],
     fails: bool,
     expected: set[str],
-    traced: dict[str, dict[str, Any]],
+    traced: dict[str, list[dict[str, Any]]],
 ) -> None:
     if fails:
         with pytest.raises(ValueError, match="model down"):
@@ -116,23 +119,23 @@ def test_no_key_reaches_a_trace(
     assert expected <= traced.keys()
     leaking = {
         event_type
-        for event_type, data in traced.items()
-        if "planted" in json.dumps(data, default=str)
+        for event_type, payloads in traced.items()
+        if "planted" in json.dumps(payloads, default=str)
     }
     assert leaking == set()
 
 
-def test_a_trace_still_says_what_ran(traced: dict[str, dict[str, Any]]) -> None:
+def test_a_trace_still_says_what_ran(traced: dict[str, list[dict[str, Any]]]) -> None:
     _run_agent(False)
-    info = traced["lite_agent_execution_started"]["agent_info"]
+    info = traced["lite_agent_execution_started"][0]["agent_info"]
     assert info["role"] == "Researcher"
     assert [tool["name"] for tool in info["tools"]] == ["search"]
-    assert traced["tool_usage_started"]["agent_role"] == "Researcher"
+    assert traced["tool_usage_started"][0]["agent_role"] == "Researcher"
 
     with pytest.raises(ValueError, match="model down"):
         _run_crew(True)
-    assert traced["task_failed"]["task_name"] == "find"
-    assert traced["task_failed"]["error"] == "model down"
+    assert traced["task_failed"][0]["task_name"] == "find"
+    assert traced["task_failed"][0]["error"] == "model down"
 
 
 def test_a_listener_can_still_read_the_tools() -> None:
