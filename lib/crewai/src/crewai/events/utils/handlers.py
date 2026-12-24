@@ -10,9 +10,22 @@ from crewai.events.base_events import BaseEvent
 from crewai.events.types.event_bus_types import AsyncHandler, SyncHandler
 
 
+_POSITIONAL_KINDS = (
+    inspect.Parameter.POSITIONAL_ONLY,
+    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+)
+
+
+def _count_positional_params(handler: Any) -> int:
+    return sum(
+        p.kind in _POSITIONAL_KINDS
+        for p in inspect.signature(handler).parameters.values()
+    )
+
+
 @functools.lru_cache(maxsize=256)
 def _get_param_count_cached(handler: Any) -> int:
-    return len(inspect.signature(handler).parameters)
+    return _count_positional_params(handler)
 
 
 def _get_param_count(handler: Any) -> int:
@@ -24,7 +37,7 @@ def _get_param_count(handler: Any) -> int:
     try:
         return _get_param_count_cached(handler)
     except TypeError:
-        return len(inspect.signature(handler).parameters)
+        return _count_positional_params(handler)
 
 
 def is_async_handler(
