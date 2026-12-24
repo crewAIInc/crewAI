@@ -925,13 +925,19 @@ async def test_streamed_completed_response_with_incomplete_call_item_raises(
     mode: str,
 ) -> None:
     llm = _build_llm()
+    llm.auto_chain = True
+    llm._last_response_id = "resp_prev"
+    llm.auto_chain_reasoning = True
+    prev_reasoning = [{"id": "rs_prev", "type": "reasoning", "summary": []}]
+    llm._last_reasoning_items = prev_reasoning
     builder = _EventBuilder()
+    bad_reasoning = {"id": "rs_bad", "type": "reasoning", "summary": []}
     incomplete_call = _function_call(
         "fc_1", "call_1", "forecast", '{"city":"Par', "incomplete"
     )
     builder.add(
         "response.created",
-        response=_response([], status="in_progress").model_dump(),
+        response=_response([], response_id="resp_bad", status="in_progress").model_dump(),
     )
     builder.add(
         "response.output_item.added",
@@ -940,7 +946,11 @@ async def test_streamed_completed_response_with_incomplete_call_item_raises(
     )
     builder.add(
         "response.completed",
-        response=_response([incomplete_call], status="completed").model_dump(),
+        response=_response(
+            [bad_reasoning, incomplete_call],
+            response_id="resp_bad",
+            status="completed",
+        ).model_dump(),
     )
     ran: list[str] = []
 
@@ -948,9 +958,29 @@ async def test_streamed_completed_response_with_incomplete_call_item_raises(
         ran.append(city)
         return f"forecast for {city}"
 
-    with pytest.raises(RuntimeError, match="function call 'forecast' did not complete"):
-        await _stream_once(
-            llm, mode, builder.events, available_functions={"forecast": forecast}
-        )
+    followup_events = _text_stream("Recovered", "resp_ok")
+    if mode == "sync":
+        client = _sync_client(builder.events, followup_events)
+        llm._client = client
+        with pytest.raises(
+            RuntimeError, match="function call 'forecast' did not complete"
+        ):
+            llm.call(MESSAGES, available_functions={"forecast": forecast})
+    else:
+        client = _async_client(builder.events, followup_events)
+        llm._async_client = client
+        with pytest.raises(
+            RuntimeError, match="function call 'forecast' did not complete"
+        ):
+            await llm.acall(MESSAGES, available_functions={"forecast": forecast})
 
     assert ran == []
+    assert llm._last_response_id == "resp_prev"
+    assert llm._last_reasoning_items == prev_reasoning
+
+    followup = (
+        llm.call(MESSAGES) if mode == "sync" else await llm.acall(MESSAGES)
+    )
+    assert followup == "Recovered"
+    assert client.requests[1]["previous_response_id"] == "resp_prev"
+    assert llm._last_response_id == "resp_ok"

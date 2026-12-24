@@ -1603,12 +1603,6 @@ class OpenAICompletion(BaseLLM):
                 final_response = event.response
                 if event.type == "response.completed":
                     completed_response_seen = True
-                    if self.auto_chain and event.response and event.response.id:
-                        self._last_response_id = event.response.id
-                    if self.auto_chain_reasoning and event.response:
-                        reasoning_items = self._extract_reasoning_items(event.response)
-                        if reasoning_items:
-                            self._last_reasoning_items = reasoning_items
                 if event.response and event.response.usage:
                     usage = self._extract_responses_token_usage(event.response)
                     self._track_token_usage_internal(usage)
@@ -1624,6 +1618,14 @@ class OpenAICompletion(BaseLLM):
         function_calls = self._streamed_function_calls(
             final_response, function_call_started, completed_response_seen
         )
+
+        if completed_response_seen and final_response is not None:
+            if self.auto_chain and final_response.id:
+                self._last_response_id = final_response.id
+            if self.auto_chain_reasoning:
+                reasoning_items = self._extract_reasoning_items(final_response)
+                if reasoning_items:
+                    self._last_reasoning_items = reasoning_items
 
         if self.parse_tool_outputs and final_response:
             parsed_result = self._extract_builtin_tool_outputs(final_response)
@@ -1745,12 +1747,6 @@ class OpenAICompletion(BaseLLM):
                 final_response = event.response
                 if event.type == "response.completed":
                     completed_response_seen = True
-                    if self.auto_chain and event.response and event.response.id:
-                        self._last_response_id = event.response.id
-                    if self.auto_chain_reasoning and event.response:
-                        reasoning_items = self._extract_reasoning_items(event.response)
-                        if reasoning_items:
-                            self._last_reasoning_items = reasoning_items
                 if event.response and event.response.usage:
                     usage = self._extract_responses_token_usage(event.response)
                     self._track_token_usage_internal(usage)
@@ -1766,6 +1762,14 @@ class OpenAICompletion(BaseLLM):
         function_calls = self._streamed_function_calls(
             final_response, function_call_started, completed_response_seen
         )
+
+        if completed_response_seen and final_response is not None:
+            if self.auto_chain and final_response.id:
+                self._last_response_id = final_response.id
+            if self.auto_chain_reasoning:
+                reasoning_items = self._extract_reasoning_items(final_response)
+                if reasoning_items:
+                    self._last_reasoning_items = reasoning_items
 
         if self.parse_tool_outputs and final_response:
             parsed_result = self._extract_builtin_tool_outputs(final_response)
