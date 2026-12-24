@@ -503,6 +503,32 @@ def test_azure_model_capabilities():
     assert llm_gpt35.supports_function_calling() == True
 
 
+@pytest.mark.parametrize("model_name", ["o1", "o1-mini", "o3", "o3-mini", "o4-mini"])
+def test_azure_o_series_models_keep_tools(model_name):
+    """o-series deployments are OpenAI models: tools must reach the request."""
+    with patch.dict(os.environ, {
+        "AZURE_API_KEY": "test-key",
+        "AZURE_ENDPOINT": "https://models.inference.ai.azure.com"
+    }):
+        llm = LLM(model=f"azure/{model_name}")
+        assert llm.is_openai_model == True
+        assert llm.supports_function_calling() == True
+
+        tools = [{
+            "type": "function",
+            "function": {
+                "name": "get_weather",
+                "description": "Get the weather",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        }]
+        params = llm._prepare_completion_params(
+            messages=[{"role": "user", "content": "hi"}], tools=tools
+        )
+        assert "tools" in params
+        assert params["tool_choice"] == "auto"
+
+
 def test_azure_completion_params_preparation():
     """
     Test that completion parameters are properly prepared
