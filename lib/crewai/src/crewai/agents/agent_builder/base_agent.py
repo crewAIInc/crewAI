@@ -20,6 +20,7 @@ from pydantic import (
     SerializeAsAny,
     SerializerFunctionWrapHandler,
     TypeAdapter,
+    ValidationInfo,
     WrapSerializer,
     field_serializer,
     field_validator,
@@ -606,8 +607,10 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
 
     @field_validator("mcps", mode="before")
     @classmethod
-    def _restore_mcp_credentials(cls, mcps: Any) -> Any:
-        if not isinstance(mcps, list):
+    def _restore_mcp_credentials(cls, mcps: Any, info: ValidationInfo) -> Any:
+        if not (info.context or {}).get("from_checkpoint") or not isinstance(
+            mcps, list
+        ):
             return mcps
         missing: list[str] = []
         restored = [

@@ -12,7 +12,7 @@ import re
 from typing import Any
 
 
-_REFERENCE = re.compile(r"\$\{env:(\w*)\}")
+_REFERENCE = re.compile(r"(?P<literal>\$)?\$\{env:(?P<name>\w*)\}")
 # Names no variable: the credential was left out.
 _LEFT_OUT = "${env:}"
 # How Pydantic writes a SecretStr.
@@ -27,9 +27,14 @@ _CREDENTIAL_NAME = re.compile(
     re.IGNORECASE,
 )
 # Values under these are credentials whatever their name, such as a header a server
-# invented, unless the header is a well-known plain one or the value is too short.
+# invented, unless the header is a well-known plain one, or the value is short and
+# the name says nothing about a key.
 _CREDENTIAL_GROUP = re.compile(
     r"(headers|cookies|credentials|(^|_)envs?)$", re.IGNORECASE
+)
+# Marks a value under these as a credential however short it is.
+_KEY_LIKE = re.compile(
+    r"key|token|secret|auth|pass|pwd|cookie|credential|session|sig", re.IGNORECASE
 )
 _PLAIN_HEADER = re.compile(
     r"(accept(-.*)?|user-agent|content-type|cache-control|connection|dnt|origin"
@@ -67,15 +72,17 @@ def _save_credential(text: str) -> str:
     return _LEFT_OUT if reference == _LEFT_OUT else prefix + reference
 
 
-def _save_text(text: str) -> str:
-    if text == _MASKED:
+def _save_text(original: str) -> str:
+    if original == _MASKED:
         return _LEFT_OUT
+    # Text that already looks like a reference comes back as it was.
+    text = original.replace("${env:", "$${env:")
     saved = _URL_CREDENTIAL.sub(
         lambda match: match["before"] + _reference(match["value"]), text
     )
     if saved == text:
         return text
-    whole = _reference(text)
+    whole = _reference(original)
     return saved if whole == _LEFT_OUT else whole
 
 
@@ -124,7 +131,11 @@ def save_credentials(value: Any, *, credential: bool = False) -> Any:
         in_group = (
             credential
             and not _PLAIN_HEADER.match(name)
-            and not (isinstance(item, str) and len(item) < _MIN_LENGTH)
+            and not (
+                isinstance(item, str)
+                and len(item) < _MIN_LENGTH
+                and not _KEY_LIKE.search(name)
+            )
         )
         saved[name] = save_credentials(
             item, credential=in_group or bool(named.search(name))
@@ -160,8 +171,17 @@ def restore_credentials(value: Any, missing: list[str], name: str = "") -> Any:
         return result
     if not isinstance(value, str) or not _REFERENCE.search(value):
         return value
-    if all(reference in os.environ for reference in _REFERENCE.findall(value)):
-        return _REFERENCE.sub(lambda match: os.environ[match[1]], value)
+    unset = False
+
+    def read(match: re.Match[str]) -> str:
+        nonlocal unset
+        if match["literal"]:
+            return match[0][1:]
+        unset = unset or match["name"] not in os.environ
+        return os.environ.get(match["name"], "")
+
+    text = _REFERENCE.sub(read, value)
+    if not unset:
+        return text
     missing.append(name)
-    rest = _REFERENCE.sub(lambda match: os.environ.get(match[1], ""), value)
-    return None if _PREFIX.fullmatch(rest) else rest
+    return None if _PREFIX.fullmatch(text) else text

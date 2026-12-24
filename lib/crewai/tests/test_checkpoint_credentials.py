@@ -16,6 +16,7 @@ from crewai.llms.base_llm import BaseLLM
 from crewai.mcp.config import MCPServerHTTP, MCPServerSSE, MCPServerStdio
 from crewai.state.runtime import RuntimeState
 from crewai.tools import BaseTool
+from crewai.tools.base_tool import save_tool
 from crewai.utilities.saved_credentials import restore_credentials, save_credentials
 
 
@@ -42,6 +43,7 @@ class StrictTool(BaseTool):
     name: str = "strict"
     description: str = "Needs its key."
     api_key: str
+    limit: int = 10
     result_as_answer: bool = True
 
     def _run(self, query: str) -> str:
@@ -99,7 +101,7 @@ def test_key_written_in_code_is_left_out_and(
     tool = SearchTool(
         api_key="planted-1",
         hidden_key=SecretStr("planted-2"),
-        headers={"X-Any": "planted-3", "Accept": "text/html", "X-Team": "a"},
+        headers={"X-Any": "planted-3", "Accept": "text/html", "X-Team": "a", "X-Key": "planted"},
         login=Login(password="planted-4"),
         base_url="https://me:planted-5@search.test/v1?api_key=planted-6&page=2",
         limit=3,
@@ -114,6 +116,7 @@ def test_key_written_in_code_is_left_out_and(
         "X-Any": "${env:}",
         "Accept": "text/html",
         "X-Team": "a",
+        "X-Key": "${env:}",
     }
     assert data["login"]["user"] == "me"
     # An argument that is named like a credential is not one.
@@ -171,6 +174,52 @@ def test_invalid_tool_data_without_a_missing_key_still_raises(tmp_path: Path) ->
     path.write_text(text.replace('"limit":10', '"limit":"many"'))
     with pytest.raises(ValueError, match="limit"):
         Crew.from_checkpoint(config)
+
+
+def test_invalid_setting_is_reported_even_when_a_key_is_missing(tmp_path: Path) -> None:
+    text, config = _save(_crew(_agent(tools=[StrictTool(api_key="planted")])), tmp_path)
+    path = Path(str(config.restore_from))
+    assert '"limit":10' in text
+    path.write_text(text.replace('"limit":10', '"limit":"many"'))
+    with pytest.raises(ValueError, match="limit"):
+        Crew.from_checkpoint(config)
+
+
+def test_missing_password_inside_a_group(tmp_path: Path) -> None:
+    tool = SearchTool(login=Login(password="planted"))
+    text, config = _save(_crew(_agent(tools=[tool])), tmp_path)
+    with pytest.warns(UserWarning, match="login.password"):
+        restored = Crew.from_checkpoint(config)
+    assert restored.agents[0].tools[0].name == "search"
+
+    assert '"user":"me"' in text
+    Path(str(config.restore_from)).write_text(text.replace('"user":"me"', '"user":[]'))
+    with pytest.raises(ValueError, match="user"):
+        Crew.from_checkpoint(config)
+
+
+def test_text_that_looks_like_a_reference_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("STRICT_KEY", "planted-strict-key")
+    url = "https://a.test/${env:STRICT_KEY}/$${env:STRICT_KEY}"
+    agent = _agent(tools=[SearchTool(base_url=url)], mcps=[url, MCPServerHTTP(url=url)])
+    _, config = _save(_crew(agent), tmp_path)
+    restored = Crew.from_checkpoint(config).agents[0]
+    assert restored.tools[0].base_url == url
+    assert restored.mcps == [url, MCPServerHTTP(url=url)]
+
+
+def test_references_are_read_only_from_a_checkpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("STRICT_KEY", "planted-strict-key")
+    literal = "${env:STRICT_KEY}"
+    server = {"url": "https://a.test", "headers": {"Authorization": literal}}
+    data = save_tool(StrictTool(api_key="x")) | {"api_key": literal}
+    agent = _agent(tools=[data], mcps=[server])
+    assert agent.tools[0].api_key == literal
+    assert agent.mcps[0].headers == {"Authorization": literal}
 
 
 def test_mcp_credentials_from_the_environment_are_read_back(
