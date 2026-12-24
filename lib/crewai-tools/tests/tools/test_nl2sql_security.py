@@ -869,7 +869,7 @@ class TestHiddenWrites:
             (
                 "postgresql://x",
                 "SELECT dblink_exec('dbname=b', 'DELETE FROM users')",
-                "dblink",
+                "dblink_exec",
             ),
             (
                 "postgresql+psycopg://x",
@@ -880,7 +880,32 @@ class TestHiddenWrites:
             (
                 "redshift+psycopg2://x",
                 "WITH d AS (SELECT DBLINK_SEND_QUERY ('c', 'x')) SELECT * FROM d",
-                "dblink",
+                "DBLINK_SEND_QUERY",
+            ),
+            (
+                "postgresql://x",
+                """SELECT 1 AS "'", dblink_exec('dbname=b', 'x') AS "'" """,
+                "dblink_exec",
+            ),
+            (
+                "postgresql://x",
+                r"""SELECT U&"dblink\005Fexec"('dbname=b', 'DELETE FROM users')""",
+                "U&",
+            ),
+            (
+                "postgresql://x",
+                "SELECT query_to_xml('SELECT dblink' || '_exec(1)', true, false, '')",
+                "query_to_xml",
+            ),
+            (
+                "postgresql://x",
+                "SELECT * FROM ts_stat('SELECT dblink' || '_exec(1)')",
+                "ts_stat",
+            ),
+            (
+                "postgresql://x",
+                "SELECT ts_rewrite('a'::tsquery, 'SELECT dblink' || '_exec(1)')",
+                "ts_rewrite",
             ),
         ],
     )

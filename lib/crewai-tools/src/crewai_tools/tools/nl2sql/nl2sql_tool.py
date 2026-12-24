@@ -105,8 +105,12 @@ _SQL_SERVER_STATEMENTS = _CTE_WRITE_INDICATORS | {
 }
 
 # PostgreSQL's dblink functions write over their own connection, which a
-# read-only transaction does not cover.
-_DBLINK_CALL_RE = re.compile(r'\bdblink\w*"?\s*\(', re.IGNORECASE)
+# read-only transaction does not cover. The others could hide such a call: they
+# run SQL passed as text, and U&"..." spells a name in escape codes. Quoted text is
+# searched too, because skipping it safely needs each database's quoting rules.
+_OTHER_CONNECTION_RE = re.compile(
+    r'\b(dblink\w*|query_to_xml\w*|ts_stat|ts_rewrite)"?\s*\(|\b(U&)"', re.IGNORECASE
+)
 
 _QUOTED_RE = re.compile(
     r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|\[(?:[^\]]|\]\])*\]"""
@@ -125,8 +129,8 @@ def _dialect(db_uri: str) -> str:
 
 def _find_hidden_write(stmt: str, command: str, dialect: str) -> str | None:
     """Return a write that follows the first keyword of a read, or None."""
-    if _DBLINK_CALL_RE.search(stmt):
-        return "dblink"
+    if match := _OTHER_CONNECTION_RE.search(stmt):
+        return match[1] or match[2]
     # Where a backslash can escape a quote, what looks quoted may not be.
     unquoted = stmt if re.search(r"\\['\"]", stmt) else _QUOTED_RE.sub(" ", stmt)
     words = {word.upper() for word in _WORD_RE.findall(unquoted)}
