@@ -334,6 +334,7 @@ def test_standalone_agent_and_direct_dumps(tmp_path: Path) -> None:
         {"schema": {"properties": {"password": {"type": "string"}}}},
         {"args": ["-y", "@scope/server", "--port", "80", "--mode=fast"]},
         {"text": "mail me@a.test: see http://a.test/b"},
+        {"url": "https://a.test:80?to=me@b.test", "db": "postgresql://me@db/app"},
     ],
 )
 def test_other_settings_are_saved_as_they_are(settings: dict[str, Any]) -> None:
@@ -350,6 +351,58 @@ def test_part_of_a_value_never_leaks(monkeypatch: pytest.MonkeyPatch) -> None:
         {"api_key": "long-shared-prefix-planted", "token": "abc", "password": "x y planted"}
     )
     assert saved == {"api_key": "${env:}", "token": "${env:}", "password": "${env:}"}
+
+
+@pytest.mark.parametrize(
+    ("login", "saved"),
+    [
+        ("planted-token", "${env:}"),
+        ("planted-token:", "${env:}:"),
+        ("planted-token:x-oauth-basic", "${env:}:${env:}"),
+        ("me:planted-password", "${env:}:${env:}"),
+        ("me:from-the-env", "me:${env:URL_KEY}"),
+        ("from-the-env", "${env:URL_KEY}"),
+        ("from-the-env:", "${env:URL_KEY}:"),
+    ],
+)
+def test_login_of_a_web_url(
+    login: str, saved: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("URL_KEY", "from-the-env")
+    url = f"https://{login}@a.test/mcp?page=2"
+    agent = _agent(
+        tools=[SearchTool(base_url=url)], mcps=[url, MCPServerHTTP(url=url)]
+    )
+    data = agent.model_dump(mode="json")
+    expected = f"https://{saved}@a.test/mcp?page=2"
+    assert data["tools"][0]["base_url"] == expected
+    assert data["mcps"][0] == expected
+    assert data["mcps"][1]["url"] == expected
+
+    text, config = _save(_crew(agent), tmp_path)
+    assert "planted" not in text
+    restored = Crew.from_checkpoint(config).agents[0]
+    if "${env:}" not in saved:
+        assert restored.mcps == [url, MCPServerHTTP(url=url)]
+
+
+def test_login_of_other_urls() -> None:
+    saved = save_credentials(
+        {
+            "args": ["--from", "git+https://planted-token@a.test/repo"],
+            "db": "postgresql://me:pla?n#ted@db.test/app",
+        }
+    )
+    assert saved == {
+        "args": ["--from", "git+https://${env:}@a.test/repo"],
+        "db": "postgresql://me:${env:}@db.test/app",
+    }
+
+
+def test_whole_web_url_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    url = "https://planted-token@a.test/mcp"
+    monkeypatch.setenv("MCP_URL", url)
+    assert save_credentials({"url": url}) == {"url": "${env:MCP_URL}"}
 
 
 def test_database_url_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:

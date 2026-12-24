@@ -41,9 +41,15 @@ _PLAIN_HEADER = re.compile(
     r"|referer|sec-.*|upgrade-insecure-requests)$",
     re.IGNORECASE,
 )
-_URL_CREDENTIAL = re.compile(
-    r"(?P<before>://[^/\s:@]*:|[?&][\w.-]*(?:key|token|secret|password|sig|signature|auth)=)"
-    r"(?P<value>(?<=:)[^/\s]+(?=@)|(?<==)[^&#\s]+)",
+# A database password can hold a raw "?" or "#". In a web URL they end the host.
+_URL_LOGIN = re.compile(
+    r"(?<![\w+.-])(?P<scheme>(?P<web>([\w.-]+\+)?https?)|(?!([\w.-]+\+)?https?:)[a-z][\w+.-]*)"
+    r"://(?P<login>(?(web)[^/\s?#]|[^/\s])+)@",
+    re.IGNORECASE,
+)
+_URL_PARAMETER = re.compile(
+    r"(?P<before>[?&][\w.-]*(?:key|token|secret|password|sig|signature|auth)=)"
+    r"(?P<value>[^&#\s]+)",
     re.IGNORECASE,
 )
 # What can precede a credential: "Bearer x" or "Authorization: Bearer x".
@@ -72,13 +78,33 @@ def _save_credential(text: str) -> str:
     return _LEFT_OUT if reference == _LEFT_OUT else prefix + reference
 
 
+def _save_login(match: re.Match[str]) -> str:
+    """Save the ``user:password`` of a URL.
+
+    A web URL can carry a token as the user, so the user is kept only next to a
+    password that a variable holds.
+    """
+    scheme, login = match["scheme"], match["login"]
+    web = match["web"]
+    user, colon, password = login.partition(":")
+    if not password and not web:
+        return match[0]
+    saved_user = _reference(user)
+    saved_password = _reference(password) if password else ""
+    known_password = saved_password not in ("", _LEFT_OUT)
+    if saved_user == _LEFT_OUT and (known_password or not web):
+        saved_user = user
+    return f"{scheme}://{saved_user}{colon}{saved_password}@"
+
+
 def _save_text(original: str) -> str:
     if original == _MASKED:
         return _LEFT_OUT
     # Text that already looks like a reference comes back as it was.
     text = original.replace("${env:", "$${env:")
-    saved = _URL_CREDENTIAL.sub(
-        lambda match: match["before"] + _reference(match["value"]), text
+    saved = _URL_PARAMETER.sub(
+        lambda match: match["before"] + _reference(match["value"]),
+        _URL_LOGIN.sub(_save_login, text),
     )
     if saved == text:
         return text
