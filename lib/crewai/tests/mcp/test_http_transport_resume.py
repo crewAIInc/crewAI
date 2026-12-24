@@ -16,6 +16,7 @@ from tests.mcp.servers import (
     ScriptedServer,
     event,
     minimal_mcp,
+    result,
     serve,
 )
 
@@ -24,18 +25,11 @@ pytestmark = pytest.mark.block_network(allowed_hosts=[r"^127\.0\.0\.1$"])
 
 PROGRESS = {"jsonrpc": "2.0", "method": "notifications/progress", "params": {}}
 STREAM_HEADERS = {"content-type": "text/event-stream"}
-
-
-def client_for(url: str) -> MCPClient:
-    return MCPClient(
-        HTTPTransport(url=f"{url}/mcp"),
-        execution_timeout=5,
-        max_retries=1,
-    )
+STOPPED = "closed the response stream before answering"
 
 
 def server_resuming_with(respond_to_get):
-    """A correct server whose GET resumes answer with ``respond_to_get``."""
+    """A correct server whose GET resumes answer with respond_to_get."""
 
     def respond(request: Request) -> Reply:
         if request.method == "GET":
@@ -51,108 +45,71 @@ def get_count(server: ScriptedServer) -> int:
     return len([r for r in server.requests if r.method == "GET"])
 
 
-@pytest.mark.asyncio
-async def test_resume_loop_stops_after_two_streams_without_progress():
-    server = server_resuming_with(lambda request: Reply(events=[": keepalive\n\n"]))
+async def failing_call(respond_to_get):
+    server = server_resuming_with(respond_to_get)
     with serve(server) as url:
-        async with client_for(url) as client:
-            with pytest.raises(
-                MCPConnectionError,
-                match="closed the response stream before answering",
-            ):
+        client = MCPClient(
+            HTTPTransport(url=f"{url}/mcp"), execution_timeout=5, max_retries=1
+        )
+        async with client:
+            with pytest.raises(MCPConnectionError, match=STOPPED) as raised:
                 await client.call_tool("echo")
+    return server, raised.value
 
-    assert get_count(server) == 2
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("reply", "gets", "caused"),
+    [
+        (Reply(events=[": keepalive\n\n"]), 2, False),
+        (Reply(events=[event(PROGRESS)]), 2, False),
+        (Reply(events=[event(PROGRESS, id="e2"), event(PROGRESS, id="e1")]), 3, False),
+        (
+            Reply(headers={"content-type": "application/json"}, body=b'{"answer": 1}'),
+            2,
+            False,
+        ),
+        (Reply(events=[event(id="")]), 1, False),
+        (Reply(events=[event('{"jsonrpc": "2.0", "id": {}}', id="e2")]), 2, True),
+    ],
+)
+async def test_resume_stops_without_progress(reply, gets, caused):
+    server, error = await failing_call(lambda request: reply)
+
+    assert get_count(server) == gets
     assert len(server.calls("tools/call")) == 1
+    assert isinstance(error.__cause__, ValidationError) is caused
+    if caused:
+        assert "not valid JSON-RPC" in str(error)
 
 
 @pytest.mark.asyncio
-async def test_resume_loop_stops_after_two_streams_with_only_malformed_messages():
-    server = server_resuming_with(
-        lambda request: Reply(events=[event('{"jsonrpc": "2.0", "id": {}}', id="e2")])
-    )
-    with serve(server) as url:
-        async with client_for(url) as client:
-            with pytest.raises(
-                MCPConnectionError,
-                match=r"closed the response stream before answering. "
-                r"A message on it was not valid JSON-RPC",
-            ) as raised:
-                await client.call_tool("echo")
+async def test_a_repeated_event_id_does_not_drop_a_later_message():
+    answer = {"content": [{"type": "text", "text": "the answer"}]}
 
-    assert isinstance(raised.value.__cause__, ValidationError)
-    assert get_count(server) == 2
-
-
-@pytest.mark.asyncio
-async def test_resume_loop_stops_after_two_non_event_stream_replies():
-    server = server_resuming_with(
-        lambda request: Reply(
-            headers={"content-type": "application/json"}, body=b'{"answer": 1}'
-        )
-    )
-    with serve(server) as url:
-        async with client_for(url) as client:
-            with pytest.raises(
-                MCPConnectionError,
-                match="closed the response stream before answering",
-            ):
-                await client.call_tool("echo")
-
-    assert get_count(server) == 2
-
-
-@pytest.mark.asyncio
-async def test_resume_loop_stops_when_the_server_replays_seen_event_ids():
-    server = server_resuming_with(
-        lambda request: Reply(
-            events=[
-                event(PROGRESS, id="e2"),
-                event(PROGRESS, id="e1"),
-            ]
-        )
-    )
-    with serve(server) as url:
-        async with client_for(url) as client:
-            with pytest.raises(
-                MCPConnectionError,
-                match="closed the response stream before answering",
-            ):
-                await client.call_tool("echo")
-
-    # The first resume delivers e2 (new), the next two replay only seen ids.
-    assert get_count(server) == 3
-
-
-@pytest.mark.asyncio
-async def test_an_empty_event_id_clears_the_resume_marker():
     def respond(request: Request) -> Reply:
-        if request.method == "GET":
-            return Reply(events=[event(id="")])
         if request.json and request.json.get("method") == "tools/call":
-            return Reply(events=[event(id="e1", retry=1)])
+            return Reply(
+                events=[
+                    event(PROGRESS, id="e1"),
+                    event(result(request, answer), id="e1"),
+                ]
+            )
         return minimal_mcp(request)
 
-    server = ScriptedServer(respond)
-    with serve(server) as url:
-        async with client_for(url) as client:
-            with pytest.raises(
-                MCPConnectionError,
-                match="closed the response stream before answering",
-            ):
-                await client.call_tool("echo")
-
-    assert get_count(server) == 1
+    with serve(ScriptedServer(respond)) as url:
+        async with MCPClient(HTTPTransport(url=f"{url}/mcp")) as client:
+            assert await client.call_tool("echo") == "the answer"
 
 
-class _BrokenEventStream(httpx.AsyncByteStream):
+class _BrokenStream(httpx.AsyncByteStream):
     async def __aiter__(self):
         yield b"id: e2\n\n"
         raise httpx.ReadError("connection reset")
 
 
 @pytest.mark.asyncio
-async def test_a_resume_stream_that_breaks_mid_read_counts_as_a_failed_resume():
+async def test_a_resume_stream_that_breaks_mid_read_is_a_failed_resume():
     gets = 0
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -162,22 +119,16 @@ async def test_a_resume_stream_that_breaks_mid_read_counts_as_a_failed_resume():
                 200, headers=STREAM_HEADERS, content=b"id: e1\nretry: 1\n\n"
             )
         gets += 1
-        return httpx.Response(200, headers=STREAM_HEADERS, stream=_BrokenEventStream())
+        return httpx.Response(200, headers=STREAM_HEADERS, stream=_BrokenStream())
 
     transport = HTTPTransport(url="https://example.test/mcp")
     transport._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     transport._connected = True
     transport._restarting = asyncio.Lock()
     try:
-        with pytest.raises(
-            MCPConnectionError,
-            match="closed the response stream before answering",
-        ):
+        with pytest.raises(MCPConnectionError, match=STOPPED):
             await asyncio.wait_for(
-                transport.send(
-                    JSONRPCMessage(id=1, method="tools/call", params={"name": "echo"})
-                ),
-                timeout=5,
+                transport.send(JSONRPCMessage(id=1, method="tools/call")), timeout=5
             )
     finally:
         await transport._client.aclose()

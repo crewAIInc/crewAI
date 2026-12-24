@@ -273,10 +273,10 @@ class HTTPTransport(BaseTransport):
         """Deliver a stream's messages until it ends or carries the answer.
 
         Returns:
-            True when the stream delivered at least one new valid JSON-RPC
-            message.
+            True when the stream delivered a valid JSON-RPC message under an
+            event ID this exchange has not seen before.
         """
-        delivered = False
+        progressed = False
         async for event in iter_events(response):
             if event.id is not None:
                 # An empty id resets the stream's resumption marker, so the
@@ -284,9 +284,8 @@ class HTTPTransport(BaseTransport):
                 exchange.last_event_id = event.id or None
             if event.retry is not None:
                 exchange.resume_delay = event.retry / 1000
+            new_event_id = bool(event.id) and event.id not in exchange.seen_ids
             if event.id:
-                if event.id in exchange.seen_ids:
-                    continue
                 exchange.seen_ids.add(event.id)
             if event.event != "message" or not event.data:
                 continue
@@ -297,8 +296,9 @@ class HTTPTransport(BaseTransport):
                 exchange.malformed = error
                 continue
             self._deliver(incoming)
-            delivered = True
+            if new_event_id:
+                progressed = True
             if incoming.method is None and incoming.id == exchange.request_id:
                 exchange.answered = True
-                return delivered
-        return delivered
+                return progressed
+        return progressed
