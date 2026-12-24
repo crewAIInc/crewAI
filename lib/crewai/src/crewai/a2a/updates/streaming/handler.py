@@ -469,7 +469,7 @@ class StreamingHandler:
                 history=new_messages,
             )
 
-        except (asyncio.TimeoutError, asyncio.CancelledError, ConnectionError) as e:
+        except (asyncio.TimeoutError, ConnectionError) as e:
             error_type = type(e).__name__.lower()
             if current_task_id:
                 logger.info(
