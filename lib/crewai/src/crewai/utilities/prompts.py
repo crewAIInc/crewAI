@@ -165,6 +165,7 @@ class Prompts(BaseModel):
     def _build_skill_block(self) -> str:
         """Render always-on instructions and the available skill catalog.
 
+        Always-on skills that have files list them, with how to read one.
         Metadata-only skills remain a stable prompt-cache anchor. Their full
         instructions are disclosed through the runtime loader tool only when the
         model determines that a skill applies to the current request.
@@ -178,21 +179,37 @@ class Prompts(BaseModel):
         from crewai.skills.tool import LOAD_SKILL_TOOL_NAME
 
         loaded = [skill for skill in skills if isinstance(skill, Skill)]
+        catalog = build_skill_catalog(loaded)
+        with_files = {
+            id(skill): label
+            for label, skill in catalog.items()
+            if skill.disclosure_level >= INSTRUCTIONS
+        }
         active = [
-            format_skill_context(skill)
+            format_skill_context(skill, label=with_files.get(id(skill)))
             for skill in loaded
             if skill.disclosure_level >= INSTRUCTIONS
         ]
-        catalog = build_skill_catalog(loaded)
+        available = {
+            label: skill
+            for label, skill in catalog.items()
+            if skill.disclosure_level < INSTRUCTIONS
+        }
+        loader = self.skill_loader_tool_name or LOAD_SKILL_TOOL_NAME
 
         blocks: list[str] = []
+        if with_files:
+            active.append(
+                "To read a file listed under a skill's Available Resources, call "
+                f"`{loader}` with that skill's exact name and `file` set to the "
+                "file's path, such as `references/<file name>`."
+            )
         if active:
             blocks.append("<skills>\n" + "\n\n".join(active) + "\n</skills>")
-        if catalog:
-            loader = self.skill_loader_tool_name or LOAD_SKILL_TOOL_NAME
+        if available:
             entries = "\n\n".join(
                 format_skill_context(skill, label=label)
-                for label, skill in catalog.items()
+                for label, skill in available.items()
             )
             blocks.append(
                 "<available_skills>\n"
@@ -233,16 +250,21 @@ class Prompts(BaseModel):
             ]
             prompt = "".join(prompt_parts)
         else:
+            task_slices = {"task", "native_task", "task_no_tools"}
+            task_component = next(
+                (component for component in components if component in task_slices),
+                "task",
+            )
             template_parts: list[str] = [
                 I18N_DEFAULT.slice(component)
                 for component in components
-                if component != "task"
+                if component not in task_slices
             ]
             system: str = system_template.replace(
                 "{{ .System }}", "".join(template_parts)
             )
             prompt = prompt_template.replace(
-                "{{ .Prompt }}", "".join(I18N_DEFAULT.slice("task"))
+                "{{ .Prompt }}", "".join(I18N_DEFAULT.slice(task_component))
             )
             if response_template:
                 response: str = response_template.split("{{ .Response }}")[0]

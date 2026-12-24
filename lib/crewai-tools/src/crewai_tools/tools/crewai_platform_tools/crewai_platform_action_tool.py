@@ -1,12 +1,13 @@
 """Crewai Enterprise Tools."""
 
 import json
+import logging
 from typing import Any
 
 from crewai.tools import BaseTool
 from crewai.tools.tool_failure import ToolFailure
 from crewai.utilities.pydantic_schema_utils import create_model_from_schema
-from pydantic import Field, PrivateAttr, create_model
+from pydantic import BaseModel, Field, PrivateAttr, create_model
 
 from crewai_tools.tools.crewai_platform_tools.integrations_client import (
     IntegrationsClient,
@@ -14,6 +15,9 @@ from crewai_tools.tools.crewai_platform_tools.integrations_client import (
     ToolExecutionFailure,
     ToolInfo,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 class CrewAIPlatformActionTool(BaseTool):
@@ -29,6 +33,11 @@ class CrewAIPlatformActionTool(BaseTool):
         schema_name = f"{tool_info.qualified_name}Schema"
         parameters = tool_info.parameters
 
+        # The plugin treats each ``x = create_model()`` as a class definition, so
+        # build the empty schema once and reuse it as the fallback.
+        empty_schema = create_model(schema_name)
+        args_schema: type[BaseModel] = empty_schema
+
         if parameters and parameters.get("properties"):
             try:
                 if "title" not in parameters:
@@ -36,10 +45,15 @@ class CrewAIPlatformActionTool(BaseTool):
                 if "type" not in parameters:
                     parameters = {**parameters, "type": "object"}
                 args_schema = create_model_from_schema(parameters)
-            except Exception:
-                args_schema = create_model(schema_name)
-        else:
-            args_schema = create_model(schema_name)
+            except Exception as e:
+                logger.warning(
+                    "Tool %s: could not build its argument schema (%s). The tool "
+                    "runs without one; its arguments are not described to the "
+                    "model or validated.",
+                    tool_info.qualified_name,
+                    e,
+                )
+                args_schema = empty_schema
 
         super().__init__(
             name=tool_info.qualified_name,

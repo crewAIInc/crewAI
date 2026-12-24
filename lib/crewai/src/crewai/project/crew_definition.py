@@ -8,6 +8,7 @@ from typing import Any, TypeAlias
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from crewai.agent.planning_config import PlanningConfig
+from crewai.artifacts import Artifact, ArtifactReference
 
 
 __all__ = [
@@ -110,13 +111,32 @@ class CrewAgentDefinition(BaseModel):
         description="Additional agent settings passed to the loader.",
         examples=[{"llm": "openai/gpt-4o-mini"}],
     )
-    llm: str | LLMDefinition | None = Field(
+    llm: str | LLMDefinition | dict[str, str] | list[str | LLMDefinition] | None = (
+        Field(
+            default=None,
+            union_mode="left_to_right",
+            description=(
+                "Language model that runs the agent. Use a string model name or an "
+                "object with model settings such as max_tokens. To have a model "
+                "picked for each run, use a list, lightest first, or an object of "
+                "model name to a note on when to use it."
+            ),
+            examples=[
+                {"model": "openai/gpt-4o-mini", "max_tokens": 4096},
+                {
+                    "gpt-6-luna": "Everyday requests",
+                    "anthropic/claude-sonnet-5-6": "Long or careful work",
+                },
+            ],
+        )
+    )
+    router_llm: str | LLMDefinition | None = Field(
         default=None,
         description=(
-            "Language model that runs the agent. Use a string model name or an "
-            "object with model settings such as max_tokens."
+            "Model that picks which llm runs, when llm names several. The first "
+            "llm by default."
         ),
-        examples=[{"model": "openai/gpt-4o-mini", "max_tokens": 4096}],
+        examples=["typesafe-ai/jev-latest"],
     )
     planning_config: PlanningConfig | None = Field(
         default=None,
@@ -238,6 +258,22 @@ class AgentDefinition(CrewAgentDefinition):
         default=None,
         description="Optional Python reference to a Pydantic response format.",
         examples=[{"python": "my_project.schemas.SupportReply"}],
+    )
+    input_files: dict[str, ArtifactReference] | None = Field(
+        default=None,
+        description=(
+            "Files passed to the agent's kickoff, by name. Each points at an "
+            "artifact this run saved, loaded when the step runs."
+        ),
+        examples=[{"current_report": {"artifact": "board-report"}}],
+    )
+    artifact: Artifact | bool | None = Field(
+        default=None,
+        description=(
+            "Save the agent's final output as an artifact. True names it after "
+            "the flow method and picks the kind from the output."
+        ),
+        examples=[True, {"identifier": "report", "title": "Report", "kind": "html"}],
     )
 
     @field_validator("input", mode="before")

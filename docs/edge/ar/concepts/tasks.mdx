@@ -251,7 +251,7 @@ reporting_task = Task(
 
 يتم تغليف مخرجات المهمة في إطار عمل CrewAI داخل فئة `TaskOutput`. توفر هذه الفئة طريقة منظمة للوصول إلى نتائج المهمة، بما في ذلك تنسيقات متنوعة مثل المخرجات الخام و JSON ونماذج Pydantic.
 
-بشكل افتراضي، سيتضمن `TaskOutput` المخرجات `raw` فقط. سيتضمن `TaskOutput` مخرجات `pydantic` أو `json_dict` فقط إذا تم إعداد كائن `Task` الأصلي مع `output_pydantic` أو `output_json` على التوالي.
+بشكل افتراضي، سيتضمن `TaskOutput` المخرجات `raw` فقط. سيتضمن `TaskOutput` مخرجات `pydantic` أو `json_dict` فقط إذا تم إعداد كائن `Task` الأصلي مع `output_pydantic` أو `output_json` على التوالي. إذا تعذّر تحويل المخرجات إلى ذلك النموذج، تبقى هذه الحقول `None` ولا يُعيَّن سوى `raw`.
 
 ### خصائص مخرجات المهمة
 
@@ -270,7 +270,7 @@ reporting_task = Task(
 
 | الدالة/الخاصية   | الوصف                                                                                         |
 | :-------------- | :------------------------------------------------------------------------------------------------ |
-| **json**        | تُعيد تمثيل سلسلة JSON لمخرجات المهمة إذا كان تنسيق المخرجات JSON.                              |
+| **json**        | تُعيد تمثيل سلسلة JSON لمخرجات المهمة إذا كان تنسيق المخرجات JSON، أو `None` إذا تعذّر تحويل المخرجات.                              |
 | **to_dict**     | تحوّل مخرجات JSON و Pydantic إلى قاموس.                                                         |
 | **str**         | تُعيد التمثيل النصي لمخرجات المهمة، مع أولوية Pydantic ثم JSON ثم الخام.                         |
 
@@ -471,6 +471,51 @@ research_task = Task(
     """
 )
 ```
+
+### الحراس القائمون على القرارات
+
+يطرح `DecisionGuardrail` سؤالاً واحدًا بنعم أو لا حول مخرجات المهمة على خدمة قرارات (مثل مُحوّل لـ OpenAI Decisions API)، ولا يقبل المخرجات إلا إذا بلغ الاحتمال المُعاد العتبة التي تحددها. هذه الميزة اختيارية: أنت من يوفر المُحوّل الذي يجيب عن السؤال، لذا لا يجري CrewAI أي استدعاءات API ما لم تضف واحدًا.
+
+```python Code
+from dataclasses import dataclass
+
+from crewai import Task
+from crewai.tasks.decision_guardrail import DecisionGuardrail, PredicateAnswerLike
+
+
+@dataclass(frozen=True)
+class Answer:
+    name: str
+    probability: float
+
+
+class MyDecider:
+    """Any object with this `predicate` method works, e.g. a Decisions API adapter."""
+
+    def predicate(self, input: str, *, name: str, instructions: str) -> PredicateAnswerLike | None:
+        probability = ...  # ask your decision service about `input`
+        return Answer(name=name, probability=probability)
+
+
+summary_task = Task(
+    description="Summarize the attached article",
+    expected_output="A summary that cites its sources",
+    agent=writer_agent,
+    guardrail=DecisionGuardrail(
+        "The summary cites at least one source",
+        decider=MyDecider(),
+        threshold=0.8,
+    ),
+)
+```
+
+سيقوم حارس القرار بما يلي:
+
+1. إعادة `(True, output)` مع المخرجات الأصلية دون تغيير عندما يكون الاحتمال مساويًا للعتبة أو أكبر منها. الاحتمال المساوي للعتبة تمامًا يُقبل.
+2. إعادة `(False, feedback)` مع ذكر الاحتمال والعتبة في غير ذلك، فيعيد الوكيل المحاولة كما هو الحال مع أي حارس.
+3. الرفض عند الشك: الإجابة المفقودة، أو الإجابة عن سؤال مختلف، أو الاحتمال غير الصالح، كلها ترفض المخرجات بدلاً من قبولها. أما الاستثناء الذي يطلقه المُقرِّر فلا يُعامل كرفض، بل ينتشر ويُنهي المهمة، حتى لا يضطر الوكيل إلى إعادة عمل صحيح بسبب انقطاع مؤقت في الخدمة.
+
+يجب أن تكون العتبة رقمًا بين 0 و1. ويمكن للمُقرِّر أن يُعيد أي كائن يحتوي على السمتين `name` و`probability`، كما يصفه البروتوكول `PredicateAnswerLike`.
 
 ### حراس متعددون
 
@@ -828,6 +873,8 @@ print("Blog:", result)
 ---
 
 باستخدام output_pydantic أو output_json، تضمن أن مهامك تنتج مخرجات بتنسيق متسق ومنظم، مما يسهّل معالجة البيانات واستخدامها داخل تطبيقك أو عبر مهام متعددة.
+
+عندما يملك وكيل المهمة أدوات، لا تحمل طلباته مخطط استجابة مفروضًا ما دامت الأدوات معروضة؛ إذ لا يصل المخطط إلى النموذج إلا ضمن نص الطلب. وبعد أن يقدّم الوكيل إجابته النهائية، يتحقق CrewAI من مطابقتها للنموذج. فإن لم تطابقه، يطلبها CrewAI مرة واحدة أخرى، عبر المحادثة نفسها، مع المخطط ودون أدوات، لتصل القيم الدقيقة من نتائج الأدوات إلى المخرجات المنظمة. ويصبح مخرج `raw` للمهمة عندئذٍ تلك الإجابة بصيغة JSON، ولا يُستخدم `converter_cls` مخصص. وعند تفعيل البث، يحمل البث الإجابة النصية ثم الإجابة المنظمة. ولا تكلّف الإجابة المطابقة أي استدعاء إضافي، وإذا فشل الطلب الإضافي تُحفظ الإجابة النصية وتُحوَّل كما في السابق. وينطبق الأمر نفسه على `Agent.kickoff(response_format=...)`.
 
 ## دمج الأدوات مع المهام
 

@@ -51,9 +51,9 @@ def test_valid_configuration_still_chunks_with_overlap():
     )
     chunks = source._chunk_text(LONG_TEXT)
 
-    assert len(chunks) == 7
-    assert all(len(c) == 100 for c in chunks[:-1])
-    assert chunks[-1] == LONG_TEXT[480:]
+    assert len(chunks) == 6
+    assert all(len(c) == 100 for c in chunks)
+    assert chunks[-1] == LONG_TEXT[400:]
     # consecutive windows overlap by chunk_overlap characters
     assert all(
         chunks[i][80:] == chunks[i + 1][:20] for i in range(len(chunks) - 1)

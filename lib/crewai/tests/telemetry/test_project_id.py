@@ -1,6 +1,8 @@
 """Tests for the project_id used to link OSS usage to an enterprise account."""
 
+import os
 import uuid
+from pathlib import Path
 
 import pytest
 
@@ -340,3 +342,140 @@ def test_ids_are_unique_across_projects(tmp_path):
         ids.add(project_id)
 
     assert len(ids) == 3
+
+
+def _write(path, body):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body)
+    return path
+
+
+@pytest.fixture
+def no_env_project_id(monkeypatch):
+    monkeypatch.delenv("CREWAI_PROJECT_ID", raising=False)
+    return monkeypatch
+
+
+def test_discovery_walks_up_to_the_nearest_crewai_project(tmp_path, no_env_project_id):
+    """A run started from a subdirectory still reports its project."""
+    _write(tmp_path / "pyproject.toml", '[tool.crewai]\nproject_id = "root-id"\n')
+    nested = tmp_path / "src" / "pkg"
+    nested.mkdir(parents=True)
+    no_env_project_id.chdir(nested)
+
+    assert get_project_id() == "root-id"
+
+
+def test_discovery_skips_pyprojects_that_are_not_crewai(tmp_path, no_env_project_id):
+    _write(tmp_path / "pyproject.toml", '[tool.crewai]\nproject_id = "root-id"\n')
+    _write(tmp_path / "sub" / "pyproject.toml", '[project]\nname = "other"\n')
+    no_env_project_id.chdir(tmp_path / "sub")
+
+    assert get_project_id() == "root-id"
+
+
+def test_discovery_stops_at_the_nearest_crewai_project(tmp_path, no_env_project_id):
+    """A nested project without an id must not borrow its parent's."""
+    _write(tmp_path / "pyproject.toml", '[tool.crewai]\nproject_id = "parent-id"\n')
+    _write(tmp_path / "child" / "pyproject.toml", '[tool.crewai]\ntype = "flow"\n')
+    no_env_project_id.chdir(tmp_path / "child")
+
+    assert get_project_id() is None
+
+
+def test_explicit_path_does_not_walk_up(tmp_path, no_env_project_id):
+    _write(tmp_path / "pyproject.toml", '[tool.crewai]\nproject_id = "root-id"\n')
+
+    assert get_project_id(tmp_path / "sub" / "pyproject.toml") is None
+
+
+def test_env_var_supplies_the_id_without_a_pyproject(tmp_path, monkeypatch):
+    project_id = str(uuid.uuid4())
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CREWAI_PROJECT_ID", f"  {project_id}  ")
+
+    assert get_project_id() == project_id
+
+
+def test_env_var_wins_over_the_pyproject_id(tmp_path, monkeypatch):
+    """`deploy` and `eval --models` read the id through different functions, and
+    the second finds the deployment by what the first sent."""
+    pyproject = _write(
+        tmp_path / "pyproject.toml", '[tool.crewai]\nproject_id = "file-id"\n'
+    )
+    project_id = str(uuid.uuid4())
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CREWAI_PROJECT_ID", project_id)
+
+    assert get_project_id() == project_id
+    assert get_or_create_project_id() == project_id
+    assert get_project_id(pyproject) == "file-id"
+    assert get_or_create_project_id(pyproject) == "file-id"
+
+
+def test_env_var_stops_an_id_from_being_minted(tmp_path, monkeypatch):
+    pyproject = _write(tmp_path / "pyproject.toml", '[tool.crewai]\ntype = "crew"\n')
+    before = pyproject.read_text()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CREWAI_PROJECT_ID", str(uuid.uuid4()))
+
+    get_or_create_project_id()
+
+    assert pyproject.read_text() == before
+
+
+def test_env_var_that_is_not_a_uuid_does_not_hide_the_pyproject_id(
+    tmp_path, monkeypatch
+):
+    _write(tmp_path / "pyproject.toml", '[tool.crewai]\nproject_id = "file-id"\n')
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CREWAI_PROJECT_ID", "my-company-prod")
+
+    assert get_project_id() == "file-id"
+    assert get_or_create_project_id() == "file-id"
+
+
+def test_unparsable_nested_project_does_not_borrow_its_parents_id(
+    tmp_path, no_env_project_id
+):
+    _write(tmp_path / "pyproject.toml", '[tool.crewai]\nproject_id = "parent-id"\n')
+    _write(tmp_path / "child" / "pyproject.toml", "[tool.crewai]\nbroken = \n")
+    no_env_project_id.chdir(tmp_path / "child")
+
+    assert get_project_id() is None
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="needs POSIX permissions that apply to this user",
+)
+def test_unsearchable_parent_directory_is_not_an_error(tmp_path, no_env_project_id):
+    """Raising here made the trace batch give up and drop the run's trace."""
+    locked = tmp_path / "locked"
+    work = locked / "work"
+    work.mkdir(parents=True)
+    # Linux getcwd() succeeds in here and macOS's does not, so pin the answer.
+    no_env_project_id.setattr(Path, "cwd", lambda: work)
+    locked.chmod(0)
+    try:
+        assert get_project_id() is None
+    finally:
+        locked.chmod(0o755)
+
+
+def test_missing_working_directory_is_not_an_error(no_env_project_id):
+    def deleted():
+        raise FileNotFoundError("No such file or directory")
+
+    no_env_project_id.setattr(Path, "cwd", deleted)
+
+    assert get_project_id() is None
+
+
+@pytest.mark.parametrize("value", ["my-company-prod", "/home/alice/app", ""])
+def test_env_var_that_is_not_a_uuid_is_ignored(tmp_path, monkeypatch, value):
+    """Anything but a UUID could carry a name or path into telemetry."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CREWAI_PROJECT_ID", value)
+
+    assert get_project_id() is None

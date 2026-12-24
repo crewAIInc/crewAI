@@ -12,7 +12,7 @@ A integração DSL (Domain Specific Language) MCP do CrewAI oferece a **forma ma
 <Info>
   Esta é a **abordagem recomendada** para a maioria dos casos de uso de MCP.
   Para cenários avançados que requerem gerenciamento manual de conexão, veja
-  [MCPServerAdapter](/pt-BR/mcp/overview#advanced-mcpserveradapter).
+  [MCPServerAdapter](/pt-BR/mcp/overview).
 </Info>
 
 ## Uso Básico
@@ -192,6 +192,8 @@ agente = Agent(
 # Conexão MCP é feita apenas quando uma ferramenta é realmente executada
 # Isso minimiza o overhead de conexão e melhora a performance de inicialização
 ```
+
+Cada chamada de ferramenta abre sua própria conexão e a fecha quando a chamada retorna. Com `MCPServerStdio`, isso inicia um novo processo de servidor por chamada, portanto as chamadas não compartilham estado de sessão. Para servidores que mantêm estado na sessão entre chamadas, use [MCPServerAdapter](/pt-BR/mcp/overview), que mantém uma única conexão aberta durante todo o bloco `with`.
 
 ## Melhores Práticas
 

@@ -1,11 +1,10 @@
 """Exceptions and error classification for MCP client connections.
 
-When an MCP server refuses a connection with an HTTP status, the status is
-observed by the HTTP client but the exception carrying it is raised inside the
-transport's anyio task group. The awaiting coroutine therefore sees only a
-bare ``CancelledError``, and the real cause surfaces separately as an
-exception group once the transport unwinds. ``find_http_status`` recovers the
-status from either shape so callers can report it instead of guessing.
+A server that refuses a connection answers with an HTTP status. The status
+reaches callers as an ``httpx.HTTPStatusError`` or, once classified, as an
+``MCPConnectionError``, often wrapped by a retry or a thread boundary.
+``find_http_status`` recovers it from the chain so callers can report it
+instead of guessing.
 """
 
 from __future__ import annotations
@@ -13,29 +12,10 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterator
 from http import HTTPStatus
-import sys
 from typing import NoReturn
 
 
-if sys.version_info >= (3, 11):
-    from builtins import BaseExceptionGroup
-else:
-    from exceptiongroup import BaseExceptionGroup
-
-
 AUTH_STATUS_CODES = frozenset({401, 403})
-
-# Substrings identifying a RuntimeError that describes the unwinding itself.
-# anyio and async generators report these while a task group is torn down, so
-# they say nothing about why the connection failed.
-_TEARDOWN_MARKERS = (
-    "cancel scope",
-    "async generator",
-    "athrow",
-    "asend",
-    "different task",
-    "event loop is closed",
-)
 
 
 def _status_phrase(status_code: int) -> str:
@@ -182,49 +162,25 @@ def raise_connection_failure(message: str, *errors: BaseException | None) -> NoR
     status_code = find_http_status(*present)
     if status_code is not None:
         raise error_for_status(status_code, detail=str(primary)) from primary
-    if isinstance(primary, asyncio.CancelledError):
-        failure = find_transport_failure(*present)
-        if failure is not None:
-            raise failure from primary
     raise ConnectionError(message) from primary
 
 
-def _leaves(exc: BaseException | None, seen: set[int]) -> Iterator[BaseException]:
-    """Yield the individual exceptions reachable from *exc*.
-
-    Exception groups are containers rather than causes, so their members are
-    yielded in place of the group itself. ``__cause__`` and ``__context__`` are
-    followed too, because the transport re-wraps failures while unwinding.
+def _chain(exc: BaseException | None, seen: set[int]) -> Iterator[BaseException]:
+    """Yield *exc* and every exception reachable through its cause and context.
 
     Args:
         exc: Exception to traverse, or None.
         seen: Ids already visited, guarding against reference cycles.
 
     Yields:
-        Each reachable exception that is not itself a group.
+        Each reachable exception.
     """
     if exc is None or id(exc) in seen:
         return
     seen.add(id(exc))
-
-    if isinstance(exc, BaseExceptionGroup):
-        for nested in exc.exceptions:
-            yield from _leaves(nested, seen)
-    else:
-        yield exc
-
+    yield exc
     for linked in (exc.__cause__, exc.__context__):
-        yield from _leaves(linked, seen)
-
-
-def _is_teardown_noise(exc: BaseException) -> bool:
-    """Report whether *exc* describes unwinding rather than a failure."""
-    if isinstance(exc, asyncio.CancelledError | GeneratorExit):
-        return True
-    if isinstance(exc, RuntimeError):
-        message = str(exc).lower()
-        return any(marker in message for marker in _TEARDOWN_MARKERS)
-    return False
+        yield from _chain(linked, seen)
 
 
 def find_http_status(*errors: BaseException | None) -> int | None:
@@ -241,31 +197,9 @@ def find_http_status(*errors: BaseException | None) -> int | None:
 
     seen: set[int] = set()
     for error in errors:
-        for exc in _leaves(error, seen):
+        for exc in _chain(error, seen):
             if isinstance(exc, MCPConnectionError) and exc.status_code is not None:
                 return exc.status_code
             if isinstance(exc, httpx.HTTPStatusError):
                 return exc.response.status_code
-    return None
-
-
-def find_transport_failure(*errors: BaseException | None) -> BaseException | None:
-    """Search exceptions for the one that explains why a connection failed.
-
-    A failing transport cancels the coroutine that was waiting on it, so the
-    cancellation reaching the caller is a symptom. The explanation is whichever
-    reachable exception is not itself cancellation or teardown bookkeeping.
-
-    Args:
-        *errors: Exceptions to search, in order of preference.
-
-    Returns:
-        The first explanatory exception, or ``None`` when the exceptions
-        describe only cancellation and teardown.
-    """
-    seen: set[int] = set()
-    for error in errors:
-        for exc in _leaves(error, seen):
-            if not _is_teardown_noise(exc):
-                return exc
     return None
