@@ -4,6 +4,235 @@ description: "CrewAI의 제품 업데이트, 개선 사항 및 버그 수정"
 icon: "clock"
 mode: "wide"
 ---
+<Update label="2026년 12월 18일">
+  ## v1.15.54
+
+  [GitHub 릴리스 보기](https://github.com/crewAIInc/crewAI/releases/tag/1.15.54)
+
+  ## 변경 사항
+
+  ### 버그 수정
+  - 기본 설치에서 crewai 및 crewai-tools의 가져오기 수정
+
+  ### 문서
+  - v1.15.53에 대한 스냅샷 및 변경 로그 업데이트
+
+  ## 기여자
+
+  @Vidit-Ostwal, @joaomdmoura
+
+</Update>
+
+<Update label="2026년 12월 18일">
+  ## v1.15.53
+
+  [GitHub 릴리스 보기](https://github.com/crewAIInc/crewAI/releases/tag/1.15.53)
+
+  ## 변경 사항
+
+  ### 기능
+  - CrewAI에 선택적 `openpyxl` 지원 추가.
+  - CrewAI에 선택적 `pdfplumber` 지원 추가.
+  - `instructor`를 CrewAI `litellm` 추가 항목으로 이동.
+  - 대화형 체크포인트를 대화로서 재개.
+
+  ### 버그 수정
+  - 프로젝트 러너에서 CrewAI-core 체크아웃 로딩 수정.
+  - 기획자 및 범위 단계 이벤트에 킥오프 도구 제공 수정.
+  - 로그아웃된 평가 메시지를 지우고 보고서 링크 수명 힌트 조정.
+  - 흐름 JSON 출력에서 비유한(non-finite) 값 거부.
+  - 훈련에서 피클 아티팩트를 JSON으로 교체.
+  - `YoutubeVideoLoader`에서 Shorts 및 라이브 URL 수용.
+  - Gemini에서 SDK 오류의 예외 원인 보존.
+  - 메모리 처리에서 명시적인 임베딩 배치 비어 있음 체크 사용.
+  - `DirectoryLoader`에서 부정적인 `max_files` 거부.
+  - `TextFileLoader`에서 UTF-8 BOM 제거.
+  - Bedrock의 마크다운 목록 복구에서 서명된 값과 소수점 값 보존.
+  - `YoutubeChannelLoader`에서 YouTube 호스트 검증.
+  - `WebPageLoader`에서 숨겨진 콘텐츠 제외.
+  - `OpenAICompletion` 및 `AnthropicCompletion`에서 예외 원인 보존.
+  - 프로젝트 ID 함수에서 UnicodeDecodeError의 적절한 처리 보장.
+  - 비 UTF-8 토큰 및 캐시 파일을 읽을 수 없는 것으로 처리.
+  - Chat Completions 요청에서 중지 시퀀스 전송.
+
+  ### 문서
+  - MCP에 대한 호출별 연결 명확화.
+  - 코드와 일치하도록 개념 페이지 수정.
+  - 도구 및 SDK 문서에서 현재 동작 불일치 설명.
+
+  ## 기여자
+
+  @3nity-g, @Jyotiraditya21-bug, @Kelvin-Waititu, @Kiko0301, @MaiAditya, @RionHwang0, @Vidit-Ostwal, @abhishekacharya200, @alexmarchenko-crewai, @askhanatgithub, @corner123, @dhruvmakhija2006-tech, @hemv-857, @jimmyallinai, @jjhong011001, @joaomdmoura, @kapilrc, @lorenzejay, @lyx516, @rahulpurohit789, @sallyw02, @suhasagg, @surlymochan, @wangentong50-cmyk
+
+</Update>
+
+<Update label="2026년 12월 12일">
+  ## v1.15.52
+
+  [GitHub 릴리스 보기](https://github.com/crewAIInc/crewAI/releases/tag/1.15.52)
+
+  ## 변경 사항
+
+  ### 기능
+  - JevDecisionTool에 네이티브 비동기 실행 추가
+  - 노트북을 래그 데이터 유형 발견에 연결
+  - 대화형 에이전트 및 에이전트 프로젝트를 실험에서 졸업
+  - 결정 술어 가드레일 추가
+  - 지속된 흐름 상태의 결정론적 비교 추가
+  - 흐름의 지속된 상태를 나열하기 위해 `crewai flow states` 추가
+  - Jev Score 질문 추가
+  - Jev Choice 결과에 대한 신뢰도 인식 경로 선택기 추가
+  - 응답에서 비동기 도구 실행으로 호스팅 도구 검색 추가
+  - 지속된 흐름 상태의 읽기 전용 검사 추가
+  - serper, brave, serply 및 tavily의 기본 URL을 환경에서 읽기
+
+  ### 버그 수정
+  - 자신의 상태에서 새로운 대화 세션 시작
+  - 비 UTF-8 평가 구성은 결함이 아닌 부재로 처리
+  - 각 ReAct 도구 호출을 max_usage_count에 대해 한 번만 계산
+  - dict 값 필드에 대해 비엄격 스키마로 대체
+  - 파일 읽기에서 Word, Excel 및 잘못 레이블이 붙은 텍스트 파일에 대해 텍스트 반환
+  - 모델이 처리할 수 없는 파일에 대해 독립형 에이전트에 read_file 제공
+  - URLReadTool에서 HTML 페이지의 메타 문자 집합 존중
+  - 정리 상태를 보존하고 흐름 메모리 재설정 실패 전파
+  - 수집 중 로더 메타데이터 보존
+  - 스트리밍된 Responses 함수 호출 강화
+  - 일관된 스냅샷 및 대화형 체크포인트 지원 보장
+
+  ### 리팩토링
+  - 업로드 정리에서 캐시 전용 제거 중복 제거
+
+  ### 문서
+  - 구문 분석에 실패하는 Python 예제 수정
+
+  ## 기여자
+
+  @AustinCLieu, @Bmohmand, @Jiaming07, @Kiko0301, @Rosman-Carino, @Vidit-Ostwal, @YAfe27, @adityasingh2400, @alanhuang05, @alanisnc, @alexmarchenko-crewai, @aryansahai22, @chang-amy, @github-actions[bot], @joaomdmoura, @keyiyu0331, @lorenzejay, @namupta-max, @sallyw02, @syahra712, @varun-projects, @willnhansen
+
+</Update>
+
+<Update label="2026년 12월 8일">
+  ## v1.15.51
+
+  [GitHub 릴리스 보기](https://github.com/crewAIInc/crewAI/releases/tag/1.15.51)
+
+  ## 변경 사항
+
+  ### 기능
+  - 페이지네이션된 읽기 전용 sqlite 상태 기록 추가.
+
+  ### 버그 수정
+  - OpenAI 호환 제공자를 위한 제공자 자격 카탈로그 창 사용 수정.
+  - 규칙에 따른 arxiv 결과 분리 수정.
+  - 비 UTF-8 eval 토큰 파일을 평가 대기 중이 아닌 것으로 처리하는 방식 수정.
+  - 비 UTF-8 사용자 데이터 파일을 손상된 것으로 처리하되 치명적이지 않도록 수정.
+  - 물음표로 Serply 쿼리 문자열 분리 수정.
+  - Linkup, Scrapfly 및 Invoke Automation 도구가 BaseTool 옵션을 수용하도록 수정.
+
+  ## 기여자
+
+  @AustinCLieu, @Jiaming07, @Kiko0301, @Raghucharan16, @Vidit-Ostwal, @cyb3r-vishal, @joaomdmoura, @lorenzejay
+
+</Update>
+
+<Update label="2026년 12월 4일">
+  ## v1.15.50
+
+  [GitHub 릴리스 보기](https://github.com/crewAIInc/crewAI/releases/tag/1.15.50)
+
+  ## 변경 사항
+
+  ### 기능
+  - 재개된 통화의 이유를 지정하기 위해 승인 대리인 추가
+
+  ### 버그 수정
+  - 엄격한 anyof/oneof에서 모든 값 스키마의 보존 수정
+  - 다운로드에서 레거시 arxiv ID 접두사의 보존 수정
+  - 보안 권고로 인해 transformers 버전 >=5.17.0 요구
+
+  ### 성능
+  - 관리 에이전트의 상태 저장을 턴당 한 번만 발생하도록 최적화
+
+  ### 문서
+  - v1.15.49에 대한 스냅샷 및 변경 로그 업데이트
+
+  ## 기여자
+
+  @Kiko0301, @iris-clawd, @joaomdmoura, @sallyw02
+
+</Update>
+
+<Update label="2026년 12월 3일">
+  ## v1.15.49
+
+  [GitHub 릴리스 보기](https://github.com/crewAIInc/crewAI/releases/tag/1.15.49)
+
+  ## 변경 사항
+
+  ### 버그 수정
+  - 에이전트가 필드를 변경할 수 있을 때만 상태 도구를 제공하도록 수정했습니다.
+  - RAG가 소스를 다시 여는 대신 BOM 접두사가 붙은 XML 본문을 구문 분석하도록 수정했습니다.
+  - 도구가 빈 Exa 콘텐츠 옵션 사전을 유지하도록 수정했습니다.
+
+  ### 문서
+  - 누락된 사용자를 거부하는 서명자 예제를 업데이트했습니다.
+
+  ### 성능
+  - 하나의 요청에서 에이전트의 플랫폼 앱 해상도를 개선했습니다.
+
+  ## 기여자
+
+  @Kiko0301, @joaomdmoura
+
+</Update>
+
+<Update label="2026년 12월 2일">
+  ## v1.15.48
+
+  [GitHub 릴리스 보기](https://github.com/crewAIInc/crewAI/releases/tag/1.15.48)
+
+  ## 변경 사항
+
+  ### 기능
+  - 대화 턴 간 도구 호출 및 결과 유지 (#10026)
+  - 나열된 도구가 실행되기 전에 승인을 위해 대화 턴 일시 중지 (#10030)
+  - load_skill이 기술의 참조 파일을 읽도록 허용 (#10029)
+  - 각 MCP HTTP 요청에 httpx.Auth로 서명 (#10028)
+
+  ### 버그 수정
+  - 속성 이름이 밑줄로 시작하는 빌드 도구 스키마 수정 (#10138)
+  - .. 경로 세그먼트만 처리하여 탐색 문제 해결 (#10091)
+  - 도구 호출 ID의 고유 생성 수정 (#10046)
+  - 종속성 취약점을 해결하기 위해 semver를 >=3.1.3으로 업데이트 (GHSA-3qgw-g8j9-rcg4) (#10127)
+
+  ### 문서
+  - 보류 중인 도구 확인이 지속적인 흐름 저장소를 필요로 한다는 것을 문서에 업데이트 (#10108)
+
+  ## 기여자
+
+  @bballhaus, @iris-clawd, @joaomdmoura, @lorenzejay
+
+</Update>
+
+<Update label="2026년 11월 30일">
+  ## v1.15.47
+
+  [GitHub 릴리스 보기](https://github.com/crewAIInc/crewAI/releases/tag/1.15.47)
+
+  ## 변경 사항
+
+  ### 문서
+  - v1.15.46에 대한 스냅샷 및 변경 로그 업데이트
+
+  ### 기타 변경 사항
+  - v1.15.47에 대한 litellm 모델 카탈로그 업데이트
+
+  ## 기여자
+
+  @joaomdmoura
+
+</Update>
+
 <Update label="2026년 11월 30일">
   ## v1.15.46
 

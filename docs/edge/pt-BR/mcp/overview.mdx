@@ -1,6 +1,6 @@
 ---
 title: "Servidores MCP como Ferramentas no CrewAI"
-description: "Aprenda como integrar servidores MCP como ferramentas nos seus agentes CrewAI usando a biblioteca `crewai-tools`."
+description: "Aprenda como integrar servidores MCP como ferramentas nos seus agentes CrewAI."
 icon: plug
 mode: "wide"
 ---
@@ -23,10 +23,9 @@ agent = Agent(
     goal="Pesquisar e analisar informações",
     backstory="Pesquisador especialista com acesso a ferramentas externas",
     mcps=[
-        "https://mcp.exa.ai/mcp?api_key=sua_chave",           # Servidor MCP externo
-        "https://api.weather.com/mcp#get_forecast",           # Ferramenta específica do servidor
-        "snowflake",                                          # MCP conectado do catálogo
-        "stripe#list_invoices"                                # Ferramenta específica de MCP conectado
+        "https://mcp.exa.ai/mcp",                    # Servidor MCP público
+        # "https://mcp.exa.ai/mcp#web_search_exa",   # Apenas uma das ferramentas dele
+        # "snowflake",                               # Servidor MCP conectado no CrewAI AMP
     ]
 )
 # Ferramentas MCP agora estão automaticamente disponíveis para seu agente!
@@ -57,7 +56,11 @@ Assista a este tutorial em vídeo para um guia abrangente sobre a integração d
 
 ## Instalação
 
-Antes de começar a usar MCP com `crewai-tools`, é necessário instalar a dependência extra `mcp` do `crewai-tools` com o seguinte comando:
+Para URLs de servidores e servidores locais, o campo `mcps` só precisa do `crewai`. O CrewAI implementa o Model Context Protocol por conta própria, portanto não há biblioteca MCP para instalar.
+
+Um servidor MCP conectado no CrewAI AMP, que você referencia pelo nome (`mcps=["snowflake"]`), também precisa do `crewai[tools]` e do seu Enterprise Action Auth Token, normalmente definido em `CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN`.
+
+O `MCPServerAdapter` usa a biblioteca `mcp`. Instale-a com o extra `mcp` do `crewai-tools`:
 
 ```shell
 uv pip install 'crewai-tools[mcp]'
@@ -302,6 +305,41 @@ Confira este repositório para demonstrações completas e exemplos de integraç
 >
   Demo MCP do CrewAI
 </Card>
+
+## Autenticação por requisição
+
+Os `headers` de `MCPServerHTTP` são fixos. Quando cada requisição precisa da sua própria credencial, como um token de vida curta para o usuário da conversa, passe um `auth` para `MCPServerHTTP`: um objeto [`httpx.Auth`](https://www.python-httpx.org/advanced/authentication/) padrão. Ele roda uma vez por requisição HTTP ao servidor, na requisição da lista de ferramentas e em cada chamada de ferramenta. Em um [Agent conversacional com estado](/edge/pt-BR/guides/agents/standalone-agent-projects#estado-do-agente), ele pode ler o estado da conversa com `current_state()`:
+
+```python
+# mcp_auth.py
+import os, time
+import httpx, jwt
+from crewai.tools import current_state
+
+class Signer(httpx.Auth):
+    def auth_flow(self, request):
+        user = current_state()
+        if not user.user_id:
+            raise PermissionError("No user in this conversation's state")
+        claims = {"sub": user.user_id, "groups": user.groups, "exp": int(time.time()) + 60}
+        token = jwt.encode(claims, os.environ["SYSTEMS_MCP_SECRET"], algorithm="HS256")
+        request.headers["Authorization"] = f"Bearer {token}"
+        yield request
+
+systems = Signer()
+```
+
+Passe-o como `MCPServerHTTP(url="https://systems.example/mcp", auth=systems)`. Em uma definição de Agent em JSON, `auth` é uma referência Python ao objeto:
+
+```json
+"mcps": [{"url": "https://systems.example/mcp", "auth": {"python": "mcp_auth.systems"}}]
+```
+
+- O estado não é lugar para segredos: ele é salvo, rastreado e devolvido a quem chama. O segredo de assinatura fica em uma variável de ambiente; o estado carrega apenas quem é o usuário.
+- Os campos que o signer lê, como quem é o usuário e os seus grupos, devem ser campos ocultos ou somente leitura definidos pelo seu servidor: `Agent(..., agent_hidden_state=["user_id", "groups"])`. Caso contrário, um usuário pode convencer o agente a reescrevê-los, e o servidor recebe um token de outro usuário ou com grupos a mais.
+- Recuse quando o usuário estiver ausente, como o exemplo faz, em vez de assinar por um usuário padrão: um turno sem usuário no estado falha em vez de chegar ao servidor com o acesso de outra pessoa.
+- Um servidor com `auth` nunca usa o cache da lista de ferramentas, mesmo com `cache_tools_list=True`. Esse cache usa apenas a URL do servidor como chave, então entregaria a lista de ferramentas de um usuário ao próximo.
+- `auth` fica de fora quando a configuração ou o seu Agent é serializado, então nunca é gravado em um dump ou checkpoint. Ele existe apenas em `MCPServerHTTP`, não em servidores SSE ou stdio.
 
 ## Segurança ao Usar MCP
 

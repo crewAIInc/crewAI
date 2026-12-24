@@ -29,6 +29,9 @@ class JSONLoader(BaseLoader):
             return file.read()
 
     def _parse_json(self, content: str, source_ref: str) -> LoaderResult:
+        # File input is decoded with utf-8-sig, but inline/URL content can
+        # still carry a BOM, which json.loads rejects outright.
+        content = content.removeprefix("\ufeff")
         try:
             data = json.loads(content)
             if isinstance(data, dict):

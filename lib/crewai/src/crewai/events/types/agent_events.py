@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import ConfigDict, model_validator
+from pydantic import ConfigDict, WrapSerializer, model_validator
 from typing_extensions import Self
 
 from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.events.base_events import BaseEvent
-from crewai.tools.base_tool import BaseTool
+from crewai.tools.base_tool import BaseTool, save_tool
 from crewai.tools.structured_tool import CrewStructuredTool
 from crewai.utilities.types import LLMMessage
 
@@ -67,10 +67,23 @@ class AgentExecutionErrorEvent(BaseEvent):
         return self
 
 
+def _save_agent_info(info: dict[str, Any], handler: Any) -> Any:
+    tools = [
+        save_tool(tool) if isinstance(tool, BaseTool) else tool
+        for tool in info.get("tools") or []
+    ]
+    return handler({**info, "tools": tools} if tools else info)
+
+
+AgentInfo = Annotated[
+    dict[str, Any], WrapSerializer(_save_agent_info, when_used="json")
+]
+
+
 class LiteAgentExecutionStartedEvent(BaseEvent):
     """Event emitted when a LiteAgent starts executing"""
 
-    agent_info: dict[str, Any]
+    agent_info: AgentInfo
     tools: Sequence[BaseTool | CrewStructuredTool] | None
     messages: str | list[LLMMessage]
     type: Literal["lite_agent_execution_started"] = "lite_agent_execution_started"
@@ -81,7 +94,7 @@ class LiteAgentExecutionStartedEvent(BaseEvent):
 class LiteAgentExecutionCompletedEvent(BaseEvent):
     """Event emitted when a LiteAgent completes execution"""
 
-    agent_info: dict[str, Any]
+    agent_info: AgentInfo
     output: str
     type: Literal["lite_agent_execution_completed"] = "lite_agent_execution_completed"
 
@@ -89,7 +102,7 @@ class LiteAgentExecutionCompletedEvent(BaseEvent):
 class LiteAgentExecutionErrorEvent(BaseEvent):
     """Event emitted when a LiteAgent encounters an error during execution"""
 
-    agent_info: dict[str, Any]
+    agent_info: AgentInfo
     error: str
     type: Literal["lite_agent_execution_error"] = "lite_agent_execution_error"
 

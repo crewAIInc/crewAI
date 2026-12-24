@@ -133,6 +133,7 @@ def amp(monkeypatch: pytest.MonkeyPatch, credentials: Path) -> FakeAMP:
         lambda **kwargs: real_client(transport=httpx.MockTransport(fake), **kwargs),
     )
     monkeypatch.setenv("CREWAI_PLUS_URL", AMP)
+    monkeypatch.setattr("crewai_core.plus_api._MACHINE_PLUS_URL", AMP)
     # The AMP this machine is configured for: the only one an account is created at.
     monkeypatch.setattr(
         "crewai_core.auth.placeholder.Settings",

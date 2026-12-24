@@ -591,6 +591,25 @@ def _serialize(value: Any) -> str:
     return json.dumps(to_serializable(value))
 
 
+def _task_template(task: Any, field: str, private: str) -> str | None:
+    """The task's ``field`` as declared (``private``), before the kickoff
+    inputs filled its ``{placeholders}`` — only when it differs from the text
+    the task ran with.
+
+    The filled-in text changes with every input; the declared one does not, so
+    a reader that groups runs of a task (an evaluation's criteria, say) keys
+    them by this and fills each run's own inputs back in.
+    """
+    template = getattr(task, private, None)
+    if (
+        isinstance(template, str)
+        and template
+        and template != getattr(task, field, None)
+    ):
+        return template
+    return None
+
+
 def _task_output_format(task: Any, output: Any = None) -> str:
     """The output format ``task`` declared, as the ``OutputFormat`` value string.
 
@@ -964,6 +983,12 @@ def handle_task_started(
             name=task.name,
             description=task.description,
             expected_output=task.expected_output,
+            description_template=_task_template(
+                task, "description", "_original_description"
+            ),
+            expected_output_template=_task_template(
+                task, "expected_output", "_original_expected_output"
+            ),
             output_format=_task_output_format(task),
         ),
         **semantic_conventions.gen_ai(
@@ -1054,6 +1079,12 @@ def handle_task_failed(
             name=task.name,
             description=task.description,
             expected_output=task.expected_output,
+            description_template=_task_template(
+                task, "description", "_original_description"
+            ),
+            expected_output_template=_task_template(
+                task, "expected_output", "_original_expected_output"
+            ),
             output_format=_task_output_format(task),
         ),
     }
