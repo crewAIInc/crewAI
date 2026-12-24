@@ -1064,7 +1064,11 @@ class OpenAICompletion(BaseLLM):
             Invalid type for 'input[1].content': expected one of an array of
             objects or string, but got null instead.
 
-        Anything without tool calls is already valid and passes through unchanged.
+        Chat-style multimodal blocks are not valid either: Responses wants
+        ``input_text`` / ``input_image`` (string ``image_url``) where Chat
+        Completions uses ``text`` / ``image_url`` (object ``image_url``), so
+        list content is converted block by block. String content and blocks
+        already in Responses shape pass through unchanged.
         """
         role = message.get("role")
 
@@ -1072,7 +1076,14 @@ class OpenAICompletion(BaseLLM):
             items: list[dict[str, Any] | LLMMessage] = []
             content = message.get("content")
             if content:
-                items.append({"role": "assistant", "content": content})
+                items.append(
+                    {
+                        "role": "assistant",
+                        "content": OpenAICompletion._to_responses_content(
+                            "assistant", content
+                        ),
+                    }
+                )
             for call in message["tool_calls"]:
                 function = call.get("function", {})
                 args = function.get("arguments")
@@ -1099,7 +1110,47 @@ class OpenAICompletion(BaseLLM):
                 }
             ]
 
+        content = message.get("content")
+        if isinstance(content, list):
+            return [
+                {
+                    **message,
+                    "content": OpenAICompletion._to_responses_content(role, content),
+                }
+            ]
         return [message]
+
+    @staticmethod
+    def _to_responses_content(role: Any, content: Any) -> Any:
+        """Convert chat-style content blocks to Responses block shapes."""
+        if not isinstance(content, list):
+            return content
+        converted: list[Any] = []
+        for block in content:
+            if not isinstance(block, dict):
+                converted.append(block)
+                continue
+            block_type = block.get("type")
+            if block_type == "text" and isinstance(block.get("text"), str):
+                text_type = "output_text" if role == "assistant" else "input_text"
+                converted.append({"type": text_type, "text": block["text"]})
+            elif block_type == "image_url":
+                image_url = block.get("image_url")
+                if isinstance(image_url, dict):
+                    new_block: dict[str, Any] = {
+                        "type": "input_image",
+                        "image_url": image_url.get("url", ""),
+                    }
+                    if image_url.get("detail"):
+                        new_block["detail"] = image_url["detail"]
+                    converted.append(new_block)
+                elif isinstance(image_url, str):
+                    converted.append({"type": "input_image", "image_url": image_url})
+                else:
+                    converted.append(block)
+            else:
+                converted.append(block)
+        return converted
 
     def _prepare_responses_params(
         self,
