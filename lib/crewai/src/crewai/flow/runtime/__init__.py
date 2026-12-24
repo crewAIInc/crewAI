@@ -1392,7 +1392,8 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             if another feedback point is reached.
 
         Raises:
-            ValueError: If no pending feedback context exists (flow wasn't paused)
+            ValueError: If no pending feedback context exists (flow wasn't paused),
+                or if another resume already continued the flow
             RuntimeError: If called from within a running event loop (use resume_async instead)
 
         Example:
@@ -1438,9 +1439,13 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             if another feedback point is reached.
 
         Raises:
-            ValueError: If no pending feedback context exists
+            ValueError: If no pending feedback context exists, or if another resume
+                already continued the flow
         """
-        if self._pending_feedback_context is None:
+        # Read before the first await: another resume of this instance can reach the
+        # next review meanwhile, and this reply answers the current one.
+        context = self._pending_feedback_context
+        if context is None:
             raise ValueError(
                 "No pending feedback context. Use from_pending() to restore a paused flow."
             )
@@ -1463,15 +1468,11 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         # paired EXECUTION_END (unless the body already dispatched it).
         hook_state = {"end_dispatched": False}
         try:
-            execution_token = self._begin_trace_execution(
-                self._pending_feedback_context.execution_uuid,
-            )
+            execution_token = self._begin_trace_execution(context.execution_uuid)
             if execution_token is not None and (session := get_trace_session()):
-                session.context.parent_otel_context = (
-                    self._pending_feedback_context.trace_context
-                )
+                session.context.parent_otel_context = context.trace_context
                 session.context.resume_feedback = feedback
-            return await self._resume_async_body(feedback, hook_state)
+            return await self._resume_async_body(context, feedback, hook_state)
         except Exception as e:
             from crewai.telemetry.tracing.grants import TraceGrantError
 
@@ -1492,15 +1493,13 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             self._end_trace_execution(execution_token)
 
     async def _resume_async_body(
-        self, feedback: str = "", hook_state: dict[str, bool] | None = None
+        self,
+        context: PendingFeedbackContext,
+        feedback: str = "",
+        hook_state: dict[str, bool] | None = None,
     ) -> Any:
         await self._open_flow_scope(None)
 
-        context = self._pending_feedback_context
-        if context is None:
-            raise ValueError(
-                "No pending feedback context. Use from_pending() to restore a paused flow."
-            )
         emit = context.emit
 
         if not self.suppress_flow_events:
@@ -1527,7 +1526,6 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             # The serialized context carries the full LLM config (a dict, or a
             # legacy model string) — the single source for cross- and
             # same-process resume.
-            previous_feedback = self.last_human_feedback
             result = await self._finalize_human_feedback(
                 method_name=context.method_name,
                 method_output=context.method_output,
@@ -1550,31 +1548,35 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             if feedback_definition is not None:
                 # A reply that resumes a paused flow (e.g. email review on AMP)
                 # teaches the same lessons as one that arrives during the run.
-                try:
-                    await self._store_feedback_lessons(
-                        feedback_definition,
-                        context.method_name,
-                        context.method_output,
-                        feedback,
-                        context.llm,
-                    )
-                except Exception:
-                    # learn_strict re-raised and the review stays pending: undo the
-                    # recorded reply so a retry on this instance records it once.
-                    self.human_feedback_history.pop()
-                    self.last_human_feedback = previous_feedback
-                    raise
+                await self._store_feedback_lessons(
+                    feedback_definition,
+                    context.method_name,
+                    context.method_output,
+                    feedback,
+                    context.llm,
+                )
 
+            def save() -> None:
+                self._persist_method_completion(FlowMethodName(context.method_name))
+
+            # This instance refuses a review that it already continued. Several instances
+            # can have loaded the same one, so the backend decides if this resume goes on.
+            pending = self._pending_feedback_context is context
+            if pending and self.persistence is not None:
+                pending = await self.persistence.claim_pending_feedback(
+                    context.flow_id, context, save
+                )
+            elif pending:
+                await asyncio.to_thread(save)
+            if not pending:
+                raise ValueError(
+                    f"Feedback is no longer pending for flow_id: {context.flow_id}"
+                )
+
+            # The history of this instance holds accepted replies only.
             self._completed_methods.add(FlowMethodName(context.method_name))
-
-            await asyncio.to_thread(
-                self._persist_method_completion, FlowMethodName(context.method_name)
-            )
-
+            self._record_human_feedback(result)
             self._pending_feedback_context = None
-
-            if self.persistence is not None:
-                self.persistence.clear_pending_feedback(context.flow_id)
         except Exception as e:
             if not self.suppress_flow_events:
                 crewai_event_bus.emit(
@@ -3757,6 +3759,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             llm=llm_instance,
             metadata=metadata or {},
         )
+        self._record_human_feedback(result)
 
         await self._store_feedback_lessons(
             feedback_definition, method_name, method_output, raw_feedback, llm_instance
@@ -3835,16 +3838,17 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 f"Could not classify human feedback into one of {list(emit)}."
             )
 
-        result = HumanFeedbackResult(
+        return HumanFeedbackResult(
             output=method_output,
             feedback=raw_feedback,
             outcome=collapsed_outcome,
             method_name=method_name,
             metadata=metadata,
         )
+
+    def _record_human_feedback(self, result: HumanFeedbackResult) -> None:
         self.human_feedback_history.append(result)
         self.last_human_feedback = result
-        return result
 
     def _resolve_feedback_provider(
         self, feedback_definition: FlowHumanFeedbackDefinition

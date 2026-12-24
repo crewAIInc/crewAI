@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+import asyncio
+from collections.abc import Callable
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -45,6 +47,7 @@ class FlowPersistence(BaseModel, ABC):
     - save_pending_feedback(): Saves state with pending feedback context
     - load_pending_feedback(): Loads state and pending feedback context
     - clear_pending_feedback(): Clears pending feedback after resume
+    - claim_pending_feedback(): Lets one of several concurrent resumes go on
 
     Backends that retain every saved snapshot can optionally override
     list_state_history() to expose paginated snapshot metadata.
@@ -161,3 +164,32 @@ class FlowPersistence(BaseModel, ABC):
         Args:
             flow_uuid: Unique identifier for the flow instance
         """
+
+    async def claim_pending_feedback(
+        self,
+        flow_uuid: str,
+        context: PendingFeedbackContext,
+        save: Callable[[], None],
+    ) -> bool:
+        """Save the resumed method and clear its pending feedback marker.
+
+        Several resumes can load the same pending feedback, and only those that
+        get True run the listeners. The default accepts every caller. Override to
+        accept one: save only while ``context`` is still pending, then remove its
+        marker in one atomic step and return whether this call removed it. Await
+        nothing between that step and the return, since a call that is cancelled
+        there has removed the marker and runs no listener.
+
+        Args:
+            flow_uuid: Unique identifier for the flow instance
+            context: The pending feedback context that the caller loaded
+            save: Saves the flow state after the resumed method. It blocks, so an
+                override calls it in a worker thread too
+
+        Returns:
+            True if the caller continues the flow, False if the feedback is no
+            longer pending.
+        """
+        await asyncio.to_thread(save)
+        self.clear_pending_feedback(flow_uuid)
+        return True
