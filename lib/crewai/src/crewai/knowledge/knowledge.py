@@ -131,6 +131,11 @@ class Knowledge(BaseModel):
                 )
             )
         self.sources = sources
+        self.collection_name = collection_name
+        self.embedder = embedder
+        self.__pydantic_fields_set__.update(
+            {"sources", "storage", "collection_name", "embedder"}
+        )
 
     def query(
         self, query: list[str], results_limit: int = 5, score_threshold: float = 0.6
