@@ -10,13 +10,19 @@ from typing import Any
 from crewai import LLM, Agent, Crew, Task
 from crewai.agent.llm_routing import LLMChoice
 from crewai.agent.planning_config import PlanningConfig
+from crewai.events.base_events import BaseEvent
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.listeners.tracing.trace_listener import TraceCollectionListener
 from crewai.events.listeners.tracing.utils import describe_without_credentials
 from crewai.events.types.agent_events import LiteAgentExecutionStartedEvent
+from crewai.events.types.tool_usage_events import (
+    ToolExecutionErrorEvent,
+    ToolUsageStartedEvent,
+)
 from crewai.llms.base_llm import BaseLLM
 from crewai.mcp import MCPServerHTTP
 from crewai.tools import BaseTool
+from crewai.utilities.streaming import stream_frame_from_event
 import pytest
 
 
@@ -155,6 +161,39 @@ def test_a_listener_can_still_read_the_tools() -> None:
     assert event.agent_info["tools"][0].name == "search"
     assert "planted" not in json.dumps(event.model_dump(), default=str)
     assert "planted" not in event.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    "export",
+    [
+        lambda event: event.model_dump(),
+        lambda event: event.to_json(),
+        lambda event: stream_frame_from_event(event).data,
+    ],
+    ids=["model_dump", "to_json", "stream"],
+)
+@pytest.mark.parametrize(
+    "event_type", [ToolUsageStartedEvent, ToolExecutionErrorEvent]
+)
+def test_an_exported_tool_event_names_its_agent_without_carrying_it(
+    event_type: type[BaseEvent], export: Callable[[BaseEvent], dict[str, Any]]
+) -> None:
+    agent = _agent(fails=False)
+    details: dict[str, Any] = (
+        {"agent_role": agent.role}
+        if event_type is ToolUsageStartedEvent
+        else {"error": "e", "tool_class": SearchTool}
+    )
+    event = event_type(
+        agent=agent, tool_name="search", tool_args={"query": "x"}, **details
+    )
+    exported = export(event)
+
+    assert event.agent is agent
+    assert "agent" not in exported
+    assert "planted" not in json.dumps(exported, default=str)
+    assert exported["tool_name"] == "search"
+    assert exported["agent_role"] == details.get("agent_role")
 
 
 @pytest.mark.parametrize(
