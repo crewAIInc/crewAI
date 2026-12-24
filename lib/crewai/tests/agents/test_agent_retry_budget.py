@@ -117,3 +117,51 @@ async def test_retries_keep_spreadsheet_trust_and_restore_the_outer_scope(
 
     assert observed_urls == [urls, urls]
     assert _trusted_urls.get() == previous_scope
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("async_execution", [False, True])
+async def test_a2a_wrapped_agent_retries_without_kwarg_error(
+    async_execution: bool,
+) -> None:
+    """A2A wrappers must forward _retry_count directly without re-fetching cards."""
+    from crewai.a2a.config import A2AClientConfig
+
+    agent = Agent(
+        role="researcher",
+        goal="test goal",
+        backstory="test backstory",
+        max_retry_limit=1,
+        a2a=A2AClientConfig(endpoint="https://example.test/.well-known/agent.json"),
+    )
+    task = Task(description="delegate task", expected_output="output", agent=agent)
+    attempts = 0
+
+    def fail_once(*args, **kwargs):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise RuntimeError("transient failure")
+        return "ok"
+
+    method = (
+        "_aexecute_without_timeout" if async_execution else "_execute_without_timeout"
+    )
+    fetch_target = (
+        "crewai.a2a.wrapper._afetch_agent_cards_concurrently"
+        if async_execution
+        else "crewai.a2a.wrapper._fetch_agent_cards_concurrently"
+    )
+    with (
+        patch(fetch_target, return_value=({}, {})) as fetch_mock,
+        patch.object(Agent, method, side_effect=fail_once),
+    ):
+        result = (
+            await agent.aexecute_task(task)
+            if async_execution
+            else agent.execute_task(task)
+        )
+
+    assert result == "ok"
+    assert attempts == 2
+    assert fetch_mock.call_count == 1
