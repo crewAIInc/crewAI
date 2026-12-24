@@ -1,8 +1,8 @@
 from abc import ABC, abstractmethod
-from typing import Any
+from typing import TYPE_CHECKING, Annotated, Any, TypeAlias
 
-import numpy as np
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic_core import PydanticKnownError
 
 from crewai.knowledge.storage.base_knowledge_storage import BaseKnowledgeStorage
 from crewai.knowledge.storage.knowledge_storage import KnowledgeStorage
@@ -13,15 +13,30 @@ from crewai.knowledge.storage.knowledge_storage import KnowledgeStorage
 __all__ = ["BaseKnowledgeSource", "KnowledgeStorage"]
 
 
+def _require_array(value: Any) -> Any:
+    import numpy as np
+
+    if not isinstance(value, np.ndarray):
+        raise PydanticKnownError("is_instance_of", {"class": "ndarray"})
+    return value
+
+
+if TYPE_CHECKING:
+    import numpy as np
+
+    _Array: TypeAlias = np.ndarray[Any, np.dtype[Any]]
+else:
+    # Naming ndarray here would import numpy with every `import crewai`.
+    _Array = Annotated[Any, AfterValidator(_require_array)]
+
+
 class BaseKnowledgeSource(BaseModel, ABC):
     """Abstract base class for knowledge sources."""
 
     chunk_size: int = 4000
     chunk_overlap: int = 200
     chunks: list[str] = Field(default_factory=list)
-    chunk_embeddings: list[np.ndarray[Any, np.dtype[Any]]] = Field(
-        default_factory=list, exclude=True
-    )
+    chunk_embeddings: list[_Array] = Field(default_factory=list, exclude=True)
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
     storage: BaseKnowledgeStorage | None = Field(default=None)
@@ -36,7 +51,7 @@ class BaseKnowledgeSource(BaseModel, ABC):
     def add(self) -> None:
         """Process content, chunk it, compute embeddings, and save them."""
 
-    def get_embeddings(self) -> list[np.ndarray[Any, np.dtype[Any]]]:
+    def get_embeddings(self) -> list[_Array]:
         """Return the list of embeddings for the chunks."""
         return self.chunk_embeddings
 

@@ -320,12 +320,13 @@ Quando um agente carrega uma skill em tempo de execução, `load_skill` também 
 A ferramenta retorna o texto desse arquivo, e nada mais. Ela só lê:
 
 - arquivos dentro da própria pasta da skill: um caminho que leva para fora dela, por `..`, caminho absoluto ou symlink, é recusado
+- arquivos que não são ocultos: `.env`, ou qualquer arquivo em uma pasta como `.git/`, é recusado
 - arquivos de texto UTF-8
 - arquivos de até 100.000 bytes
 
 Uma leitura recusada volta ao agente como uma mensagem explicando o motivo. Skills instaladas do Skills Repository funcionam do mesmo jeito: seus arquivos são lidos da pasta para onde foram baixadas. Diga no `SKILL.md` qual arquivo ler e quando, por exemplo "Leia `references/rates.md` antes de informar um preço."
 
-Isso vale para skills que o agente carrega em tempo de execução. Skills sempre ativas (strings inline ou skills ativadas com `activate_skill()`) não recebem a ferramenta `load_skill`.
+Uma skill sempre ativa, ativada com `activate_skill()`, funciona do mesmo jeito: seus arquivos são listados no prompt depois das instruções, e o agente recebe `load_skill` para lê-los. Uma lista longa de arquivos é encurtada, com a contagem dos que ficaram de fora; o agente ainda pode ler um deles quando o `SKILL.md` o menciona. Uma skill sempre ativa sem arquivos em `scripts/`, `references/` ou `assets/` não adiciona nenhuma ferramenta. Uma string inline também não, porque não tem pasta.
 
 ---
 
