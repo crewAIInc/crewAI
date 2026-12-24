@@ -1195,17 +1195,22 @@ def _build_repository_tool(tool: dict[str, Any]) -> Any:
     crewai_tools or from an installed tool package. ``CREWAI_DESERIALIZE_CALLBACKS``
     lifts the limit on where the tool and its settings are imported from.
     """
-    module_name = tool["module"]
-    package = module_name.partition(".")[0]
+    module = tool["module"]
     trusted = _trusted_deserialize()
-    if not (trusted or package == "crewai_tools" or _requires_crewai(package)):
+    # Only a package itself, never a module inside it: importing one of those can
+    # start work, as crewai_tools' example scripts do.
+    if not (
+        trusted
+        or module == "crewai_tools"
+        or (module.isidentifier() and _requires_crewai(module))
+    ):
         raise ValueError(
-            f"'{package}' is not an installed package that depends on crewai. "
+            f"'{module}' is not an installed package that depends on crewai. "
             "Install the tool's package, or set CREWAI_DESERIALIZE_CALLBACKS=1 if "
             "you trust everything this agent's definition names"
         )
-    tool_class = getattr(importlib.import_module(module_name), tool["name"])
-    is_factory = package == "crewai_tools" and tool["name"] in _TOOL_FACTORIES
+    tool_class = getattr(importlib.import_module(module), tool["name"])
+    is_factory = module == "crewai_tools" and tool["name"] in _TOOL_FACTORIES
     if not is_factory and not (
         inspect.isclass(tool_class) and issubclass(tool_class, BaseTool)
     ):

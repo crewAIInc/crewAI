@@ -154,6 +154,27 @@ def test_a_module_that_is_not_installed_needs_the_opt_in(install, monkeypatch):
     assert load_tool("acme_tools", "AcmeTool").run() == "us"
 
 
+def test_a_module_inside_a_tool_package_is_not_imported(install):
+    package = install("crewai").parent
+    (package / "example.py").write_text(TOOL_SOURCE)
+
+    with pytest.raises(
+        AgentRepositoryError, match="'acme_tools.example' is not an installed package"
+    ):
+        load_tool("acme_tools.example", "AcmeTool")
+
+    assert not (package / "imported").exists()
+
+
+def test_crewai_tools_example_scripts_are_not_imported():
+    module = "crewai_tools.tools.stagehand_tool.example"
+
+    with pytest.raises(AgentRepositoryError, match="is not an installed package"):
+        load_tool(module, "StagehandTool")
+
+    assert module not in sys.modules
+
+
 @pytest.mark.parametrize("opt_in", ["0", "1"])
 @pytest.mark.parametrize(
     ("module", "name"),
