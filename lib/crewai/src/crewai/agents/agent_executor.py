@@ -19,7 +19,6 @@ from pydantic import (
     BaseModel,
     Field,
     PrivateAttr,
-    ValidationError,
     model_validator,
 )
 from rich.console import Console
@@ -181,7 +180,9 @@ def _fit_response_model(model: type[BaseModel], text: str) -> BaseModel | None:
     )
     try:
         return model.model_validate(json.loads(candidate, strict=False))
-    except (json.JSONDecodeError, ValidationError):
+    except HookAborted:
+        raise
+    except Exception:
         return None
 
 
