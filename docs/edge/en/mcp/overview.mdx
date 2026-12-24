@@ -27,10 +27,9 @@ agent = Agent(
     goal="Research and analyze information",
     backstory="Expert researcher with access to external tools",
     mcps=[
-        "https://mcp.exa.ai/mcp?api_key=your_key",           # External MCP server
-        "https://api.weather.com/mcp#get_forecast",          # Specific tool from server
-        "snowflake",                                         # Connected MCP from catalog
-        "stripe#list_invoices"                               # Specific tool from connected MCP
+        "https://mcp.exa.ai/mcp",                    # Public MCP server
+        # "https://mcp.exa.ai/mcp#web_search_exa",   # Only one of its tools
+        # "snowflake",                               # MCP server connected in CrewAI AMP
     ]
 )
 # MCP tools are now automatically available to your agent!
@@ -103,7 +102,7 @@ Watch this video tutorial for a comprehensive guide on MCP integration with Crew
 
 For server URLs and local servers, the `mcps` field works with `crewai` alone. CrewAI speaks the Model Context Protocol itself, so there is no MCP library to install.
 
-An MCP server connected in CrewAI AMP, which you reference by name (`mcps=["snowflake"]`), also needs `crewai[tools]` and your Enterprise Action Auth Token in `CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN`.
+An MCP server connected in CrewAI AMP, which you reference by name (`mcps=["snowflake"]`), also needs `crewai[tools]` and your Enterprise Action Auth Token, usually set in `CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN`.
 
 `MCPServerAdapter` uses the `mcp` library. Install it with the `mcp` extra of `crewai-tools`:
 
