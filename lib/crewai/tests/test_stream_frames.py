@@ -14,7 +14,7 @@ from crewai.events.types.llm_events import LLMStreamChunkEvent, LLMThinkingChunk
 from crewai.events.types.tool_usage_events import ToolUsageStartedEvent
 from crewai.flow.flow import Flow, start
 from crewai.llms.base_llm import BaseLLM, call_stop_override
-from crewai.types.streaming import StreamFrame
+from crewai.types.streaming import AsyncStreamSession, StreamFrame, StreamSession
 
 
 class FrameFlow(Flow):
@@ -298,3 +298,65 @@ async def test_astream_cancellation_cleans_up_task() -> None:
 
     assert stream.is_cancelled is True
     assert stream.is_completed is True
+
+
+def _frame(seq: int) -> StreamFrame:
+    from datetime import datetime, timezone
+
+    return StreamFrame(
+        id=str(seq),
+        seq=seq,
+        type="llm_stream_chunk",
+        channel="llm",
+        timestamp=datetime.now(timezone.utc),
+        data={"chunk": str(seq)},
+    )
+
+
+def test_stream_resubscribe_after_error_replays_frames_and_reraises() -> None:
+    def gen() -> Any:
+        yield _frame(1)
+        yield _frame(2)
+        raise ValueError("boom")
+
+    stream: StreamSession[Any] = StreamSession(sync_iterator=gen())
+    with pytest.raises(ValueError, match="boom"):
+        list(stream.events)
+
+    seen: list[str] = []
+    with pytest.raises(ValueError, match="boom"):
+        for frame in stream.llm:
+            seen.append(frame.id)
+    assert seen == ["1", "2"]
+
+
+def test_stream_resubscribe_after_partial_consumption_replays_from_start() -> None:
+    def gen() -> Any:
+        yield _frame(1)
+        yield _frame(2)
+        yield _frame(3)
+
+    stream: StreamSession[Any] = StreamSession(sync_iterator=gen())
+    events = stream.events
+    assert next(events).id == "1"
+    events.close()  # type: ignore[attr-defined]
+
+    assert [frame.id for frame in stream.events] == ["1", "2", "3"]
+
+
+@pytest.mark.asyncio
+async def test_async_stream_resubscribe_after_error_replays_and_reraises() -> None:
+    async def gen() -> AsyncIterator[StreamFrame]:
+        yield _frame(1)
+        raise ValueError("boom")
+
+    stream: AsyncStreamSession[Any] = AsyncStreamSession(async_iterator=gen())
+    with pytest.raises(ValueError, match="boom"):
+        async for _ in stream.events:
+            pass
+
+    seen: list[str] = []
+    with pytest.raises(ValueError, match="boom"):
+        async for frame in stream.llm:
+            seen.append(frame.id)
+    assert seen == ["1"]
