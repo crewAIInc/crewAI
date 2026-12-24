@@ -193,3 +193,46 @@ class TestInternalCrewEvaluator:
             execute().pydantic = TaskEvaluationPydanticOutput(quality=9.5)
             crew_planner.evaluate(task_output)
             assert crew_planner.tasks_scores[0] == [9.5]
+
+
+def test_evaluate_matches_task_beyond_shared_description():
+    researcher = Agent(role="Researcher", goal="g1", backstory="b")
+    writer = Agent(role="Writer", goal="g2", backstory="b")
+    t1 = Task(
+        description="Process the item",
+        expected_output="A research brief",
+        agent=researcher,
+    )
+    t2 = Task(
+        description="Process the item",
+        expected_output="A polished article",
+        agent=writer,
+    )
+    now = datetime.now(timezone.utc)
+    t1.start_time, t1.end_time = now, now + timedelta(seconds=5)
+    t2.start_time, t2.end_time = now, now + timedelta(seconds=99)
+    crew = Crew(agents=[researcher, writer], tasks=[t1, t2])
+    evaluator = CrewEvaluator(crew, eval_llm="gpt-4o-mini")
+    evaluator.set_iteration(1)
+
+    seen: list[str] = []
+
+    def fake_execute(self):
+        seen.append(self.description)
+        result = mock.Mock()
+        result.pydantic = TaskEvaluationPydanticOutput(quality=9.0)
+        return result
+
+    with mock.patch.object(Task, "execute_sync", fake_execute):
+        evaluator.evaluate(
+            TaskOutput(
+                description="Process the item",
+                expected_output="A polished article",
+                agent="Writer",
+                raw="article",
+            )
+        )
+
+    assert "A polished article" in seen[0]
+    assert "agent: Writer" in seen[0]
+    assert evaluator.run_execution_times[1] == [99]
