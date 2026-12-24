@@ -7,9 +7,14 @@ from collections.abc import Callable
 import json
 from typing import Any
 
-from crewai import Agent, Crew, Task
+from crewai import LLM, Agent, Crew, Task
+from crewai.agent.llm_routing import LLMChoice
+from crewai.agent.planning_config import PlanningConfig
 from crewai.events.event_bus import crewai_event_bus
-from crewai.events.listeners.tracing.trace_listener import TraceCollectionListener
+from crewai.events.listeners.tracing.trace_listener import (
+    TraceCollectionListener,
+    _agent_settings,
+)
 from crewai.events.types.agent_events import LiteAgentExecutionStartedEvent
 from crewai.llms.base_llm import BaseLLM
 from crewai.mcp import MCPServerHTTP
@@ -152,3 +157,60 @@ def test_a_listener_can_still_read_the_tools() -> None:
     assert event.agent_info["tools"][0].name == "search"
     assert "planted" not in json.dumps(event.model_dump(), default=str)
     assert "planted" not in event.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    ("run", "started"),
+    [
+        (_run_agent, "lite_agent_execution_started"),
+        (_run_crew, "agent_execution_started"),
+    ],
+)
+def test_a_trace_holds_the_settings_of_an_agent(
+    run: Callable[[bool], None], started: str, traced: dict[str, list[dict[str, Any]]]
+) -> None:
+    run(False)
+    settings = traced[started][0]["agent_settings"]
+    assert settings["max_iter"] == 25
+    assert settings["planning"] is False
+    assert settings["llm"] == "scripted"
+
+
+def test_the_models_of_an_agent_are_named_without_their_keys() -> None:
+    def llm(model: str) -> LLM:
+        return LLM(
+            model=model,
+            api_key="planted-llm-key",
+            base_url="https://user:planted-password@llm.invalid/v1",
+        )
+
+    agent = Agent(
+        role="r",
+        goal="g",
+        backstory="b",
+        llm=[
+            LLMChoice(llm=llm("gpt-4o"), use_when="hard questions"),
+            LLMChoice(llm=llm("gpt-4o-mini"), use_when="the rest"),
+        ],
+        router_llm=llm("gpt-4.1-mini"),
+        function_calling_llm=llm("gpt-4.1"),
+        planning_config=PlanningConfig(reasoning_effort="high", llm=llm("o3-mini")),
+        embedder={"provider": "openai", "config": {"api_key": "planted-embed-key"}},
+        max_rpm=9,
+        apps=["gmail"],
+        tools_requiring_approval=["search"],
+    )
+    settings = _agent_settings(agent)
+
+    assert "planted" not in json.dumps(settings)
+    assert settings["max_rpm"] == 9
+    assert settings["apps"] == ["gmail"]
+    assert settings["tools_requiring_approval"] == ["search"]
+    assert settings["router_llm"] == "gpt-4.1-mini"
+    assert settings["function_calling_llm"] == "gpt-4.1"
+    assert settings["planning_config"]["reasoning_effort"] == "high"
+    assert settings["planning_config"]["llm"] == "o3-mini"
+    assert settings["llm_choices"] == [
+        {"use_when": "hard questions", "llm": "gpt-4o"},
+        {"use_when": "the rest", "llm": "gpt-4o-mini"},
+    ]

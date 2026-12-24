@@ -7,6 +7,7 @@ import os
 from typing import Any, ClassVar
 import uuid
 
+from pydantic import BaseModel
 from typing_extensions import Self
 
 from crewai.auth.token import AuthError, get_auth_token
@@ -142,6 +143,80 @@ from crewai.events.types.tool_usage_events import (
 )
 from crewai.events.utils.console_formatter import ConsoleFormatter
 from crewai.version import get_crewai_version
+
+
+# Listed by name: other settings, such as ``mcps`` or ``embedder``, can hold keys.
+_AGENT_SETTINGS = {
+    "allow_code_execution",
+    "allow_delegation",
+    "apps",
+    "artifacts",
+    "cache",
+    "code_execution_mode",
+    "conversational",
+    "date_format",
+    "from_repository",
+    "guardrail_max_retries",
+    "inject_date",
+    "max_execution_time",
+    "max_iter",
+    "max_iterations",
+    "max_reasoning_attempts",
+    "max_retry_limit",
+    "max_rpm",
+    "max_tokens",
+    "multimodal",
+    "planning",
+    "prompt_template",
+    "reasoning",
+    "respect_context_window",
+    "response_template",
+    "state_token_budget",
+    "system_template",
+    "tool_failure_policy",
+    "tools_requiring_approval",
+    "use_better_compaction",
+    "use_stop_words",
+    "use_system_prompt",
+    "verbose",
+}
+_PLANNING_SETTINGS = {
+    "max_attempts",
+    "max_replans",
+    "max_step_iterations",
+    "max_steps",
+    "observe_steps",
+    "plan_prompt",
+    "reasoning_effort",
+    "refine_prompt",
+    "step_timeout",
+    "system_prompt",
+}
+
+
+def _settings(obj: Any, names: set[str], llms: tuple[str, ...]) -> dict[str, Any]:
+    settings: dict[str, Any] = obj.model_dump(
+        mode="json", include=names, exclude_none=True
+    )
+    for name in llms:
+        llm = getattr(obj, name, None)
+        model = getattr(llm, "model", llm)
+        if isinstance(model, str):
+            settings[name] = model
+    return settings
+
+
+def _agent_settings(agent: Any) -> dict[str, Any]:
+    """How an agent is set up, with its models by name."""
+    llms = ("llm", "function_calling_llm", "router_llm")
+    settings = _settings(agent, _AGENT_SETTINGS, llms)
+    if planning := getattr(agent, "planning_config", None):
+        settings["planning_config"] = _settings(planning, _PLANNING_SETTINGS, ("llm",))
+    if choices := getattr(agent, "llm_choices", None):
+        settings["llm_choices"] = [
+            _settings(choice, {"use_when"}, ("llm",)) for choice in choices
+        ]
+    return settings
 
 
 class TraceCollectionListener(BaseEventListener):
@@ -1028,6 +1103,10 @@ class TraceCollectionListener(BaseEventListener):
                 if event.task:
                     data["task_id"] = str(event.task.id)
                     data["task_name"] = event.task.name or event.task.description
+            if event_type == "lite_agent_execution_started" and isinstance(
+                source, BaseModel
+            ):
+                data["agent_settings"] = _agent_settings(source)
             return data
         if event_type == "task_started":
             task_name = event.task.name or event.task.description
@@ -1062,6 +1141,7 @@ class TraceCollectionListener(BaseEventListener):
                 "agent_goal": event.agent.goal,
                 "agent_backstory": event.agent.backstory,
                 "task_prompt": event.task_prompt,
+                "agent_settings": _agent_settings(event.agent),
             }
         if event_type == "agent_execution_completed":
             return {
