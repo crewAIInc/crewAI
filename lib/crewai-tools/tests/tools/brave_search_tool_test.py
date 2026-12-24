@@ -838,3 +838,41 @@ class TestLegacyBraveSearchToolApiKey:
             tool._run(q="test")
 
         assert captured["X-Subscription-Token"] == "explicit-key"
+
+
+class TestLegacyBraveSearchToolPayload:
+    def test_forwards_all_schema_params_and_preserves_false(self):
+        from crewai_tools.tools.brave_search_tool.brave_search_tool import (
+            BraveSearchTool,
+        )
+
+        response = MagicMock()
+        response.json.return_value = {"web": {"results": []}}
+        tool = BraveSearchTool(api_key="explicit-key")
+        goggles = ["https://example.com/goggle"]
+
+        with patch(
+            "crewai_tools.tools.brave_search_tool.brave_search_tool.requests.get",
+            return_value=response,
+        ) as mock_get:
+            tool._run(
+                q="crewai",
+                ui_lang="ja-JP",
+                units="metric",
+                goggles=goggles,
+                summary=False,
+                enable_rich_callback=False,
+                include_fetch_metadata=False,
+            )
+
+        assert mock_get.call_args.kwargs["params"] == {
+            "q": "crewai",
+            "count": 10,
+            "ui_lang": "ja-JP",
+            "units": "metric",
+            "goggles": goggles,
+            "summary": False,
+            "enable_rich_callback": False,
+            "include_fetch_metadata": False,
+            "result_filter": "web",
+        }
