@@ -1,13 +1,56 @@
+from __future__ import annotations
+
 from datetime import datetime
 import json
 import os
 import stat
 import tempfile
-from typing import Any, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict
 
 from crewai_core.constants import PICKLE_UNSUPPORTED_MESSAGE
 from crewai_core.lock_store import lock as store_lock
 from typing_extensions import Unpack
+
+
+if TYPE_CHECKING:
+    from crewai.hooks.tool_hooks import ToolCallHookContext
+    from crewai.tools.tool_failure import ToolFailure
+
+
+def log_tool_call(
+    context: ToolCallHookContext,
+    *,
+    failure: ToolFailure | None = None,
+    blocked: bool = False,
+) -> None:
+    """Write one outcome per logical call, without arguments, results or error text."""
+    crew = context.crew
+    if (
+        crew is None
+        or not isinstance(crew.output_log_file, str)
+        or not crew.output_log_file.endswith(".json")
+    ):
+        return
+
+    from crewai.tools.tool_failure import ToolFailureReason
+
+    if blocked or (
+        failure is not None
+        and failure.reason is ToolFailureReason.EXCEPTION
+        and failure.code == "PermissionError"
+    ):
+        status = "refused"
+    elif failure is not None:
+        status = "error"
+    else:
+        status = "success"
+
+    entry: LogEntry = {"tool": context.tool_name, "status": status}
+    if context.task and context.task.name:
+        entry["task_name"] = context.task.name
+    if context.agent:
+        entry["agent"] = context.agent.role
+    crew._file_handler.log(**entry)
 
 
 class LogEntry(TypedDict, total=False):
