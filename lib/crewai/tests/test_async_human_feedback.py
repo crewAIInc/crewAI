@@ -21,7 +21,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pydantic import BaseModel
 
-from crewai.flow import Flow, HumanFeedbackResult, start, listen, human_feedback
+from crewai.flow import Flow, HumanFeedbackResult, and_, start, listen, human_feedback
 from crewai.flow.async_feedback import (
     ConsoleProvider,
     HumanFeedbackPending,
@@ -30,6 +30,7 @@ from crewai.flow.async_feedback import (
 )
 from crewai.flow.human_feedback import HumanFeedbackCollapseError
 from crewai.flow.persistence import SQLiteFlowPersistence
+from crewai.hooks import HookAborted, InterceptionPoint, clear_all_hooks, on
 
 
 # PendingFeedbackContext Tests
@@ -1987,3 +1988,332 @@ class TestExactOptionOnResume:
                 flow.resume("Approved")
 
         assert routed == []
+
+
+# Resume parity with inline feedback
+#
+# A @human_feedback method completes twice as fast when the reply arrives while
+# the method is still running: it fires its own method-name trigger, then the
+# outcome label, and finally runs the POST_STEP hook. The resume path used to
+# skip the method-name trigger (so @listen(method) and and_(method, outcome)
+# joins waited forever) and the POST_STEP hook entirely.
+
+
+class _DeferredFeedbackProvider:
+    """Pauses the flow so the reply can only arrive through resume()."""
+
+    def request_feedback(self, context: Any, flow: Any) -> str:
+        raise HumanFeedbackPending(context=context)
+
+
+class _InlineFeedbackProvider:
+    """Answers the review while the method is still running."""
+
+    def __init__(self, answer: str = "approved") -> None:
+        self.answer = answer
+
+    def request_feedback(self, context: Any, flow: Any) -> str:
+        return self.answer
+
+
+def _routed_review_flow(provider: Any) -> type[Flow]:
+    class RoutedReviewFlow(Flow):
+        suppress_flow_events = True
+
+        @start()
+        @human_feedback(
+            message="Approve?",
+            provider=provider,
+            emit=["approved", "rejected"],
+            default_outcome="approved",
+        )
+        def review(self):
+            self.state["steps"] = ["review"]
+            return "draft"
+
+        @listen(review)
+        def audit(self, outcome):
+            self.state["steps"] = [*self.state["steps"], "audit"]
+
+        @listen("approved")
+        def accept(self, result):
+            self.state["steps"] = [*self.state["steps"], "accept"]
+
+        @listen(and_(review, "approved"))
+        def publish(self, result):
+            self.state["steps"] = [*self.state["steps"], "publish"]
+            return "published"
+
+    return RoutedReviewFlow
+
+
+class TestResumeListenerParity:
+    """Listeners waiting on the resumed method fire as they do inline."""
+
+    def test_resume_runs_listeners_waiting_on_the_method_name(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            persistence = SQLiteFlowPersistence(os.path.join(tmpdir, "flows.db"))
+
+            class TestFlow(Flow):
+                suppress_flow_events = True
+
+                @start()
+                @human_feedback(message="Approve?", emit=["approved", "rejected"])
+                def review(self):
+                    return "draft"
+
+                @listen(review)
+                def audit(self, outcome):
+                    self.state["steps"] = [*self.state.get("steps", []), "audit"]
+
+                @listen(and_(review, "approved"))
+                def publish(self, result):
+                    self.state["steps"] = [*self.state.get("steps", []), "publish"]
+                    return "published"
+
+            context = PendingFeedbackContext(
+                flow_id="resume-method-trigger-1",
+                flow_class="test.TestFlow",
+                method_name="review",
+                method_output="draft",
+                message="Approve?",
+                emit=["approved", "rejected"],
+            )
+            persistence.save_pending_feedback(
+                flow_uuid="resume-method-trigger-1",
+                context=context,
+                state_data={"id": "resume-method-trigger-1"},
+            )
+
+            flow = TestFlow.from_pending("resume-method-trigger-1", persistence)
+            result = flow.resume("approved")
+
+        assert flow.last_human_feedback.outcome == "approved"
+        assert flow.state["steps"] == ["audit", "publish"]
+        assert result == "published"
+
+    def test_resumed_steps_match_inline_feedback(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            persistence = SQLiteFlowPersistence(os.path.join(tmpdir, "flows.db"))
+
+            inline = _routed_review_flow(_InlineFeedbackProvider("approved"))()
+            inline_result = inline.kickoff()
+
+            paused_cls = _routed_review_flow(_DeferredFeedbackProvider())
+            pending = paused_cls(persistence=persistence).kickoff()
+            assert isinstance(pending, HumanFeedbackPending)
+            restored = paused_cls.from_pending(
+                pending.context.flow_id, persistence=persistence
+            )
+            resumed_result = restored.resume("approved")
+
+        # Listeners of the outcome label (accept and the and_ join) run in
+        # parallel, so only their set is fixed; audit is awaited before the
+        # label is dispatched and always comes first.
+        assert inline.state["steps"][:2] == ["review", "audit"]
+        assert restored.state["steps"][:2] == ["review", "audit"]
+        assert sorted(restored.state["steps"]) == sorted(inline.state["steps"])
+        assert sorted(restored.state["steps"][2:]) == ["accept", "publish"]
+        assert resumed_result == inline_result
+
+    def test_resume_runs_outcome_listeners_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            persistence = SQLiteFlowPersistence(os.path.join(tmpdir, "flows.db"))
+
+            class TestFlow(Flow):
+                suppress_flow_events = True
+
+                @start()
+                @human_feedback(message="Approve?", emit=["approved", "rejected"])
+                def review(self):
+                    return "draft"
+
+                @listen("approved")
+                def handle_approved(self, result):
+                    self.state["accepted"] = self.state.get("accepted", 0) + 1
+                    return "Approved!"
+
+            context = PendingFeedbackContext(
+                flow_id="resume-outcome-once-1",
+                flow_class="test.TestFlow",
+                method_name="review",
+                method_output="draft",
+                message="Approve?",
+                emit=["approved", "rejected"],
+            )
+            persistence.save_pending_feedback(
+                flow_uuid="resume-outcome-once-1",
+                context=context,
+                state_data={"id": "resume-outcome-once-1"},
+            )
+
+            flow = TestFlow.from_pending("resume-outcome-once-1", persistence)
+            flow.resume("approved")
+
+        assert flow.state["accepted"] == 1
+
+
+class TestResumePostStepHook:
+    """A resumed feedback method runs the POST_STEP hook the inline path runs."""
+
+    @pytest.fixture(autouse=True)
+    def _clean_hooks(self):
+        clear_all_hooks()
+        yield
+        clear_all_hooks()
+
+    @staticmethod
+    def _save_review(
+        persistence: SQLiteFlowPersistence,
+        flow_id: str,
+        emit: list[str] | None = None,
+    ) -> None:
+        context = PendingFeedbackContext(
+            flow_id=flow_id,
+            flow_class="test.TestFlow",
+            method_name="review",
+            method_output="draft",
+            message="Review this:",
+            emit=emit,
+        )
+        persistence.save_pending_feedback(
+            flow_uuid=flow_id,
+            context=context,
+            state_data={"id": flow_id},
+        )
+
+    def test_resume_dispatches_the_hook_for_the_reviewed_method(self) -> None:
+        seen: list[tuple[str | None, Any]] = []
+
+        @on(InterceptionPoint.POST_STEP)
+        def record(ctx):
+            if ctx.kind == "flow_method" and ctx.step_name == "review":
+                seen.append((ctx.step_name, ctx.payload))
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            persistence = SQLiteFlowPersistence(os.path.join(tmpdir, "flows.db"))
+
+            class TestFlow(Flow):
+                suppress_flow_events = True
+
+                @start()
+                @human_feedback(message="Review this:")
+                def review(self):
+                    return "draft"
+
+                @listen(review)
+                def publish(self, feedback_result):
+                    return f"Published: {feedback_result.feedback}"
+
+            self._save_review(persistence, "post-step-resume-1", emit=None)
+
+            flow = TestFlow.from_pending("post-step-resume-1", persistence)
+            result = flow.resume("looks good")
+
+        assert [name for name, _ in seen] == ["review"]
+        assert isinstance(seen[0][1], HumanFeedbackResult)
+        assert seen[0][1].feedback == "looks good"
+        assert result == "Published: looks good"
+
+    def test_resume_hook_can_replace_the_resumed_output(self) -> None:
+        @on(InterceptionPoint.POST_STEP)
+        def normalize(ctx):
+            if ctx.kind == "flow_method" and ctx.step_name == "review":
+                return "normalized"
+            return None
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            persistence = SQLiteFlowPersistence(os.path.join(tmpdir, "flows.db"))
+
+            class TestFlow(Flow):
+                suppress_flow_events = True
+
+                @start()
+                @human_feedback(message="Review this:")
+                def review(self):
+                    return "draft"
+
+                @listen(review)
+                def publish(self, feedback_result):
+                    return feedback_result
+
+            self._save_review(persistence, "post-step-replace-1", emit=None)
+
+            flow = TestFlow.from_pending("post-step-replace-1", persistence)
+            result = flow.resume("looks good")
+
+        assert result == "normalized"
+
+    def test_resume_hook_can_reroute_a_routed_review(self) -> None:
+        @on(InterceptionPoint.POST_STEP)
+        def reject(ctx):
+            if ctx.kind == "flow_method" and ctx.step_name == "review":
+                return "rejected"
+            return None
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            persistence = SQLiteFlowPersistence(os.path.join(tmpdir, "flows.db"))
+
+            class TestFlow(Flow):
+                suppress_flow_events = True
+
+                @start()
+                @human_feedback(
+                    message="Approve?",
+                    emit=["approved", "rejected"],
+                    default_outcome="approved",
+                )
+                def review(self):
+                    return "draft"
+
+                @listen("approved")
+                def accepted(self, result):
+                    self.state["outcome"] = "approved"
+
+                @listen("rejected")
+                def refused(self, result):
+                    self.state["outcome"] = "rejected"
+
+            self._save_review(
+                persistence, "post-step-route-1", emit=["approved", "rejected"]
+            )
+
+            flow = TestFlow.from_pending("post-step-route-1", persistence)
+            flow.resume("approved")
+
+        assert flow.state["outcome"] == "rejected"
+
+    def test_resume_post_step_abort_keeps_the_review_pending(self) -> None:
+        @on(InterceptionPoint.POST_STEP)
+        def stop(ctx):
+            if ctx.kind == "flow_method" and ctx.step_name == "review":
+                raise HookAborted(reason="stop the resumed step", source="test")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            persistence = SQLiteFlowPersistence(os.path.join(tmpdir, "flows.db"))
+
+            class TestFlow(Flow):
+                suppress_flow_events = True
+
+                @start()
+                @human_feedback(message="Review this:")
+                def review(self):
+                    return "draft"
+
+                @listen(review)
+                def publish(self, feedback_result):
+                    return f"Published: {feedback_result.feedback}"
+
+            self._save_review(persistence, "post-step-abort-1", emit=None)
+
+            flow = TestFlow.from_pending("post-step-abort-1", persistence)
+            with pytest.raises(HookAborted):
+                flow.resume("looks good")
+
+            assert flow.human_feedback_history == []
+            assert flow.last_human_feedback is None
+            assert persistence.load_pending_feedback("post-step-abort-1") is not None
+
+            clear_all_hooks()
+            assert flow.resume("looks good") == "Published: looks good"
+            assert len(flow.human_feedback_history) == 1

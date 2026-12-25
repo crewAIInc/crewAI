@@ -1565,6 +1565,40 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                     self.last_human_feedback = previous_feedback
                     raise
 
+            from crewai.hooks.contexts import StepContext
+            from crewai.hooks.dispatch import HookAborted, InterceptionPoint
+
+            if not self._skip_interception(InterceptionPoint.POST_STEP):
+                # The inline path fires the step hook right after the method's
+                # feedback resolves; the reply collected here closes the same
+                # step, so its hook runs before the method counts as completed.
+                # A routed review hands the hook its outcome label (the value
+                # the inline path sees), any other feedback its full result.
+                step_output = collapsed_outcome if emit else result
+                post_step_ctx = StepContext(
+                    kind="flow_method",
+                    step_name=context.method_name,
+                    flow=self,
+                    output=step_output,
+                    payload=step_output,
+                )
+                try:
+                    self._dispatch_interception(
+                        InterceptionPoint.POST_STEP, post_step_ctx
+                    )
+                except HookAborted:
+                    # The review stays pending: undo the recorded reply so a
+                    # retry on this instance records it once.
+                    self.human_feedback_history.pop()
+                    self.last_human_feedback = previous_feedback
+                    raise
+                if emit:
+                    # A hook that returned a label routes the flow through it.
+                    collapsed_outcome = post_step_ctx.payload
+                else:
+                    result = post_step_ctx.payload
+                    resumed_method_output = result
+
             self._completed_methods.add(FlowMethodName(context.method_name))
 
             await asyncio.to_thread(
@@ -1614,6 +1648,16 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
 
         try:
             if emit and collapsed_outcome:
+                # Same order as the immediate reply: the resumed method's own
+                # completion fires first (with the collapsed label as its
+                # value), then the outcome label fires with the full
+                # HumanFeedbackResult. Dispatching only the outcome left
+                # @listen(method) steps and and_(method, "outcome") joins
+                # waiting forever.
+                await self._execute_listeners(
+                    FlowMethodName(context.method_name),
+                    collapsed_outcome,
+                )
                 await self._execute_listeners(
                     FlowMethodName(collapsed_outcome),
                     result,
