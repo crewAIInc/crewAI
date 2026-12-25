@@ -79,7 +79,7 @@ from crewai.utilities.file_store import (
     get_all_files,
     store_task_files,
 )
-from crewai.utilities.message_utils import run_messages
+from crewai.utilities.message_utils import message_content_text, run_messages
 
 
 try:
@@ -107,6 +107,7 @@ from crewai.utilities.guardrail_types import (
 from crewai.utilities.i18n import I18N_DEFAULT
 from crewai.utilities.input_files import describe_input_files, split_files_for_llm
 from crewai.utilities.string_utils import interpolate_only
+from crewai.utilities.types import LLMMessage
 
 
 _MODEL_CLASS_KEY = "x-crewai-class"
@@ -1247,7 +1248,7 @@ Follow these guidelines:
                 raise
 
             conversation_history = "\n".join(
-                f"{msg['role'].capitalize()}: {msg['content']}"
+                f"{msg['role'].capitalize()}: {message_content_text(cast(LLMMessage, msg))}"
                 for msg in crew_chat_messages
                 if isinstance(msg, dict) and "role" in msg and "content" in msg
             )
