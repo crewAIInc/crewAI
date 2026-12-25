@@ -491,3 +491,148 @@ async def test_sending_before_connecting_is_an_error():
         await HTTPTransport(url="http://127.0.0.1:9/mcp").send(
             JSONRPCMessage(id=0, method="ping")
         )
+
+
+@pytest.mark.asyncio
+async def test_resuming_gives_up_when_server_closes_without_progress():
+    def respond(request: Request) -> Reply:
+        if request.method == "GET":
+            return Reply(events=[": keep-alive\n\n"])
+        if request.json and request.json.get("method") == "tools/call":
+            return Reply(events=[event(id="e1", retry=10)])
+        return minimal_mcp(request)
+
+    server = ScriptedServer(respond)
+    with serve(server) as url:
+        async with client_for(url) as client:
+            with pytest.raises(
+                MCPConnectionError,
+                match="closed the response stream before answering",
+            ):
+                await asyncio.wait_for(client.call_tool("echo"), timeout=2)
+
+    assert len([r for r in server.requests if r.method == "GET"]) == 2
+    assert len(server.calls("tools/call")) == 1
+
+
+@pytest.mark.asyncio
+async def test_resuming_gives_up_when_resume_stream_drops_with_transport_error():
+    get_attempts = 0
+    post_calls = 0
+
+    class FailingEventStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            raise httpx.ReadError("connection reset mid-stream")
+            yield b""  # pragma: no cover
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal get_attempts, post_calls
+        if request.method == "GET":
+            get_attempts += 1
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                stream=FailingEventStream(),
+            )
+        if request.method == "DELETE":
+            return httpx.Response(200)
+        import json
+
+        body = json.loads(request.content)
+        method = body.get("method")
+        if method == "initialize":
+            return httpx.Response(
+                200,
+                headers={
+                    "content-type": "application/json",
+                    "mcp-session-id": "session-1",
+                },
+                json={
+                    "jsonrpc": "2.0",
+                    "id": body["id"],
+                    "result": {
+                        "protocolVersion": "2025-11-25",
+                        "capabilities": {},
+                        "serverInfo": {"name": "mock", "version": "1"},
+                    },
+                },
+            )
+        if method == "notifications/initialized":
+            return httpx.Response(202)
+        post_calls += 1
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=event(id="e1", retry=10).encode(),
+        )
+
+    transport = HTTPTransport(url="http://mcp.example.test/mcp")
+    original_connect = transport.connect
+
+    async def mock_connect():
+        await original_connect()
+        transport._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        return transport
+
+    transport.connect = mock_connect  # type: ignore[method-assign]
+    async with MCPClient(transport, execution_timeout=5, max_retries=1) as client:
+        with pytest.raises(
+            MCPConnectionError,
+            match="closed the response stream before answering",
+        ):
+            await asyncio.wait_for(client.call_tool("echo"), timeout=2)
+
+    assert get_attempts == 2
+    assert post_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_resuming_continues_when_each_stream_advances_last_event_id():
+    asked: list[Request] = []
+    resume_count = 0
+
+    def respond(request: Request) -> Reply:
+        nonlocal resume_count
+        if request.method == "GET":
+            resume_count += 1
+            if resume_count == 1:
+                assert request.headers["last-event-id"] == "e1"
+                return Reply(events=[event(id="e2", retry=10)])
+            if resume_count == 2:
+                assert request.headers["last-event-id"] == "e2"
+                return Reply(events=[event(id="e3", retry=10)])
+            assert request.headers["last-event-id"] == "e3"
+            return Reply(events=[event(result(asked[0], ANSWER), id="e4")])
+        if request.json and request.json.get("method") == "tools/call":
+            asked.append(request)
+            return Reply(events=[event(id="e1", retry=10)])
+        return minimal_mcp(request)
+
+    server = ScriptedServer(respond)
+    with serve(server) as url:
+        async with client_for(url) as client:
+            assert await asyncio.wait_for(client.call_tool("echo"), timeout=2) == (
+                "the answer"
+            )
+
+    assert resume_count == 3
+    assert len(server.calls("tools/call")) == 1
+
+
+@pytest.mark.asyncio
+async def test_resuming_rejects_non_event_stream_content_type():
+    def respond(request: Request) -> Reply:
+        if request.method == "GET":
+            return Reply(headers={"content-type": "text/html"}, body=b"<html></html>")
+        if request.json and request.json.get("method") == "tools/call":
+            return Reply(events=[event(id="e1", retry=10)])
+        return minimal_mcp(request)
+
+    server = ScriptedServer(respond)
+    with serve(server) as url:
+        async with client_for(url) as client:
+            with pytest.raises(MCPConnectionError, match="not an event stream"):
+                await asyncio.wait_for(client.call_tool("echo"), timeout=2)
+
+    assert len([r for r in server.requests if r.method == "GET"]) == 1
+    assert len(server.calls("tools/call")) == 1
