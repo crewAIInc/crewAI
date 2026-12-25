@@ -1501,3 +1501,47 @@ def test_gemini_no_thinking_tokens_defaults_to_zero():
     usage = llm._extract_token_usage(mock_response)
     assert usage["reasoning_tokens"] == 0
     assert usage["cached_prompt_tokens"] == 0
+
+
+@pytest.mark.parametrize("mode", ["call", "acall"])
+def test_gemini_before_llm_call_hook_message_edits_reach_request(mode):
+    """Hook edits/appends must be reflected in the Gemini contents sent."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from crewai.hooks.llm_hooks import (
+        register_before_llm_call_hook,
+        unregister_before_llm_call_hook,
+    )
+    from crewai.llms.providers.gemini.completion import GeminiCompletion
+
+    llm = GeminiCompletion(model="gemini-2.5-flash", api_key="test-key")
+    captured = {}
+
+    def capture(contents, *args, **kwargs):
+        captured["texts"] = [
+            part.text for content in contents for part in (content.parts or [])
+        ]
+        return "OK"
+
+    def update(context):
+        context.messages[0]["content"] = "Please write a haiku."
+        context.messages.append({"role": "user", "content": "Use three lines."})
+
+    register_before_llm_call_hook(update)
+    try:
+        if mode == "call":
+            with patch.object(llm, "_handle_completion", side_effect=capture):
+                assert llm.call("Please write a poem.") == "OK"
+        else:
+            async def acapture(contents, *args, **kwargs):
+                return capture(contents, *args, **kwargs)
+
+            with patch.object(
+                llm, "_ahandle_completion", new=AsyncMock(side_effect=acapture)
+            ):
+                assert asyncio.run(llm.acall("Please write a poem.")) == "OK"
+    finally:
+        unregister_before_llm_call_hook(update)
+
+    assert captured["texts"] == ["Please write a haiku.", "Use three lines."]
