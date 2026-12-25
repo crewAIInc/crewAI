@@ -472,3 +472,64 @@ class TestFromProviderDictBedrock:
         assert metrics.cache_creation_tokens == 20
         assert metrics.prompt_tokens == 30
         assert metrics.total_tokens == 35
+
+
+class TestFromProviderDictNestedDetails:
+    def test_chat_completion_details_reasoning_tokens_are_read(self):
+        from crewai.types.usage_metrics import UsageMetrics
+
+        metrics = UsageMetrics.from_provider_dict(
+            {
+                "prompt_tokens": 100,
+                "completion_tokens": 50,
+                "total_tokens": 150,
+                "prompt_tokens_details": {"cached_tokens": 30},
+                "completion_tokens_details": {"reasoning_tokens": 20},
+            }
+        )
+
+        assert metrics is not None
+        assert metrics.cached_prompt_tokens == 30
+        assert metrics.reasoning_tokens == 20
+        # Cached/reasoning are sub-counts, not additions to the totals.
+        assert metrics.prompt_tokens == 100
+        assert metrics.completion_tokens == 50
+        assert metrics.total_tokens == 150
+
+    def test_responses_details_cached_and_reasoning_tokens_are_read(self):
+        from crewai.types.usage_metrics import UsageMetrics
+
+        metrics = UsageMetrics.from_provider_dict(
+            {
+                "input_tokens": 100,
+                "input_tokens_details": {"cached_tokens": 30},
+                "output_tokens": 50,
+                "output_tokens_details": {"reasoning_tokens": 20},
+                "total_tokens": 150,
+            }
+        )
+
+        assert metrics is not None
+        assert metrics.cached_prompt_tokens == 30
+        assert metrics.reasoning_tokens == 20
+        assert metrics.prompt_tokens == 100
+        assert metrics.completion_tokens == 50
+        assert metrics.total_tokens == 150
+
+    def test_flat_keys_take_precedence_over_nested_details(self):
+        from crewai.types.usage_metrics import UsageMetrics
+
+        metrics = UsageMetrics.from_provider_dict(
+            {
+                "prompt_tokens": 100,
+                "completion_tokens": 50,
+                "cached_prompt_tokens": 11,
+                "reasoning_tokens": 7,
+                "prompt_tokens_details": {"cached_tokens": 30},
+                "completion_tokens_details": {"reasoning_tokens": 20},
+            }
+        )
+
+        assert metrics is not None
+        assert metrics.cached_prompt_tokens == 11
+        assert metrics.reasoning_tokens == 7
