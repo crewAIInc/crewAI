@@ -216,6 +216,190 @@ async def test_a_404_without_a_session_fails_once_with_the_status():
 
 
 @pytest.mark.asyncio
+async def test_a_failed_session_restart_still_allows_a_later_call_to_recover():
+    init_count = 0
+
+    def respond(request: Request) -> Reply:
+        nonlocal init_count
+        call = request.json or {}
+        method = call.get("method")
+        if method == "initialize":
+            init_count += 1
+            if init_count == 2:
+                return Reply(status=503)
+            reply = minimal_mcp(request)
+            reply.headers["mcp-session-id"] = (
+                "session-1" if init_count == 1 else "session-2"
+            )
+            return reply
+        if (
+            method == "tools/call"
+            and request.headers.get("mcp-session-id") == "session-1"
+        ):
+            return Reply(status=404)
+        return minimal_mcp(request)
+
+    server = ScriptedServer(respond)
+    with serve(server) as url:
+        async with client_for(url) as client:
+            with pytest.raises(MCPHTTPError, match="HTTP 503 Service Unavailable"):
+                await client.call_tool("echo", {"n": 1})
+            assert await client.call_tool("echo", {"n": 2}) == '{"n": 2}'
+
+    assert all("mcp-session-id" in r.headers for r in server.calls("tools/call"))
+    assert init_count == 3
+
+
+@pytest.mark.asyncio
+async def test_concurrent_calls_do_not_bypass_restart_after_a_failed_initialize():
+    init_count = 0
+    saw_404 = 0
+    both_saw_404 = asyncio.Event()
+
+    def respond(request: Request) -> Reply:
+        nonlocal init_count, saw_404
+        call = request.json or {}
+        method = call.get("method")
+        if method == "initialize":
+            init_count += 1
+            if init_count == 2:
+                return Reply(status=503)
+            reply = minimal_mcp(request)
+            reply.headers["mcp-session-id"] = (
+                "session-1" if init_count == 1 else "session-2"
+            )
+            return reply
+        if (
+            method == "tools/call"
+            and request.headers.get("mcp-session-id") == "session-1"
+        ):
+            saw_404 += 1
+            return Reply(status=404)
+        return minimal_mcp(request)
+
+    server = ScriptedServer(respond)
+    with serve(server) as url:
+        async with client_for(url) as client:
+            transport = client.transport
+            assert isinstance(transport, HTTPTransport)
+            real_post = transport._post
+            post_404_count = 0
+
+            async def barrier_post(message: JSONRPCMessage) -> bool:
+                nonlocal post_404_count
+                ok = await real_post(message)
+                if not ok and message.method == "tools/call":
+                    post_404_count += 1
+                    if post_404_count == 2:
+                        both_saw_404.set()
+                    await asyncio.wait_for(both_saw_404.wait(), timeout=2)
+                return ok
+
+            transport._post = barrier_post  # type: ignore[method-assign]
+            results = await asyncio.gather(
+                client.call_tool("echo", {"n": 1}),
+                client.call_tool("echo", {"n": 2}),
+                return_exceptions=True,
+            )
+
+    errors = [r for r in results if isinstance(r, BaseException)]
+    successes = [r for r in results if not isinstance(r, BaseException)]
+    assert len(errors) == 1
+    assert isinstance(errors[0], MCPHTTPError)
+    assert errors[0].status_code == 503
+    assert len(successes) == 1
+    assert all("mcp-session-id" in r.headers for r in server.calls("tools/call"))
+    assert init_count == 3
+    assert saw_404 == 2
+
+
+@pytest.mark.asyncio
+async def test_a_failed_initialized_notification_restores_recovery_state():
+    init_count = 0
+    notif_count = 0
+
+    def respond(request: Request) -> Reply:
+        nonlocal init_count, notif_count
+        call = request.json or {}
+        method = call.get("method")
+        if method == "initialize":
+            init_count += 1
+            reply = minimal_mcp(request)
+            reply.headers["mcp-session-id"] = f"session-{init_count}"
+            return reply
+        if method == "notifications/initialized":
+            notif_count += 1
+            if notif_count == 2:
+                return Reply(status=503)
+            return minimal_mcp(request)
+        if (
+            method == "tools/call"
+            and request.headers.get("mcp-session-id") == "session-1"
+        ):
+            return Reply(status=404)
+        return minimal_mcp(request)
+
+    server = ScriptedServer(respond)
+    with serve(server) as url:
+        async with client_for(url) as client:
+            with pytest.raises(MCPHTTPError, match="HTTP 503 Service Unavailable"):
+                await client.call_tool("echo", {"n": 1})
+            assert await client.call_tool("echo", {"n": 2}) == '{"n": 2}'
+
+    assert init_count == 3
+    last_call = server.calls("tools/call")[-1]
+    assert last_call.headers["mcp-session-id"] == "session-3"
+
+
+@pytest.mark.asyncio
+async def test_concurrent_calls_share_a_restarted_session_when_server_reuses_session_id():
+    init_count = 0
+    expired_calls = 0
+    all_saw_404 = asyncio.Event()
+
+    def respond(request: Request) -> Reply:
+        nonlocal init_count, expired_calls
+        call = request.json or {}
+        method = call.get("method")
+        if method == "initialize":
+            init_count += 1
+            reply = minimal_mcp(request)
+            reply.headers["mcp-session-id"] = "session-1"
+            return reply
+        if method == "tools/call" and init_count == 1:
+            expired_calls += 1
+            return Reply(status=404)
+        return minimal_mcp(request)
+
+    server = ScriptedServer(respond)
+    with serve(server) as url:
+        async with client_for(url) as client:
+            transport = client.transport
+            assert isinstance(transport, HTTPTransport)
+            real_post = transport._post
+            post_404_count = 0
+
+            async def barrier_post(message: JSONRPCMessage) -> bool:
+                nonlocal post_404_count
+                ok = await real_post(message)
+                if not ok and message.method == "tools/call":
+                    post_404_count += 1
+                    if post_404_count == 3:
+                        all_saw_404.set()
+                    await asyncio.wait_for(all_saw_404.wait(), timeout=2)
+                return ok
+
+            transport._post = barrier_post  # type: ignore[method-assign]
+            answers = await asyncio.gather(
+                *(client.call_tool("echo", {"n": n}) for n in range(3))
+            )
+
+    assert answers == [f'{{"n": {n}}}' for n in range(3)]
+    assert init_count == 2
+    assert expired_calls == 3
+
+
+@pytest.mark.asyncio
 async def test_an_answer_that_is_not_json_or_events_fails_instead_of_hanging():
     server = answering_tool_calls_with(
         lambda request: Reply(headers={"content-type": "text/html"}, body=b"<html>")
