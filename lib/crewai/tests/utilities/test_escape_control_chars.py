@@ -220,6 +220,82 @@ class TestEscapeControlChars:
         assert r"\x1b7attacker@evil.example" in out
         assert r"\x9bc1\u202ebidi" in out
 
+    def test_flow_chat_escapes_builtin_print_and_stdout_but_keeps_custom_output_fn_raw(
+        self,
+    ) -> None:
+        from contextlib import nullcontext
+        from types import SimpleNamespace
+
+        from crewai.flow.conversational_mixin import ConversationalFlowMixin
+
+        payload = f"{SPOOFED_PAYLOAD}\x9bc1\u202ebidi"
+
+        class DummyFlow(ConversationalFlowMixin):
+            def __init__(self) -> None:
+                self.defer_trace_finalization = False
+
+            def finalize_session_traces(self) -> None:
+                pass
+
+            def _stringify_result(self, result: object) -> str:
+                return str(result)
+
+            def stream_turn(self, *args, **kwargs):
+                turn = SimpleNamespace(result=payload)
+                turn.__iter__ = lambda _self: iter([])
+                return nullcontext(turn)
+
+        # 1. Streaming stdout with builtin print gets escaped output.
+        inputs = iter(["hi", "quit"])
+        frame = SimpleNamespace(
+            id="f1",
+            parent_id=None,
+            type="method_execution_started",
+            content="",
+            data={"method_name": "converse_turn"},
+        )
+        chunk = SimpleNamespace(
+            id="f2",
+            parent_id="f1",
+            type="llm_stream_chunk",
+            content=payload,
+            data={},
+        )
+
+        class StreamFlow(DummyFlow):
+            def stream_turn(self, *args, **kwargs):
+                class _Turn:
+                    result = payload
+
+                    def __iter__(self):
+                        return iter([frame, chunk])
+
+                return nullcontext(_Turn())
+
+        stdout_buf = StringIO()
+        with patch("sys.stdout", stdout_buf):
+            StreamFlow().chat(
+                input_fn=lambda _p: next(inputs),
+                output_fn=print,
+                stream=True,
+                assistant_prefix="A: ",
+            )
+        streamed = stdout_buf.getvalue()
+        for ch in ("\x1b", "\x9b", "\u202e"):
+            assert ch not in streamed
+        assert r"\x1b7attacker@evil.example" in streamed
+
+        # 2. Custom output_fn still receives raw payload unchanged.
+        inputs2 = iter(["hi", "quit"])
+        captured: list[str] = []
+        DummyFlow().chat(
+            input_fn=lambda _p: next(inputs2),
+            output_fn=captured.append,
+            stream=False,
+            assistant_prefix="A: ",
+        )
+        assert captured == [f"A: {payload}"]
+
 
 class TestHumanReviewEscaping:
     def test_flow_human_feedback_escapes_output_and_message_without_mutating_state(

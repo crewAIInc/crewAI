@@ -603,9 +603,11 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             "the content you need instead."
         )
         if self.agent and self.agent.verbose:
+            from crewai_core.printer import escape_control_chars
+
             self._console.print(
                 Panel(
-                    Text(artifact_reference),
+                    Text(escape_control_chars(artifact_reference)),
                     title="📦 Large tool result deferred",
                     border_style="yellow",
                     padding=(1, 2),
@@ -2050,16 +2052,21 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             self.state.current_answer = formatted_answer
 
             if "Final Answer:" in answer and isinstance(formatted_answer, AgentAction):
+                from crewai_core.printer import escape_control_chars
+
                 warning_text = Text()
                 warning_text.append("⚠️ ", style="yellow bold")
                 warning_text.append(
-                    f"LLM returned 'Final Answer:' but parsed as AgentAction (tool: {formatted_answer.tool})",
+                    "LLM returned 'Final Answer:' but parsed as AgentAction "
+                    f"(tool: {escape_control_chars(str(formatted_answer.tool))})",
                     style="yellow",
                 )
                 self._console.print(warning_text)
                 preview_text = Text()
                 preview_text.append("Answer preview: ", style="yellow")
-                preview_text.append(f"{answer[:200]}...", style="yellow dim")
+                preview_text.append(
+                    f"{escape_control_chars(answer[:200])}...", style="yellow dim"
+                )
                 self._console.print(preview_text)
 
             return "parsed"
