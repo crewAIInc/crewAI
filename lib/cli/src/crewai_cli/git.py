@@ -108,10 +108,22 @@ class Repository:
         return len(self.status().splitlines()) > 1
 
     def is_ahead_or_behind(self) -> bool:
-        """Check if the repository is ahead or behind the remote."""
+        """Check if the repository is ahead or behind the remote.
+
+        Only the bracketed tracking annotation on the ``##`` header counts
+        (``[ahead 1]``, ``[behind 2]``, ``[ahead 1, behind 2]``); the words
+        inside a branch or upstream name such as ``ahead-of-schedule`` do not.
+        """
         for line in self.status().splitlines():
-            if line.startswith("##") and ("ahead" in line or "behind" in line):
-                return True
+            if not line.startswith("## "):
+                continue
+            _, separator, annotation = line.rpartition(" [")
+            if not separator or not annotation.endswith("]"):
+                continue
+            for part in annotation[:-1].split(", "):
+                word, _, count = part.partition(" ")
+                if word in {"ahead", "behind"} and count.isdigit():
+                    return True
         return False
 
     def is_synced(self) -> bool:
