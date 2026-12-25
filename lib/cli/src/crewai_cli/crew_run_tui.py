@@ -2338,6 +2338,7 @@ FooterKey .footer-key--key {
 
                 for step in self._plan["steps"]:
                     sn = step.get("step_number", 0)
+                    safe_sn = _escape_control_chars(str(sn))
                     desc = _escape_control_chars(str(step.get("description", "")))
                     short = desc[:90]
                     if len(desc) > 90:
@@ -2346,16 +2347,16 @@ FooterKey .footer-key--key {
                     st = self._plan_step_status.get(sn, "pending")
                     if st == "done":
                         t.append("  ✔ ", style=_C_GREEN)
-                        t.append(f"{sn}. {short}\n", style=_C_MUTED)
+                        t.append(f"{safe_sn}. {short}\n", style=_C_MUTED)
                     elif st == "failed":
                         t.append("  ✘ ", style=_C_RED)
-                        t.append(f"{sn}. {short}\n", style=_C_RED)
+                        t.append(f"{safe_sn}. {short}\n", style=_C_RED)
                     elif st == "active":
                         t.append(f"  {self._spinner()} ", style=_C_PRIMARY)
-                        t.append(f"{sn}. {short}\n", style=_C_TEXT)
+                        t.append(f"{safe_sn}. {short}\n", style=_C_TEXT)
                     else:
                         t.append("  ○ ", style=_C_MUTED)
-                        t.append(f"{sn}. {short}\n", style=_C_MUTED)
+                        t.append(f"{safe_sn}. {short}\n", style=_C_MUTED)
                 t.append("\n")
 
         # Current activity indicator

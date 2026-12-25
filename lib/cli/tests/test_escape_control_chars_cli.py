@@ -145,3 +145,42 @@ class TestCLIEscapeControlChars:
         assert r"\u001b7hidden\u001b8" in escaped
         assert r"\x9bc1" in escaped
         assert r"\u202ebidi" in escaped
+
+    def test_render_main_content_escapes_plan_step_number_preserving_lookup(
+        self,
+    ) -> None:
+        from crewai_cli.crew_run_tui import CrewRunApp
+        from rich.text import Text
+
+        evil_sn = "\x1b71\x1b8\u202e"
+        captured: list[Text] = []
+
+        class FakeWidget:
+            def update(self, content: Text) -> None:
+                captured.append(content)
+
+        app = object.__new__(CrewRunApp)
+        app._is_conversational = False
+        app._status = "running"
+        app._current_step = None
+        app._is_streaming = False
+        app._streaming_text = ""
+        app._final_output = None
+        app._plan = {
+            "plan": "Test Plan",
+            "steps": [
+                {"step_number": evil_sn, "description": "spoofed step"},
+                {"step_number": 2, "description": "normal step"},
+            ],
+        }
+        app._plan_step_status = {evil_sn: "failed", 2: "done"}
+
+        with patch.object(app, "query_one", return_value=FakeWidget()):
+            app._render_main_content()
+
+        assert len(captured) == 1
+        plain = captured[0].plain
+        assert "\x1b" not in plain
+        assert "\u202e" not in plain
+        assert r"✘ \x1b71\x1b8\u202e. spoofed step" in plain
+        assert "✔ 2. normal step" in plain
