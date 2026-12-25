@@ -83,7 +83,10 @@ class DocsSiteLoader(BaseLoader):
 
         nav_links = []
         seen_nav_links: set[str] = set()
-        docs_netloc = urlparse(docs_url).netloc.lower()
+        # Resolve links against the page that supplied the HTML. Keep the
+        # requested URL as the document identity even when it redirected.
+        page_url = response.url or docs_url
+        docs_netloc = urlparse(page_url).netloc.lower()
         for nav_selector in ["nav", ".sidebar", ".toc", ".navigation"]:
             nav = soup.select_one(nav_selector)
             if nav:
@@ -101,7 +104,7 @@ class DocsSiteLoader(BaseLoader):
                     # same-site pages; resolving every href with urljoin
                     # keeps those, while the netloc check still leaves
                     # external links out of the related-pages list.
-                    full_url = urljoin(docs_url, href)
+                    full_url = urljoin(page_url, href)
                     parsed = urlparse(full_url)
                     if parsed.scheme not in ("http", "https"):
                         continue
