@@ -471,16 +471,23 @@ def _prepare_json_crew_for_tui(crew: Any) -> None:
 
 def _run_json_crew_without_tui(crew_path: Path, provided: dict[str, Any] | None) -> Any:
     """Run a JSON-defined crew with plain terminal output."""
-    with _json_loading_status("Preparing crew..."):
-        crew, default_inputs = _load_json_crew(crew_path)
+    from crewai_cli.crew_run_tui import _escape_control_chars
 
-    runtime_inputs = _resolve_crew_inputs(
-        crew, default_inputs, provided, interactive=False
-    )
-    result = crew.kickoff(inputs=runtime_inputs)
+    try:
+        with _json_loading_status("Preparing crew..."):
+            crew, default_inputs = _load_json_crew(crew_path)
+
+        runtime_inputs = _resolve_crew_inputs(
+            crew, default_inputs, provided, interactive=False
+        )
+        result = crew.kickoff(inputs=runtime_inputs)
+    except (click.ClickException, click.Abort):
+        raise
+    except Exception as exc:
+        raise click.ClickException(
+            f"Crew run failed: {_escape_control_chars(str(exc))}"
+        ) from exc
     if result is not None:
-        from crewai_cli.crew_run_tui import _escape_control_chars
-
         click.echo(_escape_control_chars(str(result)))
     return result
 

@@ -291,3 +291,36 @@ class TestCLIEscapeControlChars:
         assert "\u202e" not in msg
         assert r"\x1b7attacker@evil.example" in msg
         assert r"\u202ebidi" in msg
+
+    def test_run_json_crew_without_tui_escapes_exception(self) -> None:
+        from contextlib import nullcontext
+        from pathlib import Path
+
+        import click
+        from crewai_cli.run_crew import _run_json_crew_without_tui
+
+        evil = f"{SPOOFED_PAYLOAD}\x9bc1\u202ebidi"
+
+        class BrokenCrew:
+            def kickoff(self, inputs=None):
+                raise RuntimeError(evil)
+
+        with (
+            patch(
+                "crewai_cli.run_crew._json_loading_status",
+                return_value=nullcontext(),
+            ),
+            patch(
+                "crewai_cli.run_crew._load_json_crew",
+                return_value=(BrokenCrew(), {}),
+            ),
+            patch("crewai_cli.run_crew._resolve_crew_inputs", return_value={}),
+            pytest.raises(click.ClickException) as exc_info,
+        ):
+            _run_json_crew_without_tui(Path("crew.json"), None)
+
+        msg = exc_info.value.message
+        for ch in ("\x1b", "\x9b", "\u202e"):
+            assert ch not in msg
+        assert r"\x1b7attacker@evil.example" in msg
+        assert r"\x9bc1\u202ebidi" in msg
