@@ -107,8 +107,10 @@ def run_declarative_flow(definition: str | Path, inputs: str | None = None) -> N
     try:
         result = flow.kickoff(inputs=resolved_inputs or None)
     except Exception as exc:
+        from crewai_cli.crew_run_tui import _escape_control_chars
+
         click.echo(
-            f"An error occurred while running the declarative flow: {exc}",
+            f"An error occurred while running the declarative flow: {_escape_control_chars(str(exc))}",
             err=True,
         )
         raise SystemExit(1) from exc
@@ -332,13 +334,15 @@ def _print_flow_post_tui_summary(app: Any) -> None:
             )
         )
         if app._final_output:
-            from crewai_cli.crew_run_tui import _escape_control_chars
+            from crewai_cli.crew_run_tui import _escape_markdown_for_terminal
 
             console.print()
             console.print(Text("  Final Result", style=f"bold {crewai_teal}"))
             console.print()
             console.print(
-                Padding(Markdown(_escape_control_chars(app._final_output)), (0, 2))
+                Padding(
+                    Markdown(_escape_markdown_for_terminal(app._final_output)), (0, 2)
+                )
             )
     elif app._status == "failed":
         from crewai_cli.crew_run_tui import _escape_control_chars

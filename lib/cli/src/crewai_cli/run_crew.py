@@ -1153,13 +1153,15 @@ def _print_post_tui_summary(app: CrewRunApp) -> None:
             )
         )
         if app._final_output:
-            from crewai_cli.crew_run_tui import _escape_control_chars
+            from crewai_cli.crew_run_tui import _escape_markdown_for_terminal
 
             console.print()
             console.print(Text("  Final Result", style=f"bold {crewai_teal}"))
             console.print()
             console.print(
-                Padding(Markdown(_escape_control_chars(app._final_output)), (0, 2))
+                Padding(
+                    Markdown(_escape_markdown_for_terminal(app._final_output)), (0, 2)
+                )
             )
     elif app._status == "failed":
         from crewai_cli.crew_run_tui import _escape_control_chars

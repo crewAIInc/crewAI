@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 from io import StringIO
+import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from crewai_cli.crew_run_tui import _escape_control_chars
+from crewai_cli.crew_run_tui import (
+    _escape_control_chars,
+    _escape_markdown_for_terminal,
+)
 from crewai_cli.run_crew import _print_post_tui_summary
 from crewai_cli.run_declarative_flow import _print_flow_post_tui_summary
 import pytest
@@ -91,3 +95,53 @@ class TestCLIEscapeControlChars:
         rendered = buf.getvalue()
         assert "\x1b" not in rendered
         assert r"\x1b7attacker@evil.example" in rendered
+
+    def test_markdown_entity_bypass_is_neutralized_in_both_summaries(self) -> None:
+        entity_payload = (
+            "A & B &#27;7attacker@evil.example&#27;8 "
+            "&#x1b;[2J &#13;cr &#155;c1 &#8238;bidi"
+        )
+        assert _escape_markdown_for_terminal(entity_payload).startswith("A & B &amp;")
+
+        for summary_fn in (_print_post_tui_summary, _print_flow_post_tui_summary):
+            buf = StringIO()
+            app = SimpleNamespace(
+                _elapsed_frozen=1.0,
+                _start_time=0.0,
+                _output_tokens=1,
+                _live_out_tokens=0,
+                _input_tokens=1,
+                _status="completed",
+                _total_tasks=1,
+                _crew_name="Demo",
+                _final_output=entity_payload,
+                _error=None,
+            )
+
+            def make_console(*args, _buf=buf, **kwargs) -> Console:
+                return Console(
+                    file=_buf, force_terminal=False, width=200, color_system=None
+                )
+
+            with (
+                patch("rich.console.Console", side_effect=make_console),
+                patch("crewai_cli.run_crew._print_evaluation_line"),
+            ):
+                summary_fn(app)  # type: ignore[arg-type]
+
+            rendered = buf.getvalue()
+            for ch in ("\x1b", "\r", "\x9b", "\u202e"):
+                assert ch not in rendered
+            assert "A & B" in rendered
+            assert "&#27;7attacker@evil.example&#27;8" in rendered
+
+    def test_tui_escape_helper_covers_json_decoded_controls(self) -> None:
+        raw_json = json.dumps(
+            {"cmd": "\x1b7hidden\x1b8\x9bc1\u202ebidi"}, ensure_ascii=False
+        )
+        escaped = _escape_control_chars(raw_json)
+        for ch in ("\x1b", "\x9b", "\u202e"):
+            assert ch not in escaped
+        assert r"\u001b7hidden\u001b8" in escaped
+        assert r"\x9bc1" in escaped
+        assert r"\u202ebidi" in escaped
