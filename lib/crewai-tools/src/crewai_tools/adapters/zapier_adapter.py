@@ -10,6 +10,7 @@ import requests
 ACTIONS_URL: Final[Literal["https://actions.zapier.com/api/v2/ai-actions"]] = (
     "https://actions.zapier.com/api/v2/ai-actions"
 )
+DEFAULT_INSTRUCTIONS: Final[str] = "Execute this action with the provided parameters"
 
 logger = logging.getLogger(__name__)
 
@@ -26,9 +27,7 @@ class ZapierActionTool(BaseTool):
         """Execute the Zapier action."""
         headers = {"x-api-key": self.api_key, "Content-Type": "application/json"}
 
-        instructions = kwargs.pop(
-            "instructions", "Execute this action with the provided parameters"
-        )
+        instructions = kwargs.pop("instructions", DEFAULT_INSTRUCTIONS)
 
         if not kwargs:
             action_params = {"instructions": instructions, "params": {}}
@@ -92,10 +91,16 @@ class ZapierActionsAdapter:
             )
 
             params = action.get("params", {})
+            # `_run` already falls back to DEFAULT_INSTRUCTIONS, so the field must
+            # be optional; a required field made every generated action tool
+            # reject calls that omitted it before `_run` was ever reached.
             args_fields = {
                 "instructions": (
                     str,
-                    Field(description="Instructions for how to execute this action"),
+                    Field(
+                        default=DEFAULT_INSTRUCTIONS,
+                        description="Instructions for how to execute this action",
+                    ),
                 )
             }
 
