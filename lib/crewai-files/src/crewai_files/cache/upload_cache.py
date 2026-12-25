@@ -409,8 +409,18 @@ class UploadCache:
             loop = None
 
         if loop is not None and loop.is_running():
-            future = asyncio.run_coroutine_threadsafe(coro, loop)
-            return future.result(timeout=30)
+            # ``get_running_loop`` only returns the loop of the calling thread, so
+            # ``run_coroutine_threadsafe`` would queue the coroutine on a loop that
+            # cannot progress while this thread blocks in ``future.result()``:
+            # a guaranteed 30 second deadlock ending in ``TimeoutError``. Fail
+            # fast instead and point callers at the async API.
+            close = getattr(coro, "close", None)
+            if close is not None:
+                close()
+            raise RuntimeError(
+                "Cannot call the sync upload cache API from inside a running "
+                "event loop; await aget/aset/aget_by_hash/aset_by_hash instead."
+            )
         return asyncio.run(coro)
 
     def get(self, file: FileInput, provider: ProviderType) -> CachedUpload | None:
