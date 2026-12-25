@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 import requests
 
 from crewai_tools.utilities.api_url import api_url
+from crewai_tools.utilities.search_results import save_search_results
 
 
 logger = logging.getLogger(__name__)
@@ -92,9 +93,7 @@ class FormattedResults(TypedDict, total=False):
 def _save_results_to_file(content: str) -> None:
     """Saves the search results to a file."""
     try:
-        filename = f"search_results_{datetime.datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}.txt"
-        with open(filename, "w") as file:
-            file.write(content)
+        filename = save_search_results(content, datetime.datetime.now())
         logger.info(f"Results saved to {filename}")
     except IOError as e:
         logger.error(f"Failed to save results to file: {e}")
