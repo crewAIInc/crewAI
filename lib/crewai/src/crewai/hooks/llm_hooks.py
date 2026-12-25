@@ -19,6 +19,7 @@ from crewai.hooks.types import (
     BeforeLLMCallHookCallable,
     BeforeLLMCallHookType,
 )
+from crewai.utilities.string_utils import escape_control_chars
 
 
 if TYPE_CHECKING:
@@ -60,7 +61,7 @@ class LLMCallHookContext:
     agent: Any
     task: Any
     crew: Any
-    llm: BaseLLM | None | str | Any
+    llm: BaseLLM | str | Any | None
     iterations: int
     response: str | None
 
@@ -145,7 +146,10 @@ class LLMCallHookContext:
         event_listener.formatter.pause_live_updates()
 
         try:
-            PRINTER.print(content=f"\n{prompt}", color="bold_yellow")
+            PRINTER.print(
+                content=f"\n{escape_control_chars(prompt)}",
+                color="bold_yellow",
+            )
             PRINTER.print(content=default_message, color="cyan")
             response = input().strip()
 

@@ -154,3 +154,20 @@ def interpolate_only(
             result = result.replace(placeholder, value)
 
     return result
+
+
+def escape_control_chars(value: Any) -> Any:
+    """Escape terminal control characters in strings shown for human review.
+
+    Preserves printable characters, newlines, and tabs; escapes all other
+    control and non-printable characters (such as ESC, CR, C1 controls, and
+    Unicode bidi overrides) using their ASCII escape representation.
+    Non-string values are returned unchanged so structured renderers keep
+    their normal formatting.
+    """
+    if not isinstance(value, str):
+        return value
+    return "".join(
+        char if char.isprintable() or char in "\n\t" else ascii(char)[1:-1]
+        for char in value
+    )

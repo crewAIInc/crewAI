@@ -13,6 +13,7 @@ from rich.panel import Panel
 from rich.text import Text
 
 from crewai.tools.tool_failure import ToolFailureReason
+from crewai.utilities.string_utils import escape_control_chars
 from crewai.version import is_current_version_yanked, is_newer_version_available
 
 
@@ -1240,7 +1241,10 @@ To enable tracing, do any one of these:
                 content.append("Agent: ", style="white")
                 content.append(f"{agent_role}\n\n", style="bright_green bold")
                 content.append("Final Answer:\n", style="white")
-                content.append(f"{formatted_answer.output}", style="bright_green")
+                content.append(
+                    escape_control_chars(str(formatted_answer.output)),
+                    style="bright_green",
+                )
 
                 finish_panel = Panel(
                     content,
@@ -1445,7 +1449,6 @@ To enable tracing, do any one of these:
         content.append(f"{task_preview}\n", style="cyan")
 
         self.print_panel(content, "🔗 A2A Delegation", "cyan")
-        return
 
     def handle_a2a_delegation_completed(
         self,
