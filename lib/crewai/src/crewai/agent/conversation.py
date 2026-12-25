@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 import json
 import logging
-from threading import Lock
+from threading import Lock, Thread
 from typing import Any, ClassVar, Literal, NoReturn, cast
 from uuid import uuid4
 
@@ -23,6 +23,7 @@ from pydantic import (
 )
 
 from crewai.agent.core import Agent
+from crewai.agent.llm_routing import routed
 from crewai.flow import (
     ConversationConfig,
     ConversationState,
@@ -107,6 +108,8 @@ class AgentConversationState(ConversationState):
     # approval. The turn's reply keeps them with its own, so later turns see what was
     # read before the pause.
     paused_tool_messages: list[dict[str, Any]] = Field(default_factory=list)
+    # Which of the agent's models this turn runs on, kept for its later runs.
+    routed_to: str | None = None
 
     @field_validator("messages", mode="before")
     @classmethod
@@ -505,6 +508,26 @@ class _AgentTurnState:
         return json.dumps(result, ensure_ascii=False)
 
 
+def _warm_up(llm: Any) -> None:
+    """Open the model's connection while the user writes the first message.
+
+    A provider that counts tokens remotely does it over the client the model
+    call then uses, so one count now moves the connection setup (DNS, TLS) and
+    the client's lazy setup out of the first turn. Best effort: a failure here
+    only means the first turn connects as it would have.
+    """
+    if not (isinstance(llm, BaseLLM) and llm._counts_tokens_remotely()):
+        return
+
+    def run() -> None:
+        try:
+            llm.get_input_tokens_count("Hello")
+        except Exception:
+            logger.debug("Could not warm up the model connection", exc_info=True)
+
+    Thread(target=run, name="crewai-chat-warm-up", daemon=True).start()
+
+
 def agent_flow(
     load_agent: Callable[[], Agent],
     *,
@@ -593,6 +616,9 @@ def agent_flow(
                 pass
             super().chat(session_id=session_id, **kwargs)
 
+        def _chat_opening(self) -> None:
+            _warm_up(load_agent().llm)
+
         def route_turn(self, context: dict[str, Any]) -> str:
             return "converse"
 
@@ -606,6 +632,22 @@ def agent_flow(
             self, answered: tuple[dict[str, Any], bool, str] | None = None
         ) -> LiteAgentOutput:
             agent = load_agent()
+            # On the agent itself: a turn runs a copy of it, and an index built
+            # on the copy would be built again on the next turn.
+            await agent._abuild_knowledge()
+            agent = await asyncio.to_thread(
+                routed,
+                agent,
+                cast(
+                    "list[LLMMessage]",
+                    [
+                        {"role": m.role, "content": m.content}
+                        for m in self.state.messages
+                    ],
+                ),
+                self.state.routed_to if answered else None,
+            )
+            self.state.routed_to = agent._routed_to
             # Outlines name the reader: an agent with its own tool of that name
             # gets every result whole.
             taken = any(

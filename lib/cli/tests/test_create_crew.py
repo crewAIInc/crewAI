@@ -822,7 +822,7 @@ def test_get_logged_in_platform_token_uses_saved_login_and_organization(
 ) -> None:
     client = mock.Mock()
     client.get_integration_token.return_value = "integration-token"
-    monkeypatch.setattr(json_crew, "get_auth_token", lambda: "login-token")
+    monkeypatch.setattr(json_crew, "get_auth_token", lambda **_: "login-token")
     monkeypatch.setenv("CREWAI_PLUS_URL", "https://fake.crewai.com")
     monkeypatch.setattr(
         json_crew,
@@ -848,7 +848,7 @@ def test_get_logged_in_platform_token_uses_saved_login_and_organization(
 def test_get_logged_in_platform_token_requires_selected_organization(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(json_crew, "get_auth_token", lambda: "login-token")
+    monkeypatch.setattr(json_crew, "get_auth_token", lambda **_: "login-token")
     monkeypatch.setattr(json_crew, "Settings", lambda: mock.Mock(org_uuid=None))
 
     with pytest.raises(RuntimeError, match="No CrewAI organization is selected"):
@@ -976,7 +976,7 @@ def test_get_platform_token_from_login_selects_missing_organization(monkeypatch)
 
 
 def test_get_platform_token_from_login_requires_organization_selection(monkeypatch) -> None:
-    monkeypatch.setattr(json_crew, "get_auth_token", lambda: "login-token")
+    monkeypatch.setattr(json_crew, "get_auth_token", lambda **_: "login-token")
     monkeypatch.setattr(json_crew, "Settings", lambda: mock.Mock(org_uuid=None))
     authentication_command = mock.Mock()
     monkeypatch.setattr(

@@ -421,6 +421,8 @@ class OpenAICompletion(BaseLLM):
     _client: Any = PrivateAttr(default=None)
     _async_client: Any = PrivateAttr(default=None)
     _last_response_id: str | None = PrivateAttr(default=None)
+    # Set once chat completions refused this instance's tools with its reasoning_effort.
+    _keeps_effort_on_responses: bool = PrivateAttr(default=False)
     _last_reasoning_items: list[Any] | None = PrivateAttr(default=None)
 
     @model_validator(mode="before")
@@ -597,6 +599,9 @@ class OpenAICompletion(BaseLLM):
 
         return client_params
 
+    def _counts_tokens_remotely(self) -> bool:
+        return not self._on_compatible_server()
+
     def _preflight_extra_input(self) -> str | None:
         """Instructions, response format, built-in tools and additional params,
         which every request carries; None when a response chain holds history."""
@@ -763,7 +768,11 @@ class OpenAICompletion(BaseLLM):
 
             if self._rejects_reasoning_effort_with_tools(cause):
                 retry_params = self._reasoning_effort_none_params(completion_params)
-                if retry_params is not None and self._offers_reasoning_effort_none(
+                if self._asks_for_reasoning():
+                    # "none" would drop the effort that was asked for. Only this
+                    # instance moves: others may not have asked.
+                    self._keeps_effort_on_responses = True
+                elif retry_params is not None and self._offers_reasoning_effort_none(
                     cause
                 ):
                     logging.debug(
@@ -784,7 +793,8 @@ class OpenAICompletion(BaseLLM):
                             self._reasoning_effort_key()
                         )
                         return result
-                self._remember_tools_need_responses()
+                if not self._keeps_effort_on_responses:
+                    self._remember_tools_need_responses()
                 return self._call_responses(
                     messages=messages,
                     tools=tools,
@@ -929,7 +939,11 @@ class OpenAICompletion(BaseLLM):
 
             if self._rejects_reasoning_effort_with_tools(cause):
                 retry_params = self._reasoning_effort_none_params(completion_params)
-                if retry_params is not None and self._offers_reasoning_effort_none(
+                if self._asks_for_reasoning():
+                    # "none" would drop the effort that was asked for. Only this
+                    # instance moves: others may not have asked.
+                    self._keeps_effort_on_responses = True
+                elif retry_params is not None and self._offers_reasoning_effort_none(
                     cause
                 ):
                     try:
@@ -944,7 +958,8 @@ class OpenAICompletion(BaseLLM):
                             self._reasoning_effort_key()
                         )
                         return result
-                self._remember_tools_need_responses()
+                if not self._keeps_effort_on_responses:
+                    self._remember_tools_need_responses()
                 return await self._acall_responses(
                     messages=messages,
                     tools=tools,
@@ -2385,6 +2400,16 @@ class OpenAICompletion(BaseLLM):
             return None
         return {**params, "reasoning_effort": "none"}
 
+    def _asks_for_reasoning(self) -> bool:
+        """Whether a reasoning effort was set that OpenAI's Responses API can keep.
+
+        A compatible server may not have that endpoint.
+        """
+        return (
+            self.reasoning_effort not in (None, "none")
+            and not self._on_compatible_server()
+        )
+
     def _effective_api(self) -> str:
         """Which OpenAI API to actually use for this model.
 
@@ -2400,7 +2425,10 @@ class OpenAICompletion(BaseLLM):
         if (
             self.api == "completions"
             and not self.custom_openai
-            and self._reasoning_effort_key() in _LEARNED_RESPONSES_ONLY_MODELS
+            and (
+                self._keeps_effort_on_responses
+                or self._reasoning_effort_key() in _LEARNED_RESPONSES_ONLY_MODELS
+            )
         ):
             return "responses"
         return self.api
@@ -2461,7 +2489,10 @@ class OpenAICompletion(BaseLLM):
         if tools:
             params["tools"] = self._convert_tools_for_interference(tools)
             params["tool_choice"] = "auto"
-            if self._reasoning_effort_key() in _LEARNED_TOOLS_WITHOUT_REASONING_MODELS:
+            if (
+                self._reasoning_effort_key() in _LEARNED_TOOLS_WITHOUT_REASONING_MODELS
+                and not self._asks_for_reasoning()
+            ):
                 params["reasoning_effort"] = "none"
 
         crewai_specific_params = {

@@ -27,10 +27,12 @@ from crewai_core.user_data import (
     is_tracing_enabled as is_tracing_enabled,
     update_user_data as update_user_data,
 )
+from pydantic import BaseModel
 from rich.console import Console
 from rich.panel import Panel
 from rich.text import Text
 
+from crewai.utilities.saved_credentials import save_credentials
 from crewai.utilities.serialization import to_serializable
 
 
@@ -490,6 +492,20 @@ def safe_serialize_to_dict(obj: Any, exclude: set[str] | None = None) -> dict[st
         return {"serialized_data": serialized}
     except Exception as e:
         return {"serialization_error": str(e), "object_type": type(obj).__name__}
+
+
+def describe_without_credentials(obj: Any, exclude: Any = None) -> dict[str, Any]:
+    """Describe a crew, agent or task for a trace, hiding the credentials it holds."""
+    if not isinstance(obj, BaseModel):
+        return {}
+    try:
+        data = obj.model_dump(
+            mode="json", exclude=exclude, fallback=lambda value: type(value).__name__
+        )
+    except Exception as e:
+        # The message can quote a setting.
+        return {"serialization_error": type(e).__name__}
+    return cast(dict[str, Any], save_credentials(data))
 
 
 def truncate_messages(

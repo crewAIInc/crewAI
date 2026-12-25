@@ -19,11 +19,13 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from crewai.agent.core import Agent
+from crewai.agent.planning_config import PlanningConfig
 from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.crew import Crew
+from crewai.llm import LLM
 from crewai.llms.base_llm import BaseLLM
 from crewai.flow.flow import _INITIAL_STATE_CLASS_MARKER, Flow, listen, start
 from crewai.state.checkpoint_config import DEFAULT_CHECKPOINT_EVENTS, CheckpointConfig
@@ -36,7 +38,7 @@ from crewai.state.provider.json_provider import JsonProvider
 from crewai.state.provider.sqlite_provider import SqliteProvider
 from crewai.state.runtime import RuntimeState
 from crewai.task import Task
-from crewai.tools.base_tool import BaseTool
+from crewai.tools.base_tool import BaseTool, tool
 
 
 
@@ -1003,6 +1005,81 @@ class TestCustomLLMCheckpointRestore:
         assert llm.model == "stub"
 
 
+class TestCheckpointsHoldNoCredentials:
+    """A checkpoint is a plain file, so an LLM comes back with the environment's key."""
+
+    @pytest.fixture(autouse=True)
+    def credentials(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        for name in (
+            "OPENAI_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "GEMINI_API_KEY",
+            "AWS_ACCESS_KEY_ID",
+            "AWS_SECRET_ACCESS_KEY",
+            "AWS_SESSION_TOKEN",
+        ):
+            monkeypatch.setenv(name, f"secret-{name}")
+
+    @pytest.mark.parametrize(
+        "model",
+        [
+            "openai/gpt-6-luna",
+            "anthropic/claude-sonnet-5-6",
+            "gemini/gemini-2.5-pro",
+            "bedrock/anthropic.claude-3-haiku-20240307-v1:0",
+        ],
+    )
+    def test_no_provider_writes_its_key(self, model: str) -> None:
+        llm = LLM(model=model)
+
+        assert "secret-" in repr(vars(llm)), "the key was read"
+        assert "secret-" not in str(llm.model_dump())
+        assert "secret-" not in llm.model_dump_json()
+
+    def test_a_restored_agent_reads_its_keys_again(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        agent = Agent(
+            role="r",
+            goal="g",
+            backstory="b",
+            llm=["openai/gpt-6-luna", "anthropic/claude-sonnet-5-6"],
+            router_llm=LLM(model="openai/gpt-6-luna", api_key="secret-in-code"),
+            planning_config=PlanningConfig(llm=LLM(model="openai/gpt-6-luna")),
+        )
+        location = self._save(agent, tmp_path)
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "rotated")
+
+        restored = Agent.from_checkpoint(CheckpointConfig(restore_from=location))
+
+        light, heavy = (choice.llm for choice in restored.llm_choices)
+        assert light._get_sync_client().api_key == "secret-OPENAI_API_KEY"
+        assert heavy._get_sync_client().api_key == "rotated"
+
+    def test_a_restored_crew_reads_its_keys_again(self, tmp_path: Path) -> None:
+        agent = Agent(role="r", goal="g", backstory="b", llm="openai/gpt-6-luna")
+        task = Task(description="d", expected_output="e", agent=agent)
+        crew = Crew(
+            agents=[agent],
+            tasks=[task],
+            manager_llm=LLM(model="openai/gpt-6-luna", api_key="secret-in-code"),
+        )
+        location = self._save(crew, tmp_path)
+
+        restored = Crew.from_checkpoint(CheckpointConfig(restore_from=location))
+
+        for llm in (restored.agents[0].llm, restored.manager_llm):
+            assert llm._get_sync_client().api_key == "secret-OPENAI_API_KEY"
+
+    @staticmethod
+    def _save(entity: Agent | Crew, directory: Path) -> str:
+        state = RuntimeState(root=[entity])
+        state._provider = JsonProvider()
+        location = state.checkpoint(str(directory))
+        assert "secret-" not in Path(location).read_text()
+        return location
+
+
 class TestCrewCheckpointTaskTemplates:
     """A restored crew keeps each task's uninterpolated templates.
 
@@ -1031,6 +1108,315 @@ class TestCrewCheckpointTaskTemplates:
         assert restored_task.checkpoint_original_description == "Research {topic}"
         assert restored_task.checkpoint_original_expected_output == expected_template
         assert restored_task._original_expected_output == expected_template
+
+
+_SENT: list[str] = []
+
+
+@tool("send_email")
+def _send_email(to: str) -> str:
+    """Send an email."""
+    _SENT.append(to)
+    return "sent"
+
+
+class _NotAnAgent(BaseAgent):
+    """An agent kind of its own, with a setting that has no JSON form."""
+
+    client: Any = Field(default_factory=object)
+
+    def execute_task(self, task: Any, context: Any = None, tools: Any = None) -> str:
+        return ""
+
+    async def aexecute_task(
+        self, task: Any, context: Any = None, tools: Any = None
+    ) -> str:
+        return ""
+
+    def create_agent_executor(self, tools: Any = None) -> None:
+        return None
+
+    def get_delegation_tools(self, agents: Any) -> list[Any]:
+        return []
+
+    def get_platform_tools(self, apps: Any) -> list[Any]:
+        return []
+
+    def get_mcp_tools(self, mcps: Any) -> list[Any]:
+        return []
+
+
+class _AgentWithClient(Agent):
+    client: Any = Field(default_factory=object)
+
+
+class TestCrewCheckpointKeepsAgentSettings:
+    """A crew holds its agents as ``BaseAgent``, which declares few of their settings."""
+
+    @pytest.fixture(autouse=True)
+    def _key(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-fake")
+
+    @staticmethod
+    def _save_and_restore(crew: Crew, directory: Path) -> tuple[Crew, str]:
+        state = RuntimeState(root=[crew])
+        state._provider = JsonProvider()
+        location = state.checkpoint(str(directory))
+        restored = Crew.from_checkpoint(CheckpointConfig(restore_from=location))
+        return restored, Path(location).read_text()
+
+    @staticmethod
+    def _crew(agent: BaseAgent, **kwargs: Any) -> Crew:
+        task = Task(description="d", expected_output="e", agent=agent)
+        return Crew(agents=[agent], tasks=[task], **kwargs)
+
+    @pytest.mark.parametrize("agent_class", [Agent, _AgentWithClient])
+    def test_every_place_a_crew_holds_an_agent(
+        self, tmp_path: Path, agent_class: type[Agent]
+    ) -> None:
+        settings: dict[str, Any] = {
+            "tools_requiring_approval": ["send_email"],
+            "guardrail": "Be polite",
+            "max_execution_time": 5,
+            "respect_context_window": False,
+            "inject_date": True,
+        }
+        names = {"role": "r", "goal": "g", "backstory": "b", "llm": "gpt-6-luna"}
+        agent = agent_class(**names, **settings)
+        manager = agent_class(**names, **settings)
+
+        restored, _ = self._save_and_restore(
+            self._crew(agent, manager_agent=manager), tmp_path
+        )
+
+        for back in (
+            restored.agents[0],
+            restored.tasks[0].agent,
+            restored.manager_agent,
+        ):
+            assert {name: getattr(back, name) for name in settings} == settings
+
+    def test_a_restored_crew_still_holds_back_a_tool_that_needs_approval(
+        self, tmp_path: Path
+    ) -> None:
+        from crewai.llms.providers.openai.completion import OpenAICompletion
+
+        agent = Agent(
+            role="r",
+            goal="g",
+            backstory="b",
+            llm="gpt-6-luna",
+            tools=[_send_email],
+            tools_requiring_approval=["send_email"],
+        )
+        restored, _ = self._save_and_restore(self._crew(agent), tmp_path)
+        _SENT.clear()
+        prompts: list[str] = []
+        replies = iter(
+            [
+                'Thought: send\nAction: send_email\nAction Input: {"to": "x@example.com"}',
+                "Thought: done\nFinal Answer: done",
+            ]
+        )
+
+        def reply(self: Any, messages: Any, *args: Any, **kwargs: Any) -> str:
+            prompts.append(str(messages))
+            return next(replies)
+
+        with (
+            patch.object(OpenAICompletion, "call", reply),
+            patch.object(
+                OpenAICompletion, "supports_function_calling", return_value=False
+            ),
+        ):
+            restored.kickoff()
+
+        assert len(prompts) == 2, "the agent was answered after calling the tool"
+        assert _SENT == []
+
+    def test_a2a_is_not_saved(self, tmp_path: Path) -> None:
+        pytest.importorskip("a2a")
+        from crewai.a2a import A2AClientConfig
+        from crewai.a2a.auth.client_schemes import BearerTokenAuth
+        from crewai.a2a.updates import PushNotificationConfig
+
+        agent = Agent(
+            role="r",
+            goal="g",
+            backstory="b",
+            llm="gpt-6-luna",
+            a2a=A2AClientConfig(
+                endpoint="https://agent.example/card.json",
+                auth=BearerTokenAuth(token="secret-login"),
+                updates=PushNotificationConfig(
+                    url="https://app.example/callback",
+                    token="secret-token",
+                    signature="secret-signature",
+                ),
+            ),
+        )
+
+        restored, saved = self._save_and_restore(self._crew(agent), tmp_path)
+
+        assert "secret-" not in saved
+        assert restored.agents[0].a2a is None
+        assert agent.a2a.auth.token == "secret-login"
+
+    @pytest.mark.parametrize(
+        "config",
+        [
+            {"api_key": "secret"},
+            {"default_headers": {"Authorization": "secret"}},
+            {"connection_params": {"user": "u", "password": "secret"}},
+            {"params": {"nested": {"token": "secret"}}},
+        ],
+    )
+    def test_embedder_credentials_are_dropped_at_any_depth(
+        self, config: dict[str, Any]
+    ) -> None:
+        from crewai.rag.embeddings.types import without_credentials
+
+        saved = without_credentials(
+            {"provider": "p", "config": {"model_name": "m", **config}}
+        )
+
+        assert "secret" not in str(saved)
+        assert saved["config"]["model_name"] == "m"
+
+    def test_no_embedder_key_is_saved(self, tmp_path: Path) -> None:
+        from crewai.knowledge.knowledge import Knowledge
+        from crewai.memory.unified_memory import Memory
+
+        embedder: Any = {
+            "provider": "openai",
+            "config": {"api_key": "secret-key", "model_name": "text-embedding-3-small"},
+        }
+        kept = {"provider": "openai", "config": {"model_name": "text-embedding-3-small"}}
+        agent = Agent(
+            role="r", goal="g", backstory="b", llm="gpt-6-luna", embedder=embedder
+        )
+        crew = self._crew(agent, embedder=embedder, memory=Memory(embedder=embedder))
+
+        restored, saved = self._save_and_restore(crew, tmp_path)
+
+        assert "secret-key" not in saved
+        for back in (restored, restored.agents[0], restored.memory):
+            assert back.embedder == kept
+        assert agent.embedder == embedder
+
+        knowledge = Knowledge(collection_name="c", sources=[], storage=MagicMock())
+        knowledge.embedder = embedder
+        assert "secret-key" not in str(
+            knowledge.model_dump(mode="json", include={"embedder"})
+        )
+
+    def test_an_embedder_with_no_json_form_is_left_out_with_a_warning(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        from chromadb.api.types import EmbeddingFunction
+
+        class Embed(EmbeddingFunction[Any]):
+            def __init__(self) -> None:
+                return None
+
+            def __call__(self, input: Any) -> Any:
+                return []
+
+        agent = Agent(
+            role="r",
+            goal="g",
+            backstory="b",
+            llm="gpt-6-luna",
+            embedder={"provider": "custom", "config": {"embedding_callable": Embed}},
+        )
+
+        restored, _ = self._save_and_restore(self._crew(agent), tmp_path)
+
+        assert restored.agents[0].embedder is None
+        assert "set it again after restoring" in caplog.text
+
+    @staticmethod
+    def _without_the_settings(entity: Any, written_by: str, directory: Path) -> str:
+        """A checkpoint as a release wrote it before it saved these settings."""
+
+        def strip(value: Any) -> Any:
+            if isinstance(value, dict):
+                return {
+                    key: strip(item)
+                    for key, item in value.items()
+                    if key != "tools_requiring_approval"
+                }
+            return [strip(item) for item in value] if isinstance(value, list) else value
+
+        data = strip(RuntimeState(root=[entity]).model_dump(mode="json"))
+        location = directory / "old.json"
+        location.write_text(json.dumps({**data, "crewai_version": written_by}))
+        return str(location)
+
+    @pytest.mark.parametrize("held_by", ["agent", "task", "mcp"])
+    @pytest.mark.parametrize("written_by", ["1.15.48", "1.15.54"])
+    def test_a_checkpoint_that_may_have_lost_an_approval_does_not_resume(
+        self, tmp_path: Path, written_by: str, held_by: str
+    ) -> None:
+        held: dict[str, Any] = {}
+        if held_by == "agent":
+            held["tools"] = [_send_email]
+        if held_by == "mcp":
+            held["mcps"] = ["https://mcp.example/sse"]
+        agent = Agent(role="r", goal="g", backstory="b", llm="gpt-6-luna", **held)
+        crew = self._crew(agent)
+        if held_by == "task":
+            crew.tasks[0].tools = [_send_email]
+        config = CheckpointConfig(
+            restore_from=self._without_the_settings(crew, written_by, tmp_path)
+        )
+
+        for resume in (
+            lambda: Crew.from_checkpoint(config),
+            lambda: Crew.fork(config),
+            lambda: crew.kickoff(from_checkpoint=config),
+        ):
+            with pytest.raises(ValueError, match="Run the crew again from the start"):
+                resume()
+
+    @pytest.mark.parametrize(
+        "written_by, tools", [("1.15.54", []), ("1.15.47", [_send_email])]
+    )
+    def test_an_older_checkpoint_with_no_approval_to_lose_resumes_with_a_warning(
+        self,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+        written_by: str,
+        tools: list[Any],
+    ) -> None:
+        agent = Agent(
+            role="r", goal="g", backstory="b", llm="gpt-6-luna", tools=tools
+        )
+        location = self._without_the_settings(self._crew(agent), written_by, tmp_path)
+
+        restored = Crew.from_checkpoint(CheckpointConfig(restore_from=location))
+
+        assert restored.agents[0].role == "r"
+        assert "did not save every setting" in caplog.text
+
+    def test_a_new_checkpoint_resumes_without_a_warning(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        agent = Agent(
+            role="r", goal="g", backstory="b", llm="gpt-6-luna", tools=[_send_email]
+        )
+
+        self._save_and_restore(self._crew(agent), tmp_path)
+
+        assert "did not save every setting" not in caplog.text
+
+    def test_another_kind_of_agent_is_still_saved(self) -> None:
+        crew = self._crew(_NotAnAgent(role="other", goal="g", backstory="b"))
+
+        saved = crew.model_dump(mode="json")
+
+        assert saved["agents"][0]["role"] == "other"
+        assert "client" not in saved["agents"][0]
 
 
 _RAN_TASKS: list[str] = []
