@@ -526,3 +526,36 @@ def test_default_target_uses_single_settings_snapshot(mock_settings_class):
 
     assert api.base_url == "https://first.example.com"
     assert api.headers["X-Crewai-Organization-Id"] == "first-org"
+
+
+@pytest.mark.parametrize(
+    ("base_url", "expected"),
+    (
+        (
+            "https://amp.example.com/crewai",
+            "https://amp.example.com/crewai/crewai_plus/api/v1/me/organizations",
+        ),
+        (
+            "https://amp.example.com/",
+            "https://amp.example.com/crewai_plus/api/v1/me/organizations",
+        ),
+    ),
+)
+def test_base_url_path_is_kept_in_request_url(base_url, expected):
+    """A self-hosted AMP behind a path prefix must not have that prefix dropped.
+
+    ``urljoin`` treats the endpoint's leading slash as an absolute path, so a
+    base such as ``https://example.com/crewai`` lost ``/crewai`` on every call.
+    """
+    api = PlusAPI("test_key", base_url=base_url)
+    client = MagicMock()
+
+    with (
+        patch.dict("crewai_core.plus_api._MACHINE_TRANSPORT_ENV", clear=True),
+        patch("crewai_core.plus_api._os_proxies", dict),
+        patch("crewai_core.plus_api.httpx.Client") as client_class,
+    ):
+        client_class.return_value.__enter__.return_value = client
+        api.get_organizations()
+
+    assert client.request.call_args.args[1] == expected
