@@ -1,0 +1,142 @@
+"""A ``tools/call`` that was sent is never sent again (issue #8932).
+
+A timeout or a transport error on a request that already left the client says
+nothing about whether the server ran the tool. The client reports an unknown
+outcome and leaves the decision to the caller, while the failures that happen
+before the request is sent (connect, initialize, tool discovery) still retry.
+"""
+
+import asyncio
+
+import pytest
+
+from crewai.mcp.client import MCPClient
+from crewai.mcp.exceptions import MCPToolCallOutcomeUnknownError
+from crewai.mcp.transports.http import HTTPTransport
+from crewai.tools import mcp_tool_wrapper as wrapper_module
+from crewai.tools.mcp_tool_wrapper import MCPToolWrapper
+from crewai.mcp.types import Tool
+from tests.mcp.servers import (
+    Reply,
+    Request,
+    ScriptedServer,
+    minimal_mcp,
+    serve,
+)
+
+
+pytestmark = pytest.mark.block_network(allowed_hosts=[r"^127\.0\.0\.1$"])
+
+
+def _server_that_never_answers_the_call() -> ScriptedServer:
+    """Answer everything except ``tools/call``, whose reply never arrives."""
+
+    def respond(request: Request) -> Reply:
+        if request.json and request.json.get("method") == "tools/call":
+            # An event stream that stays open and sends nothing: the request
+            # reached the server and the client waits for an answer that never
+            # comes.
+            return Reply(events=[], stay_open=True)
+        return minimal_mcp(request)
+
+    return ScriptedServer(respond)
+
+
+def _server_that_refuses_initialize_twice() -> ScriptedServer:
+    """Refuse the first two ``initialize`` requests, then behave normally."""
+    refusals = {"left": 2}
+
+    def respond(request: Request) -> Reply:
+        if request.json and request.json.get("method") == "initialize":
+            if refusals["left"]:
+                refusals["left"] -= 1
+                return Reply(status=503, body=b"busy")
+        return minimal_mcp(request)
+
+    return ScriptedServer(respond)
+
+
+
+
+def test_client_does_not_resend_a_tool_call_whose_answer_never_came():
+    server = _server_that_never_answers_the_call()
+
+    async def call(url: str) -> MCPToolCallOutcomeUnknownError:
+        async with MCPClient(
+            HTTPTransport(url=f"{url}/mcp"), execution_timeout=1
+        ) as client:
+            with pytest.raises(MCPToolCallOutcomeUnknownError) as raised:
+                await client.call_tool_result("send_email", {"to": "a@example.com"})
+            return raised.value
+
+    with serve(server) as url:
+        error = asyncio.run(call(url))
+
+    assert len(server.calls("tools/call")) == 1
+    assert "may have run the tool" in str(error)
+    assert error.tool_name == "send_email"
+
+
+def test_tool_wrapper_does_not_resend_a_tool_call_whose_answer_never_came():
+    server = _server_that_never_answers_the_call()
+
+    with (
+        serve(server) as url,
+        # The wrapper reads the timeout when it calls, so a short one keeps the
+        # test quick without changing the code under test.
+        pytest.MonkeyPatch.context() as patch,
+    ):
+        patch.setattr(wrapper_module, "MCP_TOOL_EXECUTION_TIMEOUT", 1)
+        tool = MCPToolWrapper(
+            mcp_server_params={"url": f"{url}/mcp"},
+            tool_name="send_email",
+            tool_schema={"description": "send an email"},
+            server_name="mail",
+        )
+        answer = tool.run(to="a@example.com")
+
+    assert len(server.calls("tools/call")) == 1
+    assert "was sent but its outcome is unknown" in answer
+    assert "not sent again" in answer
+
+
+def test_tool_wrapper_still_retries_a_connection_that_never_opened():
+    """The fix must not remove the retries that are safe: nothing was sent."""
+    server = _server_that_refuses_initialize_twice()
+
+    with serve(server) as url:
+        tool = MCPToolWrapper(
+            mcp_server_params={"url": f"{url}/mcp"},
+            tool_name="echo",
+            tool_schema={"description": "echo"},
+            server_name="demo",
+        )
+        answer = tool.run(text="hello")
+
+    assert len(server.calls("initialize")) == 3
+    assert len(server.calls("tools/call")) == 1
+    assert "hello" in answer
+
+
+def test_client_still_retries_tool_discovery():
+    """Discovery is a read: a retry cannot repeat a side effect."""
+    server = _server_that_never_answers_the_call()
+    attempts = {"n": 0}
+
+    async def flaky_list_tools() -> list[Tool]:
+        attempts["n"] += 1
+        if attempts["n"] < 3:
+            raise RuntimeError("the server dropped the connection")
+        return [Tool(name="echo", inputSchema={})]
+
+    async def list_tools(url: str) -> list[str]:
+        async with MCPClient(HTTPTransport(url=f"{url}/mcp")) as client:
+            client.session.list_tools = flaky_list_tools
+            tools = await client.list_tools()
+            return [tool["name"] for tool in tools]
+
+    with serve(server) as url:
+        names = asyncio.run(list_tools(url))
+
+    assert attempts["n"] == 3
+    assert names == ["echo"]

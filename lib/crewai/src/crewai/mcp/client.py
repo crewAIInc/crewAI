@@ -25,6 +25,7 @@ from crewai.events.types.mcp_events import (
 from crewai.mcp.content import content_blocks_to_text
 from crewai.mcp.exceptions import (
     MCPConnectionError,
+    MCPToolCallOutcomeUnknownError,
     error_for_status,
     error_type_for_status,
     find_http_status,
@@ -445,9 +446,12 @@ class MCPClient:
         )
 
         try:
+            # One attempt only: once ``tools/call`` is sent, a timeout means the
+            # server may already have run the tool, so a retry could repeat it.
             tool_result: _MCPToolResult = await self._retry_operation(
                 lambda: self._call_tool_impl(tool_name, cleaned_arguments),
                 timeout=self.execution_timeout,
+                attempts=1,
             )
 
             finished_at = datetime.now()
@@ -486,6 +490,17 @@ class MCPClient:
 
             return tool_result
         except Exception as e:
+            # A timeout is the one failure that leaves the outcome open: the
+            # request is on the wire and unanswered, so report that instead of
+            # claiming the tool failed.
+            timed_out = isinstance(e, asyncio.TimeoutError) or isinstance(
+                e.__cause__, asyncio.TimeoutError
+            )
+            reported = (
+                MCPToolCallOutcomeUnknownError(tool_name, self.execution_timeout)
+                if timed_out
+                else e
+            )
             failed_at = datetime.now()
             crewai_event_bus.emit(
                 self,
@@ -495,12 +510,14 @@ class MCPClient:
                     transport_type=transport_type,
                     tool_name=tool_name,
                     tool_args=cleaned_arguments,
-                    error=str(e),
-                    error_type=tool_execution_error_type(e),
+                    error=str(reported),
+                    error_type=tool_execution_error_type(reported),
                     started_at=started_at,
                     failed_at=failed_at,
                 ),
             )
+            if timed_out:
+                raise reported from e
             raise
 
     def _clean_tool_arguments(self, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -645,20 +662,29 @@ class MCPClient:
         self,
         operation: Callable[[], Coroutine[Any, Any, _T]],
         timeout: int | None = None,
+        attempts: int | None = None,
     ) -> _T:
         """Retry an operation with exponential backoff.
+
+        Retrying is only safe for an operation that can be repeated: a request
+        the server has not acted on yet. A ``tools/call`` that was already sent
+        is passed ``attempts=1``, so a timeout there is reported once instead of
+        being sent again.
 
         Args:
             operation: Async operation to retry.
             timeout: Operation timeout in seconds.
+            attempts: Total attempts, including the first. Defaults to
+                ``max_retries``.
 
         Returns:
             Operation result.
         """
         last_error = None
         timeout = timeout or self.execution_timeout
+        attempts = attempts or self.max_retries
 
-        for attempt in range(self.max_retries):
+        for attempt in range(attempts):
             try:
                 if timeout:
                     return await asyncio.wait_for(operation(), timeout=timeout)
@@ -666,7 +692,7 @@ class MCPClient:
 
             except asyncio.TimeoutError as e:  # noqa: PERF203
                 last_error = f"Operation timed out after {timeout} seconds"
-                if attempt < self.max_retries - 1:
+                if attempt < attempts - 1:
                     wait_time = 2**attempt
                     await asyncio.sleep(wait_time)
                 else:
@@ -692,12 +718,12 @@ class MCPClient:
 
                 # Retryable errors
                 last_error = str(e)
-                if attempt < self.max_retries - 1:
+                if attempt < attempts - 1:
                     wait_time = 2**attempt
                     await asyncio.sleep(wait_time)
                 else:
                     raise ConnectionError(
-                        f"Operation failed after {self.max_retries} attempts: {last_error}"
+                        f"Operation failed after {attempts} attempts: {last_error}"
                     ) from e
 
         raise ConnectionError(f"Operation failed: {last_error}")
