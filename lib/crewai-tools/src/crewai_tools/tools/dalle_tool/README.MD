@@ -27,7 +27,7 @@ If needed you can also tweak the parameters of the DALL-E model by passing them 
 ```python
 from crewai_tools import DallETool
 
-dalle_tool = DallETool(model="gpt-image-1",
+dalle_tool = DallETool(model="gpt-image-2.6-sunburst",
                        size="1024x1024",
                        quality="auto",
                        n=1)

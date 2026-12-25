@@ -16,10 +16,12 @@ class ImagePromptSchema(BaseModel):
 
 class DallETool(BaseTool):
     name: str = "Dall-E Tool"
-    description: str = "Generates images using OpenAI's Dall-E model."
+    description: str = "Generates images using OpenAI's image generation models."
     args_schema: type[BaseModel] = ImagePromptSchema
 
-    model: str = "gpt-image-1"
+    # gpt-image-1 was shut down on 2026-10-23; the recommended replacements are
+    # gpt-image-2.6-sunburst and gpt-image-2.6-flare.
+    model: str = "gpt-image-2.6-sunburst"
     size: (
         Literal[
             "auto",
@@ -33,7 +35,7 @@ class DallETool(BaseTool):
         ]
         | None
     ) = "1024x1024"
-    quality: Literal["standard", "hd", "low", "medium", "high", "auto"] | None = "auto"
+    quality: Literal["standard", "hd", "low", "medium", "high", "auto"] | None = None
     n: int = 1
 
     env_vars: list[EnvVar] = Field(
@@ -53,13 +55,14 @@ class DallETool(BaseTool):
             return "Image description is required."
 
         self._validate_size()
+        quality = self._resolve_quality()
         client = OpenAI()
 
         response = client.images.generate(
             model=self.model,
             prompt=image_description,
             size=self.size,
-            quality=self.quality,
+            quality=quality,
             n=self.n,
         )
 
@@ -104,3 +107,30 @@ class DallETool(BaseTool):
                 f"{self.model} does not support size {self.size!r}; "
                 f"choose one of {sorted(supported)}."
             )
+
+    def _resolve_quality(self) -> str | None:
+        """Return the effective quality, defaulting per model and rejecting
+        quality values the selected model does not accept."""
+        if self.model.startswith("gpt-image"):
+            supported = {"low", "medium", "high", "auto"}
+            default = "auto"
+        elif self.model == "dall-e-3":
+            supported = {"standard", "hd"}
+            default = "standard"
+        elif self.model == "dall-e-2":
+            supported = {"standard"}
+            default = "standard"
+        else:
+            # Unknown model: pass the caller's value through untouched.
+            return self.quality
+
+        if self.quality is None:
+            return default
+
+        if self.quality not in supported:
+            raise ValueError(
+                f"{self.model} does not support quality {self.quality!r}; "
+                f"choose one of {sorted(supported)}."
+            )
+
+        return self.quality
