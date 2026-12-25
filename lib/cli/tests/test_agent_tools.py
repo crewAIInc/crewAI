@@ -281,3 +281,16 @@ def test_create_python_agent_skips_the_tool_picker(
     )
 
     assert result.exit_code == 0, result.output
+
+
+def test_tools_extra_is_added_to_a_requirement_with_a_different_name_case(
+    tmp_path: Path,
+) -> None:
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text(
+        '[project]\nname = "helper"\ndependencies = ["CrewAI>=1.0.0"]\n'
+    )
+
+    agent_tools._require_tools_extra(pyproject)
+
+    assert 'dependencies = ["CrewAI[tools]>=1.0.0"]' in pyproject.read_text()
