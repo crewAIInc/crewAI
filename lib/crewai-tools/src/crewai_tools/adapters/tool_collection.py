@@ -51,13 +51,11 @@ class ToolCollection(list[T], Generic[T]):
 
     def remove(self, tool: T) -> None:
         super().remove(tool)
-        if tool.name.lower() in self._name_cache:
-            del self._name_cache[tool.name.lower()]
+        self._build_name_cache()
 
     def pop(self, index: int = -1) -> T:  # type: ignore[override]
         tool: T = super().pop(index)
-        if tool.name.lower() in self._name_cache:
-            del self._name_cache[tool.name.lower()]
+        self._build_name_cache()
         return tool
 
     def filter_by_names(self, names: list[str] | None = None) -> ToolCollection[T]:
