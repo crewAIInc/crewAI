@@ -85,6 +85,13 @@ class HumanFeedbackCollapseError(ValueError):
     """Raised when human feedback cannot be mapped to an emit outcome."""
 
 
+def _empty_answer_hint(emit: Sequence[str] | None, default_outcome: str | None) -> str:
+    """Tell the reviewer what pressing Enter does: it picks an outcome with ``emit``."""
+    if not emit:
+        return "(Press Enter to skip, or type your feedback)"
+    return f"(Press Enter for {default_outcome or emit[0]!r}, or type your feedback)"
+
+
 def _match_collapse_outcome(response_text: str, outcomes: Sequence[str]) -> str | None:
     """Return the emit label that best matches ``response_text``, or None."""
     response_clean = response_text.strip()

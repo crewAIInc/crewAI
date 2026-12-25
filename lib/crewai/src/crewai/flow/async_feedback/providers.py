@@ -88,6 +88,7 @@ class ConsoleProvider:
             HumanFeedbackReceivedEvent,
             HumanFeedbackRequestedEvent,
         )
+        from crewai.flow.human_feedback import _empty_answer_hint
 
         crewai_event_bus.emit(
             flow,
@@ -115,9 +116,8 @@ class ConsoleProvider:
                 console.print("\n" + "═" * 50 + "\n", style="bold cyan")
 
             console.print(context.message, style="yellow")
-            console.print(
-                "(Press Enter to skip, or type your feedback)\n", style="cyan"
-            )
+            hint = _empty_answer_hint(context.emit, context.default_outcome)
+            console.print(f"{hint}\n", style="cyan", markup=False)
 
             feedback = input("Your feedback: ").strip()
 

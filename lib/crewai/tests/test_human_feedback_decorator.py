@@ -22,7 +22,9 @@ from pydantic import (
 )
 
 from crewai.constants import DEFAULT_LLM_MODEL
+from crewai.events.event_listener import event_listener
 from crewai.flow import Flow, human_feedback, listen, persist, start
+from crewai.flow.async_feedback.providers import ConsoleProvider
 from crewai.flow.human_feedback import human_feedback as compat_human_feedback
 from crewai.flow.human_feedback import (
     HumanFeedbackCollapseError,
@@ -1443,3 +1445,43 @@ class TestExactOptionInline:
             flow.kickoff()
 
         assert routed == ["approved"]
+
+
+@pytest.mark.parametrize("use_console_provider", [False, True])
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        ({}, "Press Enter to skip"),
+        ({"emit": ["approved", "rejected"]}, "Press Enter for 'approved'"),
+        (
+            {"emit": ["approved", "rejected"], "default_outcome": "rejected"},
+            "Press Enter for 'rejected'",
+        ),
+    ],
+)
+def test_prompt_says_what_an_empty_answer_does(
+    options: dict[str, Any], expected: str, use_console_provider: bool
+) -> None:
+    provider = ConsoleProvider() if use_console_provider else None
+    if "emit" in options:
+        options = {**options, "llm": "gpt-4o-mini"}
+
+    class ReviewFlow(Flow):
+        @start()
+        @human_feedback(message="Review:", provider=provider, **options)
+        def draft(self):
+            return "content"
+
+    formatter = event_listener.formatter
+    with (
+        patch("builtins.input", return_value=""),
+        patch.object(formatter.console, "print") as mock_print,
+    ):
+        flow = ReviewFlow()
+        flow.kickoff()
+
+    printed = [str(call.args[0]) for call in mock_print.call_args_list if call.args]
+    assert any(expected in line for line in printed)
+    assert flow.last_human_feedback.outcome in (None, "approved", "rejected")
+    if flow.last_human_feedback.outcome:
+        assert f"'{flow.last_human_feedback.outcome}'" in expected

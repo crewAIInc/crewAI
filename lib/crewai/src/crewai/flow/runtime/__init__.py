@@ -114,6 +114,7 @@ from crewai.flow.human_feedback import (
     HumanFeedbackCollapseError,
     HumanFeedbackResult,
     _distill_and_store_lessons,
+    _empty_answer_hint,
     _pre_review_with_lessons,
     _require_collapse_outcome,
     _resolve_llm_instance,
@@ -3912,9 +3913,10 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             formatter.console.print("\n" + "═" * 50 + "\n", style="bold cyan")
 
             formatter.console.print(message, style="yellow")
-            formatter.console.print(
-                "(Press Enter to skip, or type your feedback)\n", style="cyan"
-            )
+            method = self._definition.methods.get(method_name)
+            config = method.human_feedback if method else None
+            hint = _empty_answer_hint(emit, config.default_outcome if config else None)
+            formatter.console.print(f"{hint}\n", style="cyan", markup=False)
 
             feedback = input("Your feedback: ").strip()
 
