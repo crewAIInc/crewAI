@@ -838,3 +838,56 @@ class TestLegacyBraveSearchToolApiKey:
             tool._run(q="test")
 
         assert captured["X-Subscription-Token"] == "explicit-key"
+
+
+def test_local_pois_keeps_null_entry_for_expired_id():
+    """An expired POI id yields a positional null entry, not a crash.
+
+    The placeholder keeps refined entries lined up with the requested ids
+    and the valid POIs around it are still returned.
+    """
+    tool = BraveLocalPOIsTool()
+    refined = tool._refine_response(
+        {
+            "results": [
+                {
+                    "title": "Cafe",
+                    "url": "https://example.com/cafe",
+                    "postal_address": {"displayAddress": "1 Main St"},
+                    "contact": {"telephone": "+1-555-0100"},
+                },
+                None,
+                {
+                    "title": "Bakery",
+                    "url": "https://example.com/bakery",
+                    "postal_address": {"displayAddress": "2 Main St"},
+                    "contact": {"email": "hi@example.com"},
+                },
+            ]
+        }
+    )
+
+    assert refined[0]["title"] == "Cafe"
+    assert refined[0]["address"] == "1 Main St"
+    assert refined[1] is None
+    assert refined[2]["title"] == "Bakery"
+    assert refined[2]["contact"] == "hi@example.com"
+
+
+def test_local_poi_descriptions_keeps_null_entry_for_expired_id():
+    tool = BraveLocalPOIsDescriptionTool()
+    refined = tool._refine_response(
+        {
+            "results": [
+                {"id": "poi-a", "description": "A cafe."},
+                None,
+                {"id": "poi-c", "description": "A bakery."},
+            ]
+        }
+    )
+
+    assert refined == [
+        {"id": "poi-a", "description": "A cafe."},
+        None,
+        {"id": "poi-c", "description": "A bakery."},
+    ]

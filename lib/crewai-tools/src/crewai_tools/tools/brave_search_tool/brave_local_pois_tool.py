@@ -70,8 +70,12 @@ class BraveLocalPOIsTool(BraveSearchToolBase):
     def _refine_request_payload(self, params: dict[str, Any]) -> dict[str, Any]:
         return params
 
-    def _refine_response(self, response: dict[str, Any]) -> list[dict[str, Any]]:
-        results: list[dict[str, Any]] = response.get("results", [])
+    def _refine_response(self, response: dict[str, Any]) -> list[dict[str, Any] | None]:
+        # Results are positional for the requested ids; an unknown or
+        # expired id (ids are valid for 8 hours) yields a null entry.
+        # Keep it as a None placeholder so entries stay lined up with
+        # the requested ids instead of failing the whole call.
+        results: list[dict[str, Any] | None] = response.get("results", [])
         return [
             {
                 "title": result.get("title"),
@@ -83,6 +87,8 @@ class BraveLocalPOIsTool(BraveSearchToolBase):
                 or None,
                 "opening_hours": _simplify_opening_hours(cast(LocationResult, result)),
             }
+            if result is not None
+            else None
             for result in results
         ]
 
@@ -108,12 +114,16 @@ class BraveLocalPOIsDescriptionTool(BraveSearchToolBase):
     def _refine_request_payload(self, params: dict[str, Any]) -> dict[str, Any]:
         return params
 
-    def _refine_response(self, response: dict[str, Any]) -> list[dict[str, Any]]:
-        results: list[dict[str, Any]] = response.get("results", [])
+    def _refine_response(self, response: dict[str, Any]) -> list[dict[str, Any] | None]:
+        # See BraveLocalPOIsTool._refine_response: expired ids yield
+        # positional null entries, kept here as None placeholders.
+        results: list[dict[str, Any] | None] = response.get("results", [])
         return [
             {
                 "id": result.get("id"),
                 "description": result.get("description"),
             }
+            if result is not None
+            else None
             for result in results
         ]
