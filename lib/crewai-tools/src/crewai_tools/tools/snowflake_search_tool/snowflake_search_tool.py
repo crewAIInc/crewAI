@@ -189,16 +189,37 @@ class SnowflakeSearchTool(BaseTool):
 
         return snowflake.connector.connect(**conn_params)
 
-    def _get_cache_key(self, query: str, timeout: int) -> str:
-        """Generate a cache key for the query."""
-        return f"{self.config.account}:{self.config.database}:{self.config.snowflake_schema}:{query}:{timeout}"
+    def _get_cache_key(
+        self,
+        query: str,
+        timeout: int,
+        database: str | None = None,
+        snowflake_schema: str | None = None,
+    ) -> str:
+        """Generate a cache key for the query.
+
+        The effective database/schema are part of the key: the same SQL text
+        against a different database (or as a different user/role, which can
+        see different rows) must not be served another call's cached rows.
+        """
+        effective_database = database or self.config.database
+        effective_schema = snowflake_schema or self.config.snowflake_schema
+        return (
+            f"{self.config.account}:{self.config.user}:{self.config.role}:"
+            f"{effective_database}:{effective_schema}:{query}:{timeout}"
+        )
 
     async def _execute_query(
-        self, query: str, timeout: int = 300
+        self,
+        query: str,
+        timeout: int = 300,
+        database: str | None = None,
+        snowflake_schema: str | None = None,
+        use_cache: bool = True,
     ) -> list[dict[str, Any]]:
         """Execute a query with retries and return results."""
-        if self.enable_caching:
-            cache_key = self._get_cache_key(query, timeout)
+        cache_key = self._get_cache_key(query, timeout, database, snowflake_schema)
+        if self.enable_caching and use_cache:
             with _cache_lock:
                 if cache_key in _query_cache:
                     logger.info("Returning cached result")
@@ -220,9 +241,9 @@ class SnowflakeSearchTool(BaseTool):
                         for row in cursor.fetchall()
                     ]
 
-                    if self.enable_caching:
+                    if self.enable_caching and use_cache:
                         with _cache_lock:
-                            _query_cache[self._get_cache_key(query, timeout)] = results
+                            _query_cache[cache_key] = results
 
                     return results
                 finally:
@@ -250,16 +271,51 @@ class SnowflakeSearchTool(BaseTool):
         **kwargs: Any,
     ) -> Any:
         """Execute the search query."""
+        effective_database = database or self.config.database
+        effective_schema = snowflake_schema or self.config.snowflake_schema
         try:
-            if database:
-                await self._execute_query(f"USE DATABASE {database}")
-            if snowflake_schema:
-                await self._execute_query(f"USE SCHEMA {snowflake_schema}")
+            # USE mutates pooled-connection session state, so it must run on
+            # every call (never from the result cache) and must select the
+            # configured default when the call has no override, instead of
+            # inheriting whatever a previous override left selected.
+            if effective_database:
+                await self._execute_query(
+                    f"USE DATABASE {effective_database}", use_cache=False
+                )
+            if effective_schema:
+                await self._execute_query(
+                    f"USE SCHEMA {effective_schema}", use_cache=False
+                )
 
-            return await self._execute_query(query, timeout)
+            return await self._execute_query(
+                query,
+                timeout,
+                database=effective_database,
+                snowflake_schema=effective_schema,
+            )
         except Exception as e:
             logger.error(f"Error executing query: {e!s}")
             raise
+        finally:
+            if (database and not self.config.database) or (
+                snowflake_schema and not self.config.snowflake_schema
+            ):
+                # No configured default means no USE statement can reset the
+                # session an override changed, so pooled connections must not
+                # be reused for a later call that asked for no override.
+                self._discard_pooled_connections()
+
+    def _discard_pooled_connections(self) -> None:
+        """Close and drop every pooled connection."""
+        if self._pool_lock is None or self._connection_pool is None:
+            return
+        with self._pool_lock:
+            pooled, self._connection_pool = self._connection_pool, []
+        for conn in pooled:
+            try:
+                conn.close()
+            except Exception:  # noqa: PERF203, S110
+                pass
 
     def __del__(self) -> None:
         """Cleanup connections on deletion."""
