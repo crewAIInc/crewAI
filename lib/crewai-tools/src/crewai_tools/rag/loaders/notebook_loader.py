@@ -2,11 +2,12 @@ import json
 from typing import Any
 
 from crewai_tools.rag.base_loader import BaseLoader, LoaderResult
+from crewai_tools.rag.loaders.utils import load_from_url
 from crewai_tools.rag.source_content import SourceContent
 
 
 class NotebookLoader(BaseLoader):
-    """Extract nbformat 4 cell sources from a UTF-8 file or inline JSON.
+    """Extract nbformat 4 cell sources from a UTF-8 file, URL or inline JSON.
 
     Code is never executed. Outputs and attachments are omitted.
     Invalid cells raise ValueError with their 1-based cell number.
@@ -16,7 +17,14 @@ class NotebookLoader(BaseLoader):
         """Return ordered cell source text, scalar metadata, and source identity."""
         source_ref = content.source_ref
         text = content.source
-        if content.path_exists():
+        if content.is_url():
+            text = load_from_url(
+                source_ref,
+                kwargs,
+                accept_header="application/x-ipynb+json, application/json, text/plain",
+                loader_name="NotebookLoader",
+            ).removeprefix("\ufeff")
+        elif content.path_exists():
             with open(source_ref, encoding="utf-8-sig") as file:
                 text = file.read()
 
