@@ -94,6 +94,38 @@ def test_create_project_zip_without_repository_uses_git_ignore_rules(
     }
 
 
+def test_create_project_zip_keeps_files_git_would_quote(
+    tmp_path: Path,
+):
+    (tmp_path / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    (tmp_path / "café_menu.py").write_text("x = 1\n")
+    (tmp_path / 'with"quote.py').write_text("y = 2\n")
+
+    try:
+        subprocess.run(
+            ["git", "init"],
+            cwd=tmp_path,
+            capture_output=True,
+            check=True,
+            text=True,
+        )
+    except (FileNotFoundError, subprocess.CalledProcessError) as exc:
+        pytest.skip(f"git is not available in this environment: {exc}")
+
+    archive_path = create_project_zip("demo", project_dir=tmp_path)
+    try:
+        with zipfile.ZipFile(archive_path) as archive:
+            names = set(archive.namelist())
+    finally:
+        archive_path.unlink(missing_ok=True)
+
+    assert names == {
+        "pyproject.toml",
+        "café_menu.py",
+        'with"quote.py',
+    }
+
+
 def test_create_project_zip_does_not_fallback_when_repository_listing_fails(
     tmp_path: Path,
 ):
