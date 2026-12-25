@@ -355,7 +355,9 @@ class DatabricksQueryTool(BaseTool):
                             f"Error fetching result chunk {next_chunk_index}: "
                             f"{chunk_error!s}"
                         )
-                    combined_rows.extend(getattr(fetched_chunk, "data_array", None) or [])
+                    combined_rows.extend(
+                        getattr(fetched_chunk, "data_array", None) or []
+                    )
                     next_chunk_index = getattr(fetched_chunk, "next_chunk_index", None)
                 result_data.data_array = combined_rows
 
