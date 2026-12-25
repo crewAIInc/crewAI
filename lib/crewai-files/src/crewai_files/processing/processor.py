@@ -39,6 +39,23 @@ from crewai_files.processing.validators import validate_file
 logger = logging.getLogger(__name__)
 
 
+def _add_chunks(
+    output: dict[str, FileInput],
+    inputs: dict[str, FileInput],
+    name: str,
+    chunks: Sequence[FileInput],
+) -> None:
+    """Reserve caller-provided keys even when those inputs come later."""
+    for index, chunk in enumerate(chunks):
+        base = f"{name}_chunk_{index}"
+        key = base
+        suffix = 1
+        while key in inputs or key in output:
+            key = f"{base}_{suffix}"
+            suffix += 1
+        output[key] = chunk
+
+
 class FileProcessor:
     """Processes files according to provider constraints and per-file mode mode.
 
@@ -183,9 +200,7 @@ class FileProcessor:
             if isinstance(processed, Sequence) and not isinstance(
                 processed, (str, bytes)
             ):
-                for i, chunk in enumerate(processed):
-                    chunk_name = f"{name}_chunk_{i}"
-                    result[chunk_name] = chunk
+                _add_chunks(result, files, name, processed)
             else:
                 result[name] = processed
 
@@ -229,8 +244,7 @@ class FileProcessor:
             if isinstance(processed, Sequence) and not isinstance(
                 processed, (str, bytes)
             ):
-                for i, chunk in enumerate(processed):
-                    output[f"{entry_name}_chunk_{i}"] = chunk
+                _add_chunks(output, files, entry_name, processed)
             elif isinstance(
                 processed, (AudioFile, File, ImageFile, PDFFile, TextFile, VideoFile)
             ):
