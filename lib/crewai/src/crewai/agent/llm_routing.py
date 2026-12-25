@@ -317,10 +317,15 @@ def _view(agent: Agent, request: str | Sequence[LLMMessage]) -> str:
         lines = [f"user: {_shorten(request)}"]
     else:
         spoken = [m for m in request if m.get("role") in ("user", "assistant")]
-        lines = [
-            f"{m['role']}: {_shorten(message_content_text(m))}"
-            for m in spoken[-_MAX_MESSAGES:]
-        ]
+        recent = spoken[-_MAX_MESSAGES:]
+        # A private thread can follow the request. Keep the last user turn
+        # in the router's window even when assistant messages fill it.
+        if len(spoken) > _MAX_MESSAGES and not any(m["role"] == "user" for m in recent):
+            for message in reversed(spoken):
+                if message["role"] == "user":
+                    recent[0] = message
+                    break
+        lines = [f"{m['role']}: {_shorten(message_content_text(m))}" for m in recent]
     return "\n\n".join([f"Agent: {agent.role}. Goal: {_shorten(agent.goal)}", *lines])
 
 

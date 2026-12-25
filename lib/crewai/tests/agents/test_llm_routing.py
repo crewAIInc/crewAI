@@ -155,6 +155,49 @@ def test_a_json_agent_definition_takes_a_choice_of_models():
 # Which model runs
 
 
+@pytest.mark.parametrize("extra_notes", [0, 2])
+def test_routing_keeps_the_request_before_a_long_assistant_thread(
+    light: StubLLM, heavy: StubLLM, extra_notes: int
+) -> None:
+    def choose(messages: list[dict[str, Any]]) -> str:
+        return "heavy" if "contract" in messages[-1]["content"] else "light"
+
+    light.pick = choose
+    notes = [
+        {"role": "assistant", "content": f"note {i}"}
+        for i in range(llm_routing._MAX_MESSAGES + extra_notes)
+    ]
+    history = [
+        {"role": "user", "content": "Previous question"},
+        {"role": "user", "content": "Review the contract"},
+        *notes,
+    ]
+
+    result = make_agent([light, heavy]).kickoff(history)
+
+    assert result.raw == "from heavy"
+    view = light.asked[0][-1]["content"]
+    assert view.split("\n\n")[1:] == [
+        "user: Review the contract",
+        *(f"assistant: {m['content']}" for m in notes[1 + extra_notes :]),
+    ]
+
+
+def test_routing_keeps_the_tail_without_a_user_message(
+    light: StubLLM, heavy: StubLLM
+) -> None:
+    notes = [
+        {"role": "assistant", "content": f"note {i}"}
+        for i in range(llm_routing._MAX_MESSAGES + 1)
+    ]
+
+    routed(make_agent([light, heavy]), notes)
+
+    assert light.asked[0][-1]["content"].split("\n\n")[1:] == [
+        f"assistant: {m['content']}" for m in notes[1:]
+    ]
+
+
 def test_a_kickoff_runs_on_the_picked_model_and_leaves_the_agent_alone(light, heavy):
     agent = make_agent([light, heavy])
 
