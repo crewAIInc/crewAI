@@ -2808,6 +2808,10 @@ class Agent(BaseAgent):
                     executor.invoke_async(inputs), timeout=executor.time_left()
                 )
             except (asyncio.TimeoutError, TimeoutError) as e:
+                # wait_for also propagates timeouts raised by the model or a tool.
+                remaining = executor.time_left()
+                if remaining is None or remaining > 0:
+                    raise
                 raise self._kickoff_timeout_error() from e
         return self._build_output_from_result(
             result, executor, response_format, usage_baseline, kickoff_failures
@@ -2833,6 +2837,10 @@ class Agent(BaseAgent):
             try:
                 return cast(dict[str, Any], future.result(timeout=time_left))
             except (concurrent.futures.TimeoutError, TimeoutError) as e:
+                # A worker can raise its own TimeoutError before the deadline.
+                remaining = executor.time_left()
+                if remaining is None or remaining > 0:
+                    raise
                 # The worker cannot be stopped from here: the executor ends the
                 # run itself before its next step.
                 future.cancel()

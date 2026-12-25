@@ -138,6 +138,31 @@ class TestGuardrailRetry:
 
 
 class TestKickoffTimeout:
+    @pytest.mark.parametrize(
+        ("use_async", "limit"), [(True, None), (True, 60), (False, 60)]
+    )
+    def test_provider_timeout_is_preserved_before_the_kickoff_deadline(
+        self, use_async: bool, limit: int | None
+    ) -> None:
+        class TimingOutLLM(ScriptedLLM):
+            def call(self, messages: Any, **kwargs: Any) -> str:
+                raise TimeoutError("provider read timed out")
+
+        agent = Agent(
+            role="r",
+            goal="g",
+            backstory="b",
+            llm=TimingOutLLM(),
+            max_execution_time=limit,
+            max_retry_limit=0,
+        )
+
+        with pytest.raises(TimeoutError, match=r"^provider read timed out$"):
+            if use_async:
+                asyncio.run(agent.kickoff_async("hi"))
+            else:
+                agent.kickoff("hi")
+
     def test_kickoff_stops_at_max_execution_time(self):
         agent = Agent(
             role="r",
