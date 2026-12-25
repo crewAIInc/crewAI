@@ -171,3 +171,29 @@ def escape_control_chars(value: Any) -> Any:
         char if char.isprintable() or char in "\n\t" else ascii(char)[1:-1]
         for char in value
     )
+
+
+def format_output_for_human_review(value: Any) -> Any:
+    """Format an output value for safe terminal display during human review.
+
+    Strings and CrewAI result objects (``CrewOutput``, ``TaskOutput``,
+    ``LiteAgentOutput``) have control characters escaped and are wrapped in
+    ``rich.text.Text`` so Rich renders bracketed sequences literally without
+    interpreting them as markup. Other values (such as dicts and lists) are
+    returned unchanged for Rich's structured renderer.
+    """
+    if isinstance(value, str):
+        from rich.text import Text
+
+        return Text(escape_control_chars(value))
+
+    from crewai.crews.crew_output import CrewOutput
+    from crewai.lite_agent_output import LiteAgentOutput
+    from crewai.tasks.task_output import TaskOutput
+
+    if isinstance(value, (CrewOutput, TaskOutput, LiteAgentOutput)):
+        from rich.text import Text
+
+        return Text(escape_control_chars(str(value)))
+
+    return value

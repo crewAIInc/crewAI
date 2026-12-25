@@ -150,7 +150,10 @@ class LLMCallHookContext:
                 content=f"\n{escape_control_chars(prompt)}",
                 color="bold_yellow",
             )
-            PRINTER.print(content=default_message, color="cyan")
+            PRINTER.print(
+                content=escape_control_chars(default_message),
+                color="cyan",
+            )
             response = input().strip()
 
             if response:

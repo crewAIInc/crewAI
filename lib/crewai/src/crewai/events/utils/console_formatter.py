@@ -601,7 +601,7 @@ To enable tracing, do any one of these:
         self._is_streaming = True
         self._last_stream_call_type = call_type
 
-        display_text = accumulated_text
+        display_text = escape_control_chars(accumulated_text)
         max_lines = 20
         lines = display_text.split("\n")
         if len(lines) > max_lines:

@@ -10,7 +10,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from crewai.flow.async_feedback.types import PendingFeedbackContext
-from crewai.utilities.string_utils import escape_control_chars
+from crewai.utilities.string_utils import (
+    escape_control_chars,
+    format_output_for_human_review,
+)
 
 
 if TYPE_CHECKING:
@@ -112,7 +115,7 @@ class ConsoleProvider:
                 console.print("\n" + "═" * 50, style="bold cyan")
                 console.print("  OUTPUT FOR REVIEW", style="bold cyan")
                 console.print("═" * 50 + "\n", style="bold cyan")
-                console.print(escape_control_chars(context.method_output))
+                console.print(format_output_for_human_review(context.method_output))
                 console.print("\n" + "═" * 50 + "\n", style="bold cyan")
 
             console.print(escape_control_chars(context.message), style="yellow")

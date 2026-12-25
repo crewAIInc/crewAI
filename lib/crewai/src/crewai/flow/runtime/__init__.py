@@ -159,7 +159,10 @@ from crewai.utilities.streaming import (
     create_frame_generator,
     create_frame_streaming_state,
 )
-from crewai.utilities.string_utils import escape_control_chars
+from crewai.utilities.string_utils import (
+    escape_control_chars,
+    format_output_for_human_review,
+)
 
 
 # Runtime alias so Pydantic can resolve the ``execution_context`` field's
@@ -3909,7 +3912,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             formatter.console.print("\n" + "═" * 50, style="bold cyan")
             formatter.console.print("  OUTPUT FOR REVIEW", style="bold cyan")
             formatter.console.print("═" * 50 + "\n", style="bold cyan")
-            formatter.console.print(escape_control_chars(output))
+            formatter.console.print(format_output_for_human_review(output))
             formatter.console.print("\n" + "═" * 50 + "\n", style="bold cyan")
 
             formatter.console.print(escape_control_chars(message), style="yellow")
