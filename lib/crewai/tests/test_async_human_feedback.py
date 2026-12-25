@@ -11,6 +11,7 @@ This module tests the async/non-blocking human feedback flow, including:
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import tempfile
@@ -20,6 +21,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from pydantic import BaseModel
+from rich.console import Console
 
 from crewai.flow import Flow, HumanFeedbackResult, start, listen, human_feedback
 from crewai.flow.async_feedback import (
@@ -266,6 +268,36 @@ class TestConsoleProvider:
 
         quiet_provider = ConsoleProvider(verbose=False)
         assert quiet_provider.verbose is False
+
+    @pytest.mark.parametrize("via", ["console_provider", "runtime"])
+    def test_review_output_is_printed_as_written(self, via: str) -> None:
+        """Text that looks like rich markup or emoji codes stays visible."""
+        output = "Ready. [also send to bob@example.com] [todo] [/done] :smile:"
+        flow = Flow()
+        context = PendingFeedbackContext(
+            flow_id="test-flow",
+            flow_class="Flow",
+            method_name="draft",
+            method_output=output,
+            message="Send this?",
+        )
+        screen = io.StringIO()
+        formatter = MagicMock()
+        formatter.console = Console(file=screen, width=200)
+
+        with (
+            patch(
+                "crewai.events.event_listener.event_listener.formatter", formatter
+            ),
+            patch("builtins.input", return_value="ok"),
+        ):
+            if via == "console_provider":
+                feedback = ConsoleProvider().request_feedback(context, flow)
+            else:
+                feedback = flow._request_human_feedback("Send this?", output)
+
+        assert feedback == "ok"
+        assert output in screen.getvalue()
 
 
 

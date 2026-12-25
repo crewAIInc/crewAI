@@ -3908,7 +3908,9 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             formatter.console.print("\n" + "═" * 50, style="bold cyan")
             formatter.console.print("  OUTPUT FOR REVIEW", style="bold cyan")
             formatter.console.print("═" * 50 + "\n", style="bold cyan")
-            formatter.console.print(output)
+            # The output is data to be reviewed, not rich markup: printing it
+            # as markup hides bracketed text from the reviewer.
+            formatter.console.print(output, markup=False, emoji=False)
             formatter.console.print("\n" + "═" * 50 + "\n", style="bold cyan")
 
             formatter.console.print(message, style="yellow")
