@@ -184,15 +184,16 @@ def escape_control_chars(value: Any) -> Any:
 def format_output_for_human_review(value: Any) -> Any:
     """Format an output value for safe terminal display during human review.
 
-    Strings and CrewAI result objects (``CrewOutput``, ``TaskOutput``,
-    ``LiteAgentOutput``) have control characters escaped and are wrapped in
+    Fails closed by converting every value into a plain display string,
+    escaping terminal control characters, and wrapping the result in
     ``rich.text.Text`` so Rich renders bracketed sequences literally without
-    interpreting them as markup. Other values (such as dicts and lists) are
-    returned unchanged for Rich's structured renderer.
+    interpreting them as markup. Never mutates the original value.
     """
-    if isinstance(value, str):
-        from rich.text import Text
+    from rich.console import Console, ConsoleRenderable
+    from rich.pretty import pretty_repr
+    from rich.text import Text
 
+    if isinstance(value, str):
         return Text(escape_control_chars(value))
 
     from crewai.crews.crew_output import CrewOutput
@@ -200,8 +201,14 @@ def format_output_for_human_review(value: Any) -> Any:
     from crewai.tasks.task_output import TaskOutput
 
     if isinstance(value, (CrewOutput, TaskOutput, LiteAgentOutput)):
-        from rich.text import Text
-
         return Text(escape_control_chars(str(value)))
 
-    return value
+    if isinstance(value, ConsoleRenderable):
+        import io
+
+        buf = io.StringIO()
+        isolated_console = Console(file=buf, force_terminal=False, no_color=True)
+        isolated_console.print(value, end="")
+        return Text(escape_control_chars(buf.getvalue()))
+
+    return Text(escape_control_chars(pretty_repr(value)))

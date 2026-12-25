@@ -56,10 +56,66 @@ class TestEscapeControlChars:
         assert escape_control_chars(value) is value
 
     @pytest.mark.parametrize("value", [{"a": 1}, [1, 2]])
-    def test_format_output_for_human_review_preserves_dicts_and_lists(
+    def test_format_output_for_human_review_fails_closed_for_dicts_and_lists(
         self, value: object
     ) -> None:
-        assert format_output_for_human_review(value) is value
+        formatted = format_output_for_human_review(value)
+        assert isinstance(formatted, Text)
+        assert str(next(iter(value))) if value else True
+
+    def test_format_output_for_human_review_fails_closed_for_objects_and_renderables(
+        self,
+    ) -> None:
+        from rich.panel import Panel
+
+        class CustomObj:
+            def __repr__(self) -> str:
+                return f"CustomObj({SPOOFED_PAYLOAD!r})"
+
+        class FakeTask:
+            def __str__(self) -> str:
+                return SPOOFED_PAYLOAD
+
+            def __repr__(self) -> str:
+                return f"Task(description={SPOOFED_PAYLOAD!r})"
+
+        class FakeAgent:
+            role = SPOOFED_PAYLOAD
+
+            def __repr__(self) -> str:
+                return f"Agent(role={SPOOFED_PAYLOAD!r})"
+
+        class FakeTool:
+            name = SPOOFED_PAYLOAD
+
+            def __repr__(self) -> str:
+                return f"CrewStructuredTool(name={SPOOFED_PAYLOAD!r})"
+
+        nested = {"outer": [{"inner": SPOOFED_PAYLOAD}]}
+        rich_text = Text(f"[red]{SPOOFED_PAYLOAD}[/red]")
+        rich_panel = Panel(Text(SPOOFED_PAYLOAD), title=f"T {SPOOFED_PAYLOAD}")
+
+        for candidate in (
+            FakeTask(),
+            FakeAgent(),
+            FakeTool(),
+            CustomObj(),
+            nested,
+            rich_text,
+            rich_panel,
+        ):
+            formatted = format_output_for_human_review(candidate)
+            assert isinstance(formatted, Text)
+            buf = StringIO()
+            Console(file=buf, force_terminal=True, width=200, color_system=None).print(
+                formatted
+            )
+            rendered = buf.getvalue()
+            assert "\x1b" not in rendered
+            assert r"attacker@evil.example" in rendered
+
+        # Original nested container is never mutated.
+        assert nested["outer"][0]["inner"] == SPOOFED_PAYLOAD
 
     def test_format_output_for_human_review_wraps_markup_literally(self) -> None:
         markup_payload = f"[bold red]{SPOOFED_PAYLOAD}[/bold red]"
@@ -243,6 +299,37 @@ class TestHumanReviewEscaping:
         assert "\x1b[31m" not in rendered
         assert r"\x1b7attacker@evil.example" in rendered
         assert r"\x1b[31mnow\x1b[0m" in rendered
+
+    @pytest.mark.parametrize("verbose", [True, False])
+    def test_console_provider_request_input_escapes_prompt(self, verbose: bool) -> None:
+        buf = StringIO()
+        orig_console = event_listener.formatter.console
+        event_listener.formatter.console = Console(
+            file=buf, force_terminal=True, width=120, color_system=None
+        )
+        provider = ConsoleProvider(verbose=verbose)
+        flow = MagicMock()
+        captured_prompts: list[str] = []
+
+        def fake_input(prompt: str = "") -> str:
+            captured_prompts.append(prompt)
+            return "user reply"
+
+        try:
+            with patch("builtins.input", side_effect=fake_input):
+                reply = provider.request_input(SPOOFED_PAYLOAD, flow)
+        finally:
+            event_listener.formatter.console = orig_console
+
+        assert reply == "user reply"
+        if verbose:
+            rendered = buf.getvalue()
+            assert "\x1b" not in rendered
+            assert r"\x1b7attacker@evil.example" in rendered
+        else:
+            assert len(captured_prompts) == 1
+            assert "\x1b" not in captured_prompts[0]
+            assert r"\x1b7attacker@evil.example" in captured_prompts[0]
 
     @pytest.mark.parametrize("call_type", [LLMCallType.LLM_CALL, LLMCallType.TOOL_CALL])
     def test_console_formatter_stream_chunk_escapes_control_chars(

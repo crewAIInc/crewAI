@@ -176,12 +176,12 @@ class ConsoleProvider:
 
             if self.verbose:
                 console.print()
-                console.print(message, style="yellow")
+                console.print(escape_control_chars(message), style="yellow")
                 console.print()
 
                 response = input(">>> ").strip()
             else:
-                response = input(f"{message} ").strip()
+                response = input(f"{escape_control_chars(message)} ").strip()
 
             # Add line break after input so formatter output starts clean
             console.print()

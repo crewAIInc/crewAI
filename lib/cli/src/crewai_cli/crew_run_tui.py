@@ -66,6 +66,14 @@ def _is_save_to_memory_tool(tool_name: str | None) -> bool:
     return (tool_name or "").replace(" ", "_").lower() == "save_to_memory"
 
 
+def _escape_control_chars(text: str) -> str:
+    """Escape terminal control characters while preserving printable text, \\n, and \\t."""
+    return "".join(
+        char if char.isprintable() or char in "\n\t" else ascii(char)[1:-1]
+        for char in text
+    )
+
+
 def _truncate_log_text(value: Any, limit: int) -> str | None:
     if value is None:
         return None
@@ -2314,8 +2322,9 @@ FooterKey .footer-key--key {
 
         # Streaming output
         if self._is_streaming and self._streaming_text:
-            text = self._filtered_streaming_text()
-            text = _unescape_text(text)
+            text = _escape_control_chars(
+                _unescape_text(self._filtered_streaming_text())
+            )
             if text.strip():
                 lines = text.rstrip().split("\n")
                 for line in lines[-40:]:
@@ -2327,7 +2336,7 @@ FooterKey .footer-key--key {
             t.append("\n")
             t.append("  ━━━ Result ━━━\n\n", style=f"bold {_C_TEAL}")
             output = _unescape_text(self._final_output)
-            output = _format_json_in_text(output)
+            output = _escape_control_chars(_format_json_in_text(output))
             is_json = output.lstrip()[:1] in ("{", "[", '"')
             for line in output.split("\n"):
                 t.append("  ")
@@ -2368,7 +2377,9 @@ FooterKey .footer-key--key {
                 else:
                     t.append("\n  Assistant\n", style=f"bold {_C_PRIMARY}")
                 style = _C_TEXT if role == "assistant" else _C_DIM
-                lines = _format_json_in_text(_unescape_text(content)).split("\n")
+                lines = _escape_control_chars(
+                    _format_json_in_text(_unescape_text(content))
+                ).split("\n")
                 # No newline at the end: it would add a blank line to the widget.
                 t.append("\n".join(f"  {line}" for line in lines), style=style)
                 scroll.mount(
@@ -2396,7 +2407,9 @@ FooterKey .footer-key--key {
         t = Text()
         should_scroll = False
         if self._is_streaming and self._streaming_text:
-            text = _unescape_text(self._filtered_streaming_text())
+            text = _escape_control_chars(
+                _unescape_text(self._filtered_streaming_text())
+            )
             if text.strip():
                 t.append("\n  Assistant\n", style=f"bold {_C_PRIMARY}")
                 for line in text.rstrip().split("\n")[-40:]:
@@ -2404,7 +2417,7 @@ FooterKey .footer-key--key {
                 should_scroll = True
         if self._status == "failed" and self._error:
             t.append("\n  Error\n", style=f"bold {_C_RED}")
-            t.append(f"  {self._error}\n", style=_C_RED)
+            t.append(f"  {_escape_control_chars(str(self._error))}\n", style=_C_RED)
         self.query_one("#stream-content", Static).update(t)
         drawn["reply"] = reply
         if should_scroll:
@@ -2492,14 +2505,14 @@ FooterKey .footer-key--key {
 
             if status in ("error", "timeout") and entry.get("error"):
                 t.append(f"{indent}Error:\n", style=_C_RED)
-                for line in str(entry["error"]).split("\n"):
+                for line in _escape_control_chars(str(entry["error"])).split("\n"):
                     if line.strip():
                         t.append(f"{indent}  {line}\n", style=_C_RED)
 
             if status == "success" and entry.get("result"):
                 t.append(f"{indent}Result:\n", style=_C_TEAL)
                 result_text = _unescape_text(str(entry["result"]))
-                result_text = _format_json_in_text(result_text)
+                result_text = _escape_control_chars(_format_json_in_text(result_text))
                 total = _append_highlighted(t, result_text, indent)
                 if total > 50:
                     t.append(f"{indent}  … ({total} lines total)\n", style=_C_MUTED)
