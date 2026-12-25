@@ -226,11 +226,11 @@ class TestEscapeControlChars:
         from contextlib import nullcontext
         from types import SimpleNamespace
 
-        from crewai.flow.conversational_mixin import ConversationalFlowMixin
+        from crewai.flow.conversational_mixin import _ConversationalMixin
 
         payload = f"{SPOOFED_PAYLOAD}\x9bc1\u202ebidi"
 
-        class DummyFlow(ConversationalFlowMixin):
+        class DummyFlow(_ConversationalMixin):
             def __init__(self) -> None:
                 self.defer_trace_finalization = False
 
