@@ -453,6 +453,30 @@ O guardrail de decisão:
 
 O limiar deve ser um número entre 0 e 1. O decider pode retornar qualquer objeto com os atributos `name` e `probability`, conforme descrito pelo protocolo `PredicateAnswerLike`.
 
+### Comparando Configurações de Guardrails
+
+Antes de alterar o guardrail de uma tarefa, você pode reexecutar saídas gravadas anteriormente na configuração atual e na proposta. `compare_guardrails` informa quais saídas mudaram de veredito: `now_passes` lista as saídas que a configuração base reprovou e a candidata aprovou, e `now_fails` lista as que mudaram no sentido contrário. Se os registros tiverem rótulos `expected_passed`, o relatório também conta quantas vezes cada configuração concordou com eles.
+
+```python Code
+from crewai.tasks.guardrail_comparison import (
+    compare_guardrails,
+    load_recorded_task_outputs,
+)
+
+recorded = load_recorded_task_outputs("recorded_outputs.jsonl")
+
+report = compare_guardrails(
+    recorded,
+    baseline=[validate_word_count, validate_no_profanity],
+    candidate=[validate_word_count],
+)
+
+print("now passes:", [change.id for change in report.now_passes])
+print("now fails:", [change.id for change in report.now_fails])
+```
+
+Cada linha do arquivo JSONL é uma saída de tarefa com pelo menos `raw`, além de `id` e `expected_passed` opcionais. Uma configuração é um guardrail chamável ou uma lista deles, executados em ordem como em `Task(guardrails=[...])`. Cada guardrail é executado uma vez por saída, sem novas tentativas. Guardrails em texto não são suportados aqui porque chamam um LLM, então os resultados não seriam repetíveis.
+
 ### Requisitos da Função Guardrail
 
 1. **Assinatura da Função**:

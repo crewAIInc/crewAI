@@ -612,6 +612,30 @@ blog_task = Task(
 
 يجمع هذا النهج بين دقة التحقق البرمجي ومرونة التقييم القائم على LLM للمعايير الذاتية.
 
+### مقارنة إعدادات الحراس
+
+قبل تغيير حارس مهمة، يمكنك إعادة تشغيل مخرجات سجلتها سابقًا عبر الإعداد الحالي والإعداد المقترح. تعرض `compare_guardrails` المخرجات التي تغير حكمها: تسرد `now_passes` المخرجات التي رفضها الإعداد الأساسي وقبلها الإعداد المرشح، وتسرد `now_fails` المخرجات التي تغيرت في الاتجاه المعاكس. وإذا كانت السجلات تحمل تسميات `expected_passed`، يحسب التقرير أيضًا عدد مرات توافق كل إعداد معها.
+
+```python Code
+from crewai.tasks.guardrail_comparison import (
+    compare_guardrails,
+    load_recorded_task_outputs,
+)
+
+recorded = load_recorded_task_outputs("recorded_outputs.jsonl")
+
+report = compare_guardrails(
+    recorded,
+    baseline=[validate_word_count, validate_no_profanity],
+    candidate=[validate_word_count],
+)
+
+print("now passes:", [change.id for change in report.now_passes])
+print("now fails:", [change.id for change in report.now_fails])
+```
+
+كل سطر في ملف JSONL هو مخرج مهمة يحتوي على `raw` على الأقل، مع `id` و`expected_passed` اختياريين. الإعداد هو دالة حارس واحدة أو قائمة منها تُنفذ بالترتيب مثل `Task(guardrails=[...])`. يُنفذ كل حارس مرة واحدة لكل مخرج، دون إعادة محاولات. الحراس النصية غير مدعومة هنا لأنها تستدعي LLM، وبالتالي لن تكون النتائج قابلة للتكرار.
+
 ### متطلبات دالة الحارس
 
 1. **توقيع الدالة**:
