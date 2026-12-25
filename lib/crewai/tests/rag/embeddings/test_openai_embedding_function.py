@@ -2,18 +2,20 @@
 
 from unittest.mock import MagicMock, patch
 
-import numpy as np
-import pytest
-
 from crewai.rag.embeddings.factory import build_embedder
 from crewai.rag.embeddings.providers.openai.embedding_callable import (
     OpenAIEmbeddingFunction,
 )
+import numpy as np
+import pytest
 
 
 def _fake_create(**kwargs):
     return MagicMock(
-        data=[MagicMock(embedding=[0.25, -0.5, 1.0]) for _ in kwargs["input"]]
+        data=[
+            MagicMock(index=index, embedding=[0.25, -0.5, 1.0])
+            for index, _ in enumerate(kwargs["input"])
+        ]
     )
 
 

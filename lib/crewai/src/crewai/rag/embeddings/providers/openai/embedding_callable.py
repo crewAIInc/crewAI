@@ -115,4 +115,10 @@ class OpenAIEmbeddingFunction(EmbeddingFunction[rag_types.Documents]):
             params["dimensions"] = self.dimensions
 
         response = self.client.embeddings.create(**params)
-        return [np.array(item.embedding, dtype=np.float32) for item in response.data]
+        items = list(response.data)
+        indices = [getattr(item, "index", None) for item in items]
+        if all(
+            isinstance(index, int) and not isinstance(index, bool) for index in indices
+        ):
+            items = sorted(items, key=lambda item: item.index)
+        return [np.array(item.embedding, dtype=np.float32) for item in items]
