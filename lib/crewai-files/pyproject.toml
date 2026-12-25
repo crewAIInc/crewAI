@@ -8,9 +8,12 @@ authors = [
 ]
 requires-python = ">=3.10, <3.14"
 dependencies = [
+    "crewai-core==1.15.54",
+    # crewai_core.security fetches with it; crewai-core does not install it.
+    "requests>=2.33.0,<3",
     "Pillow>=12.3.0,<13; python_version < '3.11'",
     "Pillow>=13.0.0; python_version >= '3.11'",
-    "pypdf>=6.21.4,<7",
+    "pypdf>=7.2.0,<8",
     "python-magic>=0.4.27",
     "aiocache~=0.12.3",
     "aiofiles~=24.1.0",

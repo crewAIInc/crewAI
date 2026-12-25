@@ -17,6 +17,7 @@ import json
 import logging
 import re
 from typing import TYPE_CHECKING, Any, Final, Literal, cast
+import unicodedata
 import uuid
 
 from pydantic import (
@@ -158,6 +159,9 @@ _call_stop_override_var: contextvars.ContextVar[dict[int, list[str]] | None] = (
 _call_stream_override_var: contextvars.ContextVar[dict[int, bool] | None] = (
     contextvars.ContextVar("_call_stream_override_var", default=None)
 )
+_run_usage_var: contextvars.ContextVar[tuple[tuple[BaseLLM, UsageMetrics], ...]] = (
+    contextvars.ContextVar("_run_usage_var", default=())
+)
 
 
 @contextmanager
@@ -207,6 +211,25 @@ def call_stream_override(llm: BaseLLM, stream: bool) -> Generator[None, None, No
         yield
     finally:
         _call_stream_override_var.reset(token)
+
+
+@contextmanager
+def count_run_usage(llm: BaseLLM) -> Generator[UsageMetrics, None, None]:
+    """Count what this run spends on ``llm``, which other runs may be using too."""
+    spent = UsageMetrics()
+    token = _run_usage_var.set((*_run_usage_var.get(), (llm, spent)))
+    try:
+        yield spent
+    finally:
+        _run_usage_var.reset(token)
+
+
+def run_usage(llm: BaseLLM) -> UsageMetrics | None:
+    """What the innermost run counting ``llm`` has spent so far, if there is one."""
+    for counted, spent in reversed(_run_usage_var.get()):
+        if counted is llm:
+            return spent.model_copy()
+    return None
 
 
 def get_current_call_id() -> str:
@@ -295,7 +318,8 @@ class BaseLLM(BaseModel, ABC):
     frequency_penalty: float | None = None
     presence_penalty: float | None = None
     n: int | None = None
-    api_key: str | None = None
+    # Credentials are never written out: checkpoints and agent JSON are plain files.
+    api_key: str | None = Field(default=None, exclude=True)
     base_url: str | None = None
     provider: str = Field(default="openai")
     prefer_upload: bool = False
@@ -524,8 +548,31 @@ class BaseLLM(BaseModel, ABC):
         Returns:
             Whether the pending request exceeds the usable context window.
         """
+        window = self.get_context_window_size()
+        extra = self._preflight_extra_input()
+        if extra is not None:
+            bound = _input_tokens_upper_bound(messages, tools, response_model, extra)
+            if bound is not None and bound * _BOUND_SAFETY_FACTOR <= window:
+                return False
         input_tokens = self.get_input_tokens_count(messages, tools, response_model)
-        return input_tokens > self.get_context_window_size()
+        return input_tokens > window
+
+    def _counts_tokens_remotely(self) -> bool:
+        """Whether a token count is a request to the provider, not an estimate."""
+        return False
+
+    def _preflight_extra_input(self) -> str | None:
+        """Input this LLM adds to every request beyond its messages and tools.
+
+        Providers override this to opt in to the offline bound. The default
+        opts out, so an LLM whose added input is unknown keeps the count.
+
+        Returns:
+            The added text, or None when only the provider's own count is
+            safe: added input is unknown, or the provider holds input this
+            client cannot see (server-side conversation state).
+        """
+        return None
 
     def summarize_messages(
         self,
@@ -1289,8 +1336,14 @@ class BaseLLM(BaseModel, ABC):
             usage_data: Token usage data from the API response
         """
         metrics = UsageMetrics.from_provider_dict(usage_data)
-        if metrics is None:
-            return
+        if metrics is not None:
+            self._add_usage(metrics)
+
+    def _add_usage(self, metrics: UsageMetrics) -> None:
+        """Add one call to this LLM's totals and to the runs it belongs to."""
+        for llm, spent in _run_usage_var.get():
+            if llm is self:
+                spent.add_usage_metrics(metrics)
 
         self._token_usage["prompt_tokens"] += metrics.prompt_tokens
         self._token_usage["completion_tokens"] += metrics.completion_tokens
@@ -1305,10 +1358,8 @@ class BaseLLM(BaseModel, ABC):
 
         The counters are cumulative for the lifetime of this instance: they
         grow across every call made through it, including calls issued by
-        different agents sharing the instance. For usage scoped to a single
-        call, snapshot before and after and use
-        ``UsageMetrics.delta_since`` (agent kickoff results already report
-        per-call usage this way).
+        different agents sharing the instance. An agent kickoff's result
+        reports the usage of that kickoff alone.
 
         Returns:
             UsageMetrics with this instance's lifetime token usage totals.
@@ -1442,3 +1493,98 @@ class BaseLLM(BaseModel, ABC):
         )
 
         return hook_context.response if hook_context.response is not None else response
+
+
+# Tokens a chat format adds per message (role, separators) and per request
+# (tool-use system prompts and similar provider-side additions).
+_MESSAGE_OVERHEAD_TOKENS: Final[int] = 16
+_REQUEST_OVERHEAD_TOKENS: Final[int] = 1024
+# Headroom for what the byte bound cannot see: tokens a provider adds for
+# formatting beyond the allowances above.
+_BOUND_SAFETY_FACTOR: Final[int] = 2
+
+
+def _input_tokens_upper_bound(
+    messages: str | list[LLMMessage],
+    tools: list[dict[str, BaseTool]] | None,
+    response_model: type[BaseModel] | None,
+    extra: str,
+) -> int | None:
+    """Bound a text-only request's input tokens by its UTF-8 size, offline.
+
+    Byte-level BPE and SentencePiece with byte fallback spend at least one
+    byte per token of the text they split, so a request's serialized text
+    bounds its token count (see ``_utf8_bound`` for normalizing tokenizers).
+    A request far under the window by this bound cannot overflow it, and the
+    preflight skips the provider's count endpoint (one network round trip).
+
+    Returns:
+        The bound, or None when a message carries anything but text (images,
+        files, audio) or a value JSON cannot encode, whose token cost the byte
+        size does not bound.
+    """
+    try:
+        size = _messages_utf8_size(messages)
+        if size is None:
+            return None
+        if tools:
+            size += _utf8_bound(json.dumps(tools, ensure_ascii=False))
+        if response_model is not None:
+            schema = response_model.model_json_schema()
+            size += _utf8_bound(json.dumps(schema, ensure_ascii=False))
+    except (TypeError, ValueError):
+        return None
+    return size + _utf8_bound(extra) + _REQUEST_OVERHEAD_TOKENS
+
+
+def _utf8_bound(text: str) -> int:
+    """UTF-8 size of ``text`` as split by a tokenizer, normalizing or not.
+
+    Some tokenizers apply NFKC first (Anthropic's published one does), which
+    can expand a character many times (U+FDFA becomes 18 characters), so the
+    larger of the raw and normalized sizes bounds both kinds.
+    """
+    return max(len(text.encode()), len(unicodedata.normalize("NFKC", text).encode()))
+
+
+def _configured_input(*parts: object) -> str | None:
+    """Serialize input an LLM's own settings add to each request.
+
+    Returns:
+        The parts as text (a pydantic model as its JSON schema, other values
+        as JSON), or None when a part has no JSON form, so the caller keeps
+        the provider's count.
+    """
+    texts: list[str] = []
+    for part in parts:
+        if part is None:
+            continue
+        if isinstance(part, str):
+            texts.append(part)
+        elif isinstance(part, type) and issubclass(part, BaseModel):
+            texts.append(json.dumps(part.model_json_schema(), ensure_ascii=False))
+        else:
+            try:
+                texts.append(json.dumps(part, ensure_ascii=False))
+            except (TypeError, ValueError):
+                return None
+    return "\n".join(texts)
+
+
+def _messages_utf8_size(messages: str | list[LLMMessage]) -> int | None:
+    if isinstance(messages, str):
+        return _utf8_bound(messages)
+    size = 0
+    for message in messages:
+        if not isinstance(message, dict) or message.get("files"):
+            return None
+        content = message.get("content")
+        if isinstance(content, list) and any(
+            not (isinstance(part, dict) and part.get("type") == "text")
+            for part in content
+        ):
+            return None
+        size += _MESSAGE_OVERHEAD_TOKENS + _utf8_bound(
+            json.dumps(message, ensure_ascii=False)
+        )
+    return size

@@ -31,8 +31,14 @@ class WebPageLoader(BaseLoader):
 
             soup = BeautifulSoup(response.text, "html.parser")
 
-            for script in soup(["script", "style"]):
-                script.decompose()
+            for element in soup(["script", "style", "noscript", "template"]):
+                element.decompose()
+
+            # Content the page itself hides should not reach the index:
+            # ``hidden`` / ``aria-hidden="true"`` subtrees are not visible
+            # page text (menus, modals, SEO blocks, ...).
+            for element in soup.select('[hidden], [aria-hidden="true"]'):
+                element.decompose()
 
             text = soup.get_text(" ")
             text = _SPACES_PATTERN.sub(" ", text)

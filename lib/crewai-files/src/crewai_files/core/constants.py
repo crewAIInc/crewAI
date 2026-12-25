@@ -5,6 +5,8 @@ from typing import Final, Literal
 
 
 DEFAULT_MAX_FILE_SIZE_BYTES: Final[Literal[524_288_000]] = 524_288_000
+# For a whole FileUrl download, however slowly its server sends it.
+DOWNLOAD_SECONDS: Final[float] = 300.0
 MAGIC_BUFFER_SIZE: Final[Literal[2048]] = 2048
 
 UPLOAD_MAX_RETRIES: Final[Literal[3]] = 3

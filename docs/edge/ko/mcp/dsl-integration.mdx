@@ -64,7 +64,7 @@ agent = Agent(
 
 ### 연결된 MCP 통합
 
-CrewAI 카탈로그에서 MCP 서버를 연결하거나 직접 가져올 수 있습니다. 계정에 연결한 후 슬러그로 참조하세요:
+CrewAI 카탈로그에서 MCP 서버를 연결하거나 직접 가져올 수 있습니다. 계정에 연결한 후 슬러그로 참조하세요. 이때 `crewai[tools]`와 Enterprise Action Auth Token(보통 `CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN`에 설정)이 필요합니다:
 
 ```python
 # 모든 도구가 포함된 연결된 MCP
@@ -192,6 +192,8 @@ agent = Agent(
 # MCP 연결은 도구가 실제로 실행될 때만 만들어집니다
 # 이는 연결 오버헤드를 최소화하고 시작 성능을 개선합니다
 ```
+
+각 도구 호출은 자체 연결을 열고 호출이 반환될 때 닫습니다. `MCPServerStdio`를 사용하면 호출마다 새 서버 프로세스가 시작되므로 호출 간에 세션 상태가 공유되지 않습니다. 호출 간에 세션 상태를 유지하는 서버에는 `with` 블록 전체 동안 하나의 연결을 유지하는 [MCPServerAdapter](/ko/mcp/overview)를 사용하세요.
 
 ## 모범 사례
 

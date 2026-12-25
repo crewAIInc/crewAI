@@ -67,6 +67,19 @@ The resumed run keeps checkpointing with the config it was saved with, and its n
 
 An LLM is saved by its model name and rebuilt as a provider LLM. A custom `BaseLLM` subclass comes back as a provider LLM with that model name, so set it again after `from_checkpoint()` and before `kickoff()`.
 
+API keys and AWS credentials of an LLM are not saved. The restored LLM reads them from the environment again. If you passed a key in code, set the LLM again after `from_checkpoint()`. Secrets you put in other LLM settings, such as `default_headers` or `client_params`, are still saved.
+
+Credentials of tools and MCP servers are not saved either. This covers settings named like a credential, such as `api_key`, `token` or `password`, `SecretStr` values, the `headers` and `env` of an MCP server, and passwords or keys inside a URL. If an environment variable holds the same value when the checkpoint is written, the checkpoint stores its name, such as `${env:EXA_API_KEY}`. The restore reads that variable only when `CREWAI_DESERIALIZE_CALLBACKS=1` is set, because an edited checkpoint could name any variable and send it elsewhere. So keep these values in environment variables, and where you resume a checkpoint you trust, set the same variables and `CREWAI_DESERIALIZE_CALLBACKS=1`:
+
+```python
+MCPServerHTTP(
+    url="https://api.example.com/mcp",
+    headers={"Authorization": f"Bearer {os.environ['EXAMPLE_TOKEN']}"},
+)
+```
+
+A tool that reads its own variable by default, such as `SerperDevTool` with `SERPER_API_KEY`, needs no setting. Without the setting, or for a value written directly in code, the restore warns which value is missing. Set the tool or `agent.mcps` again after `from_checkpoint()`. A tool that cannot be built without the value is restored but raises a `RuntimeError` when called. A credential in a setting with another name, such as `my_code`, is still saved: declare it as a `SecretStr`. Tool arguments, tool results and messages are saved as they are.
+
 A checkpoint saves a callback as the dotted path of a module-level function, such as `"my_project.hooks.on_task_done"`, and imports it again on restore. A checkpoint is data, so CrewAI imports these paths only when the `CREWAI_DESERIALIZE_CALLBACKS=1` environment variable is set. Without it, restoring a checkpoint that names a callback raises a `ValueError`. Set it only for checkpoint files you trust.
 
 These are not saved and do not run after a restore:
@@ -76,6 +89,8 @@ These are not saved and do not run after a restore:
 - `@before_kickoff` and `@after_kickoff` hooks on a `@CrewBase` class.
 
 A tool made with `@tool` is saved with the import path of its function. A restore uses that function when its module is already imported, and never imports the module unless `CREWAI_DESERIALIZE_CALLBACKS=1` is set. A tool whose function is not found, or whose function is a lambda or is defined inside another function, is restored but raises a `RuntimeError` when called. Import the module that defines your tools before restoring, or assign `agent.tools` again after `Agent.from_checkpoint()`. Tools that subclass `BaseTool` are restored from their class, as before.
+
+The agents of a crew are saved with their settings, such as `tools_requiring_approval`, `guardrail` and `planning_config`. Checkpoints written by crewAI 1.15.54 or older do not hold these settings for a crew's agents. If the crew has tools and the checkpoint was written by 1.15.48 to 1.15.54, one of them may have needed approval, so restoring the crew raises a `ValueError`: run it again from the start. Other crews resume without the settings and log a warning. A flow is not affected, since it builds its crews from your code. The `a2a` configuration of a crew's agents is never saved, so set it again as well. Credentials, `default_headers` and `connection_params` in an `embedder` configuration are not saved either. The restored embedder reads its API key from the environment; set the rest again.
 
 A checkpoint records the crewAI version that wrote it. Restoring a checkpoint written by a newer crewAI release raises a `ValueError`, because an older release can silently drop state it does not know about. Upgrade crewAI to restore it. Checkpoints from older releases are migrated forward. A checkpoint saves `on_events` only when you set it, so a restored run uses the default of the installed release.
 
