@@ -267,3 +267,16 @@ def test_close_method():
 
     assert tool._stagehand is None
     assert tool._page is None
+
+
+def test_testing_mode_survives_initialization(monkeypatch):
+    """`_testing=True` must not be reset by the pydantic model init."""
+    from crewai_tools.tools.stagehand_tool import stagehand_tool as stagehand_module
+
+    monkeypatch.setattr(stagehand_module, "_HAS_STAGEHAND", False)
+
+    tool = stagehand_module.StagehandTool(
+        api_key="test_api_key", project_id="test_project_id", _testing=True
+    )
+
+    assert tool._testing is True
