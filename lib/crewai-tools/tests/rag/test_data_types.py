@@ -154,3 +154,38 @@ class TestDataTypesNotebook:
 
     def test_inline_content_remains_text_without_explicit_type(self) -> None:
         assert DataTypes.from_content('{"nbformat": 4, "cells": []}') is DataType.TEXT
+
+
+class TestDataTypesUppercaseExtensions:
+    """Extension matching is case-insensitive for files and URLs."""
+
+    @pytest.mark.parametrize(
+        ("filename", "expected"),
+        [
+            ("Report.PDF", DataType.PDF_FILE),
+            ("Data.CSV", DataType.CSV),
+            ("Data.JSON", DataType.JSON),
+            ("Records.JSONL", DataType.JSONL),
+            ("Analysis.IPYNB", DataType.NOTEBOOK),
+            ("Notes.Md", DataType.MDX),
+            ("Sheet.XLSX", DataType.XLSX),
+        ],
+    )
+    @pytest.mark.parametrize("as_path", [True, False])
+    def test_uppercase_file_extension(
+        self, tmp_path: Path, filename: str, expected: DataType, as_path: bool
+    ) -> None:
+        path = tmp_path / filename
+        path.write_bytes(b"content")
+        assert DataTypes.from_content(path if as_path else str(path)) is expected
+
+    @pytest.mark.parametrize(
+        ("url", "expected"),
+        [
+            ("https://example.com/Report.PDF", DataType.PDF_FILE),
+            ("https://example.com/Data.CSV?download=1", DataType.CSV),
+            ("https://example.com/Records.NDJSON#rows", DataType.JSONL),
+        ],
+    )
+    def test_uppercase_url_extension(self, url: str, expected: DataType) -> None:
+        assert DataTypes.from_content(url) is expected
