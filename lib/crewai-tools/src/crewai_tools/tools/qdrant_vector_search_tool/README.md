@@ -19,21 +19,28 @@ uv pip install 'crewai[tools] qdrant-client openai'
 To utilize the QdrantVectorSearchTool for different use cases, follow these examples: Default model is openai.
 
 ```python
+from crewai import Agent
 from crewai_tools import QdrantVectorSearchTool
+from crewai_tools.tools.qdrant_vector_search_tool.qdrant_search_tool import (
+    QdrantConfig,
+)
 
-# To enable the tool to search any website the agent comes across or learns about during its operation
+# Connection and search settings go in QdrantConfig
 tool = QdrantVectorSearchTool(
-    collection_name="example_collections",
-    limit=3,
-    qdrant_url="https://your-qdrant-cluster-url.com",
-    qdrant_api_key="your-qdrant-api-key", # (optional)
+    qdrant_config=QdrantConfig(
+        qdrant_url="https://your-qdrant-cluster-url.com",
+        qdrant_api_key="your-qdrant-api-key",  # (optional)
+        collection_name="example_collections",
+        limit=3,
+    )
 )
 
 
 # Adding the tool to an agent
 rag_agent = Agent(
-    name="rag_agent",
-    role="You are a helpful assistant that can answer questions with the help of the QdrantVectorSearchTool. Retrieve the most relevant docs from the Qdrant database.",
+    role="RAG assistant",
+    goal="Answer questions with the help of the QdrantVectorSearchTool",
+    backstory="You retrieve the most relevant docs from the Qdrant database before answering.",
     llm="gpt-4o-mini",
     tools=[tool],
 )
@@ -41,9 +48,12 @@ rag_agent = Agent(
 
 ## Arguments
 
-- `collection_name` : The name of the collection to search within. (Required)
-- `qdrant_url` : The URL of the Qdrant cluster. (Required)
-- `qdrant_api_key` : The API key for the Qdrant cluster. (Optional)
-- `limit` : The number of results to return. (Optional)
-- `vectorizer` : The vectorizer to use. (Optional)
+- `qdrant_config` : A `QdrantConfig` with the connection and search settings. (Required)
+  - `qdrant_url` : The URL of the Qdrant cluster. (Required)
+  - `collection_name` : The name of the collection to search within. (Required)
+  - `qdrant_api_key` : The API key for the Qdrant cluster. (Optional)
+  - `limit` : The number of results to return. Defaults to 3. (Optional)
+  - `score_threshold` : The minimum similarity score of a result. Defaults to 0.35. (Optional)
+  - `filter` : A Qdrant `Filter` applied to every search. (Optional)
+- `custom_embedding_fn` : A function that turns the query into a vector, if you don't want the default OpenAI embeddings. (Optional)
 
