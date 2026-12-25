@@ -24,7 +24,7 @@ from typing import Any
 import urllib.request
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from crewai.utilities.pydantic_schema_utils import (
     allows_additional_properties,
@@ -34,6 +34,7 @@ from crewai.utilities.pydantic_schema_utils import (
     ensure_all_properties_required,
     ensure_type_in_schemas,
     force_additional_properties_false,
+    generate_model_description,
     resolve_refs,
     strip_null_from_types,
     strip_unsupported_formats,
@@ -1543,6 +1544,49 @@ class TestStripNullFromTypes:
         schema = {"type": "string"}
         result = strip_null_from_types(deepcopy(schema))
         assert result == schema
+
+    def test_field_keys_win_over_unwrapped_option(self) -> None:
+        schema = {
+            "anyOf": [
+                {
+                    "type": "object",
+                    "title": "Address",
+                    "description": "A postal address.",
+                    "properties": {"city": {"type": "string"}},
+                },
+                {"type": "null"},
+            ],
+            "description": "Where to ship the order.",
+            "default": None,
+        }
+        result = strip_null_from_types(deepcopy(schema))
+        assert result == {
+            "type": "object",
+            "title": "Address",
+            "description": "Where to ship the order.",
+            "properties": {"city": {"type": "string"}},
+            "default": None,
+        }
+
+    def test_optional_model_field_keeps_its_description(self) -> None:
+        class Address(BaseModel):
+            """A postal address."""
+
+            city: str
+
+        class Order(BaseModel):
+            shipping: Address | None = Field(
+                default=None, description="Where to ship the order."
+            )
+            billing: Address | None = Field(
+                default=None, description="Where to send the invoice."
+            )
+
+        schema = generate_model_description(Order)["json_schema"]["schema"]
+        properties = schema["properties"]
+        assert properties["shipping"]["description"] == "Where to ship the order."
+        assert properties["billing"]["description"] == "Where to send the invoice."
+        assert properties["shipping"]["properties"]["city"]["type"] == "string"
 
 
 class TestEndToEndMCPSchema:
