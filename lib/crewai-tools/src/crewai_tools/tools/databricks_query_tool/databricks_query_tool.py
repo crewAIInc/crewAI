@@ -333,7 +333,7 @@ class DatabricksQueryTool(BaseTool):
             # The statement response only carries the first result chunk.
             # Follow next_chunk_index so rows in later chunks are not
             # silently dropped.
-            result_data = getattr(result, "result", None)
+            result_data: Any = getattr(result, "result", None)
             next_chunk_index = getattr(result_data, "next_chunk_index", None)
             if next_chunk_index is not None:
                 combined_rows = list(getattr(result_data, "data_array", None) or [])
@@ -346,7 +346,7 @@ class DatabricksQueryTool(BaseTool):
                         )
                     seen_chunk_indices.add(next_chunk_index)
                     try:
-                        chunk = statement.get_statement_result_chunk_n(
+                        fetched_chunk = statement.get_statement_result_chunk_n(
                             statement_id=statement_id,
                             chunk_index=next_chunk_index,
                         )
@@ -355,8 +355,8 @@ class DatabricksQueryTool(BaseTool):
                             f"Error fetching result chunk {next_chunk_index}: "
                             f"{chunk_error!s}"
                         )
-                    combined_rows.extend(getattr(chunk, "data_array", None) or [])
-                    next_chunk_index = getattr(chunk, "next_chunk_index", None)
+                    combined_rows.extend(getattr(fetched_chunk, "data_array", None) or [])
+                    next_chunk_index = getattr(fetched_chunk, "next_chunk_index", None)
                 result_data.data_array = combined_rows
 
             # Get results - adapt this based on the actual structure of the result object
