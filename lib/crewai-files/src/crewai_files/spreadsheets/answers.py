@@ -492,14 +492,15 @@ def _mask(table: Table, filters: list[Filter]) -> tuple[Column, list[str]]:
         if not f.values or (f.op != "in" and len(f.values) > 1):
             need = "one or more values" if f.op == "in" else "exactly one value"
             raise QueryError(f"Filter on {column}: {f.op} takes {need} in `values`.")
-        textual = table.kinds[column] in ("text", "mixed", "empty")
-        compared = _folded(series) if textual else series
         if f.op == "contains":
             needle = f.values[0].strip().casefold()
-            hay = _folded(series)
-            mask &= hay.str.contains(needle, regex=False).fillna(False).astype(bool)
+            # pandas can infer a numeric dtype when every cell is missing.
+            hay = _folded(series).astype("string")
+            mask &= hay.str.contains(needle, regex=False, na=False).astype(bool)
             said.append(f'{column} contains "{text_of(f.values[0], 40)}"')
             continue
+        textual = table.kinds[column] in ("text", "mixed", "empty")
+        compared = _folded(series) if textual else series
         if f.op == "in":
             targets = [_value(table, column, v) for v in f.values]
             mask &= compared.isin(targets)
