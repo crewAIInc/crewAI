@@ -13,6 +13,7 @@ from typing_extensions import TypedDict
 
 from crewai.events.base_events import BaseEvent
 from crewai.events.event_bus import crewai_event_bus
+from crewai.events.listeners.tracing.utils import without_credentials
 from crewai.events.stream_context import add_stream_sink, reset_stream_sinks
 from crewai.events.types.flow_events import ConversationMessageAddedEvent, FlowEvent
 from crewai.events.types.llm_events import (
@@ -177,6 +178,8 @@ def stream_frame_from_event(event: BaseEvent) -> StreamFrame:
     data = event.to_json(exclude=_FRAME_DATA_EXCLUDE)
     if not isinstance(data, dict):
         data = {"value": data}
+    # The frame keeps the event's fields: only the values of credentials change.
+    data = without_credentials(data, event)
     return StreamFrame(
         id=event.event_id,
         seq=event.emission_sequence,
