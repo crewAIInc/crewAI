@@ -26,10 +26,16 @@ async def _lines(response: httpx.Response) -> AsyncIterator[str]:
     decoder = codecs.getincrementaldecoder("utf-8")("replace")
     pending = ""
     after_cr = False
+    at_start = True
     async for chunk in response.aiter_bytes():
         text = decoder.decode(chunk)
         if not text:
             continue
+        if at_start:
+            at_start = False
+            text = text.removeprefix("\ufeff")
+            if not text:
+                continue
         if after_cr and text.startswith("\n"):
             # The LF of a CRLF the network cut in two; the CR ended the line.
             text = text[1:]
@@ -75,7 +81,7 @@ async def iter_events(response: httpx.Response) -> AsyncIterator[ServerSentEvent
             data.append(value)
         elif field == "id" and "\0" not in value:
             event_id = value
-        elif field == "retry" and value.isdecimal():
+        elif field == "retry" and value.isascii() and value.isdigit():
             retry = int(value)
 
 
