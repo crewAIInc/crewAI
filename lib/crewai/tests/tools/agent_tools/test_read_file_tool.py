@@ -449,6 +449,38 @@ class TestReadFileToolOfficeAndCsv:
         assert "unsupported compression method" in result
         assert "OTTER" not in result
 
+    @pytest.mark.parametrize("value", ['a"b', "a,b", "a\nb"])
+    def test_excel_counts_csv_quoting_before_accepting_a_row(
+        self, monkeypatch: pytest.MonkeyPatch, value: str
+    ) -> None:
+        """The second row fits only if the CSV quoting is left out."""
+        workbook = openpyxl.Workbook()
+        workbook.active.append(["ok"])
+        workbook.active.append([value])
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        self.tool.set_files({"ledger": _sent_by_a_runtime(buffer.getvalue())})
+        monkeypatch.setattr(read_file_tool, "_MAX_TEXT_CHARS", len("ok\n") + len(value) + 1)
+
+        result = self.tool._run(file_name="ledger")
+
+        assert "Sheet: Sheet\nok\n\n[Truncated:" in result
+
+    def test_excel_charges_escaped_quotes_to_subsequent_rows(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        workbook = openpyxl.Workbook()
+        workbook.active.append(['a"b'])
+        workbook.active.append(["x"])
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        self.tool.set_files({"ledger": _sent_by_a_runtime(buffer.getvalue())})
+        monkeypatch.setattr(read_file_tool, "_MAX_TEXT_CHARS", len('"a""b"\n'))
+
+        result = self.tool._run(file_name="ledger")
+
+        assert 'Sheet: Sheet\n"a""b"\n\n[Truncated:' in result
+
     def test_a_shared_string_in_every_cell_is_bounded_by_the_text_budget(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
