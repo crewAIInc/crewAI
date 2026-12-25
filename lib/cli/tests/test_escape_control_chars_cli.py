@@ -244,3 +244,50 @@ class TestCLIEscapeControlChars:
         assert r"https://trace.example/bad\x1b7seq\x1b8\x9bc1\u202ebidi" in rendered
         assert r"cfg/bad\x1b7seq\x1b8\x9bc1\u202ebidi.yaml" in rendered
         assert r"held/bad\x1b7seq\x1b8\x9bc1\u202ebidi" in rendered
+
+    def test_run_agent_escapes_raw_result_and_exception(self) -> None:
+        import click
+        from crewai_cli.run_agent import run_agent
+
+        evil = f"{SPOOFED_PAYLOAD}\u202ebidi"
+
+        class FakeAgent:
+            async def kickoff_async(self, messages=None):
+                return SimpleNamespace(raw=evil)
+
+        echoed: list[str] = []
+        with (
+            patch("crewai_cli.run_agent.load_project_env"),
+            patch("crewai_cli.run_agent._drop_blank_api_keys"),
+            patch("crewai_cli.run_agent._ask_for_missing_api_key"),
+            patch("crewai_cli.run_agent._agent_messages", return_value="hi"),
+            patch("crewai.project.load_agent_project", return_value=FakeAgent()),
+            patch("click.echo", side_effect=lambda msg, **kw: echoed.append(str(msg))),
+        ):
+            run_agent(inputs='{"q": "hi"}')
+
+        assert len(echoed) == 1
+        assert "\x1b" not in echoed[0]
+        assert "\u202e" not in echoed[0]
+        assert r"\x1b7attacker@evil.example" in echoed[0]
+        assert r"\u202ebidi" in echoed[0]
+
+        class BrokenAgent:
+            async def kickoff_async(self, messages=None):
+                raise RuntimeError(evil)
+
+        with (
+            patch("crewai_cli.run_agent.load_project_env"),
+            patch("crewai_cli.run_agent._drop_blank_api_keys"),
+            patch("crewai_cli.run_agent._ask_for_missing_api_key"),
+            patch("crewai_cli.run_agent._agent_messages", return_value="hi"),
+            patch("crewai.project.load_agent_project", return_value=BrokenAgent()),
+            pytest.raises(click.ClickException) as exc_info,
+        ):
+            run_agent(inputs='{"q": "hi"}')
+
+        msg = exc_info.value.message
+        assert "\x1b" not in msg
+        assert "\u202e" not in msg
+        assert r"\x1b7attacker@evil.example" in msg
+        assert r"\u202ebidi" in msg

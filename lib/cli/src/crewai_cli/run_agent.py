@@ -199,5 +199,11 @@ def run_agent(inputs: str | None = None) -> None:
     except (click.ClickException, click.Abort):
         raise
     except Exception as exc:
-        raise click.ClickException(f"Agent run failed: {exc}") from exc
-    click.echo(result.raw)
+        from crewai_cli.crew_run_tui import _escape_control_chars
+
+        raise click.ClickException(
+            f"Agent run failed: {_escape_control_chars(str(exc))}"
+        ) from exc
+    from crewai_cli.crew_run_tui import _escape_control_chars
+
+    click.echo(_escape_control_chars(str(result.raw)))
