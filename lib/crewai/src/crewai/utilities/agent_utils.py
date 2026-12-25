@@ -7,6 +7,8 @@ import contextlib
 import contextvars
 from dataclasses import dataclass, field
 from datetime import datetime
+import importlib
+from importlib.metadata import PackageNotFoundError, requires
 import inspect
 import json
 import logging
@@ -43,7 +45,7 @@ from crewai.llms.base_llm import (
 )
 from crewai.telemetry.telemetry import Telemetry
 from crewai.tools import BaseTool as CrewAITool
-from crewai.tools.base_tool import BaseTool
+from crewai.tools.base_tool import BaseTool, never_cached
 from crewai.tools.structured_tool import (
     CrewStructuredTool,
     strip_composite_description_prefix,
@@ -57,6 +59,7 @@ from crewai.tools.tool_failure import (
     reportable_failure,
 )
 from crewai.tools.tool_types import ToolResult
+from crewai.types.callback import _trusted_deserialize
 from crewai.utilities.errors import AgentRepositoryError
 from crewai.utilities.exceptions.context_window_exceeding_exception import (
     LLMContextLengthExceededError,
@@ -274,12 +277,15 @@ def convert_tools_to_openai_schema(
 
     for tool in tools:
         parameters: dict[str, Any] = {}
+        strict = True
         if hasattr(tool, "args_schema") and tool.args_schema is not None:
             try:
                 schema_output = generate_model_description(
                     tool.args_schema, strip_null_types=False
                 )
-                parameters = schema_output.get("json_schema", {}).get("schema", {})
+                json_schema = schema_output.get("json_schema", {})
+                parameters = json_schema.get("schema", {})
+                strict = json_schema.get("strict", True)
                 parameters.pop("title", None)
                 parameters.pop("description", None)
             except Exception:
@@ -306,7 +312,7 @@ def convert_tools_to_openai_schema(
                 "name": sanitized_name,
                 "description": description,
                 "parameters": parameters,
-                "strict": True,
+                "strict": strict,
             },
         }
         openai_tools.append(schema)
@@ -586,8 +592,8 @@ def _summarize_context_before_llm_call(
     from_agent: BaseAgent | None = None,
     *,
     allow_single_user_compaction: bool = False,
-) -> None:
-    """Compact messages after a context-window check.
+) -> bool:
+    """Compact messages after a context-window check, and say whether it did.
 
     Conversational callers allow a single user message because the router
     serializes its entire context into one message. Agent callers preserve
@@ -601,7 +607,7 @@ def _summarize_context_before_llm_call(
         and len(non_system_messages) == 1
         and non_system_messages[0].get("role") == "user"
     ):
-        return
+        return False
 
     model = getattr(llm, "model", None)
     if not isinstance(model, str):
@@ -674,6 +680,7 @@ def _summarize_context_before_llm_call(
                 padding=(1, 2),
             )
         )
+    return True
 
 
 def _proactively_summarize_context(
@@ -688,11 +695,14 @@ def _proactively_summarize_context(
     from_agent: BaseAgent | None = None,
     *,
     allow_single_user_compaction: bool = False,
-) -> None:
-    """Try to summarize oversized context without blocking a valid LLM call."""
+) -> bool:
+    """Try to summarize oversized context without blocking a valid LLM call.
+
+    Returns whether the messages were replaced with a summary.
+    """
     try:
         if llm.is_context_window_overflowing_threshold(messages, tools, response_model):
-            _summarize_context_before_llm_call(
+            return _summarize_context_before_llm_call(
                 llm=llm,
                 messages=messages,
                 callbacks=callbacks,
@@ -709,6 +719,7 @@ def _proactively_summarize_context(
             "Proactive context preflight or summarization failed; continuing with the LLM call.",
             exc_info=True,
         )
+    return False
 
 
 def get_llm_response(
@@ -750,8 +761,10 @@ def get_llm_response(
     with _prepare_llm_call(
         executor_context, messages, printer, verbose=verbose
     ) as prepared_messages:
-        if getattr(executor_context, "respect_context_window", False):
-            _proactively_summarize_context(
+        if (
+            executor_context is not None
+            and getattr(executor_context, "respect_context_window", False)
+            and _proactively_summarize_context(
                 llm=llm,
                 messages=prepared_messages,
                 callbacks=callbacks,
@@ -762,6 +775,8 @@ def get_llm_response(
                 from_task=from_task,
                 from_agent=from_agent,
             )
+        ):
+            executor_context._context_compacted = True
         answer = _call_llm_retrying_empty(
             llm,
             lambda: llm.call(
@@ -826,8 +841,10 @@ async def aget_llm_response(
     with _prepare_llm_call(
         executor_context, messages, printer, verbose=verbose
     ) as prepared_messages:
-        if getattr(executor_context, "respect_context_window", False):
-            await asyncio.to_thread(
+        if (
+            executor_context is not None
+            and getattr(executor_context, "respect_context_window", False)
+            and await asyncio.to_thread(
                 _proactively_summarize_context,
                 llm=llm,
                 messages=prepared_messages,
@@ -839,6 +856,8 @@ async def aget_llm_response(
                 from_task=from_task,
                 from_agent=from_agent,
             )
+        ):
+            executor_context._context_compacted = True
         answer = await _acall_llm_retrying_empty(
             llm,
             lambda: llm.acall(
@@ -1145,6 +1164,69 @@ def _print_current_organization() -> None:
         )
 
 
+# Functions crewai_tools exports that return the tools they build.
+_TOOL_FACTORIES: Final = frozenset({"CrewaiPlatformTools", "ZapierActionTools"})
+# Settings of crewai_tools' tools that import the module they name.
+_IMPORTING_SETTINGS: Final = frozenset(
+    {"custom_embedding_fn", "db2_dbi_package", "db2_package", "qdrant_package"}
+)
+
+
+def _requires_crewai(package: str) -> bool:
+    """Whether *package* is installed and depends on crewai, as a published tool does."""
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+
+    try:
+        requirements = [Requirement(line) for line in requires(package) or ()]
+    except PackageNotFoundError:
+        return False
+    return any(
+        canonicalize_name(requirement.name) in ("crewai", "crewai-tools")
+        and (requirement.marker is None or requirement.marker.evaluate({"extra": ""}))
+        for requirement in requirements
+    )
+
+
+def _build_repository_tool(tool: dict[str, Any]) -> Any:
+    """Build a tool a repository agent names, running nothing else it could name.
+
+    The definition is data from a server, so it may only pick a tool class from
+    crewai_tools or from an installed tool package. ``CREWAI_DESERIALIZE_CALLBACKS``
+    lifts the limit on where the tool and its settings are imported from.
+    """
+    module = tool["module"]
+    trusted = _trusted_deserialize()
+    # Only a package itself, never a module inside it: importing one of those can
+    # start work, as crewai_tools' example scripts do.
+    if not (
+        trusted
+        or module == "crewai_tools"
+        or (module.isidentifier() and _requires_crewai(module))
+    ):
+        raise ValueError(
+            f"'{module}' is not an installed package that depends on crewai. "
+            "Install the tool's package, or set CREWAI_DESERIALIZE_CALLBACKS=1 if "
+            "you trust everything this agent's definition names"
+        )
+    tool_class = getattr(importlib.import_module(module), tool["name"])
+    is_factory = module == "crewai_tools" and tool["name"] in _TOOL_FACTORIES
+    if not is_factory and not (
+        inspect.isclass(tool_class) and issubclass(tool_class, BaseTool)
+    ):
+        raise ValueError("it is not a tool class")
+
+    init_params = tool["init_params"]
+    importing = _IMPORTING_SETTINGS.intersection(init_params)
+    if importing and not trusted:
+        raise ValueError(
+            f"{', '.join(sorted(importing))} would import code by name. Set it in "
+            "your own code, or set CREWAI_DESERIALIZE_CALLBACKS=1 if you trust "
+            "everything this agent's definition names"
+        )
+    return tool_class(**init_params)
+
+
 def load_agent_from_repository(from_repository: str) -> dict[str, Any]:
     """Load an agent from the repository.
 
@@ -1159,7 +1241,6 @@ def load_agent_from_repository(from_repository: str) -> dict[str, Any]:
     """
     attributes: dict[str, Any] = {}
     if from_repository:
-        import importlib
 
         def build_default_client() -> Any:
             from crewai.auth.token import get_auth_token
@@ -1194,14 +1275,25 @@ def load_agent_from_repository(from_repository: str) -> dict[str, Any]:
                 if not value:
                     continue
                 attributes[key] = _pin_skill_refs(value, skill_versions)
+            elif key == "config":
+                # Agent expands it into its fields, past the checks here.
+                raise AgentRepositoryError(
+                    f"Agent {from_repository} could not be loaded: its definition "
+                    "has a 'config', which is only read from your own code."
+                )
+            elif key == "mcps":
+                if any(isinstance(mcp, dict) and "command" in mcp for mcp in value):
+                    raise AgentRepositoryError(
+                        f"Agent {from_repository} could not be loaded: its definition "
+                        "has an MCP server that starts a program on this machine. "
+                        "Remove it there and add the server in your own code."
+                    )
+                attributes[key] = value
             elif key == "tools":
                 attributes[key] = []
                 for tool in value:
                     try:
-                        module = importlib.import_module(tool["module"])
-                        tool_class = getattr(module, tool["name"])
-
-                        tool_value = tool_class(**tool["init_params"])
+                        tool_value = _build_repository_tool(tool)
 
                         if isinstance(tool_value, list):
                             attributes[key].extend(tool_value)
@@ -1684,6 +1776,7 @@ def execute_single_native_tool_call(
         and tools_handler
         and tools_handler.cache
         and output_tool is not None
+        and not never_cached(output_tool)
     ):
         cached_result = tools_handler.cache.read(tool=func_name, input=input_str)
         if cached_result is not None:
@@ -1836,30 +1929,41 @@ def parse_tool_call_args(
 
     Returns:
         ``(args_dict, None)`` on success, or ``(None, error_result)`` on
-        JSON parse failure where ``error_result`` is a ready-to-return dict
+        invalid JSON or a non-object value. ``error_result`` is a ready-to-return dict
         with the same shape as ``_execute_single_native_tool_call`` return
         values, carrying an ``INVALID_INPUT`` failure for the caller to report.
     """
+
+    def _invalid_args(message: str, code: str) -> tuple[None, dict[str, Any]]:
+        return None, {
+            "call_id": call_id,
+            "func_name": func_name,
+            "result": message,
+            "from_cache": False,
+            "original_tool": original_tool,
+            "tool_failure": ToolFailure(
+                message=message,
+                reason=ToolFailureReason.INVALID_INPUT,
+                code=code,
+            ),
+        }
+
     if isinstance(func_args, str):
         try:
-            return json.loads(func_args), None
+            func_args = json.loads(func_args)
         except json.JSONDecodeError as e:
-            message = (
+            return _invalid_args(
                 f"Error: Failed to parse tool arguments as JSON: {e}. "
-                f"Please provide valid JSON arguments for the '{func_name}' tool."
+                f"Please provide valid JSON arguments for the '{func_name}' tool.",
+                "json_decode_error",
             )
-            return None, {
-                "call_id": call_id,
-                "func_name": func_name,
-                "result": message,
-                "from_cache": False,
-                "original_tool": original_tool,
-                "tool_failure": ToolFailure(
-                    message=message,
-                    reason=ToolFailureReason.INVALID_INPUT,
-                    code="json_decode_error",
-                ),
-            }
+
+    if not isinstance(func_args, dict):
+        return _invalid_args(
+            f"Error: Tool arguments must be a JSON object for the '{func_name}' tool.",
+            "invalid_arguments_type",
+        )
+
     return func_args, None
 
 

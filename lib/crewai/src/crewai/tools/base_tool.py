@@ -5,6 +5,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 import importlib
 from inspect import Parameter, signature
+import sys
 import threading
 from typing import (
     Any,
@@ -13,6 +14,7 @@ from typing import (
     TypeVar,
     overload,
 )
+import warnings
 
 from pydantic import (
     BaseModel,
@@ -21,6 +23,8 @@ from pydantic import (
     Field,
     GetCoreSchemaHandler,
     PrivateAttr,
+    ValidationError,
+    ValidationInfo,
     computed_field,
     create_model,
     field_serializer,
@@ -39,7 +43,16 @@ from crewai.tools.structured_tool import (
     format_description_for_llm,
 )
 from crewai.tools.tool_failure import ToolFailure, ToolFailurePolicy, ToolFailureReason
-from crewai.types.callback import SerializableCallable, _trusted_deserialize
+from crewai.types.callback import (
+    SerializableCallable,
+    _trusted_deserialize,
+    callable_to_string,
+)
+from crewai.utilities.saved_credentials import (
+    RESTORE_HINT,
+    restore_credentials,
+    save_credentials,
+)
 from crewai.utilities.string_utils import sanitize_tool_name
 
 
@@ -61,8 +74,14 @@ _BASE_TOOL_CLS: type | None = None
 _FIRST_PARTY_TOOL_PACKAGES = ("crewai.", "crewai_tools.")
 
 
-def _resolve_tool_dict(value: dict[str, Any]) -> Any:
-    """Validate a dict with ``tool_type`` into the concrete BaseTool subclass."""
+def _resolve_tool_dict(
+    value: dict[str, Any], context: dict[str, Any] | None = None
+) -> Any:
+    """Validate a dict with ``tool_type`` into the concrete BaseTool subclass.
+
+    Credentials are read back only when ``context`` says the dict comes from a
+    checkpoint.
+    """
     dotted = value.get("tool_type", "")
     tool_cls = _TOOL_TYPE_REGISTRY.get(dotted)
     if tool_cls is None:
@@ -92,7 +111,92 @@ def _resolve_tool_dict(value: dict[str, Any]) -> Any:
         # crewAI's own cache functions need no import, so restoring them must
         # not require the opt-in.
         data["cache_function"] = _BUILTIN_CACHE_FUNCTIONS[saved]
-    return tool_cls.model_validate(data)  # type: ignore[attr-defined]
+    if not (context or {}).get("from_checkpoint"):
+        return tool_cls.model_validate(data)  # type: ignore[attr-defined]
+
+    missing: list[str] = []
+    own = _own_settings(data)
+    data = {name: item for name, item in data.items() if name not in own}
+    data.update(restore_credentials(own, missing))
+    try:
+        tool = tool_cls.model_validate(data, context=context)  # type: ignore[attr-defined]
+    except Exception as error:
+        if not missing or _has_other_errors(error, missing):
+            raise
+        return _tool_without_credentials(value, data, missing, error)
+    unset = [name for name in missing if not getattr(tool, name, None)]
+    if unset:
+        warnings.warn(
+            f"Tool {tool.name!r} was restored without {', '.join(unset)}, which a "
+            f"checkpoint does not hold. {RESTORE_HINT}.",
+            stacklevel=2,
+        )
+    return tool
+
+
+def _has_other_errors(error: Exception, missing: list[str]) -> bool:
+    """Whether a setting is invalid for a reason other than a missing credential."""
+    if not isinstance(error, ValidationError):
+        return False
+    paths = [
+        ".".join(part for part in item["loc"] if isinstance(part, str))
+        for item in error.errors()
+    ]
+    # An error of the tool or a group as a whole can be about the missing one.
+    return any(
+        path and not any(f"{name}.".startswith(f"{path}.") for name in missing)
+        for path in paths
+    )
+
+
+def _own_settings(data: dict[str, Any]) -> dict[str, Any]:
+    """The settings a tool class adds to those every tool has."""
+    return {
+        name: value
+        for name, value in data.items()
+        if name not in BaseTool.model_fields and name != "tool_type"
+    }
+
+
+def save_tool(tool: BaseTool) -> dict[str, Any]:
+    """The JSON data a checkpoint holds for a tool, without its credentials."""
+    if tool._saved_as is not None:
+        return tool._saved_as
+    data = tool.model_dump(mode="json")
+    return {**data, **save_credentials(_own_settings(data))}
+
+
+def _tool_without_credentials(
+    saved: dict[str, Any],
+    data: dict[str, Any],
+    missing: list[str],
+    error: Exception,
+) -> Tool[..., Any]:
+    """Stand in for a tool that cannot be built without its credentials.
+
+    The run is restored, so the tool can be set again, and the next checkpoint
+    still holds the original tool. Tools report a missing credential in many ways,
+    such as a failed login, so ``error`` is shown in case it is about something else.
+    """
+    # Another exception's text can hold a connection string, so only its type is shown.
+    cause = (
+        "; ".join(item["msg"] for item in error.errors())
+        if isinstance(error, ValidationError)
+        else type(error).__name__
+    )
+    reason = f"a checkpoint does not hold its {', '.join(missing)}. {RESTORE_HINT}"
+    reason = f"{reason}. Building it failed with: {cause}"
+    warnings.warn(f"Tool {data.get('name')!r} cannot be used: {reason}.", stacklevel=2)
+
+    def unavailable(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError(
+            f"This tool was not restored from the checkpoint: {reason}."
+        ) from error
+
+    settings = {name: data[name] for name in BaseTool.model_fields if name in data}
+    tool: Tool[..., Any] = Tool.model_validate({**settings, "func": unavailable})
+    tool._saved_as = saved
+    return tool
 
 
 def _default_cache_function(_args: Any = None, _result: Any = None) -> bool:
@@ -104,10 +208,81 @@ def _never_cache_function(_args: Any = None, _result: Any = None) -> bool:
     return False
 
 
+def never_cached(tool: Any) -> bool:
+    """Whether a tool's results are never cached, and so never read from it.
+
+    A cache entry is keyed by tool name and arguments, so an entry another tool
+    of the same name wrote can match a call to this one. A tool that never
+    caches must not be answered from the cache either.
+    """
+    source = getattr(tool, "_original_tool", None) or tool
+    return getattr(source, "cache_function", None) is _never_cache_function
+
+
 _BUILTIN_CACHE_FUNCTIONS: dict[str, Callable[..., bool]] = {
     f"{__name__}.{function.__name__}": function
     for function in (_default_cache_function, _never_cache_function)
 }
+
+
+# Set on the stand-in for a tool function a restore could not find, so the
+# next checkpoint still names the original function.
+_FUNCTION_PATH_ATTR = "__crewai_tool_function__"
+
+
+def _tool_function_path(func: Callable[..., Any]) -> str | None:
+    """Name a tool function as ``module:qualname`` for a checkpoint.
+
+    ``None`` for a function no restore could find again: a lambda, a nested
+    function or a callable object.
+    """
+    saved = getattr(func, _FUNCTION_PATH_ATTR, None)
+    if saved is not None:
+        return str(saved)
+    if callable_to_string(func) is None:
+        return None
+    return f"{func.__module__}:{func.__qualname__}"
+
+
+def _loaded_tool_function(path: str) -> Callable[..., Any] | None:
+    """Return the function ``path`` names, if its module is already loaded.
+
+    Nothing is imported unless ``CREWAI_DESERIALIZE_CALLBACKS`` allows it,
+    and names are read from each ``__dict__``, so a module's ``__getattr__``
+    hook never runs. A name bound to an ``@tool`` gives its function.
+    """
+    module_name, _, qualname = path.partition(":")
+    if module_name not in sys.modules and _trusted_deserialize():
+        try:
+            importlib.import_module(module_name)
+        except ImportError:
+            return None
+    resolved: Any = sys.modules.get(module_name)
+    for attribute in qualname.split("."):
+        namespace = getattr(resolved, "__dict__", None)
+        if namespace is None:
+            return None
+        resolved = namespace.get(attribute)
+    if isinstance(resolved, Tool):
+        resolved = resolved.func
+    return resolved if callable(resolved) else None
+
+
+def _unavailable_tool_function(path: str | None) -> Callable[..., Any]:
+    """Stand in for a tool function a restore could not find."""
+    reason = (
+        f"its module was not imported before the restore ({path})"
+        if path
+        else "it is a lambda, a nested function or a callable object"
+    )
+
+    def unavailable(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError(
+            f"This tool's function was not restored from the checkpoint: {reason}."
+        )
+
+    setattr(unavailable, _FUNCTION_PATH_ATTR, path)
+    return unavailable
 
 
 def _is_async_callable(func: Callable[..., Any]) -> bool:
@@ -146,18 +321,18 @@ class BaseTool(BaseModel, ABC):
         if cls is not _BASE_TOOL_CLS:
             return default_schema
 
-        def _validate_tool(value: Any, nxt: Any) -> Any:
+        def _validate_tool(value: Any, nxt: Any, info: ValidationInfo) -> Any:
             if isinstance(value, _BASE_TOOL_CLS):
                 return value
             if isinstance(value, dict) and "tool_type" in value:
-                return _resolve_tool_dict(value)
+                return _resolve_tool_dict(value, info.context)
             return nxt(value)
 
-        return core_schema.no_info_wrap_validator_function(
+        return core_schema.with_info_wrap_validator_function(
             _validate_tool,
             default_schema,
             serialization=core_schema.plain_serializer_function_ser_schema(
-                lambda v: v.model_dump(mode="json"),
+                save_tool,
                 info_arg=False,
                 when_used="json",
             ),
@@ -232,6 +407,8 @@ class BaseTool(BaseModel, ABC):
         description="Current number of times this tool has been used.",
     )
     _usage_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
+    # The saved data of the tool this one stands in for after a restore.
+    _saved_as: dict[str, Any] | None = PrivateAttr(default=None)
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -486,14 +663,10 @@ class BaseTool(BaseModel, ABC):
                     fields[name] = (param_annotation, ...)
                 else:
                     fields[name] = (param_annotation, param.default)
-            if fields:
-                args_schema = create_model(
-                    f"{sanitize_tool_name(tool.name)}_input", **fields
-                )
-            else:
-                args_schema = create_model(
-                    f"{sanitize_tool_name(tool.name)}_input", __base__=PydanticBaseModel
-                )
+            # No fields yields a bare BaseModel subclass.
+            args_schema = create_model(
+                f"{sanitize_tool_name(tool.name)}_input", **fields
+            )
 
         return cls(
             name=getattr(tool, "name", "Unnamed Tool"),
@@ -563,6 +736,19 @@ class Tool(BaseTool, Generic[P, R]):
     """
 
     func: Callable[P, R | Awaitable[R]]
+
+    @field_validator("func", mode="before")
+    @classmethod
+    def _restore_func(cls, value: Any) -> Any:
+        """Find a checkpointed function again by its saved name."""
+        if value is None or isinstance(value, str):
+            found = _loaded_tool_function(value) if value else None
+            return found or _unavailable_tool_function(value)
+        return value
+
+    @field_serializer("func", when_used="json")
+    def _serialize_func(self, func: Callable[..., Any]) -> str | None:
+        return _tool_function_path(func)
 
     def run(self, *args: P.args, **kwargs: P.kwargs) -> R:
         """Executes the tool synchronously.
@@ -680,14 +866,10 @@ class Tool(BaseTool, Generic[P, R]):
                     fields[name] = (param_annotation, ...)
                 else:
                     fields[name] = (param_annotation, param.default)
-            if fields:
-                args_schema = create_model(
-                    f"{sanitize_tool_name(tool.name)}_input", **fields
-                )
-            else:
-                args_schema = create_model(
-                    f"{sanitize_tool_name(tool.name)}_input", __base__=PydanticBaseModel
-                )
+            # No fields yields a bare BaseModel subclass.
+            args_schema = create_model(
+                f"{sanitize_tool_name(tool.name)}_input", **fields
+            )
 
         return cls(
             name=getattr(tool, "name", "Unnamed Tool"),
