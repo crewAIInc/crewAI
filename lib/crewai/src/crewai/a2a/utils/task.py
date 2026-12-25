@@ -574,7 +574,7 @@ def list_tasks(
     for task in page:
         task = task.model_copy(deep=True)
         if history_length is not None and task.history:
-            task.history = task.history[-history_length:]
+            task.history = task.history[-history_length:] if history_length > 0 else []
         if not include_artifacts:
             task.artifacts = None
         result.append(task)
