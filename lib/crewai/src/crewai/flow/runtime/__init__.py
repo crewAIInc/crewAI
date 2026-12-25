@@ -129,6 +129,7 @@ from crewai.flow.types import (
     PendingListenerKey,
 )
 from crewai.memory.memory_scope import MemoryScope, MemorySlice, _ensure_memory_kind
+from crewai.memory.storage.backend import LanceDBNotInstalledError
 from crewai.memory.unified_memory import Memory
 from crewai.state.checkpoint_config import (
     CheckpointConfig,
@@ -914,7 +915,14 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             from crewai.memory.utils import sanitize_scope_name
 
             flow_name = sanitize_scope_name(self._definition.name)
-            self.memory = Memory(root_scope=f"/flow/{flow_name}")
+            try:
+                self.memory = Memory(root_scope=f"/flow/{flow_name}")
+            except LanceDBNotInstalledError:
+                # Flows that never use memory also construct this default.
+                logger.warning(
+                    'Default memory disabled. Install "crewai[lancedb]" to enable it.'
+                )
+                self.memory = None
 
         self._methods.update(methods)
 
