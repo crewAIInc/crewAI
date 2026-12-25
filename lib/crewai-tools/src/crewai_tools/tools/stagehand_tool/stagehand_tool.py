@@ -492,9 +492,15 @@ class StagehandTool(BaseTool):
                             False, results[0], results[0]["error"]
                         )
                     return self._format_result(True, results[0])
-                # Multiple steps, return all results
-                has_errors = any("error" in result for result in results)
-                return self._format_result(not has_errors, {"steps": results})
+                # Multiple steps, return all results and name the failed ones
+                failures = [
+                    f"Step {i + 1}: {result['error']}"
+                    for i, result in enumerate(results)
+                    if "error" in result
+                ]
+                return self._format_result(
+                    not failures, {"steps": results}, "; ".join(failures) or None
+                )
 
             if command_type.lower() == "navigate":
                 # For navigation, use the goto method directly
@@ -618,52 +624,44 @@ class StagehandTool(BaseTool):
                 result = loop.run_until_complete(
                     self._async_run(instruction, url, command_type)
                 )
-
-            if result.success:
-                if command_type.lower() == "act":
-                    if isinstance(result.data, dict) and "steps" in result.data:
-                        # Multiple steps
-                        step_messages = []
-                        for i, step in enumerate(result.data["steps"]):
-                            if "error" in step:
-                                step_messages.append(
-                                    f"Step {i + 1}: Failed - {step['error']}"
-                                )
-                            else:
-                                step_messages.append(
-                                    f"Step {i + 1}: {step.get('message', 'Completed')}"
-                                )
-                        return "\n".join(step_messages)
-                    if isinstance(result.data, dict):
-                        return (
-                            f"Action result: {result.data.get('message', 'Completed')}"
-                        )
-                    return f"Action result: {result.data}"
-                if command_type.lower() == "extract":
-                    return f"Extracted data: {json.dumps(result.data, indent=2)}"
-                if command_type.lower() == "observe" and isinstance(result.data, list):
-                    formatted_results = []
-                    for element in result.data:
-                        formatted_results.append(
-                            f"Element {element['index']}: {element['description']}"
-                        )
-                        if element.get("method"):
-                            formatted_results.append(
-                                f"Suggested action: {element['method']}"
-                            )
-                    return "\n".join(formatted_results)
-                return json.dumps(result.data, indent=2)
-            return f"Error: {result.error}"
-
         except RuntimeError:
             # No event loop exists, create one
             result = asyncio.run(self._async_run(instruction, url, command_type))
 
-            if result.success:
+        if isinstance(result.data, dict) and "steps" in result.data:
+            # Multiple steps: report every step, failed or not, and why
+            step_messages = [
+                (
+                    f"Step {i + 1}: Failed - {step['error']}"
+                    if "error" in step
+                    else f"Step {i + 1}: {step.get('message', 'Completed')}"
+                )
+                for i, step in enumerate(result.data["steps"])
+            ]
+            if not result.success:
+                step_messages.insert(0, f"Error: {result.error}")
+            return "\n".join(step_messages)
+
+        if result.success:
+            if command_type.lower() == "act":
                 if isinstance(result.data, dict):
-                    return json.dumps(result.data, indent=2)
-                return str(result.data)
-            return f"Error: {result.error}"
+                    return f"Action result: {result.data.get('message', 'Completed')}"
+                return f"Action result: {result.data}"
+            if command_type.lower() == "extract":
+                return f"Extracted data: {json.dumps(result.data, indent=2)}"
+            if command_type.lower() == "observe" and isinstance(result.data, list):
+                formatted_results = []
+                for element in result.data:
+                    formatted_results.append(
+                        f"Element {element['index']}: {element['description']}"
+                    )
+                    if element.get("method"):
+                        formatted_results.append(
+                            f"Suggested action: {element['method']}"
+                        )
+                return "\n".join(formatted_results)
+            return json.dumps(result.data, indent=2)
+        return f"Error: {result.error}"
 
     async def _async_close(self) -> None:
         """Asynchronously clean up Stagehand resources."""
