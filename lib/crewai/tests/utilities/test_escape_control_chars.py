@@ -234,6 +234,9 @@ class TestEscapeControlChars:
             def __init__(self) -> None:
                 self.defer_trace_finalization = False
 
+            def _is_conversational_enabled(self) -> bool:
+                return True
+
             def finalize_session_traces(self) -> None:
                 pass
 
@@ -241,9 +244,13 @@ class TestEscapeControlChars:
                 return str(result)
 
             def stream_turn(self, *args, **kwargs):
-                turn = SimpleNamespace(result=payload)
-                turn.__iter__ = lambda _self: iter([])
-                return nullcontext(turn)
+                class _EmptyTurn:
+                    result = payload
+
+                    def __iter__(self):
+                        return iter([])
+
+                return nullcontext(_EmptyTurn())
 
         # 1. Streaming stdout with builtin print gets escaped output.
         inputs = iter(["hi", "quit"])
