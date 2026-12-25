@@ -4,8 +4,8 @@ import asyncio
 import os
 from typing import Any
 
-import aiohttp
 from crewai.tools import BaseTool, EnvVar
+import httpx
 from pydantic import BaseModel, Field
 
 
@@ -495,57 +495,58 @@ class BrightDataDatasetTool(BaseTool):
                 f"Unable to find the dataset for {dataset_type}. Please make sure to pass a valid one"
             )
 
-        async with aiohttp.ClientSession() as session:
-            async with session.post(
+        # Keeps what this call did on aiohttp: 5 minutes per request, redirects
+        # followed. httpx alone allows 5 seconds and returns the redirect.
+        async with httpx.AsyncClient(timeout=300, follow_redirects=True) as client:
+            trigger_response = await client.post(
                 f"{BRIGHTDATA_API_URL}/datasets/v3/trigger",
                 params={"dataset_id": dataset_id, "include_errors": "true"},
                 json=[request_data],
                 headers=headers,
-            ) as trigger_response:
-                if trigger_response.status != 200:
-                    raise BrightDataDatasetToolException(
-                        f"Trigger failed: {await trigger_response.text()}",
-                        trigger_response.status,
-                    )
-                trigger_data = await trigger_response.json()
-                snapshot_id = trigger_data.get("snapshot_id")
+            )
+            if trigger_response.status_code != 200:
+                raise BrightDataDatasetToolException(
+                    f"Trigger failed: {trigger_response.text}",
+                    trigger_response.status_code,
+                )
+            snapshot_id = trigger_response.json().get("snapshot_id")
 
             elapsed = 0
             while elapsed < timeout:
                 await asyncio.sleep(polling_interval)
                 elapsed += polling_interval
 
-                async with session.get(
+                status_response = await client.get(
                     f"{BRIGHTDATA_API_URL}/datasets/v3/progress/{snapshot_id}",
                     headers=headers,
-                ) as status_response:
-                    if status_response.status != 200:
-                        raise BrightDataDatasetToolException(
-                            f"Status check failed: {await status_response.text()}",
-                            status_response.status,
-                        )
-                    status_data = await status_response.json()
-                    if status_data.get("status") == "ready":
-                        break
-                    if status_data.get("status") == "error":
-                        raise BrightDataDatasetToolException(
-                            f"Job failed: {status_data}", 0
-                        )
+                )
+                if status_response.status_code != 200:
+                    raise BrightDataDatasetToolException(
+                        f"Status check failed: {status_response.text}",
+                        status_response.status_code,
+                    )
+                status_data = status_response.json()
+                if status_data.get("status") == "ready":
+                    break
+                if status_data.get("status") == "error":
+                    raise BrightDataDatasetToolException(
+                        f"Job failed: {status_data}", 0
+                    )
             else:
                 raise TimeoutError("Polling timed out before job completed.")
 
-            async with session.get(
+            snapshot_response = await client.get(
                 f"{BRIGHTDATA_API_URL}/datasets/v3/snapshot/{snapshot_id}",
                 params={"format": output_format},
                 headers=headers,
-            ) as snapshot_response:
-                if snapshot_response.status != 200:
-                    raise BrightDataDatasetToolException(
-                        f"Result fetch failed: {await snapshot_response.text()}",
-                        snapshot_response.status,
-                    )
+            )
+            if snapshot_response.status_code != 200:
+                raise BrightDataDatasetToolException(
+                    f"Result fetch failed: {snapshot_response.text}",
+                    snapshot_response.status_code,
+                )
 
-                return await snapshot_response.text()
+            return snapshot_response.text
 
     def _run(
         self,

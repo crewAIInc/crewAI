@@ -191,6 +191,14 @@ O `SeleniumScrapingTool` é especialmente útil para extrair sites com conteúdo
 
 Você pode ajustar o parâmetro `wait_time` para garantir que todo o conteúdo dinâmico tenha sido carregado antes da extração.
 
+## Endereços Privados
+
+A ferramenta se recusa a abrir endereços privados e internos, incluindo `localhost`, e não retorna a página se o navegador acabar em um deles. Para permitir um host interno, liste o hostname em [`CREWAI_TOOLS_ALLOWED_PRIVATE_HOSTS`](/pt-BR/tools/file-document/urlreadtool#permitir-um-host-interno).
+
+<Warning>
+    O navegador em si não é restrito. Uma página pública ainda pode fazê-lo enviar requisições à sua rede interna, e um site que muda sua resposta de DNS depois da verificação pode contorná-la. Se os agentes abrem páginas em que você não confia, execute o navegador onde ele não alcance serviços internos.
+</Warning>
+
 ## Conclusão
 
 O `SeleniumScrapingTool` fornece uma maneira poderosa de extrair conteúdo de sites utilizando automação de navegador. Ao permitir que agentes interajam com sites como um usuário real, ele facilita a raspagem de conteúdo dinâmico que seria difícil ou impossível de extrair utilizando métodos mais simples. Esta ferramenta é especialmente útil para pesquisas, coleta de dados e tarefas de monitoramento que envolvem aplicações web modernas com conteúdo renderizado por JavaScript.

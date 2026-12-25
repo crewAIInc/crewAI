@@ -353,6 +353,27 @@ The directory name must match the `name` field in `SKILL.md`. The `scripts/`, `r
 
 ---
 
+## Reference Files
+
+When an agent loads a skill at runtime, `load_skill` also lists the skill's files under `scripts/`, `references/`, and `assets/`. To read one, the agent calls `load_skill` again with `file` set to the file's path inside the skill folder:
+
+```json
+{"skill_name": "pricing-estimator", "file": "references/rates.md"}
+```
+
+The tool returns that file's text, and nothing else. It only reads:
+
+- files inside the skill's own folder: a path that leads outside it, through `..`, an absolute path, or a symlink, is refused
+- files that aren't hidden: `.env`, or anything in a folder such as `.git/`, is refused
+- UTF-8 text files
+- files of 100,000 bytes or less
+
+A refused read comes back to the agent as a message saying why. Skills installed from the Skills Repository work the same way: their files are read from the folder they were downloaded to. Say in `SKILL.md` which file to read and when, for example "Read `references/rates.md` before quoting a price."
+
+An always-on skill activated with `activate_skill()` works the same way: its files are listed after its instructions in the prompt, and the agent gets `load_skill` to read them. A long file list is cut short, with a count of the files left out; the agent can still read one of those when `SKILL.md` names it. An always-on skill with no files under `scripts/`, `references/`, or `assets/` adds no tool. Neither does an inline string, which has no folder.
+
+---
+
 ## Pre-loading Skills
 
 For more control, you can discover and activate skills programmatically.
@@ -387,7 +408,7 @@ Skills use **progressive disclosure** — only loading what's needed at each sta
 | :--------- | :------------------------------------ | :---------------------------------------- |
 | Discovery  | Name, description, frontmatter fields | Agent setup or `discover_skills()`        |
 | Activation | Full SKILL.md body text               | Relevant runtime request or `activate_skill()` |
-| Resources  | Resource directory catalog            | Explicit `load_resources()` call          |
+| Resources  | Resource directory catalog            | Runtime `load_skill` call, `load_resources()`, or agent setup for an always-on skill |
 
 With `skills=["./skills"]`, the directory is discovered at setup but the full
 instructions are not placed in every prompt. The agent reviews the metadata on
@@ -408,7 +429,7 @@ Both skills and knowledge modify the agent's prompt, but they serve different pu
 | Aspect | Skills | Knowledge |
 | :--- | :--- | :--- |
 | **What it provides** | Instructions, procedures, guidelines | Facts, data, information |
-| **How it's stored** | Markdown files (SKILL.md) | Embedded in vector store (ChromaDB) |
+| **How it's stored** | Markdown files (SKILL.md) | Embedded in vector store (Qdrant by default) |
 | **How it's retrieved** | Entire body injected into prompt | Semantic search finds relevant chunks |
 | **Best for** | Methodology, checklists, style guides | Company docs, product info, reference data |
 | **Set via** | `skills=["./skills"]` | `knowledge_sources=[source]` |

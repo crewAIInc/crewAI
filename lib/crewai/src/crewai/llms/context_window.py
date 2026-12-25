@@ -2,6 +2,8 @@
 
 Limits come from a checked-in snapshot of LiteLLM's model catalog:
 https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json
+It lists every model but keeps only the fields read here; to read another one, add
+it to ``CATALOG_FIELDS`` in ``crewai_devtools.litellm_catalog_update``.
 
 ``resolve_context_window_size`` applies the usable context ratio, so every
 call site shares one matching rule.
@@ -55,6 +57,8 @@ _REGION_PREFIXES: Final[tuple[str, ...]] = (
     "eu.",
     "au.",
     "jp.",
+    "in.",
+    "ca.",
 )
 _VENDOR_PREFIXES: Final[tuple[str, ...]] = (
     "anthropic.",
