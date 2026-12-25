@@ -395,7 +395,10 @@ class ReadFileTool(BaseTool):
         )
 
         if any(content_type.startswith(t) for t in text_types):
-            return content.decode("utf-8")
+            # A file labelled as text may still use another encoding (Latin-1,
+            # GBK, ...). Replace undecodable bytes instead of raising: partial
+            # text is more useful to an agent than an error.
+            return content.decode("utf-8", errors="replace")
 
         # Text whose type was given as something else, e.g. application/csv or
         # application/octet-stream for a file named without an extension.
