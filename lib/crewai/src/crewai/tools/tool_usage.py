@@ -784,15 +784,22 @@ class ToolUsage:
 
     def _select_tool(self, tool_name: str) -> Any:
         sanitized_input = sanitize_tool_name(tool_name)
-        for tool in self.tools:
-            if sanitize_tool_name(tool.name) == sanitized_input:
-                return tool
-        # Forgive only a misplaced separator ("setbalance" for "set_balance"). A name
-        # that is merely similar can be another tool: "lock_account", "unlock_account".
+        # Every name without ASCII letters or digits is "" here, so "" is not exact.
+        if sanitized_input:
+            for tool in self.tools:
+                if sanitize_tool_name(tool.name) == sanitized_input:
+                    return tool
+        # Forgive only a misplaced separator ("setbalance" for "set_balance"), and only
+        # if a single tool fits. A name that is merely similar can be another tool:
+        # "lock_account", "unlock_account".
         compact_input = sanitized_input.replace("_", "")
-        for tool in self.tools:
-            if sanitize_tool_name(tool.name).replace("_", "") == compact_input:
-                return tool
+        matches = [
+            tool
+            for tool in self.tools
+            if sanitize_tool_name(tool.name).replace("_", "") == compact_input
+        ]
+        if len(matches) == 1:
+            return matches[0]
         if self.task:
             self.task.increment_tools_errors()
         tool_selection_data: dict[str, Any] = {

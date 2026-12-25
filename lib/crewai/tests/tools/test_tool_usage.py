@@ -685,6 +685,27 @@ def test_exact_tool_name_wins_over_another_spelling():
     assert ran == ["log_in"]
 
 
+@pytest.mark.parametrize(
+    ("requested", "available"),
+    [
+        ("l_ogin", ["login", "log_in"]),
+        # Hindi "weather", with the tools "delete" and "weather": all sanitize to "".
+        ("मौसम", ["हटाएं", "मौसम"]),
+    ],
+)
+def test_name_that_fits_two_tools_runs_neither(requested: str, available: list[str]):
+    ran, result = _request_tool(requested, available)
+
+    assert ran == []
+    assert f"Action '{requested}' don't exist" in result
+
+
+def test_only_tool_without_ascii_in_its_name_still_runs():
+    ran, _ = _request_tool("मौसम", ["मौसम"])
+
+    assert ran == ["मौसम"]
+
+
 def test_tool_validate_input_error_event():
     """Test tool validation input error event emission from ToolUsage class."""
     mock_agent = MagicMock()
