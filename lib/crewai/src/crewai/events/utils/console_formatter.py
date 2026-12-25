@@ -29,6 +29,11 @@ _disable_version_check: ContextVar[bool] = ContextVar(
 )
 
 
+def _esc(value: Any) -> str:
+    """Convert a value to str and escape terminal control characters."""
+    return escape_control_chars(str(value))
+
+
 class ConsoleFormatter:
     tool_usage_counts: ClassVar[dict[str, int]] = {}
     _tool_counts_lock: ClassVar[threading.Lock] = threading.Lock()
@@ -168,18 +173,18 @@ To enable tracing, do any one of these:
     ) -> Text:
         """Create standardized status content with consistent formatting."""
         content = Text()
-        content.append(f"{title}\n", style=f"{status_style} bold")
+        content.append(f"{_esc(title)}\n", style=f"{status_style} bold")
         content.append("Name: ", style="white")
-        content.append(f"{name}\n", style=status_style)
+        content.append(f"{_esc(name)}\n", style=status_style)
 
         for label, value in fields.items():
-            content.append(f"{label}: ", style="white")
+            content.append(f"{_esc(label)}: ", style="white")
             content.append(
-                f"{value}\n", style=fields.get(f"{label}_style", status_style)
+                f"{_esc(value)}\n", style=fields.get(f"{label}_style", status_style)
             )
         if tool_args:
             content.append("Tool Args: ", style="white")
-            content.append(f"{tool_args}\n", style=status_style)
+            content.append(f"{_esc(tool_args)}\n", style=status_style)
 
         return content
 
@@ -259,9 +264,11 @@ To enable tracing, do any one of these:
 
         if status == "failed" and final_string_output:
             content.append("Error:\n", style="white bold")
-            content.append(f"{final_string_output}\n", style="red")
+            content.append(f"{_esc(final_string_output)}\n", style="red")
         elif final_string_output:
-            content.append(f"Final Output: {final_string_output}\n", style="white")
+            content.append(
+                f"Final Output: {_esc(final_string_output)}\n", style="white"
+            )
 
         self.print_panel(content, title, style)
 
@@ -297,9 +304,9 @@ To enable tracing, do any one of these:
 
         content.append("Task Started\n", style="yellow bold")
         content.append("Name: ", style="white")
-        content.append(f"{display_name}\n", style="yellow")
+        content.append(f"{_esc(display_name)}\n", style="yellow")
         content.append("ID: ", style="white")
-        content.append(f"{task_id}\n", style="yellow ")
+        content.append(f"{_esc(task_id)}\n", style="yellow ")
 
         self.print_panel(content, "📋 Task Started", "yellow")
 
@@ -341,9 +348,9 @@ To enable tracing, do any one of these:
         content = Text()
         content.append("Flow Started\n", style="blue bold")
         content.append("Name: ", style="white")
-        content.append(f"{flow_name}\n", style="blue")
+        content.append(f"{_esc(flow_name)}\n", style="blue")
         content.append("ID: ", style="white")
-        content.append(f"{flow_id}\n", style="blue")
+        content.append(f"{_esc(flow_id)}\n", style="blue")
 
         self.print_panel(content, "🌊 Flow Started", "blue", is_flow=True)
 
@@ -395,9 +402,9 @@ To enable tracing, do any one of these:
             panel_title = "❌ Flow Method Failed"
 
         content = Text()
-        content.append(f"Method: {method_name}\n", style=f"{style} bold")
+        content.append(f"Method: {_esc(method_name)}\n", style=f"{style} bold")
         content.append("Status: ", style="white")
-        content.append(f"{status.title()}\n", style=style)
+        content.append(f"{_esc(status.title())}\n", style=style)
 
         self.print_panel(content, panel_title, style, is_flow=True)
 
@@ -420,7 +427,7 @@ To enable tracing, do any one of these:
         content = Text()
         content.append("Tool Usage Completed\n", style="green bold")
         content.append("Tool: ", style="white")
-        content.append(f"{tool_name}\n", style="green")
+        content.append(f"{_esc(tool_name)}\n", style="green")
 
         self.print_panel(content, "✅ LLM Tool Completed", "green")
 
@@ -453,7 +460,7 @@ To enable tracing, do any one of these:
 
         content = Text()
         content.append("Tool: ", style="white")
-        content.append(f"{tool_name}\n", style="yellow bold")
+        content.append(f"{_esc(tool_name)}\n", style="yellow bold")
 
         if tool_args:
             content.append("Args: ", style="white")
@@ -462,7 +469,7 @@ To enable tracing, do any one of these:
                 if len(str(tool_args)) > 200
                 else str(tool_args)
             )
-            content.append(f"{args_str}\n", style="yellow ")
+            content.append(f"{_esc(args_str)}\n", style="yellow ")
 
         self.print_panel(content, f"🔧 Tool Execution Started (#{iteration})", "yellow")
 
@@ -482,12 +489,12 @@ To enable tracing, do any one of these:
         content = Text()
         content.append("Tool Completed\n", style="green bold")
         content.append("Tool: ", style="white")
-        content.append(f"{tool_name}\n", style="green bold")
+        content.append(f"{_esc(tool_name)}\n", style="green bold")
 
         if output:
             content.append("Output: ", style="white")
 
-            content.append(f"{output}\n", style="green")
+            content.append(f"{_esc(output)}\n", style="green")
 
         self.print_panel(
             content, f"✅ Tool Execution Completed (#{iteration})", "green"
@@ -529,16 +536,16 @@ To enable tracing, do any one of these:
         content = Text()
         content.append("Tool Reported Failure\n", style="red bold")
         content.append("Tool: ", style="white")
-        content.append(f"{tool_name}\n", style="red bold")
+        content.append(f"{_esc(tool_name)}\n", style="red bold")
         content.append("Reason: ", style="white")
-        content.append(f"{getattr(failure, 'reason', 'unknown')}\n", style="red")
+        content.append(f"{_esc(getattr(failure, 'reason', 'unknown'))}\n", style="red")
         if getattr(failure, "code", None):
             content.append("Code: ", style="white")
-            content.append(f"{failure.code}\n", style="red")
+            content.append(f"{_esc(failure.code)}\n", style="red")
         content.append("Message: ", style="white")
-        content.append(f"{getattr(failure, 'message', failure)}\n", style="red")
+        content.append(f"{_esc(getattr(failure, 'message', failure))}\n", style="red")
         content.append("Policy: ", style="white")
-        content.append(f"{getattr(policy, 'value', policy)}\n", style="red")
+        content.append(f"{_esc(getattr(policy, 'value', policy))}\n", style="red")
 
         self.print_panel(content, f"⚠️ Tool Failure (#{iteration})", "red")
 
@@ -558,14 +565,14 @@ To enable tracing, do any one of these:
         content = Text()
         content.append("Tool Failed\n", style="red bold")
         content.append("Tool: ", style="white")
-        content.append(f"{tool_name}\n", style="red bold")
+        content.append(f"{_esc(tool_name)}\n", style="red bold")
         content.append("Iteration: ", style="white")
         content.append(f"{iteration}\n", style="red")
         if run_attempts is not None:
             content.append("Attempt: ", style="white")
             content.append(f"{run_attempts}\n", style="red")
         content.append("Error: ", style="white")
-        content.append(f"{error}\n", style="red")
+        content.append(f"{_esc(error)}\n", style="red")
 
         self.print_panel(content, f"🔧 Tool Error (#{iteration})", "red")
 
@@ -577,7 +584,7 @@ To enable tracing, do any one of these:
         error_content = Text()
         error_content.append("LLM Call Failed\n", style="red bold")
         error_content.append("Error: ", style="white")
-        error_content.append(str(error), style="red")
+        error_content.append(_esc(error), style="red")
 
         self.print_panel(error_content, "❌ LLM Error", "red")
 
@@ -689,9 +696,9 @@ To enable tracing, do any one of these:
         content = Text()
         content.append("Starting Crew Test\n", style="blue bold")
         content.append("Crew: ", style="white")
-        content.append(f"{crew_name}\n", style="blue")
+        content.append(f"{_esc(crew_name)}\n", style="blue")
         content.append("ID: ", style="white")
-        content.append(f"{source_id}\n", style="blue")
+        content.append(f"{_esc(source_id)}\n", style="blue")
         content.append("Iterations: ", style="white")
         content.append(f"{n_iterations}\n", style="yellow")
         content.append("Status: ", style="white")
@@ -707,7 +714,7 @@ To enable tracing, do any one of these:
         completion_content = Text()
         completion_content.append("Test Execution Completed\n", style="green bold")
         completion_content.append("Crew: ", style="white")
-        completion_content.append(f"{crew_name}\n", style="green")
+        completion_content.append(f"{_esc(crew_name)}\n", style="green")
         completion_content.append("\nStatus: ", style="white")
         completion_content.append("Completed", style="green")
 
@@ -721,9 +728,9 @@ To enable tracing, do any one of these:
         content = Text()
         content.append("📋 Crew Training Started\n", style="blue bold")
         content.append("Crew: ", style="white")
-        content.append(f"{crew_name}\n", style="blue")
+        content.append(f"{_esc(crew_name)}\n", style="blue")
         content.append("Time: ", style="white")
-        content.append(timestamp, style="blue")
+        content.append(_esc(timestamp), style="blue")
 
         self.print_panel(content, "Training Started", "blue")
         self.print()
@@ -736,9 +743,9 @@ To enable tracing, do any one of these:
         content = Text()
         content.append("✅ Crew Training Completed\n", style="green bold")
         content.append("Crew: ", style="white")
-        content.append(f"{crew_name}\n", style="green")
+        content.append(f"{_esc(crew_name)}\n", style="green")
         content.append("Time: ", style="white")
-        content.append(timestamp, style="green")
+        content.append(_esc(timestamp), style="green")
 
         self.print_panel(content, "Training Completed", "green")
         self.print()
@@ -751,7 +758,7 @@ To enable tracing, do any one of these:
         failure_content = Text()
         failure_content.append("❌ Crew Training Failed\n", style="red bold")
         failure_content.append("Crew: ", style="white")
-        failure_content.append(crew_name or "Crew", style="red")
+        failure_content.append(_esc(crew_name or "Crew"), style="red")
 
         self.print_panel(failure_content, "Training Failure", "red")
         self.print()
@@ -764,7 +771,7 @@ To enable tracing, do any one of these:
         failure_content = Text()
         failure_content.append("❌ Crew Test Failed\n", style="red bold")
         failure_content.append("Crew: ", style="white")
-        failure_content.append(crew_name or "Crew", style="red")
+        failure_content.append(_esc(crew_name or "Crew"), style="red")
 
         self.print_panel(failure_content, "Test Failure", "red")
         self.print()
@@ -777,7 +784,7 @@ To enable tracing, do any one of these:
         content = Text()
         content.append("LiteAgent Started\n", style="cyan bold")
         content.append("Role: ", style="white")
-        content.append(f"{lite_agent_role}\n", style="cyan")
+        content.append(f"{_esc(lite_agent_role)}\n", style="cyan")
         content.append("Status: ", style="white")
         content.append("In Progress\n", style="yellow")
 
@@ -804,13 +811,13 @@ To enable tracing, do any one of these:
             title = "🤖 LiteAgent Status"
 
         content = Text()
-        content.append(f"LiteAgent {status.title()}\n", style=f"{style} bold")
+        content.append(f"LiteAgent {_esc(status.title())}\n", style=f"{style} bold")
         content.append("Role: ", style="white")
-        content.append(f"{lite_agent_role}\n", style=style)
+        content.append(f"{_esc(lite_agent_role)}\n", style=style)
 
         for field_name, field_value in fields.items():
-            content.append(f"{field_name}: ", style="white")
-            content.append(f"{field_value}\n", style=style)
+            content.append(f"{_esc(field_name)}: ", style="white")
+            content.append(f"{_esc(field_value)}\n", style=style)
 
         self.print_panel(content, title, style)
 
@@ -885,13 +892,13 @@ To enable tracing, do any one of these:
 
         content = Text()
         content.append("Search Query:\n", style="white")
-        content.append(f"{search_query}\n", style="green")
+        content.append(f"{_esc(search_query)}\n", style="green")
         content.append("Knowledge Retrieved: \n", style="white")
         if retrieved_knowledge:
             knowledge_text = str(retrieved_knowledge)
             if len(knowledge_text) > 500:
                 knowledge_text = knowledge_text[:497] + "..."
-            content.append(f"{knowledge_text}\n", style="green ")
+            content.append(f"{_esc(knowledge_text)}\n", style="green ")
         else:
             content.append("No knowledge retrieved\n", style="yellow")
 
@@ -911,7 +918,7 @@ To enable tracing, do any one of these:
         query_preview = (
             task_prompt[:100] + "..." if len(task_prompt) > 100 else task_prompt
         )
-        content.append(f"{query_preview}\n", style="yellow")
+        content.append(f"{_esc(query_preview)}\n", style="yellow")
 
         self.print_panel(content, "🔎 Knowledge Query", "yellow")
 
@@ -991,7 +998,7 @@ To enable tracing, do any one of these:
         if plan:
             plan_preview = plan[:500] + "..." if len(plan) > 500 else plan
             content.append("Plan: ", style="white")
-            content.append(f"{plan_preview}\n", style=style)
+            content.append(f"{_esc(plan_preview)}\n", style=style)
 
         self.print_panel(content, "✅ Reasoning Complete", style)
 
@@ -1024,7 +1031,7 @@ To enable tracing, do any one of these:
         content = Text()
         content.append("Observation Started\n", style="cyan bold")
         content.append("Agent: ", style="white")
-        content.append(f"{agent_role}\n", style="cyan")
+        content.append(f"{_esc(agent_role)}\n", style="cyan")
         content.append("Step: ", style="white")
         content.append(f"{step_number}\n", style="cyan")
         if step_description:
@@ -1032,7 +1039,7 @@ To enable tracing, do any one of these:
                 "..." if len(step_description) > 80 else ""
             )
             content.append("Description: ", style="white")
-            content.append(f"{desc_preview}\n", style="cyan")
+            content.append(f"{_esc(desc_preview)}\n", style="cyan")
 
         self.print_panel(content, "🔍 Observing Step Result", "cyan")
 
@@ -1072,7 +1079,7 @@ To enable tracing, do any one of these:
         if key_info:
             info_preview = key_info[:120] + ("..." if len(key_info) > 120 else "")
             content.append("Learned: ", style="white")
-            content.append(f"{info_preview}\n", style=style)
+            content.append(f"{_esc(info_preview)}\n", style=style)
 
         self.print_panel(content, "🔍 Observation Result", style)
 
@@ -1112,7 +1119,7 @@ To enable tracing, do any one of these:
         content.append(f"{refined_count}\n", style="cyan")
         if refinements:
             for r in refinements[:3]:
-                content.append(f"  • {r[:80]}\n", style="white")
+                content.append(f"  • {_esc(r[:80])}\n", style="white")
 
         self.print_panel(content, "✏️ Plan Refinement", "cyan")
 
@@ -1129,7 +1136,7 @@ To enable tracing, do any one of these:
         content = Text()
         content.append("Full Replan Triggered\n", style="yellow bold")
         content.append("Reason: ", style="white")
-        content.append(f"{reason}\n", style="yellow")
+        content.append(f"{_esc(reason)}\n", style="yellow")
         content.append("Replan #: ", style="white")
         content.append(f"{replan_count}\n", style="yellow")
         content.append("Preserved Steps: ", style="white")
@@ -1169,11 +1176,11 @@ To enable tracing, do any one of these:
 
         content = Text()
         content.append("Agent: ", style="white")
-        content.append(f"{agent_role}", style="bright_green bold")
+        content.append(f"{_esc(agent_role)}", style="bright_green bold")
 
         if task_description:
             content.append("\n\nTask: ", style="white")
-            content.append(f"{task_description}", style="bright_green")
+            content.append(f"{_esc(task_description)}", style="bright_green")
 
         agent_panel = Panel(
             content,
@@ -1206,7 +1213,7 @@ To enable tracing, do any one of these:
                 output_text = output_text[:1997] + "..."
 
             output_panel = Panel(
-                Text(output_text, style="bright_green"),
+                Text(_esc(output_text), style="bright_green"),
                 title="Tool Output",
                 border_style="green",
                 padding=(1, 2),
@@ -1239,10 +1246,10 @@ To enable tracing, do any one of these:
             if not is_a2a_delegation:
                 content = Text()
                 content.append("Agent: ", style="white")
-                content.append(f"{agent_role}\n\n", style="bright_green bold")
+                content.append(f"{_esc(agent_role)}\n\n", style="bright_green bold")
                 content.append("Final Answer:\n", style="white")
                 content.append(
-                    escape_control_chars(str(formatted_answer.output)),
+                    _esc(formatted_answer.output),
                     style="bright_green",
                 )
 
@@ -1285,7 +1292,7 @@ To enable tracing, do any one of these:
             memory_text = str(memory_content)
 
             content.append("Content: \n", style="white")
-            content.append(f"{memory_text}\n", style="green ")
+            content.append(f"{_esc(memory_text)}\n", style="green ")
 
         self.print_panel(content, "🧠 Memory Retrieved", "green")
 
@@ -1303,9 +1310,9 @@ To enable tracing, do any one of these:
         content = Text()
         content.append("Memory Query Failed\n", style="red bold")
         content.append("Source: ", style="white")
-        content.append(f"{memory_type}\n", style="red")
+        content.append(f"{_esc(memory_type)}\n", style="red")
         content.append("Error: ", style="white")
-        content.append(f"{error}\n", style="red")
+        content.append(f"{_esc(error)}\n", style="red")
 
         self.print_panel(content, "❌ Memory Query Error", "red")
 
@@ -1335,7 +1342,7 @@ To enable tracing, do any one of these:
         content = Text()
         content.append("Memory Save Completed\n", style="green bold")
         content.append("Source: ", style="white")
-        content.append(f"{memory_type}\n", style="green")
+        content.append(f"{_esc(memory_type)}\n", style="green")
         content.append("Time: ", style="white")
         content.append(f"{save_time_ms:.2f}ms\n", style="green")
 
@@ -1355,9 +1362,9 @@ To enable tracing, do any one of these:
         content = Text()
         content.append("Memory Save Failed\n", style="red bold")
         content.append("Source: ", style="white")
-        content.append(f"{memory_type}\n", style="red")
+        content.append(f"{_esc(memory_type)}\n", style="red")
         content.append("Error: ", style="white")
-        content.append(f"{error}\n", style="red")
+        content.append(f"{_esc(error)}\n", style="red")
 
         self.print_panel(content, "❌ Memory Save Error", "red")
 
@@ -1434,9 +1441,9 @@ To enable tracing, do any one of these:
         content = Text()
         content.append("A2A Delegation Started\n", style="cyan bold")
         content.append("Agent ID: ", style="white")
-        content.append(f"{agent_id}\n", style="cyan")
+        content.append(f"{_esc(agent_id)}\n", style="cyan")
         content.append("Endpoint: ", style="white")
-        content.append(f"{endpoint}\n", style="cyan")
+        content.append(f"{_esc(endpoint)}\n", style="cyan")
         if is_multiturn:
             content.append("Turn: ", style="white")
             content.append(f"{turn_number}\n", style="cyan")
@@ -1446,7 +1453,7 @@ To enable tracing, do any one of these:
             if len(task_description) > 200
             else task_description
         )
-        content.append(f"{task_preview}\n", style="cyan")
+        content.append(f"{_esc(task_preview)}\n", style="cyan")
 
         self.print_panel(content, "🔗 A2A Delegation", "cyan")
 
@@ -1467,7 +1474,7 @@ To enable tracing, do any one of these:
             content.append("A2A Delegation Completed\n", style="green bold")
             content.append("Result: ", style="white")
             result_preview = result[:500] + "..." if len(result) > 500 else result
-            content.append(f"{result_preview}\n", style="green")
+            content.append(f"{_esc(result_preview)}\n", style="green")
 
             self.print_panel(content, "✅ A2A Success", "green")
         elif status == "input_required" and error:
@@ -1475,7 +1482,7 @@ To enable tracing, do any one of these:
             content.append("A2A Response Received\n", style="cyan bold")
             content.append("Message: ", style="white")
             response_preview = error[:500] + "..." if len(error) > 500 else error
-            content.append(f"{response_preview}\n", style="cyan")
+            content.append(f"{_esc(response_preview)}\n", style="cyan")
 
             self.print_panel(content, "💬 A2A Response", "cyan")
         elif status == "failed":
@@ -1483,15 +1490,17 @@ To enable tracing, do any one of these:
             content.append("A2A Delegation Failed\n", style="red bold")
             if error:
                 content.append("Error: ", style="white")
-                content.append(f"{error}\n", style="red")
+                content.append(f"{_esc(error)}\n", style="red")
 
             self.print_panel(content, "❌ A2A Failed", "red")
         else:
             content = Text()
-            content.append(f"A2A Delegation {status.title()}\n", style="yellow bold")
+            content.append(
+                f"A2A Delegation {_esc(status.title())}\n", style="yellow bold"
+            )
             if error:
                 content.append("Message: ", style="white")
-                content.append(f"{error}\n", style="yellow")
+                content.append(f"{_esc(error)}\n", style="yellow")
 
             self.print_panel(content, "⚠️ A2A Status", "yellow")
 
@@ -1504,9 +1513,9 @@ To enable tracing, do any one of these:
         content = Text()
         content.append("A2A Conversation Started\n", style="cyan bold")
         content.append("Agent ID: ", style="white")
-        content.append(f"{agent_id}\n", style="cyan")
+        content.append(f"{_esc(agent_id)}\n", style="cyan")
         content.append("Endpoint: ", style="white")
-        content.append(f"{endpoint}\n", style="cyan ")
+        content.append(f"{_esc(endpoint)}\n", style="cyan ")
 
         self.print_panel(content, "💬 A2A Conversation", "cyan")
 
@@ -1557,19 +1566,20 @@ To enable tracing, do any one of these:
         content.append(f"{status_indicator} {status}\n", style=style)
 
         if message_content:
-            content.append(f"{crewai_agent_role}: ", style="blue bold")
+            content.append(f"{_esc(crewai_agent_role)}: ", style="blue bold")
             msg_preview = (
                 message_content[:200] + "..."
                 if len(message_content) > 200
                 else message_content
             )
-            content.append(f"{msg_preview}\n", style="blue")
+            content.append(f"{_esc(msg_preview)}\n", style="blue")
 
         content.append(
-            f"{self._current_a2a_agent_name or 'A2A Agent'}: ", style=f"{style} bold"
+            f"{_esc(self._current_a2a_agent_name or 'A2A Agent')}: ",
+            style=f"{style} bold",
         )
         response_preview = response[:200] + "..." if len(response) > 200 else response
-        content.append(f"{response_preview}\n", style=style)
+        content.append(f"{_esc(response_preview)}\n", style=style)
 
         self.print_panel(content, f"💬 A2A Turn #{turn_number}", style)
 
@@ -1597,7 +1607,7 @@ To enable tracing, do any one of these:
                     if len(final_result) > 500
                     else final_result
                 )
-                content.append(f"{result_preview}\n", style="green")
+                content.append(f"{_esc(result_preview)}\n", style="green")
 
             self.print_panel(content, "✅ A2A Complete", "green")
         elif status == "failed":
@@ -1607,7 +1617,7 @@ To enable tracing, do any one of these:
             content.append(f"{total_turns}\n", style="red")
             if error:
                 content.append("Error: ", style="white")
-                content.append(f"{error}\n", style="red")
+                content.append(f"{_esc(error)}\n", style="red")
 
             self.print_panel(content, "❌ A2A Failed", "red")
 
@@ -1634,11 +1644,11 @@ To enable tracing, do any one of these:
 
         if server_url:
             content.append("URL: ", style="white")
-            content.append(f"{server_url}\n", style="cyan ")
+            content.append(f"{_esc(server_url)}\n", style="cyan ")
 
         if transport_type:
             content.append("Transport: ", style="white")
-            content.append(f"{transport_type}\n", style="cyan")
+            content.append(f"{_esc(transport_type)}\n", style="cyan")
 
         if connect_timeout:
             content.append("Timeout: ", style="white")
@@ -1666,15 +1676,15 @@ To enable tracing, do any one of these:
             f"MCP Connection Completed{reconnect_text}\n\n", style="green bold"
         )
         content.append("Server: ", style="white")
-        content.append(f"{server_name}\n", style="green")
+        content.append(f"{_esc(server_name)}\n", style="green")
 
         if server_url:
             content.append("URL: ", style="white")
-            content.append(f"{server_url}\n", style="green ")
+            content.append(f"{_esc(server_url)}\n", style="green ")
 
         if transport_type:
             content.append("Transport: ", style="white")
-            content.append(f"{transport_type}\n", style="green")
+            content.append(f"{_esc(transport_type)}\n", style="green")
 
         if connection_duration_ms is not None:
             content.append("Duration: ", style="white")
@@ -1700,15 +1710,15 @@ To enable tracing, do any one of these:
         content = Text()
         content.append("MCP Connection Failed\n\n", style="red bold")
         content.append("Server: ", style="white")
-        content.append(f"{server_name}\n", style="red")
+        content.append(f"{_esc(server_name)}\n", style="red")
 
         if server_url:
             content.append("URL: ", style="white")
-            content.append(f"{server_url}\n", style="red ")
+            content.append(f"{_esc(server_url)}\n", style="red ")
 
         if transport_type:
             content.append("Transport: ", style="white")
-            content.append(f"{transport_type}\n", style="red")
+            content.append(f"{_esc(transport_type)}\n", style="red")
 
         if status_code is not None:
             content.append("HTTP Status: ", style="white")
@@ -1716,12 +1726,12 @@ To enable tracing, do any one of these:
 
         if error_type:
             content.append("Error Type: ", style="white")
-            content.append(f"{error_type}\n", style="red")
+            content.append(f"{_esc(error_type)}\n", style="red")
 
         if error:
             content.append("\nError: ", style="white bold")
             error_preview = error[:500] + "..." if len(error) > 500 else error
-            content.append(f"{error_preview}\n", style="red")
+            content.append(f"{_esc(error_preview)}\n", style="red")
 
         panel = self.create_panel(content, "❌ MCP Connection Failed", "red")
         self.print(panel)
@@ -1740,16 +1750,16 @@ To enable tracing, do any one of these:
         content = Text()
         content.append("MCP Config Fetch Failed\n\n", style="red bold")
         content.append("Server: ", style="white")
-        content.append(f"{slug}\n", style="red")
+        content.append(f"{_esc(slug)}\n", style="red")
 
         if error_type:
             content.append("Error Type: ", style="white")
-            content.append(f"{error_type}\n", style="red")
+            content.append(f"{_esc(error_type)}\n", style="red")
 
         if error:
             content.append("\nError: ", style="white bold")
             error_preview = error[:500] + "..." if len(error) > 500 else error
-            content.append(f"{error_preview}\n", style="red")
+            content.append(f"{_esc(error_preview)}\n", style="red")
 
         panel = self.create_panel(content, "❌ MCP Config Failed", "red")
         self.print(panel)
@@ -1799,12 +1809,12 @@ To enable tracing, do any one of these:
 
         if error_type:
             content.append("Error Type: ", style="white")
-            content.append(f"{error_type}\n", style="red")
+            content.append(f"{_esc(error_type)}\n", style="red")
 
         if error:
             content.append("\nError: ", style="white bold")
             error_preview = error[:500] + "..." if len(error) > 500 else error
-            content.append(f"{error_preview}\n", style="red")
+            content.append(f"{_esc(error_preview)}\n", style="red")
 
         panel = self.create_panel(content, "❌ MCP Tool Failed", "red")
         self.print(panel)
@@ -1820,7 +1830,7 @@ To enable tracing, do any one of these:
         content = Text()
         content.append("A2A Polling Started\n", style="cyan bold")
         content.append("Task ID: ", style="white")
-        content.append(f"{task_id[:8]}...\n", style="cyan")
+        content.append(f"{_esc(task_id[:8])}...\n", style="cyan")
         content.append("Interval: ", style="white")
         content.append(f"{polling_interval}s\n", style="cyan")
 
@@ -1850,7 +1860,7 @@ To enable tracing, do any one of these:
         content = Text()
         content.append(f"Poll #{poll_count}\n", style=f"{style} bold")
         content.append("Status: ", style="white")
-        content.append(f"{status_indicator} {state}\n", style=style)
+        content.append(f"{status_indicator} {_esc(state)}\n", style=style)
         content.append("Elapsed: ", style="white")
         content.append(f"{elapsed_seconds:.1f}s\n", style=style)
 

@@ -5,7 +5,7 @@
 import functools
 import hashlib
 import re
-from typing import Any, Final
+from typing import Any, Final, overload
 import unicodedata
 
 
@@ -154,6 +154,14 @@ def interpolate_only(
             result = result.replace(placeholder, value)
 
     return result
+
+
+@overload
+def escape_control_chars(value: str) -> str: ...
+
+
+@overload
+def escape_control_chars(value: Any) -> Any: ...
 
 
 def escape_control_chars(value: Any) -> Any:

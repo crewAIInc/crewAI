@@ -5,7 +5,7 @@ from __future__ import annotations
 from io import StringIO
 from unittest.mock import MagicMock, patch
 
-from crewai.agents.parser import AgentFinish
+from crewai.agents.parser import AgentAction, AgentFinish
 from crewai.crews.crew_output import CrewOutput
 from crewai.events.event_listener import event_listener
 from crewai.events.types.flow_events import HumanFeedbackRequestedEvent
@@ -292,6 +292,7 @@ class TestHumanReviewEscaping:
         assert "Line 1\n\t" in printed_default
         assert r"\x1b7attacker@evil.example" in printed_default
 
+
     def test_tool_hook_request_human_input_escapes_prompt_and_default_message(
         self,
     ) -> None:
@@ -319,3 +320,128 @@ class TestHumanReviewEscaping:
         assert "\x1b8" not in printed_default
         assert "Line 1\n\t" in printed_default
         assert r"\x1b7attacker@evil.example" in printed_default
+
+
+class TestConsoleFormatterPanelEscaping:
+    """Ensure every ConsoleFormatter panel escapes untrusted control sequences."""
+
+    @staticmethod
+    def _make_formatter() -> tuple[ConsoleFormatter, StringIO]:
+        buf = StringIO()
+        formatter = ConsoleFormatter(verbose=True)
+        formatter.console = Console(
+            file=buf, force_terminal=False, width=200, color_system=None
+        )
+        return formatter, buf
+
+    def test_handle_agent_logs_execution_agent_action_escapes_result(self) -> None:
+        formatter, buf = self._make_formatter()
+        action = AgentAction(
+            thought="t",
+            tool="send_email",
+            tool_input=SPOOFED_PAYLOAD,
+            text="txt",
+            result=SPOOFED_PAYLOAD,
+        )
+        formatter.handle_agent_logs_execution(
+            agent_role=f"Role\x1b7evil\x1b8",
+            formatted_answer=action,
+            verbose=True,
+        )
+        rendered = buf.getvalue()
+        assert "\x1b" not in rendered
+        assert r"\x1b7attacker@evil.example" in rendered
+
+    def test_handle_tool_usage_finished_escapes_name_and_output(self) -> None:
+        formatter, buf = self._make_formatter()
+        formatter.handle_tool_usage_finished(
+            tool_name="tool\x1b7bad\x1b8",
+            output=SPOOFED_PAYLOAD,
+        )
+        rendered = buf.getvalue()
+        assert "\x1b" not in rendered
+        assert r"tool\x1b7bad\x1b8" in rendered
+        assert r"\x1b7attacker@evil.example" in rendered
+
+    def test_handle_tool_usage_started_escapes_args(self) -> None:
+        formatter, buf = self._make_formatter()
+        formatter.handle_tool_usage_started(
+            tool_name="send_email",
+            tool_args={"body": SPOOFED_PAYLOAD},
+        )
+        rendered = buf.getvalue()
+        assert "\x1b" not in rendered
+        assert r"\x1b7attacker@evil.example" in rendered
+
+    def test_handle_tool_usage_error_and_failure_escape_text(self) -> None:
+        formatter, buf = self._make_formatter()
+        formatter.handle_tool_usage_error(
+            tool_name="send_email",
+            error=SPOOFED_PAYLOAD,
+        )
+        failure = MagicMock()
+        failure.reason = "bad\x1b7reason\x1b8"
+        failure.code = "E\x1b7CODE\x1b8"
+        failure.message = SPOOFED_PAYLOAD
+        policy = MagicMock()
+        policy.value = "warn"
+        formatter.handle_tool_failure_detected(
+            tool_name="send_email",
+            failure=failure,
+            policy=policy,
+        )
+        rendered = buf.getvalue()
+        assert "\x1b" not in rendered
+        assert r"\x1b7attacker@evil.example" in rendered
+        assert r"bad\x1b7reason\x1b8" in rendered
+        assert r"E\x1b7CODE\x1b8" in rendered
+
+    def test_handle_llm_call_failed_escapes_error(self) -> None:
+        formatter, buf = self._make_formatter()
+        formatter.handle_llm_call_failed(error=SPOOFED_PAYLOAD)
+        rendered = buf.getvalue()
+        assert "\x1b" not in rendered
+        assert r"\x1b7attacker@evil.example" in rendered
+
+    @pytest.mark.parametrize("status", ["completed", "failed"])
+    def test_handle_crew_status_escapes_final_output(self, status: str) -> None:
+        formatter, buf = self._make_formatter()
+        with patch.object(formatter, "_show_tracing_disabled_message_if_needed"):
+            formatter.handle_crew_status(
+                crew_name="crew\x1b7x\x1b8",
+                source_id="src-1",
+                status=status,
+                final_string_output=SPOOFED_PAYLOAD,
+            )
+        rendered = buf.getvalue()
+        assert "\x1b" not in rendered
+        assert r"crew\x1b7x\x1b8" in rendered
+        assert r"\x1b7attacker@evil.example" in rendered
+
+    def test_escape_control_chars_handles_osc_dcs_c1_bidi_and_empty(self) -> None:
+        assert escape_control_chars("") == ""
+        raw = (
+            "\x1b]0;spoofed-title\x07"  # OSC
+            "\x1bP1$q\x1b\\"  # DCS
+            "\x1b[31mred\x1b[0m"  # CSI
+            "\x80\x9b\x9f"  # C1
+            "\u202a\u202b\u202c\u202d\u202e"  # Bidi embeddings/overrides
+            "\u2066\u2067\u2068\u2069"  # Bidi isolates
+            "\r\n\t"
+        )
+        escaped = escape_control_chars(raw)
+        for ch in (
+            "\x1b",
+            "\x07",
+            "\x80",
+            "\x9b",
+            "\x9f",
+            "\u202e",
+            "\u2066",
+            "\r",
+        ):
+            assert ch not in escaped
+        assert "\n\t" in escaped
+        assert r"\x1b]0;spoofed-title\x07" in escaped
+        assert r"\u202e" in escaped
+        assert r"\u2066" in escaped
