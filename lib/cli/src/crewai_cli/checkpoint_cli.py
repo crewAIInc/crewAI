@@ -66,10 +66,10 @@ DELETE FROM checkpoints WHERE rowid NOT IN (
 
 _COUNT_CHECKPOINTS = "SELECT COUNT(*) FROM checkpoints"
 
-_SELECT_LIKE = """
+_SELECT_FRAGMENT = """
 SELECT id, created_at, json(data)
 FROM checkpoints
-WHERE id LIKE ?
+WHERE instr(lower(id), lower(?)) > 0
 ORDER BY rowid DESC
 """
 
@@ -358,7 +358,8 @@ def _info_sqlite_id(db_path: str, checkpoint_id: str) -> dict[str, Any] | None:
     with sqlite3.connect(db_path) as conn:
         row = conn.execute(_SELECT_ONE, (checkpoint_id,)).fetchone()
         if not row:
-            row = conn.execute(_SELECT_LIKE, (f"%{checkpoint_id}%",)).fetchone()
+            # Treat the fragment literally, including the underscore in an ID.
+            row = conn.execute(_SELECT_FRAGMENT, (checkpoint_id,)).fetchone()
     if not row:
         return None
     cid, created_at, raw = row
