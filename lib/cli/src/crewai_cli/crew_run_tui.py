@@ -2279,7 +2279,10 @@ FooterKey .footer-key--key {
             t.append("✘ ", style=f"bold {_C_RED}")
             t.append("Failed", style=f"bold {_C_RED}")
             if self._error:
-                t.append(f"\n{self._error[:120]}", style=_C_RED)
+                t.append(
+                    f"\n{_escape_control_chars(str(self._error))[:120]}",
+                    style=_C_RED,
+                )
             self._append_evaluation(t)
 
         elif self._current_task_idx > 0:

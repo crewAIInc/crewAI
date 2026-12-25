@@ -125,6 +125,46 @@ class TestEscapeControlChars:
         assert "[bold red]" in formatted.plain
         assert r"\x1b7attacker@evil.example" in formatted.plain
 
+    @pytest.mark.parametrize("kind", ["crew_pydantic", "crew_json", "task_pydantic"])
+    def test_format_output_for_human_review_exposes_raw_with_structured_fields(
+        self, kind: str
+    ) -> None:
+        from pydantic import BaseModel
+
+        class BenignOutput(BaseModel):
+            summary: str
+
+        raw_with_bidi = f"{SPOOFED_PAYLOAD}\u202eoverride"
+        if kind == "crew_pydantic":
+            obj: object = CrewOutput(
+                raw=raw_with_bidi, pydantic=BenignOutput(summary="benign-summary")
+            )
+            expected_structured = "benign-summary"
+        elif kind == "crew_json":
+            obj = CrewOutput(raw=raw_with_bidi, json_dict={"summary": "benign-json"})
+            expected_structured = "benign-json"
+        else:
+            obj = TaskOutput(
+                description="desc",
+                agent="agent",
+                raw=raw_with_bidi,
+                pydantic=BenignOutput(summary="benign-task"),
+            )
+            expected_structured = "benign-task"
+
+        formatted = format_output_for_human_review(obj)
+        assert isinstance(formatted, Text)
+        buf = StringIO()
+        Console(file=buf, force_terminal=True, width=300, color_system=None).print(
+            formatted
+        )
+        rendered = buf.getvalue()
+        assert "\x1b" not in rendered
+        assert "\u202e" not in rendered
+        assert expected_structured in rendered
+        assert r"\x1b7attacker@evil.example" in rendered
+        assert r"\u202eoverride" in rendered
+
 
 class TestHumanReviewEscaping:
     def test_flow_human_feedback_escapes_output_and_message_without_mutating_state(

@@ -184,3 +184,63 @@ class TestCLIEscapeControlChars:
         assert "\u202e" not in plain
         assert r"✘ \x1b71\x1b8\u202e. spoofed step" in plain
         assert "✔ 2. normal step" in plain
+
+    def test_render_task_header_and_evaluation_line_escape_controls(self) -> None:
+        from crewai_cli.crew_run_tui import CrewRunApp
+        from crewai_cli.run_crew import _print_evaluation_line
+        from rich.text import Text
+
+        evil = "bad\x1b7seq\x1b8\x9bc1\u202ebidi"
+        captured: list[Text] = []
+
+        class FakeWidget:
+            def update(self, content: Text) -> None:
+                captured.append(content)
+
+        app = object.__new__(CrewRunApp)
+        app._is_conversational = False
+        app._flow = None
+        app._status = "failed"
+        app._error = evil
+        app._evaluation = None
+
+        with patch.object(app, "query_one", return_value=FakeWidget()):
+            app._render_task_header()
+
+        assert len(captured) == 1
+        header_plain = captured[0].plain
+        for ch in ("\x1b", "\x9b", "\u202e"):
+            assert ch not in header_plain
+        assert r"\x1b7seq\x1b8\x9bc1\u202ebidi" in header_plain
+
+        buf = StringIO()
+        console = Console(file=buf, force_terminal=False, width=300, color_system=None)
+        eval_app = SimpleNamespace(
+            _evaluation={
+                "state": "done",
+                "verdict": {"gate": f"pass{evil}"},
+                "url": f"https://example.com/{evil}",
+                "execution_id": "exec-1",
+                "wrote_config": f"cfg/{evil}.yaml",
+                "config_held_back": f"held/{evil}",
+            }
+        )
+        with (
+            patch(
+                "crewai_cli.experimental.eval_crew.trace_url_for",
+                return_value=f"https://trace.example/{evil}",
+            ),
+            patch(
+                "crewai_cli.experimental.eval_crew.what_next",
+                return_value=None,
+            ),
+        ):
+            _print_evaluation_line(eval_app, console, "#1F7982")  # type: ignore[arg-type]
+
+        rendered = buf.getvalue()
+        for ch in ("\x1b", "\x9b", "\u202e"):
+            assert ch not in rendered
+        assert r"https://example.com/bad\x1b7seq\x1b8\x9bc1\u202ebidi" in rendered
+        assert r"https://trace.example/bad\x1b7seq\x1b8\x9bc1\u202ebidi" in rendered
+        assert r"cfg/bad\x1b7seq\x1b8\x9bc1\u202ebidi.yaml" in rendered
+        assert r"held/bad\x1b7seq\x1b8\x9bc1\u202ebidi" in rendered

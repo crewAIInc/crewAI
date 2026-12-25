@@ -196,11 +196,12 @@ def format_output_for_human_review(value: Any) -> Any:
     if isinstance(value, str):
         return Text(escape_control_chars(value))
 
-    from crewai.crews.crew_output import CrewOutput
     from crewai.lite_agent_output import LiteAgentOutput
-    from crewai.tasks.task_output import TaskOutput
 
-    if isinstance(value, (CrewOutput, TaskOutput, LiteAgentOutput)):
+    # Keep LiteAgentOutput on __str__ (it returns raw directly); CrewOutput and
+    # TaskOutput fall through to pretty_repr so .raw is never hidden when
+    # .pydantic or .json_dict is set.
+    if isinstance(value, LiteAgentOutput):
         return Text(escape_control_chars(str(value)))
 
     if isinstance(value, ConsoleRenderable):

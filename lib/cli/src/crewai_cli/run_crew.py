@@ -1198,21 +1198,21 @@ def _print_evaluation_line(app: CrewRunApp, console: Any, teal: str) -> None:
     if not url:
         return
 
+    from crewai_cli.crew_run_tui import _escape_control_chars
     from rich.text import Text
 
     state = str(evaluation.get("state"))
     line = Text("\n  ")
     if state == "done":
         verdict = evaluation.get("verdict") or {}
+        gate = _escape_control_chars(str(verdict.get("gate") or "").upper())
         line.append("Evaluated: ", style="dim")
-        line.append(
-            f"goal gate {str(verdict.get('gate') or '').upper()}  ", style="bold"
-        )
+        line.append(f"goal gate {gate}  ", style="bold")
     elif state == "failed":
         line.append("Evaluation stopped — the report has what it got: ", style="dim")
     else:
         line.append("Evaluation still running at ", style="dim")
-    line.append(url, style=f"{teal} underline")
+    line.append(_escape_control_chars(url), style=f"{teal} underline")
     console.print(line)
 
     from crewai_cli.experimental.eval_crew import trace_url_for, what_next
@@ -1221,13 +1221,13 @@ def _print_evaluation_line(app: CrewRunApp, console: Any, teal: str) -> None:
     if trace_url:
         trace = Text("  ")
         trace.append("Trace: ", style="dim")
-        trace.append(trace_url, style=f"{teal} underline")
+        trace.append(_escape_control_chars(str(trace_url)), style=f"{teal} underline")
         console.print(trace)
 
     wrote = evaluation.get("wrote_config")
     if wrote:
         note = Text("  ")
-        note.append(f"Wrote {wrote}", style="bold")
+        note.append(f"Wrote {_escape_control_chars(str(wrote))}", style="bold")
         note.append(
             " — say what good means for this crew there, and the next evaluation is graded on it.",
             style="dim",
@@ -1235,7 +1235,9 @@ def _print_evaluation_line(app: CrewRunApp, console: Any, teal: str) -> None:
         console.print(note)
     held_back = evaluation.get("config_held_back")
     if held_back:
-        console.print(Text(f"  {held_back}", style="yellow"))
+        console.print(
+            Text(f"  {_escape_control_chars(str(held_back))}", style="yellow")
+        )
 
     # Deploy only a run whose goal gate passed; a failed one is fixed first.
     after = (
