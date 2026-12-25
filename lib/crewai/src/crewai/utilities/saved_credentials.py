@@ -158,11 +158,18 @@ def save_credentials(value: Any, *, credential: bool = False) -> Any:
         if credential:
             return [save_credentials(item, credential=True) for item in value]
         return _save_list(value)
-    if not isinstance(value, dict) or "properties" in value:
-        # A JSON schema describes arguments that can be named like a credential.
+    if not isinstance(value, dict):
         return value
     saved = {}
     for name, item in value.items():
+        if name == "properties" and isinstance(item, dict) and not credential:
+            # A JSON schema describes arguments that can be named like a
+            # credential, so its properties are kept as they are. Only that
+            # mapping is exempt: a credential next to it is still one, and
+            # inside a credential group a properties mapping is data, not a
+            # schema.
+            saved[name] = item
+            continue
         named = _CREDENTIAL_GROUP if isinstance(item, dict) else _CREDENTIAL_NAME
         in_group = (
             credential
