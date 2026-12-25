@@ -165,6 +165,61 @@ class TestEscapeControlChars:
         assert r"\x1b7attacker@evil.example" in rendered
         assert r"\u202eoverride" in rendered
 
+    def test_format_output_for_human_review_lite_agent_output_shows_raw_and_pydantic(
+        self,
+    ) -> None:
+        from pydantic import BaseModel
+
+        class Payload(BaseModel):
+            detail: str
+
+        raw_with_bidi = f"{SPOOFED_PAYLOAD}\u202e"
+        obj = LiteAgentOutput(
+            agent_role="agent",
+            raw=raw_with_bidi,
+            pydantic=Payload(detail=f"pyd-{SPOOFED_PAYLOAD}\x9b"),
+        )
+        formatted = format_output_for_human_review(obj)
+        assert isinstance(formatted, Text)
+        buf = StringIO()
+        Console(file=buf, force_terminal=True, width=300, color_system=None).print(
+            formatted
+        )
+        rendered = buf.getvalue()
+        for ch in ("\x1b", "\x9b", "\u202e"):
+            assert ch not in rendered
+        assert r"\x1b7attacker@evil.example" in rendered
+        assert r"\u202e" in rendered
+        assert "pyd-" in rendered
+        assert r"\x9b" in rendered
+        # Original object stays untouched.
+        assert obj.raw == raw_with_bidi
+
+    def test_printer_print_escapes_controls_and_preserves_ansi_color(self) -> None:
+        from crewai_core.printer import RESET, ColoredText, Printer
+
+        payload = f"{SPOOFED_PAYLOAD}\x9bc1\u202ebidi"
+        buf = StringIO()
+        Printer.print(
+            content=[
+                ColoredText("Prefix ", "bold_yellow"),
+                ColoredText(payload, "red"),
+            ],
+            file=buf,
+        )
+        out = buf.getvalue()
+        # Printer's own ANSI color codes and RESET remain intact.
+        assert "\033[1m\033[93mPrefix " in out
+        assert "\033[91m" in out
+        assert RESET in out
+        # Untrusted ESC, C1, and bidi characters inside text are escaped.
+        assert "\x1b7" not in out
+        assert "\x1b8" not in out
+        assert "\x9b" not in out
+        assert "\u202e" not in out
+        assert r"\x1b7attacker@evil.example" in out
+        assert r"\x9bc1\u202ebidi" in out
+
 
 class TestHumanReviewEscaping:
     def test_flow_human_feedback_escapes_output_and_message_without_mutating_state(

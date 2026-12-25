@@ -5,8 +5,10 @@
 import functools
 import hashlib
 import re
-from typing import Any, Final, overload
+from typing import Any, Final
 import unicodedata
+
+from crewai_core.printer import escape_control_chars as escape_control_chars
 
 
 _VARIABLE_PATTERN: Final[re.Pattern[str]] = re.compile(r"\{([A-Za-z_][A-Za-z0-9_\-]*)}")
@@ -156,31 +158,6 @@ def interpolate_only(
     return result
 
 
-@overload
-def escape_control_chars(value: str) -> str: ...
-
-
-@overload
-def escape_control_chars(value: Any) -> Any: ...
-
-
-def escape_control_chars(value: Any) -> Any:
-    """Escape terminal control characters in strings shown for human review.
-
-    Preserves printable characters, newlines, and tabs; escapes all other
-    control and non-printable characters (such as ESC, CR, C1 controls, and
-    Unicode bidi overrides) using their ASCII escape representation.
-    Non-string values are returned unchanged so structured renderers keep
-    their normal formatting.
-    """
-    if not isinstance(value, str):
-        return value
-    return "".join(
-        char if char.isprintable() or char in "\n\t" else ascii(char)[1:-1]
-        for char in value
-    )
-
-
 def format_output_for_human_review(value: Any) -> Any:
     """Format an output value for safe terminal display during human review.
 
@@ -198,11 +175,14 @@ def format_output_for_human_review(value: Any) -> Any:
 
     from crewai.lite_agent_output import LiteAgentOutput
 
-    # Keep LiteAgentOutput on __str__ (it returns raw directly); CrewOutput and
-    # TaskOutput fall through to pretty_repr so .raw is never hidden when
-    # .pydantic or .json_dict is set.
+    # LiteAgentOutput.__repr__ omits both raw and pydantic, while __str__
+    # returns only raw. Display both fields explicitly when pydantic is set.
     if isinstance(value, LiteAgentOutput):
-        return Text(escape_control_chars(str(value)))
+        if value.pydantic is not None:
+            display = f"raw={value.raw}\npydantic={pretty_repr(value.pydantic)}"
+        else:
+            display = str(value)
+        return Text(escape_control_chars(display))
 
     if isinstance(value, ConsoleRenderable):
         import io
