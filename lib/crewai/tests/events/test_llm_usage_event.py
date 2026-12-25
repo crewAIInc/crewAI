@@ -533,3 +533,25 @@ class TestFromProviderDictNestedDetails:
         assert metrics is not None
         assert metrics.cached_prompt_tokens == 11
         assert metrics.reasoning_tokens == 7
+
+    def test_attribute_backed_details_objects_are_read(self):
+        from types import SimpleNamespace
+
+        from crewai.types.usage_metrics import UsageMetrics
+
+        metrics = UsageMetrics.from_provider_dict(
+            {
+                "prompt_tokens": 100,
+                "completion_tokens": 50,
+                "total_tokens": 150,
+                "prompt_tokens_details": SimpleNamespace(cached_tokens=30),
+                "completion_tokens_details": SimpleNamespace(reasoning_tokens=20),
+            }
+        )
+
+        assert metrics is not None
+        assert metrics.cached_prompt_tokens == 30
+        assert metrics.reasoning_tokens == 20
+        assert metrics.prompt_tokens == 100
+        assert metrics.completion_tokens == 50
+        assert metrics.total_tokens == 150
