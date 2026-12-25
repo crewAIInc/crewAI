@@ -93,7 +93,7 @@ class FileHandler:
 
                 if self._path.endswith(".json"):
                     try:
-                        with open(self._path, encoding="utf-8") as read_file:
+                        with open(self._path, encoding="utf-8-sig") as read_file:
                             existing_data = json.load(read_file)
                             existing_data.append(log_entry)
                     except (json.JSONDecodeError, FileNotFoundError):
