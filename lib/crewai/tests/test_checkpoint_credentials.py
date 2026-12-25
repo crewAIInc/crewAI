@@ -450,6 +450,46 @@ def test_part_of_a_value_never_leaks(monkeypatch: pytest.MonkeyPatch) -> None:
     assert saved == {"api_key": "${env:}", "token": "${env:}", "password": "${env:}"}
 
 
+def test_a_properties_mapping_does_not_shield_its_siblings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SIBLING_KEY", "key-from-the-env")
+    saved = save_credentials(
+        {
+            "properties": {"region": "us"},
+            "api_key": "key-from-the-env",
+            "connection": {
+                "properties": {"ssl": "true"},
+                "password": "planted-password",
+            },
+            "schema": {
+                "properties": {"password": {"type": "string"}},
+                "token": "planted-token",
+            },
+            "credentials": {
+                "properties": {"api_key": "planted-nested-key"},
+                "token": "planted-credential-token",
+            },
+        }
+    )
+    assert saved == {
+        "properties": {"region": "us"},
+        "api_key": "${env:SIBLING_KEY}",
+        "connection": {
+            "properties": {"ssl": "true"},
+            "password": "${env:}",
+        },
+        "schema": {
+            "properties": {"password": {"type": "string"}},
+            "token": "${env:}",
+        },
+        "credentials": {
+            "properties": {"api_key": "${env:}"},
+            "token": "${env:}",
+        },
+    }
+
+
 @pytest.mark.parametrize(
     ("login", "saved"),
     [
