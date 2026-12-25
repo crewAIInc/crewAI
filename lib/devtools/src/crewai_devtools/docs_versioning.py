@@ -118,7 +118,11 @@ def freeze(version: str, docs_root: Path) -> FreezeResult:
     target = docs_root / version_slug
     docs_json = docs_root / "docs.json"
 
-    snapshot_already_existed = target.exists()
+    # A directory left behind by an interrupted run is not a frozen snapshot;
+    # only treat it as existing when it actually holds snapshot files.
+    snapshot_already_existed = target.exists() and any(
+        path.is_file() for path in target.rglob("*")
+    )
     if snapshot_already_existed:
         files_copied = 0
         openapi_refs_rewritten = 0
@@ -161,7 +165,7 @@ def _copy_snapshot(docs_root: Path, target: Path) -> int:
             continue
         dst = target / name
         if src.is_dir():
-            shutil.copytree(src, dst)
+            shutil.copytree(src, dst, dirs_exist_ok=True)
             count += sum(1 for p in dst.rglob("*") if p.is_file())
         else:
             shutil.copy2(src, dst)
