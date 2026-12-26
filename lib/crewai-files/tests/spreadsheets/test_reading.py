@@ -463,6 +463,25 @@ class TestTables:
             "Amount (3)",
         ]
 
+    @pytest.mark.parametrize(
+        ("headers", "expected"),
+        [
+            (["a", "a", "a (2)"], ["a", "a (3)", "a (2)"]),
+            (["a (2)", "a", "a"], ["a (2)", "a", "a (3)"]),
+        ],
+    )
+    def test_a_generated_header_name_never_collides_with_a_literal_one(
+        self, headers, expected
+    ):
+        # The de-duplication suffix for the repeated "a" would land on the
+        # literal "a (2)" column; sharing a name would drop a column when
+        # the frame is built from a dict keyed by name.
+        book = parse(xlsx(("S", [headers, [1, 2, 3]])), "w.xlsx")
+        table = book.sheets[0].table()
+        assert list(table.frame.columns) == expected
+        assert table.frame.shape == (1, 3)
+        assert sorted(table.frame.iloc[0].tolist()) == [1.0, 2.0, 3.0]
+
     def test_a_row_whose_only_cell_is_off_type_is_still_a_row(self):
         rows = [["n"]] + [[i] for i in range(10)] + [["Total"]]
         table = parse(xlsx(("S", rows)), "w.xlsx").sheets[0].table()
