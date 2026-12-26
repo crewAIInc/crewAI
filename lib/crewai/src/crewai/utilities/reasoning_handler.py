@@ -397,22 +397,29 @@ class AgentReasoning:
             )
             try:
                 result = json.loads(response)
-                if "plan" in result and "ready" in result:
+                if (
+                    isinstance(result, dict)
+                    and isinstance(result.get("plan"), str)
+                    and isinstance(result.get("ready"), bool)
+                ):
                     steps: list[PlanStep] = []
                     raw_steps = result.get("steps", [])
-                    try:
-                        for step_data in raw_steps:
+                    if not isinstance(raw_steps, list):
+                        raw_steps = []
+                    for step_data in raw_steps:
+                        try:
                             step = PlanStep(
                                 step_number=step_data.get("step_number", 0),
                                 description=step_data.get("description", ""),
                                 tool_to_use=step_data.get("tool_to_use"),
                                 depends_on=step_data.get("depends_on", []),
                             )
-                            steps.append(step)
-                    except Exception as step_error:
-                        self.logger.warning(
-                            f"Failed to parse step: {step_data}, error: {step_error}"
-                        )
+                        except Exception as step_error:
+                            self.logger.warning(
+                                f"Failed to parse step: {step_data}, error: {step_error}"
+                            )
+                            continue
+                        steps.append(step)
                     return result["plan"], steps, result["ready"]
             except (json.JSONDecodeError, KeyError):
                 pass
