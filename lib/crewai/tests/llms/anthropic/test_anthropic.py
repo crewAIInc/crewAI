@@ -2589,3 +2589,58 @@ def test_anthropic_effort_keeps_other_output_settings():
         "output_config": {"format": {"type": "json_schema"}, "effort": "medium"},
         "other": 1,
     }
+
+
+def test_anthropic_assistant_text_kept_on_tool_use_turn():
+    llm = LLM(model="anthropic/claude-sonnet-4-5")
+    formatted, _ = llm._format_messages_for_anthropic(
+        [
+            {"role": "user", "content": "Weather in Paris?"},
+            {
+                "role": "assistant",
+                "content": "Checking Paris first.",
+                "tool_calls": [
+                    {
+                        "id": "t1",
+                        "type": "function",
+                        "function": {
+                            "name": "weather",
+                            "arguments": '{"city": "Paris"}',
+                        },
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "t1", "content": "sunny"},
+        ]
+    )
+    assistant = next(m for m in formatted if m["role"] == "assistant")
+    assert assistant["content"][0] == {
+        "type": "text",
+        "text": "Checking Paris first.",
+    }
+    assert assistant["content"][1]["type"] == "tool_use"
+    assert assistant["content"][1]["input"] == {"city": "Paris"}
+
+
+def test_anthropic_assistant_blocks_kept_on_tool_use_turn():
+    llm = LLM(model="anthropic/claude-sonnet-4-5")
+    formatted, _ = llm._format_messages_for_anthropic(
+        [
+            {"role": "user", "content": "Weather?"},
+            {
+                "role": "assistant",
+                "content": [{"type": "text", "text": "One moment."}],
+                "tool_calls": [
+                    {
+                        "id": "t1",
+                        "type": "function",
+                        "function": {"name": "weather", "arguments": "{}"},
+                    }
+                ],
+            },
+            {"role": "tool", "tool_call_id": "t1", "content": "sunny"},
+        ]
+    )
+    assistant = next(m for m in formatted if m["role"] == "assistant")
+    assert assistant["content"][0] == {"type": "text", "text": "One moment."}
+    assert assistant["content"][1]["type"] == "tool_use"
