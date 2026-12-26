@@ -132,13 +132,13 @@ async def test_async_streaming_tool_call_preserves_arguments():
 
     captured: dict = {}
 
-    def capture(function_args, **kwargs):
+    async def capture(function_args, **kwargs):
         captured["args"] = function_args
         return None
 
     with (
         patch.object(llm, "_ensure_async_client", side_effect=_ensure),
-        patch.object(llm, "_handle_tool_execution", side_effect=capture),
+        patch.object(llm, "_ahandle_tool_execution", side_effect=capture),
     ):
         await llm._ahandle_streaming_converse(
             messages=[{"role": "user", "content": "weather in Paris?"}],
