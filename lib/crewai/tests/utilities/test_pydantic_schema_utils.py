@@ -1944,3 +1944,55 @@ class TestLeadingUnderscorePropertyNames:
         schemas, _, _ = convert_tools_to_openai_schema([tool])
         properties = schemas[0]["function"]["parameters"]["properties"]
         assert {"domain", "_rationale", "_model"} <= set(properties)
+
+
+class TestResolveRefsSiblingKeys:
+    def test_sibling_keys_override_referenced_definition(self) -> None:
+        from crewai.utilities.pydantic_schema_utils import resolve_refs
+
+        resolved = resolve_refs(
+            {
+                "$defs": {
+                    "Inner": {
+                        "type": "object",
+                        "properties": {"x": {"type": "integer"}},
+                        "title": "Inner",
+                    }
+                },
+                "type": "object",
+                "properties": {
+                    "inner": {
+                        "$ref": "#/$defs/Inner",
+                        "description": "keep me",
+                        "title": "Custom Inner",
+                        "default": {"x": 1},
+                    }
+                },
+            }
+        )
+
+        inner = resolved["properties"]["inner"]
+        assert inner["description"] == "keep me"
+        assert inner["title"] == "Custom Inner"
+        assert inner["default"] == {"x": 1}
+        assert inner["properties"] == {"x": {"type": "integer"}}
+
+    def test_nested_model_field_description_survives(self) -> None:
+        from pydantic import BaseModel, Field
+
+        from crewai.utilities.pydantic_schema_utils import (
+            generate_model_description,
+        )
+
+        class Inner(BaseModel):
+            x: int
+
+        class Outer(BaseModel):
+            inner: Inner = Field(
+                description="the inner thing", title="Custom Inner"
+            )
+
+        schema = generate_model_description(Outer)["json_schema"]["schema"]
+        prop = schema["properties"]["inner"]
+        assert prop["description"] == "the inner thing"
+        assert prop["title"] == "Custom Inner"
