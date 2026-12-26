@@ -1,3 +1,5 @@
+import time
+
 import pytest
 from crewai.agents import parser
 from crewai.agents.parser import (
@@ -365,6 +367,32 @@ def test_integration_valid_and_invalid():
     assert isinstance(results[1], AgentFinish)
     assert isinstance(results[2], OutputParserException)
     assert isinstance(results[3], OutputParserException)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Thought: I should search\nAction:" + "\n" * 4000,
+        "Thought: I should search\nAction:" + " " * 4000 + "search",
+        "Thought: I should search\nAction" + " " * 4000,
+    ],
+    ids=["newlines_after_colon", "spaces_before_tool", "spaces_without_colon"],
+)
+def test_parse_long_whitespace_without_action_input_fails_fast(text: str) -> None:
+    start = time.perf_counter()
+    with pytest.raises(OutputParserException):
+        parser.parse(text)
+    assert time.perf_counter() - start < 1
+
+
+def test_parse_action_surrounded_by_long_whitespace() -> None:
+    text = "Action:" + "\n" * 4000 + "search" + " " * 4000 + "\nAction Input:" + " " * 4000 + "query"
+    start = time.perf_counter()
+    result = parser.parse(text)
+    assert time.perf_counter() - start < 1
+    assert isinstance(result, AgentAction)
+    assert result.tool == "search"
+    assert result.tool_input == "query"
 
 
 # TODO: ADD TEST TO MAKE SURE ** REMOVAL DOESN'T MESS UP ANYTHING
