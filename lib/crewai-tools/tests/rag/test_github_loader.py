@@ -94,3 +94,29 @@ def test_github_loader_bounds_issue_listing_scan() -> None:
 
     assert issues.consumed == _MAX_ISSUE_LISTING_ITEMS
     assert "- Issue #42" not in result.content
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://github.com/example/project.git",
+        "https://github.com/example/project.git/",
+    ],
+)
+def test_github_loader_strips_git_suffix_from_clone_url(url: str) -> None:
+    repository = SimpleNamespace(
+        full_name="example/project",
+        description="An offline repository",
+        language="Python",
+        stargazers_count=1,
+        forks_count=0,
+    )
+    with patch("crewai_tools.rag.loaders.github_loader.Github") as github:
+        github.return_value.get_repo.return_value = repository
+        result = GithubLoader().load(
+            SourceContent(url), metadata={"content_types": ["repo"]}
+        )
+
+    github.return_value.get_repo.assert_called_once_with("example/project")
+    assert result.metadata["repo"] == "example/project"
+    assert result.source == url
