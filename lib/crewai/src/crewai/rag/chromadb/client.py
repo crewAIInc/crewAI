@@ -10,6 +10,7 @@ from chromadb.api.types import (
     EmbeddingFunction as ChromaEmbeddingFunction,
     QueryResult,
 )
+from chromadb.errors import NotFoundError
 from crewai_core.lock_store import lock as store_lock
 from typing_extensions import Unpack
 
@@ -23,6 +24,7 @@ from crewai.rag.chromadb.utils import (
     _extract_search_params,
     _is_async_client,
     _is_sync_client,
+    _legacy_sanitize_collection_name,
     _metadata_filter_to_where,
     _prepare_documents_for_chromadb,
     _process_query_results,
@@ -75,6 +77,7 @@ class ChromaDBClient(BaseClient):
         self.default_score_threshold = default_score_threshold
         self.default_batch_size = default_batch_size
         self._lock_name = lock_name
+        self._resolved_collection_names: dict[str, str] = {}
 
     def _locked(self) -> AbstractContextManager[None]:
         """Return a cross-process lock context manager, or nullcontext if no lock name."""
@@ -93,6 +96,78 @@ class ChromaDBClient(BaseClient):
             yield
         finally:
             await loop.run_in_executor(None, lock_cm.__exit__, None, None, None)
+
+    def _collection_name_candidates(
+        self, collection_name: str | None
+    ) -> tuple[str, str] | None:
+        """Return (hashed, legacy) names, or None when no fallback applies."""
+        if not collection_name:
+            return None
+        resolved = self._resolved_collection_names.get(collection_name)
+        if resolved is not None:
+            return (resolved, resolved)
+        hashed = _sanitize_collection_name(collection_name)
+        legacy = _legacy_sanitize_collection_name(collection_name)
+        if hashed == legacy:
+            return None
+        return (hashed, legacy)
+
+    def _resolve_collection_name(self, collection_name: str | None) -> str:
+        """Resolve a collection name, falling back to the legacy name.
+
+        Lossy names gained a hash suffix so distinct names stop colliding,
+        but collections created before that live under the plain sanitized
+        (legacy) name. When the hashed collection does not exist yet and
+        the legacy one does, keep using the legacy collection so existing
+        vectors stay reachable instead of starting empty under the new
+        name. The decision is cached per original name.
+        """
+        candidates = self._collection_name_candidates(collection_name)
+        if candidates is None:
+            return _sanitize_collection_name(collection_name)
+        hashed, legacy = candidates
+        if hashed == legacy:
+            return hashed
+        resolved = hashed
+        try:
+            self.client.get_collection(name=hashed)
+        except (NotFoundError, ValueError):
+            try:
+                self.client.get_collection(name=legacy)
+            except (NotFoundError, ValueError):
+                pass
+            else:
+                resolved = legacy
+        if collection_name:
+            self._resolved_collection_names[collection_name] = resolved
+        return resolved
+
+    async def _aresolve_collection_name(self, collection_name: str | None) -> str:
+        """Async variant of _resolve_collection_name."""
+        candidates = self._collection_name_candidates(collection_name)
+        if candidates is None:
+            return _sanitize_collection_name(collection_name)
+        hashed, legacy = candidates
+        if hashed == legacy:
+            return hashed
+        if not _is_async_client(self.client):
+            raise TypeError(
+                "Asynchronous collection name resolution requires an "
+                "AsyncClientAPI. Use _resolve_collection_name() for ClientAPI."
+            )
+        resolved = hashed
+        try:
+            await self.client.get_collection(name=hashed)
+        except (NotFoundError, ValueError):
+            try:
+                await self.client.get_collection(name=legacy)
+            except (NotFoundError, ValueError):
+                pass
+            else:
+                resolved = legacy
+        if collection_name:
+            self._resolved_collection_names[collection_name] = resolved
+        return resolved
 
     def create_collection(
         self, **kwargs: Unpack[ChromaDBCollectionCreateParams]
@@ -137,7 +212,7 @@ class ChromaDBClient(BaseClient):
             metadata["hnsw:space"] = "cosine"
 
         self.client.create_collection(
-            name=_sanitize_collection_name(kwargs["collection_name"]),
+            name=self._resolve_collection_name(kwargs["collection_name"]),
             configuration=kwargs.get("configuration"),  # type: ignore[arg-type]
             metadata=metadata,
             embedding_function=kwargs.get(
@@ -194,7 +269,7 @@ class ChromaDBClient(BaseClient):
             metadata["hnsw:space"] = "cosine"
 
         await self.client.create_collection(
-            name=_sanitize_collection_name(kwargs["collection_name"]),
+            name=await self._aresolve_collection_name(kwargs["collection_name"]),
             configuration=kwargs.get("configuration"),  # type: ignore[arg-type]
             metadata=metadata,
             embedding_function=kwargs.get(
@@ -245,7 +320,7 @@ class ChromaDBClient(BaseClient):
             metadata["hnsw:space"] = "cosine"
 
         return self.client.get_or_create_collection(
-            name=_sanitize_collection_name(kwargs["collection_name"]),
+            name=self._resolve_collection_name(kwargs["collection_name"]),
             configuration=kwargs.get("configuration"),  # type: ignore[arg-type]
             metadata=metadata,
             embedding_function=kwargs.get(
@@ -298,7 +373,7 @@ class ChromaDBClient(BaseClient):
             metadata["hnsw:space"] = "cosine"
 
         return await self.client.get_or_create_collection(
-            name=_sanitize_collection_name(kwargs["collection_name"]),
+            name=await self._aresolve_collection_name(kwargs["collection_name"]),
             configuration=kwargs.get("configuration") or None,  # type: ignore[arg-type]
             metadata=metadata,
             embedding_function=kwargs.get(
@@ -341,7 +416,7 @@ class ChromaDBClient(BaseClient):
 
         with self._locked():
             collection = self.client.get_or_create_collection(
-                name=_sanitize_collection_name(collection_name),
+                name=self._resolve_collection_name(collection_name),
                 embedding_function=self.embedding_function,
             )
 
@@ -392,7 +467,7 @@ class ChromaDBClient(BaseClient):
 
         async with self._alocked():
             collection = await self.client.get_or_create_collection(
-                name=_sanitize_collection_name(collection_name),
+                name=await self._aresolve_collection_name(collection_name),
                 embedding_function=self.embedding_function,
             )
             prepared = _prepare_documents_for_chromadb(documents)
@@ -448,7 +523,7 @@ class ChromaDBClient(BaseClient):
         params = _extract_search_params(kwargs)
 
         collection = self.client.get_or_create_collection(
-            name=_sanitize_collection_name(params.collection_name),
+            name=self._resolve_collection_name(params.collection_name),
             embedding_function=self.embedding_function,
         )
 
@@ -515,7 +590,7 @@ class ChromaDBClient(BaseClient):
         params = _extract_search_params(kwargs)
 
         collection = await self.client.get_or_create_collection(
-            name=_sanitize_collection_name(params.collection_name),
+            name=await self._aresolve_collection_name(params.collection_name),
             embedding_function=self.embedding_function,
         )
 
@@ -569,8 +644,9 @@ class ChromaDBClient(BaseClient):
         collection_name = kwargs["collection_name"]
         with self._locked():
             self.client.delete_collection(
-                name=_sanitize_collection_name(collection_name)
+                name=self._resolve_collection_name(collection_name)
             )
+            self._resolved_collection_names.pop(collection_name, None)
 
     async def adelete_collection(self, **kwargs: Unpack[BaseCollectionParams]) -> None:
         """Delete a collection and all its data asynchronously.
@@ -602,8 +678,9 @@ class ChromaDBClient(BaseClient):
         collection_name = kwargs["collection_name"]
         async with self._alocked():
             await self.client.delete_collection(
-                name=_sanitize_collection_name(collection_name)
+                name=await self._aresolve_collection_name(collection_name)
             )
+            self._resolved_collection_names.pop(collection_name, None)
 
     def reset(self) -> None:
         """Reset the vector database by deleting all collections and data.
@@ -628,6 +705,7 @@ class ChromaDBClient(BaseClient):
 
         with self._locked():
             self.client.reset()
+            self._resolved_collection_names.clear()
 
     async def areset(self) -> None:
         """Reset the vector database by deleting all collections and data asynchronously.
@@ -655,3 +733,4 @@ class ChromaDBClient(BaseClient):
 
         async with self._alocked():
             await self.client.reset()
+            self._resolved_collection_names.clear()
