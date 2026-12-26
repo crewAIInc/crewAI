@@ -276,3 +276,20 @@ async def test_aemit_ignores_dependencies():
         await crewai_event_bus.aemit("test_source", event)
 
         assert execution_order == ["async_handler"]
+
+
+def test_duplicate_dependency_is_not_circular():
+    """Listing the same dependency twice must not look like a cycle."""
+    from crewai.events.handler_graph import build_execution_plan
+
+    def setup(source, event: DependsTestEvent):
+        pass
+
+    def process(source, event: DependsTestEvent):
+        pass
+
+    plan = build_execution_plan(
+        [setup, process], {process: [Depends(setup), Depends(setup)]}
+    )
+
+    assert plan == [{setup}, {process}]
