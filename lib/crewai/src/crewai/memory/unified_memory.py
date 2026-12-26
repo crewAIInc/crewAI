@@ -454,13 +454,15 @@ class Memory(BaseModel):
 
     def close(self) -> None:
         """Drain pending saves, flush storage, and shut down the background thread pool."""
-        self.drain_writes()
-        backend = self._storage_backend
-        if backend is None and self._lazy_storage is not None:
-            backend = self._lazy_storage.backend
-        if backend is not None and hasattr(backend, "close"):
-            backend.close()
-        self._save_pool.shutdown(wait=True)
+        try:
+            self.drain_writes()
+            backend = self._storage_backend
+            if backend is None and self._lazy_storage is not None:
+                backend = self._lazy_storage.backend
+            if backend is not None and hasattr(backend, "close"):
+                backend.close()
+        finally:
+            self._save_pool.shutdown(wait=True)
 
     def _encode_batch(
         self,
