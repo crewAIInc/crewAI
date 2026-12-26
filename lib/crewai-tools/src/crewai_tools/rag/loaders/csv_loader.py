@@ -44,8 +44,12 @@ class CSVLoader(BaseLoader):
                 text_parts.append("-" * 50)
 
                 for row_num, row in enumerate(csv_reader, 1):
-                    row_text = " | ".join([f"{k}: {v}" for k, v in row.items() if v])
-                    text_parts.append(f"Row {row_num}: {row_text}")
+                    # DictReader collects fields beyond the header under
+                    # the None restkey as a list; render them as plain
+                    # extra values instead of "None: ['3', '4']".
+                    parts = [f"{k}: {v}" for k, v in row.items() if k is not None and v]
+                    parts.extend(f"extra: {v}" for v in row.get(None) or [] if v)
+                    text_parts.append(f"Row {row_num}: {' | '.join(parts)}")
 
             text = "\n".join(text_parts)
 
