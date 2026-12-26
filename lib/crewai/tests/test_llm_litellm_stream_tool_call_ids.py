@@ -337,3 +337,34 @@ def test_streamed_tool_call_run_by_the_llm_still_returns_the_tool_result() -> No
         )
 
     assert result == "sunny in City0"
+
+
+def test_async_streamed_tool_call_run_by_the_llm_returns_the_tool_result() -> None:
+    """The async sibling of the test above: with ``available_functions`` the
+    LLM runs the streamed tool itself and returns its output, exactly once,
+    with the arguments the deltas spelled out."""
+    llm = LLM(model="gpt-4o-mini", is_litellm=True, stream=True)
+    calls: list[str] = []
+
+    def get_weather(city: str) -> str:
+        calls.append(city)
+        return f"sunny in {city}"
+
+    async def _acompletion(*_args: Any, **_kwargs: Any) -> AsyncIterator[Any]:
+        async def _aiter() -> AsyncIterator[Any]:
+            for chunk in _tool_call_stream(["call_provider_1"]):
+                yield chunk
+
+        return _aiter()
+
+    with patch("crewai.llm.litellm.acompletion", side_effect=_acompletion):
+        result = asyncio.run(
+            llm.acall(
+                "What's the weather?",
+                tools=TOOLS,
+                available_functions={"get_weather": get_weather},
+            )
+        )
+
+    assert result == "sunny in City0"
+    assert calls == ["City0"]
