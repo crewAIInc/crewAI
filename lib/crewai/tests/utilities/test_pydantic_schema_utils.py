@@ -34,7 +34,9 @@ from crewai.utilities.pydantic_schema_utils import (
     ensure_all_properties_required,
     ensure_type_in_schemas,
     force_additional_properties_false,
+    generate_model_description,
     resolve_refs,
+    sanitize_tool_params_for_openai_strict,
     strip_null_from_types,
     strip_unsupported_formats,
 )
@@ -1944,3 +1946,72 @@ class TestLeadingUnderscorePropertyNames:
         schemas, _, _ = convert_tools_to_openai_schema([tool])
         properties = schemas[0]["function"]["parameters"]["properties"]
         assert {"domain", "_rationale", "_model"} <= set(properties)
+
+
+class TestSchemaLiteralDataPreserved:
+    """const/default/enum/examples hold literal data, not subschemas."""
+
+    def test_strict_sanitizer_leaves_const_and_enum_literals(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {
+                "payload": {
+                    "type": "object",
+                    "properties": {"kind": {"type": "string"}},
+                    "const": {
+                        "title": "keep-me",
+                        "type": "object",
+                        "format": "email",
+                    },
+                    "enum": [{"type": "object", "oneOf": [1]}],
+                },
+                # A property named like a data key is still a schema.
+                "default": {
+                    "type": "object",
+                    "properties": {"x": {"type": "string"}},
+                },
+            },
+        }
+        out = sanitize_tool_params_for_openai_strict(deepcopy(schema))
+        payload = out["properties"]["payload"]
+        assert payload["const"] == {
+            "title": "keep-me",
+            "type": "object",
+            "format": "email",
+        }
+        assert payload["enum"] == [{"type": "object", "oneOf": [1]}]
+        assert out["properties"]["default"]["additionalProperties"] is False
+        assert out["properties"]["default"]["required"] == ["x"]
+
+    def test_model_description_leaves_default_literal(self) -> None:
+        from pydantic import Field
+
+        class WithDefault(BaseModel):
+            cfg: dict[str, Any] = Field(
+                default={"type": "object", "format": "uuid", "title": "keep"}
+            )
+
+        schema = generate_model_description(WithDefault)["json_schema"]["schema"]
+        assert schema["properties"]["cfg"]["default"] == {
+            "type": "object",
+            "format": "uuid",
+            "title": "keep",
+        }
+
+    def test_resolve_refs_leaves_ref_shaped_literals(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {
+                "payload": {
+                    "type": "object",
+                    "default": {"$ref": "#/$defs/Thing"},
+                },
+                "thing": {"$ref": "#/$defs/Thing"},
+            },
+            "$defs": {"Thing": {"type": "string"}},
+        }
+        resolved = resolve_refs(deepcopy(schema))
+        assert resolved["properties"]["payload"]["default"] == {
+            "$ref": "#/$defs/Thing"
+        }
+        assert resolved["properties"]["thing"] == {"type": "string"}
