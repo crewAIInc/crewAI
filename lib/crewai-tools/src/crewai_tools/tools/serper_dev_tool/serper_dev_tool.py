@@ -326,7 +326,10 @@ class SerperDevTool(BaseTool):
     def _run(self, **kwargs: Any) -> FormattedResults:
         """Execute the search operation."""
         search_query: str | None = kwargs.get("search_query") or kwargs.get("query")
-        search_type: str = kwargs.get("search_type", self.search_type)
+        # Normalize once: _get_search_url lowercases for the endpoint, but
+        # _process_search_results compares against "search"/"news" verbatim,
+        # so "News" used to fetch the news endpoint and then drop its results.
+        search_type = str(kwargs.get("search_type") or self.search_type).strip().lower()
         save_file = kwargs.get("save_file", self.save_file)
 
         if not search_query:
