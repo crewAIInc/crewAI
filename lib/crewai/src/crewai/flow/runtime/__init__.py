@@ -1788,7 +1788,13 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 return cast(T, {"id": str(uuid4())})
 
         if isinstance(init_state, dict):
-            new_state = dict(init_state)  # Copy to avoid mutations
+            # Deep-copy so nested containers are not shared with the
+            # caller's dict (or with other flows built from it); a shallow
+            # copy lets a run mutate the caller's nested values in place.
+            try:
+                new_state = copy.deepcopy(init_state)
+            except (TypeError, AttributeError):
+                new_state = dict(init_state)
             if "id" not in new_state:
                 new_state["id"] = str(uuid4())
             return cast(T, new_state)
