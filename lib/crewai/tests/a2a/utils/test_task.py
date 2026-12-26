@@ -469,3 +469,72 @@ class TestResponseSchemaWithLocalRefs:
         assert reply.home.city == "Recife"
         with pytest.raises(ValidationError, match=r"home\.city\n  Field required"):
             response_model.model_validate({"home": {}})
+
+
+class TestListTasks:
+    """list_tasks pagination and history trimming."""
+
+    @staticmethod
+    def _task(task_id: str, history_texts: list[str]) -> A2ATask:
+        from a2a.utils import new_agent_text_message
+
+        return A2ATask(
+            id=task_id,
+            context_id="ctx-1",
+            status=TaskStatus(state=TaskState.completed),
+            history=[new_agent_text_message(text) for text in history_texts],
+        )
+
+    def test_history_length_zero_returns_no_history(self) -> None:
+        from crewai.a2a.utils.task import list_tasks
+
+        page, _, total = list_tasks([self._task("t1", ["a", "b", "c"])], history_length=0)
+
+        assert total == 1
+        assert page[0].history == []
+
+    def test_negative_history_length_returns_no_history(self) -> None:
+        from crewai.a2a.utils.task import list_tasks
+
+        page, _, total = list_tasks(
+            [self._task("t1", ["a", "b", "c"])], history_length=-1
+        )
+
+        assert total == 1
+        assert page[0].history == []
+
+    def test_history_length_limits_to_most_recent(self) -> None:
+        from crewai.a2a.utils.task import list_tasks
+
+        page, _, _ = list_tasks([self._task("t1", ["a", "b", "c"])], history_length=2)
+
+        assert page[0].history is not None
+        assert len(page[0].history) == 2
+
+    def test_unknown_page_cursor_returns_empty_page(self) -> None:
+        import base64
+
+        from crewai.a2a.utils.task import list_tasks
+
+        token = base64.b64encode(b"nonexistent").decode()
+        page, next_token, total = list_tasks(
+            [self._task("t1", [])], page_size=1, page_token=token
+        )
+
+        assert page == []
+        assert next_token is None
+        assert total == 1
+
+    def test_known_page_cursor_resumes_after_it(self) -> None:
+        import base64
+
+        from crewai.a2a.utils.task import list_tasks
+
+        tasks = [self._task("t1", []), self._task("t2", [])]
+        first_page, next_token, _ = list_tasks(tasks, page_size=1)
+        assert len(first_page) == 1
+        assert next_token is not None
+
+        second_page, _, _ = list_tasks(tasks, page_size=1, page_token=next_token)
+        assert [t.id for t in second_page] != [first_page[0].id]
+        assert base64.b64decode(next_token).decode() == first_page[0].id
