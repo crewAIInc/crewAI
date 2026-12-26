@@ -92,3 +92,28 @@ def test_security_config_json_serialization():
     new_config.fingerprint = new_fingerprint
 
     assert new_config.fingerprint.metadata == {"version": "1.0"}
+
+
+def test_security_config_from_dict_string_seed():
+    """A string fingerprint in from_dict is a seed, as in the constructor."""
+    from_dict_config = SecurityConfig.from_dict({"fingerprint": "my-seed"})
+    ctor_config = SecurityConfig(fingerprint="my-seed")
+
+    assert from_dict_config.fingerprint.uuid_str == ctor_config.fingerprint.uuid_str
+
+
+def test_security_config_from_dict_empty_fingerprint_raises():
+    """An explicitly empty fingerprint dict must not mint a new identity."""
+    import pytest
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        SecurityConfig.from_dict({"fingerprint": {}})
+
+
+def test_security_config_from_dict_without_fingerprint():
+    """Omitting the fingerprint key still generates a fresh fingerprint."""
+    config = SecurityConfig.from_dict({})
+
+    assert isinstance(config.fingerprint, Fingerprint)
+    assert config.fingerprint.uuid_str
