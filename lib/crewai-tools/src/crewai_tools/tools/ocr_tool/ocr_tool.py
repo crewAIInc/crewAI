@@ -12,6 +12,7 @@ from crewai.utilities.types import LLMMessage
 from pydantic import BaseModel, Field
 
 from crewai_tools.security.safe_path import validate_file_path
+from crewai_tools.utilities.image_media_type import detect_image_media_type
 
 
 class OCRToolSchema(BaseModel):
@@ -70,8 +71,7 @@ class OCRTool(BaseTool):
         if image_path_url.startswith("http"):
             image_data = image_path_url
         else:
-            base64_image = self._encode_image(image_path_url)
-            image_data = f"data:image/jpeg;base64,{base64_image}"
+            image_data = self._image_data_url(image_path_url)
 
         messages: list[LLMMessage] = [
             {
@@ -92,15 +92,20 @@ class OCRTool(BaseTool):
         return self.llm.call(messages=messages)
 
     @staticmethod
-    def _encode_image(image_path: str) -> str:
-        """Encode an image file to base64 format.
+    def _image_data_url(image_path: str) -> str:
+        """Read an image file as a base64 data URL.
+
+        The media type is detected from the file signature so PNG/GIF/WebP
+        inputs are not mislabelled as JPEG.
 
         Args:
             image_path (str): Path to the local image file.
 
         Returns:
-            str: Base64-encoded image data as a UTF-8 string.
+            str: A ``data:<media-type>;base64,...`` URL.
         """
-        image_path = validate_file_path(image_path)
-        with open(image_path, "rb") as image_file:
-            return base64.b64encode(image_file.read()).decode()
+        validated_path = validate_file_path(image_path)
+        with open(validated_path, "rb") as image_file:
+            data = image_file.read()
+        media_type = detect_image_media_type(data, image_path)
+        return f"data:{media_type};base64,{base64.b64encode(data).decode()}"
