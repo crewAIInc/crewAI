@@ -107,16 +107,6 @@ class TestQdrantClient:
         ):
             await async_client.acreate_collection(collection_name="test_collection")
 
-    @pytest.mark.asyncio
-    async def test_acreate_collection_wrong_client_type(self, mock_qdrant_client):
-        """Test that acreate_collection raises TypeError for sync client."""
-        client = QdrantClient(client=mock_qdrant_client, embedding_function=Mock())
-
-        with pytest.raises(
-            ClientMethodMismatchError, match=r"Method acreate_collection\(\) requires"
-        ):
-            await client.acreate_collection(collection_name="test_collection")
-
     def test_get_or_create_collection_existing(self, client, mock_qdrant_client):
         """Test get_or_create_collection returns existing collection."""
         mock_qdrant_client.collection_exists.return_value = True
@@ -203,19 +193,6 @@ class TestQdrantClient:
             "test_collection"
         )
         assert result == mock_collection_info
-
-    @pytest.mark.asyncio
-    async def test_aget_or_create_collection_wrong_client_type(
-        self, mock_qdrant_client
-    ):
-        """Test aget_or_create_collection raises TypeError for sync client."""
-        client = QdrantClient(client=mock_qdrant_client, embedding_function=Mock())
-
-        with pytest.raises(
-            ClientMethodMismatchError,
-            match=r"Method aget_or_create_collection\(\) requires",
-        ):
-            await client.aget_or_create_collection(collection_name="test_collection")
 
     def test_add_documents(self, client, mock_qdrant_client):
         """Test that add_documents adds documents to collection."""
@@ -390,25 +367,6 @@ class TestQdrantClient:
             ValueError, match="Collection 'test_collection' does not exist"
         ):
             await async_client.aadd_documents(
-                collection_name="test_collection", documents=documents
-            )
-
-    @pytest.mark.asyncio
-    async def test_aadd_documents_wrong_client_type(self, mock_qdrant_client):
-        """Test that aadd_documents raises TypeError for sync client."""
-        client = QdrantClient(client=mock_qdrant_client, embedding_function=Mock())
-
-        documents: list[BaseRecord] = [
-            {
-                "content": "Test document",
-                "metadata": {"source": "test"},
-            }
-        ]
-
-        with pytest.raises(
-            ClientMethodMismatchError, match=r"Method aadd_documents\(\) requires"
-        ):
-            await client.aadd_documents(
                 collection_name="test_collection", documents=documents
             )
 
@@ -594,16 +552,6 @@ class TestQdrantClient:
                 collection_name="test_collection", query="test query"
             )
 
-    @pytest.mark.asyncio
-    async def test_asearch_wrong_client_type(self, mock_qdrant_client):
-        """Test that asearch raises TypeError for sync client."""
-        client = QdrantClient(client=mock_qdrant_client, embedding_function=Mock())
-
-        with pytest.raises(
-            ClientMethodMismatchError, match=r"Method asearch\(\) requires"
-        ):
-            await client.asearch(collection_name="test_collection", query="test query")
-
     def test_delete_collection(self, client, mock_qdrant_client):
         """Test that delete_collection deletes the collection."""
         mock_qdrant_client.collection_exists.return_value = True
@@ -669,16 +617,6 @@ class TestQdrantClient:
             "test_collection"
         )
         mock_async_qdrant_client.delete_collection.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_adelete_collection_wrong_client_type(self, mock_qdrant_client):
-        """Test that adelete_collection raises TypeError for sync client."""
-        client = QdrantClient(client=mock_qdrant_client, embedding_function=Mock())
-
-        with pytest.raises(
-            ClientMethodMismatchError, match=r"Method adelete_collection\(\) requires"
-        ):
-            await client.adelete_collection(collection_name="test_collection")
 
     def test_reset(self, client, mock_qdrant_client):
         """Test that reset deletes all collections."""
@@ -782,15 +720,60 @@ class TestQdrantClient:
         mock_async_qdrant_client.get_collections.assert_called_once()
         mock_async_qdrant_client.delete_collection.assert_not_called()
 
+
+class TestAsyncMethodsWithSyncClient:
+    """A client built from config holds a sync connection; async methods use threads."""
+
+    @pytest.mark.parametrize(
+        ("async_name", "sync_name", "kwargs"),
+        [
+            ("acreate_collection", "create_collection", {"collection_name": "c"}),
+            (
+                "aget_or_create_collection",
+                "get_or_create_collection",
+                {"collection_name": "c"},
+            ),
+            (
+                "aadd_documents",
+                "add_documents",
+                {"collection_name": "c", "documents": [{"content": "x"}]},
+            ),
+            ("asearch", "search", {"collection_name": "c", "query": "q"}),
+            ("adelete_collection", "delete_collection", {"collection_name": "c"}),
+            ("areset", "reset", {}),
+        ],
+    )
     @pytest.mark.asyncio
-    async def test_areset_wrong_client_type(self, mock_qdrant_client):
-        """Test that areset raises TypeError for sync client."""
+    async def test_async_method_runs_the_sync_method_in_a_thread(
+        self, mock_qdrant_client, async_name, sync_name, kwargs
+    ):
+        import threading
+        from unittest.mock import patch
+
         client = QdrantClient(client=mock_qdrant_client, embedding_function=Mock())
+        called_from: list[int] = []
+
+        def record(**_: object) -> str:
+            called_from.append(threading.get_ident())
+            return "result"
+
+        with patch.object(client, sync_name, side_effect=record):
+            result = await getattr(client, async_name)(**kwargs)
+
+        assert called_from
+        assert called_from[0] != threading.get_ident()
+        assert result == (
+            "result" if async_name in {"aget_or_create_collection", "asearch"} else None
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_client_that_is_neither_sync_nor_async_is_rejected(self):
+        client = QdrantClient(client=object(), embedding_function=Mock())  # type: ignore[arg-type]
 
         with pytest.raises(
-            ClientMethodMismatchError, match=r"Method areset\(\) requires"
+            ClientMethodMismatchError, match=r"Method asearch\(\) requires"
         ):
-            await client.areset()
+            await client.asearch(collection_name="c", query="q")
 
 
 class TestSearchScoreThreshold:

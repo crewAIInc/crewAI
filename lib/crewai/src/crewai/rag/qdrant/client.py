@@ -1,5 +1,7 @@
 """Qdrant client implementation."""
 
+import asyncio
+import logging
 from typing import Any, cast
 
 from qdrant_client.models import Distance, VectorParams
@@ -32,6 +34,9 @@ from crewai.rag.qdrant.utils import (
     _sanitize_collection_name,
 )
 from crewai.rag.types import BaseRecord, SearchResult
+
+
+logger = logging.getLogger(__name__)
 
 
 class QdrantClient(BaseClient):
@@ -69,6 +74,17 @@ class QdrantClient(BaseClient):
         self.default_limit = default_limit
         self.default_score_threshold = default_score_threshold
         self.default_batch_size = default_batch_size
+        self._warned_sync_client = False
+
+    def _warn_sync_client_used_asynchronously(self) -> None:
+        """Log once that async methods are running a sync connection in a thread."""
+        if self._warned_sync_client:
+            return
+        self._warned_sync_client = True
+        logger.warning(
+            "QdrantClient holds a synchronous Qdrant connection, so its async "
+            "methods run the synchronous calls in a worker thread. Pass an AsyncQdrantClient to use native async."
+        )
 
     def _build_collection_params(
         self, kwargs: QdrantCollectionCreateParams
@@ -183,6 +199,13 @@ class QdrantClient(BaseClient):
             ValueError: If collection with the same name already exists.
             ConnectionError: If unable to connect to Qdrant server.
         """
+        if _is_sync_client(self.client):
+            # A client built from config holds a sync connection; run the
+            # sync method in a thread instead of blocking the event loop.
+            self._warn_sync_client_used_asynchronously()
+            await asyncio.to_thread(self.create_collection, **kwargs)
+            return
+
         if not _is_async_client(self.client):
             raise ClientMethodMismatchError(
                 method_name="acreate_collection",
@@ -278,6 +301,12 @@ class QdrantClient(BaseClient):
         Raises:
             ConnectionError: If unable to connect to Qdrant server.
         """
+        if _is_sync_client(self.client):
+            # A client built from config holds a sync connection; run the
+            # sync method in a thread instead of blocking the event loop.
+            self._warn_sync_client_used_asynchronously()
+            return await asyncio.to_thread(self.get_or_create_collection, **kwargs)
+
         if not _is_async_client(self.client):
             raise ClientMethodMismatchError(
                 method_name="aget_or_create_collection",
@@ -364,6 +393,13 @@ class QdrantClient(BaseClient):
             ValueError: If collection doesn't exist or documents list is empty.
             ConnectionError: If unable to connect to Qdrant server.
         """
+        if _is_sync_client(self.client):
+            # A client built from config holds a sync connection; run the
+            # sync method in a thread instead of blocking the event loop.
+            self._warn_sync_client_used_asynchronously()
+            await asyncio.to_thread(self.add_documents, **kwargs)
+            return
+
         if not _is_async_client(self.client):
             raise ClientMethodMismatchError(
                 method_name="aadd_documents",
@@ -471,6 +507,12 @@ class QdrantClient(BaseClient):
             ValueError: If collection doesn't exist.
             ConnectionError: If unable to connect to Qdrant server.
         """
+        if _is_sync_client(self.client):
+            # A client built from config holds a sync connection; run the
+            # sync method in a thread instead of blocking the event loop.
+            self._warn_sync_client_used_asynchronously()
+            return await asyncio.to_thread(self.search, **kwargs)
+
         if not _is_async_client(self.client):
             raise ClientMethodMismatchError(
                 method_name="asearch",
@@ -539,6 +581,13 @@ class QdrantClient(BaseClient):
             ValueError: If collection doesn't exist.
             ConnectionError: If unable to connect to Qdrant server.
         """
+        if _is_sync_client(self.client):
+            # A client built from config holds a sync connection; run the
+            # sync method in a thread instead of blocking the event loop.
+            self._warn_sync_client_used_asynchronously()
+            await asyncio.to_thread(self.delete_collection, **kwargs)
+            return
+
         if not _is_async_client(self.client):
             raise ClientMethodMismatchError(
                 method_name="adelete_collection",
@@ -579,6 +628,13 @@ class QdrantClient(BaseClient):
         Raises:
             ConnectionError: If unable to connect to Qdrant server.
         """
+        if _is_sync_client(self.client):
+            # A client built from config holds a sync connection; run the
+            # sync method in a thread instead of blocking the event loop.
+            self._warn_sync_client_used_asynchronously()
+            await asyncio.to_thread(self.reset)
+            return
+
         if not _is_async_client(self.client):
             raise ClientMethodMismatchError(
                 method_name="areset",
