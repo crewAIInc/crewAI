@@ -330,6 +330,37 @@ class DatabricksQueryTool(BaseTool):
             ):
                 return f"Query timed out after 5 minutes (last state: {state_value})"
 
+            # The statement response only carries the first result chunk.
+            # Follow next_chunk_index so rows in later chunks are not
+            # silently dropped.
+            result_data: Any = getattr(result, "result", None)
+            next_chunk_index = getattr(result_data, "next_chunk_index", None)
+            if next_chunk_index is not None:
+                combined_rows = list(getattr(result_data, "data_array", None) or [])
+                seen_chunk_indices: set[Any] = set()
+                while next_chunk_index is not None:
+                    if next_chunk_index in seen_chunk_indices:
+                        return (
+                            "Error fetching result chunks: "
+                            f"chunk index {next_chunk_index} repeated"
+                        )
+                    seen_chunk_indices.add(next_chunk_index)
+                    try:
+                        fetched_chunk = statement.get_statement_result_chunk_n(
+                            statement_id=statement_id,
+                            chunk_index=next_chunk_index,
+                        )
+                    except Exception as chunk_error:
+                        return (
+                            f"Error fetching result chunk {next_chunk_index}: "
+                            f"{chunk_error!s}"
+                        )
+                    combined_rows.extend(
+                        getattr(fetched_chunk, "data_array", None) or []
+                    )
+                    next_chunk_index = getattr(fetched_chunk, "next_chunk_index", None)
+                result_data.data_array = combined_rows
+
             # Get results - adapt this based on the actual structure of the result object
             chunk_results = []
 
