@@ -1816,3 +1816,45 @@ def test_skill_renders_without_jinja2():
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.splitlines()[-1] == "True False False"
+
+
+def test_underscore_flow_methods_are_registered_and_run():
+    """Explicitly decorated methods register whatever their name."""
+
+    class UnderscoreFlow(Flow):
+        @start()
+        def _begin(self):
+            return "begin"
+
+        @router("_begin")
+        def _route(self):
+            return "go"
+
+        @listen("go")
+        def _finish(self):
+            return "finish"
+
+        def _helper(self):
+            return "helper"
+
+    assert set(UnderscoreFlow.flow_definition().methods) == {
+        "_begin",
+        "_route",
+        "_finish",
+    }
+    assert UnderscoreFlow().kickoff() == "finish"
+
+
+def test_inherited_underscore_flow_method_is_registered():
+    class BaseFlow(Flow):
+        @start()
+        def _begin(self):
+            return "begin"
+
+    class ChildFlow(BaseFlow):
+        @listen("_begin")
+        def done(self):
+            return "done"
+
+    assert set(ChildFlow.flow_definition().methods) == {"_begin", "done"}
+    assert ChildFlow().kickoff() == "done"
