@@ -1005,6 +1005,112 @@ class TestCustomLLMCheckpointRestore:
         assert llm.model == "stub"
 
 
+class TestMemoryModelRestore:
+    """The model a memory analyzes with comes back as a model, not as its settings."""
+
+    @pytest.fixture(autouse=True)
+    def key_in_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("OPENAI_API_KEY", "key-in-env")
+
+    @staticmethod
+    def _restore(tmp_path: Path, memory: Any) -> Crew:
+        llm = LLM(model="openai/gpt-6-luna")
+        agent = Agent(role="r", goal="g", backstory="b", llm=llm, memory=memory)
+        task = Task(description="d", expected_output="e", agent=agent)
+        state = RuntimeState(root=[Crew(agents=[agent], tasks=[task])])
+        location = state.checkpoint(str(tmp_path))
+        return Crew.from_checkpoint(CheckpointConfig(restore_from=location))
+
+    @pytest.mark.parametrize("key", [None, "key-in-code"])
+    def test_a_memory_gets_its_model_back_with_its_settings(
+        self, tmp_path: Path, key: str | None
+    ) -> None:
+        from crewai.memory.unified_memory import Memory
+
+        llm = LLM(
+            model="openai/gpt-6-luna",
+            api_key=key,
+            timeout=9,
+            default_headers={"X-Team": "a"},
+        )
+
+        memory = self._restore(tmp_path, Memory(llm=llm)).agents[0].memory
+
+        assert type(memory.llm) is type(llm)
+        assert (memory.llm.model, memory.llm.timeout) == (llm.model, 9)
+        assert memory.llm.default_headers == {"X-Team": "a"}
+        assert memory._llm._get_sync_client().api_key == (key or "key-in-env")
+
+    def test_an_agent_with_memory_on_analyzes_with_its_model_again(
+        self, tmp_path: Path
+    ) -> None:
+        agent = self._restore(tmp_path, True).agents[0]
+
+        assert type(agent.memory.llm) is type(agent.llm)
+        with patch.object(
+            type(agent.llm),
+            "call",
+            return_value={"memories": ["Ana likes tea.", "Bo likes rum."]},
+        ):
+            found = agent.memory.extract_memories("Ana likes tea. Bo likes rum.")
+        assert found == ["Ana likes tea.", "Bo likes rum."]
+
+    def test_an_export_that_is_not_a_checkpoint_keeps_its_fields(self) -> None:
+        from crewai.memory.unified_memory import Memory
+
+        llm = LLM(model="openai/gpt-6-luna", api_key="key-in-code", timeout=9)
+
+        exported = Memory(llm=llm).model_dump(mode="json")["llm"]
+
+        assert set(exported) == set(BaseLLM.model_fields) - {"api_key"}
+
+    def test_a_model_name_stays_a_name(self, tmp_path: Path) -> None:
+        from crewai.memory.unified_memory import Memory
+
+        memory = self._restore(tmp_path, Memory(llm="openai/gpt-6-luna")).agents[0].memory
+
+        assert memory.llm == "openai/gpt-6-luna"
+
+    def test_a_custom_model_is_not_replaced_by_another_provider(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        from crewai.memory.unified_memory import Memory
+
+        memory = self._restore(tmp_path, Memory(llm=_FinalAnswerLLM())).agents[0].memory
+
+        assert not isinstance(memory.llm, BaseLLM)
+        assert "Memory was restored without its model 'stub'" in caplog.text
+
+    def test_a_setting_with_no_json_form_does_not_stop_the_checkpoint(
+        self, tmp_path: Path
+    ) -> None:
+        from crewai.memory.unified_memory import Memory
+
+        llm = LLM(model="openai/gpt-6-luna", response_format=_CountingState)
+
+        memory = self._restore(tmp_path, Memory(llm=llm)).agents[0].memory
+
+        assert type(memory.llm) is type(llm)
+        assert memory.llm.model == llm.model
+
+    def test_a_model_that_cannot_be_built_does_not_stop_the_resume(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        from crewai.memory.unified_memory import Memory
+
+        memory = Memory(llm=LLM(model="openai/gpt-6-luna"))
+        with patch(
+            "crewai.agents.agent_builder.base_agent._LLM_TYPE_REGISTRY",
+            {},
+        ):
+            back = Memory.model_validate(
+                memory.model_dump(mode="json"), context={"from_checkpoint": True}
+            )
+
+        assert not isinstance(back.llm, BaseLLM)
+        assert "Unknown llm_type: 'openai'" in caplog.text
+
+
 class TestCheckpointsHoldNoCredentials:
     """An LLM comes back with its key: read from the environment again if it is there."""
 
