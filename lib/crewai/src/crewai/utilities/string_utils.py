@@ -139,7 +139,6 @@ def interpolate_only(
         )
 
     variables = _VARIABLE_PATTERN.findall(input_string)
-    result = input_string
 
     missing_vars = [var for var in variables if var not in inputs]
     if missing_vars:
@@ -147,10 +146,10 @@ def interpolate_only(
             f"Template variable '{missing_vars[0]}' not found in inputs dictionary"
         )
 
-    for var in variables:
-        if var in inputs:
-            placeholder = "{" + var + "}"
-            value = str(inputs[var])
-            result = result.replace(placeholder, value)
-
-    return result
+    # Substitute in a single pass over the template. Replacing one variable
+    # at a time rescans text inserted for earlier variables, so a value that
+    # itself contains "{other}" would be interpolated again whenever "other"
+    # also appears in the template -- values are data, not templates.
+    return _VARIABLE_PATTERN.sub(
+        lambda match: str(inputs[match.group(1)]), input_string
+    )
