@@ -156,9 +156,13 @@ class AzureCompletion(BaseLLM):
         data["is_azure_openai_endpoint"] = AzureCompletion._is_azure_openai_endpoint(
             data["endpoint"]
         )
+        model_lower = model.lower()
+        # o-series reasoning deployments (o1, o3-mini, o4-mini, ...) are
+        # OpenAI models too; without them tools and structured output are
+        # silently dropped from the request.
         data["is_openai_model"] = any(
-            prefix in model.lower() for prefix in ["gpt-", "o1-", "text-"]
-        )
+            prefix in model_lower for prefix in ["gpt-", "text-"]
+        ) or bool(re.search(r"(?:^|[-_/])o[134](?:-|$)", model_lower))
         return data
 
     @staticmethod
