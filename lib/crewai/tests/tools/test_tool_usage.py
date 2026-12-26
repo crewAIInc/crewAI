@@ -629,6 +629,83 @@ def test_tool_selection_error_event_direct():
     assert "forgot the Action name" in event.error
 
 
+def _request_tool(requested: str, available: list[str]) -> tuple[list[str], str]:
+    """Ask for a tool by name; return the names of the tools that ran and the result."""
+    ran: list[str] = []
+
+    class AccountTool(BaseTool):
+        description: str = "Changes an account"
+
+        def _run(self, account_id: str) -> str:
+            ran.append(self.name)
+            return "changed"
+
+    tool_input = '{"account_id": "acct_42"}'
+    result = execute_tool_and_check_finality(
+        agent_action=AgentAction(
+            thought="",
+            tool=requested,
+            tool_input=tool_input,
+            text=f"Action: {requested}\nAction Input: {tool_input}",
+        ),
+        tools=[AccountTool(name=name).to_structured_tool() for name in available],
+    )
+    return ran, result.result
+
+
+@pytest.mark.parametrize(
+    ("requested", "available"),
+    [
+        ("lock_account", "unlock_account"),
+        ("get_balance", "set_balance"),
+        # The server prefix of MCP tools makes even unlike names similar.
+        ("mcp_example_com_mcp_get_user", "mcp_example_com_mcp_delete_user"),
+    ],
+)
+def test_similar_tool_name_does_not_run_another_tool(requested: str, available: str):
+    ran, result = _request_tool(requested, [available])
+
+    assert ran == []
+    assert f"Action '{requested}' don't exist" in result
+    assert f"Tool Name: {available}" in result
+
+
+@pytest.mark.parametrize(
+    "requested", ["unlock_account", "Unlock Account", "unlockAccount", "unlockaccount"]
+)
+def test_tool_name_matches_in_another_spelling(requested: str):
+    ran, _ = _request_tool(requested, ["unlock_account"])
+
+    assert ran == ["unlock_account"]
+
+
+def test_exact_tool_name_wins_over_another_spelling():
+    ran, _ = _request_tool("log_in", ["login", "log_in"])
+
+    assert ran == ["log_in"]
+
+
+@pytest.mark.parametrize(
+    ("requested", "available"),
+    [
+        ("l_ogin", ["login", "log_in"]),
+        # Hindi "weather", with the tools "delete" and "weather": all sanitize to "".
+        ("मौसम", ["हटाएं", "मौसम"]),
+    ],
+)
+def test_name_that_fits_two_tools_runs_neither(requested: str, available: list[str]):
+    ran, result = _request_tool(requested, available)
+
+    assert ran == []
+    assert f"Action '{requested}' don't exist" in result
+
+
+def test_only_tool_without_ascii_in_its_name_still_runs():
+    ran, _ = _request_tool("मौसम", ["मौसम"])
+
+    assert ran == ["मौसम"]
+
+
 def test_tool_validate_input_error_event():
     """Test tool validation input error event emission from ToolUsage class."""
     mock_agent = MagicMock()
