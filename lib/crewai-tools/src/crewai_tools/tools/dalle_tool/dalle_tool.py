@@ -67,9 +67,16 @@ class DallETool(BaseTool):
         if not response or not response.data:
             return "Failed to generate image."
 
-        return json.dumps(
+        images = [
             {
-                "image_url": response.data[0].url,
-                "image_description": response.data[0].revised_prompt,
+                "image_url": image.url,
+                "image_description": image.revised_prompt,
             }
-        )
+            for image in response.data
+        ]
+        # Keep the single-image shape unchanged; models that generate
+        # several images per request (n > 1) return all of them instead
+        # of silently dropping every image after the first.
+        if len(images) == 1:
+            return json.dumps(images[0])
+        return json.dumps({"images": images})
