@@ -67,3 +67,24 @@ def test_get_or_create_project_id_mints_and_reads_valid_utf8_pyproject(
     minted = get_or_create_project_id(pyproject)
     assert minted is not None
     assert get_project_id(pyproject) == minted
+
+
+def test_get_or_create_project_id_does_not_write_into_multiline_string(
+    tmp_path: Path,
+) -> None:
+    pyproject = tmp_path / "pyproject.toml"
+    content = (
+        '[tool.crewai]\ndescription = """\n[not-a-table]\nhello\n"""\ntype = "crew"\n'
+    )
+    pyproject.write_text(content, encoding="utf-8")
+
+    result = get_or_create_project_id(pyproject)
+
+    # Either the id is safely minted into [tool.crewai], or nothing is
+    # written at all; the multiline string must never be polluted and a
+    # returned id must be readable back.
+    if result is None:
+        assert pyproject.read_text(encoding="utf-8") == content
+    else:
+        assert get_project_id(pyproject) == result
+        assert "[not-a-table]\nhello" in pyproject.read_text(encoding="utf-8")
