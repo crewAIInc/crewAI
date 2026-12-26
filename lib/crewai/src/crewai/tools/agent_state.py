@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from pydantic_core import to_jsonable_python
 
 from crewai.tools.base_tool import BaseTool, _never_cache_function
+from crewai.utilities.message_utils import message_content_text
 from crewai.utilities.string_utils import sanitize_tool_name
 from crewai.utilities.types import LLMMessage
 
@@ -259,7 +260,7 @@ def _calls_before_the_pause(
         ):
             done.append(
                 f"You called {call['name']} with {call['arguments']}\n"
-                f"Its result:\n{message['content']}"
+                f"Its result:\n{message_content_text(message)}"
             )
         # A model without native tool calling writes each call and its result as text.
         elif (
@@ -304,7 +305,7 @@ def _tell_step_calls_before_the_pause(agent: object, step: list[LLMMessage]) -> 
             called = (
                 f"You called {call['name']} with "
                 f"{_both_ends(str(call['arguments']), _KEPT_ARGUMENTS_CHARS)}\n"
-                f"Its result:\n{_both_ends(str(content), _KEPT_RESULT_CHARS)}"
+                f"Its result:\n{_both_ends(message_content_text(message), _KEPT_RESULT_CHARS)}"
             )
         # A model without native tool calling writes the call as text, and the
         # step answers it with the result.
