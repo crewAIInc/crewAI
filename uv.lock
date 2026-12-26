@@ -801,6 +801,24 @@ wheels = [
 ]
 
 [[package]]
+name = "blinkvm"
+version = "1.0.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "httpx" },
+    { name = "websockets" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/14/f4/97786f3b9aaf6d2e2e764dc9345f3697c6597b010dc57fec076ad586f91a/blinkvm-1.0.4.tar.gz", hash = "sha256:7a99e2324ff4c2b0cc27616ca93ff33adb85b87eb2cdb6ea9424a44b69e4320b", size = 105591, upload-time = "2026-12-16T21:07:01.282Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/3a/72/d9dd44859b15756827d73f9e033a7ae6ea9abbf04cf5147f5337a8b8c735/blinkvm-1.0.4-py3-none-macosx_10_12_x86_64.whl", hash = "sha256:3e23d2095d2251c2ff96f3cc4b958e9ef53c6c35a702826d5824bdcf763f203e", size = 3234166, upload-time = "2026-12-16T21:06:51.988Z" },
+    { url = "https://files.pythonhosted.org/packages/7d/9b/5907b918e0b78f02514fdb7d2baed74c79483816903a6aa58a750cc713ec/blinkvm-1.0.4-py3-none-macosx_11_0_arm64.whl", hash = "sha256:eda74bb5b9e36019e4f6618cae56090787d14a260c7d4c81e77c4d834f6693a2", size = 2975394, upload-time = "2026-12-16T21:06:53.404Z" },
+    { url = "https://files.pythonhosted.org/packages/fd/38/6eda0a1f1a54babe56c1de0440848f3542f809fc5ced2dbe7e6e6a670718/blinkvm-1.0.4-py3-none-manylinux_2_17_aarch64.musllinux_1_1_aarch64.whl", hash = "sha256:b175c828d22c25c881690e11000873f2d4dfd7671389aa636974afa5c3e377e0", size = 2892389, upload-time = "2026-12-16T21:06:54.976Z" },
+    { url = "https://files.pythonhosted.org/packages/52/7b/270348c87c05dd09969b4e34c6bd388d9605667c638264305ad61c203269/blinkvm-1.0.4-py3-none-manylinux_2_17_x86_64.musllinux_1_1_x86_64.whl", hash = "sha256:b63d9909715001bfecd8d0e9a250bd7088678d5d4ce24e4f650e2f152d384de9", size = 3204571, upload-time = "2026-12-16T21:06:56.713Z" },
+    { url = "https://files.pythonhosted.org/packages/ed/84/6a1138431a8eeb92fbb0859ffb337284aed848e935752fae473f10e237ae/blinkvm-1.0.4-py3-none-win_amd64.whl", hash = "sha256:aa50d4e2cb974fe9c20706bd31dedd66e6b5feceff77526bd3fa14a1c9443afc", size = 3289271, upload-time = "2026-12-16T21:06:58.444Z" },
+    { url = "https://files.pythonhosted.org/packages/3a/d9/90e43cb910d17d3643a2ba20206ad672b52b3a67a50835a64be7d12802c7/blinkvm-1.0.4-py3-none-win_arm64.whl", hash = "sha256:24ad53f761a8e26a977cb8043a59281bbc04da6b1dc0d33700ea2ae49ec05140", size = 2937316, upload-time = "2026-12-16T21:06:59.973Z" },
+]
+
+[[package]]
 name = "blis"
 version = "1.3.3"
 source = { registry = "https://pypi.org/simple" }
@@ -1993,6 +2011,9 @@ bedrock = [
     { name = "nest-asyncio" },
     { name = "playwright" },
 ]
+blinkvm = [
+    { name = "blinkvm" },
+]
 browserbase = [
     { name = "browserbase" },
 ]
@@ -2125,6 +2146,7 @@ requires-dist = [
     { name = "beautifulsoup4", marker = "extra == 'beautifulsoup4'", specifier = ">=4.12.3" },
     { name = "beautifulsoup4", marker = "extra == 'bedrock'", specifier = ">=4.13.4" },
     { name = "bedrock-agentcore", marker = "extra == 'bedrock'", specifier = ">=1.18.1,<2.0.0" },
+    { name = "blinkvm", marker = "extra == 'blinkvm'", specifier = "~=1.0.4" },
     { name = "browserbase", marker = "extra == 'browserbase'", specifier = ">=1.0.5" },
     { name = "composio-core", marker = "extra == 'composio-core'", specifier = ">=0.6.11.post1" },
     { name = "contextual-client", marker = "extra == 'contextual'", specifier = ">=0.1.0" },
@@ -2190,7 +2212,7 @@ requires-dist = [
     { name = "weaviate-client", marker = "extra == 'weaviate-client'", specifier = ">=4.10.2" },
     { name = "youtube-transcript-api", specifier = "~=1.2.2" },
 ]
-provides-extras = ["apify", "azure-documentdb", "beautifulsoup4", "bedrock", "browserbase", "composio-core", "contextual", "couchbase", "databricks-sdk", "daytona", "e2b", "exa-py", "firecrawl-py", "github", "hyperbrowser", "linkup-sdk", "mcp", "mongodb", "multion", "mysql", "oracledb", "oxylabs", "patronus", "postgresql", "qdrant-client", "rag", "scrapegraph-py", "scrapfly-sdk", "selenium", "serpapi", "singlestore", "snowflake", "spider-client", "sqlalchemy", "stagehand", "tavily-python", "typesafe-sdk", "weaviate-client", "xml"]
+provides-extras = ["apify", "azure-documentdb", "beautifulsoup4", "bedrock", "blinkvm", "browserbase", "composio-core", "contextual", "couchbase", "databricks-sdk", "daytona", "e2b", "exa-py", "firecrawl-py", "github", "hyperbrowser", "linkup-sdk", "mcp", "mongodb", "multion", "mysql", "oracledb", "oxylabs", "patronus", "postgresql", "qdrant-client", "rag", "scrapegraph-py", "scrapfly-sdk", "selenium", "serpapi", "singlestore", "snowflake", "spider-client", "sqlalchemy", "stagehand", "tavily-python", "typesafe-sdk", "weaviate-client", "xml"]
 
 [[package]]
 name = "cryptography"
