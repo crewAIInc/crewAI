@@ -169,6 +169,12 @@ def _build_path(
         The target file path.
     """
     _safe_branch(directory, branch)
+    if parent_id and (
+        parent_id in {".", ".."} or "/" in parent_id or "\\" in parent_id
+    ):
+        # parent_id is encoded into the filename; separators would let a
+        # restored (untrusted) parent_id write outside the branch directory.
+        raise ValueError(f"Invalid parent_id for checkpoint filename: {parent_id!r}")
     ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
     short_uuid = uuid.uuid4().hex[:8]
     parent_suffix = parent_id or "none"
