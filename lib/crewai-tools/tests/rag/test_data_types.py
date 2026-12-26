@@ -154,3 +154,25 @@ class TestDataTypesNotebook:
 
     def test_inline_content_remains_text_without_explicit_type(self) -> None:
         assert DataTypes.from_content('{"nbformat": 4, "cells": []}') is DataType.TEXT
+
+
+class TestDataTypesUppercaseExtension:
+    @pytest.mark.parametrize(
+        ("name", "expected"),
+        [
+            ("report.PDF", DataType.PDF_FILE),
+            ("data.CSV", DataType.CSV),
+            ("records.JSONL", DataType.JSONL),
+            ("notes.MD", DataType.MDX),
+        ],
+    )
+    def test_uppercase_file_extension(self, tmp_path, name, expected):
+        path = tmp_path / name
+        path.write_text("x", encoding="utf-8")
+        assert DataTypes.from_content(str(path)) is expected
+
+    def test_uppercase_url_extension(self):
+        assert (
+            DataTypes.from_content("https://example.com/data.CSV?download=1")
+            is DataType.CSV
+        )
