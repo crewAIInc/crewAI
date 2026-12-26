@@ -36,3 +36,28 @@ def test_concurrent_settings_instances_keep_configured_enterprise_url(
 
     assert [item.enterprise_base_url for item in settings] == [enterprise_url] * 2
     assert not list(config_path.parent.glob(".crewai_write_test.*"))
+
+
+@pytest.mark.parametrize("payload", ['["org"]', '"hello"', "42", "null"])
+def test_non_object_settings_file_falls_back_to_defaults(
+    tmp_path: Path, payload: str
+) -> None:
+    """Valid JSON that is not an object is ignored, like corrupt JSON."""
+    config_path = tmp_path / "settings.json"
+    config_path.write_text(payload)
+
+    settings = settings_module.Settings(config_path=config_path)
+
+    assert settings.org_name is None
+    assert settings.enterprise_base_url is not None
+
+
+def test_dump_replaces_non_object_settings_file(tmp_path: Path) -> None:
+    config_path = tmp_path / "settings.json"
+    config_path.write_text('["org"]')
+    settings = settings_module.Settings(config_path=config_path)
+    settings.org_name = "acme"
+
+    settings.dump()
+
+    assert json.loads(config_path.read_text())["org_name"] == "acme"
