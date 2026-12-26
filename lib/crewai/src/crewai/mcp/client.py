@@ -408,6 +408,30 @@ class MCPClient:
         """
         return (await self.call_tool_result(tool_name, arguments)).content
 
+    async def _connect_with_retries(self) -> None:
+        """Connect before a tool call, retrying failures that sent nothing.
+
+        Opening a connection is the one part of a tool call that can be
+        repeated safely: until the session is initialized no ``tools/call`` has
+        left the client, so a server that is restarting or refusing connections
+        can be tried again. The call itself is not retried (see
+        :meth:`_retry_operation`), because a request that was already sent may
+        have run the tool.
+        """
+        last_error: MCPConnectionError | None = None
+
+        for attempt in range(self.max_retries):
+            try:
+                await self.connect()
+                return
+            except MCPConnectionError as e:  # noqa: PERF203
+                last_error = e
+                if attempt < self.max_retries - 1:
+                    await asyncio.sleep(2**attempt)
+
+        if last_error is not None:
+            raise last_error
+
     async def call_tool_result(
         self, tool_name: str, arguments: dict[str, Any] | None = None
     ) -> _MCPToolResult:
@@ -426,7 +450,7 @@ class MCPClient:
             The content string plus whether the server flagged it as an error.
         """
         if not self.connected:
-            await self.connect()
+            await self._connect_with_retries()
 
         arguments = arguments or {}
         cleaned_arguments = self._clean_tool_arguments(arguments)
@@ -675,14 +699,21 @@ class MCPClient:
             operation: Async operation to retry.
             timeout: Operation timeout in seconds.
             attempts: Total attempts, including the first. Defaults to
-                ``max_retries``.
+                ``max_retries``. Must be at least 1: a caller asking for no
+                attempt at all is asking for a request that is never sent.
 
         Returns:
             Operation result.
+
+        Raises:
+            ValueError: If ``attempts`` is zero or negative.
         """
+        if attempts is not None and attempts < 1:
+            raise ValueError(f"attempts must be at least 1, got {attempts}")
+
         last_error = None
         timeout = timeout or self.execution_timeout
-        attempts = attempts or self.max_retries
+        attempts = self.max_retries if attempts is None else attempts
 
         for attempt in range(attempts):
             try:

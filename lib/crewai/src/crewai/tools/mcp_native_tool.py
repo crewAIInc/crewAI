@@ -11,6 +11,7 @@ import contextvars
 from typing import Any
 
 from crewai.mcp.content import content_blocks_to_text
+from crewai.mcp.exceptions import MCPToolCallOutcomeUnknownError
 from crewai.tools import BaseTool
 from crewai.tools.tool_failure import ToolFailure, ToolFailureReason
 
@@ -128,6 +129,18 @@ class MCPNativeTool(BaseTool):
 
         try:
             tool_result = await client.call_tool_result(self.original_tool_name, kwargs)
+        except MCPToolCallOutcomeUnknownError as e:
+            # The request left the client, so the server may have run the tool.
+            # Raising here would hand the call to ToolUsage's retry path, which
+            # would send it again; report the unknown outcome as the result.
+            return ToolFailure(
+                message=str(e),
+                reason=ToolFailureReason.OUTCOME_UNKNOWN,
+                details={
+                    "server": self._server_name,
+                    "tool": self._original_tool_name,
+                },
+            )
         finally:
             await client.disconnect()
 

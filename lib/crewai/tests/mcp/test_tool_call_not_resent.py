@@ -7,6 +7,7 @@ before the request is sent (connect, initialize, tool discovery) still retry.
 """
 
 import asyncio
+from typing import Any
 
 import pytest
 
@@ -14,7 +15,9 @@ from crewai.mcp.client import MCPClient
 from crewai.mcp.exceptions import MCPToolCallOutcomeUnknownError
 from crewai.mcp.transports.http import HTTPTransport
 from crewai.tools import mcp_tool_wrapper as wrapper_module
+from crewai.tools.mcp_native_tool import MCPNativeTool
 from crewai.tools.mcp_tool_wrapper import MCPToolWrapper
+from crewai.tools.tool_failure import ToolFailure, ToolFailureReason
 from crewai.mcp.types import Tool
 from tests.mcp.servers import (
     Reply,
@@ -140,3 +143,73 @@ def test_client_still_retries_tool_discovery():
 
     assert attempts["n"] == 3
     assert names == ["echo"]
+
+
+def test_client_retries_a_connection_that_never_opened():
+    """A connection that failed before any send is still retried.
+
+    The native client path used to get its retries from ``_retry_operation``.
+    Bounding ``tools/call`` to one attempt must not take away the attempts that
+    are safe: opening the session sends nothing the server acts on.
+    """
+    server = _server_that_refuses_initialize_twice()
+
+    async def call(url: str) -> str:
+        client = MCPClient(HTTPTransport(url=f"{url}/mcp"), max_retries=3)
+        try:
+            result = await client.call_tool_result("echo", {"text": "hello"})
+        finally:
+            await client.disconnect()
+        return result.content
+
+    with serve(server) as url:
+        answer = asyncio.run(call(url))
+
+    assert len(server.calls("initialize")) == 3
+    assert len(server.calls("tools/call")) == 1
+    assert "hello" in answer
+
+
+def test_retry_operation_rejects_a_nonpositive_attempt_count():
+    """``attempts`` bounds the sends, so zero or negative is an error."""
+
+    async def call() -> None:
+        client = MCPClient(HTTPTransport(url="http://127.0.0.1:1/mcp"))
+
+        for attempts in (0, -1):
+            with pytest.raises(ValueError, match="attempts must be at least 1"):
+                await client._retry_operation(
+                    lambda: asyncio.sleep(0), attempts=attempts
+                )
+
+    asyncio.run(call())
+
+
+def test_native_tool_reports_an_unknown_outcome_as_a_tool_failure():
+    """ToolUsage retries on an exception; a ToolFailure stops the resend."""
+    calls = {"n": 0}
+
+    class _Client:
+        async def connect(self) -> None:
+            return None
+
+        async def disconnect(self) -> None:
+            return None
+
+        async def call_tool_result(self, tool_name: str, arguments: dict) -> Any:
+            calls["n"] += 1
+            raise MCPToolCallOutcomeUnknownError(tool_name, 30)
+
+    tool = MCPNativeTool(
+        client_factory=_Client,
+        tool_name="send_email",
+        tool_schema={"description": "send an email"},
+        server_name="mail",
+    )
+
+    result = tool.run(to="a@example.com")
+
+    assert calls["n"] == 1
+    assert isinstance(result, ToolFailure)
+    assert result.reason is ToolFailureReason.OUTCOME_UNKNOWN
+    assert "may have run the tool" in result.message
