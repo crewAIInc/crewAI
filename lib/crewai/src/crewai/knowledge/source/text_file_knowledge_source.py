@@ -14,7 +14,7 @@ class TextFileKnowledgeSource(BaseFileKnowledgeSource):
         content = {}
         for path in self.safe_file_paths:
             path = self.convert_to_path(path)
-            with open(path, "r", encoding="utf-8") as f:
+            with open(path, "r", encoding="utf-8-sig") as f:
                 content[path] = f.read()
         return content
 
