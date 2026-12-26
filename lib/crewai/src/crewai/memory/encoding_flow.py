@@ -474,16 +474,15 @@ class EncodingFlow(Flow[EncodingState]):
             existing = all_similar.get(rid)
             if existing is not None:
                 new_emb = update_emb_map.get(rid, [])
-                updated = MemoryRecord(
-                    id=existing.id,
-                    content=new_content,
-                    scope=existing.scope,
-                    categories=existing.categories,
-                    metadata=existing.metadata,
-                    importance=existing.importance,
-                    created_at=existing.created_at,
-                    last_accessed=now,
-                    embedding=new_emb if new_emb else existing.embedding,
+                # Copy the existing record so fields not being consolidated
+                # (source, private, ...) survive; rebuilding field-by-field
+                # silently reset private=True records to public.
+                updated = existing.model_copy(
+                    update={
+                        "content": new_content,
+                        "last_accessed": now,
+                        "embedding": new_emb if new_emb else existing.embedding,
+                    }
                 )
                 self._storage.update(updated)
                 self.state.records_updated += 1
