@@ -184,3 +184,23 @@ class TestJSONLoader:
         loader = JSONLoader()
         with pytest.raises(ValueError, match="Error fetching content from URL"):
             loader.load(SourceContent("https://api.example.com/404.json"))
+
+
+@pytest.mark.parametrize(
+    "content",
+    ['{"n": NaN}', "[Infinity]", '{"n": -Infinity}', "NaN"],
+)
+def test_non_json_constants_report_parse_error(content: str) -> None:
+    """NaN/Infinity are not JSON; report parse_error like malformed input."""
+    result = JSONLoader().load(SourceContent(content))
+
+    assert result.content == content
+    assert "Invalid JSON constant" in result.metadata["parse_error"]
+
+
+def test_nan_and_infinity_strings_still_load() -> None:
+    """Quoted NaN/Infinity strings are valid JSON and keep loading."""
+    result = JSONLoader().load(SourceContent('{"values": ["NaN", "Infinity"]}'))
+
+    assert result.metadata == {"format": "json", "type": "dict", "size": 1}
+    assert "NaN" in result.content
