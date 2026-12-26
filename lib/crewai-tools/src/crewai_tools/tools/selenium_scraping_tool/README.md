@@ -39,6 +39,6 @@ result = tool._run()
 ## Arguments
 - `website_url`: Mandatory. The URL of the website to scrape.
 - `css_element`: Mandatory. The CSS selector for a specific element to scrape from the website.
-- `cookie`: Optional. A dictionary containing cookie information. This parameter allows the tool to simulate a session with cookie information, providing access to content that may be restricted to logged-in users.
+- `cookie`: Optional. A dictionary containing cookie information. This parameter allows the tool to simulate a session with cookie information, providing access to content that may be restricted to logged-in users. Unless you set `website_url`, include the site's `domain`; without it the cookie is not sent, because the agent chooses the site.
 - `wait_time`: Optional. The number of seconds the tool waits after loading the website and after setting a cookie, before scraping the content. This allows for dynamic content to load properly.
 - `return_html`: Optional. If True, the tool returns HTML content. If False, the tool returns text content.

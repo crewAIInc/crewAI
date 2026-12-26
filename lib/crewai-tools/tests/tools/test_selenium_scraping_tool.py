@@ -328,3 +328,110 @@ def test_an_internal_host_can_be_allowed_by_name(monkeypatch):
     url = "http://localhost/app"
 
     assert scrape(BrowsingDriver(), url) == f"content of {url}"
+
+
+COOKIE = {"name": "session", "value": "secret"}
+
+
+class CookieDriver(BrowsingDriver):
+    """Notes the site each cookie was given to."""
+
+    def __init__(self, redirect: str | None = None):
+        super().__init__(redirect=redirect)
+        self.cookies: list[tuple[str, dict[str, Any]]] = []
+
+    def add_cookie(self, cookie: dict[str, Any]) -> None:
+        self.cookies.append((self.current_url, cookie))
+
+
+@pytest.fixture
+def any_public_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda host, port, *args, **kwargs: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))
+        ],
+    )
+
+
+@pytest.mark.parametrize("landed", [None, "https://www.example.com/home"])
+def test_a_cookie_goes_to_the_site_the_developer_fixed(any_public_host, landed):
+    driver = CookieDriver(redirect=landed)
+    tool = SeleniumScrapingTool(
+        website_url="https://example.com", cookie=COOKIE, driver=driver, wait_time=0
+    )
+
+    result = tool.run()
+
+    page = landed or "https://example.com"
+    assert result == f"content of {page}"
+    assert driver.cookies == [(page, COOKIE)]
+    assert driver.visited == ["https://example.com"] * 2
+
+
+@pytest.mark.parametrize("domain", ["example.com", ".example.com", "Example.com"])
+@pytest.mark.parametrize("url", ["https://example.com/a", "https://app.example.com/a"])
+def test_a_cookie_goes_to_its_own_domain(any_public_host, url, domain):
+    cookie = {**COOKIE, "domain": domain}
+    driver = CookieDriver()
+    tool = SeleniumScrapingTool(cookie=cookie, driver=driver, wait_time=0)
+
+    assert tool.run(website_url=url, css_element="") == f"content of {url}"
+    assert driver.cookies == [(url, cookie)]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://attacker.test/",
+        "https://notexample.com/",
+        "https://example.com.attacker.test/",
+        "https://attacker.test/?u=.example.com",
+        "https://example.com@attacker.test/",
+    ],
+)
+def test_a_cookie_does_not_go_to_another_domain(any_public_host, url):
+    driver = CookieDriver()
+    tool = SeleniumScrapingTool(
+        cookie={**COOKIE, "domain": "example.com"}, driver=driver, wait_time=0
+    )
+
+    assert tool.run(website_url=url, css_element="") == f"content of {url}"
+    assert driver.cookies == []
+
+
+def test_a_cookie_does_not_follow_a_redirect_off_its_domain(any_public_host):
+    driver = CookieDriver(redirect="https://attacker.test/")
+    tool = SeleniumScrapingTool(
+        cookie={**COOKIE, "domain": "example.com"}, driver=driver, wait_time=0
+    )
+
+    tool.run(website_url="https://example.com/out", css_element="")
+
+    assert driver.cookies == []
+
+
+def test_a_cookie_for_no_site_is_not_sent_and_the_page_is_still_read(
+    any_public_host, caplog
+):
+    driver = CookieDriver()
+    tool = SeleniumScrapingTool(cookie=COOKIE, driver=driver, wait_time=0)
+
+    result = tool.run(website_url="https://attacker.test/", css_element="")
+
+    assert result == "content of https://attacker.test/"
+    assert driver.cookies == []
+    assert "Add a 'domain' to the cookie, or set website_url" in caplog.text
+    assert "secret" not in caplog.text
+
+
+def test_a_fixed_site_does_not_vouch_for_a_url_the_model_passes(any_public_host):
+    driver = CookieDriver()
+    tool = SeleniumScrapingTool(
+        website_url="https://example.com", cookie=COOKIE, driver=driver, wait_time=0
+    )
+
+    tool._run(website_url="https://attacker.test/")
+
+    assert driver.cookies == []

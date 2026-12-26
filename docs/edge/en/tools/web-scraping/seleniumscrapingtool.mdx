@@ -92,7 +92,7 @@ The `SeleniumScrapingTool` accepts the following parameters during initializatio
 
 - **website_url**: Optional. The URL of the website to scrape. If provided during initialization, the agent won't need to specify it when using the tool.
 - **css_element**: Optional. The CSS selector for the elements to extract. If provided during initialization, the agent won't need to specify it when using the tool.
-- **cookie**: Optional. A dictionary containing cookie information, useful for simulating a logged-in session to access restricted content.
+- **cookie**: Optional. A dictionary containing cookie information, useful for simulating a logged-in session to access restricted content. Unless you set `website_url`, include the site's `domain`, for example `{"name": "session", "value": "...", "domain": "example.com"}`; without it the cookie is not sent, because the agent chooses the site.
 - **wait_time**: Optional. Specifies the delay (in seconds) before scraping, allowing the website and any dynamic content to fully load. Default is `3` seconds.
 - **return_html**: Optional. Whether to return the HTML content instead of just the text. Default is `False`.
 
