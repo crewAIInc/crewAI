@@ -437,7 +437,13 @@ def handle_max_iterations_exceeded(
         request_within_rpm_limit=request_within_rpm_limit,
     )
 
-    formatted = format_answer(answer=answer)
+    try:
+        formatted = format_answer(answer=answer)
+    except OutputParserError:
+        # Forced final answer after max iterations: even a response that
+        # mixes an action with a final answer must terminate the run, so
+        # fall back to the raw text instead of propagating the parser error.
+        return AgentFinish(thought="", output=answer, text=answer)
 
     if isinstance(formatted, AgentFinish):
         return formatted
@@ -459,6 +465,17 @@ def format_answer(answer: str) -> AgentAction | AgentFinish:
     """
     try:
         return parse(answer)
+    except OutputParserError as e:
+        if FINAL_ANSWER_AND_PARSABLE_ACTION_ERROR_MESSAGE in e.error:
+            # Must reach process_llm_response / the executors' parser-error
+            # retry handling; converting it to a finish would silently skip
+            # the tool call and accept a possibly hallucinated answer.
+            raise
+        return AgentFinish(
+            thought="Failed to parse LLM response",
+            output=answer,
+            text=answer,
+        )
     except Exception:
         return AgentFinish(
             thought="Failed to parse LLM response",

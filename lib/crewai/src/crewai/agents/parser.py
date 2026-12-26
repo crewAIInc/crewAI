@@ -6,6 +6,7 @@ AgentAction or AgentFinish objects.
 """
 
 from dataclasses import dataclass
+import re
 
 from json_repair import repair_json
 from pydantic import BaseModel
@@ -15,6 +16,7 @@ from crewai.agents.constants import (
     ACTION_INPUT_REGEX,
     ACTION_REGEX,
     FINAL_ANSWER_ACTION,
+    FINAL_ANSWER_AND_PARSABLE_ACTION_ERROR_MESSAGE,
     MISSING_ACTION_AFTER_THOUGHT_ERROR_MESSAGE,
     MISSING_ACTION_INPUT_AFTER_ACTION_ERROR_MESSAGE,
     UNABLE_TO_REPAIR_JSON_RESULTS,
@@ -89,15 +91,39 @@ def parse(text: str) -> AgentAction | AgentFinish:
         OutputParserError: If the text format is invalid.
     """
     thought = _extract_thought(text)
-    includes_answer = FINAL_ANSWER_ACTION in text
     action_match = ACTION_INPUT_REGEX.search(text)
+    # A final-answer marker only counts at the start of a line: the phrase
+    # inside a tool input (e.g. a JSON string) is data, not a finish signal.
+    final_answer_match = re.search(
+        rf"^[ \t]*{re.escape(FINAL_ANSWER_ACTION)}", text, re.MULTILINE
+    )
 
-    if includes_answer:
-        final_answer = text.split(FINAL_ANSWER_ACTION)[-1].strip()
+    if (
+        action_match
+        and final_answer_match
+        and action_match.start() < final_answer_match.start()
+    ):
+        # Both a parsable action and a final answer: the model must do one
+        # or the other. Silently finishing here would skip the tool call
+        # and accept a possibly hallucinated Observation/answer. (If the
+        # final answer came first, action-like text after it is part of the
+        # answer and the finish branch below handles it.)
+        raise OutputParserError(
+            FINAL_ANSWER_AND_PARSABLE_ACTION_ERROR_MESSAGE,
+        )
+
+    if final_answer_match:
+        final_answer = text[final_answer_match.end() :].strip()
         if final_answer.endswith("```"):
             count = final_answer.count("```")
             if count % 2 != 0:
                 final_answer = final_answer[:-3].rstrip()
+        return AgentFinish(thought=thought, output=final_answer, text=text)
+
+    if not action_match and FINAL_ANSWER_ACTION in text:
+        # Same-line "Thought: ... Final Answer: ..." with no action: keep
+        # accepting it as a finish for backward compatibility.
+        final_answer = text.split(FINAL_ANSWER_ACTION, 1)[-1].strip()
         return AgentFinish(thought=thought, output=final_answer, text=text)
 
     if action_match:

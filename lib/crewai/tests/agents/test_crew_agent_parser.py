@@ -368,3 +368,91 @@ def test_integration_valid_and_invalid():
 
 
 # TODO: ADD TEST TO MAKE SURE ** REMOVAL DOESN'T MESS UP ANYTHING
+
+
+def test_action_and_final_answer_in_one_response_raises():
+    text = (
+        "Thought: I should search first\n"
+        "Action: search\n"
+        "Action Input: temperature in SF\n"
+        "Final Answer: It is 100 degrees"
+    )
+    with pytest.raises(OutputParserException) as exc_info:
+        parser.parse(text)
+    assert "both perform Action and give a Final Answer" in str(exc_info.value)
+
+
+def test_hallucinated_observation_and_final_answer_raises():
+    text = (
+        "Thought: search\n"
+        "Action: search\n"
+        "Action Input: temp\n"
+        "Observation: It is 100 degrees\n"
+        "Thought: done\n"
+        "Final Answer: 100 degrees"
+    )
+    with pytest.raises(OutputParserException):
+        parser.parse(text)
+
+
+def test_final_answer_quoting_action_text_still_finishes():
+    text = (
+        "Thought: I found the information\n"
+        "Final Answer: The format is:\n"
+        "Action: search\n"
+        "Action Input: temperature in SF"
+    )
+    result = parser.parse(text)
+    assert isinstance(result, AgentFinish)
+    assert "Action: search" in result.output
+
+
+def test_final_answer_phrase_inside_tool_input_is_not_a_finish():
+    text = (
+        "Thought: Let's search\n"
+        "Action: search\n"
+        'Action Input: {"query": "what does Final Answer: mean?"}'
+    )
+    result = parser.parse(text)
+    assert isinstance(result, AgentAction)
+    assert result.tool == "search"
+    assert "Final Answer:" in result.tool_input
+
+
+def test_same_line_final_answer_without_action_still_finishes():
+    text = "Thought: I found it Final Answer: The temperature is 100 degrees"
+    result = parser.parse(text)
+    assert isinstance(result, AgentFinish)
+    assert result.output == "The temperature is 100 degrees"
+
+
+def test_process_llm_response_recovers_hallucinated_observation():
+    from crewai.utilities.agent_utils import process_llm_response
+
+    text = (
+        "Thought: search\n"
+        "Action: search\n"
+        "Action Input: temp\n"
+        "Observation: It is 100 degrees\n"
+        "Thought: done\n"
+        "Final Answer: 100 degrees"
+    )
+    result = process_llm_response(text, use_stop_words=False)
+    assert isinstance(result, AgentAction)
+    assert result.tool == "search"
+    assert result.tool_input == "temp"
+
+
+def test_process_llm_response_both_without_observation_raises():
+    from crewai.utilities.agent_utils import process_llm_response
+
+    text = (
+        "Thought: I should search first\n"
+        "Action: search\n"
+        "Action Input: temperature in SF\n"
+        "Final Answer: It is 100 degrees"
+    )
+    with pytest.raises(OutputParserException):
+        process_llm_response(text, use_stop_words=False)
+    with pytest.raises(OutputParserException):
+        process_llm_response(text, use_stop_words=True)
