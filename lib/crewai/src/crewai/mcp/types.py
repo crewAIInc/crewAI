@@ -54,6 +54,7 @@ class InitializeResult(_ProtocolModel):
     """The server's answer to ``initialize``."""
 
     protocolVersion: str  # noqa: N815 - protocol field name
+    capabilities: dict[str, Any] | None = None
 
 
 class Tool(_ProtocolModel):
@@ -107,6 +108,7 @@ class TextResourceContents(_ProtocolModel):
 
     uri: str
     text: str
+    mimeType: str | None = None  # noqa: N815 - protocol field name
 
 
 class BlobResourceContents(_ProtocolModel):
@@ -114,6 +116,7 @@ class BlobResourceContents(_ProtocolModel):
 
     uri: str
     blob: str
+    mimeType: str | None = None  # noqa: N815 - protocol field name
 
 
 class EmbeddedResource(_ProtocolModel):
@@ -173,3 +176,44 @@ class GetPromptResult(_ProtocolModel):
 
     description: str | None = None
     messages: list[PromptMessage]
+
+
+class Resource(_ProtocolModel):
+    """A resource a server offers."""
+
+    name: str
+    uri: str
+    title: str | None = None
+    description: str | None = None
+    mimeType: str | None = None  # noqa: N815 - protocol field name
+    size: int | None = None
+
+
+class ResourceTemplate(_ProtocolModel):
+    """A parameterized resource template a server offers."""
+
+    name: str
+    uriTemplate: str  # noqa: N815 - protocol field name
+    title: str | None = None
+    description: str | None = None
+    mimeType: str | None = None  # noqa: N815 - protocol field name
+
+
+class ListResourcesResult(_ProtocolModel):
+    """One page of ``resources/list``."""
+
+    resources: list[Resource]
+    nextCursor: str | None = None  # noqa: N815 - protocol field name
+
+
+class ListResourceTemplatesResult(_ProtocolModel):
+    """One page of ``resources/templates/list``."""
+
+    resourceTemplates: list[ResourceTemplate]  # noqa: N815 - protocol field name
+    nextCursor: str | None = None  # noqa: N815 - protocol field name
+
+
+class ReadResourceResult(_ProtocolModel):
+    """The server's answer to ``resources/read``."""
+
+    contents: list[TextResourceContents | BlobResourceContents]

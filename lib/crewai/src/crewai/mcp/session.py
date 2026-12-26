@@ -5,10 +5,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from types import TracebackType
-from typing import Any
+from typing import Any, TypeVar
 
 from crewai_core.version import get_crewai_version
 import httpx
+from pydantic import BaseModel
 from typing_extensions import Self
 
 from crewai.mcp.exceptions import MCPConnectionError
@@ -22,8 +23,13 @@ from crewai.mcp.types import (
     JSONRPCError,
     JSONRPCMessage,
     ListPromptsResult,
+    ListResourceTemplatesResult,
+    ListResourcesResult,
     ListToolsResult,
     Prompt,
+    ReadResourceResult,
+    Resource,
+    ResourceTemplate,
     Tool,
 )
 
@@ -31,6 +37,8 @@ from crewai.mcp.types import (
 logger = logging.getLogger(__name__)
 
 _METHOD_NOT_FOUND = -32601
+_MAX_LIST_PAGES = 100
+_PageT = TypeVar("_PageT", bound=BaseModel)
 
 
 class MCPServerError(Exception):
@@ -74,6 +82,7 @@ class MCPSession:
         self._next_id = 0
         self._reader: asyncio.Task[None] | None = None
         self._failure: Exception | None = None
+        self.server_capabilities: dict[str, Any] | None = None
 
     async def __aenter__(self) -> Self:
         """Start reading the transport's incoming messages."""
@@ -189,8 +198,31 @@ class MCPSession:
                 f"Unsupported protocol version from the server: {result.protocolVersion}"
             )
         self._transport.protocol_version = result.protocolVersion
+        self.server_capabilities = result.capabilities
         await self._transport.send(JSONRPCMessage(method="notifications/initialized"))
         return result
+
+    async def _list_paginated(
+        self,
+        method: str,
+        result_model: type[_PageT],
+        items_attr: str,
+    ) -> list[Any]:
+        """Collect all pages for an MCP cursor-paginated listing RPC."""
+        items: list[Any] = []
+        cursor: str | None = None
+        seen_cursors: set[str] = set()
+        for _ in range(_MAX_LIST_PAGES):
+            page = result_model.model_validate(
+                await self._request(method, {"cursor": cursor} if cursor else None)
+            )
+            items.extend(getattr(page, items_attr))
+            next_cursor = getattr(page, "nextCursor", None)
+            if not next_cursor or next_cursor in seen_cursors:
+                break
+            seen_cursors.add(next_cursor)
+            cursor = next_cursor
+        return items
 
     async def list_tools(self) -> list[Tool]:
         """List the server's tools, following every page.
@@ -198,18 +230,7 @@ class MCPSession:
         Returns:
             The tools.
         """
-        tools: list[Tool] = []
-        cursor: str | None = None
-        while True:
-            page = ListToolsResult.model_validate(
-                await self._request(
-                    "tools/list", {"cursor": cursor} if cursor else None
-                )
-            )
-            tools.extend(page.tools)
-            cursor = page.nextCursor
-            if not cursor:
-                return tools
+        return await self._list_paginated("tools/list", ListToolsResult, "tools")
 
     async def call_tool(
         self, name: str, arguments: dict[str, Any] | None = None
@@ -234,18 +255,7 @@ class MCPSession:
         Returns:
             The prompts.
         """
-        prompts: list[Prompt] = []
-        cursor: str | None = None
-        while True:
-            page = ListPromptsResult.model_validate(
-                await self._request(
-                    "prompts/list", {"cursor": cursor} if cursor else None
-                )
-            )
-            prompts.extend(page.prompts)
-            cursor = page.nextCursor
-            if not cursor:
-                return prompts
+        return await self._list_paginated("prompts/list", ListPromptsResult, "prompts")
 
     async def get_prompt(
         self, name: str, arguments: dict[str, str] | None = None
@@ -264,4 +274,39 @@ class MCPSession:
             params["arguments"] = arguments
         return GetPromptResult.model_validate(
             await self._request("prompts/get", params)
+        )
+
+    async def list_resources(self) -> list[Resource]:
+        """List the server's resources, following every page.
+
+        Returns:
+            The resources.
+        """
+        return await self._list_paginated(
+            "resources/list", ListResourcesResult, "resources"
+        )
+
+    async def list_resource_templates(self) -> list[ResourceTemplate]:
+        """List the server's URI resource templates, following every page.
+
+        Returns:
+            The resource templates.
+        """
+        return await self._list_paginated(
+            "resources/templates/list",
+            ListResourceTemplatesResult,
+            "resourceTemplates",
+        )
+
+    async def read_resource(self, uri: str) -> ReadResourceResult:
+        """Read an MCP resource by URI.
+
+        Args:
+            uri: The resource URI to read.
+
+        Returns:
+            The resource contents.
+        """
+        return ReadResourceResult.model_validate(
+            await self._request("resources/read", {"uri": uri})
         )

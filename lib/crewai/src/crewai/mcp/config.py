@@ -4,13 +4,54 @@ This module provides Pydantic models for configuring MCP servers with
 various transport types, similar to OpenAI's Agents SDK.
 """
 
+from typing import Any
+
 import httpx
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+)
 
-from crewai.mcp.filters import ToolFilter
+from crewai.mcp.filters import ResourceFilter, ToolFilter
 
 
-class MCPServerStdio(BaseModel):
+class _BaseMCPServerConfig(BaseModel):
+    """Shared filtering, caching, and resource discovery options for MCP configs."""
+
+    tool_filter: ToolFilter | None = Field(
+        default=None,
+        description="Optional tool filter for filtering available tools.",
+    )
+    cache_tools_list: bool = Field(
+        default=False,
+        description="Whether to cache the tool list for faster subsequent access.",
+    )
+    include_resources: bool = Field(
+        default=False,
+        description="Whether to expose MCP resources and templates as agent tools.",
+    )
+    resource_filter: ResourceFilter | None = Field(
+        default=None,
+        description="Optional filter for MCP resources and resource templates.",
+    )
+
+    @model_serializer(mode="wrap")
+    def _serialize_config(
+        self, handler: SerializerFunctionWrapHandler
+    ) -> dict[str, Any]:
+        """Omit default resource fields so existing dumps stay unchanged."""
+        data: dict[str, Any] = handler(self)
+        if not self.include_resources:
+            data.pop("include_resources", None)
+        if self.resource_filter is None:
+            data.pop("resource_filter", None)
+        return data
+
+
+class MCPServerStdio(_BaseMCPServerConfig):
     """Stdio MCP server configuration.
 
     This configuration is used for connecting to local MCP servers
@@ -41,17 +82,9 @@ class MCPServerStdio(BaseModel):
         default=None,
         description="Environment variables to pass to the process.",
     )
-    tool_filter: ToolFilter | None = Field(
-        default=None,
-        description="Optional tool filter for filtering available tools.",
-    )
-    cache_tools_list: bool = Field(
-        default=False,
-        description="Whether to cache the tool list for faster subsequent access.",
-    )
 
 
-class MCPServerHTTP(BaseModel):
+class MCPServerHTTP(_BaseMCPServerConfig):
     """HTTP/Streamable HTTP MCP server configuration.
 
     This configuration is used for connecting to remote MCP servers
@@ -86,17 +119,9 @@ class MCPServerHTTP(BaseModel):
         repr=False,
         description="Optional httpx.Auth run on every HTTP request to the server.",
     )
-    tool_filter: ToolFilter | None = Field(
-        default=None,
-        description="Optional tool filter for filtering available tools.",
-    )
-    cache_tools_list: bool = Field(
-        default=False,
-        description="Whether to cache the tool list for faster subsequent access.",
-    )
 
 
-class MCPServerSSE(BaseModel):
+class MCPServerSSE(_BaseMCPServerConfig):
     """Server-Sent Events (SSE) MCP server configuration.
 
     This configuration is used for connecting to remote MCP servers
@@ -118,14 +143,6 @@ class MCPServerSSE(BaseModel):
     headers: dict[str, str] | None = Field(
         default=None,
         description="Optional HTTP headers for authentication or other purposes.",
-    )
-    tool_filter: ToolFilter | None = Field(
-        default=None,
-        description="Optional tool filter for filtering available tools.",
-    )
-    cache_tools_list: bool = Field(
-        default=False,
-        description="Whether to cache the tool list for faster subsequent access.",
     )
 
 
