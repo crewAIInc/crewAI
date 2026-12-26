@@ -66,3 +66,24 @@ def test_load_includes_same_site_absolute_nav_links_once() -> None:
     assert result.content.count("https://docs.example.com/guide") == 1
     assert "github.com/example" not in result.content
     assert "mailto:" not in result.content
+
+
+def test_empty_main_falls_back_to_body() -> None:
+    """An empty <main> shell must not shadow the text elsewhere in body."""
+    docs_url = "https://docs.example.com/guide"
+    response = Response()
+    response.status_code = 200
+    response.url = docs_url
+    response.encoding = "utf-8"
+    response._content = (
+        b"<html><title>Guide</title><body><main></main>"
+        b"<div><h1>Getting started</h1>"
+        b"<p>Install the package.</p></div></body></html>"
+    )
+
+    with patch(
+        "crewai_tools.rag.loaders.docs_site_loader.safe_get", return_value=response
+    ):
+        result = DocsSiteLoader().load(SourceContent(docs_url))
+
+    assert "Install the package." in result.content
