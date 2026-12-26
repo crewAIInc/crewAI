@@ -76,6 +76,28 @@ if TYPE_CHECKING:
     from crewai.state.runtime import RuntimeState
 
 
+def _identity_key(parts: Sequence[str]) -> str:
+    """Hash identity fields (agent role/goal/backstory, task description/...).
+
+    The historical encoding joins the fields with "|", which is ambiguous
+    when a field itself contains "|": ("A|B", "table") and ("A", "B|table")
+    hashed identically, so distinct tasks/agents shared a key (and
+    Crew.copy() resolves cloned task context through a mapping keyed by
+    task.key). Separator-free fields keep the historical hash so stored
+    keys do not change; otherwise the fields are length-prefixed, which
+    keeps the boundaries unambiguous. The extra "|" prefix keeps that
+    encoding disjoint from any separator-free legacy source, whose "|"
+    count is exactly len(parts) - 1.
+    """
+    if any("|" in part for part in parts):
+        source = "|" * (len(parts) + 1) + "\0".join(
+            f"{len(part)}:{part}" for part in parts
+        )
+    else:
+        source = "|".join(parts)
+    return md5(source.encode(), usedforsecurity=False).hexdigest()
+
+
 def _validate_crew_ref(value: Any) -> Any:
     return value
 
@@ -753,7 +775,7 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
             self._original_goal or self.goal,
             self._original_backstory or self.backstory,
         ]
-        return md5("|".join(source).encode(), usedforsecurity=False).hexdigest()
+        return _identity_key(source)
 
     @property
     def last_tool_failures(self) -> list[ToolFailureRecord]:
