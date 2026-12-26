@@ -9,6 +9,7 @@ from typing import Any
 
 from crewai_core.version import get_crewai_version
 import httpx
+from pydantic import SecretBytes, SecretStr
 from typing_extensions import Self
 
 from crewai.mcp.exceptions import MCPConnectionError
@@ -31,6 +32,22 @@ from crewai.mcp.types import (
 logger = logging.getLogger(__name__)
 
 _METHOD_NOT_FOUND = -32601
+
+
+def _reveal_secrets(value: Any) -> Any:
+    """Unwrap ``SecretStr``/``SecretBytes`` so the server gets the real value.
+
+    ``format: password`` schema fields validate into secrets, which JSON
+    serialization masks. Only the request is unwrapped; events keep the masks.
+    """
+    if isinstance(value, (SecretStr, SecretBytes)):
+        return value.get_secret_value()
+    if isinstance(value, dict):
+        return {key: _reveal_secrets(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        # JSON serialization writes all of these as arrays.
+        return [_reveal_secrets(item) for item in value]
+    return value
 
 
 class MCPServerError(Exception):
@@ -225,7 +242,7 @@ class MCPSession:
         """
         params: dict[str, Any] = {"name": name}
         if arguments is not None:
-            params["arguments"] = arguments
+            params["arguments"] = _reveal_secrets(arguments)
         return CallToolResult.model_validate(await self._request("tools/call", params))
 
     async def list_prompts(self) -> list[Prompt]:
