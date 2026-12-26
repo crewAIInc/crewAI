@@ -35,10 +35,34 @@ class TestSanitizeScopeName:
         assert sanitize_scope_name("Agent #1 (Main)") == "agent-1-main"
 
     def test_name_with_unicode(self) -> None:
-        # Unicode characters get replaced with hyphens
+        # Dropped non-ASCII alphanumerics are disambiguated with a hash
+        # suffix so accented names do not collide with each other.
         result = sanitize_scope_name("café_worker")
-        # é becomes -, and the underscore is preserved, so café_worker -> caf-_worker
-        assert result == "caf-_worker"
+        assert result.startswith("caf-_worker-")
+        assert sanitize_scope_name("cafè_worker") != result
+
+    def test_non_ascii_names_do_not_collapse_to_unknown(self) -> None:
+        research = sanitize_scope_name("研究团队")
+        finance = sanitize_scope_name("财务团队")
+        assert research != "unknown"
+        assert finance != "unknown"
+        assert research != finance
+        # Deterministic: same name, same scope.
+        assert sanitize_scope_name("研究团队") == research
+
+    def test_mixed_ascii_and_non_ascii_names_stay_distinct(self) -> None:
+        assert sanitize_scope_name("研究A") != sanitize_scope_name("财务A")
+
+    def test_nfd_and_nfc_forms_match(self):
+        assert sanitize_scope_name("cafe\u0301_worker") == sanitize_scope_name(
+            "caf\u00e9_worker"
+        )
+
+    def test_combining_marks_do_not_collide(self):
+        assert sanitize_scope_name("e\u0301") != sanitize_scope_name("e\u0300")
+        assert sanitize_scope_name("cafe\u0301_worker") != sanitize_scope_name(
+            "cafe\u0300_worker"
+        )
 
     def test_name_with_underscores(self) -> None:
         # Underscores are preserved
