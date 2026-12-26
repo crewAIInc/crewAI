@@ -33,7 +33,10 @@ from openai.types.chat import (
     ChatCompletionMessageFunctionToolCall,
 )
 from openai.types.chat.chat_completion import Choice
-from openai.types.chat.chat_completion_chunk import ChoiceDelta
+from openai.types.chat.chat_completion_chunk import (
+    ChoiceDelta,
+    ChoiceDeltaToolCall,
+)
 from openai.types.responses import (
     Response,
     ResponseCodeInterpreterToolCall,
@@ -2736,6 +2739,49 @@ class OpenAICompletion(BaseLLM):
 
         return content
 
+    @staticmethod
+    def _streamed_tool_call_slot(
+        tool_calls: dict[int, dict[str, Any]],
+        slots_by_index: dict[int | None, int],
+        tool_call: ChoiceDeltaToolCall,
+    ) -> int:
+        """Pick the accumulator slot for a streamed tool call delta.
+
+        Some OpenAI-compatible servers omit ``index`` or send the same one for
+        every parallel call, so a different call id also marks a different call.
+
+        Args:
+            tool_calls: Tool calls accumulated so far, keyed by slot.
+            slots_by_index: Slot last used for each wire index, updated in place.
+            tool_call: The delta to place.
+
+        Returns:
+            The key in ``tool_calls`` that the delta belongs to.
+        """
+        index = tool_call.index
+        call_id = tool_call.id
+        slot = slots_by_index.get(index)
+
+        if slot is not None and call_id and tool_calls[slot]["id"]:
+            if tool_calls[slot]["id"] != call_id:
+                known = next(
+                    (key for key, call in tool_calls.items() if call["id"] == call_id),
+                    None,
+                )
+                if known is not None:
+                    slot = known
+                elif tool_call.function and tool_call.function.name:
+                    slot = None
+
+        if slot is None:
+            if index is not None and index not in tool_calls:
+                slot = index
+            else:
+                slot = max(tool_calls, default=-1) + 1
+
+        slots_by_index[index] = slot
+        return slot
+
     def _finalize_streaming_response(
         self,
         full_response: str,
@@ -2852,6 +2898,7 @@ class OpenAICompletion(BaseLLM):
         """Handle streaming chat completion."""
         full_response = ""
         tool_calls: dict[int, dict[str, Any]] = {}
+        slots_by_index: dict[int | None, int] = {}
 
         if response_model:
             parse_params = {
@@ -2942,7 +2989,9 @@ class OpenAICompletion(BaseLLM):
 
             if chunk_delta.tool_calls:
                 for tool_call in chunk_delta.tool_calls:
-                    tool_index = tool_call.index if tool_call.index is not None else 0
+                    tool_index = self._streamed_tool_call_slot(
+                        tool_calls, slots_by_index, tool_call
+                    )
                     if tool_index not in tool_calls:
                         tool_calls[tool_index] = {
                             "id": tool_call.id,
@@ -3190,6 +3239,7 @@ class OpenAICompletion(BaseLLM):
         """Handle async streaming chat completion."""
         full_response = ""
         tool_calls: dict[int, dict[str, Any]] = {}
+        slots_by_index: dict[int | None, int] = {}
 
         if response_model:
             completion_stream: AsyncIterator[
@@ -3296,7 +3346,9 @@ class OpenAICompletion(BaseLLM):
 
             if chunk_delta.tool_calls:
                 for tool_call in chunk_delta.tool_calls:
-                    tool_index = tool_call.index if tool_call.index is not None else 0
+                    tool_index = self._streamed_tool_call_slot(
+                        tool_calls, slots_by_index, tool_call
+                    )
                     if tool_index not in tool_calls:
                         tool_calls[tool_index] = {
                             "id": tool_call.id,
