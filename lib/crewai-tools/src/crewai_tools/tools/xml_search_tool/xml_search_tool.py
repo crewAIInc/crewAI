@@ -2,6 +2,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from crewai_tools.rag.data_types import DataType
 from crewai_tools.tools.rag.rag_tool import RagTool
 
 
@@ -34,6 +35,9 @@ class XMLSearchTool(RagTool):
             self.description = f"A tool that can be used to semantic search a query the {xml} XML's content."
             self.args_schema = FixedXMLSearchToolSchema
             self._generate_description()
+
+    def add(self, xml: str) -> None:  # type: ignore[override]
+        super().add(xml, data_type=DataType.XML)
 
     def _run(  # type: ignore[override]
         self,
