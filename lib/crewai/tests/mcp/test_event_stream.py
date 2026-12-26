@@ -184,3 +184,35 @@ async def test_a_redirect_loop_ends_at_the_clients_limit():
             assert response.status_code == 307
 
     assert len(seen) == 4
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "chunks",
+    [
+        (b"\xef\xbb\xbfdata: hello\n\n",),
+        (b"\xef", b"\xbb", b"\xbfdata: hello\n\n"),
+        (b"\xef\xbb\xbf", b"data: hello\n\n"),
+    ],
+)
+async def test_a_leading_utf8_bom_is_ignored(chunks):
+    assert await events_in(*chunks) == [
+        ServerSentEvent("message", "hello", None, None)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_only_the_leading_bom_is_ignored():
+    stream = b"\xef\xbb\xbfdata: one\n\ndata: \xef\xbb\xbftwo\n\n"
+
+    assert await events_in(stream) == [
+        ServerSentEvent("message", "one", None, None),
+        ServerSentEvent("message", "\ufefftwo", None, None),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_retry_must_be_ascii_digits():
+    stream = "retry: ١٢٣\ndata: ok\n\n".encode()
+
+    assert await events_in(stream) == [ServerSentEvent("message", "ok", None, None)]
