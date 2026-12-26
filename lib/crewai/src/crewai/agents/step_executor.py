@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, cast
 from crewai_core.printer import PRINTER
 from pydantic import BaseModel
 
-from crewai.agents.parser import AgentAction, AgentFinish
+from crewai.agents.parser import AgentAction, AgentFinish, OutputParserError
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.types.tool_usage_events import (
     ToolUsageErrorEvent,
@@ -386,7 +386,15 @@ class StepExecutor:
                 raise ValueError("Empty response from LLM")
 
             answer_str = str(answer)
-            formatted = process_llm_response(answer_str, use_stop_words)
+            try:
+                formatted = process_llm_response(answer_str, use_stop_words)
+            except OutputParserError as e:
+                # e.g. action + final answer in one response: feed the
+                # correction back and let the model retry within this step
+                # instead of accepting the answer or crashing the step.
+                messages.append({"role": "assistant", "content": answer_str})
+                messages.append({"role": "user", "content": e.error})
+                continue
 
             if isinstance(formatted, AgentFinish):
                 output = str(formatted.output)
