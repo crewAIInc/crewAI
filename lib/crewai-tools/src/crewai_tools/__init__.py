@@ -201,6 +201,7 @@ from crewai_tools.tools.serply_api_tool.serply_web_search_tool import (
 from crewai_tools.tools.serply_api_tool.serply_webpage_to_markdown_tool import (
     SerplyWebpageToMarkdownTool,
 )
+from crewai_tools.tools.serpwiz_tool.serpwiz_search_tool import SerpWizSearchTool
 from crewai_tools.tools.singlestore_search_tool.singlestore_search_tool import (
     SingleStoreSearchTool,
 )
@@ -332,6 +333,7 @@ __all__ = [
     "SeleniumScrapingTool",
     "SerpApiGoogleSearchTool",
     "SerpApiGoogleShoppingTool",
+    "SerpWizSearchTool",
     "SerperDevTool",
     "SerperScrapeWebsiteTool",
     "SerplyJobSearchTool",
