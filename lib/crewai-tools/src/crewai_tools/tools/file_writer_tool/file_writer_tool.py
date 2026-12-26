@@ -12,21 +12,28 @@ from crewai_tools.security.safe_path import (
 )
 
 
-def strtobool(val: str | bool) -> bool:
+def strtobool(val: str | bool | int) -> bool:
     """Coerce the spellings of true/false an LLM is likely to emit into a bool.
 
     Args:
-        val: A bool, or one of y/yes/t/true/on/1 and n/no/f/false/off/0.
+        val: A bool, 1/0, or one of y/yes/t/true/on/1 and n/no/f/false/off/0
+            (surrounding whitespace ignored).
 
     Returns:
         The corresponding boolean.
 
     Raises:
-        ValueError: If the string is not a recognized boolean spelling.
+        ValueError: If the value is not a recognized boolean spelling.
     """
     if isinstance(val, bool):
         return val
-    val = val.lower()
+    if isinstance(val, int):
+        if val in (0, 1):
+            return bool(val)
+        raise ValueError(f"invalid value to cast to bool: {val!r}")
+    if not isinstance(val, str):
+        raise ValueError(f"invalid value to cast to bool: {val!r}")
+    val = val.strip().lower()
     if val in ("y", "yes", "t", "true", "on", "1"):
         return True
     if val in ("n", "no", "f", "false", "off", "0"):
@@ -53,7 +60,7 @@ class FileWriterToolInput(BaseModel):
             "it does not exist."
         ),
     )
-    overwrite: str | bool = Field(
+    overwrite: str | bool | int = Field(
         False,
         description=(
             "Whether to replace the file when it already exists. Accepts "
@@ -99,7 +106,7 @@ class FileWriterTool(BaseTool):
         filename: str,
         content: str,
         directory: str | None = "./",
-        overwrite: str | bool = False,
+        overwrite: str | bool | int = False,
     ) -> str:
         """Write *content* to *filename*, confined to the tool's sandbox."""
         directory = directory or "./"
