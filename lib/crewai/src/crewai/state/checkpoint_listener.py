@@ -48,14 +48,27 @@ _WILDCARD_EXCLUDED_EVENTS: frozenset[str] = frozenset(
 )
 
 
+def _handlers_present() -> bool:
+    return any(
+        _on_any_event in handlers
+        for handlers in crewai_event_bus._inline_handlers.values()
+    )
+
+
 def _ensure_handlers_registered() -> None:
-    """Register checkpoint handlers on the event bus once, lazily."""
+    """Register checkpoint handlers on the event bus lazily.
+
+    Presence-based, not just flag-based: ``scoped_handlers()`` removes
+    inline handlers for the duration of a scope, so a config resolved
+    inside a scope must re-register them or automatic checkpoints
+    silently stop firing there.
+    """
     global _handlers_registered
     _ensure_signal_handlers()
-    if _handlers_registered:
+    if _handlers_registered and _handlers_present():
         return
     with _register_lock:
-        if _handlers_registered:
+        if _handlers_registered and _handlers_present():
             return
         _register_all_handlers(crewai_event_bus)
         _handlers_registered = True
