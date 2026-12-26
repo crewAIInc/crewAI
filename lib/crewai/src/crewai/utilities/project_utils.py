@@ -25,6 +25,10 @@ from crewai_core.tool_credentials import (
     build_env_with_all_tool_credentials as build_env_with_all_tool_credentials,
     build_env_with_tool_repository_credentials as build_env_with_tool_repository_credentials,
 )
+
+# Loaded here on purpose: get_crews and get_flows put the project folder on sys.path,
+# and loaded after that, a project's own `numpy` would be imported instead.
+import numpy  # noqa: F401 - imported for its place in sys.modules
 from rich.console import Console
 
 from crewai.crew import Crew

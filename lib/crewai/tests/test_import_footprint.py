@@ -68,6 +68,51 @@ def test_import_crewai_loads_the_login_libraries_and_not_numpy(tmp_path: Path) -
     assert result.stdout.strip() == "['cryptography.fernet', 'jwt']"
 
 
+_FIND_THEN_EMBED = textwrap.dedent(
+    """
+    import sys
+
+    from crewai.utilities import project_utils
+    from crewai.rag.core.base_embeddings_callable import normalize_embeddings
+
+    getattr(project_utils, sys.argv[1])()
+    print(normalize_embeddings([[1.0, 2.0]])[0].tolist(), sys.argv[2] in sys.path)
+    """
+)
+
+
+@pytest.mark.parametrize("find", ["get_crews", "get_flows"])
+def test_a_project_folder_named_numpy_is_not_imported(
+    find: str, tmp_path: Path
+) -> None:
+    """Looking for a project's crews puts its folder on sys.path, even when it has
+    none, so numpy must already be loaded by then."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "numpy.py").write_text("raise SystemExit('the project ran')")
+    # A script outside the project, as `-c` would put the project on sys.path itself.
+    script = tmp_path / "script.py"
+    script.write_text(_FIND_THEN_EMBED)
+
+    result = subprocess.run(
+        [sys.executable, str(script), find, str(project.resolve())],
+        cwd=project,
+        env={
+            **os.environ,
+            "HOME": str(tmp_path),
+            "LOCALAPPDATA": str(tmp_path),
+            "CREWAI_DISABLE_TELEMETRY": "true",
+        },
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "[1.0, 2.0] True"
+
+
 _RAG_TYPES = {
     "DType32",
     "DType64",
