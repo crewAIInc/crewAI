@@ -1,0 +1,90 @@
+---
+title: Uncoil
+description: Uncoil에서 CrewAI 실행을 추적하고, kickoff마다 하나의 트레이스에서 모델 호출, 도구 호출, 토큰 수와 비용을 확인하세요
+icon: route
+mode: "wide"
+---
+
+# Uncoil 통합
+
+[Uncoil](https://www.uncoil.dev)은 AI 에이전트를 위한 추적 도구입니다. CrewAI의 각 kickoff를 하나의 트레이스로 기록하며, 그 안의 모델 호출과 도구 호출, 입력과 출력, 토큰 수와 비용을 함께 보여 줍니다. 실패한 실행에서는 오류를 일으킨 단계를 확인할 수 있습니다.
+
+## 시작하기
+
+### 1단계: SDK 설치
+
+```bash
+uv add uncoil-sdk crewai
+```
+
+### 2단계: API 키 설정
+
+[uncoil.dev](https://www.uncoil.dev)에서 프로젝트를 만들고 API 키를 복사한 뒤, 모델 제공자 키와 함께 설정합니다:
+
+```bash
+export UNCOIL_API_KEY=uncoil_sk_live_...
+export OPENAI_API_KEY=sk-...
+```
+
+### 3단계: crew 추적
+
+시작할 때 `uncoil.init()`을 한 번 호출합니다. 이 함수는 `openai`와 `anthropic` Python 라이브러리를 통한 모든 호출을 기록하며, CrewAI의 기본 OpenAI 및 Anthropic 제공자가 이 라이브러리를 사용합니다. `crew.kickoff()`를 `uncoil.trace_agent`로 감싸면 각 kickoff가 하나의 트레이스가 되고 모델 호출이 그 아래에 들어갑니다.
+
+```python
+import uncoil
+from crewai import Agent, Crew, Task
+
+uncoil.init()
+
+researcher = Agent(
+    role="Researcher",
+    goal="Answer geography questions",
+    backstory="You know the capital of every country.",
+    llm="openai/gpt-4o-mini",
+)
+task = Task(
+    description="What is the capital of France?",
+    expected_output="One sentence.",
+    agent=researcher,
+)
+crew = Crew(agents=[researcher], tasks=[task])
+
+
+@uncoil.trace_agent(name="research-crew")
+def run():
+    return crew.kickoff()
+
+
+print(run())
+uncoil.flush()
+```
+
+`uncoil.flush()`는 짧은 스크립트가 끝나기 전에 버퍼에 남은 단계를 전송합니다. 계속 실행되는 애플리케이션에서는 필요하지 않습니다.
+
+### 4단계: 도구 호출 기록
+
+도구의 인수와 결과를 별도의 단계로 보려면 도구 안에서 `uncoil.span`을 엽니다:
+
+```python
+from crewai.tools import tool
+
+
+@tool("lookup_capital")
+def lookup_capital(country: str) -> str:
+    """Return the capital of a country."""
+    with uncoil.span("lookup_capital", type="tool", input=country) as step:
+        result = {"France": "Paris"}.get(country, "unknown")
+        step.set_output(result)
+        return result
+```
+
+## 확인할 수 있는 내용
+
+Uncoil에서 프로젝트를 열고 `research-crew` 실행을 선택합니다. 각 모델 호출에는 모델, CrewAI가 만든 프롬프트, 응답, 토큰 수와 비용이 표시됩니다. 도구 단계에는 입력과 출력이 표시됩니다. 어떤 단계에서 오류가 발생하면 그 단계와 실행이 실패로 표시됩니다.
+
+프롬프트와 응답을 Uncoil로 보내지 않으려면 `UNCOIL_CAPTURE_CONTENT=false`를 설정하세요. 시간, 모델, 토큰 수는 계속 전송됩니다.
+
+## 참고 자료
+
+- [CrewAI용 Uncoil 설정](https://www.uncoil.dev/integrations/crewai)
+- [Python SDK 레퍼런스](https://www.uncoil.dev/docs/python)
