@@ -39,6 +39,7 @@ from crewai.llms.base_llm import BaseLLM
 from crewai.memory.analyze import extract_memories_from_content
 from crewai.memory.storage.backend import StorageBackend
 from crewai.memory.types import (
+    _RECALL_OVERSAMPLE_FACTOR,
     MemoryConfig,
     MemoryMatch,
     MemoryRecord,
@@ -832,11 +833,15 @@ class Memory(BaseModel):
                 if not embedding:
                     results: list[MemoryMatch] = []
                 else:
+                    # Oversample like the deep path (RecallFlow) so that
+                    # filtering out invisible private records below does not
+                    # starve visible ones ranked just past the limit; the
+                    # result is trimmed back to `limit` after scoring.
                     raw = self._storage.search(
                         embedding,
                         scope_prefix=effective_scope,
                         categories=categories,
-                        limit=limit,
+                        limit=limit * _RECALL_OVERSAMPLE_FACTOR,
                         min_score=0.0,
                     )
                     if not include_private:
@@ -861,6 +866,7 @@ class Memory(BaseModel):
                             )
                         )
                     results.sort(key=lambda m: m.score, reverse=True)
+                    results = results[:limit]
             else:
                 from crewai.memory.recall_flow import RecallFlow
 
