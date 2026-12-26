@@ -1,9 +1,14 @@
+from concurrent.futures import ThreadPoolExecutor
 import os
+from pathlib import Path
 import tempfile
+from threading import Barrier, BrokenBarrierError
+from typing import Any
 import unittest
 from unittest.mock import patch
 
 from crewai.utilities.training_handler import CrewTrainingHandler
+import pytest
 
 
 class InternalCrewTrainingHandler(unittest.TestCase):
@@ -73,3 +78,38 @@ class InternalCrewTrainingHandler(unittest.TestCase):
         ):
             with self.assertRaises(AssertionError):
                 self.handler.load()
+
+
+@pytest.mark.parametrize("save_agent", [False, True])
+def test_concurrent_training_updates_keep_both_writes(
+    tmp_path: Path, save_agent: bool
+) -> None:
+    path = str(tmp_path / "training.json")
+    handler = CrewTrainingHandler(path)
+    handler.initialize_file()
+    both_read = Barrier(2)
+
+    class CoordinatedHandler(CrewTrainingHandler):
+        def load(self) -> dict[str, Any]:
+            data = super().load()
+            # Let both writers read the same revision if updates are unlocked.
+            try:
+                both_read.wait(timeout=1)
+            except BrokenBarrierError:
+                pass
+            return data
+
+    def write(index: int) -> None:
+        writer = CoordinatedHandler(path)
+        if save_agent and index == 1:
+            writer.save_trained_data("other", {"result": index})
+        else:
+            writer.append(index, "agent", {"result": index})
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(write, [0, 1]))
+
+    if save_agent:
+        assert handler.load() == {"agent": {"0": {"result": 0}}, "other": {"result": 1}}
+    else:
+        assert handler.load() == {"agent": {"0": {"result": 0}, "1": {"result": 1}}}

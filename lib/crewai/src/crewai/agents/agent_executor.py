@@ -155,7 +155,7 @@ from crewai.utilities.tool_result_artifacts import (
     ToolResultArtifactStore,
 )
 from crewai.utilities.tool_utils import execute_tool_and_check_finality
-from crewai.utilities.training_handler import CrewTrainingHandler
+from crewai.utilities.training_handler import CrewTrainingHandler, training_update_lock
 from crewai.utilities.types import LLMMessage
 
 
@@ -3909,38 +3909,39 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             return
 
         training_handler = CrewTrainingHandler(TRAINING_DATA_FILE)
-        training_data = training_handler.load() or {}
+        with training_update_lock(TRAINING_DATA_FILE):
+            training_data = training_handler.load() or {}
 
-        # Initialize or retrieve agent's training data
-        agent_training_data = training_data.get(agent_id, {})
-        iteration_key = str(train_iteration)
+            # Initialize or retrieve agent's training data
+            agent_training_data = training_data.get(agent_id, {})
+            iteration_key = str(train_iteration)
 
-        if human_feedback is not None:
-            # Save initial output and human feedback
-            agent_training_data[iteration_key] = {
-                "initial_output": HumanInputProvider._get_output_string(result),
-                "human_feedback": human_feedback,
-            }
-        else:
-            # Save improved output
-            if iteration_key in agent_training_data:
-                agent_training_data[iteration_key]["improved_output"] = (
-                    HumanInputProvider._get_output_string(result)
-                )
+            if human_feedback is not None:
+                # Save initial output and human feedback
+                agent_training_data[iteration_key] = {
+                    "initial_output": HumanInputProvider._get_output_string(result),
+                    "human_feedback": human_feedback,
+                }
             else:
-                train_error = Text()
-                train_error.append("❌ ", style="red bold")
-                train_error.append(
-                    f"No existing training data for agent {agent_id} and iteration "
-                    f"{train_iteration}. Cannot save improved output.",
-                    style="red",
-                )
-                self._console.print(train_error)
-                return
+                # Save improved output
+                if iteration_key in agent_training_data:
+                    agent_training_data[iteration_key]["improved_output"] = (
+                        HumanInputProvider._get_output_string(result)
+                    )
+                else:
+                    train_error = Text()
+                    train_error.append("❌ ", style="red bold")
+                    train_error.append(
+                        f"No existing training data for agent {agent_id} and iteration "
+                        f"{train_iteration}. Cannot save improved output.",
+                        style="red",
+                    )
+                    self._console.print(train_error)
+                    return
 
-        # Update the training data and save
-        training_data[agent_id] = agent_training_data
-        training_handler.save(training_data)
+            # Update the training data and save
+            training_data[agent_id] = agent_training_data
+            training_handler.save(training_data)
 
     def _inject_files_from_inputs(self, inputs: dict[str, Any]) -> None:
         """Inject files into the last user message.
