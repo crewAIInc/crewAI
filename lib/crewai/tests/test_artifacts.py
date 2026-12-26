@@ -792,6 +792,40 @@ def test_async_task_saves_off_the_event_loop(store):
     assert threads["save"] != threads["loop"]
 
 
+def test_failed_write_does_not_leave_a_partial_artifact_version(
+    store: LocalArtifactStore,
+) -> None:
+    from crewai import load_artifact
+    from crewai.artifacts import ArtifactNotFoundError
+
+    report = Artifact(identifier="report", title="Report", kind="text")
+    save_artifact(report, content="complete")
+    real_open = Path.open
+
+    def interrupted_open(path: Path, mode: str) -> Any:
+        handle = real_open(path, mode)
+        write = handle.write
+
+        def partial_write(data: bytes) -> None:
+            write(data[:2])
+            raise OSError("disk full")
+
+        handle.write = partial_write
+        return handle
+
+    with (
+        patch.object(Path, "open", interrupted_open),
+        pytest.raises(OSError, match="disk full"),
+    ):
+        save_artifact(report, content="new data")
+
+    assert load_artifact("report") == b"complete"
+    with pytest.raises(ArtifactNotFoundError):
+        load_artifact("report", version=2)
+    assert save_artifact(report, content="retry").version == 2
+    assert load_artifact("report") == b"retry"
+
+
 def test_local_store_never_reuses_a_version(store):
     """Another process may claim a version between our count and our write."""
     report = Artifact(identifier="r", title="R", kind="html")

@@ -229,11 +229,18 @@ class LocalArtifactStore(ArtifactStore):
         while True:
             path = directory / f"v{version}.{extension}"
             try:
-                with path.open("xb") as file:
-                    file.write(data)
-                break
+                file = path.open("xb")
             except FileExistsError:
                 version += 1
+                continue
+            try:
+                with file:
+                    file.write(data)
+            except OSError:
+                # load() discovers versions by filename, including a failed write.
+                path.unlink(missing_ok=True)
+                raise
+            break
         return SavedArtifact(
             **artifact.model_dump(),
             id=artifact_id,
