@@ -326,6 +326,7 @@ class Crew(FlowTrackable, BaseModel):
     )
     max_rpm: int | None = Field(
         default=None,
+        gt=0,
         description=(
             "Maximum number of requests per minute for the crew execution "
             "to be respected."
