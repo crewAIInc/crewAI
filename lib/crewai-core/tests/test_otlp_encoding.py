@@ -164,3 +164,17 @@ def test_the_bytes_decode_to_the_spans_that_were_encoded() -> None:
     assert decoded.parent_span_id == (2).to_bytes(8, "big")
     assert decoded.attributes[0].value.int_value == 7
     assert decoded.status.message == "boom"
+
+
+def test_int_enum_attributes_encode_as_their_int_value() -> None:
+    # Regression: the int64 range check used ``value in range(...)``, which
+    # iterates the whole range for int subclasses and hung on IntEnum.
+    import enum
+
+    class Priority(enum.IntEnum):
+        HIGH = 3
+        LOW = -1
+
+    enum_span = span(attributes={"priority": Priority.HIGH, "levels": [Priority.LOW]})
+    int_span = span(attributes={"priority": 3, "levels": [-1]})
+    assert encode_spans([enum_span]) == encode_spans([int_span])

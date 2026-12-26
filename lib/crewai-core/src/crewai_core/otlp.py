@@ -29,7 +29,10 @@ logger = logging.getLogger(__name__)
 
 RETRYABLE_STATUS_CODES: Final[frozenset[int]] = frozenset({429, 502, 503, 504})
 MAX_ATTEMPTS: Final[int] = 6
-_INT64_RANGE: Final[range] = range(-(2**63), 2**63)
+# Bounds as plain ints: ``value in range(...)`` is only O(1) for exact ints
+# and iterates the whole range for int subclasses such as IntEnum.
+_INT64_MIN: Final[int] = -(2**63)
+_INT64_MAX: Final[int] = 2**63 - 1
 # SpanFlags bits: whether the context says if it is remote, and that it is.
 _HAS_IS_REMOTE: Final[int] = 0x100
 _IS_REMOTE: Final[int] = 0x200
@@ -92,7 +95,7 @@ def _any_value(value: Any) -> bytes:
     if isinstance(value, str):
         return _message(1, value.encode())
     if isinstance(value, int):
-        if value not in _INT64_RANGE:
+        if not _INT64_MIN <= value <= _INT64_MAX:
             raise ValueError(f"{value} does not fit an int64")
         return _tag(3, 0) + _varint(value)
     if isinstance(value, float):
