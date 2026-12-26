@@ -27,3 +27,16 @@ def test_spaced_text_still_splits_at_latin_sentence_ends():
 
     assert len(chunks) > 1
     assert all(len(chunk) <= 60 for chunk in chunks)
+
+
+def test_chunks_never_exceed_chunk_size_with_large_splits():
+    # Each split is just under chunk_size; retaining one for overlap must not
+    # let the next split push the chunk to nearly twice chunk_size.
+    chunks = TextChunker(chunk_size=60, chunk_overlap=10).chunk(
+        "a" * 55 + " " + "b" * 55 + " " + "c" * 55
+    )
+    assert chunks
+    assert all(len(chunk) <= 60 for chunk in chunks)
+
+    chunks = TextChunker().chunk("a" * 1400 + " " + "b" * 1400)
+    assert all(len(chunk) <= 1500 for chunk in chunks)
