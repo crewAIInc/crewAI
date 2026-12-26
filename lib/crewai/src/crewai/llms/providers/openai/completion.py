@@ -18,7 +18,9 @@ from openai import (
     AuthenticationError,
     BadRequestError,
     ConflictError,
+    ContentFilterFinishReasonError,
     InternalServerError,
+    LengthFinishReasonError,
     NotFoundError,
     OpenAI,
     PermissionDeniedError,
@@ -31,9 +33,9 @@ from openai.types.chat import (
     ChatCompletion,
     ChatCompletionChunk,
     ChatCompletionMessageFunctionToolCall,
+    ParsedChatCompletion,
 )
 from openai.types.chat.chat_completion import Choice
-from openai.types.chat.chat_completion_chunk import ChoiceDelta
 from openai.types.responses import (
     Response,
     ResponseCodeInterpreterToolCall,
@@ -339,6 +341,17 @@ class ResponsesAPIResult:
     def has_reasoning(self) -> bool:
         """Check if there are reasoning summaries."""
         return bool(self.reasoning_summaries)
+
+
+@dataclass
+class _ChatStreamState:
+    """Mutable accumulator for a single streaming Chat Completions call."""
+
+    text: str = ""
+    tool_calls: dict[int, dict[str, Any]] = field(default_factory=dict)
+    finish_reason: str | None = None
+    response_id: str | None = None
+    usage_data: dict[str, Any] | None = None
 
 
 class OpenAICompletion(BaseLLM):
@@ -2736,6 +2749,305 @@ class OpenAICompletion(BaseLLM):
 
         return content
 
+    @staticmethod
+    def _has_valid_usage_total(usage_data: dict[str, Any] | None) -> bool:
+        """Return whether ``usage_data`` carries a positive integer ``total_tokens``."""
+        if not usage_data:
+            return False
+        total = usage_data.get("total_tokens")
+        return isinstance(total, int) and not isinstance(total, bool) and total > 0
+
+    def _emit_tool_call_chunk(
+        self,
+        entry: dict[str, Any],
+        arg_chunk: str,
+        *,
+        from_task: Any | None = None,
+        from_agent: Any | None = None,
+        response_id: str | None = None,
+    ) -> None:
+        """Emit a tool-call stream chunk event for an accumulated tool entry."""
+        self._emit_stream_chunk_event(
+            chunk=arg_chunk,
+            from_task=from_task,
+            from_agent=from_agent,
+            tool_call={
+                "id": entry["id"],
+                "function": {
+                    "name": entry["name"],
+                    "arguments": entry["arguments"],
+                },
+                "type": "function",
+                "index": entry["index"],
+            },
+            call_type=LLMCallType.TOOL_CALL,
+            response_id=response_id,
+        )
+
+    def _update_tool_call_entry(
+        self,
+        raw_call: Any,
+        tool_calls: dict[int, dict[str, Any]],
+        *,
+        default_index: int = 0,
+        cumulative_args: bool = False,
+        emit_chunk: bool = True,
+        from_task: Any | None = None,
+        from_agent: Any | None = None,
+        response_id: str | None = None,
+    ) -> None:
+        """Initialize or update one streamed/completed tool call entry."""
+        raw_index = getattr(raw_call, "index", None)
+        tool_index = (
+            raw_index
+            if isinstance(raw_index, int) and not isinstance(raw_index, bool)
+            else default_index
+        )
+        is_new = tool_index not in tool_calls
+        entry = tool_calls.setdefault(
+            tool_index,
+            {"id": None, "name": "", "arguments": "", "index": tool_index},
+        )
+        raw_id = getattr(raw_call, "id", None)
+        if isinstance(raw_id, str) and raw_id and not entry["id"]:
+            entry["id"] = raw_id
+
+        function = getattr(raw_call, "function", None)
+        name_updated = False
+        arg_chunk = ""
+        if function is not None:
+            raw_name = getattr(function, "name", None)
+            if (
+                isinstance(raw_name, str)
+                and raw_name
+                and (not cumulative_args or not entry["name"])
+            ):
+                name_updated = entry["name"] != raw_name
+                entry["name"] = raw_name
+            raw_args = getattr(function, "arguments", None)
+            if isinstance(raw_args, str) and raw_args:
+                prev_args: str = entry["arguments"]
+                if not cumulative_args:
+                    arg_chunk = raw_args
+                    entry["arguments"] = prev_args + arg_chunk
+                elif not prev_args:
+                    arg_chunk = raw_args
+                    entry["arguments"] = raw_args
+                elif raw_args.startswith(prev_args):
+                    arg_chunk = raw_args[len(prev_args) :]
+                    entry["arguments"] = raw_args
+
+        if emit_chunk and (not cumulative_args or is_new or name_updated or arg_chunk):
+            self._emit_tool_call_chunk(
+                entry,
+                arg_chunk,
+                from_task=from_task,
+                from_agent=from_agent,
+                response_id=response_id,
+            )
+
+    def _consume_chat_chunk(
+        self,
+        chunk: Any,
+        state: _ChatStreamState,
+        *,
+        from_task: Any | None = None,
+        from_agent: Any | None = None,
+        emit_content: bool = True,
+    ) -> None:
+        """Accumulate text, tool calls, usage, and metadata from one ``ChatCompletionChunk``."""
+        chunk_finish, chunk_id = self._extract_chat_finish_reason_and_id(chunk)
+        if chunk_id:
+            state.response_id = chunk_id
+        if chunk_finish:
+            state.finish_reason = chunk_finish
+
+        if getattr(chunk, "usage", None):
+            chunk_usage = self._extract_openai_token_usage(chunk)
+            if self._has_valid_usage_total(chunk_usage):
+                state.usage_data = chunk_usage
+
+        choices = getattr(chunk, "choices", None)
+        if not isinstance(choices, (list, tuple)) or not choices:
+            return
+
+        delta = getattr(choices[0], "delta", None)
+        if delta is None:
+            return
+
+        delta_content = getattr(delta, "content", None)
+        if emit_content and isinstance(delta_content, str) and delta_content:
+            state.text += delta_content
+            self._emit_stream_chunk_event(
+                chunk=delta_content,
+                from_task=from_task,
+                from_agent=from_agent,
+                response_id=state.response_id,
+            )
+
+        delta_tool_calls = getattr(delta, "tool_calls", None)
+        if isinstance(delta_tool_calls, (list, tuple)):
+            for tool_call in delta_tool_calls:
+                self._update_tool_call_entry(
+                    tool_call,
+                    state.tool_calls,
+                    from_task=from_task,
+                    from_agent=from_agent,
+                    response_id=state.response_id,
+                )
+
+    def _merge_completion_tool_calls(
+        self,
+        completion: Any,
+        tool_calls: dict[int, dict[str, Any]],
+        *,
+        emit_chunks: bool = False,
+        from_task: Any | None = None,
+        from_agent: Any | None = None,
+        response_id: str | None = None,
+    ) -> None:
+        """Backfill missing tool call fields from a completion or snapshot."""
+        if completion is None:
+            return
+        choices = getattr(completion, "choices", None)
+        if not isinstance(choices, (list, tuple)) or not choices:
+            return
+        message = getattr(choices[0], "message", None)
+        raw_tool_calls = (
+            getattr(message, "tool_calls", None) if message is not None else None
+        )
+        if not isinstance(raw_tool_calls, (list, tuple)):
+            return
+
+        for idx, raw_call in enumerate(raw_tool_calls):
+            self._update_tool_call_entry(
+                raw_call,
+                tool_calls,
+                default_index=idx,
+                cumulative_args=True,
+                emit_chunk=emit_chunks,
+                from_task=from_task,
+                from_agent=from_agent,
+                response_id=response_id,
+            )
+
+    def _raise_if_structured_finish_error(
+        self,
+        state: _ChatStreamState,
+        completion: ChatCompletion | None = None,
+    ) -> None:
+        """Raise OpenAI finish-reason errors on truncated/filtered structured streams."""
+        if state.finish_reason == "length":
+            completion_for_error = (
+                completion
+                if completion is not None
+                else ChatCompletion(
+                    id=state.response_id or "",
+                    choices=[],
+                    created=0,
+                    model=self.model,
+                    object="chat.completion",
+                )
+            )
+            raise LengthFinishReasonError(completion=completion_for_error)
+        if state.finish_reason == "content_filter":
+            raise ContentFilterFinishReasonError()
+
+    def _recover_structured_stream_from_parse_error(
+        self,
+        stream: ChatCompletionStream[BaseModel],
+        state: _ChatStreamState,
+        *,
+        from_task: Any | None = None,
+        from_agent: Any | None = None,
+    ) -> None:
+        """Recover snapshot state and drain remaining chunks after SDK parse failure."""
+        snapshot: ChatCompletion | None
+        try:
+            snapshot = stream.current_completion_snapshot
+        except (AssertionError, AttributeError):
+            snapshot = None
+
+        if snapshot is not None:
+            snap_finish, snap_id = self._extract_chat_finish_reason_and_id(snapshot)
+            if snap_id:
+                state.response_id = snap_id
+            if snap_finish:
+                state.finish_reason = snap_finish
+            if getattr(snapshot, "usage", None):
+                snap_usage = self._extract_openai_token_usage(snapshot)
+                if self._has_valid_usage_total(snap_usage):
+                    state.usage_data = snap_usage
+
+            choices = getattr(snapshot, "choices", None)
+            if isinstance(choices, (list, tuple)) and choices:
+                message = getattr(choices[0], "message", None)
+                snap_content = (
+                    getattr(message, "content", None) if message is not None else None
+                )
+                if (
+                    isinstance(snap_content, str)
+                    and snap_content.startswith(state.text)
+                    and (missing := snap_content[len(state.text) :])
+                ):
+                    state.text += missing
+                    self._emit_stream_chunk_event(
+                        chunk=missing,
+                        from_task=from_task,
+                        from_agent=from_agent,
+                        response_id=state.response_id,
+                    )
+
+            self._merge_completion_tool_calls(
+                snapshot,
+                state.tool_calls,
+                emit_chunks=True,
+                from_task=from_task,
+                from_agent=from_agent,
+                response_id=state.response_id,
+            )
+
+        raw_stream = getattr(stream, "_raw_stream", None)
+        if raw_stream is not None:
+            for raw_chunk in raw_stream:
+                self._consume_chat_chunk(
+                    raw_chunk, state, from_task=from_task, from_agent=from_agent
+                )
+
+        self._raise_if_structured_finish_error(state, snapshot)
+
+    @staticmethod
+    def _parse_streamed_tool_call(
+        call_data: dict[str, Any],
+        available_functions: dict[str, Any],
+    ) -> tuple[str, dict[str, Any]] | None:
+        """Decode and validate a streamed tool call for execution."""
+        function_name = call_data["name"]
+        arguments = call_data["arguments"]
+
+        if not function_name or not arguments:
+            return None
+
+        if function_name not in available_functions:
+            logging.warning(
+                f"Function '{function_name}' not found in available functions"
+            )
+            return None
+
+        try:
+            function_args = json.loads(arguments)
+        except json.JSONDecodeError as e:
+            logging.error(f"Failed to parse streamed tool arguments: {e}")
+            return None
+
+        if not isinstance(function_args, dict):
+            logging.error(
+                f"Tool arguments must be a JSON object, got {type(function_args).__name__}"
+            )
+            return None
+
+        return function_name, function_args
+
     def _finalize_streaming_response(
         self,
         full_response: str,
@@ -2748,25 +3060,7 @@ class OpenAICompletion(BaseLLM):
         finish_reason: str | None = None,
         response_id: str | None = None,
     ) -> str | list[dict[str, Any]]:
-        """Finalize a streaming response with usage tracking, tool call handling, and events.
-
-        Args:
-            full_response: The accumulated text response from the stream.
-            tool_calls: Accumulated tool calls from the stream, keyed by index.
-            usage_data: Token usage data from the stream, or None if unavailable.
-            params: The completion parameters containing messages.
-            available_functions: Available functions for tool calling.
-            from_task: Task that initiated the call.
-            from_agent: Agent that initiated the call.
-            finish_reason: Raw provider finish reason (e.g. "stop", "length",
-                "tool_calls") extracted from the last streaming chunk.
-            response_id: Raw provider response id from any chunk.
-
-        Returns:
-            Tool calls list when tools were invoked without available_functions,
-            tool execution result when available_functions is provided,
-            or the text response string.
-        """
+        """Finalize a streaming response with usage tracking, tool call handling, and events."""
         if usage_data:
             self._track_token_usage_internal(usage_data)
 
@@ -2781,7 +3075,7 @@ class OpenAICompletion(BaseLLM):
                     },
                     "index": call_data["index"],
                 }
-                for call_data in tool_calls.values()
+                for call_data in (tool_calls[idx] for idx in sorted(tool_calls))
             ]
             self._emit_call_completed_event(
                 response=tool_calls_list,
@@ -2796,24 +3090,13 @@ class OpenAICompletion(BaseLLM):
             return tool_calls_list
 
         if tool_calls and available_functions:
-            for call_data in tool_calls.values():
-                function_name = call_data["name"]
-                arguments = call_data["arguments"]
-
-                if not function_name or not arguments:
+            for call_data in (tool_calls[idx] for idx in sorted(tool_calls)):
+                parsed_call = self._parse_streamed_tool_call(
+                    call_data, available_functions
+                )
+                if parsed_call is None:
                     continue
-
-                if function_name not in available_functions:
-                    logging.warning(
-                        f"Function '{function_name}' not found in available functions"
-                    )
-                    continue
-
-                try:
-                    function_args = json.loads(arguments)
-                except json.JSONDecodeError as e:
-                    logging.error(f"Failed to parse streamed tool arguments: {e}")
-                    continue
+                function_name, function_args = parsed_call
 
                 result = self._handle_tool_execution(
                     function_name=function_name,
@@ -2841,6 +3124,66 @@ class OpenAICompletion(BaseLLM):
 
         return full_response
 
+    async def _afinalize_streaming_response(
+        self,
+        full_response: str,
+        tool_calls: dict[int, dict[str, Any]],
+        usage_data: dict[str, Any] | None,
+        params: dict[str, Any],
+        available_functions: dict[str, Any] | None = None,
+        from_task: Any | None = None,
+        from_agent: Any | None = None,
+        finish_reason: str | None = None,
+        response_id: str | None = None,
+    ) -> str | list[dict[str, Any]]:
+        """Async variant of ``_finalize_streaming_response`` that awaits async tools."""
+        if tool_calls and available_functions:
+            if usage_data:
+                self._track_token_usage_internal(usage_data)
+
+            for call_data in (tool_calls[idx] for idx in sorted(tool_calls)):
+                parsed_call = self._parse_streamed_tool_call(
+                    call_data, available_functions
+                )
+                if parsed_call is None:
+                    continue
+                function_name, function_args = parsed_call
+
+                result = await self._ahandle_tool_execution(
+                    function_name=function_name,
+                    function_args=function_args,
+                    available_functions=available_functions,
+                    from_task=from_task,
+                    from_agent=from_agent,
+                )
+
+                if result is not None:
+                    return result
+
+            return self._finalize_streaming_response(
+                full_response=full_response,
+                tool_calls={},
+                usage_data=None,
+                params=params,
+                available_functions=available_functions,
+                from_task=from_task,
+                from_agent=from_agent,
+                finish_reason=finish_reason,
+                response_id=response_id,
+            )
+
+        return self._finalize_streaming_response(
+            full_response=full_response,
+            tool_calls=tool_calls,
+            usage_data=usage_data,
+            params=params,
+            available_functions=available_functions,
+            from_task=from_task,
+            from_agent=from_agent,
+            finish_reason=finish_reason,
+            response_id=response_id,
+        )
+
     def _handle_streaming_completion(
         self,
         params: dict[str, Any],
@@ -2850,8 +3193,7 @@ class OpenAICompletion(BaseLLM):
         response_model: type[BaseModel] | None = None,
     ) -> str | list[dict[str, Any]] | BaseModel:
         """Handle streaming chat completion."""
-        full_response = ""
-        tool_calls: dict[int, dict[str, Any]] = {}
+        state = _ChatStreamState()
 
         if response_model:
             parse_params = {
@@ -2864,22 +3206,86 @@ class OpenAICompletion(BaseLLM):
             with self._get_sync_client().beta.chat.completions.stream(
                 **parse_params, response_format=response_model
             ) as stream:
-                for chunk in stream:
-                    response_id_stream = chunk.id if hasattr(chunk, "id") else None
+                recovered_mid_stream = False
+                try:
+                    for chunk in stream:
+                        if chunk.type == "chunk":
+                            raw_chunk = getattr(chunk, "chunk", None)
+                            if raw_chunk is not None:
+                                self._consume_chat_chunk(
+                                    raw_chunk,
+                                    state,
+                                    from_task=from_task,
+                                    from_agent=from_agent,
+                                    emit_content=False,
+                                )
+                        elif chunk.type == "content.delta":
+                            raw_chunk_id = getattr(chunk, "id", None)
+                            if isinstance(raw_chunk_id, str) and raw_chunk_id:
+                                state.response_id = raw_chunk_id
+                            delta_content = getattr(chunk, "delta", None)
+                            if isinstance(delta_content, str) and delta_content:
+                                state.text += delta_content
+                                self._emit_stream_chunk_event(
+                                    chunk=delta_content,
+                                    from_task=from_task,
+                                    from_agent=from_agent,
+                                    response_id=state.response_id,
+                                )
+                except ValueError:
+                    if isinstance(stream, ChatCompletionStream):
+                        self._recover_structured_stream_from_parse_error(
+                            stream, state, from_task=from_task, from_agent=from_agent
+                        )
+                    if not state.tool_calls:
+                        raise
+                    recovered_mid_stream = True
 
-                    if chunk.type == "content.delta":
-                        delta_content = chunk.delta
-                        if delta_content:
-                            self._emit_stream_chunk_event(
-                                chunk=delta_content,
-                                from_task=from_task,
-                                from_agent=from_agent,
-                                response_id=response_id_stream,
-                            )
+                final_completion: ParsedChatCompletion[BaseModel] | None = None
+                if not recovered_mid_stream:
+                    try:
+                        final_completion = stream.get_final_completion()
+                    except ValueError:
+                        if not state.tool_calls:
+                            raise
 
-                final_completion = stream.get_final_completion()
+                self._merge_completion_tool_calls(final_completion, state.tool_calls)
+                final_usage = (
+                    self._extract_openai_token_usage(final_completion)
+                    if final_completion is not None
+                    else None
+                )
+                usage = (
+                    final_usage
+                    if self._has_valid_usage_total(final_usage)
+                    else state.usage_data
+                )
+
+                if state.tool_calls:
+                    parsed_finish_reason, parsed_response_id = (
+                        self._extract_chat_finish_reason_and_id(final_completion)
+                        if final_completion is not None
+                        else (None, None)
+                    )
+                    result = self._finalize_streaming_response(
+                        full_response=state.text,
+                        tool_calls=state.tool_calls,
+                        usage_data=usage,
+                        params=params,
+                        available_functions=available_functions,
+                        from_task=from_task,
+                        from_agent=from_agent,
+                        finish_reason=state.finish_reason or parsed_finish_reason,
+                        response_id=state.response_id or parsed_response_id,
+                    )
+                    if isinstance(result, str):
+                        return self._invoke_after_llm_call_hooks(
+                            params["messages"], result, from_agent
+                        )
+                    return result
+
                 if final_completion:
-                    usage = self._extract_openai_token_usage(final_completion)
+                    usage = usage or {"total_tokens": 0}
                     self._track_token_usage_internal(usage)
                     parsed_finish_reason, parsed_response_id = (
                         self._extract_chat_finish_reason_and_id(final_completion)
@@ -2906,89 +3312,21 @@ class OpenAICompletion(BaseLLM):
             self._get_sync_client().chat.completions.create(**params)
         )
 
-        usage_data: dict[str, Any] | None = None
-        stream_finish_reason: str | None = None
-        stream_response_id: str | None = None
-
         for completion_chunk in completion_stream:
-            response_id_stream = (
-                completion_chunk.id if hasattr(completion_chunk, "id") else None
+            self._consume_chat_chunk(
+                completion_chunk, state, from_task=from_task, from_agent=from_agent
             )
-            if response_id_stream:
-                stream_response_id = response_id_stream
-
-            if hasattr(completion_chunk, "usage") and completion_chunk.usage:
-                # Usage can ride on a chunk that still has a delta (vLLM sends
-                # it on every chunk with continuous_usage_stats): keep the delta.
-                usage_data = self._extract_openai_token_usage(completion_chunk)
-
-            if not completion_chunk.choices:
-                continue
-
-            choice = completion_chunk.choices[0]
-            chunk_delta: ChoiceDelta = choice.delta
-            chunk_finish = getattr(choice, "finish_reason", None)
-            if chunk_finish:
-                stream_finish_reason = chunk_finish
-
-            if chunk_delta.content:
-                full_response += chunk_delta.content
-                self._emit_stream_chunk_event(
-                    chunk=chunk_delta.content,
-                    from_task=from_task,
-                    from_agent=from_agent,
-                    response_id=response_id_stream,
-                )
-
-            if chunk_delta.tool_calls:
-                for tool_call in chunk_delta.tool_calls:
-                    tool_index = tool_call.index if tool_call.index is not None else 0
-                    if tool_index not in tool_calls:
-                        tool_calls[tool_index] = {
-                            "id": tool_call.id,
-                            "name": "",
-                            "arguments": "",
-                            "index": tool_index,
-                        }
-                    elif tool_call.id and not tool_calls[tool_index]["id"]:
-                        tool_calls[tool_index]["id"] = tool_call.id
-
-                    if tool_call.function and tool_call.function.name:
-                        tool_calls[tool_index]["name"] = tool_call.function.name
-                    if tool_call.function and tool_call.function.arguments:
-                        tool_calls[tool_index]["arguments"] += (
-                            tool_call.function.arguments
-                        )
-
-                    self._emit_stream_chunk_event(
-                        chunk=tool_call.function.arguments
-                        if tool_call.function and tool_call.function.arguments
-                        else "",
-                        from_task=from_task,
-                        from_agent=from_agent,
-                        tool_call={
-                            "id": tool_calls[tool_index]["id"],
-                            "function": {
-                                "name": tool_calls[tool_index]["name"],
-                                "arguments": tool_calls[tool_index]["arguments"],
-                            },
-                            "type": "function",
-                            "index": tool_calls[tool_index]["index"],
-                        },
-                        call_type=LLMCallType.TOOL_CALL,
-                        response_id=response_id_stream,
-                    )
 
         result = self._finalize_streaming_response(
-            full_response=full_response,
-            tool_calls=tool_calls,
-            usage_data=usage_data,
+            full_response=state.text,
+            tool_calls=state.tool_calls,
+            usage_data=state.usage_data,
             params=params,
             available_functions=available_functions,
             from_task=from_task,
             from_agent=from_agent,
-            finish_reason=stream_finish_reason,
-            response_id=stream_response_id,
+            finish_reason=state.finish_reason,
+            response_id=state.response_id,
         )
         if isinstance(result, str):
             return self._invoke_after_llm_call_hooks(
@@ -3188,50 +3526,40 @@ class OpenAICompletion(BaseLLM):
         response_model: type[BaseModel] | None = None,
     ) -> str | list[dict[str, Any]] | BaseModel:
         """Handle async streaming chat completion."""
-        full_response = ""
-        tool_calls: dict[int, dict[str, Any]] = {}
+        state = _ChatStreamState()
 
-        if response_model:
-            completion_stream: AsyncIterator[
-                ChatCompletionChunk
-            ] = await self._get_async_client().chat.completions.create(**params)
+        structured_response_model = (
+            response_model
+            if isinstance(response_model, type)
+            and issubclass(response_model, BaseModel)
+            else None
+        )
+        request_params = dict(params)
+        if structured_response_model is not None:
+            request_params["response_format"] = generate_model_description(
+                structured_response_model
+            )
 
-            accumulated_content = ""
-            usage_data: dict[str, Any] | None = None
-            parsed_stream_finish_reason: str | None = None
-            parsed_stream_response_id: str | None = None
-            async for chunk in completion_stream:
-                response_id_stream = chunk.id if hasattr(chunk, "id") else None
-                if response_id_stream:
-                    parsed_stream_response_id = response_id_stream
+        completion_stream: AsyncIterator[
+            ChatCompletionChunk
+        ] = await self._get_async_client().chat.completions.create(**request_params)
 
-                if hasattr(chunk, "usage") and chunk.usage:
-                    # A content chunk may carry usage too: keep its delta.
-                    usage_data = self._extract_openai_token_usage(chunk)
+        async for chunk in completion_stream:
+            self._consume_chat_chunk(
+                chunk, state, from_task=from_task, from_agent=from_agent
+            )
 
-                if not chunk.choices:
-                    continue
+        if structured_response_model is not None:
+            self._raise_if_structured_finish_error(state)
 
-                choice = chunk.choices[0]
-                delta: ChoiceDelta = choice.delta
-                chunk_finish = getattr(choice, "finish_reason", None)
-                if chunk_finish:
-                    parsed_stream_finish_reason = chunk_finish
-
-                if delta.content:
-                    accumulated_content += delta.content
-                    self._emit_stream_chunk_event(
-                        chunk=delta.content,
-                        from_task=from_task,
-                        from_agent=from_agent,
-                        response_id=response_id_stream,
-                    )
-
-            if usage_data:
-                self._track_token_usage_internal(usage_data)
+        if structured_response_model is not None and not state.tool_calls:
+            if state.usage_data:
+                self._track_token_usage_internal(state.usage_data)
 
             try:
-                parsed_object = response_model.model_validate_json(accumulated_content)
+                parsed_object = structured_response_model.model_validate_json(
+                    state.text
+                )
 
                 self._emit_call_completed_event(
                     response=parsed_object.model_dump_json(),
@@ -3239,110 +3567,36 @@ class OpenAICompletion(BaseLLM):
                     from_task=from_task,
                     from_agent=from_agent,
                     messages=params["messages"],
-                    usage=usage_data,
-                    finish_reason=parsed_stream_finish_reason,
-                    response_id=parsed_stream_response_id,
+                    usage=state.usage_data,
+                    finish_reason=state.finish_reason,
+                    response_id=state.response_id,
                 )
 
                 return parsed_object
             except Exception as e:
                 logging.error(f"Failed to parse structured output from stream: {e}")
                 self._emit_call_completed_event(
-                    response=accumulated_content,
+                    response=state.text,
                     call_type=LLMCallType.LLM_CALL,
                     from_task=from_task,
                     from_agent=from_agent,
                     messages=params["messages"],
-                    usage=usage_data,
-                    finish_reason=parsed_stream_finish_reason,
-                    response_id=parsed_stream_response_id,
+                    usage=state.usage_data,
+                    finish_reason=state.finish_reason,
+                    response_id=state.response_id,
                 )
-                return accumulated_content
+                return state.text
 
-        stream: AsyncIterator[
-            ChatCompletionChunk
-        ] = await self._get_async_client().chat.completions.create(**params)
-
-        usage_data = None
-        stream_finish_reason: str | None = None
-        stream_response_id: str | None = None
-
-        async for chunk in stream:
-            response_id_stream = chunk.id if hasattr(chunk, "id") else None
-            if response_id_stream:
-                stream_response_id = response_id_stream
-
-            if hasattr(chunk, "usage") and chunk.usage:
-                # A content chunk may carry usage too: keep its delta.
-                usage_data = self._extract_openai_token_usage(chunk)
-
-            if not chunk.choices:
-                continue
-
-            choice = chunk.choices[0]
-            chunk_delta: ChoiceDelta = choice.delta
-            chunk_finish = getattr(choice, "finish_reason", None)
-            if chunk_finish:
-                stream_finish_reason = chunk_finish
-
-            if chunk_delta.content:
-                full_response += chunk_delta.content
-                self._emit_stream_chunk_event(
-                    chunk=chunk_delta.content,
-                    from_task=from_task,
-                    from_agent=from_agent,
-                    response_id=response_id_stream,
-                )
-
-            if chunk_delta.tool_calls:
-                for tool_call in chunk_delta.tool_calls:
-                    tool_index = tool_call.index if tool_call.index is not None else 0
-                    if tool_index not in tool_calls:
-                        tool_calls[tool_index] = {
-                            "id": tool_call.id,
-                            "name": "",
-                            "arguments": "",
-                            "index": tool_index,
-                        }
-                    elif tool_call.id and not tool_calls[tool_index]["id"]:
-                        tool_calls[tool_index]["id"] = tool_call.id
-
-                    if tool_call.function and tool_call.function.name:
-                        tool_calls[tool_index]["name"] = tool_call.function.name
-                    if tool_call.function and tool_call.function.arguments:
-                        tool_calls[tool_index]["arguments"] += (
-                            tool_call.function.arguments
-                        )
-
-                    self._emit_stream_chunk_event(
-                        chunk=tool_call.function.arguments
-                        if tool_call.function and tool_call.function.arguments
-                        else "",
-                        from_task=from_task,
-                        from_agent=from_agent,
-                        tool_call={
-                            "id": tool_calls[tool_index]["id"],
-                            "function": {
-                                "name": tool_calls[tool_index]["name"],
-                                "arguments": tool_calls[tool_index]["arguments"],
-                            },
-                            "type": "function",
-                            "index": tool_calls[tool_index]["index"],
-                        },
-                        call_type=LLMCallType.TOOL_CALL,
-                        response_id=response_id_stream,
-                    )
-
-        return self._finalize_streaming_response(
-            full_response=full_response,
-            tool_calls=tool_calls,
-            usage_data=usage_data,
+        return await self._afinalize_streaming_response(
+            full_response=state.text,
+            tool_calls=state.tool_calls,
+            usage_data=state.usage_data,
             params=params,
             available_functions=available_functions,
             from_task=from_task,
             from_agent=from_agent,
-            finish_reason=stream_finish_reason,
-            response_id=stream_response_id,
+            finish_reason=state.finish_reason,
+            response_id=state.response_id,
         )
 
     def supports_function_calling(self) -> bool:
