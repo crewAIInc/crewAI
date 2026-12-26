@@ -248,11 +248,33 @@ class RecallFlow(Flow[RecallState]):
 
     @listen(analyze_query_step)
     def filter_and_chunk(self) -> list[str]:
-        """Select candidate scopes based on LLM analysis."""
+        """Select candidate scopes based on LLM analysis.
+
+        The requested scope itself is always searched first: ``list_scopes``
+        returns only immediate child scopes, so without it records stored
+        exactly at the requested scope (including the root scope) would be
+        missed whenever a child scope exists. LLM-suggested scopes are
+        confined to the requested scope so a suggestion cannot escape a
+        ``root_scope`` restriction.
+        """
         analysis = self.state.query_analysis
         scope_prefix = (self.state.scope or "/").rstrip("/") or "/"
+        if not scope_prefix.startswith("/"):
+            scope_prefix = "/" + scope_prefix
         if analysis and analysis.suggested_scopes:
-            candidates = [s for s in analysis.suggested_scopes if s]
+            candidates = []
+            for suggested in analysis.suggested_scopes:
+                if not suggested:
+                    continue
+                normalized = suggested.rstrip("/") or "/"
+                if not normalized.startswith("/"):
+                    normalized = "/" + normalized
+                if (
+                    scope_prefix == "/"
+                    or normalized == scope_prefix
+                    or normalized.startswith(scope_prefix + "/")
+                ):
+                    candidates.append(normalized)
         else:
             try:
                 candidates = self._storage.list_scopes(scope_prefix)
@@ -263,9 +285,7 @@ class RecallFlow(Flow[RecallState]):
                     exc_info=True,
                 )
                 candidates = []
-        if not candidates:
-            candidates = [scope_prefix]
-        selected_scopes = candidates[:20]
+        selected_scopes = list(dict.fromkeys([scope_prefix, *candidates]))[:20]
         self.state.candidate_scopes = selected_scopes
         return selected_scopes
 
