@@ -3,7 +3,7 @@
 from functools import lru_cache
 import json
 import os
-from typing import Literal
+from typing import Literal, overload
 
 from pydantic import BaseModel, Field, PrivateAttr, model_validator
 from typing_extensions import Self
@@ -17,7 +17,7 @@ class I18N(BaseModel):
         prompt_file: Optional path to a custom JSON file containing prompts.
     """
 
-    _prompts: dict[str, dict[str, str]] = PrivateAttr()
+    _prompts: dict[str, dict[str, str | dict[str, str]]] = PrivateAttr()
     prompt_file: str | None = Field(
         default=None,
         description="Path to the prompt_file file to load",
@@ -48,10 +48,36 @@ class I18N(BaseModel):
         except json.JSONDecodeError as e:
             raise Exception("Error decoding JSON from the prompts file.") from e
 
-        if not self._prompts:
-            self._prompts = {}
-
+        self._validate_prompts_shape()
         return self
+
+    def _validate_prompts_shape(self) -> None:
+        """Reject a prompt file whose JSON shape cannot hold prompts.
+
+        Without this, a file containing e.g. a JSON list, a section that is
+        a list, or a numeric prompt value loads silently and only fails
+        later — as a misleading "prompt not found" from ``retrieve`` or as
+        a non-string prompt handed to the LLM.
+        """
+        prompts = self._prompts
+        valid = isinstance(prompts, dict) and all(
+            isinstance(section, dict)
+            and all(
+                isinstance(value, str)
+                or (
+                    kind == "tools"
+                    and isinstance(value, dict)
+                    and all(isinstance(item, str) for item in value.values())
+                )
+                for value in section.values()
+            )
+            for kind, section in prompts.items()
+        )
+        if not valid:
+            raise Exception(
+                "Invalid prompts file structure: expected a JSON object "
+                "mapping section names to objects of prompt strings."
+            )
 
     def slice(self, slice: str) -> str:
         """Retrieve a prompt slice by key.
@@ -97,6 +123,23 @@ class I18N(BaseModel):
         """
         return self.retrieve("memory", key)
 
+    @overload
+    def retrieve(self, kind: Literal["tools"], key: str) -> str | dict[str, str]: ...
+
+    @overload
+    def retrieve(
+        self,
+        kind: Literal[
+            "slices",
+            "errors",
+            "reasoning",
+            "planning",
+            "hierarchical_manager_agent",
+            "memory",
+        ],
+        key: str,
+    ) -> str: ...
+
     def retrieve(
         self,
         kind: Literal[
@@ -109,7 +152,7 @@ class I18N(BaseModel):
             "memory",
         ],
         key: str,
-    ) -> str:
+    ) -> str | dict[str, str]:
         """Retrieve a prompt by kind and key.
 
         Args:
