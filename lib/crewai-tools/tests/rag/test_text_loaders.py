@@ -101,7 +101,9 @@ class TestTextFileLoader:
             loader = TextFileLoader()
             result1 = loader.load(SourceContent(path))
             result2 = loader.load(SourceContent(path))
-            expected_id = hashlib.sha256((path + content).encode("utf-8")).hexdigest()
+            expected_id = hashlib.sha256(
+                f"{len(path)}:{path}{content}".encode("utf-8")
+            ).hexdigest()
             assert result1.doc_id == result2.doc_id == expected_id
         finally:
             cleanup_temp_file(path)
@@ -137,7 +139,9 @@ class TestTextFileLoaderURLs:
 
         assert result.content == content
         assert result.source == url
-        assert result.doc_id == hashlib.sha256((url + content).encode()).hexdigest()
+        assert result.doc_id == hashlib.sha256(
+            f"{len(url)}:{url}{content}".encode()
+        ).hexdigest()
         assert fetch.call_args.kwargs["headers"]["Accept"] == "text/plain"
 
     def test_custom_headers(self) -> None:
@@ -177,7 +181,9 @@ class TestTextLoader:
         expected_hash = hashlib.sha256(content.encode("utf-8")).hexdigest()
         assert result.content == content
         assert result.source == expected_hash
-        assert result.doc_id == expected_hash
+        assert result.doc_id == hashlib.sha256(
+            f"0:{content}".encode("utf-8")
+        ).hexdigest()
 
     def test_multiline_text(self):
         content = "Line 1\nLine 2\nLine 3"
