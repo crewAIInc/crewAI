@@ -60,7 +60,7 @@ def message_content_text(msg: LLMMessage) -> str:
         block["text"]
         for block in content
         if isinstance(block, dict)
-        and block.get("type") == "text"
+        and block.get("type") in ("text", "input_text", "output_text")
         and isinstance(block.get("text"), str)
     ]
     return " ".join(text_parts) if text_parts else "[multimodal content]"
@@ -91,13 +91,14 @@ def messages_content_text(messages: list[LLMMessage]) -> str:
         else:
             prefix = "[USER]:"
         body = message_content_text(message)
-        if message.get("content") is None:
-            names = [
-                call.get("function", {}).get("name", "unknown")
-                for call in message.get("tool_calls") or []
-                if isinstance(call, dict) and isinstance(call.get("function"), dict)
-            ]
-            body = f"[Called tools: {', '.join(names)}]" if names else ""
+        names = [
+            call.get("function", {}).get("name", "unknown")
+            for call in message.get("tool_calls") or []
+            if isinstance(call, dict) and isinstance(call.get("function"), dict)
+        ]
+        if names:
+            called = f"[Called tools: {', '.join(names)}]"
+            body = f"{body}\n{called}" if body else called
         body = "\n    ".join(body.splitlines())
         lines.append(f"{prefix} {body}")
     return "\n\n".join(lines)
