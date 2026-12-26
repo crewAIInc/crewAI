@@ -2296,12 +2296,6 @@ class Crew(FlowTrackable, BaseModel):
             manager_llm=manager_llm,
         )
 
-    def _set_tasks_callbacks(self) -> None:
-        """Sets callback for every task suing task_callback"""
-        for task in self.tasks:
-            if not task.callback:
-                task.callback = self.task_callback
-
     def _interpolate_inputs(self, inputs: dict[str, Any]) -> None:
         """Interpolates the inputs in the tasks and agents."""
         [
