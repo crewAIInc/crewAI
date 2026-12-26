@@ -8,6 +8,8 @@ import re
 from typing import Any, Final
 import unicodedata
 
+from crewai_core.printer import escape_control_chars as escape_control_chars
+
 
 _VARIABLE_PATTERN: Final[re.Pattern[str]] = re.compile(r"\{([A-Za-z_][A-Za-z0-9_\-]*)}")
 _QUOTE_PATTERN: Final[re.Pattern[str]] = re.compile(r"[\'\"]+")
@@ -154,3 +156,40 @@ def interpolate_only(
             result = result.replace(placeholder, value)
 
     return result
+
+
+def format_output_for_human_review(value: Any) -> Any:
+    """Format an output value for safe terminal display during human review.
+
+    Fails closed by converting every value into a plain display string,
+    escaping terminal control characters, and wrapping the result in
+    ``rich.text.Text`` so Rich renders bracketed sequences literally without
+    interpreting them as markup. Never mutates the original value.
+    """
+    from rich.console import Console, ConsoleRenderable
+    from rich.pretty import pretty_repr
+    from rich.text import Text
+
+    if isinstance(value, str):
+        return Text(escape_control_chars(value))
+
+    from crewai.lite_agent_output import LiteAgentOutput
+
+    # LiteAgentOutput.__repr__ omits both raw and pydantic, while __str__
+    # returns only raw. Display both fields explicitly when pydantic is set.
+    if isinstance(value, LiteAgentOutput):
+        if value.pydantic is not None:
+            display = f"raw={value.raw}\npydantic={pretty_repr(value.pydantic)}"
+        else:
+            display = str(value)
+        return Text(escape_control_chars(display))
+
+    if isinstance(value, ConsoleRenderable):
+        import io
+
+        buf = io.StringIO()
+        isolated_console = Console(file=buf, force_terminal=False, no_color=True)
+        isolated_console.print(value, end="")
+        return Text(escape_control_chars(buf.getvalue()))
+
+    return Text(escape_control_chars(pretty_repr(value)))
