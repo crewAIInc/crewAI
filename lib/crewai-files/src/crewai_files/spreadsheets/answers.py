@@ -106,14 +106,82 @@ def _column_letters(number: int) -> str:
     return letters
 
 
+def _is_missing(value: object) -> bool:
+    return (
+        value is None
+        or value is pd.NaT
+        or (isinstance(value, float) and math.isnan(value))
+        or (isinstance(value, np.datetime64) and bool(np.isnat(value)))
+    )
+
+
+def _exact_key(value: object) -> tuple[str, object]:
+    """A cell value as a counting/grouping key, exact rather than as displayed.
+
+    ``text_of`` rounds numbers to the cent and drops seconds from datetimes,
+    so keying on it merges distinct values that merely display alike
+    (``1.001`` and ``1.002`` both read ``1``). The tag keeps values of
+    different kinds apart where Python equality would not (``True`` and
+    ``1``); an integer and the float equal to it share a key, as they
+    display the same and are the same number.
+    """
+    if _is_missing(value):
+        return ("empty", None)
+    if isinstance(value, (bool, np.bool_)):
+        return ("bool", bool(value))
+    if isinstance(value, (int, float, np.integer, np.floating)):
+        return ("number", value)
+    if isinstance(value, datetime.datetime):
+        return ("datetime", value)
+    if isinstance(value, datetime.date):
+        return ("date", value)
+    if isinstance(value, (datetime.time, datetime.timedelta)):
+        return (type(value).__name__, value)
+    return ("text", str(value))
+
+
+def _exact_label(key: object) -> str:
+    """The display label for an ``_exact_key``, precise enough to tell keys apart."""
+    if not isinstance(key, tuple) or len(key) != 2:
+        return text_of(key)
+    tag, value = key
+    if tag == "empty":
+        return "(empty)"
+    if tag == "bool":
+        return "true" if value else "false"
+    if tag == "number" and isinstance(value, (int, float, np.integer, np.floating)):
+        number = float(value)
+        if math.isfinite(number) and number == int(number) and abs(number) < 1e15:
+            return str(int(number))
+        return repr(value) if isinstance(value, int) else repr(number)
+    if tag == "datetime" and isinstance(value, datetime.datetime):
+        if (value.hour, value.minute, value.second, value.microsecond) == (
+            0,
+            0,
+            0,
+            0,
+        ):
+            return value.strftime("%Y-%m-%d")
+        if value.second or value.microsecond:
+            return value.isoformat(sep=" ")
+        return value.strftime("%Y-%m-%d %H:%M")
+    if tag == "date" and isinstance(value, datetime.date):
+        return value.isoformat()
+    return text_of(value)
+
+
+def _distinct_count(series: Column) -> int:
+    return int(series.dropna().map(_exact_key).nunique())
+
+
 # ---- summaries ------------------------------------------------------------------
 
 
 def _top_values(series: Column, n: int = 3) -> str:
     present = series.dropna()
-    counts = present.map(text_of).value_counts()
+    counts = present.map(_exact_key).value_counts()
     return ", ".join(
-        f"{text_of(value, _VALUE_CHARS)} {count / len(present):.0%}"
+        f"{text_of(_exact_label(value), _VALUE_CHARS)} {count / len(present):.0%}"
         for value, count in counts.head(n).items()
     )
 
@@ -135,7 +203,7 @@ def _column_brief(table: Table, name: str) -> str:
     if kind in ("integer", "number", "date") and filled:
         parts.append(_span(series))
     elif filled:
-        distinct = int(series.dropna().nunique())
+        distinct = _distinct_count(series)
         parts.append(
             _top_values(series) if distinct <= 20 else f"{_count(distinct)} distinct"
         )
@@ -229,7 +297,7 @@ def overview(workbook: Workbook, name: str, max_chars: int = OVERVIEW_CHARS) -> 
 def _profile_row(table: Table, name: str) -> str:
     series, kind = table.frame[name], table.kinds[name]
     filled = int(series.notna().sum())
-    distinct = int(series.dropna().map(text_of).nunique()) if filled else 0
+    distinct = _distinct_count(series) if filled else 0
     if kind in ("integer", "number", "date"):
         detail = _span(series)
     else:
@@ -641,7 +709,7 @@ def _describe(table: Table, frame: pd.DataFrame, q: Query, head: str) -> list[st
                     _cell(name, _GROUP_CELL),
                     kind,
                     _count(len(present)),
-                    _count(int(present.map(text_of).nunique())),
+                    _count(_distinct_count(series)),
                     *stats,
                     top,
                 ]
@@ -656,7 +724,8 @@ def _describe(table: Table, frame: pd.DataFrame, q: Query, head: str) -> list[st
 
 
 def _keyed(series: Column) -> Column:
-    return series.map(text_of, na_action="ignore").fillna("(empty)")
+    """Each cell as its exact key; an empty cell is a key of its own."""
+    return series.map(_exact_key)
 
 
 def _value_counts(table: Table, frame: pd.DataFrame, q: Query, head: str) -> list[str]:
@@ -676,7 +745,7 @@ def _value_counts(table: Table, frame: pd.DataFrame, q: Query, head: str) -> lis
     lines += [
         _pipe(
             [
-                _cell(value, _GROUP_CELL),
+                _cell(_exact_label(value), _GROUP_CELL),
                 _count(int(n)),
                 f"{int(n) / max(len(keys), 1):.1%}",
             ]
@@ -698,7 +767,9 @@ def _aggregated(
     series, kind, note = frame[column], table.kinds[column], ""
     label = f"{agg.fn} {column}"
     if agg.fn == "count_distinct":
-        series = series.map(text_of, na_action="ignore")
+        series = series.map(
+            lambda v: None if _is_missing(v) else _exact_key(v), na_action="ignore"
+        )
     elif agg.fn in ("sum", "mean", "median") or (
         agg.fn in ("min", "max") and kind in ("integer", "number")
     ):
@@ -747,12 +818,18 @@ def _group_by(table: Table, frame: pd.DataFrame, q: Query, head: str) -> list[st
         _pipe([*(_cell(n, _GROUP_CELL) for n in by or ["rows"]), *columns]),
     ]
     for key, row in page.iterrows():
-        parts = key if isinstance(key, tuple) else (key,)
+        if by:
+            parts: tuple[object, ...] = (
+                key if len(by) > 1 and isinstance(key, tuple) else (key,)
+            )
+            labels = [_exact_label(part) for part in parts]
+        else:
+            labels = [str(key)]
         cells = [
             _count(int(v)) if str(label).startswith("count") else _cell(v, _GROUP_CELL)
             for label, v in row.items()
         ]
-        lines.append(_pipe([*(_cell(k, _GROUP_CELL) for k in parts), *cells]))
+        lines.append(_pipe([*(_cell(k, _GROUP_CELL) for k in labels), *cells]))
     return lines + [f"({n}.)" for n in notes]
 
 
