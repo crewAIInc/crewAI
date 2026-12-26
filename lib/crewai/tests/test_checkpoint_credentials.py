@@ -511,3 +511,23 @@ def test_database_url_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> N
     saved = save_credentials({"db_uri": url})
     assert saved == {"db_uri": "${env:DATABASE_URL}"}
     assert restore_credentials(saved, []) == {"db_uri": url}
+
+
+def test_fragment_parameters_are_saved_like_query_parameters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("CALLBACK_TOKEN", "planted-fragment-token")
+    url = (
+        "https://a.test/callback#access_token=planted-fragment-token"
+        "&token_type=bearer"
+    )
+    saved = save_credentials({"url": url})
+    assert saved == {
+        "url": "https://a.test/callback#access_token=${env:CALLBACK_TOKEN}"
+        "&token_type=bearer"
+    }
+    assert restore_credentials(saved, []) == {"url": url}
+
+    # A credential written in code is left out, wherever in the URL it sits.
+    saved = save_credentials({"url": "https://a.test/cb?next=/home#api_key=planted"})
+    assert saved == {"url": "https://a.test/cb?next=/home#api_key=${env:}"}
