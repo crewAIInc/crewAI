@@ -764,6 +764,39 @@ Nesta seção, você encontrará exemplos detalhados que ajudam a selecionar, co
     [catálogo de modelos selecionado para o CrewAI](https://api.deepinfra.com/v1/openai/models?filter=with_meta&sort_by=crewai),
     que é público e não exige autenticação, para obter os IDs atuais, tamanhos de contexto e preços.
   </Accordion>
+
+  <Accordion title="Hopscotch">
+    O CrewAI se comunica com o Hopscotch pelo cliente OpenAI nativo, então não é necessário instalar o LiteLLM.
+
+    Defina as seguintes variáveis de ambiente no seu arquivo `.env`:
+    ```toml Code
+    # Required
+    HOPSCOTCH_API_KEY=<your-api-key>
+
+    # Optional, point at a proxy
+    HOPSCOTCH_BASE_URL=https://api.hopscotchlabs.ai/v1
+    ```
+
+    Exemplo de uso em seu projeto CrewAI:
+    ```python Code
+    llm = LLM(
+        model="hopscotch/z-ai/glm-5.3",
+        max_tokens=4096
+    )
+    ```
+
+    <Info>
+      Recursos do Hopscotch:
+      - Roteador de LLM compatível com OpenAI com mais de 500 modelos por trás de uma única chave de API
+      - Chamada de ferramentas e streaming via chat completions
+    </Info>
+
+    Os IDs dos modelos indicam o provedor que os serve, então uma referência completa tem três segmentos,
+    por exemplo `hopscotch/anthropic/claude-sonnet-5-5`. Esta integração cobre modelos de chat. O Hopscotch
+    também oferece embeddings em `/v1/embeddings` (por exemplo `cohere/embed-english-v3.0`), mas o
+    provedor `hopscotch` ainda não encaminha os embeddings de memória e conhecimento para ele. Consulte a
+    [documentação de integração do Hopscotch](https://docs.hopscotchlabs.ai/integrations/overview).
+  </Accordion>
 </AccordionGroup>
 
 ## Respostas em streaming

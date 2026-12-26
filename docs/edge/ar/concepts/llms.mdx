@@ -1050,6 +1050,39 @@ mode: "wide"
     [كتالوج النماذج المنسّق لـ CrewAI](https://api.deepinfra.com/v1/openai/models?filter=with_meta&sort_by=crewai)،
     وهو عام ولا يتطلب مصادقة، للحصول على المعرّفات الحالية وأطوال السياق والأسعار.
   </Accordion>
+
+  <Accordion title="Hopscotch">
+    يتصل CrewAI بـ Hopscotch عبر عميل OpenAI الأصلي، لذا لا حاجة لتثبيت LiteLLM.
+
+    عيّن متغيرات البيئة التالية في ملف `.env`:
+    ```toml Code
+    # Required
+    HOPSCOTCH_API_KEY=<your-api-key>
+
+    # Optional, point at a proxy
+    HOPSCOTCH_BASE_URL=https://api.hopscotchlabs.ai/v1
+    ```
+
+    مثال الاستخدام في مشروع CrewAI:
+    ```python Code
+    llm = LLM(
+        model="hopscotch/z-ai/glm-5.3",
+        max_tokens=4096
+    )
+    ```
+
+    <Info>
+      ميزات Hopscotch:
+      - موجّه LLM متوافق مع OpenAI يتيح أكثر من 500 نموذج عبر مفتاح API واحد
+      - استدعاء الأدوات والبث عبر chat completions
+    </Info>
+
+    تتضمن معرّفات النماذج اسم المزوّد الذي يخدمها، لذا يتكوّن المرجع الكامل من ثلاثة أجزاء،
+    مثل `hopscotch/anthropic/claude-sonnet-5-5`. يغطي هذا التكامل نماذج الدردشة. يقدّم Hopscotch أيضًا
+    embeddings عبر `/v1/embeddings` (مثل `cohere/embed-english-v3.0`)، لكن المزوّد `hopscotch`
+    لا يوجّه embeddings الذاكرة والمعرفة إليه بعد. راجع
+    [توثيق تكامل Hopscotch](https://docs.hopscotchlabs.ai/integrations/overview).
+  </Accordion>
 </AccordionGroup>
 
 ## بث الاستجابات

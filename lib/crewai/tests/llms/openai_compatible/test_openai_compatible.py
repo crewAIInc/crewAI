@@ -111,6 +111,14 @@ class TestProviderRegistry:
         assert config.base_url_env == "DEEPINFRA_BASE_URL"
         assert config.api_key_required is True
 
+    def test_hopscotch_config(self):
+        """Test Hopscotch provider configuration."""
+        config = OPENAI_COMPATIBLE_PROVIDERS["hopscotch"]
+        assert config.base_url == "https://api.hopscotchlabs.ai/v1"
+        assert config.api_key_env == "HOPSCOTCH_API_KEY"
+        assert config.base_url_env == "HOPSCOTCH_BASE_URL"
+        assert config.api_key_required is True
+
 
 class TestNormalizeOllamaBaseUrl:
     """Tests for _normalize_ollama_base_url helper."""
@@ -486,6 +494,52 @@ class TestLLMIntegration:
             assert isinstance(llm, OpenAICompatibleCompletion)
             assert llm.base_url == "https://proxy.example.com/v1/openai"
 
+    def test_llm_creates_openai_compatible_for_hopscotch(self):
+        """Test LLM factory creates OpenAICompatibleCompletion for Hopscotch."""
+        with patch.dict(os.environ, {"HOPSCOTCH_API_KEY": "test-key"}):
+            llm = LLM(model="hopscotch/z-ai/glm-5.3")
+            assert isinstance(llm, OpenAICompatibleCompletion)
+            assert llm.provider == "hopscotch"
+            # Hopscotch ids name the serving provider, so the part after the
+            # prefix keeps its own slash when it reaches the API.
+            assert llm.model == "z-ai/glm-5.3"
+            assert llm.base_url == "https://api.hopscotchlabs.ai/v1"
+
+    @pytest.mark.parametrize(
+        "model",
+        ["hopscotch/glm-5.3", "hopscotch/", "hopscotch//glm-5.3", "hopscotch/z-ai/"],
+    )
+    def test_llm_rejects_malformed_hopscotch_prefixed_model(self, model):
+        """A hopscotch/... id without a serving provider and a model raises locally."""
+        with patch.dict(os.environ, {"HOPSCOTCH_API_KEY": "test-key"}), pytest.raises(
+            ValueError, match="<serving-provider>/<model>"
+        ) as exc_info:
+            LLM(model=model)
+        assert model in str(exc_info.value)
+
+    def test_llm_explicit_hopscotch_provider_rejects_bare_model(self):
+        """provider="hopscotch" applies the same check before building a client."""
+        with patch.dict(os.environ, {"HOPSCOTCH_API_KEY": "test-key"}), pytest.raises(
+            ValueError, match="<serving-provider>/<model>"
+        ):
+            LLM(model="glm-5.3", provider="hopscotch")
+
+    @pytest.mark.parametrize(
+        ("model", "expected"),
+        [
+            ("z-ai/glm-5.3", True),
+            ("anthropic/claude-sonnet-5-5", True),
+            ("together/meta-llama/Llama-4-Scout", True),
+            ("", False),
+            ("glm-5.3", False),
+            ("z-ai/", False),
+            ("/glm-5.3", False),
+        ],
+    )
+    def test_hopscotch_requires_a_serving_provider_and_a_model(self, model, expected):
+        """Hopscotch ids split on the first slash; both sides must be present."""
+        assert LLM._matches_provider_pattern(model, "hopscotch") is expected
+
     def test_llm_creates_openai_compatible_for_deepinfra_explicit_provider(self):
         """Explicit provider="deepinfra" routes natively without the model prefix."""
         with patch.dict(os.environ, {"DEEPINFRA_API_KEY": "test-key"}):
@@ -587,6 +641,7 @@ KEYED_PROVIDERS = {
     "cerebras": "llama3.1-8b",
     "dashscope": "qwen-turbo",
     "deepinfra": "meta-llama/Meta-Llama-3.1-8B-Instruct",
+    "hopscotch": "z-ai/glm-5.3",
 }
 
 WEATHER_TOOL = {
