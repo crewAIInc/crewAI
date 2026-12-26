@@ -649,7 +649,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             _serialize_persistence, return_type=dict | None, when_used="json"
         ),
     ] = Field(default=None)
-    max_method_calls: int = Field(default=100)
+    max_method_calls: int = Field(default=100, gt=0)
 
     execution_context: ExecutionContext | None = Field(default=None)
     checkpoint: Annotated[
