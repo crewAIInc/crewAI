@@ -115,6 +115,14 @@ class PDFLoader(BaseLoader):
             # Closed in a finally so a failure mid-extraction still releases the
             # document handle.
             try:
+                if doc.needs_pass:
+                    # get_text() on a locked document returns empty strings,
+                    # which would otherwise be reported as a PDF with no
+                    # extractable text instead of the real problem.
+                    raise ValueError(
+                        f"PDF is password-protected and cannot be read: {file_path}"
+                    )
+
                 metadata["num_pages"] = len(doc)
 
                 for page_num, page in enumerate(doc, 1):
