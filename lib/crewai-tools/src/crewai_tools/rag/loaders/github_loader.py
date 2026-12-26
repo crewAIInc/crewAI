@@ -2,6 +2,7 @@
 
 from itertools import islice
 from typing import Any
+from urllib.parse import urlparse
 
 from github import Github, GithubException
 
@@ -32,10 +33,17 @@ class GithubLoader(BaseLoader):
         content_types = metadata.get("content_types", ["code", "repo"])
 
         repo_url = source.source
-        if not repo_url.startswith("https://github.com/"):
+        # DataTypes routes http(s)://(www.)github.com/... here, so accept
+        # every form it can produce; urlparse also keeps query strings and
+        # fragments (e.g. ?tab=readme-ov-file, #readme) out of the repo name.
+        parsed = urlparse(repo_url)
+        if parsed.scheme not in ("http", "https") or (parsed.hostname or "") not in (
+            "github.com",
+            "www.github.com",
+        ):
             raise ValueError(f"Invalid GitHub URL: {repo_url}")
 
-        parts = repo_url.replace("https://github.com/", "").strip("/").split("/")
+        parts = [part for part in parsed.path.split("/") if part]
         if len(parts) < 2:
             raise ValueError(f"Invalid GitHub repository URL: {repo_url}")
 
