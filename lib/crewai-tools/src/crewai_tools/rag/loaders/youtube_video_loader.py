@@ -1,6 +1,5 @@
 """YouTube video loader for extracting transcripts from YouTube videos."""
 
-import re
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -104,31 +103,28 @@ class YoutubeVideoLoader(BaseLoader):
 
     @staticmethod
     def _extract_video_id(url: str) -> str | None:
-        """Extract video ID from various YouTube URL formats."""
-        patterns = [
-            r"(?:youtube\.com\/(?:watch\?v=|embed\/|v\/|shorts\/|live\/)|youtu\.be\/)([^&\n?#/]+)",
-        ]
+        """Extract video ID from various YouTube URL formats.
 
-        for pattern in patterns:
-            match = re.search(pattern, url)
-            if match:
-                return match.group(1)
-
+        The host must be a real YouTube host: a substring/regex search
+        also accepts lookalikes such as ``notyoutube.com/watch?v=...``
+        or a ``youtube.com/watch`` path embedded in another site's URL
+        (the channel loader already validates its host this way).
+        """
+        candidate = url if "://" in url else f"https://{url}"
         try:
-            parsed = urlparse(url)
-            hostname = parsed.hostname
-            if hostname:
-                hostname_lower = hostname.lower()
-                # Allow youtube.com and any subdomain of youtube.com, plus youtu.be shortener
-                if (
-                    hostname_lower == "youtube.com"
-                    or hostname_lower.endswith(".youtube.com")
-                    or hostname_lower == "youtu.be"
-                ):
-                    query_params = parse_qs(parsed.query)
-                    if "v" in query_params:
-                        return query_params["v"][0]
+            parsed = urlparse(candidate)
         except Exception:  # noqa: S110
-            pass
+            return None
+        hostname = (parsed.hostname or "").lower()
+        segments = [segment for segment in parsed.path.split("/") if segment]
 
+        if hostname == "youtu.be":
+            return segments[0] if segments else None
+        if hostname != "youtube.com" and not hostname.endswith(".youtube.com"):
+            return None
+        if parsed.path == "/watch":
+            values = parse_qs(parsed.query).get("v")
+            return values[0] if values and values[0] else None
+        if len(segments) >= 2 and segments[0] in ("embed", "v", "shorts", "live"):
+            return segments[1]
         return None
