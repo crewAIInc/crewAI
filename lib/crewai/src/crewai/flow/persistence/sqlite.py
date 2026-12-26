@@ -465,8 +465,13 @@ class SQLiteFlowPersistence(FlowPersistence):
             row = cursor.fetchone()
 
         if row:
-            state_dict = json.loads(row[0])
-            context_dict = json.loads(row[1])
+            try:
+                state_dict = json.loads(row[0])
+                context_dict = json.loads(row[1])
+            except (json.JSONDecodeError, TypeError):
+                return None
+            if not isinstance(state_dict, dict) or not isinstance(context_dict, dict):
+                return None
             context = PendingFeedbackContext.from_dict(context_dict)
             return (state_dict, context)
         return None
