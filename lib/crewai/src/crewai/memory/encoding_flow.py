@@ -127,26 +127,49 @@ class EncodingFlow(Flow[EncodingState]):
 
         threshold = self._config.batch_dedup_threshold
         n = len(items)
+        norms: list[float | None] = [None] * n
+
+        def norm(index: int) -> float:
+            cached = norms[index]
+            if cached is None:
+                cached = math.sqrt(
+                    sum(value * value for value in items[index].embedding)
+                )
+                norms[index] = cached
+            return cached
+
         for j in range(1, n):
             if items[j].dropped or not items[j].embedding:
                 continue
             for i in range(j):
                 if items[i].dropped or not items[i].embedding:
                     continue
-                sim = self._cosine_similarity(items[i].embedding, items[j].embedding)
+                a = items[i].embedding
+                b = items[j].embedding
+                if len(a) != len(b):
+                    sim = 0.0
+                else:
+                    sim = self._cosine_similarity(a, b, norm(i), norm(j))
                 if sim >= threshold:
                     items[j].dropped = True
                     self.state.items_dropped_dedup += 1
                     break
 
     @staticmethod
-    def _cosine_similarity(a: list[float], b: list[float]) -> float:
+    def _cosine_similarity(
+        a: list[float],
+        b: list[float],
+        norm_a: float | None = None,
+        norm_b: float | None = None,
+    ) -> float:
         """Compute cosine similarity between two vectors."""
         if len(a) != len(b) or not a:
             return 0.0
         dot = sum(x * y for x, y in zip(a, b, strict=False))
-        norm_a = math.sqrt(sum(x * x for x in a))
-        norm_b = math.sqrt(sum(x * x for x in b))
+        if norm_a is None:
+            norm_a = math.sqrt(sum(x * x for x in a))
+        if norm_b is None:
+            norm_b = math.sqrt(sum(x * x for x in b))
         if norm_a == 0.0 or norm_b == 0.0:
             return 0.0
         return dot / (norm_a * norm_b)
