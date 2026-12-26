@@ -44,10 +44,8 @@ class XMLLoader(BaseLoader):
             else:
                 root = parse(source_ref).getroot()  # noqa: S314
 
-            text_parts = []
-            for text_content in root.itertext():
-                if text_content and text_content.strip():
-                    text_parts.append(text_content.strip())  # noqa: PERF401
+            text_parts: list[str] = []
+            self._collect_text(root, text_parts)
 
             text = "\n".join(text_parts)
             metadata = {"format": "xml", "root_tag": root.tag}
@@ -61,3 +59,22 @@ class XMLLoader(BaseLoader):
             metadata=metadata,
             doc_id=self.generate_doc_id(source_ref=source_ref, content=text),
         )
+
+    @classmethod
+    def _collect_text(cls, element: Any, text_parts: list[str]) -> None:
+        """Collect attribute values and text in document order.
+
+        Attribute values often carry the actual data (ids, prices, codes);
+        ``itertext()`` alone would silently drop them from the content.
+        """
+        for name, value in element.attrib.items():
+            if value and value.strip():
+                # Strip any "{namespace}" prefix from the attribute name.
+                local_name = name.rsplit("}", 1)[-1]
+                text_parts.append(f"{local_name}: {value.strip()}")
+        if element.text and element.text.strip():
+            text_parts.append(element.text.strip())
+        for child in element:
+            cls._collect_text(child, text_parts)
+            if child.tail and child.tail.strip():
+                text_parts.append(child.tail.strip())
