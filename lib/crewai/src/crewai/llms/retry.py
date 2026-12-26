@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 import contextvars
 import random
 import time
@@ -206,20 +206,33 @@ async def arun_with_rate_limit_retry(
 
 
 def _retry_after_seconds(error: BaseException) -> float | None:
-    """Read a numeric ``Retry-After`` hint from common SDK response shapes."""
+    """Read a numeric ``Retry-After`` hint from common SDK response shapes.
+
+    Headers may sit on the error itself or on its ``response`` (the
+    OpenAI/Anthropic ``APIStatusError`` shape), and SDK header containers
+    such as ``httpx.Headers`` are mappings rather than dicts, with
+    case-insensitive names.
+    """
     for candidate in _ThrottlingErrorClassifier.iter_error_chain(error):
-        headers = getattr(candidate, "headers", None)
         response = getattr(candidate, "response", None)
-        if headers is None and isinstance(response, dict):
-            metadata = response.get("ResponseMetadata") or {}
-            headers = metadata.get("HTTPHeaders") or response.get("headers")
-        if not isinstance(headers, dict):
-            continue
-        retry_after = headers.get("retry-after") or headers.get("Retry-After")
-        if retry_after is None:
-            continue
-        try:
-            return max(0.0, float(retry_after))
-        except (TypeError, ValueError):
-            continue
+        header_containers: list[Any] = [getattr(candidate, "headers", None)]
+        if isinstance(response, dict):
+            metadata = response.get("ResponseMetadata")
+            if not isinstance(metadata, dict):
+                metadata = {}
+            header_containers.append(
+                metadata.get("HTTPHeaders") or response.get("headers")
+            )
+        else:
+            header_containers.append(getattr(response, "headers", None))
+        for headers in header_containers:
+            if not isinstance(headers, Mapping):
+                continue
+            for name, value in headers.items():
+                if not isinstance(name, str) or name.lower() != "retry-after":
+                    continue
+                try:
+                    return max(0.0, float(value))
+                except (TypeError, ValueError):
+                    continue
     return None
