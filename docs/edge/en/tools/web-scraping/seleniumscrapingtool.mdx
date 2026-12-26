@@ -191,6 +191,14 @@ The `SeleniumScrapingTool` is particularly useful for scraping websites with dyn
 
 You can adjust the `wait_time` parameter to ensure that all dynamic content has loaded before extraction.
 
+## Private Addresses
+
+The tool refuses to open private and internal addresses, including `localhost`, and does not return the page if the browser ends up on one. To allow an internal host, list its hostname in [`CREWAI_TOOLS_ALLOWED_PRIVATE_HOSTS`](/en/tools/file-document/urlreadtool#allowing-an-internal-host).
+
+<Warning>
+    The browser itself is not restricted. A public page can still make it send requests to your internal network, and a site that changes its DNS answer after the check can get past it. If agents open pages you don't trust, run the browser where it can't reach internal services.
+</Warning>
+
 ## Conclusion
 
 The `SeleniumScrapingTool` provides a powerful way to extract content from websites using browser automation. By enabling agents to interact with websites as a real user would, it facilitates scraping of dynamic content that would be difficult or impossible to extract using simpler methods. This tool is particularly useful for research, data collection, and monitoring tasks that involve modern web applications with JavaScript-rendered content.
