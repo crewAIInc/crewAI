@@ -1179,6 +1179,50 @@ def test_parallel_analyze_runs_concurrent_calls(tmp_path: Path) -> None:
 
 
 
+@pytest.mark.parametrize("clear_batch", [True, False])
+def test_remember_many_keeps_submitted_inputs_when_caller_reuses_them(
+    clear_batch: bool,
+) -> None:
+    from crewai.memory.unified_memory import Memory
+
+    backend = MagicMock()
+    backend.search.return_value = []
+    memory = Memory(
+        storage=backend,
+        llm=MagicMock(),
+        embedder=lambda texts: [[1.0] * 8 for _ in texts],
+    )
+    gate = threading.Event()
+    contents = ["original fact"]
+    categories = ["decision"]
+    metadata = {"tags": ["first"]}
+    try:
+        # Queue the batch behind another save so the caller can reuse its buffers.
+        memory._save_pool.submit(gate.wait, 10)
+        memory.remember_many(
+            contents,
+            scope="/project",
+            categories=categories,
+            metadata=metadata,
+            importance=0.7,
+        )
+        if clear_batch:
+            contents.clear()
+        categories.clear()
+        metadata["tags"].append("later")
+        gate.set()
+        memory.drain_writes()
+
+        backend.save.assert_called_once()
+        (record,) = backend.save.call_args.args[0]
+        assert record.content == "original fact"
+        assert record.categories == ["decision"]
+        assert record.metadata == {"tags": ["first"]}
+    finally:
+        gate.set()
+        memory.close()
+
+
 def test_remember_many_returns_immediately(tmp_path: Path) -> None:
     """remember_many() should return an empty list immediately (non-blocking)."""
     from crewai.memory.unified_memory import Memory

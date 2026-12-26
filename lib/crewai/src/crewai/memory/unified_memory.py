@@ -657,12 +657,13 @@ class Memory(BaseModel):
         # Determine effective root_scope: per-call override takes precedence
         effective_root = root_scope if root_scope is not None else self.root_scope
 
+        # The caller can reuse its batch buffers as soon as this method returns.
         self._submit_save(
             self._background_encode_batch,
-            contents,
+            contents.copy(),
             scope,
-            categories,
-            metadata,
+            categories.copy() if categories is not None else None,
+            copy.deepcopy(metadata),
             importance,
             source,
             private,
