@@ -3,10 +3,13 @@ import os
 from pathlib import Path
 import tempfile
 from threading import Barrier, BrokenBarrierError
+from types import SimpleNamespace
 from typing import Any
 import unittest
 from unittest.mock import patch
 
+from crewai.agents.agent_executor import AgentExecutor
+from crewai.agents.parser import AgentFinish
 from crewai.utilities.training_handler import CrewTrainingHandler
 import pytest
 
@@ -80,9 +83,9 @@ class InternalCrewTrainingHandler(unittest.TestCase):
                 self.handler.load()
 
 
-@pytest.mark.parametrize("save_agent", [False, True])
+@pytest.mark.parametrize("second_write", ["append", "trained", "feedback"])
 def test_concurrent_training_updates_keep_both_writes(
-    tmp_path: Path, save_agent: bool
+    tmp_path: Path, second_write: str
 ) -> None:
     path = str(tmp_path / "training.json")
     handler = CrewTrainingHandler(path)
@@ -101,15 +104,35 @@ def test_concurrent_training_updates_keep_both_writes(
 
     def write(index: int) -> None:
         writer = CoordinatedHandler(path)
-        if save_agent and index == 1:
+        if index == 0 or second_write == "append":
+            writer.append(index, "agent", {"result": index})
+        elif second_write == "trained":
             writer.save_trained_data("other", {"result": index})
         else:
-            writer.append(index, "agent", {"result": index})
+            executor = AgentExecutor.model_construct(
+                agent=SimpleNamespace(id="other"),
+                crew=SimpleNamespace(_train_iteration=1),
+            )
+            executor._handle_crew_training_output(
+                AgentFinish(thought="", output="draft", text="draft"),
+                human_feedback="revise",
+            )
 
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with (
+        patch("crewai.agents.agent_executor.TRAINING_DATA_FILE", path),
+        patch("crewai.agents.agent_executor.CrewTrainingHandler", CoordinatedHandler),
+        ThreadPoolExecutor(max_workers=2) as pool,
+    ):
         list(pool.map(write, [0, 1]))
 
-    if save_agent:
-        assert handler.load() == {"agent": {"0": {"result": 0}}, "other": {"result": 1}}
+    data = handler.load()
+    assert data["agent"]["0"] == {"result": 0}
+    if second_write == "append":
+        assert data["agent"]["1"] == {"result": 1}
+    elif second_write == "trained":
+        assert data["other"] == {"result": 1}
     else:
-        assert handler.load() == {"agent": {"0": {"result": 0}, "1": {"result": 1}}}
+        assert data["other"]["1"] == {
+            "initial_output": "draft",
+            "human_feedback": "revise",
+        }
