@@ -976,6 +976,49 @@ def test_a_model_without_native_tool_calling_is_told_the_calls_before_the_pause_
     assert answered(llm).startswith(CALLED)
 
 
+@pytest.mark.parametrize("planned", [False, True])
+@pytest.mark.parametrize("with_text", [False, True])
+def test_paused_tool_results_use_text_from_content_blocks(
+    planned: bool, with_text: bool
+) -> None:
+    from crewai.tools.agent_state import (
+        _ApprovalRun,
+        _approval_run,
+        _tell_step_calls_before_the_pause,
+    )
+
+    parts: list[dict[str, Any]] = [
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}
+    ]
+    if with_text:
+        parts.insert(0, {"type": "text", "text": "Invoice 42"})
+        parts.append({"type": "text", "text": "paid"})
+    messages = [
+        {"role": "assistant", "tool_calls": calls(("lookup", {}), ("send", {}))},
+        {"role": "tool", "tool_call_id": "call_0", "content": parts},
+        {"role": "tool", "tool_call_id": "call_1", "content": "Waiting for the user"},
+    ]
+    if planned:
+        agent = object()
+        run = _ApprovalRun(
+            agent=agent, requested=[{"tool": "send"}], told=[], answered=None
+        )
+        token = _approval_run.set(run)
+        try:
+            _tell_step_calls_before_the_pause(agent, messages)
+        finally:
+            _approval_run.reset(token)
+        kept = run.told
+    else:
+        kept = _calls_before_the_pause([], messages)
+
+    result = kept[0]["content"]
+    expected = "Invoice 42 paid" if with_text else "[multimodal content]"
+    assert expected in result
+    assert "image_url" not in result
+    assert "base64" not in result
+
+
 def test_tool_calls_the_run_was_sent_are_not_told_as_made_before_the_pause():
     earlier = [
         {"role": "user", "content": "Look up Globex"},
