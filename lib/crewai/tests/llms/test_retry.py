@@ -2,6 +2,7 @@
 
 from typing import Any
 
+import httpx
 import pytest
 
 from crewai.llms.base_llm import BaseLLM
@@ -100,6 +101,54 @@ def test_run_with_rate_limit_retry_retries_with_backoff() -> None:
 
     assert result == "complete"
     assert delays == [pytest.approx(1, abs=0.2)]
+
+
+def _error_with_response_headers() -> Exception:
+    """An OpenAI/Anthropic-style APIStatusError: headers live on the response."""
+    error = RuntimeError("rate limit exceeded")
+    error.status_code = 429  # type: ignore[attr-defined]
+    error.response = httpx.Response(  # type: ignore[attr-defined]
+        429,
+        headers={"Retry-After": "7"},
+        request=httpx.Request("POST", "https://api.example.com/v1/"),
+    )
+    return error
+
+
+def _error_with_direct_headers() -> Exception:
+    error = RuntimeError("rate limit exceeded")
+    error.status_code = 429  # type: ignore[attr-defined]
+    error.headers = httpx.Headers({"retry-after": "9"})  # type: ignore[attr-defined]
+    return error
+
+
+def _error_with_uppercase_dict_headers() -> Exception:
+    error = RuntimeError("rate limit exceeded")
+    error.status_code = 429  # type: ignore[attr-defined]
+    error.headers = {"RETRY-AFTER": "11"}  # type: ignore[attr-defined]
+    return error
+
+
+@pytest.mark.parametrize(
+    ("make_error", "expected_delay"),
+    [
+        (_error_with_response_headers, 7),
+        (_error_with_direct_headers, 9),
+        (_error_with_uppercase_dict_headers, 11),
+    ],
+)
+def test_run_with_rate_limit_retry_honors_retry_after_header(
+    make_error: Any, expected_delay: float
+) -> None:
+    outcomes: list[str | Exception] = [make_error(), "complete"]
+    delays: list[float] = []
+
+    result = run_with_rate_limit_retry(
+        lambda: _pop_outcome(outcomes), sleep=delays.append
+    )
+
+    assert result == "complete"
+    assert delays == [expected_delay]
 
 
 @pytest.mark.asyncio
