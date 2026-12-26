@@ -18,6 +18,22 @@ class GeminiFormatter:
     """Formats resolved files into Gemini content blocks."""
 
     @staticmethod
+    def supports_content_type(content_type: str) -> bool:
+        """Return whether Gemini can represent ``content_type``.
+
+        Gemini forwards the file's own MIME type in ``inlineData``/``fileData``
+        and rejects unsupported types at the API, so the formatter represents
+        any MIME type.
+
+        Args:
+            content_type: MIME type of the file.
+
+        Returns:
+            Always True.
+        """
+        return bool(content_type)
+
+    @staticmethod
     def format_block(resolved: ResolvedFileType) -> dict[str, Any]:
         """Format a resolved file into a Gemini content block.
 
