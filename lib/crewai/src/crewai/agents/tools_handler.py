@@ -41,7 +41,7 @@ class ToolsHandler(BaseModel):
             input_str = ""
             if calling.arguments:
                 if isinstance(calling.arguments, dict):
-                    input_str = json.dumps(calling.arguments)
+                    input_str = json.dumps(calling.arguments, sort_keys=True)
                 else:
                     input_str = str(calling.arguments)
 

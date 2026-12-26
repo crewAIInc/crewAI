@@ -17,7 +17,7 @@ class CacheHandler(BaseModel):
         - TODO: Rename 'input' parameter to avoid shadowing builtin.
     """
 
-    _cache: dict[str, Any] = PrivateAttr(default_factory=dict)
+    _cache: dict[tuple[str, str], Any] = PrivateAttr(default_factory=dict)
     _lock: RWLock = PrivateAttr(default_factory=RWLock)
 
     def add(self, tool: str, input: str, output: Any) -> None:
@@ -41,7 +41,9 @@ class CacheHandler(BaseModel):
             return
 
         with self._lock.w_locked():
-            self._cache[f"{tool}-{input}"] = output
+            # Key on the pair itself: joining with "-" would let a hyphen
+            # in the tool name alias a different (tool, input) pair.
+            self._cache[(tool, input)] = output
 
     def read(self, tool: str, input: str) -> Any | None:
         """Retrieve a cached tool result.
@@ -57,4 +59,4 @@ class CacheHandler(BaseModel):
             - TODO: Rename 'input' parameter to avoid shadowing builtin.
         """
         with self._lock.r_locked():
-            return self._cache.get(f"{tool}-{input}")
+            return self._cache.get((tool, input))
