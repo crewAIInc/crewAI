@@ -146,15 +146,17 @@ class CrewAIRagAdapter(Adapter):
         raw_data_type = kwargs.get("data_type")
         base_metadata: dict[str, Any] = kwargs.get("metadata", {})
 
-        data_type: DataType | None = None
+        # An explicit data_type applies to every item; auto-detection must
+        # run per item, so it is kept apart from the per-item result below.
+        explicit_data_type: DataType | None = None
         if raw_data_type is not None:
             if isinstance(raw_data_type, DataType):
                 if raw_data_type != DataType.FILE:
-                    data_type = raw_data_type
+                    explicit_data_type = raw_data_type
             elif isinstance(raw_data_type, str):
                 if raw_data_type != "file":
                     try:
-                        data_type = DataType(raw_data_type)
+                        explicit_data_type = DataType(raw_data_type)
                     except ValueError:
                         raise ValueError(
                             f"Invalid data_type: '{raw_data_type}'. "
@@ -202,7 +204,8 @@ class CrewAIRagAdapter(Adapter):
             else:
                 source_ref = str(arg)
 
-            if not data_type:
+            data_type = explicit_data_type
+            if data_type is None:
                 ext = os.path.splitext(source_ref)[1].lower()
                 is_url = source_ref.startswith(("http://", "https://", "file://"))
                 if (
