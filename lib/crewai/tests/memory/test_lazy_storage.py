@@ -444,6 +444,23 @@ def test_crew_reports_a_storage_build_failure_and_the_task_continues() -> None:
     assert [f.error for f in failures] == ["storage unreachable"]
 
 
+def test_storage_close_failure_still_shuts_down_the_save_pool() -> None:
+    backend = MagicMock()
+    backend.close.side_effect = OSError("flush failed")
+    memory = Memory(storage=backend)
+    pool = memory._save_pool
+    pool.submit(lambda: None).result(timeout=5)
+
+    try:
+        with pytest.raises(OSError, match="flush failed"):
+            memory.close()
+
+        with pytest.raises(RuntimeError, match="shutdown"):
+            pool.submit(lambda: None)
+    finally:
+        pool.shutdown()
+
+
 def test_close_on_unused_memory_builds_nothing() -> None:
     make = _CountingFactory()
     factory.set_memory_storage_factory(make)
