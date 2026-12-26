@@ -1424,3 +1424,47 @@ def test_private_record_still_visible_to_its_source_and_when_included(lancedb_pa
     assert [m.record.content for m in with_private] == ["private to worker-1"], (
         "include_private=True must still see everything"
     )
+
+
+def test_deep_recall_includes_records_at_the_requested_scope(
+    lancedb_path: Path,
+) -> None:
+    """Deep recall must not drop records stored exactly at the requested scope.
+
+    Candidate scopes came from list_scopes(), which returns immediate child
+    scopes only, so once a child scope existed the requested scope itself was
+    never searched and remember(scope="/agent") records were invisible to
+    deep recall (shallow recall found them).
+    """
+    from crewai.memory.storage.lancedb_storage import LanceDBStorage
+    from crewai.memory.unified_memory import Memory
+
+    storage = LanceDBStorage(path=str(lancedb_path), vector_dim=2)
+    storage.save(
+        [
+            MemoryRecord(
+                content="exact-scope fact",
+                scope="/agent",
+                embedding=[1.0, 0.0],
+            ),
+            MemoryRecord(
+                content="child-scope fact",
+                scope="/agent/sub",
+                embedding=[1.0, 0.0],
+            ),
+        ]
+    )
+    mem = Memory(
+        llm=MagicMock(),
+        storage=storage,
+        embedder=lambda texts: [[1.0, 0.0]] * len(texts),
+    )
+
+    # Short query: skips LLM query analysis, so candidates come from
+    # list_scopes() alone.
+    results = mem.recall("fact", scope="/agent", depth="deep")
+
+    assert {m.record.content for m in results} == {
+        "exact-scope fact",
+        "child-scope fact",
+    }
