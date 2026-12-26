@@ -937,18 +937,24 @@ class Memory(BaseModel):
         Returns:
             Number of records deleted.
         """
-        effective_scope = scope
-        if effective_scope is None and self.root_scope:
-            effective_scope = self.root_scope
-        elif effective_scope is not None and self.root_scope:
-            effective_scope = join_scope_paths(self.root_scope, effective_scope)
-        return self._storage.delete(
-            scope_prefix=effective_scope,
-            categories=categories,
-            record_ids=record_ids,
-            older_than=older_than,
-            metadata_filter=metadata_filter,
-        )
+        # Drain pending background saves first (as recall/reset do), holding
+        # _reset_lock so no new save can be submitted in between: otherwise
+        # an in-flight remember_many lands after the delete and the
+        # forgotten memory resurrects.
+        with self._reset_lock:
+            self.drain_writes()
+            effective_scope = scope
+            if effective_scope is None and self.root_scope:
+                effective_scope = self.root_scope
+            elif effective_scope is not None and self.root_scope:
+                effective_scope = join_scope_paths(self.root_scope, effective_scope)
+            return self._storage.delete(
+                scope_prefix=effective_scope,
+                categories=categories,
+                record_ids=record_ids,
+                older_than=older_than,
+                metadata_filter=metadata_filter,
+            )
 
     def update(
         self,
