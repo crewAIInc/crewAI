@@ -57,8 +57,11 @@ _URL_LOGIN = re.compile(
     r"://(?P<login>(?(web)[^/\s?#]|[^/\s])+)@",
     re.IGNORECASE,
 )
+# Query parameters, and fragment parameters such as an OAuth callback's
+# "#access_token=...", whose first parameter is preceded by "#" rather than
+# "?" or "&".
 _URL_PARAMETER = re.compile(
-    r"(?P<before>[?&][\w.-]*(?:key|token|secret|password|sig|signature|auth)=)"
+    r"(?P<before>[?&#][\w.-]*(?:key|token|secret|password|sig|signature|auth)=)"
     r"(?P<value>[^&#\s]+)",
     re.IGNORECASE,
 )
