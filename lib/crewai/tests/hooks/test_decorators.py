@@ -348,3 +348,40 @@ class TestMultipleDecorators:
         hooks = get_before_tool_call_hooks()
 
         assert len(hooks) == 2
+
+
+class TestFilteredHookUnregister:
+    """Filtered hooks are stored as wrappers but unregister by original."""
+
+    def test_filtered_hooks_unregister_by_original_function(self):
+        from crewai.hooks import (
+            unregister_after_llm_call_hook,
+            unregister_after_tool_call_hook,
+            unregister_before_llm_call_hook,
+            unregister_before_tool_call_hook,
+        )
+
+        @before_llm_call(agents=["Researcher"])
+        def before_llm(context):
+            return None
+
+        @after_llm_call(agents=["Researcher"])
+        def after_llm(context):
+            return None
+
+        @before_tool_call(tools=["delete_file"])
+        def before_tool(context):
+            return None
+
+        @after_tool_call(tools=["delete_file"])
+        def after_tool(context):
+            return None
+
+        assert unregister_before_llm_call_hook(before_llm) is True
+        assert unregister_after_llm_call_hook(after_llm) is True
+        assert unregister_before_tool_call_hook(before_tool) is True
+        assert unregister_after_tool_call_hook(after_tool) is True
+        assert get_before_llm_call_hooks() == []
+        assert get_after_llm_call_hooks() == []
+        assert get_before_tool_call_hooks() == []
+        assert get_after_tool_call_hooks() == []
