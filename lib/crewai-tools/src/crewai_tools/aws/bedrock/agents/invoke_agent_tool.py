@@ -1,3 +1,4 @@
+import codecs
 from datetime import datetime, timezone
 import json
 import os
@@ -128,13 +129,20 @@ Below is the users query or task. Complete it and answer it consicely and to the
             completion = ""
 
             if "completion" in response:
+                # Chunks split the byte stream at arbitrary offsets, so a
+                # multi-byte UTF-8 character can straddle two chunks.
+                # Decode incrementally instead of per chunk, which would
+                # raise UnicodeDecodeError on the partial sequence.
+                decoder = codecs.getincrementaldecoder("utf-8")()
                 for event in response.get("completion", []):
                     if "chunk" in event and "bytes" in event["chunk"]:
                         chunk_bytes = event["chunk"]["bytes"]
                         if isinstance(chunk_bytes, (bytes, bytearray)):
-                            completion += chunk_bytes.decode("utf-8")
+                            completion += decoder.decode(bytes(chunk_bytes))
                         else:
+                            completion += decoder.decode(b"", final=True)
                             completion += str(chunk_bytes)
+                completion += decoder.decode(b"", final=True)
 
             # If no completion found in streaming format, try direct format
             if not completion and "chunk" in response and "bytes" in response["chunk"]:
