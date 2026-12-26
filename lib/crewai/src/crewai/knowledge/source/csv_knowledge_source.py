@@ -31,7 +31,7 @@ class CSVKnowledgeSource(BaseFileKnowledgeSource):
             str(self.content) if isinstance(self.content, dict) else self.content
         )
         new_chunks = self._chunk_text(content_str)
-        self.chunks.extend(new_chunks)
+        self.chunks = new_chunks
         self._save_documents()
 
     async def aadd(self) -> None:
@@ -40,5 +40,5 @@ class CSVKnowledgeSource(BaseFileKnowledgeSource):
             str(self.content) if isinstance(self.content, dict) else self.content
         )
         new_chunks = self._chunk_text(content_str)
-        self.chunks.extend(new_chunks)
+        self.chunks = new_chunks
         await self._asave_documents()
