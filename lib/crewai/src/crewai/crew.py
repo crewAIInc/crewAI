@@ -2273,7 +2273,7 @@ class Crew(FlowTrackable, BaseModel):
         for cloned_task, original_task in zip(cloned_tasks, self.tasks, strict=False):
             if isinstance(original_task.context, list):
                 cloned_context = [
-                    task_mapping[context_task.key]
+                    task_mapping.get(context_task.key, context_task)
                     for context_task in original_task.context
                 ]
                 cloned_task.context = cloned_context
