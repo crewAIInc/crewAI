@@ -100,6 +100,7 @@ class PlanningConfig(BaseModel):
     )
     max_attempts: int | None = Field(
         default=None,
+        ge=1,
         description=(
             "Maximum number of planning refinement attempts. "
             "If None, will continue until the agent indicates readiness."
@@ -137,6 +138,7 @@ class PlanningConfig(BaseModel):
     )
     step_timeout: int | None = Field(
         default=None,
+        ge=1,
         description=(
             "Maximum wall-clock seconds for a single step execution. "
             "If exceeded, the step is marked as failed and observation decides "
