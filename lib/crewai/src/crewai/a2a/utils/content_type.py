@@ -97,8 +97,13 @@ class ContentTypeNegotiationError(Exception):
 
 
 def _normalize_mime_type(mime_type: str) -> str:
-    """Normalize MIME type for comparison (lowercase, strip whitespace)."""
-    return mime_type.lower().strip()
+    """Normalize MIME type for comparison.
+
+    Lowercase, strip whitespace, and drop parameters such as
+    ``; charset=utf-8``: they describe an encoding of the type, not a
+    different type, so ``text/plain; charset=utf-8`` is ``text/plain``.
+    """
+    return mime_type.split(";", 1)[0].strip().lower()
 
 
 def _mime_types_compatible(client_type: str, server_type: str) -> bool:
@@ -137,18 +142,33 @@ def _find_compatible_modes(
 ) -> list[str]:
     """Find compatible MIME types between client and server.
 
-    Returns modes in client preference order.
+    Returns modes in client preference order. A wildcard client mode
+    expands to every concrete server mode it matches (in server order),
+    so accepting ``image/*`` from a server producing PNG and JPEG keeps
+    both instead of silently narrowing to the first. Modes are returned
+    normalized (bare type, no parameters) and de-duplicated.
     """
-    compatible = []
+    compatible: list[str] = []
     for client_mode in client_modes:
+        client_normalized = _normalize_mime_type(client_mode)
         for server_mode in server_modes:
-            if _mime_types_compatible(client_mode, server_mode):
-                if "*" in client_mode and "*" not in server_mode:
-                    if server_mode not in compatible:
-                        compatible.append(server_mode)
-                else:
-                    if client_mode not in compatible:
-                        compatible.append(client_mode)
+            if not _mime_types_compatible(client_mode, server_mode):
+                continue
+            server_normalized = _normalize_mime_type(server_mode)
+            if "*" in client_normalized and "*" not in server_normalized:
+                negotiated = server_normalized
+            elif "*" in server_normalized and "*" not in client_normalized:
+                negotiated = client_normalized
+            elif client_normalized == "*/*":
+                # Both wildcards: keep the more specific one.
+                negotiated = server_normalized
+            else:
+                negotiated = client_normalized
+            if negotiated not in compatible:
+                compatible.append(negotiated)
+            if "*" not in client_normalized:
+                # A concrete client mode is one negotiated mode however
+                # many server modes match it; only a wildcard expands.
                 break
     return compatible
 
