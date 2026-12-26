@@ -1134,6 +1134,42 @@ In this section, you'll find detailed examples that help you select, configure, 
     ```
   </Accordion>
 
+  <Accordion title="Jarbird">
+    [Jarbird](https://jarbird.com/) is an OpenRouter-compatible, cache-aware LLM API router (`https://jarbird.com/api/v1`) for Claude (Opus 5.6, Sonnet 5.6), GPT, and Gemini text models at 0% beta markup, capped at OpenRouter list prices. CrewAI connects to Jarbird through its native OpenAI client using `custom_openai=True`, so no LiteLLM install is needed.
+
+    Set your API key in `.env` (free starter credits are claimable in the dashboard within 7 days of signup; ongoing funding uses prepaid USDC/USDT top-ups with a `$1` minimum on Base, Polygon, or Arbitrum and 0% deposit fee):
+    ```toml Code
+    JARBIRD_API_KEY=<your-jarbird-api-key>
+    ```
+
+    Example usage in your CrewAI project:
+    ```python Code
+    import os
+    from crewai import LLM
+
+    # Standard non-PII routing (audited discount relays, capped at OpenRouter list)
+    llm = LLM(
+        model="anthropic/claude-sonnet-5.6",
+        custom_openai=True,
+        base_url="https://jarbird.com/api/v1",
+        api_key=os.environ["JARBIRD_API_KEY"],
+    )
+
+    # Zero Data Retention lane for private/PII workloads (list price, off discount relays)
+    zdr_llm = LLM(
+        model="anthropic/claude-opus-5.6",
+        custom_openai=True,
+        base_url="https://jarbird.com/api/v1",
+        api_key=os.environ["JARBIRD_API_KEY"],
+        extra_body={"provider": {"zdr": True}},
+    )
+    ```
+
+    <Info>
+      Check live model IDs and admitted relay spreads at [jarbird.com/compare/](https://jarbird.com/compare/). Automatic relay failover applies before streaming starts. Ordinary discount relays can observe and may log prompts—use `extra_body={"provider": {"zdr": True}}` for sensitive data and review [jarbird.com/safety/](https://jarbird.com/safety/).
+    </Info>
+  </Accordion>
+
   <Accordion title="Nebius AI Studio">
     Set the following environment variables in your `.env` file:
     ```toml Code
