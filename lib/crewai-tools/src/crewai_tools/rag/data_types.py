@@ -149,9 +149,13 @@ class DataTypes:
 
             hostname = (url.hostname or "").lower()
             is_github = hostname == "github.com" or hostname.endswith(".github.com")
-            if "docs" in url.netloc or (
-                "docs" in url.path and url.scheme != "file" and not is_github
-            ):
+            # "docs" must be a whole host label or path segment: a plain
+            # substring check also matches docsify.example.com,
+            # example.com/docsify and example.com/guides/adocsb.
+            is_docs = "docs" in hostname.split(".") or (
+                "docs" in url.path.split("/") and not is_github
+            )
+            if is_docs:
                 return DataType.DOCS_SITE
             if is_github:
                 return DataType.GITHUB
