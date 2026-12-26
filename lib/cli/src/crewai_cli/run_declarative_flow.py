@@ -498,8 +498,12 @@ def _coerce_input(raw: str, spec: dict[str, Any]) -> Any:
             return float(raw)
         except ValueError:
             return raw
-    if field_type == "boolean":
-        return raw.strip().lower() in {"1", "true", "yes", "y", "on"}
+    if field_type == "boolean" and raw.strip():
+        try:
+            return click.BOOL.convert(raw, None, None)
+        except click.BadParameter:
+            # Let state validation report the invalid value with its field name.
+            return raw
     return raw
 
 

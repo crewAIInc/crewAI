@@ -342,6 +342,45 @@ def test_warns_on_unknown_input_with_suggestion(
     assert "Did you mean 'prospect_email'?" in captured.err
 
 
+@pytest.mark.parametrize("value", ["treu", "2", "   "])
+def test_invalid_prompted_boolean_stops_the_flow(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    value: str,
+) -> None:
+    path = _write(
+        tmp_path,
+        TYPED_FLOW_YAML.replace("integer", "boolean").replace("count", "dry_run"),
+    )
+    monkeypatch.setattr(run_declarative_flow_module, "_is_interactive", lambda: True)
+    monkeypatch.setattr(input_prompt_module.click, "prompt", lambda *a, **kw: value)
+
+    with pytest.raises(SystemExit) as exc:
+        run_declarative_flow_module.run_declarative_flow(str(path))
+
+    assert exc.value.code == 1
+    captured = capsys.readouterr()
+    assert "Invalid input 'dry_run'" in captured.err
+    assert not captured.out
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (" YES ", True),
+        ("t", True),
+        ("1", True),
+        ("Off", False),
+        ("n", False),
+        ("0", False),
+    ],
+)
+def test_prompted_boolean_preserves_valid_choices(raw: str, expected: bool) -> None:
+    value = run_declarative_flow_module._coerce_input(raw, {"type": "boolean"})
+    assert value is expected
+
+
 def test_validates_input_types_before_kickoff(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
