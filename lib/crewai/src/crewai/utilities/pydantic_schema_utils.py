@@ -569,7 +569,10 @@ def strip_null_from_types(
             non_null = [opt for opt in any_of if opt.get("type") != "null"]
             if len(non_null) == 1:
                 schema.pop("anyOf")
-                schema.update(non_null[0])
+                # Keys next to anyOf (the field's own description, title, ...)
+                # win over the same keys of the unwrapped option.
+                for key, value in non_null[0].items():
+                    schema.setdefault(key, value)
             elif len(non_null) > 1:
                 schema["anyOf"] = non_null
 
