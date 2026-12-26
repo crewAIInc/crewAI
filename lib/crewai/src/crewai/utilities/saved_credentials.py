@@ -47,7 +47,9 @@ _CREDENTIAL_GROUP = re.compile(
 )
 # Marks a value under these as a credential however short it is.
 _KEY_LIKE = re.compile(
-    r"key|token|secret|auth|pass|pwd|cookie|credential|session|sig", re.IGNORECASE
+    r"key|token|secret|auth|pass|pwd|cookie|credential|session|sig|dsn"
+    r"|connection[_-]?string",
+    re.IGNORECASE,
 )
 _PLAIN_HEADER = re.compile(
     r"(accept(-.*)?|user-agent|content-type|cache-control|connection|dnt|origin"
@@ -144,7 +146,8 @@ def _save_login(match: re.Match[str]) -> str:
     return f"{scheme}://{saved_user}{colon}{saved_password}@"
 
 
-def _save_text(original: str) -> str:
+def _save_text(original: str, *, whole: bool = True) -> str:
+    """Save the credentials inside text, or all of it if a variable holds ``whole``."""
     if original == _MASKED:
         return _LEFT_OUT
     # Text that already looks like a reference comes back as it was.
@@ -153,10 +156,10 @@ def _save_text(original: str) -> str:
         lambda match: match["before"] + _reference(match["value"]),
         _URL_LOGIN.sub(_save_login, text),
     )
-    if saved == text:
-        return text
-    whole = _reference(original)
-    return saved if whole == _LEFT_OUT else whole
+    if saved == text or not whole:
+        return saved
+    held = _reference(original)
+    return saved if held == _LEFT_OUT else held
 
 
 def _save_list(items: list[Any]) -> list[Any]:
@@ -329,6 +332,8 @@ def hide_credentials(data: Any, settings: Any) -> Any:
     A credential is replaced under the name it has in ``settings``. One long enough
     not to be part of another word is replaced wherever else it is written, such as
     in the ``repr`` of a tool, and a shorter one where it is written after its name.
+    So is a value that only its place makes a credential, such as ``REGION`` in the
+    ``env`` of a server, which can be an ordinary word.
 
     Args:
         data: JSON data.
@@ -340,43 +345,78 @@ def hide_credentials(data: Any, settings: Any) -> Any:
     named: dict[tuple[str | None, str], str] = {}
     written: dict[str, str] = {}
 
-    def collect(original: Any, saved: Any, name: str | None = None) -> None:
+    def anywhere_as(text: str, saved: str) -> None:
+        if len(text) >= _MIN_LENGTH:
+            written[text] = saved
+            # As ``repr`` writes it, in an object too deep to be listed.
+            written[repr(text)[1:-1]] = saved
+
+    def collect(
+        original: Any, saved: Any, name: str | None = None, grouped: bool = False
+    ) -> None:
         if isinstance(original, dict) and isinstance(saved, dict):
+            grouped = grouped or bool(name and _CREDENTIAL_GROUP.search(name))
             for key, item in original.items():
-                collect(item, saved.get(key), key)
+                collect(item, saved.get(key), key, grouped)
         elif isinstance(original, list) and isinstance(saved, list):
+            flag = None
             for item, saved_item in zip(original, saved, strict=False):
-                collect(item, saved_item, name)
+                collect(item, saved_item, name, grouped)
+                if flag:
+                    # After ``--token``, which names it where the list is written out.
+                    collect(item, saved_item, flag, grouped)
+                flag = item if isinstance(item, str) and item.startswith("-") else None
         elif isinstance(original, str) and isinstance(saved, str) and original != saved:
             named[name, original] = saved
-            references = _SAVED_REFERENCE.findall(saved)
-            # Parts that cannot be told apart are one credential.
-            for part, reference in zip(
-                _replaced(original, saved) or [original], references, strict=False
-            ):
-                prefix = _PREFIX.match(part)
-                for text in (part, part[len(prefix[0]) if prefix else 0 :]):
-                    if len(text) >= _MIN_LENGTH:
-                        written[text] = reference
+            # A variable can hold all of a URL, whose login is a credential too.
+            shapes = {_save_text(original, whole=False)}
+            scheme = _PREFIX.match(original)
+            # One by its place only, with no name or ``Bearer`` that says so.
+            by_place = (
+                grouped
+                and not _KEY_LIKE.search(name or "")
+                and not (scheme and scheme[2])
+            )
+            if not by_place:
+                shapes.add(saved)
+                if _SAVED_REFERENCE.search(saved):
+                    anywhere_as(original, saved)
+            for shape in shapes:
+                references = _SAVED_REFERENCE.findall(shape)
+                if not references:
+                    continue
+                # Parts that cannot be told apart are one credential.
+                for part, reference in zip(
+                    _replaced(original, shape) or [original], references, strict=False
+                ):
+                    prefix = _PREFIX.match(part)
+                    for text in (part, part[len(prefix[0]) if prefix else 0 :]):
+                        anywhere_as(text, reference)
 
-    collect(settings, save_credentials(settings))
+    # One look at the variables, for every credential in the settings.
+    token = _VARIABLES.set(_variables())
+    try:
+        collect(settings, save_credentials(settings))
+    finally:
+        _VARIABLES.reset(token)
     if not named:
         return data
     # Longest first, so that a credential inside another does not split it.
     anywhere = re.compile(
         "|".join(re.escape(text) for text in sorted(written, key=len, reverse=True))
     )
-    # A shorter one, as ``name='value'`` or ``'name': 'value'``.
+    # Any other one, as ``name='value'``, ``'name': 'value'`` or ``'--name', 'value'``.
     after_name = [
         (
+            text,
             re.compile(
-                rf"""((?<!\w){re.escape(name)}['"]?\s*[:=]\s*['"]?)"""
+                rf"""((?<!\w){re.escape(name)}['"]?(?:\s*[:=,]\s*|\s+)['"]?)"""
                 rf"{re.escape(text)}(?!\w)"
             ),
             r"\g<1>" + saved.replace("\\", r"\\"),
         )
         for (name, text), saved in named.items()
-        if name and len(text) < _MIN_LENGTH
+        if name and text not in written
     ]
 
     def hide(value: Any, name: str | None = None) -> Any:
@@ -385,8 +425,9 @@ def hide_credentials(data: Any, settings: Any) -> Any:
                 return named[name, value]
             if written:
                 value = anywhere.sub(lambda match: written[match[0]], value)
-            for pattern, replacement in after_name:
-                value = pattern.sub(replacement, value)
+            for text, pattern, replacement in after_name:
+                if text in value:
+                    value = pattern.sub(replacement, value)
             return value
         if isinstance(value, list):
             return [hide(item, name) for item in value]

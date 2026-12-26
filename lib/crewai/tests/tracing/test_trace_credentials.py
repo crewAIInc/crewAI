@@ -25,10 +25,11 @@ from crewai.events.types.tool_usage_events import (
     ToolUsageStartedEvent,
 )
 from crewai.llms.base_llm import BaseLLM
-from crewai.mcp import MCPServerHTTP
+from crewai.mcp import MCPServerHTTP, MCPServerStdio
 from crewai.tasks.task_output import TaskOutput
 from crewai.tools import BaseTool
 from crewai.utilities.saved_credentials import hide_credentials
+from crewai.utilities.streaming import stream_frame_from_event
 import pytest
 
 
@@ -405,3 +406,92 @@ def test_a_short_credential_is_replaced_only_after_its_name() -> None:
         "config": '{"password": "${env:}", "user": "abc123"}',
         "said": "abc123 is the name, and password=abc1234 is another one",
     }
+
+
+def test_a_short_credential_in_command_arguments_is_replaced_after_its_flag() -> None:
+    settings = {"args": ["--token", "abc123", "TOKEN=abc124", "--port", "8080"]}
+    data = {
+        "args": "['--token', 'abc123', 'TOKEN=abc124', '--port', '8080']",
+        "command": "srv --token abc123 --port 8080",
+        "said": "abc123 and 8080 are in no setting here",
+    }
+
+    assert hide_credentials(data, settings) == {
+        "args": "['--token', '${env:}', 'TOKEN=${env:}', '--port', '8080']",
+        "command": "srv --token ${env:} --port 8080",
+        "said": "abc123 and 8080 are in no setting here",
+    }
+
+
+def test_the_login_of_a_url_that_a_variable_holds_is_replaced_on_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    url = "postgres://dbuser:planted-password@db.invalid/app"
+    monkeypatch.setenv("PLANTED_DB_URL", url)
+    data = {
+        "db_url": url,
+        "tool": f"DbTool(db_url='{url}')",
+        "output": "connected to db.invalid as dbuser with planted-password",
+    }
+
+    assert hide_credentials(data, {"db_url": url}) == {
+        "db_url": "${env:PLANTED_DB_URL}",
+        "tool": "DbTool(db_url='${env:PLANTED_DB_URL}')",
+        "output": "connected to db.invalid as dbuser with ${env:}",
+    }
+
+
+@pytest.mark.parametrize(
+    "key", ["planted\\with-a-backslash", "planted'with\"both-quotes", "planted\nline"]
+)
+def test_a_credential_is_replaced_as_repr_writes_it(key: str) -> None:
+    data = {"api_key": key, "tool": f"SearchTool(name='search', api_key={key!r})"}
+
+    assert hide_credentials(data, {"api_key": key}) == {
+        "api_key": "${env:}",
+        "tool": "SearchTool(name='search', api_key='${env:}')",
+    }
+
+
+def test_a_plain_value_among_credentials_is_replaced_only_under_its_name() -> None:
+    env = {"REGION": "eu-north-9", "API_TOKEN": "planted-env-token"}
+    headers = {"X-Tenant": "acme-east", "X-Upstream": "Bearer planted-upstream"}
+    data = {
+        "env": env,
+        "server": f"Server(env={env!r}, headers={headers!r})",
+        "tool_args": {"query": "machines of acme-east in eu-north-9"},
+        "output": "eu-north-9a has 3, says planted-env-token and planted-upstream",
+    }
+
+    assert hide_credentials(data, {"env": env, "headers": headers}) == {
+        "env": {"REGION": "${env:}", "API_TOKEN": "${env:}"},
+        "server": (
+            "Server(env={'REGION': '${env:}', 'API_TOKEN': '${env:}'}, "
+            "headers={'X-Tenant': '${env:}', 'X-Upstream': '${env:}'})"
+        ),
+        "tool_args": {"query": "machines of acme-east in eu-north-9"},
+        "output": "eu-north-9a has 3, says ${env:} and ${env:}",
+    }
+
+
+def test_a_trace_and_a_frame_of_a_tool_call_keep_what_is_no_credential() -> None:
+    agent = _agent(fails=False)
+    agent.mcps = [
+        MCPServerStdio(
+            command="srv",
+            args=["--token", "abc123"],
+            env={"REGION": "eu-north-9", "API_TOKEN": "planted-env-token"},
+        )
+    ]
+    event = ToolUsageStartedEvent(
+        agent=agent, tool_name="search", tool_args={"query": "machines in eu-north-9"}
+    )
+
+    for data in (
+        TraceCollectionListener()._build_event_data(event.type, event, None),
+        stream_frame_from_event(event).data,
+    ):
+        text = json.dumps(data, default=str)
+        assert data["tool_args"] == {"query": "machines in eu-north-9"}
+        assert data["agent"]["mcps"][0]["command"] == "srv"
+        assert "planted" not in text and "abc123" not in text
