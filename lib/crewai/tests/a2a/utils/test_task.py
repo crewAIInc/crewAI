@@ -133,6 +133,43 @@ class TestCancellableDecorator:
         assert flag is None
 
     @pytest.mark.asyncio
+    async def test_outer_cancellation_cancels_execution(
+        self, mock_context: MagicMock
+    ) -> None:
+        """Cancelling the wrapper must cancel the wrapped execution too.
+
+        Regression: asyncio.wait does not propagate outer cancellation to
+        its children, so the execution used to keep running as an orphan
+        (and the cancel watcher leaked, polling the cache forever).
+        """
+        events: list[str] = []
+
+        @cancellable
+        async def slow_func(context: RequestContext) -> str:
+            events.append("started")
+            try:
+                await asyncio.sleep(10.0)
+            except asyncio.CancelledError:
+                events.append("work-cancelled")
+                raise
+            events.append("work-completed")
+            return "done"
+
+        runner = asyncio.create_task(slow_func(mock_context))
+        await asyncio.sleep(0.05)
+        runner.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await runner
+
+        assert events == ["started", "work-cancelled"]
+        pending = [
+            task
+            for task in asyncio.all_tasks()
+            if task is not asyncio.current_task() and not task.done()
+        ]
+        assert pending == []
+
+    @pytest.mark.asyncio
     async def test_extracts_context_from_kwargs(self, mock_context: MagicMock) -> None:
         """Context can be passed as keyword argument."""
         @cancellable
