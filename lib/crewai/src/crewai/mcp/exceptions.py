@@ -44,6 +44,33 @@ class MCPConnectionError(ConnectionError):
         self.status_code = status_code
 
 
+class MCPToolCallOutcomeUnknownError(ConnectionError):
+    """Raised when a ``tools/call`` was sent and no answer came back in time.
+
+    A timeout on a request that has already left the client says nothing about
+    whether the server ran the tool: the write may have landed and only the
+    answer been lost. The call is therefore never sent again, because a second
+    ``tools/call`` would run the tool a second time.
+
+    Subclasses ``ConnectionError`` so callers that already handle a failed tool
+    call keep working unchanged.
+    """
+
+    def __init__(self, tool_name: str, timeout: int) -> None:
+        """Create an MCPToolCallOutcomeUnknownError.
+
+        Args:
+            tool_name: The tool the client called.
+            timeout: Seconds the client waited for an answer.
+        """
+        super().__init__(
+            f"MCP tool '{tool_name}' timed out after {timeout} seconds. The call "
+            "was already sent, so the server may have run the tool; it was not "
+            "sent again. Check the tool's effect before calling it again."
+        )
+        self.tool_name = tool_name
+
+
 class MCPAuthenticationError(MCPConnectionError):
     """Raised when an MCP server rejects the request's credentials."""
 
