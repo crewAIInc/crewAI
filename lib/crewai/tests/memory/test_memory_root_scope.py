@@ -87,6 +87,12 @@ class TestNormalizeScopePath:
     def test_multiple_trailing_slashes(self) -> None:
         assert normalize_scope_path("/crew///") == "/crew"
 
+    def test_dot_segments_resolved(self) -> None:
+        assert normalize_scope_path("/crew/./test/../other") == "/crew/other"
+
+    def test_dotdot_clamped_at_root(self) -> None:
+        assert normalize_scope_path("/../../etc") == "/etc"
+
 
 class TestJoinScopePaths:
     """Tests for join_scope_paths utility."""
@@ -117,6 +123,13 @@ class TestJoinScopePaths:
 
     def test_root_empty_inner_value(self) -> None:
         assert join_scope_paths("", "inner") == "/inner"
+
+    def test_inner_dotdot_cannot_escape_root(self) -> None:
+        assert join_scope_paths("/crew/test", "../other") == "/crew/test/other"
+        assert join_scope_paths("/crew/test", "../../etc") == "/crew/test/etc"
+
+    def test_inner_dotdot_within_inner_resolved(self) -> None:
+        assert join_scope_paths("/crew/test", "a/../b") == "/crew/test/b"
 
 
 
