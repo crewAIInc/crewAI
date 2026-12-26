@@ -460,7 +460,12 @@ def validate_text(
     *,
     raise_on_error: bool = True,
 ) -> Sequence[str]:
-    """Validate a text file against general constraints.
+    """Validate a text file against the provider's text constraints.
+
+    The declared ``TextConstraints`` (size and supported formats) are
+    enforced like every other file type's constraints; a caller-set
+    ``general_max_size_bytes`` still applies, with the stricter size
+    limit binding.
 
     Args:
         file: The text file to validate.
@@ -472,21 +477,41 @@ def validate_text(
 
     Raises:
         FileTooLargeError: If the file exceeds size limits.
+        UnsupportedFileTypeError: If the format is not supported.
     """
     errors: list[str] = []
 
-    if constraints.general_max_size_bytes is None:
+    text_constraints = constraints.text
+    size_limits = [
+        limit
+        for limit in (
+            text_constraints.max_size_bytes if text_constraints else None,
+            constraints.general_max_size_bytes,
+        )
+        if limit is not None
+    ]
+    if not size_limits and text_constraints is None:
         return errors
 
-    file_size = len(file.read())
-    _validate_size(
-        "Text file",
-        file.filename,
-        file_size,
-        constraints.general_max_size_bytes,
-        errors,
-        raise_on_error,
-    )
+    if size_limits:
+        _validate_size(
+            "Text file",
+            file.filename,
+            len(file.read()),
+            min(size_limits),
+            errors,
+            raise_on_error,
+        )
+
+    if text_constraints is not None:
+        _validate_format(
+            "Text file",
+            file.filename,
+            file.content_type,
+            text_constraints.supported_formats,
+            errors,
+            raise_on_error,
+        )
 
     return errors
 

@@ -5,10 +5,12 @@ from unittest.mock import patch
 from crewai_files import AudioFile, FileBytes, ImageFile, PDFFile, TextFile, VideoFile
 from crewai_files.processing.constraints import (
     ANTHROPIC_CONSTRAINTS,
+    BEDROCK_CONSTRAINTS,
     AudioConstraints,
     ImageConstraints,
     PDFConstraints,
     ProviderConstraints,
+    TextConstraints,
     VideoConstraints,
 )
 from crewai_files.processing.exceptions import (
@@ -237,6 +239,64 @@ class TestValidateText:
         errors = validate_text(file, constraints, raise_on_error=False)
 
         assert len(errors) == 0
+
+    def test_validate_text_exceeds_text_constraints_size(self):
+        """The declared TextConstraints size limit is enforced.
+
+        Regression: validate_text only looked at general_max_size_bytes,
+        which no built-in provider sets, so Bedrock/Gemini text limits
+        were never checked.
+        """
+        constraints = ProviderConstraints(
+            name="test",
+            text=TextConstraints(max_size_bytes=5),
+        )
+        file = TextFile(source=FileBytes(data=b"Hello, World!", filename="test.txt"))
+
+        errors = validate_text(file, constraints, raise_on_error=False)
+        assert len(errors) == 1
+        assert "exceeds" in errors[0]
+
+        with pytest.raises(FileTooLargeError):
+            validate_text(file, constraints)
+
+    def test_validate_text_unsupported_format_for_provider(self):
+        """A format outside TextConstraints.supported_formats is rejected."""
+        file = TextFile(source=FileBytes(data=b'{"a": 1}', filename="data.json"))
+
+        errors = validate_text(file, BEDROCK_CONSTRAINTS, raise_on_error=False)
+        assert len(errors) == 1
+        assert "application/json" in errors[0]
+
+        with pytest.raises(UnsupportedFileTypeError):
+            validate_text(file, BEDROCK_CONSTRAINTS)
+
+    def test_validate_text_within_text_constraints(self):
+        """Text inside the declared size and format limits passes."""
+        constraints = ProviderConstraints(
+            name="test",
+            text=TextConstraints(
+                max_size_bytes=1024,
+                supported_formats=("text/plain", "application/json"),
+            ),
+        )
+        file = TextFile(source=FileBytes(data=b'{"a": 1}', filename="data.json"))
+
+        errors = validate_text(file, constraints, raise_on_error=False)
+
+        assert len(errors) == 0
+
+    def test_validate_text_stricter_of_general_and_text_limits(self):
+        """When both limits are set, the stricter one binds."""
+        constraints = ProviderConstraints(
+            name="test",
+            general_max_size_bytes=1024,
+            text=TextConstraints(max_size_bytes=5),
+        )
+        file = TextFile(source=FileBytes(data=b"Hello, World!", filename="test.txt"))
+
+        with pytest.raises(FileTooLargeError):
+            validate_text(file, constraints)
 
 
 class TestValidateFile:
