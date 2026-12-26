@@ -223,6 +223,18 @@ class TestInterpolateOnly:
 
         assert result == "{'other': 'value'} -> SECRET"
 
+    def test_inserted_value_keeps_backslash_sequences_literal(self):
+        """Backslash sequences in values (regex backrefs, Windows paths) stay literal."""
+        template = "{pattern} | {path}"
+        inputs: Dict[str, Union[str, int, float, Dict[str, Any], List[Any]]] = {
+            "pattern": r"\g<1> and \1 and \2",
+            "path": r"C:\Users\1\new_dir",
+        }
+
+        result = interpolate_only(template, inputs)
+
+        assert result == r"\g<1> and \1 and \2 | C:\Users\1\new_dir"
+
     def test_empty_inputs_dictionary(self):
         """Test that an error is raised with empty inputs dictionary."""
         template = "Hello, {name}!"
