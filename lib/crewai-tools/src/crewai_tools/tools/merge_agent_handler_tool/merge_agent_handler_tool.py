@@ -126,8 +126,20 @@ class MergeAgentHandlerTool(BaseTool):
 
             if "result" in result and "content" in result["result"]:
                 content = result["result"]["content"]
-                if content and len(content) > 0:
-                    text_content = content[0].get("text", "")
+                # MCP results may carry several content blocks; keep every
+                # text block instead of silently dropping all but the first.
+                text_blocks = [
+                    block.get("text", "")
+                    for block in content or []
+                    if isinstance(block, dict) and block.get("type", "text") == "text"
+                ]
+                if result["result"].get("isError"):
+                    raise MergeAgentHandlerToolError(
+                        "\n".join(text_blocks)
+                        or f"Tool {self.tool_name} reported an error"
+                    )
+                if text_blocks:
+                    text_content = "\n".join(text_blocks)
                     try:
                         return json.loads(text_content)
                     except json.JSONDecodeError:

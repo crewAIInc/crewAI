@@ -472,5 +472,64 @@ def test_tool_run_method_passes_parameters(mock_post, mock_tool_pack_response):
     assert result["id"] == "issue-123"
 
 
+@patch("requests.post")
+def test_tool_execution_keeps_all_text_content_blocks(mock_post):
+    """Every text block in an MCP result reaches the agent, not just the first."""
+    mock_response = Mock()
+    mock_response.status_code = 200
+    mock_response.json.return_value = {
+        "jsonrpc": "2.0",
+        "id": "test-id",
+        "result": {
+            "content": [
+                {"type": "text", "text": "first block"},
+                {"type": "text", "text": "second block"},
+            ]
+        },
+    }
+    mock_post.return_value = mock_response
+
+    tool = MergeAgentHandlerTool(
+        name="test_tool",
+        description="Test tool",
+        tool_pack_id="test-pack-id",
+        registered_user_id="test-user-id",
+        tool_name="linear__create_issue",
+    )
+
+    assert tool._run(title="Test") == "first block\nsecond block"
+
+
+@patch("requests.post")
+def test_tool_execution_is_error_raises(mock_post):
+    """An MCP result flagged isError raises instead of looking like success."""
+    from crewai_tools.tools.merge_agent_handler_tool.merge_agent_handler_tool import (
+        MergeAgentHandlerToolError,
+    )
+
+    mock_response = Mock()
+    mock_response.status_code = 200
+    mock_response.json.return_value = {
+        "jsonrpc": "2.0",
+        "id": "test-id",
+        "result": {
+            "isError": True,
+            "content": [{"type": "text", "text": "tool blew up"}],
+        },
+    }
+    mock_post.return_value = mock_response
+
+    tool = MergeAgentHandlerTool(
+        name="test_tool",
+        description="Test tool",
+        tool_pack_id="test-pack-id",
+        registered_user_id="test-user-id",
+        tool_name="linear__create_issue",
+    )
+
+    with pytest.raises(MergeAgentHandlerToolError, match="tool blew up"):
+        tool._run(title="Test")
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
