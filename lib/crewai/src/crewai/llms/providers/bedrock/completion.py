@@ -2013,8 +2013,16 @@ class BedrockCompletion(BaseLLM):
                     pending_tool_results = []
 
                 if role == "assistant" and tool_calls:
+                    # Keep any text the assistant said alongside the tool
+                    # calls (e.g. a preamble) ahead of the toolUse blocks;
+                    # empty content stays toolUse-only, as Converse rejects
+                    # empty text blocks.
+                    bedrock_content: list[dict[str, Any]] = []
+                    if isinstance(content, list):
+                        bedrock_content.extend(content)
+                    elif content:
+                        bedrock_content.append({"text": content})
                     # Convert OpenAI-style tool_calls to Bedrock toolUse format
-                    bedrock_content = []
                     for tc in tool_calls:
                         func = tc.get("function", {})
                         tool_use_block = {

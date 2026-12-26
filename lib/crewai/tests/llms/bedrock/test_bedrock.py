@@ -1373,6 +1373,36 @@ def test_bedrock_merge_leaves_a_tool_round_trip_as_it_was():
     assert [m["role"] for m in sent] == ["user", "assistant", "user"]
 
 
+def test_bedrock_assistant_text_kept_alongside_tool_calls():
+    """Assistant text said with tool calls must survive into Converse history.
+
+    Regression test for issue #11399: a preamble such as "I'll check first."
+    was dropped, leaving only the toolUse blocks in the replayed turn.
+    """
+    llm = LLM(model="bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0")
+    call = {"id": "tool-1", "type": "function", "function": {"name": "lookup", "arguments": '{"q": "x"}'}}
+    sent = _sent_messages(
+        llm,
+        [
+            {"role": "user", "content": "Look it up"},
+            {
+                "role": "assistant",
+                "content": "I'll check the weather first.",
+                "tool_calls": [call],
+            },
+            {"role": "tool", "tool_call_id": "tool-1", "content": "found"},
+        ],
+    )
+
+    assert sent[1] == {
+        "role": "assistant",
+        "content": [
+            {"text": "I'll check the weather first."},
+            {"toolUse": {"toolUseId": "tool-1", "name": "lookup", "input": {"q": "x"}}},
+        ],
+    }
+
+
 def test_bedrock_parallel_tool_results_grouped():
     """Regression test for issue #4749.
 
