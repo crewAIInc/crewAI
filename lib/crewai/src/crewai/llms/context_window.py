@@ -422,10 +422,32 @@ def _split_message_to_fit(
 
     part_budget = max(1, int(available_tokens * MESSAGE_SPLIT_BUDGET_RATIO))
     part_length = max(1, int(len(text) * part_budget / content_tokens))
-    return [
+    parts = [
         cast("LLMMessage", {**message, "content": text[start : start + part_length]})
         for start in range(0, len(text), part_length)
     ]
+
+    # Part length comes from the message's average token density, so a
+    # dense region (code, CJK, tool output) can leave its part over the
+    # limit even though the message is splittable. Subdivide such parts
+    # until each fits; only a single character that still does not fit
+    # is genuinely unsplittable.
+    fitted: list[LLMMessage] = []
+    pending = list(reversed(parts))
+    while pending:
+        part = pending.pop()
+        if _summary_request_tokens(llm, [part]) <= max_tokens:
+            fitted.append(part)
+            continue
+        part_text = cast(str, part["content"])
+        if len(part_text) <= 1:
+            raise LLMContextLengthExceededError(
+                "Summarization message could not be split to fit the context window."
+            )
+        midpoint = len(part_text) // 2
+        pending.append(cast("LLMMessage", {**part, "content": part_text[midpoint:]}))
+        pending.append(cast("LLMMessage", {**part, "content": part_text[:midpoint]}))
+    return fitted
 
 
 def _summary_request_tokens(llm: Any, messages: list[LLMMessage]) -> int:

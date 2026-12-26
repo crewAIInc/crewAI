@@ -449,6 +449,26 @@ def test_summary_chunking_splits_a_single_oversized_text_message() -> None:
     )
 
 
+def test_summary_chunking_splits_a_message_with_uneven_token_density() -> None:
+    class CountingLLM:
+        def get_input_tokens_count(self, messages) -> int:
+            return messages[-1]["content"].count("§")
+
+    # Dense head plus a long sparse tail: sizing parts by average density
+    # leaves the first part over the limit, but the message is splittable.
+    message = {"role": "user", "content": "§" * 30 + "a" * 270}
+
+    chunks = _chunk_messages(CountingLLM(), [message], max_tokens=20)
+
+    assert "".join(
+        part["content"] for chunk in chunks for part in chunk
+    ) == message["content"]
+    assert all(
+        CountingLLM().get_input_tokens_count(build_summary_prompt(chunk)) <= 20
+        for chunk in chunks
+    )
+
+
 def test_summary_chunking_handles_non_additive_prompt_overhead() -> None:
     class NonAdditiveCountingLLM:
         def get_input_tokens_count(self, messages) -> int:
