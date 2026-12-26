@@ -393,9 +393,9 @@ class A2AConfig(BaseModel):
         default=None,
         description="Authentication scheme",
     )
-    timeout: int = Field(default=120, description="Request timeout in seconds")
+    timeout: int = Field(default=120, gt=0, description="Request timeout in seconds")
     max_turns: int = Field(
-        default=10, description="Maximum conversation turns with A2A agent"
+        default=10, gt=0, description="Maximum conversation turns with A2A agent"
     )
     response_model: type[BaseModel] | None = Field(
         default=None,
@@ -487,9 +487,9 @@ class A2AClientConfig(BaseModel):
         default=None,
         description="Authentication scheme",
     )
-    timeout: int = Field(default=120, description="Request timeout in seconds")
+    timeout: int = Field(default=120, gt=0, description="Request timeout in seconds")
     max_turns: int = Field(
-        default=10, description="Maximum conversation turns with A2A agent"
+        default=10, gt=0, description="Maximum conversation turns with A2A agent"
     )
     response_model: type[BaseModel] | None = Field(
         default=None,
