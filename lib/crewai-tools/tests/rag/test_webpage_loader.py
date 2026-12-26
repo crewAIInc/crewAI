@@ -209,3 +209,23 @@ class TestWebPageLoader:
         assert "Template placeholder" not in result.content
         assert "Hidden attribute" not in result.content
         assert "Aria hidden" not in result.content
+
+
+    @patch("crewai_tools.rag.loaders.webpage_loader.safe_get")
+    def test_aria_hidden_case_variants_are_not_ingested(self, mock_get):
+        """ARIA enumerated values are case-insensitive: True/TRUE hide too."""
+        mock_get.return_value = self.setup_mock_response(
+            "<html><head><title>Page</title></head><body>"
+            "<p>Visible body text</p>"
+            '<div aria-hidden="True"><p>Capitalised hidden text</p></div>'
+            '<div aria-hidden="TRUE"><p>Uppercase hidden text</p></div>'
+            '<div aria-hidden="false"><p>Shown aria text</p></div>'
+            "</body></html>"
+        )
+
+        result = WebPageLoader().load(SourceContent("https://example.com/page"))
+
+        assert "Visible body text" in result.content
+        assert "Capitalised hidden" not in result.content
+        assert "Uppercase hidden" not in result.content
+        assert "Shown aria text" in result.content
