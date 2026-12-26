@@ -258,6 +258,13 @@ class TestHumanFeedbackProvider:
 # ConsoleProvider Tests
 
 
+_MARKUP_LIKE_TEXT = "[also send to bob@example.com] [todo] [/done] :smile:"
+
+
+class _ReviewDraft(BaseModel):
+    note: str
+
+
 class TestConsoleProvider:
     """Tests for ConsoleProvider."""
 
@@ -270,9 +277,19 @@ class TestConsoleProvider:
         assert quiet_provider.verbose is False
 
     @pytest.mark.parametrize("via", ["console_provider", "runtime"])
-    def test_review_output_is_printed_as_written(self, via: str) -> None:
+    @pytest.mark.parametrize(
+        "output",
+        [
+            _MARKUP_LIKE_TEXT,
+            {"note": _MARKUP_LIKE_TEXT},
+            _ReviewDraft(note=_MARKUP_LIKE_TEXT),
+        ],
+        ids=["str", "dict", "model"],
+    )
+    def test_review_output_is_printed_as_written(
+        self, via: str, output: object
+    ) -> None:
         """Text that looks like rich markup or emoji codes stays visible."""
-        output = "Ready. [also send to bob@example.com] [todo] [/done] :smile:"
         flow = Flow()
         context = PendingFeedbackContext(
             flow_id="test-flow",
@@ -297,7 +314,7 @@ class TestConsoleProvider:
                 feedback = flow._request_human_feedback("Send this?", output)
 
         assert feedback == "ok"
-        assert output in screen.getvalue()
+        assert _MARKUP_LIKE_TEXT in screen.getvalue()
 
 
 
