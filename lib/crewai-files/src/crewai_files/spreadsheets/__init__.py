@@ -15,6 +15,7 @@ import io
 from pathlib import Path, PurePosixPath
 import re
 import threading
+import time
 from typing import TYPE_CHECKING, Final
 from urllib.parse import parse_qs, unquote, urlparse
 import zipfile
@@ -41,6 +42,8 @@ _CONTENT_TYPES: Final = frozenset(
 _ARCHIVE_TYPES: Final = frozenset({"application/zip", "application/octet-stream"})
 _DELIMITED: Final = frozenset({"csv", "tsv"})
 _DELIMITED_TYPES: Final = {"text/csv": "csv", "text/tab-separated-values": "tsv"}
+# For a whole download, however slowly its server sends it.
+_DOWNLOAD_SECONDS: Final = 60.0
 _CACHED_WORKBOOKS: Final = 8
 # Cells held across cached workbooks: one workbook at the parser's own limit,
 # about 1 GB in memory, so eight large uploads can't pin several.
@@ -225,23 +228,23 @@ def _read_capped(file: FileInput, limit: int) -> bytes:
 
 
 def _download(url: str, limit: int, too_large: Exception) -> bytes:
-    import httpx
+    from crewai_core.security.safe_requests import (
+        ResponseTooLargeError,
+        safe_get_bounded,
+    )
+    import requests
 
     from crewai_files.spreadsheets.reading import SpreadsheetError
 
     try:
-        with httpx.stream("GET", url, follow_redirects=True, timeout=30.0) as response:
-            response.raise_for_status()
-            declared = response.headers.get("content-length")
-            if declared is not None and declared.isdigit() and int(declared) > limit:
-                raise too_large
-            body = bytearray()
-            for chunk in response.iter_bytes():
-                body += chunk
-                if len(body) > limit:
-                    raise too_large
-            return bytes(body)
-    except httpx.HTTPError as e:
+        body, _, _ = safe_get_bounded(
+            url, max_bytes=limit, deadline=time.monotonic() + _DOWNLOAD_SECONDS
+        )
+    except ResponseTooLargeError as e:
+        raise too_large from e
+    # ValueError: a refused address, too many redirects or too slow a download.
+    except (ValueError, requests.RequestException) as e:
         raise SpreadsheetError(
             "download", "the file could not be downloaded from its URL"
         ) from e
+    return body

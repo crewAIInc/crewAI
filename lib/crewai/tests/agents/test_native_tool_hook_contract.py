@@ -182,6 +182,23 @@ def test_blocked_hook_does_not_return_a_cached_result(backend):
 
 
 @pytest.mark.parametrize("backend", ["agent", "shared"])
+def test_a_tool_that_never_caches_is_never_answered_from_the_cache(backend):
+    """An entry another tool of the same name wrote must not answer this one."""
+    from crewai.tools.base_tool import _never_cache_function
+
+    tool = LookupTool(cache_function=_never_cache_function, calls=[])
+    cache = CacheHandler()
+    key = json.dumps({"term": "original"})
+    cache.add("lookup", key, "cached:someone-else")
+
+    result, from_cache = native_call(backend, tool, cache, {"term": "original"})
+
+    assert result == "value:original"
+    assert from_cache is False
+    assert tool.calls == ["original"]
+
+
+@pytest.mark.parametrize("backend", ["agent", "shared"])
 def test_finished_event_reports_a_cache_hit(backend):
     """The finished event should say the cache answered, not that the tool ran."""
     from crewai.events.types.tool_usage_events import ToolUsageFinishedEvent

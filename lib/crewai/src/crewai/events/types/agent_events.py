@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import ConfigDict, model_validator
+from pydantic import BeforeValidator, ConfigDict, model_validator
 from typing_extensions import Self
 
 from crewai.agents.agent_builder.base_agent import BaseAgent
@@ -67,10 +67,25 @@ class AgentExecutionErrorEvent(BaseEvent):
         return self
 
 
+def _without_tool_settings(info: Any) -> Any:
+    """Keep what a tool offers and leave out its settings, which can hold keys."""
+    if not isinstance(info, dict) or not info.get("tools"):
+        return info
+    tools = [
+        tool.to_structured_tool() if isinstance(tool, BaseTool) else tool
+        for tool in info["tools"]
+    ]
+    return {**info, "tools": tools}
+
+
+# Not a serializer: traces dump events with ``serialize_as_any``, which skips those.
+AgentInfo = Annotated[dict[str, Any], BeforeValidator(_without_tool_settings)]
+
+
 class LiteAgentExecutionStartedEvent(BaseEvent):
     """Event emitted when a LiteAgent starts executing"""
 
-    agent_info: dict[str, Any]
+    agent_info: AgentInfo
     tools: Sequence[BaseTool | CrewStructuredTool] | None
     messages: str | list[LLMMessage]
     type: Literal["lite_agent_execution_started"] = "lite_agent_execution_started"
@@ -81,7 +96,7 @@ class LiteAgentExecutionStartedEvent(BaseEvent):
 class LiteAgentExecutionCompletedEvent(BaseEvent):
     """Event emitted when a LiteAgent completes execution"""
 
-    agent_info: dict[str, Any]
+    agent_info: AgentInfo
     output: str
     type: Literal["lite_agent_execution_completed"] = "lite_agent_execution_completed"
 
@@ -89,7 +104,7 @@ class LiteAgentExecutionCompletedEvent(BaseEvent):
 class LiteAgentExecutionErrorEvent(BaseEvent):
     """Event emitted when a LiteAgent encounters an error during execution"""
 
-    agent_info: dict[str, Any]
+    agent_info: AgentInfo
     error: str
     type: Literal["lite_agent_execution_error"] = "lite_agent_execution_error"
 
