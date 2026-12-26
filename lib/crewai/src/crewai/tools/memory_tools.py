@@ -91,6 +91,11 @@ class RememberTool(BaseTool):
         """
         if isinstance(contents, str):
             contents = [contents]
+        if not contents:
+            return (
+                "Nothing was saved to memory: no contents were provided. "
+                "Pass one or more facts to remember."
+            )
         if len(contents) == 1:
             record = self.memory.remember(contents[0])
             return (
