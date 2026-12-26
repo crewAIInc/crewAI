@@ -99,6 +99,34 @@ class ModelDescription(TypedDict):
     json_schema: JsonSchemaInfo
 
 
+_SCHEMA_MAP_KEYS: Final[frozenset[str]] = frozenset(
+    {"$defs", "definitions", "dependentSchemas", "patternProperties", "properties"}
+)
+"""Keys whose value maps names to subschemas rather than being a schema itself."""
+
+_SCHEMA_DATA_KEYS: Final[frozenset[str]] = frozenset(
+    {"const", "default", "enum", "examples"}
+)
+"""Keys whose value is literal data, so it is not read as a schema."""
+
+
+def _schema_children(node: dict[str, Any]) -> Iterable[Any]:
+    """Yield the child nodes of a schema dict that are themselves schemas.
+
+    Literal data under ``const``/``default``/``enum``/``examples`` is skipped:
+    rewriting it as if it were a schema corrupts the declared value. Values
+    under map keys (``properties`` and friends) are yielded by name, so a
+    property literally named ``default`` is still walked as a schema.
+    """
+    for key, value in node.items():
+        if key in _SCHEMA_DATA_KEYS:
+            continue
+        if key in _SCHEMA_MAP_KEYS and isinstance(value, dict):
+            yield from value.values()
+        else:
+            yield value
+
+
 def resolve_refs(schema: dict[str, Any]) -> dict[str, Any]:
     """Recursively resolve all local $refs in the given JSON Schema using $defs as the source.
 
@@ -133,7 +161,14 @@ def resolve_refs(schema: dict[str, Any]) -> dict[str, Any]:
                     return _resolve(deepcopy(defs[def_name]))
                 finally:
                     expanding.discard(def_name)
-            return {k: _resolve(v) for k, v in node.items()}
+            return {
+                k: v
+                if k in _SCHEMA_DATA_KEYS
+                else {name: _resolve(sub) for name, sub in v.items()}
+                if k in _SCHEMA_MAP_KEYS and isinstance(v, dict)
+                else _resolve(v)
+                for k, v in node.items()
+            }
 
         if isinstance(node, list):
             return [_resolve(i) for i in node]
@@ -170,7 +205,7 @@ def add_key_in_dict_recursively(
         _seen.add(id(d))
         if criteria(d) and key not in d:
             d[key] = value
-        for v in d.values():
+        for v in _schema_children(d):
             add_key_in_dict_recursively(v, key, value, criteria, _seen)
     elif isinstance(d, list):
         if id(d) in _seen:
@@ -209,7 +244,7 @@ def force_additional_properties_false(d: Any, _seen: set[int] | None = None) -> 
                 d["properties"] = {}
             if "required" not in d:
                 d["required"] = []
-        for v in d.values():
+        for v in _schema_children(d):
             force_additional_properties_false(v, _seen)
     elif isinstance(d, list):
         if id(d) in _seen:
@@ -218,17 +253,6 @@ def force_additional_properties_false(d: Any, _seen: set[int] | None = None) -> 
         for i in d:
             force_additional_properties_false(i, _seen)
     return d
-
-
-_SCHEMA_MAP_KEYS: Final[frozenset[str]] = frozenset(
-    {"$defs", "definitions", "patternProperties", "properties"}
-)
-"""Keys whose value maps names to subschemas rather than being a schema itself."""
-
-_SCHEMA_DATA_KEYS: Final[frozenset[str]] = frozenset(
-    {"const", "default", "enum", "examples"}
-)
-"""Keys whose value is literal data, so it is not read as a schema."""
 
 
 def allows_additional_properties(schema: Any, _seen: set[int] | None = None) -> bool:
@@ -309,7 +333,7 @@ def strip_unsupported_formats(d: Any, _seen: set[int] | None = None) -> Any:
             and format_value not in OPENAI_SUPPORTED_FORMATS
         ):
             del d["format"]
-        for v in d.values():
+        for v in _schema_children(d):
             strip_unsupported_formats(v, _seen)
     elif isinstance(d, list):
         if id(d) in _seen:
@@ -373,7 +397,7 @@ def ensure_type_in_schemas(d: Any, _seen: set[int] | None = None) -> Any:
                         ensure_type_in_schemas(schema, _seen)
                         expanded.append(schema)
                 schema_list[:] = expanded
-        for v in d.values():
+        for v in _schema_children(d):
             ensure_type_in_schemas(v, _seen)
     elif isinstance(d, list):
         if id(d) in _seen:
@@ -487,7 +511,7 @@ def convert_oneof_to_anyof(
         if "oneOf" in schema:
             schema["anyOf"] = schema.pop("oneOf")
 
-        for value in schema.values():
+        for value in _schema_children(schema):
             if isinstance(value, dict):
                 convert_oneof_to_anyof(value, _seen)
             elif isinstance(value, list):
@@ -528,7 +552,7 @@ def ensure_all_properties_required(
             if properties:
                 schema["required"] = list(properties.keys())
 
-        for value in schema.values():
+        for value in _schema_children(schema):
             if isinstance(value, dict):
                 ensure_all_properties_required(value, _seen)
             elif isinstance(value, list):
@@ -581,7 +605,7 @@ def strip_null_from_types(
             elif len(non_null_types) > 1:
                 schema["type"] = non_null_types
 
-        for value in schema.values():
+        for value in _schema_children(schema):
             if isinstance(value, dict):
                 strip_null_from_types(value, _seen)
             elif isinstance(value, list):
@@ -647,12 +671,8 @@ def _strip_keys_recursive(
         _seen.add(id(d))
         for key in keys:
             d.pop(key, None)
-        for key, value in d.items():
-            if key == "properties" and isinstance(value, dict):
-                for property_schema in value.values():
-                    _strip_keys_recursive(property_schema, keys, _seen)
-            else:
-                _strip_keys_recursive(value, keys, _seen)
+        for value in _schema_children(d):
+            _strip_keys_recursive(value, keys, _seen)
     elif isinstance(d, list):
         if id(d) in _seen:
             return d
