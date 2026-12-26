@@ -5534,3 +5534,31 @@ def test_memory_remember_receives_task_content():
     assert "Researcher" in raw
     assert "Expected result:" in raw
     assert "Result:" in raw
+
+
+def test_manager_token_usage_is_not_double_counted():
+    """One manager LLM call feeds both counters; metrics must count it once."""
+    from crewai import Process, Task
+    from crewai.utilities.token_counter_callback import TokenCalcHandler
+
+    worker = Agent(role="Worker", goal="g", backstory="b", llm="gpt-4o-mini")
+    manager = Agent(role="Manager", goal="g", backstory="b", llm="gpt-4o-mini")
+    task = Task(description="d", expected_output="e", agent=worker)
+    crew = Crew(
+        agents=[worker],
+        tasks=[task],
+        process=Process.hierarchical,
+        manager_agent=manager,
+    )
+
+    usage = {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150}
+    manager.llm._track_token_usage_internal(usage)
+    TokenCalcHandler(manager._token_process).log_success_event(
+        kwargs={}, response_obj={"usage": usage}, start_time=0, end_time=0
+    )
+
+    metrics = crew.calculate_usage_metrics()
+    assert metrics.total_tokens == 150
+    assert metrics.prompt_tokens == 100
+    assert metrics.completion_tokens == 50
+    assert metrics.successful_requests == 1
