@@ -287,6 +287,9 @@ def _referenced_input_names(crew: Any) -> set[str]:
         placeholders.update(
             _extract_input_placeholders(getattr(task, "output_file", None))
         )
+        artifact_path = getattr(getattr(task, "artifact", None), "file_path", None)
+        if isinstance(artifact_path, str):
+            placeholders.update(_extract_input_placeholders(artifact_path))
 
     return placeholders
 
