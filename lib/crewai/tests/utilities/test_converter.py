@@ -1369,3 +1369,26 @@ def test_convert_to_model_refits_off_schema_json_for_output_json_with_function_c
     assert isinstance(output, str)
     assert json.loads(output) == json.loads(REFIT_ANSWER)
     assert llm.received[0][-1] == {"role": "user", "content": OFF_SCHEMA_ANSWER}
+
+
+@pytest.mark.parametrize("max_attempts", [0, -1, -10])
+def test_converter_rejects_non_positive_max_attempts(max_attempts: int) -> None:
+    with pytest.raises(ValidationError):
+        Converter(
+            text="{}",
+            llm=MagicMock(),
+            model=SimpleModel,
+            instructions="Convert.",
+            max_attempts=max_attempts,
+        )
+
+
+def test_converter_accepts_positive_max_attempts() -> None:
+    converter = Converter(
+        text="{}",
+        llm=MagicMock(),
+        model=SimpleModel,
+        instructions="Convert.",
+        max_attempts=1,
+    )
+    assert converter.max_attempts == 1
