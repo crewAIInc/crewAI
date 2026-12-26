@@ -1,0 +1,112 @@
+---
+title: أدوات Pangolinfo للتجارة الإلكترونية
+description: ابحث عن المنتجات واجلب تقييمات مختصرة عبر Walmart وTarget وBest Buy وHome Depot وLowe's وCostco وShopify باستخدام Pangolinfo.
+mode: "wide"
+---
+
+# أدوات Pangolinfo للتجارة الإلكترونية
+
+تجمع هذه الأدوات بين نقاط نهاية البحث عن تجار التجزئة والتقييمات في Pangolinfo. البحث والتقييمات أداتان منفصلتان تشتركان في عميل واحد، لذا يمكن لوكيل التسعير استخدام بحث المنتجات دون ترقيم صفحات التقييمات أو حقول التقييمات.
+
+تجار التجزئة المدعومون: Walmart وTarget وBest Buy وHome Depot وLowe's وCostco ومتاجر Shopify.
+
+## التثبيت
+
+```shell
+uv add crewai-tools requests
+```
+
+## متغيرات البيئة
+
+- `PANGOLINFO_API_KEY` (مطلوب)
+
+احصل على مفتاح API من لوحة تحكم Pangolinfo. راجع وثائق Pangolinfo API على https://docs.pangolinfo.com/.
+
+تفشل الأداتان عند الإنشاء عندما يكون `PANGOLINFO_API_KEY` مفقودًا، لذا يفشل أي فريق مكوّن بشكل خاطئ قبل تشغيل أي مهمة.
+
+## الأدوات المضمنة
+
+- `PangolinfoEcommerceSearchTool`: بحث عن المنتجات بالكلمات المفتاحية مع إسقاط مختصر ومحدود للنتائج.
+- `PangolinfoEcommerceReviewsTool`: تقييمات المنتجات حسب المعرف أو الرابط، مع الحفاظ على إشارات الشراء الموثق والتوزيع المشترك والحوافز.
+
+## أداة البحث
+
+القيمة الافتراضية لـ `max_results` هي 10 وتقبل من 1 إلى 50. يتم إسقاط النتائج إلى معرف المنتج والرابط والعنوان والسعر والعملة والتقييم وعدد التقييمات والصورة والعلامة التجارية والبائع والتوفر عند وجودها.
+
+| المعامل | مطلوب | ملاحظات |
+| --- | --- | --- |
+| `retailer` | نعم | `walmart` أو `target` أو `bestbuy` أو `homedepot` أو `lowes` أو `costco` أو `shopify` |
+| `keyword` | نعم | كلمة البحث، حتى 200 حرف |
+| `country` | لا | الافتراضي في Walmart وBest Buy وCostco هو `US` ويدعمان أيضًا `CA`؛ أما Target وHome Depot وLowe's فتقتصر على الولايات المتحدة. غير مدعوم في Shopify |
+| `domain` | Shopify فقط | مطلوب في بحث Shopify |
+| `page` | لا | صفحة تبدأ من 1، من 1 إلى 20. غير مدعوم في بحث Shopify |
+| `max_results` | لا | الافتراضي 10، والحد الأقصى 50 |
+| `zip_code` | لا | الرمز البريدي لكل مكالمة. عند تعيينه، يتم تمريره كـ `zipCode`؛ وعند حذفه، لا يتم إرسال أي معامل للرمز البريدي |
+
+لا تدرج وثائق بحث التجارة الإلكترونية العامة الحالية معامل رمز بريدي لنقاط النهاية هذه. تعامل مع `zip_code` كخيار صريح لكل مكالمة يتم تمريره فقط عندما تدعمه نقطة النهاية المستهدفة؛ واحذفه للاستخدام الافتراضي العادي لنقطة النهاية.
+
+## أداة التقييمات
+
+القيمة الافتراضية لـ `max_reviews` هي 20 وتقبل من 1 إلى 100. يتم اقتطاع التقييمات من جانب العميل بعد الإسقاط.
+
+| المعامل | مطلوب | ملاحظات |
+| --- | --- | --- |
+| `retailer` | نعم | `walmart` أو `target` أو `bestbuy` أو `homedepot` أو `lowes` أو `costco` أو `shopify` |
+| `product_id` | واحد من `product_id` أو `product_url` | معرف منتج تاجر التجزئة، يُرسل كنص |
+| `product_url` | واحد من `product_id` أو `product_url` | رابط منتج تاجر التجزئة |
+| `country` | لا | الافتراضي في Walmart وBest Buy وCostco هو `US` ويدعمان أيضًا `CA`؛ أما Home Depot وLowe's فتقتصر على الولايات المتحدة. غير مدعوم في Target |
+| `page` | لا | صفحة التقييمات التي تبدأ من 1 |
+| `page_size` | لا | احذفه للاستخدام الافتراضي لدى تاجر التجزئة. يقبل Walmart US القيمة 10 فقط |
+| `max_reviews` | لا | الافتراضي 20، والحد الأقصى 100 |
+| `include_merchant_reply` | لا | الافتراضي `false`؛ ضمّن ردود التجار عند إعادتها |
+| `include_full_timestamps` | لا | الافتراضي `false`؛ ضمّن الطابع الزمني الكامل `created_at` لكل تقييم |
+
+يشتمل الإسقاط الافتراضي على معرف التقييم والتقييم والعنوان ونص التقييم و`verified_purchase` و`is_syndicated` و`is_incentivized` والتاريخ. يتم الاحتفاظ بكائن `syndication` الخام عند وجوده. ردود التجار والطوابع الزمنية الكاملة اختيارية.
+
+## أمثلة
+
+### البحث عن المنتجات
+
+```python Code
+from crewai_tools import PangolinfoEcommerceSearchTool
+
+tool = PangolinfoEcommerceSearchTool()
+
+print(tool.run(
+    retailer="walmart",
+    keyword="wireless earbuds",
+    country="US",
+    max_results=10,
+))
+```
+
+في Shopify، مرّر نطاق المتجر بدلًا من الدولة والصفحة:
+
+```python Code
+print(tool.run(
+    retailer="shopify",
+    keyword="slow juicer",
+    domain="example.com",
+    max_results=10,
+))
+```
+
+### جلب التقييمات
+
+```python Code
+from crewai_tools import PangolinfoEcommerceReviewsTool
+
+tool = PangolinfoEcommerceReviewsTool()
+
+print(tool.run(
+    retailer="target",
+    product_id="12345678",
+    max_reviews=20,
+))
+```
+
+## استكشاف الأخطاء وإصلاحها
+
+- المفتاح المفقود: يفشل الإنشاء فورًا. عيّن `PANGOLINFO_API_KEY` قبل إنشاء أي أداة.
+- بحث Shopify دون `domain`: تعيد الأداة خطأ قبل إرسال الطلب.
+- تقييمات Walmart US: احذف `page_size` أو استخدم 10؛ يتم رفض القيم الأخرى قبل إرسال الطلب.
