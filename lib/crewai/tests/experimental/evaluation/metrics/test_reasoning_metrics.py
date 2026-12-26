@@ -99,6 +99,57 @@ class TestReasoningEfficiencyEvaluator(BaseEvaluationMetricsTest):
 
         mock_llm.call.assert_called_once()
 
+    @pytest.mark.parametrize(
+        "reply",
+        [
+            '{"feedback": "judge declined to rate this output"}',
+            '{"rating": 9, "feedback": "great"}',
+            '{"overall_score": null, "feedback": "unsure"}',
+        ],
+    )
+    @patch("crewai.utilities.llm_utils.create_llm")
+    def test_reply_without_score_is_unscored(
+        self, mock_create_llm, reply, mock_agent, mock_task, mock_output, llm_calls
+    ):
+        mock_llm = MagicMock(spec=LLM)
+        mock_llm.call.return_value = reply
+        mock_create_llm.return_value = mock_llm
+
+        evaluator = ReasoningEfficiencyEvaluator(llm=mock_llm)
+        evaluator._detect_loops = MagicMock(return_value=(False, []))
+
+        result = evaluator.evaluate(
+            agent=mock_agent,
+            task=mock_task,
+            execution_trace={"llm_calls": llm_calls},
+            final_output=mock_output,
+        )
+
+        assert isinstance(result, EvaluationScore)
+        assert result.score is None
+
+    @patch("crewai.utilities.llm_utils.create_llm")
+    def test_explicit_zero_score_is_kept(
+        self, mock_create_llm, mock_agent, mock_task, mock_output, llm_calls
+    ):
+        mock_llm = MagicMock(spec=LLM)
+        mock_llm.call.return_value = (
+            '{"overall_score": 0, "feedback": "very inefficient"}'
+        )
+        mock_create_llm.return_value = mock_llm
+
+        evaluator = ReasoningEfficiencyEvaluator(llm=mock_llm)
+        evaluator._detect_loops = MagicMock(return_value=(False, []))
+
+        result = evaluator.evaluate(
+            agent=mock_agent,
+            task=mock_task,
+            execution_trace={"llm_calls": llm_calls},
+            final_output=mock_output,
+        )
+
+        assert result.score == 0.0
+
     @patch("crewai.utilities.llm_utils.create_llm")
     def test_parse_error_handling(
         self, mock_create_llm, mock_agent, mock_task, mock_output, llm_calls
