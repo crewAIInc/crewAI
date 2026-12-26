@@ -90,4 +90,6 @@ class ScrapeElementFromWebsiteTool(BaseTool):
         )
         parsed = BeautifulSoup(page.content, "html.parser")
         elements = parsed.select(css_element)
-        return "\n".join([element.get_text() for element in elements])
+        return "\n".join(
+            element.get_text(separator="\n", strip=True) for element in elements
+        )
