@@ -194,6 +194,26 @@ class TestPrune:
             JsonProvider().prune(d, max_keep=10, branch="main")
             assert len(os.listdir(branch_dir)) == 1
 
+    def test_prune_negative_max_keep_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            branch_dir = os.path.join(d, "main")
+            os.makedirs(branch_dir)
+            for i in range(3):
+                with open(os.path.join(branch_dir, f"cp_{i}.json"), "w") as f:
+                    f.write("{}")
+
+            with pytest.raises(ValueError, match="max_keep"):
+                JsonProvider().prune(d, max_keep=-1, branch="main")
+            assert len(os.listdir(branch_dir)) == 3
+
+            db = os.path.join(d, "checkpoints.db")
+            with pytest.raises(ValueError, match="max_keep"):
+                SqliteProvider().prune(db, max_keep=-1, branch="main")
+
+    def test_negative_max_checkpoints_rejected(self) -> None:
+        with pytest.raises(ValueError):
+            CheckpointConfig(max_checkpoints=-1)
+
 
 
 
