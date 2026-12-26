@@ -367,4 +367,33 @@ def test_integration_valid_and_invalid():
     assert isinstance(results[3], OutputParserException)
 
 
+def test_final_answer_marker_inside_tool_input_does_not_hijack_action():
+    text = 'Thought: t\nAction: search\nAction Input: {"q": "Final Answer: x"}'
+    result = parser.parse(text)
+    assert isinstance(result, AgentAction)
+    assert result.tool == "search"
+    assert result.tool_input == '{"q": "Final Answer: x"}'
+
+
+def test_final_answer_keeps_later_marker_occurrences():
+    text = "Thought: t\nFinal Answer: first\nFinal Answer: second"
+    result = parser.parse(text)
+    assert isinstance(result, AgentFinish)
+    assert result.output == "first\nFinal Answer: second"
+
+
+def test_final_answer_at_start_of_text_still_parses():
+    result = parser.parse("Final Answer: done")
+    assert isinstance(result, AgentFinish)
+    assert result.output == "done"
+
+
+def test_inline_final_answer_without_action_still_finishes():
+    # A marker that is not at the start of a line still finishes the run
+    # when there is no action for it to be content of.
+    result = parser.parse("Thought: I know it. Final Answer: 42")
+    assert isinstance(result, AgentFinish)
+    assert result.output == "42"
+
+
 # TODO: ADD TEST TO MAKE SURE ** REMOVAL DOESN'T MESS UP ANYTHING
