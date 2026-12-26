@@ -6,6 +6,8 @@ from urllib.parse import urlparse
 from crewai.tools import BaseTool
 from pydantic import BaseModel, Field, field_validator
 
+from crewai_tools.security.safe_path import validate_url
+
 
 class FixedSeleniumScrapingToolSchema(BaseModel):
     """Input for SeleniumScrapingTool."""
@@ -153,6 +155,12 @@ class SeleniumScrapingTool(BaseTool):
         else:
             content.extend(self._get_elements_content(css_element, return_html))
 
+        # The browser follows redirects, and a page can navigate while the tool
+        # waits. Checking after the read covers any move made before it.
+        if self.driver is None:
+            raise RuntimeError("Driver not initialized. Call _run first.")
+        validate_url(self.driver.current_url)
+
         return content
 
     def _is_css_element_empty(self, css_element: str | None) -> bool:
@@ -191,6 +199,8 @@ class SeleniumScrapingTool(BaseTool):
 
         if not re.match(r"^https?://", url):
             raise ValueError("URL must start with http:// or https://")
+
+        validate_url(url)
 
         if self.driver is None:
             raise RuntimeError("Driver not initialized. Call _run first.")

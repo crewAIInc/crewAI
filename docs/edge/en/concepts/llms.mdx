@@ -235,9 +235,12 @@ In this section, you'll find detailed examples that help you select, configure, 
     - `previous_response_id`: ID of previous response for multi-turn
     - `include`: Additional data to include in response (e.g., `["reasoning.encrypted_content"]`)
     - `builtin_tools`: List of OpenAI built-in tools: `"web_search"`, `"file_search"`, `"code_interpreter"`, `"computer_use"`
+    - `tool_search`: Set to `True` to defer function tools and let the model load them on demand through OpenAI's hosted tool search (off by default). It has no effect with `api="completions"` or with fewer than 2 function tools, unless a tool sets `defer_loading=True`
     - `parse_tool_outputs`: Return structured `ResponsesAPIResult` with parsed built-in tool outputs
     - `auto_chain`: Automatically track and use response IDs for multi-turn conversations
     - `auto_chain_reasoning`: Track encrypted reasoning items for ZDR (Zero Data Retention) compliance
+
+    **Reasoning with tools:** GPT-6 Luna does not reason while it uses function tools unless you ask for it. Set `reasoning_effort`, for example `LLM(model="gpt-6-luna", reasoning_effort="medium")`, and CrewAI sends those calls to the Responses API, where the model can do both. Answers take longer and cost more.
 
     <Tip>
       Use the Responses API for new projects, especially when working with reasoning models (o1, o3, o4) or when you need native multimodal support for [files](/en/concepts/files).
@@ -396,6 +399,8 @@ In this section, you'll find detailed examples that help you select, configure, 
 
     Thinking modes and accepted parameters vary across Claude generations.
     Check the selected model's capabilities before enabling `thinking`.
+
+    To set how much Claude thinks and writes, set `reasoning_effort` (`"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"`); it is sent as Claude's effort. Left unset, the model's default applies. Which levels a model accepts, and its default, vary across Claude models: older ones reject effort, and some lack `xhigh` or `max`. Lower effort makes replies faster and cheaper; check the quality on your own tasks before you lower it.
 
     **When to Use Extended Thinking:**
     - Complex reasoning and multi-step problem solving

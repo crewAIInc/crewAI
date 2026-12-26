@@ -13,7 +13,6 @@ import click
 from crewai_core.printer import PRINTER
 from crewai_core.project import configured_project_definition
 from packaging import version
-import tomli
 
 from crewai.crew import Crew
 from crewai.llm import LLM
@@ -326,8 +325,7 @@ def load_crew_and_name() -> tuple[Crew, str]:
     if not pyproject_path.exists():
         raise FileNotFoundError("pyproject.toml not found in the current directory.")
 
-    with pyproject_path.open("rb") as f:
-        pyproject_data = tomli.load(f)
+    pyproject_data = read_toml(pyproject_path)
 
     project_name = pyproject_data["project"]["name"]
     folder_name = project_name

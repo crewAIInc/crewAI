@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   close-associated-prs:
-    if: github.event.issue.state_reason == 'completed'
+    if: contains(fromJSON('["completed", "not_planned"]'), github.event.issue.state_reason)
     runs-on: ubuntu-latest
     steps:
       - name: Close open associated pull requests
@@ -82,8 +82,18 @@ jobs:
                 : null;
             } while (cursor);
 
+            const outcome = context.payload.issue.state_reason === "not_planned"
+              ? "was closed as not planned"
+              : "has been completed";
+
             for (const pullNumber of pullRequests) {
               core.info(`Closing pull request #${pullNumber} associated with issue #${context.payload.issue.number}.`);
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pullNumber,
+                body: `Closing this pull request because the issue it addresses (#${context.payload.issue.number}) ${outcome}.`,
+              });
               await github.rest.pulls.update({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
