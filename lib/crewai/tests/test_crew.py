@@ -3170,6 +3170,69 @@ def test_replay_feature(researcher, writer):
         assert mock_execute_task.call_count == 3
 
 
+def test_replay_on_fresh_crew_sets_up_agents(writer):
+    """replay() on a fresh Crew must wire agents like kickoff() does.
+
+    The `crewai replay` CLI builds a new Crew in a new process, so its
+    agents start with no crew back-reference, step_callback, or
+    function_calling_llm. replay() previously skipped setup_agents, so the
+    replayed tasks ran with agent.crew=None and the crew-level callbacks
+    silently dropped.
+    """
+    first = Task(description="First task", expected_output="one", agent=writer)
+    second = Task(description="Second task", expected_output="two", agent=writer)
+    crew = Crew(agents=[writer], tasks=[first, second], process=Process.sequential)
+
+    def _output(task: Task) -> TaskOutput:
+        return TaskOutput(
+            description=task.description,
+            raw="ok",
+            agent="Writer",
+            json_dict=None,
+            output_format=OutputFormat.RAW,
+            pydantic=None,
+            summary="ok",
+            messages=[],
+        )
+
+    with patch.object(
+        Task, "execute_sync", side_effect=lambda *a, **k: _output(second)
+    ):
+        crew.kickoff()
+
+    # Fresh crew/agent, as in a new process: nothing wired yet.
+    fresh_writer = writer.copy()
+    fresh_writer.crew = None
+    fresh_writer.step_callback = None
+    fresh_first = Task(
+        description="First task", expected_output="one", agent=fresh_writer
+    )
+    fresh_second = Task(
+        description="Second task", expected_output="two", agent=fresh_writer
+    )
+
+    def step_callback(step: object) -> None:
+        pass
+
+    fresh_crew = Crew(
+        agents=[fresh_writer],
+        tasks=[fresh_first, fresh_second],
+        process=Process.sequential,
+        step_callback=step_callback,
+    )
+    assert fresh_writer.crew is None
+    assert fresh_writer.step_callback is None
+
+    stored = fresh_crew._task_output_handler.load()
+    with patch.object(
+        Task, "execute_sync", side_effect=lambda *a, **k: _output(fresh_second)
+    ):
+        fresh_crew.replay(stored[1]["task_id"])
+
+    assert fresh_writer.crew is fresh_crew
+    assert fresh_writer.step_callback is step_callback
+
+
 def test_replay_emits_paired_kickoff_events(researcher, writer):
     """replay() must emit its own CrewKickoffStartedEvent before completing.
 
