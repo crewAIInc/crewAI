@@ -411,15 +411,14 @@ class MCPToolResolver:
             await client.connect()
             tools_list = await client.list_tools()
         except (asyncio.CancelledError, Exception) as e:
-            if client.connected:
-                try:
-                    await client.disconnect()
-                except Exception as disconnect_error:
-                    if isinstance(disconnect_error, MCPConnectionError):
-                        raise disconnect_error from e
-                    self._logger.log(
-                        "error", f"Error during disconnect: {disconnect_error}"
-                    )
+            try:
+                await client.disconnect()
+            except Exception as disconnect_error:
+                if isinstance(disconnect_error, MCPConnectionError):
+                    raise disconnect_error from e
+                self._logger.log(
+                    "error", f"Error during disconnect: {disconnect_error}"
+                )
             if isinstance(e, MCPConnectionError):
                 raise
             if isinstance(e, asyncio.CancelledError):

@@ -75,6 +75,11 @@ class MCPSession:
         self._reader: asyncio.Task[None] | None = None
         self._failure: Exception | None = None
 
+    @property
+    def ended(self) -> bool:
+        """Whether the connection has ended, so that every request would fail."""
+        return self._failure is not None
+
     async def __aenter__(self) -> Self:
         """Start reading the transport's incoming messages."""
         self._reader = asyncio.create_task(self._read())
