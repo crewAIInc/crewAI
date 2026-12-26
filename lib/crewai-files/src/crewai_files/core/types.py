@@ -207,7 +207,9 @@ class BaseFile(ABC, BaseModel):
             TypeError: If the underlying source doesn't support async read.
         """
         source = self._file_source
-        if isinstance(source, (FilePath, FileBytes, AsyncFileStream, FileUrl)):
+        if isinstance(
+            source, (FilePath, FileBytes, FileStream, AsyncFileStream, FileUrl)
+        ):
             return await source.aread()
         raise TypeError(f"{type(source).__name__} does not support async read")
 
