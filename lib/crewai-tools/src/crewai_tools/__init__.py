@@ -147,6 +147,12 @@ from crewai_tools.tools.oxylabs_google_search_scraper_tool.oxylabs_google_search
 from crewai_tools.tools.oxylabs_universal_scraper_tool.oxylabs_universal_scraper_tool import (
     OxylabsUniversalScraperTool,
 )
+from crewai_tools.tools.pangolinfo_ecommerce_tool.pangolinfo_ecommerce_reviews_tool import (
+    PangolinfoEcommerceReviewsTool,
+)
+from crewai_tools.tools.pangolinfo_ecommerce_tool.pangolinfo_ecommerce_search_tool import (
+    PangolinfoEcommerceSearchTool,
+)
 from crewai_tools.tools.parallel_tools.parallel_search_tool import ParallelSearchTool
 from crewai_tools.tools.patronus_eval_tool.patronus_eval_tool import PatronusEvalTool
 from crewai_tools.tools.patronus_eval_tool.patronus_local_evaluator_tool import (
@@ -316,6 +322,8 @@ __all__ = [
     "OxylabsGoogleSearchScraperTool",
     "OxylabsUniversalScraperTool",
     "PDFSearchTool",
+    "PangolinfoEcommerceReviewsTool",
+    "PangolinfoEcommerceSearchTool",
     "ParallelSearchTool",
     "PatronusEvalTool",
     "PatronusLocalEvaluatorTool",
