@@ -92,6 +92,9 @@ def _any_value(value: Any) -> bytes:
         return _tag(2, 0) + _varint(int(value))
     if isinstance(value, str):
         return _message(1, value.encode())
+    # Match OpenTelemetry's _encode_value: accept int (and subclasses such as
+    # IntEnum/IntFlag), while letting non-int numbers.Integral scalars (e.g.
+    # numpy.int64) fall through and drop per attribute.
     if isinstance(value, int):
         int_value = int(value)
         if not (_INT64_MIN <= int_value <= _INT64_MAX):

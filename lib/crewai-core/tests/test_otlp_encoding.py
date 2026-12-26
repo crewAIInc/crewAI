@@ -8,6 +8,7 @@ these bytes (crewAI's telemetry, AMP's tracing) were built against it.
 from __future__ import annotations
 
 import enum
+import numbers
 import sys
 
 from crewai_core.otlp import encode_spans
@@ -191,6 +192,34 @@ class _Permissions(enum.IntFlag):
 
 class _CustomInt(int):
     pass
+
+
+class _NonIntIntegral:
+    """Minimal non-int numbers.Integral scalar (like numpy.int64)."""
+
+    def __init__(self, value: int) -> None:
+        self._value = value
+
+    def __int__(self) -> int:
+        return self._value
+
+
+numbers.Integral.register(_NonIntIntegral)
+
+
+@pytest.mark.timeout(5)
+def test_non_int_integral_scalar_matches_reference_encoder_drop() -> None:
+    test_span = span(
+        attributes={
+            "integral-scalar": _NonIntIntegral(3),
+            "kept": _Priority.HIGH,
+        }
+    )
+
+    assert (
+        encode_spans([test_span])
+        == reference_encode_spans([test_span]).SerializeToString()
+    )
 
 
 @pytest.mark.timeout(5)
