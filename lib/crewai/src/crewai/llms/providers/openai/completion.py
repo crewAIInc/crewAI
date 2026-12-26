@@ -2637,27 +2637,34 @@ class OpenAICompletion(BaseLLM):
                 return list(message.tool_calls)
 
             if message.tool_calls and available_functions:
-                tool_call = message.tool_calls[0]
-                if not isinstance(tool_call, ChatCompletionMessageFunctionToolCall):
-                    return message.content
-                function_name = tool_call.function.name
+                for tool_call in message.tool_calls:
+                    if not isinstance(tool_call, ChatCompletionMessageFunctionToolCall):
+                        continue
+                    function_name = tool_call.function.name
 
-                try:
-                    function_args = json.loads(tool_call.function.arguments)
-                except json.JSONDecodeError as e:
-                    logging.error(f"Failed to parse tool arguments: {e}")
-                    function_args = {}
+                    if function_name not in available_functions:
+                        logging.warning(
+                            f"Function '{function_name}' not found in "
+                            "available functions"
+                        )
+                        continue
 
-                result = self._handle_tool_execution(
-                    function_name=function_name,
-                    function_args=function_args,
-                    available_functions=available_functions,
-                    from_task=from_task,
-                    from_agent=from_agent,
-                )
+                    try:
+                        function_args = json.loads(tool_call.function.arguments)
+                    except json.JSONDecodeError as e:
+                        logging.error(f"Failed to parse tool arguments: {e}")
+                        continue
 
-                if result is not None:
-                    return result
+                    result = self._handle_tool_execution(
+                        function_name=function_name,
+                        function_args=function_args,
+                        available_functions=available_functions,
+                        from_task=from_task,
+                        from_agent=from_agent,
+                    )
+
+                    if result is not None:
+                        return result
 
             content = message.content or ""
 
@@ -3084,27 +3091,34 @@ class OpenAICompletion(BaseLLM):
                     ChatCompletionMessageFunctionToolCall,
                 )
 
-                tool_call = message.tool_calls[0]
-                if not isinstance(tool_call, ChatCompletionMessageFunctionToolCall):
-                    return message.content
-                function_name = tool_call.function.name
+                for tool_call in message.tool_calls:
+                    if not isinstance(tool_call, ChatCompletionMessageFunctionToolCall):
+                        continue
+                    function_name = tool_call.function.name
 
-                try:
-                    function_args = json.loads(tool_call.function.arguments)
-                except json.JSONDecodeError as e:
-                    logging.error(f"Failed to parse tool arguments: {e}")
-                    function_args = {}
+                    if function_name not in available_functions:
+                        logging.warning(
+                            f"Function '{function_name}' not found in "
+                            "available functions"
+                        )
+                        continue
 
-                result = self._handle_tool_execution(
-                    function_name=function_name,
-                    function_args=function_args,
-                    available_functions=available_functions,
-                    from_task=from_task,
-                    from_agent=from_agent,
-                )
+                    try:
+                        function_args = json.loads(tool_call.function.arguments)
+                    except json.JSONDecodeError as e:
+                        logging.error(f"Failed to parse tool arguments: {e}")
+                        continue
 
-                if result is not None:
-                    return result
+                    result = self._handle_tool_execution(
+                        function_name=function_name,
+                        function_args=function_args,
+                        available_functions=available_functions,
+                        from_task=from_task,
+                        from_agent=from_agent,
+                    )
+
+                    if result is not None:
+                        return result
 
             content = message.content or ""
 
