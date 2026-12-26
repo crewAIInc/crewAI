@@ -98,6 +98,12 @@ class TestVersionChecking:
         cache_data = {"version": "1.0.0"}
         assert _is_cache_valid(cache_data) is False
 
+    def test_is_cache_valid_with_future_timestamp(self) -> None:
+        """A future timestamp must not keep the cache valid indefinitely."""
+        future_time = datetime.now() + timedelta(days=365)
+        cache_data = {"timestamp": future_time.isoformat(), "version": "1.0.0"}
+        assert _is_cache_valid(cache_data) is False
+
     @patch("crewai_core.version.Path.exists")
     @patch("crewai_core.version.request.urlopen")
     def test_get_latest_version_from_pypi_success(
