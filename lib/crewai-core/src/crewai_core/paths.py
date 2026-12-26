@@ -9,8 +9,17 @@ import sys
 
 
 def get_project_directory_name() -> str:
-    """Return the current project directory name (or ``CREWAI_STORAGE_DIR``)."""
-    return os.environ.get("CREWAI_STORAGE_DIR", Path.cwd().name)
+    """Return the current project directory name (or ``CREWAI_STORAGE_DIR``).
+
+    A blank ``CREWAI_STORAGE_DIR`` (empty or whitespace-only, e.g. an
+    unfilled ``.env`` entry) counts as unset: passing ``""`` to
+    ``appdirs.user_data_dir`` collapses storage into the shared data root
+    itself, so every project would share one folder (and one
+    ``.crewai_user.json``), and ``"  "`` creates a folder literally named
+    with spaces.
+    """
+    configured = os.environ.get("CREWAI_STORAGE_DIR", "").strip()
+    return configured or Path.cwd().name or "crewai"
 
 
 def user_data_dir(appname: str | None = None) -> str:
