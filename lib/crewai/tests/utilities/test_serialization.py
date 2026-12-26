@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
+import json
 from typing import Any, List
 import uuid
 
@@ -237,3 +238,24 @@ def test_a_model_that_cannot_be_dumped_still_leaves_out_its_excluded_fields():
     assert "callback" in result["callback"]
     assert "secret" not in result
     assert "s3cret" not in str(result)
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_to_serializable_non_finite_float_is_none(value):
+    assert to_serializable(value) is None
+    assert to_serializable({"score": value}) == {"score": None}
+    assert to_serializable([value]) == [None]
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_to_string_non_finite_float_is_strict_json(value):
+    def reject_constant(name):
+        raise ValueError(name)
+
+    result = to_string({"score": value})
+    assert json.loads(result, parse_constant=reject_constant) == {"score": None}
+
+
+def test_to_serializable_finite_float_unchanged():
+    assert to_serializable(1.5) == 1.5
+    assert to_serializable({"score": 1.5}) == {"score": 1.5}
