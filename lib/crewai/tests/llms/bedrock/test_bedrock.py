@@ -735,6 +735,28 @@ def test_bedrock_tool_conversion():
     assert "inputSchema" in bedrock_tools[0]["toolSpec"]
 
 
+@pytest.mark.parametrize("parameters", [{}, None])
+def test_bedrock_tool_conversion_without_parameters(parameters):
+    """A tool with no arguments still gets the ``inputSchema`` Converse requires."""
+    tool = {
+        "type": "function",
+        "function": {
+            "name": "ping",
+            "description": "Takes no arguments",
+            "parameters": parameters,
+        },
+    }
+
+    bedrock_tools = bedrock_completion.BedrockCompletion._format_tools_for_converse(
+        [tool]
+    )
+
+    assert len(bedrock_tools) == 1
+    assert bedrock_tools[0]["toolSpec"]["inputSchema"] == {
+        "json": {"type": "object", "properties": {}}
+    }
+
+
 def test_bedrock_environment_variable_credentials(monkeypatch):
     """Pass AWS credentials and region from the environment to boto3."""
     monkeypatch.delenv("AWS_SESSION_TOKEN", raising=False)
