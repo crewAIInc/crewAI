@@ -664,11 +664,26 @@ class TestCorrelation:
         assert "Spearman correlation over 7 rows" in result
         assert "x ~ y: r = 1 (n = 7)" in result
 
-    def test_it_needs_two_numeric_columns(self):
+    @pytest.mark.parametrize("repeated", ["Units", " units "])
+    def test_repeated_columns_preserve_the_correlation_pair(self, repeated: str) -> None:
+        book = parse(b"Units,Revenue\n1,3\n2,5\n4,9\n", "sales.csv")
+        result = ask(
+            book,
+            "sales.csv",
+            operation="correlation",
+            columns=["Units", repeated, "Revenue"],
+        )
+        assert body(result) == (
+            "data: 3 rows. Pearson correlation over 3 rows; top 1 of 1 pairs by |r|:\n"
+            "Units ~ Revenue: r = 1 (n = 3)"
+        )
+
+    @pytest.mark.parametrize("columns", [["Amount", "Region"], ["Amount", "amount"]])
+    def test_it_needs_two_numeric_columns(self, columns: list[str]) -> None:
         with pytest.raises(
             QueryError, match=r"^correlation needs at least two numeric"
         ):
-            ask(operation="correlation", columns=["Amount", "Region"])
+            ask(operation="correlation", columns=columns)
 
 
 def test_the_query_schema_has_no_union_parameters():
