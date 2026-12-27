@@ -992,6 +992,15 @@ def _inline_top_level_ref(schema: dict[str, Any]) -> dict[str, Any]:
     return schema
 
 
+def _forward_ref_name(schema_id: int) -> str:
+    """Return the name a ``ForwardRef`` uses for a model that is still being built.
+
+    Pydantic evaluates it as Python source, so it is never the model's own name,
+    which a schema from an MCP server or an A2A peer can choose.
+    """
+    return f"_Model{schema_id}"
+
+
 def serialize_model_class(value: Any) -> Any:
     """Serialize a ``type[BaseModel]`` field value as its JSON schema.
 
@@ -1090,8 +1099,8 @@ def create_model_from_schema(  # type: ignore[no-any-unimported]
     )
 
     types_namespace: dict[str, Any] = {
-        entry.__name__: entry
-        for _, entry in in_progress.values()
+        _forward_ref_name(schema_id): entry
+        for schema_id, (_, entry) in in_progress.items()
         if isinstance(entry, type) and issubclass(entry, BaseModel)
     }
     for _, entry in in_progress.values():
@@ -1410,7 +1419,7 @@ def _json_schema_to_pydantic_type(
     if in_progress is not None:
         _, cached = in_progress.get(id(json_schema), (None, None))
         if isinstance(cached, str):
-            return ForwardRef(cached)
+            return ForwardRef(_forward_ref_name(id(json_schema)))
         if cached is not None:
             return cached
 

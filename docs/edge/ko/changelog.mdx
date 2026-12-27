@@ -4,6 +4,62 @@ description: "CrewAI의 제품 업데이트, 개선 사항 및 버그 수정"
 icon: "clock"
 mode: "wide"
 ---
+<Update label="2026년 12월 26일">
+  ## v1.15.55
+
+  [GitHub 릴리스 보기](https://github.com/crewAIInc/crewAI/releases/tag/1.15.55)
+
+  ## 변경 사항
+
+  ### 기능
+  - Excel 파일에 대한 의미 검색을 위한 XLSXSearchTool 추가
+  - 도구를 사용할 때 GPT-6 Luna의 reasoning_effort 구현
+  - 에이전트를 위한 독립 실행형 킥오프 루프 강화
+  - 에이전트가 항상 켜져 있는 스킬의 파일을 읽을 수 있도록 허용
+  - CrewAI의 자체 OTLP 인코더로 스팬 내보내기
+  - MCP SDK를 CrewAI의 자체 클라이언트로 교체
+  - 에이전트가 다시 읽을 수 있는 개요로 이전 도구 결과 전송
+  - TUI에서 채팅 턴이 얼마나 오랫동안 대기 중인지 표시
+
+  ### 버그 수정
+  - 복원된 메모리가 모델을 유지하도록 수정
+  - 체크포인트에서 기본적으로 자격 증명을 복원하는 문제 해결
+  - 크루, 에이전트 및 작업의 추적에서 자격 증명 숨기기
+  - SeleniumScrapingTool에서 개인 URL 차단
+  - 저장소에서 로드된 에이전트만 도구를 빌드하도록 보장
+  - NL2SQLTool의 데이터베이스를 읽기 전용으로 유지
+  - SSRF 가드를 통해 FileUrl 및 스프레드시트 URL 가져오기
+  - 체크포인트에서 도구 및 MCP 서버의 키 유지
+  - OAuth2 토큰을 검사할 때 청중 및 발급자 확인
+  - 텔레메트리에서 턴을 이중으로 계산하는 것을 방지하고 기여 격차를 해소
+  - 복원된 크루가 도구 승인과 같은 에이전트의 설정을 유지하도록 보장
+  - 타임아웃된 킥오프가 중지될 때 두 번째 오류 로그 기록하지 않기
+  - OpenAICompletion에서 타임아웃/재시도/토큰 한도 유효성 검사
+  - 승인 일시 중지 전에 실행된 도구 호출 유지
+  - 도구 승인이 후에 턴을 반복하지 않고 재개
+  - Windows에서 Esc 키로 화살표 키 선택기 취소
+
+  ### 문서
+  - 최근 변경 사항을 반영하기 위해 로그인, 텔레메트리 및 설치 문서 업데이트
+  - CrewAI AMP에 AG-UI 추가
+
+  ### 성능
+  - 채팅 시작 시 에이전트의 모델 연결 열기 최적화
+  - 변경된 부분만 다시 그려서 채팅 TUI 개선
+  - 첫 사용 시 저장소 백엔드를 구축하여 메모리 최적화
+  - 첫 사용 시 numpy 로드
+  - 에이전트의 MCP 서버를 한 번에 나열하기
+  - 긴 채팅을 매 턴마다 요약하는 대신 한 번만 요약
+
+  ### 리팩토링
+  - SSRF 가드를 crewai-core로 이동하고 숨겨진 호스트를 거부
+
+  ## 기여자
+
+  @RaghavChamadiya, @Vidit-Ostwal, @alexmarchenko-crewai, @gangjig, @github-actions[bot], @joaomdmoura, @kunal8164705, @lorenzejay, @surlymochan
+
+</Update>
+
 <Update label="2026년 12월 18일">
   ## v1.15.54
 
