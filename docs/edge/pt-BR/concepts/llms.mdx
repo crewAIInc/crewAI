@@ -32,6 +32,10 @@ Modelos de Linguagem de Grande Escala (LLMs) são a inteligência central por tr
 
 Existem diferentes locais no código do CrewAI onde você pode especificar o modelo a ser utilizado. Após definir o modelo usado, será necessário fornecer a configuração (como uma chave de API) para cada provedor de modelo. Veja a seção de [exemplos de configuração de provedores](#provider-configuration-examples) para seu provedor.
 
+<Tip>
+  Um agente também pode receber vários modelos, com um escolhido a cada execução. Veja "Escolhendo um Modelo para Cada Execução" na [página de agentes](/edge/pt-BR/concepts/agents).
+</Tip>
+
 <Tabs>
   <Tab title="1. Variáveis de Ambiente">
     A maneira mais simples de começar. Defina o modelo diretamente em seu ambiente, usando um arquivo `.env` ou no código do seu aplicativo. Se você utilizou `crewai create` para iniciar seu projeto, já estará configurado.

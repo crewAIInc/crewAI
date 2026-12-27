@@ -1,7 +1,8 @@
 """Pick the model for one run when an agent's ``llm`` names several.
 
-``llm`` takes a list of models, lightest first, or a dictionary of model to a note
-on when to use it, or to its settings with that note under ``when``. The choice is
+``llm`` takes a list of models, lightest first, each a name, an LLM or its settings
+with an optional note on when to use it under ``when``; or a dictionary of model to
+that note, or to its settings with the note under ``when``. The choice is
 made once, before a kickoff, a crew task or a chat turn starts, and the run happens on
 a copy of the agent that has only that model, so runs sharing an agent never change
 each other's model.
@@ -98,7 +99,8 @@ def as_choices(llm: Any) -> list[LLMChoice] | None:
     """The models ``llm`` names, or None when it is one model or its settings."""
     if isinstance(llm, dict):
         if not llm or _SETTINGS_KEYS & llm.keys():
-            return None
+            # One model; a note on when to use it has nothing to choose between.
+            return as_choices([llm]) if "when" in llm else None
         for key, note in llm.items():
             if not _names_a_model(key):
                 raise ValueError(
@@ -133,12 +135,25 @@ def as_choices(llm: Any) -> list[LLMChoice] | None:
         return None
     if not llm:
         raise ValueError("llm is an empty list; name at least one model")
-    return [
-        LLMChoice(llm=copy(item.llm), use_when=item.use_when)
-        if isinstance(item, LLMChoice)
-        else LLMChoice(llm=item)
-        for item in llm
-    ]
+    return [_list_choice(item) for item in llm]
+
+
+def _list_choice(item: Any) -> LLMChoice:
+    if isinstance(item, LLMChoice):
+        return LLMChoice(llm=copy(item.llm), use_when=item.use_when)
+    if isinstance(item, BaseModel) and not isinstance(item, BaseLLM):
+        item = item.model_dump(exclude_none=True)
+    if not isinstance(item, dict) or "when" not in item:
+        return LLMChoice(llm=item)
+    when = item["when"]
+    if not isinstance(when, str):
+        raise ValueError(
+            f"llm: the note on when to use {item.get('model')!r} must be text"
+        )
+    return LLMChoice(
+        llm={name: value for name, value in item.items() if name != "when"},
+        use_when=when,
+    )
 
 
 def llms_of(agent: BaseAgent) -> list[BaseLLM]:
