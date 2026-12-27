@@ -1,9 +1,10 @@
 """Pick the model for one run when an agent's ``llm`` names several.
 
 ``llm`` takes a list of models, lightest first, or a dictionary of model to a note
-on when to use it. The choice is made once, before a kickoff, a crew task or a chat
-turn starts, and the run happens on a copy of the agent that has only that model, so
-runs sharing an agent never change each other's model.
+on when to use it, or to its settings with that note under ``when``. The choice is
+made once, before a kickoff, a crew task or a chat turn starts, and the run happens on
+a copy of the agent that has only that model, so runs sharing an agent never change
+each other's model.
 """
 
 from __future__ import annotations
@@ -105,12 +106,29 @@ def as_choices(llm: Any) -> list[LLMChoice] | None:
                     "as its key, for example 'gpt-6-luna' or 'provider/model'; one "
                     "model with its settings needs a 'model' key"
                 )
-            if not isinstance(note, str):
+            when = note.get("when", "") if isinstance(note, dict) else note
+            if not isinstance(when, str):
                 raise ValueError(
-                    f"llm: the note on when to use {key!r} must be text. For a model "
-                    "with its own settings, pass a list of LLM objects"
+                    f"llm: the note on when to use {key!r} must be text, or an object "
+                    "with the note under 'when' next to the model's settings"
                 )
-        return [LLMChoice(llm=key, use_when=note) for key, note in llm.items()]
+            if isinstance(note, dict) and (named := _SETTINGS_KEYS & note.keys()):
+                raise ValueError(
+                    f"llm: {key!r} already names the model, so its settings can't have "
+                    f"{sorted(named)[0]!r}"
+                )
+        return [
+            LLMChoice(
+                llm={
+                    "model": key,
+                    **{name: value for name, value in note.items() if name != "when"},
+                },
+                use_when=note.get("when", ""),
+            )
+            if isinstance(note, dict)
+            else LLMChoice(llm=key, use_when=note)
+            for key, note in llm.items()
+        ]
     if not isinstance(llm, (list, tuple)):
         return None
     if not llm:

@@ -386,7 +386,16 @@ assistant = Agent(
 )
 ```
 
-Or pass a list, lightest first. Each model after the first is then used only for work the ones before it would likely get wrong. Use a list too when a model needs its own settings, since it also takes `LLM` objects:
+When a model needs its own settings, give it an object and put the note under `when`:
+
+```python Code
+llm={
+    "gpt-6-luna": {"when": "Everyday requests", "reasoning_effort": "low"},
+    "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing",
+}
+```
+
+Or pass a list, lightest first. Each model after the first is then used only for work the ones before it would likely get wrong. A list also takes `LLM` objects:
 
 ```python Code
 llm=["gpt-6-luna", "anthropic/claude-sonnet-5-6"]
@@ -424,7 +433,10 @@ The same fields work in `agent.json`:
 ```json agent.json
 {
   "llm": {
-    "gpt-6-luna": "Everyday requests: lookups, short replies, scheduling",
+    "gpt-6-luna": {
+      "when": "Everyday requests: lookups, short replies, scheduling",
+      "reasoning_effort": "low"
+    },
     "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing"
   },
   "router_llm": "gpt-6-luna"

@@ -404,7 +404,16 @@ assistant = Agent(
 )
 ```
 
-또는 가벼운 모델부터 순서대로 목록을 전달하세요. 이 경우 두 번째 이후의 모델은 앞의 모델이 틀릴 가능성이 높은 작업에만 사용됩니다. 목록은 `LLM` 객체도 받으므로, 모델에 별도 설정이 필요할 때도 목록을 사용하세요:
+모델에 별도 설정이 필요하면 객체를 전달하고 메모는 `when`에 넣으세요:
+
+```python Code
+llm={
+    "gpt-6-luna": {"when": "Everyday requests", "reasoning_effort": "low"},
+    "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing",
+}
+```
+
+또는 가벼운 모델부터 순서대로 목록을 전달하세요. 이 경우 두 번째 이후의 모델은 앞의 모델이 틀릴 가능성이 높은 작업에만 사용됩니다. 목록은 `LLM` 객체도 받습니다:
 
 ```python Code
 llm=["gpt-6-luna", "anthropic/claude-sonnet-5-6"]
@@ -442,7 +451,10 @@ router_llm="typesafe-ai/jev-latest"
 ```json agent.json
 {
   "llm": {
-    "gpt-6-luna": "Everyday requests: lookups, short replies, scheduling",
+    "gpt-6-luna": {
+      "when": "Everyday requests: lookups, short replies, scheduling",
+      "reasoning_effort": "low"
+    },
     "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing"
   },
   "router_llm": "gpt-6-luna"

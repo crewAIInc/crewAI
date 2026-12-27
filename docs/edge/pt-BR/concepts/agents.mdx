@@ -425,7 +425,16 @@ assistant = Agent(
 )
 ```
 
-Ou passe uma lista, do mais leve para o mais forte. Cada modelo depois do primeiro só é usado em trabalhos que os anteriores provavelmente errariam. Use a lista também quando um modelo precisa de configurações próprias, pois ela aceita objetos `LLM`:
+Quando um modelo precisa de configurações próprias, passe um objeto e coloque a nota em `when`:
+
+```python Code
+llm={
+    "gpt-6-luna": {"when": "Everyday requests", "reasoning_effort": "low"},
+    "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing",
+}
+```
+
+Ou passe uma lista, do mais leve para o mais forte. Cada modelo depois do primeiro só é usado em trabalhos que os anteriores provavelmente errariam. A lista também aceita objetos `LLM`:
 
 ```python Code
 llm=["gpt-6-luna", "anthropic/claude-sonnet-5-6"]
@@ -463,7 +472,10 @@ Os mesmos campos funcionam no `agent.json`:
 ```json agent.json
 {
   "llm": {
-    "gpt-6-luna": "Everyday requests: lookups, short replies, scheduling",
+    "gpt-6-luna": {
+      "when": "Everyday requests: lookups, short replies, scheduling",
+      "reasoning_effort": "low"
+    },
     "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing"
   },
   "router_llm": "gpt-6-luna"
