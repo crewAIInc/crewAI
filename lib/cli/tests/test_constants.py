@@ -192,12 +192,17 @@ def test_every_provider_extra_is_a_crewai_extra() -> None:
 
 def test_every_provider_create_offers_is_mapped_or_needs_no_extra() -> None:
     """A provider added to either picker has to be checked against crewai's
-    routing: openai, ollama and cerebras run on `crewai[tools]` alone."""
+    routing: openai, ollama, cerebras and acedatacloud run on `crewai[tools]` alone."""
     from crewai_cli.create_json_crew import _PROVIDERS
 
     offered = set(PROVIDERS) | {key for key, _ in _PROVIDERS}
 
-    assert offered - set(PROVIDER_EXTRAS) == {"openai", "ollama", "cerebras"}
+    assert offered - set(PROVIDER_EXTRAS) == {
+        "openai",
+        "ollama",
+        "cerebras",
+        "acedatacloud",
+    }
     assert set(PROVIDER_EXTRAS) <= offered
 
 
