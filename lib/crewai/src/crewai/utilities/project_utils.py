@@ -29,6 +29,7 @@ from rich.console import Console
 
 from crewai.crew import Crew
 from crewai.flow import Flow
+from crewai.utilities.import_utils import preload_numpy
 
 
 __all__ = [
@@ -53,26 +54,18 @@ __all__ = [
 console = Console()
 
 
-def _add_project_to_import_path() -> None:
-    """Put the current folder, and its ``src``, first on ``sys.path``."""
-    # `import crewai` leaves numpy for its first use. Used after this, a project's
-    # own `numpy` would be imported instead.
-    import numpy  # noqa: F401 - only its place in sys.modules is needed
-
-    current_dir = os.getcwd()
-    if current_dir not in sys.path:
-        sys.path.insert(0, current_dir)
-
-    src_dir = os.path.join(current_dir, "src")
-    if os.path.isdir(src_dir) and src_dir not in sys.path:
-        sys.path.insert(0, src_dir)
-
-
 def get_crews(crew_path: str = "crew.py", require: bool = False) -> list[Crew]:
     """Get the crew instances from a file."""
     crew_instances = []
+    preload_numpy()
     try:
-        _add_project_to_import_path()
+        current_dir = os.getcwd()
+        if current_dir not in sys.path:
+            sys.path.insert(0, current_dir)
+
+        src_dir = os.path.join(current_dir, "src")
+        if os.path.isdir(src_dir) and src_dir not in sys.path:
+            sys.path.insert(0, src_dir)
 
         search_paths = [".", "src"] if os.path.isdir("src") else ["."]
 
@@ -215,8 +208,15 @@ def get_flows(flow_path: str = "main.py") -> list[Flow[Any]]:
         A list of discovered Flow instances.
     """
     flow_instances: list[Flow[Any]] = []
+    preload_numpy()
     try:
-        _add_project_to_import_path()
+        current_dir = os.getcwd()
+        if current_dir not in sys.path:
+            sys.path.insert(0, current_dir)
+
+        src_dir = os.path.join(current_dir, "src")
+        if os.path.isdir(src_dir) and src_dir not in sys.path:
+            sys.path.insert(0, src_dir)
 
         search_paths = [".", "src"] if os.path.isdir("src") else ["."]
 
