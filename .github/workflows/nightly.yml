@@ -117,8 +117,8 @@ jobs:
           path: dist
 
       - name: Publish to PyPI
-        env:
-          UV_PUBLISH_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+        # Trusted publishing: uv exchanges this job's OIDC token (id-token: write,
+        # environment pypi) for a short-lived PyPI token, so no API token is stored.
         run: |
           failed=0
           for package in dist/*; do
@@ -128,7 +128,7 @@ jobs:
             fi
             echo "Publishing $package"
             # --check-url skips files already on PyPI so manual re-runs on the same day are idempotent.
-            if ! uv publish --check-url https://pypi.org/simple/ "$package"; then
+            if ! uv publish --trusted-publishing always --check-url https://pypi.org/simple/ "$package"; then
               echo "Failed to publish $package"
               failed=1
             fi
