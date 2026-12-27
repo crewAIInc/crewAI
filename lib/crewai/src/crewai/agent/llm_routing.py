@@ -195,10 +195,20 @@ def serialize_router_llm(value: Any) -> str | dict[str, Any] | None:
 
 def _labels(choices: list[LLMChoice]) -> list[str]:
     """What each model is called when picking; a repeated name gets its place."""
+    names = [cast(BaseLLM, choice.llm).model for choice in choices]
+    # A numbered label must not take another model's literal name, even
+    # when that model comes later in the list.
+    reserved = set(names)
     labels: list[str] = []
-    for n, choice in enumerate(choices):
-        name = cast(BaseLLM, choice.llm).model
-        labels.append(f"{name} ({n + 1})" if name in labels else name)
+    for position, name in enumerate(names, start=1):
+        if name not in labels:
+            labels.append(name)
+            continue
+        suffix = position
+        while (label := f"{name} ({suffix})") in reserved:
+            suffix += 1
+        reserved.add(label)
+        labels.append(label)
     return labels
 
 
