@@ -218,22 +218,23 @@ class SeleniumScrapingTool(BaseTool):
             time.sleep(sleep_time)
 
     def _is_cookie_for_page(self, cookie: dict[str, Any], url: str, page: str) -> bool:
-        """Whether the developer chose the site of the open page for the cookie.
+        """Whether the open page is on the site the developer chose for the cookie.
 
-        They do so with the cookie's ``domain`` or by fixing ``website_url``. A
-        cookie with neither would go to whatever site the model asks for.
+        That is the cookie's ``domain`` or else the site of a fixed ``website_url``.
+        The page can be elsewhere: the agent may pick it, and a site may redirect.
         """
         host = urlparse(page).hostname or ""
-        if domain := str(cookie.get("domain") or "").lstrip(".").lower():
-            return host == domain or host.endswith(f".{domain}")
-        if url == self.website_url:
+        site = str(cookie.get("domain") or "").lstrip(".").lower()
+        if not site and url == self.website_url:
+            site = (urlparse(url).hostname or "").removeprefix("www.")
+        if site and (host == site or host.endswith(f".{site}")):
             return True
-        logger.warning(
-            "SeleniumScrapingTool did not send its cookie to %s: the agent chose that "
-            "site. Add a 'domain' to the cookie, or set website_url on the tool, to "
-            "say which site the cookie is for.",
-            host,
-        )
+        if not cookie.get("domain"):
+            logger.warning(
+                "SeleniumScrapingTool did not send its cookie to %s. Add a 'domain' to "
+                "the cookie to say which site it is for.",
+                host,
+            )
         return False
 
     def close(self) -> None:
