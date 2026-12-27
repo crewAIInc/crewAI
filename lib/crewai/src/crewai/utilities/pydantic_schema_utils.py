@@ -105,7 +105,7 @@ _SCHEMA_MAP_KEYS: Final[frozenset[str]] = frozenset(
 """Keys whose value maps names to subschemas rather than being a schema itself."""
 
 _SCHEMA_DATA_KEYS: Final[frozenset[str]] = frozenset(
-    {"const", "default", "enum", "examples"}
+    {"const", "default", "enum", "example", "examples"}
 )
 """Keys whose value is literal data, so it is not read as a schema."""
 
@@ -113,7 +113,8 @@ _SCHEMA_DATA_KEYS: Final[frozenset[str]] = frozenset(
 def _schema_children(node: dict[str, Any]) -> Iterable[Any]:
     """Yield the child nodes of a schema dict that are themselves schemas.
 
-    Literal data under ``const``/``default``/``enum``/``examples`` is skipped:
+    Literal data under ``const``/``default``/``enum``/``example``/``examples``
+    is skipped:
     rewriting it as if it were a schema corrupts the declared value. Values
     under map keys (``properties`` and friends) are yielded by name, so a
     property literally named ``default`` is still walked as a schema.

@@ -1949,7 +1949,7 @@ class TestLeadingUnderscorePropertyNames:
 
 
 class TestSchemaLiteralDataPreserved:
-    """const/default/enum/examples hold literal data, not subschemas."""
+    """const/default/enum/example/examples hold literal data, not subschemas."""
 
     def test_strict_sanitizer_leaves_const_and_enum_literals(self) -> None:
         schema = {
@@ -2015,3 +2015,47 @@ class TestSchemaLiteralDataPreserved:
             "$ref": "#/$defs/Thing"
         }
         assert resolved["properties"]["thing"] == {"type": "string"}
+
+    def test_walkers_leave_example_literal(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {
+                "payload": {
+                    "type": "object",
+                    "properties": {"kind": {"type": "string"}},
+                    "example": {
+                        "title": "keep-me",
+                        "type": "object",
+                        "format": "email",
+                    },
+                },
+                # A property named "example" is still a schema.
+                "example": {
+                    "type": "object",
+                    "properties": {"x": {"type": "string"}},
+                },
+            },
+        }
+        out = force_additional_properties_false(deepcopy(schema))
+        assert out["properties"]["payload"]["example"] == {
+            "title": "keep-me",
+            "type": "object",
+            "format": "email",
+        }
+        assert out["properties"]["example"]["additionalProperties"] is False
+
+    def test_resolve_refs_leaves_ref_shaped_example(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {
+                "payload": {
+                    "type": "object",
+                    "example": {"$ref": "#/$defs/Thing"},
+                },
+            },
+            "$defs": {"Thing": {"type": "string"}},
+        }
+        resolved = resolve_refs(deepcopy(schema))
+        assert resolved["properties"]["payload"]["example"] == {
+            "$ref": "#/$defs/Thing"
+        }
