@@ -998,9 +998,14 @@ def _forward_ref_name(model_name: str, schema_id: int) -> str:
 
     Pydantic evaluates that name as Python source, and a schema from an MCP
     server or an A2A peer chooses its own titles, so only a plain identifier is
-    used as it is.
+    used as it is. Python respells some non-ASCII identifiers when it reads them,
+    and such a name would not be found again.
     """
-    if model_name.isidentifier() and not keyword.iskeyword(model_name):
+    if (
+        model_name.isascii()
+        and model_name.isidentifier()
+        and not keyword.iskeyword(model_name)
+    ):
         return model_name
     return f"_Model{schema_id}"
 

@@ -1029,7 +1029,9 @@ class TestRecursiveModelNames:
             model.model_validate({"": {"value": "a", "child": {"value": 1}}})
         assert title in str(model.model_json_schema())
 
-    @pytest.mark.parametrize("prop", ["child-node", "my child", "2nd"])
+    @pytest.mark.parametrize(
+        "prop", ["child-node", "my child", "2nd", "caf\u00e9", "cafe\u0301", "\ufb01le"]
+    )
     def test_a_property_that_is_not_an_identifier_can_recurse(self, prop: str) -> None:
         schema = {
             "type": "object",
