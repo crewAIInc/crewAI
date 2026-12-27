@@ -91,7 +91,8 @@ class SQLiteFlowPersistence(FlowPersistence):
         return self
 
     def init_db(self) -> None:
-        """Create the necessary tables if they don't exist."""
+        """Create the database's folder and tables if they don't exist."""
+        Path(self.db_path).parent.mkdir(parents=True, exist_ok=True)
         deadline = monotonic() + _SQLITE_BUSY_TIMEOUT_SECONDS
         while True:
             try:

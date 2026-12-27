@@ -889,3 +889,14 @@ def test_class_persist_saves_reply_from_inherited_conversational_handler(tmp_pat
     saved_state = persistence.load_state("s1")
     assert saved_state is not None
     assert [m["content"] for m in saved_state["messages"]] == ["hi", "echo: hi"]
+
+
+def test_sqlite_persistence_creates_missing_parent_directory(tmp_path):
+    """A db_path in a folder that does not exist yet still saves and loads."""
+    db_path = tmp_path / "data" / "flows" / "states.db"
+
+    persistence = SQLiteFlowPersistence(str(db_path))
+    persistence.save_state("flow-1", "step", {"counter": 1})
+
+    assert db_path.is_file()
+    assert persistence.load_state("flow-1") == {"counter": 1}
