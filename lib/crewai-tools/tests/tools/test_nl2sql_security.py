@@ -605,6 +605,55 @@ class TestCTEUnknownCommand:
 # SQL comment injection bypass tests
 
 
+class TestCTENamedWindow:
+    """``WINDOW w AS (...)`` looks like a CTE definition but is not one."""
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "WITH c AS (SELECT 1 AS a) SELECT a, SUM(a) OVER w AS t FROM c "
+            "WINDOW w AS (ORDER BY a) ORDER BY a",
+            "WITH c AS (SELECT a, SUM(a) OVER w AS t FROM (SELECT 1 AS a) "
+            "WINDOW w AS (ORDER BY a)) SELECT a, t FROM c",
+            "WITH b AS (SELECT 1 AS a), c AS (SELECT a FROM b) "
+            "SELECT a, SUM(a) OVER w AS t FROM c WINDOW w AS (ORDER BY a) LIMIT 5",
+        ],
+        ids=["main_query", "cte_body", "several_ctes"],
+    )
+    def test_read_runs_in_read_only_mode(self, query: str):
+        assert _make_tool()._run(query) == [{"a": 1, "t": 1}]
+
+    def test_write_before_window_blocked(self):
+        with pytest.raises(ValueError, match="'INSERT' statement after a CTE"):
+            _make_tool()._validate_query(
+                "WITH c AS (SELECT 1 AS a) INSERT INTO t "
+                "SELECT SUM(a) OVER w FROM c WINDOW w AS (ORDER BY a)"
+            )
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "WITH c AS (SELECT 1 AS a) INSERT INTO t "
+            "SELECT SUM(a) OVER w FROM c WINDOW w AS (ORDER BY a)",
+            "WITH c AS (WITH b AS (SELECT 1 AS a) SELECT a FROM b) "
+            "INSERT INTO t SELECT a FROM c",
+        ],
+        ids=["named_window", "nested_cte"],
+    )
+    def test_write_is_committed(self, query: str):
+        tool = _make_tool(allow_dml=True)
+        session = MagicMock()
+        session.execute.return_value.returns_rows = False
+
+        with (
+            patch(f"{MODULE}.create_engine"),
+            patch(f"{MODULE}.sessionmaker", return_value=lambda: session),
+        ):
+            tool.execute_sql(query)
+
+        session.commit.assert_called_once()
+
+
 class TestSQLCommentInjection:
     """Read-only mode refuses commented statements instead of stripping comments."""
 

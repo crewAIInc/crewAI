@@ -163,6 +163,8 @@ def _has_sql_comment(sql: str, db_uri: str) -> bool:
 
 
 _AS_PAREN_RE = re.compile(r"\bAS\s*(?:(?:NOT\s+)?MATERIALIZED\s*)?\(", re.IGNORECASE)
+# What can follow a CTE's body before the next CTE. PostgreSQL has SEARCH and CYCLE.
+_CTE_CONTINUES_RE = re.compile(r"\s*(?:,|(?:SEARCH|CYCLE)\b)", re.IGNORECASE)
 
 
 def _iter_as_paren_matches(stmt: str) -> Iterator[re.Match[str]]:
@@ -245,6 +247,10 @@ def _extract_main_query_after_cte(stmt: str) -> str | None:
     """
     last_cte_end = 0
     for m in _iter_as_paren_matches(stmt):
+        if m.start() < last_cte_end:
+            continue  # Inside the previous CTE's body.
+        if last_cte_end and not _CTE_CONTINUES_RE.match(stmt, last_cte_end):
+            break  # In the main query, such as ``WINDOW w AS (...)``.
         last_cte_end = _find_matching_close_paren(stmt, m.end())
 
     if last_cte_end > 0:
