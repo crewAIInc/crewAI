@@ -1527,7 +1527,6 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             # The serialized context carries the full LLM config (a dict, or a
             # legacy model string) — the single source for cross- and
             # same-process resume.
-            previous_feedback = self.last_human_feedback
             result = await self._finalize_human_feedback(
                 method_name=context.method_name,
                 method_output=context.method_output,
@@ -1536,6 +1535,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 default_outcome=context.default_outcome,
                 llm=context.llm,
                 metadata=context.metadata,
+                record=False,
             )
             collapsed_outcome = result.outcome
             resumed_method_output = (
@@ -1550,31 +1550,28 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             if feedback_definition is not None:
                 # A reply that resumes a paused flow (e.g. email review on AMP)
                 # teaches the same lessons as one that arrives during the run.
-                try:
-                    await self._store_feedback_lessons(
-                        feedback_definition,
-                        context.method_name,
-                        context.method_output,
-                        feedback,
-                        context.llm,
-                    )
-                except Exception:
-                    # learn_strict re-raised and the review stays pending: undo the
-                    # recorded reply so a retry on this instance records it once.
-                    self.human_feedback_history.pop()
-                    self.last_human_feedback = previous_feedback
-                    raise
+                await self._store_feedback_lessons(
+                    feedback_definition,
+                    context.method_name,
+                    context.method_output,
+                    feedback,
+                    context.llm,
+                )
 
-            self._completed_methods.add(FlowMethodName(context.method_name))
-
-            await asyncio.to_thread(
-                self._persist_method_completion, FlowMethodName(context.method_name)
-            )
-
-            self._pending_feedback_context = None
+            # Persist before touching in-memory state. A failed write leaves
+            # this instance paused on the same pending context, so a retry
+            # records one reply and publishes to listeners once.
+            method_name = FlowMethodName(context.method_name)
+            await asyncio.to_thread(self._persist_method_completion, method_name)
 
             if self.persistence is not None:
                 self.persistence.clear_pending_feedback(context.flow_id)
+
+            # The stores hold the reply now: record it and mark the method
+            # complete in memory.
+            self._completed_methods.add(method_name)
+            self._record_human_feedback(result)
+            self._pending_feedback_context = None
         except Exception as e:
             if not self.suppress_flow_events:
                 crewai_event_bus.emit(
@@ -3805,6 +3802,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         default_outcome: str | None,
         llm: Any,
         metadata: dict[str, Any],
+        record: bool = True,
     ) -> HumanFeedbackResult:
         collapsed_outcome: str | None = None
         answer = raw_feedback.strip()
@@ -3842,9 +3840,14 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             method_name=method_name,
             metadata=metadata,
         )
+        if record:
+            self._record_human_feedback(result)
+        return result
+
+    def _record_human_feedback(self, result: HumanFeedbackResult) -> None:
+        """Append a feedback result to the flow's feedback history."""
         self.human_feedback_history.append(result)
         self.last_human_feedback = result
-        return result
 
     def _resolve_feedback_provider(
         self, feedback_definition: FlowHumanFeedbackDefinition
