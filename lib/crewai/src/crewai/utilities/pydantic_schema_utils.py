@@ -19,7 +19,6 @@ from collections.abc import Callable, Iterable
 from copy import deepcopy
 from dataclasses import dataclass
 import datetime
-import keyword
 import logging
 from typing import (
     TYPE_CHECKING,
@@ -993,20 +992,12 @@ def _inline_top_level_ref(schema: dict[str, Any]) -> dict[str, Any]:
     return schema
 
 
-def _forward_ref_name(model_name: str, schema_id: int) -> str:
+def _forward_ref_name(schema_id: int) -> str:
     """Return the name a ``ForwardRef`` uses for a model that is still being built.
 
-    Pydantic evaluates that name as Python source, and a schema from an MCP
-    server or an A2A peer chooses its own titles, so only a plain identifier is
-    used as it is. Python respells some non-ASCII identifiers when it reads them,
-    and such a name would not be found again.
+    Pydantic evaluates it as Python source, so it is never the model's own name,
+    which a schema from an MCP server or an A2A peer can choose.
     """
-    if (
-        model_name.isascii()
-        and model_name.isidentifier()
-        and not keyword.iskeyword(model_name)
-    ):
-        return model_name
     return f"_Model{schema_id}"
 
 
@@ -1108,7 +1099,7 @@ def create_model_from_schema(  # type: ignore[no-any-unimported]
     )
 
     types_namespace: dict[str, Any] = {
-        _forward_ref_name(entry.__name__, schema_id): entry
+        _forward_ref_name(schema_id): entry
         for schema_id, (_, entry) in in_progress.items()
         if isinstance(entry, type) and issubclass(entry, BaseModel)
     }
@@ -1428,7 +1419,7 @@ def _json_schema_to_pydantic_type(
     if in_progress is not None:
         _, cached = in_progress.get(id(json_schema), (None, None))
         if isinstance(cached, str):
-            return ForwardRef(_forward_ref_name(cached, id(json_schema)))
+            return ForwardRef(_forward_ref_name(id(json_schema)))
         if cached is not None:
             return cached
 
