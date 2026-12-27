@@ -425,13 +425,24 @@ def test_a_cookie_goes_from_a_fixed_www_site_to_the_same_site_without_it(
     assert driver.cookies == [("https://example.com/", COOKIE)]
 
 
-def test_a_cookie_does_not_follow_a_fixed_site_to_another_one(any_public_host, caplog):
-    driver = CookieDriver(redirect="https://example.org/login")
+@pytest.mark.parametrize(
+    ("fixed", "landed"),
+    [
+        ("https://example.com", "https://example.org/login"),
+        ("https://example.com", "https://notexample.com/"),
+        ("https://example.com", "https://example.com.evil.org/"),
+        ("https://www.com", "https://other.com/"),
+    ],
+)
+def test_a_cookie_does_not_follow_a_fixed_site_to_another_one(
+    any_public_host, caplog, fixed, landed
+):
+    driver = CookieDriver(redirect=landed)
     tool = SeleniumScrapingTool(
-        website_url="https://example.com", cookie=COOKIE, driver=driver, wait_time=0
+        website_url=fixed, cookie=COOKIE, driver=driver, wait_time=0
     )
 
-    assert tool.run() == "content of https://example.org/login"
+    assert tool.run() == f"content of {landed}"
     assert driver.cookies == []
     assert "Add a 'domain' to the cookie" in caplog.text
 

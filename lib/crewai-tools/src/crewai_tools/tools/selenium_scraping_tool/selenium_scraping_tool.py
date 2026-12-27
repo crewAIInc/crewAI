@@ -226,7 +226,9 @@ class SeleniumScrapingTool(BaseTool):
         host = urlparse(page).hostname or ""
         site = str(cookie.get("domain") or "").lstrip(".").lower()
         if not site and url == self.website_url:
-            site = (urlparse(url).hostname or "").removeprefix("www.")
+            site = urlparse(url).hostname or ""
+            if host and host == site.removeprefix("www."):
+                return True
         if site and (host == site or host.endswith(f".{site}")):
             return True
         if not cookie.get("domain"):
