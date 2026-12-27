@@ -25,10 +25,6 @@ from crewai_core.tool_credentials import (
     build_env_with_all_tool_credentials as build_env_with_all_tool_credentials,
     build_env_with_tool_repository_credentials as build_env_with_tool_repository_credentials,
 )
-
-# Loaded here on purpose: get_crews and get_flows put the project folder on sys.path,
-# and loaded after that, a project's own `numpy` would be imported instead.
-import numpy  # noqa: F401 - imported for its place in sys.modules
 from rich.console import Console
 
 from crewai.crew import Crew
@@ -57,17 +53,26 @@ __all__ = [
 console = Console()
 
 
+def _add_project_to_import_path() -> None:
+    """Put the current folder, and its ``src``, first on ``sys.path``."""
+    # `import crewai` leaves numpy for its first use. Used after this, a project's
+    # own `numpy` would be imported instead.
+    import numpy  # noqa: F401 - only its place in sys.modules is needed
+
+    current_dir = os.getcwd()
+    if current_dir not in sys.path:
+        sys.path.insert(0, current_dir)
+
+    src_dir = os.path.join(current_dir, "src")
+    if os.path.isdir(src_dir) and src_dir not in sys.path:
+        sys.path.insert(0, src_dir)
+
+
 def get_crews(crew_path: str = "crew.py", require: bool = False) -> list[Crew]:
     """Get the crew instances from a file."""
     crew_instances = []
     try:
-        current_dir = os.getcwd()
-        if current_dir not in sys.path:
-            sys.path.insert(0, current_dir)
-
-        src_dir = os.path.join(current_dir, "src")
-        if os.path.isdir(src_dir) and src_dir not in sys.path:
-            sys.path.insert(0, src_dir)
+        _add_project_to_import_path()
 
         search_paths = [".", "src"] if os.path.isdir("src") else ["."]
 
@@ -211,13 +216,7 @@ def get_flows(flow_path: str = "main.py") -> list[Flow[Any]]:
     """
     flow_instances: list[Flow[Any]] = []
     try:
-        current_dir = os.getcwd()
-        if current_dir not in sys.path:
-            sys.path.insert(0, current_dir)
-
-        src_dir = os.path.join(current_dir, "src")
-        if os.path.isdir(src_dir) and src_dir not in sys.path:
-            sys.path.insert(0, src_dir)
+        _add_project_to_import_path()
 
         search_paths = [".", "src"] if os.path.isdir("src") else ["."]
 
