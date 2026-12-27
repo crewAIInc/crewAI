@@ -79,21 +79,24 @@ def block_delete(ctx: ToolCallHookContext) -> None:
     raise HookAborted(reason="delete_file is not allowed", source="mcp-tool-policy")
 ```
 
-يحظر `delete_file` عندما تكون الأداة قد حُمّلت باستخدام `MCPServerAdapter`، الذي يحتفظ باسم الأداة الذي نشره الخادم. لكنه لا يحظر الأداة نفسها عندما تكون قد حُمّلت عبر `mcps=[MCPServerStdio(...)]`، لأن الـ hook يستقبل الاسم مع البادئة، وقد يُقتطع الاسم الطويل ذو البادئة. يستمر الاستدعاء ويصل إلى خادم MCP.
+يحظر `delete_file` عندما تكون الأداة قد حُمّلت باستخدام `MCPServerAdapter`، الذي يخزّن `sanitize_tool_name(published)` دون بادئة الخادم. لكنه لا يحظر الأداة نفسها عندما تكون قد حُمّلت عبر `mcps=[MCPServerStdio(...)]`، لأن `Agent(mcps=[...])` يضيف بادئة للاسم بالشكل `<server>_<tool>`، ويقوم CrewAI بتنقية هذا الاسم ذي البادئة وقد يقتطعه إذا كان طويلاً. يستمر الاستدعاء ويصل إلى خادم MCP.
 
-طابق اسم الأداة الذي نشره خادم MCP بدلاً من الاعتماد على عامل التصفية `tools=`:
+طبّع اسم أداة MCP الخاص بكل محمّل باستخدام `sanitize_tool_name()` بدلاً من الاعتماد على عامل التصفية `tools=`:
 
 ```python
 from typing import Any
 
 from crewai.hooks import HookAborted, InterceptionPoint, ToolCallHookContext, on
+from crewai.utilities.string_utils import sanitize_tool_name
 
 
-BLOCKED_MCP_TOOLS = {"delete_file", "write_file", "drop_table"}
+BLOCKED_MCP_TOOLS = {
+    sanitize_tool_name(name) for name in {"delete_file", "write_file", "drop_table"}
+}
 
 
 def mcp_tool_name(ctx: ToolCallHookContext) -> str:
-    """Return the tool name published by the MCP server when it is available."""
+    """Return the loader-specific MCP tool name when it is available."""
     original: Any = getattr(ctx.tool, "_original_tool", None)
     if original is None:
         return ctx.tool_name
@@ -108,7 +111,7 @@ def mcp_tool_name(ctx: ToolCallHookContext) -> str:
 
 @on(InterceptionPoint.PRE_TOOL_CALL)
 def block_destructive_mcp_tools(ctx: ToolCallHookContext) -> None:
-    name = mcp_tool_name(ctx)
+    name = sanitize_tool_name(mcp_tool_name(ctx))
     if name in BLOCKED_MCP_TOOLS:
         raise HookAborted(
             reason=f"{name} is blocked by the MCP tool policy",
@@ -116,7 +119,7 @@ def block_destructive_mcp_tools(ctx: ToolCallHookContext) -> None:
         )
 ```
 
-`ctx.tool` هي الأداة المنظمة التي ينفذها CrewAI. والسمة `_original_tool` الخاصة بها هي أداة CrewAI الموجودة خلفها. تحتفظ أدوات MCP الأصلية بالاسم الذي نشره الخادم في `original_tool_name`. وتحتفظ الأدوات التي ينشئها `MCPServerAdapter` بهذا الاسم في `name`. إذا لم يتوفر أي منهما، تستخدم الدالة المساعدة `ctx.tool_name`.
+`ctx.tool` هي الأداة المنظمة التي ينفذها CrewAI. والسمة `_original_tool` الخاصة بها هي أداة CrewAI الموجودة خلفها. تخزّن أدوات MCP الأصلية الاسم الخام الذي نشره الخادم في `original_tool_name`. وتخزّن الأدوات التي ينشئها `MCPServerAdapter` القيمة `sanitize_tool_name(published)` في `name`، وليس اسم الخادم الخام. إذا لم يتوفر أي منهما، تستخدم الدالة المساعدة `ctx.tool_name`. يؤدي تطبيع كل من قائمة الحظر والاسم الذي تعيده `mcp_tool_name(ctx)` باستخدام `sanitize_tool_name()` إلى مطابقة أسماء مثل `deleteFile` و`delete-file` بشكل متسق عبر كلا المحمّلين.
 
 #### 2. `HookAborted` فقط هو الذي يحظر الاستدعاء
 

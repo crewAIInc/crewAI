@@ -79,21 +79,24 @@ def block_delete(ctx: ToolCallHookContext) -> None:
     raise HookAborted(reason="delete_file is not allowed", source="mcp-tool-policy")
 ```
 
-blocks `delete_file` when the tool was loaded with `MCPServerAdapter`, which keeps the tool name published by the server. It does not block the same tool when the tool was loaded through `mcps=[MCPServerStdio(...)]`, because the hook receives the prefixed name, and a long prefixed name can be truncated. The call continues and reaches the MCP server.
+blocks `delete_file` when the tool was loaded with `MCPServerAdapter`, which stores `sanitize_tool_name(published)` without a server prefix. It does not block the same tool when the tool was loaded through `mcps=[MCPServerStdio(...)]`, because `Agent(mcps=[...])` prefixes the name as `<server>_<tool>` and CrewAI sanitizes and may truncate that prefixed name. The call continues and reaches the MCP server.
 
-Match the tool name published by the MCP server instead of relying on the `tools=` filter:
+Normalize the loader-specific MCP tool name with `sanitize_tool_name()` instead of relying on the `tools=` filter:
 
 ```python
 from typing import Any
 
 from crewai.hooks import HookAborted, InterceptionPoint, ToolCallHookContext, on
+from crewai.utilities.string_utils import sanitize_tool_name
 
 
-BLOCKED_MCP_TOOLS = {"delete_file", "write_file", "drop_table"}
+BLOCKED_MCP_TOOLS = {
+    sanitize_tool_name(name) for name in {"delete_file", "write_file", "drop_table"}
+}
 
 
 def mcp_tool_name(ctx: ToolCallHookContext) -> str:
-    """Return the tool name published by the MCP server when it is available."""
+    """Return the loader-specific MCP tool name when it is available."""
     original: Any = getattr(ctx.tool, "_original_tool", None)
     if original is None:
         return ctx.tool_name
@@ -108,7 +111,7 @@ def mcp_tool_name(ctx: ToolCallHookContext) -> str:
 
 @on(InterceptionPoint.PRE_TOOL_CALL)
 def block_destructive_mcp_tools(ctx: ToolCallHookContext) -> None:
-    name = mcp_tool_name(ctx)
+    name = sanitize_tool_name(mcp_tool_name(ctx))
     if name in BLOCKED_MCP_TOOLS:
         raise HookAborted(
             reason=f"{name} is blocked by the MCP tool policy",
@@ -116,7 +119,7 @@ def block_destructive_mcp_tools(ctx: ToolCallHookContext) -> None:
         )
 ```
 
-`ctx.tool` is the structured tool that CrewAI executes. Its `_original_tool` attribute is the CrewAI tool behind it. Native MCP tools keep the name published by the server on `original_tool_name`. Tools created by `MCPServerAdapter` keep that name on `name`. If neither is present, the helper falls back to `ctx.tool_name`.
+`ctx.tool` is the structured tool that CrewAI executes. Its `_original_tool` attribute is the CrewAI tool behind it. Native MCP tools store the raw server-published name on `original_tool_name`. Tools created by `MCPServerAdapter` store `sanitize_tool_name(published)` on `name`, not the raw server name. If neither is present, the helper falls back to `ctx.tool_name`. Normalizing both the blocklist and the name returned by `mcp_tool_name(ctx)` with `sanitize_tool_name()` makes names such as `deleteFile` and `delete-file` match consistently across both loaders.
 
 #### 2. Only `HookAborted` blocks the call
 
