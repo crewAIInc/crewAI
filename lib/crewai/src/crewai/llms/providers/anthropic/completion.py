@@ -5,7 +5,7 @@ import logging
 import os
 from typing import Any, Final, Literal, Protocol, TypeGuard, TypedDict, cast
 
-from pydantic import BaseModel, PrivateAttr, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from crewai.events.types.llm_events import LLMCallType
 from crewai.hooks.dispatch import HookAborted
@@ -274,9 +274,9 @@ class AnthropicCompletion(BaseLLM):
 
     llm_type: Literal["anthropic"] = "anthropic"
     model: str = DEFAULT_MODEL
-    timeout: float | None = None
-    max_retries: int = 2
-    max_tokens: int = _DEFAULT_MODEL_MAX_TOKENS
+    timeout: float | None = Field(default=None, gt=0)
+    max_retries: int = Field(default=2, ge=0)
+    max_tokens: int = Field(default=_DEFAULT_MODEL_MAX_TOKENS, gt=0)
     top_p: float | None = None
     stream: bool = False
     client_params: dict[str, Any] | None = None
