@@ -1,5 +1,7 @@
 """Tests for provider-neutral LLM retry behavior."""
 
+from email.utils import formatdate
+import time
 from typing import Any
 
 import httpx
@@ -149,6 +151,55 @@ def test_run_with_rate_limit_retry_honors_retry_after_header(
 
     assert result == "complete"
     assert delays == [expected_delay]
+
+
+def _error_with_retry_after(value: str) -> Exception:
+    error = RuntimeError("rate limit exceeded")
+    error.status_code = 429  # type: ignore[attr-defined]
+    error.headers = {"Retry-After": value}  # type: ignore[attr-defined]
+    return error
+
+
+@pytest.mark.parametrize("value", ["inf", "-inf", "nan", "Infinity"])
+def test_run_with_rate_limit_retry_ignores_non_finite_retry_after(
+    value: str,
+) -> None:
+    outcomes: list[str | Exception] = [_error_with_retry_after(value), "complete"]
+    delays: list[float] = []
+
+    result = run_with_rate_limit_retry(
+        lambda: _pop_outcome(outcomes), sleep=delays.append
+    )
+
+    assert result == "complete"
+    # Falls back to the locally calculated jittered backoff.
+    assert delays == [pytest.approx(1, abs=0.2)]
+
+
+def test_run_with_rate_limit_retry_honors_http_date_retry_after() -> None:
+    retry_at = formatdate(time.time() + 30, usegmt=True)
+    outcomes: list[str | Exception] = [_error_with_retry_after(retry_at), "complete"]
+    delays: list[float] = []
+
+    result = run_with_rate_limit_retry(
+        lambda: _pop_outcome(outcomes), sleep=delays.append
+    )
+
+    assert result == "complete"
+    assert delays == [pytest.approx(30, abs=2)]
+
+
+def test_run_with_rate_limit_retry_past_http_date_retry_after_is_zero() -> None:
+    retry_at = formatdate(time.time() - 30, usegmt=True)
+    outcomes: list[str | Exception] = [_error_with_retry_after(retry_at), "complete"]
+    delays: list[float] = []
+
+    result = run_with_rate_limit_retry(
+        lambda: _pop_outcome(outcomes), sleep=delays.append
+    )
+
+    assert result == "complete"
+    assert delays == [0]
 
 
 @pytest.mark.asyncio
