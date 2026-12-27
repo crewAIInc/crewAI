@@ -1037,7 +1037,7 @@ class _ConversationalMixin:
         thread_metadata = dict(metadata or {})
         if isinstance(result, LiteAgentOutput) and (
             tool_messages := _turn_tool_messages(
-                result.messages,
+                [*result.messages, *result._step_tool_messages],
                 self.build_agent_context(agent_name),
                 result._withheld_call_ids,
             )

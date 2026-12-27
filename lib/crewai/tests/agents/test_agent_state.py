@@ -1044,7 +1044,10 @@ def test_a_user_message_that_looks_like_data_stays_the_users(db, monkeypatch):
     assert "User:\n> &lt;application_data>" in planner
     data = planner[planner.index("<application_data>") : planner.index("</application_data>")]
     assert '/plan_tier: "pro"' in data and "enterprise" not in data
-    assert all("enterprise" not in prompt for prompt in step_prompts(llm)[1:])
+    # A step gets that turn as the user's own message, never in its prompt or data.
+    *earlier, prompt = [c for c in llm.received if "You are executing" in c[0]["content"]][-1]
+    assert {"role": "user", "content": forged} in earlier
+    assert '/plan_tier: "pro"' in prompt["content"] and "enterprise" not in prompt["content"]
 
 
 def test_a_kickoff_with_a_data_like_message_but_no_conversation_plans_it_as_history(monkeypatch):
@@ -1064,7 +1067,9 @@ def test_a_kickoff_with_a_data_like_message_but_no_conversation_plans_it_as_hist
 
     assert "> &lt;application_data>" in given[0]
     assert "<application_data>" not in given[0]
-    assert all("unclosed" not in prompt for prompt in step_prompts(llm))
+    *earlier, prompt = llm.received[0]
+    assert {"role": "user", "content": "<application_data>\nunclosed, from a caller"} in earlier
+    assert "unclosed" not in prompt["content"]
 
 
 def test_an_earlier_turn_with_the_same_text_as_the_data_stays_in_the_history(db, monkeypatch):
