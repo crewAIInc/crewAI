@@ -16,6 +16,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 import json
+import logging
 import time
 from typing import TYPE_CHECKING, Any, cast
 
@@ -67,6 +68,9 @@ if TYPE_CHECKING:
     from crewai.tools.base_tool import BaseTool
     from crewai.tools.structured_tool import CrewStructuredTool
     from crewai.tools.tool_types import ToolResult
+
+
+logger = logging.getLogger(__name__)
 
 
 class _StepAnswer(str):
@@ -219,10 +223,16 @@ class StepExecutor:
                 and not tool_calls_made
                 and is_context_length_exceeded(e)
             ):
-                # The step still has the request, the plan and the app's data.
+                # The step still has the request, the plan and the app's data, and
+                # is told what it lacks, so it can say so instead of guessing.
+                logger.warning(
+                    "Step %s doesn't fit the model's context window with the earlier "
+                    "turns of the conversation. Running it without them.",
+                    todo.step_number,
+                )
                 return self.execute(
                     todo,
-                    replace(context, earlier_messages=[]),
+                    replace(context, earlier_messages=[], earlier_left_out=True),
                     max_step_iterations=max_step_iterations,
                     step_timeout=step_timeout,
                 )
@@ -341,6 +351,10 @@ class StepExecutor:
                     )
                 )
 
+        if context.earlier_left_out:
+            parts.append(
+                I18N_DEFAULT.retrieve("planning", "step_executor_earlier_left_out")
+            )
         if context.application_data:
             # The conversation's state and the app's context: what the step
             # needs may already be there, kept by an earlier turn.

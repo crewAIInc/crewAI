@@ -30,6 +30,7 @@ class StepExecutionContext:
             such as the answer to a tool call that waited for approval.
         earlier_messages: The turns before the request, with their tool calls
             and results.
+        earlier_left_out: Whether those turns were too long to send.
     """
 
     task_description: str
@@ -41,6 +42,7 @@ class StepExecutionContext:
     since_request: str = ""
     # The conversation before the request, as an unplanned turn is sent it.
     earlier_messages: list[Any] = field(default_factory=list)
+    earlier_left_out: bool = False
 
     def get_dependency_result(self, step_number: int) -> str | None:
         """Get the final result of a dependency step.

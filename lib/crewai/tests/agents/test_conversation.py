@@ -813,7 +813,9 @@ def test_a_planned_turn_keeps_out_what_a_tool_withholds(monkeypatch):
     assert "ACC-998877" not in agent.as_flow().state.model_dump_json()
 
 
-def test_a_step_that_outgrows_the_window_runs_without_the_earlier_turns(monkeypatch):
+def test_a_step_that_outgrows_the_window_is_told_the_earlier_turns_are_left_out(
+    monkeypatch, caplog
+):
     planned(monkeypatch, "Answer the request")
 
     class SmallWindowLLM(NativeLLM):
@@ -831,6 +833,9 @@ def test_a_step_that_outgrows_the_window_runs_without_the_earlier_turns(monkeypa
 
     assert reply.raw.startswith("Here it is.")
     assert [len(request) for request in llm.received] == [2, 4, 2]
+    told = ["Earlier Turns Left Out" in r[-1]["content"] for r in llm.received]
+    assert told == [False, False, True]
+    assert "Running it without them" in caplog.text
 
 
 def support_flow(agent):
