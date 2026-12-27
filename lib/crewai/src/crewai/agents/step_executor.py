@@ -13,6 +13,7 @@ this class single-purpose and fast.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime
 import json
 import time
@@ -40,6 +41,7 @@ from crewai.utilities.agent_utils import (
     execute_single_native_tool_call,
     extract_task_section,
     extract_tool_call_info,
+    is_context_length_exceeded,
     is_native_tool_calling_unsupported_error,
     is_tool_call_list,
     process_llm_response,
@@ -69,6 +71,14 @@ if TYPE_CHECKING:
 
 class _StepAnswer(str):
     """The result of a tool marked result_as_answer, which ends its step."""
+
+
+def _tool_messages(
+    messages: list[LLMMessage], context: StepExecutionContext
+) -> list[LLMMessage]:
+    """The step's own native tool calls and results, without the earlier turns'."""
+    own = messages[1 + len(context.earlier_messages) :]
+    return [m for m in own if m.get("tool_calls") or m.get("role") == "tool"]
 
 
 class StepExecutor:
@@ -160,6 +170,7 @@ class StepExecutor:
         start_time = time.monotonic()
         tool_calls_made: list[str] = []
         tool_call_counts: dict[int, int] = {}
+        messages: list[LLMMessage] = []
 
         try:
             enforce_rpm_limit(self.request_within_rpm_limit)
@@ -174,6 +185,7 @@ class StepExecutor:
                     max_step_iterations=max_step_iterations,
                     step_timeout=step_timeout,
                     start_time=start_time,
+                    earlier=len(context.earlier_messages),
                 )
             else:
                 result_text = self._execute_text_parsed(
@@ -184,6 +196,7 @@ class StepExecutor:
                     max_step_iterations=max_step_iterations,
                     step_timeout=step_timeout,
                     start_time=start_time,
+                    earlier=len(context.earlier_messages),
                 )
             self._validate_expected_tool_usage(todo, tool_calls_made)
 
@@ -192,6 +205,7 @@ class StepExecutor:
                 success=True,
                 result=result_text,
                 tool_calls_made=tool_calls_made,
+                tool_messages=_tool_messages(messages, context),
                 execution_time=elapsed,
             )
         except (ToolExecutionFailedError, HookAborted):
@@ -200,6 +214,18 @@ class StepExecutor:
             raise
 
         except Exception as e:
+            if (
+                context.earlier_messages
+                and not tool_calls_made
+                and is_context_length_exceeded(e)
+            ):
+                # The step still has the request, the plan and the app's data.
+                return self.execute(
+                    todo,
+                    replace(context, earlier_messages=[]),
+                    max_step_iterations=max_step_iterations,
+                    step_timeout=step_timeout,
+                )
             if self._use_native_tools and is_native_tool_calling_unsupported_error(e):
                 try:
                     self._use_native_tools = False
@@ -229,6 +255,7 @@ class StepExecutor:
                         max_step_iterations=max_step_iterations,
                         step_timeout=step_timeout,
                         start_time=start_time,
+                        earlier=len(context.earlier_messages),
                     )
                     self._validate_expected_tool_usage(todo, tool_calls_made)
                     elapsed = time.monotonic() - start_time
@@ -236,6 +263,7 @@ class StepExecutor:
                         success=True,
                         result=result_text,
                         tool_calls_made=tool_calls_made,
+                        tool_messages=_tool_messages(messages, context),
                         execution_time=elapsed,
                     )
                 except (ToolExecutionFailedError, HookAborted):
@@ -252,6 +280,7 @@ class StepExecutor:
                 result="",
                 error=str(e),
                 tool_calls_made=tool_calls_made,
+                tool_messages=_tool_messages(messages, context),
                 execution_time=elapsed,
             )
 
@@ -268,6 +297,9 @@ class StepExecutor:
 
         return [
             format_message_for_llm(system_prompt, role="system"),
+            # As an unplanned turn is sent them: a follow-up needs what an earlier
+            # turn said and read.
+            *(cast(LLMMessage, dict(m)) for m in context.earlier_messages),
             format_message_for_llm(user_prompt, role="user"),
         ]
 
@@ -357,6 +389,7 @@ class StepExecutor:
         step_timeout: int | None = None,
         start_time: float | None = None,
         tool_call_counts: dict[int, int] | None = None,
+        earlier: int = 0,
     ) -> str:
         """Execute step using text-parsed tool calling with a multi-turn loop.
 
@@ -403,7 +436,9 @@ class StepExecutor:
                 if executed.result_as_answer:
                     # The tool's result is the step's, as it is the run's
                     # outside a plan: nothing follows it.
-                    _tell_step_calls_before_the_pause(self.agent, messages)
+                    _tell_step_calls_before_the_pause(
+                        self.agent, messages[earlier + 1 :]
+                    )
                     return tool_result
                 note = check_repeated_tool_call(
                     tool_call_counts,
@@ -601,6 +636,7 @@ class StepExecutor:
         step_timeout: int | None = None,
         start_time: float | None = None,
         tool_call_counts: dict[int, int] | None = None,
+        earlier: int = 0,
     ) -> str:
         """Execute step using native function calling with a multi-turn loop.
 
@@ -646,7 +682,9 @@ class StepExecutor:
                     # The tool's result is the step's, as it is the run's
                     # outside a plan. Asking the model again would also send it
                     # a tool call with no result, which providers refuse.
-                    _tell_step_calls_before_the_pause(self.agent, messages)
+                    _tell_step_calls_before_the_pause(
+                        self.agent, messages[earlier + 1 :]
+                    )
                     return str(result)
                 accumulated_results.append(result)
                 if repeated_tool_call_limit_reached(tool_call_counts):
