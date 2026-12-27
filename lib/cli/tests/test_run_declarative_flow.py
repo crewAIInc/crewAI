@@ -312,6 +312,61 @@ def test_prompts_for_missing_required_when_interactive(
     assert any("prospect_email" in text for text in prompted)
 
 
+@pytest.mark.parametrize(
+    ("field", "raw", "expected"),
+    [
+        ("{type: array, items: {type: string}}", '["a", "b"]', ["a", "b"]),
+        ("{type: object}", '{"active": true}', {"active": True}),
+        (
+            "{type: object, properties: {city: {type: string}}, required: [city]}",
+            '{"city": "Lima"}',
+            {"city": "Lima"},
+        ),
+        ("{type: string}", '["a"]', '["a"]'),
+    ],
+)
+def test_structured_flow_prompt_matches_provided_inputs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    field: str,
+    raw: str,
+    expected: Any,
+) -> None:
+    path = _write(tmp_path, TYPED_FLOW_YAML.replace("{type: integer}", field))
+    flow = run_declarative_flow_module.load_declarative_flow(str(path))
+    monkeypatch.setattr(run_declarative_flow_module, "_is_interactive", lambda: True)
+    monkeypatch.setattr(input_prompt_module.click, "prompt", lambda *a, **kw: raw)
+
+    resolved = run_declarative_flow_module._resolve_flow_inputs(flow, {})
+    assert resolved == {"count": expected}
+    assert resolved == run_declarative_flow_module._resolve_flow_inputs(
+        flow, {"count": expected}
+    )
+
+
+@pytest.mark.parametrize("raw", ["not json", "{}", '["invalid"]'])
+def test_structured_flow_prompt_reports_invalid_array(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    raw: str,
+) -> None:
+    path = _write(
+        tmp_path,
+        TYPED_FLOW_YAML.replace(
+            "{type: integer}", "{type: array, items: {type: integer}}"
+        ),
+    )
+    monkeypatch.setattr(run_declarative_flow_module, "_is_interactive", lambda: True)
+    monkeypatch.setattr(input_prompt_module.click, "prompt", lambda *a, **kw: raw)
+
+    with pytest.raises(SystemExit) as exc:
+        run_declarative_flow_module.run_declarative_flow(str(path))
+
+    assert exc.value.code == 1
+    assert "Invalid input 'count" in capsys.readouterr().err
+
+
 def test_defaults_satisfy_required_and_are_not_prompted(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
