@@ -36,14 +36,14 @@ from crewai_tools import JSONSearchTool
 # This approach is suitable when the JSON path is either known beforehand or can be dynamically identified.
 tool = JSONSearchTool()
 
-# Restricting search to a specific JSON file
-# Use this initialization method when you want to limit the search scope to a specific JSON file.
+# Adding a specific JSON file at initialization
+# Use this initialization method to add a JSON file to the tool's collection up front. The search is not restricted to that file.
 tool = JSONSearchTool(json_path='./path/to/your/file.json')
 ```
 
 ## المعاملات
 
-- `json_path` (str, اختياري): يحدد مسار ملف JSON المراد البحث فيه. هذا المعامل غير مطلوب إذا تمت تهيئة الأداة لبحث عام. عند تقديمه، يقتصر البحث على ملف JSON المحدد.
+- `json_path` (str, اختياري): يحدد مسار ملف JSON المراد البحث فيه. هذا المعامل غير مطلوب عند التهيئة، ولكن عند حذفه يجب على كل استدعاء للأداة تقديم `json_path`. عند تقديمه، تتم إضافة الملف إلى المجموعة المشتركة للأداة (`collection_name`، والقيمة الافتراضية `rag_tool_collection`)؛ ولا يقتصر البحث على ذلك الملف.
 
 ## خيارات التكوين
 
@@ -78,7 +78,7 @@ tool = JSONSearchTool(
 
 ### التحقق من صحة المسارات
 
-يتم التحقق من مسارات الملفات المقدمة لهذه الأداة مقابل مجلد العمل الحالي. يتم رفض المسارات التي تحل خارج مجلد العمل وإطلاق `ValueError`.
+يتم التحقق من السلاسل النصية الشبيهة بالمسارات المقدمة لهذه الأداة (التي تحتوي على فاصل مسار، أو تبدأ بـ `.`، أو تكون مسارات مطلقة) مقابل مجلد العمل الحالي. يتم رفض هذه المسارات إذا كانت تحل خارج مجلد العمل وإطلاق `ValueError`، ما لم يتم تعطيل التحقق كما هو موضح أدناه. أسماء الملفات المجردة لا يتم التحقق منها.
 
 للسماح بالمسارات خارج مجلد العمل (مثلاً في الاختبارات أو خطوط الأنابيب الموثوقة)، عيّن متغير البيئة التالي:
 

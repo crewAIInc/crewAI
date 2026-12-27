@@ -30,6 +30,9 @@ class CSVLoader(BaseLoader):
             return file.read()
 
     def _parse_csv(self, content: str, source_ref: str) -> LoaderResult:
+        # Excel and other Windows tools prefix UTF-8 CSVs with a BOM; left in
+        # place it becomes part of the first header name.
+        content = content.removeprefix("\ufeff")
         try:
             csv_reader = csv.DictReader(StringIO(content, newline=""))
 

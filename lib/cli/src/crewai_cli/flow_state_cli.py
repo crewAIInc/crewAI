@@ -110,6 +110,29 @@ def _existing_store(db_path: str | None) -> str:
     return db_path
 
 
+def _query(db_path: str, sql: str, params: tuple[Any, ...]) -> list[tuple[Any, ...]]:
+    """Run one query against the store over a read-only connection.
+
+    Args:
+        db_path: An existing SQLite store, as :func:`_existing_store` returns.
+        sql: The query to run.
+        params: Values bound to the query's placeholders.
+
+    Returns:
+        Every row the query returns.
+
+    Raises:
+        click.ClickException: If SQLite cannot open the store or run the query.
+    """
+    try:
+        with closing(sqlite3.connect(_read_only_uri(db_path), uri=True)) as conn:
+            return conn.execute(sql, params).fetchall()
+    except sqlite3.Error as exc:
+        raise click.ClickException(
+            f"Unsupported flow state database {db_path}: {exc}"
+        ) from exc
+
+
 def load_flow_state(
     db_path: str | None, flow_uuid: str, record_id: int
 ) -> dict[str, Any] | None:
@@ -133,18 +156,11 @@ def load_flow_state(
     """
     db_path = _existing_store(db_path)
 
-    try:
-        with closing(sqlite3.connect(_read_only_uri(db_path), uri=True)) as conn:
-            row = conn.execute(_SELECT_STATE, (record_id, flow_uuid)).fetchone()
-    except sqlite3.Error as exc:
-        raise click.ClickException(
-            f"Unsupported flow state database {db_path}: {exc}"
-        ) from exc
-
-    if row is None:
+    rows = _query(db_path, _SELECT_STATE, (record_id, flow_uuid))
+    if not rows:
         return None
 
-    row_id, row_uuid, method_name, timestamp, state_json = row
+    row_id, row_uuid, method_name, timestamp, state_json = rows[0]
     try:
         state = json.loads(state_json)
     except (TypeError, ValueError) as exc:
@@ -165,6 +181,16 @@ def load_flow_state(
     }
 
 
+def _echo_flow_json(payload: dict[str, Any]) -> None:
+    """Print a Flow state or diff as strict JSON, writing NaN/Infinity as null."""
+    try:
+        text = json.dumps(payload, indent=2)
+        strict = json.loads(text, parse_constant=lambda _: None)
+        click.echo(json.dumps(strict, indent=2, allow_nan=False))
+    except (TypeError, ValueError, RecursionError):
+        click.echo(str(payload))
+
+
 def inspect_flow_state(
     db_path: str | None, flow_uuid: str, record_id: int, *, as_json: bool = False
 ) -> None:
@@ -177,7 +203,7 @@ def inspect_flow_state(
         )
 
     if as_json:
-        click.echo(json.dumps(record, indent=2))
+        _echo_flow_json(record)
         return
 
     click.echo("Storage:   flow state history (flow_states), not a checkpoint")
@@ -225,7 +251,7 @@ def diff_flow_states(
             "after": {key: after[key] for key in summary_keys},
             **diff.to_dict(),
         }
-        click.echo(json.dumps(payload, indent=2))
+        _echo_flow_json(payload)
         return
 
     click.echo("Storage:   flow state history (flow_states), not a checkpoint")
@@ -273,13 +299,7 @@ def list_flow_states(
     """
     db_path = _existing_store(db_path)
 
-    try:
-        with closing(sqlite3.connect(_read_only_uri(db_path), uri=True)) as conn:
-            rows = conn.execute(_SELECT_HISTORY, (flow_uuid, limit, offset)).fetchall()
-    except sqlite3.Error as exc:
-        raise click.ClickException(
-            f"Unsupported flow state database {db_path}: {exc}"
-        ) from exc
+    rows = _query(db_path, _SELECT_HISTORY, (flow_uuid, limit, offset))
 
     return {
         "storage": STORAGE_KIND,

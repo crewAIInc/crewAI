@@ -1,6 +1,6 @@
 """Tests for MCPClient tool execution authentication error handling."""
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -17,19 +17,14 @@ class MockTransport(BaseTransport):
         return TransportType.STREAMABLE_HTTP
 
     async def connect(self) -> "MockTransport":
-        self._read_stream = MagicMock()
-        self._write_stream = MagicMock()
         self._connected = True
         return self
 
     async def disconnect(self) -> None:
         self._connected = False
 
-    async def __aenter__(self) -> "MockTransport":
-        return await self.connect()
-
-    async def __aexit__(self, *args: object) -> None:
-        await self.disconnect()
+    async def send(self, message: object) -> None:
+        raise AssertionError("the test never reaches the server")
 
 
 @pytest.mark.asyncio

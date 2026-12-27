@@ -20,11 +20,12 @@ O Stagehand é um poderoso framework de automação de navegador criado pela Bro
 - Observar e identificar elementos
 - Realizar fluxos de trabalho complexos
 
-A StagehandTool encapsula o SDK Python do Stagehand para fornecer aos agentes do CrewAI capacidades de controle do navegador através de três primitivas principais:
+A StagehandTool encapsula o SDK Python do Stagehand para fornecer aos agentes do CrewAI capacidades de controle do navegador através de quatro comandos:
 
 1. **Act**: Executar ações como clicar, digitar ou navegar
 2. **Extract**: Extrair dados estruturados de páginas web
 3. **Observe**: Identificar e analisar elementos na página
+4. **Navigate**: Ir para uma URL
 
 ## Pré-requisitos
 
@@ -37,7 +38,7 @@ Antes de utilizar esta ferramenta, certifique-se de que você possui:
 Instale a dependência necessária:
 
 ```bash
-pip install stagehand-py
+uv add stagehand
 ```
 
 ## Uso
@@ -136,7 +137,7 @@ finally:
 
 ## Tipos de Comando
 
-A StagehandTool suporta três tipos diferentes de comando para tarefas específicas de automação web:
+A StagehandTool suporta quatro tipos diferentes de comando (`act`, `navigate`, `extract` e `observe`) para tarefas específicas de automação web:
 
 ### 1. Comando Act
 
@@ -169,12 +170,11 @@ result = stagehand_tool.run(
     command_type="extract"
 )
 
-# Extract specific information with a selector
+# Extract specific information from a page
 result = stagehand_tool.run(
     instruction="Extract the main article title and content", 
     url="https://example.com/blog/article",
-    command_type="extract",
-    selector=".article-container"  # Optional CSS selector
+    command_type="extract"
 )
 ```
 
@@ -194,8 +194,7 @@ result = stagehand_tool.run(
 result = stagehand_tool.run(
     instruction="Identify all the input fields in the registration form", 
     url="https://example.com/register",
-    command_type="observe",
-    selector="#registration-form"
+    command_type="observe"
 )
 ```
 
@@ -210,7 +209,6 @@ stagehand_tool = StagehandTool(
     model_api_key="your-llm-api-key",
     model_name=AvailableModel.CLAUDE_3_7_SONNET_LATEST,
     dom_settle_timeout_ms=5000,  # Wait longer for DOM to settle
-    headless=True,  # Run browser in headless mode
     self_heal=True,  # Attempt to recover from errors
     wait_for_captcha_solves=True,  # Wait for CAPTCHA solving
     verbose=1,  # Control logging verbosity (0-3)
@@ -221,9 +219,8 @@ stagehand_tool = StagehandTool(
 
 1. **Seja Específico**: Forneça instruções detalhadas para melhores resultados
 2. **Escolha o Tipo de Comando Apropriado**: Selecione o comando correto para sua tarefa
-3. **Use Selectors**: Utilize seletores CSS para aumentar a precisão
-4. **Divida Tarefas Complexas**: Separe fluxos de trabalho complexos em múltiplas chamadas da ferramenta
-5. **Implemente Tratamento de Erros**: Adicione tratamento de erros para possíveis problemas
+3. **Divida Tarefas Complexas**: Separe fluxos de trabalho complexos em múltiplas chamadas da ferramenta
+4. **Implemente Tratamento de Erros**: Adicione tratamento de erros para possíveis problemas
 
 ## Solução de Problemas
 
@@ -232,7 +229,7 @@ Problemas comuns e soluções:
 - **Problemas de Sessão**: Verifique as chaves de API tanto da Browserbase quanto do provedor de LLM
 - **Elemento Não Encontrado**: Aumente o `dom_settle_timeout_ms` para páginas mais lentas
 - **Falhas em Ações**: Use o `observe` para identificar corretamente os elementos antes
-- **Dados Incompletos**: Refine as instruções ou forneça seletores específicos
+- **Dados Incompletos**: Torne as instruções mais específicas
 
 ## Recursos Adicionais
 

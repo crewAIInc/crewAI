@@ -43,7 +43,7 @@ from openai.types.responses import (
     ResponseFunctionWebSearch,
     ResponseReasoningItem,
 )
-from pydantic import BaseModel, PrivateAttr, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
 from crewai.events.types.llm_events import LLMCallType
 from crewai.hooks.dispatch import HookAborted
@@ -53,6 +53,7 @@ from crewai.llms.base_llm import (
     JsonResponseFormat,
     LLMCallBlockedError,
     MissingAPIKeyError,
+    _configured_input,
     _without_placeholder,
     llm_call_context,
 )
@@ -385,16 +386,16 @@ class OpenAICompletion(BaseLLM):
     model: str = "gpt-4o"
     organization: str | None = None
     project: str | None = None
-    timeout: float | None = None
-    max_retries: int = 2
+    timeout: float | None = Field(default=None, gt=0)
+    max_retries: int = Field(default=2, ge=0)
     default_headers: dict[str, str] | None = None
     default_query: dict[str, Any] | None = None
     client_params: dict[str, Any] | None = None
     top_p: float | None = None
     frequency_penalty: float | None = None
     presence_penalty: float | None = None
-    max_tokens: int | None = None
-    max_completion_tokens: int | None = None
+    max_tokens: int | None = Field(default=None, gt=0)
+    max_completion_tokens: int | None = Field(default=None, gt=0)
     seed: int | None = None
     stream: bool = False
     response_format: JsonResponseFormat | type[BaseModel] | None = None
@@ -420,6 +421,8 @@ class OpenAICompletion(BaseLLM):
     _client: Any = PrivateAttr(default=None)
     _async_client: Any = PrivateAttr(default=None)
     _last_response_id: str | None = PrivateAttr(default=None)
+    # Set once chat completions refused this instance's tools with its reasoning_effort.
+    _keeps_effort_on_responses: bool = PrivateAttr(default=False)
     _last_reasoning_items: list[Any] | None = PrivateAttr(default=None)
 
     @model_validator(mode="before")
@@ -596,6 +599,21 @@ class OpenAICompletion(BaseLLM):
 
         return client_params
 
+    def _counts_tokens_remotely(self) -> bool:
+        return not self._on_compatible_server()
+
+    def _preflight_extra_input(self) -> str | None:
+        """Instructions, response format, built-in tools and additional params,
+        which every request carries; None when a response chain holds history."""
+        if self.previous_response_id or self.auto_chain or self.auto_chain_reasoning:
+            return None
+        return _configured_input(
+            self.instructions,
+            self.response_format,
+            self.builtin_tools,
+            self.additional_params,
+        )
+
     def get_input_tokens_count(
         self,
         messages: str | list[LLMMessage],
@@ -750,7 +768,11 @@ class OpenAICompletion(BaseLLM):
 
             if self._rejects_reasoning_effort_with_tools(cause):
                 retry_params = self._reasoning_effort_none_params(completion_params)
-                if retry_params is not None and self._offers_reasoning_effort_none(
+                if self._asks_for_reasoning():
+                    # "none" would drop the effort that was asked for. Only this
+                    # instance moves: others may not have asked.
+                    self._keeps_effort_on_responses = True
+                elif retry_params is not None and self._offers_reasoning_effort_none(
                     cause
                 ):
                     logging.debug(
@@ -771,7 +793,8 @@ class OpenAICompletion(BaseLLM):
                             self._reasoning_effort_key()
                         )
                         return result
-                self._remember_tools_need_responses()
+                if not self._keeps_effort_on_responses:
+                    self._remember_tools_need_responses()
                 return self._call_responses(
                     messages=messages,
                     tools=tools,
@@ -916,7 +939,11 @@ class OpenAICompletion(BaseLLM):
 
             if self._rejects_reasoning_effort_with_tools(cause):
                 retry_params = self._reasoning_effort_none_params(completion_params)
-                if retry_params is not None and self._offers_reasoning_effort_none(
+                if self._asks_for_reasoning():
+                    # "none" would drop the effort that was asked for. Only this
+                    # instance moves: others may not have asked.
+                    self._keeps_effort_on_responses = True
+                elif retry_params is not None and self._offers_reasoning_effort_none(
                     cause
                 ):
                     try:
@@ -931,7 +958,8 @@ class OpenAICompletion(BaseLLM):
                             self._reasoning_effort_key()
                         )
                         return result
-                self._remember_tools_need_responses()
+                if not self._keeps_effort_on_responses:
+                    self._remember_tools_need_responses()
                 return await self._acall_responses(
                     messages=messages,
                     tools=tools,
@@ -2372,6 +2400,16 @@ class OpenAICompletion(BaseLLM):
             return None
         return {**params, "reasoning_effort": "none"}
 
+    def _asks_for_reasoning(self) -> bool:
+        """Whether a reasoning effort was set that OpenAI's Responses API can keep.
+
+        A compatible server may not have that endpoint.
+        """
+        return (
+            self.reasoning_effort not in (None, "none")
+            and not self._on_compatible_server()
+        )
+
     def _effective_api(self) -> str:
         """Which OpenAI API to actually use for this model.
 
@@ -2387,7 +2425,10 @@ class OpenAICompletion(BaseLLM):
         if (
             self.api == "completions"
             and not self.custom_openai
-            and self._reasoning_effort_key() in _LEARNED_RESPONSES_ONLY_MODELS
+            and (
+                self._keeps_effort_on_responses
+                or self._reasoning_effort_key() in _LEARNED_RESPONSES_ONLY_MODELS
+            )
         ):
             return "responses"
         return self.api
@@ -2424,6 +2465,9 @@ class OpenAICompletion(BaseLLM):
             params["logprobs"] = self.logprobs
         if self.top_logprobs is not None:
             params["top_logprobs"] = self.top_logprobs
+        stops = self.stop_sequences
+        if stops and self.supports_stop_words():
+            params["stop"] = stops
 
         # Not gated on `is_o1_model`: that is a literal "o1" substring test, so
         # gpt-5, o3 and o4-mini failed it and silently thought at the server
@@ -2445,7 +2489,10 @@ class OpenAICompletion(BaseLLM):
         if tools:
             params["tools"] = self._convert_tools_for_interference(tools)
             params["tool_choice"] = "auto"
-            if self._reasoning_effort_key() in _LEARNED_TOOLS_WITHOUT_REASONING_MODELS:
+            if (
+                self._reasoning_effort_key() in _LEARNED_TOOLS_WITHOUT_REASONING_MODELS
+                and not self._asks_for_reasoning()
+            ):
                 params["reasoning_effort"] = "none"
 
         crewai_specific_params = {
@@ -2685,7 +2732,7 @@ class OpenAICompletion(BaseLLM):
             self._emit_call_failed_event(
                 error=error_msg, from_task=from_task, from_agent=from_agent
             )
-            raise e from e
+            raise
 
         return content
 
@@ -3128,7 +3175,7 @@ class OpenAICompletion(BaseLLM):
             self._emit_call_failed_event(
                 error=error_msg, from_task=from_task, from_agent=from_agent
             )
-            raise e from e
+            raise
 
         return content
 
