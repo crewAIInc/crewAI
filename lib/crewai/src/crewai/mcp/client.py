@@ -24,7 +24,9 @@ from crewai.events.types.mcp_events import (
 )
 from crewai.mcp.content import content_blocks_to_text
 from crewai.mcp.exceptions import (
+    MCPAuthenticationError,
     MCPConnectionError,
+    MCPHTTPError,
     MCPToolCallOutcomeUnknownError,
     error_for_status,
     error_type_for_status,
@@ -58,6 +60,51 @@ _T = TypeVar("_T")
 
 _mcp_schema_cache: dict[str, tuple[list[dict[str, Any]], float]] = {}
 _cache_ttl = 300  # 5 minutes
+
+
+def _is_post_send_failure(error: BaseException) -> bool:
+    """Whether a failure on a sent ``tools/call`` leaves the outcome open.
+
+    Once the session is up, a connection-level error does not say whether the
+    request reached the server: the write may have landed and only the reply
+    been lost. A request the server rejected outright (authentication, or any
+    other 4xx) ran nothing, and serialization errors happen before anything is
+    written, so those stay ordinary failures.
+    """
+    seen: set[int] = set()
+    current: BaseException | None = error
+
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+
+        if isinstance(current, MCPAuthenticationError):
+            return False
+        if isinstance(current, MCPHTTPError):
+            # 502 and 504 come from an intermediary that may have forwarded the
+            # request before it failed. A 503 or a 500 is the service refusing
+            # or failing before it ran anything.
+            return current.status_code in {502, 504}
+        if isinstance(current, (ConnectionResetError, BrokenPipeError)):
+            return True
+        # A ``ConnectionError`` the transport built from a response the server
+        # did send is an answer, not a lost reply.
+        if isinstance(current, ConnectionError):
+            return False
+        if isinstance(current, OSError):
+            return True
+        if type(current).__name__ in {
+            "BrokenResourceError",
+            "ClosedResourceError",
+            "EndOfStream",
+            "RemoteProtocolError",
+            "ReadError",
+            "WriteError",
+        }:
+            return True
+
+        current = current.__cause__ or current.__context__
+
+    return False
 
 
 def _server_name_from_url(url: str) -> str:
@@ -520,11 +567,18 @@ class MCPClient:
             timed_out = isinstance(e, asyncio.TimeoutError) or isinstance(
                 e.__cause__, asyncio.TimeoutError
             )
-            reported = (
-                MCPToolCallOutcomeUnknownError(tool_name, self.execution_timeout)
-                if timed_out
-                else e
-            )
+            if timed_out:
+                reported: BaseException = MCPToolCallOutcomeUnknownError(
+                    tool_name, self.execution_timeout
+                )
+            elif _is_post_send_failure(e):
+                # A dropped reply or a gateway error after the request was
+                # written says nothing about whether the tool ran.
+                reported = MCPToolCallOutcomeUnknownError(
+                    tool_name, reason=f"failed after the request was sent ({e})"
+                )
+            else:
+                reported = e
             failed_at = datetime.now()
             crewai_event_bus.emit(
                 self,
@@ -540,7 +594,7 @@ class MCPClient:
                     failed_at=failed_at,
                 ),
             )
-            if timed_out:
+            if isinstance(reported, MCPToolCallOutcomeUnknownError):
                 raise reported from e
             raise
 

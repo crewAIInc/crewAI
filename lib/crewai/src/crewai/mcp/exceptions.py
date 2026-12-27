@@ -56,15 +56,21 @@ class MCPToolCallOutcomeUnknownError(ConnectionError):
     call keep working unchanged.
     """
 
-    def __init__(self, tool_name: str, timeout: int) -> None:
+    def __init__(
+        self, tool_name: str, timeout: int | None = None, reason: str | None = None
+    ) -> None:
         """Create an MCPToolCallOutcomeUnknownError.
 
         Args:
             tool_name: The tool the client called.
-            timeout: Seconds the client waited for an answer.
+            timeout: Seconds the client waited for an answer, for a timeout.
+            reason: What went wrong instead, for a failure that is not a
+                timeout: a dropped connection or a gateway error after the
+                request was written.
         """
+        detail = reason or f"timed out after {timeout} seconds"
         super().__init__(
-            f"MCP tool '{tool_name}' timed out after {timeout} seconds. The call "
+            f"MCP tool '{tool_name}' {detail}. The call "
             "was already sent, so the server may have run the tool; it was not "
             "sent again. Check the tool's effect before calling it again."
         )

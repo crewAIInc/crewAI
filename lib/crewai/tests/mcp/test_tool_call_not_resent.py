@@ -213,3 +213,77 @@ def test_native_tool_reports_an_unknown_outcome_as_a_tool_failure():
     assert isinstance(result, ToolFailure)
     assert result.reason is ToolFailureReason.OUTCOME_UNKNOWN
     assert "may have run the tool" in result.message
+
+
+def _server_that_fails_the_call_with(status: int) -> ScriptedServer:
+    """Accept the call, then answer it with an HTTP status instead of a result."""
+
+    def respond(request: Request) -> Reply:
+        if request.json and request.json.get("method") == "tools/call":
+            return Reply(status=status, body=b"upstream error")
+        return minimal_mcp(request)
+
+    return ScriptedServer(respond)
+
+
+@pytest.mark.parametrize("status", [502, 504])
+def test_client_reports_a_gateway_error_after_the_send_as_unknown(status):
+    """A 5xx on a written ``tools/call`` may still have run the tool."""
+    server = _server_that_fails_the_call_with(status)
+
+    async def call(url: str) -> MCPToolCallOutcomeUnknownError:
+        client = MCPClient(HTTPTransport(url=f"{url}/mcp"), execution_timeout=5)
+        try:
+            with pytest.raises(MCPToolCallOutcomeUnknownError) as raised:
+                await client.call_tool_result("refund", {"amount": 10})
+        finally:
+            await client.disconnect()
+        return raised.value
+
+    with serve(server) as url:
+        error = asyncio.run(call(url))
+
+    assert len(server.calls("tools/call")) == 1
+    assert "may have run the tool" in str(error)
+    assert "failed after the request was sent" in str(error)
+
+
+def test_client_leaves_a_rejected_request_a_plain_failure():
+    """A 4xx means the server ran nothing, so it is not an unknown outcome."""
+    server = _server_that_fails_the_call_with(404)
+
+    async def call(url: str) -> BaseException:
+        client = MCPClient(HTTPTransport(url=f"{url}/mcp"), execution_timeout=5)
+        try:
+            with pytest.raises(Exception) as raised:
+                await client.call_tool_result("refund", {"amount": 10})
+        finally:
+            await client.disconnect()
+        return raised.value
+
+    with serve(server) as url:
+        error = asyncio.run(call(url))
+
+    # Not an unknown outcome: the server answered that it would not serve the
+    # request. (The transport itself may re-open a session on a 404.)
+    assert not isinstance(error, MCPToolCallOutcomeUnknownError)
+
+
+def test_native_tool_reports_a_gateway_error_as_a_tool_failure():
+    """The ReAct path must not resend a call the gateway already accepted."""
+    server = _server_that_fails_the_call_with(502)
+
+    with serve(server) as url:
+        tool = MCPNativeTool(
+            client_factory=lambda: MCPClient(
+                HTTPTransport(url=f"{url}/mcp"), execution_timeout=5
+            ),
+            tool_name="refund",
+            tool_schema={"description": "refund an order"},
+            server_name="pay",
+        )
+        result = tool.run(amount=10)
+
+    assert isinstance(result, ToolFailure)
+    assert result.reason is ToolFailureReason.OUTCOME_UNKNOWN
+    assert len(server.calls("tools/call")) == 1
