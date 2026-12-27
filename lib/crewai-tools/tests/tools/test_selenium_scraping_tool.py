@@ -355,7 +355,9 @@ def any_public_host(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-@pytest.mark.parametrize("landed", [None, "https://www.example.com/home"])
+@pytest.mark.parametrize(
+    "landed", [None, "https://www.example.com/home", "https://example.org/moved"]
+)
 def test_a_cookie_goes_to_the_site_the_developer_fixed(any_public_host, landed):
     driver = CookieDriver(redirect=landed)
     tool = SeleniumScrapingTool(
@@ -409,6 +411,19 @@ def test_a_cookie_does_not_follow_a_redirect_off_its_domain(any_public_host):
 
     tool.run(website_url="https://example.com/out", css_element="")
 
+    assert driver.cookies == []
+
+
+def test_a_domain_limits_the_cookie_of_a_fixed_site_too(any_public_host):
+    driver = CookieDriver(redirect="https://login.other.test/")
+    tool = SeleniumScrapingTool(
+        website_url="https://example.com",
+        cookie={**COOKIE, "domain": "example.com"},
+        driver=driver,
+        wait_time=0,
+    )
+
+    assert tool.run() == "content of https://login.other.test/"
     assert driver.cookies == []
 
 
