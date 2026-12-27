@@ -38,11 +38,13 @@ jobs:
           uv sync --all-groups --all-extras --no-install-project
           echo "Cache populated successfully"
 
+      - name: Prune uv cache
+        run: uv cache prune --ci
+
       - name: Save uv caches
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.cache/uv
             ~/.local/share/uv
-            .venv
           key: uv-main-py${{ matrix.python-version }}-${{ hashFiles('uv.lock') }}
