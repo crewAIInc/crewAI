@@ -21,11 +21,11 @@ from crewai_core.auth.placeholder import (
     saved_placeholder,
 )
 from crewai_core.eval_handshake import run_awaited_by_evaluation
+from crewai_core.otlp import encode_spans
 from crewai_core.plus_api import PlusAPI
 from crewai_core.token_manager import secure_storage_is_own
 from crewai_core.user_data import _recorded_trace_yes, update_user_data
 import httpx
-from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export import (
     SimpleSpanProcessor,
@@ -115,7 +115,7 @@ class EphemeralSpanBuffer(SpanExporter):
             if self._closed:
                 return SpanExportResult.FAILURE
             for span in spans:
-                size = encode_spans([span]).ByteSize()
+                size = len(encode_spans([span]))
                 if size > self._max_bytes:
                     self._dropped += 1
                     continue

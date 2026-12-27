@@ -15,8 +15,9 @@ suitable for use with LLMs and tool definitions.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from copy import deepcopy
+from dataclasses import dataclass
 import datetime
 import logging
 from typing import (
@@ -26,7 +27,6 @@ from typing import (
     Final,
     ForwardRef,
     Literal,
-    NoReturn,
     Optional,
     TypedDict,
     Union,
@@ -34,9 +34,9 @@ from typing import (
     get_args,
     get_origin,
 )
+from urllib.parse import unquote, urldefrag
 import uuid
 
-import jsonref  # type: ignore[import-untyped]
 from pydantic import (
     UUID1,
     UUID3,
@@ -88,7 +88,7 @@ class JsonSchemaInfo(TypedDict):
     """Inner structure for JSON schema metadata."""
 
     name: str
-    strict: Literal[True]
+    strict: bool
     schema: dict[str, Any]
 
 
@@ -218,6 +218,60 @@ def force_additional_properties_false(d: Any, _seen: set[int] | None = None) -> 
         for i in d:
             force_additional_properties_false(i, _seen)
     return d
+
+
+_SCHEMA_MAP_KEYS: Final[frozenset[str]] = frozenset(
+    {"$defs", "definitions", "patternProperties", "properties"}
+)
+"""Keys whose value maps names to subschemas rather than being a schema itself."""
+
+_SCHEMA_DATA_KEYS: Final[frozenset[str]] = frozenset(
+    {"const", "default", "enum", "examples"}
+)
+"""Keys whose value is literal data, so it is not read as a schema."""
+
+
+def allows_additional_properties(schema: Any, _seen: set[int] | None = None) -> bool:
+    """Check whether any object in a JSON schema accepts properties it does not list.
+
+    Pydantic emits ``dict`` and ``Mapping`` fields as an object whose
+    ``additionalProperties`` is the value schema (or ``true``). Strict mode on
+    OpenAI and Anthropic requires ``additionalProperties: false`` on every
+    object, so such a schema cannot be expressed in strict mode: closing the
+    object would leave ``{}`` as the only value the model can produce.
+    Callers use this to send the schema non-strict instead.
+
+    Args:
+        schema: A JSON schema, or any fragment of one.
+        _seen: Internal set of visited ``id()``s, used to guard cyclic schemas.
+
+    Returns:
+        True if an object anywhere in the schema allows additional properties.
+    """
+    if _seen is None:
+        _seen = set()
+    if isinstance(schema, dict):
+        if id(schema) in _seen:
+            return False
+        _seen.add(id(schema))
+        additional = schema.get("additionalProperties")
+        if additional is True or isinstance(additional, dict):
+            return True
+        for key, value in schema.items():
+            if key in _SCHEMA_DATA_KEYS:
+                continue
+            if key in _SCHEMA_MAP_KEYS and isinstance(value, dict):
+                if any(allows_additional_properties(v, _seen) for v in value.values()):
+                    return True
+            elif allows_additional_properties(value, _seen):
+                return True
+        return False
+    if isinstance(schema, list):
+        if id(schema) in _seen:
+            return False
+        _seen.add(id(schema))
+        return any(allows_additional_properties(item, _seen) for item in schema)
+    return False
 
 
 OPENAI_SUPPORTED_FORMATS: Final[
@@ -693,10 +747,25 @@ def generate_model_description(
 
     Returns:
         A ModelDescription with JSON schema representation of the model.
+        ``strict`` is False when the schema contains an object that allows
+        additional properties, such as a ``dict`` field, which strict mode
+        cannot express.
     """
     json_schema = model.model_json_schema(ref_template="#/$defs/{model}")
 
-    json_schema = force_additional_properties_false(json_schema)
+    # A dict/Mapping field is an object that accepts keys it does not list.
+    # Strict mode requires additionalProperties=false on every object, so such
+    # a schema cannot be strict: closing the field would leave {} as the only
+    # value the model can produce. Keep its value schema and mark the
+    # description non-strict instead.
+    strict = not allows_additional_properties(json_schema)
+    if strict:
+        json_schema = force_additional_properties_false(json_schema)
+    else:
+        logger.debug(
+            "Strict mode off for %s: its schema allows additional properties",
+            model.__name__,
+        )
     json_schema = strip_unsupported_formats(json_schema)
     json_schema = ensure_type_in_schemas(json_schema)
 
@@ -714,7 +783,7 @@ def generate_model_description(
         "type": "json_schema",
         "json_schema": {
             "name": model.__name__,
-            "strict": True,
+            "strict": strict,
             "schema": json_schema,
         },
     }
@@ -802,13 +871,6 @@ def build_rich_field_description(prop_schema: dict[str, Any]) -> str:
     return ". ".join(parts) if parts else ""
 
 
-def _refuse_non_local_ref(ref: str) -> NoReturn:
-    raise ValueError(
-        f"JSON Schema $ref {ref!r} points outside the schema; only local refs "
-        "starting with '#' are allowed"
-    )
-
-
 def _check_refs_are_local(node: Any) -> None:
     """Refuse any ``$ref`` that points outside the schema.
 
@@ -818,7 +880,10 @@ def _check_refs_are_local(node: Any) -> None:
     if isinstance(node, dict):
         ref = node.get("$ref")
         if isinstance(ref, str) and not ref.startswith("#"):
-            _refuse_non_local_ref(ref)
+            raise ValueError(
+                f"JSON Schema $ref {ref!r} points outside the schema; only local "
+                "refs starting with '#' are allowed"
+            )
         for value in node.values():
             _check_refs_are_local(value)
     elif isinstance(node, (list, tuple)):
@@ -826,10 +891,92 @@ def _check_refs_are_local(node: Any) -> None:
             _check_refs_are_local(value)
 
 
+class _UnresolvableRefError(Exception):
+    """A local ``$ref`` that points nowhere, or back at itself."""
+
+
+@dataclass(eq=False)
+class _LocalRef:
+    """A ``$ref`` node in a schema copy, until its target replaces it."""
+
+    node: dict[str, Any]
+    target: Any = None
+    state: Literal["pending", "resolving", "resolved"] = "pending"
+
+
+def _mark_local_refs(node: Any) -> Any:
+    if isinstance(node, dict):
+        copied = {key: _mark_local_refs(value) for key, value in node.items()}
+        return _LocalRef(copied) if isinstance(copied.get("$ref"), str) else copied
+    if isinstance(node, (list, tuple)):
+        return [_mark_local_refs(item) for item in node]
+    return node
+
+
+def _local_ref_target(ref: _LocalRef, root: Any) -> Any:
+    """Follow a ``$ref`` JSON pointer from ``root``, through any refs on the way."""
+    if ref.state == "resolved":
+        return ref.target
+    pointer: str = ref.node["$ref"]
+    if ref.state == "resolving":
+        raise _UnresolvableRefError(f"$ref {pointer!r} resolves through itself")
+    ref.state = "resolving"
+    # Kept from jsonref so existing schemas resolve as before: urldefrag drops
+    # tabs and newlines from the ref, and a pointer part may index a string.
+    fragment = urldefrag(pointer).fragment
+    target = root
+    for part in unquote(fragment.lstrip("/")).split("/") if fragment else ():
+        if target is ref:
+            target = ref.node
+        elif isinstance(target, _LocalRef):
+            target = _local_ref_target(target, root)
+        key = part.replace("~1", "/").replace("~0", "~")
+        try:
+            target = target[int(key) if isinstance(target, (list, str)) else key]
+        except (TypeError, ValueError, LookupError) as e:
+            raise _UnresolvableRefError(f"$ref {pointer!r} points nowhere") from e
+    if target is ref:
+        raise _UnresolvableRefError(f"$ref {pointer!r} points at itself")
+    if isinstance(target, _LocalRef):
+        target = _local_ref_target(target, root)
+    ref.target, ref.state = target, "resolved"
+    return target
+
+
+def _replace_local_refs(schema: dict[str, Any]) -> Any:
+    """Return a copy of ``schema`` with each local ``$ref`` node replaced by its target.
+
+    Every reference to a definition resolves to the same object. That is how
+    :func:`_build_model_from_schema` builds a definition once and turns a
+    cycle into a ``ForwardRef``.
+
+    Raises:
+        _UnresolvableRefError: If a ``$ref`` points nowhere, or back at itself.
+    """
+    root = _mark_local_refs(schema)
+    visited: set[int] = set()
+
+    def replace(node: Any) -> None:
+        if not isinstance(node, (dict, list)) or id(node) in visited:
+            return
+        visited.add(id(node))
+        children: Iterable[tuple[Any, Any]] = (
+            node.items() if isinstance(node, dict) else enumerate(node)
+        )
+        for key, child in children:
+            if isinstance(child, _LocalRef):
+                child = node[key] = _local_ref_target(child, root)
+            replace(child)
+
+    resolved = _local_ref_target(root, root) if isinstance(root, _LocalRef) else root
+    replace(resolved)
+    return resolved
+
+
 def _inline_top_level_ref(schema: dict[str, Any]) -> dict[str, Any]:
     """Resolve only the top-level ``$ref``, preserving ``$defs`` for lazy inner resolution.
 
-    Used as a fallback when ``jsonref.replace_refs`` fails on circular schemas.
+    Used as a fallback when :func:`_replace_local_refs` cannot resolve a schema.
     Inner ``$ref`` pointers are left intact so that :func:`_resolve_ref` can
     resolve them during model construction, with cycle detection via ``in_progress``.
     """
@@ -919,12 +1066,8 @@ def create_model_from_schema(  # type: ignore[no-any-unimported]
     """
     _check_refs_are_local(json_schema)
     try:
-        json_schema = dict(
-            jsonref.replace_refs(
-                json_schema, proxies=False, loader=_refuse_non_local_ref
-            )
-        )
-    except (jsonref.JsonRefError, RecursionError):
+        json_schema = dict(_replace_local_refs(json_schema))
+    except (_UnresolvableRefError, RecursionError):
         json_schema = _inline_top_level_ref(json_schema)
 
     effective_root = root_schema or json_schema
@@ -932,7 +1075,7 @@ def create_model_from_schema(  # type: ignore[no-any-unimported]
     json_schema = force_additional_properties_false(json_schema)
     effective_root = force_additional_properties_false(effective_root)
 
-    in_progress: dict[int, Any] = {}
+    in_progress: dict[int, tuple[dict[str, Any], Any]] = {}
     model = _build_model_from_schema(
         json_schema,
         effective_root,
@@ -948,10 +1091,10 @@ def create_model_from_schema(  # type: ignore[no-any-unimported]
 
     types_namespace: dict[str, Any] = {
         entry.__name__: entry
-        for entry in in_progress.values()
+        for _, entry in in_progress.values()
         if isinstance(entry, type) and issubclass(entry, BaseModel)
     }
-    for entry in in_progress.values():
+    for _, entry in in_progress.values():
         if (
             isinstance(entry, type)
             and issubclass(entry, BaseModel)
@@ -970,7 +1113,7 @@ def _build_model_from_schema(  # type: ignore[no-any-unimported]
     *,
     model_name: str | None,
     enrich_descriptions: bool,
-    in_progress: dict[int, Any],
+    in_progress: dict[int, tuple[dict[str, Any], Any]],
     __config__: ConfigDict | None = None,
     __base__: type[BaseModel] | None = None,
     __module__: str = __name__,
@@ -979,22 +1122,21 @@ def _build_model_from_schema(  # type: ignore[no-any-unimported]
 ) -> type[BaseModel]:
     """Inner builder shared by the public entry point and recursive nested-object creation.
 
-    Preprocessing via ``jsonref.replace_refs`` and the sanitization walkers is
+    Preprocessing via :func:`_replace_local_refs` and the sanitization walkers is
     run once by the public entry; this helper walks the already-normalized
     schema and emits Pydantic models. ``in_progress`` maps ``id(schema)`` to
-    the model being built for that schema, so a cyclic ``$ref`` graph
+    that schema and the model being built for it, so a cyclic ``$ref`` graph
     degrades to a ``ForwardRef`` back-edge instead of blowing the stack.
     """
-    original_id = id(json_schema)
+    original = json_schema
     if "allOf" in json_schema:
         json_schema = _merge_all_of_schemas(json_schema["allOf"], effective_root)
 
     effective_name = model_name or json_schema.get("title") or "DynamicModel"
 
-    schema_id = id(json_schema)
-    in_progress[original_id] = effective_name
-    if schema_id != original_id:
-        in_progress[schema_id] = effective_name
+    # The entry holds the schema so that its id stays taken for the whole build:
+    # the id of a freed dict passes to a later dict, which would then get this model.
+    in_progress[id(original)] = (original, effective_name)
 
     properties = json_schema.get("properties", {}) or {}
     field_names = _python_field_names(properties)
@@ -1034,9 +1176,7 @@ def _build_model_from_schema(  # type: ignore[no-any-unimported]
         __cls_kwargs__=__cls_kwargs__,
         **field_definitions,
     )
-    in_progress[original_id] = model
-    if schema_id != original_id:
-        in_progress[schema_id] = model
+    in_progress[id(original)] = (original, model)
     return model
 
 
@@ -1070,7 +1210,7 @@ def _json_schema_to_pydantic_field(
     root_schema: dict[str, Any],
     *,
     enrich_descriptions: bool = False,
-    in_progress: dict[int, Any] | None = None,
+    in_progress: dict[int, tuple[dict[str, Any], Any]] | None = None,
     alias: str | None = None,
 ) -> Any:
     """Convert a JSON schema property to a Pydantic field definition.
@@ -1248,7 +1388,7 @@ def _json_schema_to_pydantic_type(
     *,
     name_: str | None = None,
     enrich_descriptions: bool = False,
-    in_progress: dict[int, Any] | None = None,
+    in_progress: dict[int, tuple[dict[str, Any], Any]] | None = None,
 ) -> Any:
     """Convert a JSON schema to a Python/Pydantic type.
 
@@ -1257,9 +1397,9 @@ def _json_schema_to_pydantic_type(
         root_schema: The root schema for resolving $ref.
         name_: Optional name for nested models.
         enrich_descriptions: Propagated to nested model creation.
-        in_progress: Map of ``id(schema_dict)`` to the Pydantic model
-            currently being built for that schema, or to a placeholder name
-            as a plain ``str`` while the model is still being constructed.
+        in_progress: Map of ``id(schema_dict)`` to that schema and the
+            Pydantic model built for it, or a placeholder name as a plain
+            ``str`` while the model is still being constructed.
             Populated by :func:`_build_model_from_schema`. Enables cycle
             detection so a self-referential ``$ref`` graph resolves to a
             :class:`ForwardRef` back-edge rather than recursing forever.
@@ -1268,7 +1408,7 @@ def _json_schema_to_pydantic_type(
         A Python type corresponding to the JSON schema.
     """
     if in_progress is not None:
-        cached = in_progress.get(id(json_schema))
+        _, cached = in_progress.get(id(json_schema), (None, None))
         if isinstance(cached, str):
             return ForwardRef(cached)
         if cached is not None:

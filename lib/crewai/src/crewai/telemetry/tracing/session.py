@@ -8,9 +8,9 @@ import logging
 import threading
 from typing import Any, cast
 
+from crewai_core.otlp import OTLPSpanExporter
 from opentelemetry import trace
 from opentelemetry.context import Context
-from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import ReadableSpan, SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import (
@@ -76,17 +76,10 @@ class ExecutionAttributes(SpanProcessor):
 
 
 def otlp_exporter(
-    endpoint: str,
-    headers: dict[str, str] | None = None,
-    certificate_file: str | None = None,
+    endpoint: str, headers: dict[str, str] | None = None
 ) -> OTLPSpanExporter:
     """Build the shared OTLP/HTTP transport without changing global OTel."""
-    return OTLPSpanExporter(
-        endpoint=endpoint,
-        headers=headers or {},
-        certificate_file=certificate_file,
-        timeout=5,
-    )
+    return OTLPSpanExporter(endpoint=endpoint, headers=headers, timeout=5)
 
 
 def _trace_provider(resource: Resource) -> TracerProvider:

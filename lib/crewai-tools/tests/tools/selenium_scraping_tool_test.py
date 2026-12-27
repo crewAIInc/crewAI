@@ -1,7 +1,10 @@
 import os
+import socket
 import tempfile
+from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pytest
 from bs4 import BeautifulSoup
 from crewai_tools.tools.selenium_scraping_tool.selenium_scraping_tool import (
     SeleniumScrapingTool,
@@ -9,8 +12,35 @@ from crewai_tools.tools.selenium_scraping_tool.selenium_scraping_tool import (
 from selenium.webdriver.chrome.options import Options
 
 
+@pytest.fixture(autouse=True)
+def public_example_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Resolve example.com to a public IP so URL validation is deterministic.
+
+    Mirrors the fixture in tests/rag/conftest.py: validate_url resolves DNS,
+    and the real example.com answer depends on the host resolver.
+    """
+    original_getaddrinfo = socket.getaddrinfo
+
+    def fake_getaddrinfo(
+        host: str, port: int, *args: Any, **kwargs: Any
+    ) -> list[tuple[Any, ...]]:
+        if host == "example.com":
+            return [
+                (
+                    socket.AF_INET,
+                    socket.SOCK_STREAM,
+                    6,
+                    "",
+                    ("93.184.216.34", port),
+                )
+            ]
+        return original_getaddrinfo(host, port, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
+
+
 def mock_driver_with_html(html_content):
-    driver = MagicMock()
+    driver = MagicMock(current_url="https://example.com")
     mock_element = MagicMock()
     mock_element.get_attribute.return_value = html_content
     bs = BeautifulSoup(html_content, "html.parser")
@@ -148,6 +178,7 @@ class FakeWindowDriver:
         if self.window_closed:
             raise Exception("no such window: target window already closed")
         self.get_calls += 1
+        self.current_url = url
 
     def find_element(self, by: str, selector: str):
         if self.window_closed:
@@ -202,3 +233,98 @@ def test_close_ends_the_session(_mocked_chrome_driver):
     tool.close()
 
     assert driver.quit_calls == 1
+
+
+PRIVATE_URLS = [
+    "http://127.0.0.1/admin",
+    "http://localhost/admin",
+    "http://10.0.0.5/internal",
+    "http://169.254.169.254/latest/meta-data/",
+    "http://[::1]/admin",
+]
+
+
+class BrowsingDriver:
+    """Lands where the page sends it: redirected by ``get`` straight away, then
+    moved again by the page itself while the tool waits."""
+
+    def __init__(self, redirect: str | None = None, refresh: str | None = None):
+        self.redirect = redirect
+        self.refresh = refresh
+        self.current_url = "data:,"
+        self.visited: list[str] = []
+
+    def get(self, url: str) -> None:
+        self.visited.append(url)
+        self.current_url = self.redirect or url
+
+    def wait(self, _seconds: float) -> None:
+        self.current_url = self.refresh or self.current_url
+
+    def find_element(self, by: str, selector: str) -> MagicMock:
+        element = MagicMock(text=f"content of {self.current_url}")
+        element.get_attribute.return_value = f"<body>{self.current_url}</body>"
+        return element
+
+    def find_elements(self, by: str, selector: str) -> list[MagicMock]:
+        return [self.find_element(by, selector)]
+
+
+def scrape(driver: BrowsingDriver, url: str = "https://example.com", **kwargs: Any):
+    tool = SeleniumScrapingTool(driver=driver)
+    with patch(f"{SeleniumScrapingTool.__module__}.time.sleep", driver.wait):
+        return tool._run(website_url=url, **kwargs)
+
+
+@pytest.mark.parametrize("url", PRIVATE_URLS)
+def test_a_private_address_is_never_opened(url):
+    driver = BrowsingDriver()
+
+    result = scrape(driver, url)
+
+    assert "private/reserved IP" in result
+    assert driver.visited == []
+
+
+def test_a_private_address_set_by_the_developer_is_never_opened():
+    driver = BrowsingDriver()
+
+    result = SeleniumScrapingTool(
+        website_url="http://127.0.0.1/admin", driver=driver
+    )._run()
+
+    assert "private/reserved IP" in result
+    assert driver.visited == []
+
+
+@pytest.mark.parametrize("read", [{}, {"css_element": "div"}, {"return_html": True}])
+@pytest.mark.parametrize("move", ["redirect", "refresh"])
+@pytest.mark.parametrize("url", PRIVATE_URLS)
+def test_a_private_page_the_browser_was_sent_to_is_not_returned(url, move, read):
+    result = scrape(BrowsingDriver(**{move: url}), **read)
+
+    assert result.startswith("Error scraping website:")
+    assert "private/reserved IP" in result
+    assert "content of" not in result
+    assert "<body>" not in result
+
+
+def test_a_page_that_is_not_http_is_not_returned():
+    result = scrape(BrowsingDriver(redirect="file:///etc/passwd"))
+
+    assert "file:// URLs are not allowed" in result
+    assert "content of" not in result
+
+
+@pytest.mark.parametrize("move", ["redirect", "refresh"])
+def test_a_public_page_the_browser_was_sent_to_is_returned(move):
+    landed = "https://example.com/landing"
+
+    assert scrape(BrowsingDriver(**{move: landed})) == f"content of {landed}"
+
+
+def test_an_internal_host_can_be_allowed_by_name(monkeypatch):
+    monkeypatch.setenv("CREWAI_TOOLS_ALLOWED_PRIVATE_HOSTS", "localhost")
+    url = "http://localhost/app"
+
+    assert scrape(BrowsingDriver(), url) == f"content of {url}"
