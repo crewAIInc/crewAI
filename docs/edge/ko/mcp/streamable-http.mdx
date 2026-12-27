@@ -126,6 +126,31 @@ finally:
         print("Streamable HTTP MCP server adapter was not connected. No stop needed or start failed.")
 ```
 
+## Threadify에 연결하기
+
+[Threadify](https://www.threadify.app/agent-setup.md)는 Threads 게시물과 답글 초안 작성, 승인된 게시물 예약 및 게시, 분석 조회를 위한 도구를 제공합니다. 호스팅된 MCP 서버는 브라우저 기반 OAuth와 Bearer 토큰을 지원합니다. 브라우저 없이 CrewAI 프로세스를 실행하려면 Threadify에 Threads 계정을 연결하고, **Agent** 탭에서 토큰을 만든 다음 프로세스 환경에 `THREADIFY_API_TOKEN`을 설정합니다.
+
+`uv add 'crewai-tools[mcp]'`로 어댑터를 설치합니다. 이 예제는 연결된 계정을 확인하고 이름을 명시한 도구만 CrewAI 애플리케이션에 제공합니다.
+
+```python
+import os
+
+from crewai_tools import MCPServerAdapter
+
+server_params = {
+    "url": "https://www.threadify.app/api/mcp/threadify",
+    "transport": "streamable-http",
+    "headers": {"Authorization": f"Bearer {os.environ['THREADIFY_API_TOKEN']}"},
+}
+
+with MCPServerAdapter(
+    server_params, "get_connection_defaults", "get_brain_overview", "generate_content"
+) as tools:
+    print(tools["get_connection_defaults"].run())
+```
+
+게시물 초안을 작성하려면 `tools`를 `Agent`에 전달하고 연결이 유지되도록 `with` 블록 안에서 실행합니다. 초안 작성 Agent의 허용 목록에는 예약 및 게시 도구를 포함하지 않습니다. 별도로 게시 단계를 추가한다면 사람이 게시할 문구 그대로 검토하고 승인하도록 하며, 가능하면 별도의 권한 범위가 지정된 자격 증명을 사용합니다. 어댑터는 Agent에 노출되는 도구를 제한합니다. Threadify는 서버에서 토큰 권한을 적용합니다.
+
 ## 보안 고려사항
 
 Streamable HTTP 전송을 사용할 때는 일반적인 웹 보안 모범 사례가 매우 중요합니다:

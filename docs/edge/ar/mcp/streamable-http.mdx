@@ -126,6 +126,31 @@ finally:
         print("Streamable HTTP MCP server adapter was not connected. No stop needed or start failed.")
 ```
 
+## الاتصال بـ Threadify
+
+يتيح [Threadify](https://www.threadify.app/agent-setup.md) أدوات لصياغة منشورات Threads والردود عليها، وجدولة المنشورات المعتمدة ونشرها، وقراءة التحليلات. يدعم خادم MCP المستضاف تسجيل الدخول عبر OAuth في المتصفح ورموز Bearer. لتشغيل CrewAI بدون واجهة تفاعلية، اربط حساب Threads في Threadify، وأنشئ رمزًا من علامة التبويب **Agent**، واضبط متغير البيئة `THREADIFY_API_TOKEN` لعملية التشغيل.
+
+ثبّت المهايئ باستخدام `uv add 'crewai-tools[mcp]'`. يتحقق هذا المثال من الحساب المتصل ويتيح لتطبيق CrewAI الأدوات المذكورة بالاسم فقط.
+
+```python
+import os
+
+from crewai_tools import MCPServerAdapter
+
+server_params = {
+    "url": "https://www.threadify.app/api/mcp/threadify",
+    "transport": "streamable-http",
+    "headers": {"Authorization": f"Bearer {os.environ['THREADIFY_API_TOKEN']}"},
+}
+
+with MCPServerAdapter(
+    server_params, "get_connection_defaults", "get_brain_overview", "generate_content"
+) as tools:
+    print(tools["get_connection_defaults"].run())
+```
+
+لصياغة منشور، مرّر `tools` إلى `Agent` وشغّله داخل كتلة `with` ليظل الاتصال مفتوحًا. استبعد أدوات الجدولة والنشر من قائمة الأدوات المسموح بها لوكيل الصياغة. إذا أضفت خطوة نشر منفصلة، فاطلب من شخص مراجعة النص نفسه والموافقة عليه، واستخدم بيانات اعتماد ذات نطاق صلاحيات مستقل متى توفرت. يرشّح المهايئ الأدوات التي تظهر للوكيل، ويفرض Threadify صلاحيات الرمز على الخادم.
+
 ## اعتبارات الأمان
 
 عند استخدام نقل Streamable HTTP، فإن أفضل ممارسات أمان الويب العامة ضرورية:

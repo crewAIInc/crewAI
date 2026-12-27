@@ -126,6 +126,31 @@ finally:
         print("Streamable HTTP MCP server adapter was not connected. No stop needed or start failed.")
 ```
 
+## Connect to Threadify
+
+[Threadify](https://www.threadify.app/agent-setup.md) exposes tools for drafting Threads posts and replies, scheduling and publishing approved posts, and reading analytics. Its hosted MCP server supports browser-based OAuth and bearer tokens. For a headless CrewAI process, connect a Threads account in Threadify, create a token in its **Agent** tab, and set `THREADIFY_API_TOKEN` in the process environment.
+
+Install the adapter with `uv add 'crewai-tools[mcp]'`. This example checks the connected account and makes only the named tools available to your CrewAI application.
+
+```python
+import os
+
+from crewai_tools import MCPServerAdapter
+
+server_params = {
+    "url": "https://www.threadify.app/api/mcp/threadify",
+    "transport": "streamable-http",
+    "headers": {"Authorization": f"Bearer {os.environ['THREADIFY_API_TOKEN']}"},
+}
+
+with MCPServerAdapter(
+    server_params, "get_connection_defaults", "get_brain_overview", "generate_content"
+) as tools:
+    print(tools["get_connection_defaults"].run())
+```
+
+To draft a post, pass `tools` to an `Agent` and run it inside the `with` block so the connection stays open. Keep scheduling and publishing tools out of the drafting agent's allowlist. If you add a separate publishing step, require a person to approve the exact text and use separately scoped credentials where available. The adapter filters tools exposed to the agent. Threadify enforces the token's permissions on the server.
+
 ## Security Considerations
 
 When using Streamable HTTP transport, general web security best practices are paramount:

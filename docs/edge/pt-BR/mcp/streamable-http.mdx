@@ -126,6 +126,31 @@ finally:
         print("Streamable HTTP MCP server adapter was not connected. No stop needed or start failed.")
 ```
 
+## Conectar ao Threadify
+
+O [Threadify](https://www.threadify.app/agent-setup.md) oferece ferramentas para criar rascunhos de publicações e respostas no Threads, agendar e publicar conteúdo aprovado e consultar dados de desempenho. O servidor MCP hospedado aceita OAuth pelo navegador e tokens Bearer. Para executar o CrewAI sem interação com o navegador, conecte uma conta do Threads no Threadify, crie um token na aba **Agent** e defina `THREADIFY_API_TOKEN` no ambiente do processo.
+
+Instale o adaptador com `uv add 'crewai-tools[mcp]'`. O exemplo consulta a conta conectada e disponibiliza para a aplicação CrewAI apenas as ferramentas indicadas pelo nome.
+
+```python
+import os
+
+from crewai_tools import MCPServerAdapter
+
+server_params = {
+    "url": "https://www.threadify.app/api/mcp/threadify",
+    "transport": "streamable-http",
+    "headers": {"Authorization": f"Bearer {os.environ['THREADIFY_API_TOKEN']}"},
+}
+
+with MCPServerAdapter(
+    server_params, "get_connection_defaults", "get_brain_overview", "generate_content"
+) as tools:
+    print(tools["get_connection_defaults"].run())
+```
+
+Para criar um rascunho, passe `tools` para um `Agent` e execute-o dentro do bloco `with` para manter a conexão aberta. Deixe as ferramentas de agendamento e publicação fora da lista de permissões do agente que cria rascunhos. Se adicionar uma etapa separada de publicação, exija que uma pessoa aprove o texto exato e use credenciais com escopos separados quando disponíveis. O adaptador filtra as ferramentas expostas ao agente. O Threadify aplica as permissões do token no servidor.
+
 ## Considerações de Segurança
 
 Ao utilizar o transporte HTTP Streamable, as melhores práticas gerais de segurança web são fundamentais:
