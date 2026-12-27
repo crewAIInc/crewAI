@@ -746,7 +746,10 @@ def agent_flow(
                         self.state.paused_tool_messages = [
                             *self.state.paused_tool_messages,
                             *_turn_tool_messages(
-                                _ran_before_the_pause(result.messages),
+                                [
+                                    *_ran_before_the_pause(result.messages),
+                                    *result._step_tool_messages,
+                                ],
                                 [*history, *paused],
                                 result._withheld_call_ids,
                             ),
@@ -767,7 +770,9 @@ def agent_flow(
                 tool_messages = [
                     *paused,
                     *_turn_tool_messages(
-                        result.messages, [*history, *paused], result._withheld_call_ids
+                        [*result.messages, *result._step_tool_messages],
+                        [*history, *paused],
+                        result._withheld_call_ids,
                     ),
                 ]
                 self.state.paused_tool_messages = []
