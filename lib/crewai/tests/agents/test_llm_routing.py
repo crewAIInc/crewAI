@@ -110,6 +110,34 @@ def test_a_dictionary_names_each_model_and_when_to_use_it():
     ]
 
 
+def test_a_model_in_a_dictionary_can_have_its_own_settings():
+    llm = {
+        "gpt-6-luna": {"when": "Quick questions", "reasoning_effort": "low"},
+        "openai/gpt-6.1-sol": {"max_tokens": 9},
+        "anthropic/claude-sonnet-5-6": "Long work",
+    }
+
+    luna, sol, sonnet = make_agent(llm).llm_choices
+
+    assert (luna.llm.reasoning_effort, luna.use_when) == ("low", "Quick questions")
+    assert (sol.llm.model, sol.llm.max_tokens, sol.use_when) == ("gpt-6.1-sol", 9, "")
+    assert sonnet.use_when == "Long work"
+    assert CrewAgentDefinition(llm=llm).model_dump(exclude_none=True)["llm"] == llm
+    # The caller's dictionary is read, not changed.
+    assert llm["gpt-6-luna"] == {"when": "Quick questions", "reasoning_effort": "low"}
+
+
+def test_the_decider_reads_the_note_next_to_a_models_settings(light):
+    luna = {"when": "Quick questions", "reasoning_effort": "low"}
+    agent = make_agent({"gpt-6-luna": luna, "gpt-6-sol": "Hard work"}, router_llm=light)
+    light.pick = "gpt-6-sol"
+
+    assert routed(agent, "hi").llm.model == "gpt-6-sol"
+    system = light.asked[0][0]["content"]
+    assert "- gpt-6-luna: Quick questions" in system
+    assert "- gpt-6-sol: Hard work" in system
+
+
 def test_a_list_takes_names_settings_and_llm_objects(heavy):
     agent = make_agent(["gpt-6-luna", {"model": "gpt-6-luna", "max_tokens": 9}, heavy])
 
@@ -133,7 +161,9 @@ def test_one_model_is_not_a_choice(llm):
     ("llm", "message"),
     [
         ({"gpt-6-luna": "Quick", "gtp-6-sol": "Hard"}, "'gtp-6-sol' is not a model"),
-        ({"gpt-6-luna": {"max_tokens": 9}}, "must be text"),
+        ({"gpt-6-luna": 9}, "must be text"),
+        ({"gpt-6-luna": {"when": 9}}, "must be text"),
+        ({"gpt-6-luna": {"model": "gpt-6-sol"}}, "already names the model"),
         ([], "empty list"),
     ],
 )
