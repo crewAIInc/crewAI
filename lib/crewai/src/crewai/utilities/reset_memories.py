@@ -1,5 +1,6 @@
 """Memory reset utilities for CrewAI crews and flows."""
 
+from enum import Enum
 from pathlib import Path
 import subprocess
 from typing import Any
@@ -13,19 +14,22 @@ from crewai.project.crew_loader import load_crew
 from crewai.utilities.project_utils import get_crews, get_flows
 
 
-def _reset_flow_memory(flow: Flow[Any]) -> None:
-    """Reset memory for a single flow instance.
+class _ResetStatus(Enum):
+    SUCCESS = "success"
+    SKIPPED = "skipped"
+    FAILED = "failed"
 
-    Handles Memory, MemoryScope (both have .reset()), and MemorySlice
-    (delegates to the underlying ._memory).  Silently succeeds when the
-    storage directory does not exist yet (nothing to reset).
 
-    Args:
-        flow: The flow instance whose memory should be reset.
+def _reset_flow_memory(flow: Flow[Any]) -> _ResetStatus:
+    """Reset memory for a single flow instance and report its status.
+
+    Handles Memory, MemoryScope, and MemorySlice.
+    Missing storage is treated as a harmless skip.
     """
     mem = flow.memory
     if mem is None:
-        return
+        return _ResetStatus.SKIPPED
+
     try:
         if isinstance(mem, Memory):
             mem.reset_all()
@@ -33,14 +37,18 @@ def _reset_flow_memory(flow: Flow[Any]) -> None:
             mem.reset()
         elif hasattr(mem, "_memory") and mem._memory is not None:
             mem._memory.reset()
+        else:
+            return _ResetStatus.SKIPPED
     except FileNotFoundError:
-        # Storage directory was never created — nothing to reset.
-        pass
+        return _ResetStatus.SKIPPED
     except OSError as exc:
-        click.echo(f"Memory reset skipped: storage I/O error ({exc}).", err=True)
+        click.echo(f"Memory reset failed: storage I/O error ({exc}).", err=True)
+        return _ResetStatus.FAILED
     except RuntimeError as exc:
-        # Restored MemoryScope/MemorySlice without a rebound Memory.
-        click.echo(f"Memory reset skipped: {exc}", err=True)
+        click.echo(f"Memory reset failed: {exc}", err=True)
+        return _ResetStatus.FAILED
+
+    return _ResetStatus.SUCCESS
 
 
 def _configured_json_crew_path() -> Path | None:
@@ -119,17 +127,26 @@ def reset_memories_command(
                     f"[Crew ({crew.name if crew.name else crew.id})] Agents knowledge has been reset."
                 )
 
-        for flow in flows:
-            flow_name = flow.name or flow.__class__.__name__
-            if all:
-                _reset_flow_memory(flow)
-                click.echo(
-                    f"[Flow ({flow_name})] Reset memories command has been completed."
-                )
-                continue
-            if memory:
-                _reset_flow_memory(flow)
-                click.echo(f"[Flow ({flow_name})] Memory has been reset.")
+        reset_failed = False
+
+        if all or memory:
+            for flow in flows:
+                flow_name = flow.name or flow.__class__.__name__
+                status = _reset_flow_memory(flow)
+
+                if status is _ResetStatus.FAILED:
+                    reset_failed = True
+                    continue
+
+                if all:
+                    click.echo(
+                        f"[Flow ({flow_name})] Reset memories command has been completed."
+                    )
+                else:
+                    click.echo(f"[Flow ({flow_name})] Memory has been reset.")
+
+        if reset_failed:
+            raise SystemExit(1)
 
     except subprocess.CalledProcessError as e:
         click.echo(f"An error occurred while resetting the memories: {e}", err=True)

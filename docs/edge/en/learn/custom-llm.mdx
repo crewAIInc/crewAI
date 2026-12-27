@@ -16,7 +16,7 @@ Here's a minimal custom LLM implementation:
 ```python
 from crewai import BaseLLM
 from typing import Any, Dict, List, Optional, Union
-import requests
+import requests  # uv add requests
 
 class CustomLLM(BaseLLM):
     def __init__(self, model: str, api_key: str, endpoint: str, temperature: Optional[float] = None):
@@ -151,7 +151,7 @@ def get_context_window_size(self) -> int:
 ### Error Handling
 
 ```python
-import requests
+import requests  # uv add requests
 
 def call(self, messages, tools=None, callbacks=None, available_functions=None):
     try:

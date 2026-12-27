@@ -111,13 +111,40 @@ class CrewAgentDefinition(BaseModel):
         description="Additional agent settings passed to the loader.",
         examples=[{"llm": "openai/gpt-4o-mini"}],
     )
-    llm: str | LLMDefinition | None = Field(
+    llm: (
+        str
+        | LLMDefinition
+        | dict[str, str | dict[str, Any]]
+        | list[str | LLMDefinition]
+        | None
+    ) = Field(
         default=None,
+        union_mode="left_to_right",
         description=(
             "Language model that runs the agent. Use a string model name or an "
-            "object with model settings such as max_tokens."
+            "object with model settings such as max_tokens. To have a model "
+            "picked for each run, use a list, lightest first, or an object of "
+            "model name to a note on when to use it, or to that model's "
+            "settings with the note under `when`."
         ),
-        examples=[{"model": "openai/gpt-4o-mini", "max_tokens": 4096}],
+        examples=[
+            {"model": "openai/gpt-4o-mini", "max_tokens": 4096},
+            {
+                "gpt-6-luna": {
+                    "when": "Everyday requests",
+                    "reasoning_effort": "low",
+                },
+                "anthropic/claude-sonnet-5-6": "Long or careful work",
+            },
+        ],
+    )
+    router_llm: str | LLMDefinition | None = Field(
+        default=None,
+        description=(
+            "Model that picks which llm runs, when llm names several. The first "
+            "llm by default."
+        ),
+        examples=["typesafe-ai/jev-latest"],
     )
     planning_config: PlanningConfig | None = Field(
         default=None,

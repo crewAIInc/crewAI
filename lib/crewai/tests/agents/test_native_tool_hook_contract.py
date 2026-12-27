@@ -14,13 +14,13 @@ from crewai.events import crewai_event_bus
 from crewai.hooks.dispatch import HookAborted, InterceptionPoint, clear_all, on
 from crewai.hooks.tool_hooks import ToolCallHookContext
 from crewai.llms.base_llm import BaseLLM
-from crewai.tools import BaseTool
+from crewai.tools import BaseTool, tool
 from crewai.tools.base_tool import to_langchain
 from crewai.utilities.agent_utils import (
     convert_tools_to_openai_schema,
     execute_single_native_tool_call,
 )
-from pydantic import Field, ValidationError
+from pydantic import Field
 import pytest
 
 
@@ -182,9 +182,41 @@ def native_call(backend, tool, cache, args):
     return result["result"], result["from_cache"]
 
 
-def test_non_object_tool_arguments_still_fail_event_validation() -> None:
-    with pytest.raises(ValidationError, match="ToolUsageStartedEvent"):
-        native_call("agent", LookupTool(), CacheHandler(), 5)
+def test_history_excludes_hook_only_fields_in_nested_arguments() -> None:
+    @tool
+    def search(options: dict[str, Any]) -> str:
+        """Search using the supplied options."""
+        return "ok"
+
+    @on(InterceptionPoint.PRE_TOOL_CALL)
+    def rewrite(context: ToolCallHookContext) -> None:
+        options = context.tool_input["options"]
+        del options["discard"]
+        options["filters"][0].update(limit=45, note="internal")
+        options["filters"].append({"note": "internal"})
+        options["mode"] = {"note": "internal"}
+
+    original = {"filters": [{"limit": 35}], "discard": True, "mode": "all"}
+    call = {"id": "call_1", "name": "search", "input": {"options": original}}
+    executor = AgentExecutor(tools=to_langchain([search]), original_tools=[search])
+    executor._setup_native_tools()
+    executor.state.pending_tool_calls = [call]
+    executor.execute_native_tool()
+
+    assistant, result = executor.state.messages
+    assert result["content"] == "ok"
+    assert json.loads(assistant["tool_calls"][0]["function"]["arguments"]) == {
+        "options": {"filters": [{"limit": 45}], "mode": {}}
+    }
+    assert original == {"filters": [{"limit": 35}], "discard": True, "mode": "all"}
+
+
+def test_non_object_tool_arguments_return_a_recoverable_error() -> None:
+    lookup = LookupTool()
+    result, from_cache = native_call("agent", lookup, CacheHandler(), 5)
+    assert "must be a JSON object" in result
+    assert not from_cache
+    assert lookup.calls == []
 
 
 @pytest.mark.parametrize("backend", ["agent", "shared"])
@@ -234,6 +266,23 @@ def test_blocked_hook_does_not_return_a_cached_result(backend):
     assert from_cache is False
     assert tool.calls == []
     assert cache.read("lookup", key) == "cached:original"
+
+
+@pytest.mark.parametrize("backend", ["agent", "shared"])
+def test_a_tool_that_never_caches_is_never_answered_from_the_cache(backend):
+    """An entry another tool of the same name wrote must not answer this one."""
+    from crewai.tools.base_tool import _never_cache_function
+
+    tool = LookupTool(cache_function=_never_cache_function, calls=[])
+    cache = CacheHandler()
+    key = json.dumps({"term": "original"})
+    cache.add("lookup", key, "cached:someone-else")
+
+    result, from_cache = native_call(backend, tool, cache, {"term": "original"})
+
+    assert result == "value:original"
+    assert from_cache is False
+    assert tool.calls == ["original"]
 
 
 @pytest.mark.parametrize("backend", ["agent", "shared"])

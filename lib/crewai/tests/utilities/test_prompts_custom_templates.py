@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from crewai.utilities.i18n import I18N_DEFAULT
 from crewai.utilities.prompts import Prompts
 
 
@@ -63,3 +64,24 @@ def test_system_section_holds_persona_not_task(use_native: bool):
     system, _ = prompt.split("USER>>>")
     assert "You are the role." in system
     assert "Your personal goal is: the goal" in system
+
+
+@pytest.mark.parametrize(
+    ("use_native", "slices"),
+    [(True, ["role_playing"]), (False, ["role_playing", "tools"])],
+)
+def test_tool_agent_system_prompt_is_only_persona_and_tool_instructions(
+    use_native: bool, slices: list[str]
+):
+    result = Prompts(
+        has_tools=True,
+        use_native_tool_calling=use_native,
+        use_system_prompt=True,
+        agent=_Agent(),
+    ).task_execution()
+
+    expected = "".join(I18N_DEFAULT.slice(name) for name in slices)
+    for field in ("goal", "role", "backstory"):
+        expected = expected.replace("{" + field + "}", getattr(_Agent, field))
+    # nothing else is appended to every tool agent's system prompt
+    assert result.system == expected
