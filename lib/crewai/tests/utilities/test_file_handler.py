@@ -132,3 +132,15 @@ def test_json_log_appends_serializable_metadata(tmp_path: Path) -> None:
     assert records[0]["metadata"] == {"count": 1}
     assert records[1]["metadata"] == {"labels": ["a", "b"]}
     assert path.read_text(encoding="utf-8").endswith("\n")
+
+
+@pytest.mark.parametrize("file_name", ["crew.txt", "crew.json"])
+def test_log_creates_missing_parent_directory(tmp_path: Path, file_name: str) -> None:
+    """An output_log_file in a folder that does not exist yet is still written."""
+    path = tmp_path / "logs" / "runs" / file_name
+    handler = FileHandler(str(path))
+
+    handler.log(task_name="research", status="started")
+
+    assert path.is_file()
+    assert "research" in path.read_text(encoding="utf-8")
