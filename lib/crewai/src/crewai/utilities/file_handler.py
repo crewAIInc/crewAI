@@ -95,9 +95,20 @@ class FileHandler:
                     try:
                         with open(self._path, encoding="utf-8") as read_file:
                             existing_data = json.load(read_file)
-                            existing_data.append(log_entry)
-                    except (json.JSONDecodeError, FileNotFoundError):
-                        existing_data = [log_entry]
+                    except FileNotFoundError:
+                        existing_data = []
+                    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+                        # Rewriting the file here would silently destroy
+                        # every earlier record; leave it untouched so the
+                        # caller can repair or move it aside.
+                        raise ValueError(
+                            f"Log file contains invalid JSON: {self._path}"
+                        ) from e
+                    if not isinstance(existing_data, list):
+                        raise ValueError(
+                            f"Log file must contain a JSON array: {self._path}"
+                        )
+                    existing_data.append(log_entry)
 
                     serialized = json.dumps(existing_data, indent=4)
                     with open(self._path, "w", encoding="utf-8") as write_file:
