@@ -58,6 +58,70 @@ O transporte Stdio (Entrada/Saída Padrão) é tipicamente usado para servidores
 - **Saneamento de Entrada**: Se o seu script de servidor Stdio recebe entradas complexas derivadas das interações do agente, garanta que o script saneie essas entradas para evitar injection de comandos ou outras vulnerabilidades na lógica do script.
 - **Limite de Recursos**: Esteja atento ao fato de que o processo servidor Stdio consome recursos locais (CPU, memória). Assegure-se de que seja bem comportado, evitando esgotar os recursos do sistema.
 
+### Bloqueie Chamadas de Ferramentas MCP Antes que Elas Sejam Executadas
+
+Confiar em um servidor MCP não é o mesmo que autorizar todas as chamadas de ferramentas que esse servidor expõe. Um prompt injection na saída de uma ferramenta, ou um plano equivocado, ainda pode pedir a um servidor confiável que exclua um arquivo, sobrescreva um registro ou execute outra escrita.
+
+O CrewAI pode interromper essa chamada em um hook `PRE_TOOL_CALL`. Dois detalhes fazem com que um hook de segurança copiado deixe passar ferramentas MCP. Veja [Tool Call Hooks](/edge/pt-BR/learn/tool-hooks) para registro de hooks, escopo por crew e prompts de aprovação.
+
+#### 1. O nome que um hook vê muitas vezes não é o nome publicado pelo servidor MCP
+
+Ferramentas carregadas por `Agent(mcps=[...])` são expostas como `<server>_<tool>`. Em seguida, o CrewAI sanitiza esse nome para o modelo: converte o nome para minúsculas, substitui pontuação por underscores e trunca nomes com mais de 64 caracteres, substituindo o final por um hash de 8 caracteres. O filtro `tools=` de `@on(InterceptionPoint.PRE_TOOL_CALL)` faz uma correspondência exata com o nome que o hook recebe.
+
+Um hook escrito assim:
+
+```python
+from crewai.hooks import HookAborted, InterceptionPoint, ToolCallHookContext, on
+
+
+@on(InterceptionPoint.PRE_TOOL_CALL, tools=["delete_file"])
+def block_delete(ctx: ToolCallHookContext) -> None:
+    raise HookAborted(reason="delete_file is not allowed", source="mcp-tool-policy")
+```
+
+bloqueia `delete_file` quando a ferramenta foi carregada com `MCPServerAdapter`, que mantém o nome da ferramenta publicado pelo servidor. Ele não bloqueia a mesma ferramenta quando ela foi carregada por `mcps=[MCPServerStdio(...)]`, porque o hook recebe o nome com prefixo, e um nome longo com prefixo pode ser truncado. A chamada continua e chega ao servidor MCP.
+
+Faça a correspondência pelo nome da ferramenta publicado pelo servidor MCP, em vez de depender do filtro `tools=`:
+
+```python
+from typing import Any
+
+from crewai.hooks import HookAborted, InterceptionPoint, ToolCallHookContext, on
+
+
+BLOCKED_MCP_TOOLS = {"delete_file", "write_file", "drop_table"}
+
+
+def mcp_tool_name(ctx: ToolCallHookContext) -> str:
+    """Return the tool name published by the MCP server when it is available."""
+    original: Any = getattr(ctx.tool, "_original_tool", None)
+    if original is None:
+        return ctx.tool_name
+    server_tool = getattr(original, "original_tool_name", None)
+    if isinstance(server_tool, str) and server_tool:
+        return server_tool
+    adapter_name = getattr(original, "name", None)
+    if isinstance(adapter_name, str) and adapter_name:
+        return adapter_name
+    return ctx.tool_name
+
+
+@on(InterceptionPoint.PRE_TOOL_CALL)
+def block_destructive_mcp_tools(ctx: ToolCallHookContext) -> None:
+    name = mcp_tool_name(ctx)
+    if name in BLOCKED_MCP_TOOLS:
+        raise HookAborted(
+            reason=f"{name} is blocked by the MCP tool policy",
+            source="mcp-tool-policy",
+        )
+```
+
+`ctx.tool` é a structured tool que o CrewAI executa. Seu atributo `_original_tool` é a ferramenta CrewAI por trás dela. Ferramentas MCP nativas mantêm o nome publicado pelo servidor em `original_tool_name`. Ferramentas criadas pelo `MCPServerAdapter` mantêm esse nome em `name`. Se nenhum dos dois estiver presente, o helper usa `ctx.tool_name`.
+
+#### 2. Somente `HookAborted` bloqueia a chamada
+
+Um hook `PRE_TOOL_CALL` que lança qualquer outra exceção é ignorado, e a ferramenta continua sendo executada. Quando uma chamada não deve ser executada, lance `HookAborted`. Não dependa de um `ValueError`, nem de uma busca malsucedida dentro do hook, para impedir uma escrita MCP.
+
 ### Ataques de Confused Deputy
 
 O [Problema do Confused Deputy](https://en.wikipedia.org/wiki/Confused_deputy_problem) é uma vulnerabilidade clássica de segurança que pode se manifestar em integrações MCP, especialmente quando um servidor MCP atua como proxy para outros serviços de terceiros (ex: Google Calendar, GitHub) que usam OAuth 2.0 para autorização.

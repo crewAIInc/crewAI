@@ -58,6 +58,70 @@ mode: "wide"
 - **تنقية المدخلات**: إذا كان نص Stdio البرمجي يأخذ مدخلات معقدة مشتقة من تفاعلات الوكيل، تأكد من أن النص ينقي هذه المدخلات لمنع حقن الأوامر أو الثغرات الأخرى.
 - **حدود الموارد**: كن على دراية بأن عملية خادم Stdio المحلية تستهلك موارد محلية (CPU، الذاكرة). تأكد من أنها تعمل بشكل جيد ولن تستنفد موارد النظام.
 
+### بوابة استدعاءات أدوات MCP قبل تنفيذها
+
+الثقة بخادم MCP ليست مثل تفويض كل استدعاء أداة يعرضه ذلك الخادم. يمكن لحقن المطالبات في مخرجات الأداة، أو لخطة خاطئة، أن يطلب من خادم موثوق حذف ملف أو الكتابة فوق سجل أو تنفيذ عملية كتابة أخرى.
+
+يمكن لـ CrewAI إيقاف هذا الاستدعاء في hook من نوع `PRE_TOOL_CALL`. هناك تفصيلان قد يجعلان hook أمان منسوخاً يفوّت أدوات MCP. راجع [Tool Call Hooks](/edge/ar/learn/tool-hooks) لتسجيل الـ hooks ونطاق الـ crew ومطالبات الموافقة.
+
+#### 1. الاسم الذي يراه الـ hook غالباً ليس الاسم الذي نشره خادم MCP
+
+الأدوات التي يتم تحميلها عبر `Agent(mcps=[...])` تُعرض بالشكل `<server>_<tool>`. بعد ذلك ينقّي CrewAI هذا الاسم للنموذج: يحوّل الاسم إلى أحرف صغيرة، ويستبدل علامات الترقيم بشرطات سفلية، ويقتطع الأسماء الأطول من 64 حرفاً مع استبدال نهايتها بتجزئة من 8 أحرف. عامل التصفية `tools=` في `@on(InterceptionPoint.PRE_TOOL_CALL)` يطابق تماماً الاسم الذي يستقبله الـ hook.
+
+hook مكتوب بهذا الشكل:
+
+```python
+from crewai.hooks import HookAborted, InterceptionPoint, ToolCallHookContext, on
+
+
+@on(InterceptionPoint.PRE_TOOL_CALL, tools=["delete_file"])
+def block_delete(ctx: ToolCallHookContext) -> None:
+    raise HookAborted(reason="delete_file is not allowed", source="mcp-tool-policy")
+```
+
+يحظر `delete_file` عندما تكون الأداة قد حُمّلت باستخدام `MCPServerAdapter`، الذي يحتفظ باسم الأداة الذي نشره الخادم. لكنه لا يحظر الأداة نفسها عندما تكون قد حُمّلت عبر `mcps=[MCPServerStdio(...)]`، لأن الـ hook يستقبل الاسم مع البادئة، وقد يُقتطع الاسم الطويل ذو البادئة. يستمر الاستدعاء ويصل إلى خادم MCP.
+
+طابق اسم الأداة الذي نشره خادم MCP بدلاً من الاعتماد على عامل التصفية `tools=`:
+
+```python
+from typing import Any
+
+from crewai.hooks import HookAborted, InterceptionPoint, ToolCallHookContext, on
+
+
+BLOCKED_MCP_TOOLS = {"delete_file", "write_file", "drop_table"}
+
+
+def mcp_tool_name(ctx: ToolCallHookContext) -> str:
+    """Return the tool name published by the MCP server when it is available."""
+    original: Any = getattr(ctx.tool, "_original_tool", None)
+    if original is None:
+        return ctx.tool_name
+    server_tool = getattr(original, "original_tool_name", None)
+    if isinstance(server_tool, str) and server_tool:
+        return server_tool
+    adapter_name = getattr(original, "name", None)
+    if isinstance(adapter_name, str) and adapter_name:
+        return adapter_name
+    return ctx.tool_name
+
+
+@on(InterceptionPoint.PRE_TOOL_CALL)
+def block_destructive_mcp_tools(ctx: ToolCallHookContext) -> None:
+    name = mcp_tool_name(ctx)
+    if name in BLOCKED_MCP_TOOLS:
+        raise HookAborted(
+            reason=f"{name} is blocked by the MCP tool policy",
+            source="mcp-tool-policy",
+        )
+```
+
+`ctx.tool` هي الأداة المنظمة التي ينفذها CrewAI. والسمة `_original_tool` الخاصة بها هي أداة CrewAI الموجودة خلفها. تحتفظ أدوات MCP الأصلية بالاسم الذي نشره الخادم في `original_tool_name`. وتحتفظ الأدوات التي ينشئها `MCPServerAdapter` بهذا الاسم في `name`. إذا لم يتوفر أي منهما، تستخدم الدالة المساعدة `ctx.tool_name`.
+
+#### 2. `HookAborted` فقط هو الذي يحظر الاستدعاء
+
+إذا أطلق hook من نوع `PRE_TOOL_CALL` أي استثناء آخر، يتم تجاوزه وتستمر الأداة في العمل. عندما يجب ألا يتم تنفيذ استدعاء، أطلق `HookAborted`. لا تعتمد على `ValueError`، أو على عملية بحث فاشلة داخل الـ hook، لإيقاف عملية كتابة MCP.
+
 ### هجمات الوكيل المرتبك
 
 [مشكلة الوكيل المرتبك](https://en.wikipedia.org/wiki/Confused_deputy_problem) هي ثغرة أمنية كلاسيكية يمكن أن تظهر في تكاملات MCP، خاصة عندما يعمل خادم MCP كوسيط لخدمات طرف ثالث (مثل Google Calendar وGitHub) التي تستخدم OAuth 2.0 للترخيص.

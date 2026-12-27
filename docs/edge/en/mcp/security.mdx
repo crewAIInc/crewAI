@@ -58,6 +58,70 @@ Stdio (Standard Input/Output) transport is typically used for local MCP servers 
 - **Input Sanitization**: If your Stdio server script takes complex inputs derived from agent interactions, ensure the script itself sanitizes these inputs to prevent command injection or other vulnerabilities within the script's logic.
 - **Resource Limits**: Be mindful that a local Stdio server process consumes local resources (CPU, memory). Ensure it's well-behaved and won't exhaust system resources.
 
+### Gate MCP Tool Calls Before They Run
+
+Trusting an MCP server is not the same as authorizing every tool call that server exposes. A prompt injection in tool output, or a mistaken plan, can still ask a trusted server to delete a file, overwrite a record, or run another write.
+
+CrewAI can stop that call in a `PRE_TOOL_CALL` hook. Two details make a copied safety hook miss MCP tools. See [Tool Call Hooks](/edge/en/learn/tool-hooks) for hook registration, crew scoping, and approval prompts.
+
+#### 1. The name a hook sees is often not the name the MCP server published
+
+Tools loaded through `Agent(mcps=[...])` are exposed as `<server>_<tool>`. CrewAI then sanitizes that name for the model: it lowercases the name, replaces punctuation with underscores, and truncates names longer than 64 characters, replacing the end with an 8 character hash. The `tools=` filter on `@on(InterceptionPoint.PRE_TOOL_CALL)` is an exact match against the name the hook receives.
+
+A hook written like this:
+
+```python
+from crewai.hooks import HookAborted, InterceptionPoint, ToolCallHookContext, on
+
+
+@on(InterceptionPoint.PRE_TOOL_CALL, tools=["delete_file"])
+def block_delete(ctx: ToolCallHookContext) -> None:
+    raise HookAborted(reason="delete_file is not allowed", source="mcp-tool-policy")
+```
+
+blocks `delete_file` when the tool was loaded with `MCPServerAdapter`, which keeps the tool name published by the server. It does not block the same tool when the tool was loaded through `mcps=[MCPServerStdio(...)]`, because the hook receives the prefixed name, and a long prefixed name can be truncated. The call continues and reaches the MCP server.
+
+Match the tool name published by the MCP server instead of relying on the `tools=` filter:
+
+```python
+from typing import Any
+
+from crewai.hooks import HookAborted, InterceptionPoint, ToolCallHookContext, on
+
+
+BLOCKED_MCP_TOOLS = {"delete_file", "write_file", "drop_table"}
+
+
+def mcp_tool_name(ctx: ToolCallHookContext) -> str:
+    """Return the tool name published by the MCP server when it is available."""
+    original: Any = getattr(ctx.tool, "_original_tool", None)
+    if original is None:
+        return ctx.tool_name
+    server_tool = getattr(original, "original_tool_name", None)
+    if isinstance(server_tool, str) and server_tool:
+        return server_tool
+    adapter_name = getattr(original, "name", None)
+    if isinstance(adapter_name, str) and adapter_name:
+        return adapter_name
+    return ctx.tool_name
+
+
+@on(InterceptionPoint.PRE_TOOL_CALL)
+def block_destructive_mcp_tools(ctx: ToolCallHookContext) -> None:
+    name = mcp_tool_name(ctx)
+    if name in BLOCKED_MCP_TOOLS:
+        raise HookAborted(
+            reason=f"{name} is blocked by the MCP tool policy",
+            source="mcp-tool-policy",
+        )
+```
+
+`ctx.tool` is the structured tool that CrewAI executes. Its `_original_tool` attribute is the CrewAI tool behind it. Native MCP tools keep the name published by the server on `original_tool_name`. Tools created by `MCPServerAdapter` keep that name on `name`. If neither is present, the helper falls back to `ctx.tool_name`.
+
+#### 2. Only `HookAborted` blocks the call
+
+A `PRE_TOOL_CALL` hook that raises any other exception is skipped, and the tool still runs. When a call must not run, raise `HookAborted`. Do not rely on a `ValueError`, or on a failed lookup inside the hook, to stop an MCP write.
+
 ### Confused Deputy Attacks
 
 The [Confused Deputy Problem](https://en.wikipedia.org/wiki/Confused_deputy_problem) is a classic security vulnerability that can manifest in MCP integrations, especially when an MCP server acts as a proxy to other third-party services (e.g., Google Calendar, GitHub) that use OAuth 2.0 for authorization.
