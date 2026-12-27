@@ -81,8 +81,8 @@ class MemoryScope(BaseModel):
         """Return the bound ``Memory`` or raise a clear error if missing."""
         if self._memory is None:
             raise RuntimeError(
-               "MemoryScope is not bound to a Memory; call .bind(memory) "
-               "after restore."
+                "MemoryScope is not bound to a Memory; call .bind(memory) "
+                "after restore."
             )
         return self._memory
 
