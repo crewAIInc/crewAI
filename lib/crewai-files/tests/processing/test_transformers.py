@@ -192,6 +192,72 @@ class TestOptimizeImage:
         assert isinstance(result, ImageFile)
         assert len(result.read()) > 10
 
+    @pytest.mark.parametrize(
+        ("target_size_bytes", "min_quality", "initial_quality", "match"),
+        [
+            (0, 20, 85, "target_size_bytes"),
+            (-10, 20, 85, "target_size_bytes"),
+            (100, 0, 85, "min_quality must be between 1 and 100"),
+            (100, 101, 85, "min_quality must be between 1 and 100"),
+            (100, 20, 0, "initial_quality must be between 1 and 100"),
+            (100, 20, 101, "initial_quality must be between 1 and 100"),
+            (10, 90, 85, "min_quality must not be greater than initial_quality"),
+            (10, 80, 50, "min_quality must not be greater than initial_quality"),
+            (
+                1024 * 1024,
+                90,
+                85,
+                "min_quality must not be greater than initial_quality",
+            ),
+            (1024 * 1024, 101, 85, "min_quality must be between 1 and 100"),
+        ],
+    )
+    def test_optimize_invalid_arguments_raise_value_error(
+        self,
+        target_size_bytes: int,
+        min_quality: int,
+        initial_quality: int,
+        match: str,
+    ) -> None:
+        """Test that invalid size or quality bounds fail before optimizing."""
+        png_bytes = create_test_png(100, 100)
+        img = ImageFile(source=FileBytes(data=png_bytes, filename="photo.png"))
+
+        with pytest.raises(ValueError, match=match):
+            optimize_image(
+                img,
+                target_size_bytes=target_size_bytes,
+                min_quality=min_quality,
+                initial_quality=initial_quality,
+            )
+
+    def test_optimize_default_initial_quality_rejects_higher_min_quality(self) -> None:
+        """Test that min_quality exceeding default initial_quality raises ValueError."""
+        png_bytes = create_test_png(200, 200)
+        img = ImageFile(source=FileBytes(data=png_bytes, filename="photo.png"))
+
+        with pytest.raises(
+            ValueError, match="min_quality must not be greater than initial_quality"
+        ):
+            optimize_image(img, target_size_bytes=10, min_quality=90)
+
+    @pytest.mark.parametrize("quality", [1, 50, 100])
+    def test_optimize_equal_quality_bounds_encodes_jpeg(self, quality: int) -> None:
+        """Test that equal min and initial quality bounds still encode JPEG bytes."""
+        png_bytes = create_test_png(200, 200)
+        img = ImageFile(source=FileBytes(data=png_bytes, filename="photo.png"))
+
+        result = optimize_image(
+            img,
+            target_size_bytes=10,
+            min_quality=quality,
+            initial_quality=quality,
+        )
+
+        assert result.filename == "photo.jpg"
+        assert result.content_type == "image/jpeg"
+        assert result.read().startswith(b"\xff\xd8\xff")
+
 
 class TestChunkPdf:
     """Tests for chunk_pdf function."""

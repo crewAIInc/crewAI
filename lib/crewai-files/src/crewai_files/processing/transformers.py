@@ -113,10 +113,21 @@ def optimize_image(
         A new ImageFile with the optimized image data.
 
     Raises:
+        ValueError: If ``target_size_bytes`` is not positive, quality bounds are
+            outside 1-100, or ``min_quality`` exceeds ``initial_quality``.
         ProcessingDependencyError: If Pillow is not installed.
         UnsupportedImageFormatError: If the file is not a PNG, JPEG, GIF or WEBP
             image.
     """
+    if target_size_bytes <= 0:
+        raise ValueError("target_size_bytes must be greater than 0")
+    if not 1 <= min_quality <= 100:
+        raise ValueError("min_quality must be between 1 and 100")
+    if not 1 <= initial_quality <= 100:
+        raise ValueError("initial_quality must be between 1 and 100")
+    if min_quality > initial_quality:
+        raise ValueError("min_quality must not be greater than initial_quality")
+
     try:
         import PIL  # noqa: F401 - only checks that Pillow is installed
     except ImportError as e:
