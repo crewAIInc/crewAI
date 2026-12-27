@@ -19,9 +19,8 @@ from pydantic import BaseModel, ValidationError
 
 from crewai.a2a.config import A2AClientConfig, A2AConfig
 from crewai.a2a.extensions.base import (
-    A2AExtension,
-    ConversationState,
     ExtensionRegistry,
+    ExtensionStates,
 )
 from crewai.a2a.task_helpers import TaskStateResult
 from crewai.a2a.templates import (
@@ -686,7 +685,7 @@ def _augment_prompt_with_a2a(
     failed_agents: dict[str, str] | None = None,
     extension_registry: ExtensionRegistry | None = None,
     remote_status_notice: str = "",
-) -> tuple[str, bool, dict[type[A2AExtension], ConversationState]]:
+) -> tuple[str, bool, ExtensionStates]:
     """Add A2A delegation instructions to prompt.
 
     Args:
@@ -893,7 +892,7 @@ def _process_response_result(
     agent_role: str,
     agent_response_model: type[BaseModel] | None,
     extension_registry: ExtensionRegistry | None = None,
-    extension_states: dict[type[A2AExtension], ConversationState] | None = None,
+    extension_states: ExtensionStates | None = None,
     from_task: Any | None = None,
     from_agent: Any | None = None,
     endpoint: str | None = None,

@@ -11,7 +11,7 @@ See: https://a2a-protocol.org/latest/topics/extensions/
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Annotated, Any, Protocol, runtime_checkable
 
 from pydantic import BeforeValidator
@@ -164,6 +164,11 @@ class A2AExtension(Protocol):
         ...
 
 
+# Conversation states keyed by extension instance id: two registered
+# instances of the same extension class each keep their own state.
+ExtensionStates = dict[int, ConversationState]
+
+
 class ExtensionRegistry:
     """Registry for managing A2A extensions.
 
@@ -194,76 +199,88 @@ class ExtensionRegistry:
 
     def extract_all_states(
         self, conversation_history: Sequence[Message]
-    ) -> dict[type[A2AExtension], ConversationState]:
+    ) -> ExtensionStates:
         """Extract conversation states from all registered extensions.
 
         Args:
             conversation_history: The sequence of A2A messages exchanged.
 
         Returns:
-            Mapping of extension types to their conversation states.
+            Mapping of extension instance ids to their conversation states,
+            so same-class instances do not overwrite each other.
         """
-        states: dict[type[A2AExtension], ConversationState] = {}
+        states: ExtensionStates = {}
         for extension in self._extensions:
             state = extension.extract_state_from_history(conversation_history)
             if state is not None:
-                states[type(extension)] = state
+                states[id(extension)] = state
         return states
+
+    @staticmethod
+    def _state_for(
+        extension: A2AExtension,
+        extension_states: Mapping[int | type[A2AExtension], ConversationState],
+    ) -> ConversationState | None:
+        """Look up an extension's state, tolerating legacy type keys."""
+        state = extension_states.get(id(extension))
+        if state is None:
+            state = extension_states.get(type(extension))
+        return state
 
     def augment_prompt_with_all(
         self,
         base_prompt: str,
-        extension_states: dict[type[A2AExtension], ConversationState],
+        extension_states: Mapping[int | type[A2AExtension], ConversationState],
     ) -> str:
         """Augment prompt with instructions from all registered extensions.
 
         Args:
             base_prompt: The base prompt to augment.
-            extension_states: Mapping of extension types to conversation states.
+            extension_states: Mapping of extension instance ids to conversation states.
 
         Returns:
             The fully augmented prompt.
         """
         augmented = base_prompt
         for extension in self._extensions:
-            state = extension_states.get(type(extension))
+            state = self._state_for(extension, extension_states)
             augmented = extension.augment_prompt(augmented, state)
         return augmented
 
     def process_response_with_all(
         self,
         agent_response: Any,
-        extension_states: dict[type[A2AExtension], ConversationState],
+        extension_states: Mapping[int | type[A2AExtension], ConversationState],
     ) -> Any:
         """Process response through all registered extensions.
 
         Args:
             agent_response: The parsed agent response.
-            extension_states: Mapping of extension types to conversation states.
+            extension_states: Mapping of extension instance ids to conversation states.
 
         Returns:
             The processed agent response.
         """
         processed = agent_response
         for extension in self._extensions:
-            state = extension_states.get(type(extension))
+            state = self._state_for(extension, extension_states)
             processed = extension.process_response(processed, state)
         return processed
 
     def prepare_all_metadata(
         self,
-        extension_states: dict[type[A2AExtension], ConversationState],
+        extension_states: Mapping[int | type[A2AExtension], ConversationState],
     ) -> dict[str, Any]:
         """Collect metadata from all registered extensions for outbound messages.
 
         Args:
-            extension_states: Mapping of extension types to conversation states.
+            extension_states: Mapping of extension instance ids to conversation states.
 
         Returns:
             Merged metadata dict from all extensions.
         """
         metadata: dict[str, Any] = {}
         for extension in self._extensions:
-            state = extension_states.get(type(extension))
+            state = self._state_for(extension, extension_states)
             metadata.update(extension.prepare_message_metadata(state))
         return metadata
