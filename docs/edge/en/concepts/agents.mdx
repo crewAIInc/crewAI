@@ -386,7 +386,16 @@ assistant = Agent(
 )
 ```
 
-Or pass a list, lightest first. Each model after the first is then used only for work the ones before it would likely get wrong. Use a list too when a model needs its own settings, since it also takes `LLM` objects:
+When a model needs its own settings, give it an object and put the note under `when`:
+
+```python Code
+llm={
+    "gpt-6-luna": {"when": "Everyday requests", "reasoning_effort": "low"},
+    "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing",
+}
+```
+
+Or pass a list, lightest first. Each model after the first is then used only for work the ones before it would likely get wrong. A list also takes `LLM` objects:
 
 ```python Code
 llm=["gpt-6-luna", "anthropic/claude-sonnet-5-6"]
@@ -419,17 +428,26 @@ Any other LLM works as `router_llm` too. crewAI checks once whether OpenAI's Dec
 
 ### In `agent.json`
 
-The same fields work in `agent.json`:
+In `agent.json`, list the models, lightest first. Give each one its `model`, a note under `when` on when to use it, and any settings it needs:
 
 ```json agent.json
 {
-  "llm": {
-    "gpt-6-luna": "Everyday requests: lookups, short replies, scheduling",
-    "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing"
-  },
+  "llm": [
+    {
+      "model": "gpt-6-luna",
+      "when": "Everyday requests: lookups, short replies, scheduling",
+      "reasoning_effort": "low"
+    },
+    {
+      "model": "anthropic/claude-sonnet-5-6",
+      "when": "Long documents, contracts and careful writing"
+    }
+  ],
   "router_llm": "gpt-6-luna"
 }
 ```
+
+The dictionary of model to note shown above works in `agent.json` too, and Python takes this list as well.
 
 ### How It Behaves
 

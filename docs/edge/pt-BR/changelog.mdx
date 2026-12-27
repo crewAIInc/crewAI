@@ -4,6 +4,62 @@ description: "Atualizações de produto, melhorias e correções do CrewAI"
 icon: "clock"
 mode: "wide"
 ---
+<Update label="26 dez 2026">
+  ## v1.15.55
+
+  [Ver release no GitHub](https://github.com/crewAIInc/crewAI/releases/tag/1.15.55)
+
+  ## O que Mudou
+
+  ### Recursos
+  - Adicionar XLSXSearchTool para busca semântica em arquivos Excel
+  - Implementar reasoning_effort para GPT-6 Luna quando utiliza ferramentas
+  - Reforçar o loop de início autônomo para agentes
+  - Permitir que agentes leiam os arquivos de uma habilidade sempre ativa
+  - Exportar spans com o próprio codificador OTLP da CrewAI
+  - Substituir o MCP SDK pelo próprio cliente da CrewAI
+  - Enviar resultados de ferramentas mais antigos como esboços que o agente pode reler
+  - Mostrar quanto tempo uma turn de chat está esperando na TUI
+
+  ### Correções de Bugs
+  - Corrigir a memória restaurada para reter seu modelo
+  - Resolver problemas com a retomada de credenciais por padrão nos checkpoints
+  - Ocultar credenciais em rastros para equipes, agentes e tarefas
+  - Bloquear URLs privadas no SeleniumScrapingTool
+  - Garantir que apenas agentes carregados pelo repositório construam ferramentas
+  - Manter o banco de dados do NL2SQLTool como somente leitura
+  - Buscar FileUrl e URLs de planilhas através do guardião SSRF
+  - Manter chaves de ferramentas e servidores MCP fora dos checkpoints
+  - Verificar público e emissor ao inspecionar tokens OAuth2
+  - Prevenir contagem dupla de turnos na telemetria e fechar lacunas de atribuição
+  - Garantir que equipes restauradas mantenham as configurações dos agentes, como aprovações de ferramentas
+  - Não registrar um segundo erro quando um início com tempo esgotado para
+  - Validar limites de tempo/esforço/retry/token no OpenAICompletion
+  - Manter chamadas de ferramentas que foram executadas antes de uma pausa de aprovação
+  - Retomar uma turn após uma aprovação de ferramenta sem repetir a ação
+  - Fazer com que Esc cancele seletores de teclas de seta no Windows
+
+  ### Documentação
+  - Atualizar a documentação de login, telemetria e instalação para refletir mudanças recentes
+  - Adicionar AG-UI no CrewAI AMP
+
+  ### Desempenho
+  - Otimizar a abertura de conexão do modelo do agente quando um chat começa
+  - Melhorar a TUI de chat redesenhando apenas o que mudou
+  - Otimizar a memória construindo o backend de armazenamento no primeiro uso
+  - Carregar numpy no primeiro uso
+  - Listar os servidores MCP de um agente de uma vez em vez de um por um
+  - Resumir um chat longo uma vez em vez de em cada turn
+
+  ### Refatoração
+  - Mover o guardião SSRF para crewai-core e recusar hosts ocultos
+
+  ## Colaboradores
+
+  @RaghavChamadiya, @Vidit-Ostwal, @alexmarchenko-crewai, @gangjig, @github-actions[bot], @joaomdmoura, @kunal8164705, @lorenzejay, @surlymochan
+
+</Update>
+
 <Update label="18 dez 2026">
   ## v1.15.54
 

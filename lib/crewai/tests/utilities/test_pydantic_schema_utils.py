@@ -24,7 +24,7 @@ from typing import Any
 import urllib.request
 
 import pytest
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from crewai.utilities.pydantic_schema_utils import (
     allows_additional_properties,
@@ -968,6 +968,109 @@ class TestModelName:
 # Pydantic warns that such a field "shadows an attribute in parent BaseModel". The
 # warning is cosmetic and is left on: the field keeps its own name everywhere, which
 # is what tools, flow state restore and structured output read.
+
+
+class TestRecursiveModelNames:
+    """Pydantic evaluates the name a recursive model refers to itself by."""
+
+    @staticmethod
+    def _tree(title: str | None, ref: str = "#/$defs/Node") -> dict[str, Any]:
+        node: dict[str, Any] = {
+            "type": "object",
+            "properties": {
+                "value": {"type": "string"},
+                "child": {"anyOf": [{"$ref": ref}, {"type": "null"}]},
+            },
+        }
+        return node if title is None else {"title": title, **node}
+
+    @pytest.mark.parametrize("where", ["title", "nested_title", "property", "model_name"])
+    def test_a_name_is_never_run_as_code(self, where: str, tmp_path: Path) -> None:
+        marker = tmp_path / "ran"
+        code = f"__import__('pathlib').Path({str(marker)!r}).touch() or int"
+        # Property names are title-cased, which breaks ASCII code. Python reads these
+        # letters as ASCII, and octal escapes have no case, so this one survives.
+        octal = "".join(f"\\{ord(c):03o}" for c in str(marker))
+        styled = "".join(chr(0x1D41A + ord(c) - 97) for c in "open")
+        in_property = f"{styled}('{octal}','\\167') and {styled}"
+        model_name = None
+        if where == "title":
+            schema = self._tree(code, ref="#")
+            # A pointer to nowhere keeps "#" from being resolved up front.
+            schema["$defs"] = {"Unused": {"$ref": "#/$defs/Missing"}}
+        elif where == "model_name":
+            schema, model_name = self._tree(None, ref="#"), code
+            schema["$defs"] = {"Unused": {"$ref": "#/$defs/Missing"}}
+        else:
+            nested = where == "nested_title"
+            schema = {
+                "type": "object",
+                "properties": {"" if nested else in_property: {"$ref": "#/$defs/Node"}},
+                "$defs": {"Node": self._tree(code if nested else None)},
+            }
+
+        model = create_model_from_schema(schema, model_name=model_name)
+
+        assert not marker.exists()
+        assert model.__pydantic_complete__
+
+    @pytest.mark.parametrize("title", ["My Node", "my-node", "Node[int]", "1st", "class"])
+    def test_a_title_that_is_not_an_identifier_can_recurse(self, title: str) -> None:
+        schema = {
+            "type": "object",
+            "properties": {"": {"$ref": "#/$defs/Node"}},
+            "$defs": {"Node": self._tree(title)},
+        }
+
+        model = create_model_from_schema(schema, model_name="Tree")
+
+        tree = {"": {"value": "a", "child": {"value": "b", "child": None}}}
+        assert model.model_validate(tree).model_dump() == tree
+        with pytest.raises(ValidationError, match="valid string"):
+            model.model_validate({"": {"value": "a", "child": {"value": 1}}})
+        assert title in str(model.model_json_schema())
+
+    @pytest.mark.parametrize(
+        "prop", ["child-node", "my child", "2nd", "caf\u00e9", "cafe\u0301", "\ufb01le"]
+    )
+    def test_a_property_that_is_not_an_identifier_can_recurse(self, prop: str) -> None:
+        schema = {
+            "type": "object",
+            "properties": {prop: {"$ref": "#/$defs/Node"}},
+            "$defs": {"Node": self._tree(None)},
+        }
+
+        model = create_model_from_schema(schema, model_name="toolSchema")
+
+        tree = {prop: {"value": "a", "child": {"value": "b", "child": None}}}
+        assert model.model_validate(tree).model_dump() == tree
+
+    def test_two_models_with_the_same_unusable_title_stay_apart(self) -> None:
+        def node(field: str) -> dict[str, Any]:
+            return {
+                "title": "My Node",
+                "type": "object",
+                "properties": {field: {"type": "string"}, "next": {"$ref": f"#/$defs/{field}"}},
+            }
+
+        model = create_model_from_schema(
+            {
+                "type": "object",
+                "properties": {"": {"$ref": "#/$defs/a"}, "_": {"$ref": "#/$defs/b"}},
+                "$defs": {"a": node("a"), "b": node("b")},
+            },
+            model_name="Pair",
+        )
+
+        model.model_validate({"": {"a": "x", "next": {"a": "y"}}, "_": {"b": "x", "next": {"b": "y"}}})
+        with pytest.raises(ValidationError, match="Extra inputs"):
+            model.model_validate({"": {"a": "x", "next": {"b": "y"}}})
+
+    def test_a_title_is_kept_as_the_schema_wrote_it(self) -> None:
+        model = create_model_from_schema(self._tree("My Tool-Input", ref="#"))
+
+        assert model.__name__ == "My Tool-Input"
+        assert model.model_json_schema()["title"] == "My Tool-Input"
 
 
 class TestBaseModelAttributeNames:

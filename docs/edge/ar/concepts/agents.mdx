@@ -452,7 +452,16 @@ assistant = Agent(
 )
 ```
 
-أو مرّر قائمة تبدأ بالأخف. عندها يُستخدم كل نموذج بعد الأول فقط للأعمال التي يُرجَّح أن تخطئ فيها النماذج التي قبله. استخدم القائمة أيضًا عندما يحتاج نموذج إلى إعدادات خاصة، فهي تقبل كائنات `LLM`:
+عندما يحتاج نموذج إلى إعدادات خاصة، أعطه كائنًا وضع الملاحظة تحت `when`:
+
+```python Code
+llm={
+    "gpt-6-luna": {"when": "Everyday requests", "reasoning_effort": "low"},
+    "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing",
+}
+```
+
+أو مرّر قائمة تبدأ بالأخف. عندها يُستخدم كل نموذج بعد الأول فقط للأعمال التي يُرجَّح أن تخطئ فيها النماذج التي قبله. تقبل القائمة أيضًا كائنات `LLM`:
 
 ```python Code
 llm=["gpt-6-luna", "anthropic/claude-sonnet-5-6"]
@@ -485,17 +494,26 @@ router_llm="typesafe-ai/jev-latest"
 
 ### في `agent.json`
 
-تعمل الحقول نفسها في `agent.json`:
+في `agent.json`، اذكر النماذج في قائمة، الأخف أولًا. أعطِ كل نموذج الحقل `model`، وملاحظة في `when` عن متى يُستخدم، وأي إعدادات يحتاجها:
 
 ```json agent.json
 {
-  "llm": {
-    "gpt-6-luna": "Everyday requests: lookups, short replies, scheduling",
-    "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing"
-  },
+  "llm": [
+    {
+      "model": "gpt-6-luna",
+      "when": "Everyday requests: lookups, short replies, scheduling",
+      "reasoning_effort": "low"
+    },
+    {
+      "model": "anthropic/claude-sonnet-5-6",
+      "when": "Long documents, contracts and careful writing"
+    }
+  ],
   "router_llm": "gpt-6-luna"
 }
 ```
+
+يعمل في `agent.json` أيضًا القاموس الذي يربط كل نموذج بملاحظته كما في الأعلى، وتقبل Python هذه القائمة كذلك.
 
 ### كيف يعمل
 

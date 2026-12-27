@@ -36,6 +36,10 @@ Large Language Models (LLMs) are the core intelligence behind CrewAI agents. The
 
 There are different places in CrewAI code where you can specify the model to use. Once you specify the model you are using, you will need to provide the configuration (like an API key) for each of the model providers you use. See the [provider configuration examples](#provider-configuration-examples) section for your provider.
 
+<Tip>
+  An agent can also be given several models, with one picked for each run. See [Choosing a Model for Each Run](/edge/en/concepts/agents#choosing-a-model-for-each-run).
+</Tip>
+
 <Tabs>
   <Tab title="1. Environment Variables">
     The simplest way to get started. Set the model in your environment directly, through an `.env` file or in your app code. If you used `crewai create` to bootstrap your project, it will be set already.

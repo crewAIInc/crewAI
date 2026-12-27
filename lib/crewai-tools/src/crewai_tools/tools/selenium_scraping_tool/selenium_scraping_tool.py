@@ -1,3 +1,4 @@
+import logging
 import re
 import time
 from typing import Any
@@ -7,6 +8,9 @@ from crewai.tools import BaseTool
 from pydantic import BaseModel, Field, field_validator
 
 from crewai_tools.security.safe_path import validate_url
+
+
+logger = logging.getLogger(__name__)
 
 
 class FixedSeleniumScrapingToolSchema(BaseModel):
@@ -207,11 +211,33 @@ class SeleniumScrapingTool(BaseTool):
         sleep_time = wait_time or 0
         self.driver.get(url)
         time.sleep(sleep_time)
-        if cookie:
+        if cookie and self._is_cookie_for_page(cookie, url, self.driver.current_url):
             self.driver.add_cookie(cookie)
             time.sleep(sleep_time)
             self.driver.get(url)
             time.sleep(sleep_time)
+
+    def _is_cookie_for_page(self, cookie: dict[str, Any], url: str, page: str) -> bool:
+        """Whether the open page is on the site the developer chose for the cookie.
+
+        That is the cookie's ``domain`` or else the site of a fixed ``website_url``.
+        The page can be elsewhere: the agent may pick it, and a site may redirect.
+        """
+        host = urlparse(page).hostname or ""
+        site = str(cookie.get("domain") or "").lstrip(".").lower()
+        if not site and url == self.website_url:
+            site = urlparse(url).hostname or ""
+            if host and host == site.removeprefix("www."):
+                return True
+        if site and (host == site or host.endswith(f".{site}")):
+            return True
+        if not cookie.get("domain"):
+            logger.warning(
+                "SeleniumScrapingTool did not send its cookie to %s. Add a 'domain' to "
+                "the cookie to say which site it is for.",
+                host,
+            )
+        return False
 
     def close(self) -> None:
         """End the browser session so the process does not linger."""

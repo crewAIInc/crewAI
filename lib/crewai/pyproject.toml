@@ -8,8 +8,8 @@ authors = [
 ]
 requires-python = ">=3.10, <3.14"
 dependencies = [
-    "crewai-core==1.15.54",
-    "crewai-cli==1.15.54",
+    "crewai-core==1.15.55",
+    "crewai-cli==1.15.55",
     # Core Dependencies
     "pydantic>=2.11.9,<3",
     "openai>=2.30.0,<3",
@@ -41,7 +41,7 @@ Repository = "https://github.com/crewAIInc/crewAI"
 
 [project.optional-dependencies]
 tools = [
-    "crewai-tools==1.15.54",
+    "crewai-tools==1.15.55",
 ]
 embeddings = [
     "tiktoken>=0.8.0,<0.13"
@@ -115,13 +115,13 @@ a2a = [
      "aiocache[redis,memcached]~=0.12.3",
 ]
 file-processing = [
-    "crewai-files==1.15.54",
+    "crewai-files==1.15.55",
 ]
 # crewai-tools carries the SSRF-guarded download an agent fetches its
 # spreadsheet URLs through.
 spreadsheets = [
-    "crewai-files[spreadsheets]==1.15.54",
-    "crewai-tools==1.15.54",
+    "crewai-files[spreadsheets]==1.15.55",
+    "crewai-tools==1.15.55",
 ]
 # Renders HTML or markdown into a pdf artifact. WeasyPrint also needs Pango
 # from the system (apt-get install libpango-1.0-0 libpangoft2-1.0-0).
