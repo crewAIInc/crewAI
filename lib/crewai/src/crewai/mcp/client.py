@@ -1,7 +1,7 @@
 """MCP client with session management for CrewAI agents."""
 
 import asyncio
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Iterator
 from contextlib import AsyncExitStack
 from datetime import datetime
 import hashlib
@@ -62,6 +62,38 @@ _mcp_schema_cache: dict[str, tuple[list[dict[str, Any]], float]] = {}
 _cache_ttl = 300  # 5 minutes
 
 
+# A status that arrives after the request was written does not say the tool
+# stayed unrun. 502 and 504 come from an intermediary that may have forwarded
+# the request before failing, and a 500 is the server erroring while it had the
+# request in hand. A 503, a 429 and every 4xx are the service declining it.
+_UNKNOWN_OUTCOME_STATUS = frozenset({500, 502, 504})
+
+# Names rather than types: these come from whichever HTTP stack the transport
+# is running on (httpx, anyio, asyncio), and the transports may run on another
+# loop or thread, so importing each of them would tie the client to one stack.
+_BROKEN_STREAM_ERROR_NAMES = frozenset(
+    {
+        "BrokenResourceError",
+        "ClosedResourceError",
+        "EndOfStream",
+        "RemoteProtocolError",
+        "ReadError",
+        "WriteError",
+    }
+)
+
+
+def _cause_chain(error: BaseException) -> Iterator[BaseException]:
+    """Yield an error and everything that caused it, outermost first."""
+    seen: set[int] = set()
+    current: BaseException | None = error
+
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        yield current
+        current = current.__cause__ or current.__context__
+
+
 def _is_post_send_failure(error: BaseException) -> bool:
     """Whether a failure on a sent ``tools/call`` leaves the outcome open.
 
@@ -70,40 +102,37 @@ def _is_post_send_failure(error: BaseException) -> bool:
     been lost. A request the server rejected outright (authentication, or any
     other 4xx) ran nothing, and serialization errors happen before anything is
     written, so those stay ordinary failures.
+
+    The error reaching here is often a wrapper, and the answer is in what it
+    wraps: the retry helper turns a failed attempt into a plain
+    ``ConnectionError``, and ``MCPNativeTool`` wraps that in a ``RuntimeError``.
+    The chain is therefore read in full, and a status the server sent settles
+    the question wherever it sits in it.
     """
-    seen: set[int] = set()
-    current: BaseException | None = error
+    chain = list(_cause_chain(error))
 
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-
+    for current in chain:
         if isinstance(current, MCPAuthenticationError):
             return False
         if isinstance(current, MCPHTTPError):
-            # 502 and 504 come from an intermediary that may have forwarded the
-            # request before it failed. A 503 or a 500 is the service refusing
-            # or failing before it ran anything.
-            return current.status_code in {502, 504}
+            return current.status_code in _UNKNOWN_OUTCOME_STATUS
+
+    for current in chain:
         if isinstance(current, (ConnectionResetError, BrokenPipeError)):
             return True
-        # A ``ConnectionError`` the transport built from a response the server
-        # did send is an answer, not a lost reply.
-        if isinstance(current, ConnectionError):
-            return False
-        if isinstance(current, OSError):
-            return True
-        if type(current).__name__ in {
-            "BrokenResourceError",
-            "ClosedResourceError",
-            "EndOfStream",
-            "RemoteProtocolError",
-            "ReadError",
-            "WriteError",
-        }:
+        if type(current).__name__ in _BROKEN_STREAM_ERROR_NAMES:
             return True
 
-        current = current.__cause__ or current.__context__
+    for current in chain:
+        # The transport could not hand back an answer for a request it had
+        # already written, so the tool may have run.
+        if isinstance(current, MCPConnectionError):
+            return True
+        if isinstance(current, OSError) and not isinstance(current, ConnectionError):
+            return True
 
+    # A plain ``ConnectionError`` is the retry helper reporting that an attempt
+    # failed; on its own it says nothing about a request that was written.
     return False
 
 

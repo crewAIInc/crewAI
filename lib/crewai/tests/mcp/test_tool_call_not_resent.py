@@ -9,10 +9,15 @@ before the request is sent (connect, initialize, tool discovery) still retry.
 import asyncio
 from typing import Any
 
+import httpx
 import pytest
 
-from crewai.mcp.client import MCPClient
-from crewai.mcp.exceptions import MCPToolCallOutcomeUnknownError
+from crewai.mcp.client import MCPClient, _is_post_send_failure
+from crewai.mcp.exceptions import (
+    MCPConnectionError,
+    MCPHTTPError,
+    MCPToolCallOutcomeUnknownError,
+)
 from crewai.mcp.transports.http import HTTPTransport
 from crewai.tools import mcp_tool_wrapper as wrapper_module
 from crewai.tools.mcp_native_tool import MCPNativeTool
@@ -226,7 +231,7 @@ def _server_that_fails_the_call_with(status: int) -> ScriptedServer:
     return ScriptedServer(respond)
 
 
-@pytest.mark.parametrize("status", [502, 504])
+@pytest.mark.parametrize("status", [500, 502, 504])
 def test_client_reports_a_gateway_error_after_the_send_as_unknown(status):
     """A 5xx on a written ``tools/call`` may still have run the tool."""
     server = _server_that_fails_the_call_with(status)
@@ -287,3 +292,99 @@ def test_native_tool_reports_a_gateway_error_as_a_tool_failure():
     assert isinstance(result, ToolFailure)
     assert result.reason is ToolFailureReason.OUTCOME_UNKNOWN
     assert len(server.calls("tools/call")) == 1
+
+
+def _server_that_drops_the_connection_mid_reply() -> ScriptedServer:
+    """Take the call, send a keepalive, then die with the answer unwritten."""
+
+    def respond(request: Request) -> Reply:
+        if request.json and request.json.get("method") == "tools/call":
+            return Reply(events=[": keepalive\n\n"], abort=True)
+        return minimal_mcp(request)
+
+    return ScriptedServer(respond)
+
+
+def test_client_reports_a_dropped_stream_after_the_send_as_unknown():
+    """The server took the call and the stream died before it answered."""
+    server = _server_that_drops_the_connection_mid_reply()
+
+    async def call(url: str) -> MCPToolCallOutcomeUnknownError:
+        client = MCPClient(HTTPTransport(url=f"{url}/mcp"), execution_timeout=5)
+        try:
+            with pytest.raises(MCPToolCallOutcomeUnknownError) as raised:
+                await client.call_tool_result("refund", {"amount": 10})
+        finally:
+            await client.disconnect()
+        return raised.value
+
+    with serve(server) as url:
+        error = asyncio.run(call(url))
+
+    assert len(server.calls("tools/call")) == 1
+    assert error.tool_name == "refund"
+
+
+def test_native_tool_reports_a_dropped_stream_as_a_tool_failure():
+    """The ReAct path must not resend a call whose answer was cut off."""
+    server = _server_that_drops_the_connection_mid_reply()
+
+    with serve(server) as url:
+        tool = MCPNativeTool(
+            client_factory=lambda: MCPClient(
+                HTTPTransport(url=f"{url}/mcp"), execution_timeout=5
+            ),
+            tool_name="refund",
+            tool_schema={"description": "refund an order"},
+            server_name="pay",
+        )
+        result = tool.run(amount=10)
+
+    assert isinstance(result, ToolFailure)
+    assert result.reason is ToolFailureReason.OUTCOME_UNKNOWN
+    assert len(server.calls("tools/call")) == 1
+
+
+def _native_tool_error(cause: BaseException) -> BaseException:
+    """The chain the native tool raises: RuntimeError wrapping the retry
+    helper's ``ConnectionError`` wrapping the transport's own error."""
+    try:
+        try:
+            try:
+                raise cause
+            except BaseException as transport:  # noqa: BLE001
+                raise ConnectionError(
+                    "Operation failed after 1 attempts: the reply never arrived"
+                ) from transport
+        except ConnectionError as retry:
+            raise RuntimeError("Operation failed after 1 attempts") from retry
+    except RuntimeError as error:
+        return error
+
+
+def test_a_wrapped_transport_error_is_read_through_its_cause():
+    """The retry helper reports a plain ``ConnectionError``; the answer is in
+    what it wraps, two frames down."""
+    assert _is_post_send_failure(
+        _native_tool_error(httpx.RemoteProtocolError("peer closed connection"))
+    )
+
+
+def test_a_wrapped_connection_that_never_opened_is_not_a_lost_reply():
+    """The same shape with nothing written stays an ordinary failure."""
+    assert not _is_post_send_failure(
+        _native_tool_error(httpx.ConnectError("connection refused"))
+    )
+
+
+def test_a_status_the_server_sent_settles_it_wherever_it_sits():
+    """A 4xx under the same wrappers ran nothing; a 500 may have."""
+    assert not _is_post_send_failure(_native_tool_error(MCPHTTPError(404)))
+    assert _is_post_send_failure(_native_tool_error(MCPHTTPError(500)))
+
+
+def test_a_transport_that_could_not_answer_is_a_lost_reply():
+    """The transport's own error for a stream that ended is not an answer."""
+    assert _is_post_send_failure(
+        MCPConnectionError("The MCP server closed the response stream before answering.")
+    )

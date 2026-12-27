@@ -44,7 +44,7 @@ class MCPConnectionError(ConnectionError):
         self.status_code = status_code
 
 
-class MCPToolCallOutcomeUnknownError(ConnectionError):
+class MCPToolCallOutcomeUnknownError(MCPConnectionError):
     """Raised when a ``tools/call`` was sent and no answer came back in time.
 
     A timeout on a request that has already left the client says nothing about
@@ -52,8 +52,10 @@ class MCPToolCallOutcomeUnknownError(ConnectionError):
     answer been lost. The call is therefore never sent again, because a second
     ``tools/call`` would run the tool a second time.
 
-    Subclasses ``ConnectionError`` so callers that already handle a failed tool
-    call keep working unchanged.
+    Subclasses ``MCPConnectionError`` (itself a ``ConnectionError``) so callers
+    that already handle a connection failure keep working unchanged, and so a
+    transport error that became an unknown outcome is still catchable where the
+    transport's own error was.
     """
 
     def __init__(

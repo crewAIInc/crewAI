@@ -11,6 +11,7 @@ from crewai.mcp.exceptions import (
     MCPAuthenticationError,
     MCPConnectionError,
     MCPHTTPError,
+    MCPToolCallOutcomeUnknownError,
 )
 from crewai.mcp.transports.http import HTTPTransport
 from crewai.mcp.types import JSONRPCMessage
@@ -284,7 +285,11 @@ async def test_an_answer_that_is_not_json_rpc_is_named_when_the_stream_closes():
             ) as raised:
                 await client.call_tool("echo")
 
-    assert isinstance(raised.value.__cause__, ValidationError)
+    # The call is reported as an unknown outcome, and the reason it could not
+    # be answered is still the malformed message underneath.
+    assert isinstance(raised.value, MCPToolCallOutcomeUnknownError)
+    assert isinstance(raised.value.__cause__, MCPConnectionError)
+    assert isinstance(raised.value.__cause__.__cause__, ValidationError)
 
 
 @pytest.mark.asyncio
