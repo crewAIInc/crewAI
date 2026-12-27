@@ -1005,8 +1005,114 @@ class TestCustomLLMCheckpointRestore:
         assert llm.model == "stub"
 
 
+class TestMemoryModelRestore:
+    """The model a memory analyzes with comes back as a model, not as its settings."""
+
+    @pytest.fixture(autouse=True)
+    def key_in_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("OPENAI_API_KEY", "key-in-env")
+
+    @staticmethod
+    def _restore(tmp_path: Path, memory: Any) -> Crew:
+        llm = LLM(model="openai/gpt-6-luna")
+        agent = Agent(role="r", goal="g", backstory="b", llm=llm, memory=memory)
+        task = Task(description="d", expected_output="e", agent=agent)
+        state = RuntimeState(root=[Crew(agents=[agent], tasks=[task])])
+        location = state.checkpoint(str(tmp_path))
+        return Crew.from_checkpoint(CheckpointConfig(restore_from=location))
+
+    @pytest.mark.parametrize("key", [None, "key-in-code"])
+    def test_a_memory_gets_its_model_back_with_its_settings(
+        self, tmp_path: Path, key: str | None
+    ) -> None:
+        from crewai.memory.unified_memory import Memory
+
+        llm = LLM(
+            model="openai/gpt-6-luna",
+            api_key=key,
+            timeout=9,
+            default_headers={"X-Team": "a"},
+        )
+
+        memory = self._restore(tmp_path, Memory(llm=llm)).agents[0].memory
+
+        assert type(memory.llm) is type(llm)
+        assert (memory.llm.model, memory.llm.timeout) == (llm.model, 9)
+        assert memory.llm.default_headers == {"X-Team": "a"}
+        assert memory._llm._get_sync_client().api_key == (key or "key-in-env")
+
+    def test_an_agent_with_memory_on_analyzes_with_its_model_again(
+        self, tmp_path: Path
+    ) -> None:
+        agent = self._restore(tmp_path, True).agents[0]
+
+        assert type(agent.memory.llm) is type(agent.llm)
+        with patch.object(
+            type(agent.llm),
+            "call",
+            return_value={"memories": ["Ana likes tea.", "Bo likes rum."]},
+        ):
+            found = agent.memory.extract_memories("Ana likes tea. Bo likes rum.")
+        assert found == ["Ana likes tea.", "Bo likes rum."]
+
+    def test_an_export_that_is_not_a_checkpoint_keeps_its_fields(self) -> None:
+        from crewai.memory.unified_memory import Memory
+
+        llm = LLM(model="openai/gpt-6-luna", api_key="key-in-code", timeout=9)
+
+        exported = Memory(llm=llm).model_dump(mode="json")["llm"]
+
+        assert set(exported) == set(BaseLLM.model_fields) - {"api_key"}
+
+    def test_a_model_name_stays_a_name(self, tmp_path: Path) -> None:
+        from crewai.memory.unified_memory import Memory
+
+        memory = self._restore(tmp_path, Memory(llm="openai/gpt-6-luna")).agents[0].memory
+
+        assert memory.llm == "openai/gpt-6-luna"
+
+    def test_a_custom_model_is_not_replaced_by_another_provider(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        from crewai.memory.unified_memory import Memory
+
+        memory = self._restore(tmp_path, Memory(llm=_FinalAnswerLLM())).agents[0].memory
+
+        assert not isinstance(memory.llm, BaseLLM)
+        assert "Memory was restored without its model 'stub'" in caplog.text
+
+    def test_a_setting_with_no_json_form_does_not_stop_the_checkpoint(
+        self, tmp_path: Path
+    ) -> None:
+        from crewai.memory.unified_memory import Memory
+
+        llm = LLM(model="openai/gpt-6-luna", response_format=_CountingState)
+
+        memory = self._restore(tmp_path, Memory(llm=llm)).agents[0].memory
+
+        assert type(memory.llm) is type(llm)
+        assert memory.llm.model == llm.model
+
+    def test_a_model_that_cannot_be_built_does_not_stop_the_resume(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        from crewai.memory.unified_memory import Memory
+
+        memory = Memory(llm=LLM(model="openai/gpt-6-luna"))
+        with patch(
+            "crewai.agents.agent_builder.base_agent._LLM_TYPE_REGISTRY",
+            {},
+        ):
+            back = Memory.model_validate(
+                memory.model_dump(mode="json"), context={"from_checkpoint": True}
+            )
+
+        assert not isinstance(back.llm, BaseLLM)
+        assert "Unknown llm_type: 'openai'" in caplog.text
+
+
 class TestCheckpointsHoldNoCredentials:
-    """A checkpoint is a plain file, so an LLM comes back with the environment's key."""
+    """An LLM comes back with its key: read from the environment again if it is there."""
 
     @pytest.fixture(autouse=True)
     def credentials(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1055,6 +1161,9 @@ class TestCheckpointsHoldNoCredentials:
         light, heavy = (choice.llm for choice in restored.llm_choices)
         assert light._get_sync_client().api_key == "secret-OPENAI_API_KEY"
         assert heavy._get_sync_client().api_key == "rotated"
+        assert restored.router_llm._get_sync_client().api_key == "secret-in-code"
+        planner = restored.planning_config.llm
+        assert planner._get_sync_client().api_key == "secret-OPENAI_API_KEY"
 
     def test_a_restored_crew_reads_its_keys_again(self, tmp_path: Path) -> None:
         agent = Agent(role="r", goal="g", backstory="b", llm="openai/gpt-6-luna")
@@ -1065,18 +1174,43 @@ class TestCheckpointsHoldNoCredentials:
             manager_llm=LLM(model="openai/gpt-6-luna", api_key="secret-in-code"),
         )
         location = self._save(crew, tmp_path)
+        assert "${env:OPENAI_API_KEY}" in Path(location).read_text()
 
         restored = Crew.from_checkpoint(CheckpointConfig(restore_from=location))
 
-        for llm in (restored.agents[0].llm, restored.manager_llm):
-            assert llm._get_sync_client().api_key == "secret-OPENAI_API_KEY"
+        own, manager = restored.agents[0].llm, restored.manager_llm
+        assert own._get_sync_client().api_key == "secret-OPENAI_API_KEY"
+        # One that no variable holds comes back as it was saved, as in 1.15.54.
+        assert manager._get_sync_client().api_key == "secret-in-code"
+
+    def test_aws_credentials_come_back(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        model = "bedrock/anthropic.claude-3-haiku-20240307-v1:0"
+        agent = Agent(
+            role="r",
+            goal="g",
+            backstory="b",
+            llm=LLM(model=model, aws_secret_access_key="secret-in-code"),
+        )
+        location = self._save(agent, tmp_path)
+        monkeypatch.setenv("AWS_ACCESS_KEY_ID", "rotated")
+
+        llm = Agent.from_checkpoint(CheckpointConfig(restore_from=location)).llm
+
+        assert (llm.aws_access_key_id, llm.aws_secret_access_key) == (
+            "rotated",
+            "secret-in-code",
+        )
+        assert llm.aws_session_token == "secret-AWS_SESSION_TOKEN"
 
     @staticmethod
     def _save(entity: Agent | Crew, directory: Path) -> str:
         state = RuntimeState(root=[entity])
         state._provider = JsonProvider()
         location = state.checkpoint(str(directory))
-        assert "secret-" not in Path(location).read_text()
+        # A key that a variable holds is saved as the name of the variable.
+        assert "secret-" not in Path(location).read_text().replace("secret-in-code", "")
         return location
 
 
@@ -1283,7 +1417,7 @@ class TestCrewCheckpointKeepsAgentSettings:
         assert "secret" not in str(saved)
         assert saved["config"]["model_name"] == "m"
 
-    def test_no_embedder_key_is_saved(self, tmp_path: Path) -> None:
+    def test_an_embedder_comes_back_with_its_key(self, tmp_path: Path) -> None:
         from crewai.knowledge.knowledge import Knowledge
         from crewai.memory.unified_memory import Memory
 
@@ -1297,18 +1431,59 @@ class TestCrewCheckpointKeepsAgentSettings:
         )
         crew = self._crew(agent, embedder=embedder, memory=Memory(embedder=embedder))
 
-        restored, saved = self._save_and_restore(crew, tmp_path)
+        restored, _ = self._save_and_restore(crew, tmp_path)
 
-        assert "secret-key" not in saved
+        # A checkpoint is read back, so the embedder is as it was saved in 1.15.54.
         for back in (restored, restored.agents[0], restored.memory):
-            assert back.embedder == kept
-        assert agent.embedder == embedder
+            assert back.embedder == embedder
+        # No other dump holds the key.
+        for dumped in (crew, agent, crew.memory):
+            assert dumped.model_dump(mode="json")["embedder"] == kept
 
         knowledge = Knowledge(collection_name="c", sources=[], storage=MagicMock())
         knowledge.embedder = embedder
         assert "secret-key" not in str(
             knowledge.model_dump(mode="json", include={"embedder"})
         )
+
+    def test_an_embedder_key_from_the_environment_is_read_from_it_again(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        from crewai.memory.unified_memory import Memory
+
+        monkeypatch.setenv("EMBEDDER_KEY", "secret-in-the-env")
+        settings = {
+            "model_name": "text-embedding-3-small",
+            "default_headers": {"X-Key": "secret-in-code", "Accept": "text/plain"},
+        }
+        embedder: Any = {
+            "provider": "openai",
+            "config": {"api_key": "secret-in-the-env", **settings},
+        }
+        agent = Agent(
+            role="r", goal="g", backstory="b", llm="gpt-6-luna", embedder=embedder
+        )
+        crew = self._crew(agent, embedder=embedder, memory=Memory(embedder=embedder))
+        state = RuntimeState(root=[crew])
+        state._provider = JsonProvider()
+        location = state.checkpoint(str(tmp_path))
+        saved = Path(location).read_text()
+
+        assert "secret-in-the-env" not in saved
+        assert saved.count('"api_key":"${env:EMBEDDER_KEY}"') == 4
+        restored = Crew.from_checkpoint(CheckpointConfig(restore_from=location))
+        for back in (restored, restored.agents[0], restored.memory):
+            assert back.embedder == embedder
+
+        # Without the variable the key is not there, and the rest still is.
+        monkeypatch.delenv("EMBEDDER_KEY")
+        restored = Crew.from_checkpoint(CheckpointConfig(restore_from=location))
+        for back in (restored, restored.agents[0], restored.memory):
+            assert back.embedder == {"provider": "openai", "config": settings}
+        assert "An embedder was restored without api_key" in caplog.text
 
     def test_an_embedder_with_no_json_form_is_left_out_with_a_warning(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture

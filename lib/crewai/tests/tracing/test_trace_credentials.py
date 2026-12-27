@@ -1,9 +1,10 @@
-"""The keys of tools and MCP servers stay out of trace data."""
+"""Trace data keeps what it held in 1.15.54, with only the keys in it replaced."""
 
 from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable
+import dataclasses
 import json
 from typing import Any
 
@@ -13,15 +14,21 @@ from crewai.agent.planning_config import PlanningConfig
 from crewai.events.base_events import BaseEvent
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.listeners.tracing.trace_listener import TraceCollectionListener
-from crewai.events.listeners.tracing.utils import describe_without_credentials
-from crewai.events.types.agent_events import LiteAgentExecutionStartedEvent
+from crewai.events.types.agent_events import (
+    AgentExecutionCompletedEvent,
+    AgentExecutionStartedEvent,
+    LiteAgentExecutionStartedEvent,
+)
+from crewai.events.types.task_events import TaskCompletedEvent, TaskStartedEvent
 from crewai.events.types.tool_usage_events import (
     ToolExecutionErrorEvent,
     ToolUsageStartedEvent,
 )
 from crewai.llms.base_llm import BaseLLM
-from crewai.mcp import MCPServerHTTP
+from crewai.mcp import MCPServerHTTP, MCPServerStdio
+from crewai.tasks.task_output import TaskOutput
 from crewai.tools import BaseTool
+from crewai.utilities.saved_credentials import hide_credentials
 from crewai.utilities.streaming import stream_frame_from_event
 import pytest
 
@@ -159,25 +166,14 @@ def test_a_listener_can_still_read_the_tools() -> None:
         agent_info={"role": "r", "tools": [tool]}, tools=None, messages="hi"
     )
     assert event.agent_info["tools"][0].name == "search"
-    assert "planted" not in json.dumps(event.model_dump(), default=str)
+    assert event.model_dump()["agent_info"]["tools"][0]["name"] == "search"
     assert "planted" not in event.model_dump_json()
 
 
 @pytest.mark.parametrize(
-    "export",
-    [
-        lambda event: event.model_dump(),
-        lambda event: event.to_json(),
-        lambda event: stream_frame_from_event(event).data,
-    ],
-    ids=["model_dump", "to_json", "stream"],
-)
-@pytest.mark.parametrize(
     "event_type", [ToolUsageStartedEvent, ToolExecutionErrorEvent]
 )
-def test_an_exported_tool_event_names_its_agent_without_carrying_it(
-    event_type: type[BaseEvent], export: Callable[[BaseEvent], dict[str, Any]]
-) -> None:
+def test_a_tool_event_carries_its_agent(event_type: type[BaseEvent]) -> None:
     agent = _agent(fails=False)
     details: dict[str, Any] = (
         {"agent_role": agent.role}
@@ -187,58 +183,56 @@ def test_an_exported_tool_event_names_its_agent_without_carrying_it(
     event = event_type(
         agent=agent, tool_name="search", tool_args={"query": "x"}, **details
     )
-    exported = export(event)
 
     assert event.agent is agent
-    assert "agent" not in exported
-    assert "planted" not in json.dumps(exported, default=str)
-    assert exported["tool_name"] == "search"
-    assert exported["agent_role"] == details.get("agent_role")
+    for exported in (event.model_dump(), event.to_json()):
+        assert exported["agent"]["role"] == "Researcher"
+        assert exported["tool_name"] == "search"
 
 
-@pytest.mark.parametrize(
-    ("run", "started"),
-    [
-        (_run_agent, "lite_agent_execution_started"),
-        (_run_crew, "agent_execution_started"),
-    ],
-)
-def test_a_trace_holds_how_the_agent_was_set_up(
-    run: Callable[[bool], None], started: str, traced: dict[str, list[dict[str, Any]]]
+def test_a_trace_of_a_tool_call_describes_its_agent_without_the_keys(
+    traced: dict[str, list[dict[str, Any]]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    run(False)
-    agent = traced[started][0]["agent"]
-    assert agent["max_iter"] == 25
-    assert agent["planning"] is False
-    assert agent["llm"]["model"] == "scripted"
-    assert agent["llm"]["provider"] == "openai"
+    monkeypatch.setenv("SEARCH_KEY", "planted-tool-key")
+    _run_crew(False)
+    started = traced["tool_usage_started"][0]
+    agent = started["agent"]
+    tool = agent["tools"][0]
+
+    assert (started["tool_name"], started["agent_role"]) == ("search", "Researcher")
+    assert (agent["role"], agent["goal"], agent["max_iter"]) == ("Researcher", "g", 25)
+    assert (tool["name"], tool["description"]) == ("search", "Search the web")
+    # The name of the variable that holds a key says which key it was.
+    assert tool["api_key"] == "${env:SEARCH_KEY}"
     assert agent["mcps"][0]["url"] == "https://mcp.invalid"
-    assert [tool["name"] for tool in agent["tools"]] == ["search"]
+    assert agent["llm"]["model"] == "scripted"
+    assert agent["crew"]["tasks"][0]["name"] == "find"
 
 
-@pytest.mark.parametrize("fails", [False, True])
-def test_a_trace_holds_how_the_crew_and_its_tasks_were_set_up(
-    fails: bool, traced: dict[str, list[dict[str, Any]]]
+def test_a_trace_of_a_failure_describes_its_agent_and_task_without_the_keys(
+    traced: dict[str, list[dict[str, Any]]],
 ) -> None:
-    if fails:
-        with pytest.raises(ValueError, match="model down"):
-            _run_crew(fails)
-    else:
-        _run_crew(fails)
+    with pytest.raises(ValueError, match="model down"):
+        _run_crew(True)
 
-    crew = traced["crew_kickoff_started"][0]["crew"]
-    assert crew["process"] == "sequential"
-    assert crew["memory"] is False
-    ended = traced["task_failed" if fails else "task_completed"][0]["task"]
-    for task in (crew["tasks"][0], ended):
-        assert task["name"] == "find"
-        assert task["human_input"] is False
-        assert task["async_execution"] is False
-    assert ended["start_time"]
-    assert ended["used_tools"] == (0 if fails else 1)
+    for failed in (traced["agent_execution_error"][0], traced["task_failed"][0]):
+        task = failed["task"]
+        assert (task["name"], task["description"]) == ("find", "d")
+        assert task["agent"]["role"] == "Researcher"
+        assert task["agent"]["tools"][0]["api_key"] == "${env:}"
 
 
-def test_only_the_keys_of_an_agent_are_hidden() -> None:
+def test_a_trace_of_an_agent_run_lists_its_tools_without_the_keys(
+    traced: dict[str, list[dict[str, Any]]],
+) -> None:
+    _run_agent(False)
+    for kind in ("lite_agent_execution_started", "lite_agent_execution_completed"):
+        tool = traced[kind][0]["agent_info"]["tools"][0]
+        assert (tool["name"], tool["api_key"]) == ("search", "${env:}")
+        assert {"description", "args_schema", "max_usage_count"} <= tool.keys()
+
+
+def test_only_the_keys_of_an_agent_are_replaced() -> None:
     def llm(model: str) -> LLM:
         return LLM(
             model=model,
@@ -263,9 +257,14 @@ def test_only_the_keys_of_an_agent_are_hidden() -> None:
         max_rpm=9,
         apps=["gmail"],
     )
-    described = describe_without_credentials(agent)
+    event = ToolUsageStartedEvent(
+        agent=agent, tool_name="search", tool_args={"query": "x"}
+    )
+    described = TraceCollectionListener()._build_event_data(event.type, event, None)[
+        "agent"
+    ]
 
-    assert "planted" not in json.dumps(described)
+    assert "planted" not in json.dumps(described, default=str)
     assert described["llm"]["base_url"] == "https://${env:}:${env:}@llm.invalid/v1"
     assert described["llm"]["additional_params"]["top_k"] == 7
     assert described["router_llm"]["model"] == "gpt-4.1-mini"
@@ -273,25 +272,226 @@ def test_only_the_keys_of_an_agent_are_hidden() -> None:
     assert described["system_template"] == "Be brief. {{ .System }}"
     assert described["planning_config"]["reasoning_effort"] == "high"
     assert described["planning_config"]["llm"]["model"] == "o3-mini"
+    assert described["embedder"]["provider"] == "openai"
     assert described["max_rpm"] == 9
     assert described["apps"] == ["gmail"]
-    assert [
-        (choice["llm"]["model"], choice["use_when"])
-        for choice in described["llm_choices"]
-    ] == [("gpt-4o", "hard questions"), ("gpt-4o-mini", "the rest")]
+    # A model this deep is there as text, where its key is replaced too.
+    first, second = described["llm_choices"]
+    assert first["use_when"] == "hard questions" and "'gpt-4o'" in first["llm"]
+    assert second["use_when"] == "the rest" and "'gpt-4o-mini'" in second["llm"]
 
 
-def test_a_setting_that_is_not_json_does_not_cost_the_others() -> None:
-    class Limit:
-        api_key = "planted"
+def test_a_key_is_replaced_under_its_name_and_wherever_else_it_is_written() -> None:
+    settings = {
+        "tools": [{"name": "search", "api_key": "planted-tool-key"}],
+        "llm": {"provider": "ollama", "api_key": "ollama"},
+    }
+    data = {
+        "agent": {
+            "tools": "[SearchTool(name='search', api_key='planted-tool-key')]",
+            "llm": {"provider": "ollama", "api_key": "ollama"},
+        },
+        "tool_args": {"query": "is planted-tool-key valid?", "page_token": "page-0002"},
+    }
 
-    class CustomAgent(Agent):
-        max_iter: Any = 25
+    assert hide_credentials(data, settings) == {
+        "agent": {
+            "tools": "[SearchTool(name='search', api_key='${env:}')]",
+            # A short key is also an ordinary word, so only its own setting hides it.
+            "llm": {"provider": "ollama", "api_key": "${env:}"},
+        },
+        "tool_args": {"query": "is ${env:} valid?", "page_token": "page-0002"},
+    }
+    assert hide_credentials(data, {"llm": {"provider": "ollama"}}) is data
 
-    agent = CustomAgent(
-        role="r", goal="g", backstory="b", llm="gpt-4o-mini", max_iter=Limit(), max_rpm=9
+
+def test_what_a_run_said_is_not_read_as_a_key() -> None:
+    agent = _agent(fails=False)
+    agent.tools_results = [{"result": "r", "next_page_token": "page-0002-of-0009"}]
+    event = ToolUsageStartedEvent(
+        agent=agent, tool_name="search", tool_args={"page_token": "page-0002-of-0009"}
     )
-    described = describe_without_credentials(agent)
+    data = TraceCollectionListener()._build_event_data(event.type, event, None)
 
-    assert described["max_iter"] == "Limit"
-    assert described["max_rpm"] == 9
+    assert data["tool_args"] == {"page_token": "page-0002-of-0009"}
+    assert "planted" not in json.dumps(data, default=str)
+
+
+def _said(text: str) -> dict[str, BaseEvent]:
+    """Each event whose trace data is put together by hand, with ``text`` in it."""
+    agent = _agent(fails=False)
+    task = Task(name="find", description="d", expected_output="e", agent=agent)
+    output = TaskOutput(description="d", raw=text, agent="Researcher")
+    return {
+        "task_started": TaskStartedEvent(context=text, task=task),
+        "task_completed": TaskCompletedEvent(output=output, task=task),
+        "agent_execution_started": AgentExecutionStartedEvent(
+            agent=agent, task=task, tools=None, task_prompt=text
+        ),
+        "agent_execution_completed": AgentExecutionCompletedEvent(
+            agent=agent, task=task, output=text
+        ),
+    }
+
+
+@pytest.mark.parametrize(
+    ("kind", "field"),
+    [
+        ("task_started", "context"),
+        ("task_completed", "output_raw"),
+        ("agent_execution_started", "task_prompt"),
+        ("agent_execution_completed", "output"),
+    ],
+)
+def test_a_key_in_what_a_run_said_is_replaced(kind: str, field: str) -> None:
+    listener = TraceCollectionListener()
+    event = _said("401 for https://a.test/v1?api_key=planted-tool-key")[kind]
+    plain = _said("no key in this")[kind]
+
+    data = listener._build_event_data(kind, event, event.task)
+    same = listener._build_event_data(kind, plain, plain.task)
+
+    assert data[field] == "401 for https://a.test/v1?api_key=${env:}"
+    assert same[field] == "no key in this"
+    assert data.keys() == same.keys()
+    assert {name: data[name] for name in data if name not in (field, "task_id")} == {
+        name: same[name] for name in same if name not in (field, "task_id")
+    }
+
+
+@dataclasses.dataclass(slots=True)
+class Limits:
+    per_minute: int = 5
+    token: str = "planted-limits-token"
+
+
+class LimitedTool(SearchTool):
+    limits: Any = None
+    password: str = "abc123"
+
+
+def test_a_tool_with_any_kind_of_setting_is_traced_without_its_keys() -> None:
+    agent = _agent(fails=False)
+    agent.tools = [LimitedTool(limits=Limits())]
+    task = Task(name="find", description="d", expected_output="e", agent=agent)
+    agent.crew = Crew(agents=[agent], tasks=[task])
+    event = ToolUsageStartedEvent(
+        agent=agent, tool_name="search", tool_args={"query": "x"}
+    )
+
+    data = TraceCollectionListener()._build_event_data(event.type, event, None)
+
+    assert data["agent"]["tools"][0]["limits"] == {"per_minute": 5, "token": "${env:}"}
+    assert data["agent"]["tools"][0]["password"] == "${env:}"
+    # Under the crew the tool is there as text, where a short password is replaced
+    # after its name.
+    text = json.dumps(data["agent"]["crew"], default=str)
+    assert "Limits(per_minute=5, token='${env:}')" in text
+    assert "password='${env:}'" in text
+    assert "planted" not in text and "abc123" not in text
+
+
+def test_a_short_credential_is_replaced_only_after_its_name() -> None:
+    settings = {"name": "abc123", "password": "abc123", "limit": 10}
+    data = {
+        "password": "abc123",
+        "tool": "DbTool(name='abc123', password='abc123', old_password='abc123')",
+        "config": '{"password": "abc123", "user": "abc123"}',
+        "said": "abc123 is the name, and password=abc1234 is another one",
+    }
+
+    assert hide_credentials(data, settings) == {
+        "password": "${env:}",
+        "tool": "DbTool(name='abc123', password='${env:}', old_password='abc123')",
+        "config": '{"password": "${env:}", "user": "abc123"}',
+        "said": "abc123 is the name, and password=abc1234 is another one",
+    }
+
+
+def test_a_short_credential_in_command_arguments_is_replaced_after_its_flag() -> None:
+    settings = {"args": ["--token", "abc123", "TOKEN=abc124", "--port", "8080"]}
+    data = {
+        "args": "['--token', 'abc123', 'TOKEN=abc124', '--port', '8080']",
+        "command": "srv --token abc123 --port 8080",
+        "said": "abc123 and 8080 are in no setting here",
+    }
+
+    assert hide_credentials(data, settings) == {
+        "args": "['--token', '${env:}', 'TOKEN=${env:}', '--port', '8080']",
+        "command": "srv --token ${env:} --port 8080",
+        "said": "abc123 and 8080 are in no setting here",
+    }
+
+
+def test_the_login_of_a_url_that_a_variable_holds_is_replaced_on_its_own(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    url = "postgres://dbuser:planted-password@db.invalid/app"
+    monkeypatch.setenv("PLANTED_DB_URL", url)
+    data = {
+        "db_url": url,
+        "tool": f"DbTool(db_url='{url}')",
+        "output": "connected to db.invalid as dbuser with planted-password",
+    }
+
+    assert hide_credentials(data, {"db_url": url}) == {
+        "db_url": "${env:PLANTED_DB_URL}",
+        "tool": "DbTool(db_url='${env:PLANTED_DB_URL}')",
+        "output": "connected to db.invalid as dbuser with ${env:}",
+    }
+
+
+@pytest.mark.parametrize(
+    "key", ["planted\\with-a-backslash", "planted'with\"both-quotes", "planted\nline"]
+)
+def test_a_credential_is_replaced_as_repr_writes_it(key: str) -> None:
+    data = {"api_key": key, "tool": f"SearchTool(name='search', api_key={key!r})"}
+
+    assert hide_credentials(data, {"api_key": key}) == {
+        "api_key": "${env:}",
+        "tool": "SearchTool(name='search', api_key='${env:}')",
+    }
+
+
+def test_a_plain_value_among_credentials_is_replaced_only_under_its_name() -> None:
+    env = {"REGION": "eu-north-9", "API_TOKEN": "planted-env-token"}
+    headers = {"X-Tenant": "acme-east", "X-Upstream": "Bearer planted-upstream"}
+    data = {
+        "env": env,
+        "server": f"Server(env={env!r}, headers={headers!r})",
+        "tool_args": {"query": "machines of acme-east in eu-north-9"},
+        "output": "eu-north-9a has 3, says planted-env-token and planted-upstream",
+    }
+
+    assert hide_credentials(data, {"env": env, "headers": headers}) == {
+        "env": {"REGION": "${env:}", "API_TOKEN": "${env:}"},
+        "server": (
+            "Server(env={'REGION': '${env:}', 'API_TOKEN': '${env:}'}, "
+            "headers={'X-Tenant': '${env:}', 'X-Upstream': '${env:}'})"
+        ),
+        "tool_args": {"query": "machines of acme-east in eu-north-9"},
+        "output": "eu-north-9a has 3, says ${env:} and ${env:}",
+    }
+
+
+def test_a_trace_and_a_frame_of_a_tool_call_keep_what_is_no_credential() -> None:
+    agent = _agent(fails=False)
+    agent.mcps = [
+        MCPServerStdio(
+            command="srv",
+            args=["--token", "abc123"],
+            env={"REGION": "eu-north-9", "API_TOKEN": "planted-env-token"},
+        )
+    ]
+    event = ToolUsageStartedEvent(
+        agent=agent, tool_name="search", tool_args={"query": "machines in eu-north-9"}
+    )
+
+    for data in (
+        TraceCollectionListener()._build_event_data(event.type, event, None),
+        stream_frame_from_event(event).data,
+    ):
+        text = json.dumps(data, default=str)
+        assert data["tool_args"] == {"query": "machines in eu-north-9"}
+        assert data["agent"]["mcps"][0]["command"] == "srv"
+        assert "planted" not in text and "abc123" not in text

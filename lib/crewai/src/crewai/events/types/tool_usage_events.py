@@ -2,7 +2,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict
 
 from crewai.events.base_events import BaseEvent
 from crewai.tools.tool_failure import ToolFailure, ToolFailurePolicy
@@ -19,7 +19,7 @@ class ToolUsageEvent(BaseEvent):
     tool_class: str | None = None
     run_attempts: int = 0
     delegations: int | None = None
-    agent: Any | None = Field(default=None, exclude=True)
+    agent: Any | None = None
     task_name: str | None = None
     task_id: str | None = None
     plan_step_number: int | None = None
@@ -118,7 +118,7 @@ class ToolExecutionErrorEvent(BaseEvent):
     tool_name: str
     tool_args: dict[str, Any]
     tool_class: Callable[..., Any]
-    agent: Any | None = Field(default=None, exclude=True)
+    agent: Any | None = None
 
     def __init__(self, **data: Any) -> None:
         super().__init__(**data)
