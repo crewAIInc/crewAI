@@ -61,8 +61,11 @@ _DATE_TEXT: Final = re.compile(
     r"\d{4}-\d{1,2}-\d{1,2}([ T]\d{1,2}:\d{2}(:\d{2})?)?|\d{1,2}[./]\d{1,2}[./]\d{2,4}"
 )
 _CELL_REFERENCE: Final = re.compile(r"([A-Za-z]*)(\d+)")
-# A year pandas' nanosecond dates can't hold (they end in April 2262).
-_LATE_YEAR: Final = r"(?<!\d)(?:226[2-9]|22[7-9]\d|2[3-9]\d\d|[3-9]\d{3})(?!\d)"
+# Years that can fall outside pandas' nanosecond range (1677-09-21 to 2262-04-11).
+_OUT_OF_RANGE_YEAR: Final = (
+    r"(?<!\d)(?:0\d{3}|1[0-5]\d{2}|16[0-6]\d|167[0-7]|"
+    r"226[2-9]|22[7-9]\d|2[3-9]\d\d|[3-9]\d{3})(?!\d)"
+)
 ABOVE_CELL: Final = 40
 
 _parses = threading.BoundedSemaphore(_PARSE_SLOTS)
@@ -783,14 +786,15 @@ def _dates(texts: Column, dayfirst: bool) -> Column:
     best = pd.Series(pd.NaT, index=texts.index, dtype=_DATES)
     for form in ("ISO8601", "%d.%m.%Y", *slashes, "%d.%m.%y"):
         parsed = pd.to_datetime(texts, errors="coerce", format=form).astype(_DATES)
-        # pandas 2 parses to nanoseconds, whose range ends in 2262; Python places
-        # the dates it couldn't.
+        # pandas 2 parses to nanoseconds; Python handles dates outside that range.
         missed = texts[parsed.isna()]
-        missed = missed[missed.str.contains(_LATE_YEAR, regex=True)]
+        missed = missed[missed.str.contains(_OUT_OF_RANGE_YEAR, regex=True)]
         if len(missed):
-            late = missed.map(functools.partial(date_from_text, form=form)).dropna()
-            if len(late):
-                parsed[late.index] = late.astype(_DATES)
+            recovered = missed.map(
+                functools.partial(date_from_text, form=form)
+            ).dropna()
+            if len(recovered):
+                parsed[recovered.index] = recovered.astype(_DATES)
         if parsed.notna().sum() > best.notna().sum():
             best = parsed
     return best

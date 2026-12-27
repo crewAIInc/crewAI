@@ -391,6 +391,19 @@ class TestFilters:
             body(result).split(". Rows")[0] == "S: 2 of 3 rows match (d = 9999-12-31)"
         )
 
+    def test_a_historical_date_matches_in_a_mostly_modern_column(self) -> None:
+        csv = "Date,Item\n1600-01-01,old\n" + "".join(
+            f"2026-01-{day:02},new\n" for day in range(1, 10)
+        )
+        book = parse(csv.encode(), "records.csv")
+        result = ask(
+            book,
+            "records.csv",
+            operation="rows",
+            where=[{"column": "Date", "op": "eq", "values": ["1600-01-01"]}],
+        )
+        assert body(result).splitlines()[-1] == "2 | 1600-01-01 | old"
+
     @pytest.mark.parametrize(
         ("column", "value", "message"),
         [
