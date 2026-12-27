@@ -86,35 +86,6 @@ _HTTP_SCHEME_MAPPING: Final[dict[_HTTPSchemeType, type[ClientAuthScheme]]] = {
 }
 
 
-def _raise_auth_mismatch(
-    expected_classes: type[ClientAuthScheme] | tuple[type[ClientAuthScheme], ...],
-    provided_auth: ClientAuthScheme,
-) -> None:
-    """Raise authentication mismatch error.
-
-    Args:
-        expected_classes: Expected authentication class or tuple of classes.
-        provided_auth: Actually provided authentication instance.
-
-    Raises:
-        A2AClientHTTPError: Always raises with 401 status code.
-    """
-    if isinstance(expected_classes, tuple):
-        if len(expected_classes) == 1:
-            required = expected_classes[0].__name__
-        else:
-            names = [cls.__name__ for cls in expected_classes]
-            required = f"one of ({', '.join(names)})"
-    else:
-        required = expected_classes.__name__
-
-    msg = (
-        f"AgentCard requires {required} authentication, "
-        f"but {type(provided_auth).__name__} was provided"
-    )
-    raise A2AClientHTTPError(401, msg)
-
-
 def parse_www_authenticate(header_value: str) -> dict[str, dict[str, str]]:
     """Parse WWW-Authenticate header into auth challenges.
 
@@ -146,10 +117,34 @@ def parse_www_authenticate(header_value: str) -> dict[str, dict[str, str]]:
     return challenges
 
 
+def _allowed_auth_classes(
+    scheme: object,
+) -> tuple[type[ClientAuthScheme], ...] | None:
+    """Return the client auth classes that satisfy a security scheme.
+
+    Returns None when the scheme type has no known client counterpart, so a
+    requirement naming it can never be satisfied by the provided auth.
+    """
+    if allowed_classes := _SCHEME_AUTH_MAPPING.get(type(scheme)):  # type: ignore[arg-type]
+        return allowed_classes
+
+    if isinstance(scheme, HTTPAuthSecurityScheme):
+        scheme_key = cast(_HTTPSchemeType, scheme.scheme.lower())
+        if required_class := _HTTP_SCHEME_MAPPING.get(scheme_key):
+            return (required_class,)
+
+    return None
+
+
 def validate_auth_against_agent_card(
     agent_card: AgentCard, auth: ClientAuthScheme | None
 ) -> None:
     """Validate that provided auth matches AgentCard security requirements.
+
+    ``security`` is a list of alternative requirement objects (OR): the
+    client satisfies the card by satisfying any one of them. The schemes
+    named inside a single requirement object must all be satisfied (AND),
+    and an empty requirement object makes authentication optional.
 
     Args:
         agent_card: The A2A AgentCard containing security requirements.
@@ -162,32 +157,35 @@ def validate_auth_against_agent_card(
     if not agent_card.security or not agent_card.security_schemes:
         return
 
+    if any(not requirement for requirement in agent_card.security):
+        return
+
     if not auth:
         msg = "AgentCard requires authentication but no auth scheme provided"
         raise A2AClientHTTPError(401, msg)
 
-    first_security_req = agent_card.security[0] if agent_card.security else {}
-
-    for scheme_name in first_security_req:
-        security_scheme_wrapper = agent_card.security_schemes.get(scheme_name)
-        if not security_scheme_wrapper:
-            continue
-
-        scheme = security_scheme_wrapper.root
-
-        if allowed_classes := _SCHEME_AUTH_MAPPING.get(type(scheme)):
+    alternatives: list[str] = []
+    for requirement in agent_card.security:
+        required_parts: list[str] = []
+        satisfied = True
+        for scheme_name in requirement:
+            wrapper = agent_card.security_schemes.get(scheme_name)
+            allowed_classes = _allowed_auth_classes(wrapper.root) if wrapper else None
+            if allowed_classes is None:
+                required_parts.append(scheme_name)
+                satisfied = False
+                continue
+            required_parts.append(" or ".join(cls.__name__ for cls in allowed_classes))
             if not isinstance(auth, allowed_classes):
-                _raise_auth_mismatch(allowed_classes, auth)
+                satisfied = False
+        if satisfied:
             return
+        alternatives.append(" + ".join(required_parts))
 
-        if isinstance(scheme, HTTPAuthSecurityScheme):
-            scheme_key = cast(_HTTPSchemeType, scheme.scheme.lower())
-            if required_class := _HTTP_SCHEME_MAPPING.get(scheme_key):
-                if not isinstance(auth, required_class):
-                    _raise_auth_mismatch(required_class, auth)
-            return
-
-    msg = "Could not validate auth against AgentCard security requirements"
+    msg = (
+        f"AgentCard requires {' or '.join(f'({alt})' for alt in alternatives)} "
+        f"authentication, but {type(auth).__name__} was provided"
+    )
     raise A2AClientHTTPError(401, msg)
 
 
