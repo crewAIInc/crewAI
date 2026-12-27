@@ -272,3 +272,43 @@ def test_env_file_round_trips_non_ascii_values(tmp_path, ascii_default_encoding)
     utils.write_env_file(tmp_path, {"note": "项目"})
 
     assert utils.load_env_vars(tmp_path) == {"NOTE": "项目"}
+
+
+def test_load_env_vars_parses_dotenv_syntax(tmp_path):
+    (tmp_path / ".env").write_text(
+        "# MODEL=old\n"
+        "export FOO=bar\n"
+        "EMPTY=\n"
+        'QUOTED="a b"\n'
+        "SINGLE='x y'\n"
+        "INLINE=bar # comment\n"
+        "BARE\n"
+        "REFERENCE=${FOO}-x\n",
+        encoding="utf-8",
+    )
+
+    assert utils.load_env_vars(tmp_path) == {
+        "FOO": "bar",
+        "EMPTY": "",
+        "QUOTED": "a b",
+        "SINGLE": "x y",
+        "INLINE": "bar",
+        "REFERENCE": "${FOO}-x",
+    }
+
+
+def test_env_file_round_trips_values_that_need_quoting(tmp_path):
+    env_vars = {
+        "EMPTY": "",
+        "SPACED": " a b ",
+        "HASHED": "a # b",
+        "DOUBLE_QUOTED": 'say "hi"',
+        "SINGLE_QUOTED": "it's",
+        "BACKSLASHED": r"a\b",
+        "MULTILINE": "first\nsecond",
+        "REFERENCE": "${FOO}-x",
+    }
+
+    utils.write_env_file(tmp_path, env_vars)
+
+    assert utils.load_env_vars(tmp_path) == env_vars
