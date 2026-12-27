@@ -80,6 +80,19 @@ class TestParseFrontmatter:
         with pytest.raises(SkillParseError, match="must be a YAML mapping"):
             parse_frontmatter("---\n- item1\n- item2\n---\nBody")
 
+    def test_duplicate_key_rejected(self) -> None:
+        content = "---\nname: first\nname: second\ndescription: d\n---\nBody"
+        with pytest.raises(SkillParseError, match="Duplicate key 'name'"):
+            parse_frontmatter(content)
+
+    def test_duplicate_nested_key_rejected(self) -> None:
+        content = (
+            "---\nname: test\ndescription: d\n"
+            "metadata:\n  version: '1.0'\n  version: '2.0'\n---\nBody"
+        )
+        with pytest.raises(SkillParseError, match="Duplicate key 'version'"):
+            parse_frontmatter(content)
+
 
 class TestParseSkillMd:
     """Tests for parse_skill_md."""
