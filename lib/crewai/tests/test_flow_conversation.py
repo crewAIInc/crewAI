@@ -1102,6 +1102,63 @@ class TestConversationalFlow:
         mock_finalize.assert_called_once_with()
         assert flow.defer_trace_finalization is False
 
+    def test_chat_restores_defer_setting_when_finalization_fails(self) -> None:
+        """Regression test for #8069: a raising finalizer must not leave the
+        temporary ``defer_trace_finalization=True`` behind on a reused Flow.
+        """
+
+        @ConversationConfig(defer_trace_finalization=False)
+        class MyChat(ConversationalFlow):
+            pass
+
+        flow = MyChat()
+
+        for previous_defer in (False, True):
+            flow.defer_trace_finalization = previous_defer
+            with (
+                patch.object(
+                    flow,
+                    "finalize_session_traces",
+                    side_effect=RuntimeError("finalization failed"),
+                ) as mock_finalize,
+                pytest.raises(RuntimeError, match="finalization failed"),
+            ):
+                flow.chat(
+                    defer_trace_finalization=True,
+                    input_fn=lambda _: "quit",
+                    output_fn=lambda _: None,
+                )
+
+            mock_finalize.assert_called_once_with()
+            assert flow.defer_trace_finalization is previous_defer
+
+    def test_chat_leaves_defer_setting_untouched_when_deferral_is_off(
+        self,
+    ) -> None:
+        @ConversationConfig(defer_trace_finalization=False)
+        class MyChat(ConversationalFlow):
+            pass
+
+        flow = MyChat()
+        flow.defer_trace_finalization = True
+
+        with (
+            patch.object(
+                flow,
+                "finalize_session_traces",
+                side_effect=RuntimeError("finalization failed"),
+            ) as mock_finalize,
+            pytest.raises(RuntimeError, match="finalization failed"),
+        ):
+            flow.chat(
+                defer_trace_finalization=False,
+                input_fn=lambda _: "quit",
+                output_fn=lambda _: None,
+            )
+
+        mock_finalize.assert_called_once_with()
+        assert flow.defer_trace_finalization is True
+
     def test_chat_stringifies_repl_output_like_conversation_helpers(self) -> None:
         class RawResult:
             raw = "raw assistant output"
