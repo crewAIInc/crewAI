@@ -668,9 +668,16 @@ def _value_counts(table: Table, frame: pd.DataFrame, q: Query, head: str) -> lis
     offset, limit, note = _limits(q)
     page = counts.iloc[offset : offset + limit]
     empty = int(frame[name].isna().sum())
-    lines = [
+    summary = (
         f"{head}. Values of {name}: {_count(len(counts))} distinct, "
-        f"{_count(empty)} empty; showing {offset + 1}-{offset + len(page)}{note}:",
+        f"{_count(empty)} empty"
+    )
+    if not len(page):
+        if not len(counts):
+            return [f"{summary}."]
+        return [f"{summary}; no values from {offset + 1}."]
+    lines = [
+        f"{summary}; showing {offset + 1}-{offset + len(page)}{note}:",
         _pipe([_cell(name, _GROUP_CELL), "count", "share"]),
     ]
     lines += [
@@ -739,6 +746,20 @@ def _group_by(table: Table, frame: pd.DataFrame, q: Query, head: str) -> list[st
     result = result.sort_values(first, ascending=q.sort == "asc", kind="stable")
     offset, limit, note = _limits(q)
     page = result.iloc[offset : offset + limit]
+    notes_lines = [f"({n}.)" for n in notes]
+    if not len(page):
+        if not by:
+            empty_head = (
+                f"{head}. No groups from {offset + 1}." if len(result) else f"{head}."
+            )
+            return [empty_head, *notes_lines]
+        if not len(result):
+            return [f"{head} in 0 groups by {', '.join(by)}.", *notes_lines]
+        return [
+            f"{head} in {_counted(len(result), 'group')} by {', '.join(by)}; "
+            f"no groups from {offset + 1}.",
+            *notes_lines,
+        ]
     lines = [
         f"{head} in {_counted(len(result), 'group')} by {', '.join(by)}, sorted by "
         f"{first} {q.sort}; groups {offset + 1}-{offset + len(page)}{note}:"
@@ -753,7 +774,7 @@ def _group_by(table: Table, frame: pd.DataFrame, q: Query, head: str) -> list[st
             for label, v in row.items()
         ]
         lines.append(_pipe([*(_cell(k, _GROUP_CELL) for k in parts), *cells]))
-    return lines + [f"({n}.)" for n in notes]
+    return lines + notes_lines
 
 
 def _correlation(table: Table, frame: pd.DataFrame, q: Query, head: str) -> list[str]:
