@@ -123,19 +123,24 @@ class CrewAgentDefinition(BaseModel):
         description=(
             "Language model that runs the agent. Use a string model name or an "
             "object with model settings such as max_tokens. To have a model "
-            "picked for each run, use a list, lightest first, or an object of "
-            "model name to a note on when to use it, or to that model's "
-            "settings with the note under `when`."
+            "picked for each run, use a list of models, lightest first, each "
+            "with a note under `when` on when to use it. An object of model "
+            "name to that note, or to its settings with the note under `when`, "
+            "works too."
         ),
         examples=[
             {"model": "openai/gpt-4o-mini", "max_tokens": 4096},
-            {
-                "gpt-6-luna": {
+            [
+                {
+                    "model": "gpt-6-luna",
                     "when": "Everyday requests",
                     "reasoning_effort": "low",
                 },
-                "anthropic/claude-sonnet-5-6": "Long or careful work",
-            },
+                {
+                    "model": "anthropic/claude-sonnet-5-6",
+                    "when": "Long or careful work",
+                },
+            ],
         ],
     )
     router_llm: str | LLMDefinition | None = Field(

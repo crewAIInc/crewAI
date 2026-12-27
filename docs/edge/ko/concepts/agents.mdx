@@ -446,20 +446,26 @@ router_llm="typesafe-ai/jev-latest"
 
 ### `agent.json`에서 사용하기
 
-`agent.json`에서도 같은 필드를 사용할 수 있습니다:
+`agent.json`에서는 모델을 가벼운 것부터 목록으로 나열합니다. 각 모델에 `model`, 언제 사용할지에 대한 메모(`when`), 필요한 설정을 지정합니다:
 
 ```json agent.json
 {
-  "llm": {
-    "gpt-6-luna": {
+  "llm": [
+    {
+      "model": "gpt-6-luna",
       "when": "Everyday requests: lookups, short replies, scheduling",
       "reasoning_effort": "low"
     },
-    "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing"
-  },
+    {
+      "model": "anthropic/claude-sonnet-5-6",
+      "when": "Long documents, contracts and careful writing"
+    }
+  ],
   "router_llm": "gpt-6-luna"
 }
 ```
+
+위에서 본 모델과 메모의 딕셔너리도 `agent.json`에서 사용할 수 있으며, Python에서도 이 목록을 사용할 수 있습니다.
 
 ### 동작 방식
 

@@ -494,20 +494,26 @@ router_llm="typesafe-ai/jev-latest"
 
 ### في `agent.json`
 
-تعمل الحقول نفسها في `agent.json`:
+في `agent.json`، اذكر النماذج في قائمة، الأخف أولًا. أعطِ كل نموذج الحقل `model`، وملاحظة في `when` عن متى يُستخدم، وأي إعدادات يحتاجها:
 
 ```json agent.json
 {
-  "llm": {
-    "gpt-6-luna": {
+  "llm": [
+    {
+      "model": "gpt-6-luna",
       "when": "Everyday requests: lookups, short replies, scheduling",
       "reasoning_effort": "low"
     },
-    "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing"
-  },
+    {
+      "model": "anthropic/claude-sonnet-5-6",
+      "when": "Long documents, contracts and careful writing"
+    }
+  ],
   "router_llm": "gpt-6-luna"
 }
 ```
+
+يعمل في `agent.json` أيضًا القاموس الذي يربط كل نموذج بملاحظته كما في الأعلى، وتقبل Python هذه القائمة كذلك.
 
 ### كيف يعمل
 
