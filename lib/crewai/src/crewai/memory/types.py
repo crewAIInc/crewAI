@@ -321,6 +321,10 @@ def embed_texts(embedder: Any, texts: list[str]) -> list[list[float]]:
 
     Returns:
         List of embeddings, one per input text. Empty texts produce empty lists.
+
+    Raises:
+        ValueError: If the embedder returns a different number of embeddings
+            than the number of non-empty texts it was given.
     """
     if not texts:
         return []
@@ -331,8 +335,21 @@ def embed_texts(embedder: Any, texts: list[str]) -> list[list[float]]:
         return [[] for _ in texts]
 
     result = embedder([t for _, t in valid])
+    if result is None:
+        raise ValueError(
+            f"Embedder returned no embeddings for {len(valid)} text(s); "
+            "expected one embedding per text."
+        )
+    result = list(result)
+    if len(result) != len(valid):
+        # Pairing by position with a short (or long) result would silently
+        # leave records with empty embeddings that recall can never find.
+        raise ValueError(
+            f"Embedder returned {len(result)} embedding(s) for "
+            f"{len(valid)} text(s); expected one embedding per text."
+        )
     embeddings: list[list[float]] = [[] for _ in texts]
-    for (orig_idx, _), emb in zip(valid, result, strict=False):
+    for (orig_idx, _), emb in zip(valid, result, strict=True):
         if hasattr(emb, "tolist"):
             embeddings[orig_idx] = emb.tolist()
         elif isinstance(emb, list):
