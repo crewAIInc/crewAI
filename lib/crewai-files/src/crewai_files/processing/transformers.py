@@ -112,6 +112,9 @@ def optimize_image(
     Returns:
         A new ImageFile with the optimized image data.
 
+    Transparent images are composited onto white when they are converted to
+    JPEG, which has no alpha channel.
+
     Raises:
         ProcessingDependencyError: If Pillow is not installed.
         UnsupportedImageFormatError: If the file is not a PNG, JPEG, GIF or WEBP
@@ -136,7 +139,11 @@ def optimize_image(
         content, filename=file.filename, content_type=file.content_type
     ) as img:
         if img.mode in ("RGBA", "LA", "P"):
-            img = img.convert("RGB")
+            from PIL import Image
+
+            rgba = img.convert("RGBA")
+            img = Image.new("RGB", rgba.size, (255, 255, 255))
+            img.paste(rgba, mask=rgba.getchannel("A"))
             output_format = "JPEG"
         else:
             output_format = img.format or "JPEG"

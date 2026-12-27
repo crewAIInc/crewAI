@@ -192,6 +192,26 @@ class TestOptimizeImage:
         assert isinstance(result, ImageFile)
         assert len(result.read()) > 10
 
+    def test_optimize_flattens_transparency_onto_white(self) -> None:
+        """A transparent PNG converted to JPEG must not turn its background black."""
+        from PIL import Image, ImageDraw
+
+        image = Image.new("RGBA", (200, 200), (0, 0, 0, 0))
+        ImageDraw.Draw(image).ellipse((40, 40, 160, 160), fill=(220, 30, 30, 255))
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        img = ImageFile(source=FileBytes(data=buffer.getvalue(), filename="logo.png"))
+
+        result = optimize_image(img, target_size_bytes=500)
+
+        assert result.content_type == "image/jpeg"
+        with Image.open(io.BytesIO(result.read())) as optimized:
+            assert optimized.mode == "RGB"
+            red, green, blue = optimized.getpixel((0, 0))
+            assert min(red, green, blue) > 240
+            red, green, blue = optimized.getpixel((100, 100))
+            assert red > green + 100 and red > blue + 100
+
 
 class TestChunkPdf:
     """Tests for chunk_pdf function."""
