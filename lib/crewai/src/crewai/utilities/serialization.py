@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 from datetime import date, datetime
+import enum
 import json
 from typing import Any, TypeAlias
 import uuid
@@ -40,6 +41,27 @@ def to_serializable(
     Returns:
         Serializable: A JSON-compatible structure.
     """
+    if isinstance(obj, enum.Enum):
+        # Unwrapping is not nesting: the value keeps the current depth so a
+        # member at the depth limit still serializes to its native form.
+        # Primitives bypass the depth cutoff entirely (they cannot nest).
+        value = obj.value
+        if isinstance(value, (str, int, float, bool, type(None))):
+            return value
+        if isinstance(value, uuid.UUID):
+            return str(value)
+        if isinstance(value, (date, datetime)):
+            return value.isoformat()
+        if max_depth > 0 and _current_depth >= max_depth:
+            return repr(value)
+        return to_serializable(
+            value,
+            exclude=exclude,
+            max_depth=max_depth,
+            _current_depth=_current_depth,
+            _ancestors=_ancestors,
+        )
+
     if isinstance(obj, (str, int, float, bool, type(None))):
         return obj
     if isinstance(obj, uuid.UUID):
@@ -124,8 +146,25 @@ def to_serializable(
 
 
 def _to_serializable_key(key: Any) -> str:
+    if isinstance(key, enum.Enum):
+        return _to_serializable_key(key.value)
     if isinstance(key, (str, int)):
         return str(key)
+    if isinstance(key, float):
+        # repr, not str: keeps the key stable for equal float values instead
+        # of falling through to the id-based fallback below.
+        return repr(key)
+    if isinstance(key, uuid.UUID):
+        return str(key)
+    if isinstance(key, (date, datetime)):
+        return key.isoformat()
+    if isinstance(key, (tuple, list)):
+        # Deterministic for value tuples: no object id, unlike opaque objects.
+        # Elements go through the value serializer first (Enum/UUID/date
+        # collapse to their native forms, nested tuples recurse), then render
+        # as JSON, so equivalent elements share one key instead of diverging
+        # on repr (<Status.OK: 'ok'> vs 'ok', UUID('...') vs the bare string).
+        return json.dumps([to_serializable(v) for v in key])
     return f"key_{id(key)}_{key!r}"
 
 
