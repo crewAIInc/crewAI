@@ -416,11 +416,20 @@ class URLReadTool(BaseTool):
             ) from e
 
         document = Document(BytesIO(body))
-        return "\n".join(
+        parts = [
             paragraph.text
             for paragraph in document.paragraphs
             if paragraph.text.strip()
-        )
+        ]
+        # Table cell text is not part of document.paragraphs; without this
+        # pass a document's tables never reach the extracted text.
+        for table in document.tables:
+            for row in table.rows:
+                cells = [cell.text.strip() for cell in row.cells]
+                cells = [cell for cell in cells if cell]
+                if cells:
+                    parts.append(" | ".join(cells))
+        return "\n".join(parts)
 
     @staticmethod
     def _extract_xlsx(body: bytes) -> str:

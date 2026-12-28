@@ -499,6 +499,32 @@ def test_presigned_octet_stream_docx_is_read_from_its_bytes():
     assert result == "Countersigned on Tuesday"
 
 
+def test_docx_table_cell_text_is_extracted():
+    """Table cells are not paragraphs; their text must still be returned."""
+    from docx import Document
+
+    document = Document()
+    document.add_paragraph("Intro")
+    table = document.add_table(rows=2, cols=2)
+    table.rows[0].cells[0].text = "Name"
+    table.rows[0].cells[1].text = "Score"
+    table.rows[1].cells[0].text = "alpha"
+    table.rows[1].cells[1].text = "42"
+    buffer = BytesIO()
+    document.save(buffer)
+
+    tool = URLReadTool()
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(
+            buffer.getvalue(),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "https://example.com/report.docx",
+        )
+        result = tool.run(url="https://example.com/report.docx")
+
+    assert result == "Intro\nName | Score\nalpha | 42"
+
+
 def test_octet_stream_html_is_sniffed_and_stripped():
     """HTML bytes behind an unhelpful header still lose their markup."""
     tool = URLReadTool()
