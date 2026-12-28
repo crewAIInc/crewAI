@@ -22,6 +22,15 @@ class SpiderToolSchema(BaseModel):
     )
 
 
+class FixedSpiderToolSchema(BaseModel):
+    """Input schema for SpiderTool when the URL is set at construction."""
+
+    mode: Literal["scrape", "crawl"] = Field(
+        default="scrape",
+        description="The mode of the SpiderTool. The only two allowed modes are `scrape` or `crawl`. Crawl mode will follow up to 5 links and return their content in markdown format.",
+    )
+
+
 class SpiderToolConfig(BaseModel):
     """Configuration settings for SpiderTool.
 
@@ -91,6 +100,7 @@ class SpiderTool(BaseTool):
         super().__init__(**kwargs)
         if website_url is not None:
             self.website_url = website_url
+            self.args_schema = FixedSpiderToolSchema
 
         self.log_failures = log_failures
         self.custom_params = custom_params
@@ -138,7 +148,7 @@ class SpiderTool(BaseTool):
 
     def _run(
         self,
-        website_url: str,
+        website_url: str | None = None,
         mode: Literal["scrape", "crawl"] = "scrape",
     ) -> str | None:
         """Execute the spider tool to scrape or crawl the specified website.
