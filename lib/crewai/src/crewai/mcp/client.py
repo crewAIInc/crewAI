@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Callable, Coroutine
 from contextlib import AsyncExitStack
+from copy import deepcopy
 from datetime import datetime
 import hashlib
 import json
@@ -363,7 +364,7 @@ class MCPClient:
         if cache_key is not None and cache_key in _mcp_schema_cache:
             cached_data, cache_time = _mcp_schema_cache[cache_key]
             if time.time() - cache_time < _cache_ttl:
-                return cached_data
+                return deepcopy(cached_data)
 
         tools = await self._retry_operation(
             self._list_tools_impl,
@@ -371,7 +372,8 @@ class MCPClient:
         )
 
         if cache_key is not None:
-            _mcp_schema_cache[cache_key] = (tools, time.time())
+            # Callers may filter the result or edit nested input schemas in place.
+            _mcp_schema_cache[cache_key] = (deepcopy(tools), time.time())
 
         return tools
 
