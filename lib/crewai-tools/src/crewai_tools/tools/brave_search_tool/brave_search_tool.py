@@ -141,6 +141,18 @@ class BraveSearchTool(BaseTool):
             if operators is not None:
                 payload["operators"] = operators
 
+            for key in (
+                "ui_lang",
+                "units",
+                "goggles",
+                "summary",
+                "enable_rich_callback",
+                "include_fetch_metadata",
+            ):
+                value = kwargs.get(key)
+                if value is not None:
+                    payload[key] = value
+
             # Limit the result types to "web" since there is presently no
             # "news", "videos", or "locations".
             payload["result_filter"] = "web"
