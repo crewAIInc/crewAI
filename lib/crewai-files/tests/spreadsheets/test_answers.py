@@ -564,6 +564,44 @@ class TestGroupBy:
         )
         assert body(result).splitlines()[-1] == "(sum v leaves out 1 non-numeric cell.)"
 
+    @pytest.mark.parametrize(
+        ("missing", "notes"),
+        [("", []), ("N/A", ["(sum Amount leaves out 2 non-numeric cells.)"])],
+    )
+    def test_sum_distinguishes_missing_values_from_zero(
+        self, missing: str, notes: list[str]
+    ) -> None:
+        csv = (
+            f"Group,Amount\nmissing,{missing}\nmissing,{missing}\n"
+            "zero,0\ncancel,3\ncancel,-3\nnegative,-2\n"
+        )
+        book = parse(csv.encode(), "amounts.csv")
+        result = ask(
+            book,
+            "amounts.csv",
+            operation="group_by",
+            by=["Group"],
+            aggregations=[{"fn": "sum", "column": "Amount"}],
+        )
+        assert [line.rstrip() for line in body(result).splitlines()[2:]] == [
+            "cancel | 0",
+            "zero | 0",
+            "negative | -2",
+            "missing |",
+            *notes,
+        ]
+
+    def test_sum_without_by_is_blank_when_no_matching_value_is_numeric(self) -> None:
+        book = parse(b"Group,Amount\nmissing,\nknown,5\n", "amounts.csv")
+        result = ask(
+            book,
+            "amounts.csv",
+            operation="group_by",
+            where=[{"column": "Group", "op": "eq", "values": ["missing"]}],
+            aggregations=[{"fn": "sum", "column": "Amount"}],
+        )
+        assert body(result).splitlines()[-1].rstrip() == "all rows |"
+
     def test_an_aggregation_other_than_count_needs_a_column(self):
         with pytest.raises(QueryError, match=r"^Aggregation sum needs a column\.$"):
             ask(operation="group_by", by=["Region"], aggregations=[{"fn": "sum"}])
