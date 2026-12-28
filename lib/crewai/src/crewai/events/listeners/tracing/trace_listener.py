@@ -24,6 +24,7 @@ from crewai.events.listeners.tracing.utils import (
     safe_serialize_to_dict,
     should_auto_collect_first_time_traces,
     should_enable_tracing,
+    without_credentials,
 )
 from crewai.events.types.a2a_events import (
     A2AAgentCardFetchedEvent,
@@ -59,6 +60,7 @@ from crewai.events.types.agent_events import (
     LiteAgentExecutionErrorEvent,
     LiteAgentExecutionStartedEvent,
 )
+from crewai.events.types.artifact_events import ArtifactCreatedEvent
 from crewai.events.types.crew_events import (
     CrewKickoffCompletedEvent,
     CrewKickoffFailedEvent,
@@ -193,7 +195,8 @@ class TraceCollectionListener(BaseEventListener):
     def _check_authenticated(self) -> bool:
         """Check if tracing should be enabled."""
         try:
-            return bool(get_auth_token())
+            # Matches the batch manager's client, which never renews the login.
+            return bool(get_auth_token(refresh=False))
         except AuthError:
             return False
 
@@ -668,6 +671,10 @@ class TraceCollectionListener(BaseEventListener):
             # execution. Without it a trace cannot attribute usage to a task.
             self._handle_action_event("skill_used", source, event)
 
+        @self._on(event_bus, ArtifactCreatedEvent)
+        def on_artifact_created(source: Any, event: ArtifactCreatedEvent) -> None:
+            self._handle_action_event("artifact_created", source, event)
+
     def _register_a2a_event_handlers(self, event_bus: CrewAIEventsBus) -> None:
         """Register handlers for A2A (Agent-to-Agent) events."""
 
@@ -1011,6 +1018,9 @@ class TraceCollectionListener(BaseEventListener):
         self, event_type: str, event: Any, source: Any
     ) -> dict[str, Any]:
         """Build event data"""
+        return without_credentials(self._event_data(event_type, event, source), event)
+
+    def _event_data(self, event_type: str, event: Any, source: Any) -> dict[str, Any]:
         if event_type not in self.complex_events:
             return safe_serialize_to_dict(event)
         if event_type == "task_started":

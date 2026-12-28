@@ -37,14 +37,14 @@ from crewai_tools import JSONSearchTool
 # This approach is suitable when the JSON path is either known beforehand or can be dynamically identified.
 tool = JSONSearchTool()
 
-# Restricting search to a specific JSON file
-# Use this initialization method when you want to limit the search scope to a specific JSON file.
+# Adding a specific JSON file at initialization
+# Use this initialization method to add a JSON file to the tool's collection up front. The search is not restricted to that file.
 tool = JSONSearchTool(json_path='./path/to/your/file.json')
 ```
 
 ## Arguments
 
-- `json_path` (str, optional): Specifies the path to the JSON file to be searched. This argument is not required if the tool is initialized for a general search. When provided, it confines the search to the specified JSON file.
+- `json_path` (str, optional): Specifies the path to the JSON file to be searched. This argument is not required at initialization, but when it is omitted, each tool call must supply `json_path`. When provided, the file is added to the tool's shared collection (`collection_name`, default `rag_tool_collection`); the search is not restricted to that file.
 
 ## Configuration Options
 
@@ -79,7 +79,7 @@ tool = JSONSearchTool(
 
 ### Path Validation
 
-File paths provided to this tool are validated against the current working directory. Paths that resolve outside the working directory are rejected with a `ValueError`.
+Path-like strings provided to this tool (containing a path separator, starting with `.`, or absolute) are validated against the current working directory. Such paths that resolve outside the working directory are rejected with a `ValueError`, unless validation is disabled as described below. Bare filenames are not validated.
 
 To allow paths outside the working directory (for example, in tests or trusted pipelines), set the environment variable:
 

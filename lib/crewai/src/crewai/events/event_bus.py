@@ -120,6 +120,7 @@ class CrewAIEventsBus:
     _rwlock: RWLock
     _sync_handlers: dict[type[BaseEvent], SyncHandlerSet]
     _async_handlers: dict[type[BaseEvent], AsyncHandlerSet]
+    _inline_handlers: dict[type[BaseEvent], SyncHandlerSet]
     _handler_dependencies: dict[type[BaseEvent], dict[Handler, list[Depends[Any]]]]
     _execution_plan_cache: dict[type[BaseEvent], ExecutionPlan]
     _console: ConsoleFormatter
@@ -155,6 +156,7 @@ class CrewAIEventsBus:
         self._futures_lock = threading.Lock()
         self._sync_handlers: dict[type[BaseEvent], SyncHandlerSet] = {}
         self._async_handlers: dict[type[BaseEvent], AsyncHandlerSet] = {}
+        self._inline_handlers: dict[type[BaseEvent], SyncHandlerSet] = {}
         self._handler_dependencies: dict[
             type[BaseEvent], dict[Handler, list[Depends[Any]]]
         ] = {}
@@ -242,6 +244,23 @@ class CrewAIEventsBus:
 
             self._execution_plan_cache.pop(event_type, None)
 
+    def _register_inline_handler(
+        self, event_type: type[BaseEvent], handler: SyncHandler
+    ) -> None:
+        """Register a sync handler that runs on the emitting thread.
+
+        Inline handlers run before ``emit`` returns, so they observe entity
+        state exactly as it was when the event fired. Use them only for work
+        that must be consistent with that moment, such as checkpoint writes.
+
+        Args:
+            event_type: The event class to listen for
+            handler: The handler function to register
+        """
+        with self._rwlock.w_locked():
+            existing = self._inline_handlers.get(event_type, frozenset())
+            self._inline_handlers[event_type] = existing | {handler}
+
     def on(
         self,
         event_type: type[BaseEvent],
@@ -315,12 +334,22 @@ class CrewAIEventsBus:
         self._runtime_state = None
         self._registered_entity_ids = set()
 
-    def _enter_runtime_scope(self) -> bool:
+    def _enter_runtime_scope(self, *, fresh: bool = False) -> bool:
+        """Enter a runtime scope, creating its RuntimeState if outermost.
+
+        Args:
+            fresh: When this is the outermost scope, start from a new state
+                even if one was created outside any scope (for example by
+                entity registration at construction time).
+
+        Returns:
+            Whether this is the outermost scope.
+        """
         depth = _runtime_scope_depth.get()
         _runtime_scope_depth.set(depth + 1)
         if depth != 0:
             return False
-        if _runtime_state_var.get() is None:
+        if fresh or _runtime_state_var.get() is None:
             from crewai import RuntimeState
 
             if RuntimeState is not None:
@@ -390,6 +419,13 @@ class CrewAIEventsBus:
                     self._async_handlers[event_type] = existing_async - {handler}
                     if not self._async_handlers[event_type]:
                         del self._async_handlers[event_type]
+
+            if event_type in self._inline_handlers:
+                existing_inline = self._inline_handlers[event_type]
+                if handler in existing_inline:
+                    self._inline_handlers[event_type] = existing_inline - {handler}
+                    if not self._inline_handlers[event_type]:
+                        del self._inline_handlers[event_type]
 
             if event_type in self._handler_dependencies:
                 self._handler_dependencies[event_type].pop(handler, None)
@@ -608,14 +644,18 @@ class CrewAIEventsBus:
             has_dependencies = event_type in self._handler_dependencies
             sync_handlers = self._sync_handlers.get(event_type, frozenset())
             async_handlers = self._async_handlers.get(event_type, frozenset())
+            inline_handlers = self._inline_handlers.get(event_type, frozenset())
+
+        state = self._runtime_state
+
+        if inline_handlers:
+            self._call_handlers(source, event, inline_handlers, state)
 
         if not sync_handlers and not async_handlers:
             return None
 
         self._ensure_executor_initialized()
         self._has_pending_events = True
-
-        state = self._runtime_state
 
         if has_dependencies:
             return self._track_future(

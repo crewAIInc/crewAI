@@ -17,6 +17,7 @@ from crewai.events.types.flow_events import (
     MethodExecutionStartedEvent,
 )
 from crewai.flow.flow import Flow, and_, listen, or_, router, start
+from crewai.flow.flow_definition import FlowDefinition
 
 
 def test_simple_sequential_flow():
@@ -1791,6 +1792,73 @@ def test_flow_copy_state_without_unpickleable_objects():
     assert copied_state.nested["key"] == "modified"
 
 
+def test_flow_declaration_default_isolates_nested_values():
+    """Flows built from one declaration must not share nested defaults."""
+    declaration = """
+schema: crewai.flow/v1
+name: WalletFlow
+state:
+  type: dict
+  default:
+    wallet:
+      expenses: []
+methods:
+  buy:
+    start: true
+    do:
+      call: expression
+      expr: "1"
+"""
+    definition = FlowDefinition.from_declaration(contents=declaration)
+    marketing = Flow.from_declaration(contents=definition)
+    engineering = Flow.from_declaration(contents=definition)
+
+    marketing.state["wallet"]["expenses"].append(40)
+
+    assert engineering.state["wallet"]["expenses"] == []
+    assert definition.state.default["wallet"]["expenses"] == []
+    assert (
+        marketing.state["wallet"]["expenses"]
+        is not engineering.state["wallet"]["expenses"]
+    )
+
+
+def test_flow_json_schema_declaration_default_isolates_nested_values():
+    """JSON Schema state defaults must not share nested containers."""
+    declaration = """
+schema: crewai.flow/v1
+name: WalletFlow
+state:
+  type: json_schema
+  default:
+    wallet:
+      expenses: []
+  json_schema:
+    type: object
+    properties:
+      wallet:
+        type: object
+methods:
+  buy:
+    start: true
+    do:
+      call: expression
+      expr: "1"
+"""
+    definition = FlowDefinition.from_declaration(contents=declaration)
+    marketing = Flow.from_declaration(contents=definition)
+    engineering = Flow.from_declaration(contents=definition)
+
+    marketing.state.wallet["expenses"].append(40)
+
+    assert engineering.state.wallet["expenses"] == []
+    assert definition.state.default["wallet"]["expenses"] == []
+    assert (
+        marketing.state.wallet["expenses"]
+        is not engineering.state.wallet["expenses"]
+    )
+
+
 def test_flow_copy_state_with_dict_state():
     """Test that _copy_state works with dict-based states."""
 
@@ -2391,3 +2459,33 @@ def test_flow_drains_pending_memory_saves_before_finished_event(tmp_path):
         assert finished.wait(timeout=5)
 
     assert order.index("save-done") < order.index("flow-finished")
+
+
+def test_subclass_runs_inherited_flow_methods_and_honors_undecorated_override():
+    """Inherited @start/@listen methods run; an undecorated override opts out."""
+    calls = []
+
+    class BaseFlow(Flow):
+        @start()
+        def begin(self):
+            calls.append("begin")
+
+        @listen(begin)
+        def middle(self):
+            calls.append("middle")
+
+        @listen(begin)
+        def optional(self):
+            calls.append("optional")
+
+    class ChildFlow(BaseFlow):
+        def optional(self):
+            calls.append("child optional")
+
+        @listen("middle")
+        def finish(self):
+            calls.append("finish")
+
+    ChildFlow().kickoff()
+
+    assert calls == ["begin", "middle", "finish"]

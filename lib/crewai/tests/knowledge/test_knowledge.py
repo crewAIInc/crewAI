@@ -13,6 +13,11 @@ from crewai.knowledge.source.string_knowledge_source import StringKnowledgeSourc
 from crewai.knowledge.source.text_file_knowledge_source import TextFileKnowledgeSource
 
 
+# docling-core connects to the IP address it resolved and checked, not to the
+# hostname, so a recorded request can't be matched on its host.
+DOCLING_MATCH_ON = ["method", "scheme", "port", "path"]
+
+
 @pytest.fixture(autouse=True)
 def mock_vector_db():
     """Mock vector database operations."""
@@ -509,7 +514,7 @@ def test_excel_knowledge_source(mock_vector_db, tmpdir):
     mock_vector_db.query.assert_called_once()
 
 
-@pytest.mark.vcr
+@pytest.mark.vcr(match_on=DOCLING_MATCH_ON)
 def test_docling_source(mock_vector_db):
     docling_source = CrewDoclingSource(
         file_paths=[
@@ -530,7 +535,7 @@ def test_docling_source(mock_vector_db):
     mock_vector_db.query.assert_called_once()
 
 
-@pytest.mark.vcr
+@pytest.mark.vcr(match_on=DOCLING_MATCH_ON)
 @pytest.mark.timeout(180)
 def test_multiple_docling_sources() -> None:
     urls: list[Path | str] = [
@@ -564,6 +569,7 @@ def test_file_path_validation():
         PDFKnowledgeSource()
 
 
+@pytest.mark.requires_chromadb
 def test_hash_based_id_generation_without_doc_id(mock_vector_db):
     """Test that documents without doc_id generate hash-based IDs. Duplicates are deduplicated before upsert."""
     import hashlib
@@ -611,6 +617,7 @@ def test_hash_based_id_generation_without_doc_id(mock_vector_db):
     assert duplicate_result.ids[0] == expected_hash, "Deduplicated ID should match expected hash"
 
 
+@pytest.mark.requires_chromadb
 def test_hash_based_id_generation_with_doc_id_in_metadata(mock_vector_db):
     """Test that documents with doc_id in metadata use the doc_id directly, not hash-based."""
     from crewai.rag.chromadb.utils import _prepare_documents_for_chromadb

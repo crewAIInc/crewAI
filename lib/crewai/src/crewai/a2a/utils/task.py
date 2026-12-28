@@ -338,9 +338,10 @@ async def _execute_impl(
             try:
                 response_model = create_model_from_schema(schema)
             except Exception as e:
-                logger.debug(
-                    "Failed to create response model from schema",
-                    extra={"error": str(e), "schema_title": schema.get("title")},
+                logger.warning(
+                    "Ignoring the response schema sent with this A2A request: %s. "
+                    "The agent answers without a structured response format.",
+                    e,
                 )
 
         structured_inputs = get_data_parts(context.message.parts)

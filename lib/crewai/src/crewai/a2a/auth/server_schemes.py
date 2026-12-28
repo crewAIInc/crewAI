@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+import hmac
 import logging
 import os
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal
@@ -130,6 +131,11 @@ class ServerAuthScheme(ABC, BaseModel):
         ...
 
 
+def _tokens_equal(provided: str, expected: str) -> bool:
+    """Compare two credential strings in constant time."""
+    return hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
+
+
 class SimpleTokenAuth(ServerAuthScheme):
     """Simple bearer token authentication.
 
@@ -144,11 +150,18 @@ class SimpleTokenAuth(ServerAuthScheme):
         description="Expected token. Falls back to AUTH_TOKEN env var.",
     )
 
+    @model_validator(mode="after")
+    def _require_non_empty_token(self) -> Self:
+        """Reject an explicitly configured empty token."""
+        if self.token is not None and not self.token.get_secret_value():
+            raise ValueError("token must not be empty")
+        return self
+
     def _get_expected_token(self) -> str | None:
         """Get the expected token value."""
-        if self.token:
-            return self.token.get_secret_value()
-        return os.environ.get("AUTH_TOKEN")
+        if self.token is not None:
+            return self.token.get_secret_value() or None
+        return os.environ.get("AUTH_TOKEN") or None
 
     async def authenticate(self, token: str) -> AuthenticatedUser:
         """Authenticate using simple token comparison.
@@ -164,7 +177,7 @@ class SimpleTokenAuth(ServerAuthScheme):
         """
         expected = self._get_expected_token()
 
-        if expected is None:
+        if not expected:
             logger.warning(
                 "Simple token authentication failed",
                 extra={"reason": "no_token_configured"},
@@ -174,7 +187,7 @@ class SimpleTokenAuth(ServerAuthScheme):
                 detail="Authentication not configured",
             )
 
-        if token != expected:
+        if not _tokens_equal(token, expected):
             raise HTTPException(
                 status_code=HTTP_401_UNAUTHORIZED,
                 detail="Invalid or missing authentication credentials",
@@ -376,8 +389,9 @@ class OAuth2ServerAuth(ServerAuthScheme):
         introspection_url: Token introspection endpoint (RFC 7662). Alternative to JWKS.
         introspection_client_id: Client ID for introspection endpoint authentication.
         introspection_client_secret: Client secret for introspection endpoint.
-        audience: Expected audience claim for JWT validation.
-        issuer: Expected issuer claim for JWT validation.
+        audience: Expected audience of the token, in its JWT claims or introspection
+            response. A token that names no audience is then rejected.
+        issuer: Expected issuer of the token, checked in the same places.
         algorithms: Allowed JWT signing algorithms.
         required_claims: Claims that must be present in the token.
         jwks_cache_ttl: TTL for JWKS cache in seconds.
@@ -417,11 +431,11 @@ class OAuth2ServerAuth(ServerAuthScheme):
     )
     audience: str | None = Field(
         default=None,
-        description="Expected audience claim for JWT validation",
+        description="Expected audience of the token",
     )
     issuer: str | None = Field(
         default=None,
-        description="Expected issuer claim for JWT validation",
+        description="Expected issuer of the token",
     )
     algorithms: list[str] = Field(
         default_factory=lambda: ["RS256"],
@@ -462,6 +476,27 @@ class OAuth2ServerAuth(ServerAuthScheme):
         if self.jwks_url:
             self._jwk_client = PyJWKClient(
                 str(self.jwks_url), lifespan=self.jwks_cache_ttl
+            )
+            # Not required: some providers issue access tokens with no audience.
+            if self.audience is None:
+                logger.warning(
+                    "OAuth2ServerAuth has no audience set: it accepts tokens that "
+                    "name no audience, whichever app they were issued for, and "
+                    "rejects all others. Set audience to the one your provider "
+                    "puts in tokens for this server."
+                )
+            if self.issuer is None:
+                logger.warning(
+                    "OAuth2ServerAuth has no issuer set: it accepts tokens from any "
+                    "issuer that signs with the keys at jwks_url. Set issuer to "
+                    "your provider's issuer."
+                )
+        elif self.audience is None:
+            logger.warning(
+                "OAuth2ServerAuth has no audience set: it accepts every token the "
+                "introspection endpoint calls active, which can include tokens "
+                "issued for other apps. If the endpoint returns aud, set audience "
+                "to the one for this server."
             )
 
         return self
@@ -628,6 +663,27 @@ class OAuth2ServerAuth(ServerAuthScheme):
                 detail="Token is not active",
             )
 
+        audience = introspection_result.get("aud")
+        audiences = audience if isinstance(audience, list) else [audience]
+        if self.audience is not None and self.audience not in audiences:
+            logger.debug(
+                "OAuth2 authentication failed",
+                extra={"reason": "invalid_audience", "scheme": "oauth2"},
+            )
+            raise HTTPException(
+                status_code=HTTP_401_UNAUTHORIZED,
+                detail="Invalid token audience",
+            )
+        if self.issuer is not None and introspection_result.get("iss") != self.issuer:
+            logger.debug(
+                "OAuth2 authentication failed",
+                extra={"reason": "invalid_issuer", "scheme": "oauth2"},
+            )
+            raise HTTPException(
+                status_code=HTTP_401_UNAUTHORIZED,
+                detail="Invalid token issuer",
+            )
+
         return AuthenticatedUser(
             token=token,
             scheme="oauth2",
@@ -701,6 +757,13 @@ class APIKeyServerAuth(ServerAuthScheme):
         description="Expected API key value",
     )
 
+    @model_validator(mode="after")
+    def _require_non_empty_api_key(self) -> Self:
+        """Reject an empty API key."""
+        if not self.api_key.get_secret_value():
+            raise ValueError("api_key must not be empty")
+        return self
+
     async def authenticate(self, token: str) -> AuthenticatedUser:
         """Authenticate using API key comparison.
 
@@ -713,7 +776,8 @@ class APIKeyServerAuth(ServerAuthScheme):
         Raises:
             HTTPException: If authentication fails.
         """
-        if token != self.api_key.get_secret_value():
+        expected = self.api_key.get_secret_value()
+        if not expected or not _tokens_equal(token, expected):
             raise HTTPException(
                 status_code=HTTP_401_UNAUTHORIZED,
                 detail="Invalid API key",

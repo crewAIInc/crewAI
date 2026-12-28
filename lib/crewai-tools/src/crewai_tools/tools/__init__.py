@@ -1,6 +1,11 @@
 from crewai_tools.tools.ai_mind_tool.ai_mind_tool import AIMindTool
 from crewai_tools.tools.apify_actors_tool.apify_actors_tool import ApifyActorsTool
 from crewai_tools.tools.arxiv_paper_tool.arxiv_paper_tool import ArxivPaperTool
+from crewai_tools.tools.azure_documentdb_vector_search_tool import (
+    AzureDocumentDBToolSchema,
+    AzureDocumentDBVectorSearchConfig,
+    AzureDocumentDBVectorSearchTool,
+)
 from crewai_tools.tools.brave_search_tool.brave_image_tool import BraveImageSearchTool
 from crewai_tools.tools.brave_search_tool.brave_llm_context_tool import (
     BraveLLMContextTool,
@@ -94,6 +99,7 @@ from crewai_tools.tools.hyperbrowser_load_tool.hyperbrowser_load_tool import (
 from crewai_tools.tools.invoke_crewai_automation_tool.invoke_crewai_automation_tool import (
     InvokeCrewAIAutomationTool,
 )
+from crewai_tools.tools.jev_decision_tool.jev_decision_tool import JevDecisionTool
 from crewai_tools.tools.jina_scrape_website_tool.jina_scrape_website_tool import (
     JinaScrapeWebsiteTool,
 )
@@ -210,6 +216,7 @@ from crewai_tools.tools.vision_tool.vision_tool import VisionTool
 from crewai_tools.tools.wait_tool.wait_tool import WaitTool
 from crewai_tools.tools.weaviate_tool.vector_search import WeaviateVectorSearchTool
 from crewai_tools.tools.website_search.website_search_tool import WebsiteSearchTool
+from crewai_tools.tools.xlsx_search_tool.xlsx_search_tool import XLSXSearchTool
 from crewai_tools.tools.xml_search_tool.xml_search_tool import XMLSearchTool
 from crewai_tools.tools.youtube_channel_search_tool.youtube_channel_search_tool import (
     YoutubeChannelSearchTool,
@@ -224,6 +231,9 @@ __all__ = [
     "AIMindTool",
     "ApifyActorsTool",
     "ArxivPaperTool",
+    "AzureDocumentDBToolSchema",
+    "AzureDocumentDBVectorSearchConfig",
+    "AzureDocumentDBVectorSearchTool",
     "BraveImageSearchTool",
     "BraveLLMContextTool",
     "BraveLocalPOIsDescriptionTool",
@@ -271,6 +281,7 @@ __all__ = [
     "HyperbrowserLoadTool",
     "InvokeCrewAIAutomationTool",
     "JSONSearchTool",
+    "JevDecisionTool",
     "JinaScrapeWebsiteTool",
     "LinkupSearchTool",
     "LlamaIndexTool",
@@ -330,6 +341,7 @@ __all__ = [
     "WaitTool",
     "WeaviateVectorSearchTool",
     "WebsiteSearchTool",
+    "XLSXSearchTool",
     "XMLSearchTool",
     "YoutubeChannelSearchTool",
     "YoutubeVideoSearchTool",

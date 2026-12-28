@@ -8,9 +8,8 @@ import logging
 import time
 from unittest.mock import patch
 
-from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+import httpx
 import pytest
-import requests
 
 import crewai_core.telemetry as core_telemetry
 from crewai.telemetry.telemetry import Telemetry
@@ -33,17 +32,15 @@ def live_telemetry(monkeypatch):
 
 def test_pipeline_is_silent_when_collector_rejects(live_telemetry, caplog):
     with (
-        patch(
-            "requests.Session.post",
-            side_effect=requests.exceptions.HTTPError("400 Client Error"),
-        ),
+        patch("httpx.Client.post", return_value=httpx.Response(400)) as post,
         caplog.at_level(logging.DEBUG),
     ):
         live_telemetry.provider.get_tracer("test").start_span("probe").end()
         assert live_telemetry.provider.force_flush(timeout_millis=10_000)
 
-    otlp_records = [r for r in caplog.records if r.name == OTLPSpanExporter.__module__]
-    assert otlp_records == []
+    assert post.call_count == 1
+
+    assert [r for r in caplog.records if r.levelno >= logging.INFO] == []
 
 
 def test_exit_hook_stops_waiting_at_the_flush_deadline(
@@ -53,10 +50,7 @@ def test_exit_hook_stops_waiting_at_the_flush_deadline(
     live_telemetry.provider.get_tracer("test").start_span("probe").end()
 
     with (
-        patch(
-            "requests.Session.post",
-            side_effect=requests.exceptions.ConnectionError("collector down"),
-        ),
+        patch("httpx.Client.post", side_effect=httpx.ConnectError("collector down")),
         caplog.at_level(logging.DEBUG),
     ):
         started = time.monotonic()
@@ -65,5 +59,4 @@ def test_exit_hook_stops_waiting_at_the_flush_deadline(
 
     assert elapsed < 5  # the exporter's own retry budget is 30s
     assert live_telemetry.ready is False
-    otlp_records = [r for r in caplog.records if r.name == OTLPSpanExporter.__module__]
-    assert otlp_records == []
+    assert [r for r in caplog.records if r.levelno >= logging.INFO] == []

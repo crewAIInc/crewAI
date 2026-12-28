@@ -1,3 +1,4 @@
+import importlib.util
 import logging
 import os
 from time import sleep
@@ -242,30 +243,33 @@ def test_validate_call_params_supported():
     class DummyResponse(BaseModel):
         a: int
 
-    # Patch supports_response_schema to simulate a supported model.
-    with patch("crewai.llm.supports_response_schema", return_value=True):
-        llm = LLM(
-            model="openrouter/deepseek/deepseek-chat",
-            response_format=DummyResponse,
-            is_litellm=True,
-        )
+    # First construction initializes LiteLLM helpers; patch after that import.
+    llm = LLM(
+        model="openrouter/deepseek/deepseek-chat",
+        response_format=DummyResponse,
+        is_litellm=True,
+    )
+    with patch("crewai.llm.supports_response_schema", return_value=True) as supports:
         llm._validate_call_params()
+        supports.assert_called_once_with(
+            model=llm.model, custom_llm_provider="openrouter"
+        )
 
 
 def test_validate_call_params_not_supported():
     class DummyResponse(BaseModel):
         a: int
 
-    # Patch supports_response_schema to simulate an unsupported model.
-    with patch("crewai.llm.supports_response_schema", return_value=False):
-        llm = LLM(
-            model="gemini/gemini-1.5-pro",
-            response_format=DummyResponse,
-            is_litellm=True,
-        )
+    llm = LLM(
+        model="gemini/gemini-1.5-pro",
+        response_format=DummyResponse,
+        is_litellm=True,
+    )
+    with patch("crewai.llm.supports_response_schema", return_value=False) as supports:
         with pytest.raises(ValueError) as excinfo:
             llm._validate_call_params()
         assert "does not support response_format" in str(excinfo.value)
+        supports.assert_called_once_with(model=llm.model, custom_llm_provider="gemini")
 
 
 def test_validate_call_params_no_response_format():
@@ -729,6 +733,7 @@ def test_handle_streaming_tool_calls_no_available_functions(
 
     assert_event_count(
         mock_emit=mock_emit,
+        expected_completed_tool_call=1,
         expected_stream_chunk=9,
         expected_completed_llm_call=0,
         expected_final_chunk_result='{"location":"New York, NY"}',
@@ -1514,3 +1519,15 @@ async def test_non_streaming_async_returns_tool_calls_when_text_also_present():
     assert isinstance(result, list)
     assert len(result) == 1
     assert result[0].function.name == "search"
+
+
+def test_an_installed_litellm_loads() -> None:
+    """crewai treats a LiteLLM that fails to import as not installed, and tells
+    the user to install the extra they already have. litellm 1.100.4 did this on
+    Python 3.10 (it imports ``typing.NotRequired``)."""
+    if importlib.util.find_spec("litellm") is None:
+        pytest.skip("the crewai[litellm] extra is not installed")
+
+    from crewai.llm import _ensure_litellm
+
+    assert _ensure_litellm() is True

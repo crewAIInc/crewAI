@@ -80,7 +80,6 @@ from crewai.tools.tool_failure import (
 )
 from crewai.utilities.agent_utils import (
     enforce_rpm_limit,
-    format_message_for_llm,
     get_llm_response,
     get_tool_names,
     handle_agent_action_core,
@@ -102,6 +101,7 @@ from crewai.utilities.guardrail import process_guardrail, serialize_guardrail_fo
 from crewai.utilities.guardrail_types import GuardrailCallable, GuardrailType
 from crewai.utilities.i18n import I18N_DEFAULT
 from crewai.utilities.llm_utils import create_llm, overlay_llm_for
+from crewai.utilities.message_utils import format_message_for_llm
 from crewai.utilities.pydantic_schema_utils import (
     generate_model_description,
     serialize_model_class,
@@ -302,6 +302,7 @@ class LiteAgent(FlowTrackable, BaseModel):
     _cache_handler: CacheHandler = PrivateAttr(default_factory=CacheHandler)
     _key: str = PrivateAttr(default_factory=lambda: str(uuid.uuid4()))
     _messages: list[LLMMessage] = PrivateAttr(default_factory=list)
+    _context_compacted: bool = PrivateAttr(default=False)
     _iterations: int = PrivateAttr(default=0)
     _tool_failures: list[ToolFailureRecord] = PrivateAttr(default_factory=list)
     _kickoff_failures: list[ToolFailureRecord] = PrivateAttr(default_factory=list)
@@ -934,6 +935,7 @@ class LiteAgent(FlowTrackable, BaseModel):
                         llm=cast(LLM, self.llm),
                         callbacks=self._callbacks,
                         verbose=self.verbose,
+                        request_within_rpm_limit=self.request_within_rpm_limit,
                     )
                     break
 

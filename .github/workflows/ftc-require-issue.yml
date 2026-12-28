@@ -3,13 +3,23 @@ name: First-time contributor issue required
 on:
   pull_request_target:
     types: [opened, edited, reopened]
+  # Manual backfill for PRs opened before this gate existed.
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Number of the PR to evaluate
+        required: true
+      dry_run:
+        description: Only report what would happen; do not comment, label or close
+        type: boolean
+        default: true
 
 permissions:
   pull-requests: write
   issues: write
 
 concurrency:
-  group: ftc-require-issue-${{ github.event.pull_request.number }}
+  group: ftc-require-issue-${{ github.event.pull_request.number || inputs.pr_number }}
   cancel-in-progress: true
 
 jobs:
@@ -17,17 +27,27 @@ jobs:
     # Allow-list returning contributors. FIRST_TIMER / FIRST_TIME_CONTRIBUTOR
     # are often NONE on pull_request_target at opened time, which skipped the
     # previous deny-list and left first-timer PRs open.
+    # The step below also checks repository permission to avoid closing a PR
+    # from a maintainer whose event association is stale.
+    # Manual dispatch has no PR payload, so the script applies the same
+    # bot / association checks after fetching the PR.
     if: >
+      github.event_name == 'workflow_dispatch' || (
       github.event.pull_request.user.type != 'Bot' &&
       !contains(fromJSON('["MEMBER","OWNER","COLLABORATOR","CONTRIBUTOR"]'),
-                github.event.pull_request.author_association)
+                github.event.pull_request.author_association))
     runs-on: ubuntu-latest
     steps:
       - name: Require an open issue
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
           REPO: ${{ github.repository }}
+          AUTHOR_LOGIN: ${{ github.event.pull_request.user.login }}
+          ACTOR_LOGIN: ${{ github.event.sender.login }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          DRY_RUN: ${{ inputs.dry_run }}
           AUTHOR_ASSOCIATION: ${{ github.event.pull_request.author_association }}
         run: |
           python3 << 'PY'
@@ -39,6 +59,8 @@ jobs:
 
           repo = os.environ["REPO"]
           pr_number = os.environ["PR_NUMBER"]
+          author_login = os.environ["AUTHOR_LOGIN"]
+          actor_login = os.environ["ACTOR_LOGIN"]
           owner, name = repo.split("/", 1)
           print(
               "author_association=",
@@ -77,6 +99,46 @@ jobs:
                   return False
               return (payload.get("state") or "").lower() == "open"
 
+          def has_write_access(login: str) -> bool:
+              result = subprocess.run(
+                  [
+                      "gh",
+                      "api",
+                      f"repos/{repo}/collaborators/{login}/permission",
+                  ],
+                  capture_output=True,
+                  text=True,
+              )
+              if result.returncode != 0:
+                  stderr = result.stderr or ""
+                  if "404" in stderr or "Not Found" in stderr:
+                      return False
+                  raise RuntimeError(
+                      f"GitHub API error checking {login}'s permissions: {stderr}"
+                  )
+              permission = json.loads(result.stdout).get("permission")
+              return permission in {"admin", "maintain", "push", "write"}
+
+          if os.environ["EVENT_NAME"] == "workflow_dispatch":
+              pr_payload = gh_json("api", f"repos/{repo}/pulls/{pr_number}")
+              author_login = pr_payload["user"]["login"]
+              if pr_payload["user"]["type"] == "Bot" or pr_payload[
+                  "author_association"
+              ] in {"MEMBER", "OWNER", "COLLABORATOR", "CONTRIBUTOR"}:
+                  print(
+                      f"{author_login} is a bot or returning contributor "
+                      f"({pr_payload['author_association']}); skipping issue gate"
+                  )
+                  sys.exit(0)
+
+          if has_write_access(author_login):
+              print(f"{author_login} has repository write access; skipping issue gate")
+              sys.exit(0)
+
+          if os.environ.get("EVENT_ACTION") == "reopened" and has_write_access(actor_login):
+              print(f"{actor_login} reopened this PR and has repository write access; skipping issue gate")
+              sys.exit(0)
+
           pr = gh_json(
               "pr", "view", pr_number, "--repo", repo, "--json", "title,body,state"
           )
@@ -90,6 +152,10 @@ jobs:
               sys.exit(0)
 
           if (pr.get("state") or "").upper() == "CLOSED":
+              sys.exit(0)
+
+          if os.environ.get("DRY_RUN") == "true":
+              print(f"[dry run] would comment on, label and close PR #{pr_number}")
               sys.exit(0)
 
           comment = f"""Thanks for the pull request.

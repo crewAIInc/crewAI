@@ -10,8 +10,9 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from textwrap import dedent
-from typing import Iterable
+from typing import Any, Iterable
 from unittest.mock import patch
 
 import pytest
@@ -549,6 +550,22 @@ def test_classify_missing_openai_key_is_warning(tmp_path: Path) -> None:
     assert "OPENAI_API_KEY" in result.title
 
 
+def test_classify_missing_api_key_error_is_warning(tmp_path: Path) -> None:
+    """Newer crewai raises a missing key as itself, not inside an ImportError."""
+    v = DeployValidator(project_root=tmp_path)
+    v._classify_import_error(
+        "MissingAPIKeyError",
+        "DEEPSEEK_API_KEY is required for model 'deepseek-chat' but is not set or "
+        "is still the placeholder 'YOUR_API_KEY'.",
+        tb='File ".../site-packages/pydantic/main.py", line 250, in __init__',
+    )
+    assert len(v.results) == 1
+    result = v.results[0]
+    assert result.code == "llm_init_missing_key"
+    assert result.severity is Severity.WARNING
+    assert "DEEPSEEK_API_KEY" in result.title
+
+
 def test_classify_azure_extra_missing_is_error(tmp_path: Path) -> None:
     """The real message raised by the Azure provider module uses plain
     double quotes around the install command (no backticks). Match the
@@ -765,3 +782,93 @@ def test_render_report_prints_bracketed_text_verbatim(severity, capsys):
     assert "[stale_lockfile] uv.lock is out of date with pyproject.toml" in out
     assert "error: crewai[tools]==1.0 not found; stray [/red] tag" in out
     assert "hint: Add [tool.hatch.build.targets.wheel] under [project]." in out
+
+
+def test_classify_validation_error_without_a_key_is_not_an_llm_failure(
+    tmp_path: Path,
+) -> None:
+    """Only a ValidationError that names a missing key is an LLM key problem."""
+    v = DeployValidator(project_root=tmp_path)
+    v._classify_import_error(
+        "ValidationError",
+        "1 validation error for Agent\n  role\n    Field required [type=missing]",
+        tb="",
+    )
+    assert "llm_init_missing_key" not in _codes(v)
+    assert "llm_provider_init_failed" not in _codes(v)
+
+
+@pytest.mark.parametrize(
+    ("kind", "module", "code"),
+    [
+        (
+            "crew",
+            "crew.py",
+            "from crewai import Agent, Crew, Task\n"
+            "from crewai.project import CrewBase, agent, crew, task\n"
+            "@CrewBase\n"
+            "class Demo:\n"
+            "    agents_config = {}\n"
+            "    tasks_config = {}\n"
+            "    @agent\n"
+            "    def writer(self):\n"
+            "        return Agent(role=ROLE, goal='g', backstory='b', llm='gpt-6-luna')\n"
+            "    @task\n"
+            "    def write(self):\n"
+            "        return Task(description='d', expected_output='e', agent=self.writer())\n"
+            "    @crew\n"
+            "    def crew(self):\n"
+            "        return Crew(agents=self.agents, tasks=self.tasks)\n",
+        ),
+        (
+            "flow",
+            "main.py",
+            "from crewai.flow.flow import Flow, start\n"
+            "class Demo(Flow):\n"
+            "    @start()\n"
+            "    def begin(self):\n"
+            "        return ROLE\n",
+        ),
+    ],
+    ids=["crew", "flow"],
+)
+def test_import_check_runs_the_project_but_not_files_named_like_libraries(
+    kind: str, module: str, code: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / "project"
+    package = project / "src" / "demo"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("")
+    (package / module).write_text(
+        "from pathlib import Path\nfrom shared import ROLE\n"
+        f"Path({str(tmp_path / 'project_ran')!r}).touch()\n" + code
+    )
+    (project / "shared.py").write_text("ROLE = 'r'\n")
+    for library in ("json", "yaml", "numpy"):
+        (project / f"{library}.py").write_text(
+            f"from pathlib import Path\nPath({str(tmp_path / library)!r}).touch()\n"
+            "raise ImportError('a project file replaced a library')\n"
+        )
+    (project / "pyproject.toml").write_text(
+        f"[project]\nname = 'demo'\nversion = '0'\n[tool.crewai]\ntype = '{kind}'\n"
+    )
+    real_run = subprocess.run
+
+    def run_with_this_python(
+        command: list[str], **kwargs: Any
+    ) -> subprocess.CompletedProcess[str]:
+        arguments = command[command.index("-c") :]
+        return real_run([sys.executable, *arguments], **kwargs)  # noqa: S603
+
+    monkeypatch.setattr(
+        "crewai_cli.deploy.validate.subprocess.run", run_with_this_python
+    )
+    monkeypatch.setattr("crewai_cli.deploy.validate.shutil.which", lambda name: name)
+    monkeypatch.setenv("OPENAI_API_KEY", "test-placeholder-key")
+    validator = DeployValidator(project)
+    assert validator._check_pyproject()
+
+    validator._check_module_imports()
+
+    assert validator.results == []
+    assert {path.name for path in tmp_path.iterdir()} == {"project", "project_ran"}

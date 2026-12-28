@@ -245,7 +245,7 @@ Compreender as saídas das tarefas é crucial para construir fluxos de trabalho 
 
 A saída de uma tarefa no framework CrewAI é encapsulada na classe `TaskOutput`. Essa classe fornece uma maneira estruturada de acessar os resultados da tarefa, incluindo vários formatos como saída bruta, JSON e modelos Pydantic.
 
-Por padrão, o `TaskOutput` incluirá apenas a saída `raw`. Um `TaskOutput` só terá as saídas `pydantic` ou `json_dict` se o objeto original da `Task` estiver configurado com `output_pydantic` ou `output_json`, respectivamente.
+Por padrão, o `TaskOutput` incluirá apenas a saída `raw`. Um `TaskOutput` só terá as saídas `pydantic` ou `json_dict` se o objeto original da `Task` estiver configurado com `output_pydantic` ou `output_json`, respectivamente. Se a saída não puder ser convertida para esse modelo, esses campos ficam `None` e apenas `raw` é preenchido.
 
 ### Atributos do Task Output
 
@@ -263,7 +263,7 @@ Por padrão, o `TaskOutput` incluirá apenas a saída `raw`. Um `TaskOutput` só
 
 | Método/Propriedade | Descrição                                                                                            |
 | :----------------- | :--------------------------------------------------------------------------------------------------- |
-| **json**           | Retorna a representação da saída da tarefa em JSON como string, se o formato de saída for JSON.      |
+| **json**           | Retorna a representação da saída da tarefa em JSON como string, se o formato de saída for JSON, ou `None` se a saída não pôde ser convertida.      |
 | **to_dict**        | Converte as saídas JSON e Pydantic para um dicionário.                                               |
 | **str**            | Retorna a representação em string da saída da tarefa, priorizando Pydantic, depois JSON, depois raw. |
 
@@ -407,6 +407,51 @@ blog_task = Task(
     guardrail=validate_blog_content  # Adiciona a função guardrail
 )
 ```
+
+### Guardrails Baseados em Decisão
+
+Um `DecisionGuardrail` faz a um serviço de decisão (por exemplo, um adaptador para a OpenAI Decisions API) uma única pergunta de sim ou não sobre a saída da tarefa, e só aceita a saída se a probabilidade retornada atingir o limiar que você definir. O recurso é opcional: você fornece o adaptador que responde à pergunta, então o CrewAI não faz chamadas de API a menos que você adicione um.
+
+```python Code
+from dataclasses import dataclass
+
+from crewai import Task
+from crewai.tasks.decision_guardrail import DecisionGuardrail, PredicateAnswerLike
+
+
+@dataclass(frozen=True)
+class Answer:
+    name: str
+    probability: float
+
+
+class MyDecider:
+    """Any object with this `predicate` method works, e.g. a Decisions API adapter."""
+
+    def predicate(self, input: str, *, name: str, instructions: str) -> PredicateAnswerLike | None:
+        probability = ...  # ask your decision service about `input`
+        return Answer(name=name, probability=probability)
+
+
+summary_task = Task(
+    description="Summarize the attached article",
+    expected_output="A summary that cites its sources",
+    agent=writer_agent,
+    guardrail=DecisionGuardrail(
+        "The summary cites at least one source",
+        decider=MyDecider(),
+        threshold=0.8,
+    ),
+)
+```
+
+O guardrail de decisão:
+
+1. Retorna `(True, output)` com a saída original inalterada quando a probabilidade é maior ou igual ao limiar. Uma probabilidade exatamente igual ao limiar é aceita.
+2. Caso contrário, retorna `(False, feedback)` informando a probabilidade e o limiar, e o agente tenta novamente como com qualquer guardrail.
+3. Falha de forma segura: uma resposta ausente, uma resposta para outra pergunta ou uma probabilidade inválida rejeitam a saída em vez de aprová-la. Uma exceção lançada pelo decider não é tratada como rejeição: ela é propagada e encerra a tarefa, para que uma indisponibilidade temporária do serviço não faça o agente refazer um trabalho correto.
+
+O limiar deve ser um número entre 0 e 1. O decider pode retornar qualquer objeto com os atributos `name` e `probability`, conforme descrito pelo protocolo `PredicateAnswerLike`.
 
 ### Requisitos da Função Guardrail
 
@@ -669,6 +714,8 @@ Neste exemplo:
 ---
 
 Utilizando `output_pydantic` ou `output_json`, você garante que suas tarefas produzam saídas em um formato estruturado e consistente, facilitando o processamento e uso dos dados na sua aplicação ou entre múltiplas tarefas.
+
+Quando o agente da tarefa tem ferramentas, suas requisições não carregam um schema de resposta imposto enquanto as ferramentas são oferecidas; o schema chega ao modelo apenas no texto do prompt. Assim que o agente dá a resposta final, o CrewAI verifica se ela segue o modelo. Se não seguir, o CrewAI pede mais uma vez, na mesma conversa, com o schema e sem ferramentas, para que os valores exatos dos resultados das ferramentas cheguem à saída estruturada. A saída `raw` da tarefa passa então a ser essa resposta em JSON, e um `converter_cls` personalizado não é usado. Com streaming ativado, o stream traz a resposta em texto e depois a estruturada. Uma resposta que já segue o modelo não custa nenhuma chamada extra e, se a requisição extra falhar, a resposta em texto é mantida e convertida como antes. O mesmo vale para `Agent.kickoff(response_format=...)`.
 
 ## Integrando Ferramentas com Tarefas
 

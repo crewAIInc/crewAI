@@ -13,10 +13,10 @@ mode: "wide"
 
 AI 데이터 수집을 다음과 같이 강화하세요:
 
- - [서버리스 인프라스트럭처](https://docs.browserbase.com/under-the-hood)를 통해 복잡한 UI에서 데이터를 추출할 수 있는 신뢰할 수 있는 브라우저 제공
- - [스텔스 모드](https://docs.browserbase.com/features/stealth-mode)에서는 지문 인식 회피 기법과 자동 캡차 솔루션이 포함되어 있습니다
- - [세션 디버거](https://docs.browserbase.com/features/sessions)를 통해 네트워크 타임라인과 로그로 Browser Session을 점검
- - [라이브 디버그](https://docs.browserbase.com/guides/session-debug-connection/browser-remote-control)로 자동화 작업을 신속하게 디버깅
+ - [서버리스 인프라스트럭처](https://docs.browserbase.com/welcome/what-is-browserbase)를 통해 복잡한 UI에서 데이터를 추출할 수 있는 신뢰할 수 있는 브라우저 제공
+ - [스텔스 모드](https://docs.browserbase.com/platform/identity/overview)에서는 지문 인식 회피 기법과 자동 캡차 솔루션이 포함되어 있습니다
+ - [세션 디버거](https://docs.browserbase.com/platform/browser/observability/observability)를 통해 네트워크 타임라인과 로그로 Browser Session을 점검
+ - [라이브 디버그](https://docs.browserbase.com/platform/browser/observability/session-live-view)로 자동화 작업을 신속하게 디버깅
 
 ## 설치
 
@@ -48,4 +48,4 @@ tool = BrowserbaseLoadTool()
 | **project_id**  | `string`   | _선택 사항_. Browserbase 프로젝트 ID. 기본값은 `BROWSERBASE_PROJECT_ID` 환경 변수입니다.                                          |
 | **text_content**| `bool`     | _선택 사항_. 텍스트 콘텐츠만 가져옵니다. 기본값은 `False`입니다.                                              |
 | **session_id**  | `string`   | _선택 사항_. 기존 세션 ID를 제공합니다.                                                  |
-| **proxy**       | `bool`     | _선택 사항_. 프록시 활성화/비활성화 옵션입니다. 기본값은 `False`입니다.                                 |
+| **proxy**       | `bool`     | _선택 사항_. 프록시 활성화/비활성화 옵션입니다. 기본값은 `None`입니다.                                 |

@@ -1,14 +1,17 @@
 """VoyageAI embedding function implementation."""
 
+from __future__ import annotations
+
 from typing import cast
 
-from chromadb.api.types import Documents, EmbeddingFunction, Embeddings
 from typing_extensions import Unpack
 
+from crewai.rag.core import types as rag_types
+from crewai.rag.core.base_embeddings_callable import EmbeddingFunction
 from crewai.rag.embeddings.providers.voyageai.types import VoyageAIProviderConfig
 
 
-class VoyageAIEmbeddingFunction(EmbeddingFunction[Documents]):
+class VoyageAIEmbeddingFunction(EmbeddingFunction[rag_types.Documents]):
     """Embedding function for VoyageAI models."""
 
     def __init__(self, **kwargs: Unpack[VoyageAIProviderConfig]) -> None:
@@ -37,7 +40,7 @@ class VoyageAIEmbeddingFunction(EmbeddingFunction[Documents]):
         """Return the name of the embedding function for ChromaDB compatibility."""
         return "voyageai"
 
-    def __call__(self, input: Documents) -> Embeddings:
+    def __call__(self, input: rag_types.Documents) -> rag_types.Embeddings:
         """Generate embeddings for input documents.
 
         Args:
@@ -59,4 +62,4 @@ class VoyageAIEmbeddingFunction(EmbeddingFunction[Documents]):
             output_dimension=self._config.get("output_dimension"),
         )
 
-        return cast(Embeddings, result.embeddings)
+        return cast("rag_types.Embeddings", result.embeddings)

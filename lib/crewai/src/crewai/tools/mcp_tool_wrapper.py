@@ -4,6 +4,9 @@ import asyncio
 from collections.abc import Callable, Coroutine
 from typing import Any
 
+from crewai.mcp.content import content_blocks_to_text
+from crewai.mcp.session import MCPSession
+from crewai.mcp.transports.http import HTTPTransport
 from crewai.tools import BaseTool
 
 
@@ -122,13 +125,6 @@ class MCPToolWrapper(BaseTool):
             result = await operation_func(**kwargs)
             return result, "", False
 
-        except ImportError:
-            return (
-                None,
-                "MCP library not available. Please install with: pip install mcp",
-                False,
-            )
-
         except asyncio.TimeoutError:
             return (
                 None,
@@ -161,30 +157,21 @@ class MCPToolWrapper(BaseTool):
 
     async def _execute_tool(self, **kwargs: Any) -> str:
         """Execute the actual MCP tool call."""
-        from mcp import ClientSession
-        from mcp.client.streamable_http import streamablehttp_client
-        from mcp.types import TextContent
-
         server_url = self.mcp_server_params["url"]
 
         try:
 
             async def _do_mcp_call() -> str:
-                async with streamablehttp_client(
-                    server_url, terminate_on_close=True
-                ) as (read, write, _):
-                    async with ClientSession(read, write) as session:
-                        await session.initialize()
-                        result = await session.call_tool(
-                            self.original_tool_name, kwargs
-                        )
+                async with (
+                    HTTPTransport(url=server_url) as transport,
+                    MCPSession(transport) as session,
+                ):
+                    await session.initialize()
+                    result = await session.call_tool(self.original_tool_name, kwargs)
 
-                        if result.content:
-                            content_item = result.content[0]
-                            if isinstance(content_item, TextContent):
-                                return content_item.text
-                            return str(content_item)
-                        return str(result)
+                    if result.content:
+                        return content_blocks_to_text(result.content)
+                    return str(result)
 
             return await asyncio.wait_for(
                 _do_mcp_call(), timeout=MCP_TOOL_EXECUTION_TIMEOUT
@@ -197,7 +184,4 @@ class MCPToolWrapper(BaseTool):
                 raise asyncio.TimeoutError(
                     f"MCP connection error: {e.__cause__}"
                 ) from e.__cause__
-
-            if "TaskGroup" in str(e) or "unhandled errors" in str(e):
-                raise asyncio.TimeoutError(f"MCP connection error: {e}") from e
             raise

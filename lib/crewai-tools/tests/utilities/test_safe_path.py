@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import importlib
 import os
+import socket
 
 import pytest
 
 from crewai_tools.security.safe_path import (
     format_path_for_display,
     format_sandbox_error,
+    is_blocked_ip,
     validate_directory_path,
     validate_file_path,
     validate_url,
@@ -158,6 +161,96 @@ class TestValidateUrl:
         with pytest.raises(ValueError, match="private/reserved IP"):
             validate_url("http://10.0.0.1/internal")
 
+    def test_allows_private_address_for_exact_configured_hostname(self, monkeypatch):
+        monkeypatch.setenv("CREWAI_TOOLS_ALLOWED_PRIVATE_HOSTS", "FACTORY.EXAMPLE.")
+        monkeypatch.setattr(
+            socket,
+            "getaddrinfo",
+            lambda *_args, **_kwargs: [
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.1", 443))
+            ],
+        )
+
+        assert validate_url(
+            "https://factory.example/internal",
+        ) == "https://factory.example/internal"
+
+    @pytest.mark.parametrize(
+        "entry",
+        [
+            "factory.example",
+            "https://factory.example",
+            "https://factory.example/some/path",
+            "factory.example:443",
+            "https://FACTORY.example:8443/",
+            "  factory.example  ",
+        ],
+    )
+    def test_allows_entry_in_any_common_host_format(self, monkeypatch, entry):
+        monkeypatch.setenv("CREWAI_TOOLS_ALLOWED_PRIVATE_HOSTS", entry)
+        monkeypatch.setattr(
+            socket,
+            "getaddrinfo",
+            lambda *_args, **_kwargs: [
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.1", 443))
+            ],
+        )
+
+        assert validate_url("https://factory.example/internal")
+
+    @pytest.mark.parametrize(
+        "entry", ["*.example", ".example", "example", "other.example", ""]
+    )
+    def test_does_not_match_wildcards_or_other_hosts(self, monkeypatch, entry):
+        monkeypatch.setenv("CREWAI_TOOLS_ALLOWED_PRIVATE_HOSTS", entry)
+        monkeypatch.setattr(
+            socket,
+            "getaddrinfo",
+            lambda *_args, **_kwargs: [
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.1", 443))
+            ],
+        )
+
+        with pytest.raises(ValueError, match="private/reserved IP"):
+            validate_url("https://factory.example/internal")
+
+    def test_allowlist_is_ignored_while_force_safe_paths_is_set(self, monkeypatch):
+        monkeypatch.setenv("CREWAI_TOOLS_ALLOWED_PRIVATE_HOSTS", "factory.example")
+        monkeypatch.setenv("CREWAI_TOOLS_FORCE_SAFE_PATHS", "true")
+        monkeypatch.setattr(
+            socket,
+            "getaddrinfo",
+            lambda *_args, **_kwargs: [
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.1", 443))
+            ],
+        )
+
+        with pytest.raises(ValueError, match="ignored while") as exc:
+            validate_url("https://factory.example/internal")
+        assert "CREWAI_TOOLS_FORCE_SAFE_PATHS" in str(exc.value)
+
+    def test_force_safe_paths_does_not_affect_unlisted_hosts_message(
+        self, monkeypatch
+    ):
+        monkeypatch.setenv("CREWAI_TOOLS_ALLOWED_PRIVATE_HOSTS", "other.example")
+        monkeypatch.setenv("CREWAI_TOOLS_FORCE_SAFE_PATHS", "true")
+        monkeypatch.setattr(
+            socket,
+            "getaddrinfo",
+            lambda *_args, **_kwargs: [
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.1", 443))
+            ],
+        )
+
+        with pytest.raises(ValueError) as exc:
+            validate_url("https://factory.example/internal")
+        assert "ignored while" not in str(exc.value)
+
+    def test_does_not_allow_private_ip_literal(self, monkeypatch):
+        monkeypatch.setenv("CREWAI_TOOLS_ALLOWED_PRIVATE_HOSTS", "10.0.0.1")
+        with pytest.raises(ValueError, match="private/reserved IP"):
+            validate_url("http://10.0.0.1/internal")
+
     def test_blocks_private_172_range(self):
         with pytest.raises(ValueError, match="private/reserved IP"):
             validate_url("http://172.16.0.1/internal")
@@ -182,6 +275,23 @@ class TestValidateUrl:
         with pytest.raises(ValueError, match="no hostname"):
             validate_url("http:///path")
 
+    @pytest.mark.parametrize(
+        "url",
+        [
+            r"http://127.0.0.1:8899\@1.1.1.1/secret",
+            r"https://169.254.169.254\@1.1.1.1/latest/meta-data/",
+            r"http://127.0.0.1\.example.com/",
+        ],
+    )
+    def test_blocks_backslash_that_hides_the_real_host(self, url):
+        """Browsers and requests connect to the host before the backslash."""
+        with pytest.raises(ValueError, match="backslash in its host"):
+            validate_url(url)
+
+    def test_allows_backslash_after_the_host(self):
+        url = r"https://1.1.1.1/a\b?path=C:\temp"
+        assert validate_url(url) == url
+
     def test_blocks_unresolvable_host(self):
         with pytest.raises(ValueError, match="Could not resolve"):
             validate_url("http://this-host-definitely-does-not-exist-abc123.com/")
@@ -201,6 +311,70 @@ class TestValidateUrl:
             validate_url("http://127.0.0.1/admin")
 
 
+class TestIsBlockedIp:
+    """Tests for is_blocked_ip."""
+
+    @pytest.mark.parametrize(
+        "ip",
+        [
+            "127.0.0.1",
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.1.1",
+            "0.0.0.0",
+            "::1",
+            "::",
+            "fc00::1",
+            "fe80::1",
+            "169.254.169.254",  # AWS/GCP/Azure metadata
+            "168.63.129.16",  # Azure WireServer
+            "fd00:ec2::254",  # AWS IMDS over IPv6
+            "100.64.0.1",  # CGNAT start
+            "100.100.100.200",  # Alibaba metadata
+            "100.127.255.255",  # CGNAT end
+            "198.18.0.1",  # benchmarking start
+            "198.19.255.255",  # benchmarking end
+            "64:ff9b::a00:1",  # NAT64 of 10.0.0.1
+            "64:ff9b:1::a00:1",  # local-use NAT64
+            "2002:c0a8:0101::1",  # 6to4 of 192.168.1.1
+            "::ffff:100.100.100.200",  # IPv4-mapped
+            "::ffff:127.0.0.1",
+            "::127.0.0.1",  # IPv4-compatible
+            "::10.0.0.1",
+            "::ffff:0:127.0.0.1",  # IPv4-translated (RFC 2765)
+            "fec0::1",  # deprecated site-local
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2",  # Teredo
+            "224.0.0.1",  # multicast
+            "239.255.255.250",
+            "ff02::1",
+            "ff0e::1",
+        ],
+    )
+    def test_blocks_non_public_addresses(self, ip):
+        assert is_blocked_ip(ip) is True
+
+    @pytest.mark.parametrize(
+        "ip",
+        [
+            "8.8.8.8",
+            "1.1.1.1",
+            "2606:4700:4700::1111",
+            "100.63.255.255",  # just below CGNAT
+            "100.128.0.0",  # just above CGNAT
+            "198.17.255.255",
+            "198.20.0.0",
+            "64:ff9b::808:808",  # NAT64 of public 8.8.8.8
+            "::ffff:8.8.8.8",
+        ],
+    )
+    def test_allows_public_addresses(self, ip):
+        assert is_blocked_ip(ip) is False
+
+    @pytest.mark.parametrize("ip", ["", "not-an-ip", "999.1.1.1", "1.2.3"])
+    def test_blocks_unparseable_input(self, ip):
+        assert is_blocked_ip(ip) is True
+
+
 class TestFormatSandboxError:
     def test_replaces_bypass_advice_with_remedy(self, tmp_path):
         with pytest.raises(ValueError) as exc:
@@ -216,3 +390,10 @@ class TestFormatSandboxError:
         message = format_sandbox_error(ValueError("something else"), "Do this.")
 
         assert message == "something else Do this."
+
+
+@pytest.mark.parametrize("name", ["safe_path", "safe_requests", "ssrf_adapter"])
+def test_old_module_path_is_the_crewai_core_module(name):
+    """Patching either path must reach the code that runs."""
+    old = importlib.import_module(f"crewai_tools.security.{name}")
+    assert old is importlib.import_module(f"crewai_core.security.{name}")

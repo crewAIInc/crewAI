@@ -167,7 +167,7 @@ Understanding task outputs is crucial for building effective AI workflows. CrewA
 
 The output of a task in CrewAI framework is encapsulated within the `TaskOutput` class. This class provides a structured way to access results of a task, including various formats such as raw output, JSON, and Pydantic models.
 
-By default, the `TaskOutput` will only include the `raw` output. A `TaskOutput` will only include the `pydantic` or `json_dict` output if the original `Task` object was configured with `output_pydantic` or `output_json`, respectively.
+By default, the `TaskOutput` will only include the `raw` output. A `TaskOutput` will only include the `pydantic` or `json_dict` output if the original `Task` object was configured with `output_pydantic` or `output_json`, respectively. If the output cannot be converted to that model, those fields are `None` and only `raw` is set.
 
 ### Task Output Attributes
 
@@ -186,7 +186,7 @@ By default, the `TaskOutput` will only include the `raw` output. A `TaskOutput` 
 
 | Method/Property | Description                                                                                       |
 | :-------------- | :------------------------------------------------------------------------------------------------ |
-| **json**        | Returns the JSON string representation of the task output if the output format is JSON.           |
+| **json**        | Returns the JSON string representation of the task output if the output format is JSON, or `None` if the output could not be converted. |
 | **to_dict**     | Converts the JSON and Pydantic outputs to a dictionary.                                           |
 | **str**         | Returns the string representation of the task output, prioritizing Pydantic, then JSON, then raw. |
 
@@ -387,6 +387,51 @@ research_task = Task(
     """
 )
 ```
+
+### Decision-Based Guardrails
+
+A `DecisionGuardrail` asks a decision service (for example, an adapter for the OpenAI Decisions API) one yes/no question about the task output. It accepts the output only if the returned probability meets the threshold you set. It's opt-in: you supply the adapter that answers the question, so CrewAI makes no API calls unless you add one.
+
+```python Code
+from dataclasses import dataclass
+
+from crewai import Task
+from crewai.tasks.decision_guardrail import DecisionGuardrail, PredicateAnswerLike
+
+
+@dataclass(frozen=True)
+class Answer:
+    name: str
+    probability: float
+
+
+class MyDecider:
+    """Any object with this `predicate` method works, e.g. a Decisions API adapter."""
+
+    def predicate(self, input: str, *, name: str, instructions: str) -> PredicateAnswerLike | None:
+        probability = ...  # ask your decision service about `input`
+        return Answer(name=name, probability=probability)
+
+
+summary_task = Task(
+    description="Summarize the attached article",
+    expected_output="A summary that cites its sources",
+    agent=writer_agent,
+    guardrail=DecisionGuardrail(
+        "The summary cites at least one source",
+        decider=MyDecider(),
+        threshold=0.8,
+    ),
+)
+```
+
+The decision guardrail:
+
+1. Returns `(True, output)` with the original output unchanged when the probability is at least the threshold. A probability exactly equal to the threshold passes.
+2. Returns `(False, feedback)` naming the probability and threshold otherwise, so the agent retries as with any guardrail.
+3. Fails closed: a missing answer, an answer for a different question, or an invalid probability rejects the output instead of approving it. An exception raised by the decider is not treated as a rejection: it propagates and ends the task, so a temporary service outage doesn't make the agent redo correct work.
+
+The threshold must be a number between 0 and 1. The decider can return any object with `name` and `probability` attributes, as described by the `PredicateAnswerLike` protocol.
 
 ### Multiple Guardrails
 
@@ -744,6 +789,8 @@ In this example:
 ---
 
 By using output_pydantic or output_json, you ensure that your tasks produce outputs in a consistent and structured format, making it easier to process and utilize the data within your application or across multiple tasks.
+
+When the task's agent has tools, its requests carry no enforced response schema while tools are offered; the schema reaches the model only in the prompt. Once the agent gives its final answer, CrewAI checks that answer against the model. If it does not fit, CrewAI asks once more, over the same conversation, with the schema and without tools, so exact values from tool results reach the structured output. The task's `raw` output is then that answer as JSON, and a custom `converter_cls` is not used. With streaming on, the stream carries the text answer and then the structured one. An answer that already fits costs no extra call, and if the extra request fails, the text answer is kept and converted as before. The same applies to `Agent.kickoff(response_format=...)`.
 
 ## Integrating Tools with Tasks
 
