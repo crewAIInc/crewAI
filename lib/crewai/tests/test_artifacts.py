@@ -8,6 +8,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from pydantic import BaseModel
 
 from crewai import Agent, Artifact, Crew, Task, save_artifact
 from crewai.artifacts import (
@@ -170,6 +171,34 @@ def test_task_artifact_saves_final_output(store, tmp_path):
 
     saved = tmp_path / "artifacts" / "exec-1" / "report" / "v1.html"
     assert saved.read_text() == "<p>done</p>"
+
+
+class _SearchResult(BaseModel):
+    matches: list[str]
+
+    def __bool__(self) -> bool:
+        return bool(self.matches)
+
+
+def test_task_saves_false_valued_structured_output(store, tmp_path):
+    agent = _agent()
+    task = Task(
+        description="Find matches",
+        expected_output="Matches",
+        agent=agent,
+        output_pydantic=_SearchResult,
+        output_file="result.json",
+        artifact=Artifact(identifier="report", title="Report", kind="text"),
+    )
+
+    with patch.object(
+        Agent, "execute_task", return_value='{"matches": [], "extra": "raw only"}'
+    ):
+        task.execute_sync(agent=agent)
+
+    assert json.loads((tmp_path / "result.json").read_text()) == {"matches": []}
+    saved = tmp_path / "artifacts" / "exec-1" / "report" / "v1.txt"
+    assert json.loads(saved.read_text()) == {"matches": []}
 
 
 def test_task_artifact_failure_does_not_fail_task(store):
@@ -363,6 +392,20 @@ def test_kickoff_saves_output_as_artifact(store, tmp_path):
     assert saved.read_text() == "<p>done</p>"
     assert result.artifact.url == saved.resolve().as_uri()
     assert [e.agent_role for e in events] == ["Writer"]
+
+
+def test_kickoff_saves_false_valued_structured_output(store, tmp_path):
+    from crewai.lite_agent_output import LiteAgentOutput
+
+    output = LiteAgentOutput(
+        raw="raw only", agent_role="Writer", pydantic=_SearchResult(matches=[])
+    )
+    report = Artifact(identifier="report", title="Report", kind="text")
+    with patch.object(Agent, "_execute_and_build_output", return_value=output):
+        _agent().kickoff("Find matches", artifact=report)
+
+    saved = tmp_path / "artifacts" / "exec-1" / "report" / "v1.txt"
+    assert json.loads(saved.read_text()) == {"matches": []}
 
 
 def test_kickoff_async_saves_output_as_artifact(store, tmp_path):

@@ -2582,7 +2582,11 @@ class Agent(BaseAgent):
         """Save the output as ``artifact`` onto ``output.artifact``; logs failures."""
         from crewai.flow.flow_context import current_flow_method_name
 
-        content = output.pydantic.model_dump_json() if output.pydantic else output.raw
+        content = (
+            output.pydantic.model_dump_json()
+            if output.pydantic is not None
+            else output.raw
+        )
         # Inside a flow the method name is the stable name across reruns.
         method = current_flow_method_name.get()
         name = method if method != "unknown" else self.role

@@ -1399,7 +1399,7 @@ Follow these guidelines:
     def _output_content(task_output: TaskOutput) -> dict[str, Any] | str:
         if task_output.json_dict:
             return task_output.json_dict
-        if task_output.pydantic:
+        if task_output.pydantic is not None:
             return task_output.pydantic.model_dump_json()
         return task_output.raw
 
