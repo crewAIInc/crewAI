@@ -1807,6 +1807,32 @@ To enable tracing, do any one of these:
         self.print(panel)
         self.print()
 
+    def handle_memory_retrieval_failed(
+        self,
+        agent_role: str | None = None,
+        error: str = "",
+    ) -> None:
+        """Handle memory retrieval failed event."""
+        if not self.verbose:
+            return
+
+        content = self.create_status_content(
+            "Memory Retrieval Failed",
+            agent_role or "Agent",
+            "red",
+        )
+
+        if error:
+            content.append("\nError: ", style="white bold")
+            error_preview = error[:500] + "..." if len(error) > 500 else error
+            content.append(f"{error_preview}\n", style="red")
+
+        content.append("\nContinuing without memory.\n", style="white")
+
+        panel = self.create_panel(content, "❌ Memory Retrieval Failed", "red")
+        self.print(panel)
+        self.print()
+
     def handle_a2a_polling_started(
         self,
         task_id: str,

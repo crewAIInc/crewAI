@@ -18,6 +18,7 @@ network or a cassette.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from crewai.agent import Agent
@@ -353,6 +354,31 @@ def test_an_ordinary_memory_recall_failure_still_degrades():
     task = Task(description="Do the thing", expected_output="A result.", agent=agent)
 
     assert agent._retrieve_memory_context(task, "the prompt") == "the prompt"
+
+
+def test_an_ordinary_memory_recall_failure_logs_a_warning(caplog):
+    agent = Agent(role="Doer", goal="Do", backstory="You do.")
+    agent.memory = _DenyingMemory(ValueError("vector store is down"))
+    task = Task(description="Do the thing", expected_output="A result.", agent=agent)
+
+    with caplog.at_level(logging.WARNING, logger="crewai.agent.core"):
+        assert agent._retrieve_memory_context(task, "the prompt") == "the prompt"
+
+    assert "Memory recall failed for agent 'Doer'" in caplog.text
+    assert "vector store is down" in caplog.text
+    assert "continuing without memory" in caplog.text
+
+
+def test_a_denied_memory_recall_does_not_log_a_warning(caplog):
+    agent = Agent(role="Doer", goal="Do", backstory="You do.")
+    agent.memory = _DenyingMemory(HookAborted(reason="no", source="policy"))
+    task = Task(description="Do the thing", expected_output="A result.", agent=agent)
+
+    with caplog.at_level(logging.WARNING, logger="crewai.agent.core"):
+        with pytest.raises(HookAborted):
+            agent._retrieve_memory_context(task, "the task prompt")
+
+    assert "Memory recall failed" not in caplog.text
 
 
 def test_a_denied_memory_save_does_not_report_a_clean_kickoff():
