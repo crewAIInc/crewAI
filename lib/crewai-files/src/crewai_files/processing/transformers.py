@@ -157,15 +157,17 @@ def optimize_image(
         quality = initial_quality
         output_bytes = content
 
-        while len(output_bytes) > target_size_bytes and quality >= min_quality:
+        while len(output_bytes) > target_size_bytes:
             output_buffer = io.BytesIO()
             img.save(
                 output_buffer, format=output_format, quality=quality, optimize=True
             )
             output_bytes = output_buffer.getvalue()
 
+            if quality == min_quality:
+                break
             if len(output_bytes) > target_size_bytes:
-                quality -= 5
+                quality = max(min_quality, quality - 5)
 
         logger.info(
             f"Optimized image '{file.filename}' from {current_size} bytes to "

@@ -258,6 +258,47 @@ class TestOptimizeImage:
         assert result.content_type == "image/jpeg"
         assert result.read().startswith(b"\xff\xd8\xff")
 
+    def test_optimize_clamps_step_to_min_quality_floor(self) -> None:
+        """Test that offset bounds (initial - min) % 5 != 0 still try min_quality."""
+        from PIL import Image
+
+        pixels = bytes(
+            ((((i * 2654435761) ^ (i >> 3)) * 2246822519) >> 24) & 0xFF
+            for i in range(128 * 128 * 3)
+        )
+        pil_img = Image.frombytes("RGB", (128, 128), pixels)
+        png_buf, q87_buf, q85_buf = io.BytesIO(), io.BytesIO(), io.BytesIO()
+        pil_img.save(png_buf, format="PNG")
+        pil_img.save(q87_buf, format="JPEG", quality=87, optimize=True)
+        pil_img.save(q85_buf, format="JPEG", quality=85, optimize=True)
+
+        q87_size = len(q87_buf.getvalue())
+        q85_size = len(q85_buf.getvalue())
+        assert q85_size < q87_size
+
+        target = (q87_size + q85_size) // 2
+        img = ImageFile(source=FileBytes(data=png_buf.getvalue(), filename="noise.png"))
+
+        result = optimize_image(
+            img,
+            target_size_bytes=target,
+            initial_quality=87,
+            min_quality=85,
+        )
+
+        assert result.filename == "noise.jpg"
+        assert result.content_type == "image/jpeg"
+        assert result.read().startswith(b"\xff\xd8\xff")
+        assert len(result.read()) <= target
+
+        unattainable = optimize_image(
+            img,
+            target_size_bytes=10,
+            initial_quality=87,
+            min_quality=85,
+        )
+        assert len(unattainable.read()) == q85_size
+
 
 class TestChunkPdf:
     """Tests for chunk_pdf function."""
