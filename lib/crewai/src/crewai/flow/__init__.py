@@ -19,7 +19,15 @@ from crewai.flow.conversational import (
 )
 from crewai.flow.dsl import HumanFeedbackResult, human_feedback
 from crewai.flow.expressions import Expression
-from crewai.flow.flow import Flow, and_, listen, or_, router, start
+from crewai.flow.flow import (
+    Flow,
+    FlowAlreadyRunningError,
+    and_,
+    listen,
+    or_,
+    router,
+    start,
+)
 from crewai.flow.flow_config import flow_config
 from crewai.flow.input_provider import InputProvider, InputResponse
 from crewai.flow.persistence import persist
@@ -42,6 +50,7 @@ __all__ = [
     "ConversationalInputs",
     "Expression",
     "Flow",
+    "FlowAlreadyRunningError",
     "FlowStructure",
     "HumanFeedbackPending",
     "HumanFeedbackProvider",
