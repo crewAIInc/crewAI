@@ -545,6 +545,24 @@ class TestText:
         assert (table.kinds["Datum"], table.skipped["Datum"]) == ("date", 1)
         assert str(table.frame["Datum"].iloc[0].date()) == "2026-03-01"
 
+    @pytest.mark.parametrize(
+        ("first", "second", "expected_first"),
+        [
+            ("0001-01-01", "1677-09-20", "0001-01-01"),
+            ("13/01/1600", "20/09/1677", "1600-01-13"),
+        ],
+    )
+    def test_historical_text_dates_are_inferred(
+        self, first: str, second: str, expected_first: str
+    ) -> None:
+        csv = f"when,item\n{first},a\n{second},b\n"
+        table = parse(csv.encode(), "a.csv").sheets[0].table()
+        assert (table.kinds["when"], table.skipped["when"]) == ("date", 0)
+        assert [str(value.date()) for value in table.frame["when"]] == [
+            expected_first,
+            "1677-09-20",
+        ]
+
     def test_day_first_slash_dates_in_a_comma_file_read_day_first(self):
         """Comma files once always read slash dates month-first, so 25/12 failed."""
         rows = "\n".join(f"{d}/12/2026,x" for d in range(13, 31))
