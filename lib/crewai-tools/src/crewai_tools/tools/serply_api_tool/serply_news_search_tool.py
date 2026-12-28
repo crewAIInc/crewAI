@@ -90,7 +90,8 @@ class SerplyNewsSearchTool(BaseTool):
                         result["link"],
                         timeout=30,
                     )
-                    final_link = r.history[-1].headers["Location"]
+                    # requests follows redirects, so r.url is the final absolute URL.
+                    final_link = r.url
                     string.append(
                         "\n".join(
                             [
