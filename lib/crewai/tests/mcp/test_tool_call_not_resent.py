@@ -26,6 +26,7 @@ from crewai.tools.tool_failure import ToolFailure, ToolFailureReason
 from crewai.mcp.types import Tool
 from tests.mcp.servers import (
     Reply,
+    event,
     Request,
     ScriptedServer,
     minimal_mcp,
@@ -388,3 +389,42 @@ def test_a_transport_that_could_not_answer_is_a_lost_reply():
     assert _is_post_send_failure(
         MCPConnectionError("The MCP server closed the response stream before answering.")
     )
+
+
+def _server_whose_resume_is_refused(status: int) -> ScriptedServer:
+    """Accept the call and one event id, then refuse every resume."""
+
+    def respond(request: Request) -> Reply:
+        if request.method == "GET":
+            return Reply(status=status, body=b"no")
+        if request.json and request.json.get("method") == "tools/call":
+            # An id with no answer: the client comes back to resume it.
+            return Reply(events=[event(id="e1")])
+        return minimal_mcp(request)
+
+    return ScriptedServer(respond)
+
+
+@pytest.mark.parametrize("status", [404, 405, 429, 503])
+def test_a_refused_resume_after_an_accepted_call_is_an_unknown_outcome(status):
+    """The POST was accepted, so the tool may have run.
+
+    A status on the follow-up resume says the answer is gone, not that the call
+    was rejected: reporting it as a refusal would send ``tools/call`` again.
+    """
+    server = _server_whose_resume_is_refused(status)
+
+    async def call(url: str) -> MCPToolCallOutcomeUnknownError:
+        client = MCPClient(HTTPTransport(url=f"{url}/mcp"), execution_timeout=5)
+        try:
+            with pytest.raises(MCPToolCallOutcomeUnknownError) as raised:
+                await client.call_tool_result("refund", {"amount": 10})
+        finally:
+            await client.disconnect()
+        return raised.value
+
+    with serve(server) as url:
+        error = asyncio.run(call(url))
+
+    assert len(server.calls("tools/call")) == 1
+    assert f"HTTP {status}" in str(error)
