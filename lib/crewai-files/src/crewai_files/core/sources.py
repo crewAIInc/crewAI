@@ -502,6 +502,10 @@ class AsyncFileStream(BaseModel):
         Yields:
             Chunks of stream content.
         """
+        if self._content is not None:
+            for start in range(0, len(self._content), chunk_size):
+                yield self._content[start : start + chunk_size]
+            return
         while chunk := await self.stream.read(chunk_size):
             yield chunk
 
