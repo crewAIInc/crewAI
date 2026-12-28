@@ -876,7 +876,7 @@ class Task(BaseModel):
                 json_dict=json_output,
                 agent=agent.role,
                 output_format=self._get_output_format(),
-                messages=conversations[-1] if conversations else agent.last_messages,  # type: ignore[attr-defined]
+                messages=conversations[-1] if conversations else agent.last_messages,
                 tool_failures=list(execution_failures),
             )
 
@@ -1034,7 +1034,7 @@ class Task(BaseModel):
                 json_dict=json_output,
                 agent=agent.role,
                 output_format=self._get_output_format(),
-                messages=conversations[-1] if conversations else agent.last_messages,  # type: ignore[attr-defined]
+                messages=conversations[-1] if conversations else agent.last_messages,
                 tool_failures=list(execution_failures),
             )
 
@@ -1687,7 +1687,7 @@ Follow these guidelines:
                 json_dict=json_output,
                 agent=agent.role,
                 output_format=self._get_output_format(),
-                messages=conversations[-1] if conversations else agent.last_messages,  # type: ignore[attr-defined]
+                messages=conversations[-1] if conversations else agent.last_messages,
                 tool_failures=merge_tool_failures(accumulated_failures, retry_failures),
             )
             accumulated_failures = list(task_output.tool_failures)
@@ -1804,7 +1804,7 @@ Follow these guidelines:
                 json_dict=json_output,
                 agent=agent.role,
                 output_format=self._get_output_format(),
-                messages=conversations[-1] if conversations else agent.last_messages,  # type: ignore[attr-defined]
+                messages=conversations[-1] if conversations else agent.last_messages,
                 tool_failures=merge_tool_failures(accumulated_failures, retry_failures),
             )
             accumulated_failures = list(task_output.tool_failures)
