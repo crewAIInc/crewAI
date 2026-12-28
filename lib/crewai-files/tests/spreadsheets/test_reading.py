@@ -367,6 +367,23 @@ class TestWorkbooks:
         assert [s.name for s in book.sheets] == ["A", "B"]
         assert (book.more_sheets, book.unread_sheets) == (1, ["C"])
 
+    def test_unread_sheet_names_cannot_shadow_a_readable_sheet(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(reading, "_MAX_SHEETS", 2)
+        book = parse(
+            xlsx(
+                ("Q1 Revenue", [["Item"], ["one"]]),
+                ("Q1  Revenue", [["Item"], ["two"]]),
+                ("Q1   Revenue", [["Item"], ["three"]]),
+                far={"Q1  Revenue": (1_048_576, 52)},
+            ),
+            "report.xlsx",
+        )
+        assert book.sheets[0].name == "Q1 Revenue"
+        assert book.too_far == {"Q1 Revenue (2)": (1_048_576, 52)}
+        assert book.unread_sheets == ["Q1 Revenue (3)"]
+
     def test_a_calamine_failure_is_unreadable(self, monkeypatch):
         import python_calamine
 
