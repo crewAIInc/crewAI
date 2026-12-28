@@ -61,6 +61,7 @@ from crewai.utilities.config import process_config
 from crewai.utilities.i18n import I18N, get_i18n
 from crewai.utilities.logger import Logger
 from crewai.utilities.rpm_controller import RPMController
+from crewai.utilities.run_inputs import MISSING, run_value, set_run_value
 from crewai.utilities.saved_credentials import (
     RESTORE_HINT,
     in_checkpoint,
@@ -232,6 +233,10 @@ _SLUG_RE: Final[re.Pattern[str]] = re.compile(
 
 
 PlatformAppOrAction = PlatformApp | str
+
+
+# Agent fields an overlapping run fills in for itself (see run_inputs).
+_AGENT_RUN_FIELDS: frozenset[str] = frozenset({"role", "goal", "backstory"})
 
 
 class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
@@ -805,6 +810,18 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
     def get_mcp_tools(self, mcps: list[str | MCPServerConfig]) -> list[BaseTool]:
         """Get MCP tools for the specified list of MCP server references."""
 
+    def __getattribute__(self, name: str) -> Any:
+        if name in _AGENT_RUN_FIELDS:
+            value = run_value(self, name)
+            if value is not MISSING:
+                return value
+        return super().__getattribute__(name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name in _AGENT_RUN_FIELDS and set_run_value(self, name, value):
+            return
+        super().__setattr__(name, value)
+
     def copy(self) -> Self:  # type: ignore # Signature of "copy" incompatible with supertype "BaseModel"
         """Create a deep copy of the Agent."""
         exclude = {
@@ -877,6 +894,25 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
         """The llm a copy is built with; ``Agent`` overrides it for ``llm_overlay``."""
         return self.llm
 
+    def interpolated_fields(self, inputs: dict[str, Any]) -> dict[str, str]:
+        """The role, goal and backstory ``inputs`` fill in, without writing them.
+
+        For a run that overlaps another on the same crew and keeps its values
+        to itself.
+        """
+        role = self._original_role if self._original_role is not None else self.role
+        goal = self._original_goal if self._original_goal is not None else self.goal
+        backstory = (
+            self._original_backstory
+            if self._original_backstory is not None
+            else self.backstory
+        )
+        return {
+            "role": interpolate_only(input_string=role, inputs=inputs),
+            "goal": interpolate_only(input_string=goal, inputs=inputs),
+            "backstory": interpolate_only(input_string=backstory, inputs=inputs),
+        }
+
     def interpolate_inputs(self, inputs: dict[str, Any]) -> None:
         """Interpolate inputs into the agent description and backstory."""
         if self._original_role is None:
@@ -887,15 +923,10 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
             self._original_backstory = self.backstory
 
         if inputs:
-            self.role = interpolate_only(
-                input_string=self._original_role, inputs=inputs
-            )
-            self.goal = interpolate_only(
-                input_string=self._original_goal, inputs=inputs
-            )
-            self.backstory = interpolate_only(
-                input_string=self._original_backstory, inputs=inputs
-            )
+            fields = self.interpolated_fields(inputs)
+            self.role = fields["role"]
+            self.goal = fields["goal"]
+            self.backstory = fields["backstory"]
 
     def set_cache_handler(self, cache_handler: CacheHandler) -> None:
         """Set the cache handler for the agent.
