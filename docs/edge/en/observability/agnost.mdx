@@ -1,0 +1,98 @@
+---
+title: Agnost AI Integration
+description: Learn how to send CrewAI traces to Agnost AI via OpenTelemetry using OpenLit
+icon: chart-simple
+mode: "wide"
+---
+
+# Integrate Agnost AI with CrewAI
+
+This guide shows how to send traces from your **CrewAI** applications to **Agnost AI** using OpenTelemetry via the **OpenLit** SDK, and how to group crew runs into conversations per user.
+
+> **What is Agnost AI?** [Agnost AI](https://agnost.ai) is a production monitoring and evals platform for AI agents. It ingests OpenTelemetry traces, groups them into users and conversations, and shows where agents fail in production, such as failed tool calls and errored model calls.
+
+## Get Started
+
+We'll walk through a simple example of a CrewAI agent with a tool, traced to Agnost AI via OpenTelemetry using OpenLit.
+
+### Step 1: Install Dependencies
+
+```bash
+pip install crewai openlit
+```
+
+### Step 2: Set Up Environment Variables
+
+Copy your project ID from **Settings** > **General** in [Agnost AI](https://app.agnost.ai) and point the OpenTelemetry exporter at the Agnost AI endpoint:
+
+```python
+import os
+
+os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"] = "https://otel.agnost.ai"
+os.environ["OTEL_EXPORTER_OTLP_HEADERS"] = "X-Agnost-Project-ID=<your-project-id>"
+
+# Your OpenAI key
+os.environ["OPENAI_API_KEY"] = "sk-proj-..."
+```
+
+### Step 3: Initialize OpenLit
+
+Initialize the OpenLit OpenTelemetry instrumentation SDK before you create any agents or crews:
+
+```python
+import openlit
+
+openlit.init(application_name="support-crew")
+```
+
+### Step 4: Create a CrewAI Application
+
+Create an agent with a tool, then run the crew inside `openlit.using_attributes` with the conversation and user IDs of the current request. Agnost AI uses them to group every span of the run into one conversation for that user:
+
+```python
+from crewai import Agent, Crew, Task
+from crewai.tools import tool
+
+
+@tool("get_order_status")
+def get_order_status(order_id: str) -> str:
+    """Look up the shipping status of an order."""
+    return f"Order {order_id} shipped and arrives Friday."
+
+
+support_agent = Agent(
+    role="Support agent",
+    goal="Answer order questions",
+    backstory="You help customers with their orders.",
+    tools=[get_order_status],
+    llm="gpt-4o-mini",
+)
+
+task = Task(
+    description="Customer asks: {question}",
+    expected_output="A short answer for the customer.",
+    agent=support_agent,
+)
+
+crew = Crew(agents=[support_agent], tasks=[task])
+
+
+def handle_message(conversation_id: str, user_id: str, question: str):
+    with openlit.using_attributes({"gen_ai.conversation.id": conversation_id, "user.id": user_id}):
+        return crew.kickoff(inputs={"question": question})
+
+
+print(handle_message("session-abc", "user-42", "Where is order A1234?"))
+```
+
+Runs without a conversation ID are still accepted and grouped by trace.
+
+### Step 5: See Traces in Agnost AI
+
+Open [Agnost AI](https://app.agnost.ai) after the crew runs. Each conversation appears under its user, with the agent run (the task input and final answer), every LLM call with its prompt, completion, token usage and latency, and the tool calls the model requested with their arguments.
+
+## References
+
+- [Agnost AI CrewAI guide](https://docs.agnost.ai/crewai)
+- [Agnost AI OpenTelemetry docs](https://docs.agnost.ai/otel)
+- [OpenLit custom attributes](https://docs.openlit.io/latest/sdk/features/custom-attributes)

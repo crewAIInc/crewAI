@@ -1,0 +1,98 @@
+---
+title: Agnost AI 통합
+description: OpenLit을 사용하여 OpenTelemetry를 통해 CrewAI 트레이스를 Agnost AI로 보내는 방법을 알아보세요
+icon: chart-simple
+mode: "wide"
+---
+
+# CrewAI와 Agnost AI 통합하기
+
+이 가이드는 **OpenLit** SDK를 통한 OpenTelemetry로 **CrewAI** 애플리케이션의 트레이스를 **Agnost AI**로 보내는 방법과, crew 실행을 사용자별 대화로 묶는 방법을 보여줍니다.
+
+> **Agnost AI란?** [Agnost AI](https://agnost.ai)는 AI 에이전트를 위한 프로덕션 모니터링 및 평가(evals) 플랫폼입니다. OpenTelemetry 트레이스를 수집하여 사용자와 대화 단위로 묶고, 실패한 도구 호출이나 오류가 난 모델 호출처럼 프로덕션에서 에이전트가 실패하는 지점을 보여줍니다.
+
+## 시작하기
+
+도구를 가진 간단한 CrewAI 에이전트를 OpenLit을 사용해 OpenTelemetry로 Agnost AI에 트레이싱하는 예제를 살펴보겠습니다.
+
+### 1단계: 의존성 설치
+
+```bash
+pip install crewai openlit
+```
+
+### 2단계: 환경 변수 설정
+
+[Agnost AI](https://app.agnost.ai)의 **Settings** > **General**에서 프로젝트 ID를 복사하고, OpenTelemetry 익스포터가 Agnost AI 엔드포인트를 가리키도록 설정하세요:
+
+```python
+import os
+
+os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"] = "https://otel.agnost.ai"
+os.environ["OTEL_EXPORTER_OTLP_HEADERS"] = "X-Agnost-Project-ID=<your-project-id>"
+
+# Your OpenAI key
+os.environ["OPENAI_API_KEY"] = "sk-proj-..."
+```
+
+### 3단계: OpenLit 초기화
+
+Agent나 Crew를 만들기 전에 OpenLit OpenTelemetry 계측 SDK를 초기화하세요:
+
+```python
+import openlit
+
+openlit.init(application_name="support-crew")
+```
+
+### 4단계: CrewAI 애플리케이션 만들기
+
+도구를 가진 Agent를 만들고, 현재 요청의 대화 ID와 사용자 ID로 `openlit.using_attributes` 안에서 Crew를 실행하세요. Agnost AI는 이 값으로 실행의 모든 스팬을 해당 사용자의 하나의 대화로 묶습니다:
+
+```python
+from crewai import Agent, Crew, Task
+from crewai.tools import tool
+
+
+@tool("get_order_status")
+def get_order_status(order_id: str) -> str:
+    """Look up the shipping status of an order."""
+    return f"Order {order_id} shipped and arrives Friday."
+
+
+support_agent = Agent(
+    role="Support agent",
+    goal="Answer order questions",
+    backstory="You help customers with their orders.",
+    tools=[get_order_status],
+    llm="gpt-4o-mini",
+)
+
+task = Task(
+    description="Customer asks: {question}",
+    expected_output="A short answer for the customer.",
+    agent=support_agent,
+)
+
+crew = Crew(agents=[support_agent], tasks=[task])
+
+
+def handle_message(conversation_id: str, user_id: str, question: str):
+    with openlit.using_attributes({"gen_ai.conversation.id": conversation_id, "user.id": user_id}):
+        return crew.kickoff(inputs={"question": question})
+
+
+print(handle_message("session-abc", "user-42", "Where is order A1234?"))
+```
+
+대화 ID가 없는 실행도 수집되며 트레이스 단위로 묶입니다.
+
+### 5단계: Agnost AI에서 트레이스 확인하기
+
+Crew를 실행한 뒤 [Agnost AI](https://app.agnost.ai)를 여세요. 각 대화가 사용자 아래에 표시되며, Agent 실행(Task 입력과 최종 답변), 프롬프트, 응답, 토큰 사용량, 지연 시간이 포함된 각 LLM 호출, 그리고 모델이 요청한 도구 호출과 인자를 확인할 수 있습니다.
+
+## 참고 자료
+
+- [Agnost AI CrewAI 가이드](https://docs.agnost.ai/crewai)
+- [Agnost AI OpenTelemetry 문서](https://docs.agnost.ai/otel)
+- [OpenLit 사용자 정의 속성](https://docs.openlit.io/latest/sdk/features/custom-attributes)
