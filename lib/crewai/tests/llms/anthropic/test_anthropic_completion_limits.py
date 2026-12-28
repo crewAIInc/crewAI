@@ -12,6 +12,9 @@ from crewai.llms.providers.anthropic.completion import (
     [
         {"timeout": 0},
         {"timeout": -1.0},
+        {"timeout": float("inf")},
+        {"timeout": float("-inf")},
+        {"timeout": float("nan")},
         {"max_retries": -1},
         {"max_tokens": 0},
         {"max_tokens": -5},
