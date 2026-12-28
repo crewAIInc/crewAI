@@ -2589,3 +2589,22 @@ def test_anthropic_effort_keeps_other_output_settings():
         "output_config": {"format": {"type": "json_schema"}, "effort": "medium"},
         "other": 1,
     }
+
+
+def test_anthropic_to_config_dict_keeps_seed_and_penalties():
+    """BaseLLM fields set to zero must survive a to_config_dict round trip."""
+    llm = LLM(
+        model="anthropic/claude-sonnet-4-5",
+        seed=0,
+        frequency_penalty=0.0,
+        presence_penalty=0.0,
+    )
+    config = llm.to_config_dict()
+    assert config["seed"] == 0
+    assert config["frequency_penalty"] == 0.0
+    assert config["presence_penalty"] == 0.0
+
+    rebuilt = LLM(**config)
+    assert rebuilt.seed == 0
+    assert rebuilt.frequency_penalty == 0.0
+    assert rebuilt.presence_penalty == 0.0

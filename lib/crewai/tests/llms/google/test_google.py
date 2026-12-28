@@ -1501,3 +1501,35 @@ def test_gemini_no_thinking_tokens_defaults_to_zero():
     usage = llm._extract_token_usage(mock_response)
     assert usage["reasoning_tokens"] == 0
     assert usage["cached_prompt_tokens"] == 0
+
+
+def test_gemini_to_config_dict_includes_sampling_settings():
+    """seed and penalties survive a to_config_dict round trip."""
+    from crewai.llms.providers.gemini.completion import GeminiCompletion
+
+    with patch.dict(os.environ, {"GOOGLE_API_KEY": "test-key"}):
+        llm = GeminiCompletion(
+            model="gemini-2.0-flash-001",
+            seed=7,
+            frequency_penalty=0.3,
+            presence_penalty=0.4,
+        )
+        config = llm.to_config_dict()
+        assert config["seed"] == 7
+        assert config["frequency_penalty"] == 0.3
+        assert config["presence_penalty"] == 0.4
+
+        rebuilt = GeminiCompletion(**config)
+        assert rebuilt.seed == 7
+        assert rebuilt.frequency_penalty == 0.3
+        assert rebuilt.presence_penalty == 0.4
+
+
+def test_gemini_to_config_dict_omits_unset_sampling_settings():
+    from crewai.llms.providers.gemini.completion import GeminiCompletion
+
+    with patch.dict(os.environ, {"GOOGLE_API_KEY": "test-key"}):
+        config = GeminiCompletion(model="gemini-2.0-flash-001").to_config_dict()
+        assert "seed" not in config
+        assert "frequency_penalty" not in config
+        assert "presence_penalty" not in config
