@@ -87,6 +87,7 @@ class FileHandler:
             ValueError: If logging fails.
         """
         try:
+            os.makedirs(os.path.dirname(self._path) or os.curdir, exist_ok=True)
             with store_lock(f"file:{os.path.realpath(self._path)}"):
                 now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 log_entry = {"timestamp": now, **kwargs}
