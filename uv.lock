@@ -2166,7 +2166,7 @@ requires-dist = [
     { name = "oracledb", marker = "extra == 'oracledb'", specifier = ">=2.2.0" },
     { name = "oxylabs", marker = "extra == 'oxylabs'", specifier = ">=2.0.0,<4" },
     { name = "patronus", marker = "extra == 'patronus'", specifier = ">=0.0.16" },
-    { name = "pixeltable", marker = "python_full_version >= '3.11' and extra == 'pixeltable'", specifier = ">=0.7.8" },
+    { name = "pixeltable", marker = "python_full_version >= '3.11' and extra == 'pixeltable'", specifier = ">=0.7.26" },
     { name = "playwright", marker = "extra == 'bedrock'", specifier = ">=1.52.0" },
     { name = "psycopg2-binary", marker = "extra == 'postgresql'", specifier = ">=2.9.10" },
     { name = "pygithub", marker = "extra == 'github'", specifier = "==1.59.1" },
