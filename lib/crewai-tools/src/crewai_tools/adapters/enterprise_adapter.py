@@ -1,3 +1,4 @@
+from contextlib import suppress
 import json
 import os
 import re
@@ -5,7 +6,7 @@ from typing import Any, Literal, Optional, Union, _SpecialForm, cast, get_origin
 import warnings
 
 from crewai.tools import BaseTool
-from pydantic import Field, create_model
+from pydantic import BaseModel, Field, create_model
 import requests
 
 
@@ -62,22 +63,18 @@ class EnterpriseActionTool(BaseTool):
                 field_type, is_required, param_desc
             )
 
+        # The plugin treats each ``x = create_model()`` as a class definition, so
+        # build the fallback once and let the dynamic schema replace it.
+        fallback_schema = create_model(
+            f"{self._base_name}Schema",
+            input_text=(str, Field(description="Input for the action")),
+        )
+        args_schema: type[BaseModel] = fallback_schema
         if field_definitions:
-            try:
+            with suppress(Exception):
                 args_schema = create_model(  # type: ignore[call-overload]
                     f"{self._base_name}Schema", **field_definitions
                 )
-            except Exception:
-                args_schema = create_model(
-                    f"{self._base_name}Schema",
-                    input_text=(str, Field(description="Input for the action")),
-                )
-        else:
-            # Fallback for empty schema
-            args_schema = create_model(
-                f"{self._base_name}Schema",
-                input_text=(str, Field(description="Input for the action")),
-            )
 
         super().__init__(name=name, description=description, args_schema=args_schema)
         self.enterprise_action_token = enterprise_action_token

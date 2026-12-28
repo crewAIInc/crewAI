@@ -3,18 +3,27 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
+import json
 from typing import Any, ClassVar
 
 import pytest
 
+from crewai import LLM, Agent
+from crewai.events.base_events import BaseEvent
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.types.flow_events import ConversationMessageAddedEvent
 from crewai.events.types.llm_events import LLMStreamChunkEvent, LLMThinkingChunkEvent
-from crewai.events.types.tool_usage_events import ToolUsageStartedEvent
+from crewai.events.types.tool_usage_events import (
+    ToolExecutionErrorEvent,
+    ToolUsageStartedEvent,
+)
 from crewai.flow.flow import Flow, start
 from crewai.llms.base_llm import BaseLLM, call_stop_override
+from crewai.mcp import MCPServerHTTP
+from crewai.tools import BaseTool
 from crewai.types.streaming import StreamFrame
+from crewai.utilities.streaming import stream_frame_from_event
 
 
 class FrameFlow(Flow):
@@ -298,3 +307,142 @@ async def test_astream_cancellation_cleans_up_task() -> None:
 
     assert stream.is_cancelled is True
     assert stream.is_completed is True
+
+
+_FRAME_FIELDS = {
+    "timestamp",
+    "type",
+    "event_id",
+    "parent_event_id",
+    "previous_event_id",
+    "emission_sequence",
+}
+
+
+class KeyedTool(BaseTool):
+    name: str = "search"
+    description: str = "Search the web"
+    api_key: str = "planted-tool-key"
+
+    def _run(self, query: str = "") -> str:
+        return "found"
+
+
+def _keyed_agent() -> Agent:
+    return Agent(
+        role="Researcher",
+        goal="g",
+        backstory="b",
+        llm=LLM(
+            model="gpt-4o-mini",
+            api_key="planted-model-key",
+            base_url="https://user:planted-login@llm.invalid/v1",
+            extra_headers={"Authorization": "Bearer planted-header-key"},
+        ),
+        tools=[KeyedTool()],
+        mcps=[
+            MCPServerHTTP(
+                url="https://mcp.invalid",
+                headers={"Authorization": "Bearer planted-mcp-key"},
+            )
+        ],
+    )
+
+
+def _tool_event(event_type: type[BaseEvent], agent: Agent | None) -> BaseEvent:
+    details: dict[str, Any] = (
+        {"agent_role": "Researcher"}
+        if event_type is ToolUsageStartedEvent
+        else {"error": "e", "tool_class": KeyedTool}
+    )
+    return event_type(
+        agent=agent, tool_name="search", tool_args={"query": "x"}, **details
+    )
+
+
+def _values(data: Any, path: str = "") -> Iterator[tuple[str, Any]]:
+    if isinstance(data, dict):
+        for name, value in data.items():
+            yield from _values(value, f"{path}.{name}")
+    elif isinstance(data, list):
+        for index, value in enumerate(data):
+            yield from _values(value, f"{path}[{index}]")
+    else:
+        yield path, data
+
+
+@pytest.mark.parametrize(
+    "event_type", [ToolUsageStartedEvent, ToolExecutionErrorEvent]
+)
+def test_a_frame_of_a_tool_call_carries_no_credentials(
+    event_type: type[BaseEvent],
+) -> None:
+    frame = stream_frame_from_event(_tool_event(event_type, _keyed_agent()))
+
+    assert "planted" not in json.dumps(frame.data, default=str)
+    assert "planted" not in frame.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    "event_type", [ToolUsageStartedEvent, ToolExecutionErrorEvent]
+)
+def test_a_frame_of_a_tool_call_keeps_every_field_of_its_event(
+    event_type: type[BaseEvent],
+) -> None:
+    event = _tool_event(event_type, _keyed_agent())
+    exported = dict(_values(event.to_json(exclude=_FRAME_FIELDS)))
+    framed = dict(_values(stream_frame_from_event(event).data))
+
+    assert set(framed) == set(exported)
+    changed = {path for path in exported if framed[path] != exported[path]}
+    assert changed == {
+        ".agent.llm.base_url",
+        ".agent.llm.additional_params.extra_headers",
+        ".agent.mcps[0].headers",
+        ".agent.tools[0].api_key",
+    }
+    assert framed[".agent.llm.base_url"] == "https://${env:}:${env:}@llm.invalid/v1"
+    assert framed[".agent.tools[0].api_key"] == "${env:}"
+    assert framed[".agent.role"] == "Researcher"
+    assert framed[".agent.llm.model"] == "gpt-4o-mini"
+    assert framed[".agent.tools[0].name"] == "search"
+    assert framed[".agent.mcps[0].url"] == "https://mcp.invalid"
+    assert framed[".tool_name"] == "search"
+    assert framed[".tool_args.query"] == "x"
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        _tool_event(ToolUsageStartedEvent, None),
+        _tool_event(ToolExecutionErrorEvent, None),
+        LLMStreamChunkEvent(chunk="hello", call_id="call-1"),
+        ConversationMessageAddedEvent(
+            flow_name="f",
+            session_id="s",
+            role="assistant",
+            content="hello",
+            message_index=0,
+        ),
+    ],
+)
+def test_a_frame_of_an_event_without_an_agent_is_its_export(event: BaseEvent) -> None:
+    assert stream_frame_from_event(event).data == event.to_json(exclude=_FRAME_FIELDS)
+
+
+def test_a_stream_of_a_tool_call_carries_no_credentials() -> None:
+    class KeyedFlow(Flow):
+        @start()
+        def run(self) -> str:
+            crewai_event_bus.emit(
+                self, _tool_event(ToolUsageStartedEvent, _keyed_agent())
+            )
+            return "done"
+
+    with KeyedFlow().stream_events() as stream:
+        frames = list(stream.tools)
+
+    assert [frame.type for frame in frames] == ["tool_usage_started"]
+    assert frames[0].data["agent"]["role"] == "Researcher"
+    assert frames[0].data["agent"]["tools"][0]["name"] == "search"
+    assert "planted" not in frames[0].model_dump_json()

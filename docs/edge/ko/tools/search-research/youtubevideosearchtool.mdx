@@ -15,8 +15,8 @@ mode: "wide"
 
 이 도구는 `crewai_tools` 패키지의 일부로, Youtube 동영상 콘텐츠 내에서 의미 기반 검색을 수행하도록 설계되었으며 Retrieval-Augmented Generation (RAG) 기술을 활용합니다.
 이 도구는 패키지 내 여러 "검색" 도구 중 하나로, 다양한 소스에 대해 RAG를 활용합니다.
-YoutubeVideoSearchTool은 검색에 유연성을 제공합니다. 사용자는 특정 동영상 URL을 지정하지 않고도 Youtube 동영상 콘텐츠 전반에 걸쳐 검색할 수 있으며,
-URL을 제공하여 특정 Youtube 동영상에 대해 검색을 제한할 수도 있습니다.
+YoutubeVideoSearchTool은 검색에 유연성을 제공합니다. 사용자는 도구를 생성할 때 동영상 URL을 제공하거나,
+검색할 때마다 URL을 전달할 수 있습니다.
 
 ## 설치
 
@@ -82,14 +82,13 @@ video_researcher = Agent(
 
 `YoutubeVideoSearchTool`은(는) 다음과 같은 매개변수를 허용합니다:
 
-- **youtube_video_url**: 선택 사항. 검색할 YouTube 비디오의 URL입니다. 초기화 시 제공되면, 에이전트가 도구를 사용할 때 해당 URL을 지정할 필요가 없습니다.
+- **youtube_video_url**: 선택 사항. 도구의 컬렉션에 추가할 YouTube 비디오의 URL입니다. 초기화 시 제공되면, 에이전트가 도구를 사용할 때 해당 URL을 지정할 필요가 없습니다. 동영상은 도구의 공유 컬렉션(`collection_name`, 기본값 `rag_tool_collection`)에 추가되며, 검색이 해당 동영상으로 제한되지 않습니다.
 - **config**: 선택 사항. LLM 및 임베더 설정을 포함한 기본 RAG 시스템의 구성입니다.
-- **summarize**: 선택 사항. 검색된 콘텐츠를 요약할지 여부입니다. 기본값은 `False`입니다.
 
 에이전트와 함께 도구를 사용할 때 에이전트가 제공해야 하는 항목:
 
 - **search_query**: 필수. 비디오 콘텐츠에서 관련 정보를 찾기 위한 검색 질의입니다.
-- **youtube_video_url**: 초기화 시 제공되지 않은 경우에만 필수. 검색할 YouTube 비디오의 URL입니다.
+- **youtube_video_url**: 초기화 시 제공되지 않은 경우에만 필수. 검색 전에 컬렉션에 추가할 YouTube 비디오의 URL입니다.
 
 ## 사용자 지정 모델 및 임베딩
 

@@ -37,7 +37,12 @@ def _load_user_data() -> dict[str, Any]:
     if p.exists():
         try:
             return cast(dict[str, Any], json.loads(p.read_text()))
-        except (json.JSONDecodeError, OSError, PermissionError) as e:
+        except (
+            json.JSONDecodeError,
+            UnicodeDecodeError,
+            OSError,
+            PermissionError,
+        ) as e:
             logger.warning("Failed to load user data: %s", e)
     return {}
 

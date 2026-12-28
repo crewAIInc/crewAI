@@ -126,3 +126,15 @@ def test_an_older_commands_empty_file_is_a_request_that_trusts_no_amp() -> None:
         assert eval_handshake.evaluation_trusts_amp("https://app.crewai.com") is False
     finally:
         del os.environ[eval_handshake.AWAITING_ENV]
+
+
+def test_a_file_that_cannot_be_decoded_means_no_evaluation() -> None:
+    token = "b" * 32
+    eval_handshake.awaiting_dir().mkdir(parents=True)
+    (eval_handshake.awaiting_dir() / token).write_bytes(b"\xff\xfe\x00\x00")
+    os.environ[eval_handshake.AWAITING_ENV] = token
+    try:
+        assert eval_handshake.awaited_evaluation() is None
+        assert eval_handshake.run_awaited_by_evaluation() is False
+    finally:
+        del os.environ[eval_handshake.AWAITING_ENV]

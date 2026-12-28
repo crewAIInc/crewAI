@@ -135,14 +135,10 @@ class SnowflakeSearchTool(BaseTool):
                 import subprocess
 
                 try:
+                    # The extra carries the version floors that keep out
+                    # releases with known advisories.
                     subprocess.run(
-                        [  # noqa: S607
-                            "uv",
-                            "add",
-                            "cryptography",
-                            "snowflake-connector-python",
-                            "snowflake-sqlalchemy",
-                        ],
+                        ["uv", "add", "crewai-tools[snowflake]"],  # noqa: S607
                         check=True,
                     )
 
@@ -154,7 +150,7 @@ class SnowflakeSearchTool(BaseTool):
             else:
                 raise ImportError(
                     "Snowflake dependencies not found. Please install them by running "
-                    "`uv add cryptography snowflake-connector-python snowflake-sqlalchemy`"
+                    "`uv add 'crewai-tools[snowflake]'`"
                 ) from None
 
     async def _get_connection(self) -> SnowflakeConnection:

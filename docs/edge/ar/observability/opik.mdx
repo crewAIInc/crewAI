@@ -49,7 +49,7 @@ mode: "wide"
       import getpass
 
       if "OPENAI_API_KEY" not in os.environ:
-      os.environ["OPENAI_API_KEY"] = getpass.getpass("Enter your OpenAI API key: ")
+          os.environ["OPENAI_API_KEY"] = getpass.getpass("Enter your OpenAI API key: ")
       ```
     </Step>
     <Step title="استخدام CrewAI">

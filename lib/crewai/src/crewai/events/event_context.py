@@ -263,6 +263,8 @@ SCOPE_STARTING_EVENTS: frozenset[str] = frozenset(
         "a2a_server_task_started",
         "a2a_parallel_delegation_started",
         "agent_reasoning_started",
+        "plan_step_execution_started",
+        "step_observation_started",
     }
 )
 
@@ -316,6 +318,10 @@ SCOPE_ENDING_EVENTS: frozenset[str] = frozenset(
         "a2a_parallel_delegation_completed",
         "agent_reasoning_completed",
         "agent_reasoning_failed",
+        "plan_step_execution_completed",
+        "plan_step_execution_failed",
+        "step_observation_completed",
+        "step_observation_failed",
     }
 )
 
@@ -368,4 +374,8 @@ VALID_EVENT_PAIRS: dict[str, str] = {
     "a2a_parallel_delegation_completed": "a2a_parallel_delegation_started",
     "agent_reasoning_completed": "agent_reasoning_started",
     "agent_reasoning_failed": "agent_reasoning_started",
+    "plan_step_execution_completed": "plan_step_execution_started",
+    "plan_step_execution_failed": "plan_step_execution_started",
+    "step_observation_completed": "step_observation_started",
+    "step_observation_failed": "step_observation_started",
 }
