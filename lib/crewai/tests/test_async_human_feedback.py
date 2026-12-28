@@ -1376,6 +1376,42 @@ class TestAsyncHumanFeedbackEdgeCases:
 
             assert flow.last_human_feedback.outcome == "approved"
 
+    def test_empty_feedback_without_default_outcome_stays_pending(self) -> None:
+        """An empty reply selects no emit option and leaves the review pending."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "test_flows.db")
+            persistence = SQLiteFlowPersistence(db_path)
+
+            class TestFlow(Flow):
+                @start()
+                def generate(self):
+                    return "content"
+
+            context = PendingFeedbackContext(
+                flow_id="ambiguous-test",
+                flow_class="test.Flow",
+                method_name="generate",
+                method_output="content",
+                message="Review:",
+                emit=["approved", "rejected"],
+            )
+            persistence.save_pending_feedback(
+                flow_uuid="ambiguous-test",
+                context=context,
+                state_data={"id": "ambiguous-test"},
+            )
+
+            flow = TestFlow.from_pending("ambiguous-test", persistence)
+
+            with patch("crewai.flow.runtime.crewai_event_bus.emit"):
+                with pytest.raises(
+                    HumanFeedbackCollapseError, match="default_outcome"
+                ):
+                    flow.resume("   ")
+
+            assert flow._pending_feedback_context is not None
+            assert persistence.load_pending_feedback("ambiguous-test") is not None
+
     def test_resume_without_feedback_uses_default(self) -> None:
         """Test that resume() can be called without feedback argument."""
         with tempfile.TemporaryDirectory() as tmpdir:

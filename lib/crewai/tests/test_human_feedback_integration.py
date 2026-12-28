@@ -16,6 +16,10 @@ from pydantic import BaseModel
 
 from crewai.flow import Flow, HumanFeedbackResult, human_feedback, listen, or_, start
 from crewai.flow.flow import FlowState
+from crewai.flow.human_feedback import (
+    HumanFeedbackCollapseError,
+    _prompt_for_feedback,
+)
 
 
 class TestRoutingIntegration:
@@ -701,31 +705,31 @@ class TestEventEmission:
 class TestEdgeCases:
     """Tests for edge cases and error handling."""
 
-    @patch("builtins.input", return_value="")
-    @patch("builtins.print")
-    def test_empty_feedback_first_outcome_fallback(self, mock_print, mock_input):
-        """Test that empty feedback without default uses first outcome for routing, but returns method output."""
+    def test_empty_feedback_without_default_fails_closed(self):
+        """Empty feedback names no outcome, so the flow does not route at all."""
+        routed: list[str] = []
 
-        class FallbackFlow(Flow):
+        class NoDefaultFlow(Flow):
             @start()
             @human_feedback(
                 message="Review:",
                 emit=["first", "second", "third"],
-                llm="gpt-4o-mini",
                 # No default_outcome specified
             )
             def review(self):
                 return "content"
 
-        flow = FallbackFlow()
+            @listen("first")
+            def on_first(self):
+                routed.append("first")
+
+        flow = NoDefaultFlow()
 
         with patch.object(flow, "_request_human_feedback", return_value=""):
-            result = flow.kickoff()
+            with pytest.raises(HumanFeedbackCollapseError, match="default_outcome"):
+                flow.kickoff()
 
-        # Flow result is the method's return value, NOT the collapsed outcome
-        assert result == "content"
-        # But outcome is still set to first for routing purposes
-        assert flow.last_human_feedback.outcome == "first"
+        assert routed == []
 
     @patch("builtins.input", return_value="whitespace only   ")
     @patch("builtins.print")
@@ -773,6 +777,88 @@ class TestEdgeCases:
         assert result.output == "content"
         assert result.feedback == "feedback"
         assert result.outcome is None  # No routing, no outcome
+
+
+class TestPressEnterAtTheReviewPrompt:
+    """Pressing Enter is a skip, never a vote for the first emit option."""
+
+    def test_enter_is_asked_again_instead_of_approving(self):
+        from crewai.events.event_listener import event_listener
+
+        routed: list[str] = []
+
+        class ReviewFlow(Flow):
+            @start()
+            @human_feedback(message="Review:", emit=["approved", "rejected"])
+            def review(self):
+                return "draft payment"
+
+            @listen("approved")
+            def on_approved(self):
+                routed.append("approved")
+
+            @listen("rejected")
+            def on_rejected(self):
+                routed.append("rejected")
+
+        flow = ReviewFlow()
+
+        with (
+            patch.object(event_listener.formatter, "pause_live_updates"),
+            patch.object(event_listener.formatter, "resume_live_updates"),
+            patch("builtins.input", side_effect=["", "rejected"]),
+        ):
+            flow.kickoff()
+
+        assert routed == ["rejected"]
+        assert flow.last_human_feedback.outcome == "rejected"
+
+
+class TestFeedbackPromptHint:
+    """The hint above the prompt says what an empty answer stands for."""
+
+    @staticmethod
+    def _printed(console: MagicMock) -> str:
+        return " ".join(str(call.args[0]) for call in console.print.call_args_list)
+
+    def test_hint_names_the_default_outcome(self):
+        console = MagicMock()
+
+        with patch("builtins.input", return_value=""):
+            answer = _prompt_for_feedback(
+                console, ["approved", "rejected"], "rejected"
+            )
+
+        assert answer == ""
+        assert "Press Enter for 'rejected'" in self._printed(console)
+
+    def test_hint_still_offers_skip_without_emit(self):
+        console = MagicMock()
+
+        with patch("builtins.input", return_value=""):
+            answer = _prompt_for_feedback(console, None, None)
+
+        assert answer == ""
+        assert "Press Enter to skip" in self._printed(console)
+
+    def test_hint_does_not_offer_a_skip_that_picks_an_option(self):
+        console = MagicMock()
+
+        with patch("builtins.input", side_effect=["", "approved"]):
+            answer = _prompt_for_feedback(console, ["approved", "rejected"], None)
+
+        printed = self._printed(console)
+        assert answer == "approved"
+        assert "Press Enter to skip" not in printed
+        assert "An answer is required" in printed
+
+    @pytest.mark.parametrize("abort", [EOFError, KeyboardInterrupt])
+    def test_an_aborted_prompt_is_not_an_answer(self, abort: type[BaseException]):
+        console = MagicMock()
+
+        with patch("builtins.input", side_effect=abort):
+            with pytest.raises(abort):
+                _prompt_for_feedback(console, ["approved", "rejected"], None)
 
 
 class TestLLMConfigPreservation:

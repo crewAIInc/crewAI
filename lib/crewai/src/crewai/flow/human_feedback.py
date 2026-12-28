@@ -68,6 +68,8 @@ from pydantic import BaseModel, Field, Secret, SecretBytes, SecretStr
 
 
 if TYPE_CHECKING:
+    from rich.console import Console
+
     from crewai.flow.async_feedback.types import HumanFeedbackProvider
     from crewai.flow.runtime import Flow
     from crewai.llms.base_llm import BaseLLM
@@ -83,6 +85,35 @@ __all__ = ["HumanFeedbackCollapseError", "HumanFeedbackResult", "human_feedback"
 
 class HumanFeedbackCollapseError(ValueError):
     """Raised when human feedback cannot be mapped to an emit outcome."""
+
+
+def _prompt_for_feedback(
+    console: Console, emit: Sequence[str] | None, default_outcome: str | None
+) -> str:
+    """Read feedback on the terminal, saying what an empty answer stands for.
+
+    An empty answer only stands for an outcome when ``default_outcome`` is set.
+    Without it the reviewer is asked again, so pressing Enter never picks an
+    emit option (in particular never an approval) on the reviewer's behalf.
+    """
+    if not emit:
+        hint = "(Press Enter to skip, or type your feedback)"
+    elif default_outcome:
+        hint = f"(Press Enter for {default_outcome!r}, or type your feedback)"
+    else:
+        hint = f"(Type your feedback: one of {list(emit)})"
+    console.print(f"{hint}\n", style="cyan", markup=False)
+
+    while True:
+        answer = input("Your feedback: ").strip()
+        if answer or not emit or default_outcome:
+            return answer
+        console.print(
+            f"An answer is required: one of {list(emit)}, "
+            "or set default_outcome= on @human_feedback.",
+            style="cyan",
+            markup=False,
+        )
 
 
 def _match_collapse_outcome(response_text: str, outcomes: Sequence[str]) -> str | None:
@@ -204,7 +235,9 @@ class HumanFeedbackConfig:
             None means resolve at runtime via create_llm (decorator
             value, then MODEL / MODEL_NAME / OPENAI_MODEL_NAME, then
             DEFAULT_LLM_MODEL).
-        default_outcome: The outcome to use when no feedback is provided.
+        default_outcome: The outcome an empty answer stands for. Optional, but
+            without it an empty answer selects no emit option and the review
+            fails closed (on the terminal, the question is asked again).
         metadata: Optional metadata for enterprise integrations.
         provider: Optional custom feedback provider for async workflows.
         answer_in_chat: Whether a chat client may answer this review (AG-UI
