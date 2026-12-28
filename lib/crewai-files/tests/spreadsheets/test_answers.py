@@ -237,6 +237,25 @@ class TestInspect:
 
 
 class TestRows:
+    def test_colliding_sheet_names_can_be_queried_independently(self) -> None:
+        book = parse(
+            xlsx(
+                ("Q1  Revenue", [["Item", "Amount"], ["One", 11]]),
+                ("Q1 Revenue", [["Item", "Amount"], ["Two", 22]]),
+                ("Q1 Revenue (2)", [["Item", "Amount"], ["Three", 33]]),
+            ),
+            "report.xlsx",
+        )
+        overview = answers.overview(book, "report.xlsx")
+        for name, row in [
+            ("Q1 Revenue (3)", "2 | One | 11"),
+            ("Q1 Revenue", "2 | Two | 22"),
+            ("Q1 Revenue (2)", "2 | Three | 33"),
+        ]:
+            assert f'Sheet "{name}"' in overview
+            result = ask(book, "report.xlsx", operation="rows", sheet=name.lower())
+            assert body(result).splitlines()[-1] == row
+
     def test_a_page_of_rows_with_the_filters_in_the_headline(self):
         result = ask(
             operation="rows",

@@ -7,7 +7,7 @@ sheet's extent is measured from its XML before calamine reads it.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 import csv
 from dataclasses import dataclass, field
 import datetime
@@ -205,16 +205,17 @@ def _read_xlsx(data: bytes) -> Workbook:
     # Which sheets fit is decided from their XML alone, so a sheet that doesn't is
     # never handed to calamine, and calamine never opens a file where none does.
     extents = _measure_archive(data)
+    names = _unique_sheet_names(extents)
     readable: set[str] = set()
     too_far: dict[str, tuple[int, int] | None] = {}
     cells_left = _MAX_CELLS
     for sheet_name, extent in list(extents.items())[:_MAX_SHEETS]:
         if extent is None or extent[0] * extent[1] > cells_left:
-            too_far[_sheet_name(sheet_name)] = extent
+            too_far[names[sheet_name]] = extent
             continue
         cells_left -= extent[0] * extent[1]
         readable.add(sheet_name)
-    unread = [_sheet_name(n) for n in list(extents)[_MAX_SHEETS:]]
+    unread = [names[n] for n in list(extents)[_MAX_SHEETS:]]
     if not readable:
         if too_far:
             raise SpreadsheetError("too_far", _TOO_FAR)
@@ -236,7 +237,7 @@ def _read_xlsx(data: bytes) -> Workbook:
             grid, more = _trim(cells)
             sheets.append(
                 Sheet(
-                    name=_sheet_name(meta.name),
+                    name=names[meta.name],
                     hidden=meta.visible != SheetVisibleEnum.Visible,
                     grid=grid,
                     more_columns=more,
@@ -636,7 +637,37 @@ def _sheet_name(raw: str) -> str:
     """A sheet's name as it is shown and asked for: one line, no double quote to
     break out of the quotes it is shown in, and at most Excel's own 31 characters
     (a longer one is not a name Excel wrote)."""
-    return " ".join(raw.split()).replace('"', "'")[:_MAX_SHEET_NAME]
+    return " ".join(raw.split()).replace('"', "'")[:_MAX_SHEET_NAME].rstrip()
+
+
+def _unique_sheet_names(raw_names: Iterable[str]) -> dict[str, str]:
+    """Assign queryable labels without shadowing literal or normalized names."""
+    names = {raw: _sheet_name(raw) or "Sheet" for raw in raw_names}
+    literal: dict[str, str] = {}
+    for raw, label in names.items():
+        if raw == label:
+            literal.setdefault(label.casefold(), raw)
+
+    reserved = {label.casefold() for label in names.values()}
+    used = set(literal)
+    next_suffix: dict[str, int] = {}
+    for raw, label in names.items():
+        key = label.casefold()
+        if key not in used or literal.get(key) == raw:
+            used.add(key)
+            continue
+
+        number = next_suffix.get(key, 2)
+        while True:
+            suffix = f" ({number})"
+            candidate = label[: _MAX_SHEET_NAME - len(suffix)].rstrip() + suffix
+            number += 1
+            if candidate.casefold() not in reserved:
+                names[raw] = candidate
+                reserved.add(candidate.casefold())
+                next_suffix[key] = number
+                break
+    return names
 
 
 def text_of(value: object, limit: int | None = None) -> str:
