@@ -75,7 +75,7 @@ scrape_tool = ScrapeElementFromWebsiteTool(
 
 - **website_url**: اختياري. عنوان URL للموقع المراد استخراجه. إذا تم تقديمه أثناء التهيئة، لن يحتاج الوكيل إلى تحديده عند استخدام الأداة.
 - **css_element**: اختياري. محدد CSS للعناصر المراد استخراجها. إذا تم تقديمه أثناء التهيئة، لن يحتاج الوكيل إلى تحديده عند استخدام الأداة.
-- **cookies**: اختياري. قاموس بمفتاحين `name` و`value`، يُرسل مع الطلب كملف تعريف ارتباط واحد باسم `name`. تُقرأ القيمة `value` على أنها اسم متغير بيئة، وليست قيمة ملف تعريف الارتباط نفسها. لا يُطبَّق إلا إذا تم تقديم `website_url` أيضاً أثناء التهيئة. يمكن أن يكون مفيداً للمواقع التي تتطلب مصادقة.
+- **cookies**: اختياري. قاموس بمفتاحين `name` و`value`، يُرسل مع الطلب كملف تعريف ارتباط واحد باسم `name`. تُقرأ القيمة `value` على أنها اسم متغير بيئة، وليست قيمة ملف تعريف الارتباط نفسها. إذا لم تحدد `website_url`، فأضف `domain` الخاص بالموقع، مثل `{"name": "session", "value": "SESSION_COOKIE", "domain": "example.com"}`؛ وبدونه لا يُرسل ملف تعريف الارتباط، لأن الوكيل هو من يختار الموقع. عند تحديد `domain`، يُرسل ملف تعريف الارتباط إلى ذلك الموقع ونطاقاته الفرعية فقط. يمكن أن يكون مفيداً للمواقع التي تتطلب مصادقة.
 
 ## الاستخدام
 
@@ -128,7 +128,9 @@ class ScrapeElementFromWebsiteTool(BaseTool):
         page = safe_get(
             website_url,
             headers=self.headers,
-            cookies=self.cookies if self.cookies else {},
+            cookies=cookies_for_url(
+                self.cookies, self._cookie_domain, website_url, self.website_url
+            ),
             timeout=30,
         )
         parsed = BeautifulSoup(page.content, "html.parser")

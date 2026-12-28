@@ -2,9 +2,10 @@ import os
 import re
 from typing import Any
 
-from pydantic import Field
+from pydantic import Field, PrivateAttr
 
 from crewai_tools.security.safe_requests import safe_get
+from crewai_tools.utilities.cookies import cookies_for_url
 
 
 try:
@@ -33,6 +34,7 @@ class ScrapeWebsiteTool(BaseTool):
     args_schema: type[BaseModel] = ScrapeWebsiteToolSchema
     website_url: str | None = None
     cookies: dict[str, str] | None = None
+    _cookie_domain: str | None = PrivateAttr(default=None)
     headers: dict[str, str] | None = Field(
         default_factory=lambda: {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/96.0.4664.110 Safari/537.36",
@@ -63,8 +65,9 @@ class ScrapeWebsiteTool(BaseTool):
             )
             self.args_schema = FixedScrapeWebsiteToolSchema
             self._generate_description()
-            if cookies is not None:
-                self.cookies = {cookies["name"]: os.getenv(cookies["value"]) or ""}
+        if cookies is not None:
+            self.cookies = {cookies["name"]: os.getenv(cookies["value"]) or ""}
+            self._cookie_domain = cookies.get("domain")
 
     def _run(
         self,
@@ -78,7 +81,9 @@ class ScrapeWebsiteTool(BaseTool):
             website_url,
             timeout=15,
             headers=self.headers,
-            cookies=self.cookies if self.cookies else {},
+            cookies=cookies_for_url(
+                self.cookies, self._cookie_domain, website_url, self.website_url
+            ),
         )
 
         page.encoding = page.apparent_encoding
