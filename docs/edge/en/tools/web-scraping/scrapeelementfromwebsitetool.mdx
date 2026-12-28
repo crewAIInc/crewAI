@@ -75,7 +75,7 @@ The `ScrapeElementFromWebsiteTool` accepts the following parameters during initi
 
 - **website_url**: Optional. The URL of the website to scrape. If provided during initialization, the agent won't need to specify it when using the tool.
 - **css_element**: Optional. The CSS selector for the elements to extract. If provided during initialization, the agent won't need to specify it when using the tool.
-- **cookies**: Optional. A dictionary with `name` and `value` keys, sent with the request as a single cookie named `name`. The `value` is read as the name of an environment variable, not as the cookie value itself. Only applied when `website_url` is also provided during initialization. This can be useful for websites that require authentication.
+- **cookies**: Optional. A dictionary with `name` and `value` keys, sent with the request as a single cookie named `name`. The `value` is read as the name of an environment variable, not as the cookie value itself. Unless you set `website_url`, include the site's `domain`, for example `{"name": "session", "value": "SESSION_COOKIE", "domain": "example.com"}`; without it the cookie is not sent, because the agent chooses the site. With a `domain`, the cookie is sent only to that site and its subdomains. This can be useful for websites that require authentication.
 
 ## Usage
 
@@ -128,7 +128,9 @@ class ScrapeElementFromWebsiteTool(BaseTool):
         page = safe_get(
             website_url,
             headers=self.headers,
-            cookies=self.cookies if self.cookies else {},
+            cookies=cookies_for_url(
+                self.cookies, self._cookie_domain, website_url, self.website_url
+            ),
             timeout=30,
         )
         parsed = BeautifulSoup(page.content, "html.parser")
