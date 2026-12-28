@@ -1,0 +1,112 @@
+---
+title: Pangolinfo 이커머스 도구
+description: Pangolinfo로 Walmart, Target, Best Buy, Home Depot, Lowe's, Costco, Shopify에서 상품을 검색하고 다듬은 리뷰를 가져옵니다.
+mode: "wide"
+---
+
+# Pangolinfo 이커머스 도구
+
+이 도구는 Pangolinfo의 리테일러 검색 및 리뷰 엔드포인트를 감쌉니다. 검색과 리뷰는 하나의 클라이언트를 공유하는 별도 도구이므로, 가격 에이전트는 리뷰 페이지네이션과 리뷰 필드 없이 상품 검색만 사용할 수 있습니다.
+
+지원 리테일러: Walmart, Target, Best Buy, Home Depot, Lowe's, Costco, Shopify 스토어프런트.
+
+## 설치
+
+```shell
+uv add crewai-tools requests
+```
+
+## 환경 변수
+
+- `PANGOLINFO_API_KEY` (필수)
+
+Pangolinfo 대시보드에서 API 키를 발급받으세요. Pangolinfo API 문서는 https://docs.pangolinfo.com/ 에서 확인하세요.
+
+두 도구 모두 `PANGOLINFO_API_KEY`가 없으면 생성 시점에 실패하므로, 잘못 구성된 크루는 어떤 태스크를 실행하기 전에 실패합니다.
+
+## 포함된 도구
+
+- `PangolinfoEcommerceSearchTool`: 상한이 적용된 간결한 결과 프로젝션을 갖춘 키워드 상품 검색.
+- `PangolinfoEcommerceReviewsTool`: ID 또는 URL로 상품 리뷰를 가져오며, 구매 확인 및 syndication/incentivized 신호를 보존합니다.
+
+## 검색 도구
+
+`max_results` 기본값은 10이며 1–50을 허용합니다. 결과는 있는 경우 상품 ID, URL, 제목, 가격, 통화, 평점, 리뷰 수, 이미지, 브랜드, 판매자, 재고 여부로 프로젝션됩니다.
+
+| 매개변수 | 필수 여부 | 참고 |
+| --- | --- | --- |
+| `retailer` | 예 | `walmart`, `target`, `bestbuy`, `homedepot`, `lowes`, `costco` 또는 `shopify` |
+| `keyword` | 예 | 검색 키워드, 최대 200자 |
+| `country` | 아니요 | Walmart, Best Buy, Costco는 기본값이 `US`이고 `CA`도 지원합니다. Target, Home Depot, Lowe's는 미국만 지원합니다. Shopify에서는 지원하지 않습니다 |
+| `domain` | Shopify 전용 | Shopify 검색에 필수 |
+| `page` | 아니요 | 1부터 시작하는 페이지, 1–20. Shopify 검색에서는 지원하지 않습니다 |
+| `max_results` | 아니요 | 기본값 10, 최대 50 |
+| `zip_code` | 아니요 | 호출별 우편번호. 설정하면 `zipCode`로 전달되고, 생략하면 우편번호 매개변수가 전송되지 않습니다 |
+
+현재 공개된 이커머스 검색 엔드포인트 문서에는 해당 엔드포인트용 우편번호 매개변수가 나와 있지 않습니다. `zip_code`는 대상 엔드포인트가 지원할 때만 전달하는 명시적 호출별 옵션으로 취급하고, 일반적인 엔드포인트 기본값에는 생략하세요.
+
+## 리뷰 도구
+
+`max_reviews` 기본값은 20이며 1–100을 허용합니다. 리뷰는 프로젝션 후 클라이언트에서 잘립니다.
+
+| 매개변수 | 필수 여부 | 참고 |
+| --- | --- | --- |
+| `retailer` | 예 | `walmart`, `target`, `bestbuy`, `homedepot`, `lowes`, `costco` 또는 `shopify` |
+| `product_id` | `product_id` 또는 `product_url` 중 하나 | 문자열로 전송되는 리테일러 상품 ID |
+| `product_url` | `product_id` 또는 `product_url` 중 하나 | 리테일러 상품 URL |
+| `country` | 아니요 | Walmart, Best Buy, Costco는 기본값이 `US`이고 `CA`도 지원합니다. Home Depot와 Lowe's는 미국만 지원합니다. Target에서는 지원하지 않습니다 |
+| `page` | 아니요 | 1부터 시작하는 리뷰 페이지 |
+| `page_size` | 아니요 | 리테일러 기본값을 쓰려면 생략하세요. Walmart US는 10만 허용합니다 |
+| `max_reviews` | 아니요 | 기본값 20, 최대 100 |
+| `include_merchant_reply` | 아니요 | 기본값 `false`; 반환되는 경우 판매자 응답을 포함합니다 |
+| `include_full_timestamps` | 아니요 | 기본값 `false`; 각 리뷰의 전체 `created_at`을 포함합니다 |
+
+기본 프로젝션에는 리뷰 ID, 평점, 제목, 리뷰 본문, `verified_purchase`, `is_syndicated`, `is_incentivized`, 날짜가 포함됩니다. 원본 `syndication` 객체가 있으면 보존됩니다. 판매자 답변과 전체 타임스탬프는 선택 사항입니다.
+
+## 예시
+
+### 상품 검색
+
+```python Code
+from crewai_tools import PangolinfoEcommerceSearchTool
+
+tool = PangolinfoEcommerceSearchTool()
+
+print(tool.run(
+    retailer="walmart",
+    keyword="wireless earbuds",
+    country="US",
+    max_results=10,
+))
+```
+
+Shopify에서는 국가와 페이지 대신 스토어프런트 도메인을 전달하세요.
+
+```python Code
+print(tool.run(
+    retailer="shopify",
+    keyword="slow juicer",
+    domain="example.com",
+    max_results=10,
+))
+```
+
+### 리뷰 가져오기
+
+```python Code
+from crewai_tools import PangolinfoEcommerceReviewsTool
+
+tool = PangolinfoEcommerceReviewsTool()
+
+print(tool.run(
+    retailer="target",
+    product_id="12345678",
+    max_reviews=20,
+))
+```
+
+## 문제 해결
+
+- 키 누락: 생성이 즉시 실패합니다. 두 도구 중 하나를 만들기 전에 `PANGOLINFO_API_KEY`를 설정하세요.
+- `domain` 없는 Shopify 검색: 요청을 보내기 전에 도구가 오류를 반환합니다.
+- Walmart US 리뷰: `page_size`를 생략하거나 10을 사용하세요. 다른 값은 요청 전에 거부됩니다.

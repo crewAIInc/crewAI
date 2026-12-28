@@ -1,0 +1,112 @@
+---
+title: Ferramentas de E-commerce da Pangolinfo
+description: Pesquise produtos e obtenha avaliações resumidas na Walmart, Target, Best Buy, Home Depot, Lowe's, Costco e Shopify com a Pangolinfo.
+mode: "wide"
+---
+
+# Ferramentas de E-commerce da Pangolinfo
+
+Estas ferramentas encapsulam os endpoints de pesquisa e avaliações de varejistas da Pangolinfo. Pesquisa e avaliações são ferramentas separadas que compartilham um único cliente, para que um agente de preços possa usar a pesquisa de produtos sem paginação de avaliações nem campos de avaliações.
+
+Varejistas compatíveis: Walmart, Target, Best Buy, Home Depot, Lowe's, Costco e vitrines Shopify.
+
+## Instalação
+
+```shell
+uv add crewai-tools requests
+```
+
+## Variáveis de Ambiente
+
+- `PANGOLINFO_API_KEY` (obrigatória)
+
+Obtenha uma chave de API no painel da Pangolinfo. Veja a documentação da API da Pangolinfo em https://docs.pangolinfo.com/.
+
+As duas ferramentas falham na construção quando `PANGOLINFO_API_KEY` está ausente, para que uma equipe mal configurada falhe antes de executar qualquer tarefa.
+
+## Ferramentas Incluídas
+
+- `PangolinfoEcommerceSearchTool`: pesquisa de produtos por palavra-chave com uma projeção de resultados limitada e enxuta.
+- `PangolinfoEcommerceReviewsTool`: avaliações de produtos por ID ou URL, preservando os sinais de compra verificada e de distribuição por terceiros/incentivo.
+
+## Ferramenta de Pesquisa
+
+`max_results` tem padrão 10 e aceita 1–50. Os resultados são projetados para ID do produto, URL, título, preço, moeda, avaliação, número de avaliações, imagem, marca, vendedor e disponibilidade quando presentes.
+
+| Parâmetro | Obrigatório | Observações |
+| --- | --- | --- |
+| `retailer` | Sim | `walmart`, `target`, `bestbuy`, `homedepot`, `lowes`, `costco` ou `shopify` |
+| `keyword` | Sim | Palavra-chave de pesquisa, até 200 caracteres |
+| `country` | Não | Walmart, Best Buy e Costco têm padrão `US` e também aceitam `CA`; Target, Home Depot e Lowe's são apenas para os EUA. Sem suporte no Shopify |
+| `domain` | Somente Shopify | Obrigatório na pesquisa do Shopify |
+| `page` | Não | Página começando em 1, de 1 a 20. Não compatível com a pesquisa do Shopify |
+| `max_results` | Não | Padrão 10, máximo 50 |
+| `zip_code` | Não | CEP/código postal por chamada. Quando definido, é enviado como `zipCode`; quando omitido, nenhum parâmetro de CEP é enviado |
+
+A documentação pública atual de pesquisa de e-commerce não lista um parâmetro de CEP para estes endpoints. Trate `zip_code` como uma opção explícita por chamada, a enviar apenas quando o endpoint de destino o suportar; omita-o para usar o padrão normal do endpoint.
+
+## Ferramenta de Avaliações
+
+`max_reviews` tem padrão 20 e aceita 1–100. As avaliações são truncadas no cliente após a projeção.
+
+| Parâmetro | Obrigatório | Observações |
+| --- | --- | --- |
+| `retailer` | Sim | `walmart`, `target`, `bestbuy`, `homedepot`, `lowes`, `costco` ou `shopify` |
+| `product_id` | Um de `product_id` ou `product_url` | ID do produto do varejista, enviado como string |
+| `product_url` | Um de `product_id` ou `product_url` | URL do produto do varejista |
+| `country` | Não | Walmart, Best Buy e Costco têm padrão `US` e também aceitam `CA`; Home Depot e Lowe's são apenas para os EUA. Sem suporte na Target |
+| `page` | Não | Página de avaliações começando em 1 |
+| `page_size` | Não | Omita para usar o padrão do varejista. Walmart US aceita apenas 10 |
+| `max_reviews` | Não | Padrão 20, máximo 100 |
+| `include_merchant_reply` | Não | Padrão `false`; inclui respostas do vendedor quando retornadas |
+| `include_full_timestamps` | Não | Padrão `false`; inclui o `created_at` completo de cada avaliação |
+
+A projeção padrão inclui ID da avaliação, avaliação, título, corpo da avaliação, `verified_purchase`, `is_syndicated`, `is_incentivized` e data. O objeto `syndication` bruto é preservado quando presente. Respostas do vendedor e carimbos de data/hora completos são opcionais.
+
+## Exemplos
+
+### Pesquisar Produtos
+
+```python Code
+from crewai_tools import PangolinfoEcommerceSearchTool
+
+tool = PangolinfoEcommerceSearchTool()
+
+print(tool.run(
+    retailer="walmart",
+    keyword="wireless earbuds",
+    country="US",
+    max_results=10,
+))
+```
+
+No Shopify, passe o domínio da vitrine em vez de país e página:
+
+```python Code
+print(tool.run(
+    retailer="shopify",
+    keyword="slow juicer",
+    domain="example.com",
+    max_results=10,
+))
+```
+
+### Obter Avaliações
+
+```python Code
+from crewai_tools import PangolinfoEcommerceReviewsTool
+
+tool = PangolinfoEcommerceReviewsTool()
+
+print(tool.run(
+    retailer="target",
+    product_id="12345678",
+    max_reviews=20,
+))
+```
+
+## Solução de Problemas
+
+- Chave ausente: a construção falha imediatamente. Defina `PANGOLINFO_API_KEY` antes de criar qualquer ferramenta.
+- Pesquisa do Shopify sem `domain`: a ferramenta retorna um erro antes de fazer a requisição.
+- Avaliações da Walmart US: omita `page_size` ou use 10; outros valores são rejeitados antes da requisição.

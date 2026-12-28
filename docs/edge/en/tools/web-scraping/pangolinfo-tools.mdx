@@ -1,0 +1,113 @@
+---
+title: Pangolinfo Ecommerce Tools
+description: Search products and fetch trimmed reviews across Walmart, Target, Best Buy, Home Depot, Lowe's, Costco, and Shopify with Pangolinfo.
+mode: "wide"
+---
+
+# Pangolinfo Ecommerce Tools
+
+These tools wrap Pangolinfo's retailer search and reviews endpoints. Search and reviews are separate tools sharing one client, so a pricing agent can use product search without review pagination or review fields.
+
+Supported retailers: Walmart, Target, Best Buy, Home Depot, Lowe's, Costco, and Shopify storefronts.
+
+## Installation
+
+```shell
+uv add crewai-tools requests
+```
+
+## Environment Variables
+
+- `PANGOLINFO_API_KEY` (required)
+
+Get an API key from your Pangolinfo dashboard. See Pangolinfo's API documentation at https://docs.pangolinfo.com/.
+
+Both tools fail at construction when `PANGOLINFO_API_KEY` is missing, so a misconfigured crew fails before any task runs.
+
+## Included Tools
+
+- `PangolinfoEcommerceSearchTool`: keyword product search with a capped, trimmed result projection.
+- `PangolinfoEcommerceReviewsTool`: product reviews by ID or URL, preserving verified-purchase and syndication/incentivized signals.
+
+## Search Tool
+
+`max_results` defaults to 10 and accepts 1–50. Results are projected to product ID, URL, title, price, currency, rating, review count, image, brand, seller, and availability when present.
+
+| Parameter | Required | Notes |
+| --- | --- | --- |
+| `retailer` | Yes | `walmart`, `target`, `bestbuy`, `homedepot`, `lowes`, `costco`, or `shopify` |
+| `keyword` | Yes | Search keyword, up to 200 characters |
+| `country` | No | Walmart, Best Buy, and Costco default to `US` and also support `CA`; Target, Home Depot, and Lowe's are US-only. Not supported for Shopify |
+| `domain` | Shopify only | Required for Shopify search |
+| `page` | No | 1-based page, 1–20. Not supported for Shopify search |
+| `max_results` | No | Default 10, maximum 50 |
+| `zip_code` | No | Per-call ZIP/postal code. When set, it is forwarded as `zipCode`; when omitted, no ZIP parameter is sent |
+
+
+The current public ecommerce-search documentation does not list a ZIP parameter for these endpoints. Treat `zip_code` as an explicit per-call option to forward only when the target endpoint supports it; omit it for the normal endpoint default.
+
+## Reviews Tool
+
+`max_reviews` defaults to 20 and accepts 1–100. Reviews are truncated client-side after projection.
+
+| Parameter | Required | Notes |
+| --- | --- | --- |
+| `retailer` | Yes | `walmart`, `target`, `bestbuy`, `homedepot`, `lowes`, `costco`, or `shopify` |
+| `product_id` | One of `product_id` or `product_url` | Retailer product ID, sent as a string |
+| `product_url` | One of `product_id` or `product_url` | Retailer product URL |
+| `country` | No | Walmart, Best Buy, and Costco default to `US` and also support `CA`; Home Depot and Lowe's are US-only. Not supported for Target |
+| `page` | No | 1-based reviews page |
+| `page_size` | No | Omit for the retailer default. Walmart US accepts only 10 |
+| `max_reviews` | No | Default 20, maximum 100 |
+| `include_merchant_reply` | No | Default `false`; include merchant responses when returned |
+| `include_full_timestamps` | No | Default `false`; include each review's full `created_at` |
+
+The default projection includes review ID, rating, title, review body, `verified_purchase`, `is_syndicated`, `is_incentivized`, and date. The raw `syndication` object is preserved when present. Merchant replies and full timestamps are opt-in.
+
+## Examples
+
+### Search Products
+
+```python Code
+from crewai_tools import PangolinfoEcommerceSearchTool
+
+tool = PangolinfoEcommerceSearchTool()
+
+print(tool.run(
+    retailer="walmart",
+    keyword="wireless earbuds",
+    country="US",
+    max_results=10,
+))
+```
+
+For Shopify, pass the storefront domain instead of country and page:
+
+```python Code
+print(tool.run(
+    retailer="shopify",
+    keyword="slow juicer",
+    domain="example.com",
+    max_results=10,
+))
+```
+
+### Fetch Reviews
+
+```python Code
+from crewai_tools import PangolinfoEcommerceReviewsTool
+
+tool = PangolinfoEcommerceReviewsTool()
+
+print(tool.run(
+    retailer="target",
+    product_id="12345678",
+    max_reviews=20,
+))
+```
+
+## Troubleshooting
+
+- Missing key: construction fails immediately. Set `PANGOLINFO_API_KEY` before creating either tool.
+- Shopify search without `domain`: the tool returns an error before making a request.
+- Walmart US reviews: omit `page_size` or use 10; other values are rejected before a request is made.
