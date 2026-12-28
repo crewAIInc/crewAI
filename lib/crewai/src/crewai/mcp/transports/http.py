@@ -223,6 +223,9 @@ class HTTPTransport(BaseTransport):
         # the answer with the id of the last event it saw.
         failed = 0
         refused: int | None = None
+        seen_ids: set[str] = (
+            {exchange.last_event_id} if exchange.last_event_id is not None else set()
+        )
         while not exchange.answered:
             if exchange.last_event_id is None or failed == MAX_FAILED_RESUMES:
                 if refused is not None:
@@ -236,6 +239,7 @@ class HTTPTransport(BaseTransport):
                     f"The MCP server closed the response stream before answering.{detail}"
                 ) from exchange.malformed
             await asyncio.sleep(exchange.resume_delay)
+            exchange.malformed = None
             try:
                 async with stream_on_origin(
                     self._client,
@@ -251,19 +255,38 @@ class HTTPTransport(BaseTransport):
                         refused = response.status_code
                         failed += 1
                         continue
-                    await self._read_events(response, exchange)
-                    failed, refused = 0, None
+                    content_type = response.headers.get("content-type", "")
+                    media_type = content_type.partition(";")[0].strip().lower()
+                    if media_type != "text/event-stream":
+                        failed, refused = failed + 1, None
+                        continue
+                    delivered = await self._read_events(response, exchange)
+                    new_id = exchange.last_event_id
+                    if exchange.answered or (
+                        delivered and new_id is not None and new_id not in seen_ids
+                    ):
+                        if new_id is not None:
+                            seen_ids.add(new_id)
+                        failed, refused = 0, None
+                    else:
+                        failed, refused = failed + 1, None
             except httpx.TransportError as error:
                 logger.debug("Could not resume the MCP response stream: %s", error)
                 failed, refused = failed + 1, None
         return True
 
-    async def _read_events(self, response: httpx.Response, exchange: _Exchange) -> None:
-        """Deliver a stream's messages until it ends or carries the answer."""
+    async def _read_events(self, response: httpx.Response, exchange: _Exchange) -> bool:
+        """Deliver a stream's messages until it ends or carries the answer.
+
+        Returns:
+            True if at least one valid JSON-RPC message was delivered before
+            the stream ended.
+        """
+        delivered = False
         try:
             async for event in iter_events(response):
                 if event.id is not None:
-                    exchange.last_event_id = event.id
+                    exchange.last_event_id = event.id or None
                 if event.retry is not None:
                     exchange.resume_delay = event.retry / 1000
                 if event.event != "message" or not event.data:
@@ -275,8 +298,10 @@ class HTTPTransport(BaseTransport):
                     exchange.malformed = error
                     continue
                 self._deliver(incoming)
+                delivered = True
                 if incoming.method is None and incoming.id == exchange.request_id:
                     exchange.answered = True
-                    return
+                    return True
         except httpx.TransportError as error:
             logger.debug("The MCP response stream broke: %s", error)
+        return delivered
