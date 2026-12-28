@@ -115,8 +115,8 @@ def test_list_shows_trace_consent_like_traces_status(
 ):
     monkeypatch.setenv("CREWAI_STORAGE_DIR", "crewai_cli_settings_list")
     monkeypatch.setattr(
-        "crewai_core.paths.appdirs.user_data_dir",
-        lambda app, author: str(tmp_path / app),
+        "crewai_core.paths.user_data_dir",
+        lambda app: str(tmp_path / app),
     )
     if recorded is not None:
         update_user_data(recorded)

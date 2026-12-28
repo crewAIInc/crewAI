@@ -107,6 +107,11 @@ class BraveSearchToolBase(BaseTool, ABC):
                 description="API key for Brave Search",
                 required=True,
             ),
+            EnvVar(
+                name="BRAVE_BASE_URL",
+                description="API url for Brave Search",
+                required=False,
+            ),
         ]
     )
 
