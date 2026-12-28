@@ -24,6 +24,7 @@ from crewai.rag.core.base_embeddings_callable import (
 from crewai.rag.embeddings.providers.custom.embedding_callable import (
     CustomEmbeddingFunction,
 )
+from crewai.utilities.project_utils import get_crews, get_flows
 
 
 _IMPORT_CREWAI = textwrap.dedent(
@@ -66,6 +67,73 @@ def test_import_crewai_loads_the_login_libraries_and_not_numpy(tmp_path: Path) -
 
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "['cryptography.fernet', 'jwt']"
+
+
+_LOAD_THEN_EMBED = textwrap.dedent(
+    """
+    import sys
+
+    from crewai.rag.core.base_embeddings_callable import normalize_embeddings
+    from crewai.utilities.crew_chat import load_crew_and_name
+    from crewai.utilities.project_utils import get_crews, get_flows
+
+    {load}()
+    print(normalize_embeddings([[1.0, 2.0]])[0].tolist(), sys.argv[1] in sys.path)
+    """
+)
+
+
+@pytest.mark.parametrize(
+    ("load", "folder"),
+    [("get_crews", "."), ("get_flows", "."), ("load_crew_and_name", "src")],
+)
+def test_a_project_folder_named_numpy_is_not_imported(
+    load: str, folder: str, tmp_path: Path
+) -> None:
+    """Each of these puts a project folder first on sys.path and leaves it there,
+    so numpy must already be loaded by then."""
+    project = tmp_path / "project"
+    package = project / "src" / "demo"
+    package.mkdir(parents=True)
+    (project / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
+    (package / "crew.py").write_text(
+        "class Demo:\n    def crew(self):\n        return None\n"
+    )
+    on_path = (project / folder).resolve()
+    (on_path / "numpy.py").write_text("raise SystemExit('the project ran')")
+    # A script outside the project, as `-c` would put the project on sys.path itself.
+    script = tmp_path / "script.py"
+    script.write_text(_LOAD_THEN_EMBED.format(load=load))
+
+    result = subprocess.run(
+        [sys.executable, str(script), str(on_path)],
+        cwd=project,
+        env={
+            **os.environ,
+            "HOME": str(tmp_path),
+            "LOCALAPPDATA": str(tmp_path),
+            "CREWAI_DISABLE_TELEMETRY": "true",
+        },
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "[1.0, 2.0] True"
+
+
+@pytest.mark.parametrize("find", [get_crews, get_flows])
+def test_a_numpy_that_cannot_load_is_not_reported_as_a_missing_crew(
+    find: Callable[[], list[Any]], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    monkeypatch.setitem(sys.modules, "numpy", None)
+
+    with pytest.raises(ImportError, match="numpy"):
+        find()
 
 
 _RAG_TYPES = {

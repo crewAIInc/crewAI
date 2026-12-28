@@ -467,20 +467,26 @@ Qualquer outro LLM também funciona como `router_llm`. O crewAI verifica uma vez
 
 ### No `agent.json`
 
-Os mesmos campos funcionam no `agent.json`:
+No `agent.json`, liste os modelos, do mais leve ao mais forte. Dê a cada um o seu `model`, uma nota em `when` sobre quando usá-lo e as configurações de que precisar:
 
 ```json agent.json
 {
-  "llm": {
-    "gpt-6-luna": {
+  "llm": [
+    {
+      "model": "gpt-6-luna",
       "when": "Everyday requests: lookups, short replies, scheduling",
       "reasoning_effort": "low"
     },
-    "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing"
-  },
+    {
+      "model": "anthropic/claude-sonnet-5-6",
+      "when": "Long documents, contracts and careful writing"
+    }
+  ],
   "router_llm": "gpt-6-luna"
 }
 ```
+
+O dicionário de modelo para nota mostrado acima também funciona no `agent.json`, e o Python também aceita esta lista.
 
 ### Como funciona
 

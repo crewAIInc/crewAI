@@ -106,6 +106,19 @@ only-include = ["agent.json", "tools", "skills"]
 
 هذه حقول مُنشئ Agent. مرّر الطلب عبر `messages` وقت التشغيل؛ ولا تضف حقل `input` ثابتًا إلى التعريف.
 
+### استخدام عدة نماذج
+
+يمكن أن يذكر `llm` أيضًا عدة نماذج، ليُختار واحد منها لكل دور. أعطِ كل نموذج الحقل `model`، وملاحظة في `when` عن متى يُستخدم، وأي إعدادات:
+
+```json agent.json
+"llm": [
+  {"model": "openai/gpt-6-luna", "when": "Everyday requests", "api": "responses"},
+  {"model": "openai/gpt-6.3-astra", "when": "Hard requests: judgment, long writing, many sources", "api": "responses"}
+]
+```
+
+كائن `llm` الذي فيه المفتاح `model` نموذج واحد؛ أما القائمة فتذكر عدة نماذج. راجع قسم «اختيار نموذج لكل تشغيل» في [صفحة الوكلاء](/edge/ar/concepts/agents) لمعرفة كيف يتم الاختيار.
+
 ### اختيار YAML أو Python
 
 ```shell Terminal
