@@ -58,6 +58,73 @@ Stdio(표준 입력/출력) 전송은 일반적으로 CrewAI 애플리케이션�
 - **입력값 정제**: Stdio 서버 스크립트가 에이전트 상호작용에서 파생된 복잡한 입력을 받는 경우, 스크립트 자체에서 이러한 입력값을 정제하여 명령어 삽입이나 스크립트 논리 내 다른 취약점이 발생하지 않도록 해야 합니다.
 - **리소스 제한**: 로컬 Stdio 서버 프로세스는 로컬 자원(CPU, 메모리)을 소모하므로, 반드시 정상적으로 동작하는지, 시스템 자원을 소모하지 않는지 주의 깊게 관리해야 합니다.
 
+### MCP 도구 호출이 실행되기 전에 차단하기
+
+MCP 서버를 신뢰하는 것과 그 서버가 노출하는 모든 도구 호출을 승인하는 것은 다릅니다. 도구 출력에 포함된 프롬프트 인젝션이나 잘못된 계획은 신뢰할 수 있는 서버에도 파일 삭제, 레코드 덮어쓰기 또는 다른 쓰기 작업을 요청할 수 있습니다.
+
+CrewAI는 `PRE_TOOL_CALL` hook에서 이러한 호출을 중지할 수 있습니다. 다만 두 가지 세부 사항 때문에 복사해 온 안전 hook이 MCP 도구를 놓칠 수 있습니다. hook 등록, crew 범위 지정, 승인 프롬프트는 [Tool Call Hooks](/edge/ko/learn/tool-hooks)를 참고하세요.
+
+#### 1. hook이 보는 이름은 MCP 서버가 공개한 이름과 다른 경우가 많습니다
+
+`Agent(mcps=[...])`로 로드된 도구는 `<server>_<tool>` 형식으로 노출됩니다. 그런 다음 CrewAI는 모델을 위해 이 이름을 정제합니다. 이름을 소문자로 바꾸고, 문장 부호를 밑줄로 바꾸며, 64자를 넘는 이름은 끝을 8자 해시로 대체하여 잘라냅니다. `@on(InterceptionPoint.PRE_TOOL_CALL)`의 `tools=` 필터는 hook이 받는 이름과 정확히 일치하는지 확인합니다.
+
+다음과 같이 작성한 hook은:
+
+```python
+from crewai.hooks import HookAborted, InterceptionPoint, ToolCallHookContext, on
+
+
+@on(InterceptionPoint.PRE_TOOL_CALL, tools=["delete_file"])
+def block_delete(ctx: ToolCallHookContext) -> None:
+    raise HookAborted(reason="delete_file is not allowed", source="mcp-tool-policy")
+```
+
+`MCPServerAdapter`로 도구를 로드한 경우에는 `delete_file`을 차단합니다. `MCPServerAdapter`는 서버 접두사 없이 `sanitize_tool_name(published)`를 저장합니다. 하지만 `mcps=[MCPServerStdio(...)]`로 같은 도구를 로드한 경우에는 차단하지 못합니다. `Agent(mcps=[...])`가 이름을 `<server>_<tool>`로 접두사를 붙이고, CrewAI가 그 접두사가 붙은 이름을 정제하며 긴 이름은 잘릴 수 있기 때문입니다. 호출은 계속 진행되어 MCP 서버에 도달합니다.
+
+`tools=` 필터에 의존하지 말고 로더별로 저장되는 MCP 도구 이름을 `sanitize_tool_name()`으로 정규화하세요:
+
+```python
+from typing import Any
+
+from crewai.hooks import HookAborted, InterceptionPoint, ToolCallHookContext, on
+from crewai.utilities.string_utils import sanitize_tool_name
+
+
+BLOCKED_MCP_TOOLS = {
+    sanitize_tool_name(name) for name in {"delete_file", "write_file", "drop_table"}
+}
+
+
+def mcp_tool_name(ctx: ToolCallHookContext) -> str:
+    """Return the loader-specific MCP tool name when it is available."""
+    original: Any = getattr(ctx.tool, "_original_tool", None)
+    if original is None:
+        return ctx.tool_name
+    server_tool = getattr(original, "original_tool_name", None)
+    if isinstance(server_tool, str) and server_tool:
+        return server_tool
+    adapter_name = getattr(original, "name", None)
+    if isinstance(adapter_name, str) and adapter_name:
+        return adapter_name
+    return ctx.tool_name
+
+
+@on(InterceptionPoint.PRE_TOOL_CALL)
+def block_destructive_mcp_tools(ctx: ToolCallHookContext) -> None:
+    name = sanitize_tool_name(mcp_tool_name(ctx))
+    if name in BLOCKED_MCP_TOOLS:
+        raise HookAborted(
+            reason=f"{name} is blocked by the MCP tool policy",
+            source="mcp-tool-policy",
+        )
+```
+
+`ctx.tool`은 CrewAI가 실행하는 structured tool입니다. 그 `_original_tool` 속성은 그 뒤에 있는 CrewAI 도구입니다. 네이티브 MCP 도구는 서버가 공개한 원본 이름을 `original_tool_name`에 저장합니다. `MCPServerAdapter`가 만든 도구는 서버의 원본 이름이 아니라 `sanitize_tool_name(published)`를 `name`에 저장합니다. 둘 다 없으면 헬퍼는 `ctx.tool_name`을 사용합니다. 차단 목록과 `mcp_tool_name(ctx)`가 반환한 이름을 모두 `sanitize_tool_name()`으로 정규화하면 `deleteFile`과 `delete-file` 같은 이름이 두 로더에서 일관되게 일치합니다.
+
+#### 2. `HookAborted`만 호출을 차단합니다
+
+`PRE_TOOL_CALL` hook이 다른 예외를 발생시키면 그 hook은 건너뛰고 도구는 계속 실행됩니다. 호출이 실행되면 안 되는 경우에는 `HookAborted`를 발생시키세요. MCP 쓰기 작업을 막기 위해 `ValueError`나 hook 내부의 실패한 조회에 의존하지 마십시오.
+
 ### 혼동된 대리인(Confused Deputy) 공격
 
 [혼동된 대리인 문제(Confused Deputy Problem)](https://en.wikipedia.org/wiki/Confused_deputy_problem)는 고전적인 보안 취약점으로, MCP 통합에서 특히 MCP 서버가 다른 서드파티 서비스(예: Google Calendar, GitHub)와 OAuth 2.0을 통한 인증을 할 때 프록시 역할을 할 경우 나타날 수 있습니다.
