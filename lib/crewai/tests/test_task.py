@@ -1006,6 +1006,36 @@ def test_interpolate_inputs(tmp_path):
     assert task.output_file == str(tmp_path / "ML" / "output_2025.txt")
 
 
+def test_conversation_history_renders_multimodal_content_as_text() -> None:
+    """Chat history with content parts must reach the task as text, not a repr."""
+    task = Task(
+        description="Answer the user",
+        expected_output="An answer",
+    )
+    history = [
+        {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "hello from chat"},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": "https://example.com/chart.png"},
+                },
+            ],
+        },
+        {"role": "assistant", "content": "I can help with that."},
+    ]
+
+    task.interpolate_inputs_and_add_conversation_history(
+        {"crew_chat_messages": json.dumps(history)}
+    )
+
+    assert "User: hello from chat" in task.description
+    assert "Assistant: I can help with that." in task.description
+    assert "[{'type': 'text'" not in task.description
+    assert "image_url" not in task.description
+
+
 def test_interpolate_only():
     """Test the interpolate_only method for various scenarios including JSON structure preservation."""
 
