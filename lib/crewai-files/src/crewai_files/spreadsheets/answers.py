@@ -757,9 +757,11 @@ def _group_by(table: Table, frame: pd.DataFrame, q: Query, head: str) -> list[st
 
 
 def _correlation(table: Table, frame: pd.DataFrame, q: Query, head: str) -> list[str]:
-    asked = [find_column(table, c) for c in q.columns] or [
-        str(n) for n in table.frame.columns
-    ]
+    asked = (
+        dict.fromkeys(find_column(table, c) for c in q.columns)
+        if q.columns
+        else [str(n) for n in table.frame.columns]
+    )
     numeric = [n for n in asked if table.kinds[n] in ("integer", "number")]
     skipped = [n for n in asked if n not in numeric]
     numeric = numeric[: _MAX_COLUMNS_FOR["correlation"]]
