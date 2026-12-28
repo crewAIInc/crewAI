@@ -716,9 +716,13 @@ def _aggregated(
     elif kind != "date":
         series = series.map(text_of, na_action="ignore")
     grouped = series.groupby(keys, sort=True)
-    values: Column = (
-        grouped.nunique() if agg.fn == "count_distinct" else grouped.agg(agg.fn)
-    )
+    values: Column
+    if agg.fn == "count_distinct":
+        values = grouped.nunique()
+    elif agg.fn == "sum":
+        values = grouped.sum(min_count=1)
+    else:
+        values = grouped.agg(agg.fn)
     return label, values, note
 
 
