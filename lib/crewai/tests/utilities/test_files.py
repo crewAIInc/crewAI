@@ -4,7 +4,8 @@ import io
 import sys
 import tempfile
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
+from unittest.mock import AsyncMock, call
 
 import pytest
 
@@ -22,7 +23,7 @@ from crewai_files import (
     normalize_input_files,
     wrap_file_source,
 )
-from crewai_files.core.sources import detect_content_type
+from crewai_files.core.sources import AsyncFileStream, detect_content_type
 
 
 class TestDetectContentType:
@@ -179,6 +180,30 @@ class TestFileStream:
         fs.close()
 
         assert stream.closed
+
+
+class TestAsyncFileStream:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("content", [b"abcdefg", b""])
+    async def test_chunk_reads_use_cached_content(self, content: bytes) -> None:
+        reader = AsyncMock(side_effect=io.BytesIO(content).read)
+        source = AsyncFileStream(stream=SimpleNamespace(read=reader))
+        assert await source.aread() == content
+
+        chunks = [chunk async for chunk in source.aread_chunks(3)]
+        assert chunks == [content[i : i + 3] for i in range(0, len(content), 3)]
+        assert [chunk async for chunk in source.aread_chunks(10)] == (
+            [content] if content else []
+        )
+        reader.assert_awaited_once_with()
+
+    @pytest.mark.asyncio
+    async def test_uncached_chunks_read_incrementally(self) -> None:
+        reader = AsyncMock(side_effect=io.BytesIO(b"abcde").read)
+        source = AsyncFileStream(stream=SimpleNamespace(read=reader))
+
+        assert [chunk async for chunk in source.aread_chunks(2)] == [b"ab", b"cd", b"e"]
+        assert reader.await_args_list == [call(2)] * 4
 
 
 class TestTypedFileWrappers:
