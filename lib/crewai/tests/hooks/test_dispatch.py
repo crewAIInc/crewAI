@@ -9,7 +9,9 @@ fast-path overhead budget.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import gc
 import time
+import warnings
 
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.types.hook_events import HookDispatchedEvent
@@ -28,6 +30,10 @@ from crewai.hooks.dispatch import (
 from crewai.hooks.llm_hooks import (
     get_before_llm_call_hooks,
     register_before_llm_call_hook,
+)
+from crewai.hooks.tool_hooks import (
+    ToolCallHookContext,
+    run_before_tool_call_hooks,
 )
 import pytest
 
@@ -263,6 +269,66 @@ class TestTelemetry:
         assert events[0].outcome == "aborted"
         assert events[0].abort_reason == "blocked"
         assert events[0].abort_source == "policy"
+
+
+class TestAsyncHooksFailClosed:
+    """An async hook must not silently do nothing (issue #10247).
+
+    Hooks are documented as synchronous, but ``_invoke_hook`` used to hand the
+    un-awaited coroutine to the reducer, so an async deny hook failed open and
+    an async payload hook stored the coroutine as the payload. The dispatcher
+    now raises ``HookAborted`` (fail closed) instead.
+    """
+
+    def test_async_deny_hook_blocks_tool_call(self):
+        async def async_deny(ctx):
+            return False
+
+        register(InterceptionPoint.PRE_TOOL_CALL, async_deny)
+        ctx = ToolCallHookContext(
+            tool_name="delete_db", tool_input={"table": "users"}, tool=None
+        )
+        assert run_before_tool_call_hooks(ctx) is True
+
+    def test_async_payload_hook_raises_and_leaves_payload_unchanged(self):
+        async def async_payload(ctx):
+            return "replacement"
+
+        register(InterceptionPoint.PRE_MODEL_CALL, async_payload)
+        ctx = _Ctx(payload="original")
+        with pytest.raises(HookAborted) as exc:
+            dispatch(InterceptionPoint.PRE_MODEL_CALL, ctx)
+        assert ctx.payload == "original"
+        assert "async_payload" in exc.value.reason
+
+    def test_async_hook_produces_no_never_awaited_warning(self):
+        async def async_hook(ctx):
+            return "replacement"
+
+        register(InterceptionPoint.PRE_MODEL_CALL, async_hook)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            with pytest.raises(HookAborted):
+                dispatch(InterceptionPoint.PRE_MODEL_CALL, _Ctx())
+            gc.collect()
+
+    def test_sync_hooks_behave_as_before(self):
+        def sync_deny(ctx):
+            return False
+
+        register(InterceptionPoint.PRE_TOOL_CALL, sync_deny)
+        ctx = ToolCallHookContext(
+            tool_name="delete_db", tool_input={"table": "users"}, tool=None
+        )
+        assert run_before_tool_call_hooks(ctx) is True
+
+        def double(ctx):
+            return ctx.payload * 2
+
+        register(InterceptionPoint.PRE_MODEL_CALL, double)
+        payload_ctx = _Ctx(payload="ab")
+        dispatch(InterceptionPoint.PRE_MODEL_CALL, payload_ctx)
+        assert payload_ctx.payload == "abab"
 
 
 class TestNoOpOverhead:
