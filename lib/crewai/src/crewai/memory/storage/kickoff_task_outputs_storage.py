@@ -68,10 +68,62 @@ class KickoffTaskOutputsSQLiteStorage:
                         cursor.execute(
                             "ALTER TABLE latest_kickoff_task_outputs ADD COLUMN task_key TEXT"
                         )
+                    cursor.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS latest_kickoff_meta (
+                            key TEXT PRIMARY KEY,
+                            value TEXT
+                        )
+                    """
+                    )
 
                     conn.commit()
         except sqlite3.Error as e:
             error_msg = DatabaseError.format_error(DatabaseError.INIT_ERROR, e)
+            logger.error(error_msg)
+            raise DatabaseOperationError(error_msg, e) from e
+
+    @staticmethod
+    def _is_current_kickoff(cursor: sqlite3.Cursor, kickoff_id: str | None) -> bool:
+        """Whether ``kickoff_id`` still owns the table.
+
+        ``None`` means the caller is not tied to a kickoff (legacy direct
+        writes, replay from a fresh handler) and always writes. A token
+        that a newer kickoff's :meth:`reset` has replaced no longer owns
+        the table, so its writes are dropped instead of mixing rows from
+        two overlapping runs.
+        """
+        if kickoff_id is None:
+            return True
+        cursor.execute(
+            "SELECT value FROM latest_kickoff_meta WHERE key = 'kickoff_id'"
+        )
+        row = cursor.fetchone()
+        return row is not None and row[0] == kickoff_id
+
+    def reset(self, kickoff_id: str) -> None:
+        """Claim the table for a new kickoff, clearing the previous run.
+
+        The delete and the ownership token are written in one transaction
+        under the store lock, so an overlapping kickoff either resets
+        entirely before or entirely after this one. Writes from the
+        superseded kickoff are dropped by :meth:`add`/:meth:`update`
+        instead of landing next to this run's rows.
+        """
+        try:
+            with store_lock(self._lock_name):
+                with closing(sqlite3.connect(self.db_path, timeout=30)) as conn, conn:
+                    conn.execute("BEGIN TRANSACTION")
+                    cursor = conn.cursor()
+                    cursor.execute("DELETE FROM latest_kickoff_task_outputs")
+                    cursor.execute(
+                        "INSERT OR REPLACE INTO latest_kickoff_meta (key, value) "
+                        "VALUES ('kickoff_id', ?)",
+                        (kickoff_id,),
+                    )
+                    conn.commit()
+        except sqlite3.Error as e:
+            error_msg = DatabaseError.format_error(DatabaseError.DELETE_ERROR, e)
             logger.error(error_msg)
             raise DatabaseOperationError(error_msg, e) from e
 
@@ -82,6 +134,7 @@ class KickoffTaskOutputsSQLiteStorage:
         task_index: int,
         was_replayed: bool = False,
         inputs: dict[str, Any] | None = None,
+        kickoff_id: str | None = None,
     ) -> None:
         """Add a new task output record to the database.
 
@@ -91,6 +144,8 @@ class KickoffTaskOutputsSQLiteStorage:
             task_index: Integer index of the task in the sequence.
             was_replayed: Boolean indicating if this was a replay execution.
             inputs: Dictionary of input parameters used for the task.
+            kickoff_id: Token of the kickoff writing this row. If a newer
+                kickoff has claimed the table since, the row is dropped.
 
         Raises:
             DatabaseOperationError: If saving the task output fails due to SQLite errors.
@@ -101,6 +156,13 @@ class KickoffTaskOutputsSQLiteStorage:
                 with closing(sqlite3.connect(self.db_path, timeout=30)) as conn, conn:
                     conn.execute("BEGIN TRANSACTION")
                     cursor = conn.cursor()
+                    if not self._is_current_kickoff(cursor, kickoff_id):
+                        logger.warning(
+                            "Dropping task output from a superseded kickoff; "
+                            "a newer kickoff owns latest_kickoff_task_outputs."
+                        )
+                        conn.commit()
+                        return
                     cursor.execute(
                         """
                     INSERT OR REPLACE INTO latest_kickoff_task_outputs
@@ -126,6 +188,7 @@ class KickoffTaskOutputsSQLiteStorage:
     def update(
         self,
         task_index: int,
+        kickoff_id: str | None = None,
         **kwargs: Any,
     ) -> None:
         """Update an existing task output record in the database.
@@ -135,6 +198,9 @@ class KickoffTaskOutputsSQLiteStorage:
 
         Args:
             task_index: Integer index of the task to update.
+            kickoff_id: Token of the kickoff writing this row. If a newer
+                kickoff has claimed the table since, the update is dropped
+                instead of rewriting that run's row at the same index.
             **kwargs: Arbitrary keyword arguments representing fields to update.
                      Values that are dictionaries will be JSON encoded.
 
@@ -146,6 +212,14 @@ class KickoffTaskOutputsSQLiteStorage:
                 with closing(sqlite3.connect(self.db_path, timeout=30)) as conn, conn:
                     conn.execute("BEGIN TRANSACTION")
                     cursor = conn.cursor()
+                    if not self._is_current_kickoff(cursor, kickoff_id):
+                        logger.warning(
+                            "Dropping task output update from a superseded "
+                            "kickoff; a newer kickoff owns "
+                            "latest_kickoff_task_outputs."
+                        )
+                        conn.commit()
+                        return
 
                     fields = []
                     values = []
@@ -229,6 +303,9 @@ class KickoffTaskOutputsSQLiteStorage:
                     conn.execute("BEGIN TRANSACTION")
                     cursor = conn.cursor()
                     cursor.execute("DELETE FROM latest_kickoff_task_outputs")
+                    cursor.execute(
+                        "DELETE FROM latest_kickoff_meta WHERE key = 'kickoff_id'"
+                    )
                     conn.commit()
         except sqlite3.Error as e:
             error_msg = DatabaseError.format_error(DatabaseError.DELETE_ERROR, e)

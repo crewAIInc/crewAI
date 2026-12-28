@@ -116,3 +116,62 @@ def test_failed_write_rolls_back_and_closes_connection(
     with pytest.raises(sqlite3.ProgrammingError, match="closed database"):
         opened[0].execute("SELECT 1")
     assert storage.load() == []
+
+
+def test_overlapping_kickoffs_do_not_mix_rows(tmp_path: Path) -> None:
+    """A second kickoff claiming the table supersedes the first run.
+
+    The first run's later writes must be dropped instead of landing next
+    to the second run's rows, which previously left a mixed table that
+    ``Crew.replay()`` could read as one run's outputs.
+    """
+    db_path = str(tmp_path / "outputs.db")
+    run_a = KickoffTaskOutputsSQLiteStorage(db_path=db_path)
+    run_b = KickoffTaskOutputsSQLiteStorage(db_path=db_path)
+    tasks_a = [_make_task(), _make_task()]
+    tasks_b = [_make_task(), _make_task()]
+
+    run_a.reset("run-a")
+    run_a.add(
+        tasks_a[0], {"raw": "A0"}, task_index=0,
+        inputs={"topic": "topic-A"}, kickoff_id="run-a",
+    )
+    # B starts while A is still running and claims the table.
+    run_b.reset("run-b")
+    run_a.add(
+        tasks_a[1], {"raw": "A1"}, task_index=1,
+        inputs={"topic": "topic-A"}, kickoff_id="run-a",
+    )
+    run_b.add(
+        tasks_b[0], {"raw": "B0"}, task_index=0,
+        inputs={"topic": "topic-B"}, kickoff_id="run-b",
+    )
+    run_b.add(
+        tasks_b[1], {"raw": "B1"}, task_index=1,
+        inputs={"topic": "topic-B"}, kickoff_id="run-b",
+    )
+
+    rows = run_b.load()
+    assert [row["inputs"]["topic"] for row in rows] == ["topic-B", "topic-B"]
+    assert [row["output"]["raw"] for row in rows] == ["B0", "B1"]
+
+
+def test_superseded_kickoff_update_does_not_rewrite_current_rows(
+    tmp_path: Path,
+) -> None:
+    """A stale run's index-based update must not touch the current rows."""
+    db_path = str(tmp_path / "outputs.db")
+    run_a = KickoffTaskOutputsSQLiteStorage(db_path=db_path)
+    run_b = KickoffTaskOutputsSQLiteStorage(db_path=db_path)
+
+    run_a.reset("run-a")
+    run_b.reset("run-b")
+    run_b.add(
+        _make_task(), {"raw": "B0"}, task_index=0,
+        inputs={"topic": "topic-B"}, kickoff_id="run-b",
+    )
+    run_a.update(0, kickoff_id="run-a", output={"raw": "A overwrites B"})
+
+    rows = run_b.load()
+    assert len(rows) == 1
+    assert rows[0]["output"] == {"raw": "B0"}

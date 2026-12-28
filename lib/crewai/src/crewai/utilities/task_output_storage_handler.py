@@ -5,6 +5,7 @@ from persistent storage, supporting replay and audit capabilities.
 """
 
 from typing import Any
+from uuid import uuid4
 
 from crewai.memory.storage.kickoff_task_outputs_storage import (
     KickoffTaskOutputsSQLiteStorage,
@@ -25,6 +26,7 @@ class TaskOutputStorageHandler:
     def __init__(self) -> None:
         """Initialize the task output storage handler."""
         self.storage = KickoffTaskOutputsSQLiteStorage()
+        self._kickoff_id: str | None = None
 
     def update(self, task_index: int, log: dict[str, Any]) -> None:
         """Update an existing task output in storage.
@@ -51,10 +53,11 @@ class TaskOutputStorageHandler:
             }
             self.storage.update(
                 task_index,
+                kickoff_id=self._kickoff_id,
                 **replayed,
             )
         else:
-            self.storage.add(**log)
+            self.storage.add(**log, kickoff_id=self._kickoff_id)
 
     def add(
         self,
@@ -74,11 +77,20 @@ class TaskOutputStorageHandler:
             was_replayed: Whether this is a replayed execution.
         """
         inputs = inputs or {}
-        self.storage.add(task, output, task_index, was_replayed, inputs)
+        self.storage.add(
+            task, output, task_index, was_replayed, inputs, self._kickoff_id
+        )
 
     def reset(self) -> None:
-        """Clear all stored task outputs."""
-        self.storage.delete_all()
+        """Claim the stored task outputs for a new kickoff.
+
+        Each kickoff gets a fresh token; if another kickoff resets while
+        this one is still running, this run's later writes are dropped
+        instead of mixing into the newer run's rows.
+        """
+        kickoff_id = uuid4().hex
+        self.storage.reset(kickoff_id)
+        self._kickoff_id = kickoff_id
 
     def load(self) -> list[dict[str, Any]] | None:
         """Load all stored task outputs.
