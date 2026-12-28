@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from contextlib import suppress
+import os
+import select
 import shutil
 import sys
 from typing import overload
@@ -19,6 +21,70 @@ _GREEN = "\033[1;32m"
 _RESET = "\033[0m"
 _HIDE_CURSOR = "\033[?25l"
 _SHOW_CURSOR = "\033[?25h"
+_ESCAPE_SEQUENCE_TIMEOUT = 0.05
+_PENDING_INPUT = bytearray()
+
+
+def _read_posix_byte(fd: int, *, timeout: float | None = None) -> bytes:
+    if _PENDING_INPUT:
+        byte = bytes(_PENDING_INPUT[:1])
+        del _PENDING_INPUT[:1]
+        return byte
+    if timeout is not None:
+        readable, _, _ = select.select([fd], [], [], timeout)
+        if not readable:
+            return b""
+    return os.read(fd, 1)
+
+
+def _read_posix_char(fd: int) -> str:
+    first = _read_posix_byte(fd)
+    if not first:
+        return ""
+    if first[0] < 0x80:
+        return first.decode("ascii")
+    if first[0] >= 0xF0:
+        size = 4
+    elif first[0] >= 0xE0:
+        size = 3
+    elif first[0] >= 0xC0:
+        size = 2
+    else:
+        return first.decode("utf-8", errors="replace")
+    data = bytearray(first)
+    while len(data) < size:
+        byte = _read_posix_byte(fd, timeout=_ESCAPE_SEQUENCE_TIMEOUT)
+        if not byte:
+            break
+        data.extend(byte)
+    return data.decode("utf-8", errors="replace")
+
+
+def _read_posix_key(fd: int) -> str:
+    ch = _read_posix_char(fd)
+    if ch == "\x1b":
+        first = _read_posix_byte(fd, timeout=_ESCAPE_SEQUENCE_TIMEOUT)
+        if not first:
+            return "esc"
+        if first != b"[":
+            _PENDING_INPUT.extend(first)
+            return "esc"
+        second = _read_posix_byte(fd, timeout=_ESCAPE_SEQUENCE_TIMEOUT)
+        if not second:
+            return "esc"
+        if second == b"A":
+            return "up"
+        if second == b"B":
+            return "down"
+        _PENDING_INPUT.extend(first + second)
+        return "esc"
+    if ch in ("\r", "\n"):
+        return "enter"
+    if ch == " ":
+        return "space"
+    if ch == "\x03":
+        raise KeyboardInterrupt
+    return ch
 
 
 def _is_interactive() -> bool:
@@ -53,21 +119,7 @@ def _read_key() -> str:
     old = termios.tcgetattr(fd)
     try:
         tty.setcbreak(fd)
-        ch = sys.stdin.read(1)
-        if ch == "\x1b":
-            seq = sys.stdin.read(2)
-            if seq == "[A":
-                return "up"
-            if seq == "[B":
-                return "down"
-            return "esc"
-        if ch in ("\r", "\n"):
-            return "enter"
-        if ch == " ":
-            return "space"
-        if ch == "\x03":
-            raise KeyboardInterrupt
-        return ch
+        return _read_posix_key(fd)
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
 
