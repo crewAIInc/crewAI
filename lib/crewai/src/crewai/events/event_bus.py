@@ -52,7 +52,7 @@ from crewai.events.types.event_bus_types import (
 from crewai.events.types.llm_events import LLMStreamChunkEvent
 from crewai.events.utils.console_formatter import ConsoleFormatter
 from crewai.events.utils.handlers import (
-    _get_param_count,
+    _call_handler,
     is_async_handler,
     is_call_handler_safe,
 )
@@ -479,9 +479,7 @@ class CrewAIEventsBus:
         """
 
         async def _call(handler: AsyncHandler) -> Any:
-            if _get_param_count(handler) >= 3:
-                return await handler(source, event, state)  # type: ignore[call-arg]
-            return await handler(source, event)  # type: ignore[call-arg]
+            return await _call_handler(handler, source, event, state)
 
         coros = [_call(handler) for handler in handlers]
         results = await asyncio.gather(*coros, return_exceptions=True)
