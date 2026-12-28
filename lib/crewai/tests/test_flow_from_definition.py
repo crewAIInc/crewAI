@@ -4771,3 +4771,52 @@ def test_definition_method_missing_from_class_fails_loudly():
 
     with pytest.raises(ValueError, match="does not provide: begin"):
         VanishingFlow()
+
+
+def test_concurrent_flow_definition_initialization_is_thread_safe(monkeypatch):
+    import threading
+    from crewai.flow import runtime as flow_runtime
+
+    class ConcurrentFlow(Flow):
+        @start()
+        def begin(self):
+            return "ok"
+
+        @listen(begin)
+        def step_two(self, value):
+            return value
+
+    original_build = flow_runtime.build_flow_definition
+    build_calls = 0
+    counter_lock = threading.Lock()
+
+    def slow_build(flow_cls):
+        nonlocal build_calls
+        with counter_lock:
+            build_calls += 1
+        threading.Event().wait(0.02)
+        return original_build(flow_cls)
+
+    monkeypatch.setattr(flow_runtime, "build_flow_definition", slow_build)
+
+    barrier = threading.Barrier(8)
+    results = []
+    errors = []
+
+    def worker():
+        try:
+            barrier.wait(timeout=5)
+            results.append(ConcurrentFlow.flow_definition())
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+
+    assert not errors
+    assert build_calls == 1
+    assert len(results) == 8
+    assert all(defn is results[0] for defn in results)
