@@ -12,6 +12,7 @@ from crewai.hooks.dispatch import (
     get_global_hook_list,
 )
 from crewai.hooks.types import (
+    HUMAN_INPUT_LOCK,
     AfterToolCallHookCallable,
     AfterToolCallHookType,
     BeforeToolCallHookCallable,
@@ -113,19 +114,23 @@ class ToolCallHookContext:
             ...     return None  # Allow execution
         """
 
-        event_listener.formatter.pause_live_updates()
+        # Hold the shared lock for the whole prompt/print/read cycle so a
+        # parallel call cannot print its question (or consume the typed
+        # answer) while this one is waiting for input.
+        with HUMAN_INPUT_LOCK:
+            event_listener.formatter.pause_live_updates()
 
-        try:
-            PRINTER.print(content=f"\n{prompt}", color="bold_yellow")
-            PRINTER.print(content=default_message, color="cyan")
-            response = input().strip()
+            try:
+                PRINTER.print(content=f"\n{prompt}", color="bold_yellow")
+                PRINTER.print(content=default_message, color="cyan")
+                response = input().strip()
 
-            if response:
-                PRINTER.print(content="\nProcessing your input...", color="cyan")
+                if response:
+                    PRINTER.print(content="\nProcessing your input...", color="cyan")
 
-            return response
-        finally:
-            event_listener.formatter.resume_live_updates()
+                return response
+            finally:
+                event_listener.formatter.resume_live_updates()
 
 
 # The legacy registries are aliased to the generic dispatcher's global hook

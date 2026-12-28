@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from unittest.mock import Mock, patch
 
 from crewai.hooks.llm_hooks import LLMCallHookContext
@@ -387,3 +389,63 @@ class TestCostControlApproval:
 
         assert len(messages_logged) == 1
         assert messages_logged[0] == "blocked"
+
+
+class TestParallelHumanInput:
+    """Parallel prompts must not interleave on the shared terminal."""
+
+    def test_parallel_tool_prompts_are_serialized(self, mock_tool):
+        prompts: list[str] = []
+        first_input_started = threading.Event()
+        release_first = threading.Event()
+        input_calls = 0
+        calls_lock = threading.Lock()
+
+        def fake_print(content, color=None):
+            prompts.append(content)
+
+        def fake_input():
+            nonlocal input_calls
+            with calls_lock:
+                input_calls += 1
+                call = input_calls
+            if call == 1:
+                first_input_started.set()
+                assert release_first.wait(timeout=5)
+                return "yes-boss"
+            return "no-eve"
+
+        def ask(tool_name, prompt, results):
+            context = ToolCallHookContext(
+                tool_name=tool_name, tool_input={}, tool=mock_tool
+            )
+            results[tool_name] = context.request_human_input(prompt=prompt)
+
+        results: dict[str, str] = {}
+        with (
+            patch("builtins.input", side_effect=fake_input),
+            patch("crewai.hooks.tool_hooks.event_listener"),
+            patch("crewai.hooks.tool_hooks.PRINTER") as mock_printer,
+        ):
+            mock_printer.print.side_effect = fake_print
+            boss = threading.Thread(
+                target=ask, args=("send_boss", "Approve boss?", results)
+            )
+            eve = threading.Thread(
+                target=ask, args=("send_eve", "Approve eve?", results)
+            )
+            boss.start()
+            assert first_input_started.wait(timeout=5)
+            eve.start()
+            # While the first question waits for its answer, the second
+            # must neither print its prompt nor consume typed input.
+            time.sleep(0.2)
+            assert prompts == ["\nApprove boss?", "Press Enter to continue, or provide feedback:"]
+            assert input_calls == 1
+            release_first.set()
+            boss.join(timeout=5)
+            eve.join(timeout=5)
+
+        assert not boss.is_alive() and not eve.is_alive()
+        assert results == {"send_boss": "yes-boss", "send_eve": "no-eve"}
+        assert prompts.index("\nApprove boss?") < prompts.index("\nApprove eve?")

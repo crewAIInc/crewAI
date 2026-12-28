@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import threading
 from typing import TYPE_CHECKING, Generic, Protocol, TypeVar, runtime_checkable
 
 
@@ -11,6 +12,12 @@ if TYPE_CHECKING:
 
 ContextT = TypeVar("ContextT", contravariant=True)
 ReturnT = TypeVar("ReturnT", covariant=True)
+
+# Serializes terminal human-input prompts across hook contexts. Parallel
+# tool calls run in a thread pool, so without this lock two approval
+# questions can be on screen at once and a typed answer can be delivered
+# to the wrong call. Reentrant so a hook may nest prompts on one thread.
+HUMAN_INPUT_LOCK = threading.RLock()
 
 
 @runtime_checkable
