@@ -63,6 +63,7 @@ from crewai.utilities.logger import Logger
 from crewai.utilities.rpm_controller import RPMController
 from crewai.utilities.saved_credentials import (
     RESTORE_HINT,
+    in_checkpoint,
     restore_credentials,
     save_credentials,
 )
@@ -96,11 +97,21 @@ _LLM_TYPE_REGISTRY: dict[str, str] = {
 }
 
 
-def _validate_llm_ref(value: Any) -> Any:
+def _validate_llm_ref(value: Any, info: ValidationInfo) -> Any:
     if isinstance(value, dict):
         import importlib
         import inspect
 
+        if (info.context or {}).get("from_checkpoint"):
+            missing: list[str] = []
+            value = restore_credentials(value, missing)
+            if missing:
+                warnings.warn(
+                    f"Model {value.get('model')!r} was restored without "
+                    f"{', '.join(missing)}, which a checkpoint does not hold. "
+                    f"{RESTORE_HINT}.",
+                    stacklevel=2,
+                )
         llm_type = value.get("llm_type")
         if not llm_type:
             model = (
@@ -191,12 +202,27 @@ def _serialize_executor_ref(value: Any) -> dict[str, Any] | None:
     return result
 
 
+def _llm_for_checkpoint(llm: Any, saved: Any) -> Any:
+    """Return a dump of ``llm`` with the credentials it leaves out, when a checkpoint is written.
+
+    A checkpoint is read back to resume a run. Any other dump stays without them.
+    """
+    if not in_checkpoint() or not isinstance(saved, dict):
+        return saved
+    left_out = {
+        name: save_credentials(held, credential=True)
+        for name, field in type(llm).model_fields.items()
+        if field.exclude and isinstance(held := getattr(llm, name, None), str)
+    }
+    return {**save_credentials(saved), **left_out}
+
+
 def _serialize_llm_ref(value: Any) -> dict[str, Any] | None:
     if value is None:
         return None
     if isinstance(value, str):
         return {"model": value}
-    result: dict[str, Any] = value.model_dump()
+    result: dict[str, Any] = _llm_for_checkpoint(value, value.model_dump())
     return result
 
 
