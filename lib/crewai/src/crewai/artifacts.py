@@ -59,6 +59,29 @@ def guess_kind(content: str) -> ArtifactKind:
             sniff = sniff[sniff.index("-->") + 3 :].lstrip()
         elif lowered.startswith("<?xml") and "?>" in sniff:
             sniff = sniff[sniff.index("?>") + 2 :].lstrip()
+        elif re.match(r"<!doctype\s+svg(?=[\s>])", lowered):
+            # An SVG doctype (often with an internal subset holding entity
+            # declarations) precedes the root element; skip to its closing
+            # bracket, ignoring ">" inside quotes or the subset.
+            depth = 0
+            quote = ""
+            end = -1
+            for index, char in enumerate(sniff):
+                if quote:
+                    if char == quote:
+                        quote = ""
+                elif char in "\"'":
+                    quote = char
+                elif char == "[":
+                    depth += 1
+                elif char == "]":
+                    depth = max(depth - 1, 0)
+                elif char == ">" and depth == 0:
+                    end = index
+                    break
+            if end < 0:
+                break
+            sniff = sniff[end + 1 :].lstrip()
         else:
             break
     head = sniff[:200].lower()

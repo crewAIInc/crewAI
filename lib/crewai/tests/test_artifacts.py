@@ -421,6 +421,20 @@ def test_kickoff_artifact_failure_does_not_fail_kickoff(store):
         ),
         ('\ufeff{"a": 1}', "json"),
         ("<!-- note -->\n# Title", "markdown"),
+        (
+            '<?xml version="1.0"?>'
+            '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" '
+            '"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">'
+            '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+            "svg",
+        ),
+        (
+            '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" '
+            '"http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" '
+            '[ <!ENTITY ns_extend "http://ns.adobe.com/Extensibility/1.0/"> ]>'
+            '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+            "svg",
+        ),
     ],
 )
 def test_guess_kind(content, kind):
