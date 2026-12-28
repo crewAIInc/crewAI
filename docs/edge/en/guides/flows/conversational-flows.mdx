@@ -84,6 +84,8 @@ flow.handle_turn("Where is my order?", session_id=session_id)
 flow.handle_turn("What about returns?", session_id=session_id)
 ```
 
+A turn for a different `session_id` never sees the previous session's conversation. It starts from that session's `@persist` state, or from a fresh state when nothing is stored for it, so without persistence a flow instance holds one conversation at a time.
+
 ## Streaming a turn
 
 Use `stream_turn()` when a UI or runtime needs structured events for one chat turn. It returns a stream session with ordered frames for Flow routing, LLM chunks, tool activity, and conversation messages.

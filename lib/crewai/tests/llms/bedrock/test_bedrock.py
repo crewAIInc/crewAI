@@ -1659,3 +1659,31 @@ async def test_bedrock_async_client_uses_timeout_and_max_retries(monkeypatch):
     config = mock_aio_session.create_client.call_args.kwargs["config"]
     assert config.read_timeout == 30
     assert config.retries == {"max_attempts": 6, "mode": "adaptive"}
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("- -1.25\n- 2.50", ["-1.25", "2.50"]),
+        ("- 2.5\n- 2.50\n- 0.05", ["2.5", "2.50", "0.05"]),
+        ("-1\n-2", ["-1", "-2"]),
+        ("1.25\n2.50", ["1.25", "2.50"]),
+        ("1. apple\n2) banana", ["apple", "banana"]),
+        ("* apple\n• banana", ["apple", "banana"]),
+        ("1. -2.5\n2. 0.05", ["-2.5", "0.05"]),
+    ],
+)
+def test_preprocess_structured_data_preserves_signed_and_decimal_items(
+    value, expected
+):
+    """Markdown list recovery must not eat signs or decimal points (#10732)."""
+    from pydantic import BaseModel
+
+    class Numbers(BaseModel):
+        numbers: list[str]
+
+    result = bedrock_completion._preprocess_structured_data(
+        {"numbers": value}, Numbers
+    )
+
+    assert result["numbers"] == expected

@@ -84,6 +84,8 @@ flow.handle_turn("주문 어디까지 왔나요?", session_id=session_id)
 flow.handle_turn("반품은 어떻게 하나요?", session_id=session_id)
 ```
 
+다른 `session_id`의 턴은 이전 세션의 대화를 절대 보지 않습니다. 해당 세션의 `@persist` 상태에서 시작하거나, 저장된 것이 없으면 새 상태에서 시작합니다. 따라서 persistence가 없으면 Flow 인스턴스는 한 번에 하나의 대화만 유지합니다.
+
 ## 턴 스트리밍
 
 UI나 런타임에서 한 채팅 턴의 구조화된 이벤트가 필요하면 `stream_turn()`을 사용하세요. Flow 라우팅, LLM chunk, tool 활동, 대화 메시지를 순서가 보장된 frame으로 제공하는 stream session을 반환합니다.

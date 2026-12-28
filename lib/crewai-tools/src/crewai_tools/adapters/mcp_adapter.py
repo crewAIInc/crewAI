@@ -7,6 +7,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from crewai.mcp.content import tool_result_to_text
+from crewai.mcp.types import CallToolResult as CrewAICallToolResult
 from crewai.tools import BaseTool
 from crewai.utilities.pydantic_schema_utils import create_model_from_schema
 from crewai.utilities.string_utils import sanitize_tool_name
@@ -60,7 +61,11 @@ try:
                 args_schema: type[BaseModel] = args_model
 
                 def _run(self, **kwargs: Any) -> Any:
-                    return tool_result_to_text(func(kwargs))
+                    # The SDK's result classes are not the ones CrewAI reads.
+                    result = func(kwargs).model_dump(mode="json", by_alias=True)
+                    return tool_result_to_text(
+                        CrewAICallToolResult.model_validate(result)
+                    )
 
                 def _generate_description(self) -> None:
                     schema = self.args_schema.model_json_schema()

@@ -1,13 +1,17 @@
 """Flatten MCP tool result content into the text an agent sees."""
 
-from __future__ import annotations
-
 import json
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-
-if TYPE_CHECKING:
-    from mcp.types import CallToolResult
+from crewai.mcp.types import (
+    AudioContent,
+    CallToolResult,
+    EmbeddedResource,
+    ImageContent,
+    ResourceLink,
+    TextContent,
+    TextResourceContents,
+)
 
 
 def tool_result_to_text(result: CallToolResult) -> str:
@@ -44,15 +48,6 @@ def content_blocks_to_text(content: Any) -> str:
     Returns:
         The text of all blocks joined with newlines.
     """
-    from mcp.types import (
-        AudioContent,
-        EmbeddedResource,
-        ImageContent,
-        ResourceLink,
-        TextContent,
-        TextResourceContents,
-    )
-
     if not isinstance(content, list):
         return str(content)
 

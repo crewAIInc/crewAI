@@ -84,6 +84,8 @@ flow.handle_turn("Where is my order?", session_id=session_id)
 flow.handle_turn("What about returns?", session_id=session_id)
 ```
 
+Um turno de um `session_id` diferente nunca vê a conversa da sessão anterior. Ele começa a partir do estado `@persist` dessa sessão, ou de um estado novo quando nada foi salvo para ela; por isso, sem persistence, uma instância de Flow mantém uma conversa por vez.
+
 ## Streaming de um turno
 
 Use `stream_turn()` quando uma UI ou um runtime precisar de eventos estruturados para um turno de chat. Ele retorna uma sessão de stream com frames ordenados para roteamento do Flow, chunks do LLM, atividade de tools e mensagens da conversa.
