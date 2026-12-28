@@ -212,6 +212,45 @@ class TestOptimizeImage:
             red, green, blue = optimized.getpixel((100, 100))
             assert red > green + 100 and red > blue + 100
 
+    def test_optimize_blends_semi_transparent_pixels(self) -> None:
+        """Semi-transparent pixels must be blended, not treated as a binary mask."""
+        from PIL import Image, ImageDraw
+
+        image = Image.new("RGBA", (200, 200), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((0, 60, 60, 140), fill=(0, 0, 0, 128))
+        draw.ellipse((100, 60, 180, 140), fill=(220, 30, 30, 255))
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        img = ImageFile(source=FileBytes(data=buffer.getvalue(), filename="semi.png"))
+
+        result = optimize_image(img, target_size_bytes=500)
+
+        with Image.open(io.BytesIO(result.read())) as optimized:
+            grey = optimized.getpixel((30, 100))
+            assert all(110 <= channel <= 145 for channel in grey), grey
+
+    def test_optimize_flattens_palette_transparency(self) -> None:
+        """A P-mode image's transparency entry must be composited onto white."""
+        from PIL import Image, ImageDraw
+
+        image = Image.new("P", (200, 200), 0)
+        image.putpalette([0, 0, 0, 220, 30, 30] + [0, 0, 0] * 254)
+        ImageDraw.Draw(image).rectangle((40, 40, 160, 160), fill=1)
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG", transparency=0)
+        img = ImageFile(
+            source=FileBytes(data=buffer.getvalue(), filename="palette.png")
+        )
+
+        result = optimize_image(img, target_size_bytes=500)
+
+        with Image.open(io.BytesIO(result.read())) as optimized:
+            red, green, blue = optimized.getpixel((0, 0))
+            assert min(red, green, blue) > 240
+            red, green, blue = optimized.getpixel((100, 100))
+            assert red > green + 100 and red > blue + 100
+
 
 class TestChunkPdf:
     """Tests for chunk_pdf function."""
