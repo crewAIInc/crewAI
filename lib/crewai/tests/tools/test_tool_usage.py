@@ -700,8 +700,19 @@ def test_name_that_fits_two_tools_runs_neither(requested: str, available: list[s
     assert f"Action '{requested}' don't exist" in result
 
 
-def test_only_tool_without_ascii_in_its_name_still_runs():
-    ran, _ = _request_tool("मौसम", ["मौसम"])
+@pytest.mark.parametrize("requested", ["मौसम", "!!!"])
+def test_name_without_ascii_does_not_run_another_tool(requested: str):
+    # "Weather" asked for, "delete" available: both sanitize to "".
+    ran, result = _request_tool(requested, ["हटाएं"])
+
+    assert ran == []
+    assert f"Action '{requested}' don't exist" in result
+
+
+# The prompt shows such a tool with a blank name, so a model may leave it blank.
+@pytest.mark.parametrize("requested", ["मौसम", ""])
+def test_only_tool_without_ascii_in_its_name_still_runs(requested: str):
+    ran, _ = _request_tool(requested, ["मौसम"])
 
     assert ran == ["मौसम"]
 

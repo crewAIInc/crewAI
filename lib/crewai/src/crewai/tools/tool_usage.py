@@ -798,7 +798,12 @@ class ToolUsage:
             for tool in self.tools
             if sanitize_tool_name(tool.name).replace("_", "") == compact_input
         ]
-        if len(matches) == 1:
+        # Different names can both be "" here, so those must match as written. A request
+        # for "" itself is fine: it is the name the prompt shows for such a tool, and
+        # the one _original_tool_calling passes on.
+        if len(matches) == 1 and (
+            sanitized_input or tool_name in ("", matches[0].name)
+        ):
             return matches[0]
         if self.task:
             self.task.increment_tools_errors()
