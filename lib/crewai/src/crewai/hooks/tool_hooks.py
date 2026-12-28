@@ -17,6 +17,7 @@ from crewai.hooks.types import (
     BeforeToolCallHookCallable,
     BeforeToolCallHookType,
 )
+from crewai.utilities.string_utils import escape_control_chars
 
 
 if TYPE_CHECKING:
@@ -116,8 +117,14 @@ class ToolCallHookContext:
         event_listener.formatter.pause_live_updates()
 
         try:
-            PRINTER.print(content=f"\n{prompt}", color="bold_yellow")
-            PRINTER.print(content=default_message, color="cyan")
+            PRINTER.print(
+                content=f"\n{escape_control_chars(prompt)}",
+                color="bold_yellow",
+            )
+            PRINTER.print(
+                content=escape_control_chars(default_message),
+                color="cyan",
+            )
             response = input().strip()
 
             if response:

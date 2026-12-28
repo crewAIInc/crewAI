@@ -66,6 +66,24 @@ def _is_save_to_memory_tool(tool_name: str | None) -> bool:
     return (tool_name or "").replace(" ", "_").lower() == "save_to_memory"
 
 
+_HTML_ENTITY_RE = re.compile(
+    r"&(?=(?:#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]+);)"
+)
+
+
+def _escape_control_chars(text: str) -> str:
+    """Escape terminal control characters while preserving printable text, \\n, and \\t."""
+    return "".join(
+        char if char.isprintable() or char in "\n\t" else ascii(char)[1:-1]
+        for char in text
+    )
+
+
+def _escape_markdown_for_terminal(text: str) -> str:
+    """Escape control characters and neutralize HTML character references before Rich Markdown."""
+    return _HTML_ENTITY_RE.sub("&amp;", _escape_control_chars(text))
+
+
 def _truncate_log_text(value: Any, limit: int) -> str | None:
     if value is None:
         return None
@@ -2004,7 +2022,7 @@ FooterKey .footer-key--key {
             if not self._flow_steps:
                 t.append("  ○ waiting…\n", style=_C_DIM)
             for step in self._flow_steps:
-                name = step["name"]
+                name = _escape_control_chars(str(step["name"]))
                 max_name = sidebar_width - 6
                 if len(name) > max_name:
                     name = name[: max_name - 1] + "…"
@@ -2025,7 +2043,10 @@ FooterKey .footer-key--key {
                     t.append("  ○ ", style=_C_DIM)
                     t.append(name, style=_C_DIM)
                 if step.get("call_type"):
-                    t.append(f"  ({step['call_type']})", style=_C_DIM)
+                    t.append(
+                        f"  ({_escape_control_chars(str(step['call_type']))})",
+                        style=_C_DIM,
+                    )
                 t.append("\n")
 
             t.append("\n")
@@ -2042,8 +2063,12 @@ FooterKey .footer-key--key {
 
         for i in range(1, self._total_tasks + 1):
             status = self._task_statuses.get(i, "pending")
-            name = (
-                self._task_names[i - 1] if i <= len(self._task_names) else f"Task {i}"
+            name = _escape_control_chars(
+                str(
+                    self._task_names[i - 1]
+                    if i <= len(self._task_names)
+                    else f"Task {i}"
+                )
             )
             max_name = sidebar_width - 6
             if len(name) > max_name:
@@ -2068,7 +2093,12 @@ FooterKey .footer-key--key {
 
         for name in self._agent_names:
             max_name = sidebar_width - 6
-            disp = name[: max_name - 1] + "…" if len(name) > max_name else name
+            safe_name = _escape_control_chars(str(name))
+            disp = (
+                safe_name[: max_name - 1] + "…"
+                if len(safe_name) > max_name
+                else safe_name
+            )
             if name == self._current_agent:
                 t.append(f"  ● {disp}\n", style=f"bold {_C_PRIMARY}")
             else:
@@ -2094,18 +2124,18 @@ FooterKey .footer-key--key {
         if not evaluation:
             return
 
-        state = str(evaluation.get("state"))
-        url = str(evaluation.get("url") or "")
+        state = _escape_control_chars(str(evaluation.get("state")))
+        url = _escape_control_chars(str(evaluation.get("url") or ""))
         t.append("\n")
         if state in ("starting", "running"):
             t.append(f"{self._spinner()} ", style=_C_TEAL)
             t.append("Evaluating this run", style=f"bold {_C_TEAL}")
             note = evaluation.get("note")
             if note:
-                t.append(f"  {note}", style=_C_DIM)
+                t.append(f"  {_escape_control_chars(str(note))}", style=_C_DIM)
         elif state == "done":
             verdict = evaluation.get("verdict") or {}
-            gate = str(verdict.get("gate") or "").upper()
+            gate = _escape_control_chars(str(verdict.get("gate") or "").upper())
             mark, style = {
                 "PASSED": ("✔ ", f"bold {_C_GREEN}"),
                 "FAILED": ("✘ ", f"bold {_C_RED}"),
@@ -2115,12 +2145,18 @@ FooterKey .footer-key--key {
             grades = verdict.get("grades")
             if isinstance(grades, dict):
                 for area, grade in grades.items():
-                    t.append(f"  {area} ", style=_C_DIM)
-                    t.append(f"{grade if grade is not None else '—'}/5", style=_C_TEXT)
+                    t.append(f"  {_escape_control_chars(str(area))} ", style=_C_DIM)
+                    t.append(
+                        f"{_escape_control_chars(str(grade)) if grade is not None else '—'}/5",
+                        style=_C_TEXT,
+                    )
         else:
             t.append("✘ ", style=f"bold {_C_RED}")
             t.append("Evaluation stopped", style=f"bold {_C_RED}")
-            t.append(f"  {evaluation.get('error') or ''}", style=_C_DIM)
+            t.append(
+                f"  {_escape_control_chars(str(evaluation.get('error') or ''))}",
+                style=_C_DIM,
+            )
 
         if url:
             t.append("\n")
@@ -2135,7 +2171,10 @@ FooterKey .footer-key--key {
                 t.append("✘ ", style=f"bold {_C_RED}")
                 t.append("Failed", style=f"bold {_C_RED}")
                 if self._error:
-                    t.append(f"\n{self._error[:120]}", style=_C_RED)
+                    t.append(
+                        f"\n{_escape_control_chars(str(self._error))[:120]}",
+                        style=_C_RED,
+                    )
             elif self._conversation_turn_in_progress:
                 t.append(f"{self._spinner()} ", style=_C_PRIMARY)
                 t.append("Flow is responding", style=f"bold {_C_PRIMARY}")
@@ -2174,7 +2213,10 @@ FooterKey .footer-key--key {
                 t.append("✘ ", style=f"bold {_C_RED}")
                 t.append("Failed", style=f"bold {_C_RED}")
                 if self._error:
-                    t.append(f"\n{self._error[:120]}", style=_C_RED)
+                    t.append(
+                        f"\n{_escape_control_chars(str(self._error))[:120]}",
+                        style=_C_RED,
+                    )
                 self._append_evaluation(t)
             elif self._current_method:
                 paused = any(
@@ -2183,18 +2225,29 @@ FooterKey .footer-key--key {
                 )
                 if paused:
                     t.append("⏸ ", style=_C_TEAL)
-                    t.append(self._current_method, style=f"bold {_C_TEAL}")
+                    t.append(
+                        _escape_control_chars(str(self._current_method)),
+                        style=f"bold {_C_TEAL}",
+                    )
                 else:
                     t.append(f"{self._spinner()} ", style=_C_PRIMARY)
-                    t.append(self._current_method, style=f"bold {_C_PRIMARY}")
+                    t.append(
+                        _escape_control_chars(str(self._current_method)),
+                        style=f"bold {_C_PRIMARY}",
+                    )
                 call_type = self._flow_method_types.get(self._current_method)
                 if call_type:
-                    t.append(f"  ({call_type})", style=_C_DIM)
+                    t.append(
+                        f"  ({_escape_control_chars(str(call_type))})", style=_C_DIM
+                    )
                 if paused:
                     t.append("  waiting for feedback", style=_C_DIM)
                 elif self._current_agent:
                     t.append("\nAgent: ", style=_C_DIM)
-                    t.append(self._current_agent, style=f"bold {_C_TEXT}")
+                    t.append(
+                        _escape_control_chars(str(self._current_agent)),
+                        style=f"bold {_C_TEXT}",
+                    )
             else:
                 t.append(f"{self._spinner()} ", style=_C_PRIMARY)
                 # "Working…" once a step has run (between/after methods);
@@ -2226,7 +2279,10 @@ FooterKey .footer-key--key {
             t.append("✘ ", style=f"bold {_C_RED}")
             t.append("Failed", style=f"bold {_C_RED}")
             if self._error:
-                t.append(f"\n{self._error[:120]}", style=_C_RED)
+                t.append(
+                    f"\n{_escape_control_chars(str(self._error))[:120]}",
+                    style=_C_RED,
+                )
             self._append_evaluation(t)
 
         elif self._current_task_idx > 0:
@@ -2235,13 +2291,16 @@ FooterKey .footer-key--key {
                 style=f"bold {_C_PRIMARY}",
             )
             if self._current_task_desc:
-                desc = self._current_task_desc
+                desc = _escape_control_chars(str(self._current_task_desc))
                 if len(desc) > 80:
                     desc = desc[:79] + "…"
                 t.append(f"  —  {desc}", style=_C_TEXT)
             if self._current_agent:
                 t.append("\nAgent: ", style=_C_DIM)
-                t.append(self._current_agent, style=f"bold {_C_TEXT}")
+                t.append(
+                    _escape_control_chars(str(self._current_agent)),
+                    style=f"bold {_C_TEXT}",
+                )
 
         else:
             t.append(f"{self._spinner()} ", style=_C_PRIMARY)
@@ -2265,7 +2324,7 @@ FooterKey .footer-key--key {
 
         # Plan section
         if self._plan and self._plan.get("steps"):
-            plan_title = self._plan.get("plan", "Plan")
+            plan_title = _escape_control_chars(str(self._plan.get("plan", "Plan")))
             completed = self._status == "completed" and all(
                 self._plan_step_status.get(step.get("step_number")) == "done"
                 for step in self._plan["steps"]
@@ -2282,7 +2341,8 @@ FooterKey .footer-key--key {
 
                 for step in self._plan["steps"]:
                     sn = step.get("step_number", 0)
-                    desc = step.get("description", "")
+                    safe_sn = _escape_control_chars(str(sn))
+                    desc = _escape_control_chars(str(step.get("description", "")))
                     short = desc[:90]
                     if len(desc) > 90:
                         short += "…"
@@ -2290,32 +2350,34 @@ FooterKey .footer-key--key {
                     st = self._plan_step_status.get(sn, "pending")
                     if st == "done":
                         t.append("  ✔ ", style=_C_GREEN)
-                        t.append(f"{sn}. {short}\n", style=_C_MUTED)
+                        t.append(f"{safe_sn}. {short}\n", style=_C_MUTED)
                     elif st == "failed":
                         t.append("  ✘ ", style=_C_RED)
-                        t.append(f"{sn}. {short}\n", style=_C_RED)
+                        t.append(f"{safe_sn}. {short}\n", style=_C_RED)
                     elif st == "active":
                         t.append(f"  {self._spinner()} ", style=_C_PRIMARY)
-                        t.append(f"{sn}. {short}\n", style=_C_TEXT)
+                        t.append(f"{safe_sn}. {short}\n", style=_C_TEXT)
                     else:
                         t.append("  ○ ", style=_C_MUTED)
-                        t.append(f"{sn}. {short}\n", style=_C_MUTED)
+                        t.append(f"{safe_sn}. {short}\n", style=_C_MUTED)
                 t.append("\n")
 
         # Current activity indicator
         if self._current_step:
             sty, msg, _detail = self._current_step
+            safe_msg = _escape_control_chars(str(msg))
             if sty == "yellow":
                 t.append(f"  {self._spinner()} ", style=_C_PRIMARY)
-                t.append(f"{msg}\n\n", style=_C_DIM)
+                t.append(f"{safe_msg}\n\n", style=_C_DIM)
             elif sty == "teal":
                 t.append(f"  {self._spinner()} ", style=_C_TEAL)
-                t.append(f"{msg}\n\n", style=_C_TEAL)
+                t.append(f"{safe_msg}\n\n", style=_C_TEAL)
 
         # Streaming output
         if self._is_streaming and self._streaming_text:
-            text = self._filtered_streaming_text()
-            text = _unescape_text(text)
+            text = _escape_control_chars(
+                _unescape_text(self._filtered_streaming_text())
+            )
             if text.strip():
                 lines = text.rstrip().split("\n")
                 for line in lines[-40:]:
@@ -2327,7 +2389,7 @@ FooterKey .footer-key--key {
             t.append("\n")
             t.append("  ━━━ Result ━━━\n\n", style=f"bold {_C_TEAL}")
             output = _unescape_text(self._final_output)
-            output = _format_json_in_text(output)
+            output = _escape_control_chars(_format_json_in_text(output))
             is_json = output.lstrip()[:1] in ("{", "[", '"')
             for line in output.split("\n"):
                 t.append("  ")
@@ -2368,7 +2430,9 @@ FooterKey .footer-key--key {
                 else:
                     t.append("\n  Assistant\n", style=f"bold {_C_PRIMARY}")
                 style = _C_TEXT if role == "assistant" else _C_DIM
-                lines = _format_json_in_text(_unescape_text(content)).split("\n")
+                lines = _escape_control_chars(
+                    _format_json_in_text(_unescape_text(content))
+                ).split("\n")
                 # No newline at the end: it would add a blank line to the widget.
                 t.append("\n".join(f"  {line}" for line in lines), style=style)
                 scroll.mount(
@@ -2396,7 +2460,9 @@ FooterKey .footer-key--key {
         t = Text()
         should_scroll = False
         if self._is_streaming and self._streaming_text:
-            text = _unescape_text(self._filtered_streaming_text())
+            text = _escape_control_chars(
+                _unescape_text(self._filtered_streaming_text())
+            )
             if text.strip():
                 t.append("\n  Assistant\n", style=f"bold {_C_PRIMARY}")
                 for line in text.rstrip().split("\n")[-40:]:
@@ -2404,7 +2470,7 @@ FooterKey .footer-key--key {
                 should_scroll = True
         if self._status == "failed" and self._error:
             t.append("\n  Error\n", style=f"bold {_C_RED}")
-            t.append(f"  {self._error}\n", style=_C_RED)
+            t.append(f"  {_escape_control_chars(str(self._error))}\n", style=_C_RED)
         self.query_one("#stream-content", Static).update(t)
         drawn["reply"] = reply
         if should_scroll:
@@ -2434,7 +2500,7 @@ FooterKey .footer-key--key {
         now = time.time()
         for i, entry in enumerate(self._log_entries):
             entry_start_line = t.plain.count("\n")
-            name = entry["tool_name"]
+            name = _escape_control_chars(str(entry["tool_name"]))
             status = entry["status"]
             focused = i == self._log_cursor
             expanded = i in self._log_expanded
@@ -2487,19 +2553,19 @@ FooterKey .footer-key--key {
                     parsed = _json.loads(entry["args"])
                     formatted = _json.dumps(parsed, indent=2, ensure_ascii=False)
                 except (ValueError, TypeError):
-                    formatted = entry["args"]
-                _append_highlighted(t, formatted, indent)
+                    formatted = str(entry["args"])
+                _append_highlighted(t, _escape_control_chars(formatted), indent)
 
             if status in ("error", "timeout") and entry.get("error"):
                 t.append(f"{indent}Error:\n", style=_C_RED)
-                for line in str(entry["error"]).split("\n"):
+                for line in _escape_control_chars(str(entry["error"])).split("\n"):
                     if line.strip():
                         t.append(f"{indent}  {line}\n", style=_C_RED)
 
             if status == "success" and entry.get("result"):
                 t.append(f"{indent}Result:\n", style=_C_TEAL)
                 result_text = _unescape_text(str(entry["result"]))
-                result_text = _format_json_in_text(result_text)
+                result_text = _escape_control_chars(_format_json_in_text(result_text))
                 total = _append_highlighted(t, result_text, indent)
                 if total > 50:
                     t.append(f"{indent}  … ({total} lines total)\n", style=_C_MUTED)

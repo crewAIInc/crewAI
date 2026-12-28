@@ -107,12 +107,16 @@ def run_declarative_flow(definition: str | Path, inputs: str | None = None) -> N
     try:
         result = flow.kickoff(inputs=resolved_inputs or None)
     except Exception as exc:
+        from crewai_cli.crew_run_tui import _escape_control_chars
+
         click.echo(
-            f"An error occurred while running the declarative flow: {exc}",
+            f"An error occurred while running the declarative flow: {_escape_control_chars(str(exc))}",
             err=True,
         )
         raise SystemExit(1) from exc
-    click.echo(_format_result(result))
+    from crewai_cli.crew_run_tui import _escape_control_chars
+
+    click.echo(_escape_control_chars(_format_result(result)))
 
 
 def _run_conversational_declarative_flow(
@@ -330,16 +334,26 @@ def _print_flow_post_tui_summary(app: Any) -> None:
             )
         )
         if app._final_output:
+            from crewai_cli.crew_run_tui import _escape_markdown_for_terminal
+
             console.print()
             console.print(Text("  Final Result", style=f"bold {crewai_teal}"))
             console.print()
-            console.print(Padding(Markdown(app._final_output), (0, 2)))
+            console.print(
+                Padding(
+                    Markdown(_escape_markdown_for_terminal(app._final_output)), (0, 2)
+                )
+            )
     elif app._status == "failed":
+        from crewai_cli.crew_run_tui import _escape_control_chars
+
         content = Text()
         content.append("  ✘ Failed", style=f"bold {crewai_red}")
         content.append(f" after {elapsed:.1f}s\n", style="dim")
         if app._error:
-            content.append(f"\n  {app._error}\n", style=crewai_red)
+            content.append(
+                f"\n  {_escape_control_chars(str(app._error))}\n", style=crewai_red
+            )
         console.print(
             Panel(
                 content,

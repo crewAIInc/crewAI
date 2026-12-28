@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextvars import ContextVar
-from typing import TYPE_CHECKING, Final, Literal, NamedTuple
+from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, overload
 
 
 if TYPE_CHECKING:
@@ -27,6 +27,31 @@ def set_suppress_console_output(suppress: bool) -> object:
 def should_suppress_console_output() -> bool:
     """Return True if console output should currently be suppressed."""
     return _suppress_console_output.get()
+
+
+@overload
+def escape_control_chars(value: str) -> str: ...
+
+
+@overload
+def escape_control_chars(value: Any) -> Any: ...
+
+
+def escape_control_chars(value: Any) -> Any:
+    """Escape terminal control characters in strings shown to operators.
+
+    Preserves printable characters, newlines, and tabs; escapes all other
+    control and non-printable characters (such as ESC, CR, C1 controls, and
+    Unicode bidi overrides) using their ASCII escape representation.
+    Non-string values are returned unchanged so structured renderers keep
+    their normal formatting.
+    """
+    if not isinstance(value, str):
+        return value
+    return "".join(
+        char if char.isprintable() or char in "\n\t" else ascii(char)[1:-1]
+        for char in value
+    )
 
 
 PrinterColor = Literal[
@@ -90,7 +115,8 @@ class Printer:
             content = [ColoredText(content, color)]
         print(
             "".join(
-                f"{_COLOR_CODES[c.color] if c.color else ''}{c.text}{RESET}"
+                f"{_COLOR_CODES[c.color] if c.color else ''}"
+                f"{escape_control_chars(str(c.text))}{RESET}"
                 for c in content
             ),
             sep=sep,

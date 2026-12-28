@@ -899,13 +899,22 @@ class _ConversationalMixin:
                                 and not frame.data.get("tool_call")
                                 and frame.data.get("call_type") != "tool_call"
                             ):
+                                from crewai_core.printer import escape_control_chars
+
                                 prefix = assistant_prefix if not printed_chunks else ""
-                                sys.stdout.write(prefix + frame.content)
+                                sys.stdout.write(
+                                    prefix + escape_control_chars(frame.content)
+                                )
                                 sys.stdout.flush()
                                 printed_chunks = True
                         result = turn.result
                     if not printed_chunks:
-                        output_fn(f"{assistant_prefix}{self._stringify_result(result)}")
+                        rendered_result = self._stringify_result(result)
+                        if output_fn is print:
+                            from crewai_core.printer import escape_control_chars
+
+                            rendered_result = escape_control_chars(rendered_result)
+                        output_fn(f"{assistant_prefix}{rendered_result}")
                 finally:
                     if printed_chunks:
                         sys.stdout.write("\n")

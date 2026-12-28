@@ -10,6 +10,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from crewai.flow.async_feedback.types import PendingFeedbackContext
+from crewai.utilities.string_utils import (
+    escape_control_chars,
+    format_output_for_human_review,
+)
 
 
 if TYPE_CHECKING:
@@ -111,10 +115,10 @@ class ConsoleProvider:
                 console.print("\n" + "═" * 50, style="bold cyan")
                 console.print("  OUTPUT FOR REVIEW", style="bold cyan")
                 console.print("═" * 50 + "\n", style="bold cyan")
-                console.print(context.method_output)
+                console.print(format_output_for_human_review(context.method_output))
                 console.print("\n" + "═" * 50 + "\n", style="bold cyan")
 
-            console.print(context.message, style="yellow")
+            console.print(escape_control_chars(context.message), style="yellow")
             console.print(
                 "(Press Enter to skip, or type your feedback)\n", style="cyan"
             )
@@ -172,12 +176,12 @@ class ConsoleProvider:
 
             if self.verbose:
                 console.print()
-                console.print(message, style="yellow")
+                console.print(escape_control_chars(message), style="yellow")
                 console.print()
 
                 response = input(">>> ").strip()
             else:
-                response = input(f"{message} ").strip()
+                response = input(f"{escape_control_chars(message)} ").strip()
 
             # Add line break after input so formatter output starts clean
             console.print()
