@@ -54,6 +54,7 @@ _AGENT_RUNTIME_FIELDS = {
     "knowledge_search_query",
     "execution_context",
     "checkpoint_kickoff_event_id",
+    "llm_choices",
 }
 
 _TASK_RUNTIME_FIELDS = {

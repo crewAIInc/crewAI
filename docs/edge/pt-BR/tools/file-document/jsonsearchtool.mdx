@@ -37,14 +37,14 @@ from crewai_tools import JSONSearchTool
 # Esta abordagem é adequada quando o caminho JSON já é conhecido ou pode ser identificado dinamicamente.
 tool = JSONSearchTool()
 
-# Restringindo a busca a um arquivo JSON específico
-# Use este método de inicialização quando desejar limitar o escopo de busca a um arquivo específico.
+# Adicionando um arquivo JSON específico na inicialização
+# Use este método de inicialização para adicionar um arquivo JSON à coleção da ferramenta desde o início. A busca não é restrita a esse arquivo.
 tool = JSONSearchTool(json_path='./path/to/your/file.json')
 ```
 
 ## Argumentos
 
-- `json_path` (str, opcional): Especifica o caminho para o arquivo JSON a ser buscado. Este argumento não é obrigatório se a ferramenta for inicializada para uma busca geral. Quando fornecido, limita a busca ao arquivo JSON especificado.
+- `json_path` (str, opcional): Especifica o caminho para o arquivo JSON a ser buscado. Este argumento não é obrigatório na inicialização, mas, quando omitido, cada chamada da ferramenta deve fornecer `json_path`. Quando fornecido, o arquivo é adicionado à coleção compartilhada da ferramenta (`collection_name`, padrão `rag_tool_collection`); a busca não é restrita a esse arquivo.
 
 ## Opções de Configuração
 
@@ -78,7 +78,7 @@ tool = JSONSearchTool(
 
 ### Validação de Caminhos
 
-Os caminhos de arquivo fornecidos a esta ferramenta são validados em relação ao diretório de trabalho atual. Caminhos que resolvem fora do diretório de trabalho são rejeitados com um `ValueError`.
+Strings semelhantes a caminhos fornecidas a esta ferramenta (que contêm um separador de caminho, começam com `.` ou são absolutas) são validadas em relação ao diretório de trabalho atual. Esses caminhos que resolvem fora do diretório de trabalho são rejeitados com um `ValueError`, a menos que a validação seja desativada conforme descrito abaixo. Nomes de arquivo simples não são validados.
 
 Para permitir caminhos fora do diretório de trabalho (por exemplo, em testes ou pipelines confiáveis), defina a variável de ambiente:
 

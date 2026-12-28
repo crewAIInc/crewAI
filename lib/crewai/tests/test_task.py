@@ -1340,6 +1340,7 @@ def test_output_file_shell_injection_via_interpolation():
         "//etc/cron.d",
         "\\\\server\\share",
         "C:\\Windows\\System32",
+        "D:reports",  # drive-relative: on Windows, the current folder of drive D
     ],
 )
 def test_output_file_absolute_path_via_interpolation(injected):

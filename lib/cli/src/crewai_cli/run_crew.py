@@ -57,32 +57,105 @@ Install the full CrewAI package:
 The quotes are required in zsh so `crewai[tools]` is not treated as a glob.
 """
 _PROJECT_RUNNER_BOOTSTRAP_CODE = """
+import os
+import sys
+
+# `python -c` puts the project folder first on sys.path, so a file or folder there
+# named like a library (yaml, json) would be imported in its place. It comes off
+# before anything else is imported; ProjectModules decides about it from then on.
+project_dir = os.path.realpath(os.getcwd())
+sys.path[:] = [entry for entry in sys.path if os.path.realpath(entry) != project_dir]
+
+from importlib.machinery import PathFinder
 import importlib.util
 import json
-import os
 from pathlib import Path
-import sys
+import sysconfig
+
+
+class ProjectModules(PathFinder):
+    # Python's own search of sys.path, except that the project folder is only there
+    # for the project: for an import its own code makes, or of a module its
+    # configuration names. For any other, such as a library looking for another one,
+    # a file in that folder which nothing in the project refers to must not run.
+
+    CREWAI = (
+        "crewai",
+        "crewai_cli",
+        "crewai_core",
+        "crewai_files",
+        "crewai_tools",
+    )
+
+    # Where crewAI imports a module the configuration names ("my_tools:MyTool").
+    NAMED_BY_CONFIGURATION = (
+        "crewai.project.json_loader",
+        "crewai.tools.base_tool",
+        "crewai.types.callback",
+        "crewai.utilities.declarative_refs",
+    )
+
+    # Inside the project folder when its environment is a .venv there.
+    LIBRARIES = tuple(
+        sysconfig.get_path(kind) + os.sep
+        for kind in ("stdlib", "platstdlib", "purelib", "platlib")
+    )
+
+    @classmethod
+    def find_spec(cls, name, path=None, target=None):
+        if path is not None:
+            return PathFinder.find_spec(name, path, target)
+        search = [entry for entry in sys.path if os.path.realpath(entry) != project_dir]
+        frame, by_name = sys._getframe(1), False
+        while frame and frame.f_globals.get("__name__", "").startswith("importlib"):
+            # importlib.import_module(), not an `import` statement.
+            by_name = frame.f_globals["__name__"] == "importlib"
+            frame = frame.f_back
+        importer = frame and frame.f_globals.get("__name__")
+        if name in cls.CREWAI or not frame:
+            pass
+        elif cls.is_project_code(frame) or (
+            by_name and importer in cls.NAMED_BY_CONFIGURATION
+        ):
+            search.insert(0, project_dir)
+        elif by_name:
+            # A library the project handed a name to, as for pydantic's ImportString.
+            while frame and not cls.is_project_code(frame):
+                frame = frame.f_back
+            if frame:
+                search.append(project_dir)
+        return PathFinder.find_spec(name, search, target)
+
+    @classmethod
+    def is_project_code(cls, frame):
+        filename = frame.f_code.co_filename
+        return filename.startswith(project_dir + os.sep) and not filename.startswith(
+            cls.LIBRARIES
+        )
+
+
+sys.meta_path[sys.meta_path.index(PathFinder)] = ProjectModules
+# For worker processes the project starts: they get this path but not this class.
+sys.path.append(project_dir)
 
 source_dir = os.environ.get("CREWAI_RUNNER_SOURCE_DIR")
 if source_dir:
     sys.path.insert(0, source_dir)
+    # Source crewai imports names only its own crewai-core defines, so the
+    # project's installed crewai-core must not shadow the checkout's.
+    core_source_dir = Path(source_dir).parents[1] / "crewai-core" / "src"
+    if core_source_dir.is_dir():
+        sys.path.insert(0, str(core_source_dir))
 
 # This interpreter never imports cli.py, so pin the machine's proxy and CA for
 # AMP requests here, before the selected runner loads the project's .env. A
 # crewai-core too old to have plus_api pins nothing and ignores proxies anyway;
-# any other import failure is real and must surface here. `python -c` puts the
-# project folder first on sys.path, so the pin is imported with it off the path:
-# a project folder named crewai_core must not decide where the saved login
-# travels. The path is restored after, so project code still imports its own.
-search_path = sys.path[:]
-sys.path[:] = [entry for entry in sys.path if entry not in ("", os.getcwd())]
+# any other import failure is real and must surface here.
 try:
     import crewai_core.plus_api
 except ModuleNotFoundError as error:
     if error.name != "crewai_core.plus_api":
         raise
-finally:
-    sys.path[:] = search_path
 
 package_dir = Path(os.environ["CREWAI_CLI_RUNNER_PACKAGE_DIR"])
 package_spec = importlib.util.spec_from_file_location(
@@ -1130,6 +1203,15 @@ def _print_evaluation_line(app: CrewRunApp, console: Any, teal: str) -> None:
     line.append(url, style=f"{teal} underline")
     console.print(line)
 
+    from crewai_cli.experimental.eval_crew import trace_url_for, what_next
+
+    trace_url = trace_url_for(str(evaluation.get("execution_id") or ""))
+    if trace_url:
+        trace = Text("  ")
+        trace.append("Trace: ", style="dim")
+        trace.append(trace_url, style=f"{teal} underline")
+        console.print(trace)
+
     wrote = evaluation.get("wrote_config")
     if wrote:
         note = Text("  ")
@@ -1139,6 +1221,20 @@ def _print_evaluation_line(app: CrewRunApp, console: Any, teal: str) -> None:
             style="dim",
         )
         console.print(note)
+    held_back = evaluation.get("config_held_back")
+    if held_back:
+        console.print(Text(f"  {held_back}", style="yellow"))
+
+    # Deploy only a run whose goal gate passed; a failed one is fixed first.
+    after = (
+        what_next(
+            (evaluation.get("verdict") or {}).get("gate"), wrote_criteria=bool(wrote)
+        )
+        if state == "done"
+        else None
+    )
+    if after:
+        console.print(Text(f"  {after}", style="bold"))
 
 
 def run_crew(
@@ -1153,10 +1249,10 @@ def run_crew(
     else named with the line to add; the run starts either way.
 
     Args:
-        trained_agents_file: Optional path to a trained-agents pickle produced
+        trained_agents_file: Optional path to trained-agents JSON data produced
             by ``crewai train -f``. When set, exported as
             ``CREWAI_TRAINED_AGENTS_FILE`` so agents load suggestions from this
-            file instead of the default ``trained_agents_data.pkl``.
+            file instead of the default ``trained_agents_data.json``.
         definition: Optional path to a declarative Flow definition.
         inputs: Optional JSON object of runtime inputs for an agent, declarative
             flow or declarative (JSON) crew. Agent projects require ``messages``.
@@ -1363,7 +1459,7 @@ def _execute_uv_script(
     Args:
         script_name: The project script to run.
         entity_type: The user-facing entity being run.
-        trained_agents_file: Optional trained-agents pickle path forwarded to
+        trained_agents_file: Optional trained-agents JSON path forwarded to
             the subprocess via the ``CREWAI_TRAINED_AGENTS_FILE`` env var.
 
     Raises:
