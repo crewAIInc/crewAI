@@ -95,9 +95,7 @@ class KickoffTaskOutputsSQLiteStorage:
         """
         if kickoff_id is None:
             return True
-        cursor.execute(
-            "SELECT value FROM latest_kickoff_meta WHERE key = 'kickoff_id'"
-        )
+        cursor.execute("SELECT value FROM latest_kickoff_meta WHERE key = 'kickoff_id'")
         row = cursor.fetchone()
         return row is not None and row[0] == kickoff_id
 
