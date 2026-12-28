@@ -73,8 +73,8 @@ report_crew = Crew(
 result = report_crew.kickoff()
 
 # Accessing the type-safe output
-task_output: TaskOutput = result.tasks[0].output
-crew_output: CrewOutput = result.output
+task_output: TaskOutput = result.tasks_output[0]
+crew_output: CrewOutput = result.raw
 ```
 
 ### Note:
