@@ -140,6 +140,11 @@ class MergeAgentHandlerTool(BaseTool):
                     )
                 if text_blocks:
                     text_content = "\n".join(text_blocks)
+                    if len(text_blocks) > 1:
+                        # Separate blocks can accidentally form valid JSON
+                        # when joined; only a single block keeps the legacy
+                        # JSON-decoding behavior.
+                        return text_content
                     try:
                         return json.loads(text_content)
                     except json.JSONDecodeError:
