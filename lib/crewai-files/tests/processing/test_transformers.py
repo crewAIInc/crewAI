@@ -181,6 +181,47 @@ class TestOptimizeImage:
 
         assert isinstance(result, ImageFile)
 
+    def test_optimize_flattens_transparency_onto_white(self) -> None:
+        """Test that a transparent PNG keeps its visible pixels in the JPEG."""
+        from PIL import Image, ImageDraw
+
+        source = Image.new("RGBA", (200, 200), (0, 0, 0, 0))
+        ImageDraw.Draw(source).ellipse((40, 40, 160, 160), fill=(220, 30, 30, 255))
+        buffer = io.BytesIO()
+        source.save(buffer, format="PNG")
+        img = ImageFile(source=FileBytes(data=buffer.getvalue(), filename="logo.png"))
+
+        result = optimize_image(img, target_size_bytes=700, min_quality=20)
+
+        assert result.filename == "logo.jpg"
+        with Image.open(io.BytesIO(result.read())) as optimized:
+            assert optimized.mode == "RGB"
+            corner = optimized.getpixel((0, 0))
+            assert all(channel >= 240 for channel in corner)
+            centre = optimized.getpixel((100, 100))
+            assert centre[0] > 150
+            assert centre[1] < 100
+            assert centre[2] < 100
+
+    def test_optimize_flattens_palette_transparency_onto_white(self) -> None:
+        """Test that a palette PNG with transparency keeps its visible pixels."""
+        from PIL import Image
+
+        source = Image.new("P", (100, 100), color=0)
+        source.putpalette([0, 0, 0, 220, 30, 30] + [0, 0, 0] * 254)
+        source.paste(1, box=(25, 25, 75, 75))
+        buffer = io.BytesIO()
+        source.save(buffer, format="PNG", transparency=0)
+        img = ImageFile(
+            source=FileBytes(data=buffer.getvalue(), filename="palette.png")
+        )
+
+        result = optimize_image(img, target_size_bytes=100, min_quality=20)
+
+        with Image.open(io.BytesIO(result.read())) as optimized:
+            corner = optimized.getpixel((0, 0))
+            assert all(channel >= 240 for channel in corner)
+
     def test_optimize_respects_min_quality(self) -> None:
         """Test that optimization stops at minimum quality."""
         png_bytes = create_test_png(100, 100)

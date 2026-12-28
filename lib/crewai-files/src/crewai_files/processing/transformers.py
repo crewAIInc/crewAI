@@ -1,8 +1,11 @@
 """File transformation functions for resizing, optimizing, and chunking."""
 
+from __future__ import annotations
+
 from collections.abc import Iterator
 import io
 import logging
+from typing import TYPE_CHECKING
 
 from crewai_files.core.sources import FileBytes
 from crewai_files.core.types import ImageFile, PDFFile, TextFile
@@ -11,6 +14,10 @@ from crewai_files.processing.exceptions import (
     UnsupportedImageFormatError,
 )
 from crewai_files.processing.images import open_image
+
+
+if TYPE_CHECKING:
+    from PIL.Image import Image
 
 
 logger = logging.getLogger(__name__)
@@ -92,6 +99,31 @@ def resize_image(
         return ImageFile(source=FileBytes(data=output_bytes, filename=file.filename))
 
 
+def _flatten_on_white(img: Image) -> Image:
+    """Composite an image with an alpha channel onto an opaque white background.
+
+    JPEG has no alpha channel, so transparency has to be flattened before
+    encoding. Converting straight to RGB drops the alpha channel, which turns
+    fully transparent pixels - usually stored as black - into a black
+    background. Compositing onto white keeps the visible image intact.
+
+    Args:
+        img: An image in ``RGBA``, ``LA``, ``PA`` or ``P`` mode.
+
+    Returns:
+        An ``RGB`` image with any transparency composited onto white.
+    """
+    from PIL import Image
+
+    if img.mode == "P" and "transparency" not in img.info:
+        return img.convert("RGB")
+
+    rgba = img.convert("RGBA")
+    background = Image.new("RGB", rgba.size, (255, 255, 255))
+    background.paste(rgba, mask=rgba.getchannel("A"))
+    return background
+
+
 def optimize_image(
     file: ImageFile,
     target_size_bytes: int,
@@ -136,7 +168,7 @@ def optimize_image(
         content, filename=file.filename, content_type=file.content_type
     ) as img:
         if img.mode in ("RGBA", "LA", "P"):
-            img = img.convert("RGB")
+            img = _flatten_on_white(img)
             output_format = "JPEG"
         else:
             output_format = img.format or "JPEG"
