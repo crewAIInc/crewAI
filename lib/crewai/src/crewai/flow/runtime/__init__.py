@@ -9,12 +9,13 @@ Structure (see ``flow_definition``) and executed here.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 import contextvars
 import copy
 from datetime import datetime, timezone
 import enum
+import functools
 import inspect
 import logging
 from pathlib import Path
@@ -391,6 +392,38 @@ T = TypeVar("T", bound=dict[str, Any] | BaseModel)
 P = ParamSpec("P")
 R = TypeVar("R")
 F = TypeVar("F", bound=Callable[..., Any])
+
+
+def _reject_independent_overlapping_kickoff(
+    method: Callable[P, Awaitable[R]],
+) -> Callable[P, Awaitable[R]]:
+    """Reject independent overlap without breaking context-propagated reentry."""
+
+    @functools.wraps(method)
+    async def guarded(*args: P.args, **kwargs: P.kwargs) -> R:
+        flow = cast("Flow[Any]", args[0])
+        inherited_execution = flow._kickoff_execution.get()
+        with flow._kickoff_lock:
+            if flow._active_kickoffs and inherited_execution is None:
+                raise RuntimeError(
+                    "This Flow instance already has a kickoff in progress. "
+                    "Use a separate Flow instance for an independent run."
+                )
+            flow._active_kickoffs += 1
+            execution_token = (
+                flow._kickoff_execution.set(object())
+                if inherited_execution is None
+                else None
+            )
+        try:
+            return await method(*args, **kwargs)
+        finally:
+            with flow._kickoff_lock:
+                flow._active_kickoffs -= 1
+            if execution_token is not None:
+                flow._kickoff_execution.reset(execution_token)
+
+    return guarded
 
 
 class FlowMeta(ModelMetaclass):
@@ -803,6 +836,13 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         PrivateAttr(default=None)
     )
     _method_outputs: list[Any] = PrivateAttr(default_factory=list)
+    _active_kickoffs: int = PrivateAttr(default=0)
+    _kickoff_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
+    _kickoff_execution: contextvars.ContextVar[object | None] = PrivateAttr(
+        default_factory=lambda: contextvars.ContextVar[object | None](
+            "crewai_flow_kickoff_execution", default=None
+        )
+    )
     _definition: FlowDefinition = PrivateAttr()
     _or_listeners_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
     _completed_methods: set[FlowMethodName] = PrivateAttr(default_factory=set)
@@ -2222,6 +2262,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         finally:
             crewai_event_bus._exit_runtime_scope(runtime_scope)
 
+    @_reject_independent_overlapping_kickoff
     async def kickoff_async(
         self,
         inputs: dict[str, Any] | None = None,
@@ -2235,6 +2276,11 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         and updates the flow state with any additional inputs. It then emits the FlowStartedEvent,
         logs the flow startup, and executes all start methods. Once completed, it emits the
         FlowFinishedEvent and returns the final output.
+
+        Independent overlapping kickoffs on the same instance are rejected because
+        execution state is instance-local. Nested calls whose context is propagated
+        from the active run remain supported. Use separate instances for independent
+        concurrent runs.
 
         Args:
             inputs: Optional dictionary containing input values and/or a state ID for restoration.
