@@ -85,10 +85,10 @@ def setup_agents(
         agent.crew = crew
         agent.set_knowledge(crew_embedder=embedder)
         agent.set_skills(resolved_crew_skills=resolved_crew_skills)
-        if not agent.function_calling_llm:  # type: ignore[attr-defined]
-            agent.function_calling_llm = function_calling_llm  # type: ignore[attr-defined]
-        if not agent.step_callback:  # type: ignore[attr-defined]
-            agent.step_callback = step_callback  # type: ignore[attr-defined]
+        if not agent.function_calling_llm:
+            agent.function_calling_llm = function_calling_llm
+        if not agent.step_callback:
+            agent.step_callback = step_callback
         executor = getattr(agent, "agent_executor", None)
         if executor and getattr(executor, "_resuming", False):
             continue
