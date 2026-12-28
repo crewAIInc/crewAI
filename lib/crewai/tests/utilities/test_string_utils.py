@@ -175,6 +175,66 @@ class TestInterpolateOnly:
         assert '"processed_by": "agent_name"' in result
         assert '"values": [1, 2, 3]' in result
 
+    def test_inserted_value_is_not_scanned_again(self):
+        """A value that looks like another placeholder is inserted literally."""
+        template = "{a} and {b}"
+        inputs: Dict[str, Union[str, int, float, Dict[str, Any], List[Any]]] = {
+            "a": "{b}",
+            "b": "SECRET",
+        }
+
+        result = interpolate_only(template, inputs)
+
+        assert result == "{b} and SECRET"
+
+    def test_inserted_value_is_not_scanned_again_in_any_variable_order(self):
+        """Inserting an earlier variable does not expand a later variable's braces inside its value."""
+        template = "{first} / {second}"
+        inputs: Dict[str, Union[str, int, float, Dict[str, Any], List[Any]]] = {
+            "first": "has {second} inside",
+            "second": "SECRET",
+        }
+
+        result = interpolate_only(template, inputs)
+
+        assert result == "has {second} inside / SECRET"
+
+    def test_inserted_value_with_unmatched_braces_is_not_scanned_again(self):
+        """Braces in a value that are not template variables never expand or raise."""
+        template = "{a} / {b}"
+        inputs: Dict[str, Union[str, int, float, Dict[str, Any], List[Any]]] = {
+            "a": "{unknown} and {b}",
+            "b": "SECRET",
+        }
+
+        result = interpolate_only(template, inputs)
+
+        assert result == "{unknown} and {b} / SECRET"
+
+    def test_inserted_json_value_keeps_its_braces(self):
+        """A JSON value is not re-substituted when another variable name matches its key."""
+        template = "{payload} -> {other}"
+        inputs: Dict[str, Union[str, int, float, Dict[str, Any], List[Any]]] = {
+            "payload": {"other": "value"},
+            "other": "SECRET",
+        }
+
+        result = interpolate_only(template, inputs)
+
+        assert result == "{'other': 'value'} -> SECRET"
+
+    def test_inserted_value_keeps_backslash_sequences_literal(self):
+        """Backslash sequences in values (regex backrefs, Windows paths) stay literal."""
+        template = "{pattern} | {path}"
+        inputs: Dict[str, Union[str, int, float, Dict[str, Any], List[Any]]] = {
+            "pattern": r"\g<1> and \1 and \2",
+            "path": r"C:\Users\1\new_dir",
+        }
+
+        result = interpolate_only(template, inputs)
+
+        assert result == r"\g<1> and \1 and \2 | C:\Users\1\new_dir"
+
     def test_empty_inputs_dictionary(self):
         """Test that an error is raised with empty inputs dictionary."""
         template = "Hello, {name}!"
