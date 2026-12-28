@@ -514,6 +514,23 @@ class TestValueCounts:
         with pytest.raises(QueryError, match=r"^value_counts takes exactly one column"):
             ask(operation="value_counts")
 
+    def test_empty_filter_reports_zero_distinct_without_inverted_range(self):
+        result = ask(
+            operation="value_counts",
+            columns=["Region"],
+            where=[{"column": "Region", "op": "eq", "values": ["West"]}],
+        )
+        assert body(result) == (
+            'Orders: 0 of 8 rows match (Region = "West"). '
+            "Values of Region: 0 distinct, 0 empty."
+        )
+
+    def test_past_offset_says_no_values_from_offset(self):
+        result = ask(operation="value_counts", columns=["Region"], offset=10)
+        assert body(result) == (
+            "Orders: 8 rows. Values of Region: 3 distinct, 0 empty; no values from 11."
+        )
+
 
 class TestGroupBy:
     def test_count_sum_and_max_per_group(self):
@@ -594,6 +611,34 @@ class TestGroupBy:
         with pytest.raises(QueryError) as raised:
             ask(operation="group_by", **kwargs)
         assert str(raised.value) == message
+
+    def test_empty_filter_with_by_reports_zero_groups_without_inverted_range(self):
+        result = ask(
+            operation="group_by",
+            by=["Region"],
+            where=[{"column": "Region", "op": "eq", "values": ["West"]}],
+        )
+        assert (
+            body(result)
+            == 'Orders: 0 of 8 rows match (Region = "West") in 0 groups by Region.'
+        )
+
+    def test_past_offset_with_by_says_no_groups_from_offset(self):
+        result = ask(operation="group_by", by=["Region"], offset=10)
+        assert (
+            body(result) == "Orders: 8 rows in 3 groups by Region; no groups from 11."
+        )
+
+    def test_empty_filter_without_by_does_not_claim_one_group(self):
+        result = ask(
+            operation="group_by",
+            where=[{"column": "Region", "op": "eq", "values": ["West"]}],
+        )
+        assert body(result) == 'Orders: 0 of 8 rows match (Region = "West").'
+
+    def test_past_offset_without_by_does_not_emit_empty_table(self):
+        result = ask(operation="group_by", offset=1)
+        assert body(result) == "Orders: 8 rows. No groups from 2."
 
 
 class TestTotalRows:
