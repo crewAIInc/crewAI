@@ -1,9 +1,8 @@
 from contextvars import ContextVar
 from unittest.mock import patch
 
-import pytest
-
 from crewai.tools.mcp_tool_wrapper import MCPToolWrapper
+import pytest
 
 
 @pytest.fixture

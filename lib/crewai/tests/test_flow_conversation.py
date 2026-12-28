@@ -1350,6 +1350,8 @@ class TestConversationalFlow:
             flow.handle_turn("turn 1")
 
         feature_usage_span.assert_any_call("flow:conversation_turn")
+        features = [c.args[0] for c in feature_usage_span.call_args_list]
+        assert "standalone_agent:conversation_turn" not in features
 
     def test_route_event_uses_no_message_index_for_empty_transcript(self) -> None:
         """Route events do not reference index zero when no message exists."""

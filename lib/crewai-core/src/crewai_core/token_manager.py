@@ -12,6 +12,8 @@ import sys
 import tempfile
 from typing import Final, Literal, cast
 
+# Kept at import time on purpose: once a run puts the project folder on sys.path, a
+# project's own `cryptography` would be loaded instead and handed the saved login.
 from cryptography.fernet import Fernet
 import portalocker
 import portalocker.exceptions
