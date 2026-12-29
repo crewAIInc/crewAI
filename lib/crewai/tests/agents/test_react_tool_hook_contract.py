@@ -4,16 +4,17 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-import pytest
-
 from crewai.agents.agent_executor import AgentExecutor
 from crewai.agents.cache.cache_handler import CacheHandler
 from crewai.agents.parser import AgentAction
 from crewai.agents.tools_handler import ToolsHandler
 from crewai.events import crewai_event_bus
 from crewai.hooks.dispatch import HookAborted, InterceptionPoint, clear_all, on
+from crewai.hooks.tool_hooks import ToolCallHookContext
 from crewai.tools import BaseTool
 from crewai.tools.base_tool import to_langchain
+from crewai.utilities.tool_utils import execute_tool_and_check_finality
+import pytest
 
 
 class LookupTool(BaseTool):
@@ -82,3 +83,19 @@ def test_plain_error_still_becomes_recovery_observation():
 
     assert result == "tool_completed"
     assert "Error executing tool: boom" in action.text
+
+
+def test_react_tool_hooks_have_no_provider_call_id() -> None:
+    seen: list[tuple[str | None, str | None]] = []
+
+    @on(InterceptionPoint.PRE_TOOL_CALL)
+    @on(InterceptionPoint.POST_TOOL_CALL)
+    def record(context: ToolCallHookContext) -> None:
+        seen.append((context.tool_call_id, context.tool_result))
+
+    executor, action = _react_text_executor()
+    result = execute_tool_and_check_finality(
+        action, executor.tools, tools_handler=executor.tools_handler
+    )
+    assert result.result == "value:hello"
+    assert seen == [(None, None), (None, "value:hello")]
