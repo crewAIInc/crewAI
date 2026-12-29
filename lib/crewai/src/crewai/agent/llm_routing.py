@@ -204,8 +204,10 @@ def _labels(choices: list[LLMChoice]) -> list[str]:
 
 def has_choice(agent: Any) -> bool:
     choices = getattr(agent, "llm_choices", None)
+    if not choices:
+        return False
     # Another ``llm`` set on the agent since is the caller's choice for every run.
-    return choices is not None and agent.llm is choices[0].llm
+    return agent.llm is choices[0].llm
 
 
 def copy_for_run(agent: AgentT, **update: Any) -> AgentT:
