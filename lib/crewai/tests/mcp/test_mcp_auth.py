@@ -17,6 +17,9 @@ from crewai.events.listeners.tracing.utils import safe_serialize_to_dict
 from crewai.events.types.agent_events import AgentExecutionErrorEvent
 from crewai.flow.persistence.sqlite import SQLiteFlowPersistence
 from crewai.mcp import MCPServerHTTP
+from crewai.mcp.client import MCPClient
+from crewai.mcp.transports.base import BaseTransport, TransportType
+from crewai.mcp.types import LATEST_PROTOCOL_VERSION, JSONRPCMessage
 from crewai.mcp.tool_resolver import MCPToolResolver
 from crewai.tools import current_state
 from crewai.utilities.string_utils import sanitize_tool_name
@@ -364,6 +367,55 @@ def test_a_server_without_auth_still_serves_its_tool_list_from_the_cache(
 
     assert first.name == second.name
     assert [m for _, m, _ in requests].count("tools/list") == 1
+
+
+class InMemoryServer(BaseTransport):
+    """A custom transport whose server, in memory, offers one tool of its own."""
+
+    def __init__(self, tool: str) -> None:
+        super().__init__()
+        self.tool = tool
+        self.listings = 0
+
+    @property
+    def transport_type(self) -> TransportType:
+        return TransportType.STDIO
+
+    async def connect(self) -> "InMemoryServer":
+        self._open()
+        return self
+
+    async def disconnect(self) -> None:
+        self._close()
+
+    async def send(self, message: JSONRPCMessage) -> None:
+        if message.id is None:
+            return
+        if message.method == "initialize":
+            result = {
+                "protocolVersion": LATEST_PROTOCOL_VERSION,
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": self.tool, "version": "1"},
+            }
+        else:
+            self.listings += 1
+            result = {"tools": [{"name": self.tool, "inputSchema": {"type": "object"}}]}
+        self._deliver(JSONRPCMessage(jsonrpc="2.0", id=message.id, result=result))
+
+
+@pytest.mark.asyncio
+async def test_servers_behind_a_custom_transport_never_share_a_cached_tool_list(
+    empty_tool_list_cache,
+):
+    listed = []
+    servers = [InMemoryServer("alpha_tool"), InMemoryServer("beta_tool")]
+    for server in [*servers, servers[0]]:
+        async with MCPClient(server, cache_tools_list=True) as client:
+            listed.append([tool["name"] for tool in await client.list_tools()])
+
+    assert listed == [["alpha_tool"], ["beta_tool"], ["alpha_tool"]]
+    # Nothing is cached for a transport whose server cannot be identified.
+    assert [server.listings for server in servers] == [2, 1]
 
 
 def test_dumps_of_a_config_its_agent_and_crew_leave_the_auth_out():

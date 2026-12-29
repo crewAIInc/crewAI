@@ -11,7 +11,7 @@ import click
 from click.testing import CliRunner, Result
 import pytest
 from pytest import MonkeyPatch
-import tomli
+from crewai_core.project import parse_toml
 
 from crewai_cli import create_json_crew as json_crew
 from crewai_cli.cli import crewai
@@ -39,7 +39,7 @@ def test_create_flow_declarative_project_can_run(
     project_root = tmp_path / "research_flow"
     assert project_root.is_dir()
 
-    pyproject = tomli.loads(
+    pyproject = parse_toml(
         (project_root / "pyproject.toml").read_text(encoding="utf-8")
     )
     assert pyproject["project"]["name"] == "research_flow"
@@ -79,7 +79,7 @@ def test_create_flow_depends_on_crewai_with_tools_only(
     monkeypatch.chdir(tmp_path)
     create_flow("Research Flow", declarative=declarative)
 
-    pyproject = tomli.loads(
+    pyproject = parse_toml(
         (tmp_path / "research_flow" / "pyproject.toml").read_text(encoding="utf-8")
     )
     assert pyproject["project"]["dependencies"][0] == (
@@ -169,7 +169,7 @@ def _forbid_prompts(monkeypatch: MonkeyPatch) -> None:
 
 
 def _crewai_dependency(project_root: Path) -> str:
-    pyproject = tomli.loads((project_root / "pyproject.toml").read_text())
+    pyproject = parse_toml((project_root / "pyproject.toml").read_text())
     return str(pyproject["project"]["dependencies"][0])
 
 

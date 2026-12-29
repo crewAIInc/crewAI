@@ -19,6 +19,8 @@ You also need to set your Tavily API key as an environment variable:
 
 ```bash
 export TAVILY_API_KEY='your-tavily-api-key'
+# Optional: send requests through a proxy instead of https://api.tavily.com
+export TAVILY_BASE_URL='https://your-proxy.example.com'
 ```
 
 ## Example Usage
@@ -71,6 +73,7 @@ The `TavilyExtractorTool` accepts the following arguments:
 - `include_images` (Optional[bool]): Whether to include images in the extraction results. Defaults to `False`.
 - `extract_depth` (Literal["basic", "advanced"]): The depth of extraction. Use `"basic"` for faster, surface-level extraction or `"advanced"` for more comprehensive extraction. Defaults to `"basic"`.
 - `timeout` (int): The maximum time in seconds to wait for the extraction request to complete. Defaults to `60`.
+- `proxies` (Optional[Dict[str, str]]): Optional proxies to use for the Tavily API requests. Defaults to `None`.
 
 ## Advanced Usage
 
@@ -117,7 +120,7 @@ extractor_tool = TavilyExtractorTool(
 - **Configurable Depth**: Choose between basic (fast) and advanced (comprehensive) extraction modes
 - **Image Support**: Optionally include images in the extraction results
 - **Structured Output**: Returns well-formatted JSON containing the extracted content
-- **Error Handling**: Robust handling of network timeouts and extraction errors
+- **Error Handling**: The tool does not catch errors raised by the Tavily client, so network timeouts and extraction errors propagate to the caller
 
 ## Response Format
 

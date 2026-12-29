@@ -8,6 +8,8 @@ from crewai.tools import BaseTool, EnvVar
 from pydantic import BaseModel, Field
 import requests
 
+from crewai_tools.utilities.api_url import api_url
+
 
 logger = logging.getLogger(__name__)
 
@@ -114,7 +116,9 @@ class SerperDevTool(BaseTool):
         "Supports different search types: 'search' (default), 'news'"
     )
     args_schema: type[BaseModel] = SerperDevToolSchema
-    base_url: str = "https://google.serper.dev"
+    base_url: str = Field(
+        default_factory=lambda: api_url("SERPER_BASE_URL", "https://google.serper.dev")
+    )
     n_results: int = 10
     save_file: bool = False
     search_type: str = "search"
@@ -125,6 +129,11 @@ class SerperDevTool(BaseTool):
         default_factory=lambda: [
             EnvVar(
                 name="SERPER_API_KEY", description="API key for Serper", required=True
+            ),
+            EnvVar(
+                name="SERPER_BASE_URL",
+                description="API url for Serper search",
+                required=False,
             ),
         ]
     )

@@ -677,10 +677,10 @@ def test_bedrock_message_formatting():
         {"role": "user", "content": "How are you?"}
     ]
 
-    formatted_messages, system_message = llm._format_messages_for_converse(test_messages)
+    formatted_messages, system_blocks = llm._format_messages_for_converse(test_messages)
 
     # System message should be extracted
-    assert system_message == "You are a helpful assistant."
+    assert system_blocks == [{"text": "You are a helpful assistant."}]
 
     # Remaining messages should be in Converse format
     assert len(formatted_messages) >= 3
@@ -739,6 +739,8 @@ def test_bedrock_tool_conversion():
     "model",
     [
         "bedrock/us.anthropic.claude-sonnet-4-6",
+        "bedrock/global.anthropic.claude-sonnet-5-6",
+        "bedrock/us.anthropic.claude-opus-5-6",
         "bedrock/amazon.nova-lite-v1:0",
     ],
 )
@@ -782,7 +784,7 @@ def test_bedrock_adds_system_cache_point_for_supported_models(
     "operation", ["call", "acall", "stream", "astream", "count_tokens"]
 )
 @pytest.mark.parametrize("final_system_marked", [False, True])
-async def test_bedrock_cache_point_respects_final_system_message(
+async def test_bedrock_cache_point_preserves_stable_system_prefix(
     bedrock_mocks, operation, final_system_marked
 ):
     from crewai.events.event_bus import crewai_event_bus
@@ -806,7 +808,9 @@ async def test_bedrock_cache_point_respects_final_system_message(
         first_system = mark_cache_breakpoint(first_system)
         final_system = {"role": "system", "content": "**Step 1 result:** volatile"}
         expected_system = [
-            {"text": "stable system\n\n**Step 1 result:** volatile"}
+            {"text": "stable system"},
+            {"cachePoint": {"type": "default"}},
+            {"text": "**Step 1 result:** volatile"},
         ]
     messages = [first_system, {"role": "user", "content": "hello"}, final_system]
 
@@ -833,12 +837,51 @@ async def test_bedrock_cache_point_respects_final_system_message(
             request = method.call_args.kwargs
 
     assert request["system"] == expected_system
+    assert all("cache_breakpoint" not in msg for msg in request["messages"])
+    assert (final_system if final_system_marked else first_system)["cache_breakpoint"]
+
+
+def test_bedrock_cache_point_uses_last_marked_system_message(bedrock_mocks):
+    from crewai.llms.cache import mark_cache_breakpoint
+
+    llm = LLM(model="bedrock/us.anthropic.claude-sonnet-4-6")
+    messages = [
+        mark_cache_breakpoint({"role": "system", "content": "stable"}),
+        {"role": "user", "content": "query"},
+        mark_cache_breakpoint({"role": "system", "content": "instructions"}),
+        {"role": "system", "content": "step 1"},
+        {"role": "system", "content": "step 2"},
+    ]
+    _, system_blocks = llm._format_messages_for_converse(messages)
+    assert system_blocks == [
+        {"text": "stable\n\ninstructions"},
+        {"cachePoint": {"type": "default"}},
+        {"text": "step 1\n\nstep 2"},
+    ]
+
+
+def test_bedrock_empty_system_marker_does_not_cache_later_content(bedrock_mocks):
+    from crewai.llms.cache import mark_cache_breakpoint
+
+    llm = LLM(model="bedrock/us.anthropic.claude-sonnet-4-6")
+    messages = [
+        mark_cache_breakpoint({"role": "system", "content": ""}),
+        mark_cache_breakpoint({"role": "user", "content": "query"}),
+        {"role": "system", "content": "volatile"},
+    ]
+    _, system_blocks = llm._format_messages_for_converse(messages)
+    assert system_blocks == [{"text": "volatile"}]
 
 
 @pytest.mark.parametrize(
     ("model", "marked"),
     [
         ("bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0", True),
+        ("bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0", True),
+        ("bedrock/us.anthropic.claude-sonnet-4-20250514-v1:0", True),
+        ("bedrock/us.anthropic.claude-opus-4-1-20250805-v1:0", True),
+        ("bedrock/us.anthropic.claude-3-7-sonnet-20250219-v1:0", True),
+        ("bedrock/openai.gpt-oss-20b-1:0", True),
         ("bedrock/us.anthropic.claude-sonnet-4-6", False),
     ],
 )
@@ -1436,9 +1479,9 @@ def test_bedrock_groups_three_tool_results():
         {"role": "tool", "tool_call_id": "tool-3", "content": "AMZN up 1.2%"},
     ]
 
-    formatted_messages, system_message = llm._format_messages_for_converse(messages)
+    formatted_messages, system_blocks = llm._format_messages_for_converse(messages)
 
-    assert system_message is None
+    assert system_blocks == []
     assert [message["role"] for message in formatted_messages] == [
         "user",
         "assistant",
@@ -1806,3 +1849,31 @@ async def test_bedrock_async_client_uses_timeout_and_max_retries(monkeypatch):
     config = mock_aio_session.create_client.call_args.kwargs["config"]
     assert config.read_timeout == 30
     assert config.retries == {"max_attempts": 6, "mode": "adaptive"}
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("- -1.25\n- 2.50", ["-1.25", "2.50"]),
+        ("- 2.5\n- 2.50\n- 0.05", ["2.5", "2.50", "0.05"]),
+        ("-1\n-2", ["-1", "-2"]),
+        ("1.25\n2.50", ["1.25", "2.50"]),
+        ("1. apple\n2) banana", ["apple", "banana"]),
+        ("* apple\n• banana", ["apple", "banana"]),
+        ("1. -2.5\n2. 0.05", ["-2.5", "0.05"]),
+    ],
+)
+def test_preprocess_structured_data_preserves_signed_and_decimal_items(
+    value, expected
+):
+    """Markdown list recovery must not eat signs or decimal points (#10732)."""
+    from pydantic import BaseModel
+
+    class Numbers(BaseModel):
+        numbers: list[str]
+
+    result = bedrock_completion._preprocess_structured_data(
+        {"numbers": value}, Numbers
+    )
+
+    assert result["numbers"] == expected

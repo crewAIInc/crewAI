@@ -7,7 +7,7 @@ from click.testing import CliRunner
 from crewai_cli import agent_tools, create_agent
 from crewai_cli.cli import crewai
 import pytest
-import tomli
+from crewai_core.project import parse_toml
 import yaml
 
 
@@ -71,7 +71,7 @@ def test_tool_add_appends_tools_and_sets_up_platform_apps(
     assert "CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN=amp-token" in (
         project / ".env"
     ).read_text()
-    dependencies = tomli.loads((project / "pyproject.toml").read_text())["project"][
+    dependencies = parse_toml((project / "pyproject.toml").read_text())["project"][
         "dependencies"
     ]
     assert dependencies[0].startswith("crewai[tools]>=")

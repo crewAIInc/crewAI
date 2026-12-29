@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import cache
 from ipaddress import ip_address
 import logging
 import os
@@ -15,9 +16,9 @@ from uuid import UUID
 
 import click
 from crewai_core.auth.placeholder import Placeholder
+from crewai_core.otlp import encode_spans
 from crewai_core.plus_api import PlusAPI
 import httpx
-from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.sdk.trace.export import SpanExportResult, SpanExporter
 from rich.console import Console
@@ -25,7 +26,7 @@ from rich.panel import Panel
 from rich.style import Style
 from rich.text import Text
 
-from crewai.auth.token import AuthError, get_auth_token
+from crewai.auth.token import AuthError, UntrustedAmpError, get_auth_token
 from crewai.context import get_platform_integration_token
 from crewai.events.listeners.tracing import utils as tracing_utils
 from crewai.events.listeners.tracing.utils import (
@@ -90,7 +91,7 @@ def _fit_span(span: ReadableSpan, size: int) -> ReadableSpan | None:
         markers.pop(f"{key}.original_size_bytes", None)
         attributes.setdefault(f"{key}.original_size_bytes", length)
         attributes.update(markers)
-        size = encode_spans([_with_attributes(span, attributes)]).ByteSize()
+        size = len(encode_spans([_with_attributes(span, attributes)]))
     return None
 
 
@@ -138,6 +139,12 @@ def tracing_credential_source() -> str | None:
     return resolved[0] if resolved else None
 
 
+@cache
+def _warn_once(message: str) -> None:
+    """A run resolves its credential more than once; it should say this once."""
+    logger.warning(message)
+
+
 def resolve_tracing_credential() -> tuple[str, str] | None:
     """The credential tracing sends and where it came from, as ``(source,
     token)`` — read once, in the one order both functions above follow.
@@ -152,6 +159,9 @@ def resolve_tracing_credential() -> tuple[str, str] | None:
         return "integration", token
     try:
         token = get_auth_token()
+    except UntrustedAmpError as error:
+        _warn_once(str(error))
+        return None
     except AuthError:
         return None
     return ("login", token) if token else None
@@ -388,7 +398,7 @@ class GrantSpanExporter(SpanExporter):
         ]
         while pending:
             batch = pending.pop()
-            size = encode_spans(batch).ByteSize()
+            size = len(encode_spans(batch))
             if size > MAX_EXPORT_BODY_BYTES:
                 if len(batch) == 1:
                     fitted = _fit_span(batch[0], size)

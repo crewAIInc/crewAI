@@ -15,8 +15,8 @@ mode: "wide"
 
 Esta ferramenta faz parte do pacote `crewai_tools` e foi projetada para realizar buscas semânticas dentro do conteúdo de vídeos do Youtube, utilizando técnicas de Geração Auxiliada por Recuperação (RAG).
 É uma das diversas ferramentas de "Pesquisa" do pacote que aproveitam RAG para diferentes fontes.
-O YoutubeVideoSearchTool permite flexibilidade nas buscas: usuários podem pesquisar em qualquer conteúdo de vídeo do Youtube sem especificar uma URL,
-ou podem direcionar sua busca para um vídeo específico fornecendo sua URL.
+O YoutubeVideoSearchTool permite flexibilidade nas buscas: usuários podem fornecer a URL do vídeo ao criar a ferramenta,
+ou informá-la a cada busca.
 
 ## Instalação
 
@@ -82,14 +82,13 @@ video_researcher = Agent(
 
 O `YoutubeVideoSearchTool` aceita os seguintes parâmetros:
 
-- **youtube_video_url**: Opcional. A URL do vídeo do YouTube para pesquisa. Se fornecida durante a inicialização, o agente não precisará especificar ao utilizar a ferramenta.
+- **youtube_video_url**: Opcional. A URL de um vídeo do YouTube a ser adicionado à coleção da ferramenta. Se fornecida durante a inicialização, o agente não precisará especificar ao utilizar a ferramenta. O vídeo é adicionado à coleção compartilhada da ferramenta (`collection_name`, padrão `rag_tool_collection`); a busca não fica restrita a esse vídeo.
 - **config**: Opcional. Configuração para o sistema RAG subjacente, incluindo definições de LLM e embedder.
-- **summarize**: Opcional. Indica se o conteúdo recuperado deve ser resumido. O padrão é `False`.
 
 Ao usar a ferramenta com um agente, é necessário fornecer:
 
 - **search_query**: Obrigatório. A consulta de busca para encontrar informações relevantes no conteúdo do vídeo.
-- **youtube_video_url**: Obrigatório somente se não for fornecida na inicialização. A URL do vídeo do YouTube a ser pesquisado.
+- **youtube_video_url**: Obrigatório somente se não for fornecida na inicialização. A URL de um vídeo do YouTube a ser adicionado à coleção antes da busca.
 
 ## Modelo e Embeddings Personalizados
 

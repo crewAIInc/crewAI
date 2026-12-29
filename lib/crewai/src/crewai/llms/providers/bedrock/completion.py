@@ -9,16 +9,23 @@ import os
 import re
 from typing import TYPE_CHECKING, Any, Final, Literal, TypedDict, cast
 
-from pydantic import BaseModel, PrivateAttr, model_validator
+from pydantic import BaseModel, Field, PrivateAttr, model_validator
 from typing_extensions import Required
 
 from crewai.events.types.llm_events import LLMCallType
 from crewai.hooks.dispatch import HookAborted
-from crewai.llms.base_llm import BaseLLM, LLMCallBlockedError, llm_call_context
+from crewai.llms.base_llm import (
+    BaseLLM,
+    LLMCallBlockedError,
+    _configured_input,
+    llm_call_context,
+)
+from crewai.llms.cache import CACHE_BREAKPOINT_KEY
 from crewai.llms.providers.utils.common import (
     claude_supports_vision,
     safe_tool_conversion,
 )
+from crewai.types.usage_metrics import UsageMetrics
 from crewai.utilities.agent_utils import (
     generate_tool_call_id,
     is_context_length_exceeded,
@@ -129,9 +136,12 @@ def _preprocess_structured_data(
                 if not line:
                     continue
 
-                # Strip common list markers: "- item", "* item", "• item", "1. item", "1) item"
-                cleaned = re.sub(r"^[-*•]\s*", "", line)
-                cleaned = re.sub(r"^\d+[.)]\s*", "", cleaned)
+                # Strip a single common list marker: "- item", "* item",
+                # "• item", "1. item", "1) item". The marker must be
+                # followed by whitespace, and only one marker is removed,
+                # so signed/decimal numbers ("-1.25", "2.50") and items
+                # that themselves start with a number keep their value.
+                cleaned = re.sub(r"^(?:[-*•]|\d+[.)])\s+", "", line)
                 cleaned = cleaned.strip()
 
                 if cleaned:
@@ -249,8 +259,8 @@ _BEDROCK_SYSTEM_CACHE_MODEL: Final[re.Pattern[str]] = re.compile(
     r"anthropic\.claude-(?:"
     r"(?:fable|mythos)-(?:5|5-1|5-2)|"
     r"haiku-(?:4-5-20251001-v1:0|5-5)|"
-    r"sonnet-(?:4-6|5|5-5)|"
-    r"opus-(?:4-5-20251101-v1:0|4-6-v1|4-7|4-8|5|5-5)"
+    r"sonnet-(?:4-6|5|5-5|5-6)|"
+    r"opus-(?:4-5-20251101-v1:0|4-6-v1|4-7|4-8|5|5-5|5-6)"
     r")|"
     r"amazon\.nova-(?:2-lite|pro|lite|micro)-v1:0|"
     r"amazon\.ergo-1\.0"
@@ -283,9 +293,9 @@ class BedrockCompletion(BaseLLM):
 
     llm_type: Literal["bedrock"] = "bedrock"
     model: str = "anthropic.claude-3-5-sonnet-20241022-v2:0"
-    aws_access_key_id: str | None = None
-    aws_secret_access_key: str | None = None
-    aws_session_token: str | None = None
+    aws_access_key_id: str | None = Field(default=None, exclude=True)
+    aws_secret_access_key: str | None = Field(default=None, exclude=True)
+    aws_session_token: str | None = Field(default=None, exclude=True)
     region_name: str | None = None
     timeout: float | None = None
     max_retries: int | None = None
@@ -402,33 +412,14 @@ class BedrockCompletion(BaseLLM):
         using ``aiobotocore`` inside an exit stack."""
         return self._async_client
 
-    def _should_cache_system_prompt(self, messages: str | list[LLMMessage]) -> bool:
-        """Return whether a marked system prompt can use a Converse cachePoint."""
-        if isinstance(messages, str):
-            return False
+    def _counts_tokens_remotely(self) -> bool:
+        return True
 
-        from crewai.llms.cache import CACHE_BREAKPOINT_KEY
-
-        model_id = self.model_id.lower().removeprefix("bedrock/")
-        if _BEDROCK_SYSTEM_CACHE_MODEL.fullmatch(model_id) is None:
-            return False
-
-        # Converse joins system messages. Only the final system message can
-        # mark the end of that block without caching later planning results.
-        for message in reversed(messages):
-            if isinstance(message, dict) and message.get("role") == "system":
-                return message.get(CACHE_BREAKPOINT_KEY) is True
-        return False
-
-    @staticmethod
-    def _system_content_blocks(
-        system_message: str, *, cache_prompt: bool
-    ) -> list[SystemContentBlockTypeDef]:
-        """Build Converse system blocks, optionally ending the stable prefix."""
-        blocks: list[dict[str, Any]] = [{"text": system_message}]
-        if cache_prompt:
-            blocks.append({"cachePoint": {"type": "default"}})
-        return cast("list[SystemContentBlockTypeDef]", cast(object, blocks))
+    def _preflight_extra_input(self) -> str | None:
+        """The configured response format and additional request fields."""
+        return _configured_input(
+            self.response_format, self.additional_model_request_fields
+        )
 
     def get_input_tokens_count(
         self,
@@ -442,16 +433,11 @@ class BedrockCompletion(BaseLLM):
         additional-model fields that affect input tokenization. Generation-only
         settings, such as output limits and sampling, are excluded.
         """
-        cache_system_prompt = self._should_cache_system_prompt(messages)
-        formatted_messages, system_message = self._format_messages_for_converse(
-            messages
-        )
+        formatted_messages, system_blocks = self._format_messages_for_converse(messages)
         converse_input: dict[str, Any] = {"messages": formatted_messages}
 
-        if system_message:
-            converse_input["system"] = self._system_content_blocks(
-                system_message, cache_prompt=cache_system_prompt
-            )
+        if system_blocks:
+            converse_input["system"] = system_blocks
 
         if tools:
             converse_input["toolConfig"] = {
@@ -551,8 +537,7 @@ class BedrockCompletion(BaseLLM):
                     from_agent=from_agent,
                 )
 
-                cache_system_prompt = self._should_cache_system_prompt(messages)
-                formatted_messages, system_message = self._format_messages_for_converse(
+                formatted_messages, system_blocks = self._format_messages_for_converse(
                     messages
                 )
 
@@ -562,10 +547,8 @@ class BedrockCompletion(BaseLLM):
                     "inferenceConfig": self._get_inference_config(),
                 }
 
-                if system_message:
-                    body["system"] = self._system_content_blocks(
-                        system_message, cache_prompt=cache_system_prompt
-                    )
+                if system_blocks:
+                    body["system"] = system_blocks
 
                 # Bedrock requires toolConfig when messages contain toolUse/toolResult
                 if tools:
@@ -694,8 +677,7 @@ class BedrockCompletion(BaseLLM):
                     from_agent=from_agent,
                 )
 
-                cache_system_prompt = self._should_cache_system_prompt(messages)
-                formatted_messages, system_message = self._format_messages_for_converse(
+                formatted_messages, system_blocks = self._format_messages_for_converse(
                     messages
                 )
 
@@ -705,10 +687,8 @@ class BedrockCompletion(BaseLLM):
                     "inferenceConfig": self._get_inference_config(),
                 }
 
-                if system_message:
-                    body["system"] = self._system_content_blocks(
-                        system_message, cache_prompt=cache_system_prompt
-                    )
+                if system_blocks:
+                    body["system"] = system_blocks
 
                 # Bedrock requires toolConfig when messages contain toolUse/toolResult
                 if tools:
@@ -1997,32 +1977,41 @@ class BedrockCompletion(BaseLLM):
 
     def _format_messages_for_converse(
         self, messages: str | list[LLMMessage]
-    ) -> tuple[list[LLMMessage], str | None]:
+    ) -> tuple[list[LLMMessage], list[SystemContentBlockTypeDef]]:
         """Format messages for Converse API following AWS documentation.
 
-        Note: Returns dict[str, Any] instead of LLMMessage because Bedrock uses
-        a different content structure: {"role": str, "content": [{"text": str}]}
-        rather than the standard {"role": str, "content": str}.
+        Return the conversation and the separate system blocks shared by
+        Converse, ConverseStream, and CountTokens.
         """
         # Use base class formatting first
         formatted_messages = self._format_messages(messages)
 
         converse_messages: list[LLMMessage] = []
         system_message: str | None = None
+        cache_end = 0
+        separator = "\n\n"
         pending_tool_results: list[dict[str, Any]] = []
 
-        for message in formatted_messages:
+        for index, message in enumerate(formatted_messages):
             role = message.get("role")
             content = message.get("content", "")
             tool_calls = message.get("tool_calls")
             tool_call_id = message.get("tool_call_id")
 
             if role == "system":
-                # Converse API handles system messages separately
                 if system_message:
-                    system_message += f"\n\n{content}"
+                    system_message += f"{separator}{content}"
                 else:
                     system_message = cast(str, content)
+                # Base formatting strips markers from its copies. Use the last
+                # marked system message as the end of the stable prefix.
+                if (
+                    isinstance(messages, list)
+                    and isinstance(content, str)
+                    and content
+                    and messages[index].get(CACHE_BREAKPOINT_KEY) is True
+                ):
+                    cache_end = len(system_message)
             elif role == "tool":
                 if not tool_call_id:
                     raise ValueError("Tool message missing required tool_call_id")
@@ -2150,7 +2139,20 @@ class BedrockCompletion(BaseLLM):
                 }
             else:
                 merged.append(message)
-        return merged, system_message
+        system_blocks: list[SystemContentBlockTypeDef] = []
+        model_id = self.model_id.lower().removeprefix("bedrock/")
+        if (
+            system_message
+            and cache_end
+            and _BEDROCK_SYSTEM_CACHE_MODEL.fullmatch(model_id)
+        ):
+            system_blocks.append({"text": system_message[:cache_end]})
+            system_blocks.append({"cachePoint": {"type": "default"}})
+            # The block boundary replaces the separator between system messages.
+            system_message = system_message[cache_end + len(separator) :]
+        if system_message:
+            system_blocks.append({"text": system_message})
+        return merged, system_blocks
 
     @staticmethod
     def _messages_contain_tool_content(messages: list[LLMMessage]) -> bool:
@@ -2310,11 +2312,15 @@ class BedrockCompletion(BaseLLM):
         )
         cached_tokens = raw_cached if isinstance(raw_cached, int) else 0
 
-        self._token_usage["prompt_tokens"] += input_tokens
-        self._token_usage["completion_tokens"] += output_tokens
-        self._token_usage["total_tokens"] += total_tokens
-        self._token_usage["successful_requests"] += 1
-        self._token_usage["cached_prompt_tokens"] += cached_tokens
+        self._add_usage(
+            UsageMetrics(
+                prompt_tokens=input_tokens,
+                completion_tokens=output_tokens,
+                total_tokens=total_tokens,
+                successful_requests=1,
+                cached_prompt_tokens=cached_tokens,
+            )
+        )
 
     def supports_function_calling(self) -> bool:
         """Check if the model supports function calling."""
