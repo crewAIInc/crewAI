@@ -122,7 +122,8 @@ class TavilyExtractorTool(BaseTool):
             ):
                 try:
                     subprocess.run(
-                        ["uv", "pip", "install", "tavily-python"], check=True  # noqa: S607
+                        ["uv", "pip", "install", "tavily-python"],  # noqa: S607
+                        check=True,
                     )
                     raise ImportError(
                         "'tavily-python' has been installed. Please restart your Python application to use the TavilyExtractorTool."

@@ -166,7 +166,8 @@ class MCPServerAdapter:
 
                 try:
                     subprocess.run(
-                        ["uv", "add", "mcp", "crewai-tools[mcp]"], check=True  # noqa: S607
+                        ["uv", "add", "mcp", "crewai-tools[mcp]"],  # noqa: S607
+                        check=True,
                     )
                     # MCPAdapt is only defined when the optional import at
                     # module load succeeded, so the freshly installed
