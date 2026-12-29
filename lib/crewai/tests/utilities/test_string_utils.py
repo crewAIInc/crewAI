@@ -1,7 +1,7 @@
 from typing import Any, Dict, List, Union
 
 import pytest
-from crewai.utilities.string_utils import interpolate_only
+from crewai.utilities.string_utils import interpolate_only, slugify
 
 
 class TestInterpolateOnly:
@@ -184,3 +184,38 @@ class TestInterpolateOnly:
             interpolate_only(template, inputs)
 
         assert "inputs dictionary cannot be empty" in str(excinfo.value).lower()
+
+
+class TestSlugify:
+    """Tests for the slugify function in string_utils.py."""
+
+    def test_custom_separator_keeps_boundary_characters(self):
+        """A separator that is a valid character must not be stripped from the ends.
+
+        Regression test: ``str.strip(separator)`` treated the separator as a
+        character set and ate legitimate leading/trailing characters.
+        """
+        assert slugify("xhello worldx", separator="x") == "xhelloxworldx"
+
+    def test_default_separator(self):
+        assert slugify("Hello World!") == "hello_world"
+
+    def test_strips_boundary_whitespace_and_symbols(self):
+        assert slugify("  Hello World  ") == "hello_world"
+        assert slugify("!!!Hello!!!") == "hello"
+
+    def test_collapses_repeated_separators(self):
+        assert slugify("a  b   c") == "a_b_c"
+        assert slugify("a x b", separator="x") == "axb"
+
+    def test_unicode_is_normalized_to_ascii(self):
+        assert slugify("héllo wörld") == "hello_world"
+
+    def test_quotes_are_removed(self):
+        assert slugify("'Quoted' Thing") == "quoted_thing"
+
+    def test_multi_character_separator_keeps_boundaries(self):
+        assert slugify("abhello worldab", separator="ab") == "abhelloabworldab"
+
+    def test_all_disallowed_returns_empty(self):
+        assert slugify("!!!") == ""
