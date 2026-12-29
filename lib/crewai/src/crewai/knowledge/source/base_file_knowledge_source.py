@@ -83,8 +83,19 @@ class BaseFileKnowledgeSource(BaseKnowledgeSource, ABC):
             raise ValueError("No storage found to save documents.")
 
     def convert_to_path(self, path: Path | str) -> Path:
-        """Convert a path to a Path object."""
-        return Path(KNOWLEDGE_DIRECTORY + "/" + path) if isinstance(path, str) else path
+        """Convert a path to a Path object.
+
+        Relative string paths resolve inside the knowledge directory, while
+        absolute paths are used as-is (matching ``Path`` inputs).
+        """
+        if not isinstance(path, str):
+            return path
+        candidate = Path(path)
+        return (
+            candidate
+            if candidate.is_absolute()
+            else Path(KNOWLEDGE_DIRECTORY) / candidate
+        )
 
     def _process_file_paths(self) -> list[Path]:
         """Convert file_path to a list of Path objects."""
