@@ -1,8 +1,13 @@
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
+from crewai.agent import Agent
 from crewai.crew import Crew
+from crewai.events.event_bus import crewai_event_bus
+from crewai.experimental.evaluation.agent_evaluator import AgentEvaluator
 from crewai.experimental.evaluation.base_evaluator import (
+    BaseEvaluator,
     EvaluationScore,
     MetricCategory,
 )
@@ -11,6 +16,27 @@ from crewai.experimental.evaluation.evaluation_display import (
 )
 from crewai.experimental.evaluation.experiment.result import ExperimentResults
 from crewai.experimental.evaluation.experiment.runner import ExperimentRunner
+from crewai.llms.base_llm import BaseLLM
+
+
+class NumberLLM(BaseLLM):
+    def call(self, messages, *args, **kwargs):
+        return "9" if "nine" in messages[-1]["content"] else "2"
+
+
+class OutputAsScoreEvaluator(BaseEvaluator):
+    """Scores an output with the number it holds, as slowly as a judge LLM."""
+
+    def __init__(self):
+        pass
+
+    @property
+    def metric_category(self):
+        return MetricCategory.GOAL_ALIGNMENT
+
+    def evaluate(self, agent, execution_trace, final_output, task=None):
+        time.sleep(0.2)
+        return EvaluationScore(score=float(final_output))
 
 
 class TestExperimentRunner:
@@ -207,3 +233,46 @@ class TestExperimentRunner:
         assert isinstance(result.expected_score, dict)
         assert "unknown_metric" in result.expected_score.keys()
         assert result.passed is False
+
+    @patch("crewai.experimental.evaluation.experiment.runner.create_default_evaluator")
+    def test_run_with_agents_scores_each_case_on_its_own_output(
+        self, mock_create_evaluator
+    ):
+        agent = Agent(
+            role="Converter",
+            goal="Write numbers as digits",
+            backstory="Good with numbers",
+            llm=NumberLLM(model="number"),
+        )
+        dataset = [
+            {"identifier": "good", "inputs": {"messages": "nine"}, "expected_score": 5},
+            {"identifier": "bad", "inputs": {"messages": "two"}, "expected_score": 5},
+        ]
+
+        with crewai_event_bus.scoped_handlers():
+            mock_create_evaluator.return_value = AgentEvaluator(
+                agents=[agent], evaluators=[OutputAsScoreEvaluator()]
+            )
+            results = ExperimentRunner(dataset=dataset).run(agents=[agent])
+
+        assert [(r.identifier, r.score, r.passed) for r in results.results] == [
+            ("good", 9.0, True),
+            ("bad", 2.0, False),
+        ]
+
+    @patch("crewai.experimental.evaluation.experiment.runner.create_default_evaluator")
+    def test_run_with_agents_reports_slow_event_handlers(
+        self, mock_create_evaluator, capsys
+    ):
+        mock_create_evaluator.return_value.get_agent_evaluation.return_value = {}
+        agent = MagicMock(spec=Agent)
+        dataset = [{"inputs": {"messages": "nine"}, "expected_score": 5}]
+
+        with patch(
+            "crewai.experimental.evaluation.experiment.runner.crewai_event_bus.flush",
+            side_effect=[False, True],
+        ) as flush:
+            ExperimentRunner(dataset=dataset).run(agents=[agent])
+
+        assert flush.call_count == 2
+        assert "Still waiting for event handlers" in capsys.readouterr().out
