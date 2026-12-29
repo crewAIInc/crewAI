@@ -89,6 +89,18 @@ class TestJSONHandler(unittest.TestCase):
         assert self.handler.load() == original
 
 
+def test_json_handler_saves_to_long_valid_filename(tmp_path: Path) -> None:
+    """Creating the temporary file must not require a longer filename."""
+    path = tmp_path / ("a" * 245 + ".json")
+    path.write_text("{}", encoding="utf-8")
+    handler = JSONHandler(str(path))
+
+    handler.save({"score": 1})
+
+    assert handler.load() == {"score": 1}
+    assert list(tmp_path.iterdir()) == [path]
+
+
 @pytest.mark.parametrize("kind", ["unsupported", "circular"])
 @pytest.mark.parametrize("existing", [False, True])
 def test_json_log_serialization_failure_preserves_file(

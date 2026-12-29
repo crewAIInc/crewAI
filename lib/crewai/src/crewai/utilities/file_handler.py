@@ -156,7 +156,7 @@ class JSONHandler:
         with store_lock(f"file:{target_path}"):
             file_descriptor, temporary_path = tempfile.mkstemp(
                 dir=os.path.dirname(target_path),
-                prefix=f".{os.path.basename(target_path)}.",
+                prefix=".crewai-",
                 suffix=".tmp",
             )
             try:
