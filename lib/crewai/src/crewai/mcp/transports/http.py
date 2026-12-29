@@ -194,14 +194,24 @@ class HTTPTransport(BaseTransport):
                 # Not raise_for_status(): its message carries the URL, which
                 # can hold credentials and ends up in logs and model context.
                 raise error_for_status(response.status_code)
+            if request_id is None:
+                await response.aread()
+                return True
+            if response.status_code == 202:
+                await response.aread()
+                raise MCPConnectionError(
+                    "The MCP server answered a JSON-RPC request with HTTP 202 Accepted."
+                )
+            content_type = response.headers.get("content-type", "")
+            media_type = content_type.partition(";")[0].strip().lower()
+            if media_type not in ("application/json", "text/event-stream"):
+                raise MCPConnectionError(
+                    f"The MCP server answered with content type {content_type!r}, "
+                    "which is neither JSON nor an event stream."
+                )
             if message.method == "initialize":
                 self._session_id = response.headers.get("mcp-session-id")
                 self._initialize = message
-            if request_id is None or response.status_code == 202:
-                await response.aread()
-                return True
-            content_type = response.headers.get("content-type", "")
-            media_type = content_type.partition(";")[0].strip().lower()
             if media_type == "application/json":
                 try:
                     answer = JSONRPCMessage.model_validate_json(await response.aread())
@@ -211,11 +221,6 @@ class HTTPTransport(BaseTransport):
                     ) from error
                 self._deliver(answer)
                 return True
-            if media_type != "text/event-stream":
-                raise MCPConnectionError(
-                    f"The MCP server answered with content type {content_type!r}, "
-                    "which is neither JSON nor an event stream."
-                )
             exchange = _Exchange(request_id)
             await self._read_events(response, exchange)
 
