@@ -83,6 +83,8 @@ class ToolCommand(BaseCommand, PlusAPIMixin):
         tree_copy(template_dir, project_root)
         tree_find_and_replace(project_root, "{{folder_name}}", folder_name)
         tree_find_and_replace(project_root, "{{class_name}}", class_name)
+        tree_find_and_replace(project_root, "{{tool_name}}", folder_name)
+        tree_find_and_replace(project_root, "{{crew_name}}", class_name)
         tree_find_and_replace(
             project_root, "{{crewai_tools_dependency}}", get_crewai_tools_dependency()
         )
