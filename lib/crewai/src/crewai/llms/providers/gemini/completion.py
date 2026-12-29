@@ -74,7 +74,14 @@ def _tool_calls_may_run(finish_reason: str | None) -> bool:
     """
     if finish_reason is None:
         return True
-    return str(finish_reason).strip().lower() not in _TOOL_CALL_BLOCKING_FINISH_REASONS
+    if str(finish_reason).strip().lower() not in _TOOL_CALL_BLOCKING_FINISH_REASONS:
+        return True
+    logging.warning(
+        "Gemini stopped with finish_reason=%r, so the reply's function calls were not run: "
+        "their arguments may be incomplete.",
+        finish_reason,
+    )
+    return False
 
 
 def _resolve_api_key(api_key: str | None) -> str | None:
@@ -1248,12 +1255,8 @@ class GeminiCompletion(BaseLLM):
         if usage_data:
             self._track_token_usage_internal(usage_data)
 
+        # The guard warns before it answers, so a stream cut short says why it dropped its calls.
         if function_calls and not _tool_calls_may_run(finish_reason):
-            logging.warning(
-                "Gemini stopped with finish_reason=%r, so the reply's function calls were not run: "
-                "their arguments may be incomplete.",
-                finish_reason,
-            )
             function_calls = {}
 
         if response_model and function_calls:
