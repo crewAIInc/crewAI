@@ -18,6 +18,7 @@ from crewai.tools.tool_failure import (
 )
 from crewai.tools.tool_types import ToolResult
 from crewai.tools.tool_usage import ToolUsage, ToolUsageError
+from crewai.utilities.file_handler import log_tool_call
 from crewai.utilities.i18n import I18N_DEFAULT
 from crewai.utilities.string_utils import sanitize_tool_name
 
@@ -136,6 +137,7 @@ async def aexecute_tool_and_check_finality(
                 tool_result=blocked_message,
                 raw_tool_result=blocked_message,
             )
+            log_tool_call(blocked_hook_context, blocked=True)
             modified_result = run_after_tool_call_hooks(blocked_hook_context)
             return ToolResult(
                 modified_result if modified_result is not None else blocked_message,
@@ -156,6 +158,7 @@ async def aexecute_tool_and_check_finality(
             raw_tool_result=raw_tool_result,
         )
 
+        log_tool_call(after_hook_context, failure=tool_usage.last_failure)
         modified_result = run_after_tool_call_hooks(after_hook_context)
 
         # After the hooks, so post_tool_call can still inspect or rewrite the
@@ -300,6 +303,7 @@ def execute_tool_and_check_finality(
                 tool_result=blocked_message,
                 raw_tool_result=blocked_message,
             )
+            log_tool_call(blocked_hook_context, blocked=True)
             modified_result = run_after_tool_call_hooks(blocked_hook_context)
             return ToolResult(
                 modified_result if modified_result is not None else blocked_message,
@@ -320,6 +324,7 @@ def execute_tool_and_check_finality(
             raw_tool_result=raw_tool_result,
         )
 
+        log_tool_call(after_hook_context, failure=tool_usage.last_failure)
         modified_result = run_after_tool_call_hooks(after_hook_context)
 
         # After the hooks, so post_tool_call can still inspect or rewrite the

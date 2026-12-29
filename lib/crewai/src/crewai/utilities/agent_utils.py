@@ -64,6 +64,7 @@ from crewai.utilities.errors import AgentRepositoryError
 from crewai.utilities.exceptions.context_window_exceeding_exception import (
     LLMContextLengthExceededError,
 )
+from crewai.utilities.file_handler import log_tool_call
 from crewai.utilities.i18n import I18N_DEFAULT
 from crewai.utilities.message_utils import (
     format_message_for_llm,
@@ -1849,6 +1850,7 @@ def execute_single_native_tool_call(
         tool_result=result,
         raw_tool_result=raw_tool_result,
     )
+    log_tool_call(after_hook_context, failure=tool_failure, blocked=hook_blocked)
     modified_result = run_after_tool_call_hooks(after_hook_context)
     if modified_result is not None:
         result = modified_result
