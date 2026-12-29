@@ -234,17 +234,36 @@ def _tool_use_input(block: _AnthropicToolUseBlock) -> dict[str, Any]:
     )
 
 
+_TOOL_CALL_BLOCKING_STOP_REASONS = frozenset(
+    {
+        "max_tokens",
+        "schema_enforcement_failed",
+        "malformed_function_call",
+        "safety",
+        "recitation",
+        "prohibited_content",
+        "spii",
+        "blocklist",
+    }
+)
+
+
 def _tool_calls_may_run(message: Any) -> bool:
     """Whether Anthropic's stop reason lets a reply's tool calls run.
 
-    Anthropic expects callers to run a reply's ``tool_use`` blocks only when the reply stopped for
-    ``tool_use``. A reply cut short by ``max_tokens`` or ``schema_enforcement_failed`` still carries
-    them, but their input is incomplete, so running them calls the tool with arguments that never
-    arrived and defaults for the rest. A reply that reports no stop reason keeps the previous
-    behaviour, so providers reached through a proxy that omits it are unaffected.
+    Only the reasons that make a reply's input unusable block the call: a reply cut short by
+    ``max_tokens`` or ``schema_enforcement_failed`` still carries its ``tool_use`` blocks, but their
+    input is incomplete, so running them calls the tool with arguments that never arrived and
+    defaults for the rest; a reply stopped by a safety or content filter is not usable either. The
+    same set carries Gemini's spelling of those reasons, since both providers share this guard.
+
+    Every other reason runs the call, including ``tool_use``, ``end_turn``, and a reply that reports
+    no stop reason at all, so a reply that finished normally keeps behaving as it did before.
     """
     stop_reason = getattr(message, "stop_reason", None)
-    if stop_reason is None or stop_reason == "tool_use":
+    if stop_reason is None:
+        return True
+    if str(stop_reason).strip().lower() not in _TOOL_CALL_BLOCKING_STOP_REASONS:
         return True
     logging.warning(
         "Anthropic stopped with stop_reason=%r, so the reply's tool calls were not run: their input may be incomplete.",
