@@ -28,6 +28,7 @@ from crewai.types.usage_metrics import UsageMetrics
 from crewai.utilities.agent_utils import (
     generate_tool_call_id,
     is_context_length_exceeded,
+    message_content_text,
 )
 from crewai.utilities.exceptions.context_window_exceeding_exception import (
     LLMContextLengthExceededError,
@@ -1990,10 +1991,11 @@ class BedrockCompletion(BaseLLM):
 
             if role == "system":
                 # Converse API handles system messages separately
+                text = message_content_text(message)
                 if system_message:
-                    system_message += f"\n\n{content}"
+                    system_message += f"\n\n{text}"
                 else:
-                    system_message = cast(str, content)
+                    system_message = text
             elif role == "tool":
                 if not tool_call_id:
                     raise ValueError("Tool message missing required tool_call_id")

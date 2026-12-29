@@ -2851,3 +2851,29 @@ async def test_openai_async_streaming_structured_output_keeps_the_delta_of_a_chu
 
     assert result == Greeting(name="World")
     assert llm.get_token_usage_summary().total_tokens == 15
+
+
+def test_openai_responses_instructions_flatten_list_system_content():
+    llm = OpenAICompletion(model="gpt-4o", api_key="k", api="responses")
+
+    params = llm._prepare_responses_params(
+        [
+            {"role": "system", "content": [{"type": "text", "text": "Be terse."}]},
+            {"role": "user", "content": "hi"},
+        ]
+    )
+
+    assert params["instructions"] == "Be terse."
+
+
+def test_openai_o1_system_message_flattens_list_content():
+    llm = OpenAICompletion(model="o1", api_key="k")
+
+    formatted = llm._format_messages(
+        [
+            {"role": "system", "content": [{"type": "text", "text": "Be terse."}]},
+            {"role": "user", "content": "hi"},
+        ]
+    )
+
+    assert formatted[0] == {"role": "user", "content": "System: Be terse."}

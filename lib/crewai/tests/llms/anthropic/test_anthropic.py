@@ -2589,3 +2589,17 @@ def test_anthropic_effort_keeps_other_output_settings():
         "output_config": {"format": {"type": "json_schema"}, "effort": "medium"},
         "other": 1,
     }
+
+
+def test_anthropic_system_messages_flatten_list_content():
+    llm = LLM(model="anthropic/claude-3-5-sonnet-20241022")
+
+    _, system_message = llm._format_messages_for_anthropic(
+        [
+            {"role": "system", "content": "A"},
+            {"role": "system", "content": [{"type": "text", "text": "B"}]},
+            {"role": "user", "content": "Hello"},
+        ]
+    )
+
+    assert system_message == "A\n\nB"
