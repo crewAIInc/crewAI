@@ -257,6 +257,41 @@ def test_context_no_future_tasks(researcher, writer):
         Crew(tasks=[task1, task2, task3, task4], agents=[researcher, writer])
 
 
+def _crew_config() -> dict:
+    return {
+        "agents": [{"role": "Researcher", "goal": "Research", "backstory": "Expert"}],
+        "tasks": [
+            {
+                "description": "Find ideas",
+                "expected_output": "A list of ideas",
+                "agent": "Researcher",
+            }
+        ],
+    }
+
+
+def test_crew_config_is_not_modified_when_building_the_crew():
+    config = _crew_config()
+
+    Crew(config=config)
+
+    assert config == _crew_config()
+    # The same config can build another crew.
+    other = Crew(config=config)
+    assert other.tasks[0].agent is other.agents[0]
+
+
+def test_crew_built_from_config_can_be_copied():
+    crew = Crew(config=_crew_config())
+
+    crew_copy = crew.copy()
+
+    assert [task.description for task in crew_copy.tasks] == ["Find ideas"]
+    assert crew_copy.tasks[0] is not crew.tasks[0]
+    assert crew_copy.tasks[0].agent is crew_copy.agents[0]
+    assert crew_copy.tasks[0].agent.role == "Researcher"
+
+
 def test_crew_config_with_wrong_keys():
     no_tasks_config = json.dumps(
         {
