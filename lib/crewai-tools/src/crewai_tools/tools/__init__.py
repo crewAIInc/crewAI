@@ -1,6 +1,9 @@
 from crewai_tools.tools.ai_mind_tool.ai_mind_tool import AIMindTool
 from crewai_tools.tools.apify_actors_tool.apify_actors_tool import ApifyActorsTool
 from crewai_tools.tools.arxiv_paper_tool.arxiv_paper_tool import ArxivPaperTool
+from crewai_tools.tools.automatio_task_tool.automatio_task_tool import (
+    AutomatioTaskTool,
+)
 from crewai_tools.tools.azure_documentdb_vector_search_tool import (
     AzureDocumentDBToolSchema,
     AzureDocumentDBVectorSearchConfig,
@@ -228,6 +231,7 @@ __all__ = [
     "AIMindTool",
     "ApifyActorsTool",
     "ArxivPaperTool",
+    "AutomatioTaskTool",
     "AzureDocumentDBToolSchema",
     "AzureDocumentDBVectorSearchConfig",
     "AzureDocumentDBVectorSearchTool",

@@ -219,6 +219,105 @@
       }
     },
     {
+      "description": "Hands a task that needs several steps on the web to a separate agent and returns its written answer. Suited to research that takes many searches and pages, such as comparing products or collecting facts from several sources. It takes from under a minute to several minutes.",
+      "env_vars": [
+        {
+          "default": null,
+          "description": "API key for Automatio, with agent runs switched on",
+          "name": "AUTOMATIO_API_KEY",
+          "required": true
+        }
+      ],
+      "humanized_name": "Automatio Task Tool",
+      "init_params_schema": {
+        "$defs": {
+          "EnvVar": {
+            "properties": {
+              "default": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Default"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "required": {
+                "default": true,
+                "title": "Required",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "description"
+            ],
+            "title": "EnvVar",
+            "type": "object"
+          },
+          "ToolFailurePolicy": {
+            "description": "How an agent reacts when one of its tools reports a failure.",
+            "enum": [
+              "ignore",
+              "warn",
+              "raise"
+            ],
+            "title": "ToolFailurePolicy",
+            "type": "string"
+          }
+        },
+        "description": "Run a web task with an Automatio agent and return its written answer.\n\nThe agent searches the web, opens pages and writes up what it found in its own\ncontext, so only the finished answer enters the crew's.",
+        "properties": {
+          "max_wait_seconds": {
+            "default": 600,
+            "description": "How long to wait for a task before returning its ID instead of an answer.",
+            "exclusiveMinimum": 0,
+            "title": "Max Wait Seconds",
+            "type": "number"
+          },
+          "poll_interval_seconds": {
+            "default": 5,
+            "description": "Seconds between two looks at a running task.",
+            "exclusiveMinimum": 0,
+            "title": "Poll Interval Seconds",
+            "type": "number"
+          }
+        },
+        "required": [],
+        "title": "AutomatioTaskTool",
+        "type": "object"
+      },
+      "name": "AutomatioTaskTool",
+      "package_dependencies": [],
+      "run_params_schema": {
+        "description": "Input for AutomatioTaskTool.",
+        "properties": {
+          "goal": {
+            "description": "What should be done, in plain words, with every fact the agent needs. It does not see this conversation.",
+            "minLength": 1,
+            "title": "Goal",
+            "type": "string"
+          }
+        },
+        "required": [
+          "goal"
+        ],
+        "title": "AutomatioTaskToolSchema",
+        "type": "object"
+      }
+    },
+    {
       "description": "Search Azure DocumentDB for documents relevant to a natural language query.",
       "env_vars": [
         {
