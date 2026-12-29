@@ -1274,7 +1274,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 done, pending = await asyncio.wait(
                     pending, return_when=asyncio.FIRST_COMPLETED
                 )
-                failure: Exception | None = None
+                failure: BaseException | None = None
                 won = False
                 for task in done:
                     if task.cancelled():
