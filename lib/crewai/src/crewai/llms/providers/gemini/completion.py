@@ -45,6 +45,19 @@ except ImportError:
 STRUCTURED_OUTPUT_TOOL_NAME = "structured_output"
 
 
+def _tool_calls_may_run(finish_reason: str | None) -> bool:
+    """Whether Gemini's finish reason lets a reply's function calls run.
+
+    Gemini reports ``STOP`` for a reply that finished normally, including one that asks for a
+    function call. Every other reason means the reply was cut short (``MAX_TOKENS``), blocked
+    (``SAFETY``, ``RECITATION``, ``PROHIBITED_CONTENT``, ``SPII``, ``BLOCKLIST``) or that the call
+    itself was malformed (``MALFORMED_FUNCTION_CALL``), so its arguments cannot be trusted and
+    running it would call the tool with values the model never produced. A response that reports
+    no finish reason keeps the previous behaviour.
+    """
+    return finish_reason is None or finish_reason == "STOP"
+
+
 def _resolve_api_key(api_key: str | None) -> str | None:
     """Pick ``api_key``, then ``GOOGLE_API_KEY``, then ``GEMINI_API_KEY``.
 
@@ -985,7 +998,11 @@ class GeminiCompletion(BaseLLM):
         """
         finish_reason, response_id = self._extract_finish_reason_and_id(response)
 
-        if response.candidates and (self.tools or available_functions):
+        if (
+            response.candidates
+            and (self.tools or available_functions)
+            and _tool_calls_may_run(finish_reason)
+        ):
             candidate = response.candidates[0]
             if candidate.content and candidate.content.parts:
                 function_call_parts = [
@@ -1211,6 +1228,14 @@ class GeminiCompletion(BaseLLM):
         """
         if usage_data:
             self._track_token_usage_internal(usage_data)
+
+        if function_calls and not _tool_calls_may_run(finish_reason):
+            logging.warning(
+                "Gemini stopped with finish_reason=%r, so the reply's function calls were not run: "
+                "their arguments may be incomplete.",
+                finish_reason,
+            )
+            function_calls = {}
 
         if response_model and function_calls:
             for call_data in function_calls.values():
