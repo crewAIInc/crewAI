@@ -28,7 +28,18 @@ logger = logging.getLogger(__name__)
 
 
 def _omit_invalid_nulls(value: Any, schema: dict[str, Any]) -> Any:
-    """Omit nulls only for declared optional MCP arguments that reject them."""
+    """Omit nulls only for declared optional MCP arguments that reject them.
+
+    Map entries (``additionalProperties``) are data, so their nulls are kept.
+    """
+    # An optional object is usually ``anyOf: [{...}, {"type": "null"}]``.
+    branches = [
+        branch
+        for branch in schema.get("anyOf") or schema.get("oneOf") or ()
+        if not isinstance(branch, dict) or branch.get("type") != "null"
+    ]
+    if len(branches) == 1 and isinstance(branches[0], dict):
+        value = _omit_invalid_nulls(value, branches[0])
     if isinstance(value, list) and "items" in schema:
         return [_omit_invalid_nulls(item, schema["items"]) for item in value]
     if not isinstance(value, dict):

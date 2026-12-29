@@ -89,6 +89,35 @@ async def test_mcp_tool_omits_only_invalid_nulls_in_array_items() -> None:
     )
 
 
+@pytest.mark.parametrize("keyword", ["anyOf", "oneOf"])
+def test_mcp_tool_omits_invalid_nulls_in_an_optional_object(keyword: str) -> None:
+    address = {
+        "type": "object",
+        "properties": {
+            "city": {"type": "string"},
+            "street": {"type": "string"},
+            "note": {"type": ["string", "null"]},
+        },
+        "required": ["city"],
+    }
+    tool = Tool(
+        name="ship",
+        inputSchema={
+            "type": "object",
+            "properties": {"address": {keyword: [address, {"type": "null"}]}},
+        },
+    )
+    call = Mock(return_value=CallToolResult(content=[]))
+    ship = CrewAIToolAdapter().adapt(call, tool)
+
+    ship.run(address={"city": "Oslo", "street": None, "note": None})
+    call.assert_called_once_with({"address": {"city": "Oslo", "note": None}})
+
+    call.reset_mock()
+    ship.run(address=None)
+    call.assert_called_once_with({"address": None})
+
+
 def test_mcp_tool_leaves_patterns_dates_and_map_entries_alone() -> None:
     tool = Tool(
         name="book",
