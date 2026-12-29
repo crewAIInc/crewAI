@@ -1482,14 +1482,20 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             await self._emit_flow_failed(e)
             raise
         finally:
-            # Match kickoff_async: drain pending handlers so the resumed
-            # phase's LLM events all hit `_aggregated_usage_metrics`
-            # before the listener is detached.
-            crewai_event_bus.flush()
-            self._detach_usage_aggregation_listener()
-            if flow_id_token is not None:
-                current_flow_id.reset(flow_id_token)
-            self._end_trace_execution(execution_token)
+            try:
+                # Match kickoff_async: drain pending handlers so the resumed
+                # phase's LLM events all hit `_aggregated_usage_metrics`
+                # before the listener is detached.
+                crewai_event_bus.flush()
+            finally:
+                try:
+                    self._detach_usage_aggregation_listener()
+                finally:
+                    try:
+                        if flow_id_token is not None:
+                            current_flow_id.reset(flow_id_token)
+                    finally:
+                        self._end_trace_execution(execution_token)
 
     async def _resume_async_body(
         self, feedback: str = "", hook_state: dict[str, bool] | None = None
@@ -2627,32 +2633,44 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 await self._emit_flow_failed(e)
             raise
         finally:
-            # Safety net for the exception path; the success path already
-            # drained before emitting FlowFinishedEvent.
-            self._drain_memory_writes()
-            # Drain pending LLMCallCompletedEvent handlers before
-            # detaching so `flow.usage_metrics` reflects every call
-            # emitted during this kickoff — mirrors `Crew.kickoff()`,
-            # which flushes before reporting `token_usage`. Resume paths
-            # re-attach a fresh listener via `resume_async`.
-            if owns_usage_aggregation:
-                crewai_event_bus.flush()
-                self._detach_usage_aggregation_listener()
-            if request_id_token is not None:
-                current_flow_request_id.reset(request_id_token)
-            if flow_defer_trace_finalization_token is not None:
-                current_flow_defer_trace_finalization.reset(
-                    flow_defer_trace_finalization_token
-                )
-            if flow_name_token is not None:
-                current_flow_name.reset(flow_name_token)
-            if flow_id_token is not None:
-                current_flow_id.reset(flow_id_token)
-            if flow_inputs_token is not None:
-                detach(flow_inputs_token)
-            self._end_trace_execution(execution_token)
-            detach(flow_token)
-            crewai_event_bus._exit_runtime_scope(runtime_scope)
+            try:
+                # Safety net for the exception path; the success path already
+                # drained before emitting FlowFinishedEvent.
+                self._drain_memory_writes()
+            finally:
+                try:
+                    # Drain pending LLMCallCompletedEvent handlers before
+                    # detaching so `flow.usage_metrics` reflects every call
+                    # emitted during this kickoff — mirrors `Crew.kickoff()`,
+                    # which flushes before reporting `token_usage`. Resume paths
+                    # re-attach a fresh listener via `resume_async`.
+                    if owns_usage_aggregation:
+                        try:
+                            crewai_event_bus.flush()
+                        finally:
+                            self._detach_usage_aggregation_listener()
+                finally:
+                    try:
+                        if request_id_token is not None:
+                            current_flow_request_id.reset(request_id_token)
+                        if flow_defer_trace_finalization_token is not None:
+                            current_flow_defer_trace_finalization.reset(
+                                flow_defer_trace_finalization_token
+                            )
+                        if flow_name_token is not None:
+                            current_flow_name.reset(flow_name_token)
+                        if flow_id_token is not None:
+                            current_flow_id.reset(flow_id_token)
+                        if flow_inputs_token is not None:
+                            detach(flow_inputs_token)
+                    finally:
+                        try:
+                            self._end_trace_execution(execution_token)
+                        finally:
+                            try:
+                                detach(flow_token)
+                            finally:
+                                crewai_event_bus._exit_runtime_scope(runtime_scope)
 
     def _skip_interception(self, point: InterceptionPoint) -> bool:
         """Whether ``point`` must not be dispatched for this flow.
