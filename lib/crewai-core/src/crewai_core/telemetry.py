@@ -21,7 +21,6 @@ import threading
 from typing import Any, ClassVar, Final, Literal
 
 from opentelemetry.context import Context
-from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.resources import SERVICE_NAME, Resource
 from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import (
@@ -31,8 +30,10 @@ from opentelemetry.sdk.trace.export import (
 from opentelemetry.trace import Span, Status, StatusCode
 from typing_extensions import Self
 
+from crewai_core.otlp import OTLPSpanExporter
 from crewai_core.project import get_project_id
 from crewai_core.runtime_env import (
+    detect_ci_provider,
     detect_coding_agent,
     detect_cpu_band,
     detect_runtime_context,
@@ -90,58 +91,25 @@ def suppress_warnings() -> Any:
         yield
 
 
-class _ExportState(threading.local):
-    """Per-thread marker: True while CrewAI's own exporter runs on this thread."""
-
-    active: bool = False
-
-
-_export_state = _ExportState()
-
-
-class _OwnExportLogFilter(logging.Filter):
-    """Drop OTLP export logs emitted while CrewAI's own exporter is running.
-
-    ``OTLPSpanExporter`` retries an unreachable collector and logs a warning per
-    attempt plus a final error, all on the batch worker thread. That output
-    lands on the user's console although the failure is harmless. Scoping the
-    filter to that thread keeps the logs of any OTLP exporter the user runs in
-    the same process.
-    """
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        return not _export_state.active
-
-
-_OWN_EXPORT_LOG_FILTER = _OwnExportLogFilter()
-
-
 class SafeOTLPSpanExporter(OTLPSpanExporter):
-    """OTLP exporter that neither raises nor logs when the collector is unreachable."""
+    """OTLP exporter that neither raises nor logs when the collector is unreachable.
+
+    A failed export reads like a broken run on the user's console although it
+    is harmless, so failures go to the debug log only.
+    """
 
     def __init__(self, endpoint: str, timeout: int) -> None:
         super().__init__(endpoint=endpoint, timeout=timeout)
-        # Idempotent: a logger holds at most one reference to a given filter.
-        logging.getLogger(OTLPSpanExporter.__module__).addFilter(_OWN_EXPORT_LOG_FILTER)
 
     def export(self, spans: Any) -> SpanExportResult:
-        _export_state.active = True
         try:
             return super().export(spans)
         except Exception as e:
             logger.debug("Telemetry export failed: %s", e)
             return SpanExportResult.FAILURE
-        finally:
-            _export_state.active = False
 
-    def shutdown(self) -> None:
-        # flush_and_shutdown stops the exporter before the processor does, and
-        # the base class logs a warning for the repeat call.
-        _export_state.active = True
-        try:
-            super().shutdown()  # type: ignore[no-untyped-call]  # unannotated upstream
-        finally:
-            _export_state.active = False
+    def _failed(self, count: int, reason: str) -> None:
+        logger.debug("Telemetry export of %d spans failed: %s", count, reason)
 
 
 FINAL_FLUSH_SECONDS: Final[int] = 10
@@ -238,6 +206,7 @@ def common_span_attributes() -> dict[str, str]:
     attributes = {
         "coding_agent": detect_coding_agent(),
         "runtime_context": detect_runtime_context(),
+        "ci_provider": detect_ci_provider(),
         "cpu_band": detect_cpu_band(),
     }
 

@@ -511,7 +511,32 @@ records = SQLiteFlowPersistence.read_history("flows.db", flow.state.id)
 
 ### فحص الحالة المستمرة
 
-استخدم `crewai flow state` لعرض حالة محفوظة واحدة لتدفق من سطر الأوامر:
+استخدم `crewai flow states` لسرد الحالات المحفوظة لتدفق، من الأقدم إلى الأحدث:
+
+```bash
+crewai flow states FLOW_UUID [--db PATH] [--limit N] [--offset N] [--json]
+```
+
+يعرض الأمر معرّف السجل واسم الدالة والوقت لكل حالة، ولكن ليس الحالة نفسها. يحدد `--limit` عدد الحالات المعروضة (50 افتراضيًا، و1000 كحد أقصى)، ويحدد `--offset` عدد الحالات المراد تخطيها، لذا يعرض `--offset 50` الصفحة الثانية. يعمل `--db` و`--json` كما يعملان مع `crewai flow state` أدناه. إذا لم تكن للتدفق حالات محفوظة، فلا يُعرض شيء.
+
+```bash
+crewai flow states 11111111-1111-4111-8111-111111111111
+```
+
+```text
+Storage:   flow state history (flow_states), not a checkpoint
+Source:    /path/to/flow_states.db
+Flow UUID: 11111111-1111-4111-8111-111111111111
+States:    2 shown (offset 0, limit 50)
+
+Record  Method  Time
+     1  draft   2026-11-15T10:00:00+00:00
+     2  review  2026-11-15T10:05:00+00:00
+
+Show one: crewai flow state 11111111-1111-4111-8111-111111111111 RECORD_ID
+```
+
+ثم مرّر أحد معرّفات السجلات هذه إلى `crewai flow state` لعرض تلك الحالة المحفوظة:
 
 ```bash
 crewai flow state FLOW_UUID RECORD_ID [--db PATH] [--json]
@@ -541,11 +566,47 @@ crewai flow state 11111111-1111-4111-8111-111111111111 2 --json
 }
 ```
 
+لمعرفة ما تغيّر بين حالتين محفوظتين لتدفق ما، مرّر معرّفَي سجلّين من سجلاته إلى `crewai flow diff`:
+
+```bash
+crewai flow diff FLOW_UUID BEFORE_ID AFTER_ID [--db PATH] [--json]
+```
+
+```bash
+crewai flow diff 11111111-1111-4111-8111-111111111111 1 2
+```
+
+```text
+Storage:   flow state history (flow_states), not a checkpoint
+Source:    /path/to/flow_states.db
+Flow UUID: 11111111-1111-4111-8111-111111111111
+Before:    record 1  draft  2026-11-15T10:00:00+00:00
+After:     record 2  review  2026-11-15T10:05:00+00:00
+
+~ count: 1 -> 2
+```
+
+تشير `+` إلى مفتاح مضاف، و`-` إلى مفتاح محذوف، و`~` إلى قيمة متغيّرة. تُقارن القواميس المتداخلة مفتاحًا بمفتاح، أما القائمة فتُعد قيمة واحدة. يعمل `--db` و`--json` كما في `crewai flow state`.
+
+المقارنة نفسها متاحة في الشيفرة:
+
+```python
+from crewai.flow.persistence import SQLiteFlowPersistence, compare_flow_states
+
+persistence = SQLiteFlowPersistence("flows.db")
+records = persistence.list_state_history(flow.state.id)
+diff = compare_flow_states(
+    persistence.load_state_from_history(flow.state.id, records[0].id),
+    persistence.load_state_from_history(flow.state.id, records[-1].id),
+)
+print(diff.render_text())
+```
+
 <Note>
 يحفظ `@persist` صفًا واحدًا في كل مرة تنتهي فيها دالة مستمرة، لذا فهذه حالات Flow لكل دالة. وهي ليست نقاط تحقق (checkpoints)؛ استخدم `crewai checkpoint` لاستعراضها.
 </Note>
 
-الأمر للقراءة فقط. فهو لا ينشئ قاعدة البيانات أو مجلدها، ولا يكتب إليها، ولا يغيّر إعدادات السجل (journal) الخاصة بها، لذا من الآمن تشغيله بينما لا يزال تدفق يكتب إلى الملف نفسه.
+الأوامر الثلاثة جميعها للقراءة فقط. فهي لا تنشئ قاعدة البيانات أو مجلدها، ولا تكتب إليها، ولا تغيّر إعدادات السجل (journal) الخاصة بها، لذا من الآمن تشغيلها بينما لا يزال تدفق يكتب إلى الملف نفسه.
 
 ### اعتبارات مهمة
 

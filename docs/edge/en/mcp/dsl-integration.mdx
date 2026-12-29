@@ -64,7 +64,7 @@ Use the `#` syntax to select specific tools from a server:
 
 ### Connected MCP Integrations
 
-Connect MCP servers from the CrewAI catalog or bring your own. Once connected in your account, reference them by slug:
+Connect MCP servers from the CrewAI catalog or bring your own. Once connected in your account, reference them by slug. This needs `crewai[tools]` and your Enterprise Action Auth Token, usually set in `CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN`:
 
 ```python
 # Connected MCP with all tools
@@ -229,6 +229,8 @@ agent = Agent(
 # MCP connection is made only when a tool is actually executed
 # This minimizes connection overhead and improves startup performance
 ```
+
+Each tool call opens its own connection and closes it when the call returns. With `MCPServerStdio`, that starts a new server process per call, so separate calls do not share session state. For servers that keep state in their session across calls, use [MCPServerAdapter](/en/mcp/overview#advanced-mcpserveradapter), which holds one connection open for the whole `with` block.
 
 ## Integration with Existing Features
 
