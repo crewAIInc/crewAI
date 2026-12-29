@@ -456,22 +456,24 @@ class QdrantEdgeStorage:
     ) -> int:
         """Delete matching records from a single shard, returning count deleted."""
         before = shard.count(CountRequest())
+        scope_filter = self._build_scope_filter(scope_prefix)
 
-        if record_ids and not (categories or metadata_filter or older_than):
+        if record_ids and not (
+            scope_filter or categories or metadata_filter or older_than
+        ):
             point_ids: list[int | uuid.UUID | str] = [
                 _uuid_to_point_id(rid) for rid in record_ids
             ]
             shard.update(UpdateOperation.delete_points(point_ids))
             return before - shard.count(CountRequest())
 
-        if categories or metadata_filter or older_than:
-            scope_filter = self._build_scope_filter(scope_prefix)
+        if categories or metadata_filter or older_than or (record_ids and scope_filter):
             points = self._scroll_all(shard, filt=scope_filter)
             allowed_ids: set[str] | None = set(record_ids) if record_ids else None
             to_delete: list[int | uuid.UUID | str] = []
             for pt in points:
                 record = self._payload_to_record(pt.payload or {})
-                if allowed_ids and record.id not in allowed_ids:
+                if allowed_ids is not None and record.id not in allowed_ids:
                     continue
                 if categories and not any(c in record.categories for c in categories):
                     continue
@@ -486,7 +488,6 @@ class QdrantEdgeStorage:
                 shard.update(UpdateOperation.delete_points(to_delete))
             return before - shard.count(CountRequest())
 
-        scope_filter = self._build_scope_filter(scope_prefix)
         if scope_filter:
             shard.update(UpdateOperation.delete_points_by_filter(filter=scope_filter))
         else:
