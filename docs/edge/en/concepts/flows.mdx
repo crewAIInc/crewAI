@@ -448,8 +448,10 @@ class AnotherFlow(Flow[dict]):
 
 `@persist` supports two distinct hydration modes on `kickoff` / `kickoff_async`:
 
-- `kickoff(inputs={"id": <uuid>})` — **resume**: load the latest snapshot for the supplied UUID and continue writing under the same `flow_uuid`. The history extends.
+- `kickoff(inputs={"id": <uuid>})` — **reload**: load the latest snapshot for the supplied UUID and continue writing under the same `flow_uuid`. The history extends.
 - `kickoff(restore_from_state_id=<uuid>)` — **fork**: load the latest snapshot for the supplied UUID, hydrate the new run's state from it, and assign a fresh `state.id` (auto-generated, or `inputs["id"]` if pinned). The new run's `@persist` writes land under the new `state.id`; the source flow's history is preserved.
+
+In both modes, loading a snapshot replaces the in-memory state and starts the Flow's steps again, even on a reused instance. Any side effects in those steps can happen again. Use a checkpoint restore to continue from recorded execution progress and skip completed steps on the first kickoff after restoration.
 
 ```python
 from crewai.flow.flow import Flow, start

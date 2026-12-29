@@ -110,6 +110,7 @@ def test_reused_flow_runs_steps_after_state_hydration(
     expected_source_count: int,
 ) -> None:
     persistence = SQLiteFlowPersistence(str(tmp_path / "flow.db"))
+    reported: list[tuple[str, int]] = []
 
     class CountingFlow(Flow[StateStub]):
         @start()
@@ -120,7 +121,9 @@ def test_reused_flow_runs_steps_after_state_hydration(
 
         @listen(count)
         def report(self, count: int) -> tuple[str, int]:
-            return self.state.id, count
+            result = (self.state.id, count)
+            reported.append(result)
+            return result
 
     flow = CountingFlow(persistence=persistence)
     assert flow.kickoff(inputs={"id": "source"}) == ("source", 1)
@@ -131,6 +134,7 @@ def test_reused_flow_runs_steps_after_state_hydration(
     )
 
     assert result == (target_id, 2)
+    assert reported == [("source", 1), (target_id, 2)]
     assert flow.method_outputs == [2, (target_id, 2)]
     target_state = persistence.load_state(target_id)
     assert target_state is not None and target_state["counter"] == 2

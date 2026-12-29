@@ -438,8 +438,10 @@ class AnotherFlow(Flow[dict]):
 
 `@persist`는 `kickoff` / `kickoff_async`에서 두 가지 별개의 하이드레이션 모드를 지원합니다:
 
-- `kickoff(inputs={"id": <uuid>})` — **재개(resume)**: 제공된 UUID에 대한 최신 스냅샷을 로드하고 동일한 `flow_uuid` 아래에서 계속 기록합니다. 기록이 확장됩니다.
+- `kickoff(inputs={"id": <uuid>})` — **다시 로드**: 제공된 UUID에 대한 최신 스냅샷을 로드하고 동일한 `flow_uuid` 아래에서 계속 기록합니다. 기록이 확장됩니다.
 - `kickoff(restore_from_state_id=<uuid>)` — **포크(fork)**: 제공된 UUID에 대한 최신 스냅샷을 로드하고 새 실행의 상태를 하이드레이트한 후, 새로운 `state.id`(자동 생성, 또는 `inputs["id"]`가 고정된 경우 그 값)를 할당합니다. 새 실행의 `@persist` 기록은 새로운 `state.id` 아래에 저장되며, 원본 플로우의 기록은 보존됩니다.
+
+두 방식 모두 스냅샷을 로드하면 메모리의 상태를 교체하고 Flow의 단계를 처음부터 다시 실행합니다. 같은 인스턴스를 재사용해도 마찬가지이며, 각 단계의 부수 효과가 다시 발생할 수 있습니다. 기록된 실행 지점부터 이어서 진행하려면 체크포인트를 복원하세요. 복원 후 첫 `kickoff`에서 완료된 단계를 건너뜁니다.
 
 ```python
 from crewai.flow.flow import Flow, start
