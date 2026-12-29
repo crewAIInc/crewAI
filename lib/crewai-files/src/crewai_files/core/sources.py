@@ -376,6 +376,15 @@ class FileStream(BaseModel):
     _content: bytes | None = PrivateAttr(default=None)
     _content_type: str = PrivateAttr()
 
+    def _read_from_start(self, size: int | None = None) -> bytes:
+        """Read from stream start and restore the caller's original cursor offset."""
+        position = self.stream.tell()
+        self.stream.seek(0)
+        try:
+            return self.stream.read() if size is None else self.stream.read(size)
+        finally:
+            self.stream.seek(position)
+
     @model_validator(mode="after")
     def _initialize(self) -> FileStream:
         """Extract filename and detect content type."""
@@ -384,10 +393,7 @@ class FileStream(BaseModel):
             if name is not None:
                 self.filename = Path(name).name
 
-        position = self.stream.tell()
-        self.stream.seek(0)
-        header = self.stream.read(MAGIC_BUFFER_SIZE)
-        self.stream.seek(position)
+        header = self._read_from_start(MAGIC_BUFFER_SIZE)
         self._content_type = detect_content_type(header, self.filename)
         return self
 
@@ -399,10 +405,7 @@ class FileStream(BaseModel):
     def read(self) -> bytes:
         """Read the stream content. Content is cached after first read."""
         if self._content is None:
-            position = self.stream.tell()
-            self.stream.seek(0)
-            self._content = self.stream.read()
-            self.stream.seek(position)
+            self._content = self._read_from_start()
         return self._content
 
     def close(self) -> None:
