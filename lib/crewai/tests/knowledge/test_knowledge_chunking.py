@@ -47,3 +47,45 @@ def test_chunks_cover_the_text_and_only_the_last_reaches_its_end(
         assert all(
             i * step + len(chunk) < length for i, chunk in enumerate(chunks[:-1])
         )
+
+
+def test_csv_chunks_hold_file_content_not_dict_repr(tmp_path) -> None:
+    from crewai.knowledge.source.csv_knowledge_source import CSVKnowledgeSource
+
+    csv_path = tmp_path / "data.csv"
+    csv_path.write_text("Name,City\nBrandon,New York\n", encoding="utf-8")
+    source = CSVKnowledgeSource(file_paths=[csv_path])
+    source.storage = _RecordingStorage()  # type: ignore[assignment]
+    source.add()
+
+    assert source.chunks == ["Name City\nBrandon New York\n"]
+
+
+def test_json_chunks_hold_file_content_not_dict_repr(tmp_path) -> None:
+    from crewai.knowledge.source.json_knowledge_source import JSONKnowledgeSource
+
+    json_path = tmp_path / "data.json"
+    json_path.write_text(
+        '{"people": [{"name": "Alice", "city": "Los Angeles"}]}',
+        encoding="utf-8",
+    )
+    source = JSONKnowledgeSource(file_paths=[json_path])
+    source.storage = _RecordingStorage()  # type: ignore[assignment]
+    source.add()
+
+    assert source.chunks
+    assert all("PosixPath" not in chunk for chunk in source.chunks)
+    assert any("Alice" in chunk for chunk in source.chunks)
+
+
+class _RecordingStorage:
+    """Storage stub that records what add() hands over."""
+
+    def __init__(self) -> None:
+        self.saved: list[str] = []
+
+    def save(self, chunks: list[str]) -> None:
+        self.saved = list(chunks)
+
+    async def asave(self, chunks: list[str]) -> None:
+        self.saved = list(chunks)
