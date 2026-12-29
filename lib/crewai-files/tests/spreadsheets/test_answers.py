@@ -478,6 +478,65 @@ class TestDescribe:
             "  (n: 1 cell of another type left out.)"
         )
 
+    def test_describe_uses_omissions_from_the_surviving_column(self) -> None:
+        csv = (
+            "Amount,Amount,Amount (2)\n"
+            + "".join(f"{i},{i},{i}\n" for i in range(10))
+            + "10,unknown,10\n"
+        )
+        book = parse(csv.encode(), "amounts.csv")
+        result = ask(book, "amounts.csv", operation="describe", columns=["Amount (2)"])
+        assert body(result).splitlines()[-1].split(" | ")[:4] == [
+            "Amount (2)",
+            "integer",
+            "11",
+            "11",
+        ]
+
+
+@pytest.mark.parametrize(
+    ("operation", "region", "expected"),
+    [
+        (
+            "describe",
+            "clean",
+            ["Amount | integer | 10 | 10 | 1 | 10 | 5.5 | 5.5 | 55 |"],
+        ),
+        (
+            "describe",
+            "partial",
+            [
+                "Amount | integer | 10 | 10 | 1 | 10 | 5.5 | 5.5 | 55 |",
+                "  (Amount: 1 cell of another type left out.)",
+            ],
+        ),
+        ("group_by", "clean", ["all rows | 55"]),
+        (
+            "group_by",
+            "partial",
+            ["all rows | 55", "(sum Amount leaves out 1 non-numeric cell.)"],
+        ),
+    ],
+)
+def test_filtered_queries_only_report_omissions_in_matching_rows(
+    operation: str, region: str, expected: list[str]
+) -> None:
+    rows: list[list[str | int | None]] = [["Region", "Amount"]]
+    rows += [[group, i] for group in ("clean", "partial") for i in range(1, 11)]
+    rows += [["clean", None], ["partial", "unknown"], ["excluded", "unknown"]]
+    book = parse(xlsx(("S", rows)), "w.xlsx")
+    result = body(
+        ask(
+            book,
+            "w.xlsx",
+            operation=operation,
+            columns=["Amount"],
+            aggregations=[{"fn": "sum", "column": "Amount"}],
+            where=[{"column": "Region", "op": "eq", "values": [region]}],
+        )
+    )
+    assert [line.rstrip() for line in result.splitlines()[2:]] == expected
+
 
 class TestValueCounts:
     def test_counts_and_shares(self):

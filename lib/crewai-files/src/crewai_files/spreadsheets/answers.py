@@ -647,10 +647,10 @@ def _describe(table: Table, frame: pd.DataFrame, q: Query, head: str) -> list[st
                 ]
             )
         )
-        if table.skipped.get(name):
+        skipped = table.skipped_in(name, frame.index)
+        if skipped:
             lines.append(
-                f"  ({name}: {_counted(table.skipped[name], 'cell')} of another type "
-                "left out.)"
+                f"  ({name}: {_counted(skipped, 'cell')} of another type left out.)"
             )
     return lines
 
@@ -703,7 +703,7 @@ def _aggregated(
         agg.fn in ("min", "max") and kind in ("integer", "number")
     ):
         if kind in ("integer", "number"):
-            left_out = table.skipped.get(column, 0)
+            left_out = table.skipped_in(column, frame.index)
         else:
             converted = numbers(
                 series.map(text_of, na_action="ignore").astype("string"),

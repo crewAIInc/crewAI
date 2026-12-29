@@ -100,9 +100,15 @@ class Table:
     frame: pd.DataFrame  # one typed column per header cell; index = 1-based sheet row
     kinds: dict[str, str]
     skipped: dict[str, int]  # filled cells that are not of the column's type
+    skipped_rows: dict[str, pd.Index[int]]  # sheet rows, for affected columns only
     last_raw: list[Cell]  # the last data row as read, before typing
     decimal_comma: bool
     more_columns: int = 0
+
+    def skipped_in(self, column: str, rows: pd.Index[int]) -> int:
+        """Count nonblank cells of another type among the selected sheet rows."""
+        skipped = self.skipped_rows.get(column)
+        return len(skipped.intersection(rows)) if skipped is not None else 0
 
 
 @dataclass
@@ -736,10 +742,16 @@ def _build_table(sheet: Sheet, index: int, detected: bool) -> Table:
     columns: dict[str, Column] = {}
     kinds: dict[str, str] = {}
     skipped: dict[str, int] = {}
+    skipped_rows: dict[str, pd.Index[int]] = {}
     for position, name in enumerate(names):
-        columns[name], kinds[name], skipped[name] = _typed(
-            raw[position], sheet.decimal_comma
-        )
+        source = raw[position]
+        column, kinds[name], skipped[name] = _typed(source, sheet.decimal_comma)
+        columns[name] = column
+        if skipped[name]:
+            skipped_rows[name] = source.index[source.notna() & column.isna()]
+        else:
+            # A generated header can collide with a later literal header.
+            skipped_rows.pop(name, None)
     frame = pd.DataFrame(columns, index=raw.index)
     above = [
         [text_of(c)[:ABOVE_CELL] for c in row if not _blank(c)]
@@ -753,6 +765,7 @@ def _build_table(sheet: Sheet, index: int, detected: bool) -> Table:
         frame=frame,
         kinds=kinds,
         skipped=skipped,
+        skipped_rows=skipped_rows,
         last_raw=list(raw.iloc[-1]) if len(raw) else [],
         decimal_comma=sheet.decimal_comma,
         more_columns=sheet.more_columns,
