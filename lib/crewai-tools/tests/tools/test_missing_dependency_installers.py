@@ -45,6 +45,23 @@ def test_tavily_extractor_installer_failure_is_import_error(failure):
         tavily_extractor_tool.TavilyExtractorTool()
 
 
+def test_mcp_adapter_installer_success_asks_for_restart():
+    # MCPAdapt is only defined when the optional import succeeded, so a
+    # freshly installed package cannot be used in this process; mirror
+    # Tavily and ask for a restart instead of falling through to NameError.
+    with (
+        patch.object(mcp_adapter, "MCP_AVAILABLE", False),
+        patch("click.confirm", return_value=True),
+        patch("subprocess.run") as run,
+        pytest.raises(ImportError, match="has been installed.*restart"),
+    ):
+        mcp_adapter.MCPServerAdapter({"command": "echo"})
+
+    run.assert_called_once_with(
+        ["uv", "add", "mcp", "crewai-tools[mcp]"], check=True
+    )
+
+
 @pytest.mark.parametrize(
     "failure",
     [

@@ -168,6 +168,13 @@ class MCPServerAdapter:
                     subprocess.run(
                         ["uv", "add", "mcp", "crewai-tools[mcp]"], check=True
                     )  # noqa: S607
+                    # MCPAdapt is only defined when the optional import at
+                    # module load succeeded, so the freshly installed
+                    # package cannot be used in this process.
+                    raise ImportError(
+                        "'mcp' package has been installed. Please restart "
+                        "your Python application to use MCPServerAdapter."
+                    )
 
                 except (subprocess.CalledProcessError, OSError) as e:
                     raise ImportError("Failed to install mcp package") from e
