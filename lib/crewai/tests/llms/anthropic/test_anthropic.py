@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import types
@@ -1737,6 +1738,8 @@ def _dict_tool_use_stream_events():
                 partial_json='{"query":"CrewAI"}',
             ),
         ),
+        # The SDK always ends a stream with message_stop, so the fake stream does too.
+        types.SimpleNamespace(type="message_stop"),
     ]
 
 
@@ -2809,3 +2812,139 @@ def test_anthropic_reply_without_stop_reason_still_runs_tool_calls():
 
     executed.assert_called_once()
     assert result == "results"
+
+
+def _sse_body(*, with_message_stop: bool) -> bytes:
+    """Real Anthropic SSE bytes for a reply with two complete tool calls.
+
+    The only difference between the two variants is the closing message_stop event.
+    """
+    events = [
+        (
+            "message_start",
+            {
+                "type": "message_start",
+                "message": {
+                    "id": "msg_123",
+                    "type": "message",
+                    "role": "assistant",
+                    "model": "claude-fable-5",
+                    "content": [],
+                    "stop_reason": None,
+                    "stop_sequence": None,
+                    "usage": {"input_tokens": 10, "output_tokens": 1},
+                },
+            },
+        ),
+        (
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {
+                    "type": "tool_use",
+                    "id": "toolu_a",
+                    "name": "search_web",
+                    "input": {},
+                },
+            },
+        ),
+        (
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "input_json_delta", "partial_json": '{"query": "Paris"}'},
+            },
+        ),
+        ("content_block_stop", {"type": "content_block_stop", "index": 0}),
+        (
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": 1,
+                "content_block": {
+                    "type": "tool_use",
+                    "id": "toolu_b",
+                    "name": "search_web",
+                    "input": {},
+                },
+            },
+        ),
+        (
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": 1,
+                "delta": {"type": "input_json_delta", "partial_json": '{"query": "Rome"}'},
+            },
+        ),
+        ("content_block_stop", {"type": "content_block_stop", "index": 1}),
+        (
+            "message_delta",
+            {
+                "type": "message_delta",
+                "delta": {"stop_reason": "tool_use", "stop_sequence": None},
+                "usage": {"output_tokens": 5},
+            },
+        ),
+    ]
+    if with_message_stop:
+        events.append(("message_stop", {"type": "message_stop"}))
+    return "".join(
+        f"event: {name}\ndata: {json.dumps(payload)}\n\n" for name, payload in events
+    ).encode()
+
+
+def _client_replaying(body: bytes):
+    """A real SDK client whose transport returns these bytes once."""
+    import httpx
+
+    from anthropic import Anthropic
+
+    def handler(_request):
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, content=body
+        )
+
+    return Anthropic(
+        api_key="test-key", http_client=httpx.Client(transport=httpx.MockTransport(handler))
+    )
+
+
+def test_anthropic_stream_that_ends_with_message_stop_runs_its_tool_calls():
+    """A complete stream ends with message_stop and its tool calls run, through the real SDK."""
+    from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+    llm = AnthropicCompletion(model="claude-fable-5", stream=True)
+    llm._client = _client_replaying(_sse_body(with_message_stop=True))
+    llm._emit_stream_chunk_event = MagicMock()
+    executed = MagicMock(return_value="results")
+
+    result = llm.call(
+        "Weather in Paris and Rome?",
+        tools=_MANY_TOOLS,
+        available_functions={"search_web": executed},
+    )
+
+    executed.assert_called_once()
+    assert result == "results"
+
+
+def test_anthropic_stream_without_message_stop_does_not_run_its_tool_calls():
+    """The same bytes without the closing event are a stream that ended early."""
+    from crewai.llms.providers.anthropic.completion import AnthropicCompletion
+
+    llm = AnthropicCompletion(model="claude-fable-5", stream=True)
+    llm._client = _client_replaying(_sse_body(with_message_stop=False))
+    llm._emit_stream_chunk_event = MagicMock()
+    executed = MagicMock(return_value="results")
+
+    result = llm.call(
+        "Weather in Paris and Rome?",
+        tools=_MANY_TOOLS,
+        available_functions={"search_web": executed},
+    )
+
+    executed.assert_not_called()
+    assert result == ""
