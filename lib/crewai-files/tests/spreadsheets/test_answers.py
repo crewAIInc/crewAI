@@ -411,6 +411,51 @@ class TestFilters:
             )
         assert str(raised.value) == message
 
+    def test_displayed_timestamps_can_be_used_in_exact_filters(self) -> None:
+        book = parse(
+            b"Event,When\n"
+            b"start,2026-01-02T12:30:10\n"
+            b"finish,2026-01-02T12:30:40\n"
+            b"sample,2026-01-03T00:00:00.125\n"
+            b"minute,2026-01-02T12:30:00\n"
+            b"day,2026-01-03\n",
+            "events.csv",
+        )
+        rows = body(ask(book, "events.csv", operation="rows")).splitlines()[2:]
+        assert rows == [
+            "2 | start | 2026-01-02 12:30:10",
+            "3 | finish | 2026-01-02 12:30:40",
+            "4 | sample | 2026-01-03 00:00:00.125000",
+            "5 | minute | 2026-01-02 12:30",
+            "6 | day | 2026-01-03",
+        ]
+        for row in rows:
+            timestamp = row.rsplit(" | ", 1)[-1]
+            result = ask(
+                book,
+                "events.csv",
+                operation="rows",
+                where=[{"column": "When", "op": "eq", "values": [timestamp]}],
+            )
+            assert body(result).splitlines()[2:] == [row]
+
+        result = ask(
+            book,
+            "events.csv",
+            operation="rows",
+            where=[
+                {
+                    "column": "When",
+                    "op": "eq",
+                    "values": ["2026-01-03T00:00:00.000000001"],
+                }
+            ],
+        )
+        assert body(result) == (
+            "data: 0 of 5 rows match (When = 2026-01-03 00:00:00.000000001). "
+            "No rows from 1."
+        )
+
     def test_a_date_with_a_zone_compares_as_utc(self):
         result = ask(
             operation="rows",
