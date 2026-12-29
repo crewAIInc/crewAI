@@ -74,6 +74,10 @@ _XLSX_ZIP_ENTRY: Final[str] = "xl/workbook.xml"
 # into; the ceilings are shared with the XLSX RAG loader.
 _XLSX_MAX_CELLS: Final[int] = XLSX_MAX_CELLS
 _XLSX_MAX_SCANNED_CELLS: Final[int] = XLSX_MAX_SCANNED_CELLS
+# Same ceilings for DOCX tables: max_bytes bounds the wire, not what a
+# table expands into once parsed.
+_DOCX_MAX_CELLS: Final[int] = XLSX_MAX_CELLS
+_DOCX_MAX_SCANNED_CELLS: Final[int] = XLSX_MAX_SCANNED_CELLS
 _HTML_PREFIXES: Final[tuple[str, ...]] = ("<!doctype html", "<html")
 _HTML_PREFIX_LEN: Final[int] = max(len(prefix) for prefix in _HTML_PREFIXES)
 # Browsers look for a <meta> charset only this far into a document.
@@ -409,6 +413,7 @@ class URLReadTool(BaseTool):
         """Extract paragraph text from DOCX bytes."""
         try:
             from docx import Document
+            from docx.table import _Cell
         except ImportError as e:
             raise ImportError(
                 "Reading DOCX URLs requires python-docx. Install with: "
@@ -422,13 +427,41 @@ class URLReadTool(BaseTool):
             if paragraph.text.strip()
         ]
         # Table cell text is not part of document.paragraphs; without this
-        # pass a document's tables never reach the extracted text.
+        # pass a document's tables never reach the extracted text. Walk the
+        # physical w:tc elements rather than row.cells: python-docx repeats
+        # a merged cell once per grid position there, and gridSpan is a raw
+        # integer from the document with no ceiling, so a forged value
+        # would expand into that many cell objects. One visit per physical
+        # cell also deduplicates merged cells by identity, leaving distinct
+        # cells that happen to hold the same text intact. The scanned and
+        # emitted budgets mirror the XLSX extractor below.
+        scannable = _DOCX_MAX_SCANNED_CELLS
+        emittable = _DOCX_MAX_CELLS
+        truncated = False
         for table in document.tables:
             for row in table.rows:
-                cells = [cell.text.strip() for cell in row.cells]
-                cells = [cell for cell in cells if cell]
+                cells: list[str] = []
+                for tc in row._tr.tc_lst:
+                    if scannable <= 0:
+                        truncated = True
+                        break
+                    scannable -= 1
+                    text = _Cell(tc, table).text.strip()
+                    if not text:
+                        continue
+                    if emittable <= 0:
+                        truncated = True
+                        break
+                    emittable -= 1
+                    cells.append(text)
                 if cells:
                     parts.append(" | ".join(cells))
+                if truncated:
+                    break
+            if truncated:
+                break
+        if truncated:
+            parts.append("[Truncated: document is too large to read in full]")
         return "\n".join(parts)
 
     @staticmethod
