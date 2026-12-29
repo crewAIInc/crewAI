@@ -7,6 +7,7 @@ from typing import Annotated, Any, Final, Literal, TypeAlias
 from pydantic import BeforeValidator, PlainSerializer, ValidationInfo
 
 from crewai.rag.core.base_embeddings_provider import BaseEmbeddingsProvider
+from crewai.rag.embeddings.providers.assetfeed.types import AssetFeedProviderSpec
 from crewai.rag.embeddings.providers.aws.types import BedrockProviderSpec
 from crewai.rag.embeddings.providers.cohere.types import CohereProviderSpec
 from crewai.rag.embeddings.providers.custom.types import CustomProviderSpec
@@ -44,7 +45,8 @@ from crewai.utilities.saved_credentials import (
 logger = logging.getLogger(__name__)
 
 ProviderSpec: TypeAlias = (
-    AzureProviderSpec
+    AssetFeedProviderSpec
+    | AzureProviderSpec
     | BedrockProviderSpec
     | CohereProviderSpec
     | CustomProviderSpec
@@ -67,6 +69,7 @@ ProviderSpec: TypeAlias = (
 )
 
 AllowedEmbeddingProviders = Literal[
+    "assetfeed",
     "azure",
     "amazon-bedrock",
     "cohere",

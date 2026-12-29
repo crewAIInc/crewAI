@@ -45,6 +45,10 @@ if TYPE_CHECKING:
         Text2VecEmbeddingFunction,
     )
 
+    from crewai.rag.embeddings.providers.assetfeed.embedding_callable import (
+        AssetFeedEmbeddingFunction,
+    )
+    from crewai.rag.embeddings.providers.assetfeed.types import AssetFeedProviderSpec
     from crewai.rag.embeddings.providers.aws.types import BedrockProviderSpec
     from crewai.rag.embeddings.providers.cohere.types import CohereProviderSpec
     from crewai.rag.embeddings.providers.custom.types import CustomProviderSpec
@@ -93,6 +97,7 @@ T = TypeVar("T", bound=EmbeddingFunction[Any])
 
 
 PROVIDER_PATHS = {
+    "assetfeed": "crewai.rag.embeddings.providers.assetfeed.assetfeed_provider.AssetFeedProvider",
     "azure": "crewai.rag.embeddings.providers.microsoft.azure.AzureProvider",
     "amazon-bedrock": "crewai.rag.embeddings.providers.aws.bedrock.BedrockProvider",
     "cohere": "crewai.rag.embeddings.providers.cohere.cohere_provider.CohereProvider",
@@ -129,6 +134,12 @@ def build_embedder_from_provider(provider: BaseEmbeddingsProvider[T]) -> T:
     return provider.embedding_callable(
         **provider.model_dump(exclude={"embedding_callable"})
     )
+
+
+@overload
+def build_embedder_from_dict(
+    spec: AssetFeedProviderSpec,
+) -> AssetFeedEmbeddingFunction: ...
 
 
 @overload
@@ -282,6 +293,12 @@ def build_embedder_from_dict(spec):  # type: ignore[no-untyped-def]
 
 @overload
 def build_embedder(spec: BaseEmbeddingsProvider[T]) -> T: ...
+
+
+@overload
+def build_embedder(
+    spec: AssetFeedProviderSpec,
+) -> AssetFeedEmbeddingFunction: ...
 
 
 @overload

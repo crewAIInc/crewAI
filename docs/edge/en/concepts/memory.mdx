@@ -640,6 +640,20 @@ memory = Memory(embedder={
 ```
 </Accordion>
 
+<Accordion title="AssetFeed">
+```python
+memory = Memory(embedder={
+    "provider": "assetfeed",
+    "config": {
+        "model": "assetfeed/assetfeed-embed-v1",
+        "dimensions": 1024,  # optional: 1024, 512 or 256
+        # "api_key": "...",  # or set ASSETFEED_API_KEY env var
+    },
+})
+```
+Get a key at [assetfeed.com/api-keys](https://assetfeed.com/api-keys?utm_source=crewaiinc-crewai&utm_medium=integration), or try the model in the browser on the [embeddings page](https://assetfeed.com/models/embeddings?utm_source=crewaiinc-crewai&utm_medium=integration).
+</Accordion>
+
 <Accordion title="AWS Bedrock">
 ```python
 memory = Memory(embedder={
@@ -712,6 +726,7 @@ memory = Memory(embedder=my_embedder)
 | Google Vertex | `google-vertex` | `gemini-embedding-001` | Requires `project_id`. |
 | Cohere | `cohere` | `embed-english-v3.0` | Strong multilingual support. |
 | VoyageAI | `voyageai` | `voyage-3` | Optimized for retrieval. |
+| AssetFeed | `assetfeed` | `assetfeed/assetfeed-embed-v1` | Uses `ASSETFEED_API_KEY`. Dimensions 1024, 512 or 256. |
 | AWS Bedrock | `amazon-bedrock` | `amazon.titan-embed-text-v1` | Uses boto3 credentials. |
 | Hugging Face | `huggingface` | `all-MiniLM-L6-v2` | Local sentence-transformers. |
 | Jina | `jina` | `jina-embeddings-v2-base-en` | Set `JINA_API_KEY`. |
