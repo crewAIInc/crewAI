@@ -16,11 +16,11 @@ FINAL_ANSWER_AND_PARSABLE_ACTION_ERROR_MESSAGE: Final[str] = (
 )
 UNABLE_TO_REPAIR_JSON_RESULTS: Final[list[str]] = ['""', "{}"]
 ACTION_INPUT_REGEX: Final[re.Pattern[str]] = re.compile(
-    r"Action\s*\d*\s*:\s*(.*?)\s*Action\s*\d*\s*Input\s*\d*\s*:\s*(.*)", re.DOTALL
+    r"Action\s*(?:\d+\s*)?:(.*?)Action\s*(?:\d+\s*)?Input\s*(?:\d+\s*)?:\s*(.*)", re.DOTALL
 )
 ACTION_REGEX: Final[re.Pattern[str]] = re.compile(
-    r"Action\s*\d*\s*:\s*(.*?)", re.DOTALL
+    r"Action\s*(?:\d+\s*)?:(.*)", re.DOTALL
 )
 ACTION_INPUT_ONLY_REGEX: Final[re.Pattern[str]] = re.compile(
-    r"\s*Action\s*\d*\s*Input\s*\d*\s*:\s*(.*)", re.DOTALL
+    r"Action\s*(?:\d+\s*)?Input\s*(?:\d+\s*)?:\s*(.*)", re.DOTALL
 )
