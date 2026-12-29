@@ -1734,7 +1734,12 @@ class _ConversationalMixin:
             except json.JSONDecodeError:
                 value = response.strip()
             else:
-                value = parsed.get(intent_field)
+                if isinstance(parsed, str):
+                    value = parsed.strip()
+                elif isinstance(parsed, dict):
+                    value = parsed.get(intent_field)
+                else:
+                    return None
         else:
             value = getattr(response, intent_field, None)
 
