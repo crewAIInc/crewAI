@@ -131,3 +131,24 @@ def test_an_outline_near_its_token_budget_is_cut_by_the_models_own_count():
     assert "this outline lists the first items in it:" in outline
     assert "m0 | Subject 0" in outline and "m149 | Subject 149" not in outline
     assert "outline cut here: later items are not shown, but the saved result has them" in outline
+
+
+class PerCharacterCountingLLM:
+    """Counts one token per character, as a tokenizer roughly does for CJK."""
+
+    def __init__(self):
+        self.asked = 0
+
+    def get_input_tokens_count(self, text):
+        self.asked += 1
+        return len(text)
+
+
+def test_a_cjk_outline_is_counted_by_the_model_not_estimated_by_characters():
+    llm = PerCharacterCountingLLM()
+    items = [{"id": f"m{i}", "subject": f"{i}" + "汉" * 100} for i in range(100)]
+    outline = outline_older_results(exchange(json.dumps(items)), {}, llm)[1]["content"]
+    assert llm.asked == 1
+    assert "this outline lists the first items in it:" in outline
+    assert "m0 |" in outline and "m99 |" not in outline
+    assert "outline cut here: later items are not shown, but the saved result has them" in outline
