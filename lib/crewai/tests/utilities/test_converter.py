@@ -7,9 +7,11 @@ from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
 from crewai.agent import Agent
+from crewai.hooks.dispatch import HookAborted
 from crewai.llm import LLM
 from crewai.llms.base_llm import BaseLLM
 from crewai.task import Task
+from crewai.tasks.task_output import TaskOutput
 from crewai.utilities.converter import (
     Converter,
     ConverterError,
@@ -22,7 +24,7 @@ from crewai.utilities.converter import (
     handle_partial_json,
     validate_model,
 )
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError, model_validator
 import pytest
 
 
@@ -1296,6 +1298,72 @@ def test_task_keeps_only_the_raw_answer_when_refit_fails(
     assert str(output) == OFF_SCHEMA_ANSWER
     if output_json:
         assert output.json is None
+
+
+def _question_model(error: Exception) -> type[BaseModel]:
+    class Question(BaseModel):
+        question: str
+
+        @model_validator(mode="before")
+        @classmethod
+        def fail(cls, data: Any) -> Any:
+            raise error
+
+    return Question
+
+
+def _run_question_task(
+    use_async: bool, output_json: bool, model: type[BaseModel]
+) -> TaskOutput:
+    agent = _agent(
+        _ScriptedLLM(f"Thought: I know the answer.\nFinal Answer: {OFF_SCHEMA_ANSWER}")
+    )
+    model_kwargs: dict[str, type[BaseModel] | None] = {
+        "output_pydantic": None if output_json else model,
+        "output_json": model if output_json else None,
+    }
+    task = Task(
+        description="Ask the open question.",
+        expected_output="The open question.",
+        agent=agent,
+        **model_kwargs,
+    )
+    if use_async:
+        return asyncio.run(task.aexecute_sync(agent=agent))
+    return task.execute_sync(agent=agent)
+
+
+@pytest.mark.parametrize("use_async", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("output_json", [False, True], ids=["pydantic", "json"])
+@pytest.mark.parametrize(
+    "error", [KeyError("question"), TypeError("no dict")], ids=["key", "type"]
+)
+def test_task_keeps_the_raw_answer_when_a_validator_raises_another_error(
+    use_async: bool,
+    output_json: bool,
+    error: Exception,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level("WARNING", logger="crewai.task"):
+        output = _run_question_task(use_async, output_json, _question_model(error))
+
+    assert output.raw == OFF_SCHEMA_ANSWER
+    assert output.pydantic is None
+    assert output.json_dict is None
+    assert [r.getMessage() for r in caplog.records if r.name == "crewai.task"] == [
+        f"Could not convert the output to Question ({type(error).__name__}); "
+        "keeping the raw output."
+    ]
+
+
+@pytest.mark.parametrize("use_async", [False, True], ids=["sync", "async"])
+def test_task_does_not_swallow_a_hook_abort_raised_in_a_validator(
+    use_async: bool,
+) -> None:
+    model = _question_model(HookAborted("denied"))
+
+    with pytest.raises(HookAborted, match="denied"):
+        _run_question_task(use_async, False, model)
 
 
 @pytest.mark.parametrize("use_async", [False, True], ids=["sync", "async"])
