@@ -186,7 +186,7 @@ Identify any inefficient reasoning patterns and provide specific suggestions for
             loop_avoidance = scores.get("loop_avoidance", 5.0)
 
             overall_score = evaluation_data.get(
-                "overall_score", evaluation_data.get("score", 5.0)
+                "overall_score", evaluation_data.get("score")
             )
             feedback = evaluation_data.get("feedback", "No detailed feedback provided.")
             optimization_suggestions = evaluation_data.get(
@@ -212,7 +212,7 @@ Identify any inefficient reasoning patterns and provide specific suggestions for
             )
 
             return EvaluationScore(
-                score=float(overall_score),
+                score=float(overall_score) if overall_score is not None else None,
                 feedback=detailed_feedback,
                 raw_response=response,
             )
