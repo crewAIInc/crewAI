@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Iterator, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 import concurrent.futures
 import contextlib
 import contextvars
@@ -1656,6 +1656,7 @@ def execute_single_native_tool_call(
     verbose: bool = False,
     plan_step_number: int | None = None,
     plan_step_description: str | None = None,
+    tool_name_mapping: Mapping[str, BaseTool | CrewStructuredTool] | None = None,
 ) -> NativeToolCallResult:
     """Execute a single native tool call with full lifecycle management.
 
@@ -1674,6 +1675,9 @@ def execute_single_native_tool_call(
         event_source: The object to use as event emitter source.
         printer: Optional printer for verbose logging.
         verbose: Whether to print verbose output.
+        tool_name_mapping: Map of the name each tool was offered under -> tool,
+            from ``setup_native_tools``. A second tool with the same name is
+            offered as ``<name>_2``, which matches no tool's own name.
 
     Returns:
         NativeToolCallResult with all execution details.
@@ -1726,16 +1730,26 @@ def execute_single_native_tool_call(
     agent_key = getattr(agent, "key", "unknown") if agent else "unknown"
 
     original_tool: BaseTool | None = None
-    for tool in original_tools:
-        if sanitize_tool_name(tool.name) == func_name:
-            original_tool = tool
-            break
+    mapped = (tool_name_mapping or {}).get(func_name)
+    if isinstance(mapped, BaseTool):
+        original_tool = mapped
+    else:
+        for tool in original_tools:
+            if sanitize_tool_name(tool.name) == func_name:
+                original_tool = tool
+                break
 
     structured_tool: CrewStructuredTool | None = None
-    for structured in structured_tools or []:
-        if sanitize_tool_name(structured.name) == func_name:
-            structured_tool = structured
-            break
+    if original_tool is not None:
+        for structured in structured_tools or []:
+            if getattr(structured, "_original_tool", None) is original_tool:
+                structured_tool = structured
+                break
+    if structured_tool is None:
+        for structured in structured_tools or []:
+            if sanitize_tool_name(structured.name) == func_name:
+                structured_tool = structured
+                break
 
     output_tool = original_tool or structured_tool
 
