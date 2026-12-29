@@ -194,7 +194,8 @@ def _pinned_requirement(
     for req in accepts:
         if not isinstance(req, dict):
             continue
-        extra = req.get("extra") if isinstance(req.get("extra"), dict) else {}
+        raw_extra = req.get("extra")
+        extra: dict[str, Any] = raw_extra if isinstance(raw_extra, dict) else {}
         if (
             req.get("scheme") != PINNED_SCHEME
             or req.get("network") != PINNED_NETWORK
