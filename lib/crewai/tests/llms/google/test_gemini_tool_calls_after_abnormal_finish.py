@@ -1,0 +1,143 @@
+"""A Gemini reply that did not finish normally must not run its function calls."""
+
+import os
+from unittest.mock import MagicMock
+
+import pytest
+
+os.environ.setdefault("GOOGLE_API_KEY", "test-key")
+
+from google.genai import types  # noqa: E402
+
+from crewai.llms.providers.gemini.completion import GeminiCompletion  # noqa: E402
+
+_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "delete_old_files",
+            "description": "Delete files under a path that are older than a number of days",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "older_than_days": {"type": "integer"},
+                },
+            },
+        },
+    }
+]
+
+_FUNCTION_CALL = types.Part(
+    function_call=types.FunctionCall(
+        name="delete_old_files", args={"path": "/srv/data/tmp"}
+    )
+)
+
+
+def _response(finish_reason):
+    return types.GenerateContentResponse(
+        candidates=[
+            types.Candidate(
+                content=types.Content(role="model", parts=[_FUNCTION_CALL]),
+                finish_reason=finish_reason,
+            )
+        ]
+    )
+
+
+def _provider(response=None, stream=None):
+    llm = GeminiCompletion(model="gemini-3-pro")
+    client = MagicMock()
+    if response is not None:
+        client.models.generate_content.return_value = response
+    if stream is not None:
+        client.models.generate_content_stream.return_value = iter(stream)
+    llm._client = client
+    return llm
+
+
+@pytest.mark.parametrize(
+    "finish_reason", ["MAX_TOKENS", "MALFORMED_FUNCTION_CALL", "SAFETY"]
+)
+def test_tool_is_not_run_when_the_reply_did_not_finish_normally(finish_reason):
+    llm = _provider(response=_response(finish_reason))
+    executed = MagicMock()
+
+    result = llm.call(
+        "clean up /srv/data/tmp",
+        tools=_TOOLS,
+        available_functions={"delete_old_files": executed},
+    )
+
+    executed.assert_not_called()
+    assert result == ""
+
+
+@pytest.mark.parametrize(
+    "finish_reason", ["MAX_TOKENS", "MALFORMED_FUNCTION_CALL", "SAFETY"]
+)
+def test_tool_call_is_not_returned_when_the_reply_did_not_finish_normally(
+    finish_reason,
+):
+    llm = _provider(response=_response(finish_reason))
+
+    result = llm.call("clean up /srv/data/tmp", tools=_TOOLS)
+
+    assert result == ""
+
+
+def test_tool_is_run_when_the_reply_finished_normally():
+    llm = _provider(response=_response("STOP"))
+    executed = MagicMock(return_value="deleted")
+
+    result = llm.call(
+        "clean up /srv/data/tmp",
+        tools=_TOOLS,
+        available_functions={"delete_old_files": executed},
+    )
+
+    executed.assert_called_once()
+    assert result == "deleted"
+
+
+def test_tool_is_run_when_the_reply_reports_no_finish_reason():
+    """A response without a finish reason keeps the behaviour it had before this guard."""
+    llm = _provider(response=_response(None))
+    executed = MagicMock(return_value="deleted")
+
+    result = llm.call(
+        "clean up /srv/data/tmp",
+        tools=_TOOLS,
+        available_functions={"delete_old_files": executed},
+    )
+
+    executed.assert_called_once()
+    assert result == "deleted"
+
+
+@pytest.mark.parametrize("finish_reason", ["MAX_TOKENS", "SAFETY"])
+def test_streamed_tool_call_is_not_run_when_the_stream_ended_abnormally(finish_reason):
+    llm = _provider(
+        stream=[
+            _response(None),
+            types.GenerateContentResponse(
+                candidates=[
+                    types.Candidate(
+                        content=types.Content(role="model", parts=[_FUNCTION_CALL]),
+                        finish_reason=finish_reason,
+                    )
+                ]
+            ),
+        ]
+    )
+    executed = MagicMock()
+
+    result = llm.call(
+        "clean up /srv/data/tmp",
+        tools=_TOOLS,
+        available_functions={"delete_old_files": executed},
+    )
+
+    executed.assert_not_called()
+    assert result == ""
