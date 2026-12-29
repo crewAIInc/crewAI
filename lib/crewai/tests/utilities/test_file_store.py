@@ -104,6 +104,43 @@ class TestFileStore:
         assert merged is not None
         assert merged["shared_doc"].read() == b"task version"
 
+    def test_sync_files_expire_after_the_writer_loop_closes(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An expired task file stops shadowing a still-live crew file."""
+        now = 100.0
+        monkeypatch.setattr(
+            "crewai.utilities.file_store.monotonic", lambda: now, raising=False
+        )
+        store_files(self.crew_id, {"doc": self.test_file}, ttl=20)
+        store_task_files(self.task_id, {"doc": TextFile(source=b"task")}, ttl=5)
+
+        now += 4
+        merged = get_all_files(self.crew_id, self.task_id)
+        assert merged is not None and merged["doc"].read() == b"task"
+        now += 1
+        assert get_task_files(self.task_id) is None
+        merged = get_all_files(self.crew_id, self.task_id)
+        assert merged is not None and merged["doc"].read() == b"test content"
+        now += 15
+        assert get_files(self.crew_id) is None
+        assert get_all_files(self.crew_id, self.task_id) is None
+
+    def test_replacing_files_with_zero_ttl_removes_the_deadline(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A replacement with TTL zero stays available until explicitly cleared."""
+        now = 100.0
+        monkeypatch.setattr(
+            "crewai.utilities.file_store.monotonic", lambda: now, raising=False
+        )
+        store_files(self.crew_id, {"old": self.test_file}, ttl=5)
+        store_files(self.crew_id, {"new": self.test_file}, ttl=0)
+
+        now += 10
+        files = get_files(self.crew_id)
+        assert files is not None and list(files) == ["new"]
+
     def test_get_all_files_crew_only(self) -> None:
         """Test get_all_files with only crew files."""
         store_files(self.crew_id, {"doc": self.test_file})

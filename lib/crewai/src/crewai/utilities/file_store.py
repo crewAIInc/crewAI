@@ -7,6 +7,7 @@ from collections.abc import Coroutine
 import concurrent.futures
 import contextvars
 import logging
+from time import monotonic
 from typing import TYPE_CHECKING, TypeVar
 from uuid import UUID
 
@@ -61,6 +62,29 @@ _CREW_PREFIX = "crew:"
 _TASK_PREFIX = "task:"
 
 
+async def _store_files(key: str, files: dict[str, FileInput], ttl: int) -> None:
+    """Keep a deadline alongside the files for readers on other event loops."""
+    if _file_store is None:
+        return
+    # aiocache schedules expiry on the writer's loop. A sync write closes
+    # that loop on return, so its timer can never fire. Zero TTL means no expiry.
+    deadline = monotonic() + ttl if ttl else None
+    await _file_store.set(key, (deadline, files), ttl=ttl)
+
+
+async def _get_files(key: str) -> dict[str, FileInput] | None:
+    """Return only live files, even after the writer's loop has closed."""
+    if _file_store is None:
+        return None
+    entry: tuple[float | None, dict[str, FileInput]] | None = await _file_store.get(key)
+    if entry is None:
+        return None
+    deadline, files = entry
+    if deadline is not None and monotonic() >= deadline:
+        return None
+    return files
+
+
 async def astore_files(
     execution_id: UUID,
     files: dict[str, FileInput],
@@ -73,9 +97,7 @@ async def astore_files(
         files: Dictionary mapping names to file inputs.
         ttl: Time-to-live in seconds.
     """
-    if _file_store is None:
-        return
-    await _file_store.set(f"{_CREW_PREFIX}{execution_id}", files, ttl=ttl)
+    await _store_files(f"{_CREW_PREFIX}{execution_id}", files, ttl)
 
 
 async def aget_files(execution_id: UUID) -> dict[str, FileInput] | None:
@@ -87,12 +109,7 @@ async def aget_files(execution_id: UUID) -> dict[str, FileInput] | None:
     Returns:
         Dictionary of files or None if not found.
     """
-    if _file_store is None:
-        return None
-    result: dict[str, FileInput] | None = await _file_store.get(
-        f"{_CREW_PREFIX}{execution_id}"
-    )
-    return result
+    return await _get_files(f"{_CREW_PREFIX}{execution_id}")
 
 
 async def aclear_files(execution_id: UUID) -> None:
@@ -118,9 +135,7 @@ async def astore_task_files(
         files: Dictionary mapping names to file inputs.
         ttl: Time-to-live in seconds.
     """
-    if _file_store is None:
-        return
-    await _file_store.set(f"{_TASK_PREFIX}{task_id}", files, ttl=ttl)
+    await _store_files(f"{_TASK_PREFIX}{task_id}", files, ttl)
 
 
 async def aget_task_files(task_id: UUID) -> dict[str, FileInput] | None:
@@ -132,12 +147,7 @@ async def aget_task_files(task_id: UUID) -> dict[str, FileInput] | None:
     Returns:
         Dictionary of files or None if not found.
     """
-    if _file_store is None:
-        return None
-    result: dict[str, FileInput] | None = await _file_store.get(
-        f"{_TASK_PREFIX}{task_id}"
-    )
-    return result
+    return await _get_files(f"{_TASK_PREFIX}{task_id}")
 
 
 async def aclear_task_files(task_id: UUID) -> None:
