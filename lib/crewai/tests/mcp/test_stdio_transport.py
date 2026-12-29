@@ -163,6 +163,37 @@ async def test_a_command_that_does_not_exist_raises_connection_error(tmp_path):
     assert transport.connected is False
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="batch files are Windows only")
+@pytest.mark.asyncio
+async def test_a_batch_file_server_gets_its_arguments_unchanged(tmp_path):
+    args = [
+        "https://example.com/mcp?project=abc&read_only=true",
+        "%USERNAME%",
+        "a%20b",
+        "x^y",
+        "a|b>c<d",
+        '{"key": "b&c"}',
+        "C:\\my dir\\",
+        "",
+    ]
+    server = tmp_path / "argv.py"
+    server.write_text(
+        "import json, sys\n"
+        "params = {'argv': sys.argv[1:]}\n"
+        "print(json.dumps({'jsonrpc': '2.0', 'method': 'argv', 'params': params}))\n"
+    )
+    # The shape of the `npx.cmd` that `npx` resolves to.
+    shim = tmp_path / "server.cmd"
+    shim.write_text(f'@"{sys.executable}" "{server}" %*\n')
+    transport = StdioTransport(command=str(shim), args=args)
+
+    await transport.connect()
+    message = await asyncio.wait_for(transport.receive(), timeout=10)
+    await transport.disconnect()
+
+    assert message.params == {"argv": args}
+
+
 @pytest.mark.asyncio
 async def test_server_stderr_reaches_the_parents_stderr(server_script, tmp_path, capfd):
     noisy = tmp_path / "noisy.py"
