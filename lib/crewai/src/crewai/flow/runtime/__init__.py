@@ -2368,25 +2368,17 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             # hooks carried the pre-hook inputs).
             flow_inputs_token = attach(baggage.set_baggage("flow_inputs", inputs or {}))
 
-            # Reset flow state for fresh execution unless restoring from persistence
-            is_restoring = (
-                inputs and "id" in inputs and self.persistence is not None
-            ) or self._restored_from_checkpoint
-            if not is_restoring:
-                # Clear completed methods and outputs for a fresh start
+            # A persisted state ID hydrates data for a new run. Only a
+            # checkpoint restore can carry execution progress into kickoff.
+            self._is_execution_resuming = self._restored_from_checkpoint and bool(
+                self._completed_methods
+            )
+            if not self._restored_from_checkpoint:
                 self._completed_methods.clear()
                 self._method_outputs.clear()
                 self._pending_events.clear()
                 self._clear_or_listeners()
                 self._method_call_counts.clear()
-            else:
-                # Only enter resumption mode if there are completed methods to
-                # replay.  When _completed_methods is empty (e.g. a pure
-                # state-reload via kickoff(inputs={"id": ...})), the flow
-                # executes from scratch and the flag would incorrectly
-                # suppress cyclic re-execution on the second iteration.
-                if self._completed_methods:
-                    self._is_execution_resuming = True
 
             # Restore is single-shot: a later kickoff on the same instance
             # starts fresh.

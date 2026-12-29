@@ -2,6 +2,7 @@
 
 from contextlib import closing
 import os
+from pathlib import Path
 import sqlite3
 from typing import Dict, List
 
@@ -95,6 +96,50 @@ def test_flow_state_restoration(tmp_path):
     assert flow3.state.id == original_uuid
     assert flow3.state.counter == 43
     assert flow3.state.message == "Updated message"
+
+
+@pytest.mark.parametrize(
+    ("target_id", "restore_from_state_id", "expected_source_count"),
+    [("source", None, 2), ("fork", "source", 1)],
+    ids=["reload-same-id", "fork-to-pinned-id"],
+)
+def test_reused_flow_runs_steps_after_state_hydration(
+    tmp_path: Path,
+    target_id: str,
+    restore_from_state_id: str | None,
+    expected_source_count: int,
+) -> None:
+    persistence = SQLiteFlowPersistence(str(tmp_path / "flow.db"))
+    reported: list[tuple[str, int]] = []
+
+    class CountingFlow(Flow[StateStub]):
+        @start()
+        @persist(persistence)
+        def count(self) -> int:
+            self.state.counter += 1
+            return self.state.counter
+
+        @listen(count)
+        def report(self, count: int) -> tuple[str, int]:
+            result = (self.state.id, count)
+            reported.append(result)
+            return result
+
+    flow = CountingFlow(persistence=persistence)
+    assert flow.kickoff(inputs={"id": "source"}) == ("source", 1)
+    flow.state.counter = 99
+
+    result = flow.kickoff(
+        inputs={"id": target_id}, restore_from_state_id=restore_from_state_id
+    )
+
+    assert result == (target_id, 2)
+    assert reported == [("source", 1), (target_id, 2)]
+    assert flow.method_outputs == [2, (target_id, 2)]
+    target_state = persistence.load_state(target_id)
+    assert target_state is not None and target_state["counter"] == 2
+    source_state = persistence.load_state("source")
+    assert source_state is not None and source_state["counter"] == expected_source_count
 
 
 def test_multiple_method_persistence(tmp_path):

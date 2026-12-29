@@ -2156,6 +2156,17 @@ class TestRestoreContinuity:
         assert len(list(location.rglob("*.json"))) == 3
         assert not (tmp_path / ".checkpoints").exists()
 
+    def test_checkpoint_only_resumes_the_first_kickoff(self, tmp_path: Path) -> None:
+        latest = self._crash_in_load(tmp_path)[-1]
+        flow = _Pipeline.from_checkpoint(CheckpointConfig(restore_from=str(latest)))
+
+        flow.kickoff()
+        assert _PIPELINE_RUNS == ["load"]
+
+        _PIPELINE_RUNS.clear()
+        flow.kickoff()
+        assert _PIPELINE_RUNS == ["extract", "transform", "load"]
+
     def test_restore_config_fields_override_the_saved_config(
         self, tmp_path: Path
     ) -> None:
