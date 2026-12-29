@@ -763,6 +763,49 @@ memory = Memory(
 - **Backend customizado**: Implemente o protocolo `StorageBackend` (veja `crewai.memory.storage.backend`) e passe uma instância para `Memory(storage=your_backend)`. Para implantações em produção, você pode usar o `MongoDBStorageBackend` do pacote `crewai-mongodb-memory`. Para saber mais, veja o [tutorial de implementação do MongoDB](https://www.mongodb.com/docs/atlas/ai-integrations/crewai/agent-memory/).
 
 
+## Memória de terceiros: ClickHouse Loom
+
+[ClickHouse Loom](https://github.com/ClickHouse/loom) é um plano de contexto de código aberto e auto-hospedado para agentes de programação, que conecta memória, código e documentação em um único servidor ClickHouse. Sua integração em Python, `loom.integrations.crewai`, oferece duas formas de usá-lo no CrewAI:
+
+- `LoomCrewMemory` é uma `Memory` do CrewAI compartilhada por todos os Agents de uma Crew. Passe-a para `Crew(memory=...)`. O ClickHouse Loom gera embeddings e extrai memórias no servidor, portanto essa memória não precisa de um LLM nem de um embedder do CrewAI.
+- `loom_tools` retorna ferramentas que permitem a um Agent pesquisar documentos (`loom_search_documents`), pesquisar o índice de código de um namespace (`loom_search_code`) e salvar um fato (`loom_save_memory`). Omita `code_namespace` se o Agent não precisar pesquisar código.
+
+`loom_tools` requer uma versão de `clickhouse-loom` posterior à 1.4.2. Até lá, instale a partir do Git (Python 3.11 ou superior, CrewAI 1.15):
+
+```bash
+pip install "clickhouse-loom[crewai] @ git+https://github.com/ClickHouse/loom.git#subdirectory=sdk/python"
+```
+
+Este exemplo precisa de um servidor ClickHouse Loom em execução. Defina `LOOM_BASE_URL` e `LOOM_API_KEY` para se conectar a ele e substitua os nomes da organização e dos namespaces pelos seus. `payments` é o namespace de um repositório indexado. O Agent usa o modelo padrão do CrewAI, a menos que você defina seu `llm`.
+
+```python
+from crewai import Agent, Crew, Task
+from loom import SyncAgent
+from loom.integrations.crewai import LoomCrewMemory, loom_tools
+
+with SyncAgent(org="acme", namespace="research") as loom_agent:
+    tools = loom_tools(loom_agent, user_id="alice", code_namespace="payments")
+    researcher = Agent(
+        role="researcher",
+        goal="Answer from the team's documents and code",
+        backstory="",
+        tools=tools,
+    )
+    task = Task(
+        description="How does a refund get its amount?",
+        expected_output="The rule, with its source.",
+        agent=researcher,
+    )
+    crew = Crew(
+        agents=[researcher],
+        tasks=[task],
+        memory=LoomCrewMemory(agent=loom_agent, user_id="alice"),
+    )
+    crew.kickoff()
+```
+
+Passe `LoomCrewMemory` para a Crew, não para um Agent, e use uma instância separada para cada conversa. Consulte o [guia de integração do ClickHouse Loom com o CrewAI](https://github.com/ClickHouse/loom/blob/main/docs/features/integrations/frameworks.md#crewai) para ver as opções e limitações da memória, incluindo a proteção de sessão.
+
 ## Descoberta
 
 Inspecione a hierarquia de escopos, categorias e registros:

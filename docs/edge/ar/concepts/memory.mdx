@@ -763,6 +763,49 @@ memory = Memory(
 - **واجهة مخصصة**: نفّذ بروتوكول `StorageBackend` (انظر `crewai.memory.storage.backend`) ومرّر مثيلًا إلى `Memory(storage=your_backend)`. لعمليات النشر الإنتاجية، يمكنك استخدام `MongoDBStorageBackend` من حزمة `crewai-mongodb-memory`. لمعرفة المزيد، راجع [دليل تطبيق MongoDB](https://www.mongodb.com/docs/atlas/ai-integrations/crewai/agent-memory/).
 
 
+## ذاكرة من جهات خارجية: ClickHouse Loom
+
+[ClickHouse Loom](https://github.com/ClickHouse/loom) هي طبقة سياق مفتوحة المصدر ومستضافة ذاتيًا لوكلاء البرمجة، تربط الذاكرة والشفرة البرمجية والمستندات على خادم ClickHouse واحد. يوفر تكاملها مع Python، المسمى `loom.integrations.crewai`، طريقتين لاستخدامها في CrewAI:
+
+- `LoomCrewMemory` هي `Memory` من CrewAI يتشاركها جميع الوكلاء في Crew واحد. مرّرها إلى `Crew(memory=...)`. يتولى ClickHouse Loom إنشاء التضمينات واستخراج الذكريات على الخادم، لذلك لا تحتاج هذه الذاكرة إلى LLM أو أداة تضمين من CrewAI.
+- تعيد `loom_tools` أدوات تتيح للوكيل البحث في المستندات (`loom_search_documents`)، والبحث في فهرس الشفرة البرمجية لمساحة أسماء واحدة (`loom_search_code`)، وحفظ معلومة (`loom_save_memory`). احذف `code_namespace` إذا لم يكن الوكيل بحاجة إلى البحث في الشفرة البرمجية.
+
+تتطلب `loom_tools` إصدارًا من `clickhouse-loom` لاحقًا للإصدار 1.4.2. وحتى ذلك الحين، ثبّتها من Git (Python 3.11 أو أحدث، CrewAI 1.15):
+
+```bash
+pip install "clickhouse-loom[crewai] @ git+https://github.com/ClickHouse/loom.git#subdirectory=sdk/python"
+```
+
+يحتاج هذا المثال إلى خادم ClickHouse Loom قيد التشغيل. عيّن `LOOM_BASE_URL` و`LOOM_API_KEY` للاتصال به، واستبدل أسماء المؤسسة ومساحات الأسماء بأسمائك. `payments` هي مساحة الأسماء لمستودع تمت فهرسته. يستخدم الوكيل النموذج الافتراضي في CrewAI ما لم تعيّن قيمة `llm` الخاصة به.
+
+```python
+from crewai import Agent, Crew, Task
+from loom import SyncAgent
+from loom.integrations.crewai import LoomCrewMemory, loom_tools
+
+with SyncAgent(org="acme", namespace="research") as loom_agent:
+    tools = loom_tools(loom_agent, user_id="alice", code_namespace="payments")
+    researcher = Agent(
+        role="researcher",
+        goal="Answer from the team's documents and code",
+        backstory="",
+        tools=tools,
+    )
+    task = Task(
+        description="How does a refund get its amount?",
+        expected_output="The rule, with its source.",
+        agent=researcher,
+    )
+    crew = Crew(
+        agents=[researcher],
+        tasks=[task],
+        memory=LoomCrewMemory(agent=loom_agent, user_id="alice"),
+    )
+    crew.kickoff()
+```
+
+مرّر `LoomCrewMemory` إلى Crew، وليس إلى Agent، واستخدم نسخة منفصلة لكل محادثة. راجع [دليل تكامل ClickHouse Loom مع CrewAI](https://github.com/ClickHouse/loom/blob/main/docs/features/integrations/frameworks.md#crewai) لمعرفة خيارات الذاكرة وقيودها، بما في ذلك حماية الجلسة.
+
 ## الاستكشاف
 
 فحص التسلسل الهرمي للنطاقات والفئات والسجلات:

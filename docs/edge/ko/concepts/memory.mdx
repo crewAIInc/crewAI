@@ -763,6 +763,49 @@ memory = Memory(
 - **사용자 정의 백엔드**: `StorageBackend` 프로토콜을 구현하고(`crewai.memory.storage.backend` 참조) `Memory(storage=your_backend)`에 인스턴스를 전달합니다. 프로덕션 배포의 경우 `crewai-mongodb-memory` 패키지의 `MongoDBStorageBackend`를 사용할 수 있습니다. 자세한 내용은 [MongoDB 구현 튜토리얼](https://www.mongodb.com/docs/atlas/ai-integrations/crewai/agent-memory/)을 참고하세요.
 
 
+## 서드 파티 메모리: ClickHouse Loom
+
+[ClickHouse Loom](https://github.com/ClickHouse/loom)은 하나의 ClickHouse 서버에서 메모리, 코드, 문서를 연결하는 코딩 에이전트용 오픈 소스 자체 호스팅 컨텍스트 플레인입니다. Python 통합인 `loom.integrations.crewai`를 사용하면 CrewAI에서 두 가지 방식으로 활용할 수 있습니다.
+
+- `LoomCrewMemory`는 하나의 Crew에 속한 모든 Agent가 공유하는 CrewAI `Memory`입니다. `Crew(memory=...)`에 전달하세요. ClickHouse Loom이 서버에서 임베딩을 생성하고 메모리를 추출하므로 이 메모리에는 CrewAI의 LLM이나 임베더가 필요하지 않습니다.
+- `loom_tools`는 Agent가 문서를 검색하고(`loom_search_documents`), 특정 네임스페이스의 코드 인덱스를 검색하며(`loom_search_code`), 사실을 저장하는(`loom_save_memory`) 도구를 반환합니다. Agent가 코드를 검색할 필요가 없다면 `code_namespace`를 생략하세요.
+
+`loom_tools`를 사용하려면 1.4.2 이후 버전으로 릴리스된 `clickhouse-loom`이 필요합니다. 그전까지는 Git에서 설치하세요(Python 3.11 이상, CrewAI 1.15).
+
+```bash
+pip install "clickhouse-loom[crewai] @ git+https://github.com/ClickHouse/loom.git#subdirectory=sdk/python"
+```
+
+이 예제를 실행하려면 ClickHouse Loom 서버가 실행 중이어야 합니다. 서버에 연결하려면 `LOOM_BASE_URL`과 `LOOM_API_KEY`를 설정하고, 조직 및 네임스페이스 이름을 본인의 것으로 바꾸세요. `payments`는 인덱싱된 저장소의 네임스페이스입니다. Agent의 `llm`을 설정하지 않으면 CrewAI의 기본 모델을 사용합니다.
+
+```python
+from crewai import Agent, Crew, Task
+from loom import SyncAgent
+from loom.integrations.crewai import LoomCrewMemory, loom_tools
+
+with SyncAgent(org="acme", namespace="research") as loom_agent:
+    tools = loom_tools(loom_agent, user_id="alice", code_namespace="payments")
+    researcher = Agent(
+        role="researcher",
+        goal="Answer from the team's documents and code",
+        backstory="",
+        tools=tools,
+    )
+    task = Task(
+        description="How does a refund get its amount?",
+        expected_output="The rule, with its source.",
+        agent=researcher,
+    )
+    crew = Crew(
+        agents=[researcher],
+        tasks=[task],
+        memory=LoomCrewMemory(agent=loom_agent, user_id="alice"),
+    )
+    crew.kickoff()
+```
+
+`LoomCrewMemory`는 Agent가 아닌 Crew에 전달하고, 대화마다 별도의 인스턴스를 사용하세요. 세션 보호를 포함한 메모리 옵션과 제한 사항은 [ClickHouse Loom의 CrewAI 통합 가이드](https://github.com/ClickHouse/loom/blob/main/docs/features/integrations/frameworks.md#crewai)를 참고하세요.
+
 ## 탐색(Discovery)
 
 scope 계층 구조, 카테고리, 레코드를 검사합니다:
