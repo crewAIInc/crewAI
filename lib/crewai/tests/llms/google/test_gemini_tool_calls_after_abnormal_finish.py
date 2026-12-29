@@ -57,9 +57,18 @@ def _provider(response=None, stream=None):
     return llm
 
 
-@pytest.mark.parametrize(
-    "finish_reason", ["MAX_TOKENS", "MALFORMED_FUNCTION_CALL", "SAFETY"]
-)
+_BLOCKING_REASONS = [
+    "MAX_TOKENS",
+    "MALFORMED_FUNCTION_CALL",
+    "SAFETY",
+    "RECITATION",
+    "PROHIBITED_CONTENT",
+    "SPII",
+    "BLOCKLIST",
+]
+
+
+@pytest.mark.parametrize("finish_reason", _BLOCKING_REASONS)
 def test_tool_is_not_run_when_the_reply_did_not_finish_normally(finish_reason):
     llm = _provider(response=_response(finish_reason))
     executed = MagicMock()
@@ -74,9 +83,18 @@ def test_tool_is_not_run_when_the_reply_did_not_finish_normally(finish_reason):
     assert result == ""
 
 
-@pytest.mark.parametrize(
-    "finish_reason", ["MAX_TOKENS", "MALFORMED_FUNCTION_CALL", "SAFETY"]
-)
+_BLOCKING_REASONS = [
+    "MAX_TOKENS",
+    "MALFORMED_FUNCTION_CALL",
+    "SAFETY",
+    "RECITATION",
+    "PROHIBITED_CONTENT",
+    "SPII",
+    "BLOCKLIST",
+]
+
+
+@pytest.mark.parametrize("finish_reason", _BLOCKING_REASONS)
 def test_tool_call_is_not_returned_when_the_reply_did_not_finish_normally(
     finish_reason,
 ):
@@ -141,3 +159,18 @@ def test_streamed_tool_call_is_not_run_when_the_stream_ended_abnormally(finish_r
 
     executed.assert_not_called()
     assert result == ""
+
+
+def test_tool_runs_for_a_finish_reason_outside_the_blocking_set():
+    """A reason the guard does not name keeps the previous behaviour and runs the call."""
+    llm = _provider(response=_response("OTHER"))
+    executed = MagicMock(return_value="deleted")
+
+    result = llm.call(
+        "clean up /srv/data/tmp",
+        tools=_TOOLS,
+        available_functions={"delete_old_files": executed},
+    )
+
+    executed.assert_called_once()
+    assert result == "deleted"
