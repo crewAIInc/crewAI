@@ -6,6 +6,7 @@ from typing import cast
 
 from crewai.rag.config.optional_imports.protocols import (
     ChromaFactoryModule,
+    LanceDBFactoryModule,
     QdrantFactoryModule,
 )
 from crewai.rag.config.types import RagConfigType
@@ -27,7 +28,7 @@ def register_rag_client_factory(provider: str, factory: RagClientFactory) -> Non
     """Register a client factory for a RAG ``provider`` name.
 
     Lets an application plug in a client for a new provider, or override a
-    built-in provider (``"chromadb"`` / ``"qdrant"``), without modifying
+    built-in provider (``"chromadb"`` / ``"lancedb"`` / ``"qdrant"``), without modifying
     :func:`create_client`. Registered factories take precedence over the
     built-ins. Intended for one-time setup at startup.
     """
@@ -63,6 +64,13 @@ def create_client(config: RagConfigType) -> BaseClient:
             importlib.import_module("crewai.rag.chromadb.factory"),
         )
         return chromadb_mod.create_client(config)
+
+    if config.provider == "lancedb":
+        lancedb_mod = cast(
+            LanceDBFactoryModule,
+            importlib.import_module("crewai.rag.lancedb.factory"),
+        )
+        return lancedb_mod.create_client(config)
 
     if config.provider == "qdrant":
         qdrant_mod = cast(

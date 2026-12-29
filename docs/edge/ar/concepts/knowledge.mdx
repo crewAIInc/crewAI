@@ -27,11 +27,12 @@ mode: "wide"
 
 ### إعداد عميل المتجه (RAG)
 
-يوفر CrewAI تجريدًا لعميل RAG محايد بالنسبة للمزود لمتاجر المتجهات. المزود الافتراضي هو Qdrant، ويُخزَّن محليًا على القرص دون الحاجة إلى تشغيل خادم. يتم دعم ChromaDB كإضافة اختيارية (`pip install "crewai[chromadb]"`). يمكنك التبديل بين المزودين باستخدام أدوات الإعداد.
+يوفر CrewAI تجريدًا لعميل RAG محايد بالنسبة للمزود لمتاجر المتجهات. المزود الافتراضي هو Qdrant، ويُخزَّن محليًا على القرص دون الحاجة إلى تشغيل خادم. يتم دعم ChromaDB كإضافة اختيارية (`pip install "crewai[chromadb]"`). كما يتم دعم LanceDB وهو مضمّن مع CrewAI. يمكنك التبديل بين المزودين باستخدام أدوات الإعداد.
 
 المدعوم حاليًا:
 - Qdrant (افتراضي)
 - ChromaDB (يتطلب `crewai[chromadb]`)
+- LanceDB (اختياري عبر `LanceDBConfig`)
 
 ```python Code
 from crewai.rag.config.utils import set_rag_config, get_rag_client, clear_rag_config
@@ -47,8 +48,14 @@ from crewai.rag.chromadb.config import ChromaDBConfig
 set_rag_config(ChromaDBConfig())
 chromadb_client = get_rag_client()
 
+# LanceDB (included with crewai). LanceDBConfig() stores data on local disk;
+# pass uri to choose the location and embedding_function to use another embedder.
+from crewai.rag.lancedb.config import LanceDBConfig
+set_rag_config(LanceDBConfig())
+lancedb_client = get_rag_client()
+
 # Example operations (same API for any provider)
-client = qdrant_client  # or chromadb_client
+client = qdrant_client  # or chromadb_client, lancedb_client
 client.create_collection(collection_name="docs")
 client.add_documents(
     collection_name="docs",
@@ -59,7 +66,7 @@ results = client.search(collection_name="docs", query="collaborative agents", li
 clear_rag_config()  # optional reset
 ```
 
-يستخدم التخزين المدمج في المعرفة المزود المحدد هنا: Qdrant ما لم تضبط إعداد ChromaDB. استخدم العميل مباشرة عندما تحتاج إلى تحكم في متجر المتجهات أو خطوط أنابيب استرجاع مخصصة.
+يستخدم التخزين المدمج في المعرفة المزود المحدد هنا: Qdrant ما لم تضبط إعداد ChromaDB أو LanceDB. استخدم العميل مباشرة عندما تحتاج إلى تحكم في متجر المتجهات أو خطوط أنابيب استرجاع مخصصة.
 
 ### مثال المعرفة النصية الأساسية
 

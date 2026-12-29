@@ -59,6 +59,15 @@ def _build_rag_config(
         )
         return ChromaDBConfig(embedding_function=embedding_function)
 
+    if provider == "lancedb":
+        from crewai.rag.lancedb.config import LanceDBConfig
+
+        if base_config is not None and base_config.provider == provider:
+            return replace(
+                cast(LanceDBConfig, base_config), embedding_function=embedding_function
+            )
+        return LanceDBConfig(embedding_function=embedding_function)
+
     if provider == "qdrant":
         from crewai.rag.qdrant.config import QdrantConfig
         from crewai.rag.qdrant.embedding_adapter import QdrantEmbeddingAdapter
@@ -80,7 +89,7 @@ def _build_rag_config(
 
     raise ValueError(
         f"Unsupported RAG provider for knowledge storage: {provider}. Knowledge "
-        "with an embedder supports 'chromadb', 'qdrant', or a provider whose "
+        "with an embedder supports 'chromadb', 'lancedb', 'qdrant', or a provider whose "
         "config is active through set_rag_config()."
     )
 

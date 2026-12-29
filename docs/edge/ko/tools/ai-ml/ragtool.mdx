@@ -142,7 +142,7 @@ def knowledge_expert(self) -> Agent:
 
 ## 벡터 데이터베이스
 
-`RagTool`은 기본적으로 로컬 Qdrant 데이터베이스에 콘텐츠를 저장하며, 임베더로는 OpenAI의 `text-embedding-3-small`을 사용합니다. ChromaDB를 사용하려면 `pip install "crewai[chromadb]"`로 설치하고 `vectordb` 설정에서 `"provider": "chromadb"`를 지정하세요.
+`RagTool`은 기본적으로 로컬 Qdrant 데이터베이스에 콘텐츠를 저장하며, 임베더로는 OpenAI의 `text-embedding-3-small`을 사용합니다. ChromaDB를 사용하려면 `pip install "crewai[chromadb]"`로 설치하고 `vectordb` 설정에서 `"provider": "chromadb"`를 지정하세요. LanceDB는 CrewAI에 포함되어 있습니다. `"provider": "lancedb"`를 지정해 사용하고, `config`의 `"uri"`로 데이터 저장 위치를 지정할 수 있습니다.
 
 <Note>
 이전 버전에서 ChromaDB에 저장한 콘텐츠는 Qdrant 기본값에서 읽히지 않습니다. 콘텐츠를 다시 추가하거나 `chromadb` 프로바이더를 지정하세요.

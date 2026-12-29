@@ -7,9 +7,10 @@ from crewai.rag.config.base import BaseRagConfig
 
 if TYPE_CHECKING:
     from crewai.rag.chromadb.config import ChromaDBConfig
+    from crewai.rag.lancedb.config import LanceDBConfig
     from crewai.rag.qdrant.config import QdrantConfig
 
-    SupportedProviderConfig: TypeAlias = ChromaDBConfig | QdrantConfig
+    SupportedProviderConfig: TypeAlias = ChromaDBConfig | LanceDBConfig | QdrantConfig
     RagConfigType: TypeAlias = SupportedProviderConfig
 else:
     # At runtime every provider config derives from BaseRagConfig. Naming the
