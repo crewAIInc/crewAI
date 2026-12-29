@@ -14,6 +14,9 @@ _QUOTE_PATTERN: Final[re.Pattern[str]] = re.compile(r"[\'\"]+")
 _CAMEL_LOWER_UPPER: Final[re.Pattern[str]] = re.compile(r"([a-z])([A-Z])")
 _CAMEL_UPPER_LOWER: Final[re.Pattern[str]] = re.compile(r"([A-Z]+)([A-Z][a-z])")
 _DISALLOWED_CHARS_PATTERN: Final[re.Pattern[str]] = re.compile(r"[^a-zA-Z0-9]+")
+_BOUNDARY_DISALLOWED_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"^[^a-zA-Z0-9]+|[^a-zA-Z0-9]+$"
+)
 _DUPLICATE_UNDERSCORE_PATTERN: Final[re.Pattern[str]] = re.compile(r"_+")
 _MAX_TOOL_NAME_LENGTH: Final[int] = 64
 
@@ -77,9 +80,13 @@ def slugify(text: str, separator: str = "_") -> str:
     text = text.encode("ascii", "ignore").decode("ascii")
     text = text.lower()
     text = _QUOTE_PATTERN.sub("", text)
+    # Trim disallowed characters at the boundaries before substitution. Using
+    # text.strip(separator) at the end instead would treat the separator as a
+    # character set and eat legitimate leading/trailing characters, e.g.
+    # slugify("xhello worldx", separator="x") -> "helloxworld".
+    text = _BOUNDARY_DISALLOWED_PATTERN.sub("", text)
     text = _DISALLOWED_CHARS_PATTERN.sub(separator, text)
-    text = _duplicate_separator_pattern(separator).sub(separator, text)
-    return text.strip(separator)
+    return _duplicate_separator_pattern(separator).sub(separator, text)
 
 
 def interpolate_only(
