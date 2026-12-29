@@ -41,3 +41,16 @@ def test_prompt_file():
     i18n.load_prompts()
     assert isinstance(i18n.retrieve("slices", "role_playing"), str)
     assert i18n.retrieve("slices", "role_playing") == "Lorem ipsum dolor sit amet"
+
+
+def test_observation_system_prompt_has_single_criteria_block():
+    prompt = I18N().retrieve("planning", "observation_system_prompt")
+    assert prompt.count("step_completed_successfully=false") == 1
+    assert "The step ran out of attempts without producing the required output" in prompt
+    assert "A command returned a non-zero exit code and the error was not recovered" in prompt
+
+
+def test_extract_memories_system_has_data_only_boundary():
+    prompt = I18N().retrieve("memory", "extract_memories_system")
+    assert "DATA_ONLY" in prompt
+    assert 'Output a JSON object with a single key "memories"' in prompt
