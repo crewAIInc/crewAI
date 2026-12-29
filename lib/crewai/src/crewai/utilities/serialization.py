@@ -3,6 +3,7 @@ from __future__ import annotations
 import dataclasses
 from datetime import date, datetime
 import json
+import math
 from typing import Any, TypeAlias
 import uuid
 
@@ -40,7 +41,10 @@ def to_serializable(
     Returns:
         Serializable: A JSON-compatible structure.
     """
-    if isinstance(obj, (str, int, float, bool, type(None))):
+    if isinstance(obj, float):
+        # NaN and Infinity are not JSON tokens; null is the nearest value a reader can decode.
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, (str, int, bool, type(None))):
         return obj
     if isinstance(obj, uuid.UUID):
         return str(obj)
