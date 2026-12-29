@@ -749,6 +749,9 @@ def _build_table(sheet: Sheet, index: int, detected: bool) -> Table:
         columns[name] = column
         if skipped[name]:
             skipped_rows[name] = source.index[source.notna() & column.isna()]
+        else:
+            # A generated header can collide with a later literal header.
+            skipped_rows.pop(name, None)
     frame = pd.DataFrame(columns, index=raw.index)
     above = [
         [text_of(c)[:ABOVE_CELL] for c in row if not _blank(c)]

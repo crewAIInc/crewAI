@@ -478,6 +478,21 @@ class TestDescribe:
             "  (n: 1 cell of another type left out.)"
         )
 
+    def test_describe_uses_omissions_from_the_surviving_column(self) -> None:
+        csv = (
+            "Amount,Amount,Amount (2)\n"
+            + "".join(f"{i},{i},{i}\n" for i in range(10))
+            + "10,unknown,10\n"
+        )
+        book = parse(csv.encode(), "amounts.csv")
+        result = ask(book, "amounts.csv", operation="describe", columns=["Amount (2)"])
+        assert body(result).splitlines()[-1].split(" | ")[:4] == [
+            "Amount (2)",
+            "integer",
+            "11",
+            "11",
+        ]
+
 
 @pytest.mark.parametrize(
     ("operation", "region", "expected"),

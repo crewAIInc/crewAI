@@ -472,6 +472,18 @@ class TestTables:
             1,
         )
 
+    def test_date_omissions_exclude_valid_text_dates_and_blanks(self) -> None:
+        rows = [["Item", "Date"]]
+        rows += [["native", datetime.date(2026, 1, i)] for i in range(1, 6)]
+        rows += [["text", f"2026-01-{i:02}"] for i in range(6, 11)]
+        rows += [["invalid", "unknown"], ["blank", None]]
+        table = parse(xlsx(("S", rows)), "w.xlsx").sheets[0].table()
+
+        assert table.kinds["Date"] == "date"
+        assert table.skipped["Date"] == table.skipped_in("Date", table.frame.index) == 1
+        assert table.skipped_in("Date", table.frame.loc[[7, 13]].index) == 0
+        assert table.skipped_in("Date", table.frame.loc[[12]].index) == 1
+
     def test_a_date_past_pandas_nanosecond_range_is_still_a_date(self):
         rows = [["valid until"], [datetime.date(2026, 1, 1)]]
         rows += [[datetime.date(9999, 12, 31)] for _ in range(3)]
