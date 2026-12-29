@@ -653,8 +653,13 @@ def text_of(value: object, limit: int | None = None) -> str:
     if isinstance(value, np.datetime64):
         value = value.astype("datetime64[us]").item()
     if isinstance(value, datetime.datetime):
-        midnight = (value.hour, value.minute, value.second) == (0, 0, 0)
-        return value.strftime("%Y-%m-%d" if midnight else "%Y-%m-%d %H:%M")
+        if value.microsecond or (isinstance(value, pd.Timestamp) and value.nanosecond):
+            return value.isoformat(sep=" ")
+        if value.second:
+            return value.isoformat(sep=" ", timespec="seconds")
+        if value.hour or value.minute:
+            return value.isoformat(sep=" ", timespec="minutes")
+        return value.date().isoformat()
     if isinstance(value, datetime.date):
         return value.strftime("%Y-%m-%d")
     text = " ".join(str(value).split())
