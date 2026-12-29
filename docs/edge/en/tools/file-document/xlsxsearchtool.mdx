@@ -77,6 +77,7 @@ tool = XLSXSearchTool(
         },
     }
 )
+```
 
 ## Security
 
@@ -93,4 +94,3 @@ CREWAI_TOOLS_ALLOW_UNSAFE_PATHS=true
 ### URL Validation
 
 URL inputs are validated: `file://` URIs and requests targeting private or reserved IP ranges are blocked to prevent server-side request forgery (SSRF) attacks.
-```
