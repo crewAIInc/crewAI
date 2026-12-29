@@ -45,17 +45,36 @@ except ImportError:
 STRUCTURED_OUTPUT_TOOL_NAME = "structured_output"
 
 
+_TOOL_CALL_BLOCKING_FINISH_REASONS = frozenset(
+    {
+        "max_tokens",
+        "malformed_function_call",
+        "safety",
+        "recitation",
+        "prohibited_content",
+        "spii",
+        "blocklist",
+        "schema_enforcement_failed",
+    }
+)
+
+
 def _tool_calls_may_run(finish_reason: str | None) -> bool:
     """Whether Gemini's finish reason lets a reply's function calls run.
 
-    Gemini reports ``STOP`` for a reply that finished normally, including one that asks for a
-    function call. Every other reason means the reply was cut short (``MAX_TOKENS``), blocked
-    (``SAFETY``, ``RECITATION``, ``PROHIBITED_CONTENT``, ``SPII``, ``BLOCKLIST``) or that the call
-    itself was malformed (``MALFORMED_FUNCTION_CALL``), so its arguments cannot be trusted and
-    running it would call the tool with values the model never produced. A response that reports
-    no finish reason keeps the previous behaviour.
+    Only the reasons that spoil a reply's arguments block the call: ``MAX_TOKENS`` means the reply
+    was cut short, ``MALFORMED_FUNCTION_CALL`` means Gemini rejected the call itself, and
+    ``SAFETY``, ``RECITATION``, ``PROHIBITED_CONTENT``, ``SPII`` and ``BLOCKLIST`` mean the reply
+    was stopped by a filter. Running a call in any of those cases passes the tool values the model
+    never produced, with defaults for whatever never arrived.
+
+    Every other reason runs the call, as it did before: ``STOP`` for a reply that finished
+    normally, and a response that reports no finish reason at all. The set carries the Anthropic
+    spelling of the same reasons, since both providers share this guard.
     """
-    return finish_reason is None or finish_reason == "STOP"
+    if finish_reason is None:
+        return True
+    return str(finish_reason).strip().lower() not in _TOOL_CALL_BLOCKING_FINISH_REASONS
 
 
 def _resolve_api_key(api_key: str | None) -> str | None:
