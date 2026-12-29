@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 from io import BytesIO
 
+import pytest
+
 from crewai_files.core.sources import AsyncFileStream
 
 
@@ -43,3 +45,12 @@ def test_aread_chunks_streams_uncached_stream_incrementally() -> None:
         return [chunk async for chunk in source.aread_chunks(3)]
 
     assert asyncio.run(scenario()) == [b"abc", b"def", b"g"]
+
+
+def test_aread_chunks_rejects_non_positive_chunk_size() -> None:
+    async def scenario() -> None:
+        source = AsyncFileStream(stream=_AsyncBytesStream(b"abcdefg"), filename="notes.txt")
+        with pytest.raises(ValueError, match="chunk_size must be positive"):
+            [chunk async for chunk in source.aread_chunks(0)]
+
+    asyncio.run(scenario())
