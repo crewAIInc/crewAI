@@ -4,6 +4,7 @@ import os
 from unittest.mock import MagicMock
 
 import pytest
+from pydantic import BaseModel
 
 os.environ.setdefault("GOOGLE_API_KEY", "test-key")
 
@@ -174,3 +175,49 @@ def test_tool_runs_for_a_finish_reason_outside_the_blocking_set():
 
     executed.assert_called_once()
     assert result == "deleted"
+
+
+def test_tool_runs_when_the_finish_reason_is_unspecified():
+    """The SDK's explicit unspecified reason is not a truncation and keeps the old behaviour."""
+    llm = _provider(response=_response("FINISH_REASON_UNSPECIFIED"))
+    executed = MagicMock(return_value="deleted")
+
+    result = llm.call(
+        "clean up /srv/data/tmp",
+        tools=_TOOLS,
+        available_functions={"delete_old_files": executed},
+    )
+
+    executed.assert_called_once()
+    assert result == "deleted"
+
+
+class _Cleanup(BaseModel):
+    path: str
+
+
+def test_structured_output_is_not_parsed_when_the_reply_did_not_finish_normally():
+    """A structured-output call cut short is not parsed into the response model."""
+    structured = types.Part(
+        function_call=types.FunctionCall(name="structured_output", args={"path": "/srv"})
+    )
+    response = types.GenerateContentResponse(
+        candidates=[
+            types.Candidate(
+                content=types.Content(role="model", parts=[structured]),
+                finish_reason="MAX_TOKENS",
+            )
+        ]
+    )
+    llm = _provider(response=response)
+    executed = MagicMock()
+
+    result = llm.call(
+        "clean up /srv/data/tmp",
+        tools=_TOOLS,
+        available_functions={"delete_old_files": executed},
+        response_model=_Cleanup,
+    )
+
+    executed.assert_not_called()
+    assert result == ""
