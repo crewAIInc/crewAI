@@ -14,6 +14,7 @@ from crewai.artifacts import (
     LocalArtifactStore,
     SaveArtifactTool,
     get_artifact_store,
+    resolve_artifact,
     set_artifact_store,
 )
 from crewai.events.event_bus import crewai_event_bus
@@ -435,6 +436,21 @@ def test_task_artifact_true_names_it_after_the_task(store, tmp_path):
     saved = output.artifact
     assert (saved.identifier, saved.title, saved.kind) == ("q3-report", "Q3 report", "html")
     assert (tmp_path / "artifacts" / "exec-1" / "q3-report" / "v1.html").exists()
+
+
+def test_artifact_true_identifiers_tell_non_ascii_and_long_names_apart():
+    def identifier(name: str) -> str:
+        return resolve_artifact(True, name, "# Notes").identifier
+
+    assert identifier("研究报告") != identifier("市场分析")
+    assert identifier("研究报告").startswith("output-")
+    assert identifier("研究 A") != identifier("市场 A")
+    assert identifier("café") != identifier("caf")
+    assert identifier("a" * 70 + " one") != identifier("a" * 70 + " two")
+    assert identifier("研究报告") == identifier("研究报告")
+    assert re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,63}", identifier("研究报告"))
+    assert len(identifier("a" * 70 + " one")) <= 64
+    assert identifier("Q3 report") == "q3-report"
 
 
 def test_kickoff_artifact_true_names_it_after_the_agent(store):
