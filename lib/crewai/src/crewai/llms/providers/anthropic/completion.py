@@ -244,6 +244,8 @@ _TOOL_CALL_BLOCKING_STOP_REASONS = frozenset(
         "prohibited_content",
         "spii",
         "blocklist",
+        "refusal",
+        "model_context_window_exceeded",
     }
 )
 
@@ -252,10 +254,11 @@ def _tool_calls_may_run(message: Any) -> bool:
     """Whether Anthropic's stop reason lets a reply's tool calls run.
 
     Only the reasons that make a reply's input unusable block the call: a reply cut short by
-    ``max_tokens`` or ``schema_enforcement_failed`` still carries its ``tool_use`` blocks, but their
-    input is incomplete, so running them calls the tool with arguments that never arrived and
-    defaults for the rest; a reply stopped by a safety or content filter is not usable either. The
-    same set carries Gemini's spelling of those reasons, since both providers share this guard.
+    ``max_tokens``, ``model_context_window_exceeded`` or ``schema_enforcement_failed`` still carries
+    its ``tool_use`` blocks, but their input is incomplete, so running them calls the tool with
+    arguments that never arrived and defaults for the rest; a reply stopped by a safety or content
+    filter, or one that is a ``refusal``, is not usable either. The same set carries Gemini's
+    spelling of those reasons, since both providers share this guard.
 
     Every other reason runs the call, including ``tool_use``, ``end_turn``, and a reply that reports
     no stop reason at all, so a reply that finished normally keeps behaving as it did before.
