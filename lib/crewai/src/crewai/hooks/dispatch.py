@@ -262,6 +262,10 @@ def _default_reducer(ctx: Any, result: Any) -> bool:
     return False
 
 
+class _AsyncHookError(TypeError):
+    """An ``async def`` hook was used; it must propagate rather than fail open."""
+
+
 def _invoke_hook(
     point: InterceptionPoint,
     hook: HookFn,
@@ -273,13 +277,25 @@ def _invoke_hook(
 
     Returns whether the context was modified. Raises :class:`HookAborted` (with
     ``source`` populated) to abort; any other exception is swallowed (fail-open).
+    Raises :class:`TypeError` if the hook returned an awaitable, because hooks are
+    synchronous and an un-awaited coroutine would silently disable the hook.
     """
     try:
         result = hook(ctx)
+        if inspect.isawaitable(result):
+            if inspect.iscoroutine(result):
+                result.close()  # avoid a "never awaited" RuntimeWarning
+            raise _AsyncHookError(
+                "crewAI hooks must be synchronous; "
+                f"got async hook {source_name(hook) or repr(hook)!r} "
+                f"at {point.value}"
+            )
         return reducer(ctx, result)
     except HookAborted as aborted:
         if aborted.source is None:
             aborted.source = hook
+        raise
+    except _AsyncHookError:
         raise
     except Exception as error:
         if verbose:
