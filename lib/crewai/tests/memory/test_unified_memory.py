@@ -41,6 +41,10 @@ def test_memory_analysis_llm_is_isolated_from_streaming_agent_llm(
             return ""
 
     agent_llm = FakeStreamingLLM(model="fake-model", stream=True)
+    agent_llm.additional_params["bucket"] = []
+    agent_llm._token_usage["total_tokens"] = 10
+    live_client = object()
+    agent_llm.additional_params["client"] = live_client
     mem = Memory(
         storage=str(tmp_path / "db"),
         llm=agent_llm,
@@ -52,6 +56,16 @@ def test_memory_analysis_llm_is_isolated_from_streaming_agent_llm(
 
     agent_llm.stream = True
     assert mem._llm.stream is False
+
+    # Analysis mutations must not reach the caller's mutable containers.
+    mem._llm.additional_params["bucket"].append(1)
+    mem._llm._token_usage["total_tokens"] += 5
+    assert agent_llm.additional_params["bucket"] == []
+    assert agent_llm._token_usage["total_tokens"] == 10
+    # Dict/list containers are copied; live objects stay shared by reference.
+    assert mem._llm.additional_params["client"] is live_client
+    assert mem._llm.additional_params["bucket"] is not agent_llm.additional_params["bucket"]
+    assert mem._llm._token_usage["total_tokens"] == 5
 
 
 def test_memory_without_an_llm_analyses_with_gpt_6_luna(
