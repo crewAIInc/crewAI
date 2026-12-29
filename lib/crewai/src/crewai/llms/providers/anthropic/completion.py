@@ -1416,7 +1416,11 @@ class AnthropicCompletion(BaseLLM):
         )
         with stream_context as stream:
             response_id = None
+            saw_message_stop = False
             for event in stream:
+                if event.type == "message_stop":
+                    saw_message_stop = True
+
                 if hasattr(event, "message") and hasattr(event.message, "id"):
                     response_id = event.message.id
 
@@ -1539,7 +1543,12 @@ class AnthropicCompletion(BaseLLM):
         if final_message.content:
             tool_uses = _tool_use_blocks(list(final_message.content))
 
-            if tool_uses and _tool_calls_may_run(final_message):
+            if tool_uses and not saw_message_stop:
+                logging.warning(
+                    "Anthropic's stream ended without a message_stop event, so the reply's tool calls were not run: the reply may be incomplete.",
+                )
+
+            if tool_uses and saw_message_stop and _tool_calls_may_run(final_message):
                 if not available_functions:
                     self._emit_call_completed_event(
                         response=list(tool_uses),
@@ -1964,7 +1973,11 @@ class AnthropicCompletion(BaseLLM):
         )
         async with stream_context as stream:
             response_id = None
+            saw_message_stop = False
             async for event in stream:
+                if event.type == "message_stop":
+                    saw_message_stop = True
+
                 if hasattr(event, "message") and hasattr(event.message, "id"):
                     response_id = event.message.id
 
@@ -2077,7 +2090,12 @@ class AnthropicCompletion(BaseLLM):
         if final_message.content:
             tool_uses = _tool_use_blocks(list(final_message.content))
 
-            if tool_uses and _tool_calls_may_run(final_message):
+            if tool_uses and not saw_message_stop:
+                logging.warning(
+                    "Anthropic's stream ended without a message_stop event, so the reply's tool calls were not run: the reply may be incomplete.",
+                )
+
+            if tool_uses and saw_message_stop and _tool_calls_may_run(final_message):
                 if not available_functions:
                     self._emit_call_completed_event(
                         response=list(tool_uses),
