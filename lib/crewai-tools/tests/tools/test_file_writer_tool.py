@@ -173,6 +173,21 @@ def test_file_exists_error_handling(tool, temp_env, overwrite):
 
 
 
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "trained_agents_data.pkl",
+        "model.PICKLE",
+        "sub/data.pkl",
+    ],
+)
+def test_refuses_pickle_files(tool, temp_env, filename):
+    result = tool._run(filename=filename, content="payload", overwrite=True)
+
+    assert result.startswith("Error: Refusing to write")
+    assert not os.path.exists(os.path.join(temp_env["temp_dir"], filename))
+
+
 def test_blocks_traversal_in_filename(tool, temp_env):
     # Create a sibling "outside" directory so we can assert nothing was written there.
     outside_dir = tempfile.mkdtemp()
