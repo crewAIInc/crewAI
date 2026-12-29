@@ -1,6 +1,7 @@
 import json
 import re
-from typing import Any, Final, get_origin
+from types import UnionType
+from typing import Any, Final, Union, get_args, get_origin
 
 from pydantic import BaseModel, ValidationError
 
@@ -90,6 +91,15 @@ Respond with ONLY the requested information, nothing else.
     def _process_field_value(self, response: str, field_type: type | None) -> Any:
         response = response.strip()
         origin: type[Any] | None = get_origin(field_type)
+
+        if origin in (Union, UnionType):
+            members = get_args(field_type)
+            if len(members) == 2 and type(None) in members:
+                item_type = next(
+                    member for member in members if member is not type(None)
+                )
+                if get_origin(item_type) is list:
+                    return None if response == "null" else self._parse_list(response)
 
         if origin is list:
             return self._parse_list(response)

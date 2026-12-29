@@ -1,5 +1,7 @@
-from typing import List
+from typing import List, Optional
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 from crewai.utilities.converter import ConverterError
 from crewai.utilities.training_converter import TrainingConverter
@@ -10,6 +12,42 @@ class ModelStub(BaseModel):
     string_field: str = Field(description="A simple string field")
     list_field: List[str] = Field(description="A list of strings")
     number_field: float = Field(description="A number field")
+
+
+class NullableFeedback(BaseModel):
+    suggestions: list[str] | None = Field(description="Suggestions or null")
+
+
+class OptionalFeedback(BaseModel):
+    suggestions: Optional[List[str]] = Field(description="Suggestions or null")
+
+
+@pytest.mark.parametrize("model", [NullableFeedback, OptionalFeedback])
+@pytest.mark.parametrize(
+    ("response", "expected"),
+    [
+        ('["Check totals", "Add sources"]', ["Check totals", "Add sources"]),
+        ("- Check totals\n- Add sources", ["Check totals", "Add sources"]),
+        ("[]", []),
+        ("null", None),
+    ],
+)
+def test_nullable_list_fields_in_training_fallback(
+    model: type[BaseModel], response: str, expected: list[str] | None
+) -> None:
+    llm = MagicMock()
+    llm.call.return_value = response
+    converter = TrainingConverter(
+        llm=llm, text="Report", model=model, instructions="Extract feedback"
+    )
+
+    with patch(
+        "crewai.utilities.converter.Converter.to_pydantic",
+        side_effect=ConverterError("Direct conversion failed"),
+    ):
+        result = converter.to_pydantic()
+
+    assert result.model_dump() == {"suggestions": expected}
 
 
 class TestTrainingConverter:
