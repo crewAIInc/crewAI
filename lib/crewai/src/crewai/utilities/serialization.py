@@ -3,6 +3,7 @@ from __future__ import annotations
 import dataclasses
 from datetime import date, datetime
 import json
+import math
 from typing import Any, TypeAlias
 import uuid
 
@@ -28,6 +29,7 @@ def to_serializable(
     dataclasses, and Pydantic models. Recursion depth is limited to prevent
     infinite nesting.
     Non-convertible objects default to their string representations.
+    Non-finite floats become None.    
 
     Args:
         obj: Object to transform.
@@ -40,6 +42,8 @@ def to_serializable(
     Returns:
         Serializable: A JSON-compatible structure.
     """
+  if isinstance(obj, float) and not math.isfinite(obj):
+        return None    
     if isinstance(obj, (str, int, float, bool, type(None))):
         return obj
     if isinstance(obj, uuid.UUID):
