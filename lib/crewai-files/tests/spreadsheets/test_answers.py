@@ -510,12 +510,20 @@ class TestValueCounts:
         assert lines[0] == "S: 2 rows. Values of b: 2 distinct, 1 empty; showing 1-2:"
         assert "(empty) | 1 | 50.0%" in lines
 
+    def test_an_offset_past_the_end_reports_no_values(self):
+        result = ask(operation="value_counts", columns=["Region"], offset=10)
+        assert body(result) == "Orders: 8 rows. No values from 11."
+
     def test_it_takes_exactly_one_column(self):
         with pytest.raises(QueryError, match=r"^value_counts takes exactly one column"):
             ask(operation="value_counts")
 
 
 class TestGroupBy:
+    def test_an_offset_past_the_end_reports_no_groups(self):
+        result = ask(operation="group_by", by=["Region"], offset=10)
+        assert body(result) == "Orders: 8 rows. No groups from 11."
+
     def test_count_sum_and_max_per_group(self):
         result = ask(
             operation="group_by",

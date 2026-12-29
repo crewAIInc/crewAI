@@ -667,6 +667,8 @@ def _value_counts(table: Table, frame: pd.DataFrame, q: Query, head: str) -> lis
     counts = keys.value_counts().sort_values(ascending=q.sort == "asc", kind="stable")
     offset, limit, note = _limits(q)
     page = counts.iloc[offset : offset + limit]
+    if not len(page):
+        return [f"{head}. No values from {offset + 1}."]
     empty = int(frame[name].isna().sum())
     lines = [
         f"{head}. Values of {name}: {_count(len(counts))} distinct, "
@@ -739,6 +741,8 @@ def _group_by(table: Table, frame: pd.DataFrame, q: Query, head: str) -> list[st
     result = result.sort_values(first, ascending=q.sort == "asc", kind="stable")
     offset, limit, note = _limits(q)
     page = result.iloc[offset : offset + limit]
+    if not len(page):
+        return [f"{head}. No groups from {offset + 1}."]
     lines = [
         f"{head} in {_counted(len(result), 'group')} by {', '.join(by)}, sorted by "
         f"{first} {q.sort}; groups {offset + 1}-{offset + len(page)}{note}:"
