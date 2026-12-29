@@ -74,7 +74,7 @@ class CrewOutput(BaseModel):
     def to_dict(self) -> dict[str, Any]:
         """Convert json_output and pydantic_output to a dictionary."""
         output_dict = {}
-        if self.json_dict:
+        if self.json_dict is not None:
             output_dict.update(self.json_dict)
         elif self.pydantic is not None:
             output_dict.update(self.pydantic.model_dump())
@@ -90,6 +90,6 @@ class CrewOutput(BaseModel):
     def __str__(self) -> str:
         if self.pydantic is not None:
             return str(self.pydantic)
-        if self.json_dict:
+        if self.json_dict is not None:
             return str(self.json_dict)
         return self.raw

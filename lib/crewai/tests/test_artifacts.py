@@ -201,6 +201,29 @@ def test_task_saves_false_valued_structured_output(store, tmp_path):
     assert json.loads(saved.read_text()) == {"matches": []}
 
 
+def test_task_saves_validated_empty_json_output(store, tmp_path):
+    class EmptyResult(BaseModel):
+        pass
+
+    agent = _agent()
+    task = Task(
+        description="Return an empty JSON object",
+        expected_output="Empty JSON object",
+        agent=agent,
+        output_json=EmptyResult,
+        output_file="result.json",
+        artifact=Artifact(identifier="report", title="Report", kind="text"),
+    )
+
+    with patch.object(Agent, "execute_task", return_value='{"extra": "raw only"}'):
+        result = task.execute_sync(agent=agent)
+
+    assert result.json == "{}"
+    assert json.loads((tmp_path / "result.json").read_text()) == {}
+    saved = tmp_path / "artifacts" / "exec-1" / "report" / "v1.txt"
+    assert json.loads(saved.read_text()) == {}
+
+
 def test_task_artifact_failure_does_not_fail_task(store):
     agent = _agent()
     task = Task(
