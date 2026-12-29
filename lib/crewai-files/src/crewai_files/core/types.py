@@ -164,6 +164,7 @@ class BaseFile(ABC, BaseModel):
     - Content reading
     - Dict unpacking support (`**` syntax)
     - Per-file mode mode
+    - Per-file choice of native delivery
 
     Can be unpacked with ** syntax: `{**ImageFile(source="./chart.png")}`
     which unpacks to: `{"chart": <ImageFile instance>}` using filename stem as key.
@@ -171,12 +172,29 @@ class BaseFile(ABC, BaseModel):
     Attributes:
         source: The underlying file source (path, bytes, or stream).
         mode: How to handle this file if it exceeds provider limits.
+        native: Whether to send this file to the model as a native content
+            block. ``None`` (default) lets CrewAI decide from its per-provider
+            table of accepted types; a file outside that table is not sent and
+            is read with the ``read_file`` tool instead. ``True`` sends the file
+            natively whatever the table says, leaving the provider to accept or
+            reject it; if the provider's API has no content block for the type,
+            an ``UnsupportedFileTypeError`` is raised instead of the file being
+            dropped. ``False`` never sends the file natively, so the agent reads
+            it with the ``read_file`` tool.
     """
 
     source: CoercedFileSource = Field(description="The underlying file source.")
     mode: FileMode = Field(
         default="auto",
         description="How to handle if file exceeds limits: strict, auto, warn, chunk.",
+    )
+    native: bool | None = Field(
+        default=None,
+        description=(
+            "True sends the file as a native content block even if CrewAI's "
+            "table for the provider does not list its type; False always reads "
+            "it with the read_file tool; None (default) follows the table."
+        ),
     )
 
     @property

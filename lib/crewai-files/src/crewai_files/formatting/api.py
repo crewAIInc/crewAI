@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from typing import Any
 
@@ -15,9 +16,21 @@ from crewai_files.processing.constraints import (
     get_constraints_for_provider,
     uses_openai_responses_api,
 )
+from crewai_files.processing.exceptions import UnsupportedFileTypeError
 from crewai_files.processing.processor import FileProcessor
 from crewai_files.resolution.resolver import FileResolver, FileResolverConfig
 from crewai_files.uploaders.factory import ProviderType
+
+
+logger = logging.getLogger(__name__)
+
+AnyFormatter = (
+    OpenAIFormatter
+    | OpenAIResponsesFormatter
+    | AnthropicFormatter
+    | BedrockFormatter
+    | GeminiFormatter
+)
 
 
 def _normalize_provider(provider: str | None) -> ProviderType:
@@ -137,7 +150,10 @@ def format_multimodal_content(
 
     constraints = get_constraints_for_provider(constraints_key)
     supported_types = _get_supported_types(constraints)
-    supported_files = _filter_supported_files(processed_files, supported_types)
+    formatter = _get_formatter(provider_type, api)
+    supported_files = _select_files_to_format(
+        processed_files, supported_types, formatter, constraints_key
+    )
 
     if not supported_files:
         return content_blocks
@@ -145,8 +161,6 @@ def format_multimodal_content(
     config = _get_resolver_config(provider_type, prefer_upload)
     upload_cache = get_upload_cache()
     resolver = FileResolver(config=config, upload_cache=upload_cache)
-
-    formatter = _get_formatter(provider_type, api)
 
     for name, file_input in supported_files.items():
         resolved = resolver.resolve(file_input, provider_type)
@@ -203,7 +217,10 @@ async def aformat_multimodal_content(
 
     constraints = get_constraints_for_provider(constraints_key)
     supported_types = _get_supported_types(constraints)
-    supported_files = _filter_supported_files(processed_files, supported_types)
+    formatter = _get_formatter(provider_type, api)
+    supported_files = _select_files_to_format(
+        processed_files, supported_types, formatter, constraints_key
+    )
 
     if not supported_files:
         return content_blocks
@@ -213,8 +230,6 @@ async def aformat_multimodal_content(
     resolver = FileResolver(config=config, upload_cache=upload_cache)
 
     resolved_files = await resolver.aresolve_files(supported_files, provider_type)
-
-    formatter = _get_formatter(provider_type, api)
 
     for name, resolved in resolved_files.items():
         file_input = supported_files[name]
@@ -256,24 +271,69 @@ def _get_supported_types(
     return supported
 
 
-def _filter_supported_files(
+def _select_files_to_format(
     files: dict[str, FileInput],
     supported_types: list[str],
+    formatter: AnyFormatter,
+    constraints_key: str,
 ) -> dict[str, FileInput]:
-    """Filter files to those with supported content types.
+    """Choose which files become content blocks, per each file's ``native`` choice.
+
+    - ``native=True``: the file is sent whatever the provider table says. The
+      provider's formatter must have a content block for its type; otherwise
+      this raises, before any file is resolved or uploaded, rather than
+      dropping the file.
+    - ``native=False``: the file is left out; the agent reads it with the
+      ``read_file`` tool.
+    - ``native=None``: the file is sent when its type is in the provider table
+      (``supported_types``). A file outside the table is left out and logged, so
+      the drop is never silent.
 
     Args:
-        files: All files.
-        supported_types: MIME type prefixes to allow.
+        files: Processed files, by name.
+        supported_types: MIME type prefixes in the provider table.
+        formatter: Formatter for this provider and API.
+        constraints_key: Provider key, used in messages.
 
     Returns:
-        Filtered dictionary of supported files.
+        The files to resolve and format, in their original order.
+
+    Raises:
+        UnsupportedFileTypeError: A ``native=True`` file whose MIME type the
+            provider's API has no content block for.
     """
-    return {
-        name: f
-        for name, f in files.items()
-        if any(f.content_type.startswith(t) for t in supported_types)
-    }
+    selected: dict[str, FileInput] = {}
+    outside_table: list[tuple[str, str]] = []
+    for name, file_input in files.items():
+        if file_input.native is False:
+            continue
+        if file_input.native is True:
+            if not formatter.supports_content_type(file_input.content_type):
+                raise UnsupportedFileTypeError(
+                    f"File '{name}' ({file_input.content_type}) cannot be sent "
+                    f"natively to {constraints_key}: its API has no content block "
+                    "for this type. Set native=False to let the agent read it "
+                    "with the read_file tool.",
+                    file_name=name,
+                    content_type=file_input.content_type,
+                )
+            selected[name] = file_input
+        elif any(file_input.content_type.startswith(t) for t in supported_types):
+            selected[name] = file_input
+        else:
+            outside_table.append((name, file_input.content_type))
+
+    for name, content_type in outside_table:
+        logger.warning(
+            "File '%s' (%s) is not sent to %s: its type is not in CrewAI's table "
+            "for this provider. Set native=True on the file to send it and let "
+            "the provider accept or reject it, or native=False to read it with "
+            "the read_file tool without this warning.",
+            name,
+            content_type,
+            constraints_key,
+        )
+    return selected
 
 
 def _get_resolver_config(
@@ -310,13 +370,7 @@ def _get_resolver_config(
 def _get_formatter(
     provider_lower: str,
     api: str | None = None,
-) -> (
-    OpenAIFormatter
-    | OpenAIResponsesFormatter
-    | AnthropicFormatter
-    | BedrockFormatter
-    | GeminiFormatter
-):
+) -> AnyFormatter:
     """Get formatter for provider.
 
     Args:
@@ -343,11 +397,7 @@ def _get_formatter(
 
 
 def _format_block(
-    formatter: OpenAIFormatter
-    | OpenAIResponsesFormatter
-    | AnthropicFormatter
-    | BedrockFormatter
-    | GeminiFormatter,
+    formatter: AnyFormatter,
     file_input: FileInput,
     resolved: Any,
     name: str,
