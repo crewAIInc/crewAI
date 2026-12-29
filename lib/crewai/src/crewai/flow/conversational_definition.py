@@ -7,10 +7,11 @@ only contain static data shapes. Conversational runtime behavior lives in
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
+from crewai.flow.conversational import _reject_conversation_fields
 from crewai.project.crew_definition import PythonReferenceDefinition
 
 
@@ -113,6 +114,17 @@ class FlowConversationalDefinition(BaseModel):
             "An explicit scope takes precedence over the legacy flag."
         ),
         examples=["turn", "session"],
+    )
+    external_editable_state: Annotated[
+        list[str], AfterValidator(_reject_conversation_fields)
+    ] = Field(
+        default_factory=list,
+        description=(
+            "State fields a caller of a chat turn may set. The caller's value "
+            "is applied at the start of each turn; anything else it sends is "
+            "ignored."
+        ),
+        examples=[["cart"]],
     )
     builtin_routes: list[str] = Field(default_factory=lambda: ["converse", "end"])
     internal_routes: list[str] = Field(default_factory=lambda: ["answer_from_history"])

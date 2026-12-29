@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Iterator
 import inspect
 import json
 import mimetypes
 import os
 from pathlib import Path
+import re
+import time
 from typing import Annotated, Any, BinaryIO, Protocol, cast, runtime_checkable
 
 import aiofiles
@@ -22,7 +25,11 @@ from pydantic import (
 from pydantic_core import CoreSchema, core_schema
 from typing_extensions import TypeIs
 
-from crewai_files.core.constants import DEFAULT_MAX_FILE_SIZE_BYTES, MAGIC_BUFFER_SIZE
+from crewai_files.core.constants import (
+    DEFAULT_MAX_FILE_SIZE_BYTES,
+    DOWNLOAD_SECONDS,
+    MAGIC_BUFFER_SIZE,
+)
 
 
 OCTET_STREAM = "application/octet-stream"
@@ -204,6 +211,19 @@ class _BinaryIOValidator:
 ValidatedBinaryIO = Annotated[BinaryIO, _BinaryIOValidator()]
 
 
+def _has_parent_segment(path: str) -> bool:
+    """Whether *path* has a ``..`` segment, splitting on ``/``, ``\\`` and ``:``.
+
+    Splitting on ``:`` also covers drive and stream forms (``C:..``,
+    ``..::$DATA``). Windows trims trailing dots and spaces from names, so a
+    segment made only of dots and spaces (``...``, ``.. ``) counts too.
+    ``a..b`` does not."""
+    return any(
+        part.count(".") >= 2 and not part.strip(". ")
+        for part in re.split(r"[\\/:]", path)
+    )
+
+
 class FilePath(BaseModel):
     """File loaded from a filesystem path."""
 
@@ -221,8 +241,7 @@ class FilePath(BaseModel):
         """Validate that the file exists, is secure, and within size limits."""
         from crewai_files.processing.exceptions import FileTooLargeError
 
-        path_str = str(self.path)
-        if ".." in path_str:
+        if _has_parent_segment(str(self.path)):
             raise ValueError(f"Path traversal not allowed: {self.path}")
 
         resolved = self.path.resolve()
@@ -527,29 +546,29 @@ class FileUrl(BaseModel):
         return guessed or "application/octet-stream"
 
     def read(self) -> bytes:
-        """Fetch content from URL (for providers that don't support URL references)."""
-        if self._content is None:
-            import httpx
+        """Fetch content from URL (for providers that don't support URL references).
 
-            response = httpx.get(self.url, follow_redirects=True)
-            response.raise_for_status()
-            self._content = response.content
-            if "content-type" in response.headers:
-                self._content_type = response.headers["content-type"].split(";")[0]
+        The fetch is SSRF-guarded: the host is resolved and pinned, private and
+        reserved addresses are refused, and every redirect hop is re-checked.
+        """
+        if self._content is None:
+            from crewai_core.security.safe_requests import safe_get_bounded
+
+            content, content_type, _ = safe_get_bounded(
+                self.url,
+                max_bytes=DEFAULT_MAX_FILE_SIZE_BYTES,
+                deadline=time.monotonic() + DOWNLOAD_SECONDS,
+            )
+            self._content = content
+            if content_type:
+                self._content_type = content_type.split(";")[0]
         return self._content
 
     async def aread(self) -> bytes:
-        """Async fetch content from URL."""
+        """Async fetch content from URL, with the same SSRF guard as ``read``."""
         if self._content is None:
-            import httpx
-
-            async with httpx.AsyncClient() as client:
-                response = await client.get(self.url, follow_redirects=True)
-                response.raise_for_status()
-                self._content = response.content
-                if "content-type" in response.headers:
-                    self._content_type = response.headers["content-type"].split(";")[0]
-        return self._content
+            await asyncio.to_thread(self.read)
+        return cast(bytes, self._content)
 
 
 FileSource = FilePath | FileBytes | FileStream | AsyncFileStream | FileUrl

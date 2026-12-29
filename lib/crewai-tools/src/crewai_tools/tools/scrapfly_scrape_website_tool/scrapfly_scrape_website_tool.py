@@ -43,11 +43,8 @@ class ScrapflyScrapeWebsiteTool(BaseTool):
         ]
     )
 
-    def __init__(self, api_key: str):
-        super().__init__(
-            name="Scrapfly web scraping API tool",
-            description="Scrape a webpage url using Scrapfly and return its content as markdown or text",
-        )
+    def __init__(self, api_key: str, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
         try:
             from scrapfly import ScrapflyClient  # type: ignore[import-untyped]
         except ImportError:

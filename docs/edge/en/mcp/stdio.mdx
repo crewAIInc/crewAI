@@ -14,6 +14,8 @@ The Stdio (Standard Input/Output) transport is designed for connecting `MCPServe
 - **Local Execution**: Stdio transport manages a locally running process for the MCP server.
 - **`StdioServerParameters`**: This class from the `mcp` library is used to configure the command, arguments, and environment variables for launching the Stdio server.
 
+`MCPServerAdapter` and `StdioServerParameters` need the `mcp` extra of `crewai-tools`: `uv pip install 'crewai-tools[mcp]'`. The `mcps` field on an agent doesn't need it.
+
 ## Connecting via Stdio
 
 You can connect to an Stdio-based MCP server using two main approaches for managing the connection lifecycle:

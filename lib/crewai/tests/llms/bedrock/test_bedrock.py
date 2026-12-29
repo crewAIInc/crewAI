@@ -1313,6 +1313,66 @@ def test_bedrock_groups_three_tool_results():
     ]
 
 
+def _sent_messages(llm, messages):
+    """The messages of the Converse request llm.call builds for ``messages``."""
+    response = {
+        "output": {"message": {"role": "assistant", "content": [{"text": "Ok."}]}},
+        "usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2},
+    }
+    with patch.object(llm._client, "converse", return_value=response) as converse:
+        assert llm.call(messages) == "Ok."
+    return converse.call_args.kwargs["messages"]
+
+
+def test_bedrock_merges_consecutive_user_messages_in_order():
+    """Converse requires alternating roles, e.g. a data message before the user's."""
+    llm = LLM(model="bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0")
+
+    sent = _sent_messages(
+        llm,
+        [
+            {"role": "user", "content": "Hi"},
+            {"role": "assistant", "content": "Hello"},
+            {"role": "user", "content": "<application_data>\n/todos: []\n</application_data>"},
+            {"role": "user", "content": "What is on my list?"},
+        ],
+    )
+
+    assert sent == [
+        {"role": "user", "content": [{"text": "Hi"}]},
+        {"role": "assistant", "content": [{"text": "Hello"}]},
+        {
+            "role": "user",
+            "content": [
+                {"text": "<application_data>\n/todos: []\n</application_data>"},
+                {"text": "What is on my list?"},
+            ],
+        },
+    ]
+
+
+def test_bedrock_merge_leaves_a_tool_round_trip_as_it_was():
+    llm = LLM(model="bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0")
+    call = {"id": "tool-1", "type": "function", "function": {"name": "lookup", "arguments": '{"q": "x"}'}}
+    round_trip = [
+        {"role": "user", "content": "Look it up"},
+        {"role": "assistant", "content": "", "tool_calls": [call]},
+        {"role": "tool", "tool_call_id": "tool-1", "content": "found"},
+    ]
+    tool_use = {"toolUse": {"toolUseId": "tool-1", "name": "lookup", "input": {"q": "x"}}}
+    tool_result = {"toolResult": {"toolUseId": "tool-1", "content": [{"text": "found"}]}}
+
+    assert _sent_messages(llm, round_trip) == [
+        {"role": "user", "content": [{"text": "Look it up"}]},
+        {"role": "assistant", "content": [tool_use]},
+        {"role": "user", "content": [tool_result]},
+    ]
+    # A user message after the results joins them, results first.
+    sent = _sent_messages(llm, [*round_trip, {"role": "user", "content": "And now?"}])
+    assert sent[2] == {"role": "user", "content": [tool_result, {"text": "And now?"}]}
+    assert [m["role"] for m in sent] == ["user", "assistant", "user"]
+
+
 def test_bedrock_parallel_tool_results_grouped():
     """Regression test for issue #4749.
 
@@ -1599,3 +1659,31 @@ async def test_bedrock_async_client_uses_timeout_and_max_retries(monkeypatch):
     config = mock_aio_session.create_client.call_args.kwargs["config"]
     assert config.read_timeout == 30
     assert config.retries == {"max_attempts": 6, "mode": "adaptive"}
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("- -1.25\n- 2.50", ["-1.25", "2.50"]),
+        ("- 2.5\n- 2.50\n- 0.05", ["2.5", "2.50", "0.05"]),
+        ("-1\n-2", ["-1", "-2"]),
+        ("1.25\n2.50", ["1.25", "2.50"]),
+        ("1. apple\n2) banana", ["apple", "banana"]),
+        ("* apple\n• banana", ["apple", "banana"]),
+        ("1. -2.5\n2. 0.05", ["-2.5", "0.05"]),
+    ],
+)
+def test_preprocess_structured_data_preserves_signed_and_decimal_items(
+    value, expected
+):
+    """Markdown list recovery must not eat signs or decimal points (#10732)."""
+    from pydantic import BaseModel
+
+    class Numbers(BaseModel):
+        numbers: list[str]
+
+    result = bedrock_completion._preprocess_structured_data(
+        {"numbers": value}, Numbers
+    )
+
+    assert result["numbers"] == expected

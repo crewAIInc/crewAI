@@ -84,6 +84,8 @@ flow.handle_turn("주문 어디까지 왔나요?", session_id=session_id)
 flow.handle_turn("반품은 어떻게 하나요?", session_id=session_id)
 ```
 
+다른 `session_id`의 턴은 이전 세션의 대화를 절대 보지 않습니다. 해당 세션의 `@persist` 상태에서 시작하거나, 저장된 것이 없으면 새 상태에서 시작합니다. 따라서 persistence가 없으면 Flow 인스턴스는 한 번에 하나의 대화만 유지합니다.
+
 ## 턴 스트리밍
 
 UI나 런타임에서 한 채팅 턴의 구조화된 이벤트가 필요하면 `stream_turn()`을 사용하세요. Flow 라우팅, LLM chunk, tool 활동, 대화 메시지를 순서가 보장된 frame으로 제공하는 stream session을 반환합니다.
@@ -122,6 +124,8 @@ result = stream.result
 
 `ChatState`, 레거시 `ConversationalConfig`, `crewai.flow.conversation` 헬퍼는 고급 오케스트레이션, 테스트, 커스텀 래퍼에서 계속 import할 수 있습니다. 이들은 `ConversationState` / `ConversationConfig` API와 별개이며 `Flow.kickoff()`에 `user_message=` 또는 `session_id=` 키워드 인자를 추가하지 않습니다.
 
+`crewai.experimental` 또는 `crewai.experimental.conversational`에서 `ConversationState`, `ConversationConfig` 또는 다른 대화형 타입을 import하는 기존 코드도 계속 작동합니다. 이 경로들은 `crewai.flow`의 별칭입니다. 새 코드에서는 `crewai.flow`에서 import하세요.
+
 ```python
 from crewai.flow import ChatState
 
@@ -154,6 +158,7 @@ class MyChatState(ChatState):
 | `session_id` | 대화 UUID → `inputs["id"]` / `state.id` |
 | `intents` | kickoff 전 `classify_intent`용 결과 라벨 |
 | `intent_llm` | 분류 LLM (`intents`와 함께 필수) |
+| `state` | 호출자가 가진 state 사본. `ConversationConfig.external_editable_state`에 나열된 필드만 적용됩니다(아래 "호출자가 state를 설정하도록 허용하기" 참고) |
 | `**kickoff_kwargs` | `input_files`, `from_checkpoint`, `restore_from_state_id` 같은 옵션을 `kickoff()`로 전달 |
 
 ### `kickoff` 파라미터
@@ -308,6 +313,7 @@ LLM이 명시적으로 끄지 않으면 일반 REPL과 TUI 모두 토큰 스트�
 | `visible_agent_outputs` | `None` | `"all"` 또는 `append_agent_result()` 결과를 사용자에게 공개로 승격할 에이전트 이름 목록. |
 | `defer_trace_finalization` | `True` | `trace_scope`를 생략하면 기존 세션 전체 수명 주기를 유지합니다. |
 | `trace_scope` | `None` | 자동 턴별 tracing은 `"turn"`, 세션 전체는 `"session"`. 명시적 범위가 기존 플래그보다 우선합니다. |
+| `external_editable_state` | `()` | 채팅 턴 호출자가 `state=`로 설정할 수 있는 state 필드. 아래 "호출자가 state를 설정하도록 허용하기"를 참고하세요. |
 
 <Warning>
   `answer_from_history_prompt`, `answer_from_history_llm`, `answer_from_history`
@@ -426,6 +432,47 @@ Routes:
 
 채팅 메시지에는 `handle_turn()`을 호출하세요. `kickoff(inputs={"id": ...})`를 직접 호출하면 대화형 턴 래퍼 없이 flow 그래프가 실행됩니다.
 
+### 호출자가 state를 설정하도록 허용하기
+
+채팅 UI는 장바구니처럼 flow도 사용하는 state를 편집하는 경우가 많습니다. 그런 필드를 `external_editable_state`에 나열하고, `handle_turn()` 또는 `stream_turn()`에 `state=`로 호출자의 사본을 전달하세요:
+
+```python
+from crewai.flow import ConversationConfig, ConversationState, Flow, listen
+
+
+class ShopState(ConversationState):
+    cart: list[str] = []
+    discount_percent: int = 0
+
+
+@ConversationConfig(external_editable_state=("cart",))
+class ShopFlow(Flow[ShopState]):
+    def route_turn(self, context: dict) -> str:
+        return "show_cart"
+
+    @listen("show_cart")
+    def handle_show_cart(self) -> str:
+        return f"Your cart: {', '.join(self.state.cart) or 'empty'}"
+
+
+flow = ShopFlow()
+flow.handle_turn(
+    "What's in my cart?",
+    session_id="session-1",
+    state={"cart": ["apples"], "discount_percent": 90},
+)
+# cart is now ["apples"]; discount_percent is ignored and stays 0.
+```
+
+- 나열된 필드는 **매 턴 시작 시 호출자의 사본이 우선합니다**. 턴이 실행되기 전에 복원된 state(`@persist` state 포함) 위에 적용되므로, flow는 그 값을 보고 턴 중에 변경할 수 있습니다.
+- 나열되지 않은 필드는 무시되고, 호출자의 사본에 없는 나열된 필드는 그대로 유지되며, `id`는 이 방법으로 절대 설정할 수 없습니다. `external_editable_state`가 없는 flow는 `state=`를 완전히 무시합니다.
+- 대화 자체의 필드(`messages`, `id`, 그리고 `ConversationState`의 나머지 필드)는 나열할 수 없으며, `ConversationConfig`가 `ValueError`를 발생시킵니다. flow의 state에 없는 이름은 턴이 시작될 때 `ValueError`를 발생시킵니다.
+- 타입이 잘못된 값은 필드 이름이 담긴 pydantic `ValidationError`(`ValueError`의 하위 클래스)로 턴을 실패시키며, `conversation_turn_failed`가 발생합니다. 보낸 필드는 하나도 변경되지 않습니다.
+- **나열된 필드는 채팅 턴을 호출할 수 있는 누구나 쓸 수 있습니다.** 예를 들어 배포 token을 가진 누구나 해당됩니다. 다른 사용자 입력처럼 flow 안에서 검증하세요.
+- **state는 저장되고 trace에 기록되므로** 비밀 정보를 넣지 마세요.
+
+일회성 `kickoff(inputs=...)`는 변경되지 않으며, 여전히 어떤 state 필드든 설정할 수 있습니다. 이 목록은 채팅 턴에만 적용됩니다.
+
 ### 로컬 REPL용 `chat()`
 
 `flow.chat()`은 `handle_turn()` 위에 얹은 바로 쓸 수 있는 터미널 래퍼입니다:
@@ -486,6 +533,8 @@ LLM router를 완전히 우회하고 프로그램 방식으로 라우트를 선�
 - `self.append_assistant_message(text)` — 사용자에게 보이는 어시스턴트 턴을 `state.messages`에 추가합니다. 다음 턴의 `converse_turn`이 이 내용을 보게 됩니다.
 - `self.append_agent_result(agent_name, result, visibility="private")` — 구조화된 이벤트를 `state.events`에, 스레드를 `state.agent_threads[agent_name]`에 기록합니다. public 가시성은 자동으로 `append_assistant_message`도 호출합니다. 정식 히스토리를 더럽히지 말아야 할 임시 작업에는 private을 쓰세요.
 
+`result`가 Agent의 출력일 때(예: `agent.kickoff(self.build_agent_context(agent_name))`의 결과), 그 결과를 만든 도구 호출과 결과가 해당 스레드 항목과 함께 보관됩니다. 이후 턴에서 `build_agent_context(agent_name)`가 이를 결과 바로 앞에 다시 넣어 주므로, Agent는 도구가 이전에 반환한 ID나 수치를 다시 사용할 수 있습니다. 스레드의 각 항목은 대화에서 기록된 위치에 놓이므로, 이전 턴의 결과는 현재 사용자 메시지보다 앞에 옵니다. 스레드에서 가장 최근 10개의 결과만 이를 보관하며, `keep_across_turns=False`인 도구는 호출만 보관되고 결과는 보관되지 않습니다. 이 컨텍스트는 같은 도구를 가진 Agent에 전달하세요. 일부 제공자는 도구를 정의하지 않은 요청에 포함된 도구 호출을 거부합니다. 독립 Agent의 동일한 기능은 [Agents](/edge/ko/concepts/agents)를 참고하세요.
+
 `ConversationConfig.visible_agent_outputs`로 특정 에이전트의 private 결과를 전역적으로 public으로 승격할 수 있습니다 (`"all"` 또는 이름 리스트).
 
 ## JSON/YAML로 대화형 플로우 선언하기
@@ -526,7 +575,7 @@ methods:
 | 대화 상태 | `state` 블록이 없으면 `ConversationState`가 사용됩니다. Pydantic `ref` 또는 `json_schema` state는 대화형 필드와 자동으로 합성되며 `ConversationState`를 상속할 필요가 없습니다. |
 | 라우트 카탈로그 | 내부 라우트를 제외하고 `listen` 레이블이 있는 비-router 메서드에서 추론됩니다. 설명에는 위 우선순위가 적용되며 명시적인 `router.routes`로 선택지를 제한할 수 있습니다. |
 
-선언적 `llm`, `router.llm`, `intent_llm` 필드는 모델 id 또는 `{model: openai/gpt-4o-mini, max_tokens: 512}` 같은 설정 mapping을 받습니다. `conversational` 블록은 `default_intents`, `visible_agent_outputs`, `trace_scope`, `defer_trace_finalization`과 위에 나온 `RouterConfig` 필드도 지원합니다. 사용 중단된 `answer_from_history_prompt` / `answer_from_history_llm` 선언은 호환성을 위해 계속 허용됩니다.
+선언적 `llm`, `router.llm`, `intent_llm` 필드는 모델 id 또는 `{model: openai/gpt-4o-mini, max_tokens: 512}` 같은 설정 mapping을 받습니다. `conversational` 블록은 `default_intents`, `visible_agent_outputs`, `trace_scope`, `defer_trace_finalization`, `external_editable_state`와 위에 나온 `RouterConfig` 필드도 지원합니다. 사용 중단된 `answer_from_history_prompt` / `answer_from_history_llm` 선언은 호환성을 위해 계속 허용됩니다.
 
 클래스 기반 대화형 플로우와 동일한 턴 API로 Python에서 실행합니다:
 

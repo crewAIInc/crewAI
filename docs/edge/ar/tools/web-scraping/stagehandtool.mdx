@@ -21,11 +21,12 @@ Stagehand هو إطار عمل قوي لأتمتة المتصفح تم تطوي�
 - مراقبة العناصر وتحديدها
 - تنفيذ سير عمل معقدة
 
-تغلف أداة StagehandTool حزمة Stagehand Python SDK لتزويد وكلاء CrewAI بإمكانيات التحكم في المتصفح من خلال ثلاثة عمليات أساسية:
+تغلف أداة StagehandTool حزمة Stagehand Python SDK لتزويد وكلاء CrewAI بإمكانيات التحكم في المتصفح من خلال أربعة أوامر:
 
 1. **Act**: تنفيذ إجراءات مثل النقر والكتابة والتنقل
 2. **Extract**: استخراج بيانات منظمة من صفحات الويب
 3. **Observe**: تحديد العناصر وتحليلها في الصفحة
+4. **Navigate**: الانتقال إلى عنوان URL
 
 ## المتطلبات الأساسية
 
@@ -38,7 +39,7 @@ Stagehand هو إطار عمل قوي لأتمتة المتصفح تم تطوي�
 قم بتثبيت التبعية المطلوبة:
 
 ```bash
-pip install stagehand-py
+uv add stagehand
 ```
 
 ## الاستخدام
@@ -137,7 +138,7 @@ finally:
 
 ## أنواع الأوامر
 
-تدعم أداة StagehandTool ثلاثة أنواع مختلفة من الأوامر لمهام أتمتة الويب المحددة:
+تدعم أداة StagehandTool أربعة أنواع مختلفة من الأوامر (`act` و`navigate` و`extract` و`observe`) لمهام أتمتة الويب المحددة:
 
 ### 1. أمر Act
 
@@ -170,12 +171,11 @@ result = stagehand_tool.run(
     command_type="extract"
 )
 
-# Extract specific information with a selector
+# Extract specific information from a page
 result = stagehand_tool.run(
     instruction="Extract the main article title and content",
     url="https://example.com/blog/article",
-    command_type="extract",
-    selector=".article-container"  # Optional CSS selector
+    command_type="extract"
 )
 ```
 
@@ -195,8 +195,7 @@ result = stagehand_tool.run(
 result = stagehand_tool.run(
     instruction="Identify all the input fields in the registration form",
     url="https://example.com/register",
-    command_type="observe",
-    selector="#registration-form"
+    command_type="observe"
 )
 ```
 
@@ -211,7 +210,6 @@ stagehand_tool = StagehandTool(
     model_api_key="your-llm-api-key",
     model_name=AvailableModel.CLAUDE_3_7_SONNET_LATEST,
     dom_settle_timeout_ms=5000,  # Wait longer for DOM to settle
-    headless=True,  # Run browser in headless mode
     self_heal=True,  # Attempt to recover from errors
     wait_for_captcha_solves=True,  # Wait for CAPTCHA solving
     verbose=1,  # Control logging verbosity (0-3)
@@ -222,9 +220,8 @@ stagehand_tool = StagehandTool(
 
 1. **كن محدداً**: قدم تعليمات مفصلة للحصول على نتائج أفضل
 2. **اختر نوع الأمر المناسب**: حدد نوع الأمر الصحيح لمهمتك
-3. **استخدم المحددات**: استفد من محددات CSS لتحسين الدقة
-4. **قسّم المهام المعقدة**: قسّم سير العمل المعقدة إلى عدة استدعاءات للأداة
-5. **طبّق معالجة الأخطاء**: أضف معالجة الأخطاء للمشكلات المحتملة
+3. **قسّم المهام المعقدة**: قسّم سير العمل المعقدة إلى عدة استدعاءات للأداة
+4. **طبّق معالجة الأخطاء**: أضف معالجة الأخطاء للمشكلات المحتملة
 
 ## استكشاف الأخطاء وإصلاحها
 
@@ -234,7 +231,7 @@ stagehand_tool = StagehandTool(
 - **مشكلات الجلسة**: تحقق من مفاتيح API لكل من Browserbase ومزود النموذج اللغوي
 - **العنصر غير موجود**: قم بزيادة قيمة `dom_settle_timeout_ms` للصفحات البطيئة
 - **فشل الإجراء**: استخدم `observe` لتحديد العناصر الصحيحة أولاً
-- **بيانات غير مكتملة**: حسّن التعليمات أو قدم محددات محددة
+- **بيانات غير مكتملة**: اجعل التعليمات أكثر تحديداً
 
 
 ## موارد إضافية

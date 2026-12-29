@@ -260,6 +260,7 @@ def _build_human_feedback_definition(
         learn=bool(getattr(config, "learn", False)),
         learn_source=str(getattr(config, "learn_source", "hitl")),
         learn_strict=bool(getattr(config, "learn_strict", False)),
+        answer_in_chat=bool(getattr(config, "answer_in_chat", False)),
     )
 
 
@@ -399,6 +400,7 @@ def _build_conversational_definition(
             getattr(config, "defer_trace_finalization", True)
         ),
         trace_scope=getattr(config, "trace_scope", None),
+        external_editable_state=list(getattr(config, "external_editable_state", ())),
         builtin_routes=[str(route) for route in builtin_routes],
         internal_routes=[str(route) for route in internal_routes],
     )
@@ -457,21 +459,23 @@ def _iter_flow_methods(flow_class: type) -> dict[str, Any]:
                 attr_value, inherited
             )
 
-    if _is_conversational_flow(flow_class):
-        for base in reversed(flow_class.__mro__[1:]):
-            for attr_name, raw_value in base.__dict__.items():
-                if attr_name.startswith("_") or attr_name in methods:
-                    continue
-                if not getattr(raw_value, "__conversational_only__", False):
-                    continue
-                try:
-                    attr_value = getattr(flow_class, attr_name)
-                except AttributeError:
-                    continue
-                if is_flow_method(attr_value) and _should_include_flow_method(
-                    flow_class, attr_value
-                ):
-                    methods[attr_name] = attr_value
+    # Inherited flow methods belong to the subclass's definition too, so they
+    # run and pick up class-level config such as ``@persist``. ``getattr``
+    # resolves the most-derived override; an undecorated override opts out.
+    for base in reversed(flow_class.__mro__[1:]):
+        for attr_name, raw_value in base.__dict__.items():
+            if attr_name.startswith("_") or attr_name in methods:
+                continue
+            if not is_flow_method(raw_value):
+                continue
+            try:
+                attr_value = getattr(flow_class, attr_name)
+            except AttributeError:
+                continue
+            if is_flow_method(attr_value) and _should_include_flow_method(
+                flow_class, attr_value
+            ):
+                methods[attr_name] = attr_value
 
     # A wrapped method whose name collides with a base Flow model field
     # (e.g. ``checkpoint``) is absorbed by Pydantic as a field; the underlying

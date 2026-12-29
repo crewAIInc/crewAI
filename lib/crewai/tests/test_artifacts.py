@@ -886,6 +886,16 @@ def test_task_artifact_file_path_is_checked_when_defined():
     assert "output_file" not in str(error.value)
 
 
+def test_task_artifact_file_path_allows_dots_inside_a_name():
+    task = Task(
+        description="d",
+        expected_output="o",
+        artifact=Artifact(identifier="c", title="C", kind="image", file_path="chart..v2.png"),
+    )
+
+    assert task.artifact.file_path == "chart..v2.png"
+
+
 @pytest.mark.parametrize(
     ("kind", "data", "content_type", "suffix"),
     [
