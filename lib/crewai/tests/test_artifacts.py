@@ -446,6 +446,8 @@ def test_artifact_true_identifiers_tell_non_ascii_and_long_names_apart():
     assert identifier("研究报告").startswith("output-")
     assert identifier("研究 A") != identifier("市场 A")
     assert identifier("café") != identifier("caf")
+    assert identifier("cafe\u0301") == identifier("café")
+    assert identifier("cafe\u0301") != identifier("cafe")
     assert identifier("a" * 70 + " one") != identifier("a" * 70 + " two")
     assert identifier("研究报告") == identifier("研究报告")
     assert re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,63}", identifier("研究报告"))
