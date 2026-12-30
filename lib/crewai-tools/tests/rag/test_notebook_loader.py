@@ -72,6 +72,41 @@ def test_mixed_cells(
     )
 
 
+@pytest.mark.parametrize(
+    ("surrogate", "escaped"), [("\ud800", r"\ud800"), ("\udfff", r"\udfff")]
+)
+def test_lone_surrogate_escapes_remain_ingestible(
+    source_for: Callable[[str], SourceContent], surrogate: str, escaped: str
+) -> None:
+    text = json.dumps(
+        {
+            "nbformat": 4,
+            "cells": [{"cell_type": "markdown", "source": f"Café 😀 {surrogate}"}],
+        }
+    )
+    result = NotebookLoader().load(source_for(text))
+
+    assert result.content == f"[cell 1: markdown]\nCafé 😀 {escaped}"
+    assert json.loads(result.model_dump_json())["content"] == result.content
+    assert result.doc_id == hashlib.sha256(
+        (result.source + result.content).encode("utf-8")
+    ).hexdigest()
+
+
+def test_lone_surrogate_in_metadata_remains_serializable(
+    source_for: Callable[[str], SourceContent],
+) -> None:
+    text = json.dumps(
+        {
+            "nbformat": 4,
+            "metadata": {"kernelspec": {"name": "python\ud800"}},
+            "cells": [],
+        }
+    )
+    result = NotebookLoader().load(source_for(text))
+    assert json.loads(result.model_dump_json())["metadata"]["kernel"] == r"python\ud800"
+
+
 def test_metadata(
     load_notebook: Callable[[Any], LoaderResult], notebook: dict[str, Any]
 ) -> None:

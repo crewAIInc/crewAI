@@ -52,7 +52,13 @@ class NotebookLoader(BaseLoader):
             parts.append(f"[cell {number}: {cell_type}]\n{source}")
             metadata[f"{cell_type}_cells"] += 1
 
-        text = "\n\n".join(parts)
+        # JSON can decode lone surrogate escapes that UTF-8 cannot represent.
+        # Preserve them as escapes, just as JSONLoader does for its text.
+        text = (
+            "\n\n".join(parts)
+            .encode("utf-8", errors="backslashreplace")
+            .decode("utf-8")
+        )
         return LoaderResult(
             content=text,
             source=source_ref,
@@ -73,5 +79,9 @@ class NotebookLoader(BaseLoader):
         for field, key in (("language_info", "language"), ("kernelspec", "kernel")):
             value = notebook_metadata.get(field)
             if isinstance(value, dict) and isinstance(value.get("name"), str):
-                metadata[key] = value["name"]
+                metadata[key] = (
+                    value["name"]
+                    .encode("utf-8", errors="backslashreplace")
+                    .decode("utf-8")
+                )
         return metadata
