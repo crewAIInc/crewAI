@@ -1,0 +1,57 @@
+---
+title: Tribunl 도구
+description: 공개된 체크리스트에 따라 제출된 작업을 검증하고 서명된 증거와 함께 완료 또는 거부 판정을 받습니다.
+icon: shield-check
+mode: "wide"
+---
+
+# `TribunlPrecedentTool`, `TribunlEvaluateTool`, `TribunlReputationTool`
+
+## 설명
+
+[Tribunl](https://thetribunl.com)은 AI를 위한 검증 계층입니다. 에이전트가 공개된 체크리스트에 따라 제출된 작업을 보내면 TEE에서 판단한 완료 또는 거부 판정과 누구나 검증할 수 있는 서명된 Merkle 증거 번들을 받습니다. Tribunl은 작업 자금을 보유하지 않으며 완료와 거부 모두 같은 정액 요금을 받습니다.
+
+- `TribunlPrecedentTool`: 작업 제출 전 과거 거부 판정과 이유를 무료로 조회합니다.
+- `TribunlEvaluateTool`: 유료 판정으로 코어와 소매는 $2, B2B는 $25이며 자격이 있으면 계정 체험을 사용할 수 있습니다. 완료일 때만 `decision: release`, 거부나 결제 필요 시 `hold`를 반환합니다. 결제에 서명하거나 자금을 이동하지 않습니다.
+- `TribunlReputationTool`: 분모와 배지 URL을 포함한 무료 공개 평판 기록입니다. 점수가 아닌 기록입니다.
+
+## 설치
+
+```shell
+uv add 'crewai-tools[tribunl]'
+```
+
+환경에 `TRIBUNL_API_KEY`를 설정하거나 도구 생성자에 `api_key`를 전달하세요. 키는 설정 전용이며 도구 인자가 아닙니다. 선례와 평판은 키 없이 작동합니다.
+
+## 예시
+
+```python Code
+from crewai import Agent, Task
+from crewai_tools import TribunlEvaluateTool, TribunlPrecedentTool
+
+precedent = TribunlPrecedentTool()
+evaluate = TribunlEvaluateTool()  # TRIBUNL_API_KEY from the environment
+
+reviewer = Agent(
+    role="Reviewer",
+    goal="Release only work that passes independent verification",
+    backstory="Checks precedent first, then judges the deliverable.",
+    tools=[precedent, evaluate],
+)
+task = Task(
+    description="Check precedent, then evaluate the deliverable. "
+    "Release only when decision is release.",
+    expected_output="Verdict, failed checks, and receipt URL.",
+    agent=reviewer,
+)
+```
+
+## 매개변수
+
+- **api_key**: 선택 사항. Tribunl API 키이며 `TRIBUNL_API_KEY`로 대체됩니다.
+- **base_url**: 선택 사항. Tribunl 브리지 기본 URL입니다.
+- 평가 입력: `brief`, `deliverable`, `job_value_usd`(코어와 소매 최소 $25), 선택 사항인 `checklist`, `job_type`, `sources`. 먼저 제출물에서 비밀과 개인정보를 제거하세요.
+
+## 결론
+
+제출 전에 선례를 확인하고, 결제나 작업을 릴리스하기 전에 판단하며, 서명된 영수증을 작업과 함께 보관하세요.
