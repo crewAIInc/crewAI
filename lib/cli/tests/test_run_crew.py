@@ -234,6 +234,52 @@ def test_json_runner_code_loads_current_cli_package_over_project_env(tmp_path: P
     assert marker.read_text() == "current:trained.json"
 
 
+def test_runner_code_loads_checkout_crewai_core_with_checkout_crewai(tmp_path: Path):
+    """Source crewai can import names the project's installed crewai-core lacks."""
+    installed = tmp_path / "site-packages" / "crewai_core"
+    installed.mkdir(parents=True)
+    (installed / "__init__.py").write_text("")
+    (installed / "constants.py").write_text(
+        "CREWAI_TRAINED_AGENTS_FILE_ENV = 'X'\nSOURCE = 'installed'\n"
+    )
+
+    checkout_lib = tmp_path / "repo" / "lib"
+    checkout_core = checkout_lib / "crewai-core" / "src" / "crewai_core"
+    checkout_core.mkdir(parents=True)
+    (checkout_core / "__init__.py").write_text("")
+    (checkout_core / "constants.py").write_text(
+        "CREWAI_TRAINED_AGENTS_FILE_ENV = 'X'\nSOURCE = 'checkout'\n"
+    )
+    (checkout_lib / "crewai" / "src").mkdir(parents=True)
+
+    current_pkg = tmp_path / "cli" / "crewai_cli"
+    current_pkg.mkdir(parents=True)
+    marker = tmp_path / "marker.txt"
+    (current_pkg / "__init__.py").write_text("")
+    (current_pkg / "run_crew.py").write_text(
+        "from pathlib import Path\n"
+        "from crewai_core.constants import SOURCE\n"
+        "def _run_json_crew(trained_agents_file=None):\n"
+        f"    Path({str(marker)!r}).write_text(SOURCE)\n"
+    )
+
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(installed.parent)
+    env[run_crew_module._CREWAI_CLI_RUNNER_PACKAGE_DIR_ENV] = str(current_pkg)
+    env[run_crew_module._CREWAI_RUNNER_SOURCE_DIR_ENV] = str(
+        checkout_lib / "crewai" / "src"
+    )
+
+    subprocess.run(
+        [sys.executable, "-c", run_crew_module._JSON_CREW_RUNNER_CODE],
+        check=True,
+        env=env,
+        cwd=tmp_path,
+    )
+
+    assert marker.read_text() == "checkout"
+
+
 def test_json_runner_pins_the_machines_proxy_before_the_project_env_loads(
     tmp_path: Path,
 ):

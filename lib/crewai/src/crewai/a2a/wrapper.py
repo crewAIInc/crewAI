@@ -539,6 +539,8 @@ def _kickoff_with_a2a(
             )
             # The messages keep their tool results, so keep which to withhold.
             output._withheld_call_ids = result._withheld_call_ids
+            output._step_tool_messages = result._step_tool_messages
+            output._context_compacted = result._context_compacted
             return output
 
         return result
@@ -667,6 +669,8 @@ async def _akickoff_with_a2a(
             )
             # The messages keep their tool results, so keep which to withhold.
             output._withheld_call_ids = result._withheld_call_ids
+            output._step_tool_messages = result._step_tool_messages
+            output._context_compacted = result._context_compacted
             return output
 
         return result

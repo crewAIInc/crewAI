@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 import glob
 import logging
@@ -9,9 +10,6 @@ import os
 from pathlib import Path
 from typing import Literal
 import uuid
-
-import aiofiles
-import aiofiles.os
 
 from crewai.state.provider.core import BaseProvider
 
@@ -94,17 +92,9 @@ class JsonProvider(BaseProvider):
         Returns:
             The path to the written checkpoint file.
         """
-        file_path = _build_path(location, branch, parent_id)
-        await aiofiles.os.makedirs(str(file_path.parent), exist_ok=True)
-
-        tmp_path = _temp_path(file_path)
-        try:
-            async with aiofiles.open(tmp_path, "w", encoding="utf-8") as f:
-                await f.write(data)
-            await aiofiles.os.replace(str(tmp_path), str(file_path))
-        finally:
-            tmp_path.unlink(missing_ok=True)
-        return str(file_path)
+        return await asyncio.to_thread(
+            self.checkpoint, data, location, parent_id=parent_id, branch=branch
+        )
 
     def prune(self, location: str, max_keep: int, *, branch: str = "main") -> int:
         """Remove oldest checkpoint files beyond *max_keep* on a branch."""
@@ -151,8 +141,7 @@ class JsonProvider(BaseProvider):
         Returns:
             The raw JSON string.
         """
-        async with aiofiles.open(location, encoding="utf-8") as f:
-            return await f.read()
+        return await asyncio.to_thread(self.from_checkpoint, location)
 
 
 def _temp_path(file_path: Path) -> Path:

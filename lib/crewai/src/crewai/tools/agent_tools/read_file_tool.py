@@ -263,7 +263,7 @@ def _read_xlsx_text(content: bytes, filename: str) -> str:
     except ImportError:
         return (
             f"[Excel workbook: {filename}] Reading it needs the openpyxl package "
-            "(pip install openpyxl)."
+            "(pip install 'crewai[openpyxl]')."
         )
 
     try:

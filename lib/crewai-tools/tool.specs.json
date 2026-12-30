@@ -17748,7 +17748,7 @@
             "type": "string"
           }
         },
-        "description": "Tool that converts natural language to SQL and executes it against a database.\n\nBy default the tool operates in **read-only mode**: only SELECT, SHOW,\nDESCRIBE, EXPLAIN, and read-only CTEs (WITH \u2026 SELECT) are permitted.  Write\noperations (INSERT, UPDATE, DELETE, DROP, ALTER, CREATE, TRUNCATE, \u2026) are\nblocked unless ``allow_dml=True`` is set explicitly or the environment\nvariable ``CREWAI_NL2SQL_ALLOW_DML=true`` is present.\n\nWritable CTEs (``WITH d AS (DELETE \u2026) SELECT \u2026``) and\n``EXPLAIN ANALYZE <write-stmt>`` are treated as write operations and are\nblocked in read-only mode.\n\nThe ``_fetch_all_available_columns`` helper uses parameterised queries so\nthat table names coming from the database catalogue cannot be used as an\ninjection vector.",
+        "description": "Tool that converts natural language to SQL and executes it against a database.\n\nBy default the tool operates in **read-only mode**: only SELECT, SHOW,\nDESCRIBE, EXPLAIN, and read-only CTEs (WITH \u2026 SELECT) are permitted.  Write\noperations (INSERT, UPDATE, DELETE, DROP, ALTER, CREATE, TRUNCATE, \u2026) are\nblocked unless ``allow_dml=True`` is set explicitly or the environment\nvariable ``CREWAI_NL2SQL_ALLOW_DML=true`` is present.\n\nWritable CTEs (``WITH d AS (DELETE \u2026) SELECT \u2026``) and\n``EXPLAIN ANALYZE <write-stmt>`` are treated as write operations and are\nblocked in read-only mode.\n\nOn PostgreSQL, MySQL, MariaDB and SQLite, read-only queries also run in a\nsession where the database itself refuses writes.  That session does not\ncover a function that opens its own connection, and on other databases only\nthe query's text is checked, so use a database user that cannot write.\n\nThe ``_fetch_all_available_columns`` helper uses parameterised queries so\nthat table names coming from the database catalogue cannot be used as an\ninjection vector.",
         "properties": {
           "allow_dml": {
             "default": false,
@@ -17870,18 +17870,6 @@
                 ],
                 "default": null,
                 "title": "Api Base"
-              },
-              "api_key": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "default": null,
-                "title": "Api Key"
               },
               "api_version": {
                 "anyOf": [
@@ -18077,7 +18065,8 @@
                       "low",
                       "medium",
                       "high",
-                      "xhigh"
+                      "xhigh",
+                      "max"
                     ],
                     "type": "string"
                   },
@@ -30854,6 +30843,1177 @@
           "website"
         ],
         "title": "WebsiteSearchToolSchema",
+        "type": "object"
+      }
+    },
+    {
+      "description": "A tool that can be used to semantic search a query from an XLSX's content.",
+      "env_vars": [],
+      "humanized_name": "Search an XLSX's content",
+      "init_params_schema": {
+        "$defs": {
+          "AzureProviderConfig": {
+            "description": "Configuration for Azure provider.",
+            "properties": {
+              "api_base": {
+                "title": "Api Base",
+                "type": "string"
+              },
+              "api_key": {
+                "title": "Api Key",
+                "type": "string"
+              },
+              "api_type": {
+                "title": "Api Type",
+                "type": "string"
+              },
+              "api_version": {
+                "title": "Api Version",
+                "type": "string"
+              },
+              "default_headers": {
+                "additionalProperties": true,
+                "title": "Default Headers",
+                "type": "object"
+              },
+              "deployment_id": {
+                "title": "Deployment Id",
+                "type": "string"
+              },
+              "dimensions": {
+                "title": "Dimensions",
+                "type": "integer"
+              },
+              "model_name": {
+                "title": "Model Name",
+                "type": "string"
+              },
+              "organization_id": {
+                "title": "Organization Id",
+                "type": "string"
+              }
+            },
+            "required": [
+              "deployment_id"
+            ],
+            "title": "AzureProviderConfig",
+            "type": "object"
+          },
+          "AzureProviderSpec": {
+            "description": "Azure provider specification.",
+            "properties": {
+              "config": {
+                "$ref": "#/$defs/AzureProviderConfig"
+              },
+              "provider": {
+                "const": "azure",
+                "title": "Provider",
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider"
+            ],
+            "title": "AzureProviderSpec",
+            "type": "object"
+          },
+          "BedrockProviderConfig": {
+            "description": "Configuration for Bedrock provider.",
+            "properties": {
+              "model_name": {
+                "title": "Model Name",
+                "type": "string"
+              },
+              "session": {
+                "title": "Session"
+              }
+            },
+            "title": "BedrockProviderConfig",
+            "type": "object"
+          },
+          "BedrockProviderSpec": {
+            "description": "Bedrock provider specification.",
+            "properties": {
+              "config": {
+                "$ref": "#/$defs/BedrockProviderConfig"
+              },
+              "provider": {
+                "const": "amazon-bedrock",
+                "title": "Provider",
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider"
+            ],
+            "title": "BedrockProviderSpec",
+            "type": "object"
+          },
+          "CohereProviderConfig": {
+            "description": "Configuration for Cohere provider.",
+            "properties": {
+              "api_key": {
+                "title": "Api Key",
+                "type": "string"
+              },
+              "model_name": {
+                "title": "Model Name",
+                "type": "string"
+              }
+            },
+            "title": "CohereProviderConfig",
+            "type": "object"
+          },
+          "CohereProviderSpec": {
+            "description": "Cohere provider specification.",
+            "properties": {
+              "config": {
+                "$ref": "#/$defs/CohereProviderConfig"
+              },
+              "provider": {
+                "const": "cohere",
+                "title": "Provider",
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider"
+            ],
+            "title": "CohereProviderSpec",
+            "type": "object"
+          },
+          "CustomProviderConfig": {
+            "description": "Configuration for Custom provider.",
+            "properties": {
+              "embedding_callable": {
+                "title": "Embedding Callable"
+              }
+            },
+            "title": "CustomProviderConfig",
+            "type": "object"
+          },
+          "CustomProviderSpec": {
+            "description": "Custom provider specification.",
+            "properties": {
+              "config": {
+                "$ref": "#/$defs/CustomProviderConfig"
+              },
+              "provider": {
+                "const": "custom",
+                "title": "Provider",
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider"
+            ],
+            "title": "CustomProviderSpec",
+            "type": "object"
+          },
+          "EnvVar": {
+            "properties": {
+              "default": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Default"
+              },
+              "description": {
+                "title": "Description",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "required": {
+                "default": true,
+                "title": "Required",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "description"
+            ],
+            "title": "EnvVar",
+            "type": "object"
+          },
+          "GenerativeAiProviderConfig": {
+            "description": "Configuration for Google Generative AI provider.\n\nAttributes:\n    api_key: Google API key for authentication.\n    model_name: Embedding model name.\n    task_type: Task type for embeddings. Default is \"RETRIEVAL_DOCUMENT\".",
+            "properties": {
+              "api_key": {
+                "title": "Api Key",
+                "type": "string"
+              },
+              "model_name": {
+                "enum": [
+                  "gemini-embedding-001",
+                  "text-embedding-005",
+                  "text-multilingual-embedding-002"
+                ],
+                "title": "Model Name",
+                "type": "string"
+              },
+              "task_type": {
+                "title": "Task Type",
+                "type": "string"
+              }
+            },
+            "title": "GenerativeAiProviderConfig",
+            "type": "object"
+          },
+          "GenerativeAiProviderSpec": {
+            "description": "Google Generative AI provider specification.",
+            "properties": {
+              "config": {
+                "$ref": "#/$defs/GenerativeAiProviderConfig"
+              },
+              "provider": {
+                "const": "google-generativeai",
+                "title": "Provider",
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider",
+              "config"
+            ],
+            "title": "GenerativeAiProviderSpec",
+            "type": "object"
+          },
+          "HuggingFaceProviderConfig": {
+            "description": "Configuration for HuggingFace provider.",
+            "properties": {
+              "api_key": {
+                "title": "Api Key",
+                "type": "string"
+              },
+              "model": {
+                "title": "Model",
+                "type": "string"
+              },
+              "model_name": {
+                "title": "Model Name",
+                "type": "string"
+              }
+            },
+            "title": "HuggingFaceProviderConfig",
+            "type": "object"
+          },
+          "HuggingFaceProviderSpec": {
+            "description": "HuggingFace provider specification.",
+            "properties": {
+              "config": {
+                "$ref": "#/$defs/HuggingFaceProviderConfig"
+              },
+              "provider": {
+                "const": "huggingface",
+                "title": "Provider",
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider"
+            ],
+            "title": "HuggingFaceProviderSpec",
+            "type": "object"
+          },
+          "InstructorProviderConfig": {
+            "description": "Configuration for Instructor provider.",
+            "properties": {
+              "device": {
+                "title": "Device",
+                "type": "string"
+              },
+              "instruction": {
+                "title": "Instruction",
+                "type": "string"
+              },
+              "model_name": {
+                "title": "Model Name",
+                "type": "string"
+              }
+            },
+            "title": "InstructorProviderConfig",
+            "type": "object"
+          },
+          "InstructorProviderSpec": {
+            "description": "Instructor provider specification.",
+            "properties": {
+              "config": {
+                "$ref": "#/$defs/InstructorProviderConfig"
+              },
+              "provider": {
+                "const": "instructor",
+                "title": "Provider",
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider"
+            ],
+            "title": "InstructorProviderSpec",
+            "type": "object"
+          },
+          "JinaProviderConfig": {
+            "description": "Configuration for Jina provider.",
+            "properties": {
+              "api_key": {
+                "title": "Api Key",
+                "type": "string"
+              },
+              "model_name": {
+                "title": "Model Name",
+                "type": "string"
+              }
+            },
+            "title": "JinaProviderConfig",
+            "type": "object"
+          },
+          "JinaProviderSpec": {
+            "description": "Jina provider specification.",
+            "properties": {
+              "config": {
+                "$ref": "#/$defs/JinaProviderConfig"
+              },
+              "provider": {
+                "const": "jina",
+                "title": "Provider",
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider"
+            ],
+            "title": "JinaProviderSpec",
+            "type": "object"
+          },
+          "ONNXProviderConfig": {
+            "description": "Configuration for ONNX provider.",
+            "properties": {
+              "preferred_providers": {
+                "items": {
+                  "type": "string"
+                },
+                "title": "Preferred Providers",
+                "type": "array"
+              }
+            },
+            "title": "ONNXProviderConfig",
+            "type": "object"
+          },
+          "ONNXProviderSpec": {
+            "description": "ONNX provider specification.",
+            "properties": {
+              "config": {
+                "$ref": "#/$defs/ONNXProviderConfig"
+              },
+              "provider": {
+                "const": "onnx",
+                "title": "Provider",
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider"
+            ],
+            "title": "ONNXProviderSpec",
+            "type": "object"
+          },
+          "OllamaProviderConfig": {
+            "description": "Configuration for Ollama provider.",
+            "properties": {
+              "model_name": {
+                "title": "Model Name",
+                "type": "string"
+              },
+              "url": {
+                "title": "Url",
+                "type": "string"
+              }
+            },
+            "title": "OllamaProviderConfig",
+            "type": "object"
+          },
+          "OllamaProviderSpec": {
+            "description": "Ollama provider specification.",
+            "properties": {
+              "config": {
+                "$ref": "#/$defs/OllamaProviderConfig"
+              },
+              "provider": {
+                "const": "ollama",
+                "title": "Provider",
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider"
+            ],
+            "title": "OllamaProviderSpec",
+            "type": "object"
+          },
+          "OpenAIProviderConfig": {
+            "description": "Configuration for OpenAI provider.",
+            "properties": {
+              "api_base": {
+                "title": "Api Base",
+                "type": "string"
+              },
+              "api_key": {
+                "title": "Api Key",
+                "type": "string"
+              },
+              "api_type": {
+                "title": "Api Type",
+                "type": "string"
+              },
+              "api_version": {
+                "title": "Api Version",
+                "type": "string"
+              },
+              "default_headers": {
+                "additionalProperties": true,
+                "title": "Default Headers",
+                "type": "object"
+              },
+              "deployment_id": {
+                "title": "Deployment Id",
+                "type": "string"
+              },
+              "dimensions": {
+                "title": "Dimensions",
+                "type": "integer"
+              },
+              "model_name": {
+                "title": "Model Name",
+                "type": "string"
+              },
+              "organization_id": {
+                "title": "Organization Id",
+                "type": "string"
+              }
+            },
+            "title": "OpenAIProviderConfig",
+            "type": "object"
+          },
+          "OpenAIProviderSpec": {
+            "description": "OpenAI provider specification.",
+            "properties": {
+              "config": {
+                "$ref": "#/$defs/OpenAIProviderConfig"
+              },
+              "provider": {
+                "const": "openai",
+                "title": "Provider",
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider"
+            ],
+            "title": "OpenAIProviderSpec",
+            "type": "object"
+          },
+          "OpenCLIPProviderConfig": {
+            "description": "Configuration for OpenCLIP provider.",
+            "properties": {
+              "checkpoint": {
+                "title": "Checkpoint",
+                "type": "string"
+              },
+              "device": {
+                "title": "Device",
+                "type": "string"
+              },
+              "model_name": {
+                "title": "Model Name",
+                "type": "string"
+              }
+            },
+            "title": "OpenCLIPProviderConfig",
+            "type": "object"
+          },
+          "OpenCLIPProviderSpec": {
+            "description": "OpenCLIP provider specification.",
+            "properties": {
+              "config": {
+                "$ref": "#/$defs/OpenCLIPProviderConfig"
+              },
+              "provider": {
+                "const": "openclip",
+                "title": "Provider",
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider",
+              "config"
+            ],
+            "title": "OpenCLIPProviderSpec",
+            "type": "object"
+          },
+          "OpenRouterProviderConfig": {
+            "description": "Configuration for OpenRouter provider.",
+            "properties": {
+              "api_base": {
+                "title": "Api Base",
+                "type": "string"
+              },
+              "api_key": {
+                "title": "Api Key",
+                "type": "string"
+              },
+              "default_headers": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Default Headers"
+              },
+              "dimensions": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Dimensions"
+              },
+              "model": {
+                "title": "Model",
+                "type": "string"
+              },
+              "model_name": {
+                "title": "Model Name",
+                "type": "string"
+              }
+            },
+            "title": "OpenRouterProviderConfig",
+            "type": "object"
+          },
+          "OpenRouterProviderSpec": {
+            "description": "OpenRouter provider specification.",
+            "properties": {
+              "config": {
+                "$ref": "#/$defs/OpenRouterProviderConfig"
+              },
+              "provider": {
+                "const": "openrouter",
+                "title": "Provider",
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider"
+            ],
+            "title": "OpenRouterProviderSpec",
+            "type": "object"
+          },
+          "OracleProviderConfig": {
+            "description": "Configuration for Oracle provider.",
+            "properties": {
+              "conn": {
+                "title": "Conn"
+              },
+              "connection_params": {
+                "additionalProperties": true,
+                "title": "Connection Params",
+                "type": "object"
+              },
+              "embedding_params": {
+                "additionalProperties": true,
+                "title": "Embedding Params",
+                "type": "object"
+              },
+              "proxy": {
+                "title": "Proxy",
+                "type": "string"
+              }
+            },
+            "title": "OracleProviderConfig",
+            "type": "object"
+          },
+          "OracleProviderSpec": {
+            "description": "Oracle provider specification.",
+            "properties": {
+              "config": {
+                "$ref": "#/$defs/OracleProviderConfig"
+              },
+              "provider": {
+                "const": "oracle",
+                "title": "Provider",
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider"
+            ],
+            "title": "OracleProviderSpec",
+            "type": "object"
+          },
+          "RagToolConfig": {
+            "description": "Configuration accepted by RAG tools.\n\nSupports embedding model and vector database configuration.\n\nAttributes:\n    embedding_model: Embedding model configuration accepted by RAG tools.\n    vectordb: Vector database configuration accepted by RAG tools.",
+            "properties": {
+              "embedding_model": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/AzureProviderSpec"
+                  },
+                  {
+                    "$ref": "#/$defs/BedrockProviderSpec"
+                  },
+                  {
+                    "$ref": "#/$defs/CohereProviderSpec"
+                  },
+                  {
+                    "$ref": "#/$defs/CustomProviderSpec"
+                  },
+                  {
+                    "$ref": "#/$defs/GenerativeAiProviderSpec"
+                  },
+                  {
+                    "$ref": "#/$defs/HuggingFaceProviderSpec"
+                  },
+                  {
+                    "$ref": "#/$defs/InstructorProviderSpec"
+                  },
+                  {
+                    "$ref": "#/$defs/JinaProviderSpec"
+                  },
+                  {
+                    "$ref": "#/$defs/OllamaProviderSpec"
+                  },
+                  {
+                    "$ref": "#/$defs/ONNXProviderSpec"
+                  },
+                  {
+                    "$ref": "#/$defs/OpenAIProviderSpec"
+                  },
+                  {
+                    "$ref": "#/$defs/OpenCLIPProviderSpec"
+                  },
+                  {
+                    "$ref": "#/$defs/OpenRouterProviderSpec"
+                  },
+                  {
+                    "$ref": "#/$defs/OracleProviderSpec"
+                  },
+                  {
+                    "$ref": "#/$defs/RoboflowProviderSpec"
+                  },
+                  {
+                    "$ref": "#/$defs/SentenceTransformerProviderSpec"
+                  },
+                  {
+                    "$ref": "#/$defs/Text2VecProviderSpec"
+                  },
+                  {
+                    "$ref": "#/$defs/VertexAIProviderSpec"
+                  },
+                  {
+                    "$ref": "#/$defs/VoyageAIProviderSpec"
+                  },
+                  {
+                    "$ref": "#/$defs/WatsonXProviderSpec"
+                  }
+                ],
+                "title": "Embedding Model"
+              },
+              "vectordb": {
+                "$ref": "#/$defs/VectorDbConfig"
+              }
+            },
+            "title": "RagToolConfig",
+            "type": "object"
+          },
+          "RoboflowProviderConfig": {
+            "description": "Configuration for Roboflow provider.",
+            "properties": {
+              "api_key": {
+                "title": "Api Key",
+                "type": "string"
+              },
+              "api_url": {
+                "title": "Api Url",
+                "type": "string"
+              }
+            },
+            "title": "RoboflowProviderConfig",
+            "type": "object"
+          },
+          "RoboflowProviderSpec": {
+            "description": "Roboflow provider specification.",
+            "properties": {
+              "config": {
+                "$ref": "#/$defs/RoboflowProviderConfig"
+              },
+              "provider": {
+                "const": "roboflow",
+                "title": "Provider",
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider",
+              "config"
+            ],
+            "title": "RoboflowProviderSpec",
+            "type": "object"
+          },
+          "SentenceTransformerProviderConfig": {
+            "description": "Configuration for SentenceTransformer provider.",
+            "properties": {
+              "device": {
+                "title": "Device",
+                "type": "string"
+              },
+              "model_name": {
+                "title": "Model Name",
+                "type": "string"
+              },
+              "normalize_embeddings": {
+                "title": "Normalize Embeddings",
+                "type": "boolean"
+              }
+            },
+            "title": "SentenceTransformerProviderConfig",
+            "type": "object"
+          },
+          "SentenceTransformerProviderSpec": {
+            "description": "SentenceTransformer provider specification.",
+            "properties": {
+              "config": {
+                "$ref": "#/$defs/SentenceTransformerProviderConfig"
+              },
+              "provider": {
+                "const": "sentence-transformer",
+                "title": "Provider",
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider",
+              "config"
+            ],
+            "title": "SentenceTransformerProviderSpec",
+            "type": "object"
+          },
+          "Text2VecProviderConfig": {
+            "description": "Configuration for Text2Vec provider.",
+            "properties": {
+              "model_name": {
+                "title": "Model Name",
+                "type": "string"
+              }
+            },
+            "title": "Text2VecProviderConfig",
+            "type": "object"
+          },
+          "Text2VecProviderSpec": {
+            "description": "Text2Vec provider specification.",
+            "properties": {
+              "config": {
+                "$ref": "#/$defs/Text2VecProviderConfig"
+              },
+              "provider": {
+                "const": "text2vec",
+                "title": "Provider",
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider",
+              "config"
+            ],
+            "title": "Text2VecProviderSpec",
+            "type": "object"
+          },
+          "ToolFailurePolicy": {
+            "description": "How an agent reacts when one of its tools reports a failure.",
+            "enum": [
+              "ignore",
+              "warn",
+              "raise"
+            ],
+            "title": "ToolFailurePolicy",
+            "type": "string"
+          },
+          "VectorDbConfig": {
+            "description": "Configuration for vector database provider.\n\nAttributes:\n    provider: RAG provider literal.\n    config: RAG configuration options.",
+            "properties": {
+              "config": {
+                "additionalProperties": true,
+                "title": "Config",
+                "type": "object"
+              },
+              "provider": {
+                "enum": [
+                  "chromadb",
+                  "qdrant"
+                ],
+                "title": "Provider",
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider",
+              "config"
+            ],
+            "title": "VectorDbConfig",
+            "type": "object"
+          },
+          "VertexAIProviderConfig": {
+            "description": "Configuration for Vertex AI provider with dual SDK support.\n\nSupports both legacy models (textembedding-gecko*) using the deprecated\nvertexai.language_models SDK and new models using google-genai SDK.\n\nAttributes:\n    api_key: Google API key (optional if using project_id with ADC). Only for new SDK models.\n    model_name: Embedding model name (default: \"textembedding-gecko\").\n        Legacy models: textembedding-gecko, textembedding-gecko@001, etc.\n        New models: gemini-embedding-001, text-embedding-005, text-multilingual-embedding-002\n    project_id: GCP project ID (required for Vertex AI backend and legacy models).\n    location: GCP region/location (default: \"us-central1\").\n    region: Deprecated alias for location (kept for backwards compatibility).\n    task_type: Task type for embeddings (default: \"RETRIEVAL_DOCUMENT\"). Only for new SDK models.\n    output_dimensionality: Output embedding dimension (optional). Only for new SDK models.",
+            "properties": {
+              "api_key": {
+                "title": "Api Key",
+                "type": "string"
+              },
+              "location": {
+                "title": "Location",
+                "type": "string"
+              },
+              "model_name": {
+                "enum": [
+                  "textembedding-gecko",
+                  "textembedding-gecko@001",
+                  "textembedding-gecko@002",
+                  "textembedding-gecko@003",
+                  "textembedding-gecko@latest",
+                  "textembedding-gecko-multilingual",
+                  "textembedding-gecko-multilingual@001",
+                  "textembedding-gecko-multilingual@latest",
+                  "gemini-embedding-001",
+                  "text-embedding-005",
+                  "text-multilingual-embedding-002"
+                ],
+                "title": "Model Name",
+                "type": "string"
+              },
+              "output_dimensionality": {
+                "title": "Output Dimensionality",
+                "type": "integer"
+              },
+              "project_id": {
+                "title": "Project Id",
+                "type": "string"
+              },
+              "region": {
+                "title": "Region",
+                "type": "string"
+              },
+              "task_type": {
+                "title": "Task Type",
+                "type": "string"
+              }
+            },
+            "title": "VertexAIProviderConfig",
+            "type": "object"
+          },
+          "VertexAIProviderSpec": {
+            "description": "Vertex AI provider specification.",
+            "properties": {
+              "config": {
+                "$ref": "#/$defs/VertexAIProviderConfig"
+              },
+              "provider": {
+                "const": "google-vertex",
+                "title": "Provider",
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider"
+            ],
+            "title": "VertexAIProviderSpec",
+            "type": "object"
+          },
+          "VoyageAIProviderConfig": {
+            "description": "Configuration for VoyageAI provider.",
+            "properties": {
+              "api_key": {
+                "title": "Api Key",
+                "type": "string"
+              },
+              "input_type": {
+                "title": "Input Type",
+                "type": "string"
+              },
+              "max_retries": {
+                "title": "Max Retries",
+                "type": "integer"
+              },
+              "model": {
+                "title": "Model",
+                "type": "string"
+              },
+              "output_dimension": {
+                "title": "Output Dimension",
+                "type": "integer"
+              },
+              "output_dtype": {
+                "title": "Output Dtype",
+                "type": "string"
+              },
+              "timeout": {
+                "title": "Timeout",
+                "type": "number"
+              },
+              "truncation": {
+                "title": "Truncation",
+                "type": "boolean"
+              }
+            },
+            "title": "VoyageAIProviderConfig",
+            "type": "object"
+          },
+          "VoyageAIProviderSpec": {
+            "description": "VoyageAI provider specification.",
+            "properties": {
+              "config": {
+                "$ref": "#/$defs/VoyageAIProviderConfig"
+              },
+              "provider": {
+                "const": "voyageai",
+                "title": "Provider",
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider",
+              "config"
+            ],
+            "title": "VoyageAIProviderSpec",
+            "type": "object"
+          },
+          "WatsonXProviderConfig": {
+            "description": "Configuration for WatsonX provider.",
+            "properties": {
+              "api_client": {
+                "title": "Api Client"
+              },
+              "api_key": {
+                "title": "Api Key",
+                "type": "string"
+              },
+              "batch_size": {
+                "title": "Batch Size",
+                "type": "integer"
+              },
+              "bedrock_url": {
+                "title": "Bedrock Url",
+                "type": "string"
+              },
+              "concurrency_limit": {
+                "title": "Concurrency Limit",
+                "type": "integer"
+              },
+              "credentials": {
+                "title": "Credentials"
+              },
+              "delay_time": {
+                "title": "Delay Time",
+                "type": "number"
+              },
+              "iam_serviceid_crn": {
+                "title": "Iam Serviceid Crn",
+                "type": "string"
+              },
+              "instance_id": {
+                "title": "Instance Id",
+                "type": "string"
+              },
+              "max_retries": {
+                "title": "Max Retries",
+                "type": "integer"
+              },
+              "model_id": {
+                "title": "Model Id",
+                "type": "string"
+              },
+              "name": {
+                "title": "Name",
+                "type": "string"
+              },
+              "params": {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": {
+                        "type": "string"
+                      },
+                      "type": "object"
+                    }
+                  ]
+                },
+                "title": "Params",
+                "type": "object"
+              },
+              "password": {
+                "title": "Password",
+                "type": "string"
+              },
+              "persistent_connection": {
+                "title": "Persistent Connection",
+                "type": "boolean"
+              },
+              "platform_url": {
+                "title": "Platform Url",
+                "type": "string"
+              },
+              "project_id": {
+                "title": "Project Id",
+                "type": "string"
+              },
+              "projects_token": {
+                "title": "Projects Token",
+                "type": "string"
+              },
+              "proxies": {
+                "additionalProperties": true,
+                "title": "Proxies",
+                "type": "object"
+              },
+              "retry_status_codes": {
+                "items": {
+                  "type": "integer"
+                },
+                "title": "Retry Status Codes",
+                "type": "array"
+              },
+              "space_id": {
+                "title": "Space Id",
+                "type": "string"
+              },
+              "token": {
+                "title": "Token",
+                "type": "string"
+              },
+              "trusted_profile_id": {
+                "title": "Trusted Profile Id",
+                "type": "string"
+              },
+              "url": {
+                "title": "Url",
+                "type": "string"
+              },
+              "username": {
+                "title": "Username",
+                "type": "string"
+              },
+              "verify": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "title": "Verify"
+              },
+              "version": {
+                "title": "Version",
+                "type": "string"
+              }
+            },
+            "title": "WatsonXProviderConfig",
+            "type": "object"
+          },
+          "WatsonXProviderSpec": {
+            "description": "WatsonX provider specification.",
+            "properties": {
+              "config": {
+                "$ref": "#/$defs/WatsonXProviderConfig"
+              },
+              "provider": {
+                "const": "watsonx",
+                "title": "Provider",
+                "type": "string"
+              }
+            },
+            "required": [
+              "provider"
+            ],
+            "title": "WatsonXProviderSpec",
+            "type": "object"
+          }
+        },
+        "properties": {
+          "adapter": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "collection_name": {
+            "default": "rag_tool_collection",
+            "title": "Collection Name",
+            "type": "string"
+          },
+          "config": {
+            "$ref": "#/$defs/RagToolConfig",
+            "description": "Configuration format accepted by RagTool."
+          },
+          "limit": {
+            "default": 5,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "similarity_threshold": {
+            "default": 0.6,
+            "title": "Similarity Threshold",
+            "type": "number"
+          },
+          "summarize": {
+            "default": false,
+            "title": "Summarize",
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "title": "XLSXSearchTool",
+        "type": "object"
+      },
+      "name": "XLSXSearchTool",
+      "package_dependencies": [],
+      "run_params_schema": {
+        "description": "Input for XLSXSearchTool.",
+        "properties": {
+          "search_query": {
+            "description": "Mandatory search query you want to use to search the XLSX's content",
+            "title": "Search Query",
+            "type": "string"
+          },
+          "xlsx": {
+            "description": "File path or URL of an XLSX file to be searched",
+            "title": "Xlsx",
+            "type": "string"
+          }
+        },
+        "required": [
+          "search_query",
+          "xlsx"
+        ],
+        "title": "XLSXSearchToolSchema",
         "type": "object"
       }
     },
