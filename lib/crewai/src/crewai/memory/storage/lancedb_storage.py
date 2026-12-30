@@ -158,6 +158,13 @@ class LanceDBStorage:
         delay = _RETRY_BASE_DELAY
         for attempt in range(_MAX_RETRIES + 1):
             try:
+                if op == "merge_insert":
+                    return (
+                        self._table.merge_insert(*args)
+                        .when_matched_update_all()
+                        .when_not_matched_insert_all()
+                        .execute(kwargs["rows"])
+                    )
                 return getattr(self._table, op)(*args, **kwargs)
             except OSError as e:  # noqa: PERF203
                 if "Commit conflict" not in str(e) or attempt >= _MAX_RETRIES:
@@ -358,9 +365,8 @@ class LanceDBStorage:
             row = self._record_to_row(record)
             if row["vector"] is None or len(row["vector"]) != self._vector_dim:
                 row["vector"] = [0.0] * self._vector_dim
-            safe_id = _sql_str(str(record.id))
-            self._do_write("delete", f"id = '{safe_id}'")
-            self._do_write("add", [row])
+            # One atomic commit, so a failed write cannot drop the stored version.
+            self._do_write("merge_insert", "id", rows=[row])
 
     def touch_records(self, record_ids: list[str]) -> None:
         """Update last_accessed to now for the given record IDs.

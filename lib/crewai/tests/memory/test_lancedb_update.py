@@ -47,3 +47,22 @@ def test_update_replaces_existing_record(tmp_path: Path) -> None:
 
     assert storage.get_record(original.id) == replacement
     assert storage.count() == 1
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [{"content": "cut emoji \ud83d"}, {"embedding": [float("nan"), 1.0]}],
+    ids=["lone-surrogate", "nan-vector"],
+)
+def test_update_rejected_by_lancedb_preserves_existing_record(
+    tmp_path: Path, invalid: dict[str, object]
+) -> None:
+    storage = LanceDBStorage(path=tmp_path / "memory", vector_dim=2, compact_every=0)
+    original = MemoryRecord(content="original content", embedding=[1.0, 0.0])
+    storage.save([original])
+
+    with pytest.raises((ValueError, RuntimeError)):
+        storage.update(original.model_copy(update=invalid))
+
+    assert storage.get_record(original.id) == original
+    assert storage.count() == 1
