@@ -77,3 +77,30 @@ def test_content_rejected_by_storage_keeps_the_record_to_delete(
         _remember(memory, "new address \ud83d")
 
     assert "old address" in _contents(storage)
+
+
+def test_failed_delete_is_reported_and_keeps_the_new_record(tmp_path: Path) -> None:
+    memory, storage = _memory_with_two_records(tmp_path)
+
+    with (
+        patch.object(storage, "delete", side_effect=OSError("disk full")),
+        pytest.raises(OSError, match="disk full"),
+    ):
+        _remember(memory, "new address")
+
+    assert _contents(storage) == ["new address", "new phone", "old address"]
+
+
+def test_all_records_are_deleted_without_an_insert(tmp_path: Path) -> None:
+    memory, storage = _memory_with_two_records(tmp_path)
+    memory._llm.call.return_value = ConsolidationPlan(
+        actions=[
+            ConsolidationAction(action="delete", record_id="stale"),
+            ConsolidationAction(action="delete", record_id="kept"),
+        ],
+        insert_new=False,
+    )
+
+    _remember(memory, "outdated")
+
+    assert _contents(storage) == []

@@ -439,11 +439,9 @@ class EncodingFlow(Flow[EncodingState]):
         for (rid, _), emb in zip(update_list, update_embeddings, strict=False):
             update_emb_map[rid] = emb
 
-        # Hold the write lock for the entire update + insert + delete sequence
-        # so no other pipeline can interleave and cause version conflicts.
-        # The lock is reentrant (RLock), so the individual storage methods
-        # can re-acquire it without deadlocking.
-        # Collect records to insert (outside lock -- pure data assembly)
+        # Each storage call below locks on its own, so the update + insert + delete
+        # sequence is not atomic.
+        # Collect records to insert (pure data assembly)
         to_insert: list[tuple[int, MemoryRecord]] = []
         for i, item in enumerate(items):
             if item.dropped or item.plan is None:
