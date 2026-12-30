@@ -28,7 +28,7 @@ No extra install beyond `crewai-tools`. Ensure your selected LLM supports vision
 ```python Code
 from crewai_tools import OCRTool
 
-print(OCRTool().run(image_path_url="/tmp/receipt.png"))
+print(OCRTool().run(image_path_url="receipt.png"))
 ```
 
 ### With an agent
@@ -59,6 +59,8 @@ result = crew.kickoff()
 
 - Ensure the selected LLM supports image inputs.
 - For large images, consider downscaling to reduce token usage.
+- If no `llm` is supplied, the tool defaults to `LLM(model="gpt-6-luna")`.
+- Local files are always sent as `data:image/jpeg;base64` regardless of actual image type.
  - You can pass a specific LLM instance to the tool (e.g., `LLM(model="gpt-4o")`) if needed, matching the README guidance.
 
 ## Example

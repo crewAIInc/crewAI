@@ -39,7 +39,7 @@ class XMLLoader(BaseLoader):
 
     def _parse_xml(self, content: str, source_ref: str) -> LoaderResult:
         try:
-            if content.strip().startswith("<"):
+            if content.lstrip("\ufeff").strip().startswith("<"):
                 root = fromstring(content)  # noqa: S314
             else:
                 root = parse(source_ref).getroot()  # noqa: S314

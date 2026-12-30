@@ -1,214 +1,175 @@
-"""Tests for MCPClient connect authentication error handling."""
+"""How MCPClient.connect() reports a connection that fails, hangs or is cancelled."""
 
 import asyncio
-from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from contextlib import contextmanager
+import socket
 
-import httpx
 import pytest
 
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.types.mcp_events import MCPConnectionFailedEvent
 from crewai.mcp.client import MCPClient
-from crewai.mcp.exceptions import MCPAuthenticationError
+from crewai.mcp.exceptions import (
+    MCPAuthenticationError,
+    MCPConnectionError,
+    MCPHTTPError,
+)
 from crewai.mcp.transports.base import BaseTransport, TransportType
 from crewai.mcp.transports.http import HTTPTransport
+from crewai.mcp.transports.sse import SSETransport
+from crewai.mcp.types import JSONRPCMessage
+from tests.mcp.servers import Reply, Request, ScriptedServer, minimal_mcp, serve
 
 
-class MockTransport(BaseTransport):
-    """Minimal transport stub for connect() error-path tests."""
-
-    @property
-    def transport_type(self) -> TransportType:
-        return TransportType.STREAMABLE_HTTP
-
-    async def connect(self) -> "MockTransport":
-        self._read_stream = MagicMock()
-        self._write_stream = MagicMock()
-        self._connected = True
-        return self
-
-    async def disconnect(self) -> None:
-        self._connected = False
-
-    async def __aenter__(self) -> "MockTransport":
-        return await self.connect()
-
-    async def __aexit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc_val: BaseException | None,
-        exc_tb: Any,
-    ) -> None:
-        await self.disconnect()
+pytestmark = pytest.mark.block_network(allowed_hosts=[r"^127\.0\.0\.1$"])
 
 
-def _http_status_error(status_code: int) -> httpx.HTTPStatusError:
-    request = httpx.Request("POST", "https://mcp.example.com/mcp")
-    response = httpx.Response(status_code, text="refused", request=request)
-    return httpx.HTTPStatusError(
-        f"HTTP {status_code}",
-        request=request,
-        response=response,
-    )
+@contextmanager
+def connection_failures():
+    events: list[MCPConnectionFailedEvent] = []
+    with crewai_event_bus.scoped_handlers():
 
-
-@pytest.mark.asyncio
-async def test_connect_cancelled_with_auth_status_in_cleanup():
-    transport = MockTransport()
-    client = MCPClient(transport)
-    auth_error = _http_status_error(401)
-    failed_events: list[MCPConnectionFailedEvent] = []
-
-    mock_session = MagicMock()
-    mock_session.initialize = AsyncMock(side_effect=asyncio.CancelledError())
-    mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-    mock_session.__aexit__ = AsyncMock(return_value=None)
-
-    with (
-        patch("mcp.ClientSession", return_value=mock_session),
-        patch.object(
-            client,
-            "_cleanup_on_error",
-            AsyncMock(return_value=auth_error),
-        ),
-        crewai_event_bus.scoped_handlers(),
-    ):
         @crewai_event_bus.on(MCPConnectionFailedEvent)
         def _capture(_: object, event: MCPConnectionFailedEvent) -> None:
-            failed_events.append(event)
+            events.append(event)
 
-        with pytest.raises(MCPAuthenticationError) as exc_info:
-            await client.connect()
-
+        yield events
         assert crewai_event_bus.flush(timeout=10)
 
-    assert exc_info.value.status_code == 401
-    assert len(failed_events) == 1
-    assert failed_events[0].error_type == "authentication"
-    assert failed_events[0].status_code == 401
-    assert "401 Unauthorized" in failed_events[0].error
+
+def never_answers(request: Request) -> Reply:
+    return Reply(events=[], stay_open=True)
 
 
 @pytest.mark.asyncio
-async def test_connect_cancelled_without_underlying_failure_emits_cancelled():
-    transport = MockTransport()
-    client = MCPClient(transport)
-    failed_events: list[MCPConnectionFailedEvent] = []
+@pytest.mark.parametrize(
+    ("transport_class", "path"), [(HTTPTransport, "/mcp"), (SSETransport, "/sse")]
+)
+async def test_refused_credentials_raise_and_report_authentication(
+    transport_class, path
+):
+    with serve(ScriptedServer(lambda request: Reply(status=401))) as url:
+        client = MCPClient(transport_class(url=f"{url}{path}"))
+        with connection_failures() as failures:
+            with pytest.raises(MCPAuthenticationError, match="401 Unauthorized") as raised:
+                await client.connect()
 
-    mock_session = MagicMock()
-    mock_session.initialize = AsyncMock(side_effect=asyncio.CancelledError())
-    mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-    mock_session.__aexit__ = AsyncMock(return_value=None)
+    assert raised.value.status_code == 401
+    (failure,) = failures
+    assert failure.error_type == "authentication"
+    assert failure.status_code == 401
+    assert "401 Unauthorized" in failure.error
+    assert failure.server_url == f"{url}{path}"
+    assert client.connected is False
 
-    with (
-        patch("mcp.ClientSession", return_value=mock_session),
-        patch.object(client, "_cleanup_on_error", AsyncMock(return_value=None)),
-        crewai_event_bus.scoped_handlers(),
-    ):
-        @crewai_event_bus.on(MCPConnectionFailedEvent)
-        def _capture(_: object, event: MCPConnectionFailedEvent) -> None:
-            failed_events.append(event)
 
-        with pytest.raises(asyncio.CancelledError):
+@pytest.mark.asyncio
+async def test_another_refusal_raises_and_reports_the_http_status():
+    with serve(ScriptedServer(lambda request: Reply(status=503))) as url:
+        client = MCPClient(HTTPTransport(url=f"{url}/mcp"))
+        with connection_failures() as failures:
+            with pytest.raises(MCPHTTPError, match="503 Service Unavailable"):
+                await client.connect()
+
+    (failure,) = failures
+    assert (failure.error_type, failure.status_code) == ("http_error", 503)
+
+
+@pytest.mark.asyncio
+async def test_an_unreachable_server_raises_and_reports_a_network_failure():
+    with socket.socket() as placeholder:
+        placeholder.bind(("127.0.0.1", 0))
+        port = placeholder.getsockname()[1]
+
+    client = MCPClient(HTTPTransport(url=f"http://127.0.0.1:{port}/mcp"))
+    with connection_failures() as failures:
+        with pytest.raises(MCPConnectionError, match="Failed to connect to MCP server"):
             await client.connect()
 
-        assert crewai_event_bus.flush(timeout=10)
-
-    assert len(failed_events) == 1
-    assert failed_events[0].error_type == "cancelled"
-    assert failed_events[0].error == "Connection cancelled"
+    (failure,) = failures
+    assert (failure.error_type, failure.status_code) == ("network", None)
 
 
 @pytest.mark.asyncio
-async def test_connect_raises_authentication_error_for_typed_transport_failure():
-    transport = MockTransport()
-    client = MCPClient(transport)
-    failed_events: list[MCPConnectionFailedEvent] = []
+async def test_a_server_that_never_answers_times_out():
+    with serve(ScriptedServer(never_answers)) as url:
+        client = MCPClient(HTTPTransport(url=f"{url}/mcp"), connect_timeout=1)
+        with connection_failures() as failures:
+            with pytest.raises(
+                MCPConnectionError, match="MCP connection timed out after 1 seconds"
+            ):
+                await client.connect()
 
-    mock_session = MagicMock()
-    mock_session.initialize = AsyncMock(
-        side_effect=MCPAuthenticationError(401)
-    )
-    mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-    mock_session.__aexit__ = AsyncMock(return_value=None)
+    (failure,) = failures
+    assert failure.error_type == "timeout"
+    assert client.connected is False
 
-    with (
-        patch("mcp.ClientSession", return_value=mock_session),
-        patch.object(
-            client,
-            "_cleanup_on_error",
-            AsyncMock(return_value=None),
-        ),
-        crewai_event_bus.scoped_handlers(),
-    ):
-        @crewai_event_bus.on(MCPConnectionFailedEvent)
-        def _capture(_: object, event: MCPConnectionFailedEvent) -> None:
-            failed_events.append(event)
 
+@pytest.mark.asyncio
+async def test_a_cancelled_connect_stays_cancelled_and_reports_it():
+    server = ScriptedServer(never_answers)
+    with serve(server) as url:
+        client = MCPClient(HTTPTransport(url=f"{url}/mcp"))
+        with connection_failures() as failures:
+            connecting = asyncio.create_task(client.connect())
+            while not server.requests:
+                await asyncio.sleep(0.01)
+            connecting.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await connecting
+
+    (failure,) = failures
+    assert (failure.error_type, failure.error) == ("cancelled", "Connection cancelled")
+    assert client.connected is False
+
+
+@pytest.mark.asyncio
+async def test_a_client_connects_after_an_earlier_attempt_was_refused():
+    refused: list[Request] = []
+
+    def respond(request: Request) -> Reply:
+        if not refused:
+            refused.append(request)
+            return Reply(status=401)
+        return minimal_mcp(request)
+
+    with serve(ScriptedServer(respond)) as url:
+        client = MCPClient(HTTPTransport(url=f"{url}/mcp"), max_retries=1)
         with pytest.raises(MCPAuthenticationError):
             await client.connect()
 
-        assert crewai_event_bus.flush(timeout=10)
-
-    assert len(failed_events) == 1
-    assert failed_events[0].error_type == "authentication"
+        async with client:
+            assert await client.call_tool("echo", {"n": 1}) == '{"n": 1}'
 
 
 @pytest.mark.asyncio
-async def test_connect_cancelled_during_initialize_recovers_auth_on_transport_unwind():
-    transport = HTTPTransport(url="https://mcp.example.com/mcp")
-    client = MCPClient(transport)
-    auth_error = _http_status_error(401)
-    failed_events: list[MCPConnectionFailedEvent] = []
+async def test_disconnect_keeps_a_typed_error_a_transport_raises_while_closing():
+    refusal = MCPAuthenticationError(401)
 
-    mock_streams = (MagicMock(), MagicMock(), None)
-    mock_context = MagicMock()
-    mock_context.__aenter__ = AsyncMock(return_value=mock_streams)
-    mock_context.__aexit__ = AsyncMock(side_effect=auth_error)
+    class RefusedOnClose(BaseTransport):
+        @property
+        def transport_type(self) -> TransportType:
+            return TransportType.STREAMABLE_HTTP
 
-    mock_session = MagicMock()
-    mock_session.initialize = AsyncMock(side_effect=asyncio.CancelledError())
-    mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-    mock_session.__aexit__ = AsyncMock(return_value=None)
+        async def connect(self) -> "RefusedOnClose":
+            self._open()
+            return self
 
-    with (
-        patch(
-            "mcp.client.streamable_http.streamablehttp_client",
-            return_value=mock_context,
-        ),
-        patch("mcp.ClientSession", return_value=mock_session),
-        crewai_event_bus.scoped_handlers(),
-    ):
-        @crewai_event_bus.on(MCPConnectionFailedEvent)
-        def _capture(_: object, event: MCPConnectionFailedEvent) -> None:
-            failed_events.append(event)
+        async def send(self, message: JSONRPCMessage) -> None:
+            if message.id is not None:
+                self._deliver(
+                    JSONRPCMessage(id=message.id, result={"protocolVersion": "2025-06-18"})
+                )
 
-        with pytest.raises(MCPAuthenticationError) as exc_info:
-            await client.connect()
+        async def disconnect(self) -> None:
+            self._close()
+            raise refusal
 
-        assert crewai_event_bus.flush(timeout=10)
+    client = MCPClient(RefusedOnClose())
+    await client.connect()
 
-    mock_context.__aexit__.assert_awaited()
-    assert exc_info.value.status_code == 401
-    assert len(failed_events) == 1
-    assert failed_events[0].error_type == "authentication"
-    assert failed_events[0].status_code == 401
+    with pytest.raises(MCPAuthenticationError) as raised:
+        await client.disconnect()
 
-
-@pytest.mark.asyncio
-async def test_disconnect_preserves_authentication_error_from_teardown():
-    transport = MockTransport()
-    client = MCPClient(transport)
-    auth_error = MCPAuthenticationError(401)
-    transport._connected = True
-    client._initialized = True
-
-    with patch.object(
-        client._exit_stack, "aclose", AsyncMock(side_effect=auth_error)
-    ):
-        with pytest.raises(MCPAuthenticationError) as exc_info:
-            await client.disconnect()
-
-    assert exc_info.value is auth_error
-    assert not client.connected
+    assert raised.value is refusal
+    assert client.connected is False

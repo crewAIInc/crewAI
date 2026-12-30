@@ -444,3 +444,217 @@ def test_a_real_agent_project_is_asked_for_its_models_key(
     runner.run_agent()
 
     assert asked == [key_name]
+
+
+# ── Quitting the chat while a turn is stalled ───────────────
+
+_STALLED_CHAT_SCRIPT = """
+import asyncio, sys, time
+import crewai.project
+from crewai import Agent
+from crewai.llms.base_llm import BaseLLM
+from crewai_cli import input_prompt, run_agent
+from crewai_cli.crew_run_tui import CrewRunApp
+
+class StalledLLM(BaseLLM):
+    def call(self, messages, **kwargs):
+        time.sleep(float(sys.argv[2]))  # a provider that does not answer
+        return "Final Answer: late"
+
+    async def acall(self, messages, **kwargs):
+        return self.call(messages, **kwargs)
+
+agent = Agent(role="A", goal="G", backstory="B", llm=StalledLLM(model="stalled"), conversational=True)
+
+def run_headless(app):
+    async def quit_mid_turn(pilot):
+        app.query_one("#conversation-input").value = "hi"
+        await pilot.press("enter")
+        await pilot.pause(0.5)
+        await pilot.press("q")
+    return asyncio.run(app.run_async(headless=True, auto_pilot=quit_mid_turn))
+
+# Only the terminal and the project's files are replaced.
+CrewRunApp.run = run_headless
+input_prompt.is_interactive = run_agent.is_interactive = lambda: True
+crewai.project.load_agent_project = lambda: agent
+
+sys.stdout.write("chat opened\\n")  # buffered: the pipe is not a terminal
+if sys.argv[1] == "crewai-run":
+    run_agent.run_agent()
+else:
+    agent.chat(tui=True)
+print("caller resumed")
+"""
+
+
+def _quiet_env() -> dict[str, str]:
+    import os
+
+    return dict(
+        os.environ,
+        CREWAI_TRACING_ENABLED="false",
+        CREWAI_DISABLE_TELEMETRY="true",
+        CREWAI_DISABLE_VERSION_CHECK="true",
+    )
+
+
+def _stalled_flow(started, release):
+    from crewai.flow import ConversationState, Flow, listen
+
+    class StalledFlow(Flow[ConversationState]):
+        conversational = True
+
+        @listen("converse")
+        def converse_turn(self) -> str:
+            started.set()
+            release.wait(30)
+            return "late"
+
+    return StalledFlow()
+
+
+async def _quit_mid_turn(app, started) -> None:
+    async def pilot(pilot):
+        app.query_one("#conversation-input").value = "hi"
+        await pilot.press("enter")
+        for _ in range(200):
+            if started.is_set():
+                break
+            await pilot.pause(0.02)
+        assert started.is_set()
+        await pilot.press("q")
+
+    await app.run_async(headless=True, auto_pilot=pilot)
+
+
+def test_crewai_run_ends_promptly_when_quit_during_a_stalled_turn(tmp_path):
+    import sys
+    import time
+
+    env = _quiet_env()
+    started = time.monotonic()
+    result = subprocess.run(
+        [sys.executable, "-c", _STALLED_CHAT_SCRIPT, "crewai-run", "120"],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=tmp_path,
+        timeout=60,
+    )
+    # Imports take a few seconds; the stalled turn alone would take 120.
+    assert time.monotonic() - started < 30
+    # The code the CLI uses for a run the user aborted, not a success.
+    assert result.returncode == 130, result.stderr
+    # Output written before the exit was flushed, and nothing ran after it.
+    assert result.stdout.startswith("chat opened\n")
+    assert "caller resumed" not in result.stdout
+
+
+@pytest.mark.asyncio
+async def test_quitting_during_a_stalled_turn_runs_the_handler_after_the_tui_closes(
+    monkeypatch,
+):
+    import threading
+
+    from crewai_cli.crew_run_tui import CrewRunApp
+
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+    started, release = threading.Event(), threading.Event()
+    app = CrewRunApp(crew_name="Demo", conversational=True)
+    app._flow = _stalled_flow(started, release)
+    calls = []
+    app._on_abandoned_turn = lambda: calls.append(
+        (app.is_running, release.is_set(), app._discard_trace_on_exit)
+    )
+    try:
+        await _quit_mid_turn(app, started)
+    finally:
+        release.set()
+    # Called once, with the terminal back and the turn still waiting.
+    assert calls == [(False, False, True)]
+
+
+@pytest.mark.asyncio
+async def test_quitting_after_a_turn_returned_does_not_run_the_handler(monkeypatch):
+    from crewai_cli.crew_run_tui import CrewRunApp
+    from crewai.flow import ConversationState, Flow, listen
+
+    class QuickFlow(Flow[ConversationState]):
+        conversational = True
+
+        @listen("converse")
+        def converse_turn(self) -> str:
+            return "done"
+
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+    app = CrewRunApp(crew_name="Demo", conversational=True)
+    app._flow = QuickFlow()
+    app._on_abandoned_turn = lambda: pytest.fail("no turn was waiting")
+
+    async def pilot(pilot):
+        app.query_one("#conversation-input").value = "hi"
+        await pilot.press("enter")
+        for _ in range(200):
+            if app._conversation_messages[-1:] == [("assistant", "done")]:
+                break
+            await pilot.pause(0.02)
+        app.query_one("#conversation-input").value = "exit"
+        await pilot.press("enter")
+
+    await app.run_async(headless=True, auto_pilot=pilot)
+    assert app._conversation_messages[-1] == ("assistant", "done")
+
+
+def test_bare_run_lets_the_chat_end_its_process_on_a_stalled_turn(tmp_path, monkeypatch):
+    import crewai.project
+
+    from crewai_cli import kickoff_flow
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(runner, "is_interactive", lambda: True)
+    handlers = []
+    agent = SimpleNamespace(
+        chat=lambda **kwargs: handlers.append(kickoff_flow.on_abandoned_turn.get())
+    )
+    monkeypatch.setattr(crewai.project, "load_agent_project", lambda: agent)
+    runner.run_agent()
+    assert handlers == [runner._exit_abandoning_turn]
+    assert kickoff_flow.on_abandoned_turn.get() is None
+
+
+def test_chat_called_from_a_program_never_ends_its_process(monkeypatch):
+    from crewai_cli import kickoff_flow
+
+    handlers = []
+
+    class FakeCrewRunApp:
+        def __init__(self, **kwargs) -> None:
+            self._status = "completed"
+            self._crew_result = None
+
+        def run(self) -> None:
+            handlers.append(self._on_abandoned_turn)
+
+    monkeypatch.setattr("crewai_cli.crew_run_tui.CrewRunApp", FakeCrewRunApp)
+    monkeypatch.setattr("crewai.events.event_listener.EventListener", lambda: None)
+    kickoff_flow._run_conversational_flow_tui(SimpleNamespace(name="Chat"))
+    assert handlers == [None]
+
+
+def test_a_program_quitting_during_a_stalled_turn_waits_for_it(tmp_path):
+    """The same quit from a user's own program keeps its process: it resumes
+    once the turn returns instead of being ended."""
+    import sys
+
+    env = _quiet_env()
+    result = subprocess.run(
+        [sys.executable, "-c", _STALLED_CHAT_SCRIPT, "program", "1"],
+        capture_output=True,
+        text=True,
+        env=env,
+        cwd=tmp_path,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.endswith("caller resumed\n")

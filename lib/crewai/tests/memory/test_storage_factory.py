@@ -50,7 +50,8 @@ def test_factory_receives_the_raw_spec():
         return object()
 
     factory.set_memory_storage_factory(make)
-    Memory(storage="some/custom/path")
+    mem = Memory(storage="some/custom/path")
+    _ = mem._storage
 
     assert seen == ["some/custom/path"]
 
