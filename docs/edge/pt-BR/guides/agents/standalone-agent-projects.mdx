@@ -106,6 +106,19 @@ Edite `agent.json`:
 
 Esses são campos do construtor de Agent. Forneça a solicitação por meio de `messages` em tempo de execução; não adicione um campo `input` fixo à definição.
 
+### Usar vários modelos
+
+`llm` também pode listar vários modelos, e um deles é escolhido a cada turno. Dê a cada um o seu `model`, uma nota em `when` sobre quando usá-lo e as configurações que precisar:
+
+```json agent.json
+"llm": [
+  {"model": "openai/gpt-6-luna", "when": "Everyday requests", "api": "responses"},
+  {"model": "openai/gpt-6.3-astra", "when": "Hard requests: judgment, long writing, many sources", "api": "responses"}
+]
+```
+
+Um objeto `llm` com a chave `model` é um único modelo; uma lista indica vários. Veja "Escolhendo um Modelo para Cada Execução" na [página de agentes](/edge/pt-BR/concepts/agents) para saber como a escolha é feita.
+
 ### Escolher YAML ou Python
 
 ```shell Terminal

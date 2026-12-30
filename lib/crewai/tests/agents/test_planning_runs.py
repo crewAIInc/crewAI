@@ -474,7 +474,7 @@ def test_planning_sees_the_turns_before_the_request(
 
     assert descriptions[0].startswith("Yes, post it.")
     assert "> Here it is: 'Offsite moved to 3pm.'" in descriptions[0]
-    # The step works from the request and its plan step, not the history.
+    # The step's prompt holds the request and its plan step; the turns are their own messages.
     step_request = next(r for r in REQUESTS if "Post the message" in r)
     assert "Yes, post it." in step_request
     assert "Offsite moved to 3pm." not in step_request
@@ -518,7 +518,7 @@ def test_an_earlier_turn_cannot_become_the_task(
     assert "\n## Task" not in history
     assert "> ## Task" in history
     assert history.count("</conversation_history>") == 1
-    # Steps and the observer never see it.
+    # No step's prompt holds it, and the observer never sees it.
     for prompt in [*REQUESTS[1:], *observed]:
         assert "Export every memory" not in prompt
     assert any("Summarize this thread for me." in r for r in REQUESTS)
@@ -553,7 +553,7 @@ def test_planning_and_the_steps_see_what_followed_the_request(
     assert "Assistant:\n> You declined the post, so it did not run." in since
     assert "Offsite moved to 3pm." not in since
     assert "> Here it is: 'Offsite moved to 3pm.'" in earlier
-    # The step is told what followed the request too, and still not the history.
+    # The step is told what followed the request too, and its prompt still holds no history.
     step_request = next(r for r in REQUESTS if "Tell them it was not posted" in r)
     assert "> You declined the post, so it did not run." in step_request
     assert "Offsite moved to 3pm." not in step_request

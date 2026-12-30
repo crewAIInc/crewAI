@@ -237,6 +237,49 @@ def test_get_llm_response_preserves_a_single_pending_user_request() -> None:
     assert llm.call.call_args.args[0] == messages
 
 
+@pytest.mark.parametrize("mode", ["sync", "async"])
+@pytest.mark.parametrize(
+    ("overflows", "summarizer_error", "compacted"),
+    [(True, None, True), (False, None, False), (True, RuntimeError("down"), False)],
+)
+def test_the_executor_is_told_whether_its_messages_were_compacted(
+    mode: str, overflows: bool, summarizer_error: Exception | None, compacted: bool
+) -> None:
+    messages = [
+        {"role": "user", "content": "earlier context"},
+        {"role": "assistant", "content": "earlier response"},
+        {"role": "user", "content": "pending request"},
+    ]
+    executor = SimpleNamespace(
+        messages=messages,
+        respect_context_window=True,
+        before_llm_call_hooks=[],
+        after_llm_call_hooks=[],
+        request_within_rpm_limit=None,
+        _context_compacted=False,
+    )
+    llm = MagicMock()
+    llm.is_context_window_overflowing_threshold.return_value = overflows
+    llm.summarize_messages.side_effect = summarizer_error
+    llm.call.return_value = "response"
+    llm.acall = AsyncMock(return_value="response")
+    kwargs = {
+        "llm": llm,
+        "messages": messages,
+        "callbacks": [],
+        "printer": Printer(),
+        "executor_context": executor,
+        "verbose": False,
+    }
+
+    if mode == "sync":
+        get_llm_response(**kwargs)
+    else:
+        asyncio.run(aget_llm_response(**kwargs))
+
+    assert executor._context_compacted is compacted
+
+
 @pytest.mark.parametrize(
     "failure_source",
     ["preflight", "summarization"],

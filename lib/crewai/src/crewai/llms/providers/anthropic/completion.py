@@ -14,6 +14,7 @@ from crewai.llms.base_llm import (
     JsonResponseFormat,
     LLMCallBlockedError,
     MissingAPIKeyError,
+    _configured_input,
     _without_placeholder,
     llm_call_context,
 )
@@ -356,6 +357,13 @@ class AnthropicCompletion(BaseLLM):
         if self._async_client is None:
             self._async_client = self._build_async_client()
         return self._async_client
+
+    def _counts_tokens_remotely(self) -> bool:
+        return True
+
+    def _preflight_extra_input(self) -> str | None:
+        """The configured response format, sent when a call passes none."""
+        return _configured_input(self.response_format)
 
     def get_input_tokens_count(
         self,

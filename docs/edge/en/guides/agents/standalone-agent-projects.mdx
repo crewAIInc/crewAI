@@ -106,6 +106,19 @@ Edit `agent.json`:
 
 These are Agent constructor fields. Supply the request through `messages` at runtime; do not add a fixed `input` field to the definition.
 
+### Use several models
+
+`llm` can also list several models, and one is picked for each turn. Give each its `model`, a note under `when` on when to use it, and any settings:
+
+```json agent.json
+"llm": [
+  {"model": "openai/gpt-6-luna", "when": "Everyday requests", "api": "responses"},
+  {"model": "openai/gpt-6.3-astra", "when": "Hard requests: judgment, long writing, many sources", "api": "responses"}
+]
+```
+
+An `llm` object with a `model` key is one model; a list names several. See [Choosing a Model for Each Run](/edge/en/concepts/agents#choosing-a-model-for-each-run) for how the pick is made.
+
 ### Choose YAML or Python
 
 ```shell Terminal
