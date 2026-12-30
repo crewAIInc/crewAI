@@ -12,6 +12,7 @@ import mimetypes
 from pathlib import Path
 import re
 from typing import Any, Literal
+import unicodedata
 import uuid
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -99,6 +100,8 @@ def resolve_artifact(
     """
     if isinstance(artifact, Artifact):
         return artifact
+    # NFC first: decomposed cafe\u0301 must not collide with plain cafe.
+    name = unicodedata.normalize("NFC", name)
     slug = re.sub(r"[^a-z0-9.]+", "-", name.lower()).strip("-.")
     identifier = slug[:64].rstrip("-.") or "output"
     if not slug or len(slug) > 64 or any(
