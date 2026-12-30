@@ -20,7 +20,7 @@ class EmbeddingConfig(BaseModel):
     """Configuration for embedding providers."""
 
     provider: str = Field(description="Embedding provider name")
-    model: str = Field(description="Model name to use")
+    model: str | None = Field(description="Model name to use, or the provider default")
     api_key: str | None = Field(default=None, description="API key for the provider")
     timeout: float | None = Field(
         default=30.0, description="Request timeout in seconds"
@@ -78,7 +78,7 @@ class EmbeddingService:
         if model is None:
             if provider == "openrouter":
                 model = "openai/text-embedding-3-small"
-            else:
+            elif provider == "openai":
                 model = "text-embedding-3-small"
 
         self.config = EmbeddingConfig(
@@ -142,7 +142,7 @@ class EmbeddingService:
 
     def _build_provider_config(self) -> dict[str, Any]:
         """Build configuration dictionary for CrewAI's embedding factory."""
-        base_config = {"provider": self.config.provider, "config": {}}
+        base_config: dict[str, Any] = {"provider": self.config.provider, "config": {}}
 
         # Provider-specific configuration mapping
         if self.config.provider == "openai":
@@ -254,6 +254,11 @@ class EmbeddingService:
                 **self.config.extra_config,
             }
 
+        base_config["config"] = {
+            key: value
+            for key, value in base_config["config"].items()
+            if key not in {"model", "model_name"} or value is not None
+        }
         return base_config
 
     def embed_text(self, text: str) -> list[float]:
