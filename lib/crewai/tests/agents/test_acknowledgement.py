@@ -17,6 +17,10 @@ from crewai.agent.acknowledgement import _own_copy, acknowledging
 from crewai.agent.conversation import agent_flow
 from crewai.events.types.llm_events import LLMStreamChunkEvent
 from crewai.flow.persistence import SQLiteFlowPersistence
+from crewai.hooks.llm_hooks import (
+    register_after_llm_call_hook,
+    unregister_after_llm_call_hook,
+)
 from crewai.llms.base_llm import BaseLLM, llm_call_context
 from crewai.tools import BaseTool
 
@@ -119,6 +123,12 @@ def talk(flow: Any, message: str = "Review the lease", **kwargs: Any) -> tuple[s
         return text, turn.result
 
 
+def join_side_call() -> None:
+    for thread in threading.enumerate():
+        if thread.name == "crewai-acknowledgement":
+            thread.join(10)
+
+
 def written(light: ChatLLM, heavy: ChatLLM) -> int:
     return len(light.asked_for_line) + len(heavy.asked_for_line)
 
@@ -184,9 +194,7 @@ def test_a_line_written_after_the_answer_began_is_left_out(models, heard):
     text, _ = talk(agent_flow(lambda: make_agent([light, heavy]))())
 
     assert done.wait(10)
-    for thread in threading.enumerate():
-        if thread.name == "crewai-acknowledgement":
-            thread.join(10)
+    join_side_call()
     assert text == "from heavy"
     assert texts == ["from heavy"]
 
@@ -201,10 +209,50 @@ def test_a_line_that_fails_changes_nothing_for_the_turn(models, caplog):
     text, result = talk(agent_flow(lambda: make_agent([light, heavy]))())
 
     assert (text, result.raw) == ("from heavy", "from heavy")
-    for thread in threading.enumerate():
-        if thread.name == "crewai-acknowledgement":
-            thread.join(10)
+    join_side_call()
     assert "Could not acknowledge the message: provider is down" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("hook", "shown"),
+    [
+        (lambda c: c.response.replace("lease", "[redacted]"), "Let me look into the [redacted].\n\n"),
+        (lambda c: "" if c.response == LINE else None, ""),
+    ],
+)
+def test_a_hook_that_checks_what_is_said_checks_the_line(models, hook, shown):
+    light, heavy = models
+    said = threading.Event()
+
+    def after(context: Any) -> str | None:
+        if context.response == LINE:
+            assert context.agent.role == "Clerk"
+            said.set()
+        return hook(context)
+
+    def answer() -> None:
+        assert said.wait(10)
+        join_side_call()
+
+    heavy.before_answer = answer
+    register_after_llm_call_hook(after)
+    try:
+        text, _ = talk(agent_flow(lambda: make_agent([light, heavy]))())
+    finally:
+        unregister_after_llm_call_hook(after)
+
+    assert text == f"{shown}from heavy"
+
+
+def test_a_line_that_runs_on_is_left_out(models, caplog):
+    light, heavy = models
+    heavy.line = "I'll check your email. " * 20
+    heavy.before_answer = join_side_call
+
+    text, _ = talk(agent_flow(lambda: make_agent([light, heavy]))())
+
+    assert text == "from heavy"
+    assert "Could not acknowledge the message: the line has" in caplog.text
 
 
 @pytest.mark.parametrize("how", ["handle_turn", "kickoff", "stream off"])
@@ -311,9 +359,7 @@ def test_one_model_the_decisions_api_serves_is_asked_on_the_side(
     monkeypatch.setattr(llm_routing, "_post_decision", post)
 
     text, _ = talk(agent_flow(lambda: make_agent(llm))())
-    for thread in threading.enumerate():
-        if thread.name == "crewai-acknowledgement":
-            thread.join(10)
+    join_side_call()
 
     assert text == (f"{LINE}\n\nfrom only" if wait == "yes" else "from only")
     assert [names for _, names in posted] == [["wait"]]
@@ -325,9 +371,7 @@ def test_one_model_without_the_decisions_api_never_sends_a_line(heard):
     llm = ChatLLM("only")
 
     text, result = talk(agent_flow(lambda: make_agent(llm))())
-    for thread in threading.enumerate():
-        if thread.name == "crewai-acknowledgement":
-            thread.join(10)
+    join_side_call()
 
     assert text == "from only"
     assert (llm.questions, llm.asked_for_line) == ([], [])

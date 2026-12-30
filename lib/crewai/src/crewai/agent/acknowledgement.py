@@ -50,6 +50,9 @@ _PROMPT: Final = (
     "so don't answer it or ask anything."
 )
 
+# Characters: about twice what 15 words take. A longer line is left out.
+_MAX_LINE: Final = 200
+
 # Set to the turn's own event in the turn's context, which its model calls run in.
 _answering: ContextVar[Event | None] = ContextVar("crewai_turn_answering", default=None)
 
@@ -152,4 +155,9 @@ def _write(agent: Agent, llm: BaseLLM, request: list[LLMMessage]) -> str:
         response = llm.call(messages, response_model=_Acknowledgement, from_agent=agent)
     if isinstance(response, str):
         response = _Acknowledgement.model_validate_json(response)
-    return " ".join(response.line.split())
+    # A structured answer doesn't reach the hooks that check and redact what is said.
+    line = llm._invoke_after_llm_call_hooks(messages, response.line, agent)
+    line = " ".join(line.split())
+    if len(line) > _MAX_LINE:
+        raise ValueError(f"the line has {len(line)} characters")
+    return line
