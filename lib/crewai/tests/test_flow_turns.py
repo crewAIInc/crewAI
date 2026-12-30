@@ -425,3 +425,27 @@ def test_persisted_tracked_turn_keeps_live_records_and_jobs(tmp_path):
     # The same Flow's native turn API still reloads persisted state normally.
     restored.handle_turn("Native")
     assert restored.state is not live
+
+
+class CartTurnState(TurnState):
+    cart: list[str] = []
+
+
+def test_caller_state_is_applied_without_orphaning_live_turn_records():
+    @ConversationConfig(llm=PublicLLM(), external_editable_state=("cart",))
+    class Chat(Flow[CartTurnState]):
+        def route_turn(self, context):
+            return "converse"
+
+    flow = Chat(suppress_flow_events=True)
+    runner = TurnRunner(flow)
+
+    events = list(runner.stream_turn("Hello", turn_id="t1", state={"cart": ["apples"]}))
+
+    assert events[-1].type == "completed"
+    assert flow.state.cart == ["apples"]
+    snapshot = runner.snapshot()
+    assert [turn["status"] for turn in snapshot["turns"]] == ["completed"]
+    assert [
+        (reply["status"], "".join(reply["segments"])) for reply in snapshot["replies"]
+    ] == [("completed", "Hello world.")]

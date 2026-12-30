@@ -13,6 +13,7 @@ from the observation result — no second LLM call required.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import logging
 from typing import TYPE_CHECKING, Any
 
@@ -60,10 +61,15 @@ class PlannerObserver:
         agent: BaseAgent,
         task: Task | None = None,
         kickoff_input: str = "",
+        application_data: Callable[[], str] | None = None,
     ) -> None:
         self.agent = agent
         self.task = task
         self.kickoff_input = kickoff_input
+        # What the application attached to the request (a conversational
+        # agent's state and the app's context), built when each step is
+        # reviewed, as the planner and the steps get it.
+        self.application_data = application_data
         self.llm = self._resolve_llm()
 
     def _resolve_llm(self) -> Any:
@@ -151,11 +157,10 @@ class PlannerObserver:
             ),
         )
 
-        messages = self._build_observation_messages(
-            completed_step, result, all_completed, remaining_todos
-        )
-
         try:
+            messages = self._build_observation_messages(
+                completed_step, result, all_completed, remaining_todos
+            )
             response = self.llm.call(
                 messages,
                 response_model=StepObservation,
@@ -278,6 +283,9 @@ class PlannerObserver:
         elif self.kickoff_input:
             task_desc = extract_task_section(self.kickoff_input)
             task_goal = "Complete the task successfully"
+        if not self.task and self.application_data is not None:
+            # A step that acted on what the state holds is judged with it.
+            task_desc += self.application_data()
 
         system_prompt = I18N_DEFAULT.retrieve("planning", "observation_system_prompt")
 
