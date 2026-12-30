@@ -80,6 +80,15 @@ def validate_import_path(v: str) -> Any:
     return getattr(mod, attr)
 
 
+def preload_numpy() -> None:
+    """Load numpy before a project folder goes first on ``sys.path``.
+
+    ``import crewai`` leaves numpy for its first use. After that change to the
+    path, a project's own ``numpy`` would be imported instead.
+    """
+    import numpy  # noqa: F401 - only its place in sys.modules is needed
+
+
 ImportedDefinition: TypeAlias = Annotated[Any, AfterValidator(validate_import_path)]
 adapter = TypeAdapter(ImportedDefinition)
 

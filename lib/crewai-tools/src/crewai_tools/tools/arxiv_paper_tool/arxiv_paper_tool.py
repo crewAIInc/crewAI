@@ -62,14 +62,14 @@ class ArxivPaperTool(BaseTool):
                             filename_base = safe_title or paper["arxiv_id"]
                         else:
                             filename_base = paper["arxiv_id"]
-                        filename = f"{filename_base[:500]}.pdf"
+                        filename = self._pdf_filename(filename_base, paper["arxiv_id"])
                         save_path = Path(save_dir) / filename
 
                         self.download_pdf(paper["pdf_url"], save_path)  # type: ignore[arg-type]
                         time.sleep(self.SLEEP_DURATION)
 
             results = [self._format_paper_result(p) for p in papers]
-            return "\n\n" + "-" * 80 + "\n\n".join(results)
+            return ("\n\n" + "-" * 80 + "\n\n").join(results)
 
         except Exception as e:
             logger.error(f"ArxivTool Error: {e!s}")
@@ -97,7 +97,12 @@ class ArxivPaperTool(BaseTool):
 
         for entry in root.findall(self.ATOM_NAMESPACE + "entry"):
             raw_id = self._get_element_text(entry, "id")
-            arxiv_id = raw_id.split("/")[-1].replace(".", "_") if raw_id else "unknown"
+            if raw_id:
+                path = urllib.parse.urlparse(raw_id).path
+                identifier = path.split("/abs/", 1)[-1].strip("/")
+                arxiv_id = re.sub(r"[^a-zA-Z0-9_-]", "_", identifier) or "unknown"
+            else:
+                arxiv_id = "unknown"
 
             title = self._get_element_text(entry, "title") or "No Title"
             summary = self._get_element_text(entry, "summary") or "No Summary"
@@ -151,6 +156,27 @@ class ArxivPaperTool(BaseTool):
             f"PDF: {paper['pdf_url'] or 'N/A'}\n"
             f"Summary: {summary}"
         )
+
+    @staticmethod
+    def _pdf_filename(filename_base: str, arxiv_id: str) -> str:
+        """Build a ``.pdf`` filename that fits the 255-byte component limit.
+
+        Long paper titles used to be truncated at 500 characters, which
+        still exceeds the per-component limit of common filesystems
+        (ext4/APFS/NTFS), so the download died with ``ENAMETOOLONG``.
+        Truncate on a UTF-8 byte budget instead, and keep the arXiv id
+        as a suffix when truncating so distinct papers whose titles
+        share a long prefix do not overwrite each other.
+        """
+        suffix = ".pdf"
+        budget = 255 - len(suffix.encode("utf-8"))
+        encoded = filename_base.encode("utf-8")
+        if len(encoded) <= budget:
+            return f"{filename_base}{suffix}"
+        id_suffix = f"_{arxiv_id}"
+        keep = budget - len(id_suffix.encode("utf-8"))
+        truncated = encoded[:keep].decode("utf-8", errors="ignore").rstrip(" .")
+        return f"{truncated}{id_suffix}{suffix}"
 
     @staticmethod
     def _validate_save_path(path: str) -> Path:

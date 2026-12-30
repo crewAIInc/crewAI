@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import re
@@ -12,7 +11,6 @@ from typing_extensions import Unpack
 
 from crewai.agents.agent_builder.utilities.base_output_converter import OutputConverter
 from crewai.utilities.i18n import I18N_DEFAULT
-from crewai.utilities.internal_instructor import InternalInstructor
 from crewai.utilities.pydantic_schema_utils import generate_model_description
 
 
@@ -169,10 +167,13 @@ class Converter(OutputConverter):
 
         try:
             if self.llm.supports_function_calling():
-                return self._create_instructor().to_json()
-            return self._coerce_response_to_pydantic(
-                self.llm.call(self._build_messages())
-            ).model_dump_json()
+                response = self.llm.call(
+                    messages=self._build_messages(),
+                    response_model=self.model,
+                )
+            else:
+                response = self.llm.call(self._build_messages())
+            return self._coerce_response_to_pydantic(response).model_dump_json()
         except HookAborted:
             raise
         except Exception as e:
@@ -181,35 +182,24 @@ class Converter(OutputConverter):
             return ConverterError(f"Failed to convert text into JSON, error: {e}.")
 
     async def ato_json(self, current_attempt: int = 1) -> str | ConverterError | Any:
-        """Async equivalent of ``to_json``.
-
-        The function-calling path delegates to ``InternalInstructor`` (currently
-        sync-only); we run it via ``asyncio.to_thread`` so the event loop stays
-        free.
-        """
+        """Async equivalent of ``to_json`` — uses ``acall`` so the event loop is not blocked."""
         from crewai.hooks.dispatch import HookAborted
 
         try:
             if self.llm.supports_function_calling():
-                return await asyncio.to_thread(self._create_instructor().to_json)
-            return self._coerce_response_to_pydantic(
-                await self.llm.acall(self._build_messages())
-            ).model_dump_json()
+                response = await self.llm.acall(
+                    messages=self._build_messages(),
+                    response_model=self.model,
+                )
+            else:
+                response = await self.llm.acall(self._build_messages())
+            return self._coerce_response_to_pydantic(response).model_dump_json()
         except HookAborted:
             raise
         except Exception as e:
             if current_attempt < self.max_attempts:
                 return await self.ato_json(current_attempt + 1)
             return ConverterError(f"Failed to convert text into JSON, error: {e}.")
-
-    def _create_instructor(self) -> InternalInstructor[Any]:
-        """Create an instructor."""
-
-        return InternalInstructor(
-            llm=self.llm,
-            model=self.model,
-            content=self.text,
-        )
 
 
 def convert_to_model(

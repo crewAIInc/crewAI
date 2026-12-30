@@ -302,6 +302,7 @@ class LiteAgent(FlowTrackable, BaseModel):
     _cache_handler: CacheHandler = PrivateAttr(default_factory=CacheHandler)
     _key: str = PrivateAttr(default_factory=lambda: str(uuid.uuid4()))
     _messages: list[LLMMessage] = PrivateAttr(default_factory=list)
+    _context_compacted: bool = PrivateAttr(default=False)
     _iterations: int = PrivateAttr(default=0)
     _tool_failures: list[ToolFailureRecord] = PrivateAttr(default_factory=list)
     _kickoff_failures: list[ToolFailureRecord] = PrivateAttr(default_factory=list)

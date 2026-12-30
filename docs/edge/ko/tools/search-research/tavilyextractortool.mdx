@@ -19,6 +19,8 @@ uv add 'crewai[tools]' tavily-python
 
 ```bash
 export TAVILY_API_KEY='your-tavily-api-key'
+# Optional: send requests through a proxy instead of https://api.tavily.com
+export TAVILY_BASE_URL='https://your-proxy.example.com'
 ```
 
 ## 예제 사용법
@@ -71,6 +73,7 @@ print(result)
 - `include_images` (Optional[bool]): 추출 결과에 이미지를 포함할지 여부. 기본값은 `False`입니다.
 - `extract_depth` (Literal["basic", "advanced"]): 추출의 깊이. 더 빠르고 표면적인 추출에는 `"basic"`을, 더 포괄적인 추출에는 `"advanced"`를 사용합니다. 기본값은 `"basic"`입니다.
 - `timeout` (int): 추출 요청이 완료될 때까지 대기하는 최대 시간(초)입니다. 기본값은 `60`입니다.
+- `proxies` (Optional[Dict[str, str]]): Tavily API 요청에 사용할 선택적 프록시. 기본값은 `None`입니다.
 
 ## 고급 사용법
 
@@ -117,7 +120,7 @@ extractor_tool = TavilyExtractorTool(
 - **구성 가능한 깊이**: 기본(빠른) 및 고급(포괄적인) 추출 모드 중에서 선택할 수 있습니다
 - **이미지 지원**: 원할 경우 추출 결과에 이미지를 포함할 수 있습니다
 - **구조화된 출력**: 추출된 콘텐츠가 잘 포맷된 JSON으로 반환됩니다
-- **오류 처리**: 네트워크 시간 초과 및 추출 오류에 대한 견고한 처리
+- **오류 처리**: 이 도구는 Tavily 클라이언트에서 발생한 오류를 처리하지 않으므로, 네트워크 시간 초과 및 추출 오류가 호출자에게 그대로 전파됩니다
 
 ## 응답 형식
 

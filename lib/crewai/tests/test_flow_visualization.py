@@ -2,7 +2,11 @@
 
 import json
 import os
+import re
+import subprocess
+import sys
 import tempfile
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -226,6 +230,53 @@ def test_visualize_flow_structure_creates_html():
     assert "network-container" in html_content
     assert "drawer" in html_content
     assert "nav-controls" in html_content
+
+
+def test_visualize_flow_structure_fills_the_html_placeholders():
+    structure = build_flow_structure(SimpleFlow())
+
+    html_file = visualize_flow_structure(structure, "test_flow.html", show=False)
+
+    html_content = Path(html_file).read_text(encoding="utf-8")
+    assert "{{" not in html_content
+    assert '<link rel="stylesheet" href="test_flow_style.css" />' in html_content
+    assert '<script src="test_flow_script.js"></script>' in html_content
+    assert re.findall(r'<span class="stat-value">(.*?)</span>', html_content) == [
+        "2",
+        "1",
+        "1",
+    ]
+
+
+def test_plot_works_without_jinja2():
+    """``import crewai`` and ``Flow.plot`` must work when jinja2 is not installed."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            textwrap.dedent(
+                """
+                import sys; sys.modules['jinja2'] = None
+                from pathlib import Path
+                from crewai.flow.flow import Flow, start
+
+                class OneStep(Flow):
+                    @start()
+                    def begin(self):
+                        return "started"
+
+                html = Path(OneStep().plot("blocked.html", show=False)).read_text()
+                print("{{" in html, 'href="blocked_style.css"' in html)
+                """
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[-1] == "False True"
 
 
 def test_visualize_flow_structure_creates_assets():

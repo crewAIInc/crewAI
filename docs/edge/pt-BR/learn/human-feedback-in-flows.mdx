@@ -76,6 +76,7 @@ Quando este flow é executado, ele irá:
 | `learn` | `bool` | Não | Habilitar aprendizado HITL: destila lições do feedback e pré-revisa saídas futuras. Padrão `False`. Veja [Aprendendo com Feedback](#aprendendo-com-feedback) |
 | `learn_source` | `str` | Não | `source` da memória em que as lições são armazenadas e de onde são recuperadas. Padrão `"hitl"` |
 | `learn_strict` | `bool` | Não | Lança um erro quando a pré-revisão ou a destilação de lições falha, em vez de usar o fallback. Padrão `False` |
+| `answer_in_chat` | `bool` | Não | Permite que um cliente de chat responda a esta revisão (chat AG-UI no CrewAI AMP). Padrão `False`: a revisão é respondida apenas na fila de revisão do AMP. O próprio crewAI não muda de comportamento por causa dele |
 
 ### Uso Básico (Sem Roteamento)
 
@@ -127,6 +128,8 @@ class ReviewFlow(Flow):
 ```
 
 Quando o humano diz algo como "precisa de mais detalhes", o LLM mapeia para `"needs_revision"`, que dispara `review_content` novamente via `or_()` — criando um loop de revisão. O loop continua até que o outcome seja `"approved"` ou `"rejected"`.
+
+Uma resposta que corresponde exatamente a uma das opções de `emit`, como `approved`, é usada diretamente como outcome, sem chamar o LLM para classificá-la, então o roteamento funciona mesmo sem nenhum LLM configurado. Espaços nas extremidades são ignorados, mas maiúsculas e minúsculas não: `Approved` e qualquer outro texto continuam indo para o LLM. Um passo com `learn=True` ainda envia a resposta ao LLM para extrair lições.
 
 <Tip>
 O LLM usa saídas estruturadas (function calling) quando disponível para garantir que a resposta seja um dos seus outcomes especificados. Isso torna o roteamento confiável e previsível.
@@ -537,6 +540,7 @@ class PendingFeedbackContext:
     metadata: dict         # Metadata customizado
     llm: str | None        # LLM para mapeamento de outcome
     requested_at: datetime
+    answer_in_chat: bool   # Se um cliente de chat pode responder a esta revisão
 ```
 
 ### Exemplo Completo de Flow Assíncrono

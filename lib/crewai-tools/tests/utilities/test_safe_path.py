@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import os
 import socket
 
@@ -274,6 +275,23 @@ class TestValidateUrl:
         with pytest.raises(ValueError, match="no hostname"):
             validate_url("http:///path")
 
+    @pytest.mark.parametrize(
+        "url",
+        [
+            r"http://127.0.0.1:8899\@1.1.1.1/secret",
+            r"https://169.254.169.254\@1.1.1.1/latest/meta-data/",
+            r"http://127.0.0.1\.example.com/",
+        ],
+    )
+    def test_blocks_backslash_that_hides_the_real_host(self, url):
+        """Browsers and requests connect to the host before the backslash."""
+        with pytest.raises(ValueError, match="backslash in its host"):
+            validate_url(url)
+
+    def test_allows_backslash_after_the_host(self):
+        url = r"https://1.1.1.1/a\b?path=C:\temp"
+        assert validate_url(url) == url
+
     def test_blocks_unresolvable_host(self):
         with pytest.raises(ValueError, match="Could not resolve"):
             validate_url("http://this-host-definitely-does-not-exist-abc123.com/")
@@ -326,6 +344,10 @@ class TestIsBlockedIp:
             "::ffff:0:127.0.0.1",  # IPv4-translated (RFC 2765)
             "fec0::1",  # deprecated site-local
             "2001:0:4136:e378:8000:63bf:3fff:fdd2",  # Teredo
+            "224.0.0.1",  # multicast
+            "239.255.255.250",
+            "ff02::1",
+            "ff0e::1",
         ],
     )
     def test_blocks_non_public_addresses(self, ip):
@@ -368,3 +390,10 @@ class TestFormatSandboxError:
         message = format_sandbox_error(ValueError("something else"), "Do this.")
 
         assert message == "something else Do this."
+
+
+@pytest.mark.parametrize("name", ["safe_path", "safe_requests", "ssrf_adapter"])
+def test_old_module_path_is_the_crewai_core_module(name):
+    """Patching either path must reach the code that runs."""
+    old = importlib.import_module(f"crewai_tools.security.{name}")
+    assert old is importlib.import_module(f"crewai_core.security.{name}")
