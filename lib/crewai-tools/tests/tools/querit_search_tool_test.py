@@ -56,8 +56,8 @@ def test_runtime_parameters_and_filters_are_mapped() -> None:
             site_include=["docs.example.com"],
             site_exclude=["old.example.com"],
             time_range="w1",
-            country_include=["US", "CA"],
-            language_include=["en"],
+            country_include=["united states", "canada"],
+            language_include=["english"],
         )
 
     assert post.call_args.kwargs["json"] == {
@@ -69,8 +69,8 @@ def test_runtime_parameters_and_filters_are_mapped() -> None:
                 "exclude": ["old.example.com"],
             },
             "timeRange": {"date": "w1"},
-            "geo": {"countries": {"include": ["US", "CA"]}},
-            "languages": {"include": ["en"]},
+            "geo": {"countries": {"include": ["united states", "canada"]}},
+            "languages": {"include": ["english"]},
         },
     }
 
@@ -110,3 +110,23 @@ def test_http_error_is_reported() -> None:
         with pytest.raises(RuntimeError, match="status 401"):
             QueritSearchTool().run(query="release notes")
     post.assert_called_once()
+
+
+def test_error_code_in_http_200_response_is_reported() -> None:
+    response = _mock_response(
+        {"error_code": 429, "error_msg": "Too many requests", "search_id": "example-id"}
+    )
+    with patch(POST, return_value=response) as post:
+        with pytest.raises(RuntimeError) as exc_info:
+            QueritSearchTool().run(query="release notes")
+    post.assert_called_once()
+    message = str(exc_info.value)
+    assert "error code 429" in message
+    assert "Too many requests" in message
+    assert "search_id: example-id" in message
+
+
+def test_schema_describes_accepted_filter_values() -> None:
+    fields = QueritSearchTool().args_schema.model_fields
+    assert "united states" in fields["country_include"].description
+    assert "english" in fields["language_include"].description

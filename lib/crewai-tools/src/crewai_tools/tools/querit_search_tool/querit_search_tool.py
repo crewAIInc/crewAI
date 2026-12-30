@@ -20,8 +20,22 @@ class QueritSearchToolSchema(BaseModel):
     site_include: list[str] | None = None
     site_exclude: list[str] | None = None
     time_range: str | None = Field(default=None, pattern=TIME_RANGE_PATTERN)
-    country_include: list[str] | None = None
-    language_include: list[str] | None = None
+    country_include: list[str] | None = Field(
+        default=None,
+        description=(
+            "Only return results from these countries. Use full lowercase names: "
+            "argentina, australia, brazil, canada, colombia, france, germany, india, "
+            "indonesia, japan, mexico, nigeria, philippines, south korea, spain, "
+            "united kingdom, united states."
+        ),
+    )
+    language_include: list[str] | None = Field(
+        default=None,
+        description=(
+            "Only return results in these languages. Use lowercase names: english, "
+            "japanese, korean, german, french, spanish, portuguese, russian."
+        ),
+    )
 
 
 class QueritSearchTool(BaseTool):
@@ -67,7 +81,7 @@ class QueritSearchTool(BaseTool):
         """Search Querit and return the JSON response.
 
         Raises:
-            RuntimeError: If the HTTP request fails or returns an error status.
+            RuntimeError: If the HTTP request fails or the response reports an error code.
             TypeError: If the response is not a JSON object.
         """
         payload: QueritSearchResponse = {
@@ -126,4 +140,14 @@ class QueritSearchTool(BaseTool):
         data = response.json()
         if not isinstance(data, dict):
             raise TypeError("Querit API response must be a JSON object")
+        error_code = data.get("error_code")
+        if error_code is not None and error_code != 200:
+            message = f"Querit API request failed with error code {error_code}"
+            error_msg = data.get("error_msg")
+            if error_msg:
+                message += f": {error_msg}"
+            search_id = data.get("search_id")
+            if search_id is not None:
+                message += f" (search_id: {search_id})"
+            raise RuntimeError(message)
         return data
