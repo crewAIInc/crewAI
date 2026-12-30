@@ -3,92 +3,17 @@
 import json
 from pathlib import Path
 import tempfile
-from typing import Any, ClassVar
+from typing import Any
 import webbrowser
-
-from jinja2 import Environment, FileSystemLoader, nodes, select_autoescape
-from jinja2.ext import Extension
-from jinja2.parser import Parser
 
 from crewai.flow.visualization.builder import calculate_execution_paths
 from crewai.flow.visualization.types import FlowStructure
-
-
-class CSSExtension(Extension):
-    """Jinja2 extension for rendering CSS link tags.
-
-    Provides {% css 'path/to/file.css' %} tag syntax.
-    """
-
-    tags: ClassVar[set[str]] = {"css"}  # type: ignore[misc]
-
-    def parse(self, parser: Parser) -> nodes.Node:
-        """Parse {% css 'styles.css' %} tag.
-
-        Args:
-            parser: Jinja2 parser instance.
-
-        Returns:
-            Output node with rendered CSS link tag.
-        """
-        lineno: int = next(parser.stream).lineno
-        args: list[nodes.Expr] = [parser.parse_expression()]
-        return nodes.Output([self.call_method("_render_css", args)]).set_lineno(lineno)
-
-    def _render_css(self, href: str) -> str:
-        """Render CSS link tag.
-
-        Args:
-            href: Path to CSS file.
-
-        Returns:
-            HTML link tag string.
-        """
-        return f'<link rel="stylesheet" href="{href}">'
-
-
-class JSExtension(Extension):
-    """Jinja2 extension for rendering script tags.
-
-    Provides {% js 'path/to/file.js' %} tag syntax.
-    """
-
-    tags: ClassVar[set[str]] = {"js"}  # type: ignore[misc]
-
-    def parse(self, parser: Parser) -> nodes.Node:
-        """Parse {% js 'script.js' %} tag.
-
-        Args:
-            parser: Jinja2 parser instance.
-
-        Returns:
-            Output node with rendered script tag.
-        """
-        lineno: int = next(parser.stream).lineno
-        args: list[nodes.Expr] = [parser.parse_expression()]
-        return nodes.Output([self.call_method("_render_js", args)]).set_lineno(lineno)
-
-    def _render_js(self, src: str) -> str:
-        """Render script tag.
-
-        Args:
-            src: Path to JavaScript file.
-
-        Returns:
-            HTML script tag string.
-        """
-        return f'<script src="{src}"></script>'
 
 
 CREWAI_ORANGE = "#FF5A50"
 DARK_GRAY = "#333333"
 WHITE = "#FFFFFF"
 GRAY = "#666666"
-BG_DARK = "#0d1117"
-BG_CARD = "#161b22"
-BORDER_SUBTLE = "#30363d"
-TEXT_PRIMARY = "#e6edf3"
-TEXT_SECONDARY = "#7d8590"
 
 
 def calculate_node_positions(
@@ -395,13 +320,6 @@ def render_interactive(
         edges_list.append(edge_data)
 
     template_dir = Path(__file__).parent.parent / "assets"
-    env = Environment(
-        loader=FileSystemLoader(template_dir),
-        autoescape=select_autoescape(["html", "xml", "css", "js"]),
-        variable_start_string="'{{",
-        variable_end_string="}}'",
-        extensions=[CSSExtension, JSExtension],
-    )
 
     temp_dir = Path(tempfile.mkdtemp(prefix="crewai_flow_"))
     output_path = temp_dir / Path(filename).name
@@ -437,26 +355,18 @@ def render_interactive(
 
     js_output_path.write_text(js_content, encoding="utf-8")
 
-    template = env.get_template("interactive_flow.html.j2")
-
-    html_content = template.render(
-        CREWAI_ORANGE=CREWAI_ORANGE,
-        DARK_GRAY=DARK_GRAY,
-        WHITE=WHITE,
-        GRAY=GRAY,
-        BG_DARK=BG_DARK,
-        BG_CARD=BG_CARD,
-        BORDER_SUBTLE=BORDER_SUBTLE,
-        TEXT_PRIMARY=TEXT_PRIMARY,
-        TEXT_SECONDARY=TEXT_SECONDARY,
-        nodes_list_json=json.dumps(nodes_list),
-        edges_list_json=json.dumps(edges_list),
-        dag_nodes_count=len(dag["nodes"]),
-        dag_edges_count=len(dag["edges"]),
-        execution_paths=execution_paths,
-        css_path=css_filename,
-        js_path=js_filename,
+    html_content = (template_dir / "interactive_flow.html.j2").read_text(
+        encoding="utf-8"
     )
+    html_content = html_content.replace("'{{ css_path }}'", css_filename)
+    html_content = html_content.replace("'{{ js_path }}'", js_filename)
+    html_content = html_content.replace(
+        "'{{ dag_nodes_count }}'", str(len(dag["nodes"]))
+    )
+    html_content = html_content.replace(
+        "'{{ dag_edges_count }}'", str(len(dag["edges"]))
+    )
+    html_content = html_content.replace("'{{ execution_paths }}'", str(execution_paths))
 
     output_path.write_text(html_content, encoding="utf-8")
 

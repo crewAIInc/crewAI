@@ -344,3 +344,59 @@ def test_reset_no_memory_flags(runner):
         result.output
         == "Please specify at least one memory type to reset using the appropriate flags.\n"
     )
+
+
+@pytest.mark.parametrize("flag", ["-m", "-a"])
+@pytest.mark.parametrize("error_type", [OSError, RuntimeError])
+def test_reset_flow_memory_failure(
+    mock_get_flows, mock_flow, runner, flag, error_type
+):
+    """Unexpected storage errors must produce a non-zero exit code."""
+    mock_flow.memory.reset.side_effect = error_type("storage failure")
+
+    result = runner.invoke(reset_memories, [flag])
+
+    mock_flow.memory.reset.assert_called_once()
+    assert result.exit_code == 1
+    assert "storage failure" in result.output
+    assert "[Flow (TestFlow)] Memory has been reset." not in result.output
+    assert (
+        "[Flow (TestFlow)] Reset memories command has been completed."
+        not in result.output
+    )
+
+
+@pytest.mark.parametrize("flag", ["-m", "-a"])
+def test_reset_flow_missing_storage(
+    mock_get_flows, mock_flow, runner, flag
+):
+    """Missing storage is harmless and should not fail the command."""
+    mock_flow.memory.reset.side_effect = FileNotFoundError(
+        "storage does not exist"
+    )
+
+    result = runner.invoke(reset_memories, [flag])
+
+    mock_flow.memory.reset.assert_called_once()
+    assert result.exit_code == 0
+
+
+def test_reset_multiple_flows_with_failure(
+    mock_get_flows, mock_flow, runner
+):
+    """A failed flow should not prevent other flows from being reset."""
+    mock_flow.memory.reset.side_effect = OSError("storage failure")
+
+    healthy_flow = mock.Mock()
+    healthy_flow.name = "HealthyFlow"
+    healthy_flow.memory = mock.Mock()
+
+    mock_get_flows.return_value = [mock_flow, healthy_flow]
+
+    result = runner.invoke(reset_memories, ["-m"])
+
+    mock_flow.memory.reset.assert_called_once()
+    healthy_flow.memory.reset.assert_called_once()
+    assert result.exit_code == 1
+    assert "[Flow (TestFlow)] Memory has been reset." not in result.output
+    assert "[Flow (HealthyFlow)] Memory has been reset." in result.output

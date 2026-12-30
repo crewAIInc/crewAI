@@ -2459,3 +2459,33 @@ def test_flow_drains_pending_memory_saves_before_finished_event(tmp_path):
         assert finished.wait(timeout=5)
 
     assert order.index("save-done") < order.index("flow-finished")
+
+
+def test_subclass_runs_inherited_flow_methods_and_honors_undecorated_override():
+    """Inherited @start/@listen methods run; an undecorated override opts out."""
+    calls = []
+
+    class BaseFlow(Flow):
+        @start()
+        def begin(self):
+            calls.append("begin")
+
+        @listen(begin)
+        def middle(self):
+            calls.append("middle")
+
+        @listen(begin)
+        def optional(self):
+            calls.append("optional")
+
+    class ChildFlow(BaseFlow):
+        def optional(self):
+            calls.append("child optional")
+
+        @listen("middle")
+        def finish(self):
+            calls.append("finish")
+
+    ChildFlow().kickoff()
+
+    assert calls == ["begin", "middle", "finish"]

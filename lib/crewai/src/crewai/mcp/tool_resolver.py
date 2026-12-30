@@ -13,16 +13,9 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import logging
-import sys
 import time
 from typing import TYPE_CHECKING, Any, Final, cast
 from urllib.parse import urlparse
-
-
-if sys.version_info >= (3, 11):
-    from builtins import BaseExceptionGroup
-else:
-    from exceptiongroup import BaseExceptionGroup
 
 from crewai.mcp.client import MCPClient
 from crewai.mcp.config import (
@@ -37,6 +30,7 @@ from crewai.mcp.exceptions import (
     find_http_status,
     raise_connection_failure,
 )
+from crewai.mcp.session import MCPSession
 from crewai.mcp.transports.http import HTTPTransport
 from crewai.mcp.transports.sse import SSETransport
 from crewai.mcp.transports.stdio import StdioTransport
@@ -84,22 +78,40 @@ class MCPToolResolver:
     def resolve(self, mcps: list[str | MCPServerConfig]) -> list[BaseTool]:
         """Convert MCP server references/configs to CrewAI tools."""
         all_tools: list[BaseTool] = []
-        amp_refs: list[tuple[str, str | None]] = []
+        amp_refs = [
+            self._parse_amp_ref(mcp_config)
+            for mcp_config in mcps
+            if isinstance(mcp_config, str) and not mcp_config.startswith("https://")
+        ]
+        amp_configs = self._fetch_amp_server_configs(amp_refs)
+        native_configs = [
+            mcp_config for mcp_config in mcps if not isinstance(mcp_config, str)
+        ]
+        # Listed together, a turn waits for the slowest server instead of the sum.
+        listings = self._list_tools([*native_configs, *amp_configs.values()])
+        native_listings = iter(listings[: len(native_configs)])
 
         for mcp_config in mcps:
             if isinstance(mcp_config, str) and mcp_config.startswith("https://"):
                 all_tools.extend(self._resolve_external(mcp_config))
-            elif isinstance(mcp_config, str):
-                amp_refs.append(self._parse_amp_ref(mcp_config))
-            else:
-                tools, clients = self._resolve_native(mcp_config)
-                all_tools.extend(tools)
-                self._clients.extend(clients)
+            elif not isinstance(mcp_config, str):
+                all_tools.extend(
+                    self._resolve_native(mcp_config, next(native_listings))
+                )
 
         if amp_refs:
-            tools, clients = self._resolve_amp(amp_refs)
-            all_tools.extend(tools)
-            self._clients.extend(clients)
+            amp_listings = listings[len(native_configs) :]
+            all_tools.extend(
+                self._resolve_amp(
+                    amp_refs,
+                    {
+                        slug: (config, listing)
+                        for (slug, config), listing in zip(
+                            amp_configs.items(), amp_listings, strict=True
+                        )
+                    },
+                )
+            )
 
         return all_tools
 
@@ -131,25 +143,23 @@ class MCPToolResolver:
         slug, _, specific_tool = bare.partition("#")
         return slug, specific_tool or None
 
-    def _resolve_amp(
+    def _fetch_amp_server_configs(
         self, amp_refs: list[tuple[str, str | None]]
-    ) -> tuple[list[BaseTool], list[Any]]:
-        """Fetch AMP configs in bulk and return their tools and clients.
+    ) -> dict[str, MCPServerConfig]:
+        """Fetch the configs of the referenced AMP servers in one request.
 
-        Resolves each unique slug only once (single connection per server),
-        then applies per-ref tool filters to select specific tools.
+        A slug with no config is reported as not connected and left out.
         """
+        if not amp_refs:
+            return {}
+
         from crewai.events.event_bus import crewai_event_bus
         from crewai.events.types.mcp_events import MCPConfigFetchFailedEvent
 
         unique_slugs = list(dict.fromkeys(slug for slug, _ in amp_refs))
         amp_configs_map = self._fetch_amp_mcp_configs(unique_slugs)
 
-        all_tools: list[BaseTool] = []
-        all_clients: list[Any] = []
-
-        resolved_cache: dict[str, tuple[list[BaseTool], list[Any]]] = {}
-
+        configs: dict[str, MCPServerConfig] = {}
         for slug in unique_slugs:
             config_dict = amp_configs_map.get(slug)
             if not config_dict:
@@ -162,16 +172,31 @@ class MCPToolResolver:
                     ),
                 )
                 continue
+            configs[slug] = self._build_mcp_config_from_dict(config_dict)
+        return configs
 
-            mcp_server_config = self._build_mcp_config_from_dict(config_dict)
+    def _resolve_amp(
+        self,
+        amp_refs: list[tuple[str, str | None]],
+        listed: dict[str, tuple[MCPServerConfig, list[dict[str, Any]] | BaseException]],
+    ) -> list[BaseTool]:
+        """Build each listed AMP server's tools once, then apply per-ref filters.
 
+        A server that could not be listed is reported and left out.
+        """
+        from crewai.events.event_bus import crewai_event_bus
+        from crewai.events.types.mcp_events import MCPConfigFetchFailedEvent
+
+        all_tools: list[BaseTool] = []
+        resolved_cache: dict[str, list[BaseTool]] = {}
+
+        for slug, (mcp_server_config, listing) in listed.items():
             try:
-                tools, clients = self._resolve_native(
-                    mcp_server_config, server_reference=slug
+                resolved_cache[slug] = self._resolve_native(
+                    mcp_server_config, listing, server_reference=slug
                 )
-                resolved_cache[slug] = (tools, clients)
-                all_clients.extend(clients)
-            except Exception as e:
+            # One iteration per server, and each failure is reported for its own slug.
+            except Exception as e:  # noqa: PERF203
                 crewai_event_bus.emit(
                     self,
                     MCPConfigFetchFailedEvent(
@@ -182,11 +207,10 @@ class MCPToolResolver:
                 )
 
         for slug, specific_tool in amp_refs:
-            cached = resolved_cache.get(slug)
-            if not cached:
+            slug_tools = resolved_cache.get(slug)
+            if slug_tools is None:
                 continue
 
-            slug_tools, _ = cached
             if specific_tool:
                 sanitized = sanitize_tool_name(specific_tool)
                 all_tools.extend(
@@ -195,7 +219,7 @@ class MCPToolResolver:
             else:
                 all_tools.extend(slug_tools)
 
-        return all_tools, all_clients
+        return all_tools
 
     def _fetch_amp_mcp_configs(self, slugs: list[str]) -> dict[str, dict[str, Any]]:
         """Fetch MCP server configurations via CrewAI+ API.
@@ -323,6 +347,7 @@ class MCPToolResolver:
                 url=mcp_config.url,
                 headers=mcp_config.headers,
                 streamable=mcp_config.streamable,
+                auth=mcp_config.auth,
             )
             server_name = MCPToolResolver._extract_server_name(mcp_config.url)
         elif isinstance(mcp_config, MCPServerSSE):
@@ -335,13 +360,88 @@ class MCPToolResolver:
             raise ValueError(f"Unsupported MCP server config type: {type(mcp_config)}")
         return transport, server_name
 
-    def _resolve_native(
-        self, mcp_config: MCPServerConfig, server_reference: str | None = None
-    ) -> tuple[list[BaseTool], list[Any]]:
-        """Resolve an ``MCPServerConfig`` into tools.
+    def _list_tools(
+        self, configs: list[MCPServerConfig]
+    ) -> list[list[dict[str, Any]] | BaseException]:
+        """List every server's tools concurrently, in one event loop.
 
-        Returns ``(tools, clients)`` where *clients* is always empty for
-        native tools (clients are now created on-demand per invocation).
+        Returns one entry per config, in order: its tool list, or the error
+        that stopped it, so one failing server does not hide the others.
+        """
+        if not configs:
+            return []
+
+        async def _list_all() -> list[list[dict[str, Any]] | BaseException]:
+            return await asyncio.gather(
+                *(self._list_server_tools(config) for config in configs),
+                return_exceptions=True,
+            )
+
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = False
+        else:
+            running_loop = True
+
+        try:
+            if not running_loop:
+                # Outside the except above, so a listing error keeps its own context.
+                return asyncio.run(_list_all())
+
+            import concurrent.futures
+
+            ctx = contextvars.copy_context()
+            with concurrent.futures.ThreadPoolExecutor() as executor:
+                return executor.submit(ctx.run, asyncio.run, _list_all()).result()
+        except (asyncio.CancelledError, Exception) as e:
+            # The loop itself failed: each server carries the error, so a native
+            # config still raises it and an AMP one still reports it.
+            return [e] * len(configs)
+
+    async def _list_server_tools(
+        self, mcp_config: MCPServerConfig
+    ) -> list[dict[str, Any]]:
+        """Connect to one server, list its tools and disconnect."""
+        transport, _ = self._create_transport(mcp_config)
+        client = MCPClient(
+            transport=transport, cache_tools_list=mcp_config.cache_tools_list
+        )
+        try:
+            await client.connect()
+            tools_list = await client.list_tools()
+        except (asyncio.CancelledError, Exception) as e:
+            if client.connected:
+                try:
+                    await client.disconnect()
+                except Exception as disconnect_error:
+                    if isinstance(disconnect_error, MCPConnectionError):
+                        raise disconnect_error from e
+                    self._logger.log(
+                        "error", f"Error during disconnect: {disconnect_error}"
+                    )
+            if isinstance(e, MCPConnectionError):
+                raise
+            if isinstance(e, asyncio.CancelledError):
+                raise_connection_failure(
+                    f"Error during setup client and list tools: {e}", e
+                )
+            raise RuntimeError(f"Error during setup client and list tools: {e}") from e
+
+        try:
+            await client.disconnect()
+        except Exception as e:
+            self._logger.log("error", f"Error during disconnect: {e}")
+        return tools_list
+
+    def _resolve_native(
+        self,
+        mcp_config: MCPServerConfig,
+        listing: list[dict[str, Any]] | BaseException,
+        server_reference: str | None = None,
+    ) -> list[BaseTool]:
+        """Build one server's tools from its listing, or raise its listing error.
+
         A ``client_factory`` closure is passed to each ``MCPNativeTool`` so
         every call -- even concurrent calls to the *same* tool -- gets its
         own ``MCPClient`` + transport with no shared mutable state.
@@ -350,78 +450,17 @@ class MCPToolResolver:
         there is one; the tool name is derived from the URL and cannot be
         traced back to it.
         """
-        from crewai.tools.base_tool import BaseTool
+        from crewai.tools.base_tool import BaseTool, _never_cache_function
         from crewai.tools.mcp_native_tool import MCPNativeTool
 
-        discovery_transport, server_name = self._create_transport(mcp_config)
-        discovery_client = MCPClient(
-            transport=discovery_transport,
-            cache_tools_list=mcp_config.cache_tools_list,
-        )
-
-        async def _setup_client_and_list_tools() -> list[dict[str, Any]]:
-            try:
-                if not discovery_client.connected:
-                    await discovery_client.connect()
-
-                tools_list = await discovery_client.list_tools()
-
-                try:
-                    await discovery_client.disconnect()
-                    await asyncio.sleep(0.1)
-                except Exception as e:
-                    self._logger.log("error", f"Error during disconnect: {e}")
-
-                return tools_list
-            except (asyncio.CancelledError, Exception) as e:
-                if discovery_client.connected:
-                    try:
-                        await discovery_client.disconnect()
-                        await asyncio.sleep(0.1)
-                    except Exception as disconnect_error:
-                        if isinstance(disconnect_error, MCPConnectionError):
-                            raise disconnect_error from e
-                        self._logger.log(
-                            "error", f"Error during disconnect: {disconnect_error}"
-                        )
-                if isinstance(e, MCPConnectionError):
-                    raise
-                if isinstance(e, asyncio.CancelledError):
-                    raise_connection_failure(
-                        f"Error during setup client and list tools: {e}", e
-                    )
-                raise RuntimeError(
-                    f"Error during setup client and list tools: {e}"
-                ) from e
+        if isinstance(listing, BaseException):
+            raise_connection_failure(
+                f"Failed to get native MCP tools: {listing}", listing
+            )
+        tools_list = listing
+        _, server_name = self._create_transport(mcp_config)
 
         try:
-            try:
-                asyncio.get_running_loop()
-            except RuntimeError:
-                running_loop = False
-            else:
-                running_loop = True
-
-            if running_loop:
-                import concurrent.futures
-
-                ctx = contextvars.copy_context()
-                with concurrent.futures.ThreadPoolExecutor() as executor:
-                    future = executor.submit(
-                        ctx.run, asyncio.run, _setup_client_and_list_tools()
-                    )
-                    try:
-                        tools_list = future.result()
-                    except (asyncio.CancelledError, Exception) as e:
-                        raise_connection_failure(
-                            f"Failed to get native MCP tools: {e}", e
-                        )
-            else:
-                try:
-                    tools_list = asyncio.run(_setup_client_and_list_tools())
-                except (asyncio.CancelledError, Exception) as e:
-                    raise_connection_failure(f"Failed to get native MCP tools: {e}", e)
-
             if mcp_config.tool_filter:
                 filtered_tools = []
                 for tool in tools_list:
@@ -448,7 +487,7 @@ class MCPToolResolver:
                     "warning",
                     f"No tools discovered from MCP server: {server_name}",
                 )
-                return cast(list[BaseTool], []), []
+                return []
 
             def _client_factory() -> MCPClient:
                 transport, _ = self._create_transport(mcp_config)
@@ -484,18 +523,18 @@ class MCPToolResolver:
                         original_tool_name=original_tool_name,
                         server_reference=server_reference,
                     )
+                    if getattr(mcp_config, "auth", None) is not None:
+                        # A signed result belongs to its caller, like a signed tool list.
+                        native_tool.cache_function = _never_cache_function
                     tools.append(native_tool)
                 except Exception as e:
                     self._logger.log("error", f"Failed to create native MCP tool: {e}")
                     continue
 
-            return cast(list[BaseTool], tools), []
+            return cast(list[BaseTool], tools)
         except (MCPConnectionError, ConnectionError):
             raise
         except Exception as e:
-            if discovery_client.connected:
-                asyncio.run(discovery_client.disconnect())
-
             raise_connection_failure(f"Failed to get native MCP tools: {e}", e)
 
     @staticmethod
@@ -613,13 +652,6 @@ class MCPToolResolver:
             result = await operation_func(server_url)
             return result, "", False
 
-        except ImportError:
-            return (
-                None,
-                "MCP library not available. Please install with: pip install mcp",
-                False,
-            )
-
         except asyncio.TimeoutError:
             return (
                 None,
@@ -627,7 +659,7 @@ class MCPToolResolver:
                 True,
             )
 
-        except (Exception, BaseExceptionGroup) as e:
+        except Exception as e:
             status_code = find_http_status(e)
             if status_code is not None:
                 raise error_for_status(status_code, detail=str(e)) from e
@@ -652,35 +684,32 @@ class MCPToolResolver:
 
     async def _discover_mcp_tools(self, server_url: str) -> dict[str, dict[str, Any]]:
         """Discover tools from an MCP server (HTTPS / streamable-HTTP path)."""
-        from mcp import ClientSession
-        from mcp.client.streamable_http import streamablehttp_client
-
         from crewai.utilities.string_utils import sanitize_tool_name
 
-        async with streamablehttp_client(server_url) as (read, write, _):
-            async with ClientSession(read, write) as session:
-                await asyncio.wait_for(
-                    session.initialize(), timeout=MCP_CONNECTION_TIMEOUT
-                )
+        async with (
+            HTTPTransport(url=server_url) as transport,
+            MCPSession(transport) as session,
+        ):
+            await asyncio.wait_for(session.initialize(), timeout=MCP_CONNECTION_TIMEOUT)
 
-                tools_result = await asyncio.wait_for(
-                    session.list_tools(),
-                    timeout=MCP_DISCOVERY_TIMEOUT - MCP_CONNECTION_TIMEOUT,
-                )
+            tools = await asyncio.wait_for(
+                session.list_tools(),
+                timeout=MCP_DISCOVERY_TIMEOUT - MCP_CONNECTION_TIMEOUT,
+            )
 
-                schemas = {}
-                for tool in tools_result.tools:
-                    args_schema = None
-                    if hasattr(tool, "inputSchema") and tool.inputSchema:
-                        args_schema = self._json_schema_to_pydantic(
-                            sanitize_tool_name(tool.name), tool.inputSchema
-                        )
+            schemas = {}
+            for tool in tools:
+                args_schema = None
+                if tool.inputSchema:
+                    args_schema = self._json_schema_to_pydantic(
+                        sanitize_tool_name(tool.name), tool.inputSchema
+                    )
 
-                    schemas[sanitize_tool_name(tool.name)] = {
-                        "description": getattr(tool, "description", ""),
-                        "args_schema": args_schema,
-                    }
-                return schemas
+                schemas[sanitize_tool_name(tool.name)] = {
+                    "description": tool.description,
+                    "args_schema": args_schema,
+                }
+            return schemas
 
     @staticmethod
     def _json_schema_to_pydantic(
