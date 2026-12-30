@@ -535,6 +535,41 @@ class TestText:
         book = parse(b'Amount\n"1,234.50"\n12\n', "a.csv")
         assert book.sheets[0].table().frame["Amount"].tolist() == [1234.5, 12.0]
 
+    @pytest.mark.parametrize("space", [" ", "\N{NO-BREAK SPACE}"])
+    @pytest.mark.parametrize(("delimiter", "decimal"), [(",", "."), (";", ",")])
+    def test_space_grouped_numbers_keep_valid_thousands(
+        self, space: str, delimiter: str, decimal: str
+    ) -> None:
+        csv = (
+            f"Item{delimiter}Amount\n"
+            f"A{delimiter}1{space}234{decimal}50\n"
+            f"B{delimiter}-12{space}345\n"
+            f"C{delimiter}+1{space}234{space}567\n"
+        )
+        table = parse(csv.encode(), "a.csv").sheets[0].table()
+        assert (table.kinds["Amount"], table.frame["Amount"].tolist()) == (
+            "number",
+            [1234.5, -12345, 1234567],
+        )
+
+    def test_space_grouped_number_preamble_is_not_the_header(self) -> None:
+        book = parse(b"1 234,2 345\nItem,Amount\nA,12\n", "a.csv")
+        table = book.sheets[0].table()
+        assert table.header_row == 2
+        assert table.frame.columns.tolist() == ["Item", "Amount"]
+
+    def test_invalid_digit_groupings_remain_text(self) -> None:
+        csv = b"Item,Code\nA,1 2\nB,12 34\nC,1.2 3\nD,1  234\nE,1e 2\n"
+        table = parse(csv, "a.csv").sheets[0].table()
+        assert table.kinds["Code"] == "text"
+        assert table.frame["Code"].tolist() == [
+            "1 2",
+            "12 34",
+            "1.2 3",
+            "1 234",
+            "1e 2",
+        ]
+
     def test_text_dates_become_dates_when_nine_in_ten_parse(self):
         rows = "\n".join(f"0{d}.03.2026;x" for d in range(1, 10))
         table = (
