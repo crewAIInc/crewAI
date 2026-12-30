@@ -187,7 +187,9 @@ def test_source_and_doc_id(
     loader = NotebookLoader()
     result = loader.load(source)
     assert result.source == source.source_ref
-    expected_id = hashlib.sha256((result.source + result.content).encode()).hexdigest()
+    expected_id = hashlib.sha256(
+        json.dumps([result.source, result.content]).encode()
+    ).hexdigest()
     assert result.doc_id == loader.load(source).doc_id == expected_id
     notebook["cells"][0]["source"] = "Changed"
     changed = loader.load(source_for(json.dumps(notebook)))
