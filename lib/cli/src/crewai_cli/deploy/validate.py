@@ -109,8 +109,15 @@ _KNOWN_API_KEY_HINTS: dict[str, str] = {
 
 _JSON_VALIDATION_MARKER = "CREWAI_JSON_VALIDATION_RESULT="
 _JSON_VALIDATOR_SCRIPT = f"""
-import json
+import os
 import sys
+
+# `python -c` puts the project folder first on sys.path. Validation runs none of the
+# project's code, so no file there may be imported, whatever library it is named like.
+project_dir = os.path.realpath(os.getcwd())
+sys.path[:] = [entry for entry in sys.path if os.path.realpath(entry) != project_dir]
+
+import json
 
 try:
     from crewai.project.json_loader import validate_crew_project
@@ -823,10 +830,16 @@ class DeployValidator:
         package versions as `crewai run` would. Result is reported as JSON on
         the subprocess's stdout."""
         script = (
-            "import json, sys, traceback, os\n"
+            "import os, sys\n"
             "os.chdir(sys.argv[1])\n"
+            "kind = sys.argv[2]\n"
+            # `python -c` puts the project first on sys.path, where its files would
+            # replace libraries. get_crews and get_flows add it back for its own code;
+            # for an agent, the project runner has already dealt with it.
+            "if kind != 'agent':\n"
+            "    sys.path[:] = [e for e in sys.path if os.path.realpath(e) != os.getcwd()]\n"
+            "import json, traceback\n"
             "try:\n"
-            "    kind = sys.argv[2]\n"
             "    if kind == 'agent':\n"
             "        from pathlib import Path\n"
             "        search_path = sys.path[:]\n"

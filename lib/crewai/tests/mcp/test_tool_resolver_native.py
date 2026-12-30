@@ -53,10 +53,9 @@ class TestResolveNativeEmptyTools:
         mock_log = MagicMock()
         resolver._logger = MagicMock(log=mock_log)
 
-        tools, clients = resolver._resolve_native(http_config)
+        tools = resolver.resolve([http_config])
 
         assert tools == []
-        assert clients == []
         warning_calls = [
             call for call in mock_log.call_args_list if call.args[0] == "warning"
         ]
@@ -86,10 +85,9 @@ class TestResolveNativeEmptyTools:
         mock_log = MagicMock()
         resolver._logger = MagicMock(log=mock_log)
 
-        tools, clients = resolver._resolve_native(config)
+        tools = resolver.resolve([config])
 
         assert tools == []
-        assert clients == []
         warning_calls = [
             call for call in mock_log.call_args_list if call.args[0] == "warning"
         ]
@@ -107,7 +105,7 @@ class TestResolveNativeRuntimeError:
         mock_asyncio_run.side_effect = RuntimeError("some other failure")
 
         with pytest.raises(ConnectionError, match="Failed to get native MCP tools"):
-            resolver._resolve_native(http_config)
+            resolver.resolve([http_config])
 
 
 class TestResolveNativeToolNames:
@@ -124,7 +122,7 @@ class TestResolveNativeToolNames:
 
         if isinstance(config, str):
             config = MCPServerHTTP(url=config)
-        tools, _ = resolver._resolve_native(config)
+        tools = resolver.resolve([config])
         return [tool.name for tool in tools]
 
     @patch("crewai.mcp.tool_resolver.MCPClient")
@@ -218,7 +216,7 @@ class TestRefusedInputSchema:
         mock_client_class.return_value = mock_client
 
         with caplog.at_level("WARNING", logger="crewai.mcp.tool_resolver"):
-            tools, _ = resolver._resolve_native(http_config)
+            tools = resolver.resolve([http_config])
 
         by_name = {tool.name.rsplit("_", 1)[-1]: tool for tool in tools}
         assert set(by_name) == {"good", "bad"}

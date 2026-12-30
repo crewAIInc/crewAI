@@ -14,6 +14,7 @@ from typing import (
     TypeVar,
     overload,
 )
+import warnings
 
 from pydantic import (
     BaseModel,
@@ -22,6 +23,8 @@ from pydantic import (
     Field,
     GetCoreSchemaHandler,
     PrivateAttr,
+    ValidationError,
+    ValidationInfo,
     computed_field,
     create_model,
     field_serializer,
@@ -45,6 +48,11 @@ from crewai.types.callback import (
     _trusted_deserialize,
     callable_to_string,
 )
+from crewai.utilities.saved_credentials import (
+    RESTORE_HINT,
+    restore_credentials,
+    save_credentials,
+)
 from crewai.utilities.string_utils import sanitize_tool_name
 
 
@@ -66,8 +74,14 @@ _BASE_TOOL_CLS: type | None = None
 _FIRST_PARTY_TOOL_PACKAGES = ("crewai.", "crewai_tools.")
 
 
-def _resolve_tool_dict(value: dict[str, Any]) -> Any:
-    """Validate a dict with ``tool_type`` into the concrete BaseTool subclass."""
+def _resolve_tool_dict(
+    value: dict[str, Any], context: dict[str, Any] | None = None
+) -> Any:
+    """Validate a dict with ``tool_type`` into the concrete BaseTool subclass.
+
+    Credentials are read back only when ``context`` says the dict comes from a
+    checkpoint.
+    """
     dotted = value.get("tool_type", "")
     tool_cls = _TOOL_TYPE_REGISTRY.get(dotted)
     if tool_cls is None:
@@ -97,7 +111,92 @@ def _resolve_tool_dict(value: dict[str, Any]) -> Any:
         # crewAI's own cache functions need no import, so restoring them must
         # not require the opt-in.
         data["cache_function"] = _BUILTIN_CACHE_FUNCTIONS[saved]
-    return tool_cls.model_validate(data)  # type: ignore[attr-defined]
+    if not (context or {}).get("from_checkpoint"):
+        return tool_cls.model_validate(data)  # type: ignore[attr-defined]
+
+    missing: list[str] = []
+    own = _own_settings(data)
+    data = {name: item for name, item in data.items() if name not in own}
+    data.update(restore_credentials(own, missing))
+    try:
+        tool = tool_cls.model_validate(data, context=context)  # type: ignore[attr-defined]
+    except Exception as error:
+        if not missing or _has_other_errors(error, missing):
+            raise
+        return _tool_without_credentials(value, data, missing, error)
+    unset = [name for name in missing if not getattr(tool, name, None)]
+    if unset:
+        warnings.warn(
+            f"Tool {tool.name!r} was restored without {', '.join(unset)}, which a "
+            f"checkpoint does not hold. {RESTORE_HINT}.",
+            stacklevel=2,
+        )
+    return tool
+
+
+def _has_other_errors(error: Exception, missing: list[str]) -> bool:
+    """Whether a setting is invalid for a reason other than a missing credential."""
+    if not isinstance(error, ValidationError):
+        return False
+    paths = [
+        ".".join(part for part in item["loc"] if isinstance(part, str))
+        for item in error.errors()
+    ]
+    # An error of the tool or a group as a whole can be about the missing one.
+    return any(
+        path and not any(f"{name}.".startswith(f"{path}.") for name in missing)
+        for path in paths
+    )
+
+
+def _own_settings(data: dict[str, Any]) -> dict[str, Any]:
+    """The settings a tool class adds to those every tool has."""
+    return {
+        name: value
+        for name, value in data.items()
+        if name not in BaseTool.model_fields and name != "tool_type"
+    }
+
+
+def save_tool(tool: BaseTool) -> dict[str, Any]:
+    """The JSON data a checkpoint holds for a tool, without its credentials."""
+    if tool._saved_as is not None:
+        return tool._saved_as
+    data = tool.model_dump(mode="json")
+    return {**data, **save_credentials(_own_settings(data))}
+
+
+def _tool_without_credentials(
+    saved: dict[str, Any],
+    data: dict[str, Any],
+    missing: list[str],
+    error: Exception,
+) -> Tool[..., Any]:
+    """Stand in for a tool that cannot be built without its credentials.
+
+    The run is restored, so the tool can be set again, and the next checkpoint
+    still holds the original tool. Tools report a missing credential in many ways,
+    such as a failed login, so ``error`` is shown in case it is about something else.
+    """
+    # Another exception's text can hold a connection string, so only its type is shown.
+    cause = (
+        "; ".join(item["msg"] for item in error.errors())
+        if isinstance(error, ValidationError)
+        else type(error).__name__
+    )
+    reason = f"a checkpoint does not hold its {', '.join(missing)}. {RESTORE_HINT}"
+    reason = f"{reason}. Building it failed with: {cause}"
+    warnings.warn(f"Tool {data.get('name')!r} cannot be used: {reason}.", stacklevel=2)
+
+    def unavailable(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError(
+            f"This tool was not restored from the checkpoint: {reason}."
+        ) from error
+
+    settings = {name: data[name] for name in BaseTool.model_fields if name in data}
+    tool: Tool[..., Any] = Tool.model_validate({**settings, "func": unavailable})
+    tool._saved_as = saved
+    return tool
 
 
 def _default_cache_function(_args: Any = None, _result: Any = None) -> bool:
@@ -222,18 +321,18 @@ class BaseTool(BaseModel, ABC):
         if cls is not _BASE_TOOL_CLS:
             return default_schema
 
-        def _validate_tool(value: Any, nxt: Any) -> Any:
+        def _validate_tool(value: Any, nxt: Any, info: ValidationInfo) -> Any:
             if isinstance(value, _BASE_TOOL_CLS):
                 return value
             if isinstance(value, dict) and "tool_type" in value:
-                return _resolve_tool_dict(value)
+                return _resolve_tool_dict(value, info.context)
             return nxt(value)
 
-        return core_schema.no_info_wrap_validator_function(
+        return core_schema.with_info_wrap_validator_function(
             _validate_tool,
             default_schema,
             serialization=core_schema.plain_serializer_function_ser_schema(
-                lambda v: v.model_dump(mode="json"),
+                save_tool,
                 info_arg=False,
                 when_used="json",
             ),
@@ -308,6 +407,8 @@ class BaseTool(BaseModel, ABC):
         description="Current number of times this tool has been used.",
     )
     _usage_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
+    # The saved data of the tool this one stands in for after a restore.
+    _saved_as: dict[str, Any] | None = PrivateAttr(default=None)
 
     @computed_field  # type: ignore[prop-decorator]
     @property
