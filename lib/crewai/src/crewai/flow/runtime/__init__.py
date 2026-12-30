@@ -88,6 +88,7 @@ from crewai.flow.async_feedback.types import (
     HumanFeedbackPending,
     HumanFeedbackProvider,
     PendingFeedbackContext,
+    ReviewNotPendingError,
 )
 from crewai.flow.dsl._utils import build_flow_definition
 from crewai.flow.flow_context import (
@@ -1371,7 +1372,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         """
         return self._pending_feedback_context
 
-    def resume(self, feedback: str = "") -> Any:
+    def resume(self, feedback: str = "", *, review_id: str | None = None) -> Any:
         """Resume flow execution, optionally with human feedback.
 
         This method continues flow execution after a flow was paused for
@@ -1386,6 +1387,9 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         Args:
             feedback: The human's feedback as a string. If empty, uses
                 default_outcome or the first emit option.
+            review_id: The ``review_id`` of the pending feedback context that the
+                human answered. Without it, the reply answers whichever review the
+                flow is waiting on.
 
         Returns:
             The final output from the flow execution, or HumanFeedbackPending
@@ -1393,21 +1397,25 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
 
         Raises:
             ValueError: If no pending feedback context exists (flow wasn't paused)
+            ReviewNotPendingError: If the flow is waiting on a review other than
+                ``review_id``
             RuntimeError: If called from within a running event loop (use resume_async instead)
 
         Example:
             ```python
             # In a sync webhook handler:
-            def handle_feedback(flow_id: str, feedback: str):
+            def handle_feedback(flow_id: str, review_id: str, feedback: str):
                 flow = MyFlow.from_pending(flow_id)
-                result = flow.resume(feedback)
+                result = flow.resume(feedback, review_id=review_id)
                 return result
 
 
             # In an async handler, use resume_async instead:
-            async def handle_feedback_async(flow_id: str, feedback: str):
+            async def handle_feedback_async(
+                flow_id: str, review_id: str, feedback: str
+            ):
                 flow = MyFlow.from_pending(flow_id)
-                result = await flow.resume_async(feedback)
+                result = await flow.resume_async(feedback, review_id=review_id)
                 return result
             ```
         """
@@ -1422,9 +1430,14 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 "Use 'await flow.resume_async(feedback)' instead."
             )
 
-        return asyncio.run(self.resume_async(feedback))
+        if review_id is None:
+            # An override of resume_async may not accept review_id yet.
+            return asyncio.run(self.resume_async(feedback))
+        return asyncio.run(self.resume_async(feedback, review_id=review_id))
 
-    async def resume_async(self, feedback: str = "") -> Any:
+    async def resume_async(
+        self, feedback: str = "", *, review_id: str | None = None
+    ) -> Any:
         """Async version of resume.
 
         Resume flow execution, optionally with human feedback asynchronously.
@@ -1432,6 +1445,9 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         Args:
             feedback: The human's feedback as a string. If empty, uses
                 default_outcome or the first emit option.
+            review_id: The ``review_id`` of the pending feedback context that the
+                human answered. Without it, the reply answers whichever review the
+                flow is waiting on.
 
         Returns:
             The final output from the flow execution, or HumanFeedbackPending
@@ -1439,11 +1455,19 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
 
         Raises:
             ValueError: If no pending feedback context exists
+            ReviewNotPendingError: If the flow is waiting on a review other than
+                ``review_id``
         """
         if self._pending_feedback_context is None:
             raise ValueError(
                 "No pending feedback context. Use from_pending() to restore a paused flow."
             )
+        pending = self._pending_feedback_context
+        if review_id is not None and review_id != pending.review_id:
+            message = f"The flow {pending.flow_id} is not waiting on review {review_id}"
+            if pending.review_id is None:
+                message += ". Its pending review was saved without an id"
+            raise ReviewNotPendingError(message)
 
         # A fresh instant, not the persisted kickoff one: a flow can pause on
         # feedback for days, and expressions after resume must see today.
@@ -3731,6 +3755,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 else _serialize_llm_for_context(llm),
                 execution_uuid=get_execution_uuid(),
                 answer_in_chat=feedback_definition.answer_in_chat,
+                review_id=str(uuid4()),
             )
             feedback_value = await asyncio.to_thread(
                 provider.request_feedback, context, self

@@ -35,6 +35,7 @@ from crewai.flow.async_feedback.types import (
     HumanFeedbackPending,
     HumanFeedbackProvider,
     PendingFeedbackContext,
+    ReviewNotPendingError,
 )
 
 
@@ -43,6 +44,7 @@ __all__ = [
     "HumanFeedbackPending",
     "HumanFeedbackProvider",
     "PendingFeedbackContext",
+    "ReviewNotPendingError",
     "_extension_exports",
 ]
 

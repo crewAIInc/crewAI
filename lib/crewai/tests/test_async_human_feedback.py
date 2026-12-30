@@ -15,6 +15,7 @@ import json
 import os
 import tempfile
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -27,6 +28,7 @@ from crewai.flow.async_feedback import (
     HumanFeedbackPending,
     HumanFeedbackProvider,
     PendingFeedbackContext,
+    ReviewNotPendingError,
 )
 from crewai.flow.human_feedback import HumanFeedbackCollapseError
 from crewai.flow.persistence import SQLiteFlowPersistence
@@ -1987,3 +1989,108 @@ class TestExactOptionOnResume:
                 flow.resume("Approved")
 
         assert routed == []
+
+
+# review_id on resume
+
+
+class _PausingProvider:
+    def request_feedback(self, context: PendingFeedbackContext, flow: Flow) -> str:
+        raise HumanFeedbackPending(context=context)
+
+
+def _flow_with_two_reviews() -> tuple[type[Flow], list[str]]:
+    actions: list[str] = []
+
+    class TwoReviewsFlow(Flow):
+        @start()
+        @human_feedback(message="Publish?", provider=_PausingProvider())
+        def draft(self):
+            return "draft"
+
+        @listen(draft)
+        @human_feedback(message="Email it to all customers?", provider=_PausingProvider())
+        def publish(self, review):
+            actions.append("published")
+            return "email"
+
+        @listen(publish)
+        def send(self, review):
+            actions.append("emailed")
+            return "done"
+
+    return TwoReviewsFlow, actions
+
+
+class TestReviewIdOnResume:
+    """A reply that names its review never answers the next one."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("same_instance", [True, False])
+    async def test_repeated_reply_leaves_the_next_review_pending(
+        self, same_instance: bool, tmp_path: Path
+    ) -> None:
+        persistence = SQLiteFlowPersistence(str(tmp_path / "flows.db"))
+        flow_class, actions = _flow_with_two_reviews()
+        paused = await flow_class(persistence=persistence).kickoff_async()
+        flow_id, first = paused.context.flow_id, paused.context.review_id
+
+        flow = flow_class.from_pending(flow_id, persistence)
+        paused = await flow.resume_async("yes", review_id=first)
+        second = paused.context.review_id
+        assert second != first
+
+        if not same_instance:
+            flow = flow_class.from_pending(flow_id, persistence)
+        with pytest.raises(ReviewNotPendingError, match=first):
+            await flow.resume_async("yes", review_id=first)
+        assert actions == ["published"]
+
+        flow = flow_class.from_pending(flow_id, persistence)
+        assert flow.pending_feedback.review_id == second
+        assert await flow.resume_async("yes", review_id=second) == "done"
+        assert actions == ["published", "emailed"]
+
+    def test_resume_checks_the_review_id(self, tmp_path: Path) -> None:
+        persistence = SQLiteFlowPersistence(str(tmp_path / "flows.db"))
+        flow_class, actions = _flow_with_two_reviews()
+        paused = flow_class(persistence=persistence).kickoff()
+        flow = flow_class.from_pending(paused.context.flow_id, persistence)
+
+        with pytest.raises(ReviewNotPendingError, match="another"):
+            flow.resume("yes", review_id="another")
+        assert actions == []
+
+        flow.resume("yes", review_id=paused.context.review_id)
+        assert actions == ["published"]
+
+    def test_resume_calls_an_override_that_takes_only_feedback(self, tmp_path: Path) -> None:
+        persistence = SQLiteFlowPersistence(str(tmp_path / "flows.db"))
+        flow_class, actions = _flow_with_two_reviews()
+
+        class OverridingFlow(flow_class):
+            async def resume_async(self, feedback: str = "") -> Any:
+                return await super().resume_async(feedback)
+
+        paused = OverridingFlow(persistence=persistence).kickoff()
+        OverridingFlow.from_pending(paused.context.flow_id, persistence).resume("yes")
+        assert actions == ["published"]
+
+    def test_row_saved_before_the_id_existed_resumes_without_it(self, tmp_path: Path) -> None:
+        persistence = SQLiteFlowPersistence(str(tmp_path / "flows.db"))
+        flow_class, actions = _flow_with_two_reviews()
+        context = flow_class(persistence=persistence).kickoff().context
+        row = context.to_dict()
+        del row["review_id"]
+        with patch.object(PendingFeedbackContext, "to_dict", return_value=row):
+            persistence.save_pending_feedback(
+                context.flow_id, context, {"id": context.flow_id}
+            )
+
+        flow = flow_class.from_pending(context.flow_id, persistence)
+        assert flow.pending_feedback.review_id is None
+        with pytest.raises(ReviewNotPendingError, match="saved without an id"):
+            flow.resume("yes", review_id="some-id")
+
+        flow.resume("yes")
+        assert actions == ["published"]

@@ -19,7 +19,7 @@ from crewai.agent.planning_config import PlanningConfig
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.types.tool_usage_events import ToolUsageFinishedEvent
 from crewai.flow import Flow, flow_config, human_feedback, start
-from crewai.flow.async_feedback import HumanFeedbackPending
+from crewai.flow.async_feedback import HumanFeedbackPending, ReviewNotPendingError
 from crewai.flow.persistence.sqlite import SQLiteFlowPersistence
 from crewai.hooks import (
     register_before_tool_call_hook,
@@ -531,6 +531,20 @@ def test_a_second_answer_on_the_same_flow_instance_continues_the_turn(db):
 
     assert isinstance(resumed.resume("approve"), HumanFeedbackPending)
     assert resumed.resume("reject").raw == "Done."
+    assert tool.runs == [ACME]
+
+
+def test_a_repeated_approval_never_approves_the_next_call(db):
+    tool, llm, agent = paused_on_a_logged_meeting(
+        calls(("crm_log_meeting", {**ACME, "notes": "Second"})), "Done."
+    )
+    flow = approval_flow(agent, db)
+    review_id = flow.handle_turn("Log two meetings", session_id="s1").context.review_id
+    type(flow).from_pending("s1", db).resume("approve", review_id=review_id)
+
+    with pytest.raises(ReviewNotPendingError):
+        type(flow).from_pending("s1", db).resume("approve", review_id=review_id)
+
     assert tool.runs == [ACME]
 
 

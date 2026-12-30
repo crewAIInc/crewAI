@@ -49,6 +49,10 @@ class PendingFeedbackContext:
         answer_in_chat: Whether a chat client may answer this review (AG-UI
             chat on CrewAI AMP). ``False`` for pending rows persisted before
             this field existed.
+        review_id: Identifies this pause. A flow keeps its ``flow_id`` from one
+            review to the next, so send this id with the request and hand it back
+            to ``resume()``. ``None`` for pending rows persisted before this field
+            existed.
 
     Example:
         ```python
@@ -78,6 +82,7 @@ class PendingFeedbackContext:
     trace_context: tuple[int, int] | None = None
     method_outputs: list[Any] | None = None
     answer_in_chat: bool = False
+    review_id: str | None = None
 
     @staticmethod
     def _make_json_safe(value: Any) -> Any:
@@ -126,6 +131,7 @@ class PendingFeedbackContext:
             "trace_context": list(self.trace_context) if self.trace_context else None,
             "method_outputs": self._make_json_safe(self.method_outputs),
             "answer_in_chat": self.answer_in_chat,
+            "review_id": self.review_id,
         }
 
     @classmethod
@@ -169,6 +175,7 @@ class PendingFeedbackContext:
             else None,
             method_outputs=data.get("method_outputs"),
             answer_in_chat=data.get("answer_in_chat", False),
+            review_id=data.get("review_id"),
         )
 
 
@@ -243,6 +250,10 @@ class HumanFeedbackPending(Exception):  # noqa: N818 - Not an error, a control f
                 f"at method '{context.method_name}'"
             )
         super().__init__(message)
+
+
+class ReviewNotPendingError(ValueError):
+    """Raised when a reply names a review that the flow is not waiting on."""
 
 
 @runtime_checkable
