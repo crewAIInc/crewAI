@@ -11,6 +11,7 @@ This module tests the async/non-blocking human feedback flow, including:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import tempfile
@@ -1987,3 +1988,51 @@ class TestExactOptionOnResume:
                 flow.resume("Approved")
 
         assert routed == []
+
+
+@pytest.mark.usefixtures("no_llm_configured")
+class TestConcurrentResume:
+    """Concurrent requests loading the same pending row run its listeners once."""
+
+    @pytest.mark.asyncio
+    @patch("crewai.flow.runtime.crewai_event_bus.emit")
+    async def test_only_one_concurrent_resume_runs_listeners(
+        self, mock_emit: MagicMock
+    ) -> None:
+        delivered: list[str] = []
+
+        class DuplicateResumeFlow(Flow):
+            @start()
+            @human_feedback(message="Approve?")
+            def draft(self):
+                return "draft"
+
+            @listen(draft)
+            def deliver(self, feedback_result: HumanFeedbackResult):
+                delivered.append(feedback_result.feedback)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            persistence = SQLiteFlowPersistence(os.path.join(tmpdir, "flows.db"))
+            persistence.save_pending_feedback(
+                flow_uuid="duplicate-resume",
+                context=PendingFeedbackContext(
+                    flow_id="duplicate-resume",
+                    flow_class="test.DuplicateResumeFlow",
+                    method_name="draft",
+                    method_output="draft",
+                    message="Approve?",
+                ),
+                state_data={"id": "duplicate-resume"},
+            )
+            first = DuplicateResumeFlow.from_pending("duplicate-resume", persistence)
+            second = DuplicateResumeFlow.from_pending("duplicate-resume", persistence)
+
+            results = await asyncio.gather(
+                first.resume_async("approved"),
+                second.resume_async("approved"),
+                return_exceptions=True,
+            )
+
+            assert delivered == ["approved"]
+            assert sum(isinstance(result, ValueError) for result in results) == 1
+            assert persistence.load_pending_feedback("duplicate-resume") is None
