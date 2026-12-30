@@ -425,6 +425,43 @@ def test_the_line_does_not_join_the_runs_response_chain(monkeypatch, heard):
     assert llm._last_response_id == "resp_of_the_run"
 
 
+def test_the_line_does_not_join_an_azure_runs_response_chain(monkeypatch, heard):
+    pytest.importorskip("azure.ai.inference")
+    from crewai.llms.providers.azure.completion import AzureCompletion
+
+    llm = AzureCompletion(
+        model="gpt-6-luna",
+        api="responses",
+        api_key="test",
+        endpoint="https://test.openai.azure.com",
+        auto_chain=True,
+        auto_chain_reasoning=True,
+        stream=True,
+    )
+    inner = llm._responses_delegate
+    inner._last_response_id = "resp_of_the_run"
+    inner._last_reasoning_items = ["reasoning of the run"]
+    agent = make_agent(llm)
+    agent._takes_a_while = True
+    seen: list[Any] = []
+
+    def call(self: Any, *_: Any, **kwargs: Any) -> Any:
+        seen.append((self.last_response_id, self.last_reasoning_items))
+        seen.append((self._client.timeout, self._effective_stream()))
+        self._last_response_id = "resp_of_the_line"
+        self._last_reasoning_items = ["reasoning of the line"]
+        return kwargs["response_model"](line=LINE)
+
+    monkeypatch.setattr(type(inner), "call", call)
+    with acknowledging(agent, [{"role": "user", "content": "Review the lease"}]):
+        heard[1](LINE)
+
+    assert seen == [(None, None), (15, False)]
+    assert llm._responses_delegate is inner
+    assert llm.last_response_id == "resp_of_the_run"
+    assert llm.last_reasoning_items == ["reasoning of the run"]
+
+
 @pytest.mark.parametrize("model", ["openai/gpt-6-luna", "anthropic/claude-sonnet-5-6"])
 @pytest.mark.parametrize(("limit", "expected"), [(None, 15), (600, 15), (5, 5)])
 def test_a_provider_that_never_answers_is_given_up_on(

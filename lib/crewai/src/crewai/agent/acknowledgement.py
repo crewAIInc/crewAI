@@ -131,6 +131,9 @@ def _own_copy(llm: BaseLLM) -> BaseLLM:
     A model's own limit is minutes, with retries, for a line that is of no use by then.
     """
     own: Any = copy(llm)
+    # Azure's Responses API runs on a model inside this one, which holds the chain.
+    if inner := getattr(own, "_responses_delegate", None):
+        own._responses_delegate = _own_copy(inner)
     for reset in ("reset_chain", "reset_reasoning_chain"):
         getattr(own, reset, lambda: None)()
     if hasattr(own, "timeout"):
