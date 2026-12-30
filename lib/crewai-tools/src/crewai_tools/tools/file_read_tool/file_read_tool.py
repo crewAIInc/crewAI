@@ -2,7 +2,8 @@ from itertools import islice
 import os
 from typing import Any
 
-from crewai.tools import BaseTool
+from crewai.tools.base_tool import BaseTool, _never_cache_function
+from crewai.types.callback import SerializableCallable
 from pydantic import BaseModel, Field, PrivateAttr
 
 from crewai_tools.security.safe_path import (
@@ -94,6 +95,8 @@ class FileReadTool(BaseTool):
     name: str = "Read a file's content"
     description: str = "A tool that reads the content of a file. To use this tool, provide a 'file_path' parameter with the path to the file you want to read. Reads are confined to the tool's allowed directory; a path that resolves outside it is rejected. Optionally, provide 'start_line' to start reading from a specific line and 'line_count' to limit the number of lines read."
     args_schema: type[BaseModel] = FileReadToolSchema
+    # Never cached: the file may have changed since the last identical call.
+    cache_function: SerializableCallable = Field(default=_never_cache_function)
     file_path: str | None = None
     base_dir: str | None = None
     encoding: str = "utf-8"
