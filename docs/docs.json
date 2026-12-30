@@ -196,7 +196,8 @@
                       "edge/en/concepts/cli",
                       "edge/en/concepts/tools",
                       "edge/en/concepts/event-listener",
-                      "edge/en/concepts/checkpointing"
+                      "edge/en/concepts/checkpointing",
+                      "edge/en/concepts/redis"
                     ]
                   },
                   {
@@ -29376,7 +29377,8 @@
                       "edge/pt-BR/concepts/cli",
                       "edge/pt-BR/concepts/tools",
                       "edge/pt-BR/concepts/event-listener",
-                      "edge/pt-BR/concepts/checkpointing"
+                      "edge/pt-BR/concepts/checkpointing",
+                      "edge/pt-BR/concepts/redis"
                     ]
                   },
                   {
@@ -56016,7 +56018,8 @@
                       "edge/ko/concepts/cli",
                       "edge/ko/concepts/tools",
                       "edge/ko/concepts/event-listener",
-                      "edge/ko/concepts/checkpointing"
+                      "edge/ko/concepts/checkpointing",
+                      "edge/ko/concepts/redis"
                     ]
                   },
                   {
@@ -83544,7 +83547,8 @@
                       "edge/ar/concepts/cli",
                       "edge/ar/concepts/tools",
                       "edge/ar/concepts/event-listener",
-                      "edge/ar/concepts/checkpointing"
+                      "edge/ar/concepts/checkpointing",
+                      "edge/ar/concepts/redis"
                     ]
                   },
                   {

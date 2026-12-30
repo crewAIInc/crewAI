@@ -1,0 +1,78 @@
+---
+title: Redis Coordination
+description: Share distributed locks and the upload cache across CrewAI processes with any Redis-compatible server.
+icon: server
+---
+
+## Overview
+
+By default, CrewAI keeps coordination state inside each process: `crewai_core.lock_store` uses a lock file in the system temp directory, and `crewai_files.UploadCache` uses an in-memory cache. That is enough for a single process, but not when several workers, containers, or hosts must agree on the same lock or reuse the same uploaded file IDs.
+
+Any Redis-protocol server works — Redis, Valkey, Dragonfly, and compatible services.
+
+## Distributed locks
+
+Set `REDIS_URL` in every worker before the process starts:
+
+```bash
+export REDIS_URL="redis://:password@redis.example.com:6379/0"
+```
+
+`crewai_core.lock_store` reads the variable when it is imported. When `REDIS_URL` is set and the `redis` package is installed, `lock()` uses `portalocker.RedisLock`; otherwise it falls back to a file lock in the system temp directory.
+
+```python
+from crewai_core.lock_store import lock
+
+with lock("shared-index", timeout=120):
+    ...  # only one process across the fleet runs this block
+```
+
+- `timeout` is the maximum number of seconds to wait for the lock before raising; the default is `120`.
+- Lock names are hashed into a `crewai:<digest>` channel. Use the same name in every process that must exclude the others.
+- Install the client with `uv add redis` (or `pip install redis`) if it is not already present.
+
+The same `REDIS_URL` also backs the A2A task cache. Without it, cancellation flags live in a process-local `SimpleMemoryCache` and cannot reach another worker.
+
+## Upload cache
+
+`crewai_files.UploadCache` tracks uploaded file IDs so the same file is not uploaded twice. The default backend is in-memory. For a shared cache, construct `UploadCache` with `cache_type="redis"` and the keyword arguments accepted by `aiocache.Cache.REDIS`:
+
+```python
+from crewai_files import UploadCache
+
+cache = UploadCache(
+    cache_type="redis",
+    endpoint="redis.example.com",
+    port=6379,
+    db=0,
+    password="...",
+    namespace="crewai_uploads",
+    ttl=86_400,
+)
+```
+
+`namespace` defaults to `crewai_uploads` and `ttl` to 86400 seconds. `max_entries` defaults to 1000 and is tracked per process, so it is not a global cap across workers.
+
+To install the shared instance used by CrewAI's file formatting helpers, call `get_upload_cache()` before the first file is processed:
+
+```python
+from crewai_files import get_upload_cache
+
+get_upload_cache(
+    cache_type="redis",
+    endpoint="redis.example.com",
+    port=6379,
+    db=0,
+    password="...",
+)
+```
+
+`get_upload_cache()` creates the process-wide cache once; later calls return the same instance and ignore new arguments.
+
+Redis support in `crewai_files` needs the Redis extras of `aiocache`: `uv add 'aiocache[redis]'` (the `crewai` package already includes them).
+
+## Operational notes
+
+- Set `REDIS_URL` and call `get_upload_cache()` before importing modules that read them; both values are captured at import or first use.
+- Keep one database and namespace per environment, and give every worker the same values.
+- A Redis outage affects every process that depends on it. Use a highly available deployment if locks protect billing or other critical work.
