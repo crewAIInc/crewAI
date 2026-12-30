@@ -23,11 +23,10 @@ from packaging.requirements import Requirement
 
 def _get_click_requirement_from_pyproject(package_dir: str) -> Requirement:
     """Parse the click requirement directly from a pyproject.toml file."""
-    import tomli
+    from crewai_core.project import read_toml
 
     pyproject_path = Path(__file__).resolve().parents[3] / package_dir / "pyproject.toml"
-    with open(pyproject_path, "rb") as f:
-        data = tomli.load(f)
+    data = read_toml(pyproject_path)
     deps = data["project"]["dependencies"]
     for dep in deps:
         req = Requirement(dep)
