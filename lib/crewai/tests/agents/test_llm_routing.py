@@ -771,3 +771,40 @@ def test_jev_decides_through_its_own_client(
     assert seen["model"] == version
     assert set(seen["question"].criteria) == {"light", "heavy"}
     assert "Review the [redacted]" in seen["state"]
+
+
+@pytest.mark.parametrize(
+    ("wait", "takes_a_while"), [("yes", True), ("no", False), (None, False)]
+)
+def test_jev_is_asked_about_the_wait_and_its_pick_stands_alone(
+    monkeypatch, light, heavy, wait, takes_a_while
+):
+    typesafe_sdk = pytest.importorskip("typesafe_sdk")
+    asked: list[Any] = []
+
+    class Answers:
+        choices = {
+            name: type("Choice", (), {"choice": choice})
+            for name, choice in (("wait", wait), ("model", "heavy"))
+            if choice
+        }
+
+    class Client:
+        def __enter__(self) -> Client:
+            return self
+
+        def __exit__(self, *_: Any) -> None:
+            pass
+
+        def system_one(self, state: Any, questions: Any, **_: Any) -> Answers:
+            asked.append({name: set(q.criteria) for name, q in questions.items()})
+            return Answers()
+
+    monkeypatch.setattr(typesafe_sdk, "TypeSafeClient", Client)
+    agent = make_agent([light, heavy], router_llm="typesafe-ai/jev")
+
+    run = routed(agent, "Review the lease", ask_wait=True)
+
+    assert asked == [{"model": {"light", "heavy"}, "wait": {"yes", "no"}}]
+    assert run.llm is heavy
+    assert run._takes_a_while is takes_a_while

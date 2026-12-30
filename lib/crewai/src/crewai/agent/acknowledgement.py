@@ -12,11 +12,11 @@ from contextvars import ContextVar, copy_context
 from copy import copy
 import logging
 from threading import Event, Thread
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from pydantic import BaseModel, Field
 
-from crewai.agent.llm_routing import _view, takes_a_while
+from crewai.agent.llm_routing import _TIMEOUT_SECONDS, _view, takes_a_while
 from crewai.events.base_events import BaseEvent
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.types.llm_events import LLMStreamChunkEvent
@@ -89,11 +89,8 @@ def acknowledging(agent: Agent, request: list[LLMMessage]) -> Iterator[UsageMetr
             answering.set()
 
     def acknowledge() -> None:
-        # Its own copy: a model that chains its responses must not chain on this one.
-        own = copy(llm)
-        for reset in ("reset_chain", "reset_reasoning_chain"):
-            getattr(own, reset, lambda: None)()
         try:
+            own = _own_copy(llm)
             with count_run_usage(own) as used:
                 try:
                     line = _write(agent, own, request)
@@ -123,6 +120,23 @@ def acknowledging(agent: Agent, request: list[LLMMessage]) -> Iterator[UsageMetr
         answering.set()
         crewai_event_bus.off(LLMStreamChunkEvent, on_chunk)
         _answering.reset(token)
+
+
+def _own_copy(llm: BaseLLM) -> BaseLLM:
+    """``llm`` for the line alone: outside its response chain, and giving up early.
+
+    A model's own limit is minutes, with retries, for a line that is of no use by then.
+    """
+    own: Any = copy(llm)
+    for reset in ("reset_chain", "reset_reasoning_chain"):
+        getattr(own, reset, lambda: None)()
+    if hasattr(own, "timeout"):
+        own.timeout = min(own.timeout or _TIMEOUT_SECONDS, _TIMEOUT_SECONDS)
+        client: Any = getattr(own, "_client", None)
+        # Built with the model's own limit; this keeps its connections.
+        if hasattr(client, "with_options"):
+            own._client = client.with_options(timeout=own.timeout, max_retries=0)
+    return cast(BaseLLM, own)
 
 
 def _write(agent: Agent, llm: BaseLLM, request: list[LLMMessage]) -> str:

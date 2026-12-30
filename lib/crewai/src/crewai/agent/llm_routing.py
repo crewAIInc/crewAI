@@ -544,4 +544,8 @@ def _ask_jev(
             timeout=_TIMEOUT_SECONDS,
             retry=RetryPolicy(max_retries=0),
         )
-    return {name: response.choices[name].choice for name in questions}
+    return {
+        name: response.choices[name].choice
+        for name in questions
+        if name in response.choices
+    }

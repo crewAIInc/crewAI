@@ -13,6 +13,7 @@ import pytest
 
 from crewai import LLM, Agent
 from crewai.agent import llm_routing
+from crewai.agent.acknowledgement import _own_copy, acknowledging
 from crewai.agent.conversation import agent_flow
 from crewai.events.types.llm_events import LLMStreamChunkEvent
 from crewai.flow.persistence import SQLiteFlowPersistence
@@ -373,10 +374,26 @@ def test_the_line_does_not_join_the_runs_response_chain(monkeypatch, heard):
         return kwargs["response_model"](line=LINE)
 
     monkeypatch.setattr(type(llm), "call", call)
-    from crewai.agent.acknowledgement import acknowledging
-
     with acknowledging(agent, [{"role": "user", "content": "Review the lease"}]):
         heard[1](LINE)
 
     assert seen == [(False, None, False)]
     assert llm._last_response_id == "resp_of_the_run"
+
+
+@pytest.mark.parametrize("model", ["openai/gpt-6-luna", "anthropic/claude-sonnet-5-6"])
+@pytest.mark.parametrize(("limit", "expected"), [(None, 15), (600, 15), (5, 5)])
+def test_a_provider_that_never_answers_is_given_up_on(
+    monkeypatch, model, limit, expected
+):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    llm = LLM(model=model, timeout=limit)
+    client = llm._client
+
+    own = _own_copy(llm)
+
+    assert (own._client.timeout, own._client.max_retries) == (expected, 0)
+    assert own._client._client is client._client, "its connections are shared"
+    # The run's own model keeps its limit.
+    assert (llm.timeout, llm._client, client.max_retries) == (limit, client, 2)
