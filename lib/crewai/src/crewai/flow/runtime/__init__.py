@@ -828,6 +828,18 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
     _cel_now: datetime | None = PrivateAttr(default=None)
     _event_futures: list[Future[None]] = PrivateAttr(default_factory=list)
     _pending_feedback_context: PendingFeedbackContext | None = PrivateAttr(default=None)
+    # Ownership claim for the pending context above: set synchronously by the
+    # resume_async() call that owns the paused method, so a concurrent second
+    # call raises instead of also consuming the same context. Released when
+    # the owning call exits, which leaves a pre-commit failure retryable
+    # (the context is still pending) and a consumed or newly paused context
+    # claimable by the next resume. The lock only guards the claim check/set
+    # so the transition is atomic across threads as well as asyncio tasks; it
+    # is never held across an await.
+    _pending_feedback_claimed: bool = PrivateAttr(default=False)
+    _pending_feedback_claim_lock: threading.Lock = PrivateAttr(
+        default_factory=threading.Lock
+    )
     _human_feedback_method_outputs: dict[str, Any] = PrivateAttr(default_factory=dict)
     _input_history: list[InputHistoryEntry] = PrivateAttr(default_factory=list)
     _state: Any = PrivateAttr(default=None)
@@ -1440,11 +1452,28 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         Raises:
             ValueError: If no pending feedback context exists
         """
-        if self._pending_feedback_context is None:
-            raise ValueError(
-                "No pending feedback context. Use from_pending() to restore a paused flow."
-            )
+        # Atomically claim the pending context before any await: exactly one
+        # concurrent caller owns the paused method, and every other caller
+        # gets the same ValueError a serial second call would. The context
+        # itself stays in place until the owner commits, so a failure before
+        # that point leaves the pause retryable once the claim is released.
+        with self._pending_feedback_claim_lock:
+            context = self._pending_feedback_context
+            if context is None or self._pending_feedback_claimed:
+                raise ValueError(
+                    "No pending feedback context. Use from_pending() to restore a paused flow."
+                )
+            self._pending_feedback_claimed = True
+        try:
+            return await self._resume_async_claimed(feedback, context)
+        finally:
+            with self._pending_feedback_claim_lock:
+                self._pending_feedback_claimed = False
 
+    async def _resume_async_claimed(
+        self, feedback: str, context: PendingFeedbackContext
+    ) -> Any:
+        """Run a resume whose pending context the caller has claimed."""
         # A fresh instant, not the persisted kickoff one: a flow can pause on
         # feedback for days, and expressions after resume must see today.
         self._cel_now = datetime.now(timezone.utc)
@@ -1464,14 +1493,12 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         hook_state = {"end_dispatched": False}
         try:
             execution_token = self._begin_trace_execution(
-                self._pending_feedback_context.execution_uuid,
+                context.execution_uuid,
             )
             if execution_token is not None and (session := get_trace_session()):
-                session.context.parent_otel_context = (
-                    self._pending_feedback_context.trace_context
-                )
+                session.context.parent_otel_context = context.trace_context
                 session.context.resume_feedback = feedback
-            return await self._resume_async_body(feedback, hook_state)
+            return await self._resume_async_body(feedback, hook_state, context)
         except Exception as e:
             from crewai.telemetry.tracing.grants import TraceGrantError
 
@@ -1492,11 +1519,15 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             self._end_trace_execution(execution_token)
 
     async def _resume_async_body(
-        self, feedback: str = "", hook_state: dict[str, bool] | None = None
+        self,
+        feedback: str = "",
+        hook_state: dict[str, bool] | None = None,
+        context: PendingFeedbackContext | None = None,
     ) -> Any:
         await self._open_flow_scope(None)
 
-        context = self._pending_feedback_context
+        if context is None:
+            context = self._pending_feedback_context
         if context is None:
             raise ValueError(
                 "No pending feedback context. Use from_pending() to restore a paused flow."
@@ -1571,7 +1602,10 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 self._persist_method_completion, FlowMethodName(context.method_name)
             )
 
-            self._pending_feedback_context = None
+            # Commit point: only clear the context this resume claimed, so a
+            # newer pause recorded in the meantime is never dropped.
+            if self._pending_feedback_context is context:
+                self._pending_feedback_context = None
 
             if self.persistence is not None:
                 self.persistence.clear_pending_feedback(context.flow_id)

@@ -11,6 +11,7 @@ This module tests the async/non-blocking human feedback flow, including:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import tempfile
@@ -1960,6 +1961,65 @@ class TestExactOptionOnResume:
 
         assert routed == ["approved"]
         assert flow.last_human_feedback.outcome == "approved"
+
+    @pytest.mark.asyncio
+    @patch("crewai.flow.runtime.crewai_event_bus.emit")
+    async def test_concurrent_resume_async_only_one_claims_pending_feedback(
+        self, mock_emit: MagicMock
+    ) -> None:
+        """Two concurrent resumes: one claims the pause, the other raises.
+
+        Regression test for #11728: both callers used to pass the pending
+        check before either cleared the context, so both routed branches
+        executed and both replies were recorded.
+        """
+        with tempfile.TemporaryDirectory() as tmpdir:
+            flow, routed = _restore_paused_review(tmpdir, "concurrent-resume")
+
+            results = await asyncio.gather(
+                flow.resume_async("approved"),
+                flow.resume_async("rejected"),
+                return_exceptions=True,
+            )
+
+        errors = [result for result in results if isinstance(result, Exception)]
+        assert len(errors) == 1
+        assert isinstance(errors[0], ValueError)
+        assert "No pending feedback context" in str(errors[0])
+        assert routed == ["approved"]
+        assert [item.feedback for item in flow.human_feedback_history] == [
+            "approved"
+        ]
+        assert flow.pending_feedback is None
+
+    @pytest.mark.asyncio
+    @patch("crewai.flow.runtime.crewai_event_bus.emit")
+    async def test_failed_resume_async_releases_claim_for_retry(
+        self, mock_emit: MagicMock
+    ) -> None:
+        """A pre-commit failure leaves the pause pending and retryable."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            flow, routed = _restore_paused_review(tmpdir, "failed-resume-retry")
+
+            with (
+                patch.object(
+                    flow,
+                    "_finalize_human_feedback",
+                    side_effect=RuntimeError("finalize failed"),
+                ),
+                pytest.raises(RuntimeError, match="finalize failed"),
+            ):
+                await flow.resume_async("approved")
+
+            assert routed == []
+            assert flow.pending_feedback is not None
+
+            await flow.resume_async("approved")
+
+        assert routed == ["approved"]
+        assert [item.feedback for item in flow.human_feedback_history] == [
+            "approved"
+        ]
 
     @pytest.mark.parametrize("feedback", ["Approved", "approved, ship it"])
     @patch("crewai.flow.runtime.crewai_event_bus.emit")
