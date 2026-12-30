@@ -691,9 +691,9 @@ def test_a_model_without_the_decisions_api_picks_with_a_regular_call(
     respond(Refused(status))
     asked: list[Any] = []
 
-    def ask_llm(decider: Any, *_: Any) -> str:
+    def ask_llm(decider: Any, *_: Any) -> dict[str, str]:
         asked.append(decider)
-        return "heavy"
+        return {"model": "heavy"}
 
     monkeypatch.setattr(llm_routing, "_ask_llm", ask_llm)
     agent = make_agent([light, heavy], router_llm=llm)

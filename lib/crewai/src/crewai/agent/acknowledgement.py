@@ -1,0 +1,141 @@
+"""One short line to the person at the start of a chat turn that will take a while.
+
+It is written beside the run, by a call of its own to the model the run uses, and the
+run never sees it: asked to write it itself, a model does more work than it would have.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar, copy_context
+from copy import copy
+import logging
+from threading import Event, Thread
+from typing import TYPE_CHECKING, Any, Final
+
+from pydantic import BaseModel, Field
+
+from crewai.agent.llm_routing import _view, takes_a_while
+from crewai.events.base_events import BaseEvent
+from crewai.events.event_bus import crewai_event_bus
+from crewai.events.types.llm_events import LLMStreamChunkEvent
+from crewai.llms.base_llm import (
+    BaseLLM,
+    call_stream_override,
+    count_run_usage,
+    llm_call_context,
+)
+from crewai.types.usage_metrics import UsageMetrics
+
+
+if TYPE_CHECKING:
+    from crewai.agent.core import Agent
+    from crewai.utilities.types import LLMMessage
+
+
+_logger = logging.getLogger(__name__)
+
+# The ``response_id`` of the line's stream chunk, for a reader that tells it from the answer.
+ACKNOWLEDGEMENT: Final = "acknowledgement"
+
+_PROMPT: Final = (
+    "You are the voice of the agent described below. It has just started on the last "
+    "message, which will take it a while. Write the one short line the person sees "
+    "meanwhile, so they know it was understood and is being looked at. You don't know "
+    "yet how the agent will go about it, so keep it light and don't commit to steps, "
+    'places or results: "Let me look into where the Acme deal stands." rather than '
+    "\"I'll check your calendar, then your email.\" Under 15 words, in the person's "
+    "language, no greeting. The agent has what it needs and answers the message itself, "
+    "so don't answer it or ask anything."
+)
+
+# Set to the turn's own event in the turn's context, which its model calls run in.
+_answering: ContextVar[Event | None] = ContextVar("crewai_turn_answering", default=None)
+
+
+class _Acknowledgement(BaseModel):
+    line: str = Field(
+        description="The one short line the person sees while the agent works."
+    )
+
+
+@contextmanager
+def acknowledging(agent: Agent, request: list[LLMMessage]) -> Iterator[UsageMetrics]:
+    """Streams the line while the turn inside runs, when the turn takes a while.
+
+    The line is left out once the turn has started to answer or is over, and a turn
+    never waits for it or fails because of it. Yields what writing it has cost so far.
+    """
+    spent = UsageMetrics()
+    llm = agent.llm
+    if (
+        agent._takes_a_while is False
+        or not isinstance(llm, BaseLLM)
+        or not llm._effective_stream()
+    ):
+        yield spent
+        return
+
+    answering = Event()
+
+    def on_chunk(_: Any, event: BaseEvent) -> None:
+        if (
+            isinstance(event, LLMStreamChunkEvent)
+            and event.chunk
+            and not event.tool_call
+            and _answering.get() is answering
+        ):
+            answering.set()
+
+    def acknowledge() -> None:
+        # Its own copy: a model that chains its responses must not chain on this one.
+        own = copy(llm)
+        for reset in ("reset_chain", "reset_reasoning_chain"):
+            getattr(own, reset, lambda: None)()
+        try:
+            with count_run_usage(own) as used:
+                try:
+                    line = _write(agent, own, request)
+                finally:
+                    spent.add_usage_metrics(used)
+        except Exception as e:
+            _logger.warning("Could not acknowledge the message: %s", e)
+            return
+        if line and not answering.is_set():
+            with llm_call_context():
+                # A blank line after it, for a reader that joins all the text.
+                llm._emit_stream_chunk_event(
+                    f"{line}\n\n", from_agent=agent, response_id=ACKNOWLEDGEMENT
+                )
+
+    token = _answering.set(answering)
+    crewai_event_bus.register_handler(LLMStreamChunkEvent, on_chunk)
+    try:
+        Thread(
+            target=copy_context().run,
+            args=(acknowledge,),
+            name="crewai-acknowledgement",
+            daemon=True,
+        ).start()
+        yield spent
+    finally:
+        answering.set()
+        crewai_event_bus.off(LLMStreamChunkEvent, on_chunk)
+        _answering.reset(token)
+
+
+def _write(agent: Agent, llm: BaseLLM, request: list[LLMMessage]) -> str:
+    # Several models: the call that picked this one has already said it takes a while.
+    if agent._takes_a_while is None and not takes_a_while(agent, llm, request):
+        return ""
+    messages: list[LLMMessage] = [
+        {"role": "system", "content": _PROMPT},
+        {"role": "user", "content": _view(agent, request)},
+    ]
+    # Streamed, its JSON would reach the person.
+    with call_stream_override(llm, False):
+        response = llm.call(messages, response_model=_Acknowledgement, from_agent=agent)
+    if isinstance(response, str):
+        response = _Acknowledgement.model_validate_json(response)
+    return " ".join(response.line.split())

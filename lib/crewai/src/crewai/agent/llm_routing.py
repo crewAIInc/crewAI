@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from contextlib import AbstractContextManager, nullcontext
 from contextvars import copy_context
 from copy import copy
+import json
 import logging
 from types import MethodType
 from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, TypeVar, cast
@@ -67,6 +68,16 @@ _HEAVIER: Final = (
     "A stronger, more expensive model. Only for work the models before it would "
     "likely get wrong."
 )
+# For a chat turn, a second question in the same call (see ``acknowledgement``).
+_WAIT_QUESTION: Final = (
+    "Will the agent need a while before it can answer the last request: reading several "
+    "things, drafting something, or comparing? Then one short line first tells the "
+    "person what it's doing."
+)
+_WAIT_OPTIONS: Final = {
+    "yes": "It takes a while: the person should hear what the agent is about to do first.",
+    "no": "A quick answer: a greeting or thanks, a yes or no, or one quick lookup.",
+}
 _MAX_MESSAGES: Final = 6
 _MAX_CHARS: Final = 4000
 _TIMEOUT_SECONDS: Final = 15.0
@@ -74,6 +85,8 @@ _TIMEOUT_SECONDS: Final = 15.0
 _served_by_decisions: dict[str, bool] = {"gpt-6-luna": True}
 
 AgentT = TypeVar("AgentT", bound="BaseAgent")
+# What a decider is asked, by name: the instructions, and each option with its note.
+Questions = dict[str, tuple[str, dict[str, str]]]
 
 
 class LLMChoice(BaseModel):
@@ -228,12 +241,16 @@ def copy_for_run(agent: AgentT, **update: Any) -> AgentT:
 
 
 def routed(
-    agent: AgentT, request: str | Sequence[LLMMessage], keep: str | None = None
+    agent: AgentT,
+    request: str | Sequence[LLMMessage],
+    keep: str | None = None,
+    ask_wait: bool = False,
 ) -> AgentT:
     """A copy of ``agent`` for one run, on the model picked for ``request``.
 
     ``keep`` is the label of the model an earlier part of the same run was given, which
-    is then used again. An agent with one model is returned as it is.
+    is then used again. An agent with one model is returned as it is. ``ask_wait`` also
+    asks whether the request takes a while, kept as the copy's ``_takes_a_while``.
     """
     if not has_choice(agent):
         return agent
@@ -241,6 +258,7 @@ def routed(
     choices = cast("list[LLMChoice]", source.llm_choices)
     labels = _labels(choices)
     usage: UsageMetrics | None = None
+    waits = False
     if keep is None:
         decider = source.router_llm or source.llm
         for llm in llms_of(source):
@@ -250,7 +268,7 @@ def routed(
         with (
             count_run_usage(decider) if isinstance(decider, BaseLLM) else nullcontext()
         ) as usage:
-            label = _pick(source, choices, decider, jev, request)
+            label, waits = _pick(source, choices, decider, jev, request, ask_wait)
     elif keep in labels:
         label = keep
     else:
@@ -266,6 +284,7 @@ def routed(
     run = copy_for_run(source, llm=chosen, llm_choices=None, router_llm=None)
     run._routed_to = label
     run._routing_usage = usage
+    run._takes_a_while = waits
     return cast(AgentT, run)
 
 
@@ -283,20 +302,25 @@ def _pick(
     decider: Any,
     jev: TypeSafeClient | None,
     request: str | Sequence[LLMMessage],
-) -> str:
+    ask_wait: bool,
+) -> tuple[str, bool]:
+    """The model's label and, when asked, whether the request takes a while."""
     options = {
         label: choice.use_when or (_HEAVIER if n else _LIGHTEST)
         for n, (label, choice) in enumerate(zip(_labels(choices), choices, strict=True))
     }
 
-    def ask() -> str:
-        listed = "\n".join(f"- {name}: {note}" for name, note in options.items())
+    questions: Questions = {"model": (_QUESTION, options)}
+    if ask_wait:
+        questions["wait"] = (_WAIT_QUESTION, _WAIT_OPTIONS)
+
+    def ask() -> dict[str, str]:
         messages: list[LLMMessage] = [
-            {"role": "system", "content": f"{_QUESTION}\n\nModels:\n{listed}"},
+            {"role": "system", "content": _instructions(questions)},
             {"role": "user", "content": _view(agent, request)},
         ]
         if jev is None and not _uses_decisions_api(decider):
-            return _ask_llm(decider, messages, list(options), agent)
+            return _ask_llm(decider, messages, questions, agent)
         # These two don't go through ``LLM.call``, which is where hooks can change or
         # refuse what is sent. Jev is not an LLM, so hooks see the agent's own there.
         hooked = cast(BaseLLM, agent.llm if jev is not None else decider)
@@ -305,14 +329,15 @@ def _pick(
             message_content_text(m) for m in messages if m.get("role") != "system"
         )
         if jev is not None:
-            return _ask_jev(jev, decider, text, options)
-        return _ask_openai_decisions(decider, text, options, agent)
+            return _ask_jev(jev, decider, text, questions)
+        return _ask_openai_decisions(decider, text, questions, agent)
 
     try:
-        picked = _within_time_limit(ask)
+        answers = _within_time_limit(ask)
+        picked = answers["model"]
         if picked not in options:
             raise ValueError(f"{picked!r} is not one of the agent's models")
-        return picked
+        return picked, answers.get("wait") == "yes"
     except HookAborted:
         raise
     except Exception as e:
@@ -322,10 +347,38 @@ def _pick(
             next(iter(options)),
             e,
         )
-        return next(iter(options))
+        return next(iter(options)), False
 
 
-def _within_time_limit(ask: Callable[[], str]) -> str:
+def takes_a_while(
+    agent: Agent, llm: BaseLLM, request: str | Sequence[LLMMessage]
+) -> bool:
+    """Whether ``request`` takes a while, for an agent whose only model is ``llm``.
+
+    Always False when OpenAI's Decisions API doesn't serve the model: any other way of
+    asking costs a request of its own.
+    """
+    if not _uses_decisions_api(llm):
+        return False
+    messages: list[LLMMessage] = [{"role": "user", "content": _view(agent, request)}]
+    llm._invoke_before_llm_call_hooks(messages, agent)
+    text = "\n\n".join(message_content_text(m) for m in messages)
+    questions: Questions = {"wait": (_WAIT_QUESTION, _WAIT_OPTIONS)}
+    return _ask_openai_decisions(llm, text, questions, agent)["wait"] == "yes"
+
+
+def _instructions(questions: Questions) -> str:
+    """The questions as text, for a decider that is asked with a regular request."""
+    parts = []
+    for name, (instructions, options) in questions.items():
+        listed = "\n".join(f"- {option}: {note}" for option, note in options.items())
+        heading = "Models" if name == "model" else "Options"
+        part = f"{instructions}\n\n{heading}:\n{listed}"
+        parts.append(f"{name}: {part}" if len(questions) > 1 else part)
+    return "\n\n".join(parts)
+
+
+def _within_time_limit(ask: Callable[[], dict[str, str]]) -> dict[str, str]:
     """``ask()``, given up on after a while: most LLMs have no time limit of their own."""
     pool = ThreadPoolExecutor(max_workers=1)
     try:
@@ -358,15 +411,18 @@ def _view(agent: Agent, request: str | Sequence[LLMMessage]) -> str:
 
 
 def _ask_llm(
-    llm: BaseLLM, messages: list[LLMMessage], labels: list[str], agent: Agent
-) -> str:
-    answer = create_model("ModelForThisRun", model=(Literal[tuple(labels)], ...))
+    llm: BaseLLM, messages: list[LLMMessage], questions: Questions, agent: Agent
+) -> dict[str, str]:
+    fields: dict[str, Any] = {
+        name: (Literal[tuple(options)], ...) for name, (_, options) in questions.items()
+    }
+    answer = create_model("ModelForThisRun", **fields)
     # An agent that streams must not stream this to its reader.
     with call_stream_override(llm, False):
         response = llm.call(messages, response_model=answer, from_agent=agent)
     if isinstance(response, str):
         response = answer.model_validate_json(response)
-    return cast(str, cast(Any, response).model)
+    return {name: cast(str, getattr(response, name)) for name in questions}
 
 
 def _uses_decisions_api(llm: Any) -> bool:
@@ -381,7 +437,9 @@ def _uses_decisions_api(llm: Any) -> bool:
         return False
     if llm.model not in _served_by_decisions:
         try:
-            _post_decision(llm, "Hello", "Is this a greeting?", {"yes": "", "no": ""})
+            _post_decision(
+                llm, "Hello", {"model": ("Is this a greeting?", {"yes": "", "no": ""})}
+            )
             _served_by_decisions[llm.model] = True
         except Exception as e:
             # Anything else, such as a busy server, says nothing about the model.
@@ -391,7 +449,7 @@ def _uses_decisions_api(llm: Any) -> bool:
     return _served_by_decisions[llm.model]
 
 
-def _post_decision(llm: Any, text: str, question: str, options: dict[str, str]) -> Any:
+def _post_decision(llm: Any, text: str, questions: Questions) -> Any:
     return llm._get_sync_client().post(
         "/decisions",
         cast_to=object,
@@ -401,13 +459,14 @@ def _post_decision(llm: Any, text: str, question: str, options: dict[str, str]) 
             "questions": [
                 {
                     "type": "choice",
-                    "name": "model",
-                    "instructions": question,
+                    "name": name,
+                    "instructions": instructions,
                     "choices": [
-                        {"value": name, "description": note}
-                        for name, note in options.items()
+                        {"value": option, "description": note}
+                        for option, note in options.items()
                     ],
                 }
+                for name, (instructions, options) in questions.items()
             ],
         },
         options={"timeout": _TIMEOUT_SECONDS, "max_retries": 0},
@@ -415,31 +474,34 @@ def _post_decision(llm: Any, text: str, question: str, options: dict[str, str]) 
 
 
 def _ask_openai_decisions(
-    llm: Any, text: str, options: dict[str, str], agent: Agent
-) -> str:
+    llm: Any, text: str, questions: Questions, agent: Agent
+) -> dict[str, str]:
     from crewai.events.types.llm_events import LLMCallType
 
     with llm_call_context():
         llm._emit_call_started_event(messages=text, from_agent=agent)
         try:
-            data = _post_decision(llm, text, _QUESTION, options)
+            data = _post_decision(llm, text, questions)
             usage = data.get("usage") or {}
             llm._track_token_usage_internal(usage)
-            answer = data["answers"][0]
-            if answer.get("type") == "refusal":
+            answers = dict(zip(questions, data["answers"], strict=True))
+            if next(iter(answers.values())).get("type") == "refusal":
                 raise ValueError(f"{llm.model} declined to answer")
-            picked = answer["choice"]
+            picked = {name: a.get("choice", "") for name, a in answers.items()}
         except Exception as e:
             llm._emit_call_failed_event(error=str(e), from_agent=agent)
             raise
         llm._emit_call_completed_event(
-            response=picked,
+            # One answer reads as it always has.
+            response=picked["model"]
+            if len(picked) == 1 and "model" in picked
+            else json.dumps(picked),
             call_type=LLMCallType.LLM_CALL,
             from_agent=agent,
             messages=text,
             usage=usage,
         )
-    return cast(str, picked)
+    return picked
 
 
 def _jev_client() -> TypeSafeClient:
@@ -453,19 +515,21 @@ def _jev_client() -> TypeSafeClient:
 
 
 def _ask_jev(
-    client: TypeSafeClient, model: str, text: str, options: dict[str, str]
-) -> str:
+    client: TypeSafeClient, model: str, text: str, questions: Questions
+) -> dict[str, str]:
     from typesafe_sdk import Choice, RetryPolicy
 
-    question = Choice(instructions=_QUESTION, criteria=options)
     version = model.removeprefix(JEV_PREFIX)
     with client:
         response = client.system_one(
             text,
-            {"model": question},
+            {
+                name: Choice(instructions=instructions, criteria=options)
+                for name, (instructions, options) in questions.items()
+            },
             # "typesafe-ai/jev" is the SDK's default version.
             model=None if version == "jev" else version,
             timeout=_TIMEOUT_SECONDS,
             retry=RetryPolicy(max_retries=0),
         )
-    return response.choices["model"].choice
+    return {name: response.choices[name].choice for name in questions}
