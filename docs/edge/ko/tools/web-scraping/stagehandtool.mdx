@@ -20,11 +20,12 @@ Stagehand는 Browserbase에서 개발한 강력한 브라우저 자동화 프레
 - 요소 관찰 및 식별
 - 복잡한 워크플로우 수행
 
-StagehandTool은 Stagehand Python SDK를 감싸 CrewAI 에이전트에게 세 가지 핵심 원시 기능을 통해 브라우저 제어 능력을 제공합니다:
+StagehandTool은 Stagehand Python SDK를 감싸 CrewAI 에이전트에게 네 가지 명령을 통해 브라우저 제어 능력을 제공합니다:
 
 1. **Act**: 클릭, 입력, 탐색과 같은 액션 수행
 2. **Extract**: 웹 페이지에서 구조화된 데이터 추출
 3. **Observe**: 페이지의 요소 식별 및 분석
+4. **Navigate**: URL로 이동
 
 ## 사전 준비 사항
 
@@ -37,7 +38,7 @@ StagehandTool은 Stagehand Python SDK를 감싸 CrewAI 에이전트에게 세 �
 필수 종속성을 설치하세요:
 
 ```bash
-pip install stagehand-py
+uv add stagehand
 ```
 
 ## 사용법
@@ -136,7 +137,7 @@ finally:
 
 ## 명령 유형
 
-StagehandTool은 특정 웹 자동화 작업을 위한 세 가지 명령 유형을 지원합니다.
+StagehandTool은 특정 웹 자동화 작업을 위한 네 가지 명령 유형(`act`, `navigate`, `extract`, `observe`)을 지원합니다.
 
 ### 1. Act 명령어
 
@@ -169,12 +170,11 @@ result = stagehand_tool.run(
     command_type="extract"
 )
 
-# 선택자를 사용하여 특정 정보 추출
+# 페이지에서 특정 정보 추출
 result = stagehand_tool.run(
     instruction="Extract the main article title and content", 
     url="https://example.com/blog/article",
-    command_type="extract",
-    selector=".article-container"  # 선택적 CSS 선택자
+    command_type="extract"
 )
 ```
 
@@ -194,8 +194,7 @@ result = stagehand_tool.run(
 result = stagehand_tool.run(
     instruction="Identify all the input fields in the registration form", 
     url="https://example.com/register",
-    command_type="observe",
-    selector="#registration-form"
+    command_type="observe"
 )
 ```
 
@@ -210,7 +209,6 @@ stagehand_tool = StagehandTool(
     model_api_key="your-llm-api-key",
     model_name=AvailableModel.CLAUDE_3_7_SONNET_LATEST,
     dom_settle_timeout_ms=5000,  # DOM이 안정될 때까지 더 오래 대기
-    headless=True,  # 브라우저를 헤드리스 모드로 실행
     self_heal=True,  # 오류에서 복구를 시도
     wait_for_captcha_solves=True,  # CAPTCHA 해결을 기다림
     verbose=1,  # 로깅 상세 수준 제어 (0-3)
@@ -221,9 +219,8 @@ stagehand_tool = StagehandTool(
 
 1. **구체적으로 작성하기**: 더 나은 결과를 위해 상세한 지침을 제공하세요
 2. **적절한 명령 유형 선택**: 작업에 맞는 올바른 명령 유형을 선택하세요
-3. **셀렉터 사용하기**: CSS 셀렉터를 활용하여 정확성을 높이세요
-4. **복잡한 작업 분할**: 복잡한 작업 흐름을 여러 번의 도구 호출로 분할하세요
-5. **오류 처리 구현**: 잠재적인 문제를 대비하여 오류 처리를 추가하세요
+3. **복잡한 작업 분할**: 복잡한 작업 흐름을 여러 번의 도구 호출로 분할하세요
+4. **오류 처리 구현**: 잠재적인 문제를 대비하여 오류 처리를 추가하세요
 
 ## 문제 해결
 
@@ -232,7 +229,7 @@ stagehand_tool = StagehandTool(
 - **세션 문제**: Browserbase와 LLM 공급자 모두의 API 키를 확인하세요.
 - **요소를 찾을 수 없음**: 느린 페이지의 경우 `dom_settle_timeout_ms`를 늘리세요.
 - **동작 실패**: 먼저 `observe`를 사용하여 올바른 요소를 식별하세요.
-- **불완전한 데이터**: 지시사항을 개선하거나 구체적인 셀렉터를 제공하세요.
+- **불완전한 데이터**: 지시사항을 더 구체적으로 작성하세요.
 
 ## 추가 자료
 

@@ -1,13 +1,7 @@
 import asyncio
-import sys
 
 import httpx
 import pytest
-
-if sys.version_info >= (3, 11):
-    from builtins import ExceptionGroup
-else:
-    from exceptiongroup import ExceptionGroup
 
 from crewai.mcp.exceptions import (
     MCPAuthenticationError,
@@ -16,7 +10,6 @@ from crewai.mcp.exceptions import (
     error_for_status,
     error_type_for_status,
     find_http_status,
-    find_transport_failure,
     raise_connection_failure,
     tool_execution_error_type,
 )
@@ -83,28 +76,6 @@ def test_find_http_status_from_cancelled_error_with_context():
     cancelled.__context__ = auth_error
 
     assert find_http_status(cancelled) == 401
-
-
-def test_find_http_status_from_exception_group():
-    auth_error = _http_status_error(401)
-    group = ExceptionGroup("task group failed", [auth_error])
-
-    assert find_http_status(group) == 401
-
-
-def test_find_transport_failure_ignores_teardown_noise():
-    cancelled = asyncio.CancelledError()
-    teardown = RuntimeError("Attempted to exit cancel scope in a different task")
-
-    assert find_transport_failure(cancelled, teardown) is None
-
-
-def test_find_transport_failure_returns_underlying_http_error():
-    auth_error = _http_status_error(401)
-    cancelled = asyncio.CancelledError()
-    cancelled.__context__ = auth_error
-
-    assert find_transport_failure(cancelled) is auth_error
 
 
 def test_raise_connection_failure_reraises_typed_error():

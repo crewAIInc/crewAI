@@ -19,7 +19,7 @@ from uuid import UUID
 import click
 import httpx
 import pytest
-import tomli
+from crewai_core.project import parse_toml
 from click.testing import CliRunner
 from crewai_core.platform_apps import PLATFORM_APP_CATEGORIES, PLATFORM_APPS
 from packaging.requirements import Requirement
@@ -842,7 +842,7 @@ def test_get_logged_in_platform_token_uses_saved_login_and_organization(
 ) -> None:
     client = mock.Mock()
     client.get_integration_token.return_value = "integration-token"
-    monkeypatch.setattr(json_crew, "get_auth_token", lambda: "login-token")
+    monkeypatch.setattr(json_crew, "get_auth_token", lambda **_: "login-token")
     monkeypatch.setenv("CREWAI_PLUS_URL", "https://fake.crewai.com")
     monkeypatch.setattr(
         json_crew,
@@ -868,7 +868,7 @@ def test_get_logged_in_platform_token_uses_saved_login_and_organization(
 def test_get_logged_in_platform_token_requires_selected_organization(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(json_crew, "get_auth_token", lambda: "login-token")
+    monkeypatch.setattr(json_crew, "get_auth_token", lambda **_: "login-token")
     monkeypatch.setattr(json_crew, "Settings", lambda: mock.Mock(org_uuid=None))
 
     with pytest.raises(RuntimeError, match="No CrewAI organization is selected"):
@@ -897,7 +897,7 @@ def test_get_platform_token_from_login_signs_in_then_retries(monkeypatch) -> Non
 
     assert json_crew._get_platform_token_from_login() == "integration-token"
 
-    authentication_command.login.assert_called_once_with()
+    authentication_command.login.assert_called_once_with(source="integrations")
 
 
 def test_get_platform_token_from_login_stops_when_the_login_times_out(
@@ -951,7 +951,7 @@ def test_get_platform_token_from_login_reauthenticates_an_expired_login(
 
     assert json_crew._get_platform_token_from_login() == "integration-token"
 
-    authentication_command.login.assert_called_once_with()
+    authentication_command.login.assert_called_once_with(source="integrations")
 
 
 def test_get_platform_token_from_login_reports_forbidden_organization(monkeypatch) -> None:
@@ -996,7 +996,7 @@ def test_get_platform_token_from_login_selects_missing_organization(monkeypatch)
 
 
 def test_get_platform_token_from_login_requires_organization_selection(monkeypatch) -> None:
-    monkeypatch.setattr(json_crew, "get_auth_token", lambda: "login-token")
+    monkeypatch.setattr(json_crew, "get_auth_token", lambda **_: "login-token")
     monkeypatch.setattr(json_crew, "Settings", lambda: mock.Mock(org_uuid=None))
     authentication_command = mock.Mock()
     monkeypatch.setattr(
@@ -1394,7 +1394,7 @@ def test_json_create_provider_preselects_default_model(tmp_path, monkeypatch):
     )
     assert not any(path.startswith("src/") for path in generated_paths)
 
-    pyproject = tomli.loads((tmp_path / "json_crew" / "pyproject.toml").read_text())
+    pyproject = parse_toml((tmp_path / "json_crew" / "pyproject.toml").read_text())
     dependency = pyproject["project"]["dependencies"][0]
     assert dependency == get_crewai_tools_dependency()
     current = Version(crewai_cli_version)
@@ -2255,7 +2255,7 @@ def test_classic_create_reads_a_piped_key_from_stdin(
 
 
 def _crewai_dependency(project_root: Path) -> str:
-    pyproject = tomli.loads((project_root / "pyproject.toml").read_text())
+    pyproject = parse_toml((project_root / "pyproject.toml").read_text())
     dependencies = pyproject["project"]["dependencies"]
     assert len(dependencies) == 1
     return dependencies[0]
@@ -2697,6 +2697,10 @@ def test_scaffolded_agents_md_evaluates_logged_out_without_skipping_the_login(
     assert "`crewai eval`, logged in or out, with or without a terminal" in agents_md
     assert "start the login hand-off" in agents_md
     assert "evaluate without waiting for it" in agents_md
+    # Except the first traced run: logged out with no terminal, `crewai run` keeps
+    # its trace local and `crewai eval` has nothing to grade until `crewai login`.
+    assert "(with no terminal, `crewai login` before it)" in agents_md
+    assert "No account is needed to evaluate, except for a first run with no terminal" in agents_md
     assert "Stop when the goal gate passes or after three rounds" in agents_md
     assert "report the first and latest grades with both report links" in agents_md
 

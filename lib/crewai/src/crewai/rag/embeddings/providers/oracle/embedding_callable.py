@@ -6,13 +6,11 @@ from contextlib import suppress
 import json
 from typing import Any
 
-import numpy as np
-
+from crewai.rag.core import types as rag_types
 from crewai.rag.core.base_embeddings_callable import EmbeddingFunction
-from crewai.rag.core.types import Documents, Embeddings
 
 
-class OracleEmbeddingFunction(EmbeddingFunction[Documents]):
+class OracleEmbeddingFunction(EmbeddingFunction[rag_types.Documents]):
     """Embedding function backed by Oracle Database calls."""
 
     def __init__(
@@ -41,7 +39,7 @@ class OracleEmbeddingFunction(EmbeddingFunction[Documents]):
         """Return the name of the embedding function for ChromaDB compatibility."""
         return "oracle"
 
-    def __call__(self, input: Documents) -> Embeddings:
+    def __call__(self, input: rag_types.Documents) -> rag_types.Embeddings:
         """Embed documents of at most 4000 characters, aligned by Oracle embed_id.
 
         Missing, duplicate, or unexpected result IDs raise ValueError. LOB
@@ -101,6 +99,8 @@ class OracleEmbeddingFunction(EmbeddingFunction[Documents]):
                 raise ValueError(
                     "Oracle embeddings count does not match the input documents."
                 )
+            import numpy as np
+
             return [
                 np.asarray(embeddings_by_id[i], dtype=np.float32)
                 for i in range(1, len(input) + 1)
