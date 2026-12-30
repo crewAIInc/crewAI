@@ -277,6 +277,29 @@ class TestTaskListFromMeta:
 
 
 class TestDiffCheckpoints:
+    def test_diff_distinguishes_missing_and_typed_inputs(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """A key set to null differs from an absent key, and true differs from 1."""
+        _write_json_checkpoint(
+            str(tmp_path),
+            name="20260101T000000_aaaa1111_p-none.json",
+            inputs={"old": None, "flag": True, "same": {"a": 1, "b": 2}},
+        )
+        _write_json_checkpoint(
+            str(tmp_path),
+            name="20260102T000000_bbbb2222_p-none.json",
+            inputs={"new": None, "flag": 1, "same": {"b": 2, "a": 1}},
+        )
+
+        diff_checkpoints(str(tmp_path), "aaaa1111", "bbbb2222")
+
+        out = capsys.readouterr().out
+        assert "flag:\n      - true\n      + 1" in out
+        assert "old:\n      - null\n      + (missing)" in out
+        assert "new:\n      - (missing)\n      + null" in out
+        assert "same:" not in out
+
     def test_diff_shows_status_change(self, capsys: pytest.CaptureFixture[str]) -> None:
         with tempfile.TemporaryDirectory() as d:
             _write_json_checkpoint(

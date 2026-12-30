@@ -693,6 +693,13 @@ def _task_list_from_meta(meta: dict[str, Any]) -> list[dict[str, Any]]:
     return tasks
 
 
+def _input_for_diff(inputs: dict[str, Any], key: str) -> str:
+    """Keep missing keys distinct from null and JSON booleans distinct from numbers."""
+    if key not in inputs:
+        return "(missing)"
+    return json.dumps(inputs[key], sort_keys=True, ensure_ascii=False)
+
+
 def diff_checkpoints(location: str, id1: str, id2: str) -> None:
     meta1: dict[str, Any] | None = _resolve_checkpoint(location, id1)
     meta2: dict[str, Any] | None = _resolve_checkpoint(location, id2)
@@ -727,12 +734,12 @@ def diff_checkpoints(location: str, id1: str, id2: str) -> None:
 
     inputs1: dict[str, Any] = meta1.get("inputs", {})
     inputs2: dict[str, Any] = meta2.get("inputs", {})
-    all_keys: list[str] = sorted(set(list(inputs1.keys()) + list(inputs2.keys())))
-    changed_inputs: list[tuple[str, Any, Any]] = [
-        (k, inputs1.get(k, ""), inputs2.get(k, ""))
-        for k in all_keys
-        if inputs1.get(k) != inputs2.get(k)
-    ]
+    changed_inputs: list[tuple[str, str, str]] = []
+    for key in sorted(inputs1.keys() | inputs2.keys()):
+        before = _input_for_diff(inputs1, key)
+        after = _input_for_diff(inputs2, key)
+        if before != after:
+            changed_inputs.append((key, before, after))
     if changed_inputs:
         click.echo("\n  Inputs:")
         for key, v1, v2 in changed_inputs:
