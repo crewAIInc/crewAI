@@ -489,10 +489,17 @@ def _ask_openai_decisions(
             data = _post_decision(llm, text, questions)
             usage = data.get("usage") or {}
             llm._track_token_usage_internal(usage)
-            answers = dict(zip(questions, data["answers"], strict=True))
-            if next(iter(answers.values())).get("type") == "refusal":
-                raise ValueError(f"{llm.model} declined to answer")
-            picked = {name: a.get("choice", "") for name, a in answers.items()}
+            answers = {answer["name"]: answer for answer in data["answers"]}
+            picked = {
+                name: answers[name]["choice"]
+                for name in questions
+                if answers.get(name, {}).get("choice")
+            }
+            unanswered = ", ".join(name for name in questions if name not in picked)
+            if next(iter(questions)) not in picked:
+                raise ValueError(f"{llm.model} declined to answer: {unanswered}")
+            if unanswered:
+                _logger.warning("%s declined to answer: %s", llm.model, unanswered)
         except Exception as e:
             llm._emit_call_failed_event(error=str(e), from_agent=agent)
             raise

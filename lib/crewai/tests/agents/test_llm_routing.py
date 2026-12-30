@@ -646,6 +646,32 @@ def test_luna_declining_to_pick_runs_the_first_model(caplog):
     assert run._routing_usage.total_tokens == 40
 
 
+@pytest.mark.parametrize(
+    ("wait", "takes_a_while", "warned"),
+    [
+        ({"name": "wait", "type": "choice", "choice": "yes"}, True, False),
+        ({"name": "wait", "type": "refusal"}, False, True),
+        (None, False, True),
+    ],
+)
+def test_each_answer_is_read_by_its_name_and_the_pick_stands_alone(
+    monkeypatch, caplog, wait, takes_a_while, warned
+):
+    pick = {"name": "model", "type": "choice", "choice": "gpt-6.1-sol"}
+    client = FakeOpenAI("")
+    # Out of the order they were asked in.
+    answers = [wait, pick] if wait else [pick]
+    monkeypatch.setattr(client, "post", lambda *_, **__: {"answers": answers})
+    agent = make_agent({"gpt-6-luna": "Quick", "gpt-6.1-sol": "Hard"})
+    agent.llm._client = client
+    monkeypatch.setitem(llm_routing._served_by_decisions, "gpt-6-luna", True)
+
+    run = routed(agent, "Review the lease", ask_wait=True)
+
+    assert (run.llm.model, run._takes_a_while) == ("gpt-6.1-sol", takes_a_while)
+    assert ("gpt-6-luna declined to answer: wait" in caplog.text) is warned
+
+
 class Refused(Exception):
     def __init__(self, status_code: int):
         self.status_code = status_code
