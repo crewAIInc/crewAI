@@ -1394,6 +1394,41 @@ def test_a_later_turn_does_not_see_a_call_turned_away_or_waiting_before_the_paus
     assert "Waiting for the user" not in later
 
 
+def test_a_paused_step_reports_its_own_calls_and_the_reply_keeps_them(db, monkeypatch):
+    planned(monkeypatch, "Do what was asked")
+    look_up, log = LookUp(), LogMeeting()
+    done = f"Done. {LOOKED_UP} " * 3
+    llm = ScriptedThenDone(
+        [{**calls(("crm_look_up", {"account": "Globex"}))[0], "id": "call_globex"}], done,
+        [{**calls(("crm_look_up", {"account": "Acme"}))[0], "id": "call_acme"}],
+        calls(("crm_log_meeting", ACME)), done,
+    )
+    agent = make_agent(
+        llm,
+        [look_up, log],
+        tools_requiring_approval=["crm_log_meeting"],
+        planning_config=PlanningConfig(reasoning_effort="low"),
+    )
+    flow = approval_flow(agent, db)
+    flow.handle_turn("Look up Globex", session_id="s1")
+    pending = flow.handle_turn("Log my meeting with Acme", session_id="s1")
+    assert isinstance(pending, HumanFeedbackPending)
+
+    # What an earlier turn did is not part of what this one did before the pause.
+    told = str(flow.state.answered_tool_calls)
+    assert "Acme" in told and "Globex" not in told
+
+    resumed = type(flow).from_pending("s1", db)
+    resumed.resume("reject")
+
+    kept = [
+        call["function"]["arguments"]
+        for m in resumed.state.messages[-1].metadata["tool_messages"]
+        for call in m.get("tool_calls") or []
+    ]
+    assert len(kept) == 1 and "Acme" in kept[0]
+
+
 def test_the_resumed_planning_run_is_told_the_steps_done_before_the_pause(db, monkeypatch):
     given = planned(monkeypatch, "Look up the account", "Log the meeting")
     tool = LogMeeting()

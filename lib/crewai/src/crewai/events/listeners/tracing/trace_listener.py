@@ -24,6 +24,7 @@ from crewai.events.listeners.tracing.utils import (
     safe_serialize_to_dict,
     should_auto_collect_first_time_traces,
     should_enable_tracing,
+    without_credentials,
 )
 from crewai.events.types.a2a_events import (
     A2AAgentCardFetchedEvent,
@@ -1017,6 +1018,9 @@ class TraceCollectionListener(BaseEventListener):
         self, event_type: str, event: Any, source: Any
     ) -> dict[str, Any]:
         """Build event data"""
+        return without_credentials(self._event_data(event_type, event, source), event)
+
+    def _event_data(self, event_type: str, event: Any, source: Any) -> dict[str, Any]:
         if event_type not in self.complex_events:
             return safe_serialize_to_dict(event)
         if event_type == "task_started":

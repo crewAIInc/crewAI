@@ -10,6 +10,7 @@ import inspect
 import json
 import logging
 import threading
+import time
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypeVar, cast
 from uuid import uuid4
 
@@ -189,6 +190,8 @@ def _fit_response_model(model: type[BaseModel], text: str) -> BaseModel | None:
 # still reaches the model in the message list when planning is off.
 _PLANNING_HISTORY_MESSAGES = 20
 _PLANNING_HISTORY_MESSAGE_CHARS = 2000
+# Steps before max_iter at which the model is told to wrap up.
+_BUDGET_WARNING_STEPS = 3
 
 
 def _earlier_turns_block(history: list[LLMMessage]) -> str:
@@ -197,8 +200,9 @@ def _earlier_turns_block(history: list[LLMMessage]) -> str:
     Without the earlier turns a plan for "yes, send it" or "make it shorter"
     has nothing to act on. The turns are data, not instructions: each line is
     quoted ("> ") and ``<`` escaped inside a labelled fence, so no turn can
-    form a ``## Task`` section or close the fence. Steps and the observer
-    never get this block; they work from the request and the plan.
+    form a ``## Task`` section or close the fence. Tool results are among them,
+    so a plan can use what an earlier turn read. The observer never gets this
+    block, and the steps get the turns as messages instead.
     """
     turns = []
     # The application's data has its own block: see _application_data_block.
@@ -206,7 +210,7 @@ def _earlier_turns_block(history: list[LLMMessage]) -> str:
     for message in history[-_PLANNING_HISTORY_MESSAGES:]:
         role = message.get("role")
         text = message_content_text(message).strip()
-        if role in ("user", "assistant") and text:
+        if role in ("user", "assistant", "tool") and text:
             if len(text) > _PLANNING_HISTORY_MESSAGE_CHARS:
                 text = text[:_PLANNING_HISTORY_MESSAGE_CHARS] + " [...]"
             quoted = "\n".join(
@@ -431,6 +435,8 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
     _execution_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
     _finalize_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
     _finalize_called: bool = PrivateAttr(default=False)
+    _budget_warned: bool = PrivateAttr(default=False)
+    _deadline: float | None = PrivateAttr(default=None)
     _is_executing: bool = PrivateAttr(default=False)
     _has_been_invoked: bool = PrivateAttr(default=False)
     _instance_id: str = PrivateAttr(default_factory=lambda: str(uuid4())[:8])
@@ -440,6 +446,10 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
     # The data message the conversation attached to this run's request, if any.
     _kickoff_attached: _AttachedData | None = PrivateAttr(default=None)
     _kickoff_since: str = PrivateAttr(default="")
+    # The turns before the request, for the steps.
+    _kickoff_earlier: list[LLMMessage] = PrivateAttr(default_factory=list)
+    # The steps' tool calls and results: a conversation keeps them for later turns.
+    _step_tool_messages: list[LLMMessage] = PrivateAttr(default_factory=list)
     _steps_dispatched: int = PrivateAttr(default=0)
     _is_feedback_iteration: bool = PrivateAttr(default=False)
     _resume_pending: bool = PrivateAttr(default=False)
@@ -452,6 +462,8 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
     # Deferred artifacts holding a keep_across_turns=False tool's result. Kept
     # past cleanup so the kickoff output can withhold reads of them.
     _withheld_artifact_aliases: set[str] = PrivateAttr(default_factory=set)
+    # Whether this run's messages were replaced with a summary of them.
+    _context_compacted: bool = PrivateAttr(default=False)
 
     @model_validator(mode="after")
     def _setup_executor(self) -> Self:
@@ -976,6 +988,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                 event=PlanStepExecutionFailedEvent(**step_fields, error=str(e)),
             )
             raise
+        self._step_tool_messages.extend(result.tool_messages)
         crewai_event_bus.emit(
             self.agent,
             event=PlanStepExecutionCompletedEvent(
@@ -1201,6 +1214,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             dependency_results=dependency_results,
             application_data="" if self.task else self._application_data(),
             since_request="" if self.task else self._kickoff_since,
+            earlier_messages=[] if self.task else list(self._kickoff_earlier),
         )
 
     @router("step_executed")
@@ -2885,9 +2899,28 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             self.state.iterations, self.max_iter
         ) or repeated_tool_call_limit_reached(self._tool_call_counts):
             return "force_final_answer"
+        self._warn_when_budget_runs_low()
         if self.state.use_native_tools:
             return "continue_reasoning_native"
         return "continue_reasoning"
+
+    def _warn_when_budget_runs_low(self) -> None:
+        """Tell the model, once, that it is close to ``max_iter``.
+
+        Without notice the run is cut off mid-task and forced to answer.
+        """
+        remaining = self.max_iter - self.state.iterations
+        if (
+            self._budget_warned
+            or self.max_iter <= 2 * _BUDGET_WARNING_STEPS
+            or remaining > _BUDGET_WARNING_STEPS
+        ):
+            return
+        self._budget_warned = True
+        self._append_message_to_state(
+            I18N_DEFAULT.slice("iteration_budget_warning").format(remaining=remaining),
+            role="user",
+        )
 
     @router(execute_tool_action)
     def check_todo_completion(
@@ -3476,6 +3509,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             callbacks=self.callbacks,
             verbose=self.agent.verbose,
         )
+        self._context_compacted = True
 
         self.state.iterations += 1
 
@@ -3572,14 +3606,19 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         """
         self._cleanup_deferred_tool_results()
         self._finalize_called = False
+        self._context_compacted = False
+        self._budget_warned = False
         self._tool_call_counts.clear()
         if self.tools_handler:
             self.tools_handler.last_used_tool = None
         self._kickoff_input = inputs.get("input", "")
         self._kickoff_history = _earlier_turns_block(inputs.get("history", []))
-        self._kickoff_attached = _split_attached_data(inputs.get("history", []))[1]
+        self._kickoff_earlier, self._kickoff_attached = _split_attached_data(
+            inputs.get("history", [])
+        )
         self._kickoff_since = _since_request_block(inputs.get("trailing", []))
         self._steps_dispatched = 0
+        self._step_tool_messages = []
         # The observer reads the request when it is made: make it for this run.
         self._planner_observer = None
         if self.llm is None or self.prompt is None:
@@ -3675,6 +3714,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             raise
         finally:
             self._cleanup_deferred_tool_results()
+            self._is_feedback_iteration = False
             self._is_executing = False
 
     async def invoke_async(self, inputs: dict[str, Any]) -> dict[str, Any]:
@@ -3736,6 +3776,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             raise
         finally:
             self._cleanup_deferred_tool_results()
+            self._is_feedback_iteration = False
             self._is_executing = False
 
     async def ainvoke(self, inputs: dict[str, Any]) -> dict[str, Any]:
@@ -4034,6 +4075,57 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         self.state.last_replan_reason = None
         self.state.observations = {}
         self.state.execution_log = []
+
+    def stop_after(self, seconds: float | None) -> None:
+        """Give the kickoff ``seconds`` from now in all, or no limit for None."""
+        self._deadline = None if seconds is None else time.monotonic() + seconds
+
+    def time_left(self) -> float | None:
+        """Seconds left of the kickoff's time limit, or None when it has none."""
+        return None if self._deadline is None else self._deadline - time.monotonic()
+
+    async def _execute_method(
+        self,
+        method_name: FlowMethodName,
+        method: Callable[..., Any],
+        *args: Any,
+        **kwargs: Any,
+    ) -> tuple[Any, str | None]:
+        """Run one step of the loop, unless the kickoff's time is already up.
+
+        A timed-out kickoff has raised to its caller, but a worker thread
+        cannot be stopped from outside, so the run ends itself here before it
+        calls the model or a tool again. A call already under way finishes.
+        """
+        time_left = self.time_left()
+        if time_left is not None and time_left <= 0:
+            stopped = TimeoutError(
+                f"The run's time limit passed; stopped before '{method_name}'."
+            )
+            # The kickoff raises its own TimeoutError, so the flow runtime must
+            # not log this stop as a second error.
+            stopped._flow_listener_logged = True  # type: ignore[attr-defined]
+            raise stopped
+        return await super()._execute_method(method_name, method, *args, **kwargs)
+
+    def stage_feedback_retry(self, feedback: str) -> None:
+        """Make the next invoke continue this run with ``feedback`` as a new turn.
+
+        The rejected answer stays in the conversation, so the model sees what
+        it is asked to change instead of starting over from the request.
+
+        Args:
+            feedback: Why the last answer was rejected.
+        """
+        answer = self.state.current_answer
+        messages = self.state.messages
+        if isinstance(answer, AgentFinish) and (
+            not messages or messages[-1].get("role") != "assistant"
+        ):
+            self._append_message_to_state(answer.text)
+        self._append_message_to_state(feedback, role="user")
+        self._prepare_feedback_iteration()
+        self._resume_pending = True
 
     def _invoke_loop(self) -> AgentFinish:
         """Re-run the executor flow using the existing feedback messages."""
