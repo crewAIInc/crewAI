@@ -5,7 +5,7 @@ import math
 import time
 from typing import Any
 
-from crewai.tools import BaseTool
+from crewai.tools.base_tool import BaseTool, _never_cache_function
 from crewai.types.callback import SerializableCallable
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing_extensions import Self
@@ -71,21 +71,8 @@ def _is_generated_description(description: str) -> bool:
     return description.startswith(_GENERATED_DESCRIPTION_PREFIX)
 
 
-def _never_cache(_args: Any = None, _result: Any = None) -> bool:
-    """Refuse caching of wait results.
-
-    The value of a wait is the time that passed, not the message returned. A
-    cached hit would hand back "Waited 300 seconds." without waiting, silently
-    turning a poll-wait-check loop into a busy loop.
-
-    Args:
-        _args: Unused, part of the ``cache_function`` signature.
-        _result: Unused, part of the ``cache_function`` signature.
-
-    Returns:
-        Always False.
-    """
-    return False
+# Checkpoints written up to 1.15.56 hold this path, so it has to keep resolving.
+_never_cache = _never_cache_function
 
 
 class WaitToolSchema(BaseModel):
@@ -127,7 +114,7 @@ class WaitTool(BaseTool):
         description="Upper bound, in seconds, for a single wait. Longer requests are capped to this value.",
     )
     cache_function: SerializableCallable = Field(
-        default=_never_cache,
+        default=_never_cache_function,
         description="Waits are never cached: a cache hit would return the message without any time passing.",
     )
 
