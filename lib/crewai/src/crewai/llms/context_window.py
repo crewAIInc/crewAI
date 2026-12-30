@@ -22,6 +22,7 @@ import logging
 import re
 from typing import TYPE_CHECKING, Any, Final, cast
 
+from crewai.llms.cache import CACHE_BREAKPOINT_KEY, mark_cache_breakpoint
 from crewai.utilities.exceptions.context_window_exceeding_exception import (
     LLMContextLengthExceededError,
 )
@@ -315,6 +316,11 @@ def summarize_messages(
     if not work_messages:
         return
 
+    has_user_cache_breakpoint = any(
+        message.get("role") == "user"
+        and bool(cast(Mapping[str, Any], message).get(CACHE_BREAKPOINT_KEY))
+        for message in work_messages
+    )
     preserved_files = collect_user_message_files(messages)
     max_tokens = llm.get_context_window_size()
     chunks = _chunk_messages(llm, work_messages, max_tokens)
@@ -324,6 +330,11 @@ def summarize_messages(
     )
     if preserved_files:
         summary_message["files"] = preserved_files
+    if has_user_cache_breakpoint:
+        summary_message = cast(
+            "LLMMessage",
+            mark_cache_breakpoint(cast(dict[str, Any], summary_message)),
+        )
 
     messages.clear()
     messages.extend(system_messages)
