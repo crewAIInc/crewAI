@@ -51,6 +51,10 @@ Any attempt to execute a write operation (`INSERT`, `UPDATE`, `DELETE`, `DROP`, 
 
 Multi-statement queries containing semicolons (e.g. `SELECT 1; DROP TABLE users`) are also blocked in read-only mode to prevent injection attacks.
 
+On PostgreSQL, MySQL, MariaDB and SQLite, the tool also runs each query in a read-only session, so the database itself refuses changes to its data, including changes made by a function that a `SELECT` calls. `SELECT ... FOR UPDATE` and `nextval()` are refused for the same reason. A function that opens its own connection, such as PostgreSQL's `dblink`, is not covered by that session. The tool refuses `dblink` calls, but only the database user's permissions limit such functions.
+
+On any other database, only the text of the query is checked. Connect with a database user that cannot write. Do the same for access to server files, which a read-only session does not limit.
+
 ### Enabling Write Operations
 
 You can enable DML (Data Manipulation Language) in two ways:

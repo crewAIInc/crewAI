@@ -33,6 +33,14 @@ class TestParseFrontmatter:
         assert fm == {"name": "test", "description": "A test"}
         assert body == "Body text here."
 
+    def test_utf8_bom_frontmatter_and_body(self) -> None:
+        content = "\ufeff---\nname: test\ndescription: A test\n---\nBody text here."
+
+        fm, body = parse_frontmatter(content)
+
+        assert fm == {"name": "test", "description": "A test"}
+        assert body == "Body text here."
+
     def test_empty_body(self) -> None:
         content = "---\nname: test\ndescription: A test\n---"
         fm, body = parse_frontmatter(content)

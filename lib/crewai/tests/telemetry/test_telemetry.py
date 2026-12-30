@@ -148,7 +148,7 @@ def test_flow_creation_span_records_crewai_version():
 
 @patch("crewai_core.telemetry.logger.debug")
 @patch(
-    "opentelemetry.exporter.otlp.proto.http.trace_exporter.OTLPSpanExporter.export",
+    "crewai_core.otlp.OTLPSpanExporter.export",
     side_effect=Exception("Test exception"),
 )
 @pytest.mark.vcr()

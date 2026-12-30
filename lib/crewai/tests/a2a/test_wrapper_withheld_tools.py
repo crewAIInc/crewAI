@@ -1,4 +1,4 @@
-"""A2A kickoff keeps which tool results a conversation must withhold."""
+"""A2A kickoff keeps what a conversation must know of the run it wraps."""
 
 import asyncio
 
@@ -24,11 +24,12 @@ def kickoff_output() -> LiteAgentOutput:
         messages=[{"role": "user", "content": "Look it up"}],
     )
     output._withheld_call_ids = frozenset({"call_secret"})
+    output._context_compacted = True
     return output
 
 
 @pytest.mark.parametrize("mode", ["sync", "async"])
-def test_answer_without_delegation_keeps_withheld_call_ids(monkeypatch, mode):
+def test_answer_without_delegation_keeps_what_a_conversation_needs(monkeypatch, mode):
     monkeypatch.setattr(
         wrapper, "_fetch_agent_cards_concurrently", lambda agents: ({"remote": object()}, {})
     )
@@ -58,3 +59,4 @@ def test_answer_without_delegation_keeps_withheld_call_ids(monkeypatch, mode):
 
     assert output.raw == "Done."
     assert output._withheld_call_ids == frozenset({"call_secret"})
+    assert output._context_compacted is True

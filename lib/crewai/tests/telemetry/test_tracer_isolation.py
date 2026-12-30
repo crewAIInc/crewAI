@@ -278,6 +278,46 @@ def test_standalone_usage_counts_entrypoints_and_each_completed_turn(
             )
 
 
+def _feature_counts(exporter, prefix):
+    from collections import Counter
+    from crewai.events.event_bus import crewai_event_bus
+
+    crewai_event_bus.flush()
+    return Counter(
+        span.attributes["feature"]
+        for span in exporter.get_finished_spans()
+        if span.name == "Feature Usage"
+        and str(span.attributes.get("feature", "")).startswith(prefix)
+    )
+
+
+def test_standalone_turns_are_not_also_counted_as_flow_turns(
+    standalone_exporter, monkeypatch
+):
+    """A standalone agent runs on a conversational flow; one span per turn."""
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+    agent = _conversation_agent()
+    agent.handle_turn("first")
+    agent.handle_turn("second")
+
+    assert _standalone_counts(standalone_exporter)[
+        "standalone_agent:conversation_turn"
+    ] == 2
+    assert not _feature_counts(standalone_exporter, "flow:conversation_turn")
+
+
+def test_standalone_failed_turn_is_not_also_counted_as_a_flow_turn(
+    standalone_exporter, monkeypatch
+):
+    agent = _conversation_agent()
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+    monkeypatch.setattr(agent.llm, "call", Mock(side_effect=RuntimeError("boom")))
+    with pytest.raises(RuntimeError):
+        agent.handle_turn("hello")
+
+    assert not _feature_counts(standalone_exporter, "flow:conversation_turn")
+
+
 def test_standalone_failed_turn_counts_no_success_or_error_contents(
     standalone_exporter, monkeypatch
 ):

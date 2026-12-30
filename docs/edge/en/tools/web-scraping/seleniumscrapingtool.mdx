@@ -92,7 +92,7 @@ The `SeleniumScrapingTool` accepts the following parameters during initializatio
 
 - **website_url**: Optional. The URL of the website to scrape. If provided during initialization, the agent won't need to specify it when using the tool.
 - **css_element**: Optional. The CSS selector for the elements to extract. If provided during initialization, the agent won't need to specify it when using the tool.
-- **cookie**: Optional. A dictionary containing cookie information, useful for simulating a logged-in session to access restricted content.
+- **cookie**: Optional. A dictionary containing cookie information, useful for simulating a logged-in session to access restricted content. Unless you set `website_url`, include the site's `domain`, for example `{"name": "session", "value": "...", "domain": "example.com"}`; without it the cookie is not sent, because the agent chooses the site. With a fixed `website_url`, a cookie without a `domain` is sent only to that site and its subdomains, not to another site it redirects to.
 - **wait_time**: Optional. Specifies the delay (in seconds) before scraping, allowing the website and any dynamic content to fully load. Default is `3` seconds.
 - **return_html**: Optional. Whether to return the HTML content instead of just the text. Default is `False`.
 
@@ -190,6 +190,14 @@ The `SeleniumScrapingTool` is particularly useful for scraping websites with dyn
 4. Extract content that would not be available with simple HTTP requests
 
 You can adjust the `wait_time` parameter to ensure that all dynamic content has loaded before extraction.
+
+## Private Addresses
+
+The tool refuses to open private and internal addresses, including `localhost`, and does not return the page if the browser ends up on one. To allow an internal host, list its hostname in [`CREWAI_TOOLS_ALLOWED_PRIVATE_HOSTS`](/en/tools/file-document/urlreadtool#allowing-an-internal-host).
+
+<Warning>
+    The browser itself is not restricted. A public page can still make it send requests to your internal network, and a site that changes its DNS answer after the check can get past it. If agents open pages you don't trust, run the browser where it can't reach internal services.
+</Warning>
 
 ## Conclusion
 
