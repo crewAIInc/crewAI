@@ -12,7 +12,13 @@ import pytest
 USER_DATA = {
     "nothing recorded": None,
     "consented": {"trace_consent": True, "first_execution_done": True},
-    "declined": {"trace_consent": False, "first_execution_done": True},
+    "declined": {
+        "trace_consent": False,
+        "first_execution_done": True,
+        "trace_consent_asked": True,
+    },
+    # Older versions wrote this for runs nobody was asked about, too.
+    "legacy unasked decline": {"trace_consent": False, "first_execution_done": True},
 }
 
 
@@ -20,8 +26,8 @@ USER_DATA = {
 def isolated_user_data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CREWAI_STORAGE_DIR", "crewai_tracing_gate_parity")
     monkeypatch.setattr(
-        "crewai_core.paths.appdirs.user_data_dir",
-        lambda app, author: str(tmp_path / app),
+        "crewai_core.paths.user_data_dir",
+        lambda app: str(tmp_path / app),
     )
     monkeypatch.delenv("CREWAI_EVAL_AWAITING_RUN", raising=False)
 

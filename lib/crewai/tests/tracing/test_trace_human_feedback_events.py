@@ -34,6 +34,10 @@ from crewai.events.types.flow_events import (
 import pytest
 
 
+# Runs here have no login: their traces go to the temporary account.
+pytestmark = pytest.mark.usefixtures("temporary_account")
+
+
 @pytest.fixture
 def listener(monkeypatch: pytest.MonkeyPatch) -> Iterator[TraceCollectionListener]:
     """A listener with tracing enabled and every handler registered.

@@ -195,3 +195,29 @@ class TestCrewAIPlatformActionToolBaseModelAttributeNames:
             "name": "Launch plan",
             "schema": {"columns": ["owner", "due"]},
         }
+
+
+def test_refused_schema_warns_and_falls_back_to_unvalidated_arguments(caplog):
+    tool_info = ToolInfo(
+        app="slack",
+        action="send_message",
+        connection_id=None,
+        description="Send a message",
+        parameters={
+            "properties": {"channel": {"$ref": "file:///etc/passwd"}},
+        },
+    )
+
+    with caplog.at_level(
+        "WARNING",
+        logger="crewai_tools.tools.crewai_platform_tools.crewai_platform_action_tool",
+    ):
+        tool = CrewAIPlatformActionTool(tool_info, client=Mock(spec=IntegrationsClient))
+
+    assert tool.args_schema.model_fields == {}
+    assert (
+        f"Tool {tool_info.qualified_name}: could not build its argument schema "
+        "(JSON Schema $ref 'file:///etc/passwd' points outside the schema; only "
+        "local refs starting with '#' are allowed). The tool runs without one; "
+        "its arguments are not described to the model or validated."
+    ) in caplog.text

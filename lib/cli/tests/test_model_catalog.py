@@ -535,6 +535,15 @@ def test_bad_cache_json_does_not_crash(monkeypatch):
     assert models == FALLBACK_ANTHROPIC
 
 
+def test_non_utf8_cache_json_does_not_crash():
+    # A cache written in another encoding must read as a miss, not raise:
+    # get_provider_models is documented to never raise.
+    mc._catalog_cache_file().write_bytes(b'{"a": "caf\xe9"}')
+
+    assert mc._read_json(mc._catalog_cache_file()) is None
+    assert mc.get_provider_models("anthropic", FALLBACK_ANTHROPIC) == FALLBACK_ANTHROPIC
+
+
 def test_ollama_is_not_cached_reflects_installed_changes(monkeypatch):
     # Ollama is local and never cached: the picker re-probes /api/tags on every
     # call, so a model deleted locally drops out immediately (no stale entry).

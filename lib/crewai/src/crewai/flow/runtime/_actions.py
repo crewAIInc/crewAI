@@ -179,7 +179,7 @@ def _build_platform_tool(ref: str) -> Any:
             f"invalid tool ref {ref!r}; expected 'module:qualname' for a tool "
             "class or '<app>/<action>[@<connection>]' for one integration app action"
         )
-    tools = _resolve_platform_tools(ref)
+    tools = _resolve_platform_tools([ref])
     if len(tools) != 1:
         raise InvalidRefError(
             f"tool ref {ref!r} resolved to {len(tools)} tools; the action "

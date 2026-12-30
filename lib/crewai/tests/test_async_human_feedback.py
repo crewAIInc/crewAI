@@ -28,6 +28,7 @@ from crewai.flow.async_feedback import (
     HumanFeedbackProvider,
     PendingFeedbackContext,
 )
+from crewai.flow.human_feedback import HumanFeedbackCollapseError
 from crewai.flow.persistence import SQLiteFlowPersistence
 
 
@@ -1820,3 +1821,169 @@ class TestLearnOnResume:
             ["Lead with the customer outcome"], source="hitl"
         )
         assert "first draft" in llm.call.call_args.args[0][1]["content"]
+
+
+# answer_in_chat on the pending context
+
+
+class TestPendingContextAnswerInChat:
+    """The paused flow's context tells a host whether chat may answer it."""
+
+    def test_flag_survives_persistence(self) -> None:
+        context = PendingFeedbackContext(
+            flow_id="chat-1",
+            flow_class="test.Flow",
+            method_name="review",
+            method_output="draft",
+            message="Approve?",
+            answer_in_chat=True,
+        )
+
+        restored = PendingFeedbackContext.from_dict(
+            json.loads(json.dumps(context.to_dict()))
+        )
+
+        assert restored.answer_in_chat is True
+
+    def test_rows_saved_before_the_flag_existed_are_not_answerable_in_chat(
+        self,
+    ) -> None:
+        restored = PendingFeedbackContext.from_dict(
+            {
+                "flow_id": "legacy-1",
+                "flow_class": "test.Flow",
+                "method_name": "review",
+                "message": "Approve?",
+            }
+        )
+
+        assert restored.answer_in_chat is False
+
+    @pytest.mark.parametrize("answer_in_chat", [True, False])
+    @patch("crewai.flow.runtime.crewai_event_bus.emit")
+    def test_paused_flow_carries_the_steps_flag(
+        self, mock_emit: MagicMock, answer_in_chat: bool
+    ) -> None:
+        class PausingProvider:
+            def request_feedback(
+                self, context: PendingFeedbackContext, flow: Flow
+            ) -> str:
+                raise HumanFeedbackPending(context=context)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            persistence = SQLiteFlowPersistence(os.path.join(tmpdir, "flows.db"))
+
+            class ChatReviewFlow(Flow):
+                @start()
+                @human_feedback(
+                    message="Approve?",
+                    emit=["approved", "rejected"],
+                    llm="gpt-4o-mini",
+                    provider=PausingProvider(),
+                    answer_in_chat=answer_in_chat,
+                )
+                def review(self):
+                    return "draft"
+
+            result = ChatReviewFlow(persistence=persistence).kickoff()
+
+            assert isinstance(result, HumanFeedbackPending)
+            assert result.context.answer_in_chat is answer_in_chat
+            saved = persistence.load_pending_feedback(result.context.flow_id)
+            assert saved is not None
+            assert saved[1].answer_in_chat is answer_in_chat
+
+
+# An exact emit option on resume
+
+
+def _restore_paused_review(tmpdir: str, flow_id: str) -> tuple[Flow, list[str]]:
+    """Restore a paused review whose step and context name no LLM at all."""
+    routed: list[str] = []
+
+    class ExactOptionFlow(Flow):
+        @start()
+        @human_feedback(message="Approve?", emit=["approved", "rejected"])
+        def review(self):
+            return "draft"
+
+        @listen("approved")
+        def on_approved(self):
+            routed.append("approved")
+
+        @listen("rejected")
+        def on_rejected(self):
+            routed.append("rejected")
+
+    persistence = SQLiteFlowPersistence(os.path.join(tmpdir, "flows.db"))
+    persistence.save_pending_feedback(
+        flow_uuid=flow_id,
+        context=PendingFeedbackContext(
+            flow_id=flow_id,
+            flow_class="test.ExactOptionFlow",
+            method_name="review",
+            method_output="draft",
+            message="Approve?",
+            emit=["approved", "rejected"],
+        ),
+        state_data={"id": flow_id},
+    )
+    return ExactOptionFlow.from_pending(flow_id, persistence), routed
+
+
+@pytest.mark.usefixtures("no_llm_configured")
+class TestExactOptionOnResume:
+    """Resuming with an exact emit option routes without a classifying model."""
+
+    @patch("crewai.flow.runtime.crewai_event_bus.emit")
+    def test_exact_option_routes_with_no_llm_configured(
+        self, mock_emit: MagicMock
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            flow, routed = _restore_paused_review(tmpdir, "exact-resume-1")
+
+            flow.resume("  rejected\n")
+
+        assert routed == ["rejected"]
+        assert flow.last_human_feedback.outcome == "rejected"
+        assert flow.last_human_feedback.feedback == "  rejected\n"
+
+    @pytest.mark.asyncio
+    @patch("crewai.flow.runtime.crewai_event_bus.emit")
+    async def test_exact_option_routes_on_async_resume(
+        self, mock_emit: MagicMock
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            flow, routed = _restore_paused_review(tmpdir, "exact-resume-async")
+
+            await flow.resume_async("approved")
+
+        assert routed == ["approved"]
+        assert flow.last_human_feedback.outcome == "approved"
+
+    @pytest.mark.parametrize("feedback", ["Approved", "approved, ship it"])
+    @patch("crewai.flow.runtime.crewai_event_bus.emit")
+    def test_anything_else_is_classified_by_the_model(
+        self, mock_emit: MagicMock, feedback: str
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            flow, routed = _restore_paused_review(tmpdir, "classified-resume")
+
+            with patch.object(flow, "_collapse_to_outcome", return_value="rejected"):
+                flow.resume(feedback)
+
+        assert routed == ["rejected"]
+
+    @patch("crewai.flow.runtime.crewai_event_bus.emit")
+    def test_free_text_with_no_llm_configured_still_fails_to_classify(
+        self, mock_emit: MagicMock
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            flow, routed = _restore_paused_review(tmpdir, "unclassified-resume")
+
+            with pytest.raises(
+                HumanFeedbackCollapseError, match="Could not classify human feedback"
+            ):
+                flow.resume("Approved")
+
+        assert routed == []

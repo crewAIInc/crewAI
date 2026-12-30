@@ -21,11 +21,12 @@ Stagehand is a powerful browser automation framework built by Browserbase that a
 - Observe and identify elements
 - Perform complex workflows
 
-The StagehandTool wraps the Stagehand Python SDK to provide CrewAI agents with browser control capabilities through three core primitives:
+The StagehandTool wraps the Stagehand Python SDK to provide CrewAI agents with browser control capabilities through four commands:
 
 1. **Act**: Perform actions like clicking, typing, or navigating
 2. **Extract**: Extract structured data from web pages
 3. **Observe**: Identify and analyze elements on the page
+4. **Navigate**: Go to a URL
 
 ## Prerequisites
 
@@ -38,7 +39,7 @@ Before using this tool, ensure you have:
 Install the required dependency:
 
 ```bash
-pip install stagehand-py
+uv add stagehand
 ```
 
 ## Usage
@@ -137,7 +138,7 @@ finally:
 
 ## Command Types
 
-The StagehandTool supports three different command types for specific web automation tasks:
+The StagehandTool supports four different command types (`act`, `navigate`, `extract` and `observe`) for specific web automation tasks:
 
 ### 1. Act Command
 
@@ -170,12 +171,11 @@ result = stagehand_tool.run(
     command_type="extract"
 )
 
-# Extract specific information with a selector
+# Extract specific information from a page
 result = stagehand_tool.run(
     instruction="Extract the main article title and content", 
     url="https://example.com/blog/article",
-    command_type="extract",
-    selector=".article-container"  # Optional CSS selector
+    command_type="extract"
 )
 ```
 
@@ -195,8 +195,7 @@ result = stagehand_tool.run(
 result = stagehand_tool.run(
     instruction="Identify all the input fields in the registration form", 
     url="https://example.com/register",
-    command_type="observe",
-    selector="#registration-form"
+    command_type="observe"
 )
 ```
 
@@ -211,7 +210,6 @@ stagehand_tool = StagehandTool(
     model_api_key="your-llm-api-key",
     model_name=AvailableModel.CLAUDE_3_7_SONNET_LATEST,
     dom_settle_timeout_ms=5000,  # Wait longer for DOM to settle
-    headless=True,  # Run browser in headless mode
     self_heal=True,  # Attempt to recover from errors
     wait_for_captcha_solves=True,  # Wait for CAPTCHA solving
     verbose=1,  # Control logging verbosity (0-3)
@@ -222,9 +220,8 @@ stagehand_tool = StagehandTool(
 
 1. **Be Specific**: Provide detailed instructions for better results
 2. **Choose Appropriate Command Type**: Select the right command type for your task
-3. **Use Selectors**: Leverage CSS selectors to improve accuracy
-4. **Break Down Complex Tasks**: Split complex workflows into multiple tool calls
-5. **Implement Error Handling**: Add error handling for potential issues
+3. **Break Down Complex Tasks**: Split complex workflows into multiple tool calls
+4. **Implement Error Handling**: Add error handling for potential issues
 
 ## Troubleshooting
 
@@ -234,7 +231,7 @@ Common issues and solutions:
 - **Session Issues**: Verify API keys for both Browserbase and LLM provider
 - **Element Not Found**: Increase `dom_settle_timeout_ms` for slower pages
 - **Action Failures**: Use `observe` to identify correct elements first
-- **Incomplete Data**: Refine instructions or provide specific selectors
+- **Incomplete Data**: Refine instructions to be more specific
 
 
 ## Additional Resources

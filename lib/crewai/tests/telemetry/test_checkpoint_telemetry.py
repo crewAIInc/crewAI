@@ -28,8 +28,12 @@ def features(monkeypatch):
     recorded = []
     with crewai_event_bus.scoped_handlers():
         event_listener.setup_listeners(crewai_event_bus)
+        # Patch the class: undoing an instance patch leaves the bound method on the
+        # Telemetry singleton, which hides later tests' class patches.
         monkeypatch.setattr(
-            event_listener._telemetry, "feature_usage_span", recorded.append
+            type(event_listener._telemetry),
+            "feature_usage_span",
+            lambda _self, feature, *_args, **_kwargs: recorded.append(feature),
         )
         yield recorded
         wait_for_event_handlers()
