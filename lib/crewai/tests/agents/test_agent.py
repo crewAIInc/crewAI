@@ -2690,7 +2690,7 @@ def test_agent_apps_validation():
         backstory="Test agent",
         apps=["custom_app", "another_app/action"]
     )
-    assert set(agent.apps) == {"custom_app", "another_app/action"}
+    assert agent.apps == ["custom_app", "another_app/action"]
 
     with pytest.raises(ValueError, match=r"Invalid app format.*Apps can only have one '/' for app/action format"):
         Agent(
@@ -2699,6 +2699,91 @@ def test_agent_apps_validation():
             backstory="Test agent",
             apps=["app/action/invalid"]
         )
+
+
+def test_agent_apps_deduplication_preserves_order():
+    agent = Agent(
+        role="Ordered Agent",
+        goal="Keep deterministic app order",
+        backstory="Test agent",
+        apps=["slack/update_status", "gmail", "hubspot", "gmail", "slack/update_status"],
+    )
+    assert agent.apps == ["slack/update_status", "gmail", "hubspot"]
+
+
+def test_agent_apps_order_is_deterministic_across_pythonhashseed():
+    import json
+    import os
+    import subprocess
+    import sys
+    import time
+
+    snippet = (
+        "import json; "
+        "from crewai import Agent; "
+        "agent = Agent("
+        "role='Ordered Agent', "
+        "goal='Keep deterministic app order', "
+        "backstory='Test agent', "
+        "apps=['slack/update_status', 'gmail', 'hubspot', 'gmail', 'notion', 'slack/update_status']"
+        "); "
+        "print(json.dumps(agent.apps, separators=(',', ':')))"
+    )
+    seeds = ("1", "2", "42")
+    procs: list[tuple[str, subprocess.Popen[bytes]]] = []
+    deadline = time.monotonic() + 40.0
+    try:
+        for seed in seeds:
+            env = os.environ.copy()
+            for var in (
+                "MODEL",
+                "MODEL_NAME",
+                "OPENAI_MODEL_NAME",
+                "OPENAI_API_BASE",
+                "OPENAI_BASE_URL",
+            ):
+                env.pop(var, None)
+            env["PYTHONHASHSEED"] = seed
+            env["OPENAI_API_KEY"] = "test-key"
+            env["CREWAI_TELEMETRY_OPT_OUT"] = "true"
+            env["OTEL_SDK_DISABLED"] = "true"
+            procs.append(
+                (
+                    seed,
+                    subprocess.Popen(  # noqa: S603
+                        [sys.executable, "-c", snippet],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        env=env,
+                    ),
+                )
+            )
+
+        outputs: list[bytes] = []
+        for seed, proc in procs:
+            remaining = max(0.1, deadline - time.monotonic())
+            stdout, stderr = proc.communicate(timeout=remaining)
+            assert proc.returncode == 0, (
+                f"PYTHONHASHSEED={seed} failed: {stderr.decode('utf-8', errors='replace')}"
+            )
+            lines = stdout.splitlines()
+            assert lines, f"PYTHONHASHSEED={seed} produced empty stdout"
+            outputs.append(lines[-1].strip())
+    finally:
+        for _seed, proc in procs:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+            if proc.stdout is not None:
+                proc.stdout.close()
+            if proc.stderr is not None:
+                proc.stderr.close()
+
+    expected = json.dumps(
+        ["slack/update_status", "gmail", "hubspot", "notion"],
+        separators=(",", ":"),
+    ).encode("utf-8")
+    assert outputs == [expected, expected, expected]
 
 
 @patch.object(Agent, 'get_platform_tools')
