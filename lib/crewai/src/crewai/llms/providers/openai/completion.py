@@ -6,7 +6,7 @@ import json
 import logging
 import os
 import re
-from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal, TypedDict, cast
 from urllib.parse import urlsplit
 
 import httpx
@@ -1064,7 +1064,14 @@ class OpenAICompletion(BaseLLM):
             Invalid type for 'input[1].content': expected one of an array of
             objects or string, but got null instead.
 
-        Anything without tool calls is already valid and passes through unchanged.
+        Content given as parts differs too: chat parts (``text``, ``image_url``,
+        ``file``) become ``input_text`` (``output_text`` for the assistant),
+        ``input_image`` and ``input_file``. A chat part is rejected:
+
+            Invalid value: 'text'. Supported values are: 'input_text',
+            'input_image', ... 'param': 'input[5].content[0].type'
+
+        Anything else is already valid and passes through unchanged.
         """
         role = message.get("role")
 
@@ -1072,7 +1079,14 @@ class OpenAICompletion(BaseLLM):
             items: list[dict[str, Any] | LLMMessage] = []
             content = message.get("content")
             if content:
-                items.append({"role": "assistant", "content": content})
+                items.append(
+                    {
+                        "role": "assistant",
+                        "content": OpenAICompletion._to_responses_content(
+                            content, "assistant"
+                        ),
+                    }
+                )
             for call in message["tool_calls"]:
                 function = call.get("function", {})
                 args = function.get("arguments")
@@ -1099,7 +1113,64 @@ class OpenAICompletion(BaseLLM):
                 }
             ]
 
+        content = message.get("content")
+        if isinstance(content, list):
+            return [
+                cast(
+                    LLMMessage,
+                    {
+                        **message,
+                        "content": OpenAICompletion._to_responses_content(
+                            content, role
+                        ),
+                    },
+                )
+            ]
         return [message]
+
+    @staticmethod
+    def _to_responses_content(content: Any, role: str | None) -> Any:
+        """Chat-format content parts as Responses parts; a string stays a string.
+
+        Parts already in the Responses shape, and any this doesn't know, pass
+        through unchanged.
+        """
+        if not isinstance(content, list):
+            return content
+        parts: list[Any] = []
+        for part in content:
+            kind = part.get("type") if isinstance(part, dict) else None
+            if kind == "text":
+                parts.append(
+                    {
+                        "type": "output_text" if role == "assistant" else "input_text",
+                        "text": part.get("text", ""),
+                    }
+                )
+            elif kind == "image_url":
+                image = part.get("image_url")
+                block: dict[str, Any] = {
+                    "type": "input_image",
+                    "image_url": image.get("url") if isinstance(image, dict) else image,
+                }
+                if isinstance(image, dict) and image.get("detail"):
+                    block["detail"] = image["detail"]
+                parts.append(block)
+            elif kind == "file":
+                file = part.get("file") or {}
+                parts.append(
+                    {
+                        "type": "input_file",
+                        **{
+                            key: file[key]
+                            for key in ("file_id", "file_data", "filename")
+                            if file.get(key)
+                        },
+                    }
+                )
+            else:
+                parts.append(part)
+        return parts
 
     def _prepare_responses_params(
         self,

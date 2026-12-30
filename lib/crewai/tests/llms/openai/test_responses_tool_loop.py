@@ -224,3 +224,88 @@ class TestPreparedParams:
         assert not any(
             "content" in item and item["content"] is None for item in params["input"]
         )
+
+
+class TestResponsesContentParts:
+    """Chat-format content parts are rejected by /v1/responses:
+
+        Invalid value: 'text'. Supported values are: 'input_text', 'input_image', ...
+        'param': 'input[5].content[0].type'
+
+    A message with files arrives with its text as a chat part next to the
+    file's Responses part, so each is translated on the way in.
+    """
+
+    def test_user_text_and_image_parts_become_input_parts(self):
+        message = {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Didn't you find this?"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA", "detail": "high"}},
+            ],
+        }
+
+        assert OpenAICompletion._to_responses_input(message) == [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "input_text", "text": "Didn't you find this?"},
+                    {"type": "input_image", "image_url": "data:image/png;base64,AAAA", "detail": "high"},
+                ],
+            }
+        ]
+
+    def test_assistant_text_parts_become_output_text(self):
+        message = {"role": "assistant", "content": [{"type": "text", "text": "Here it is."}]}
+
+        assert OpenAICompletion._to_responses_input(message)[0]["content"] == [
+            {"type": "output_text", "text": "Here it is."}
+        ]
+
+    def test_file_part_becomes_input_file(self):
+        message = {
+            "role": "user",
+            "content": [{"type": "file", "file": {"filename": "a.pdf", "file_data": "data:application/pdf;base64,AAAA"}}],
+        }
+
+        assert OpenAICompletion._to_responses_input(message)[0]["content"] == [
+            {"type": "input_file", "filename": "a.pdf", "file_data": "data:application/pdf;base64,AAAA"}
+        ]
+
+    def test_responses_parts_pass_through(self):
+        content = [
+            {"type": "input_text", "text": "Look"},
+            {"type": "input_image", "image_url": "https://example.com/a.png"},
+        ]
+        message = {"role": "user", "content": content}
+
+        assert OpenAICompletion._to_responses_input(message) == [{"role": "user", "content": content}]
+
+    def test_message_is_not_changed_in_place(self):
+        """The executor reuses its messages across calls in a tool loop."""
+        message = {"role": "user", "content": [{"type": "text", "text": "hi"}]}
+
+        OpenAICompletion._to_responses_input(message)
+
+        assert message["content"] == [{"type": "text", "text": "hi"}]
+
+    def test_prepared_params_hold_no_chat_parts(self):
+        """The whole request, as built from a conversation with a picture in it."""
+        llm = OpenAICompletion(model="gpt-4o", api="responses")
+        params = llm._prepare_responses_params(
+            [
+                {"role": "system", "content": "Be brief."},
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": "hello"},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "And this?"},
+                        {"type": "input_image", "image_url": "data:image/png;base64,AAAA"},
+                    ],
+                },
+            ]
+        )
+
+        types = [p["type"] for m in params["input"] if isinstance(m.get("content"), list) for p in m["content"]]
+        assert types == ["input_text", "input_image"]
