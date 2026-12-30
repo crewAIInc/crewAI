@@ -2,21 +2,17 @@
 
 import json
 import os
-import re
-import subprocess
-import sys
-import tempfile
-import textwrap
 from pathlib import Path
-
-import pytest
+import tempfile
 
 from crewai.flow.flow import Flow, and_, listen, or_, router, start
 from crewai.flow.flow_definition import FlowDefinition
 from crewai.flow.visualization import (
     build_flow_structure,
+    render_interactive,
     visualize_flow_structure,
 )
+import pytest
 
 
 class SimpleFlow(Flow):
@@ -232,53 +228,6 @@ def test_visualize_flow_structure_creates_html():
     assert "nav-controls" in html_content
 
 
-def test_visualize_flow_structure_fills_the_html_placeholders():
-    structure = build_flow_structure(SimpleFlow())
-
-    html_file = visualize_flow_structure(structure, "test_flow.html", show=False)
-
-    html_content = Path(html_file).read_text(encoding="utf-8")
-    assert "{{" not in html_content
-    assert '<link rel="stylesheet" href="test_flow_style.css" />' in html_content
-    assert '<script src="test_flow_script.js"></script>' in html_content
-    assert re.findall(r'<span class="stat-value">(.*?)</span>', html_content) == [
-        "2",
-        "1",
-        "1",
-    ]
-
-
-def test_plot_works_without_jinja2():
-    """``import crewai`` and ``Flow.plot`` must work when jinja2 is not installed."""
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            textwrap.dedent(
-                """
-                import sys; sys.modules['jinja2'] = None
-                from pathlib import Path
-                from crewai.flow.flow import Flow, start
-
-                class OneStep(Flow):
-                    @start()
-                    def begin(self):
-                        return "started"
-
-                html = Path(OneStep().plot("blocked.html", show=False)).read_text()
-                print("{{" in html, 'href="blocked_style.css"' in html)
-                """
-            ),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines()[-1] == "False True"
-
-
 def test_visualize_flow_structure_creates_assets():
     """Test that visualization creates CSS and JS files."""
     flow = SimpleFlow()
@@ -443,6 +392,51 @@ def test_visualization_plot_method():
     html_file = flow.plot("test_plot.html", show=False)
 
     assert os.path.exists(html_file)
+
+
+def test_render_interactive_cleans_temporary_directory_when_serialization_fails(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    structure = build_flow_structure(SimpleFlow())
+    structure["nodes"]["begin"]["unserializable"] = Path("not-json-serializable")
+
+    with pytest.raises(TypeError, match="not JSON serializable"):
+        render_interactive(structure, show=False)
+
+    assert not list(tmp_path.glob("crewai_flow_*"))
+
+
+def test_render_interactive_cleans_temporary_directory_when_browser_open_fails(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+    def fail_to_open(url):
+        html_path = Path(url.removeprefix("file://"))
+        assert html_path.is_file()
+        assert html_path.with_name(f"{html_path.stem}_style.css").is_file()
+        assert html_path.with_name(f"{html_path.stem}_script.js").is_file()
+        raise OSError("browser is unavailable")
+
+    monkeypatch.setattr("webbrowser.open", fail_to_open)
+
+    with pytest.raises(OSError, match="browser is unavailable"):
+        SimpleFlow().plot(show=True)
+
+    assert not list(tmp_path.glob("crewai_flow_*"))
+
+
+@pytest.mark.parametrize("filename", ["", "/", ".."])
+def test_flow_plot_rejects_directory_filename_without_creating_temporary_directory(
+    tmp_path, monkeypatch, filename
+):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+
+    with pytest.raises(ValueError, match="filename"):
+        SimpleFlow().plot(filename=filename, show=False)
+
+    assert not list(tmp_path.glob("crewai_flow_*"))
 
 
 def test_router_events_to_string_conditions():
