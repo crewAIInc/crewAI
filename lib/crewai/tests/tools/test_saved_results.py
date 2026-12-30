@@ -100,6 +100,29 @@ def test_a_word_past_where_long_text_is_cut_still_matches_its_item():
     assert "Signed, LeadRocket legal" in body
 
 
+def test_a_word_far_past_the_cut_is_shown_without_switching_to_one_line_each():
+    body = "Hello team, " * 4_200 + "Signed, LeadRocket legal team"
+    items = [{"id": "m1", "body": body}, {"id": "m2", "body": "See you at noon"}]
+    tool = ReadSavedResult(saved={"c1": json.dumps(items)})
+
+    reread = tool.run(ref="c1", matching="LeadRocket")
+
+    assert reread.startswith("ref c1: 1 of 2 item(s) contain any of ['LeadRocket']\n")
+    assert "Signed, LeadRocket legal team" in reread
+
+
+def test_a_word_only_inside_encoded_data_does_not_match():
+    items = [
+        {"id": "m1", "attachment": "QUJD" * 3_000 + "LeadRocket" + "QUJD" * 100},
+        {"id": "m2", "body": "See you at noon"},
+    ]
+    tool = ReadSavedResult(saved={"c1": json.dumps(items)})
+
+    reread = tool.run(ref="c1", matching="LeadRocket")
+
+    assert reread == "ref c1: 0 of 2 item(s) contain any of ['LeadRocket']\n"
+
+
 def test_a_word_cut_in_two_matches_and_long_text_without_one_is_only_cut():
     items = [
         {"id": "m1", "body": "x " * 3_998 + "LeadRocket" + " y" * 1_000},
