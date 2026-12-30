@@ -43,7 +43,7 @@ from crewai.knowledge.knowledge_config import KnowledgeConfig
 from crewai.knowledge.source.base_knowledge_source import BaseKnowledgeSource
 from crewai.knowledge.storage.base_knowledge_storage import BaseKnowledgeStorage
 from crewai.llms.base_llm import BaseLLM
-from crewai.mcp.config import MCPServerConfig
+from crewai.mcp.config import MCPServerConfig, MCPServerStdio
 from crewai.memory.memory_scope import MemoryScope, MemorySlice, _ensure_memory_kind
 from crewai.memory.unified_memory import Memory
 from crewai.rag.embeddings.types import EmbedderConfig
@@ -56,7 +56,7 @@ from crewai.tools.tool_failure import (
     ToolFailureRecord,
     collect_tool_failures,
 )
-from crewai.types.callback import SerializableCallable
+from crewai.types.callback import SerializableCallable, _trusted_deserialize
 from crewai.utilities.config import process_config
 from crewai.utilities.i18n import I18N, get_i18n
 from crewai.utilities.logger import Logger
@@ -658,15 +658,21 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
     @field_validator("mcps")
     @classmethod
     def validate_mcps(
-        cls, mcps: list[str | MCPServerConfig] | None
+        cls, mcps: list[str | MCPServerConfig] | None, info: ValidationInfo
     ) -> list[str | MCPServerConfig] | None:
         """Validate MCP server references and configurations.
 
         Supports both string references (for backwards compatibility) and
         structured configuration objects (MCPServerStdio, MCPServerHTTP, MCPServerSSE).
+
+        A checkpoint is data the caller may not have written, and an
+        MCPServerStdio starts the program it names. Restoring one therefore
+        needs the same opt-in as loading code named in a checkpoint.
         """
         if not mcps:
             return mcps
+
+        from_checkpoint = bool((info.context or {}).get("from_checkpoint"))
 
         validated_mcps: list[str | MCPServerConfig] = []
         for mcp in mcps:
@@ -682,6 +688,17 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
                         "slug (e.g. 'notion', 'notion#search', 'crewai-amp:notion')."
                     )
             elif isinstance(mcp, (MCPServerConfig)):
+                if (
+                    from_checkpoint
+                    and isinstance(mcp, MCPServerStdio)
+                    and not _trusted_deserialize()
+                ):
+                    raise ValueError(
+                        "Refusing to restore an MCP server that starts a program "
+                        "on this machine from a checkpoint: set "
+                        "CREWAI_DESERIALIZE_CALLBACKS=1 to allow. Only enable "
+                        "this for trusted checkpoint data."
+                    )
                 validated_mcps.append(mcp)
             else:
                 raise ValueError(

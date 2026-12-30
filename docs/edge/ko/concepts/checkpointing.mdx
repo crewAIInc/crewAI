@@ -71,6 +71,8 @@ LLM은 모델 이름으로 저장되고 프로바이더 LLM으로 다시 만들�
 
 체크포인트는 콜백을 `"my_project.hooks.on_task_done"`과 같은 모듈 수준 함수의 점 표기 경로로 저장하고, 복원할 때 다시 import합니다. 체크포인트는 데이터이므로, CrewAI는 `CREWAI_DESERIALIZE_CALLBACKS=1` 환경 변수가 설정된 경우에만 이 경로를 import합니다. 이 변수가 없으면 콜백을 지정한 체크포인트를 복원할 때 `ValueError`가 발생합니다. 신뢰할 수 있는 체크포인트 파일에만 설정하세요.
 
+에이전트의 `mcps`에 있는 `MCPServerStdio`는 `command`가 지정한 프로그램을 시작합니다. 체크포인트는 데이터이므로, 복원은 `CREWAI_DESERIALIZE_CALLBACKS=1`이 설정된 경우에만 이를 받아들입니다. 이 변수가 없으면 `MCPServerStdio`를 포함한 체크포인트를 복원할 때 `ValueError`가 발생합니다. 신뢰할 수 있는 체크포인트 파일에만 설정하거나, `from_checkpoint()` 후에 `agent.mcps`를 다시 할당하세요. HTTP 또는 SSE로 연결하는 MCP 서버와 문자열 참조는 이전과 같이 복원됩니다.
+
 다음 항목은 저장되지 않으며 복원 후 실행되지 않습니다:
 
 - 람다, 클로저, `notifier.on_task_done` 같은 바운드 메서드, `functools.partial` 객체, 호출 가능한 인스턴스. 이런 콜백을 `Task`, `Agent`, `Crew` 또는 도구에 전달하면 CrewAI가 `A ... callback cannot be saved in a checkpoint` 경고를 표시합니다. 나중에 속성으로 설정하면 경고가 표시되지 않습니다. 이런 종류의 도구 `cache_function`은 아무것도 캐싱하지 않는 함수로 복원됩니다.
