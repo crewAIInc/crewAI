@@ -154,6 +154,26 @@ flow.kickoff(restore_from_state_id="<previous-run-state-id>")
 
 새 실행은 새로운 `state.id`(자동 생성, 또는 `inputs["id"]`가 고정된 경우 그 값)를 받아 `@persist` 기록이 원본의 기록을 확장하지 않도록 합니다. `from_checkpoint`와 결합하면 `ValueError`가 발생합니다; 하나의 하이드레이션 소스를 선택하세요.
 
+### 외부 세계를 기다리기
+
+외부 조건 — CI 실행, 배포, 사람의 답변, 페이지나 API 변경 — 을 기다리는 Flow에는 **재개(resuming)** 와 **트리거링(triggering)** 이라는 두 가지 별개의 문제가 있습니다.
+
+재개는 기본으로 제공됩니다. Flow가 비동기 인간 피드백 지점에서 일시 중지되면 CrewAI는 `save_pending_feedback`으로 대기 컨텍스트를 저장하고, `Flow.from_pending(flow_id)` 뒤에 `flow.resume(...)`를 호출하면 Flow가 계속됩니다. `resume()`은 일반 webhook 핸들러에서 호출할 수 있습니다:
+
+```python
+def handle_feedback(flow_id: str, feedback: str):
+    flow = MyFlow.from_pending(flow_id)
+    return flow.resume(feedback)
+```
+
+트리거링은 직접 제공해야 하는 부분입니다. CrewAI 프로세스가 실행되지 않는 동안에는 외부 조건을 관찰하고 `from_pending(...).resume(...)`를 호출하는 엔드포인트로 webhook 하나를 전달하는 무언가가 필요합니다. 감시자 역할은 교체 가능합니다: 상시 실행 호스트의 cron 작업, 내구성 있는 실행 타이머, 또는 호스팅되는 wake/watch 서비스. 통합 지점은 webhook이며, 어느 쪽이든 새로운 재개 API는 필요하지 않습니다.
+
+배포 전에 세 가지 질문에 답하세요:
+
+1. **누가 감시하는가?** 프로세스가 중지된 동안 외부 조건을 관찰하는 구성 요소와 그것이 webhook 엔드포인트에 도달하는 방식을 명시하세요.
+2. **대기 상태는 어디에 있는가?** 공유 지속성은 세부 사항이 아니라 전제 조건입니다. 기본 `SQLiteFlowPersistence`는 로컬 파일(`flow_states.db`)에 기록하므로, scale-to-zero 또는 다중 인스턴스 배포에서는 wake webhook이 해당 파일을 본 적 없는 인스턴스에 도착할 수 있습니다. 그러면 `load_pending_feedback`이 `None`을 반환하고 `from_pending`이 `ValueError`를 발생시킵니다. 모든 인스턴스가 접근할 수 있는 지속성 백엔드를 사용하세요.
+3. **중복 wake 시 어떻게 되는가?** 성공적으로 재개된 후 `clear_pending_feedback`이 대기 행을 삭제하므로, 재시도되거나 중복된 webhook은 두 번 재개되는 대신 같은 `ValueError`를 만납니다. "이 flow_id에 대한 대기 피드백 없음"을 이미 재개된 것으로 처리하세요 — 그리고 두 개의 동시 wake가 둘 다 지우기 전에 대기 컨텍스트를 로드할 수 있다는 점에 유의하세요.
+
 ## 요약
 
 - **Flow로 시작하세요.**
