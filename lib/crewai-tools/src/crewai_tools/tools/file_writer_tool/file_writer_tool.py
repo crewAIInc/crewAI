@@ -162,6 +162,8 @@ class FileWriterTool(BaseTool):
 
         mode = "w" if overwrite_file else "x"
         try:
+            # Validate the whole payload before opening in truncating mode.
+            content.encode(self.encoding)
             with open(resolved_filepath, mode, encoding=self.encoding) as file:
                 file.write(content)
         except FileExistsError:
