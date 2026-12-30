@@ -1,0 +1,57 @@
+---
+title: Ferramentas Tribunl
+description: Verifique o trabalho entregue contra uma checklist publicada e receba um veredito de completo ou rejeitado com evidência assinada.
+icon: shield-check
+mode: "wide"
+---
+
+# `TribunlPrecedentTool`, `TribunlEvaluateTool`, `TribunlReputationTool`
+
+## Descrição
+
+A [Tribunl](https://thetribunl.com) é a camada de verificação para IA. Um agente envia o trabalho entregue contra uma checklist publicada e recebe um veredito de completo ou rejeitado, julgado em um TEE, com um pacote de evidências Merkle assinado que qualquer pessoa pode verificar. A Tribunl nunca guarda fundos do trabalho e ganha a mesma taxa fixa no completo ou no rejeitado.
+
+- `TribunlPrecedentTool`: leitura gratuita de vereditos rejeitados anteriores e seus motivos antes de enviar o trabalho.
+- `TribunlEvaluateTool`: veredito pago, US$ 2 para core e varejo, US$ 25 para B2B, ou teste de conta quando elegível. Retorna `decision: release` apenas no completo e `hold` na rejeição ou pagamento necessário. Nunca assina pagamentos nem move fundos.
+- `TribunlReputationTool`: registro público gratuito de reputação com denominadores e URL do selo. Um registro, não uma nota.
+
+## Instalação
+
+```shell
+uv add 'crewai-tools[tribunl]'
+```
+
+Defina `TRIBUNL_API_KEY` no ambiente ou passe `api_key` ao construtor da ferramenta. A chave é apenas configuração, nunca argumento da ferramenta. Precedente e reputação funcionam sem chave.
+
+## Exemplo
+
+```python Code
+from crewai import Agent, Task
+from crewai_tools import TribunlEvaluateTool, TribunlPrecedentTool
+
+precedent = TribunlPrecedentTool()
+evaluate = TribunlEvaluateTool()  # TRIBUNL_API_KEY from the environment
+
+reviewer = Agent(
+    role="Reviewer",
+    goal="Release only work that passes independent verification",
+    backstory="Checks precedent first, then judges the deliverable.",
+    tools=[precedent, evaluate],
+)
+task = Task(
+    description="Check precedent, then evaluate the deliverable. "
+    "Release only when decision is release.",
+    expected_output="Verdict, failed checks, and receipt URL.",
+    agent=reviewer,
+)
+```
+
+## Parâmetros
+
+- **api_key**: Opcional. Chave da Tribunl, com fallback para `TRIBUNL_API_KEY`.
+- **base_url**: Opcional. URL base da ponte da Tribunl.
+- Entradas de avaliação: `brief`, `deliverable`, `job_value_usd` (mínimo de US$ 25 para core e varejo) e, opcionalmente, `checklist`, `job_type` e `sources`. Remova segredos e dados pessoais do trabalho antes.
+
+## Conclusão
+
+Confira o precedente antes de enviar, julgue antes de liberar pagamento ou trabalho e guarde o recibo assinado com o trabalho.
