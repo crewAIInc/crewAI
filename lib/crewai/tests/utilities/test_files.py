@@ -162,6 +162,37 @@ class TestFileStream:
 
         assert first == second == b"original"
 
+    @pytest.mark.parametrize(
+        ("content", "expected"), [(b"original", [b"ori", b"gin", b"al"]), (b"", [])]
+    )
+    def test_chunk_reads_use_cached_content(
+        self, content: bytes, expected: list[bytes]
+    ) -> None:
+        stream = io.BytesIO(content)
+        source = FileStream(stream=stream)
+        assert source.read() == content
+
+        stream.seek(0)
+        stream.truncate()
+        stream.write(b"modified")
+        stream.seek(2)
+
+        assert list(source.read_chunks(3)) == expected
+        assert stream.tell() == 2
+        assert b"".join(source.read_chunks(5)) == source.read() == content
+
+    def test_uncached_chunk_reads_preserve_stream_position(self) -> None:
+        stream = io.BytesIO(b"abcdefg")
+        stream.seek(2)
+        source = FileStream(stream=stream)
+
+        assert list(source.read_chunks(3)) == [b"abc", b"def", b"g"]
+        assert stream.tell() == 2
+
+        stream.seek(0)
+        stream.write(b"changed")
+        assert source.read() == b"changed"
+
     def test_filename_from_stream(self, tmp_path: Path) -> None:
         """Test filename extraction from stream with name attribute."""
         file_path = tmp_path / "named.txt"
