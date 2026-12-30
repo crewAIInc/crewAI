@@ -55,5 +55,5 @@ rag_agent = Agent(
   - `limit` : The number of results to return. Defaults to 3. (Optional)
   - `score_threshold` : The minimum similarity score of a result. Defaults to 0.35. (Optional)
   - `filter` : A Qdrant `Filter` applied to every search. (Optional)
-- `custom_embedding_fn` : A function that turns the query into a vector, if you don't want the default OpenAI embeddings. (Optional)
+- `custom_embedding_fn` : A function, or its import path as a string (e.g. `"my_package.embeddings.embed"`), that turns the query into a vector, if you don't want the default OpenAI embeddings. (Optional)
 
