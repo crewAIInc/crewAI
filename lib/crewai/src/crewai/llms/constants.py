@@ -213,6 +213,7 @@ ANTHROPIC_MODELS: list[AnthropicModels] = [
 ]
 
 GeminiModels: TypeAlias = Literal[
+    "gemini-helium",
     "gemini-3.8-flash",
     "gemini-3-pro-preview",
     "gemini-3-flash-preview",
@@ -269,6 +270,7 @@ GeminiModels: TypeAlias = Literal[
     "learnlm-2.0-flash-experimental",
 ]
 GEMINI_MODELS: list[GeminiModels] = [
+    "gemini-helium",
     "gemini-3.8-flash",
     "gemini-3-pro-preview",
     "gemini-3-flash-preview",

@@ -44,6 +44,45 @@ except ImportError:
 
 STRUCTURED_OUTPUT_TOOL_NAME = "structured_output"
 
+_LEGACY_UNVERSIONED_GEMINI_MODELS: frozenset[str] = frozenset(
+    {"gemini-pro", "gemini-pro-vision"}
+)
+
+
+def _detect_gemini_capabilities(model: str) -> tuple[bool, bool, bool]:
+    """Infer native Gemini capabilities from a model identifier.
+
+    Versioned Gemini models (e.g., ``gemini-1.5-pro``, ``gemini-2.0-flash``,
+    ``gemini-2.5-pro``, ``gemini-3.8-flash``) follow their numeric thresholds.
+    Versionless modern Gemini models (e.g., ``gemini-helium``,
+    ``gemini-flash-latest``, ``gemini-pro-latest``) default to modern Gemini
+    2.5+ capabilities rather than falling back to legacy pre-1.5 behavior.
+    Non-Gemini models routed through this provider (such as ``gemma-*`` or
+    ``learnlm-*``) and legacy Gemini 1.0 aliases remain gated conservatively.
+
+    Args:
+        model: Model identifier or resource path.
+
+    Returns:
+        Tuple of ``(supports_tools, is_gemini_2_0, auto_enable_thinking)``.
+    """
+    base_model = model.lower().rsplit("/", 1)[-1]
+    if not base_model.startswith("gemini-") or base_model.startswith("gemini-gemma-"):
+        return False, False, False
+
+    if base_model in _LEGACY_UNVERSIONED_GEMINI_MODELS:
+        return False, False, False
+
+    version_match = re.search(
+        r"^gemini-(?:live-|robotics-er-)?(\d+(?:\.\d+)?)", base_model
+    )
+    if version_match is not None:
+        version = float(version_match.group(1))
+        return version >= 1.5, version >= 2.0, version >= 2.5
+
+    auto_thinking = not base_model.startswith("gemini-exp-")
+    return True, True, auto_thinking
+
 
 def _resolve_api_key(api_key: str | None) -> str | None:
     """Pick ``api_key``, then ``GOOGLE_API_KEY``, then ``GEMINI_API_KEY``.
@@ -118,20 +157,14 @@ class GeminiCompletion(BaseLLM):
         data["use_vertexai"] = use_vx
 
         model = data.get("model", "gemini-2.0-flash-001")
-        version_match = re.search(r"gemini-(\d+(?:\.\d+)?)", model.lower())
-        data["supports_tools"] = bool(
-            version_match and float(version_match.group(1)) >= 1.5
+        supports_tools, is_gemini_2_0, auto_enable_thinking = (
+            _detect_gemini_capabilities(model)
         )
-        data["is_gemini_2_0"] = bool(
-            version_match and float(version_match.group(1)) >= 2.0
-        )
+        data["supports_tools"] = supports_tools
+        data["is_gemini_2_0"] = is_gemini_2_0
 
-        # Auto-enable thinking for gemini-2.5+
-        if (
-            data.get("thinking_config") is None
-            and version_match
-            and float(version_match.group(1)) >= 2.5
-        ):
+        # Auto-enable thinking for gemini-2.5+ and versionless modern Gemini models
+        if data.get("thinking_config") is None and auto_enable_thinking:
             data["thinking_config"] = types.ThinkingConfig(include_thoughts=True)
 
         return data
