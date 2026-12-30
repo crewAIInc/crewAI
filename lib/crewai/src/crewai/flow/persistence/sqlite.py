@@ -471,11 +471,22 @@ class SQLiteFlowPersistence(FlowPersistence):
             return (state_dict, context)
         return None
 
-    def clear_pending_feedback(self, flow_uuid: str) -> None:
+    def clear_pending_feedback(
+        self,
+        flow_uuid: str,
+        *,
+        expected_requested_at: datetime | str | None = None,
+    ) -> int:
         """Clear the pending feedback marker after successful resume.
 
         Args:
             flow_uuid: Unique identifier for the flow instance
+            expected_requested_at: When provided, delete only if the stored row's
+                ``requested_at`` matches this timestamp, preventing concurrent resumes
+                from both consuming the same pause.
+
+        Returns:
+            Number of deleted rows (0 if missing or already consumed).
         """
         with (
             store_lock(self._lock_name),
@@ -484,10 +495,46 @@ class SQLiteFlowPersistence(FlowPersistence):
             ) as conn,
             conn,
         ):
-            conn.execute(
+            if expected_requested_at is not None:
+                expected_dt = (
+                    datetime.fromisoformat(expected_requested_at)
+                    if isinstance(expected_requested_at, str)
+                    else expected_requested_at
+                )
+                row = conn.execute(
+                    """
+                SELECT context_json
+                FROM pending_feedback
+                WHERE flow_uuid = ?
+                """,
+                    (flow_uuid,),
+                ).fetchone()
+                if not row:
+                    return 0
+                raw_requested_at = json.loads(row[0]).get("requested_at")
+                if raw_requested_at is None:
+                    return 0
+                stored_dt = (
+                    datetime.fromisoformat(raw_requested_at)
+                    if isinstance(raw_requested_at, str)
+                    else raw_requested_at
+                )
+                if stored_dt != expected_dt:
+                    return 0
+                cursor = conn.execute(
+                    """
+                DELETE FROM pending_feedback
+                WHERE flow_uuid = ? AND context_json = ?
+                """,
+                    (flow_uuid, row[0]),
+                )
+                return cursor.rowcount
+
+            cursor = conn.execute(
                 """
             DELETE FROM pending_feedback
             WHERE flow_uuid = ?
             """,
                 (flow_uuid,),
             )
+            return cursor.rowcount
