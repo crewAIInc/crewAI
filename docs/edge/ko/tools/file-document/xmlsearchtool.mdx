@@ -40,7 +40,7 @@ tool = XMLSearchTool()
 # OR
 
 # Initialize the tool with a specific XML file path
-#for exclusive search within that document
+#to add that document to the tool's collection
 tool = XMLSearchTool(xml='path/to/your/xmlfile.xml')
 ```
 
@@ -51,7 +51,7 @@ tool = XMLSearchTool(xml='path/to/your/xmlfile.xml')
 
 ## 커스텀 모델 및 임베딩
 
-기본적으로 이 도구는 임베딩과 요약 모두에 OpenAI를 사용합니다. 모델을 커스터마이징하려면 다음과 같이 config 딕셔너리를 사용할 수 있습니다.
+기본적으로 이 도구는 임베딩에 OpenAI(`text-embedding-3-small`)를 사용하며, 요약은 꺼져 있습니다(`summarize`의 기본값은 `False`). 모델을 커스터마이징하려면 다음과 같이 config 딕셔너리를 사용할 수 있습니다.
 
 ```python Code
 from chromadb.config import Settings

@@ -42,7 +42,7 @@ tool = TXTSearchTool(txt='path/to/text/file.txt')
 ```
 
 ## المعاملات
-- `txt` (str): **اختياري**. مسار الملف النصي المراد البحث فيه. هذا المعامل مطلوب فقط إذا لم يتم تهيئة الأداة بملف نصي محدد؛ وإلا سيتم إجراء البحث داخل الملف النصي المقدم مبدئياً.
+- `txt` (str): **اختياري**. مسار الملف النصي المراد البحث فيه. هذا المعامل مطلوب فقط إذا لم يتم تهيئة الأداة بملف نصي محدد؛ وإلا يُجرى البحث على مجموعة الأداة (الافتراضية: "rag_tool_collection")، والتي تتضمن الملف النصي المقدم مبدئياً. يُضاف `txt` الممرر عند الاستدعاء إلى تلك المجموعة قبل البحث.
 
 ## النموذج والتضمينات المخصصة
 
@@ -66,7 +66,7 @@ tool = TXTSearchTool(
             },
         },
 
-        # Required: vector database config
+        # Optional: vector database config (defaults to qdrant)
         "vectordb": {
             "provider": "chromadb",  # requires crewai[chromadb]; default is "qdrant"
             "config": {

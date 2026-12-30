@@ -27,16 +27,18 @@ pip install firecrawl-py 'crewai[tools]'
 ```python Code
 from crewai_tools import FirecrawlSearchTool
 
-tool = FirecrawlSearchTool(query='what is firecrawl?')
+tool = FirecrawlSearchTool()
 ```
 
 ## المعاملات
 
 - `api_key`: اختياري. يحدد مفتاح Firecrawl API. الافتراضي هو متغير البيئة `FIRECRAWL_API_KEY`.
 - `query`: سلسلة استعلام البحث المستخدمة للبحث.
-- `page_options`: اختياري. خيارات لتنسيق النتائج.
-  - `onlyMainContent`: اختياري. إرجاع المحتوى الرئيسي فقط للصفحة باستثناء الرؤوس وأشرطة التنقل والتذييلات وغيرها.
-  - `includeHtml`: اختياري. تضمين محتوى HTML الخام للصفحة. سيُخرج مفتاح html في الاستجابة.
-  - `fetchPageContent`: اختياري. جلب المحتوى الكامل للصفحة.
-- `search_options`: اختياري. خيارات للتحكم في سلوك الزحف.
-  - `limit`: اختياري. الحد الأقصى لعدد الصفحات للزحف.
+- `config`: اختياري. قاموس (dict) من معاملات الكلمات المفتاحية تُمرَّر إلى `search()` في Firecrawl مع الاستعلام. القيم الافتراضية:
+  - `limit`: الحد الأقصى لعدد نتائج البحث المُرجَعة. الافتراضي `5`.
+  - `tbs`: الافتراضي `None`.
+  - `location`: الافتراضي `None`.
+  - `timeout`: الافتراضي `None`.
+  - `scrape_options`: خيارات استخراج محتوى كل نتيجة. الافتراضي `{"formats": ["markdown"], "only_main_content": True, "include_tags": [], "exclude_tags": [], "wait_for": 0}`.
+
+إذا لم يكن بالإمكان استيراد حزمة `firecrawl-py` عند إنشاء الأداة، فإنها تسأل عما إذا كنت تريد تثبيتها بتشغيل `uv add firecrawl-py`، وتثير `ImportError` إذا رفضت أو فشل الأمر.

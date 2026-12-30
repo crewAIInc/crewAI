@@ -40,14 +40,16 @@ tool = SerperDevTool()
 
 `SerperDevTool`은 API에 전달될 여러 매개변수를 제공합니다:
 
-- **search_url**: 검색 API의 URL 엔드포인트입니다. (기본값은 `https://google.serper.dev/search`)
+- **base_url**: Serper 엔드포인트 접두사이며, 검색 유형이 덧붙여져 요청 URL이 만들어집니다. (기본값은 `https://google.serper.dev`)
+- **search_type**: `search` 또는 `news` 중 하나이며, 그 외의 값은 `ValueError`를 발생시킵니다. 기본값은 `search`입니다.
+- **save_file**: `True`이면 JSON 형식의 결과를 현재 디렉터리의 타임스탬프가 포함된 `search_results_*.txt` 파일에 저장합니다. 기본값은 `False`입니다.
 
 - **country**: 선택 사항. 검색 결과에 사용할 국가를 지정합니다.
 - **location**: 선택 사항. 검색 결과에 사용할 위치를 지정합니다.
 - **locale**: 선택 사항. 검색 결과에 사용할 로케일을 지정합니다.
 - **n_results**: 반환할 검색 결과의 개수입니다. 기본값은 `10`입니다.
 
-`country`, `location`, `locale`, `search_url`의 값은 [Serper Playground](https://serper.dev/playground)에서 확인할 수 있습니다.
+`country`, `location`, `locale`의 값은 [Serper Playground](https://serper.dev/playground)에서 확인할 수 있습니다.
 
 ## 매개변수를 활용한 예시
 
@@ -57,7 +59,6 @@ tool = SerperDevTool()
 from crewai_tools import SerperDevTool
 
 tool = SerperDevTool(
-    search_url="https://google.serper.dev/scholar",
     n_results=2,
 )
 

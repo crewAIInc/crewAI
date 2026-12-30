@@ -220,11 +220,13 @@ Estes provedores usam o ChromaDB e exigem `pip install "crewai[chromadb]"`: `bed
 
     **Opções de Configuração:**
     - `api_key` (str): Chave da API OpenAI
-    - `model_name` (str): Modelo a ser utilizado. Padrão: `text-embedding-ada-002`. Opções: `text-embedding-3-small`, `text-embedding-3-large`, `text-embedding-ada-002`
+    - `model_name` (str): Modelo a ser utilizado. Padrão: `text-embedding-3-large`. Opções: `text-embedding-3-small`, `text-embedding-3-large`, `text-embedding-ada-002`
     - `dimensions` (int): Número de dimensões do embedding
     - `organization_id` (str): ID da organização OpenAI
     - `api_base` (str): URL base personalizada da API
     - `api_version` (str): Versão da API
+    - `api_type` (str): Tipo de API. Quando `azure`, `api_version`, `deployment_id` e `api_base` são obrigatórios
+    - `deployment_id` (str): ID de implantação, obrigatório quando `api_type` é `azure`
     - `default_headers` (dict): Cabeçalhos personalizados para solicitações à API
 
     **Variáveis de Ambiente:**
@@ -365,14 +367,14 @@ Estes provedores usam o ChromaDB e exigem `pip install "crewai[chromadb]"`: `bed
     - `api_key` (str): Chave da API Azure OpenAI
     - `api_base` (str): Endpoint do recurso Azure OpenAI
     - `api_version` (str): Versão da API. Exemplo: `2024-02-01`
-    - `model_name` (str): Nome do modelo. Padrão: `text-embedding-ada-002`
+    - `model_name` (str): Nome do modelo. Padrão: `text-embedding-3-large`
     - `api_type` (str): Tipo de API. Padrão: `azure`
     - `dimensions` (int): Dimensões da saída
     - `default_headers` (dict): Cabeçalhos personalizados
 
     **Variáveis de Ambiente:**
-    - `AZURE_OPENAI_API_KEY` ou `EMBEDDINGS_AZURE_API_KEY`: `api_key`
-    - `AZURE_OPENAI_ENDPOINT` ou `EMBEDDINGS_AZURE_API_BASE`: `api_base`
+    - `OPENAI_API_KEY` ou `EMBEDDINGS_OPENAI_API_KEY`: `api_key`
+    - `OPENAI_API_BASE` ou `EMBEDDINGS_OPENAI_API_BASE`: `api_base`
     - `EMBEDDINGS_AZURE_DEPLOYMENT_ID`: `deployment_id`
     - `EMBEDDINGS_AZURE_API_VERSION`: `api_version`
     - `EMBEDDINGS_AZURE_MODEL_NAME`: `model_name`

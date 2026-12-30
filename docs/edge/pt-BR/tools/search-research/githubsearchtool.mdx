@@ -1,6 +1,6 @@
 ---
 title: Github Search
-description: O `GithubSearchTool` foi desenvolvido para pesquisar sites e convertê-los em markdown limpo ou dados estruturados.
+description: O `GithubSearchTool` foi desenvolvido para pesquisar o conteúdo de repositórios do GitHub.
 icon: github
 mode: "wide"
 ---
@@ -50,11 +50,11 @@ tool = GithubSearchTool(
 
 ## Argumentos
 
-- `github_repo` : A URL do repositório GitHub onde a busca será realizada. Este é um campo obrigatório e especifica o repositório alvo para sua pesquisa.
+- `github_repo` : A URL do repositório GitHub onde a busca será realizada. Este campo é opcional ao criar a ferramenta e especifica o repositório alvo para sua pesquisa. O repositório é adicionado na inicialização somente quando `content_types` também é fornecido; caso contrário, ele é adicionado quando uma chamada de busca passa `github_repo`.
 - `gh_token` : Seu Personal Access Token (PAT) do GitHub necessário para autenticação. Você pode criar um nas configurações da sua conta GitHub em Developer Settings > Personal Access Tokens.
-- `content_types` : Especifica os tipos de conteúdo a serem incluídos na busca. É necessário fornecer uma lista dos tipos de conteúdo das seguintes opções: `code` para pesquisar dentro do código, 
+- `content_types` : Especifica os tipos de conteúdo a serem incluídos na busca. Você pode fornecer uma lista de tipos de conteúdo (padrão: `code`, `repo`, `pr`, `issue`) das seguintes opções: `code` para pesquisar o README e uma listagem das primeiras 20 entradas de nível superior (não o conteúdo dos arquivos), 
 `repo` para pesquisar nas informações gerais do repositório, `pr` para pesquisar em pull requests, e `issue` para pesquisar nas issues. 
-Este campo é obrigatório e permite adaptar a busca para tipos específicos de conteúdo dentro do repositório GitHub.
+Este campo é opcional e permite adaptar a busca para tipos específicos de conteúdo dentro do repositório GitHub.
 
 ## Modelo e embeddings personalizados
 

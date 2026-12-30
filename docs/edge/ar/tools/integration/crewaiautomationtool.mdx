@@ -75,13 +75,6 @@ print(result)
 | **max_polling_time** | `int` | لا | 600 | الحد الأقصى للوقت بالثواني للانتظار حتى اكتمال المهمة |
 | **crew_inputs** | `dict` | لا | None | قاموس يحدد حقول مخطط المدخلات المخصصة |
 
-## متغيرات البيئة
-
-```bash
-CREWAI_API_URL=https://your-crew-automation.crewai.com  # Alternative to passing crew_api_url
-CREWAI_BEARER_TOKEN=your_bearer_token_here              # Alternative to passing crew_bearer_token
-```
-
 ## الاستخدام المتقدم
 
 ### مخطط مدخلات مخصص مع معاملات ديناميكية
@@ -238,7 +231,7 @@ result = crew.kickoff()
 
 ## مخطط المدخلات المخصص
 
-عند تعريف `crew_inputs`، استخدم كائنات Pydantic Field لتحديد معاملات المدخلات:
+عند تعريف `crew_inputs`، استخدم كائنات Pydantic Field لتحديد معاملات المدخلات. المدخلات التي ليست tuples يُحدَّد نوعها على أنه `str`:
 
 ```python
 from pydantic import Field
@@ -259,6 +252,8 @@ crew_inputs = {
 - **أخطاء المهلة**: المهام التي تتجاوز الحد الأقصى لوقت الاستقصاء
 - **فشل المهام**: أتمتة الأطقم التي تفشل أثناء التنفيذ
 - **أخطاء التحقق من المدخلات**: معاملات غير صالحة مُمررة إلى نقاط نهاية الأتمتة
+- **فشل بدء التشغيل**: إذا لم تحتوي استجابة kickoff على `kickoff_id`، تُرجع الأداة سلسلة خطأ تبدأ بـ `Error: Failed to kickoff crew` بدلاً من إطلاق استثناء
+- **استثناءات استقصاء الحالة**: إذا أطلق استقصاء الحالة استثناءً، تواصل الأداة الاستقصاء ولا تُرجع سلسلة خطأ إلا في التكرار الأخير
 
 ## نقاط نهاية API
 

@@ -27,16 +27,18 @@ pip install firecrawl-py 'crewai[tools]'
 ```python Code
 from crewai_tools import FirecrawlSearchTool
 
-tool = FirecrawlSearchTool(query='what is firecrawl?')
+tool = FirecrawlSearchTool()
 ```
 
 ## 인자
 
 - `api_key`: 선택 사항입니다. Firecrawl API 키를 지정합니다. 기본값은 `FIRECRAWL_API_KEY` 환경 변수입니다.
 - `query`: 검색에 사용될 검색 쿼리 문자열입니다.
-- `page_options`: 선택 사항입니다. 결과 형식 지정 옵션입니다.
-  - `onlyMainContent`: 선택 사항입니다. 헤더, 내브, 푸터 등을 제외한 페이지의 주요 내용만 반환합니다.
-  - `includeHtml`: 선택 사항입니다. 페이지의 원시 HTML 콘텐츠를 포함합니다. 응답에 html 키가 출력됩니다.
-  - `fetchPageContent`: 선택 사항입니다. 페이지의 전체 콘텐츠를 가져옵니다.
-- `search_options`: 선택 사항입니다. 크롤링 동작 제어 옵션입니다.
-  - `limit`: 선택 사항입니다. 크롤링할 페이지의 최대 개수입니다.
+- `config`: 선택 사항입니다. 쿼리와 함께 Firecrawl의 `search()`에 전달되는 키워드 인자 딕셔너리입니다. 기본값:
+  - `limit`: 반환할 검색 결과의 최대 개수입니다. 기본값은 `5`입니다.
+  - `tbs`: 기본값은 `None`입니다.
+  - `location`: 기본값은 `None`입니다.
+  - `timeout`: 기본값은 `None`입니다.
+  - `scrape_options`: 각 결과를 스크레이핑하기 위한 옵션입니다. 기본값은 `{"formats": ["markdown"], "only_main_content": True, "include_tags": [], "exclude_tags": [], "wait_for": 0}`입니다.
+
+`firecrawl-py` 패키지를 가져올 수 없는 상태에서 도구를 생성하면, `uv add firecrawl-py`를 실행하여 설치할지 묻고, 설치를 거절하거나 명령이 실패하면 `ImportError`를 발생시킵니다.

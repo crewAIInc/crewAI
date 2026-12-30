@@ -76,11 +76,11 @@ mode: "wide"
 - **학술 연구**: 학술 기사 및 기술 논문 찾기
 
 ```python
-from crewai_tools import SerperDevTool, GitHubSearchTool, YoutubeVideoSearchTool, TavilySearchTool, TavilyExtractorTool
+from crewai_tools import SerperDevTool, GithubSearchTool, YoutubeVideoSearchTool, TavilySearchTool, TavilyExtractorTool
 
 # Create research tools
 web_search = SerperDevTool()
-code_search = GitHubSearchTool()
+code_search = GithubSearchTool(gh_token='your_github_personal_access_token')
 video_research = YoutubeVideoSearchTool()
 tavily_search = TavilySearchTool()
 content_extractor = TavilyExtractorTool()

@@ -220,11 +220,13 @@ rag_tool = RagTool(config=config, summarize=True)
 
     **구성 옵션:**
     - `api_key` (str): OpenAI API 키
-    - `model_name` (str): 사용할 모델. 기본값: `text-embedding-ada-002`. 옵션: `text-embedding-3-small`, `text-embedding-3-large`, `text-embedding-ada-002`
+    - `model_name` (str): 사용할 모델. 기본값: `text-embedding-3-large`. 옵션: `text-embedding-3-small`, `text-embedding-3-large`, `text-embedding-ada-002`
     - `dimensions` (int): 임베딩 차원 수
     - `organization_id` (str): OpenAI 조직 ID
     - `api_base` (str): 사용자 지정 API 기본 URL
     - `api_version` (str): API 버전
+    - `api_type` (str): API 유형. `azure`인 경우 `api_version`, `deployment_id`, `api_base`가 필요합니다
+    - `deployment_id` (str): 배포 ID. `api_type`이 `azure`인 경우 필요합니다
     - `default_headers` (dict): API 요청을 위한 사용자 지정 헤더
 
     **환경 변수:**
@@ -365,14 +367,14 @@ rag_tool = RagTool(config=config, summarize=True)
     - `api_key` (str): Azure OpenAI API 키
     - `api_base` (str): Azure OpenAI 리소스 엔드포인트
     - `api_version` (str): API 버전. 예: `2024-02-01`
-    - `model_name` (str): 모델 이름. 기본값: `text-embedding-ada-002`
+    - `model_name` (str): 모델 이름. 기본값: `text-embedding-3-large`
     - `api_type` (str): API 유형. 기본값: `azure`
     - `dimensions` (int): 출력 차원
     - `default_headers` (dict): 사용자 지정 헤더
 
     **환경 변수:**
-    - `AZURE_OPENAI_API_KEY` 또는 `EMBEDDINGS_AZURE_API_KEY`: `api_key`
-    - `AZURE_OPENAI_ENDPOINT` 또는 `EMBEDDINGS_AZURE_API_BASE`: `api_base`
+    - `OPENAI_API_KEY` 또는 `EMBEDDINGS_OPENAI_API_KEY`: `api_key`
+    - `OPENAI_API_BASE` 또는 `EMBEDDINGS_OPENAI_API_BASE`: `api_base`
     - `EMBEDDINGS_AZURE_DEPLOYMENT_ID`: `deployment_id`
     - `EMBEDDINGS_AZURE_API_VERSION`: `api_version`
     - `EMBEDDINGS_AZURE_MODEL_NAME`: `model_name`

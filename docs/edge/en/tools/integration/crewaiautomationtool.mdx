@@ -75,13 +75,6 @@ print(result)
 | **max_polling_time** | `int` | No | 600 | Maximum time in seconds to wait for task completion |
 | **crew_inputs** | `dict` | No | None | Dictionary defining custom input schema fields |
 
-## Environment Variables
-
-```bash
-CREWAI_API_URL=https://your-crew-automation.crewai.com  # Alternative to passing crew_api_url
-CREWAI_BEARER_TOKEN=your_bearer_token_here              # Alternative to passing crew_bearer_token
-```
-
 ## Advanced Usage
 
 ### Custom Input Schema with Dynamic Parameters
@@ -238,7 +231,7 @@ result = crew.kickoff()
 
 ## Custom Input Schema
 
-When defining `crew_inputs`, use Pydantic Field objects to specify the input parameters:
+When defining `crew_inputs`, use Pydantic Field objects to specify the input parameters. Entries that are not tuples are typed as `str`:
 
 ```python
 from pydantic import Field
@@ -259,6 +252,8 @@ The tool provides comprehensive error handling for common scenarios:
 - **Timeout Errors**: Tasks that exceed the maximum polling time
 - **Task Failures**: Crew automations that fail during execution
 - **Input Validation Errors**: Invalid parameters passed to automation endpoints
+- **Kickoff Failures**: If the kickoff response has no `kickoff_id`, the tool returns an error string beginning `Error: Failed to kickoff crew` instead of raising
+- **Status Poll Exceptions**: If a status poll raises an exception, the tool keeps polling and returns an error string only on the last iteration
 
 ## API Endpoints
 

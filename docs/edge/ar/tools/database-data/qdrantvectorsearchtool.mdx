@@ -331,14 +331,11 @@ tool = QdrantVectorSearchTool(
 
 تتعامل الأداة مع هذه الأخطاء المحددة:
 - تُثير ImportError إذا لم يكن `qdrant-client` مثبتاً (مع خيار التثبيت التلقائي)
-- تُثير ValueError إذا لم يتم تعيين `QDRANT_URL`
 - تطلب تثبيت `qdrant-client` إذا كان مفقوداً باستخدام `uv add qdrant-client`
 
 ## متغيرات البيئة
 
 متغيرات البيئة المطلوبة:
 ```bash
-export QDRANT_URL="your_qdrant_url"  # If not provided in constructor
-export QDRANT_API_KEY="your_api_key"  # If not provided in constructor
 export OPENAI_API_KEY="your_openai_key"  # If using default embeddings
 ```

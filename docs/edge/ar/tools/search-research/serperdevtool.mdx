@@ -41,14 +41,16 @@ tool = SerperDevTool()
 
 تأتي أداة `SerperDevTool` مع عدة معاملات تُمرّر إلى API:
 
-- **search_url**: نقطة نهاية URL لـ search API. (الافتراضي هو `https://google.serper.dev/search`)
+- **base_url**: بادئة نقطة نهاية Serper؛ يُلحق نوع البحث بها لتكوين URL الطلب. (الافتراضي هو `https://google.serper.dev`)
+- **search_type**: إما `search` أو `news`؛ أي قيمة أخرى تُثير `ValueError`. الافتراضي هو `search`.
+- **save_file**: إذا كانت `True`، تكتب النتائج بتنسيق JSON في ملف `search_results_*.txt` بطابع زمني في الدليل الحالي. الافتراضي هو `False`.
 
 - **country**: اختياري. تحديد البلد لنتائج البحث.
 - **location**: اختياري. تحديد الموقع لنتائج البحث.
 - **locale**: اختياري. تحديد اللغة المحلية لنتائج البحث.
 - **n_results**: عدد نتائج البحث المُرجعة. الافتراضي هو `10`.
 
-يمكن العثور على قيم `country` و `location` و `locale` و `search_url` في [Serper Playground](https://serper.dev/playground).
+يمكن العثور على قيم `country` و `location` و `locale` في [Serper Playground](https://serper.dev/playground).
 
 ## مثال مع المعاملات
 
@@ -58,7 +60,6 @@ tool = SerperDevTool()
 from crewai_tools import SerperDevTool
 
 tool = SerperDevTool(
-    search_url="https://google.serper.dev/scholar",
     n_results=2,
 )
 

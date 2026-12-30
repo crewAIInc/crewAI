@@ -23,7 +23,7 @@ streamlining the process of finding specific information within large document c
 Install the crewai_tools package by running the following command in your terminal:
 
 ```shell
-uv pip install docx2txt 'crewai[tools]'
+uv pip install python-docx 'crewai[tools]'
 ```
 
 ## Example
@@ -49,7 +49,7 @@ The following parameters can be used to customize the `DOCXSearchTool`'s behavio
 
 | Argument       | Type     | Description                                                                                                                         |
 |:---------------|:---------|:-------------------------------------------------------------------------------------------------------------------------------------|
-| **docx**        | `string` | _Optional_. An argument that specifies the path to the DOCX file you want to search. If not provided during initialization, the tool allows for later specification of any DOCX file's content path for searching. |
+| **docx**        | `string` | _Optional_. An argument that specifies the path or URL of the DOCX file you want to search. If not provided during initialization, the tool allows for later specification of any DOCX file's content path for searching. |
 
 ## Custom model and embeddings
 

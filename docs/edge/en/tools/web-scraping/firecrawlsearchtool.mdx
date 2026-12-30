@@ -27,16 +27,18 @@ Utilize the FirecrawlSearchTool as follows to allow your agent to load websites:
 ```python Code
 from crewai_tools import FirecrawlSearchTool
 
-tool = FirecrawlSearchTool(query='what is firecrawl?')
+tool = FirecrawlSearchTool()
 ```
 
 ## Arguments
 
 - `api_key`: Optional. Specifies Firecrawl API key. Defaults is the `FIRECRAWL_API_KEY` environment variable.
 - `query`: The search query string to be used for searching.
-- `page_options`: Optional. Options for result formatting.
-  - `onlyMainContent`: Optional. Only return the main content of the page excluding headers, navs, footers, etc.
-  - `includeHtml`: Optional. Include the raw HTML content of the page. Will output a html key in the response.
-  - `fetchPageContent`: Optional. Fetch the full content of the page.
-- `search_options`: Optional. Options for controlling the crawling behavior.
-  - `limit`: Optional. Maximum number of pages to crawl.
+- `config`: Optional. A dict of keyword arguments passed to Firecrawl's `search()` along with the query. Defaults:
+  - `limit`: Maximum number of search results to return. Defaults to `5`.
+  - `tbs`: Defaults to `None`.
+  - `location`: Defaults to `None`.
+  - `timeout`: Defaults to `None`.
+  - `scrape_options`: Options for scraping each result. Defaults to `{"formats": ["markdown"], "only_main_content": True, "include_tags": [], "exclude_tags": [], "wait_for": 0}`.
+
+If the `firecrawl-py` package is not importable when the tool is created, it asks whether to install it by running `uv add firecrawl-py`, and raises `ImportError` if you decline or the command fails.

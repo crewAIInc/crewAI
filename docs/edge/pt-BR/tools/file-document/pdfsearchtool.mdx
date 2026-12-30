@@ -41,7 +41,7 @@ tool = PDFSearchTool(pdf='path/to/your/document.pdf')
 
 ## Argumentos
 
-- `pdf`: **Opcional** O caminho do PDF para busca. Pode ser fornecido na inicialização ou nos argumentos do método `run`. Caso seja fornecido na inicialização, a ferramenta confinará suas buscas ao documento especificado.
+- `pdf`: **Opcional** O caminho do PDF para busca. Pode ser fornecido na inicialização ou nos argumentos do método `run`. Caso seja fornecido na inicialização, a ferramenta adiciona esse PDF e a busca recebe apenas uma consulta. A busca não aplica nenhum filtro por documento, portanto os resultados também podem vir de outros documentos da mesma coleção (padrão: `rag_tool_collection`), incluindo qualquer PDF passado posteriormente nos argumentos do método `run`.
 
 ## Modelo e embeddings personalizados
 
@@ -53,7 +53,8 @@ from chromadb.config import Settings  # Persistência no Chroma
 
 tool = PDFSearchTool(
     config={
-        # Obrigatório: provedor de embeddings + configuração
+        # - embedding_model (opcional): escolha o provedor + configuração específica do provedor
+        # - vectordb (opcional, padrão: Qdrant): escolha o banco vetorial e passe sua configuração
         "embedding_model": {
             # Provedores suportados: "openai", "azure", "google-generativeai", "google-vertex",
             # "voyageai", "cohere", "huggingface", "jina", "sentence-transformer",

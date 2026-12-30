@@ -85,7 +85,7 @@ These tools enable your agents to search the web, research topics, and find info
 
 ```python
 from crewai_tools import (
-    GitHubSearchTool,
+    GithubSearchTool,
     SerperDevTool,
     TavilyExtractorTool,
     TavilyGetResearchTool,
@@ -96,7 +96,7 @@ from crewai_tools import (
 
 # Create research tools
 web_search = SerperDevTool()
-code_search = GitHubSearchTool()
+code_search = GithubSearchTool(gh_token='your_github_personal_access_token')
 video_research = YoutubeVideoSearchTool()
 tavily_search = TavilySearchTool()
 content_extractor = TavilyExtractorTool()

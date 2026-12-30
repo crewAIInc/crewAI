@@ -66,8 +66,8 @@ print(result)
 
 | Argumento | Tipo | Obrigatório | Padrão | Descrição |
 |:----------|:-----|:------------|:-------|:----------|
-| **knowledge_base_id** | `str` | Sim | Nenhum | O identificador único da base de conhecimento (0-10 caracteres alfanuméricos) |
-| **number_of_results** | `int` | Não | 5 | Número máximo de resultados a serem retornados |
+| **knowledge_base_id** | `str` | Não | Nenhum | O identificador único da base de conhecimento (1-10 caracteres alfanuméricos). Se omitido, usa a variável de ambiente `BEDROCK_KB_ID`; se nenhuma das duas estiver definida, a inicialização da ferramenta lança `BedrockValidationError` |
+| **number_of_results** | `int` | Não | 5 | Número máximo de resultados a serem retornados. Ignorado quando `retrieval_configuration` é fornecido |
 | **retrieval_configuration** | `dict` | Não | Nenhum | Configurações personalizadas para a consulta da base de conhecimento |
 | **guardrail_configuration** | `dict` | Não | Nenhum | Configurações de filtragem de conteúdo |
 | **next_token** | `str` | Não | Nenhum | Token para paginação |

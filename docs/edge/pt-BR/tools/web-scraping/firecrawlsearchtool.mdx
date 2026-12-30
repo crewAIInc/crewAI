@@ -27,16 +27,18 @@ Utilize o FirecrawlSearchTool da seguinte forma para permitir que seu agente car
 ```python Code
 from crewai_tools import FirecrawlSearchTool
 
-tool = FirecrawlSearchTool(query='what is firecrawl?')
+tool = FirecrawlSearchTool()
 ```
 
 ## Argumentos
 
 - `api_key`: Opcional. Especifica a chave de API do Firecrawl. O padrão é a variável de ambiente `FIRECRAWL_API_KEY`.
 - `query`: A string da consulta de busca a ser utilizada na pesquisa.
-- `page_options`: Opcional. Opções para formatação dos resultados.
-  - `onlyMainContent`: Opcional. Retorna somente o conteúdo principal da página, excluindo cabeçalhos, navegações, rodapés, etc.
-  - `includeHtml`: Opcional. Inclui o conteúdo HTML bruto da página. Vai gerar uma chave html na resposta.
-  - `fetchPageContent`: Opcional. Busca o conteúdo completo da página.
-- `search_options`: Opcional. Opções para controle do comportamento de rastreamento.
-  - `limit`: Opcional. Número máximo de páginas a rastrear.
+- `config`: Opcional. Um dict de argumentos nomeados passados ao `search()` do Firecrawl junto com a consulta. Padrões:
+  - `limit`: Número máximo de resultados de busca a retornar. O padrão é `5`.
+  - `tbs`: O padrão é `None`.
+  - `location`: O padrão é `None`.
+  - `timeout`: O padrão é `None`.
+  - `scrape_options`: Opções para extração de cada resultado. O padrão é `{"formats": ["markdown"], "only_main_content": True, "include_tags": [], "exclude_tags": [], "wait_for": 0}`.
+
+Se o pacote `firecrawl-py` não puder ser importado quando a ferramenta for criada, ela pergunta se você deseja instalá-lo executando `uv add firecrawl-py` e levanta `ImportError` se você recusar ou se o comando falhar.

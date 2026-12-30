@@ -49,7 +49,7 @@ tool = TXTSearchTool(txt='path/to/text/file.txt')
 ## 인자
 - `txt` (str): **선택 사항**입니다. 검색하려는 텍스트 파일의 경로입니다.
 이 인자는 도구가 특정 텍스트 파일로 초기화되지 않은 경우에만 필요합니다;
-그렇지 않은 경우 검색은 처음에 제공된 텍스트 파일 내에서 수행됩니다.
+그렇지 않은 경우 검색은 도구의 컬렉션(기본값: "rag_tool_collection")을 대상으로 수행되며, 이 컬렉션에는 처음에 제공된 텍스트 파일이 포함됩니다. 호출 시 전달된 `txt`는 검색 전에 해당 컬렉션에 추가됩니다.
 
 ## 커스텀 모델 및 임베딩
 
@@ -71,7 +71,7 @@ tool = TXTSearchTool(
             },
         },
 
-        # 필수: 벡터DB 설정
+        # 선택 사항: 벡터DB 설정(기본값은 qdrant)
         "vectordb": {
             "provider": "chromadb",  # crewai[chromadb] 필요; 기본값은 "qdrant"
             "config": {
