@@ -39,7 +39,7 @@ from pydantic.functional_serializers import PlainSerializer
 from pydantic_core import PydanticCustomError
 from typing_extensions import Self
 
-from crewai.agents.agent_builder.base_agent import BaseAgent, _resolve_agent
+from crewai.agents.agent_builder.base_agent import AgentRef, BaseAgent, _resolve_agent
 from crewai.artifacts import (
     Artifact,
     SavedArtifact,
@@ -79,6 +79,7 @@ from crewai.utilities.file_store import (
     get_all_files,
     store_task_files,
 )
+from crewai.utilities.message_utils import run_messages
 
 
 try:
@@ -232,7 +233,7 @@ class Task(BaseModel):
         description="Callback to be executed after the task is completed.", default=None
     )
     agent: Annotated[
-        BaseAgent | None,
+        AgentRef | None,
         BeforeValidator(_resolve_agent),
     ] = Field(description="Agent responsible for execution the task.", default=None)
     context: list[Task] | None | _NotSpecified = Field(
@@ -397,6 +398,8 @@ class Task(BaseModel):
     # True once check_tools copied the agent's own tools onto this task: the
     # task lists no tools of its own, so it sets no limit on its work.
     _tools_from_agent: bool = PrivateAttr(default=False)
+    # Which of the agent's models this execution runs on, kept for guardrail retries.
+    _routed_to: str | None = PrivateAttr(default=None)
     model_config = {"arbitrary_types_allowed": True}
 
     @field_validator("guardrail")
@@ -807,6 +810,7 @@ class Task(BaseModel):
                 )
 
             self.prompt_context = context
+            self._routed_to = None
             tools = tools or self.tools or []
 
             self.processed_by_agents.add(agent.role)
@@ -832,7 +836,10 @@ class Task(BaseModel):
             dispatch(InterceptionPoint.PRE_STEP, pre_step_ctx)
             context = pre_step_ctx.payload
 
-            with tool_failure_collector() as execution_failures:
+            with (
+                tool_failure_collector() as execution_failures,
+                run_messages(self) as conversations,
+            ):
                 result = await agent.aexecute_task(
                     task=self,
                     context=context,
@@ -868,7 +875,7 @@ class Task(BaseModel):
                 json_dict=json_output,
                 agent=agent.role,
                 output_format=self._get_output_format(),
-                messages=agent.last_messages,  # type: ignore[attr-defined]
+                messages=conversations[-1] if conversations else agent.last_messages,  # type: ignore[attr-defined]
                 tool_failures=list(execution_failures),
             )
 
@@ -961,6 +968,7 @@ class Task(BaseModel):
                 )
 
             self.prompt_context = context
+            self._routed_to = None
             tools = tools or self.tools or []
 
             self.processed_by_agents.add(agent.role)
@@ -986,7 +994,10 @@ class Task(BaseModel):
             dispatch(InterceptionPoint.PRE_STEP, pre_step_ctx)
             context = pre_step_ctx.payload
 
-            with tool_failure_collector() as execution_failures:
+            with (
+                tool_failure_collector() as execution_failures,
+                run_messages(self) as conversations,
+            ):
                 result = agent.execute_task(
                     task=self,
                     context=context,
@@ -1022,7 +1033,7 @@ class Task(BaseModel):
                 json_dict=json_output,
                 agent=agent.role,
                 output_format=self._get_output_format(),
-                messages=agent.last_messages,  # type: ignore[attr-defined]
+                messages=conversations[-1] if conversations else agent.last_messages,  # type: ignore[attr-defined]
                 tool_failures=list(execution_failures),
             )
 
@@ -1607,7 +1618,10 @@ Follow these guidelines:
                     content=f"Guardrail {guardrail_index if guardrail_index is not None else ''} blocked (attempt {attempt + 1}/{max_attempts}), retrying due to: {guardrail_result.error}\n",
                     color="yellow",
                 )
-            with tool_failure_collector() as retry_failures:
+            with (
+                tool_failure_collector() as retry_failures,
+                run_messages(self) as conversations,
+            ):
                 result = agent.execute_task(
                     task=self,
                     context=context,
@@ -1638,7 +1652,7 @@ Follow these guidelines:
                 json_dict=json_output,
                 agent=agent.role,
                 output_format=self._get_output_format(),
-                messages=agent.last_messages,  # type: ignore[attr-defined]
+                messages=conversations[-1] if conversations else agent.last_messages,  # type: ignore[attr-defined]
                 tool_failures=merge_tool_failures(accumulated_failures, retry_failures),
             )
             accumulated_failures = list(task_output.tool_failures)
@@ -1721,7 +1735,10 @@ Follow these guidelines:
                     content=f"Guardrail {guardrail_index if guardrail_index is not None else ''} blocked (attempt {attempt + 1}/{max_attempts}), retrying due to: {guardrail_result.error}\n",
                     color="yellow",
                 )
-            with tool_failure_collector() as retry_failures:
+            with (
+                tool_failure_collector() as retry_failures,
+                run_messages(self) as conversations,
+            ):
                 result = await agent.aexecute_task(
                     task=self,
                     context=context,
@@ -1752,7 +1769,7 @@ Follow these guidelines:
                 json_dict=json_output,
                 agent=agent.role,
                 output_format=self._get_output_format(),
-                messages=agent.last_messages,  # type: ignore[attr-defined]
+                messages=conversations[-1] if conversations else agent.last_messages,  # type: ignore[attr-defined]
                 tool_failures=merge_tool_failures(accumulated_failures, retry_failures),
             )
             accumulated_failures = list(task_output.tool_failures)

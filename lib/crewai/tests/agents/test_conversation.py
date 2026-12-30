@@ -4,6 +4,7 @@ import pytest
 
 from crewai import Agent, BaseLLM
 from crewai.agent.conversation import agent_flow
+from crewai.agent.planning_config import PlanningConfig
 
 
 class RecordingLLM(BaseLLM):
@@ -719,6 +720,124 @@ def test_older_results_that_list_items_become_an_outline_the_agent_can_reread(mo
     assert agent.as_flow().state.messages[1].metadata["tool_messages"][1]["content"] == json.dumps(INBOX)
 
 
+def planned(monkeypatch, *steps):
+    """Plans every turn as these steps, one after another; returns what the planner was given."""
+    from crewai.utilities.planning_types import PlanStep
+    from crewai.utilities.reasoning_handler import AgentReasoning, AgentReasoningOutput, ReasoningPlan
+
+    given = []
+
+    def plan(self):
+        given.append(self.description)
+        return AgentReasoningOutput(plan=ReasoningPlan(plan="Do it.", ready=True, steps=[
+            PlanStep(step_number=n, description=step, depends_on=[n - 1] if n > 1 else [])
+            for n, step in enumerate(steps, start=1)
+        ]))
+
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+    monkeypatch.setattr(AgentReasoning, "handle_agent_reasoning", plan)
+    return given
+
+
+# Long enough to be a step's answer as it is, so a plan of one step asks nothing more.
+ANSWER = "I went through everything that was asked and this is the whole answer to it. " * 4
+
+
+def planning_agent(llm, *tools):
+    return Agent(role="Assistant", goal="Help", backstory="Helpful", llm=llm, tools=list(tools),
+                 conversational=True, planning_config=PlanningConfig(reasoning_effort="low"))
+
+
+def test_a_planned_turn_keeps_its_tool_results_and_later_steps_can_reread_them(monkeypatch):
+    import json
+
+    given = planned(monkeypatch, "Answer the request")
+    read = [{"id": "call_3", "type": "function",
+             "function": {"name": "read_saved_result", "arguments": json.dumps({"ref": "call_1", "matching": "acme"})}}]
+    llm = ToolNamesLLM(
+        tool_call("call_1", "list_emails"), f"Two emails. {ANSWER}",
+        tool_call("call_2"), f"Same account. {ANSWER}",
+        read, f"Dana wants the credit. {ANSWER}",
+    )
+    agent = planning_agent(llm, inbox_tool(), lookup_tool())
+
+    agent.handle_turn("What's in my inbox?")
+    agent.handle_turn("Look up the account")
+    agent.handle_turn("What did Dana ask for?")
+
+    def result(request, call_id):
+        return next(m["content"] for m in request if m.get("tool_call_id") == call_id)
+
+    # The step gets the turns before the request as an unplanned turn does.
+    assert [m["role"] for m in llm.received[2]] == ["system", "user", "assistant", "tool", "assistant", "user"]
+    assert result(llm.received[2], "call_1") == json.dumps(INBOX)
+    assert "Answer the request" in llm.received[2][-1]["content"]
+    # Once older, the result is an outline, for the steps and for the planner.
+    outline = result(llm.received[4], "call_1")
+    assert "m1 | dana@acme.com | Credit for the outage" in outline
+    assert "> [Earlier tool result saved as ref call_1: list_emails({}) returned" in given[2]
+    assert "read_saved_result" in llm.tool_names[4]
+    assert result(llm.received[5], "call_3").startswith("ref call_1: 1 of 2 item(s) contain any of ['acme']")
+    # Each turn stores its own calls only.
+    stored = [m.metadata["tool_messages"] for m in agent.as_flow().state.messages if m.role == "assistant"]
+    assert [[m["tool_call_id"] for m in turn if m["role"] == "tool"] for turn in stored] == [
+        ["call_1"], ["call_2"], ["call_3"]
+    ]
+
+
+def test_every_step_of_a_plan_is_kept(monkeypatch):
+    planned(monkeypatch, "Read the inbox", "Find the account")
+    llm = NativeLLM(
+        tool_call("call_1", "list_emails"), ANSWER, tool_call("call_2"), ANSWER, "All done.",
+    )
+    agent = planning_agent(llm, inbox_tool(), lookup_tool())
+
+    agent.handle_turn("Prepare me for Acme")
+
+    kept = agent.as_flow().state.messages[-1].metadata["tool_messages"]
+    assert [m["tool_call_id"] for m in kept if m["role"] == "tool"] == ["call_1", "call_2"]
+
+
+def test_a_planned_turn_keeps_out_what_a_tool_withholds(monkeypatch):
+    from crewai.flow.conversational import _WITHHELD_RESULT
+
+    given = planned(monkeypatch, "Answer the request")
+    llm = NativeLLM(tool_call("call_1"), f"Found it. {ANSWER}", f"I can't repeat it. {ANSWER}")
+    agent = planning_agent(llm, lookup_tool(keep_across_turns=False))
+
+    agent.handle_turn("Look up Acme")
+    agent.handle_turn("What was the ID?")
+
+    assert tool_exchange(llm.received[2])[-1]["content"] == _WITHHELD_RESULT
+    assert "ACC-998877" not in str(llm.received[2]) + given[1]
+    assert "ACC-998877" not in agent.as_flow().state.model_dump_json()
+
+
+def test_a_step_that_outgrows_the_window_is_told_the_earlier_turns_are_left_out(
+    monkeypatch, caplog
+):
+    planned(monkeypatch, "Answer the request")
+
+    class SmallWindowLLM(NativeLLM):
+        def call(self, messages, **kwargs):
+            if "Hello" in str(messages[:-1]):
+                self.received.append(deepcopy(messages))
+                raise ValueError("maximum context length exceeded")
+            return super().call(messages, **kwargs)
+
+    llm = SmallWindowLLM(f"Hi. {ANSWER}", f"Here it is. {ANSWER}")
+    agent = planning_agent(llm)
+
+    agent.handle_turn("Hello")
+    reply = agent.handle_turn("What now?")
+
+    assert reply.raw.startswith("Here it is.")
+    assert [len(request) for request in llm.received] == [2, 4, 2]
+    told = ["Earlier Turns Left Out" in r[-1]["content"] for r in llm.received]
+    assert told == [False, False, True]
+    assert "Running it without them" in caplog.text
+
+
 def support_flow(agent):
     from crewai.flow import ConversationState, Flow, listen
 
@@ -1170,3 +1289,153 @@ def test_a_restored_chat_keeps_its_summary(monkeypatch):
     assert "Summary" in str(llm.turns[-1][1])
     assert "Message 0" not in [m["content"] for m in llm.turns[-1][1]]
     assert "- Message 0\n" in str(llm.turns[-1][1][1]["content"])
+
+
+def test_chat_opens_the_model_connection_while_the_user_types(monkeypatch):
+    import threading
+
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+    counted = threading.Event()
+
+    class CountingLLM(RecordingLLM):
+        def _counts_tokens_remotely(self):
+            return True
+
+        def get_input_tokens_count(self, messages, tools=None, response_model=None):
+            counted.set()
+            return 1
+
+    agent = Agent(role="Assistant", goal="Help", backstory="Helpful", llm=CountingLLM(), conversational=True)
+
+    def first_input(_):
+        # Before the user has sent anything, the model was already reached.
+        assert counted.wait(timeout=5)
+        return "exit"
+
+    agent.chat(input_fn=first_input, output_fn=lambda _: None)
+    assert agent.llm.received == []
+
+
+def test_chat_starts_when_the_warm_up_fails(monkeypatch, caplog):
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+    caplog.set_level("DEBUG", logger="crewai.agent.conversation")
+
+    class UnreachableLLM(RecordingLLM):
+        def _counts_tokens_remotely(self):
+            return True
+
+        def get_input_tokens_count(self, messages, tools=None, response_model=None):
+            raise ConnectionError("offline")
+
+    agent = Agent(role="Assistant", goal="Help", backstory="Helpful", llm=UnreachableLLM(), conversational=True)
+    inputs = iter(["Hello", "exit"])
+    outputs = []
+    agent.chat(input_fn=lambda _: next(inputs), output_fn=outputs.append)
+    assert outputs[-1].endswith("Public answer")
+    assert "Could not warm up the model connection" in caplog.text
+    assert "ConnectionError: offline" in caplog.text
+
+
+def test_a_message_sent_during_the_warm_up_does_not_wait_for_it(monkeypatch):
+    import threading
+
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+    counting, release = threading.Event(), threading.Event()
+
+    class SlowToConnectLLM(RecordingLLM):
+        def _counts_tokens_remotely(self):
+            return True
+
+        def get_input_tokens_count(self, messages, tools=None, response_model=None):
+            if threading.current_thread().name == "crewai-chat-warm-up":
+                counting.set()
+                release.wait(30)
+            return 1
+
+    agent = Agent(role="Assistant", goal="Help", backstory="Helpful", llm=SlowToConnectLLM(), conversational=True)
+    outputs = []
+    answered_while_warming_up = []
+
+    def user(_):
+        assert counting.wait(timeout=5)
+        if not outputs:
+            return "Hello"
+        answered_while_warming_up.append(not release.is_set())
+        return "exit"
+
+    try:
+        agent.chat(input_fn=user, output_fn=outputs.append)
+    finally:
+        release.set()
+    assert outputs[-1].endswith("Public answer")
+    assert answered_while_warming_up == [True]
+
+
+@pytest.mark.parametrize(
+    ("model", "settings", "warmed"),
+    [
+        ("openai/gpt-6-luna", {}, True),
+        ("anthropic/claude-haiku-5-5", {}, True),
+        ("gemini/gemini-3-flash", {}, True),
+        (
+            "bedrock/anthropic.claude-haiku-5-5",
+            {"aws_access_key_id": "test", "aws_secret_access_key": "test", "region_name": "us-east-1"},
+            True,
+        ),
+        ("openai/local-model", {"base_url": "http://localhost:9/v1"}, False),
+        ("azure/gpt-4o", {"endpoint": "https://example.openai.azure.com"}, False),
+    ],
+)
+def test_opening_a_chat_only_reaches_providers_that_count_tokens_remotely(monkeypatch, model, settings, warmed):
+    """The others would estimate: no connection opened, and a warning at the prompt."""
+    import threading
+
+    from crewai import LLM
+
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+    for name in ("OPENAI_BASE_URL", "OPENAI_API_BASE"):
+        monkeypatch.delenv(name, raising=False)
+    llm = LLM(model=model, api_key="test-key", **settings)
+    counted = threading.Event()
+    monkeypatch.setattr(type(llm), "get_input_tokens_count", lambda self, messages: counted.set())
+    agent = Agent(role="Assistant", goal="Help", backstory="Helpful", llm=llm, conversational=True)
+
+    def user(_):
+        assert counted.wait(timeout=5 if warmed else 0.3) is warmed
+        return "exit"
+
+    agent.chat(input_fn=user, output_fn=lambda _: None)
+
+
+@pytest.mark.parametrize(
+    ("interactive", "options", "error"),
+    [
+        (False, {}, "needs an interactive terminal"),
+        (True, {"prompt": "> "}, "only configurable in the plain chat"),
+    ],
+)
+def test_a_chat_that_cannot_open_never_reaches_the_provider(monkeypatch, interactive, options, error):
+    from crewai.agent import conversation
+
+    warmed = []
+    monkeypatch.setattr(conversation, "_warm_up", warmed.append)
+    monkeypatch.setattr("crewai_cli.input_prompt.is_interactive", lambda: interactive)
+    agent = Agent(role="Assistant", goal="Help", backstory="Helpful", llm=RecordingLLM(), conversational=True)
+
+    with pytest.raises(ValueError, match=error):
+        agent.chat(tui=True, **options)
+    assert warmed == []
+
+
+def test_the_terminal_ui_warms_up_before_it_opens(monkeypatch):
+    from crewai.agent import conversation
+
+    steps = []
+    monkeypatch.setattr(conversation, "_warm_up", lambda llm: steps.append(llm))
+    monkeypatch.setattr("crewai_cli.input_prompt.is_interactive", lambda: True)
+    monkeypatch.setattr(
+        "crewai_cli.kickoff_flow._run_conversational_flow_tui", lambda flow, **kwargs: steps.append("opened")
+    )
+    llm = RecordingLLM()
+    Agent(role="Assistant", goal="Help", backstory="Helpful", llm=llm, conversational=True).chat(tui=True)
+    assert steps == [llm, "opened"]
