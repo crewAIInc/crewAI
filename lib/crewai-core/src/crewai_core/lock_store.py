@@ -97,10 +97,14 @@ def lock(name: str, *, timeout: float = _DEFAULT_TIMEOUT) -> Iterator[None]:
     channel = f"crewai:{md5(name.encode(), usedforsecurity=False).hexdigest()}"
 
     if _redis_available():
+        # Releasing joins a thread that polls every thread_sleep_time (0.1 s by
+        # default), which made each release cost about 0.11 s. Polling is a
+        # local socket wait, so a shorter interval adds no Redis traffic.
         with portalocker.RedisLock(
             channel=channel,
             connection=_redis_connection(),
             timeout=timeout,
+            thread_sleep_time=0.01,
         ):
             yield
     else:

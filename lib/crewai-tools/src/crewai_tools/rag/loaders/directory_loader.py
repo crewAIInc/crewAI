@@ -39,6 +39,12 @@ class DirectoryLoader(BaseLoader):
         exclude_extensions: list[str] | None = kwargs.get("exclude_extensions", None)
         max_files: int | None = kwargs.get("max_files", None)
 
+        if max_files is not None and max_files < 0:
+            # A negative limit would slice from the end of the file list
+            # (max_files=-1 loads all but the last file) instead of
+            # limiting anything, so reject it rather than guess.
+            raise ValueError(f"max_files must be non-negative, got {max_files}")
+
         files = self._find_files(
             dir_path, recursive, include_extensions, exclude_extensions
         )

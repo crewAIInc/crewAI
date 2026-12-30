@@ -2,16 +2,33 @@
 
 from __future__ import annotations
 
+import _thread
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 import contextvars
 import copy
 from datetime import datetime
+import logging
+import os
+from pathlib import Path
 import threading
 import time
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PlainValidator, PrivateAttr
+from crewai_core.paths import db_storage_dir
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    PlainValidator,
+    PrivateAttr,
+    SerializerFunctionWrapHandler,
+    ValidationInfo,
+    WrapSerializer,
+    model_serializer,
+)
+from pydantic_core import PydanticSerializationError, to_jsonable_python
 
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.types.memory_events import (
@@ -36,17 +53,52 @@ from crewai.memory.types import (
 from crewai.memory.utils import join_scope_paths
 from crewai.rag.embeddings.factory import build_embedder
 from crewai.rag.embeddings.providers.openai.types import OpenAIProviderSpec
+from crewai.rag.embeddings.types import restore_embedder, without_credentials
+from crewai.utilities.saved_credentials import in_checkpoint
 
 
 if TYPE_CHECKING:
+    from crewai.memory.storage.factory import MemoryStorageFactory
     from crewai.rag.embeddings.providers.openai.embedding_callable import (
         OpenAIEmbeddingFunction,
     )
 
 
+_logger = logging.getLogger(__name__)
+
+
 def _passthrough(v: Any) -> Any:
     """PlainValidator that accepts any value, bypassing strict union discrimination."""
     return v
+
+
+def _restore_llm(value: Any, info: ValidationInfo) -> Any:
+    """Build the model again from what a checkpoint saved, as an agent's is.
+
+    A model class of the user's own is not: another provider would get the memories.
+    Memory works without its analysis, so the run resumes when there is no model.
+    """
+    from crewai.agents.agent_builder.base_agent import _validate_llm_ref
+
+    if not isinstance(value, dict) or not (info.context or {}).get("from_checkpoint"):
+        return value
+    reason: object = "a custom model class cannot be built from a checkpoint"
+    if value.get("llm_type") != "base":
+        try:
+            return _validate_llm_ref(value, info)
+        except Exception as e:
+            reason = e
+    _logger.warning(
+        "Memory was restored without its model %r, so it saves and recalls without "
+        "analysis. Set the model again after restoring: %s",
+        value.get("model"),
+        reason,
+    )
+    return value
+
+
+def _serialize_embedder(value: Any, handler: SerializerFunctionWrapHandler) -> Any:
+    return without_credentials(value) if isinstance(value, dict) else handler(value)
 
 
 def _default_embedder() -> OpenAIEmbeddingFunction:
@@ -73,6 +125,65 @@ def _non_streaming_analysis_llm(llm: Any) -> Any:
     return analysis_llm
 
 
+def _storage_location(spec: str) -> Path:
+    """Directory of the built-in backend for ``spec``, from the env and cwd now."""
+    if spec not in ("lancedb", "qdrant-edge"):
+        return Path(spec).absolute()
+    storage_dir = os.environ.get("CREWAI_STORAGE_DIR")
+    root = (
+        Path(storage_dir).absolute() if storage_dir else db_storage_dir()
+    ) / "memory"
+    return root / "qdrant-edge" if spec == "qdrant-edge" else root
+
+
+class _LazyStorage:
+    """Builds the backend for a ``storage`` spec once, on first use.
+
+    The registered factory and the on-disk location are captured when the
+    Memory is constructed, as they were when the backend was built there.
+    """
+
+    def __init__(self, spec: str, registered: MemoryStorageFactory | None) -> None:
+        self._spec = spec
+        self._registered = registered
+        self._location = _storage_location(spec)
+        self._lock = threading.Lock()
+        self.backend: StorageBackend | None = None
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> _LazyStorage:
+        # A deep copy gets what it got when every Memory built its backend at
+        # construction: a copy of the backend, or, when the backend cannot be
+        # copied (LanceDB's cannot), this holder shared by Memory.__deepcopy__'s
+        # fallback. Building separately instead would split one store into two
+        # LanceDB handles that do not see each other's writes.
+        new = copy.copy(self)
+        new._lock = threading.Lock()
+        new.backend = copy.deepcopy(self.get(), memo)
+        return new
+
+    def get(self) -> StorageBackend:
+        backend = self.backend
+        if backend is None:
+            with self._lock:
+                backend = self.backend
+                if backend is None:
+                    backend = self.backend = self._build()
+        return backend
+
+    def _build(self) -> StorageBackend:
+        registered = self._registered
+        custom = registered(self._spec) if registered is not None else None
+        if custom is not None:
+            return custom
+        if self._spec == "qdrant-edge":
+            from crewai.memory.storage.qdrant_edge_storage import QdrantEdgeStorage
+
+            return QdrantEdgeStorage(path=self._location)
+        from crewai.memory.storage.lancedb_storage import LanceDBStorage
+
+        return LanceDBStorage(path=self._location)
+
+
 class Memory(BaseModel):
     """Unified memory: standalone, LLM-analyzed, with intelligent recall flow.
 
@@ -85,7 +196,7 @@ class Memory(BaseModel):
 
     memory_kind: Literal["memory"] = "memory"
 
-    llm: Annotated[BaseLLM | str, PlainValidator(_passthrough)] = Field(
+    llm: Annotated[BaseLLM | str, PlainValidator(_restore_llm)] = Field(
         default="gpt-6-luna",
         description="LLM for analysis (model name or BaseLLM instance).",
     )
@@ -93,7 +204,11 @@ class Memory(BaseModel):
         default="lancedb",
         description="Storage backend instance or path string.",
     )
-    embedder: Any = Field(
+    embedder: Annotated[
+        Any,
+        BeforeValidator(restore_embedder),
+        WrapSerializer(_serialize_embedder, when_used="json"),
+    ] = Field(
         default=None,
         description="Embedding callable, provider config dict, or None for default OpenAI.",
     )
@@ -166,7 +281,8 @@ class Memory(BaseModel):
     _config: MemoryConfig = PrivateAttr()
     _llm_instance: BaseLLM | None = PrivateAttr(default=None)
     _embedder_instance: Any = PrivateAttr(default=None)
-    _storage: StorageBackend = PrivateAttr()
+    _storage_backend: StorageBackend | None = PrivateAttr(default=None)
+    _lazy_storage: _LazyStorage | None = PrivateAttr(default=None)
     _save_pool: ThreadPoolExecutor = PrivateAttr(
         default_factory=lambda: ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="memory-save"
@@ -197,7 +313,9 @@ class Memory(BaseModel):
             if k in {"_save_pool", "_pending_lock", "_reset_lock"}:
                 attr = self.__private_attributes__[k]
                 private[k] = attr.get_default()
-            elif isinstance(v, (ThreadPoolExecutor, threading.Lock)):
+            # threading.Lock is a factory function before Python 3.13, so
+            # isinstance needs the concrete lock type.
+            elif isinstance(v, (ThreadPoolExecutor, _thread.LockType)):
                 attr = self.__private_attributes__[k]
                 private[k] = attr.get_default()
             else:
@@ -207,6 +325,20 @@ class Memory(BaseModel):
                     private[k] = v
         object.__setattr__(new, "__pydantic_private__", private)
         return new
+
+    @model_serializer(mode="wrap")
+    def _save_llm(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """Save the model in a checkpoint with every setting, as an agent's is.
+
+        One with a setting that has no JSON form keeps the settings every model has.
+        """
+        from crewai.agents.agent_builder.base_agent import _serialize_llm_ref
+
+        saved: dict[str, Any] = handler(self)
+        if in_checkpoint() and "llm" in saved and isinstance(self.llm, BaseLLM):
+            with suppress(PydanticSerializationError):
+                saved["llm"] = to_jsonable_python(_serialize_llm_ref(self.llm))
+        return saved
 
     def model_post_init(self, __context: Any) -> None:
         """Initialize runtime state from field values."""
@@ -235,25 +367,28 @@ class Memory(BaseModel):
         )
 
         if isinstance(self.storage, str):
-            from crewai.memory.storage.factory import resolve_memory_storage
+            from crewai.memory.storage import factory
 
-            custom = resolve_memory_storage(self.storage)
-            if custom is not None:
-                self._storage = custom
-            elif self.storage == "qdrant-edge":
-                from crewai.memory.storage.qdrant_edge_storage import QdrantEdgeStorage
-
-                self._storage = QdrantEdgeStorage()
-            elif self.storage == "lancedb":
-                from crewai.memory.storage.lancedb_storage import LanceDBStorage
-
-                self._storage = LanceDBStorage()
-            else:
-                from crewai.memory.storage.lancedb_storage import LanceDBStorage
-
-                self._storage = LanceDBStorage(path=self.storage)
+            self._lazy_storage = _LazyStorage(self.storage, factory._factory)
         else:
-            self._storage = self.storage
+            self._storage_backend = self.storage
+
+    @property
+    def _storage(self) -> StorageBackend:
+        if self._storage_backend is not None:
+            return self._storage_backend
+        if self._lazy_storage is None:
+            raise RuntimeError("Memory storage was never configured.")
+        try:
+            return self._lazy_storage.get()
+        except AttributeError as e:
+            # Escaping as AttributeError, pydantic's __getattr__ would build a
+            # second time and getattr(memory, "_storage", None) would hide it.
+            raise RuntimeError(f"Memory storage backend could not be built: {e}") from e
+
+    @_storage.setter
+    def _storage(self, backend: StorageBackend) -> None:
+        self._storage_backend = backend
 
     _MEMORY_DOCS_URL = "https://docs.crewai.com/concepts/memory"
 
@@ -370,8 +505,11 @@ class Memory(BaseModel):
     def close(self) -> None:
         """Drain pending saves, flush storage, and shut down the background thread pool."""
         self.drain_writes()
-        if hasattr(self._storage, "close"):
-            self._storage.close()
+        backend = self._storage_backend
+        if backend is None and self._lazy_storage is not None:
+            backend = self._lazy_storage.backend
+        if backend is not None and hasattr(backend, "close"):
+            backend.close()
         self._save_pool.shutdown(wait=True)
 
     def _encode_batch(

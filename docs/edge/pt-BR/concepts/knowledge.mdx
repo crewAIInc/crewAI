@@ -178,6 +178,8 @@ text_source = TextFileKnowledgeSource(
 ```
 
 ### Fonte de Knowledge PDF
+A leitura de PDFs requer a dependência extra `pdfplumber`: `pip install 'crewai[pdfplumber]'`.
+
 ```python
 from crewai.knowledge.source.pdf_knowledge_source import PDFKnowledgeSource
 
@@ -423,8 +425,8 @@ agent = Agent(
 ```
 
 <Tip>
-  `results_limit`: é o número de documentos relevantes a retornar. Padrão é 3.
-  `score_threshold`: é a pontuação mínima para um documento ser considerado relevante. Padrão é 0.35.
+  `results_limit`: é o número de documentos relevantes a retornar. Padrão é 5.
+  `score_threshold`: é a pontuação mínima para um documento ser considerado relevante. Padrão é 0.6. No ChromaDB, o limite só é aplicado quando é diferente de zero, então `score_threshold=0` não filtra os resultados nele.
   As pontuações vão de 0 a 1 tanto no Qdrant quanto no ChromaDB (similaridade de cosseno reescalada como `(cosine + 1) / 2`), então o mesmo limite significa o mesmo em ambos.
 </Tip>
 
@@ -433,11 +435,11 @@ agent = Agent(
 <ParamField body="sources" type="List[BaseKnowledgeSource]" required="Yes">
     Lista de fontes de knowledge que fornecem conteúdo para ser armazenado e consultado. Pode incluir PDF, CSV, Excel, JSON, arquivos de texto ou conteúdo de string.
 </ParamField>
-<ParamField body="collection_name" type="str">
-    Nome da coleção onde o knowledge será armazenado. Usado para identificar diferentes conjuntos de knowledge. Padrão é "knowledge" se não fornecido.
+<ParamField body="collection_name" type="str" required="Yes">
+    Nome da coleção onde o knowledge será armazenado. Usado para identificar diferentes conjuntos de knowledge. Obrigatório ao construir `Knowledge` diretamente; se você passar `None` ou um valor vazio, a coleção recebe o nome "knowledge".
 </ParamField>
 <ParamField body="storage" type="Optional[KnowledgeStorage]">
-Configuração de armazenamento personalizada para gerenciar como o knowledge é armazenado e recuperado. Se não fornecido, um armazenamento padrão será criado.
+Configuração de armazenamento personalizada para gerenciar como o knowledge é armazenado e recuperado. Se não fornecido, um armazenamento padrão será criado, usando a factory registrada com `set_knowledge_storage_factory`, se houver. Erros durante a busca ou o reset são registrados em log em vez de lançados; uma busca com falha retorna uma lista vazia.
 </ParamField>
 
 ## Transparência do Armazenamento de Knowledge
@@ -699,7 +701,7 @@ O CrewAI implementa um mecanismo inteligente de reescrita de consulta para otimi
 #### Como a Reescrita de Consulta Funciona
 
 1. Quando um agente executa uma tarefa com fontes de knowledge disponíveis, o método `_get_knowledge_search_query` é acionado
-2. O LLM do agente é usado para transformar o prompt original da tarefa em uma consulta de pesquisa otimizada
+2. O LLM do agente é usado para transformar o prompt original da tarefa em uma consulta de pesquisa otimizada, mas somente quando ele é uma instância de `BaseLLM`; caso contrário, nenhuma consulta de pesquisa é produzida e nenhum knowledge é recuperado
 3. Esta consulta otimizada é então usada para recuperar informações relevantes das fontes de knowledge
 
 #### Benefícios da Reescrita de Consulta
@@ -761,7 +763,7 @@ class KnowledgeMonitorListener(BaseEventListener):
         def on_knowledge_retrieval_completed(source, event):
             print(f"Agent '{event.agent.role}' completed knowledge retrieval")
             print(f"Query: {event.query}")
-            print(f"Retrieved {len(event.retrieved_knowledge)} knowledge chunks")
+            print(f"Retrieved {len(event.retrieved_knowledge)} characters of knowledge")
 
 # Create an instance of your listener
 knowledge_monitor = KnowledgeMonitorListener()
@@ -780,7 +782,7 @@ O CrewAI permite que você crie fontes de knowledge personalizadas para qualquer
 ```python Code
 from crewai import Agent, Task, Crew, Process, LLM
 from crewai.knowledge.source.base_knowledge_source import BaseKnowledgeSource
-import requests
+import requests  # uv add requests
 from datetime import datetime
 from typing import Dict, Any
 from pydantic import BaseModel, Field
