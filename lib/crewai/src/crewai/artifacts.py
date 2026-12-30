@@ -101,11 +101,11 @@ def resolve_artifact(
     if isinstance(artifact, Artifact):
         return artifact
     # NFC first: decomposed cafe\u0301 must not collide with plain cafe.
-    name = unicodedata.normalize("NFC", name)
-    slug = re.sub(r"[^a-z0-9.]+", "-", name.lower()).strip("-.")
+    normalized_name = unicodedata.normalize("NFC", name)
+    slug = re.sub(r"[^a-z0-9.]+", "-", normalized_name.lower()).strip("-.")
     identifier = slug[:64].rstrip("-.") or "output"
     if not slug or len(slug) > 64 or any(
-        char.isalnum() and not char.isascii() for char in name
+        char.isalnum() and not char.isascii() for char in normalized_name
     ):
         # The slug alone no longer tells names apart: non-ASCII letters are
         # dropped (every purely Chinese task name became "output", so
@@ -113,7 +113,7 @@ def resolve_artifact(
         # drops whatever followed character 64. A short digest of the full
         # name keeps those identifiers distinct and stable across reruns,
         # while ordinary ASCII names keep their readable slug unchanged.
-        digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:8]
+        digest = hashlib.sha256(normalized_name.encode("utf-8")).hexdigest()[:8]
         identifier = f"{identifier[:55].rstrip('-.') or 'output'}-{digest}"
     title = re.sub(r"[_-]+", " ", name).strip()
     return Artifact(
