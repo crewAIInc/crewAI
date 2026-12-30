@@ -55,6 +55,9 @@ _TOOL_CALL_BLOCKING_FINISH_REASONS = frozenset(
         "spii",
         "blocklist",
         "schema_enforcement_failed",
+        "unexpected_tool_call",
+        "too_many_tool_calls",
+        "malformed_response",
     }
 )
 
@@ -63,7 +66,8 @@ def _tool_calls_may_run(finish_reason: str | None) -> bool:
     """Whether Gemini's finish reason lets a reply's function calls run.
 
     Only the reasons that spoil a reply's arguments block the call: ``MAX_TOKENS`` means the reply
-    was cut short, ``MALFORMED_FUNCTION_CALL`` means Gemini rejected the call itself, and
+    was cut short, ``MALFORMED_FUNCTION_CALL``, ``UNEXPECTED_TOOL_CALL``, ``TOO_MANY_TOOL_CALLS``
+    and ``MALFORMED_RESPONSE`` mean Gemini rejected the call or the response itself, and
     ``SAFETY``, ``RECITATION``, ``PROHIBITED_CONTENT``, ``SPII`` and ``BLOCKLIST`` mean the reply
     was stopped by a filter. Running a call in any of those cases passes the tool values the model
     never produced, with defaults for whatever never arrived.
