@@ -100,20 +100,31 @@ CODING_AGENT_ENV_MARKERS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
 #
 # These are published platform contracts rather than per-tool observations, so
 # they do not need the case-by-case verification the assistant table requires.
-# Presence is all that is checked; no value is ever read.
+# Provider markers are checked by presence and name the provider reported as
+# ``ci_provider``. The generic ``CI`` marker is the exception, see below.
+CI_PROVIDER_ENV_MARKERS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
+    ("appveyor", ("APPVEYOR",)),
+    ("azure_pipelines", ("TF_BUILD",)),
+    ("bitbucket", ("BITBUCKET_BUILD_NUMBER",)),
+    ("buildkite", ("BUILDKITE",)),
+    ("circleci", ("CIRCLECI",)),
+    ("drone", ("DRONE",)),
+    ("github_actions", ("GITHUB_ACTIONS",)),
+    ("gitlab", ("GITLAB_CI",)),
+    ("jenkins", ("JENKINS_URL",)),
+    ("teamcity", ("TEAMCITY_VERSION",)),
+    ("travis", ("TRAVIS",)),
+)
+# The cross-provider convention. Checked by value, unlike the provider markers:
+# people export ``CI=false`` to opt out of CI behaviour, and counting that by
+# presence labelled ordinary runs as CI. Any other value counts, because some
+# providers put their own name there. Compared against literals only - the value
+# itself is never reported.
+GENERIC_CI_ENV_VAR: Final[str] = "CI"
+_FALSY_CI_VALUES: Final[frozenset[str]] = frozenset({"", "0", "false", "no", "off"})
 CI_ENV_VARS: Final[tuple[str, ...]] = (
-    "APPVEYOR",
-    "BITBUCKET_BUILD_NUMBER",
-    "BUILDKITE",
-    "CI",
-    "CIRCLECI",
-    "DRONE",
-    "GITHUB_ACTIONS",
-    "GITLAB_CI",
-    "JENKINS_URL",
-    "TEAMCITY_VERSION",
-    "TF_BUILD",
-    "TRAVIS",
+    *(var for _, env_vars in CI_PROVIDER_ENV_MARKERS for var in env_vars),
+    GENERIC_CI_ENV_VAR,
 )
 SERVERLESS_ENV_VARS: Final[tuple[str, ...]] = (
     "AWS_LAMBDA_FUNCTION_NAME",
@@ -186,6 +197,13 @@ KNOWN_RUNTIME_CONTEXTS: Final[frozenset[str]] = frozenset(
     [name for name, _ in RUNTIME_CONTEXT_ENV_MARKERS]
     + [name for _, _, name in _EDITOR_TERM_MARKERS]
     + ["interactive", "non_interactive", _UNKNOWN]
+)
+
+# The same guarantee for detect_ci_provider(). "other" is a bare CI, not opted out, with
+# no provider marker; "none" is not CI at all.
+_NOT_CI: Final[str] = "none"
+KNOWN_CI_PROVIDERS: Final[frozenset[str]] = frozenset(
+    [name for name, _ in CI_PROVIDER_ENV_MARKERS] + [_OTHER, _NOT_CI]
 )
 
 # Core counts as coarse bands, never the exact number. Powers of two, top band
@@ -265,10 +283,16 @@ def detect_runtime_context() -> str:
         "unknown" when that check cannot be made. The result is always a member
         of KNOWN_RUNTIME_CONTEXTS.
     """
-    # Presence, not truthiness: a platform that exports an empty CI= is still
-    # CI, unlike the assistant markers where an empty value means the tool set
-    # a placeholder rather than claiming the session.
+    if detect_ci_provider() != _NOT_CI:
+        return "ci"
+
+    # Presence, not truthiness: a platform that exports an empty marker is
+    # still that platform, unlike the assistant markers where an empty value
+    # means the tool set a placeholder rather than claiming the session.
     for context_name, env_vars in RUNTIME_CONTEXT_ENV_MARKERS:
+        if context_name == "ci":
+            # Settled above, where the generic CI marker is read by value.
+            continue
         if any(env_var in os.environ for env_var in env_vars):
             return context_name
 
@@ -283,6 +307,30 @@ def detect_runtime_context() -> str:
         return "interactive" if sys.stdout.isatty() else "non_interactive"
     except (AttributeError, ValueError, OSError):
         return _UNKNOWN
+
+
+def detect_ci_provider() -> str:
+    """Which CI provider this process runs under, if any.
+
+    Provider markers are checked by presence and win over the generic ``CI``
+    marker, since most providers set both. A bare ``CI`` counts unless it is
+    empty, ``0``, ``false``, ``no`` or ``off`` (case-insensitive).
+
+    Returns:
+        A provider name (e.g. "github_actions", "gitlab", "jenkins"), "other"
+        for a bare ``CI`` with no provider marker, or "none" when the
+        process is not running in CI. The result is always a member of
+        KNOWN_CI_PROVIDERS.
+    """
+    for provider, env_vars in CI_PROVIDER_ENV_MARKERS:
+        if any(env_var in os.environ for env_var in env_vars):
+            return provider
+
+    generic = os.environ.get(GENERIC_CI_ENV_VAR, "")
+    if generic.strip().lower() not in _FALSY_CI_VALUES:
+        return _OTHER
+
+    return _NOT_CI
 
 
 def detect_cpu_band() -> str:

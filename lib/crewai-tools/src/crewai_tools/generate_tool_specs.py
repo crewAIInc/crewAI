@@ -45,7 +45,7 @@ class ToolSpecExtractor:
                 return
 
             schema = self._unwrap_schema(core_schema)
-            fields = schema.get("schema", {}).get("fields", {})
+            fields = self._unwrap_schema(schema.get("schema", {})).get("fields", {})
 
             # Use model_fields to get defaults (handles both default and default_factory)
             model_fields = tool_class.model_fields
@@ -75,7 +75,9 @@ class ToolSpecExtractor:
     def _unwrap_schema(schema: Mapping[str, Any] | dict[str, Any]) -> dict[str, Any]:
         result: dict[str, Any] = dict(schema)
         while (
-            result.get("type") in {"function-after", "default"} and "schema" in result
+            result.get("type")
+            in {"function-after", "function-before", "function-wrap", "default"}
+            and "schema" in result
         ):
             result = dict(result["schema"])
         return result

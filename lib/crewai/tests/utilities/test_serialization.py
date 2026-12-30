@@ -1,10 +1,12 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, List
+import uuid
 
 import pytest
 from crewai.utilities.serialization import to_serializable, to_string
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class Address(BaseModel):
@@ -23,6 +25,12 @@ class Person(BaseModel):
 
 class Container(BaseModel):
     payload: BaseModel | None = None
+
+
+class Hook(BaseModel):
+    name: str
+    callback: Callable[[], None]
+    secret: str = Field(exclude=True)
 
 
 @dataclass
@@ -170,6 +178,14 @@ def test_depth_limit():
     }
 
 
+def test_depth_limit_keeps_scalars_at_the_limit():
+    # A tool call's nested arguments reach stream frames five levels down.
+    nested = {"a": {"b": {"c": {"d": ["x", 1, None, uuid.UUID(int=1), date(2024, 1, 2)]}}}}
+    assert to_serializable(nested) == {
+        "a": {"b": {"c": {"d": ["x", 1, None, str(uuid.UUID(int=1)), "2024-01-02"]}}}
+    }
+
+
 @pytest.mark.parametrize("max_depth", [0, -1])
 def test_non_positive_max_depth_disables_depth_limit(max_depth):
     def create_nested(depth):
@@ -209,3 +225,15 @@ def test_exclude_keys():
         "birthday": "1994-01-01",
         "skills": ["Python", "Testing"],
     }
+
+
+def test_a_model_that_cannot_be_dumped_still_leaves_out_its_excluded_fields():
+    def callback() -> None:
+        pass
+
+    result = to_serializable(Hook(name="h", callback=callback, secret="s3cret"))
+
+    assert result["name"] == "h"
+    assert "callback" in result["callback"]
+    assert "secret" not in result
+    assert "s3cret" not in str(result)

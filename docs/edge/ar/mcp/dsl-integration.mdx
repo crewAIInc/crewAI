@@ -64,7 +64,7 @@ agent = Agent(
 
 ### تكاملات MCP المتصلة
 
-اربط خوادم MCP من كتالوج CrewAI أو أحضر خوادمك الخاصة. بمجرد الاتصال في حسابك، أشر إليها بالمعرف المختصر:
+اربط خوادم MCP من كتالوج CrewAI أو أحضر خوادمك الخاصة. بمجرد الاتصال في حسابك، أشر إليها بالمعرف المختصر. يتطلب ذلك `crewai[tools]` وEnterprise Action Auth Token الخاص بك، الذي يُعيَّن عادةً في `CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN`:
 
 ```python
 # Connected MCP with all tools
@@ -229,6 +229,8 @@ agent = Agent(
 # MCP connection is made only when a tool is actually executed
 # This minimizes connection overhead and improves startup performance
 ```
+
+يفتح كل استدعاء للأداة اتصالاً جديداً ويغلقه عند انتهاء الاستدعاء. مع `MCPServerStdio`، يعني ذلك بدء عملية خادم جديدة لكل استدعاء، لذا لا تتشارك الاستدعاءات حالة الجلسة. للخوادم التي تحتفظ بالحالة في جلستها بين الاستدعاءات، استخدم [MCPServerAdapter](/ar/mcp/overview#متقدم-mcpserveradapter) الذي يُبقي اتصالاً واحداً مفتوحاً طوال كتلة `with`.
 
 ## التكامل مع الميزات الموجودة
 

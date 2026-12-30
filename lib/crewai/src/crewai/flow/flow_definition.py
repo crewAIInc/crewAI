@@ -333,6 +333,11 @@ class FlowHumanFeedbackDefinition(BaseModel):
         description="Whether a failed pre-review or lesson distillation raises instead of falling back to the unreviewed output and storing nothing. Lessons are written to memory in the background, so a storage failure after that is not raised.",
         examples=[False],
     )
+    answer_in_chat: bool = Field(
+        default=False,
+        description="Whether a chat client may answer this review (AG-UI chat on CrewAI AMP). When false, the review is answered only in AMP's review queue. crewAI itself does not act on it.",
+        examples=[True],
+    )
 
     @field_serializer("llm", when_used="json")
     def _serialize_llm(self, value: Any) -> dict[str, Any] | str | None:

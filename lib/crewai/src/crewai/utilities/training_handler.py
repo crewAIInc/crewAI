@@ -1,10 +1,10 @@
 import os
 from typing import Any
 
-from crewai.utilities.file_handler import PickleHandler
+from crewai.utilities.file_handler import JSONHandler
 
 
-class CrewTrainingHandler(PickleHandler):
+class CrewTrainingHandler(JSONHandler):
     def save_trained_data(self, agent_id: str, trained_data: dict[str, Any]) -> None:
         """Save the trained data for a specific agent.
 
@@ -27,7 +27,7 @@ class CrewTrainingHandler(PickleHandler):
         data = self.load()
         if agent_id not in data:
             data[agent_id] = {}
-        data[agent_id][train_iteration] = new_data
+        data[agent_id][str(train_iteration)] = new_data
         self.save(data)
 
     def clear(self) -> None:

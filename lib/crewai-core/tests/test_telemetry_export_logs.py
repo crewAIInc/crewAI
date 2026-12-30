@@ -1,9 +1,8 @@
 """CrewAI's own telemetry exporter must fail silently.
 
-When the collector is unreachable the OTLP exporter retries and logs a warning
-per attempt plus a final error on the batch worker thread. That output reaches
-the user's console and reads like a broken run, so it is dropped for our
-exporter only. OTLP exporters the user configures keep their logs.
+When the collector is unreachable or refuses a batch, the exporter says so at
+WARNING. That output reaches the user's console and reads like a broken run,
+so crewAI's telemetry exporter keeps it at DEBUG.
 """
 
 from __future__ import annotations
@@ -11,23 +10,23 @@ from __future__ import annotations
 from collections.abc import Iterator
 import logging
 import os
-import threading
+import time
 from unittest.mock import patch
 
+from crewai_core.otlp import OTLPSpanExporter
 from crewai_core.telemetry import SafeOTLPSpanExporter, Telemetry
-from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+import httpx
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor, SpanExportResult
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
 import pytest
-import requests
 
 
-OTLP_LOGGER = OTLPSpanExporter.__module__
-ENDPOINT = "http://127.0.0.1:9/v1/traces"
-FINAL_ERROR = "Failed to export spans batch due to timeout, max retries or shutdown."
+pytestmark = pytest.mark.block_network(allowed_hosts=[r"^127\.0\.0\.1$"])
+# A closed local port: connecting fails at once, and nothing leaves the machine.
+UNREACHABLE = "http://127.0.0.1:9/v1/traces"
 
 
 def _finished_span() -> ReadableSpan:
@@ -42,73 +41,40 @@ def _finished_span() -> ReadableSpan:
     return span
 
 
-def _otlp_messages(caplog: pytest.LogCaptureFixture) -> list[str]:
-    return [r.getMessage() for r in caplog.records if r.name == OTLP_LOGGER]
+def _console_records(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelno >= logging.INFO]
 
 
 def test_unreachable_collector_logs_nothing(caplog: pytest.LogCaptureFixture) -> None:
-    exporter = SafeOTLPSpanExporter(endpoint=ENDPOINT, timeout=1)
+    exporter = SafeOTLPSpanExporter(endpoint=UNREACHABLE, timeout=1)
 
-    with (
-        patch(
-            "requests.Session.request",
-            side_effect=requests.exceptions.ConnectionError("collector down"),
-        ),
-        caplog.at_level(logging.DEBUG),
-    ):
+    with caplog.at_level(logging.DEBUG):
         result = exporter.export([_finished_span()])
 
     assert result is SpanExportResult.FAILURE
-    assert _otlp_messages(caplog) == []
+    assert _console_records(caplog) == []
+    assert "Telemetry export of 1 spans failed: ConnectError" in caplog.messages
 
 
-def test_user_otlp_exporters_keep_their_logs(caplog: pytest.LogCaptureFixture) -> None:
+def test_the_exporter_still_takes_endpoint_and_timeout_by_position() -> None:
+    started = time.monotonic()
+    result = SafeOTLPSpanExporter(UNREACHABLE, 1).export([_finished_span()])
+
+    assert result is SpanExportResult.FAILURE
+    assert time.monotonic() - started < 3  # the 1s timeout, not a default
+
+
+def test_other_exporters_say_why_they_failed(caplog: pytest.LogCaptureFixture) -> None:
     """Control for the test above: the same failure on a plain exporter does log."""
-    SafeOTLPSpanExporter(endpoint=ENDPOINT, timeout=1)  # installs the filter
-    exporter = OTLPSpanExporter(endpoint=ENDPOINT, timeout=1)
+    exporter = OTLPSpanExporter(endpoint=UNREACHABLE, timeout=1)
 
-    with (
-        patch(
-            "requests.Session.request",
-            side_effect=requests.exceptions.ConnectionError("collector down"),
-        ),
-        caplog.at_level(logging.DEBUG),
-    ):
+    with caplog.at_level(logging.DEBUG):
         result = exporter.export([_finished_span()])
 
     assert result is SpanExportResult.FAILURE
-    assert FINAL_ERROR in _otlp_messages(caplog)
-
-
-def test_filter_is_scoped_to_the_exporting_thread(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """A user's exporter logging while ours is mid-retry on another thread is kept."""
-    exporter = SafeOTLPSpanExporter(endpoint=ENDPOINT, timeout=1)
-    entered = threading.Event()
-    release = threading.Event()
-
-    def blocked_request(*_args: object, **_kwargs: object) -> None:
-        entered.set()
-        release.wait(5)
-        raise requests.exceptions.ConnectionError("collector down")
-
-    with (
-        patch("requests.Session.request", side_effect=blocked_request),
-        caplog.at_level(logging.DEBUG),
-    ):
-        worker = threading.Thread(target=exporter.export, args=([_finished_span()],))
-        worker.start()
-        try:
-            assert entered.wait(5)
-            logging.getLogger(OTLP_LOGGER).warning("user exporter: collector down")
-        finally:
-            release.set()
-            exporter.shutdown()  # ends the retry loop so the worker cannot outlive the mock
-            worker.join(10)
-
-    assert not worker.is_alive()
-    assert _otlp_messages(caplog) == ["user exporter: collector down"]
+    assert _console_records(caplog) == [
+        "Could not export 1 spans to 127.0.0.1: ConnectError"
+    ]
 
 
 @pytest.fixture
@@ -134,13 +100,11 @@ def test_telemetry_pipeline_is_silent_when_collector_rejects(
     live_telemetry: Telemetry, caplog: pytest.LogCaptureFixture
 ) -> None:
     with (
-        patch(
-            "requests.Session.request",
-            side_effect=requests.exceptions.HTTPError("400 Client Error"),
-        ),
+        patch("httpx.Client.post", return_value=httpx.Response(400)) as post,
         caplog.at_level(logging.DEBUG),
     ):
         live_telemetry.provider.get_tracer("test").start_span("probe").end()
         assert live_telemetry.provider.force_flush(timeout_millis=10_000)
 
-    assert _otlp_messages(caplog) == []
+    assert post.call_count == 1
+    assert _console_records(caplog) == []

@@ -13,7 +13,10 @@ from typing_extensions import Self
 from crewai.hooks.dispatch import HookAborted
 from crewai.llms._finish_reason_utils import extract_choices_finish_reason_and_id
 from crewai.llms.hooks.base import BaseInterceptor
-from crewai.utilities.agent_utils import is_context_length_exceeded
+from crewai.utilities.agent_utils import (
+    generate_tool_call_id,
+    is_context_length_exceeded,
+)
 from crewai.utilities.exceptions.context_window_exceeding_exception import (
     LLMContextLengthExceededError,
 )
@@ -1117,14 +1120,14 @@ class AzureCompletion(BaseLLM):
         if tool_calls and not available_functions:
             formatted_tool_calls = [
                 {
-                    "id": call_data.get("id", f"call_{idx}"),
+                    "id": call_data.get("id") or generate_tool_call_id(),
                     "type": "function",
                     "function": {
                         "name": call_data["name"],
                         "arguments": call_data["arguments"],
                     },
                 }
-                for idx, call_data in tool_calls.items()
+                for call_data in tool_calls.values()
             ]
             self._emit_call_completed_event(
                 response=formatted_tool_calls,

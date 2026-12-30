@@ -179,10 +179,12 @@ def features(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     _reregister_listener()
 
     recorded: list[str] = []
+    # Patch the class: undoing an instance patch leaves the bound method on the
+    # Telemetry singleton, which hides later tests' class patches.
     monkeypatch.setattr(
-        listener_module.event_listener._telemetry,
+        type(listener_module.event_listener._telemetry),
         "feature_usage_span",
-        recorded.append,
+        lambda _self, feature, *_args, **_kwargs: recorded.append(feature),
     )
     return recorded
 

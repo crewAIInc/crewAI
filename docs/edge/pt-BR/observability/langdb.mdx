@@ -207,12 +207,12 @@ class ResearchPlanningCrew:
         )
 
 def main():
-        topic = sys.argv[1] if len(sys.argv) > 1 else "Inteligência Artificial na Saúde"
-        
-        crew_instance = ResearchPlanningCrew()
-        
-        # Atualizar descrições de tarefas com o tópico específico
-        crew_instance.research_task().description = f"Pesquise {topic} minuciosamente e compile informações abrangentes"
+    topic = sys.argv[1] if len(sys.argv) > 1 else "Inteligência Artificial na Saúde"
+    
+    crew_instance = ResearchPlanningCrew()
+    
+    # Atualizar descrições de tarefas com o tópico específico
+    crew_instance.research_task().description = f"Pesquise {topic} minuciosamente e compile informações abrangentes"
     crew_instance.planning_task().description = f"Crie um plano estratégico para {topic} baseado nas descobertas da pesquisa"
     
     result = crew_instance.crew().kickoff()
