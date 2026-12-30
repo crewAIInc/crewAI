@@ -1,12 +1,13 @@
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from crewai_tools.tools.brave_search_tool.base import BraveSearchToolBase
 from crewai_tools.tools.brave_search_tool.schemas import (
     ImageSearchHeaders,
     ImageSearchParams,
 )
+from crewai_tools.utilities.api_url import api_url
 
 
 class BraveImageSearchTool(BraveSearchToolBase):
@@ -21,7 +22,11 @@ class BraveImageSearchTool(BraveSearchToolBase):
         "Results are returned as structured JSON data."
     )
 
-    search_url: str = "https://api.search.brave.com/res/v1/images/search"
+    search_url: str = Field(
+        default_factory=lambda: api_url(
+            "BRAVE_BASE_URL", "https://api.search.brave.com", "/res/v1/images/search"
+        )
+    )
 
     def _refine_request_payload(self, params: dict[str, Any]) -> dict[str, Any]:
         return params

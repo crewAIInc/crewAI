@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
 from typing import Literal
 import uuid
-
-import aiosqlite
 
 from crewai.state.provider.core import BaseProvider
 
@@ -103,14 +102,9 @@ class SqliteProvider(BaseProvider):
         Returns:
             A location string in the format ``"db_path#checkpoint_id"``.
         """
-        checkpoint_id, ts = _make_id()
-        Path(location).parent.mkdir(parents=True, exist_ok=True)
-        async with aiosqlite.connect(location) as db:
-            await db.execute("PRAGMA journal_mode=WAL")
-            await db.execute(_CREATE_TABLE)
-            await db.execute(_INSERT, (checkpoint_id, ts, parent_id, branch, data))
-            await db.commit()
-        return f"{location}#{checkpoint_id}"
+        return await asyncio.to_thread(
+            self.checkpoint, data, location, parent_id=parent_id, branch=branch
+        )
 
     def prune(self, location: str, max_keep: int, *, branch: str = "main") -> int:
         """Remove oldest checkpoint rows beyond *max_keep* on a branch."""
@@ -156,11 +150,4 @@ class SqliteProvider(BaseProvider):
         Raises:
             ValueError: If the checkpoint ID is not found.
         """
-        db_path, checkpoint_id = location.rsplit("#", 1)
-        async with aiosqlite.connect(db_path) as db:
-            cursor = await db.execute(_SELECT, (checkpoint_id,))
-            row = await cursor.fetchone()
-            if row is None:
-                raise ValueError(f"Checkpoint not found: {checkpoint_id}")
-            result: str = row[0]
-            return result
+        return await asyncio.to_thread(self.from_checkpoint, location)

@@ -133,6 +133,7 @@ def amp(monkeypatch: pytest.MonkeyPatch, credentials: Path) -> FakeAMP:
         lambda **kwargs: real_client(transport=httpx.MockTransport(fake), **kwargs),
     )
     monkeypatch.setenv("CREWAI_PLUS_URL", AMP)
+    monkeypatch.setattr("crewai_core.plus_api._MACHINE_PLUS_URL", AMP)
     # The AMP this machine is configured for: the only one an account is created at.
     monkeypatch.setattr(
         "crewai_core.auth.placeholder.Settings",
@@ -182,12 +183,12 @@ def usage(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         if feature.startswith(("tracing:", "placeholder:")):
             features.append(feature)
 
+    # Class patches only: undoing an instance patch leaves the bound method on the
+    # singleton, which hides later tests' class patches.
     for telemetry in (Telemetry, CoreTelemetry):
         monkeypatch.setattr(
             telemetry, "feature_usage_span", lambda self, *args: record(*args)
         )
-        if telemetry._instance is not None:
-            monkeypatch.setattr(telemetry._instance, "feature_usage_span", record)
     return features
 
 

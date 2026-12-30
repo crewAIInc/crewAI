@@ -128,3 +128,67 @@ def test_run_with_max_results(mock_fetch, tool):
 
     result = tool._run(search_query="test", max_results=100)
     assert result.count("Title:") == 100
+
+
+@patch.object(ArxivPaperTool, "fetch_arxiv_data")
+def test_run_separates_results_with_the_rule(mock_fetch, tool):
+    mock_fetch.return_value = [
+        {
+            "arxiv_id": f"test_{title}",
+            "title": title,
+            "summary": "Summary",
+            "authors": ["Author"],
+            "published_date": "2023-01-01",
+            "pdf_url": None,
+        }
+        for title in ("First", "Second")
+    ]
+
+    result = tool._run(search_query="test", max_results=2)
+
+    rule = "-" * 80
+    between = result.split("Title: First")[1].split("Title: Second")[0]
+    assert rule in between
+    assert rule + "Title: First" not in result
+
+
+@patch.object(ArxivPaperTool, "fetch_arxiv_data")
+def test_run_downloads_paper_with_very_long_title(mock_fetch, tmp_path):
+    """A title past the 255-byte filename limit must not kill the download."""
+    mock_fetch.return_value = [
+        {
+            "arxiv_id": "2401.00001",
+            "title": "A " * 200,
+            "summary": "Summary",
+            "authors": ["Author"],
+            "published_date": "2024-01-01",
+            "pdf_url": "https://arxiv.org/pdf/2401.00001",
+        }
+    ]
+    tool = ArxivPaperTool(
+        download_pdfs=True, use_title_as_filename=True, save_dir=str(tmp_path)
+    )
+
+    def fake_download(url, save_path):
+        Path(save_path).write_bytes(b"%PDF")
+
+    with patch.object(tool, "download_pdf", side_effect=fake_download):
+        result = tool._run(search_query="test", max_results=1)
+
+    assert "Failed" not in result
+    saved = list(tmp_path.glob("*.pdf"))
+    assert len(saved) == 1
+    assert len(saved[0].name.encode("utf-8")) <= 255
+    assert saved[0].name.endswith("_2401.00001.pdf")
+
+
+def test_pdf_filename_truncates_multibyte_title_on_byte_budget():
+    filename = ArxivPaperTool._pdf_filename("论" * 200, "2401.00002")
+    assert len(filename.encode("utf-8")) <= 255
+    assert filename.endswith("_2401.00002.pdf")
+
+
+def test_pdf_filename_keeps_short_title_unchanged():
+    assert ArxivPaperTool._pdf_filename("Sample Paper", "1234.5678") == (
+        "Sample Paper.pdf"
+    )

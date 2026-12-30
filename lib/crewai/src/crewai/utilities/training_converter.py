@@ -37,7 +37,7 @@ class TrainingConverter(Converter):
 
         for field_name, field_info in self.model.model_fields.items():
             field_description: str | None = field_info.description
-            field_type: type | None = field_info.annotation
+            field_type: Any = field_info.annotation
 
             if field_description is None:
                 raise ValueError(f"Field '{field_name}' has no description")

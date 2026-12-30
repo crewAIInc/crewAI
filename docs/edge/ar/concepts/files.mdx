@@ -69,6 +69,8 @@ from crewai_files import ImageFile
 image = ImageFile(source="https://example.com/image.png")
 ```
 
+عندما ينزّل crewAI الملف بنفسه، فإنه يرفض العناوين الخاصة والداخلية، بما فيها `localhost`. للسماح بمضيف داخلي، أدرج اسمه في [`CREWAI_TOOLS_ALLOWED_PRIVATE_HOSTS`](/ar/tools/file-document/urlreadtool#السماح-بمضيف-داخلي).
+
 ### من بايتات
 
 ```python

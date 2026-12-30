@@ -24,6 +24,8 @@ dev = [
     "types-requests~=2.31.0.6",
     "types-pyyaml==6.0.*",
     "types-regex==2026.1.15.*",
+    # The reference crewai_core.paths is tested against (test_paths_match_appdirs.py).
+    "appdirs==1.4.4",
     "types-appdirs==1.4.*",
     "boto3-stubs[bedrock-runtime]==1.42.40",
     "types-psycopg2==2.9.21.20251012",
@@ -33,6 +35,8 @@ dev = [
     "pandas-stubs~=2.2.3",
     "commitizen>=4.13.9",
     "pip-audit==2.9.0",
+    "mcp>=1.30.0,<2", # the reference server lib/crewai/tests/mcp checks crewai's own MCP client against
+    "opentelemetry-exporter-otlp-proto-http>=1.45.2,<2", # the reference encoder crewai_core.otlp is checked against
 ]
 
 
@@ -174,7 +178,7 @@ info = "Commits must follow Conventional Commits 1.0.0."
 [tool.uv]
 exclude-newer = "3 days"
 # These security fixes are newer than the global supply-chain cutoff.
-exclude-newer-package = { msgpack = "2026-10-26T00:00:00Z", pydantic-settings = "2026-06-20T00:00:00Z", langsmith = "2026-06-20T00:00:00Z", certifi = "2026-10-21T00:00:00Z", uv = "2026-10-21T00:00:00Z", pypdf = "2026-10-29T00:00:00Z" }
+exclude-newer-package = { msgpack = "2026-10-26T00:00:00Z", pydantic-settings = "2026-06-20T00:00:00Z", langsmith = "2026-06-20T00:00:00Z", certifi = "2026-10-21T00:00:00Z", uv = "2026-10-21T00:00:00Z" }
 
 # composio-core pins rich<14 but textual requires rich>=14.
 # onnxruntime 1.24+ dropped Python 3.10 wheels; cap it so qdrant[fastembed] resolves on 3.10.
@@ -186,6 +190,11 @@ exclude-newer-package = { msgpack = "2026-10-26T00:00:00Z", pydantic-settings = 
 # langchain-core 1.0.0-1.3.2 has GHSA-pjwx-r37v-7724 (unsafe deserialization via broad load() allowlists); force 1.3.3+.
 # langchain-text-splitters <1.1.2 has GHSA-fv5p-p927-qmxr (SSRF bypass in split_text_from_url).
 # transformers 4.57.6 has CVE-2026-1839; force 5.4+ (docling 2.84 allows huggingface-hub>=1).
+# transformers <5.17.0 has GHSA-x9r9-c232-4q39 (custom_generate code fetched before trust_remote_code check); force 5.17.0+.
+# transformers <5.25.0 has GHSA-p9cj-vqc4-6qf6 (`transformers serve` loads models past its pin); force 5.25.0+.
+# It requires Python 3.11+, so Python 3.10 remains on 5.17.0+ until support is dropped.
+# transformers 5.25.0+ needs huggingface-hub 2.4+; litellm 1.105 and fastembed 0.7.x cap it <2, but the
+# functions they call are unchanged in 2.x.
 # cryptography 46.0.6 has CVE-2026-39892; force 46.0.7+.
 # cryptography <=48.0.x has GHSA-m2h6-j472-rp4c, GHSA-jwv3-5hgf-82ww; fixed in 49.0.0.
 # cryptography <50.0.0 has GHSA-g6cj-pr64-35w5 (PKCS#7 Bleichenbacher oracle); force 50.0.0+.
@@ -209,9 +218,16 @@ exclude-newer-package = { msgpack = "2026-10-26T00:00:00Z", pydantic-settings = 
 # GHSA-x3rh-gjgm-fmqc (cross-reference streams) and GHSA-4vqv-7265-gm2w (strict-mode exceptions), and
 # <6.21.4 has GHSA-5849-834g-hvw5, GHSA-mfr5-77xh-9j7h (infinite loops on xref trailer search and
 # dictionary cloning) and GHSA-cggf-277g-3q54 (page tree memory); force 6.21.4+.
-# pypdf's exclude-newer-package date admits 6.21.4 (2026-10-28).
+# pypdf <7.2.0 has GHSA-vxwm-8m4v-3m2w (memory use on crafted CMap entries); force 7.2.0+. pypdf 7.0 only
+# removed already-deprecated APIs; crewai-files and unstructured (which caps <7 before 0.27.40) use
+# PdfReader/PdfWriter, pages, add_page, write and generic objects, all unchanged.
+# wcmatch <13.0 has GHSA-5fhc-4v76-7q52 (ReDoS on untrusted paths), Python 3.11+ only. Every e2b release
+# caps wcmatch <13, so crewai-tools[e2b] users stay on 11.2 until e2b lifts it; e2b only calls
+# glob.glob(GLOBSTAR | DOTMATCH, root_dir=...), which 12/13 change only for Windows junctions.
+# Python 3.10 keeps e2b 2.20.3's wcmatch 10.x (no fix there).
 # filelock <4.2.1 has GHSA-v4x8-3wr5-3wq8, GHSA-9vhv-jxww-xfm5 (SQLite-backed ReadWriteLock), and
-# GHSA-567q-5qvw-pf92 (Windows soft-lock markers). 4.2.x requires Python 3.11+, so Python 3.10
+# GHSA-567q-5qvw-pf92 (Windows soft-lock markers); <4.3.0 has 29 further GHSAs (e.g. GHSA-v72p-9mx4-gh3c,
+# GHSA-qg3h-xpfc-449f), the last of them fixed in 4.3.0; force 4.3.0+. 4.x requires Python 3.11+, so Python 3.10
 # stays on filelock 3.x, as with Pillow. unstructured (through 0.27.34) and
 # snowflake-connector-python 4.x cap filelock<4 but only use FileLock/BaseFileLock/Timeout, which
 # 4.x keeps; the 4.0 break is the SoftReadWriteLock on-disk protocol. An override replaces every
@@ -252,8 +268,8 @@ exclude-newer-package = { msgpack = "2026-10-26T00:00:00Z", pydantic-settings = 
 # aiohttp <=3.14.3 has GHSA-5wr8-gcqf-gqf3, GHSA-2g87-pp6c-29x5, and
 # GHSA-494j-54xm-rwp3; force 3.14.4+.
 # docling-core 2.74.0 has GHSA-j5xp-7m2f-49jv, GHSA-jmmv-h3mp-59v8; force 2.74.1+.
-# docling-slim 2.132 (GHSA-q43m-vhcp-mhvm) requires docling-core>=2.98,<3. The
-# override replaces that requirement, so the floor is 2.98.0.
+# docling-slim 2.144 requires docling-core>=2.103.1,<3. The
+# override replaces that requirement, so the floor is 2.103.1.
 # pip <26.1.1 has GHSA-58qw-9mgm-455v (archive handling); OSV considers 26.1.1 unaffected.
 # paramiko <5.0.0 has GHSA-r374-rxx8-8654 (SHA-1 in rsakey.py); OSV considers 5.0.0 unaffected. Transitive via composio-core.
 # starlette <1.3.1 has PYSEC-2026-161, GHSA-jp82-jpqv-5vv3, and GHSA-82w8-qh3p-5jfq. Transitive via fastapi.
@@ -291,8 +307,10 @@ exclude-newer-package = { msgpack = "2026-10-26T00:00:00Z", pydantic-settings = 
 # snowflake-connector-python >=4.0.0,<4.7.1 has GHSA-5cc2-282f-jjq2 (CVE-2026-15925):
 # TLS hostnames are not verified, so a network attacker can impersonate the endpoint;
 # fixed in 4.7.1. <4.7.3 also has GHSA-qqj6-54q6-cxv6 (auth tokens, query-result
-# keys, and presigned URLs written to diagnostic logs). The floor lives in
-# lib/crewai-tools/pyproject.toml (crewai-tools[snowflake]) and is repeated here.
+# keys, and presigned URLs written to diagnostic logs). <4.8.1 also has
+# GHSA-wfjf-896m-7r59 (SQL injection in write_pandas when identifier quoting is
+# disabled); 4.8.1 needs Python >=3.11, so there is no 3.10 fix. The floor lives
+# in lib/crewai-tools/pyproject.toml (crewai-tools[snowflake]) and is repeated here.
 # fsspec >=0.9.0,<2026.6.0 has GHSA-27vj-qcqg-25rc (unsandboxed Jinja in
 # ReferenceFileSystem); force 2026.6.0+. Transitive via huggingface-hub and torch.
 # multidict >=6.7.0,<6.9.1 has GHSA-54p9-h82j-f925 (C-extension items-view ref leak);
@@ -320,13 +338,15 @@ exclude-newer-package = { msgpack = "2026-10-26T00:00:00Z", pydantic-settings = 
 # and GHSA-hj66-6f7g-4r5v (JSONP callback injection on RevocationEndpoint). Fixed in 4.0.0.
 # 3.3.0-4.0.0 has GHSA-3jp2-3mrg-2vxc / CVE-2026-49272 (device-flow bearer token for any known
 # client ID). Fixed in 4.0.1.
-# A direct dependency of crewai, and also transitive via the crewai[chromadb] extra
-# (chromadb -> kubernetes -> requests-oauthlib, which uses oauthlib as a client).
+# Transitive via the crewai[chromadb] extra (chromadb -> kubernetes -> requests-oauthlib,
+# which uses oauthlib as a client); that extra also declares the floor so installs get it.
 # 4.0.1 (2026-10-31) is older than the global 3-day cutoff, so no exclude-newer-package override is needed.
 # mail-parser <4.6.3 has GHSA-r7w7-vpq8-c5vv (ReDoS), GHSA-fr3h-cpq2-9496 (path traversal),
 # GHSA-72px-j8gh-p79x (sender IP spoofing), GHSA-24mq-4vc6-2prf (uncaught exceptions /
 # silent header loss), and GHSA-xhrq-2mqv-q8wx (Received-date OverflowError/OSError);
 # fixed in 4.6.3. Transitive via docling extras (docling-slim[standard]).
+# semver <=3.1.2 has GHSA-3qgw-g8j9-rcg4 (super-quadratic ReDoS in _LAST_NUMBER); fixed in 3.1.3.
+# Transitive via composio-core.
 # Keep OpenAI on the SDK range required by CrewAI when transitive dependencies
 # loosen or pin their own lower versions.
 override-dependencies = [
@@ -339,9 +359,15 @@ override-dependencies = [
     "langchain-text-splitters>=1.1.2,<2",
     "urllib3>=2.8.0",
     "virtualenv>=21.14.11",
-    "transformers>=5.4.0; python_version >= '3.10'",
+    "transformers>=5.25.0; python_version >= '3.11'",
+    "transformers>=5.17.0; python_version < '3.11'",
+    "huggingface-hub>=2.4.0,<3; python_version >= '3.11'",
+    "huggingface-hub>=1.31.0,<2; python_version < '3.11'",
     "cryptography>=50.0.0",
-    "pypdf>=6.21.4,<7",
+    "pypdf>=7.2.0,<8",
+    "wcmatch>=13.0; python_version >= '3.11'",
+    # The override replaces e2b 2.20.3's own requirement on 3.10, so restate it there.
+    "wcmatch>=10.1,<11; python_version < '3.11'",
     "uv>=0.13.4,<1",
     "certifi>=2026.10.18",
     "python-multipart>=0.0.27,<1",
@@ -357,13 +383,13 @@ override-dependencies = [
     "aiohttp>=3.14.4",
     # [chunking] carried here because override-dependencies replace the whole
     # requirement; without it the docling extra's chunking deps get stripped.
-    "docling-core[chunking]>=2.98.0,<3",
+    "docling-core[chunking]>=2.103.1,<3",
     "paramiko>=5.0.0",
     "starlette>=1.3.1",
     "msgpack>=1.2.3",
     "pydantic-settings>=2.14.2",
     "setuptools>=84.1.0", # PYSEC-2026-3447 / GHSA-xmj3-9gf7-h52w — fixed in 84.1.0
-    "filelock>=4.2.1; python_version >= '3.11'",
+    "filelock>=4.3.0; python_version >= '3.11'",
     "filelock>=3.24.2,<4; python_version < '3.11'",
     "nltk>=3.10.4",
     "h2>=4.4.1",
@@ -373,12 +399,14 @@ override-dependencies = [
     "pymongo>=4.18.3; python_version >= '3.11'",
     "pymongo>=4.18.2,<4.18.3; python_version < '3.11'",
     "dnspython>=2.9.2; python_version >= '3.11'", # GHSA-vvf4-9x63-8xvv (2.9.2 needs Python >=3.11; no 3.10 fix)
-    "snowflake-connector-python>=4.7.3,<5",
+    "snowflake-connector-python>=4.8.1,<5; python_version >= '3.11'",
+    "snowflake-connector-python>=4.7.3,<5; python_version < '3.11'", # no 3.10 fix for GHSA-wfjf-896m-7r59
     "snowflake-sqlalchemy>=1.11.0",
     "soupsieve>=4.0; python_full_version >= '3.11.5'",
     "soupsieve>=2.10; python_full_version < '3.11.5'",
     "oauthlib>=4.0.1",
     "mail-parser>=4.6.3,<5",
+    "semver>=3.1.3",
 ]
 
 [tool.uv.workspace]
