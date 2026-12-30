@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 from crewai.artifacts import SavedArtifact
 from crewai.tools.tool_failure import ToolFailureRecord
@@ -62,6 +62,14 @@ class LiteAgentOutput(BaseModel):
             "Tools that ran but reported they did not succeed. Empty under 'ignore'."
         ),
     )
+    # Ids of tool calls whose results a conversation withholds from later
+    # turns: calls to a ``keep_across_turns=False`` tool and reads of its
+    # deferred result.
+    _withheld_call_ids: frozenset[str] = PrivateAttr(default_factory=frozenset)
+    # Tool calls and results of the run's plan steps, which are not in ``messages``.
+    _step_tool_messages: list[LLMMessage] = PrivateAttr(default_factory=list)
+    # Whether the run outgrew the context window and summarized its messages.
+    _context_compacted: bool = PrivateAttr(default=False)
 
     @property
     def has_tool_failures(self) -> bool:

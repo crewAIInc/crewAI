@@ -14,6 +14,7 @@ from crewai_core.auth.oauth2 import (
     ProviderFactory as ProviderFactory,
     console,
 )
+from crewai_core.auth.placeholder import forget_placeholder
 from crewai_core.constants import DEFAULT_CREWAI_ENTERPRISE_URL
 from crewai_core.settings import Settings
 
@@ -86,6 +87,9 @@ class AuthenticationCommand(_BaseAuthenticationCommand):
 
         self._signed_in = True
         _count_usage(f"cli_usage:login_finished:{self._login_source}")
+        # A real login replaces the temporary account `crewai deploy` or
+        # `crewai eval --models` may have created; its claim link still works.
+        forget_placeholder()
         self._select_organization()
         self._login_to_tool_repository()
 
@@ -93,9 +97,9 @@ class AuthenticationCommand(_BaseAuthenticationCommand):
         """Let the user choose the organization for this CLI login."""
         try:
             settings = Settings()
+            base_url = settings.enterprise_base_url or DEFAULT_CREWAI_ENTERPRISE_URL
             response = PlusAPI(
-                api_key=get_auth_token(),
-                base_url=settings.enterprise_base_url or DEFAULT_CREWAI_ENTERPRISE_URL,
+                api_key=get_auth_token(base_url=base_url), base_url=base_url
             ).get_organizations()
             response.raise_for_status()
             organizations = response.json()

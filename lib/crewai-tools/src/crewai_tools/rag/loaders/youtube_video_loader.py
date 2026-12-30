@@ -106,7 +106,7 @@ class YoutubeVideoLoader(BaseLoader):
     def _extract_video_id(url: str) -> str | None:
         """Extract video ID from various YouTube URL formats."""
         patterns = [
-            r"(?:youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/embed\/|youtube\.com\/v\/)([^&\n?#]+)",
+            r"(?:youtube\.com\/(?:watch\?v=|embed\/|v\/|shorts\/|live\/)|youtu\.be\/)([^&\n?#/]+)",
         ]
 
         for pattern in patterns:
