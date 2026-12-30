@@ -58,7 +58,8 @@ _DATES: Final = "datetime64[us]"
 _US_NUMBER: Final = re.compile(r"[-+]?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?([eE][-+]?\d+)?")
 _EU_NUMBER: Final = re.compile(r"[-+]?(\d{1,3}(\.\d{3})+|\d+)(,\d+)?")
 _DATE_TEXT: Final = re.compile(
-    r"\d{4}-\d{1,2}-\d{1,2}([ T]\d{1,2}:\d{2}(:\d{2})?)?|\d{1,2}[./]\d{1,2}[./]\d{2,4}"
+    r"\d{4}-\d{1,2}-\d{1,2}(?:[ T]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?"
+    r"|\d{1,2}[./]\d{1,2}[./]\d{2,4}"
 )
 _CELL_REFERENCE: Final = re.compile(r"([A-Za-z]*)(\d+)")
 # A year pandas' nanosecond dates can't hold (they end in April 2262).
