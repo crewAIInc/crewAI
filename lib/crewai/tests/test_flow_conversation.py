@@ -907,6 +907,28 @@ class TestConversationalFlow:
 
         assert catalog["BARE"] == ""
 
+    def test_single_route_string_stays_one_label(self) -> None:
+        """A single route name survives both definition export and dispatch."""
+        llm = MagicMock()
+        llm.call.return_value = {"intent": "research"}
+
+        @ConversationConfig(
+            router=RouterConfig(llm=llm, routes="research", fallback_intent="clarify")
+        )
+        class RoutedFlow(ConversationalFlow):
+            @listen("research")
+            def run_research(self) -> str:
+                return "researched"
+
+            @listen("clarify")
+            def ask_clarification(self) -> str:
+                return "clarify"
+
+        assert RoutedFlow().handle_turn("Research CrewAI") == "researched"
+        config = RoutedFlow.flow_definition().conversational
+        assert config is not None and config.router is not None
+        assert config.router.routes == ["research"]
+
     def test_router_messages_include_route_catalog(self) -> None:
         """The router system prompt must enumerate routes with descriptions."""
 
