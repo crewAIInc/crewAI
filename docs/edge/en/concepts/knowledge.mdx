@@ -782,7 +782,7 @@ CrewAI allows you to create custom knowledge sources for any type of data by ext
 ```python Code
 from crewai import Agent, Task, Crew, Process, LLM
 from crewai.knowledge.source.base_knowledge_source import BaseKnowledgeSource
-import requests
+import requests  # uv add requests
 from datetime import datetime
 from typing import Dict, Any
 from pydantic import BaseModel, Field

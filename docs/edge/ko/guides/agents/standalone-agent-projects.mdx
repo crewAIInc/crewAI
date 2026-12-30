@@ -106,6 +106,19 @@ only-include = ["agent.json", "tools", "skills"]
 
 이 항목들은 Agent 생성자 필드입니다. 요청은 실행 시 `messages`로 전달하세요. 정의에 고정된 `input` 필드를 추가하지 마세요.
 
+### 여러 모델 사용하기
+
+`llm`에 여러 모델을 나열하면 턴마다 그중 하나가 선택됩니다. 각 모델에 `model`, 언제 사용할지에 대한 메모(`when`), 필요한 설정을 지정합니다:
+
+```json agent.json
+"llm": [
+  {"model": "openai/gpt-6-luna", "when": "Everyday requests", "api": "responses"},
+  {"model": "openai/gpt-6.3-astra", "when": "Hard requests: judgment, long writing, many sources", "api": "responses"}
+]
+```
+
+`model` 키가 있는 `llm` 객체는 모델 하나이고, 목록은 여러 모델입니다. 선택 방식은 [에이전트 페이지](/edge/ko/concepts/agents)의 "실행마다 모델 선택하기"를 참고하세요.
+
 ### YAML 또는 Python 선택하기
 
 ```shell Terminal

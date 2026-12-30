@@ -87,6 +87,23 @@ def test_plus_api_commands_ask_to_log_in_when_the_refresh_token_is_rejected(
     assert "Run 'crewai login' to sign up/login." in capsys.readouterr().out
 
 
+def test_plus_api_commands_say_why_the_login_is_not_sent_to_a_projects_amp(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    TokenManager().save_tokens(
+        "access", int((datetime.now() + timedelta(hours=1)).timestamp())
+    )
+    monkeypatch.setattr("crewai_core.plus_api._MACHINE_PLUS_URL", None)
+    monkeypatch.setenv("CREWAI_PLUS_URL", "https://elsewhere.test")
+
+    with pytest.raises(AuthenticationRequiredError):
+        PlusAPIMixin(telemetry=MagicMock())
+
+    out = " ".join(capsys.readouterr().out.split())
+    assert "Your CrewAI login was not sent to 'https://elsewhere.test'" in out
+    assert "sign up/login" not in out
+
+
 def test_logout_discards_the_refresh_token() -> None:
     _save_expired_login()
 
@@ -134,6 +151,7 @@ def test_platform_tools_fetch_the_integration_token_with_the_renewed_login(
         "Settings",
         lambda: MagicMock(org_uuid="org-1", enterprise_base_url="https://amp.example"),
     )
+    monkeypatch.setattr("crewai_core.plus_api._MACHINE_PLUS_URL", "https://amp.example")
     client = MagicMock()
     client.get_integration_token.return_value = "integration-token"
     plus_api = MagicMock(return_value=client)

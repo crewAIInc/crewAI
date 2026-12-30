@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 import time
 from typing import Any
@@ -15,6 +16,20 @@ from crewai import Agent
 from crewai.knowledge.source.string_knowledge_source import StringKnowledgeSource
 from crewai.llms.base_llm import BaseLLM
 from crewai.tools import BaseTool
+
+
+@pytest.fixture(autouse=True)
+def _wait_for_timed_out_runs():
+    """A run past its time limit goes on in its worker until the call under way ends.
+
+    It then fires the process-wide hooks, so without this a later test receives them.
+    """
+    before = set(threading.enumerate())
+    yield
+    for thread in set(threading.enumerate()) - before:
+        if thread.name.startswith("ThreadPoolExecutor"):
+            thread.join(timeout=10)
+            assert not thread.is_alive()
 
 
 class ScriptedLLM(BaseLLM):
@@ -58,10 +73,6 @@ class EchoTool(BaseTool):
 
 def _text(messages: list[dict[str, Any]]) -> str:
     return "\n".join(str(m.get("content")) for m in messages)
-
-
-def _system(llm: ScriptedLLM) -> str:
-    return str(llm.calls[0][0]["content"])
 
 
 def _reject_first_answer(output: Any) -> tuple[bool, Any]:
@@ -235,6 +246,47 @@ class TestTimeLimitCoversTheWholeKickoff:
 
         assert asyncio.run(run()) < 2.5
 
+    @pytest.mark.parametrize("is_async", [False, True])
+    def test_a_timed_out_run_logs_no_error_when_it_stops(self, is_async, caplog):
+        # The time runs out during the retry, which both kinds run on a worker.
+        llm = ScriptedLLM(delay=0.7)
+        agent = Agent(
+            role="r",
+            goal="g",
+            backstory="b",
+            llm=llm,
+            guardrail=lambda output: (False, "Try again."),
+            max_execution_time=1,
+        )
+
+        with pytest.raises(TimeoutError, match="timed out after 1 seconds"):
+            if is_async:
+                asyncio.run(agent.kickoff_async("hi"))
+            else:
+                agent.kickoff("hi")
+        time.sleep(1)
+
+        assert len(llm.calls) == 2  # the call under way finished, then the run stopped
+        assert [r.message for r in caplog.records if r.levelno >= logging.ERROR] == []
+
+    def test_a_failure_inside_the_time_limit_is_still_logged(self, caplog):
+        class FailingLLM(ScriptedLLM):
+            def call(self, messages: Any, **kwargs: Any) -> str:
+                raise TimeoutError("the provider timed out")
+
+        agent = Agent(
+            role="r",
+            goal="g",
+            backstory="b",
+            llm=FailingLLM(),
+            max_execution_time=30,
+        )
+
+        with pytest.raises(TimeoutError):
+            agent.kickoff("hi")
+
+        assert "the provider timed out" in caplog.text
+
     def test_a_task_does_not_inherit_a_kickoffs_time_limit(self):
         agent = Agent(role="r", goal="g", backstory="b", llm=ScriptedLLM())
         agent.create_agent_executor()
@@ -375,13 +427,6 @@ def test_a_tool_of_the_agents_own_keeps_the_search_knowledge_name():
     assert "Search your knowledge sources" not in listed
 
 
-def test_agent_with_tools_gets_working_rules():
-    llm = ScriptedLLM()
-    Agent(role="r", goal="g", backstory="b", llm=llm, tools=[EchoTool()]).kickoff("hi")
-
-    assert "Check every tool result" in _system(llm)
-
-
 def test_model_is_warned_once_before_max_iter():
     call_echo = 'Thought: keep going\nAction: Echo\nAction Input: {"text": "x"}'
     llm = ScriptedLLM([call_echo] * 20)
@@ -452,14 +497,6 @@ class TestNativeToolCalling:
         retry = _text(llm.calls[1])
         assert "answer 1" in retry
         assert "Mention Argentina in the answer." in retry
-
-    def test_working_rules_are_in_the_system_prompt(self):
-        llm = NativeScriptedLLM()
-        Agent(role="r", goal="g", backstory="b", llm=llm, tools=[EchoTool()]).kickoff(
-            "hi"
-        )
-
-        assert "Check every tool result" in _system(llm)
 
     def test_kickoff_searches_knowledge(self):
         knowledge = FakeKnowledge()

@@ -14,7 +14,6 @@
     "task_no_tools": "\nCurrent Task: {input}\n\nProvide your complete response:",
     "native_tools": "",
     "iteration_budget_warning": "You have {remaining} step(s) left before you must give your final answer. Finish the most important remaining work now, then answer with what you have, saying what is not done.",
-    "working_rules": "\n\nHow to work:\n- Use your tools to do the work, not only to describe it. When the request asks you to change or produce something, do it with a tool call.\n- Check every tool result. If a call fails or returns something unexpected, read the error and try a different approach instead of repeating the same call.\n- Base your answer on what your tools returned. Never invent results.\n- Before your final answer, check that the request is fully met. If you cannot finish, say what is done and what is not.",
     "native_task": "\nCurrent Task: {input}",
     "post_tool_reasoning": "Analyze the tool result. If requirements are met, provide the Final Answer. Otherwise, call the next tool. Deliver only the answer without meta-commentary.",
     "format": "Decide if you need a tool or can provide the final answer. Use one at a time.\nTo use a tool, use:\nThought: [reasoning]\nAction: [name from {tool_names}]\nAction Input: [JSON object]\n\nTo provide the final answer, use:\nThought: [reasoning]\nFinal Answer: [complete response]",
@@ -102,6 +101,7 @@
     "synthesis_system_prompt": "You are {role}. You have completed a multi-step task. Synthesize the results from all steps into a single, coherent final response that directly addresses the original task. Do NOT list step numbers or say 'Step 1 result'. Produce a clean, polished answer as if you did it all at once.",
     "synthesis_user_prompt": "## Original Task\n{task_description}\n\n## Results from each step\n{combined_steps}\n\nSynthesize these results into a single, coherent final answer.",
     "replan_enhancement_prompt": "\n\nIMPORTANT: Previous execution attempt did not fully succeed. Please create a revised plan that accounts for the following context from the previous attempt:\n\n{previous_context}\n\nConsider:\n1. What steps succeeded and can be built upon\n2. What steps failed and why they might have failed\n3. Alternative approaches that might work better\n4. Whether dependencies need to be restructured",
+    "step_executor_earlier_left_out": "## Earlier Turns Left Out\nThe conversation before this request was too long to include. If this step depends on something from it that is not given here, such as who or what the request refers to, do not guess and do not act on a guess: say in your Final Answer what is missing.\n\n---\n",
     "step_executor_task_context": "## Task Context\nThe following is the full task you are helping complete. Keep this in mind — especially any required output files, exact filenames, and expected formats.\n\n{task_context}\n\n---\n"
   }
 }

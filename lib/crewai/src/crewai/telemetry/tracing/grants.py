@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import cache
 from ipaddress import ip_address
 import logging
 import os
@@ -25,7 +26,7 @@ from rich.panel import Panel
 from rich.style import Style
 from rich.text import Text
 
-from crewai.auth.token import AuthError, get_auth_token
+from crewai.auth.token import AuthError, UntrustedAmpError, get_auth_token
 from crewai.context import get_platform_integration_token
 from crewai.events.listeners.tracing import utils as tracing_utils
 from crewai.events.listeners.tracing.utils import (
@@ -138,6 +139,12 @@ def tracing_credential_source() -> str | None:
     return resolved[0] if resolved else None
 
 
+@cache
+def _warn_once(message: str) -> None:
+    """A run resolves its credential more than once; it should say this once."""
+    logger.warning(message)
+
+
 def resolve_tracing_credential() -> tuple[str, str] | None:
     """The credential tracing sends and where it came from, as ``(source,
     token)`` — read once, in the one order both functions above follow.
@@ -152,6 +159,9 @@ def resolve_tracing_credential() -> tuple[str, str] | None:
         return "integration", token
     try:
         token = get_auth_token()
+    except UntrustedAmpError as error:
+        _warn_once(str(error))
+        return None
     except AuthError:
         return None
     return ("login", token) if token else None
