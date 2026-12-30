@@ -1,6 +1,6 @@
 ---
 title: "خوادم MCP كأدوات في CrewAI"
-description: "تعلم كيفية دمج خوادم MCP كأدوات في وكلاء CrewAI باستخدام مكتبة `crewai-tools`."
+description: "تعلم كيفية دمج خوادم MCP كأدوات في وكلاء CrewAI."
 icon: plug
 mode: "wide"
 ---
@@ -27,10 +27,9 @@ agent = Agent(
     goal="Research and analyze information",
     backstory="Expert researcher with access to external tools",
     mcps=[
-        "https://mcp.exa.ai/mcp?api_key=your_key",           # External MCP server
-        "https://api.weather.com/mcp#get_forecast",          # Specific tool from server
-        "snowflake",                                         # Connected MCP from catalog
-        "stripe#list_invoices"                               # Specific tool from connected MCP
+        "https://mcp.exa.ai/mcp",                    # Public MCP server
+        # "https://mcp.exa.ai/mcp#web_search_exa",   # Only one of its tools
+        # "snowflake",                               # MCP server connected in CrewAI AMP
     ]
 )
 # MCP tools are now automatically available to your agent!
@@ -101,13 +100,13 @@ agent = Agent(
 
 ## التثبيت
 
-يتطلب تكامل CrewAI MCP مكتبة `mcp`:
+مع عناوين URL للخوادم والخوادم المحلية، يعمل الحقل `mcps` مع `crewai` وحده. يتحدث CrewAI بروتوكول Model Context Protocol بنفسه، لذلك لا توجد مكتبة MCP يجب تثبيتها.
+
+أما خادم MCP المتصل في CrewAI AMP، الذي تشير إليه باسمه (`mcps=["snowflake"]`)، فيحتاج أيضًا إلى `crewai[tools]` وإلى Enterprise Action Auth Token الخاص بك، الذي يُعيَّن عادةً في `CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN`.
+
+يستخدم `MCPServerAdapter` مكتبة `mcp`. ثبّتها عبر الإضافة `mcp` في `crewai-tools`:
 
 ```shell
-# For Simple DSL Integration (Recommended)
-uv add mcp
-
-# For Advanced MCPServerAdapter usage
 uv pip install 'crewai-tools[mcp]'
 ```
 
@@ -125,10 +124,7 @@ research_agent = Agent(
     role="Research Analyst",
     goal="Find and analyze information using advanced search tools",
     backstory="Expert researcher with access to multiple data sources",
-    mcps=[
-        "https://mcp.exa.ai/mcp?api_key=your_key&profile=your_profile",
-        "snowflake#run_query"
-    ]
+    mcps=["https://mcp.exa.ai/mcp"]
 )
 
 # Create task
@@ -363,7 +359,7 @@ mcps=[
 
 - **`url`** (مطلوب): عنوان URL الخادم (مثل `"https://api.example.com/mcp"`)
 - **`headers`** (اختياري): قاموس رؤوس HTTP للمصادقة أو أغراض أخرى
-- **`streamable`** (اختياري): ما إذا كان يجب استخدام نقل HTTP القابل للبث (الافتراضي: `True`)
+- **`streamable`** (اختياري): ما إذا كان النقل يُبلَّغ عنه على أنه HTTP قابل للبث (الافتراضي: `True`). تعيينه إلى `False` يغيّر نوع النقل المُبلَّغ عنه فقط؛ إذ يظل الاتصال يستخدم عميل HTTP القابل للبث
 - **`auth`** (اختياري): كائن `httpx.Auth` يُشغَّل مع كل طلب HTTP إلى الخادم. راجع [المصادقة لكل طلب](#المصادقة-لكل-طلب)
 - **`tool_filter`** (اختياري): دالة تصفية الأدوات لتصفية الأدوات المتاحة
 - **`cache_tools_list`** (اختياري): ما إذا كان يجب تخزين قائمة الأدوات مؤقتاً (الافتراضي: `False`)
@@ -398,6 +394,8 @@ from crewai.tools import current_state
 class Signer(httpx.Auth):
     def auth_flow(self, request):
         user = current_state()
+        if not user.user_id:
+            raise PermissionError("No user in this conversation's state")
         claims = {"sub": user.user_id, "groups": user.groups, "exp": int(time.time()) + 60}
         token = jwt.encode(claims, os.environ["SYSTEMS_MCP_SECRET"], algorithm="HS256")
         request.headers["Authorization"] = f"Bearer {token}"
@@ -414,6 +412,7 @@ systems = Signer()
 
 - الحالة ليست مكاناً للأسرار: فهي تُحفظ وتُتتبَّع وتُعاد إلى المستدعين. يبقى سر التوقيع في متغير بيئة، ولا تحمل الحالة إلا هوية المستخدم.
 - الحقول التي يقرؤها الموقِّع، مثل هوية المستخدم ومجموعاته، يجب أن تكون حقولاً مخفية أو للقراءة فقط يضبطها خادمك: `Agent(..., agent_hidden_state=["user_id", "groups"])`. وإلا فقد يقنع المستخدم الـ Agent بإعادة كتابتها، فيتلقى الخادم رمزاً لمستخدم آخر أو بمجموعات إضافية.
+- ارفض التوقيع عندما يكون المستخدم غائباً، كما يفعل المثال، بدلاً من التوقيع لمستخدم افتراضي: عندها يفشل الدور الذي لا تحمل حالته مستخدماً بدلاً من أن يصل إلى الخادم بصلاحيات شخص آخر.
 - الخادم الذي له `auth` لا يستخدم أبداً التخزين المؤقت لقائمة الأدوات، حتى مع `cache_tools_list=True`. فهذا التخزين المؤقت مفتاحه عنوان URL الخادم وحده، فسيقدّم قائمة أدوات مستخدم إلى المستخدم التالي.
 - تُستبعد `auth` عند تسلسل الإعداد أو الـ Agent الخاص به، فلا تُكتب أبداً في تفريغ أو نقطة حفظ. وهي متاحة في `MCPServerHTTP` فقط، وليس في خوادم SSE أو stdio.
 

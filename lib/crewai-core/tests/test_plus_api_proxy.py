@@ -28,6 +28,7 @@ from crewai_core.auth.token import get_auth_token
 from crewai_core.plus_api import PlusAPI
 from crewai_core.token_manager import TokenManager
 from dotenv import load_dotenv
+import httpx
 import pytest
 
 
@@ -211,6 +212,28 @@ def test_hosts_in_no_proxy_are_reached_directly(
     assert [seen.target for seen in amp.seen] == [
         "/crewai_plus/api/v1/agents/researcher"
     ]
+    assert proxy.seen == []
+
+
+@pytest.mark.block_network(allowed_hosts=["127.0.0.1", "::1"])
+@pytest.mark.parametrize(
+    ("no_proxy", "base_url"),
+    [
+        ("corp.test", "http://amp.corp.test"),  # a domain covers its subdomains
+        ("::1", "http://[::1]:9"),  # an IPv6 address
+    ],
+)
+def test_no_proxy_domains_and_ipv6_addresses_bypass_the_proxy(
+    proxy: _RecordingServer, machine: dict[str, str], no_proxy: str, base_url: str
+) -> None:
+    machine["HTTP_PROXY"] = proxy.url
+    machine["NO_PROXY"] = no_proxy
+
+    # Reached directly, the host isn't there, so the connection fails; the
+    # request, and the login it carries, must not have gone to the proxy.
+    with pytest.raises(httpx.ConnectError):
+        PlusAPI("amp-token", base_url=base_url).get_agent("researcher")
+
     assert proxy.seen == []
 
 

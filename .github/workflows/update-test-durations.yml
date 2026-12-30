@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: write  # needed to delete the previous durations cache entry
 
 jobs:
   update-durations:
@@ -68,14 +69,26 @@ jobs:
             --store-durations --durations-path=.test_durations_misc_py${PY}
         continue-on-error: true
 
+      # Cache entries are immutable, so "overwrite" by deleting the old entry
+      # first. Skipped when no durations were produced, so a failed run keeps
+      # the previous cache instead of leaving none.
+      - name: Delete previous durations cache
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ls .test_durations_* >/dev/null 2>&1; then
+            gh cache delete "test-durations-py${{ matrix.python-version }}" \
+              --repo "${{ github.repository }}" || true
+          fi
+
       - name: Save durations to cache
         if: always()
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: .test_durations_*
-          # Cache entries are immutable, so use a unique key per run;
-          # tests.yml restores the newest one via the restore-keys prefix.
-          key: test-durations-py${{ matrix.python-version }}-${{ github.run_id }}
+          # Fixed key per Python version; tests.yml restores it by exact match.
+          key: test-durations-py${{ matrix.python-version }}
 
       - name: Save uv caches
         if: steps.cache-restore.outputs.cache-hit != 'true'

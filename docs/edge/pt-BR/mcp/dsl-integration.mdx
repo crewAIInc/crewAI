@@ -64,7 +64,7 @@ Use a sintaxe `#` para selecionar ferramentas específicas de um servidor:
 
 ### Integrações MCP Conectadas
 
-Conecte servidores MCP do catálogo CrewAI ou traga os seus próprios. Uma vez conectados em sua conta, referencie-os pelo slug:
+Conecte servidores MCP do catálogo CrewAI ou traga os seus próprios. Uma vez conectados em sua conta, referencie-os pelo slug. Isso requer o `crewai[tools]` e o seu Enterprise Action Auth Token, normalmente definido em `CREWAI_ENTERPRISE_ACTION_AUTH_TOKEN`:
 
 ```python
 # MCP conectado com todas as ferramentas
@@ -192,6 +192,8 @@ agente = Agent(
 # Conexão MCP é feita apenas quando uma ferramenta é realmente executada
 # Isso minimiza o overhead de conexão e melhora a performance de inicialização
 ```
+
+Cada chamada de ferramenta abre sua própria conexão e a fecha quando a chamada retorna. Com `MCPServerStdio`, isso inicia um novo processo de servidor por chamada, portanto as chamadas não compartilham estado de sessão. Para servidores que mantêm estado na sessão entre chamadas, use [MCPServerAdapter](/pt-BR/mcp/overview), que mantém uma única conexão aberta durante todo o bloco `with`.
 
 ## Melhores Práticas
 
