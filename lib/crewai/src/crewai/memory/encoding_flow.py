@@ -439,7 +439,7 @@ class EncodingFlow(Flow[EncodingState]):
         for (rid, _), emb in zip(update_list, update_embeddings, strict=False):
             update_emb_map[rid] = emb
 
-        # Hold the write lock for the entire delete + update + insert sequence
+        # Hold the write lock for the entire update + insert + delete sequence
         # so no other pipeline can interleave and cause version conflicts.
         # The lock is reentrant (RLock), so the individual storage methods
         # can re-acquire it without deadlocking.
@@ -466,10 +466,6 @@ class EncodingFlow(Flow[EncodingState]):
                 )
 
         updated_records: dict[str, MemoryRecord] = {}
-        if dedup_deletes:
-            self._storage.delete(record_ids=list(dedup_deletes))
-            self.state.records_deleted += len(dedup_deletes)
-
         for rid, (_item_idx, new_content) in dedup_updates.items():
             existing = all_similar.get(rid)
             if existing is not None:
@@ -495,6 +491,11 @@ class EncodingFlow(Flow[EncodingState]):
             self.state.records_inserted += len(records)
             for idx, record in to_insert:
                 items[idx].result_record = record
+
+        # Delete last, so a failed update or insert cannot lose the old records.
+        if dedup_deletes:
+            self._storage.delete(record_ids=list(dedup_deletes))
+            self.state.records_deleted += len(dedup_deletes)
 
         # Set result_record for non-insert items (after lock, using updated_records)
         for _i, item in enumerate(items):
