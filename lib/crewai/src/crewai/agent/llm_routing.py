@@ -17,6 +17,7 @@ from contextvars import copy_context
 from copy import copy
 import json
 import logging
+import sys
 from types import MethodType
 from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, TypeVar, cast
 
@@ -431,9 +432,13 @@ def _uses_decisions_api(llm: Any) -> bool:
     OpenAI doesn't list which models it serves, so a model is asked one fixed question
     the first time it is seen.
     """
-    from crewai.llms.providers.openai.completion import OpenAICompletion
-
-    if type(llm) is not OpenAICompletion or llm._on_compatible_server():
+    # Not imported for a model of another provider: it loads the whole OpenAI SDK.
+    provider = sys.modules.get("crewai.llms.providers.openai.completion")
+    if (
+        provider is None
+        or type(llm) is not provider.OpenAICompletion
+        or llm._on_compatible_server()
+    ):
         return False
     if llm.model not in _served_by_decisions:
         try:

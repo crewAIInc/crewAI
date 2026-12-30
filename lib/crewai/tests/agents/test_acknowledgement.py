@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+import subprocess
+import sys
 import threading
 from typing import Any
 
@@ -329,6 +331,32 @@ def test_one_model_without_the_decisions_api_never_sends_a_line(heard):
     assert text == "from only"
     assert (llm.questions, llm.asked_for_line) == ([], [])
     assert result.usage_metrics["successful_requests"] == 1, "no request was added"
+
+
+def test_a_turn_with_another_providers_model_does_not_load_the_openai_sdk():
+    program = """
+import sys, threading
+from crewai import Agent
+from crewai.llms.base_llm import BaseLLM
+
+class Other(BaseLLM):
+    def call(self, *args, **kwargs):
+        return "done"
+
+agent = Agent(role="A", goal="G", backstory="B", llm=Other(model="other"), conversational=True)
+before = "openai" in sys.modules
+with agent.as_flow().stream_turn("hi") as turn:
+    list(turn)
+for thread in threading.enumerate():
+    if thread.name == "crewai-acknowledgement":
+        thread.join(20)
+print(before, "openai" in sys.modules)
+"""
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", program], capture_output=True, text=True, timeout=60
+    )
+
+    assert done.stdout.splitlines()[-1:] == ["False False"], done.stderr
 
 
 def test_the_line_does_not_join_the_runs_response_chain(monkeypatch, heard):
