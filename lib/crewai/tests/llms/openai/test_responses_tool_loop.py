@@ -262,6 +262,28 @@ class TestResponsesContentParts:
             {"type": "output_text", "text": "Here it is."}
         ]
 
+    def test_assistant_text_parts_beside_tool_calls_become_output_text(self):
+        message = {
+            "role": "assistant",
+            "content": [{"type": "text", "text": "Let me look."}],
+            "tool_calls": [
+                {"id": "c1", "function": {"name": "search", "arguments": "{}"}}
+            ],
+        }
+
+        assert OpenAICompletion._to_responses_input(message) == [
+            {
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": "Let me look."}],
+            },
+            {
+                "type": "function_call",
+                "call_id": "c1",
+                "name": "search",
+                "arguments": "{}",
+            },
+        ]
+
     def test_file_part_becomes_input_file(self):
         message = {
             "role": "user",
