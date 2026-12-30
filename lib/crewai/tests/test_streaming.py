@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator, Generator
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -510,7 +511,9 @@ class TestFlowKickoffStreaming:
         result = streaming.result
         assert result == "flow result"
 
-    def test_streaming_kickoff_passes_checkpoint_config_to_stream_events(self) -> None:
+    def test_streaming_kickoff_passes_checkpoint_config_to_stream_events(
+        self, tmp_path: Path
+    ) -> None:
         """stream=True preserves checkpoint config when routing to stream_events."""
 
         class TestFlow(Flow[dict[str, Any]]):
@@ -520,7 +523,7 @@ class TestFlowKickoffStreaming:
 
         flow = TestFlow()
         flow.stream = True
-        checkpoint = CheckpointConfig()
+        checkpoint = CheckpointConfig(location=str(tmp_path))
 
         with patch.object(flow, "stream_events", wraps=flow.stream_events) as spy:
             streaming = flow.kickoff(from_checkpoint=checkpoint)
@@ -633,7 +636,7 @@ class TestFlowKickoffStreamingAsync:
 
     @pytest.mark.asyncio
     async def test_streaming_kickoff_async_passes_checkpoint_config_to_astream(
-        self,
+        self, tmp_path: Path
     ) -> None:
         """stream=True preserves checkpoint config when routing to astream."""
 
@@ -644,7 +647,7 @@ class TestFlowKickoffStreamingAsync:
 
         flow = TestFlow()
         flow.stream = True
-        checkpoint = CheckpointConfig()
+        checkpoint = CheckpointConfig(location=str(tmp_path))
 
         with patch.object(flow, "astream", wraps=flow.astream) as spy:
             streaming = await flow.kickoff_async(from_checkpoint=checkpoint)

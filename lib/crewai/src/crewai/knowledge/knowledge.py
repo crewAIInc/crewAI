@@ -16,7 +16,7 @@ from crewai.knowledge.source.text_file_knowledge_source import (
 from crewai.knowledge.storage.base_knowledge_storage import BaseKnowledgeStorage
 from crewai.knowledge.storage.knowledge_storage import KnowledgeStorage
 from crewai.rag.core.base_embeddings_provider import BaseEmbeddingsProvider
-from crewai.rag.embeddings.types import EmbedderConfig
+from crewai.rag.embeddings.types import EmbedderConfig, without_credentials
 from crewai.rag.types import SearchResult
 
 
@@ -70,9 +70,9 @@ def _serialize_embedder_spec(value: Any) -> dict[str, Any] | None:
     if value is None:
         return None
     if isinstance(value, BaseEmbeddingsProvider):
-        return value.model_dump(mode="json")
+        return without_credentials(value.model_dump(mode="json"))
     if isinstance(value, dict):
-        return value
+        return without_credentials(value)
     if isinstance(value, type) and issubclass(value, BaseEmbeddingsProvider):
         raise TypeError(
             f"Cannot checkpoint embedder class {value.__module__}.{value.__qualname__}: "

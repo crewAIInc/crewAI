@@ -97,9 +97,9 @@ class AuthenticationCommand(_BaseAuthenticationCommand):
         """Let the user choose the organization for this CLI login."""
         try:
             settings = Settings()
+            base_url = settings.enterprise_base_url or DEFAULT_CREWAI_ENTERPRISE_URL
             response = PlusAPI(
-                api_key=get_auth_token(),
-                base_url=settings.enterprise_base_url or DEFAULT_CREWAI_ENTERPRISE_URL,
+                api_key=get_auth_token(base_url=base_url), base_url=base_url
             ).get_organizations()
             response.raise_for_status()
             organizations = response.json()
