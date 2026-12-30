@@ -828,6 +828,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
     _cel_now: datetime | None = PrivateAttr(default=None)
     _event_futures: list[Future[None]] = PrivateAttr(default_factory=list)
     _pending_feedback_context: PendingFeedbackContext | None = PrivateAttr(default=None)
+    _pending_feedback_claim_active: bool = PrivateAttr(default=False)
     _human_feedback_method_outputs: dict[str, Any] = PrivateAttr(default_factory=dict)
     _input_history: list[InputHistoryEntry] = PrivateAttr(default_factory=list)
     _state: Any = PrivateAttr(default=None)
@@ -1438,12 +1439,26 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             if another feedback point is reached.
 
         Raises:
-            ValueError: If no pending feedback context exists
+            ValueError: If no pending feedback context exists, or another
+                request has already claimed the pending feedback.
         """
         if self._pending_feedback_context is None:
             raise ValueError(
                 "No pending feedback context. Use from_pending() to restore a paused flow."
             )
+
+        pending_context = self._pending_feedback_context
+        pending_flow_id = pending_context.flow_id
+        if self.persistence is not None:
+            if not self.persistence.claim_pending_feedback(
+                pending_flow_id,
+                pending_context.requested_at,
+            ):
+                raise ValueError(
+                    f"Pending feedback for flow_id {pending_flow_id} "
+                    "has already been claimed by another request."
+                )
+            self._pending_feedback_claim_active = True
 
         # A fresh instant, not the persisted kickoff one: a flow can pause on
         # feedback for days, and expressions after resume must see today.
@@ -1482,6 +1497,9 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             await self._emit_flow_failed(e)
             raise
         finally:
+            if self._pending_feedback_claim_active and self.persistence is not None:
+                self._pending_feedback_claim_active = False
+                self.persistence.release_pending_feedback(pending_flow_id)
             # Match kickoff_async: drain pending handlers so the resumed
             # phase's LLM events all hit `_aggregated_usage_metrics`
             # before the listener is detached.
@@ -1575,6 +1593,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
 
             if self.persistence is not None:
                 self.persistence.clear_pending_feedback(context.flow_id)
+                self._pending_feedback_claim_active = False
         except Exception as e:
             if not self.suppress_flow_events:
                 crewai_event_bus.emit(

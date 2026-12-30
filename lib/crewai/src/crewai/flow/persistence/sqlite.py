@@ -135,7 +135,8 @@ class SQLiteFlowPersistence(FlowPersistence):
                 flow_uuid TEXT NOT NULL UNIQUE,
                 context_json TEXT NOT NULL,
                 state_json TEXT NOT NULL,
-                created_at DATETIME NOT NULL
+                created_at DATETIME NOT NULL,
+                claimed INTEGER NOT NULL DEFAULT 0
             )
             """
             )
@@ -145,6 +146,17 @@ class SQLiteFlowPersistence(FlowPersistence):
             ON pending_feedback(flow_uuid)
             """
             )
+            pending_columns = {
+                str(row[1])
+                for row in conn.execute(
+                    "PRAGMA table_info(pending_feedback)"
+                ).fetchall()
+            }
+            if "claimed" not in pending_columns:
+                conn.execute(
+                    "ALTER TABLE pending_feedback "
+                    "ADD COLUMN claimed INTEGER NOT NULL DEFAULT 0"
+                )
 
     def _save_state_sql(
         self,
@@ -488,6 +500,80 @@ class SQLiteFlowPersistence(FlowPersistence):
                 """
             DELETE FROM pending_feedback
             WHERE flow_uuid = ?
+            """,
+                (flow_uuid,),
+            )
+
+    def claim_pending_feedback(
+        self,
+        flow_uuid: str,
+        expected_requested_at: datetime | None = None,
+    ) -> bool:
+        """Atomically claim the pending feedback row for one resume request.
+
+        A row can be claimed once until it is cleared or released. The expected
+        request timestamp must match the stored context so a caller holding a
+        stale copy cannot claim a newer pause for the same flow id.
+
+        Args:
+            flow_uuid: Unique identifier for the flow instance
+            expected_requested_at: Request timestamp the caller loaded
+
+        Returns:
+            True if this caller claimed the row, False otherwise.
+        """
+        with (
+            store_lock(self._lock_name),
+            closing(
+                sqlite3.connect(self.db_path, timeout=_SQLITE_BUSY_TIMEOUT_SECONDS)
+            ) as conn,
+            conn,
+        ):
+            row = conn.execute(
+                """
+            SELECT context_json
+            FROM pending_feedback
+            WHERE flow_uuid = ?
+            """,
+                (flow_uuid,),
+            ).fetchone()
+            if row is None:
+                return False
+            if expected_requested_at is not None:
+                try:
+                    context_dict = json.loads(row[0])
+                except (TypeError, ValueError):
+                    return False
+                if (
+                    not isinstance(context_dict, dict)
+                    or context_dict.get("requested_at")
+                    != expected_requested_at.isoformat()
+                ):
+                    return False
+            updated = conn.execute(
+                """
+            UPDATE pending_feedback
+            SET claimed = 1
+            WHERE flow_uuid = ? AND claimed = 0
+            """,
+                (flow_uuid,),
+            )
+            return updated.rowcount == 1
+
+    def release_pending_feedback(self, flow_uuid: str) -> None:
+        """Release a pending feedback claim without deleting the row."""
+        with (
+            store_lock(self._lock_name),
+            closing(
+                sqlite3.connect(self.db_path, timeout=_SQLITE_BUSY_TIMEOUT_SECONDS)
+            ) as conn,
+            conn,
+        ):
+            conn.execute(
+                """
+            UPDATE pending_feedback
+            SET claimed = 0
+            WHERE flow_uuid = ? AND claimed = 1
             """,
                 (flow_uuid,),
             )

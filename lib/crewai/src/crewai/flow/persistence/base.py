@@ -161,3 +161,34 @@ class FlowPersistence(BaseModel, ABC):
         Args:
             flow_uuid: Unique identifier for the flow instance
         """
+
+    def claim_pending_feedback(
+        self,
+        flow_uuid: str,
+        expected_requested_at: datetime | None = None,
+    ) -> bool:
+        """Atomically claim pending feedback for one resume request.
+
+        Override in backends that store pending feedback so two requests that
+        loaded the same paused flow cannot both run its listeners. The default
+        allows resuming for backends without pending feedback storage.
+
+        Args:
+            flow_uuid: Unique identifier for the flow instance
+            expected_requested_at: Request timestamp the caller loaded. A
+                backend should reject the claim if the stored request differs.
+
+        Returns:
+            True if the caller may resume the flow, False if another request
+            already claimed it or the stored request no longer matches.
+        """
+        return True
+
+    def release_pending_feedback(self, flow_uuid: str) -> None:
+        """Release a pending feedback claim after a failed resume attempt.
+
+        The pending feedback itself is kept so a later request can retry.
+
+        Args:
+            flow_uuid: Unique identifier for the flow instance
+        """
