@@ -9,7 +9,13 @@ import os
 from typing import Any
 
 from crewai_files.core.constants import DEFAULT_UPLOAD_CHUNK_SIZE, FILES_API_MAX_SIZE
-from crewai_files.core.sources import FileBytes, FilePath, FileStream, generate_filename
+from crewai_files.core.sources import (
+    FileBytes,
+    FilePath,
+    FileStream,
+    generate_filename,
+    validate_chunk_size,
+)
 from crewai_files.core.types import FileInput
 from crewai_files.processing.exceptions import (
     PermanentUploadError,
@@ -70,6 +76,7 @@ def _iter_file_chunks(file: FileInput, chunk_size: int) -> Iterator[bytes]:
     Yields:
         Chunks of file content.
     """
+    validate_chunk_size(chunk_size)
     source = file._file_source
     if isinstance(source, (FilePath, FileBytes, FileStream)):
         yield from source.read_chunks(chunk_size)
@@ -92,6 +99,7 @@ async def _aiter_file_chunks(
     Yields:
         Chunks of file content.
     """
+    validate_chunk_size(chunk_size)
     if content is not None:
         for i in range(0, len(content), chunk_size):
             yield content[i : i + chunk_size]
@@ -134,6 +142,7 @@ class OpenAIFileUploader(FileUploader):
             async_client: Optional pre-instantiated async OpenAI client.
         """
         self._api_key = api_key or os.environ.get("OPENAI_API_KEY")
+        validate_chunk_size(chunk_size)
         self._chunk_size = chunk_size
         self._client: Any = client
         self._async_client: Any = async_client
