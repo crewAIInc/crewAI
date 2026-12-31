@@ -20,6 +20,7 @@ from crewai_core.tool_credentials import (
     build_env_with_all_tool_credentials as build_env_with_all_tool_credentials,
     build_env_with_tool_repository_credentials as build_env_with_tool_repository_credentials,
 )
+from dotenv import dotenv_values
 from rich.console import Console
 
 from crewai_cli.constants import required_key_names
@@ -201,19 +202,30 @@ def render_template(src: Path, replacements: Mapping[str, str]) -> str:
     )
 
 
+def _parse_env_file(env_file_path: Path) -> dict[str, Any]:
+    """Parse a ``.env`` file with dotenv syntax.
+
+    ``${...}`` references are left unexpanded: these values are written back
+    to the file (or sent on for deployment), and expanding them here would
+    bake the referenced value in and lose the reference. A bare name with no
+    ``=`` sets nothing, as in ``load_dotenv``, so it is dropped; an empty
+    assignment (``KEY=``) is kept.
+    """
+    return {
+        key: value
+        for key, value in dotenv_values(
+            env_file_path, interpolate=False, encoding="utf-8"
+        ).items()
+        if value is not None
+    }
+
+
 def fetch_and_json_env_file(env_file_path: str = ".env") -> dict[str, Any]:
     """Fetch the environment variables from a .env file and return them as a dictionary."""
     try:
-        with open(env_file_path, "r", encoding="utf-8") as f:
-            env_content = f.read()
-
-        env_dict = {}
-        for line in env_content.splitlines():
-            if line.strip() and not line.strip().startswith("#"):
-                key, value = line.split("=", 1)
-                env_dict[key.strip()] = value.strip()
-
-        return env_dict
+        if not Path(env_file_path).exists():
+            raise FileNotFoundError(env_file_path)
+        return _parse_env_file(Path(env_file_path))
 
     except FileNotFoundError:
         console.print(f"Error: {env_file_path} not found.", style="bold red")
@@ -263,14 +275,28 @@ def tree_find_and_replace(directory: Path, find: str, replace: str) -> None:
 def load_env_vars(folder_path: Path) -> dict[str, Any]:
     """Loads environment variables from a .env file in the specified folder path."""
     env_file_path = folder_path / ".env"
-    env_vars = {}
-    if env_file_path.exists():
-        with open(env_file_path, "r", encoding="utf-8") as file:
-            for line in file:
-                key, _, value = line.strip().partition("=")
-                if key and value:
-                    env_vars[key] = value
-    return env_vars
+    if not env_file_path.exists():
+        return {}
+    return _parse_env_file(env_file_path)
+
+
+def _format_env_value(value: Any) -> str:
+    """Render a value so that reading the file back returns it unchanged.
+
+    Plain values are written as-is. Anything dotenv would reinterpret —
+    whitespace, ``#`` (an inline comment), quotes, backslashes, or a
+    ``${...}`` reference — is single-quoted, with backslashes and single
+    quotes escaped, so a value can never inject extra assignments.
+    """
+    text = str(value)
+    if not text:
+        return ""
+    if "${" not in text and not any(
+        char.isspace() or char in "#'\"\\" for char in text
+    ):
+        return text
+    escaped = text.replace("\\", "\\\\").replace("'", "\\'")
+    return f"'{escaped}'"
 
 
 def write_env_file(folder_path: Path, env_vars: dict[str, Any]) -> None:
@@ -294,7 +320,7 @@ def write_env_file(folder_path: Path, env_vars: dict[str, Any]) -> None:
             os.fchmod(file.fileno(), 0o600)
         for key, value in env_vars.items():
             # codeql[py/clear-text-storage-sensitive-data]
-            file.write(f"{key.upper()}={value}\n")
+            file.write(f"{key.upper()}={_format_env_value(value)}\n")
 
 
 def missing_provider_keys(provider: str, env_vars: Mapping[str, object]) -> list[str]:
