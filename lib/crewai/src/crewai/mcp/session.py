@@ -105,14 +105,14 @@ class MCPSession:
         while True:
             try:
                 message = await self._transport.receive()
+                if message.method is not None:
+                    if message.id is not None:
+                        await self._answer(message.id, message.method)
+                    continue
             except Exception as error:
-                # receive() raises what ended the connection.
+                # If the reader exits, no pending request can receive its reply.
                 self._fail(error)
                 return
-            if message.method is not None:
-                if message.id is not None:
-                    await self._answer(message.id, message.method)
-                continue
             if message.id is None:
                 continue
             waiting = self._pending.get(message.id)
