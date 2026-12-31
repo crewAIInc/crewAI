@@ -144,6 +144,7 @@ exclude_dirs = ["lib/crewai/src/crewai/cli/templates", "lib/cli/src/crewai_cli/t
 markers = [
     "telemetry: mark test as a telemetry test (don't mock telemetry)",
     "requires_chromadb: skipped when the optional chromadb package is not installed",
+    "aerospike: tests that need a live Aerospike server and skip when none is reachable",
 ]
 testpaths = [
     "lib/crewai/tests",

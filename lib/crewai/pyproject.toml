@@ -132,6 +132,11 @@ pdf = [
 qdrant-edge = [
     "qdrant-edge-py>=0.6.0",
 ]
+# The Aerospike SDK requires Python 3.11 or newer.
+aerospike = [
+    "aerospike-sdk; python_version >= '3.11'",
+    "numpy",
+]
 
 
 [tool.uv]
