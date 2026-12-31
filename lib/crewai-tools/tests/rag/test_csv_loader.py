@@ -140,3 +140,11 @@ class TestCSVLoaderUtf8Bom:
         assert "Headers: name | age" in result.content
         assert "Row 1: name: alice | age: 30" in result.content
         assert "\ufeff" not in result.content
+
+
+def test_csv_row_with_extra_fields_renders_values_not_none_key():
+    result = CSVLoader().load(SourceContent("a,b\n1,2,3,4\n5,6\n"))
+
+    assert "Row 1: a: 1 | b: 2 | extra: 3 | extra: 4" in result.content
+    assert "None:" not in result.content
+    assert result.metadata["rows"] == 2
