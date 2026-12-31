@@ -958,6 +958,29 @@ def test_fence_language_picks_the_kind(store):
     assert result.artifact.kind == "csv"
 
 
+@pytest.mark.parametrize(
+    ("content", "kind", "body"),
+    [
+        ('````json\n{"a": 1}\n````', "json", '{"a": 1}'),
+        ("~~~html\n<p>x</p>\n~~~", "html", "<p>x</p>"),
+        (
+            "````markdown\n# Doc\n\n```bash\npip install crewai\n```\n````",
+            "markdown",
+            "# Doc\n\n```bash\npip install crewai\n```",
+        ),
+    ],
+)
+def test_longer_and_tilde_fences_are_unwrapped(store, tmp_path, content, kind, body):
+    sync_patch, _ = _kickoff_patches(content)
+
+    with sync_patch:
+        result = _agent().kickoff("Write it", artifact=True)
+
+    assert result.artifact.kind == kind
+    saved = next((tmp_path / "artifacts" / "exec-1" / "writer").glob("v1.*"))
+    assert saved.read_text() == body
+
+
 def test_markdown_with_code_blocks_is_left_alone(store, tmp_path):
     doc = "# Setup\n\n```bash\npip install crewai\n```\n\nThen run it.\n\n```python\nprint(1)\n```"
     sync_patch, _ = _kickoff_patches(doc)
