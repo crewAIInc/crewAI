@@ -11,12 +11,16 @@ from typing_extensions import Self
 
 
 def _coerce_int(value: Any) -> int:
-    if value is None:
+    if value is None or isinstance(value, bool):
         return 0
     try:
-        return int(value)
-    except (TypeError, ValueError):
+        coerced = int(value)
+    except (TypeError, ValueError, OverflowError):
+        # int(float("inf")) raises OverflowError, int(float("nan")) ValueError.
         return 0
+    # Token counts are never negative; a malformed provider payload must
+    # not drag aggregated totals below zero.
+    return max(0, coerced)
 
 
 def _first_int(usage_data: dict[str, Any], *keys: str) -> int:
