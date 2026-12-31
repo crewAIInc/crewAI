@@ -181,6 +181,17 @@ class TestFileStream:
         assert stream.tell() == 2
         assert b"".join(source.read_chunks(5)) == source.read() == content
 
+    @pytest.mark.parametrize("cached", [False, True])
+    @pytest.mark.parametrize(("chunk_size", "expected"), [(0, []), (-1, [b"abc"])])
+    def test_special_chunk_sizes_follow_stream_read_behavior(
+        self, cached: bool, chunk_size: int, expected: list[bytes]
+    ) -> None:
+        source = FileStream(stream=io.BytesIO(b"abc"))
+        if cached:
+            source.read()
+
+        assert list(source.read_chunks(chunk_size)) == expected
+
     def test_uncached_chunk_reads_preserve_stream_position(self) -> None:
         stream = io.BytesIO(b"abcdefg")
         stream.seek(2)

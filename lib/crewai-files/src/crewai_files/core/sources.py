@@ -433,8 +433,11 @@ class FileStream(BaseModel):
         """
         content = self._content
         if content is not None:
-            for start in range(0, len(content), chunk_size):
-                yield content[start : start + chunk_size]
+            if chunk_size > 0:
+                for start in range(0, len(content), chunk_size):
+                    yield content[start : start + chunk_size]
+            elif chunk_size < 0 and content:
+                yield content
             return
 
         position = self.stream.tell()
