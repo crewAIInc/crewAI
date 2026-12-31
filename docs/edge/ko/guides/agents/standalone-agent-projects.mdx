@@ -442,7 +442,7 @@ class ListMyAccounts(BaseTool):
 }
 ```
 
-대화 턴에서 에이전트가 나열된 도구를 호출하면 아무것도 실행되지 않고, 대화 중인 사람이 호출을 확인하거나 거절할 때까지 턴이 일시 중지됩니다. 그 사람은 도구의 전체 이름으로 호출을 봅니다. 예를 들어 `{"tool": "mcp_example_com_hubspot_crm_log_meeting", "arguments": {"account": "Acme", "notes": "Renewal in May"}}`와 함께 `approve`와 `reject` 옵션이 표시되며, 채팅에서 답합니다. AMP 밖에서는 턴이 `HumanFeedbackPending`을 반환하고, 앱이 그 사람의 답을 `resume()`에 전달합니다. 일시 중지된 다른 flow와 같습니다.
+대화 턴에서 에이전트가 나열된 도구를 호출하면 아무것도 실행되지 않고, 대화 중인 사람이 호출을 확인하거나 거절할 때까지 턴이 일시 중지됩니다. 그 사람은 도구의 전체 이름으로 호출을 봅니다. 예를 들어 `{"tool": "mcp_example_com_hubspot_crm_log_meeting", "arguments": {"account": "Acme", "notes": "Renewal in May"}}`와 함께 `approve`와 `reject` 옵션이 표시되며, 채팅에서 답합니다. AMP 밖에서는 턴이 `HumanFeedbackPending`을 반환하고, 앱이 그 사람의 답과 해당 컨텍스트의 `review_id`를 `resume()`에 전달합니다. 일시 중지된 다른 flow와 같습니다.
 
 <Note>
 도구 확인은 human-in-the-loop 검토가 아닙니다. 대화 중인 사람만 답합니다. `@human_feedback` 제공자로 가지 않으므로, CrewAI AMP에서 검토 대기열에 검토를 만들지 않고, 이메일을 보내지 않으며, 승인자 규칙도 적용되지 않습니다. AMP에서는 managed agent에서만 동작합니다.

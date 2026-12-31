@@ -443,7 +443,7 @@ List the tools that may run only after the person in the conversation approves t
 }
 ```
 
-When the agent calls a listed tool in a conversation turn, nothing runs and the turn pauses until the person in the conversation confirms or declines the call. They see the call by the tool's full name, for example `{"tool": "mcp_example_com_hubspot_crm_log_meeting", "arguments": {"account": "Acme", "notes": "Renewal in May"}}`, with the options `approve` and `reject`, and answer in the chat. Outside AMP, the turn returns a `HumanFeedbackPending` and your app passes the person's answer to `resume()`, as for any paused flow.
+When the agent calls a listed tool in a conversation turn, nothing runs and the turn pauses until the person in the conversation confirms or declines the call. They see the call by the tool's full name, for example `{"tool": "mcp_example_com_hubspot_crm_log_meeting", "arguments": {"account": "Acme", "notes": "Renewal in May"}}`, with the options `approve` and `reject`, and answer in the chat. Outside AMP, the turn returns a `HumanFeedbackPending` and your app passes the person's answer and `context.review_id` to `resume()`, as for any paused flow.
 
 <Note>
 A tool confirmation is not a human-in-the-loop review: only the person in the conversation answers it. It never goes to a `@human_feedback` provider, so on CrewAI AMP it creates no review in the review queue, sends no email, and no approver rules apply. On AMP it works for managed agents only.

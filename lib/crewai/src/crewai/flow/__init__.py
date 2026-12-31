@@ -3,6 +3,7 @@ from crewai.flow.async_feedback import (
     HumanFeedbackPending,
     HumanFeedbackProvider,
     PendingFeedbackContext,
+    ReviewNotPendingError,
 )
 from crewai.flow.conversation import (
     ChatState,
@@ -49,6 +50,7 @@ __all__ = [
     "InputProvider",
     "InputResponse",
     "PendingFeedbackContext",
+    "ReviewNotPendingError",
     "RouterConfig",
     "and_",
     "build_flow_structure",

@@ -456,7 +456,7 @@ class WebhookProvider(HumanFeedbackProvider):
         # Pausa execução - framework cuida da persistência automaticamente
         raise HumanFeedbackPending(
             context=context,
-            callback_info={"webhook_url": f"{self.webhook_url}/{context.flow_id}"}
+            callback_info={"webhook_url": f"{self.webhook_url}/{context.flow_id}/{context.review_id}"}
         )
 
 class ReviewFlow(Flow):
@@ -501,18 +501,26 @@ else:
 Quando o feedback chega (ex: via webhook), retome o flow:
 
 ```python Code
+from crewai.flow import ReviewNotPendingError
+
 # Handler síncrono:
-def handle_feedback_webhook(flow_id: str, feedback: str):
+def handle_feedback_webhook(flow_id: str, review_id: str, feedback: str):
     flow = ReviewFlow.from_pending(flow_id)
-    result = flow.resume(feedback)
-    return result
+    try:
+        return flow.resume(feedback, review_id=review_id)
+    except ReviewNotPendingError:
+        return {"status": "not pending"}
 
 # Handler assíncrono (FastAPI, aiohttp, etc.):
-async def handle_feedback_webhook(flow_id: str, feedback: str):
+async def handle_feedback_webhook(flow_id: str, review_id: str, feedback: str):
     flow = ReviewFlow.from_pending(flow_id)
-    result = await flow.resume_async(feedback)
-    return result
+    try:
+        return await flow.resume_async(feedback, review_id=review_id)
+    except ReviewNotPendingError:
+        return {"status": "not pending"}
 ```
+
+Um flow mantém o mesmo `flow_id` de uma revisão para a próxima. Envie o `review_id` com a solicitação e passe-o de volta para `resume()`. Se uma resposta for entregue de novo depois que o flow pausou para a próxima revisão, `resume()` lança um `ReviewNotPendingError` e a próxima revisão continua pendente. Nesse caso o handler retorna normalmente, para que o webhook receba um status 2xx e não envie a resposta de novo. Sem `review_id`, a resposta vale para a revisão que o flow estiver aguardando.
 
 ### Tipos Principais
 
@@ -521,6 +529,7 @@ async def handle_feedback_webhook(flow_id: str, feedback: str):
 | `HumanFeedbackProvider` | Protocolo para providers de feedback customizados |
 | `PendingFeedbackContext` | Contém todas as informações necessárias para retomar um flow pausado |
 | `HumanFeedbackPending` | Retornado por `kickoff()` quando o flow está pausado para feedback |
+| `ReviewNotPendingError` | Lançado por `resume()` quando o flow não está aguardando o `review_id` informado |
 | `ConsoleProvider` | Provider padrão de entrada bloqueante no console |
 
 ### PendingFeedbackContext
@@ -541,6 +550,7 @@ class PendingFeedbackContext:
     llm: str | None        # LLM para mapeamento de outcome
     requested_at: datetime
     answer_in_chat: bool   # Se um cliente de chat pode responder a esta revisão
+    review_id: str | None  # Identifica esta pausa, volta para resume()
 ```
 
 ### Exemplo Completo de Flow Assíncrono
@@ -548,7 +558,8 @@ class PendingFeedbackContext:
 ```python Code
 from crewai.flow import (
     Flow, start, listen, human_feedback,
-    HumanFeedbackProvider, HumanFeedbackPending, PendingFeedbackContext
+    HumanFeedbackProvider, HumanFeedbackPending, PendingFeedbackContext,
+    ReviewNotPendingError
 )
 
 class SlackNotificationProvider(HumanFeedbackProvider):
@@ -562,6 +573,7 @@ class SlackNotificationProvider(HumanFeedbackProvider):
         slack_thread_id = self.post_to_slack(
             channel=self.channel,
             message=f"Revisão necessária:\n\n{context.method_output}\n\n{context.message}",
+            review_id=context.review_id,
         )
 
         # Pausa execução - framework cuida da persistência automaticamente
@@ -602,23 +614,31 @@ def start_content_pipeline():
     result = flow.kickoff()
 
     if isinstance(result, HumanFeedbackPending):
-        return {"status": "pending", "flow_id": result.context.flow_id}
+        return {
+            "status": "pending",
+            "flow_id": result.context.flow_id,
+            "review_id": result.context.review_id,
+        }
 
     return result
 
 
 # Retomando quando webhook do Slack dispara (handler síncrono)
-def on_slack_feedback(flow_id: str, slack_message: str):
+def on_slack_feedback(flow_id: str, review_id: str, slack_message: str):
     flow = ContentPipeline.from_pending(flow_id)
-    result = flow.resume(slack_message)
-    return result
+    try:
+        return flow.resume(slack_message, review_id=review_id)
+    except ReviewNotPendingError:
+        return {"status": "not pending"}
 
 
 # Se seu handler é assíncrono (FastAPI, aiohttp, Slack Bolt async, etc.)
-async def on_slack_feedback_async(flow_id: str, slack_message: str):
+async def on_slack_feedback_async(flow_id: str, review_id: str, slack_message: str):
     flow = ContentPipeline.from_pending(flow_id)
-    result = await flow.resume_async(slack_message)
-    return result
+    try:
+        return await flow.resume_async(slack_message, review_id=review_id)
+    except ReviewNotPendingError:
+        return {"status": "not pending"}
 ```
 
 <Warning>
@@ -630,7 +650,7 @@ Se você está usando um framework web assíncrono (FastAPI, aiohttp, Slack Bolt
 1. **Verifique o tipo de retorno**: `kickoff()` retorna `HumanFeedbackPending` quando pausado—não precisa de try/except
 2. **Use o método resume correto**: Use `resume()` em código síncrono, `await resume_async()` em código assíncrono
 3. **Armazene informações de callback**: Use `callback_info` para armazenar URLs de webhook, IDs de tickets, etc.
-4. **Implemente idempotência**: Seu handler de resume deve ser idempotente por segurança
+4. **Implemente idempotência**: Seu handler de resume deve ser idempotente por segurança. Passe `review_id` para `resume()` e trate `ReviewNotPendingError`
 5. **Persistência automática**: O estado é automaticamente salvo quando `HumanFeedbackPending` é lançado e usa `SQLiteFlowPersistence` por padrão
 6. **Persistência customizada**: Passe uma instância de persistência customizada para `from_pending()` se necessário
 

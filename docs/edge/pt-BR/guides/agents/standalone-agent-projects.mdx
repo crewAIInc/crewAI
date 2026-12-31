@@ -442,7 +442,7 @@ Liste em `tools_requiring_approval` as ferramentas que só podem rodar depois qu
 }
 ```
 
-Quando o agente chama uma ferramenta listada em um turno de conversa, nada roda e o turno pausa até que a pessoa na conversa confirme ou recuse a chamada. Ela vê a chamada pelo nome completo da ferramenta, por exemplo `{"tool": "mcp_example_com_hubspot_crm_log_meeting", "arguments": {"account": "Acme", "notes": "Renewal in May"}}`, com as opções `approve` e `reject`, e responde no chat. Fora do AMP, o turno retorna um `HumanFeedbackPending` e o seu app passa a resposta da pessoa para `resume()`, como em qualquer flow pausado.
+Quando o agente chama uma ferramenta listada em um turno de conversa, nada roda e o turno pausa até que a pessoa na conversa confirme ou recuse a chamada. Ela vê a chamada pelo nome completo da ferramenta, por exemplo `{"tool": "mcp_example_com_hubspot_crm_log_meeting", "arguments": {"account": "Acme", "notes": "Renewal in May"}}`, com as opções `approve` e `reject`, e responde no chat. Fora do AMP, o turno retorna um `HumanFeedbackPending` e o seu app passa a resposta da pessoa e o `review_id` do contexto para `resume()`, como em qualquer flow pausado.
 
 <Note>
 Uma confirmação de ferramenta não é uma revisão human-in-the-loop: só a pessoa na conversa a responde. Ela nunca vai para um provider de `@human_feedback`, então no CrewAI AMP não cria revisão na fila de revisões, não envia e-mail e nenhuma regra de aprovadores se aplica. No AMP ela funciona apenas para managed agents.

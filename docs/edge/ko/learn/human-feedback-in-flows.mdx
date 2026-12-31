@@ -456,7 +456,7 @@ class WebhookProvider(HumanFeedbackProvider):
         # 실행 일시 중지 - 프레임워크가 자동으로 영속성 처리
         raise HumanFeedbackPending(
             context=context,
-            callback_info={"webhook_url": f"{self.webhook_url}/{context.flow_id}"}
+            callback_info={"webhook_url": f"{self.webhook_url}/{context.flow_id}/{context.review_id}"}
         )
 
 class ReviewFlow(Flow):
@@ -501,18 +501,26 @@ else:
 피드백이 도착하면 (예: 웹훅을 통해) Flow를 재개합니다:
 
 ```python Code
+from crewai.flow import ReviewNotPendingError
+
 # 동기 핸들러:
-def handle_feedback_webhook(flow_id: str, feedback: str):
+def handle_feedback_webhook(flow_id: str, review_id: str, feedback: str):
     flow = ReviewFlow.from_pending(flow_id)
-    result = flow.resume(feedback)
-    return result
+    try:
+        return flow.resume(feedback, review_id=review_id)
+    except ReviewNotPendingError:
+        return {"status": "not pending"}
 
 # 비동기 핸들러 (FastAPI, aiohttp 등):
-async def handle_feedback_webhook(flow_id: str, feedback: str):
+async def handle_feedback_webhook(flow_id: str, review_id: str, feedback: str):
     flow = ReviewFlow.from_pending(flow_id)
-    result = await flow.resume_async(feedback)
-    return result
+    try:
+        return await flow.resume_async(feedback, review_id=review_id)
+    except ReviewNotPendingError:
+        return {"status": "not pending"}
 ```
+
+Flow의 `flow_id`는 다음 검토로 넘어가도 바뀌지 않습니다. 요청과 함께 `review_id`를 보내고 `resume()`에 다시 전달하세요. Flow가 다음 검토를 위해 일시 중지된 뒤 같은 답변이 다시 전달되면, `resume()`은 `ReviewNotPendingError`를 발생시키고 다음 검토는 대기 상태로 남습니다. 이때 핸들러는 정상적으로 반환하므로, 웹훅은 2xx 상태를 받고 답변을 다시 보내지 않습니다. `review_id`가 없으면 답변은 Flow가 현재 기다리는 검토에 적용됩니다.
 
 ### 주요 타입
 
@@ -521,6 +529,7 @@ async def handle_feedback_webhook(flow_id: str, feedback: str):
 | `HumanFeedbackProvider` | 커스텀 피드백 provider를 위한 프로토콜 |
 | `PendingFeedbackContext` | 일시 중지된 Flow를 재개하는 데 필요한 모든 정보 포함 |
 | `HumanFeedbackPending` | Flow가 피드백을 위해 일시 중지되면 `kickoff()`에서 반환됨 |
+| `ReviewNotPendingError` | Flow가 전달된 `review_id`의 검토를 기다리지 않을 때 `resume()`에서 발생 |
 | `ConsoleProvider` | 기본 블로킹 콘솔 입력 provider |
 
 ### PendingFeedbackContext
@@ -541,6 +550,7 @@ class PendingFeedbackContext:
     llm: str | None        # outcome 매핑을 위한 LLM
     requested_at: datetime
     answer_in_chat: bool   # 채팅 클라이언트가 이 검토에 답할 수 있는지 여부
+    review_id: str | None  # 이 일시 중지의 식별자, resume()에 다시 전달
 ```
 
 ### 완전한 비동기 Flow 예제
@@ -548,7 +558,8 @@ class PendingFeedbackContext:
 ```python Code
 from crewai.flow import (
     Flow, start, listen, human_feedback,
-    HumanFeedbackProvider, HumanFeedbackPending, PendingFeedbackContext
+    HumanFeedbackProvider, HumanFeedbackPending, PendingFeedbackContext,
+    ReviewNotPendingError
 )
 
 class SlackNotificationProvider(HumanFeedbackProvider):
@@ -562,6 +573,7 @@ class SlackNotificationProvider(HumanFeedbackProvider):
         slack_thread_id = self.post_to_slack(
             channel=self.channel,
             message=f"검토 필요:\n\n{context.method_output}\n\n{context.message}",
+            review_id=context.review_id,
         )
 
         # 실행 일시 중지 - 프레임워크가 자동으로 영속성 처리
@@ -602,23 +614,31 @@ def start_content_pipeline():
     result = flow.kickoff()
 
     if isinstance(result, HumanFeedbackPending):
-        return {"status": "pending", "flow_id": result.context.flow_id}
+        return {
+            "status": "pending",
+            "flow_id": result.context.flow_id,
+            "review_id": result.context.review_id,
+        }
 
     return result
 
 
 # Slack 웹훅이 실행될 때 재개 (동기 핸들러)
-def on_slack_feedback(flow_id: str, slack_message: str):
+def on_slack_feedback(flow_id: str, review_id: str, slack_message: str):
     flow = ContentPipeline.from_pending(flow_id)
-    result = flow.resume(slack_message)
-    return result
+    try:
+        return flow.resume(slack_message, review_id=review_id)
+    except ReviewNotPendingError:
+        return {"status": "not pending"}
 
 
 # 핸들러가 비동기인 경우 (FastAPI, aiohttp, Slack Bolt 비동기 등)
-async def on_slack_feedback_async(flow_id: str, slack_message: str):
+async def on_slack_feedback_async(flow_id: str, review_id: str, slack_message: str):
     flow = ContentPipeline.from_pending(flow_id)
-    result = await flow.resume_async(slack_message)
-    return result
+    try:
+        return await flow.resume_async(slack_message, review_id=review_id)
+    except ReviewNotPendingError:
+        return {"status": "not pending"}
 ```
 
 <Warning>
@@ -630,7 +650,7 @@ async def on_slack_feedback_async(flow_id: str, slack_message: str):
 1. **반환 타입 확인**: `kickoff()`는 일시 중지되면 `HumanFeedbackPending`을 반환합니다—try/except가 필요하지 않습니다
 2. **올바른 resume 메서드 사용**: 동기 코드에서는 `resume()`, 비동기 코드에서는 `await resume_async()` 사용
 3. **콜백 정보 저장**: `callback_info`를 사용하여 웹훅 URL, 티켓 ID 등을 저장
-4. **멱등성 구현**: 안전을 위해 resume 핸들러는 멱등해야 합니다
+4. **멱등성 구현**: 안전을 위해 resume 핸들러는 멱등해야 합니다. `resume()`에 `review_id`를 전달하고 `ReviewNotPendingError`를 처리하세요
 5. **자동 영속성**: `HumanFeedbackPending`이 발생하면 상태가 자동으로 저장되며 기본적으로 `SQLiteFlowPersistence` 사용
 6. **커스텀 영속성**: 필요한 경우 `from_pending()`에 커스텀 영속성 인스턴스 전달
 
