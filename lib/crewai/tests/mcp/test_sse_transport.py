@@ -104,3 +104,138 @@ async def test_a_refused_message_raises_the_status():
         async with SSETransport(url=f"{url}/sse") as transport:
             with pytest.raises(MCPConnectionError, match="HTTP 401 Unauthorized"):
                 await transport.send(JSONRPCMessage(id=0, method="ping"))
+
+
+@pytest.mark.asyncio
+async def test_relative_endpoint_resolves_against_redirected_path():
+    def respond(request: Request) -> Reply:
+        if request.method == "GET" and request.path == "/sse":
+            return Reply(status=307, headers={"location": "/v2/sse"})
+        if request.method == "GET" and request.path == "/v2/sse":
+            return Reply(
+                events=[event("messages?session=1", name="endpoint")], stay_open=True
+            )
+        return Reply(status=202)
+
+    server = ScriptedServer(respond)
+    with serve(server) as url:
+        async with SSETransport(url=f"{url}/sse") as transport:
+            await transport.send(JSONRPCMessage(method="notifications/initialized"))
+
+    posted = next(r for r in server.requests if r.method == "POST")
+    assert posted.path == "/v2/messages"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "endpoint_value",
+    ["https://mcp.example.test/messages", "/messages"],
+)
+async def test_endpoint_after_https_upgrade_redirect_is_accepted_and_stays_https(
+    endpoint_value: str, monkeypatch: pytest.MonkeyPatch
+):
+    import asyncio
+
+    import httpx
+
+    seen: list[httpx.Request] = []
+
+    class OpenStream(httpx.AsyncByteStream):
+        def __init__(self, payload: bytes) -> None:
+            self._payload = payload
+
+        async def __aiter__(self):
+            yield self._payload
+            await asyncio.sleep(10)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.method == "GET" and request.url.scheme == "http":
+            return httpx.Response(
+                307, headers={"location": "https://mcp.example.test/sse"}
+            )
+        if request.method == "GET":
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                stream=OpenStream(event(endpoint_value, name="endpoint").encode()),
+            )
+        return httpx.Response(202)
+
+    real_async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        "crewai.mcp.transports.sse.httpx.AsyncClient",
+        lambda **kwargs: real_async_client(
+            transport=httpx.MockTransport(handler), **kwargs
+        ),
+    )
+
+    async with SSETransport(url="http://mcp.example.test/sse") as transport:
+        await transport.send(JSONRPCMessage(method="notifications/initialized"))
+
+    posted = next(r for r in seen if r.method == "POST")
+    assert str(posted.url) == "https://mcp.example.test/messages"
+
+
+@pytest.mark.asyncio
+async def test_endpoint_with_equivalent_default_port_and_host_case_is_accepted(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    import asyncio
+
+    import httpx
+
+    seen: list[httpx.Request] = []
+
+    class OpenStream(httpx.AsyncByteStream):
+        def __init__(self, payload: bytes) -> None:
+            self._payload = payload
+
+        async def __aiter__(self):
+            yield self._payload
+            await asyncio.sleep(10)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.method == "GET":
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                stream=OpenStream(
+                    event("https://mcp.example.test/messages", name="endpoint").encode()
+                ),
+            )
+        return httpx.Response(202)
+
+    real_async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        "crewai.mcp.transports.sse.httpx.AsyncClient",
+        lambda **kwargs: real_async_client(
+            transport=httpx.MockTransport(handler), **kwargs
+        ),
+    )
+
+    async with SSETransport(url="https://MCP.Example.Test:443/sse") as transport:
+        await transport.send(JSONRPCMessage(method="notifications/initialized"))
+
+    posted = next(r for r in seen if r.method == "POST")
+    assert str(posted.url) == "https://mcp.example.test/messages"
+
+
+@pytest.mark.asyncio
+async def test_endpoint_injecting_userinfo_is_rejected():
+    def respond(request: Request) -> Reply:
+        if request.method == "GET":
+            host = request.headers["host"]
+            return Reply(
+                events=[event(f"http://user:pass@{host}/messages", name="endpoint")],
+                stay_open=True,
+            )
+        return Reply(status=202)
+
+    with serve(ScriptedServer(respond)) as url:
+        with pytest.raises(
+            ConnectionError,
+            match="Endpoint origin does not match connection origin",
+        ):
+            await SSETransport(url=f"{url}/sse").connect()

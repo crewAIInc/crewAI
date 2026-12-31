@@ -3,7 +3,6 @@
 import asyncio
 import logging
 from typing import Any
-from urllib.parse import urljoin, urlsplit
 
 import httpx
 from pydantic import ValidationError
@@ -114,13 +113,25 @@ class SSETransport(BaseTransport):
                     raise error_for_status(response.status_code)
                 async for event in iter_events(response):
                     if event.event == "endpoint":
-                        target = urljoin(self.url, event.data)
-                        if urlsplit(target)[:2] != urlsplit(self.url)[:2]:
+                        base_url = response.url
+                        target_url = base_url.join(event.data)
+                        if (
+                            target_url.scheme,
+                            target_url.host,
+                            target_url.port,
+                        ) != (
+                            base_url.scheme,
+                            base_url.host,
+                            base_url.port,
+                        ) or (
+                            target_url.userinfo
+                            and target_url.userinfo != base_url.userinfo
+                        ):
                             raise ValueError(
-                                f"Endpoint origin does not match connection origin: {target}"
+                                f"Endpoint origin does not match connection origin: {target_url}"
                             )
                         if not endpoint.done():
-                            endpoint.set_result(target)
+                            endpoint.set_result(str(target_url))
                     elif event.event == "message" and event.data:
                         try:
                             self._deliver(
