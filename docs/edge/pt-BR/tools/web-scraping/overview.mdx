@@ -90,6 +90,20 @@ agent = Agent(
 )
 ```
 
+### Confira o preço antes de executar uma Crew
+
+Instale o pacote externo [crewai-gainflow](https://pypi.org/project/crewai-gainflow/) com `pip install crewai-gainflow`. Defina `GAINFLOW_API_KEY` no seu ambiente.
+
+```python
+from crewai_gainflow import GainflowScrapeTool
+
+scrape = GainflowScrapeTool()
+page = scrape.run(url="https://linear.app/pricing", max_age_sec=0)
+print(page)
+```
+
+Confira a URL de origem e procure o plano, o valor, a unidade e o período de cobrança juntos. Um valor mensal com cobrança anual difere de uma assinatura mensal. Se o período não aparecer, sinalize o preço para revisão. Passe `tools=[scrape]` a um `Agent` para reutilizar a ferramenta. Cada chamada com `max_age_sec=0` solicita uma nova leitura e consome créditos do Gainflow.
+
 ## **Boas Práticas de Scraping**
 
 - **Respeite o robots.txt**: Sempre verifique e siga as políticas de scraping do website

@@ -94,6 +94,20 @@ agent = Agent(
 )
 ```
 
+### Check a quoted price before running a crew
+
+Install the external [crewai-gainflow](https://pypi.org/project/crewai-gainflow/) package with `pip install crewai-gainflow`. Set `GAINFLOW_API_KEY` in your environment.
+
+```python
+from crewai_gainflow import GainflowScrapeTool
+
+scrape = GainflowScrapeTool()
+page = scrape.run(url="https://linear.app/pricing", max_age_sec=0)
+print(page)
+```
+
+Check the source URL and look for the plan, amount, unit and billing period together. A monthly rate billed yearly differs from a monthly subscription. If the page omits the billing period, flag it for review. Pass `tools=[scrape]` to an `Agent` to reuse this tool. Each call with `max_age_sec=0` requests a fresh page and uses Gainflow credits.
+
 ## **Scraping Best Practices**
 
 - **Respect robots.txt**: Always check and follow website scraping policies

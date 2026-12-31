@@ -94,6 +94,20 @@ agent = Agent(
 )
 ```
 
+### Crew 실행 전에 가격 확인하기
+
+외부 패키지 [crewai-gainflow](https://pypi.org/project/crewai-gainflow/)를 `pip install crewai-gainflow`로 설치합니다. 환경 변수 `GAINFLOW_API_KEY`를 설정합니다.
+
+```python
+from crewai_gainflow import GainflowScrapeTool
+
+scrape = GainflowScrapeTool()
+page = scrape.run(url="https://linear.app/pricing", max_age_sec=0)
+print(page)
+```
+
+출처 URL을 확인하고 요금제, 금액, 단위, 결제 주기를 함께 확인하세요. 연간 결제 시 월 환산 금액은 월간 구독료와 다릅니다. 결제 주기가 없으면 검토가 필요하다고 표시하세요. 이 도구를 재사용하려면 `Agent`에 `tools=[scrape]`를 전달하세요. `max_age_sec=0`으로 호출할 때마다 페이지를 새로 읽고 Gainflow 크레딧을 사용합니다.
+
 ## **스크래핑 모범 사례**
 
 - **robots.txt 준수**: 항상 웹사이트의 스크래핑 정책을 확인하고 따라야 합니다.
