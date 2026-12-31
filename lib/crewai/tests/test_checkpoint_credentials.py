@@ -637,3 +637,23 @@ def test_a_setting_named_like_a_json_schema_hides_nothing_next_to_it(
     first, second = Crew.from_checkpoint(config).agents[0].tools
     assert (first.api_key, first.properties) == ("planted-in-the-env", properties)
     assert (second.api_key, second.properties) == ("planted-in-code", {})
+
+
+def test_fragment_parameters_are_saved_like_query_parameters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("CALLBACK_TOKEN", "planted-fragment-token")
+    url = (
+        "https://a.test/callback#access_token=planted-fragment-token"
+        "&token_type=bearer"
+    )
+    saved = save_credentials({"url": url})
+    assert saved == {
+        "url": "https://a.test/callback#access_token=${env:CALLBACK_TOKEN}"
+        "&token_type=bearer"
+    }
+    assert restore_credentials(saved, []) == {"url": url}
+
+    # A credential written in code is left out, wherever in the URL it sits.
+    saved = save_credentials({"url": "https://a.test/cb?next=/home#api_key=planted"})
+    assert saved == {"url": "https://a.test/cb?next=/home#api_key=${env:}"}
