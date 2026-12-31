@@ -120,6 +120,32 @@ def test_serper_tool_with_location_params(mock_post):
     assert called_payload["hl"] == "en"
 
 
+@patch("requests.post")
+@pytest.mark.parametrize("search_type", ["News", "NEWS", " news "])
+def test_serper_tool_news_search_type_case_insensitive(mock_post, search_type):
+    """A capitalized search_type must not fetch news and then drop it."""
+    tool = SerperDevTool(n_results=2, search_type=search_type)
+    mock_post.return_value.json.return_value = {
+        "news": [
+            {
+                "title": "News Title 1",
+                "link": "http://news1.com",
+                "snippet": "News Description 1",
+                "date": "2024-01-01",
+                "source": "News Source 1",
+                "imageUrl": "http://image1.com",
+            }
+        ],
+    }
+    mock_post.return_value.status_code = 200
+
+    result = tool.run(search_query="test news")
+
+    assert mock_post.call_args.args[0].endswith("/news")
+    assert result["news"][0]["title"] == "News Title 1"
+    assert result["searchParameters"]["type"] == "news"
+
+
 def test_invalid_search_type():
     tool = SerperDevTool()
     with pytest.raises(ValueError) as exc_info:
