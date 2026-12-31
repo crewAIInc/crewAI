@@ -67,9 +67,19 @@ class DallETool(BaseTool):
         if not response or not response.data:
             return "Failed to generate image."
 
+        # With n > 1 the API returns (and bills for) several images;
+        # returning only data[0] silently discards the rest. Keep the
+        # top-level fields for compatibility and list every image.
         return json.dumps(
             {
                 "image_url": response.data[0].url,
                 "image_description": response.data[0].revised_prompt,
+                "images": [
+                    {
+                        "image_url": image.url,
+                        "image_description": image.revised_prompt,
+                    }
+                    for image in response.data
+                ],
             }
         )
