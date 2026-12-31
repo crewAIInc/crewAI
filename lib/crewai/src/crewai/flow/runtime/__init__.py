@@ -828,6 +828,10 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
     _cel_now: datetime | None = PrivateAttr(default=None)
     _event_futures: list[Future[None]] = PrivateAttr(default_factory=list)
     _pending_feedback_context: PendingFeedbackContext | None = PrivateAttr(default=None)
+    # Guards the pending -> resuming transition of `_pending_feedback_context`
+    # so concurrent resume calls cannot both claim the same paused method.
+    _resume_claim_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
+    _resume_in_progress: bool = PrivateAttr(default=False)
     _human_feedback_method_outputs: dict[str, Any] = PrivateAttr(default_factory=dict)
     _input_history: list[InputHistoryEntry] = PrivateAttr(default_factory=list)
     _state: Any = PrivateAttr(default=None)
@@ -1438,58 +1442,79 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             if another feedback point is reached.
 
         Raises:
-            ValueError: If no pending feedback context exists
+            ValueError: If no pending feedback context exists or a resume is
+                already in progress for this flow
         """
-        if self._pending_feedback_context is None:
-            raise ValueError(
-                "No pending feedback context. Use from_pending() to restore a paused flow."
-            )
+        context = self._claim_pending_feedback_context()
 
-        # A fresh instant, not the persisted kickoff one: a flow can pause on
-        # feedback for days, and expressions after resume must see today.
-        self._cel_now = datetime.now(timezone.utc)
-
-        execution_token = None
-
-        # Force `current_flow_id` to this flow's match id for the
-        # duration of the resume so the usage listener's filter passes
-        # even when resume runs under another flow's active context.
-        flow_id_token = None
-        if self._flow_match_id is not None:
-            flow_id_token = current_flow_id.set(self._flow_match_id)
-        self._attach_usage_aggregation_listener()
-        # Per-invocation pairing state: a resumed execution's EXECUTION_START
-        # fired in the original kickoff, so a failure here still owes the
-        # paired EXECUTION_END (unless the body already dispatched it).
-        hook_state = {"end_dispatched": False}
         try:
-            execution_token = self._begin_trace_execution(
-                self._pending_feedback_context.execution_uuid,
-            )
-            if execution_token is not None and (session := get_trace_session()):
-                session.context.parent_otel_context = (
-                    self._pending_feedback_context.trace_context
-                )
-                session.context.resume_feedback = feedback
-            return await self._resume_async_body(feedback, hook_state)
-        except Exception as e:
-            from crewai.telemetry.tracing.grants import TraceGrantError
+            # A fresh instant, not the persisted kickoff one: a flow can pause on
+            # feedback for days, and expressions after resume must see today.
+            self._cel_now = datetime.now(timezone.utc)
 
-            if execution_token is None and isinstance(e, TraceGrantError):
+            execution_token = None
+
+            # Force `current_flow_id` to this flow's match id for the
+            # duration of the resume so the usage listener's filter passes
+            # even when resume runs under another flow's active context.
+            flow_id_token = None
+            if self._flow_match_id is not None:
+                flow_id_token = current_flow_id.set(self._flow_match_id)
+            self._attach_usage_aggregation_listener()
+            # Per-invocation pairing state: a resumed execution's EXECUTION_START
+            # fired in the original kickoff, so a failure here still owes the
+            # paired EXECUTION_END (unless the body already dispatched it).
+            hook_state = {"end_dispatched": False}
+            try:
+                execution_token = self._begin_trace_execution(
+                    context.execution_uuid,
+                )
+                if execution_token is not None and (session := get_trace_session()):
+                    session.context.parent_otel_context = context.trace_context
+                    session.context.resume_feedback = feedback
+                return await self._resume_async_body(feedback, hook_state)
+            except Exception as e:
+                from crewai.telemetry.tracing.grants import TraceGrantError
+
+                if execution_token is None and isinstance(e, TraceGrantError):
+                    raise
+                if not hook_state["end_dispatched"]:
+                    self._dispatch_execution_end_failure(e)
+                await self._emit_flow_failed(e)
                 raise
-            if not hook_state["end_dispatched"]:
-                self._dispatch_execution_end_failure(e)
-            await self._emit_flow_failed(e)
-            raise
+            finally:
+                # Match kickoff_async: drain pending handlers so the resumed
+                # phase's LLM events all hit `_aggregated_usage_metrics`
+                # before the listener is detached.
+                crewai_event_bus.flush()
+                self._detach_usage_aggregation_listener()
+                if flow_id_token is not None:
+                    current_flow_id.reset(flow_id_token)
+                self._end_trace_execution(execution_token)
         finally:
-            # Match kickoff_async: drain pending handlers so the resumed
-            # phase's LLM events all hit `_aggregated_usage_metrics`
-            # before the listener is detached.
-            crewai_event_bus.flush()
-            self._detach_usage_aggregation_listener()
-            if flow_id_token is not None:
-                current_flow_id.reset(flow_id_token)
-            self._end_trace_execution(execution_token)
+            self._release_pending_feedback_claim()
+
+    def _claim_pending_feedback_context(self) -> PendingFeedbackContext:
+        """Atomically claim the pending feedback context for one resume call.
+
+        A failed resume leaves the context pending so it can be retried; the
+        claim only rejects callers that arrive while a resume is still running.
+        Concurrent callers therefore see the same error as a serial second
+        resume: the context is already gone from their point of view.
+        """
+        with self._resume_claim_lock:
+            context = self._pending_feedback_context
+            if context is None or self._resume_in_progress:
+                raise ValueError(
+                    "No pending feedback context. Use from_pending() to restore a paused flow."
+                )
+            self._resume_in_progress = True
+            return context
+
+    def _release_pending_feedback_claim(self) -> None:
+        """Release the resume claim, allowing retries or a later pause's resume."""
+        with self._resume_claim_lock:
+            self._resume_in_progress = False
 
     async def _resume_async_body(
         self, feedback: str = "", hook_state: dict[str, bool] | None = None
