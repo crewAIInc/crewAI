@@ -29,7 +29,8 @@ from crewai_cli.checkpoint_cli import _is_sqlite
 
 STORAGE_KIND = "flow_states"
 DEFAULT_DB_NAME = "flow_states.db"
-MAX_HISTORY_OFFSET = 2**63 - 1
+MAX_SQLITE_INTEGER = 2**63 - 1
+MAX_HISTORY_OFFSET = MAX_SQLITE_INTEGER
 
 _SELECT_STATE = """
 SELECT id, flow_uuid, method_name, timestamp, state_json

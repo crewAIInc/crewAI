@@ -336,7 +336,14 @@ def test_state_that_is_not_a_json_object_is_rejected(
     assert "Record 1 does not hold" in output
 
 
-@pytest.mark.parametrize("record_id", ["0", "-1", "abc", "1.5"])
+def test_largest_sqlite_record_id_reaches_the_lookup(store: Path) -> None:
+    exit_code, output = _invoke_db(store, FLOW_UUID, str(2**63 - 1))
+
+    assert exit_code == 1
+    assert "No state with record id" in output
+
+
+@pytest.mark.parametrize("record_id", ["0", "-1", "abc", "1.5", str(2**63)])
 def test_invalid_record_id_is_a_usage_error(store: Path, record_id: str) -> None:
     exit_code, output = _invoke_db(store, FLOW_UUID, "--", record_id)
 

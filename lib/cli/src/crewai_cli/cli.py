@@ -25,6 +25,7 @@ from crewai_cli.api_keys import PASTED_KEYS_ENV
 from crewai_cli.config import Settings
 from crewai_cli.flow_state_cli import (
     MAX_HISTORY_OFFSET,
+    MAX_SQLITE_INTEGER,
     show_flow_states,
 )
 from crewai_cli.input_prompt import is_interactive
@@ -1297,7 +1298,7 @@ def flow_add_crew(crew_name: str) -> None:
 
 @flow.command(name="state")
 @click.argument("flow_uuid")
-@click.argument("record_id", type=click.IntRange(min=1))
+@click.argument("record_id", type=click.IntRange(min=1, max=MAX_SQLITE_INTEGER))
 @click.option(
     "--db",
     "db_path",
@@ -1359,8 +1360,8 @@ def flow_states(
 
 @flow.command(name="diff")
 @click.argument("flow_uuid")
-@click.argument("before_id", type=click.IntRange(min=1))
-@click.argument("after_id", type=click.IntRange(min=1))
+@click.argument("before_id", type=click.IntRange(min=1, max=MAX_SQLITE_INTEGER))
+@click.argument("after_id", type=click.IntRange(min=1, max=MAX_SQLITE_INTEGER))
 @click.option(
     "--db",
     "db_path",
