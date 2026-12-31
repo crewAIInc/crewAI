@@ -40,7 +40,7 @@ class ExperimentResults:
 
         if filepath:
             with open(filepath, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2)
+                json.dump(data, f, indent=2, ensure_ascii=False)
             self.display.console.print(f"[green]Results saved to {filepath}[/green]")
 
         return data
@@ -71,7 +71,7 @@ class ExperimentResults:
             if save_current:
                 current_data = self.to_json()
                 with open(baseline_filepath, "w", encoding="utf-8") as f:
-                    json.dump([current_data], f, indent=2)
+                    json.dump([current_data], f, indent=2, ensure_ascii=False)
                 self.display.console.print(
                     f"[green]Saved current results as new baseline to {baseline_filepath}[/green]"
                 )
@@ -89,7 +89,7 @@ class ExperimentResults:
             current_data = self.to_json()
             baseline_runs.append(current_data)
             with open(baseline_filepath, "w", encoding="utf-8") as f:
-                json.dump(baseline_runs, f, indent=2)
+                json.dump(baseline_runs, f, indent=2, ensure_ascii=False)
             self.display.console.print(
                 f"[green]Added current results to baseline file {baseline_filepath}[/green]"
             )
