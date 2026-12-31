@@ -72,6 +72,24 @@ def test_create_flow_declarative_project_can_run(
     assert "AI agents" in result.output
 
 
+def test_create_flow_writes_a_non_ascii_name_as_utf8(
+    tmp_path: Path, monkeypatch: MonkeyPatch, ascii_default_encoding: None
+):
+    """TOML must be UTF-8, so `uv` rejects a pyproject.toml written in the
+    platform's default encoding (cp1252 on most Windows machines)."""
+    monkeypatch.chdir(tmp_path)
+
+    project = create_flow("Café Flow")
+
+    pyproject = parse_toml(
+        (tmp_path / project / "pyproject.toml").read_bytes().decode("utf-8")
+    )
+    assert pyproject["project"]["description"] == "Café Flow using crewAI"
+    for path in (tmp_path / project).rglob("*"):
+        if path.is_file() and ".git" not in path.parts:
+            path.read_bytes().decode("utf-8")
+
+
 @pytest.mark.parametrize("declarative", [False, True])
 def test_create_flow_depends_on_crewai_with_tools_only(
     tmp_path: Path, monkeypatch: MonkeyPatch, declarative: bool

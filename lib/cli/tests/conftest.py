@@ -1,5 +1,7 @@
 """Shared setup for the CLI's tests."""
 
+import os
+
 import pytest
 
 
@@ -41,3 +43,27 @@ def _no_coding_agent_detected(monkeypatch):
             monkeypatch.delenv(name, raising=False)
     for name in GENERIC_AGENT_ENV_VARS:
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture
+def ascii_default_encoding(monkeypatch):
+    """Make text files default to ASCII, as on a Windows or C-locale machine.
+
+    The platform default decides how ``open()`` and ``os.fdopen()`` treat a text
+    file when no encoding is given. Python reads it from the OS, so the tests
+    stand in for it by filling it in when a caller leaves it out.
+    """
+    real_open = open
+    real_fdopen = os.fdopen
+
+    def default_ascii(real):
+        def wrapper(*args, **kwargs):
+            mode = args[1] if len(args) > 1 else kwargs.get("mode", "r")
+            if "b" not in mode:
+                kwargs.setdefault("encoding", "ascii")
+            return real(*args, **kwargs)
+
+        return wrapper
+
+    monkeypatch.setattr("builtins.open", default_ascii(real_open))
+    monkeypatch.setattr(os, "fdopen", default_ascii(real_fdopen))

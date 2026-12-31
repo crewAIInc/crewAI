@@ -56,6 +56,24 @@ def test_tree_find_and_replace_nested_content(temp_tree):
         assert f.read() == "Updated content"
 
 
+def test_tree_find_and_replace_writes_utf8(temp_tree, ascii_default_encoding):
+    utils.tree_find_and_replace(temp_tree, "world", "wörld ✓")
+
+    assert Path(temp_tree, "file1.txt").read_bytes() == "Hello, wörld ✓!".encode()
+
+
+def test_copy_template_writes_a_non_ascii_name_as_utf8(
+    tmp_path, ascii_default_encoding
+):
+    src = tmp_path / "pyproject.toml.template"
+    src.write_text('description = "{{name}} using crewAI"\n', encoding="utf-8")
+    dst = tmp_path / "pyproject.toml"
+
+    utils.copy_template(src, dst, "Café ✓", "CafeCrew", "cafe")
+
+    assert dst.read_text(encoding="utf-8") == 'description = "Café ✓ using crewAI"\n'
+
+
 def test_tree_find_and_replace_no_matches(temp_tree):
     utils.tree_find_and_replace(temp_tree, "nonexistent", "replacement")
     assert set(os.listdir(temp_tree)) == {
@@ -215,30 +233,6 @@ def test_write_env_file_never_writes_keys_through_a_symlink(tmp_path):
         utils.write_env_file(project, {"OPENAI_API_KEY": "sk-test"})
 
     assert target.read_text() == "untouched\n"
-
-
-@pytest.fixture
-def ascii_default_encoding(monkeypatch):
-    """Make text files default to ASCII, as on a Windows or C-locale machine.
-
-    The platform default decides how ``open()`` and ``os.fdopen()`` treat a text
-    file when no encoding is given. Python reads it from the OS, so the tests
-    stand in for it by filling it in when a caller leaves it out.
-    """
-    real_open = open
-    real_fdopen = os.fdopen
-
-    def default_ascii(real):
-        def wrapper(*args, **kwargs):
-            mode = args[1] if len(args) > 1 else kwargs.get("mode", "r")
-            if "b" not in mode:
-                kwargs.setdefault("encoding", "ascii")
-            return real(*args, **kwargs)
-
-        return wrapper
-
-    monkeypatch.setattr("builtins.open", default_ascii(real_open))
-    monkeypatch.setattr(os, "fdopen", default_ascii(real_fdopen))
 
 
 def test_load_env_vars_reads_a_utf8_env_file(tmp_path, ascii_default_encoding):
