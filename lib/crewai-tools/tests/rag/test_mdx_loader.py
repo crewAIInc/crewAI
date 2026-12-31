@@ -206,3 +206,38 @@ Final text.
             phrase not in result.content
             for phrase in ["import {", "export {", "<Component>"]
         )
+
+
+    def test_code_samples_survive_cleanup(self):
+        """Import/export/JSX cleanup must not eat code samples.
+
+        Plain .md files route through this loader too, so a fenced
+        ``import os`` or an inline ``<span>`` is documentation content,
+        not MDX scaffolding.
+        """
+        content = (
+            "import Component from './Component'\n\n"
+            "# Docs\n\n"
+            "```python\n"
+            "import os\n"
+            "export const x = 1\n"
+            "print('<div>')\n"
+            "```\n\n"
+            "Use the `<span>` element, e.g. ``code with ` backtick``.\n\n"
+            "~~~~\n"
+            "import inside tilde fence\n"
+            "~~~\n"
+            "still inside (shorter fence does not close)\n"
+            "~~~~\n\n"
+            "<Component />\n"
+        )
+        result = MDXLoader().load(SourceContent(content))
+        assert "import Component" not in result.content
+        assert "<Component />" not in result.content
+        assert "import os" in result.content
+        assert "export const x = 1" in result.content
+        assert "print('<div>')" in result.content
+        assert "`<span>`" in result.content
+        assert "``code with ` backtick``" in result.content
+        assert "import inside tilde fence" in result.content
+        assert "still inside (shorter fence does not close)" in result.content
