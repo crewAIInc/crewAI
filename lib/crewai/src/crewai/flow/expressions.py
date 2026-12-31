@@ -399,7 +399,7 @@ class Expression:
         if not expressions:
             return value
         literals = [segment for segment in segments if isinstance(segment, str)]
-        if len(expressions) == 1 and all(not literal.strip() for literal in literals):
+        if len(expressions) == 1 and not literals:
             return Expression._evaluate_cel(expressions[0].source, context, run_context)
         rendered: list[str] = []
         for segment in segments:
