@@ -89,6 +89,44 @@ def test_kickoff_flow_falls_back_to_uv_when_no_conversational_flow(
     assert calls == [["uv", "run", "kickoff"]]
 
 
+def test_kickoff_flow_exits_nonzero_when_the_uv_subprocess_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subprocess
+
+    def fake_run(command, capture_output, text, check):
+        raise subprocess.CalledProcessError(
+            returncode=2, cmd=command, output=None, stderr=None
+        )
+
+    monkeypatch.setattr(
+        kickoff_flow, "_load_conversational_flow_from_kickoff_script", lambda: None
+    )
+    monkeypatch.setattr(kickoff_flow.subprocess, "run", fake_run)
+
+    with pytest.raises(SystemExit) as exc_info:
+        kickoff_flow.kickoff_flow()
+
+    assert exc_info.value.code == 1
+
+
+def test_kickoff_flow_exits_nonzero_when_the_uv_binary_is_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_run(command, capture_output, text, check):
+        raise FileNotFoundError("uv")
+
+    monkeypatch.setattr(
+        kickoff_flow, "_load_conversational_flow_from_kickoff_script", lambda: None
+    )
+    monkeypatch.setattr(kickoff_flow.subprocess, "run", fake_run)
+
+    with pytest.raises(SystemExit) as exc_info:
+        kickoff_flow.kickoff_flow()
+
+    assert exc_info.value.code == 1
+
+
 def _patch_conversational_kickoff(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     reached: list[str] = []
     monkeypatch.setattr(
