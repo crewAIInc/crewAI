@@ -289,6 +289,34 @@ def test_the_decider_reads_the_notes():
     assert "- gpt-6.1-sol: Legal work" in instructions
 
 
+@pytest.mark.parametrize(
+    ("names", "expected"),
+    [
+        (["draft (3)", "draft", "draft"], ["draft (3)", "draft", "draft (4)"]),
+        (["draft", "draft", "draft (2)"], ["draft", "draft (3)", "draft (2)"]),
+        (
+            ["draft", "draft", "draft (2)", "draft (3)", "draft"],
+            ["draft", "draft (4)", "draft (2)", "draft (3)", "draft (5)"],
+        ),
+    ],
+)
+def test_numbered_model_names_remain_selectable(
+    names: list[str], expected: list[str]
+) -> None:
+    models = [StubLLM(name) for name in names]
+    decider = StubLLM("decider")
+    agent = make_agent(models, router_llm=decider)
+
+    for model, label in zip(models, expected, strict=True):
+        decider.pick = label
+        run = routed(agent, "Write a draft")
+        assert run.llm is model
+        assert routed(agent, "Continue", keep=run._routed_to).llm is model
+
+    prompt = decider.asked[0][0]["content"]
+    assert all(f"- {label}:" in prompt for label in expected)
+
+
 def test_models_with_the_same_name_can_both_be_picked():
     first, second = StubLLM("same", pick="same (2)"), StubLLM("same")
 
