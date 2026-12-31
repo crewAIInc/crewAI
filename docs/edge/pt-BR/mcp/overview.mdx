@@ -308,7 +308,7 @@ Confira este repositório para demonstrações completas e exemplos de integraç
 
 ## Autenticação por requisição
 
-Os `headers` de `MCPServerHTTP` são fixos. Quando cada requisição precisa da sua própria credencial, como um token de vida curta para o usuário da conversa, passe um `auth` para `MCPServerHTTP`: um objeto [`httpx.Auth`](https://www.python-httpx.org/advanced/authentication/) padrão. Ele roda uma vez por requisição HTTP ao servidor, na requisição da lista de ferramentas e em cada chamada de ferramenta. Em um [Agent conversacional com estado](/edge/pt-BR/guides/agents/standalone-agent-projects#estado-do-agente), ele pode ler o estado da conversa com `current_state()`:
+Os `headers` de `MCPServerHTTP` são fixos. Quando cada requisição precisa da sua própria credencial, como um token de vida curta para o usuário da conversa, passe um `auth` para `MCPServerHTTP`: um objeto [`httpx.Auth`](https://www.python-httpx.org/advanced/authentication/) padrão. Ele roda uma vez por requisição HTTP ao servidor, na requisição da lista de ferramentas e em cada chamada de ferramenta. Em um [Agent conversacional com estado](/edge/pt-BR/guides/agents/agent-state), ele pode ler o estado da conversa com `current_state()`:
 
 ```python
 # mcp_auth.py

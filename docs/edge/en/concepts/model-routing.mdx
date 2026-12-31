@@ -1,0 +1,114 @@
+---
+title: Model Routing
+description: Give an agent several models and have the right one picked for each run.
+icon: shuffle
+mode: "wide"
+---
+
+Most requests don't need your strongest model. Give an agent several, and one is picked for each run: a `kickoff()`, a crew task or a chat turn. Simple requests get a fast, cheap model, and hard ones get a strong one.
+
+## Give an agent several models
+
+Name each model and say when to use it:
+
+```python Code
+from crewai import Agent
+
+assistant = Agent(
+    role="Chief of staff",
+    goal="Keep the week under control",
+    backstory="Precise and brief.",
+    llm={
+        "gpt-6-luna": "Everyday requests: lookups, short replies, scheduling",
+        "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing",
+    },
+)
+```
+
+The notes are what the choice is made from, so write them about the work, not about the model.
+
+Other ways to give the models:
+
+<Tabs>
+  <Tab title="Settings per model">
+    When a model needs its own settings, give it an object and put the note under `when`:
+
+    ```python Code
+    llm={
+        "gpt-6-luna": {"when": "Everyday requests", "reasoning_effort": "low"},
+        "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing",
+    }
+    ```
+  </Tab>
+  <Tab title="A list, no notes">
+    List the models, lightest first. Each one after the first is used only for work the ones before it would likely get wrong. A list also takes `LLM` objects:
+
+    ```python Code
+    llm=["gpt-6-luna", "anthropic/claude-sonnet-5-6"]
+    ```
+  </Tab>
+  <Tab title="agent.json">
+    List the models, lightest first. Give each its `model`, a note under `when`, and any settings it needs:
+
+    ```json agent.json
+    {
+      "llm": [
+        {
+          "model": "gpt-6-luna",
+          "when": "Everyday requests: lookups, short replies, scheduling",
+          "reasoning_effort": "low"
+        },
+        {
+          "model": "anthropic/claude-sonnet-5-6",
+          "when": "Long documents, contracts and careful writing"
+        }
+      ]
+    }
+    ```
+
+    An `llm` object with a `model` key is one model. A list names several.
+  </Tab>
+</Tabs>
+
+## Choose what picks {#choose-what-picks}
+
+The first model in `llm` picks, unless you set `router_llm`:
+
+```python Code
+assistant = Agent(
+    role="Contract assistant",
+    goal="Help the legal team",
+    backstory="Precise and brief.",
+    llm={
+        "anthropic/claude-haiku-5-5": "Quick lookups and short replies",
+        "anthropic/claude-opus-5-6": "Contract review and anything with legal risk",
+    },
+    router_llm="gpt-6-luna",  # only picks; the models above do the work
+)
+```
+
+Picking happens before the work starts, so the person waits for it. A **decision model** keeps that wait short: it answers one question, "which of these fits?", instead of writing text.
+
+| `router_llm` | How it picks | Needs |
+|---|---|---|
+| `"gpt-6-luna"` | OpenAI's Decisions API | `OPENAI_API_KEY` |
+| `"typesafe-ai/jev-latest"` | TypeSafe's Jev | `uv add typesafe-sdk` and `TYPESAFE_API_KEY` |
+| Any other model | A regular request, usually slower | That provider's key |
+
+CrewAI checks once whether OpenAI's Decisions API serves an OpenAI model, and uses it if so. This also applies when the first model in `llm` picks.
+
+<Note>
+The model that picks reads the agent's role and goal, plus the task or the last few messages. If `router_llm` is from another provider, that provider receives them too.
+</Note>
+
+## What to expect {#what-to-expect}
+
+- **The model stays the same for the whole run**, including when a run continues after an approval. The next run picks again.
+- **A failed choice doesn't stop the run.** If picking fails or takes more than 15 seconds, the first model runs and a warning is logged.
+- **Every model needs its key.** A missing API key for any of them fails the first run.
+- **`agent.llm` stays the first model.** Setting it to another model turns the choice off.
+- **Token usage counts every model** and the request that picks one. Jev's own usage is not counted.
+- **`before_llm_call` hooks** apply to the request that picks, too.
+- **Checkpoints:** a crew checkpoint taken while such a task runs restarts that task, instead of continuing it midway.
+
+In a streamed chat, the same request also decides whether the person first sees [a quick first line](/edge/en/guides/agents/conversational-agents#a-quick-first-line).

@@ -1,0 +1,114 @@
+---
+title: Roteamento de modelos
+description: Dê vários modelos a um agente e deixe que o mais adequado seja escolhido a cada execução.
+icon: shuffle
+mode: "wide"
+---
+
+A maioria das solicitações não precisa do seu modelo mais forte. Dê vários modelos a um agente, e um deles é escolhido para cada execução: um `kickoff()`, uma tarefa de crew ou um turno de chat. Solicitações simples vão para um modelo rápido e barato, e as difíceis, para um modelo forte.
+
+## Dê vários modelos a um agente
+
+Nomeie cada modelo e diga quando usá-lo:
+
+```python Code
+from crewai import Agent
+
+assistant = Agent(
+    role="Chief of staff",
+    goal="Keep the week under control",
+    backstory="Precise and brief.",
+    llm={
+        "gpt-6-luna": "Everyday requests: lookups, short replies, scheduling",
+        "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing",
+    },
+)
+```
+
+A escolha é feita a partir das notas, então escreva sobre o trabalho, não sobre o modelo.
+
+Outras formas de passar os modelos:
+
+<Tabs>
+  <Tab title="Configurações por modelo">
+    Quando um modelo precisa de configurações próprias, passe um objeto e coloque a nota em `when`:
+
+    ```python Code
+    llm={
+        "gpt-6-luna": {"when": "Everyday requests", "reasoning_effort": "low"},
+        "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing",
+    }
+    ```
+  </Tab>
+  <Tab title="Uma lista, sem notas">
+    Liste os modelos, do mais leve ao mais forte. Cada modelo depois do primeiro só é usado em trabalhos que os anteriores provavelmente errariam. A lista também aceita objetos `LLM`:
+
+    ```python Code
+    llm=["gpt-6-luna", "anthropic/claude-sonnet-5-6"]
+    ```
+  </Tab>
+  <Tab title="agent.json">
+    Liste os modelos, do mais leve ao mais forte. Dê a cada um o seu `model`, uma nota em `when` e as configurações de que ele precisar:
+
+    ```json agent.json
+    {
+      "llm": [
+        {
+          "model": "gpt-6-luna",
+          "when": "Everyday requests: lookups, short replies, scheduling",
+          "reasoning_effort": "low"
+        },
+        {
+          "model": "anthropic/claude-sonnet-5-6",
+          "when": "Long documents, contracts and careful writing"
+        }
+      ]
+    }
+    ```
+
+    Um objeto `llm` com a chave `model` é um único modelo. Uma lista indica vários.
+  </Tab>
+</Tabs>
+
+## Defina qual modelo faz a escolha {#choose-what-picks}
+
+O primeiro modelo em `llm` faz a escolha, a menos que você defina `router_llm`:
+
+```python Code
+assistant = Agent(
+    role="Contract assistant",
+    goal="Help the legal team",
+    backstory="Precise and brief.",
+    llm={
+        "anthropic/claude-haiku-5-5": "Quick lookups and short replies",
+        "anthropic/claude-opus-5-6": "Contract review and anything with legal risk",
+    },
+    router_llm="gpt-6-luna",  # only picks; the models above do the work
+)
+```
+
+A escolha acontece antes de o trabalho começar, então a pessoa espera por ela. Um **modelo de decisão** encurta essa espera: ele responde a uma única pergunta, "qual destes serve?", em vez de escrever texto.
+
+| `router_llm` | Como escolhe | Precisa de |
+|---|---|---|
+| `"gpt-6-luna"` | Decisions API da OpenAI | `OPENAI_API_KEY` |
+| `"typesafe-ai/jev-latest"` | Jev, da TypeSafe | `uv add typesafe-sdk` e `TYPESAFE_API_KEY` |
+| Qualquer outro modelo | Uma requisição comum, geralmente mais lenta | A chave desse provedor |
+
+O CrewAI verifica uma vez se a Decisions API da OpenAI atende um modelo da OpenAI e, se atender, usa essa API. Isso também vale quando é o primeiro modelo em `llm` que escolhe.
+
+<Note>
+O modelo que escolhe lê o papel e o objetivo do agente, além da tarefa ou das últimas mensagens. Se `router_llm` for de outro provedor, esse provedor também recebe tudo isso.
+</Note>
+
+## O que esperar {#what-to-expect}
+
+- **O modelo é o mesmo durante toda a execução**, inclusive quando ela continua depois de uma aprovação. A execução seguinte escolhe de novo.
+- **Uma falha na escolha não interrompe a execução.** Se a escolha falhar ou levar mais de 15 segundos, o primeiro modelo é usado e um aviso é registrado.
+- **Todo modelo precisa da sua chave.** A falta da chave de API de qualquer um deles faz a primeira execução falhar.
+- **`agent.llm` continua sendo o primeiro modelo.** Atribuir outro modelo a ele desativa a escolha.
+- **O uso de tokens conta todos os modelos** e a requisição que escolhe um deles. O uso do próprio Jev não é contado.
+- **Os hooks `before_llm_call`** também se aplicam à requisição que escolhe.
+- **Checkpoints:** um checkpoint de crew feito durante uma tarefa assim reinicia a tarefa, em vez de continuá-la do meio.
+
+Em um chat com streaming, a mesma requisição também decide se a pessoa vê antes [uma primeira linha rápida](/edge/pt-BR/guides/agents/conversational-agents#a-quick-first-line).

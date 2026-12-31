@@ -1,0 +1,196 @@
+---
+title: "وكلاء المحادثة"
+description: "تحادث مع وكيل: احتفظ بالسجل بين الأدوار، وأرسل ملفات، وبُثّ الردود، واطلب الموافقة قبل تشغيل أداة."
+icon: comments
+mode: "wide"
+---
+
+اضبط `conversational=True` ليحتفظ الوكيل بسجل المحادثة. أرسل كل رسالة عبر `handle_turn()`:
+
+```python Code
+from crewai import Agent, LLM
+
+agent = Agent(
+    role="Assistant",
+    goal="Help the user accurately.",
+    backstory="A general-purpose assistant.",
+    llm=LLM(model="openai/gpt-6-luna", api="responses"),
+    conversational=True,
+)
+
+agent.handle_turn("Remember that my project is Cedar Finch.")
+reply = agent.handle_turn("What is my project's name?")
+print(reply.raw)
+```
+
+يعيد `handle_turn()` المخرجات نفسها التي يعيدها `kickoff()`. ولتجربة الوكيل في الطرفية، استخدم `chat()`:
+
+```python Code
+agent.chat()          # Plain terminal
+agent.chat(tui=True)  # Full terminal interface
+```
+
+يبقى `kickoff()` مستقلًا حتى مع وكيل المحادثة: فهو لا يقرأ المحادثة ولا يضيف إليها.
+
+## وكيل واحد لكل محادثة
+
+أنشئ `Agent` منفصلًا لكل محادثة. يربط الدور الأول الوكيل بجلسته:
+
+- استخدام `session_id` آخر مع الوكيل نفسه يرفع `ValueError`.
+- بدء دور أثناء تشغيل دور آخر يرفع `RuntimeError`.
+- تبدأ نسخة الوكيل بسجل فارغ.
+
+يُحفظ السجل في الذاكرة ويضيع عند انتهاء العملية، ما لم تكن للوكيل [حالة](/edge/ar/guides/agents/agent-state) أو تُعِدّ استمرارية Flow عبر `agent.as_flow()`، وهو الـ Flow الذي تعمل عليه المحادثة. معرّف الجلسة يسمّي المحادثة فقط. ويجب أن يتحقق تطبيقك ممن يحق له فتحها.
+
+## إرسال الملفات {#send-files}
+
+مرّر الصور والمستندات مع الرسالة التي تخصها. يتطلب ذلك `uv add 'crewai[file-processing]'`:
+
+```python Code
+from crewai_files import ImageFile
+
+reply = agent.handle_turn(
+    "What does this chart show?",
+    input_files={"chart": ImageFile(source="chart.png")},
+)
+```
+
+الملف الذي يستطيع النموذج قراءته، مثل الصورة، يذهب إلى النموذج مباشرة. أما الملفات الأخرى فيقرؤها الوكيل بأداة `read_file`. تذكر صفحة [الملفات](/ar/concepts/files) ما يقبله كل مزوّد.
+
+يُرسل الملف لدوره فقط. ترى الأدوار اللاحقة ما قيل عنه، لا الملف نفسه، لذا أرسله من جديد إذا احتاج الوكيل إلى النظر فيه مرة أخرى.
+
+## بث الرد {#stream-the-reply}
+
+يبث `chat()` الردود من تلقاء نفسه. وللبث في تطبيقك، استخدم `stream_turn()` على الـ Flow الذي تعمل عليه المحادثة:
+
+```python Code
+stream = agent.as_flow().stream_turn("Which orders are late, and why?")
+
+with stream:
+    for frame in stream.llm:
+        print(frame.content, end="", flush=True)
+
+print(stream.result.raw)
+```
+
+كل إطار هو [`StreamFrame`](/ar/learn/streaming-runtime-contract)، لذا يمكنك أيضًا عرض استدعاءات الأدوات لحظة حدوثها. لإيقاف البث، استخدم `agent.chat(stream=False)` أو `LLM(stream=False)`.
+
+### سطر أول سريع {#a-quick-first-line}
+
+عندما يحتاج الرد المبثوث إلى بعض الوقت، يرى الشخص أولًا سطرًا قصيرًا واحدًا، مثل "سأنظر في وضع صفقة Acme."، ثم الإجابة. ولا يوجد ما تحتاج إلى تفعيله.
+
+| ما لدى وكيلك | من يقرر الحاجة إلى السطر | من يكتبه |
+|---|---|---|
+| نموذج واحد | ذلك النموذج، في طلب صغير واحد | الطلب نفسه |
+| [عدة نماذج](/edge/ar/concepts/model-routing) | الطلب الذي يختار النموذج | النموذج الذي وقع عليه الاختيار |
+
+- **لا تنتظر الإجابة السطر أبدًا.** يُكتب السطر بالتوازي مع العمل، ويُحذف إذا بدأت الإجابة قبله.
+- **يعمل مع أي مزوّد**، ما دام النموذج يدعم استدعاء الدوال. ولا يظهر السطر مع النماذج الأخرى.
+- **لا يُحفظ** في سجل المحادثة. وتُحسب رموزه ضمن استخدام الدور إذا انتهى قبل انتهاء الدور.
+- **لا يظهر إلا في الأدوار المبثوثة.** ولا يظهر أبدًا مع `kickoff()` ولا في الأطقم ولا في الأدوار التي لا تُبَث.
+
+لعرض السطر بشكل مختلف عن الإجابة، تحقق من قيمة `response_id` فيه:
+
+```python Code
+for frame in stream.llm:
+    if frame.data.get("response_id") == "acknowledgement":
+        show_status(frame.content)
+    else:
+        show_answer(frame.content)
+```
+
+## طلب الموافقة قبل تشغيل أداة {#tool-approval}
+
+اذكر الأدوات التي تحتاج إلى موافقة الشخص في `tools_requiring_approval`. عندما يستدعي الوكيل إحداها، لا يعمل شيء ويتوقف الدور مؤقتًا:
+
+```python Code
+from crewai import Agent
+from crewai.flow import HumanFeedbackPending
+from crewai.tools import tool
+
+
+@tool("send_invoice")
+def send_invoice(customer: str, amount: int) -> str:
+    """Send an invoice to a customer."""
+    return "Invoice sent."
+
+
+agent = Agent(
+    role="Billing assistant",
+    goal="Send invoices",
+    backstory="You are concise.",
+    conversational=True,
+    tools=[send_invoice],
+    tools_requiring_approval=["send_invoice"],
+)
+
+turn = agent.handle_turn("Send Acme an invoice for 200 dollars.")
+
+while isinstance(turn, HumanFeedbackPending):
+    print(turn.context.method_output)  # The tool and its arguments
+    answer = input("approve or reject? ")
+    paused = type(agent.as_flow()).from_pending(turn.context.flow_id)
+    turn = paused.resume(answer)
+
+print(turn.raw)
+```
+
+| الرد | ما يحدث |
+|---|---|
+| `approve` | تعمل الأداة مرة واحدة بالوسائط المعروضة. يحصل الوكيل على النتيجة ويرد. |
+| `reject` أو عدم الرد | لا يعمل شيء. يُخبَر الوكيل بأن المستخدم رفض. |
+| أي نص آخر | لا يعمل شيء. يُخبَر الوكيل بأن المستخدم رفض، ويتلقى النص بوصفه رسالة من المستخدم، فيمكنه اقتراح استدعاء معدّل يطلب الموافقة من جديد. |
+
+ما يعمل هو دائمًا الاستدعاء المحفوظ، وليس أبدًا استدعاءً مرسلًا مع الرد. أجب عن الاستدعاء المنتظر قبل إرسال رسالة جديدة، فالرسالة الجديدة ترفع خطأً حتى ذلك الحين.
+
+يطابق الاسم الأداة مع بادئة خادم MCP الخاص بها أو بدونها: يطابق `crm_log_meeting` أيضًا `mcp_example_com_hubspot_crm_log_meeting`.
+
+### حدود الموافقة على الأدوات
+
+- **أدرج كل أداة تُغيّر شيئًا.** عندما يطلب النموذج عدة أدوات دفعة واحدة، تعمل الاستدعاءات التي تسبق أول أداة مدرجة دون طلب موافقة، ولا يلغيها `reject`.
+- **يُوافَق على كل استدعاء مدرج على حدة.** استدعاءان يعنيان سؤالين، واحدًا تلو الآخر. وقد يطلب الوكيل من جديد استدعاءً سبق أن عمل، لذا اعرض على الشخص كل استدعاء ولا توافق تلقائيًا أبدًا.
+- **لا يُعرض الاستدعاء الطويل جدًا للموافقة أبدًا.** إذا تجاوز 16,000 حرف بصيغة JSON، يُخبَر الوكيل بأن يختصره، فيرى الشخص الاستدعاء كاملًا دائمًا.
+- **خارج دور المحادثة، لا تعمل الأداة المدرجة أبدًا.** يشمل ذلك `kickoff()` والأطقم والوكيل داخل Flow عادي والوكيل الذي تستدعيه أداة وكيل آخر. ويُخبَر الوكيل بأن الأداة تحتاج إلى موافقة.
+- **لا حد زمني للاستدعاء المنتظر**، لكنه يضيع إذا ضاع تخزين الـ Flow. على CrewAI AMP، تحتاج العمّال (workers) إلى تخزين مشترك يبقى بعد إعادة التشغيل وإعادة النشر.
+- **لا تُخزَّن النتائج مؤقتًا أبدًا**، وتصل نتيجة الاستدعاء الموافق عليه إلى الوكيل كاملة.
+
+<Note>
+هذه ليست مراجعة بشرية ضمن الحلقة (human-in-the-loop). لا يجيب عنها إلا الشخص الذي في المحادثة. وعلى CrewAI AMP، لا تنشئ مراجعة ولا ترسل بريدًا إلكترونيًا ولا تتبع قواعد المعتمِدين.
+</Note>
+
+## ما يتذكره الوكيل {#what-the-agent-remembers}
+
+**الرسائل.** يرى كل دور الرسائل التي سبقته. وللحقائق التي ينبغي أن تبقى بعد محادثة واحدة، أضف [الذاكرة](/ar/concepts/memory).
+
+**نتائج الأدوات.** يرى الوكيل أيضًا استدعاءات الأدوات التي بُنيت عليها أحدث 10 ردود استخدمت أدوات، فيستطيع إعادة استخدام معرّف أو رقم لم يذكره:
+
+- يرسل أحدث هذه الردود نتائجه كاملة.
+- في الردود الأقدم، تُختصر قائمة العناصر، مثل الرسائل أو الصفوف، إلى سطر واحد لكل عنصر. ويفتح الوكيل العناصر التي يحتاجها بأداة `read_saved_result`.
+- تُحفظ استدعاءات الأدوات الأصلية فقط. ولا يحتفظ النموذج الذي لا يدعم استدعاء الدوال بأي منها.
+
+لإبقاء مخرجات أداة خارج الأدوار اللاحقة، كالبيانات السرية مثلًا، اضبط `keep_across_turns=False` على الأداة. ويظل الوكيل يرى أن الاستدعاء قد أُجري:
+
+```python Code
+from crewai.tools import BaseTool
+
+
+class LookupCustomer(BaseTool):
+    name: str = "lookup_customer"
+    description: str = "Fetch a customer's record."
+    keep_across_turns: bool = False
+```
+
+**المحادثات الطويلة.** المحادثة التي تتجاوز نافذة سياق النموذج تُلخَّص مرة واحدة، وتعيد الأدوار اللاحقة استخدام الملخص إلى أن تمتلئ النافذة من جديد. ويظل ما قاله المستخدم يُرسَل حرفيًا، بما لا يتجاوز ربع النافذة. ويحتفظ السجل الذي تعرضه للناس بكل الرسائل.
+
+**الحالة.** للبيانات التي يقرؤها تطبيقك أو الوكيل ويغيّرها، مثل قائمة المهام أو هوية المستخدم، أعطِ الوكيل [حالة](/edge/ar/guides/agents/agent-state).
+
+## الخطوات التالية
+
+<CardGroup cols={2}>
+  <Card title="حالة الوكيل" icon="database" href="/edge/ar/guides/agents/agent-state">
+    احتفظ ببيانات محددة الأنواع بين الأدوار.
+  </Card>
+  <Card title="الوكلاء المُدارون" icon="cloud" href="/edge/ar/guides/agents/managed-agents">
+    ضع المحادثة خلف واجهة API على CrewAI AMP.
+  </Card>
+</CardGroup>

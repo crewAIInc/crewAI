@@ -1,0 +1,163 @@
+---
+title: "Agentes gerenciados"
+description: "Faça o deploy de um agente no CrewAI AMP e converse com ele pela API de chat ou por um app web."
+icon: cloud
+mode: "wide"
+---
+
+Um agente gerenciado é um [projeto de Agent independente](/edge/pt-BR/guides/agents/standalone-agent-projects) implantado no CrewAI AMP. Você escreve a definição de um agente. O AMP o executa, mantém o histórico de cada chat e oferece uma API para ele. Você não escreve servidor, Flow nem `main.py`.
+
+Há três formas de usar um:
+
+| Você quer | Use |
+|---|---|
+| Um chat no seu app web | [AG-UI](/edge/pt-BR/guides/frontend/ag-ui-on-amp) |
+| Um chat a partir do seu próprio backend | A API de chat, nesta página |
+| Uma resposta, sem chat | [`POST /kickoff`](#run-it-once) |
+
+## Deploy
+
+Na pasta do projeto, valide o projeto e depois faça o deploy como descrito na [referência da CLI](/edge/pt-BR/concepts/cli):
+
+```shell Terminal
+crewai deploy validate
+```
+
+Defina as chaves dos provedores, como `OPENAI_API_KEY`, no ambiente do deployment. O `.env` do projeto não é enviado.
+
+Toda requisição abaixo precisa do token do deployment em um cabeçalho `Authorization: Bearer <deployment-token>`.
+
+<Warning>
+Com o token do deployment, qualquer pessoa que saiba o `session_id` de um chat pode lê-lo e continuá-lo. Mantenha o token no seu servidor, nunca o envie a um navegador e verifique no seu servidor quem pode abrir cada chat.
+</Warning>
+
+## Chat
+
+Inicie uma sessão e depois envie mensagens para ela:
+
+```http
+POST /chat/start
+Authorization: Bearer <deployment-token>
+Content-Type: application/json
+
+{}
+```
+
+```http
+POST /chat/<session_id>/message
+Authorization: Bearer <deployment-token>
+Content-Type: application/json
+
+{"message": "Remember that my project is Cedar Finch."}
+```
+
+Cada mensagem retorna um `kickoff_id`, que identifica o turno. Uma sessão executa um turno por vez. Enquanto um turno roda ou aguarda uma resposta, outra mensagem recebe `409` com `"code": "session_busy"`.
+
+Uma mensagem também pode levar:
+
+| Campo | O que faz |
+|---|---|
+| `inputFiles` | [Arquivos](#send-files) para este turno |
+| `state` | Valores para os campos em `external_editable_state`. Veja [Estado do agente](/edge/pt-BR/guides/agents/agent-state). |
+| `stream` | Defina como `false` para receber só a resposta pronta |
+
+Para ler as mensagens de uma sessão:
+
+```http
+GET /chat/<session_id>/history
+Authorization: Bearer <deployment-token>
+```
+
+As sessões não compartilham histórico. Quanto tempo uma sessão dura depende do armazenamento do deployment.
+
+### Enviar arquivos {#send-files}
+
+Dê a cada arquivo um nome e uma URL `http` ou `https`, até 20 por mensagem:
+
+```json
+{
+  "message": "What does this chart show?",
+  "inputFiles": {
+    "chart": "https://example.com/chart.png"
+  }
+}
+```
+
+Se a URL não deixar claro o tipo do arquivo, envie `{"url": "...", "content_type": "image/png"}` no lugar dela. Como em qualquer chat, um arquivo é enviado [apenas no seu próprio turno](/edge/pt-BR/guides/agents/conversational-agents#send-files).
+
+## Acompanhar um turno
+
+Leia o turno em andamento como server-sent events. Conecte logo depois de enviar a mensagem:
+
+```http
+GET /chat/<session_id>/stream/events
+Authorization: Bearer <deployment-token>
+```
+
+O `data` de cada evento é um frame JSON com `type`, `kickoff_id`, `session_id`, `timestamp`, `stream_id` e `data`:
+
+| `type` | Quando | O que `data` traz |
+|---|---|---|
+| `llm_stream_chunk` | Conforme a resposta é escrita | `chunk`, o próximo trecho de texto. Ignore o evento quando `tool_call` estiver definido. |
+| `turn_paused` | Uma ferramenta precisa de aprovação | Veja [Responder a uma aprovação de ferramenta](#answer-a-tool-approval) |
+| `turn_completed` | O turno terminou | `result`, a resposta, e `state`, se o agente tiver um |
+| `turn_failed` | O turno falhou ou foi parado | `error` ou `reason` |
+
+O stream também envia eventos de ferramentas, de chamadas ao modelo e das etapas do turno. Você pode ignorar os que não usa.
+
+- Adicione `?events=llm_stream_chunk,turn_paused` para receber só esses tipos. `turn_completed` e `turn_failed` são sempre enviados.
+- Adicione `?last_event_id=<stream_id>` para continuar depois de um frame que você já recebeu.
+- Depois que o turno termina, esta rota responde `409`. Obtenha o resultado em `GET /status/<kickoff_id>`.
+- Envie o token no cabeçalho. O stream recusa um token na URL, porque URLs acabam em logs.
+
+Quando uma resposta vai demorar, o primeiro texto pode ser [uma primeira linha rápida](/edge/pt-BR/guides/agents/conversational-agents#a-quick-first-line), como "Vou conferir os pedidos." O `response_id` dela é `acknowledgement`, e ela não faz parte de `result` nem do histórico. Pegue a resposta final em `turn_completed`, não na junção dos trechos.
+
+## Responder a uma aprovação de ferramenta {#answer-a-tool-approval}
+
+Quando o agente chama uma das suas [`tools_requiring_approval`](/edge/pt-BR/guides/agents/conversational-agents#tool-approval), o turno pausa e o stream envia `turn_paused`. Seu `data` traz:
+
+- `review_id`: o que enviar de volta
+- `message`: a pergunta a mostrar
+- `output`: a chamada, como texto JSON: `{"tool": ..., "arguments": ...}`
+- `emit`: as opções, `approve` e `reject`
+- `confirmation`: `true`
+- `state`: o estado do agente, se ele tiver um
+
+O stream continua aberto. Envie a resposta da pessoa:
+
+```http
+POST /chat/<session_id>/review
+Authorization: Bearer <deployment-token>
+Content-Type: application/json
+
+{"review_id": "<review_id>", "answer": "approve"}
+```
+
+A rota retorna `204`, e o restante do turno chega pelo mesmo stream. Qualquer resposta diferente de `approve` recusa a chamada e passa as palavras da pessoa ao agente. A primeira resposta vence. `409` significa que o turno não está esperando por essa revisão.
+
+Uma aprovação de ferramenta é respondida só no chat, aqui ou via [AG-UI](/edge/pt-BR/guides/frontend/ag-ui-on-amp). Ela nunca aparece na fila de revisões do AMP.
+
+<Accordion title="Revisões de um Flow conversacional">
+Os passos `@human_feedback(..., answer_in_chat=True)` de um Flow conversacional pausam do mesmo jeito, sem `confirmation`, e esta rota envia a resposta ao AMP. Com o token de um usuário do AMP, o AMP registra essa pessoa como quem respondeu e recusa a resposta com `403` se ela não puder responder a essa revisão. Nesse caso, a revisão continua aberta. Com o token do deployment, o AMP não registra ninguém.
+</Accordion>
+
+## Parar um turno
+
+```http
+POST /stop/<kickoff_id>
+Authorization: Bearer <deployment-token>
+```
+
+O stream termina com `turn_failed` e um `reason` igual a `"stopped"`. A sessão aceita a próxima mensagem na hora.
+
+## Executar uma vez {#run-it-once}
+
+`POST /kickoff` executa o agente sem chat. Nada é lembrado entre as chamadas:
+
+```json
+{"inputs": {"messages": "What are the support hours?"}}
+```
+
+## Traces
+
+Todo turno de uma sessão leva o mesmo ID de conversa (`gen_ai.conversation.id`) no seu trace, então o AMP agrupa os turnos de um chat.

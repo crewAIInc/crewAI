@@ -125,7 +125,12 @@ Use the entrypoint that matches the runtime you are streaming:
 | Async Flow | `flow.astream(...)` or `await flow.kickoff_async(...)` when `stream=True` |
 | Direct LLM call | `llm.stream_events(...)` |
 | Conversational Flow turn | `flow.stream_turn(...)` |
+| [Conversational Agent](/edge/en/guides/agents/conversational-agents#stream-the-reply) turn | `agent.as_flow().stream_turn(...)` |
 | Crew | `Crew(..., stream=True).kickoff(...)` returns `CrewStreamingOutput` |
+
+An `agent.kickoff(...)` returns only its result.
+
+When a conversational agent's reply will take a while, its stream also carries [a quick first line](/edge/en/guides/agents/conversational-agents#a-quick-first-line): an `llm_stream_chunk` whose `response_id` is `acknowledgement`.
 
 Direct `llm.call(...)` still returns the final assembled LLM result. Use `llm.stream_events(...)` when you want to iterate over LLM chunks as they arrive.
 
