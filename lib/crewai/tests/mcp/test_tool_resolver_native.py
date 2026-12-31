@@ -246,3 +246,29 @@ class TestRefusedInputSchema:
         assert set(schemas["good"]["args_schema"].model_fields) == {"q"}
         assert schemas["bad"]["args_schema"] is None
         assert _refused_schema_warning("bad") in caplog.text
+
+
+class TestResolveExternalOriginalName:
+    """tools/call must use the server's exact tool name, not the sanitized one."""
+
+    @pytest.mark.block_network(allowed_hosts=[r"^127\.0\.0\.1$"])
+    def test_hyphenated_tool_keeps_original_name(self, resolver):
+        tools = [
+            {
+                "name": "search-web",
+                "inputSchema": _GOOD_SCHEMA,
+                "description": "Search",
+            }
+        ]
+
+        def respond(request: Request) -> Reply:
+            if request.json and request.json.get("method") == "tools/list":
+                return json_reply(result(request, {"tools": tools}))
+            return minimal_mcp(request)
+
+        with serve(ScriptedServer(respond)) as url:
+            resolved = resolver._resolve_external(f"{url}/mcp")
+
+        assert len(resolved) == 1
+        assert resolved[0].name.endswith("_search_web")
+        assert resolved[0].original_tool_name == "search-web"
