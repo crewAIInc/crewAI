@@ -179,6 +179,19 @@ class TestSkillCacheManager:
         assert cache.list_cached() == [expected]
         assert (broken / ".crewai_meta.json").read_bytes() == metadata
 
+    @pytest.mark.parametrize("metadata", ['["not", "dict"]', "42", '"text"', "null"])
+    def test_list_cached_skips_non_object_metadata(
+        self, tmp_path: Path, metadata: str
+    ) -> None:
+        cache = SkillCacheManager(cache_root=tmp_path)
+        archive = _make_tar_gz({"SKILL.md": "content"})
+        broken = cache.store("acme", "a-broken", "1.0.0", archive)
+        healthy = cache.store("acme", "z-healthy", "1.0.0", archive)
+        (broken / ".crewai_meta.json").write_text(metadata, encoding="utf-8")
+        expected = json.loads((healthy / ".crewai_meta.json").read_text())
+
+        assert cache.list_cached() == [expected]
+
     def test_invalidate_existing(self, tmp_path: Path) -> None:
         cache = SkillCacheManager(cache_root=tmp_path)
         archive = _make_tar_gz({"SKILL.md": "x"})
