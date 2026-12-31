@@ -3104,6 +3104,27 @@ def test_expression_empty_context_overrides_stored_context():
         expression.evaluate({})
 
 
+@pytest.mark.parametrize(
+    "template",
+    [
+        "Ticket ${state.id}: ${outputs.review}",
+        {"id": "${state.id}", "details": ["${outputs.review}"]},
+    ],
+)
+def test_template_validation_reuses_allowed_root_iterator(template: Any) -> None:
+    from crewai.flow.expressions import Expression
+
+    Expression(template).validate_template(allowed_roots=iter(["state", "outputs"]))
+
+
+def test_allowed_root_iterator_still_rejects_unknown_roots() -> None:
+    from crewai.flow.expressions import Expression, ExpressionError
+
+    template = Expression(["${state.id}", "${other.review}"])
+    with pytest.raises(ExpressionError, match=r"with block\[1\].*'other'"):
+        template.validate_template(allowed_roots=iter(["state", "outputs"]))
+
+
 def test_expression_template_empty_context_overrides_stored_context():
     from crewai.flow.expressions import Expression, ExpressionError
 

@@ -276,7 +276,7 @@ class Expression:
     ) -> None:
         """Validate ``${...}`` expressions inside nested strings as CEL."""
         self._validate_template_value(
-            self.value, allowed_roots=allowed_roots, source=source
+            self.value, allowed_roots=frozenset(allowed_roots), source=source
         )
 
     def evaluate(self, context: dict[str, Any] | None = None) -> Any:
