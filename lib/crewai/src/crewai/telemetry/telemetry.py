@@ -211,7 +211,7 @@ class Telemetry:
             original_handler = signal.getsignal(sig)
             self._original_handlers[sig] = original_handler
 
-            def handler(signum: int, frame: Any) -> None:
+            def dispatch(signum: int, frame: Any) -> None:
                 crewai_event_bus.emit(self, event_class())
                 # Let handlers such as checkpoint writes finish before the
                 # process stops.
@@ -225,6 +225,18 @@ class Telemetry:
                         original_handler(signum, frame)
                 elif shutdown:
                     raise SystemExit(0)
+
+            def handler(signum: int, frame: Any) -> None:
+                try:
+                    loop = asyncio.get_running_loop()
+                except RuntimeError:
+                    dispatch(signum, frame)
+                else:
+                    # A signal can interrupt executor.submit() while it holds
+                    # the non-reentrant shutdown lock. Emit only after the
+                    # interrupted loop callback has returned and the loop
+                    # can process its ready callbacks again.
+                    loop.call_soon_threadsafe(dispatch, signum, frame)
 
             signal.signal(sig, handler)
         except ValueError as e:
