@@ -72,8 +72,9 @@ class TaskOutput(BaseModel):
         Returns:
             Self with updated summary field.
         """
-        excerpt = " ".join(self.description.split(" ")[:10])
-        self.summary = f"{excerpt}..."
+        if self.summary is None:
+            excerpt = " ".join(self.description.split(" ")[:10])
+            self.summary = f"{excerpt}..."
         return self
 
     @property
