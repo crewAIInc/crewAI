@@ -1169,13 +1169,14 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 ) in listener_edges:
                     if current not in events:
                         continue
-                    if tracks_fired:
-                        self._fired_or_listeners.discard(listener_name)
-                    # Walk past a listener only when this trigger alone runs it:
-                    # an and_() gate also needs its other events, so what listens
-                    # beyond it is not guaranteed to fire in this cycle.
+                    # Walk past (and re-arm) a listener only when this trigger
+                    # alone runs it: an and_() gate also needs its other events,
+                    # so the listener is not guaranteed to run in this cycle and
+                    # stays fired.
                     if not _condition_satisfied(condition, {current}):
                         continue
+                    if tracks_fired:
+                        self._fired_or_listeners.discard(listener_name)
                     emitted = self._emitted_events(listener_name, method_definition)
                     pending.extend(e for e in emitted if e not in visited)
                 for start_name, condition, events in start_edges:

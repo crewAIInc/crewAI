@@ -202,3 +202,34 @@ def test_rearm_follows_a_declared_human_feedback_outcome():
     flow._rearm_downstream_or_listeners("ask")
 
     assert "after_any_answer" not in flow._fired_or_listeners
+
+
+def test_rearm_keeps_or_listener_when_trigger_alone_does_not_satisfy_it():
+    """An or_(and_(a, b), c) listener is not re-armed when only a fires: the
+    trigger alone does not satisfy its condition, so it stays fired."""
+
+    class OrAndFlow(Flow):
+        @start()
+        def a(self):
+            return "a"
+
+        @start()
+        def b(self):
+            return "b"
+
+        @start()
+        def c(self):
+            return "c"
+
+        @listen(or_(and_(a, b), c))
+        def merge(self):
+            return "merge"
+
+    flow = OrAndFlow()
+    flow._fired_or_listeners.add("merge")
+
+    flow._rearm_downstream_or_listeners("a")
+    assert "merge" in flow._fired_or_listeners
+
+    flow._rearm_downstream_or_listeners("c")
+    assert "merge" not in flow._fired_or_listeners
