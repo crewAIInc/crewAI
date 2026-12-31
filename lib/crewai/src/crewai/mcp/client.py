@@ -22,7 +22,7 @@ from crewai.events.types.mcp_events import (
     MCPToolExecutionFailedEvent,
     MCPToolExecutionStartedEvent,
 )
-from crewai.mcp.content import content_blocks_to_text
+from crewai.mcp.content import tool_result_to_text
 from crewai.mcp.exceptions import (
     MCPConnectionError,
     error_for_status,
@@ -561,12 +561,7 @@ class MCPClient:
             timeout=self.execution_timeout,
         )
 
-        if result.content:
-            return _MCPToolResult(
-                content_blocks_to_text(result.content), result.isError
-            )
-
-        return _MCPToolResult(str(result), result.isError)
+        return _MCPToolResult(tool_result_to_text(result), result.isError)
 
     async def list_prompts(self) -> list[dict[str, Any]]:
         """List available prompts from MCP server.
