@@ -239,12 +239,74 @@ class SnowflakeCompletion(OpenAICompletion):
                 summary = SnowflakeCompletion._summarize_tool_results(
                     messages[index + 1 : lookahead], expected_ids
                 )
-                if summary:
-                    sanitized.append({"role": "user", "content": summary})
+                # The assistant turn itself is dropped, so carry its text
+                # and the tool-call arguments into the summary; otherwise
+                # the model loses what was asked and why.
+                preamble = SnowflakeCompletion._describe_assistant_tool_turn(message)
+                content = "\n".join(part for part in (preamble, summary) if part)
+                if content:
+                    sanitized.append({"role": "user", "content": content})
+            else:
+                # Dangling tool use: drop the calls, keep any assistant
+                # text so the reasoning leading here is not lost.
+                text = SnowflakeCompletion._assistant_text(message)
+                if text:
+                    sanitized.append({"role": "assistant", "content": text})
 
             index = lookahead
 
         return sanitized
+
+    @staticmethod
+    def _assistant_text(message: LLMMessage) -> str:
+        """Extract plain text from an assistant message, skipping tool blocks."""
+        content = message.get("content")
+        if isinstance(content, str):
+            return content.strip()
+        if isinstance(content, list):
+            parts = [
+                block["text"]
+                for block in content
+                if isinstance(block, dict)
+                and block.get("type") in (None, "text")
+                and isinstance(block.get("text"), str)
+            ]
+            return " ".join(parts).strip()
+        return ""
+
+    @staticmethod
+    def _describe_assistant_tool_turn(message: LLMMessage) -> str:
+        """Render an assistant tool-use turn as text for the summary."""
+        lines: list[str] = []
+        text = SnowflakeCompletion._assistant_text(message)
+        if text:
+            lines.append(f"Assistant said: {text}")
+
+        calls: list[str] = []
+        for tool_call in message.get("tool_calls") or []:
+            if not isinstance(tool_call, dict):
+                continue
+            function = tool_call.get("function")
+            if isinstance(function, dict):
+                name = function.get("name") or "tool"
+                arguments = function.get("arguments")
+            else:
+                name = tool_call.get("name") or "tool"
+                arguments = tool_call.get("arguments")
+            calls.append(f"- {name}({arguments})" if arguments else f"- {name}()")
+        content = message.get("content")
+        if isinstance(content, list):
+            for block in content:
+                if isinstance(block, dict) and isinstance(block.get("toolUse"), dict):
+                    tool_use = block["toolUse"]
+                    name = tool_use.get("name") or "tool"
+                    arguments = tool_use.get("input")
+                    calls.append(
+                        f"- {name}({arguments})" if arguments else f"- {name}()"
+                    )
+        if calls:
+            lines.append("Assistant called tools:\n" + "\n".join(calls))
+        return "\n".join(lines)
 
     @staticmethod
     def _summarize_tool_results(
