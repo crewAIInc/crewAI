@@ -672,6 +672,16 @@ def test_env_var_in_dotenv_does_not_warn(tmp_path: Path) -> None:
     assert "env_vars_not_in_dotenv" not in _codes(v)
 
 
+def test_env_var_in_dotenv_with_export_prefix_does_not_warn(tmp_path: Path) -> None:
+    pkg = _scaffold_standard_crew(tmp_path)
+    (pkg / "tools.py").write_text(
+        'import os\nkey = os.getenv("TAVILY_API_KEY")\n'
+    )
+    (tmp_path / ".env").write_text("export TAVILY_API_KEY=tvly-test\n")
+    v = _run_without_import_check(tmp_path)
+    assert "env_vars_not_in_dotenv" not in _codes(v)
+
+
 def test_old_crewai_pin_in_uv_lock_warns(tmp_path: Path) -> None:
     _scaffold_standard_crew(tmp_path)
     (tmp_path / "uv.lock").write_text(

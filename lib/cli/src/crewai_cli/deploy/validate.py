@@ -151,6 +151,21 @@ class _JSONProjectEnvironmentError(RuntimeError):
     )
 
 
+def _dotenv_keys(env_file: Path) -> set[str]:
+    """Keys set in a ``.env`` file, accepting the dotenv ``export`` prefix."""
+    keys: set[str] = set()
+    if not env_file.exists():
+        return keys
+    for line in env_file.read_text(errors="ignore").splitlines():
+        line = line.strip().lstrip("\ufeff")
+        if line.startswith("export "):
+            line = line[len("export ") :].lstrip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        keys.add(line.split("=", 1)[0].strip())
+    return keys
+
+
 def _find_json_project_file(directory: Path, stem: str) -> Path | None:
     for extension in (".jsonc", ".json"):
         candidate = directory / f"{stem}{extension}"
@@ -473,14 +488,7 @@ class DeployValidator:
             )
             referenced.update(env_pattern.findall(text))
 
-        env_file = self.project_root / ".env"
-        env_keys: set[str] = set()
-        if env_file.exists():
-            for line in env_file.read_text(errors="ignore").splitlines():
-                line = line.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                env_keys.add(line.split("=", 1)[0].strip())
+        env_keys = _dotenv_keys(self.project_root / ".env")
 
         missing_known = sorted(
             var
@@ -1163,14 +1171,7 @@ class DeployValidator:
                 continue
             referenced.update(re.findall(r"\$\{?([A-Z][A-Z0-9_]+)\}?", text))
 
-        env_file = self.project_root / ".env"
-        env_keys: set[str] = set()
-        if env_file.exists():
-            for line in env_file.read_text(errors="ignore").splitlines():
-                line = line.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                env_keys.add(line.split("=", 1)[0].strip())
+        env_keys = _dotenv_keys(self.project_root / ".env")
 
         missing_known: list[str] = sorted(
             var
