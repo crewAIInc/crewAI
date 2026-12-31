@@ -211,7 +211,11 @@ def crew(
         """
         instantiated_tasks: list[Task] = []
         instantiated_agents: list[Agent] = []
-        agent_roles: set[str] = set()
+        # Deduplicate by identity, not role: the same (memoized) agent
+        # instance is reached via its task and its @agent method and must
+        # be listed once, but two distinct agents may share a role string
+        # while differing in goal, tools or LLM.
+        seen_agent_ids: set[int] = set()
 
         tasks = self.__crew_metadata__["original_tasks"].items()
         agents = self.__crew_metadata__["original_agents"].items()
@@ -220,15 +224,15 @@ def crew(
             task_instance = _call_method(task_method, self)
             instantiated_tasks.append(task_instance)
             agent_instance = getattr(task_instance, "agent", None)
-            if agent_instance and agent_instance.role not in agent_roles:
+            if agent_instance and id(agent_instance) not in seen_agent_ids:
                 instantiated_agents.append(agent_instance)
-                agent_roles.add(agent_instance.role)
+                seen_agent_ids.add(id(agent_instance))
 
         for _, agent_method in agents:
             agent_instance = _call_method(agent_method, self)
-            if agent_instance.role not in agent_roles:
+            if id(agent_instance) not in seen_agent_ids:
                 instantiated_agents.append(agent_instance)
-                agent_roles.add(agent_instance.role)
+                seen_agent_ids.add(id(agent_instance))
 
         self.agents = instantiated_agents
         self.tasks = instantiated_tasks

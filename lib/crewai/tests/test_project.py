@@ -129,6 +129,49 @@ def test_task_memoization():
     )
 
 
+@CrewBase
+class _SameRoleCrew:
+    # No YAML config: the default config/ paths would resolve to the
+    # test fixtures for InternalCrew, whose tasks reference other agents.
+    agents_config = None  # type: ignore[assignment]
+    tasks_config = None  # type: ignore[assignment]
+
+    @agent
+    def writer_a(self):
+        return Agent(role="Writer", goal="write short", backstory="a")
+
+    @agent
+    def writer_b(self):
+        return Agent(role="Writer", goal="write long", backstory="b")
+
+    @task
+    def short_task(self):
+        return Task(
+            description="short", expected_output="o", agent=self.writer_a()
+        )
+
+    @task
+    def long_task(self):
+        return Task(description="long", expected_output="o", agent=self.writer_b())
+
+    @crew
+    def crew(self):
+        return Crew(agents=self.agents, tasks=self.tasks)
+
+
+def test_crew_keeps_distinct_agents_sharing_a_role():
+    """Two agents with the same role string must both reach crew.agents.
+
+    Regression: the @crew wrapper deduplicated agents by role, silently
+    dropping the second distinct agent even though its task used it.
+    """
+    crew_instance = _SameRoleCrew().crew()
+
+    assert [a.goal for a in crew_instance.agents] == ["write short", "write long"]
+    # The same instance reached via task and @agent method is listed once.
+    assert len({id(a) for a in crew_instance.agents}) == 2
+
+
 def test_crew_memoization():
     crew = InternalCrew()
     first_call_result = crew.crew()
