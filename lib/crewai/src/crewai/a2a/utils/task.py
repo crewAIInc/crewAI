@@ -175,10 +175,21 @@ def cancellable(
         cancel_watch = asyncio.create_task(watch_for_cancel())
 
         try:
-            done, _ = await asyncio.wait(
-                [execute_task, cancel_watch],
-                return_when=asyncio.FIRST_COMPLETED,
-            )
+            try:
+                done, _ = await asyncio.wait(
+                    [execute_task, cancel_watch],
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+            except asyncio.CancelledError:
+                # The caller cancelled this wrapper (disconnect, shutdown).
+                # asyncio.wait does not propagate that to its children, so
+                # cancel and reap both here; otherwise the execution keeps
+                # running as an orphan that a later cancel() cannot stop,
+                # because the finally below deletes the cancel flag.
+                execute_task.cancel()
+                cancel_watch.cancel()
+                await asyncio.gather(execute_task, cancel_watch, return_exceptions=True)
+                raise
 
             if cancel_watch in done:
                 execute_task.cancel()
@@ -187,9 +198,11 @@ def cancellable(
                 except asyncio.CancelledError:
                     pass
                 raise asyncio.CancelledError(f"Task {task_id} was cancelled")
-            cancel_watch.cancel()
             return execute_task.result()
         finally:
+            if not cancel_watch.done():
+                cancel_watch.cancel()
+            await asyncio.gather(cancel_watch, return_exceptions=True)
             await cache.delete(f"cancel:{task_id}")
 
     return wrapper
