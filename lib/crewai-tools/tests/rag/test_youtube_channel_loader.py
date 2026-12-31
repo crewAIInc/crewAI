@@ -46,3 +46,13 @@ def test_real_channel_urls_accepted(url: str, monkeypatch: pytest.MonkeyPatch) -
 
     assert result.metadata["channel_name"] == "CrewAI"
     assert result.metadata["num_videos_loaded"] == 0
+
+
+@pytest.mark.parametrize("max_videos", [-1, 2.5, "3", True])
+def test_invalid_max_videos_rejected(max_videos) -> None:
+    """Negative/non-integer limits must not slice-load the whole channel."""
+    with pytest.raises(ValueError, match="max_videos"):
+        YoutubeChannelLoader().load(
+            SourceContent("https://www.youtube.com/@crewai"),
+            max_videos=max_videos,
+        )
