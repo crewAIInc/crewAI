@@ -15,11 +15,22 @@ Sending the chat shape to /v1/responses is rejected outright:
 Verified against the live endpoint: the chat shape 400s, the native items complete.
 """
 
+import base64
+from unittest.mock import MagicMock
+
+from crewai_files import ImageFile
 import pytest
 
+from crewai.llm import LLM
+from crewai.llms.providers.openai import completion
 from crewai.llms.providers.openai.completion import OpenAICompletion
 from crewai.utilities.agent_utils import extract_tool_call_info, is_tool_call_list
 
+
+# A valid 1x1 PNG.
+PIXEL = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+)
 
 # The shape OpenAICompletion._extract_function_calls_from_response builds from a
 # Responses payload: no nested "function" object, no "input".
@@ -331,3 +342,50 @@ class TestResponsesContentParts:
 
         types = [p["type"] for m in params["input"] if isinstance(m.get("content"), list) for p in m["content"]]
         assert types == ["input_text", "input_image"]
+
+    @pytest.mark.parametrize("path", ["switched to responses", "azure", "token count"])
+    def test_every_route_to_responses_translates_a_picture(self, monkeypatch, path):
+        """The picture is labelled for the API that was set, not where it ends up."""
+        picture = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}
+        chat_parts = {
+            "role": "user",
+            "content": [{"type": "text", "text": "What color is this?"}, picture],
+        }
+        sent = []
+        monkeypatch.setattr(completion, "_LEARNED_RESPONSES_ONLY_MODELS", set())
+        monkeypatch.setattr(
+            OpenAICompletion,
+            "_handle_responses",
+            lambda self, params, **_: sent.append(params) or "Red",
+        )
+        llm = OpenAICompletion(model="gpt-6.3-astra", api_key="test")
+
+        if path == "switched to responses":
+            assert llm.api == "completions"
+            llm._remember_responses_only_model()
+            attached = {
+                "role": "user",
+                "content": "What color is this?",
+                "files": {"pic": ImageFile(source=PIXEL)},
+            }
+            assert llm.call([attached]) == "Red"
+        elif path == "azure":
+            pytest.importorskip("azure.ai.inference")
+            azure = LLM(
+                model="azure/gpt-6-luna",
+                api="responses",
+                api_key="test",
+                endpoint="https://test.openai.azure.com",
+            )
+            assert azure.call([chat_parts]) == "Red"
+        else:
+            client = MagicMock()
+            client.responses.input_tokens.count.side_effect = lambda **params: (
+                sent.append(params) or MagicMock(input_tokens=7)
+            )
+            monkeypatch.setattr(OpenAICompletion, "_get_sync_client", lambda _: client)
+            assert llm.get_input_tokens_count([chat_parts]) == 7
+
+        parts = sent[0]["input"][-1]["content"]
+        assert [part["type"] for part in parts] == ["input_text", "input_image"]
+        assert parts[1]["image_url"].startswith("data:image/png;base64,")

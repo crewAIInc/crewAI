@@ -1077,6 +1077,9 @@ class OpenAICompletion(BaseLLM):
             Invalid value: 'text'. Supported values are: 'input_text',
             'input_image', ... 'param': 'input[5].content[0].type'
 
+        The error names the first part even when a later one, such as
+        ``image_url``, is what was refused.
+
         Anything else is already valid and passes through unchanged.
         """
         role = message.get("role")
