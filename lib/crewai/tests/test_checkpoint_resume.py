@@ -300,3 +300,36 @@ class TestFlowOutputsAcrossRestore:
         restored.kickoff()
 
         assert received == ["orders", "orders"]
+
+    @pytest.mark.parametrize(
+        ("recorded", "expected"),
+        [
+            pytest.param(["customers", "orders"], "orders", id="older-checkpoint"),
+            pytest.param(
+                [{"method": "load_customers", "output": "customers"}],
+                None,
+                id="only-another-method",
+            ),
+        ],
+    )
+    def test_listener_when_its_start_method_has_no_recorded_output(
+        self, recorded: list[Any], expected: str | None
+    ) -> None:
+        received: list[str | None] = []
+
+        class ReportFlow(Flow):
+            @start()
+            def load_orders(self) -> str:
+                raise AssertionError("already completed")
+
+            @listen(load_orders)
+            def summarize_orders(self, orders: str | None) -> None:
+                received.append(orders)
+
+        flow = ReportFlow()
+        flow.checkpoint_completed_methods = {"load_orders"}
+        flow.checkpoint_method_outputs = recorded
+        flow._restore_from_checkpoint()
+        flow.kickoff()
+
+        assert received == [expected]

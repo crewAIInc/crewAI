@@ -2879,14 +2879,19 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
     def _recorded_output(self, method_name: FlowMethodName) -> Any:
         """Return the latest output recorded for a completed method.
 
-        Outputs recorded without their method name cannot be matched, so the
-        last output of the flow is returned when the method has no entry.
+        Older checkpoints recorded outputs without their method name, so the
+        last of those is returned when the method has no output of its own.
         """
-        for entry in reversed(self._method_outputs):
-            if isinstance(entry, dict) and entry.get("method") == str(method_name):
-                return entry.get("output")
-        method_outputs = self.method_outputs
-        return method_outputs[-1] if method_outputs else None
+        recorded = [
+            (entry.get("method") if isinstance(entry, dict) else None, output)
+            for entry, output in zip(
+                self._method_outputs, self.method_outputs, strict=True
+            )
+        ]
+        for name, output in reversed(recorded):
+            if name == str(method_name):
+                return output
+        return next((output for name, output in reversed(recorded) if not name), None)
 
     async def _execute_start_method(self, start_method_name: FlowMethodName) -> None:
         """Executes a flow's start method and its triggered listeners.
