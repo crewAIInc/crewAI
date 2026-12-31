@@ -1058,6 +1058,57 @@ def _crew_with_placeholders(*names: str) -> object:
     )
 
 
+def _crew_with_artifact_path() -> object:
+    from types import SimpleNamespace
+
+    artifact = SimpleNamespace(file_path="reports/{batch_id}.pdf")
+    return SimpleNamespace(
+        agents=[],
+        tasks=[SimpleNamespace(artifact=artifact), SimpleNamespace(artifact=True)],
+    )
+
+
+def test_artifact_path_input_is_required_before_kickoff(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as exc:
+        run_crew_module._resolve_crew_inputs(
+            _crew_with_artifact_path(), {}, None, interactive=False
+        )
+
+    assert exc.value.code == 1
+    assert "Missing required input 'batch_id'" in capsys.readouterr().err
+
+
+def test_artifact_path_input_is_prompted_when_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prompted: list[str] = []
+
+    def prompt(text: str, **kwargs: object) -> str:
+        prompted.append(text)
+        return "q1"
+
+    monkeypatch.setattr(input_prompt_module.click, "prompt", prompt)
+    result = run_crew_module._resolve_crew_inputs(
+        _crew_with_artifact_path(), {}, None, interactive=True
+    )
+
+    assert result == {"batch_id": "q1"}
+    assert len(prompted) == 1 and "batch_id" in prompted[0]
+
+
+def test_supplied_artifact_path_input_is_recognized(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    result = run_crew_module._resolve_crew_inputs(
+        _crew_with_artifact_path(), {}, {"batch_id": "q1"}, interactive=False
+    )
+
+    assert result == {"batch_id": "q1"}
+    assert "isn't referenced" not in capsys.readouterr().err
+
+
 def test_resolve_crew_inputs_merges_inputs_over_defaults():
     crew = _crew_with_placeholders("topic")
 
