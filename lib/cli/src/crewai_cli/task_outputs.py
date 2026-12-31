@@ -56,12 +56,12 @@ def load_task_outputs(db_path: str | None = None) -> list[dict[str, Any]]:
     ]
 
 
-def _safe_json_loads(value: str | None) -> Any:
+def _safe_json_loads(value: str | bytes | None) -> Any:
     """Decode a JSON column tolerantly: NULL/blank/corrupt → None."""
     if not value:
         return None
     try:
         return json.loads(value)
-    except (json.JSONDecodeError, TypeError) as e:
+    except (json.JSONDecodeError, UnicodeDecodeError, TypeError) as e:
         logger.warning("Failed to decode JSON column: %s", e)
         return None
