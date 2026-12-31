@@ -77,6 +77,7 @@ class HTTPTransport(BaseTransport):
         self.auth = auth
         self._client: httpx.AsyncClient | None = None
         self._session_id: str | None = None
+        self._session_generation = 0
         self._initialize: JSONRPCMessage | None = None
         self._restarting: asyncio.Lock | None = None
 
@@ -101,6 +102,7 @@ class HTTPTransport(BaseTransport):
             ),
         )
         self._session_id = None
+        self._session_generation = 0
         self._initialize = None
         self._restarting = asyncio.Lock()
         self._open()
@@ -142,32 +144,38 @@ class HTTPTransport(BaseTransport):
         """
         if self._client is None:
             raise RuntimeError("Transport not connected. Call connect() first.")
-        session_id = self._session_id
+        generation = self._session_generation
         if await self._post(message):
             return
         # The server ended the session without reading the message; the
         # protocol has the client start a new session and send it again.
         if self._initialize is None or message.method in (None, "initialize"):
             raise error_for_status(404)
-        await self._start_new_session(session_id, self._initialize)
+        await self._start_new_session(generation, self._initialize)
         if not await self._post(message):
             raise error_for_status(404)
 
     async def _start_new_session(
-        self, expired: str | None, initialize: JSONRPCMessage
+        self, generation: int, initialize: JSONRPCMessage
     ) -> None:
         if self._restarting is None:
             raise RuntimeError("Transport not connected. Call connect() first.")
         async with self._restarting:
-            if self._session_id != expired:
+            if self._session_generation != generation:
                 # A request that met the same 404 has already started one.
                 return
+            previous_session_id = self._session_id
             self._session_id = None
-            # Its answer reaches the session under an id nothing waits on.
-            await self._post(initialize)
-            initialized = JSONRPCMessage(method="notifications/initialized")
-            if not await self._post(initialized):
-                raise error_for_status(404)
+            try:
+                # Its answer reaches the session under an id nothing waits on.
+                await self._post(initialize)
+                initialized = JSONRPCMessage(method="notifications/initialized")
+                if not await self._post(initialized):
+                    raise error_for_status(404)
+            except BaseException:
+                self._session_id = previous_session_id
+                raise
+            self._session_generation += 1
 
     async def _post(self, message: JSONRPCMessage) -> bool:
         """Post a message and read the exchange until the answer to a request.
