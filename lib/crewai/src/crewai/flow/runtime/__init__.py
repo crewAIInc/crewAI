@@ -2894,9 +2894,18 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         """
         if start_method_name in self._completed_methods:
             if self._is_execution_resuming:
-                # During resumption, skip execution but continue listeners
-                method_outputs = self.method_outputs
-                last_output = method_outputs[-1] if method_outputs else None
+                # During resumption, skip execution but continue listeners.
+                # Pass this start method's own recorded output; method_outputs[-1]
+                # is whichever method finished last, not necessarily this one.
+                last_output = next(
+                    (
+                        entry.get("output")
+                        for entry in reversed(self._method_outputs)
+                        if isinstance(entry, dict)
+                        and entry.get("method") == str(start_method_name)
+                    ),
+                    None,
+                )
                 await self._execute_listeners(start_method_name, last_output)
                 return
             # For cyclic flows, clear from completed to allow re-execution
