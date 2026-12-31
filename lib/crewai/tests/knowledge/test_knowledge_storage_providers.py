@@ -276,3 +276,15 @@ def test_knowledge_without_a_usable_config_for_the_provider_names_it(monkeypatch
         _build_rag_config("custom", lambda texts: [], None)
     with pytest.raises(ValueError, match="Unsupported RAG provider.*custom"):
         _build_rag_config("custom", lambda texts: [], QdrantConfig(embedding_function=lambda t: [0.0]))
+
+
+@pytest.mark.asyncio
+async def test_async_save_search_and_reset_on_default_qdrant(topic_embedder):
+    storage = _storage()
+    await storage.asave(["python is a language", "cooking pasta tonight"])
+
+    results = await storage.asearch(["python"], limit=2, score_threshold=0.75)
+    assert [r["content"] for r in results] == ["python is a language"]
+
+    await storage.areset()
+    assert await storage.asearch(["python"], score_threshold=0.5) == []
