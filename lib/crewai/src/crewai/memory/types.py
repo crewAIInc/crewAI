@@ -172,6 +172,13 @@ class MemoryConfig(BaseModel):
             "Higher values make high-importance memories surface more often."
         ),
     )
+    now: datetime | None = Field(
+        default=None,
+        description=(
+            "Reference time for recency scoring. None uses the current time; a "
+            "fixed value makes offline evaluation reproducible."
+        ),
+    )
     recency_half_life_days: int = Field(
         default=30,
         ge=1,
@@ -361,7 +368,8 @@ def compute_composite_score(
         Tuple of (composite_score, match_reasons). match_reasons includes
         "semantic" always; "recency" if decay > 0.5; "importance" if record.importance > 0.5.
     """
-    age_seconds = (datetime.utcnow() - record.created_at).total_seconds()
+    now = config.now or datetime.utcnow()
+    age_seconds = (now - record.created_at).total_seconds()
     age_days = max(age_seconds / 86400.0, 0.0)
     decay = 0.5 ** (age_days / config.recency_half_life_days)
 
