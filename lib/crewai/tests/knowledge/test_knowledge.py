@@ -569,6 +569,43 @@ def test_file_path_validation():
         PDFKnowledgeSource()
 
 
+def test_absolute_string_path_is_used_as_is(tmp_path):
+    """An absolute path given as str must behave like the same Path."""
+    notes = tmp_path / "notes.txt"
+    notes.write_text("hello knowledge", encoding="utf-8")
+
+    source = TextFileKnowledgeSource(file_paths=[str(notes)])
+
+    assert source.safe_file_paths == [notes]
+    assert source.content == {notes: "hello knowledge"}
+
+
+def test_relative_string_path_resolves_in_knowledge_directory(tmp_path, monkeypatch):
+    """Relative string paths keep resolving inside knowledge/."""
+    monkeypatch.chdir(tmp_path)
+    knowledge_dir = tmp_path / "knowledge"
+    knowledge_dir.mkdir()
+    (knowledge_dir / "notes.txt").write_text("relative", encoding="utf-8")
+
+    source = TextFileKnowledgeSource(file_paths=["notes.txt"])
+
+    assert source.safe_file_paths == [Path("knowledge/notes.txt")]
+    assert list(source.content.values()) == ["relative"]
+
+
+def test_excel_absolute_string_path_is_used_as_is(tmp_path):
+    """ExcelKnowledgeSource has its own convert_to_path; cover it too."""
+    pd = pytest.importorskip("pandas")
+
+    excel_path = tmp_path / "data.xlsx"
+    pd.DataFrame({"Name": ["Brandon"]}).to_excel(excel_path, index=False)
+
+    source = ExcelKnowledgeSource(file_paths=[str(excel_path)])
+
+    assert source.safe_file_paths == [excel_path]
+    assert "Brandon" in next(iter(source.content[excel_path].values()))
+
+
 @pytest.mark.requires_chromadb
 def test_hash_based_id_generation_without_doc_id(mock_vector_db):
     """Test that documents without doc_id generate hash-based IDs. Duplicates are deduplicated before upsert."""

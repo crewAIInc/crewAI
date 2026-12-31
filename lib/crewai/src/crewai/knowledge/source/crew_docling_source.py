@@ -169,7 +169,12 @@ class CrewDoclingSource(BaseKnowledgeSource):
                     except Exception as e:
                         raise ValueError(f"Invalid URL: {path}. Error: {e!s}") from e
                 else:
-                    local_path = Path(KNOWLEDGE_DIRECTORY + "/" + path)
+                    candidate = Path(path)
+                    local_path = (
+                        candidate
+                        if candidate.is_absolute()
+                        else Path(KNOWLEDGE_DIRECTORY) / candidate
+                    )
                     if local_path.exists():
                         processed_paths.append(local_path)
                     else:

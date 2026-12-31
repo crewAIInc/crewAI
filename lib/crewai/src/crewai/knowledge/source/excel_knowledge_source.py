@@ -127,8 +127,19 @@ class ExcelKnowledgeSource(BaseKnowledgeSource):
         return content_dict
 
     def convert_to_path(self, path: Path | str) -> Path:
-        """Convert a path to a Path object."""
-        return Path(KNOWLEDGE_DIRECTORY + "/" + path) if isinstance(path, str) else path
+        """Convert a path to a Path object.
+
+        Relative string paths resolve inside the knowledge directory, while
+        absolute paths are used as-is (matching ``Path`` inputs).
+        """
+        if not isinstance(path, str):
+            return path
+        candidate = Path(path)
+        return (
+            candidate
+            if candidate.is_absolute()
+            else Path(KNOWLEDGE_DIRECTORY) / candidate
+        )
 
     def _import_dependencies(self) -> ModuleType:
         """Dynamically import dependencies."""
