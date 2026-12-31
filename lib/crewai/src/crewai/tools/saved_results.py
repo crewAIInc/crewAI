@@ -169,16 +169,32 @@ def outline_older_results(
     return sent
 
 
-def _readable(node: Any) -> Any:
-    """An item as the read tool returns it: encoded data left out, very long text cut."""
+def _readable(node: Any, cut: bool = True, words: list[str] | None = None) -> Any:
+    """An item as the read tool returns it: encoded data left out, very long text cut.
+
+    With ``cut`` False long text is kept whole, for matching words against it. A
+    cut text also shows the passage around the first of ``words`` found past the cut.
+    """
     if isinstance(node, dict):
-        return {key: _readable(value) for key, value in node.items()}
+        return {key: _readable(value, cut, words) for key, value in node.items()}
     if isinstance(node, list):
-        return [_readable(value) for value in node]
+        return [_readable(value, cut, words) for value in node]
     if isinstance(node, str) and _ENCODED.match(node):
         return f"[encoded data, {len(node):,} characters, left out]"
-    if isinstance(node, str) and len(node) > 8_000:
-        return f"{node[:8_000]}… [{len(node) - 8_000:,} more characters]"
+    if cut and isinstance(node, str) and len(node) > 8_000:
+        shown = f"{node[:8_000]}… [{len(node) - 8_000:,} more characters"
+        lower = node.lower()
+        # A word that starts before the cut but ends after it is not shown either.
+        found = [
+            (at, word)
+            for word in words or []
+            if (at := lower.find(word, max(8_001 - len(word), 0))) != -1
+        ]
+        if not found:
+            return f"{shown}]"
+        at, word = min(found)
+        start, end = max(at - 300, 0), min(at + len(word) + 300, len(node))
+        return f"{shown}; the text around {word!r}: …{node[start:end]}…]"
     return node
 
 
@@ -235,10 +251,22 @@ class ReadSavedResult(BaseTool):
             return (
                 "Give ids or words to match, or leave matching out to get every item."
             )
-        lines = [json.dumps(_readable(item), ensure_ascii=False) for item in items]
+        lines = [
+            json.dumps(_readable(item, words=words), ensure_ascii=False)
+            for item in items
+        ]
+        # Matched against the whole text: a word past the cut is still in the item.
+        searched = (
+            [
+                json.dumps(_readable(item, cut=False), ensure_ascii=False)
+                for item in items
+            ]
+            if words
+            else lines
+        )
         picked = [
             i
-            for i, line in enumerate(lines)
+            for i, line in enumerate(searched)
             if not words or any(w in line.lower() for w in words)
         ]
         head = f"ref {ref}: {len(picked)} of {len(items)} item(s)" + (

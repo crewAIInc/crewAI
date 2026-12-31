@@ -84,6 +84,58 @@ def test_reread_items_leave_encoded_data_out_and_an_unknown_ref_names_the_saved_
     assert tool.run(ref="c9") == "No saved result has ref 'c9'. Saved refs: c1."
 
 
+def test_a_word_past_where_long_text_is_cut_still_matches_its_item():
+    items = [
+        {"id": "m1", "body": "x" * 9_000 + " Signed, LeadRocket legal"},
+        {"id": "m2", "body": "See you at noon"},
+    ]
+    tool = ReadSavedResult(saved={"c1": json.dumps(items)})
+
+    reread = tool.run(ref="c1", matching="LeadRocket")
+
+    assert reread.startswith("ref c1: 1 of 2 item(s) contain any of ['LeadRocket']\n")
+    body = json.loads(reread.splitlines()[1])["body"]
+    assert body.startswith("x" * 8_000 + "… [")
+    assert "the text around 'leadrocket': …" in body
+    assert "Signed, LeadRocket legal" in body
+
+
+def test_a_word_far_past_the_cut_is_shown_without_switching_to_one_line_each():
+    body = "Hello team, " * 4_200 + "Signed, LeadRocket legal team"
+    items = [{"id": "m1", "body": body}, {"id": "m2", "body": "See you at noon"}]
+    tool = ReadSavedResult(saved={"c1": json.dumps(items)})
+
+    reread = tool.run(ref="c1", matching="LeadRocket")
+
+    assert reread.startswith("ref c1: 1 of 2 item(s) contain any of ['LeadRocket']\n")
+    assert "Signed, LeadRocket legal team" in reread
+
+
+def test_a_word_only_inside_encoded_data_does_not_match():
+    items = [
+        {"id": "m1", "attachment": "QUJD" * 3_000 + "LeadRocket" + "QUJD" * 100},
+        {"id": "m2", "body": "See you at noon"},
+    ]
+    tool = ReadSavedResult(saved={"c1": json.dumps(items)})
+
+    reread = tool.run(ref="c1", matching="LeadRocket")
+
+    assert reread == "ref c1: 0 of 2 item(s) contain any of ['LeadRocket']\n"
+
+
+def test_a_word_cut_in_two_matches_and_long_text_without_one_is_only_cut():
+    items = [
+        {"id": "m1", "body": "x " * 3_998 + "LeadRocket" + " y" * 1_000},
+        {"id": "m2", "subject": "Quarterly", "body": "q " * 4_500},
+    ]
+    tool = ReadSavedResult(saved={"c1": json.dumps(items)})
+
+    first, second = tool.run(ref="c1", matching=["leadrocket", "quarterly"]).splitlines()[1:]
+
+    assert "LeadRocket" in json.loads(first)["body"][8_000:]
+    assert json.loads(second)["body"] == "q " * 4_000 + "… [1,000 more characters]"
+
+
 def test_rereading_an_item_too_deeply_nested_to_show_says_so():
     deep = "[" * 3_000 + "]" * 3_000
     tool = ReadSavedResult(saved={"c1": '[{"id": "m1", "parts": ' + deep + '}, {"id": "m2"}]'})
