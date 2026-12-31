@@ -57,8 +57,9 @@ _DATES: Final = "datetime64[us]"
 
 _US_NUMBER: Final = re.compile(r"[-+]?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?([eE][-+]?\d+)?")
 _EU_NUMBER: Final = re.compile(r"[-+]?(\d{1,3}(\.\d{3})+|\d+)(,\d+)?")
+_GROUP_SPACE: Final = r"[ \N{NO-BREAK SPACE}\N{NARROW NO-BREAK SPACE}\N{THIN SPACE}]"
 _SPACE_GROUPED_NUMBER: Final = re.compile(
-    r"[-+]?\d{1,3}(?:[ \N{NO-BREAK SPACE}]\d{3})+(?:[.,]\d+)?(?:[eE][-+]?\d+)?"
+    rf"[-+]?\d{{1,3}}(?:{_GROUP_SPACE}\d{{3}})+(?:[.,]\d+)?(?:[eE][-+]?\d+)?"
 )
 _DATE_TEXT: Final = re.compile(
     r"\d{4}-\d{1,2}-\d{1,2}([ T]\d{1,2}:\d{2}(:\d{2})?)?|\d{1,2}[./]\d{1,2}[./]\d{2,4}"
@@ -770,7 +771,7 @@ def numbers(texts: Column, decimal_comma: bool) -> Column:
     # Otherwise text such as "1 2" would silently become the number 12.
     grouped = cleaned.str.fullmatch(_SPACE_GROUPED_NUMBER.pattern, na=False)
     cleaned.loc[grouped] = cleaned.loc[grouped].str.replace(
-        r"[ \N{NO-BREAK SPACE}]", "", regex=True
+        _GROUP_SPACE, "", regex=True
     )
     if decimal_comma:
         matched = cleaned.str.fullmatch(_EU_NUMBER.pattern)

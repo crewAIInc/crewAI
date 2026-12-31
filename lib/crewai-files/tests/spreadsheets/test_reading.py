@@ -535,7 +535,10 @@ class TestText:
         book = parse(b'Amount\n"1,234.50"\n12\n', "a.csv")
         assert book.sheets[0].table().frame["Amount"].tolist() == [1234.5, 12.0]
 
-    @pytest.mark.parametrize("space", [" ", "\N{NO-BREAK SPACE}"])
+    @pytest.mark.parametrize(
+        "space",
+        [" ", "\N{NO-BREAK SPACE}", "\N{NARROW NO-BREAK SPACE}", "\N{THIN SPACE}"],
+    )
     @pytest.mark.parametrize(("delimiter", "decimal"), [(",", "."), (";", ",")])
     def test_space_grouped_numbers_keep_valid_thousands(
         self, space: str, delimiter: str, decimal: str
@@ -552,8 +555,12 @@ class TestText:
             [1234.5, -12345, 1234567],
         )
 
-    def test_space_grouped_number_preamble_is_not_the_header(self) -> None:
-        book = parse(b"1 234,2 345\nItem,Amount\nA,12\n", "a.csv")
+    @pytest.mark.parametrize(
+        "space", [" ", "\N{NARROW NO-BREAK SPACE}", "\N{THIN SPACE}"]
+    )
+    def test_space_grouped_number_preamble_is_not_the_header(self, space: str) -> None:
+        csv = f"1{space}234,2{space}345\nItem,Amount\nA,12\n"
+        book = parse(csv.encode(), "a.csv")
         table = book.sheets[0].table()
         assert table.header_row == 2
         assert table.frame.columns.tolist() == ["Item", "Amount"]
