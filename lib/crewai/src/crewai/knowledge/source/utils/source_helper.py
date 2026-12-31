@@ -65,6 +65,12 @@ class SourceHelper:
         lower_path = file_path.lower()
         for ext, source_cls in cls._FILE_TYPE_MAP.items():
             if lower_path.endswith(ext):
-                return source_cls(file_path=[file_path], metadata=metadata)
+                # Only forward metadata when given: the sources' metadata
+                # field is a dict, so passing the None default fails
+                # validation. Use file_paths, not the deprecated file_path.
+                kwargs: dict[str, Any] = {"file_paths": [file_path]}
+                if metadata is not None:
+                    kwargs["metadata"] = metadata
+                return source_cls(**kwargs)
 
         raise ValueError(f"Unsupported file type: {file_path}")
