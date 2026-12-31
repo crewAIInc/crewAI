@@ -894,6 +894,9 @@ class CrewAIEventsBus:
             saved_async: dict[type[BaseEvent], frozenset[AsyncHandler]] = dict(
                 self._async_handlers
             )
+            saved_inline: dict[type[BaseEvent], frozenset[SyncHandler]] = dict(
+                self._inline_handlers
+            )
             saved_deps: dict[type[BaseEvent], dict[Handler, list[Depends[Any]]]] = {
                 event_type: dict(handlers)
                 for event_type, handlers in self._handler_dependencies.items()
@@ -907,12 +910,17 @@ class CrewAIEventsBus:
             for async_handler in async_handlers:
                 self.off(event_type, async_handler)
 
+        for event_type, inline_handlers in saved_inline.items():
+            for inline_handler in inline_handlers:
+                self.off(event_type, inline_handler)
+
         try:
             yield
         finally:
             with self._rwlock.r_locked():
                 current_sync = dict(self._sync_handlers)
                 current_async = dict(self._async_handlers)
+                current_inline = dict(self._inline_handlers)
 
             for event_type, cur_sync in current_sync.items():
                 orig_sync = saved_sync.get(event_type, frozenset())
@@ -924,6 +932,11 @@ class CrewAIEventsBus:
                 for new_async_handler in cur_async - orig_async:
                     self.off(event_type, new_async_handler)
 
+            for event_type, cur_inline in current_inline.items():
+                orig_inline = saved_inline.get(event_type, frozenset())
+                for new_inline_handler in cur_inline - orig_inline:
+                    self.off(event_type, new_inline_handler)
+
             for event_type, sync_handlers in saved_sync.items():
                 for sync_handler in sync_handlers:
                     deps = saved_deps.get(event_type, {}).get(sync_handler)
@@ -933,6 +946,10 @@ class CrewAIEventsBus:
                 for async_handler in async_handlers:
                     deps = saved_deps.get(event_type, {}).get(async_handler)
                     self._register_handler(event_type, async_handler, deps)
+
+            for event_type, inline_handlers in saved_inline.items():
+                for inline_handler in inline_handlers:
+                    self._register_inline_handler(event_type, inline_handler)
 
     def shutdown(self, wait: bool = True) -> None:
         """Gracefully shutdown the event loop and wait for all tasks to finish.
