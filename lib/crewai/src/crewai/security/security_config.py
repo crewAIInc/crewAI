@@ -51,6 +51,10 @@ class SecurityConfig(BaseModel):
                 raise ValueError("Fingerprint seed cannot be empty")
             return Fingerprint.generate(seed=v)
         if isinstance(v, dict):
+            if not v:
+                raise ValueError(
+                    "Fingerprint dict cannot be empty; omit it to generate one"
+                )
             return Fingerprint.from_dict(v)
         if isinstance(v, Fingerprint):
             return v
@@ -77,11 +81,9 @@ class SecurityConfig(BaseModel):
         Returns:
             A new SecurityConfig instance
         """
-        fingerprint_data = data.get("fingerprint")
-        fingerprint = (
-            Fingerprint.from_dict(fingerprint_data)
-            if fingerprint_data
-            else Fingerprint()
-        )
+        if "fingerprint" not in data:
+            return cls()
 
-        return cls(fingerprint=fingerprint)
+        # Route through the field validator so a seed string or dict is
+        # handled exactly as in the constructor.
+        return cls(fingerprint=data["fingerprint"])
