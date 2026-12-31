@@ -867,6 +867,114 @@ class TestStreamingCancellation:
         assert not streaming.is_cancelled
         assert streaming.is_completed
 
+    def test_close_does_not_block_on_running_sync_worker(self) -> None:
+        """close() must cancel promptly, not join the worker thread.
+
+        Regression: create_chunk_generator joined its worker in the
+        generator's finally block, so breaking out of iteration and
+        calling close() blocked until the whole run finished.
+        """
+        import threading
+        import time
+
+        from crewai.utilities.streaming import (
+            create_chunk_generator,
+            create_streaming_state,
+            register_cleanup,
+            signal_end,
+        )
+
+        release = threading.Event()
+        worker_done = threading.Event()
+        result_holder: list[Any] = []
+        state = create_streaming_state(
+            {
+                "index": 0,
+                "name": "t",
+                "id": "1",
+                "agent_role": "r",
+                "agent_id": "a",
+            },
+            result_holder,
+        )
+
+        def run() -> None:
+            release.wait(timeout=10)
+            worker_done.set()
+            signal_end(state)
+
+        holder: list[CrewStreamingOutput] = []
+        streaming = CrewStreamingOutput(
+            sync_iterator=create_chunk_generator(state, run, holder)
+        )
+        register_cleanup(streaming, state)
+        holder.append(streaming)
+        state.sync_queue.put(StreamChunk(content="hi"))
+
+        iterator = iter(streaming)
+        assert next(iterator).content == "hi"
+
+        start = time.monotonic()
+        streaming.close()
+        elapsed = time.monotonic() - start
+
+        assert elapsed < 2
+        assert not worker_done.is_set()
+        assert streaming.is_cancelled
+        assert streaming.is_completed
+
+        release.set()
+        assert worker_done.wait(timeout=5)
+
+    def test_frame_close_does_not_block_on_running_sync_worker(self) -> None:
+        """StreamSession.close() must not join the frame worker either."""
+        import threading
+        import time
+        from datetime import datetime, timezone
+
+        from crewai.utilities.streaming import (
+            create_frame_generator,
+            create_frame_streaming_state,
+        )
+
+        release = threading.Event()
+        worker_done = threading.Event()
+        result_holder: list[Any] = []
+        state = create_frame_streaming_state(result_holder)
+
+        def run() -> str:
+            release.wait(timeout=10)
+            worker_done.set()
+            return "done"
+
+        holder: list[StreamSession[Any]] = []
+        session: StreamSession[Any] = StreamSession(
+            sync_iterator=create_frame_generator(state, run, holder)
+        )
+        holder.append(session)
+        state.sync_queue.put(
+            StreamFrame(
+                id="1",
+                type="test",
+                channel="custom",
+                timestamp=datetime.now(timezone.utc),
+            )
+        )
+
+        iterator = iter(session)
+        assert next(iterator).id == "1"
+
+        start = time.monotonic()
+        session.close()
+        elapsed = time.monotonic() - start
+
+        assert elapsed < 2
+        assert not worker_done.is_set()
+        assert session.is_cancelled
+
+        release.set()
+        assert worker_done.wait(timeout=5)
+
     @pytest.mark.asyncio
     async def test_flow_aclose(self) -> None:
         """Test that FlowStreamingOutput aclose() is no-op after normal completion."""
