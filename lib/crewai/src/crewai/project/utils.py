@@ -25,11 +25,26 @@ def _make_hashable(arg: Any) -> Any:
         Hashable representation of the argument.
     """
     if isinstance(arg, BaseModel):
-        return arg.model_dump_json()
+        return ("__model__", type(arg).__qualname__, arg.model_dump_json())
     if isinstance(arg, dict):
-        return tuple(sorted((k, _make_hashable(v)) for k, v in arg.items()))
+        return (
+            "__dict__",
+            tuple(
+                sorted(
+                    ((_make_hashable(k), _make_hashable(v)) for k, v in arg.items()),
+                    key=repr,
+                )
+            ),
+        )
     if isinstance(arg, list):
-        return tuple(_make_hashable(item) for item in arg)
+        return ("__list__", tuple(_make_hashable(item) for item in arg))
+    if isinstance(arg, tuple):
+        return ("__tuple__", tuple(_make_hashable(item) for item in arg))
+    if isinstance(arg, (set, frozenset)):
+        return (
+            f"__{type(arg).__name__}__",
+            tuple(sorted((_make_hashable(item) for item in arg), key=repr)),
+        )
     if hasattr(arg, "__dict__"):
         return ("__instance__", id(arg))
     return arg
