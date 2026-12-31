@@ -206,3 +206,11 @@ Final text.
             phrase not in result.content
             for phrase in ["import {", "export {", "<Component>"]
         )
+
+
+def test_mdx_bom_does_not_keep_leading_import():
+    result = MDXLoader().load(
+        SourceContent("\ufeffimport Chart from './chart'\n\n# Title\n\nBody text.\n")
+    )
+
+    assert result.content == "# Title\n\nBody text."

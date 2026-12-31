@@ -33,11 +33,16 @@ class MDXLoader(BaseLoader):
 
     @staticmethod
     def _load_from_file(path: str) -> str:
-        with open(path, encoding="utf-8") as file:
+        # utf-8-sig so a BOM written by Windows editors does not leak into
+        # the loaded text (other loaders strip it the same way).
+        with open(path, encoding="utf-8-sig") as file:
             return file.read()
 
     def _parse_mdx(self, content: str, source_ref: str) -> LoaderResult:
-        cleaned_content = content
+        # Inline/URL content can still carry a BOM; left in place it also
+        # defeats the anchored import/export patterns below, so a leading
+        # import line survives into the loaded text.
+        cleaned_content = content.removeprefix("\ufeff")
 
         cleaned_content = _IMPORT_PATTERN.sub("", cleaned_content)
 
