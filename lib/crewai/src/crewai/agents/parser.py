@@ -6,6 +6,7 @@ AgentAction or AgentFinish objects.
 """
 
 from dataclasses import dataclass
+import re
 
 from json_repair import repair_json
 from pydantic import BaseModel
@@ -20,6 +21,9 @@ from crewai.agents.constants import (
     UNABLE_TO_REPAIR_JSON_RESULTS,
 )
 from crewai.utilities.i18n import I18N_DEFAULT as _I18N
+
+
+_FINAL_ANSWER_REGEX = re.compile(rf"(?m)^[ \t]*{re.escape(FINAL_ANSWER_ACTION)}")
 
 
 @dataclass
@@ -89,11 +93,20 @@ def parse(text: str) -> AgentAction | AgentFinish:
         OutputParserError: If the text format is invalid.
     """
     thought = _extract_thought(text)
-    includes_answer = FINAL_ANSWER_ACTION in text
+    # Only a marker at the start of a line counts: the same text inside a
+    # tool input (or later in the answer itself) is content, not a marker.
+    answer_match = _FINAL_ANSWER_REGEX.search(text)
     action_match = ACTION_INPUT_REGEX.search(text)
 
-    if includes_answer:
-        final_answer = text.split(FINAL_ANSWER_ACTION)[-1].strip()
+    if answer_match or (not action_match and FINAL_ANSWER_ACTION in text):
+        if answer_match:
+            final_answer = text[answer_match.end() :].strip()
+        else:
+            # No action matched, so a marker that is not at the start of a
+            # line (e.g. "Thought: I know it. Final Answer: 42") still
+            # finishes the run, as it did before. When an action does
+            # match, a marker inside its tool input stays content.
+            final_answer = text.split(FINAL_ANSWER_ACTION)[-1].strip()
         if final_answer.endswith("```"):
             count = final_answer.count("```")
             if count % 2 != 0:
