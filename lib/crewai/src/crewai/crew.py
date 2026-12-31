@@ -1582,6 +1582,9 @@ class Crew(FlowTrackable, BaseModel):
         # opted-in crew (cache=True) also dedupes the manager's tool calls.
         if self.cache:
             manager.set_cache_handler(self._cache_handler)
+        # Same for the crew's RPM limit; a manager with its own max_rpm keeps it.
+        if self.max_rpm:
+            manager.set_rpm_controller(self._rpm_controller)
 
     def _get_execution_start_index(self, tasks: list[Task]) -> int | None:
         if self.checkpoint_kickoff_event_id is None:

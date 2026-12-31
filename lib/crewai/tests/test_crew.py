@@ -1018,6 +1018,41 @@ def test_agents_rpm_is_never_set_if_crew_max_rpm_is_not_set():
     assert agent._rpm_controller is None
 
 
+def _hierarchical_crew(**crew_kwargs) -> Crew:
+    agent = Agent(role="worker", goal="Do work.", backstory="Test agent.")
+    task = Task(description="Do the work.", expected_output="Done.")
+    return Crew(
+        agents=[agent], tasks=[task], process=Process.hierarchical, **crew_kwargs
+    )
+
+
+def test_hierarchical_manager_follows_crew_max_rpm():
+    crew = _hierarchical_crew(manager_llm="gpt-4o", max_rpm=5)
+
+    crew._create_manager_agent()
+
+    assert crew.manager_agent._rpm_controller is crew._rpm_controller
+
+
+def test_user_provided_manager_follows_crew_max_rpm():
+    manager = Agent(
+        role="manager", goal="Manage.", backstory="Test manager.", allow_delegation=True
+    )
+    crew = _hierarchical_crew(manager_agent=manager, max_rpm=5)
+
+    crew._create_manager_agent()
+
+    assert manager._rpm_controller is crew._rpm_controller
+
+
+def test_hierarchical_manager_rpm_is_not_set_if_crew_max_rpm_is_not_set():
+    crew = _hierarchical_crew(manager_llm="gpt-4o")
+
+    crew._create_manager_agent()
+
+    assert crew.manager_agent._rpm_controller is None
+
+
 @pytest.mark.vcr()
 def test_sequential_async_task_execution_completion(researcher, writer):
     list_ideas = Task(
