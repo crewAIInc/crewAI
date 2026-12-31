@@ -31,6 +31,7 @@ class OutputConverter(BaseModel, ABC):
     max_attempts: int = Field(
         description="Max number of attempts to try to get the output formatted.",
         default=3,
+        gt=0,
     )
 
     @abstractmethod
