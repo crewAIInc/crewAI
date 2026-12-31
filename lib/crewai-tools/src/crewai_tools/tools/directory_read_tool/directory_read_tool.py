@@ -41,13 +41,16 @@ class DirectoryReadTool(BaseTool):
         if directory is None:
             raise ValueError("Directory must be provided.")
 
+        # validate_directory_path returns a resolved realpath, whose only
+        # trailing-slash form is the filesystem root "/" itself; stripping
+        # it would turn the root into "" and os.walk("") yields nothing.
         directory = validate_directory_path(directory)
-        if directory[-1] == "/":
-            directory = directory[:-1]
         files_list = [
             os.path.join(root, filename)
             for root, _, files in os.walk(directory)
             for filename in files
         ]
+        if not files_list:
+            return "File paths: \n(no files)"
         files = "\n- ".join(files_list)
         return f"File paths: \n-{files}"
