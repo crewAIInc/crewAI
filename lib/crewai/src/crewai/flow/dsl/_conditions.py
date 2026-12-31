@@ -31,7 +31,9 @@ def and_(*triggers: FlowTrigger) -> FlowCondition:
 
 def _trigger_name(value: Any) -> str | None:
     if isinstance(value, str):
-        return value
+        # A blank label can never be emitted as an event, so a condition
+        # on it would silently never fire (or, under AND, block forever).
+        return value if value.strip() else None
 
     name = getattr(value, "__name__", None)
     if callable(value) and isinstance(name, str):
@@ -46,6 +48,7 @@ def _is_condition(value: Any) -> TypeIs[FlowCondition]:
         and set(value) == {"type", "conditions"}
         and value["type"] in _CONDITION_TYPES
         and isinstance(value["conditions"], list)
+        and len(value["conditions"]) > 0
         and all(
             _trigger_name(condition) is not None or _is_condition(condition)
             for condition in value["conditions"]
@@ -66,6 +69,11 @@ def _condition_tree(
     condition_type: FlowConditionType,
     triggers: Sequence[FlowTrigger],
 ) -> FlowCondition:
+    if not triggers:
+        # An empty OR can never fire and an empty AND is vacuously
+        # satisfied (all([]) is True), so both are authoring errors that
+        # must fail here rather than misbehave at runtime.
+        raise ValueError(f"{condition_type.lower()}_() requires at least one trigger")
     return {
         "type": condition_type,
         "conditions": [_coerce_trigger(trigger) for trigger in triggers],
