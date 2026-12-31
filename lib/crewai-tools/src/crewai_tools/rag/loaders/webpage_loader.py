@@ -37,7 +37,10 @@ class WebPageLoader(BaseLoader):
             # Content the page itself hides should not reach the index:
             # ``hidden`` / ``aria-hidden="true"`` subtrees are not visible
             # page text (menus, modals, SEO blocks, ...).
-            for element in soup.select('[hidden], [aria-hidden="true"]'):
+            # ARIA enumerated values are ASCII case-insensitive, so
+            # aria-hidden="True"/"TRUE" hides content too; the ``i``
+            # flag (and ``~=`` for stray whitespace) matches those.
+            for element in soup.select('[hidden], [aria-hidden~="true" i]'):
                 element.decompose()
 
             text = soup.get_text(" ")
