@@ -3110,6 +3110,47 @@ def test_crew_trained_agents_file_is_preserved_on_copy(researcher):
     assert cloned_crew.trained_agents_file == "custom_trained_agents.json"
 
 
+def test_kickoff_without_inputs_does_not_reuse_previous_inputs(writer):
+    """A second kickoff() with no inputs must not inherit run 1's inputs.
+
+    Previously ``crew._inputs`` (including ``crewai_trigger_payload``) and
+    the interpolated task text survived into a later input-less kickoff, so
+    the stale topic/payload reached the prompt and the execution log.
+    """
+    task = Task(
+        description="Write about {topic}",
+        expected_output="A sentence about {topic}",
+        agent=writer,
+    )
+    crew = Crew(agents=[writer], tasks=[task], process=Process.sequential)
+
+    def _output() -> TaskOutput:
+        return TaskOutput(
+            description=task.description,
+            raw="ok",
+            agent="Writer",
+            json_dict=None,
+            output_format=OutputFormat.RAW,
+            pydantic=None,
+            summary="ok",
+            messages=[],
+        )
+
+    with patch.object(Task, "execute_sync", side_effect=lambda *a, **k: _output()):
+        crew.kickoff(
+            inputs={"topic": "AlphaTopic", "crewai_trigger_payload": "SECRET-1"}
+        )
+        assert task.description == "Write about AlphaTopic"
+
+        crew.kickoff()
+
+    assert crew._inputs is None
+    assert task.description == "Write about {topic}"
+    assert task.expected_output == "A sentence about {topic}"
+    stored = crew._task_output_handler.load()
+    assert [entry["inputs"] for entry in stored] == [{}]
+
+
 @pytest.mark.vcr()
 def test_replay_feature(researcher, writer):
     list_ideas = Task(

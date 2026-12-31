@@ -745,7 +745,9 @@ def test_a_second_kickoff_never_reads_the_last_runs_plan(
 
 
 @pytest.mark.parametrize("entry", ["kickoff", "kickoff_async"])
-def test_a_run_with_no_new_inputs_reads_the_url_the_last_inputs_gave(downloads, entry):
+def test_a_run_with_no_new_inputs_does_not_reuse_the_last_inputs(downloads, entry):
+    # A fresh run without inputs must not silently inherit the previous
+    # run's interpolated values: the caller has to pass the file again.
     llm = ScriptedLLM("done")
     agent = reader(llm)
     crew = Crew(
@@ -753,15 +755,15 @@ def test_a_run_with_no_new_inputs_reads_the_url_the_last_inputs_gave(downloads, 
         tasks=[Task(description="Count the tickets in {file}", expected_output="Counts", agent=agent)],
     )
     crew.kickoff(inputs={"file": TICKETS_URL})
+    fetched_after_first = list(downloads.fetched)
 
     if entry == "kickoff":
         crew.kickoff(inputs={})
     else:
         asyncio.run(crew.kickoff_async())
 
-    assert TICKETS_URL in llm.prompt(-1)
-    assert '"tickets.xlsx"' in llm.prompt(-1)
-    assert llm.tool_names(-1) == ["inspect_spreadsheet", "query_spreadsheet"]
+    assert TICKETS_URL not in llm.prompt(-1)
+    assert downloads.fetched == fetched_after_first
 
 
 def test_a_task_restored_from_a_checkpoint_never_reads_its_plan(
