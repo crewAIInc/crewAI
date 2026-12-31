@@ -372,16 +372,16 @@ class FileResolver:
                     metrics.metadata["file_id"] = result.file_id
                     return result
                 except PermanentUploadError as e:
-                    metrics.metadata["error_type"] = "permanent"
+                    metrics.mark_failed("permanent")
                     logger.warning(
                         f"Non-retryable upload error for {file.filename}: {e}"
                     )
                     return None
                 except TransientUploadError as e:
-                    metrics.metadata["error_type"] = "transient"
+                    metrics.mark_failed("transient")
                     last_error = e
                 except Exception as e:
-                    metrics.metadata["error_type"] = "unknown"
+                    metrics.mark_failed("unknown")
                     last_error = e
 
             if attempt < UPLOAD_MAX_RETRIES - 1:
@@ -591,16 +591,16 @@ class FileResolver:
                     metrics.metadata["file_id"] = result.file_id
                     return result
                 except PermanentUploadError as e:
-                    metrics.metadata["error_type"] = "permanent"
+                    metrics.mark_failed("permanent")
                     logger.warning(
                         f"Non-retryable upload error for {file.filename}: {e}"
                     )
                     return None
                 except TransientUploadError as e:
-                    metrics.metadata["error_type"] = "transient"
+                    metrics.mark_failed("transient")
                     last_error = e
                 except Exception as e:
-                    metrics.metadata["error_type"] = "unknown"
+                    metrics.mark_failed("unknown")
                     last_error = e
 
             if attempt < UPLOAD_MAX_RETRIES - 1:
