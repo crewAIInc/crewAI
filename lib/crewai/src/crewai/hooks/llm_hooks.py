@@ -12,6 +12,7 @@ from crewai.hooks.dispatch import (
     HookAborted,
     InterceptionPoint,
     get_global_hook_list,
+    remove_registered_hook,
 )
 from crewai.hooks.types import (
     AfterLLMCallHookCallable,
@@ -329,11 +330,7 @@ def unregister_before_llm_call_hook(
         >>> unregister_before_llm_call_hook(my_hook)
         True
     """
-    try:
-        _before_llm_call_hooks.remove(hook)
-        return True
-    except ValueError:
-        return False
+    return remove_registered_hook(_before_llm_call_hooks, hook)
 
 
 def unregister_after_llm_call_hook(
@@ -355,11 +352,7 @@ def unregister_after_llm_call_hook(
         >>> unregister_after_llm_call_hook(my_hook)
         True
     """
-    try:
-        _after_llm_call_hooks.remove(hook)
-        return True
-    except ValueError:
-        return False
+    return remove_registered_hook(_after_llm_call_hooks, hook)
 
 
 def clear_before_llm_call_hooks() -> int:

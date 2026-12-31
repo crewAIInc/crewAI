@@ -121,21 +121,31 @@ def register(point: InterceptionPoint, hook: HookFn) -> None:
     _global_hooks[point].append(hook)
 
 
+def remove_registered_hook(hooks: list[Any], hook: Any) -> bool:
+    """Remove ``hook`` from a hook list. Returns True if it was removed.
+
+    A hook registered with ``agents``/``tools`` filters is stored as a
+    wrapper (via :func:`functools.wraps`) rather than ``hook`` itself, so
+    match on the wrapper's ``__wrapped__`` as well. Looking the wrapper up
+    in the list — instead of stashing it on the function — keeps this
+    working when one function is registered on several points or lists,
+    where a single stashed wrapper would be overwritten.
+    """
+    for registered in hooks:
+        if registered == hook or getattr(registered, "__wrapped__", None) is hook:
+            hooks.remove(registered)
+            return True
+    return False
+
+
 def unregister(point: InterceptionPoint, hook: HookFn) -> bool:
     """Unregister a specific global hook. Returns True if it was removed.
 
-    When ``hook`` was registered through :func:`on` with ``agents``/``tools``
-    filters, the stored callable is a wrapper rather than ``hook`` itself. The
-    wrapper is stashed on ``hook._registered_hook`` at registration time, so it
-    can be resolved and removed here.
+    ``hook`` may be the original function even when it was registered
+    through :func:`on` with ``agents``/``tools`` filters (and therefore
+    stored as a wrapper); see :func:`remove_registered_hook`.
     """
-    hooks = _global_hooks[point]
-    target = hook if hook in hooks else getattr(hook, "_registered_hook", hook)
-    try:
-        hooks.remove(target)
-        return True
-    except ValueError:
-        return False
+    return remove_registered_hook(_global_hooks[point], hook)
 
 
 def get_hooks(point: InterceptionPoint) -> list[HookFn]:

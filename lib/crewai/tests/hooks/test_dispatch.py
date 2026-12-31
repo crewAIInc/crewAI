@@ -166,6 +166,17 @@ class TestOnDecorator:
         assert unregister_hook(InterceptionPoint.PRE_TOOL_CALL, hook) is True
         assert get_hooks(InterceptionPoint.PRE_TOOL_CALL) == []
 
+    def test_unregister_stacked_filtered_hook_from_each_point(self):
+        @on(InterceptionPoint.PRE_TOOL_CALL, tools=["allowed_tool"])
+        @on(InterceptionPoint.POST_TOOL_CALL, tools=["allowed_tool"])
+        def hook(ctx):
+            return None
+
+        assert unregister_hook(InterceptionPoint.POST_TOOL_CALL, hook) is True
+        assert get_hooks(InterceptionPoint.POST_TOOL_CALL) == []
+        assert unregister_hook(InterceptionPoint.PRE_TOOL_CALL, hook) is True
+        assert get_hooks(InterceptionPoint.PRE_TOOL_CALL) == []
+
 
 class TestSharedQueueWithLegacyDialect:
     """Legacy registrations and @on hooks compose in one ordered queue."""
