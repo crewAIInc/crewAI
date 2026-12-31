@@ -1,7 +1,7 @@
 from typing import Any, Dict, List, Union
 
 import pytest
-from crewai.utilities.string_utils import interpolate_only
+from crewai.utilities.string_utils import interpolate_only, sanitize_tool_name
 
 
 class TestInterpolateOnly:
@@ -184,3 +184,24 @@ class TestInterpolateOnly:
             interpolate_only(template, inputs)
 
         assert "inputs dictionary cannot be empty" in str(excinfo.value).lower()
+
+
+class TestSanitizeToolNameMaxLength:
+    """The returned name must never exceed max_length."""
+
+    @pytest.mark.parametrize("max_length", [1, 2, 5, 8, 9, 10, 20, 64])
+    def test_result_within_max_length(self, max_length):
+        result = sanitize_tool_name(
+            "a_very_long_tool_name_here_xyz", max_length=max_length
+        )
+        assert 1 <= len(result) <= max_length
+
+    @pytest.mark.parametrize("max_length", [0, -1])
+    def test_non_positive_max_length_rejected(self, max_length):
+        with pytest.raises(ValueError, match="max_length"):
+            sanitize_tool_name("some_tool", max_length=max_length)
+
+    def test_default_truncation_keeps_hash_suffix(self):
+        result = sanitize_tool_name("x" * 100)
+        assert len(result) == 64
+        assert result != sanitize_tool_name("y" * 100)

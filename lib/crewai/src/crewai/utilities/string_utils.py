@@ -52,10 +52,18 @@ def sanitize_tool_name(name: str, max_length: int = _MAX_TOOL_NAME_LENGTH) -> st
         # schemas sent to every provider are built from this sanitized name.
         name = f"_{name}"
 
+    if max_length < 1:
+        raise ValueError(f"max_length must be at least 1, got {max_length}")
+
     if len(name) > max_length:
         name_hash = hashlib.sha256(name.encode()).hexdigest()[:8]
         suffix = f"_{name_hash}"
-        name = name[: max_length - len(suffix)].rstrip("_") + suffix
+        if max_length > len(suffix):
+            name = name[: max_length - len(suffix)].rstrip("_") + suffix
+        else:
+            # No room for the hash suffix; a negative slice here used to
+            # keep almost the whole name, far beyond max_length.
+            name = name[:max_length].rstrip("_") or name[:max_length]
 
     return name
 
