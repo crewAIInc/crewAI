@@ -6,9 +6,11 @@ so a restored agent gets the stub back instead of a provider LLM.
 
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
 import signal
+import threading
 from typing import Any
 
 from pydantic import BaseModel
@@ -36,6 +38,8 @@ class Verdict(BaseModel):
 CALLS: list[str] = []
 # Task names whose LLM call sends this process a SIGTERM (once each).
 SIGTERM_DURING: set[str] = set()
+# Task names whose LLM call waits for an event before it answers.
+WAIT_FOR: dict[str, threading.Event] = {}
 
 
 class StubLLM(BaseLLM):
@@ -58,6 +62,8 @@ class StubLLM(BaseLLM):
         if name in SIGTERM_DURING:
             SIGTERM_DURING.discard(name)
             os.kill(os.getpid(), signal.SIGTERM)
+        if name in WAIT_FOR:
+            assert WAIT_FOR[name].wait(10)
         return f'Final Answer: {{"verdict": "{name}"}}'
 
     def supports_function_calling(self) -> bool:
@@ -120,6 +126,7 @@ def _isolated(monkeypatch: pytest.MonkeyPatch) -> Any:
     crewai_event_bus.reset_runtime_state()
     CALLS.clear()
     SIGTERM_DURING.clear()
+    WAIT_FOR.clear()
     yield
     crewai_event_bus.reset_runtime_state()
 
@@ -243,3 +250,55 @@ class TestStructuredOutputAcrossRestore:
         assert restored.tasks[1].output_pydantic is not LocalVerdict
         assert result.pydantic is not None
         assert result.pydantic.model_dump() == {"verdict": "d2"}
+
+
+class TestAsyncTasksAcrossRestore:
+    @pytest.mark.parametrize("native_async", [False, True])
+    def test_async_task_that_finished_before_an_earlier_one_is_not_run_again(
+        self, tmp_path: Path, native_async: bool
+    ) -> None:
+        agent = Agent(role="r", goal="g", backstory="b", llm=StubLLM(model="stub"))
+        tasks = [
+            Task(
+                name=name,
+                description=name,
+                expected_output="a verdict",
+                agent=agent,
+                async_execution=name != "briefing",
+            )
+            for name in ("research", "industry", "briefing")
+        ]
+        crew = Crew(
+            agents=[agent],
+            tasks=tasks,
+            checkpoint=CheckpointConfig(
+                location=str(tmp_path), on_events=["task_completed"]
+            ),
+        )
+        # Research ends only after the checkpoint that follows industry.
+        industry_saved = WAIT_FOR["research"] = threading.Event()
+        saved: list[str] = []
+
+        @crewai_event_bus.on(CheckpointCompletedEvent)
+        def _record(source: Any, event: CheckpointCompletedEvent) -> None:
+            if event.task_name == "industry":
+                saved.append(event.location)
+                industry_saved.set()
+
+        crew.kickoff()
+        crewai_event_bus.flush()
+        assert len(saved) == 1
+        CALLS.clear()
+
+        restored = Crew.from_checkpoint(CheckpointConfig(restore_from=saved[0]))
+        assert [t.name for t in restored.tasks if t.output] == ["industry"]
+        result = (
+            asyncio.run(restored.akickoff()) if native_async else restored.kickoff()
+        )
+
+        assert CALLS == ["research", "briefing"]
+        assert [t.raw for t in result.tasks_output] == [
+            '{"verdict": "research"}',
+            '{"verdict": "industry"}',
+            '{"verdict": "briefing"}',
+        ]
