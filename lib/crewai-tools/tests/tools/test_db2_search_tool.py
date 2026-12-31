@@ -444,6 +444,23 @@ class TestRunSuccessful:
         assert len(result["results"]) == 1
         assert result["results"][0]["data"]["content"] == "Close doc"
 
+    def test_max_distance_is_applied_before_the_row_limit(self):
+        # DB2 fetches only the first `limit` nearest rows. If the distance
+        # threshold is applied in Python afterwards, a row beyond that cutoff
+        # can never be recovered even when it is within `max_distance`.
+        rows = [("Near doc", 0.1), ("Also near doc", 0.2)]
+        tool, cursor = self._setup_connected_tool(rows, limit=3, max_distance=0.5)
+
+        with patch.object(tool, "_connect"):
+            with patch.object(tool, "_disconnect"):
+                result = json.loads(tool._run(query="test"))
+
+        executed_sql = cursor.execute.call_args[0][0]
+        params = cursor.execute.call_args[0][1]
+        assert "distance <= ?" in executed_sql
+        assert 0.5 in params
+        assert len(result["results"]) == 2
+
     def test_filter_by_and_filter_value_added_to_params(self):
         rows = [("Filtered doc", 0.1)]
         tool, cursor = self._setup_connected_tool(rows)
