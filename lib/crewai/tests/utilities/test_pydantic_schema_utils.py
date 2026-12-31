@@ -1346,6 +1346,30 @@ class TestResolveRefs:
         resolved = resolve_refs(schema)
         assert resolved == schema
 
+    def test_ref_sibling_keys_override_definition(self) -> None:
+        schema = {
+            "type": "object",
+            "properties": {
+                "inner": {
+                    "$ref": "#/$defs/Inner",
+                    "description": "the inner thing",
+                    "default": {"x": 7},
+                }
+            },
+            "$defs": {
+                "Inner": {
+                    "type": "object",
+                    "description": "Inner's own description.",
+                    "properties": {"x": {"type": "integer"}},
+                },
+            },
+        }
+        resolved = resolve_refs(schema)
+        inner = resolved["properties"]["inner"]
+        assert inner["description"] == "the inner thing"
+        assert inner["default"] == {"x": 7}
+        assert inner["properties"] == {"x": {"type": "integer"}}
+
 
 class TestAllowsAdditionalProperties:
     def test_closed_object_is_not_open(self) -> None:

@@ -122,17 +122,26 @@ def resolve_refs(schema: dict[str, Any]) -> dict[str, Any]:
                 def_name = ref.replace("#/$defs/", "")
                 if def_name not in defs:
                     raise KeyError(f"Definition '{def_name}' not found in $defs.")
+                # Keywords alongside $ref (e.g. a field's description or
+                # default) apply on top of the referenced definition.
+                siblings = {
+                    k: _resolve(v) for k, v in node.items() if k != "$ref"
+                }
                 if def_name in expanding:
                     def_schema = defs[def_name]
                     stub: dict[str, Any] = {"type": def_schema.get("type", "object")}
                     if "description" in def_schema:
                         stub["description"] = def_schema["description"]
+                    stub.update(siblings)
                     return stub
                 expanding.add(def_name)
                 try:
-                    return _resolve(deepcopy(defs[def_name]))
+                    resolved = _resolve(deepcopy(defs[def_name]))
                 finally:
                     expanding.discard(def_name)
+                if isinstance(resolved, dict):
+                    resolved.update(siblings)
+                return resolved
             return {k: _resolve(v) for k, v in node.items()}
 
         if isinstance(node, list):
