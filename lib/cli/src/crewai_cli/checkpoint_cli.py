@@ -514,6 +514,27 @@ def _entity_type_from_meta(meta: dict[str, Any]) -> Literal["crew", "flow", "age
     return "crew"
 
 
+def _flow_class_for_resume() -> Any:
+    """The Flow subclass a checkpoint resume must restore onto.
+
+    A flow checkpoint holds state but not the flow's class. Restoring onto
+    the base ``Flow`` runs no methods yet reports completion, so the class
+    comes from the project's ``kickoff`` script, as it does for
+    conversational flows; without one, stop instead of faking success.
+    """
+    from crewai_cli.kickoff_flow import _find_flow_class_in_kickoff_script
+
+    flow_cls = _find_flow_class_in_kickoff_script()
+    if flow_cls is None:
+        raise click.ClickException(
+            "This checkpoint is a flow, and its class is not stored in the "
+            "checkpoint. Resume it from the flow's project, whose `kickoff` "
+            "script module defines exactly one flow class, or from Python with "
+            "`YourFlow.from_checkpoint(...).kickoff()`."
+        )
+    return flow_cls
+
+
 def resume_checkpoint(location: str, checkpoint_id: str | None) -> None:
     import asyncio
 
@@ -549,9 +570,7 @@ def resume_checkpoint(location: str, checkpoint_id: str | None) -> None:
         return
 
     if entity_type == "flow":
-        from crewai.flow.flow import Flow
-
-        flow = Flow.from_checkpoint(config)
+        flow = _flow_class_for_resume().from_checkpoint(config)
         result = asyncio.run(flow.kickoff_async(inputs=inputs))
     else:
         from crewai.crew import Crew
