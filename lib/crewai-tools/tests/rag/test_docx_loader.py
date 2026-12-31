@@ -32,7 +32,7 @@ class TestDOCXLoader:
     def test_load_docx_with_tables(self, mock_docx_class):
         mock_doc = Mock()
         mock_doc.paragraphs = [Mock(text="Document with table")]
-        mock_doc.tables = [Mock(), Mock()]
+        mock_doc.tables = [Mock(rows=[]), Mock(rows=[])]
         mock_docx_class.return_value = mock_doc
 
         with tempfile.NamedTemporaryFile(suffix=".docx") as f:
@@ -40,6 +40,27 @@ class TestDOCXLoader:
             result = loader.load(SourceContent(f.name))
 
             assert result.metadata["tables"] == 2
+
+    @patch("docx.Document")
+    def test_load_docx_includes_table_cell_text(self, mock_docx_class):
+        mock_doc = Mock()
+        mock_doc.paragraphs = [Mock(text="Intro paragraph")]
+        mock_doc.tables = [
+            Mock(
+                rows=[
+                    Mock(cells=[Mock(text="Name"), Mock(text="Score")]),
+                    Mock(cells=[Mock(text="alpha"), Mock(text="42")]),
+                    Mock(cells=[Mock(text="  "), Mock(text="")]),
+                ]
+            )
+        ]
+        mock_docx_class.return_value = mock_doc
+
+        with tempfile.NamedTemporaryFile(suffix=".docx") as f:
+            result = DOCXLoader().load(SourceContent(f.name))
+
+            assert result.content == "Intro paragraph\nName | Score\nalpha | 42"
+            assert result.metadata["tables"] == 1
 
     @patch("crewai_tools.security.safe_requests._raw_get")
     @patch("docx.Document")

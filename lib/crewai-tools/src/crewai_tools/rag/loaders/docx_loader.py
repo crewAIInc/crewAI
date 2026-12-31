@@ -66,6 +66,16 @@ class DOCXLoader(BaseLoader):
                 if paragraph.text.strip():
                     text_parts.append(paragraph.text)  # noqa: PERF401
 
+            # Table cell text is not part of doc.paragraphs; without this
+            # pass a document's tables are counted in metadata but their
+            # content never reaches the loaded text.
+            for table in doc.tables:
+                for row in table.rows:
+                    cells = [cell.text.strip() for cell in row.cells]
+                    cells = [cell for cell in cells if cell]
+                    if cells:
+                        text_parts.append(" | ".join(cells))
+
             content = "\n".join(text_parts)
 
             metadata = {
