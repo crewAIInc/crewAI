@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import contextvars
-from datetime import datetime
+from datetime import datetime, timezone
 import logging
 from typing import Any, ClassVar
 from uuid import uuid4
@@ -32,6 +32,19 @@ from crewai.memory.types import (
 
 
 logger = logging.getLogger(__name__)
+
+
+def _to_naive_utc(dt: datetime) -> datetime:
+    """Convert a timezone-aware datetime to naive UTC; leave naive datetimes unchanged."""
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
+def _parse_time_filter(value: str) -> datetime:
+    """Parse an ISO 8601 timestamp (including trailing 'Z' on Python 3.10) to naive UTC."""
+    normalized = value[:-1] + "+00:00" if value.endswith(("Z", "z")) else value
+    return _to_naive_utc(datetime.fromisoformat(normalized))
 
 
 class RecallState(BaseModel):
@@ -105,7 +118,8 @@ class RecallFlow(Flow[RecallState]):
                 min_score=0.0,
             )
             if self.state.time_cutoff and raw:
-                raw = [(r, s) for r, s in raw if r.created_at >= self.state.time_cutoff]
+                cutoff = _to_naive_utc(self.state.time_cutoff)
+                raw = [(r, s) for r, s in raw if _to_naive_utc(r.created_at) >= cutoff]
             if not self.state.include_private and raw:
                 raw = [
                     (r, s)
@@ -225,9 +239,7 @@ class RecallFlow(Flow[RecallState]):
 
             if analysis.time_filter:
                 try:
-                    self.state.time_cutoff = datetime.fromisoformat(
-                        analysis.time_filter
-                    )
+                    self.state.time_cutoff = _parse_time_filter(analysis.time_filter)
                 except ValueError:
                     pass
 
