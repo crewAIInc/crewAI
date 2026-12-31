@@ -36,7 +36,11 @@ class GithubLoader(BaseLoader):
             raise ValueError(f"Invalid GitHub URL: {repo_url}")
 
         parts = repo_url.replace("https://github.com/", "").strip("/").split("/")
-        if len(parts) < 2:
+        # Clone URLs commonly end in ".git"; that suffix is not part of the
+        # repository name the GitHub API expects.
+        if len(parts) >= 2:
+            parts[1] = parts[1].removesuffix(".git")
+        if len(parts) < 2 or not parts[0] or not parts[1]:
             raise ValueError(f"Invalid GitHub repository URL: {repo_url}")
 
         repo_name = f"{parts[0]}/{parts[1]}"
