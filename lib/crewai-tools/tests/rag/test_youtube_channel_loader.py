@@ -46,3 +46,32 @@ def test_real_channel_urls_accepted(url: str, monkeypatch: pytest.MonkeyPatch) -
 
     assert result.metadata["channel_name"] == "CrewAI"
     assert result.metadata["num_videos_loaded"] == 0
+
+
+def test_negative_max_videos_rejected() -> None:
+    """A negative limit must not slice videos from the end of the list."""
+    with pytest.raises(ValueError, match="max_videos must be non-negative"):
+        YoutubeChannelLoader().load(
+            SourceContent("https://www.youtube.com/@crewai"), max_videos=-1
+        )
+
+
+def test_max_videos_limits_loaded_videos(monkeypatch: pytest.MonkeyPatch) -> None:
+    channel = Mock()
+    channel.channel_name = "CrewAI"
+    channel.channel_id = "UC123"
+    channel.video_urls = [
+        "https://www.youtube.com/watch?v=aaa",
+        "https://www.youtube.com/watch?v=bbb",
+        "https://www.youtube.com/watch?v=ccc",
+    ]
+    monkeypatch.setitem(
+        sys.modules, "pytube", SimpleNamespace(Channel=lambda _url: channel)
+    )
+
+    result = YoutubeChannelLoader().load(
+        SourceContent("https://www.youtube.com/@crewai"), max_videos=2
+    )
+
+    assert result.metadata["num_videos_loaded"] == 2
+    assert result.metadata["total_videos"] == 3
