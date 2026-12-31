@@ -42,6 +42,7 @@ class DocsSiteLoader(BaseLoader):
         title = soup.find("title")
         title_text = title.get_text(strip=True) if title else "Documentation"
 
+        main_content = None
         for selector in [
             "main",
             "article",
@@ -50,8 +51,11 @@ class DocsSiteLoader(BaseLoader):
             "#content",
             ".documentation",
         ]:
-            main_content = soup.select_one(selector)
-            if main_content:
+            candidate = soup.select_one(selector)
+            # An empty landmark (JS shell, placeholder) must not shadow
+            # the real text elsewhere in the body.
+            if candidate and candidate.get_text(strip=True):
+                main_content = candidate
                 break
 
         if not main_content:
