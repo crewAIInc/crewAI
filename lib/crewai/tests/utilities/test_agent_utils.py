@@ -36,6 +36,7 @@ from crewai.utilities.agent_utils import (
     convert_tools_to_openai_schema,
     handle_max_iterations_exceeded,
     execute_single_native_tool_call,
+    extract_task_section,
     extract_tool_call_info,
     generate_tool_call_id,
     is_tool_call_list,
@@ -1483,3 +1484,21 @@ class TestHandleMaxIterationsExceeded:
             )
         else:
             printer.print.assert_not_called()
+
+
+class TestExtractTaskSection:
+    def test_stops_at_next_heading_before_later_divider(self) -> None:
+        text = (
+            "## Task\nDo step 1.\n\n## Instructions\nUse tool A.\n\n---\nFooter"
+        )
+        assert extract_task_section(text) == "Do step 1."
+
+    def test_stops_at_divider_before_next_heading(self) -> None:
+        text = (
+            "## Task\nDo step 1.\n\n---\n\n## Instructions\nUse tool A."
+        )
+        assert extract_task_section(text) == "Do step 1."
+
+    def test_stops_at_next_heading_without_divider(self) -> None:
+        text = "## Task\nDo step 1.\n\n## Instructions\nUse tool A."
+        assert extract_task_section(text) == "Do step 1."
