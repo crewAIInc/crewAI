@@ -1769,6 +1769,21 @@ def test_interpolate_edge_cases():
     assert interpolate_only("{flag}", {"flag": False}) == "False"
 
 
+def test_interpolate_does_not_reinterpolate_inserted_values():
+    """A value containing "{other}" is data, not a nested template.
+
+    Substituting one variable at a time rescanned inserted text, so the
+    "{b}" coming from a's value was replaced with b's value too.
+    """
+    assert (
+        interpolate_only("{a} {b}", {"a": "{b}", "b": "X"}) == "{b} X"
+    )
+    assert (
+        interpolate_only("{b} {a}", {"a": "{b}", "b": "X"}) == "X {b}"
+    )
+    assert interpolate_only("{a} {a}", {"a": "{a}"}) == "{a} {a}"
+
+
 def test_interpolate_valid_types():
     valid_data = {
         "name": "Test",
