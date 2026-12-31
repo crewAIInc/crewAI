@@ -874,6 +874,107 @@ def test_analyze_query_llm_failure_returns_defaults() -> None:
     assert result.suggested_scopes == ["/", "/project", "/team", "/company", "/other"]
 
 
+def _fake_llm(response: object, *, function_calling: bool = False) -> MagicMock:
+    llm = MagicMock()
+    llm.supports_function_calling.return_value = function_calling
+    llm.call.return_value = response
+    return llm
+
+
+def test_analyze_for_save_parses_fenced_json() -> None:
+    """A ```json-fenced reply must not degrade to the save defaults."""
+    import json
+
+    from crewai.memory.analyze import analyze_for_save
+
+    payload = {
+        "suggested_scope": "/company/decisions",
+        "categories": ["decision"],
+        "importance": 0.9,
+        "extracted_metadata": {"entities": [], "dates": [], "topics": []},
+    }
+    llm = _fake_llm("```json\n" + json.dumps(payload) + "\n```")
+    result = analyze_for_save(
+        "some content",
+        existing_scopes=["/company/decisions"],
+        existing_categories=["decision"],
+        llm=llm,
+    )
+    assert result.suggested_scope == "/company/decisions"
+    assert result.categories == ["decision"]
+    assert result.importance == 0.9
+
+
+def test_analyze_for_save_parses_json_string_from_response_model() -> None:
+    """Providers that answer response_model with a JSON string must parse."""
+    import json
+
+    from crewai.memory.analyze import analyze_for_save
+
+    payload = {
+        "suggested_scope": "/company/decisions",
+        "categories": ["decision"],
+        "importance": 0.9,
+        "extracted_metadata": {"entities": [], "dates": [], "topics": []},
+    }
+    llm = _fake_llm(json.dumps(payload), function_calling=True)
+    result = analyze_for_save(
+        "some content",
+        existing_scopes=["/company/decisions"],
+        existing_categories=["decision"],
+        llm=llm,
+    )
+    assert result.suggested_scope == "/company/decisions"
+    assert result.categories == ["decision"]
+
+
+def test_extract_memories_parses_fenced_json() -> None:
+    """Fenced extraction output returns the memories, not the raw content."""
+    import json
+
+    from crewai.memory.analyze import extract_memories_from_content
+
+    llm = _fake_llm(
+        "```json\n" + json.dumps({"memories": ["User likes tea."]}) + "\n```"
+    )
+    assert extract_memories_from_content("raw content", llm) == ["User likes tea."]
+
+
+def test_analyze_query_and_consolidation_parse_fenced_json() -> None:
+    """Query and consolidation analysis also accept fenced JSON replies."""
+    import json
+
+    from crewai.memory.analyze import analyze_for_consolidation, analyze_query
+    from crewai.memory.types import MemoryRecord
+
+    query_llm = _fake_llm(
+        "```\n"
+        + json.dumps(
+            {
+                "keywords": ["decision"],
+                "suggested_scopes": ["/company"],
+                "complexity": "complex",
+                "recall_queries": ["decision"],
+                "time_filter": None,
+            }
+        )
+        + "\n```"
+    )
+    query = analyze_query("what did we decide?", ["/company"], None, query_llm)
+    assert query.complexity == "complex"
+    assert query.keywords == ["decision"]
+
+    plan_llm = _fake_llm(
+        "```json\n"
+        + json.dumps({"actions": [], "insert_new": False, "insert_reason": "dup"})
+        + "\n```"
+    )
+    plan = analyze_for_consolidation(
+        "new content", [MemoryRecord(content="old content")], plan_llm
+    )
+    assert plan.insert_new is False
+
+
 def test_remember_survives_llm_failure(
     tmp_path: Path, mock_embedder: MagicMock
 ) -> None:

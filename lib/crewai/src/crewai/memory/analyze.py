@@ -152,6 +152,30 @@ def _get_prompt(key: str) -> str:
     return I18N_DEFAULT.memory(key)
 
 
+def _parse_llm_response(response: Any, model_cls: type[BaseModel]) -> Any:
+    """Validate an LLM response against ``model_cls``.
+
+    Providers return the analysis in several shapes: a model instance
+    (structured-output path), a dict, a JSON string (some
+    ``response_model`` providers), or a JSON string wrapped in a Markdown
+    code fence (plain-call path). All of them must parse; treating the
+    string forms as failures silently degrades every analysis to its
+    defaults (root scope, no categories, full content stored verbatim).
+    """
+    if isinstance(response, model_cls):
+        return response
+    if isinstance(response, str):
+        text = response.strip()
+        if text.startswith("```"):
+            text = text[3:].strip()
+            if text[:4].lower() == "json":
+                text = text[4:].strip()
+            if text.endswith("```"):
+                text = text[:-3].strip()
+        response = json.loads(text)
+    return model_cls.model_validate(response)
+
+
 def extract_memories_from_content(content: str, llm: Any) -> list[str]:
     """Use the LLM to extract discrete memory statements from raw content.
 
@@ -180,16 +204,9 @@ def extract_memories_from_content(content: str, llm: Any) -> list[str]:
     try:
         if getattr(llm, "supports_function_calling", lambda: False)():
             response = llm.call(messages, response_model=ExtractedMemories)
-            if isinstance(response, ExtractedMemories):
-                return response.memories
-            return ExtractedMemories.model_validate(response).memories
-        response = llm.call(messages)
-        if isinstance(response, ExtractedMemories):
-            return response.memories
-        if isinstance(response, str):
-            data = json.loads(response)
-            return ExtractedMemories.model_validate(data).memories
-        return ExtractedMemories.model_validate(response).memories
+        else:
+            response = llm.call(messages)
+        return _parse_llm_response(response, ExtractedMemories).memories
     except HookAborted:
         raise
     except Exception as e:
@@ -237,16 +254,9 @@ def analyze_query(
     try:
         if getattr(llm, "supports_function_calling", lambda: False)():
             response = llm.call(messages, response_model=QueryAnalysis)
-            if isinstance(response, QueryAnalysis):
-                return response
-            return QueryAnalysis.model_validate(response)
-        response = llm.call(messages)
-        if isinstance(response, QueryAnalysis):
-            return response
-        if isinstance(response, str):
-            data = json.loads(response)
-            return QueryAnalysis.model_validate(data)
-        return QueryAnalysis.model_validate(response)
+        else:
+            response = llm.call(messages)
+        return _parse_llm_response(response, QueryAnalysis)
     except HookAborted:
         raise
     except Exception as e:
@@ -306,16 +316,9 @@ def analyze_for_save(
     try:
         if getattr(llm, "supports_function_calling", lambda: False)():
             response = llm.call(messages, response_model=MemoryAnalysis)
-            if isinstance(response, MemoryAnalysis):
-                return response
-            return MemoryAnalysis.model_validate(response)
-        response = llm.call(messages)
-        if isinstance(response, MemoryAnalysis):
-            return response
-        if isinstance(response, str):
-            data = json.loads(response)
-            return MemoryAnalysis.model_validate(data)
-        return MemoryAnalysis.model_validate(response)
+        else:
+            response = llm.call(messages)
+        return _parse_llm_response(response, MemoryAnalysis)
     except HookAborted:
         raise
     except Exception as e:
@@ -370,16 +373,9 @@ def analyze_for_consolidation(
     try:
         if getattr(llm, "supports_function_calling", lambda: False)():
             response = llm.call(messages, response_model=ConsolidationPlan)
-            if isinstance(response, ConsolidationPlan):
-                return response
-            return ConsolidationPlan.model_validate(response)
-        response = llm.call(messages)
-        if isinstance(response, ConsolidationPlan):
-            return response
-        if isinstance(response, str):
-            data = json.loads(response)
-            return ConsolidationPlan.model_validate(data)
-        return ConsolidationPlan.model_validate(response)
+        else:
+            response = llm.call(messages)
+        return _parse_llm_response(response, ConsolidationPlan)
     except HookAborted:
         raise
     except Exception as e:
