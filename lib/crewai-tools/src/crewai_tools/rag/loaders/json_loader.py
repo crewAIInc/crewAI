@@ -1,5 +1,5 @@
 import json
-from typing import Any
+from typing import Any, NoReturn
 
 from crewai_tools.rag.base_loader import BaseLoader, LoaderResult
 from crewai_tools.rag.loaders.utils import load_from_url
@@ -33,7 +33,10 @@ class JSONLoader(BaseLoader):
         # still carry a BOM, which json.loads rejects outright.
         content = content.removeprefix("\ufeff")
         try:
-            data = json.loads(content)
+            # NaN/Infinity/-Infinity are Python extensions, not JSON;
+            # JSONLLoader already rejects them, so do the same here
+            # instead of indexing them as if they were valid values.
+            data = json.loads(content, parse_constant=self._reject_constant)
             if isinstance(data, dict):
                 text = "\n".join(
                     f"{k}: {json.dumps(v, indent=0, ensure_ascii=False)}"
@@ -54,7 +57,7 @@ class JSONLoader(BaseLoader):
                 "type": type(data).__name__,
                 "size": len(data) if isinstance(data, (list, dict)) else 1,
             }
-        except json.JSONDecodeError as e:
+        except ValueError as e:
             text = content
             metadata = {"format": "json", "parse_error": str(e)}
 
@@ -64,3 +67,8 @@ class JSONLoader(BaseLoader):
             metadata=metadata,
             doc_id=self.generate_doc_id(source_ref=source_ref, content=text),
         )
+
+    @staticmethod
+    def _reject_constant(value: str) -> NoReturn:
+        """Reject NaN and infinity tokens, which are not valid JSON values."""
+        raise ValueError(f"Invalid JSON constant: {value}")
