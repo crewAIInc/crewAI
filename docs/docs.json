@@ -340,6 +340,7 @@
                         "pages": [
                           "edge/en/tools/automation/overview",
                           "edge/en/tools/automation/apifyactorstool",
+                          "edge/en/tools/automation/automatiotasktool",
                           "edge/en/tools/automation/composiotool",
                           "edge/en/tools/automation/multiontool",
                           "edge/en/tools/automation/waittool",
