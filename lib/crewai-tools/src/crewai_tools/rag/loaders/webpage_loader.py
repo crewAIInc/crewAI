@@ -40,6 +40,20 @@ class WebPageLoader(BaseLoader):
             for element in soup.select('[hidden], [aria-hidden="true"]'):
                 element.decompose()
 
+            # Inline styles are the most common way pages hide SEO blocks,
+            # menus and modals; display:none / visibility:hidden subtrees
+            # are just as invisible as the attribute-hidden ones above.
+            for element in soup.select("[style]"):
+                raw_style = element.get("style", "")
+                style_text = (
+                    raw_style
+                    if isinstance(raw_style, str)
+                    else " ".join(raw_style or [])
+                )
+                style = re.sub(r"\s+", "", style_text).lower()
+                if "display:none" in style or "visibility:hidden" in style:
+                    element.decompose()
+
             text = soup.get_text(" ")
             text = _SPACES_PATTERN.sub(" ", text)
             text = _NEWLINE_PATTERN.sub("\n", text)
