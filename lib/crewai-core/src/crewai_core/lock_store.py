@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from functools import lru_cache
-from hashlib import md5
+from hashlib import sha256
 import logging
 import os
 import tempfile
@@ -94,7 +94,9 @@ def lock(name: str, *, timeout: float = _DEFAULT_TIMEOUT) -> Iterator[None]:
             yield
         return
 
-    channel = f"crewai:{md5(name.encode(), usedforsecurity=False).hexdigest()}"
+    # SHA-256: lock names can embed session or user identifiers, and the
+    # digest only needs to be stable across processes.
+    channel = f"crewai:{sha256(name.encode()).hexdigest()}"
 
     if _redis_available():
         # Releasing joins a thread that polls every thread_sleep_time (0.1 s by
