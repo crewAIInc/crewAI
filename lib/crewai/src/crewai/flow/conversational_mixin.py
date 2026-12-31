@@ -26,6 +26,7 @@ from pathlib import Path
 import sys
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 
+from crewai_core.lock_store import lock as _store_lock
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from crewai.events.event_bus import crewai_event_bus
@@ -464,6 +465,27 @@ class _ConversationalMixin:
         yield
 
     @contextmanager
+    def _session_turn_lock(self, session_id: str) -> Iterator[None]:
+        """Hold one persisted session's lock for a whole turn.
+
+        A turn restores the session's stored state, runs, and saves the full
+        state back. Two overlapping turns would both restore the same snapshot
+        and the last save would drop the other turn's messages. Taking a
+        session lock before the restore and holding it until the final save
+        serializes them, across threads and processes. Flows without
+        persistence share no stored state, so they take no lock.
+        """
+        persistence = getattr(self, "persistence", None)
+        if persistence is None:
+            yield
+            return
+        scope = getattr(persistence, "_lock_name", None)
+        if not isinstance(scope, str) or not scope:
+            scope = f"{type(persistence).__name__}:{id(persistence)}"
+        with _store_lock(f"flow-session:{scope}:{session_id}"):
+            yield
+
+    @contextmanager
     def _turn_runtime_scope(self, kickoff_kwargs: dict[str, Any]) -> Iterator[None]:
         """Give one turn its own runtime state and stage any checkpoint restore.
 
@@ -583,6 +605,7 @@ class _ConversationalMixin:
         editable = self._editable_external_state(state)
         sid = session_id or self.state.id
         with (
+            self._session_turn_lock(sid),
             self._turn_runtime_scope(kickoff_kwargs),
             self._conversation_turn_scope(sid),
         ):
@@ -675,6 +698,7 @@ class _ConversationalMixin:
 
         def run_turn() -> Any:
             with (
+                self._session_turn_lock(sid),
                 self._turn_runtime_scope(kickoff_kwargs),
                 self._conversation_turn_scope(sid),
             ):
