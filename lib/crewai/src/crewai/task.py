@@ -1518,6 +1518,11 @@ Follow these guidelines:
         if isinstance(result, BaseModel):
             task_output.raw = result.model_dump_json()
             return task_output, result
+        if isinstance(result, list):
+            # A guardrail may return a transformed list (e.g. filtered
+            # items); dropping it would silently keep the original output.
+            task_output.raw = json.dumps(result, default=str)
+            return task_output, task_output.raw
         if isinstance(result, dict):
             task_output.raw = json.dumps(result, default=str)
             return task_output, task_output.raw

@@ -892,3 +892,18 @@ def test_passing_guardrail_result_replaces_native_structured_output(guardrail_re
 
     assert result.pydantic == Score(name="y", score=9)
     assert json.loads(result.raw) == {"name": "y", "score": 9}
+
+
+def test_passing_guardrail_list_result_is_kept():
+    agent = Mock()
+    agent.role = "test_agent"
+    agent.execute_task.return_value = "orig"
+    agent.crew = None
+    agent.last_messages = []
+    task = create_smart_task(
+        description="Test task",
+        expected_output="Output",
+        guardrail=lambda output: (True, ["a", "b"]),
+    )
+    result = task.execute_sync(agent=agent)
+    assert json.loads(result.raw) == ["a", "b"]
