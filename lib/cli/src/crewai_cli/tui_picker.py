@@ -239,9 +239,14 @@ def _cursor_on_visible(
         searchable=searchable,
         collapsed_indices=collapsed_indices,
     )
-    if cursor in visible or not visible:
+    if cursor in visible and cursor not in separator_indices:
         return cursor
-    return visible[0]
+    # Land on the first selectable row, never a separator: with no query the
+    # visible list includes separators, and visible[0] is often one (the tool
+    # picker starts with a category separator). When nothing selectable is
+    # visible, keep the cursor where it is rather than park it on a separator.
+    selectable = [index for index in visible if index not in separator_indices]
+    return selectable[0] if selectable else cursor
 
 
 def _move_visible_cursor(
@@ -345,7 +350,7 @@ def _arrow_select_multi(
                 if cursor in action_indices:
                     _clear_lines(rendered_lines)
                     return sorted(selected), cursor
-                if cursor in _visible_label_indices(
+                if cursor not in separator_indices and cursor in _visible_label_indices(
                     labels,
                     query,
                     separator_indices,

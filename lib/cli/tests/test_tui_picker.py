@@ -234,6 +234,38 @@ def test_searchable_picker_selects_a_collapsed_match(monkeypatch) -> None:
     ) == ([2], None)
 
 
+def test_clearing_search_never_lands_on_or_selects_a_separator(monkeypatch) -> None:
+    """Regression: clearing a query that revealed a collapsed row parked the
+    cursor on the separator at index 0, and space selected the separator."""
+    keys = iter(["g", "i", "t", "esc", "space", "enter"])
+    monkeypatch.setattr(tui_picker, "_read_key", lambda: next(keys))
+    monkeypatch.setattr(tui_picker, "_clear_lines", lambda *_args, **_kwargs: None)
+
+    # No selectable row is visible once the query clears (both tools are
+    # collapsed again), so space must select nothing -- least of all index 0.
+    assert tui_picker._arrow_select_multi(
+        ["Common tools", "Gmail", "GitHub"],
+        separator_indices={0},
+        searchable=True,
+        collapsed_indices={1, 2},
+    ) == ([], None)
+
+
+def test_clearing_search_lands_on_first_selectable_row(monkeypatch) -> None:
+    keys = iter(["g", "i", "t", "esc", "space", "enter"])
+    monkeypatch.setattr(tui_picker, "_read_key", lambda: next(keys))
+    monkeypatch.setattr(tui_picker, "_clear_lines", lambda *_args, **_kwargs: None)
+
+    # After the query clears, GitHub is collapsed again; the cursor lands on
+    # Alpha (the first selectable row), not the separator above it.
+    assert tui_picker._arrow_select_multi(
+        ["Common tools", "Alpha", "GitHub"],
+        separator_indices={0},
+        searchable=True,
+        collapsed_indices={2},
+    ) == ([1], None)
+
+
 def _type_on_windows(monkeypatch, *keys: str) -> None:
     """Feed raw keys through the Windows branch of ``_read_key``."""
     pending = iter(keys)
