@@ -643,3 +643,46 @@ def test_hash_based_id_generation_with_doc_id_in_metadata(mock_vector_db):
     for doc_id in result_without_doc_id.ids:
         assert len(doc_id) == 64, "ID should be 64 characters"
         assert all(c in "0123456789abcdef" for c in doc_id), "ID should be hex"
+
+
+def test_knowledge_keeps_collection_name_and_embedder():
+    """Knowledge must expose the collection_name/embedder it was built with."""
+    # KnowledgeStorage via the knowledge module: the storage module's class
+    # is patched by the autouse mock_vector_db fixture.
+    from crewai.knowledge.knowledge import Knowledge, KnowledgeStorage
+
+    embedder = {"provider": "openai", "config": {"model_name": "text-embedding-3-small"}}
+    knowledge = Knowledge(
+        collection_name="crew",
+        sources=[StringKnowledgeSource(content="hello")],
+        embedder=embedder,  # type: ignore[arg-type]
+        storage=KnowledgeStorage(collection_name="crew"),
+    )
+
+    assert knowledge.collection_name == "crew"
+    assert knowledge.embedder == embedder
+    dumped = knowledge.model_dump(mode="json")
+    assert dumped["collection_name"] == "crew"
+    assert dumped["embedder"] == embedder
+
+
+def test_knowledge_dump_keeps_source_subclass_fields():
+    """model_dump must keep source_type/content so sources survive a round-trip."""
+    # KnowledgeStorage via the knowledge module: the storage module's class
+    # is patched by the autouse mock_vector_db fixture.
+    from crewai.knowledge.knowledge import Knowledge, KnowledgeStorage
+
+    knowledge = Knowledge(
+        collection_name="crew",
+        sources=[StringKnowledgeSource(content="hello world")],
+        storage=KnowledgeStorage(collection_name="crew"),
+    )
+
+    dumped = knowledge.model_dump(mode="json")
+    assert dumped["sources"][0]["source_type"] == "string"
+    assert dumped["sources"][0]["content"] == "hello world"
+
+    restored = Knowledge.model_validate(dumped)
+    assert isinstance(restored.sources[0], StringKnowledgeSource)
+    assert restored.sources[0].content == "hello world"
+    assert restored.collection_name == "crew"

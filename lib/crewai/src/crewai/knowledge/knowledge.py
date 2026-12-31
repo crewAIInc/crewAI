@@ -1,7 +1,14 @@
 import os
 from typing import Annotated, Any
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, PlainSerializer
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    PlainSerializer,
+    SerializeAsAny,
+)
 
 from crewai.knowledge.source.base_knowledge_source import BaseKnowledgeSource
 from crewai.knowledge.source.crew_docling_source import CrewDoclingSource
@@ -85,6 +92,19 @@ def _serialize_embedder_spec(value: Any) -> dict[str, Any] | None:
     )
 
 
+def _resolve_knowledge_storage(value: Any) -> Any:
+    """Coerce a dumped storage dict back into the default KnowledgeStorage.
+
+    ``storage`` is typed to the abstract base, so a plain dict (from a
+    checkpoint/dump) cannot validate against it. Custom storage instances
+    pass through unchanged; a dumped custom storage restores as the default
+    backend with its dumped fields.
+    """
+    if isinstance(value, dict):
+        return KnowledgeStorage.model_validate(value)
+    return value
+
+
 class Knowledge(BaseModel):
     """
     Knowledge is a collection of sources and setup for the vector store to save and query relevant context.
@@ -95,11 +115,14 @@ class Knowledge(BaseModel):
     """
 
     sources: Annotated[
-        list[BaseKnowledgeSource],
+        list[SerializeAsAny[BaseKnowledgeSource]],
         BeforeValidator(_resolve_knowledge_sources),
     ] = Field(default_factory=list)
     model_config = ConfigDict(arbitrary_types_allowed=True)
-    storage: BaseKnowledgeStorage | None = Field(default=None)
+    storage: Annotated[
+        SerializeAsAny[BaseKnowledgeStorage] | None,
+        BeforeValidator(_resolve_knowledge_storage),
+    ] = Field(default=None)
     embedder: Annotated[
         EmbedderConfig | None,
         PlainSerializer(
@@ -116,21 +139,27 @@ class Knowledge(BaseModel):
         storage: BaseKnowledgeStorage | None = None,
         **data: object,
     ) -> None:
-        super().__init__(**data)
-        if storage is not None:
-            self.storage = storage
-        else:
+        if storage is None:
             from crewai.knowledge.storage.factory import resolve_knowledge_storage
 
             custom = resolve_knowledge_storage(embedder, collection_name)
-            self.storage = (
+            storage = (
                 custom
                 if custom is not None
                 else KnowledgeStorage(
                     embedder=embedder, collection_name=collection_name
                 )
             )
-        self.sources = sources
+        super().__init__(collection_name=collection_name, **data)
+        # Every constructor argument must land on the model: previously
+        # collection_name/embedder were dropped (always None in dumps) and
+        # restored sources/storage stayed raw dicts, because pydantic routes
+        # validation of this model through this __init__. Dict forms (from a
+        # dump/checkpoint) are resolved to real objects; instances and mocks
+        # pass through unchanged.
+        self.sources = _resolve_knowledge_sources(sources)
+        self.storage = _resolve_knowledge_storage(storage)
+        self.embedder = embedder
 
     def query(
         self, query: list[str], results_limit: int = 5, score_threshold: float = 0.6
