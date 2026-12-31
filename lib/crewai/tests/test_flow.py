@@ -1859,6 +1859,26 @@ methods:
     )
 
 
+def test_flow_dict_initial_state_isolates_nested_values():
+    """A dict initial_state must not share nested containers with the caller."""
+
+    class CollectFlow(Flow):
+        @start()
+        def begin(self):
+            self.state["items"].append("x")
+            self.state["meta"]["count"] += 1
+            return list(self.state["items"])
+
+    shared = {"items": [], "meta": {"count": 0}}
+    first = CollectFlow(initial_state=shared)
+    assert first.kickoff() == ["x"]
+    assert shared == {"items": [], "meta": {"count": 0}}
+
+    second = CollectFlow(initial_state=shared)
+    assert second.kickoff() == ["x"]
+    assert second.state["items"] is not first.state["items"]
+
+
 def test_flow_copy_state_with_dict_state():
     """Test that _copy_state works with dict-based states."""
 
