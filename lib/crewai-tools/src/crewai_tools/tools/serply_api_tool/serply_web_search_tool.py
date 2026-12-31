@@ -65,6 +65,7 @@ class SerplyWebSearchTool(BaseTool):
         """
         super().__init__(**kwargs)
 
+        self.hl = hl
         self.limit = limit
         self.device_type = device_type
         self.proxy_location = proxy_location
@@ -85,12 +86,19 @@ class SerplyWebSearchTool(BaseTool):
         self,
         **kwargs: Any,
     ) -> Any:
+        # Build the payload locally: writing "q" into the shared
+        # self.query_payload leaks it onto the instance, so a later run
+        # without a query re-sends the previous search and concurrent
+        # runs can overwrite each other's query.
+        query_payload = dict(self.query_payload or {})
         if "query" in kwargs:
-            self.query_payload["q"] = kwargs["query"]  # type: ignore[index]
+            query_payload["q"] = kwargs["query"]
         elif "search_query" in kwargs:
-            self.query_payload["q"] = kwargs["search_query"]  # type: ignore[index]
+            query_payload["q"] = kwargs["search_query"]
+        else:
+            query_payload.pop("q", None)
 
-        url = f"{self.search_url}?{urlencode(self.query_payload)}"  # type: ignore[arg-type]
+        url = f"{self.search_url}?{urlencode(query_payload)}"
 
         response = requests.request(
             "GET",
