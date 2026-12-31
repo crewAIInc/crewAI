@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Generic, TypeVar
+from collections.abc import Callable, Iterable
+from typing import Generic, Self, TypeVar, cast, overload
 
 from crewai.tools import BaseTool
 
@@ -51,14 +51,36 @@ class ToolCollection(list[T], Generic[T]):
 
     def remove(self, tool: T) -> None:
         super().remove(tool)
-        if tool.name.lower() in self._name_cache:
-            del self._name_cache[tool.name.lower()]
+        # Rebuild rather than delete: another tool may share the name, and
+        # it must stay findable (the cache holds the last one with a name).
+        self._build_name_cache()
 
     def pop(self, index: int = -1) -> T:  # type: ignore[override]
         tool: T = super().pop(index)
-        if tool.name.lower() in self._name_cache:
-            del self._name_cache[tool.name.lower()]
+        self._build_name_cache()
         return tool
+
+    @overload  # type: ignore[override]
+    def __setitem__(self, index: int, tool: T) -> None: ...
+
+    @overload
+    def __setitem__(self, index: slice, tool: Iterable[T]) -> None: ...
+
+    def __setitem__(self, index: int | slice, tool: T | Iterable[T]) -> None:
+        if isinstance(index, slice):
+            super().__setitem__(index, cast("Iterable[T]", tool))
+        else:
+            super().__setitem__(index, cast("T", tool))
+        self._build_name_cache()
+
+    def __delitem__(self, index: int | slice) -> None:  # type: ignore[override]
+        super().__delitem__(index)
+        self._build_name_cache()
+
+    def __iadd__(self, value: Iterable[T]) -> Self:  # type: ignore[override,misc]
+        super().__iadd__(value)
+        self._build_name_cache()
+        return self
 
     def filter_by_names(self, names: list[str] | None = None) -> ToolCollection[T]:
         if names is None:

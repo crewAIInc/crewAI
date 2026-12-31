@@ -229,3 +229,48 @@ class TestToolCollection(unittest.TestCase):
         self.assertEqual(len(filtered), 2)
         self.assertEqual(filtered[0], self.calculator_tool)
         self.assertEqual(filtered[1], self.translator_tool)
+
+
+class TestToolCollectionNameCacheSync(unittest.TestCase):
+    """Name lookup must track every list mutation, not just append/extend."""
+
+    def _create_mock_tool(self, name):
+        mock_tool = MagicMock(spec=BaseTool)
+        mock_tool.name = name
+        return mock_tool
+
+    def test_setitem_updates_name_cache(self):
+        alpha, beta, gamma = (self._create_mock_tool(n) for n in ("alpha", "beta", "gamma"))
+        tools = ToolCollection([alpha, beta])
+        tools[0] = gamma
+        self.assertEqual(tools["gamma"], gamma)
+        with self.assertRaises(KeyError):
+            _ = tools["alpha"]
+
+    def test_delitem_updates_name_cache(self):
+        alpha, beta = (self._create_mock_tool(n) for n in ("alpha", "beta"))
+        tools = ToolCollection([alpha, beta])
+        del tools[0]
+        self.assertEqual(tools["beta"], beta)
+        with self.assertRaises(KeyError):
+            _ = tools["alpha"]
+
+    def test_iadd_updates_name_cache(self):
+        alpha, beta = (self._create_mock_tool(n) for n in ("alpha", "beta"))
+        tools = ToolCollection([alpha])
+        tools += [beta]
+        self.assertEqual(tools["beta"], beta)
+
+    def test_remove_one_of_duplicate_names_keeps_other_findable(self):
+        alpha = self._create_mock_tool("alpha")
+        alpha2 = self._create_mock_tool("alpha")
+        tools = ToolCollection([alpha, alpha2])
+        tools.remove(alpha2)
+        self.assertEqual(tools["alpha"], alpha)
+
+    def test_pop_one_of_duplicate_names_keeps_other_findable(self):
+        alpha = self._create_mock_tool("alpha")
+        alpha2 = self._create_mock_tool("alpha")
+        tools = ToolCollection([alpha, alpha2])
+        tools.pop()
+        self.assertEqual(tools["alpha"], alpha)
