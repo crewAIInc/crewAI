@@ -262,6 +262,49 @@ def test_fetch_and_json_env_file_reads_a_utf8_env_file(tmp_path, ascii_default_e
     }
 
 
+_ENV_FILE_WITH_SHELL_SYNTAX = (
+    "#OPENAI_API_KEY=commented-out\n"
+    "export ANTHROPIC_API_KEY=sk-ant\n"
+    "EMPTY=\n"
+    " SPACED = value \n"
+    "MALFORMED LINE\n"
+    "GOOD=1\n"
+    'QUOTED="sk-quoted"\n'
+    "SINGLE='single'\n"
+    'EMPTY_QUOTED=""\n'
+    "MISMATCHED=\"oops'\n"
+)
+
+_EXPECTED_ENV_VARS = {
+    "ANTHROPIC_API_KEY": "sk-ant",
+    "EMPTY": "",
+    "SPACED": "value",
+    "GOOD": "1",
+    # Matching quotes are .env syntax, not part of the value (the same
+    # file loaded through python-dotenv by `crewai run` drops them);
+    # mismatched quotes are literal.
+    "QUOTED": "sk-quoted",
+    "SINGLE": "single",
+    "EMPTY_QUOTED": "",
+    "MISMATCHED": "\"oops'",
+}
+
+
+def test_load_env_vars_skips_comments_and_export_prefix(tmp_path):
+    """Commented-out assignments are not variables; `export` is not a name."""
+    (tmp_path / ".env").write_text(_ENV_FILE_WITH_SHELL_SYNTAX, encoding="utf-8")
+
+    assert utils.load_env_vars(tmp_path) == _EXPECTED_ENV_VARS
+
+
+def test_fetch_and_json_env_file_skips_malformed_lines(tmp_path):
+    """One line without `=` must not discard every other variable."""
+    env_file = tmp_path / ".env"
+    env_file.write_text(_ENV_FILE_WITH_SHELL_SYNTAX, encoding="utf-8")
+
+    assert utils.fetch_and_json_env_file(str(env_file)) == _EXPECTED_ENV_VARS
+
+
 def test_write_env_file_writes_utf8(tmp_path, ascii_default_encoding):
     utils.write_env_file(tmp_path, {"note": "café"})
 
