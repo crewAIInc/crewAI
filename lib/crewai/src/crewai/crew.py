@@ -1389,14 +1389,31 @@ class Crew(FlowTrackable, BaseModel):
         custom_start = self._get_execution_start_index(tasks)
         if custom_start is not None:
             start_index = custom_start
+        restored_outputs = self._get_restored_outputs(tasks)
 
         task_outputs: list[TaskOutput] = []
-        pending_tasks: list[tuple[Task, asyncio.Task[TaskOutput], int]] = []
+        pending_tasks: list[tuple[Task, asyncio.Future[TaskOutput], int]] = []
         last_sync_output: TaskOutput | None = None
 
         for task_index, task in enumerate(tasks):
+            if pending_tasks and task_index in restored_outputs:
+                # Wait in line behind the async tasks still running, so that
+                # the outputs keep the order of the tasks. Only an async task
+                # gets here: a sync or conditional task doesn't run until the
+                # async tasks before it are done.
+                done = asyncio.get_running_loop().create_future()
+                done.set_result(restored_outputs[task_index])
+                pending_tasks.append((task, done, task_index))
+                continue
+
             exec_data, task_outputs, last_sync_output = prepare_task_execution(
-                self, task, task_index, start_index, task_outputs, last_sync_output
+                self,
+                task,
+                task_index,
+                start_index,
+                task_outputs,
+                last_sync_output,
+                completed_tasks=restored_outputs,
             )
             if exec_data.should_skip:
                 continue
@@ -1449,7 +1466,7 @@ class Crew(FlowTrackable, BaseModel):
         self,
         task: ConditionalTask,
         task_outputs: list[TaskOutput],
-        pending_tasks: list[tuple[Task, asyncio.Task[TaskOutput], int]],
+        pending_tasks: list[tuple[Task, asyncio.Future[TaskOutput], int]],
         task_index: int,
         was_replayed: bool,
     ) -> TaskOutput | None:
@@ -1466,7 +1483,7 @@ class Crew(FlowTrackable, BaseModel):
 
     async def _aprocess_async_tasks(
         self,
-        pending_tasks: list[tuple[Task, asyncio.Task[TaskOutput], int]],
+        pending_tasks: list[tuple[Task, asyncio.Future[TaskOutput], int]],
         was_replayed: bool = False,
     ) -> list[TaskOutput]:
         """Process pending async tasks and return their outputs."""
@@ -1591,6 +1608,18 @@ class Crew(FlowTrackable, BaseModel):
                 return i
         return len(tasks) if tasks else None
 
+    def _get_restored_outputs(self, tasks: list[Task]) -> dict[int, TaskOutput]:
+        """Return the outputs a checkpoint holds, by task index.
+
+        Async tasks can finish out of order, so a completed task can follow
+        the first task that still has to run.
+        """
+        if self.checkpoint_kickoff_event_id is None:
+            return {}
+        return {
+            i: task.output for i, task in enumerate(tasks) if task.output is not None
+        }
+
     def _execute_tasks(
         self,
         tasks: list[Task],
@@ -1610,14 +1639,31 @@ class Crew(FlowTrackable, BaseModel):
         custom_start = self._get_execution_start_index(tasks)
         if custom_start is not None:
             start_index = custom_start
+        restored_outputs = self._get_restored_outputs(tasks)
 
         task_outputs: list[TaskOutput] = []
         futures: list[tuple[Task, Future[TaskOutput], int]] = []
         last_sync_output: TaskOutput | None = None
 
         for task_index, task in enumerate(tasks):
+            if futures and task_index in restored_outputs:
+                # Wait in line behind the async tasks still running, so that
+                # the outputs keep the order of the tasks. Only an async task
+                # gets here: a sync or conditional task doesn't run until the
+                # async tasks before it are done.
+                done: Future[TaskOutput] = Future()
+                done.set_result(restored_outputs[task_index])
+                futures.append((task, done, task_index))
+                continue
+
             exec_data, task_outputs, last_sync_output = prepare_task_execution(
-                self, task, task_index, start_index, task_outputs, last_sync_output
+                self,
+                task,
+                task_index,
+                start_index,
+                task_outputs,
+                last_sync_output,
+                completed_tasks=restored_outputs,
             )
             if exec_data.should_skip:
                 continue

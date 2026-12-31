@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Coroutine, Iterable, Mapping
+from collections.abc import Callable, Collection, Coroutine, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from opentelemetry import baggage
@@ -122,6 +122,7 @@ def prepare_task_execution(
     start_index: int | None,
     task_outputs: list[Any],
     last_sync_output: Any | None,
+    completed_tasks: Collection[int] = (),
 ) -> tuple[TaskExecutionData, list[Any], Any | None]:
     """Prepare a task for execution, handling replay skip logic and agent/tool setup.
 
@@ -132,6 +133,8 @@ def prepare_task_execution(
         start_index: Index to start execution from (for replay).
         task_outputs: Current list of task outputs.
         last_sync_output: Last synchronous task output.
+        completed_tasks: Indices of tasks that already have an output, wherever
+            they are (for checkpoint resume).
 
     Returns:
         A tuple of (TaskExecutionData or None if skipped, updated task_outputs, updated last_sync_output).
@@ -140,7 +143,9 @@ def prepare_task_execution(
     Raises:
         ValueError: If no agent is available for the task.
     """
-    if start_index is not None and task_index < start_index:
+    if task_index in completed_tasks or (
+        start_index is not None and task_index < start_index
+    ):
         if task.output:
             task_outputs.append(task.output)
             if not task.async_execution:
