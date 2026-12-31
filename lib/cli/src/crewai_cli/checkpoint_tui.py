@@ -23,6 +23,7 @@ from textual.widgets import (
 
 from crewai_cli.checkpoint_cli import (
     _entity_type_from_meta,
+    _flow_class_for_resume,
     _format_size,
     _is_sqlite,
     _list_json,
@@ -810,14 +811,14 @@ async def _run_checkpoint_tui_async(location: str) -> None:
 
     if entity_type == "flow":
         from crewai.events.event_bus import crewai_event_bus
-        from crewai.flow.flow import Flow
 
+        flow_cls = _flow_class_for_resume()
         if action == "fork":
             click.echo(f"\nForking flow from: {selected}\n")
-            flow = Flow.fork(config)
+            flow = flow_cls.fork(config)
         else:
             click.echo(f"\nResuming flow from: {selected}\n")
-            flow = Flow.from_checkpoint(config)
+            flow = flow_cls.from_checkpoint(config)
 
         if task_overrides:
             from crewai.crew import Crew as CrewCls

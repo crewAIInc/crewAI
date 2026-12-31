@@ -71,6 +71,37 @@ def _find_conversational_flow_in_kickoff_script() -> Any | None:
     return None
 
 
+def _find_flow_class_in_kickoff_script() -> Any | None:
+    """Return the one Flow subclass the ``kickoff`` script's module defines,
+    else None. A flow checkpoint holds state but not the flow's class, so
+    resuming one needs the class from the project, as conversational flows
+    already do."""
+    target = _project_script_target("kickoff")
+    if not target or ":" not in target:
+        return None
+
+    module_name, _callable_name = target.split(":", 1)
+    _prepare_project_import_path()
+
+    try:
+        module = importlib.import_module(module_name)
+        from crewai.flow.flow import Flow
+    except Exception:
+        return None
+
+    # Defined in the module, not merely imported into it; a set because one
+    # class bound under two names is one flow. Anything but exactly one is
+    # ambiguous, and guessing could restore onto the wrong class.
+    flows = {
+        value
+        for value in vars(module).values()
+        if inspect.isclass(value)
+        and issubclass(value, Flow)
+        and value.__module__ == module.__name__
+    }
+    return flows.pop() if len(flows) == 1 else None
+
+
 def _load_conversational_flow_from_kickoff_script() -> Any | None:
     found = _find_conversational_flow_in_kickoff_script()
     if inspect.isclass(found):
