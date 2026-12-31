@@ -154,6 +154,26 @@ flow.kickoff(restore_from_state_id="<previous-run-state-id>")
 
 The new run gets a fresh `state.id` (auto-generated, or `inputs["id"]` if pinned) so its `@persist` writes don't extend the source's history. Combining with `from_checkpoint` raises a `ValueError`; pick one hydration source.
 
+### Waiting on the outside world
+
+A Flow that waits on something external — a CI run, a deploy, a human answer, a page or an API changing — has two separate problems: **resuming** and **being triggered**.
+
+Resuming is built in. When a Flow pauses at an async human-feedback point, CrewAI persists the pending context with `save_pending_feedback`, and `Flow.from_pending(flow_id)` followed by `flow.resume(...)` continues the Flow. `resume()` can be called from a plain webhook handler:
+
+```python
+def handle_feedback(flow_id: str, feedback: str):
+    flow = MyFlow.from_pending(flow_id)
+    return flow.resume(feedback)
+```
+
+Triggering is the part you supply. While no CrewAI process is running, something has to observe the external condition and deliver one webhook to an endpoint that calls `from_pending(...).resume(...)`. What plays the watcher is interchangeable: a cron job on an always-on host, a durable-execution timer, or a hosted wake/watch service. The integration point is the webhook — no new resume API is needed for any of them.
+
+Before you ship, answer three questions:
+
+1. **Who watches?** Name the component that observes the external condition while your process is down, and how it reaches your webhook endpoint.
+2. **Where does the pending state live?** Shared persistence is a prerequisite, not a detail. The default `SQLiteFlowPersistence` writes to a local file (`flow_states.db`), so in a scale-to-zero or multi-instance deployment the wake webhook can land on an instance that never saw that file; `load_pending_feedback` then returns `None` and `from_pending` raises `ValueError`. Use a persistence backend that every instance can reach.
+3. **What happens on a duplicate wake?** After a successful resume, `clear_pending_feedback` deletes the pending row, so a retried or duplicated webhook hits that same `ValueError` instead of resuming twice. Treat "no pending feedback for this flow_id" as already-resumed — and note that two concurrent wakes can both load the pending context before either clears it.
+
 ## Summary
 
 - **Start with a Flow.**

@@ -154,6 +154,26 @@ flow.kickoff(restore_from_state_id="<previous-run-state-id>")
 
 A nova execução recebe um novo `state.id` (auto-gerado, ou `inputs["id"]` se fixado), então suas escritas do `@persist` não estendem o histórico da origem. Combinar com `from_checkpoint` lança um `ValueError`; escolha uma única fonte de hidratação.
 
+### Aguardando o mundo externo
+
+Um Flow que espera por algo externo — uma execução de CI, um deploy, uma resposta humana, uma página ou API mudando — tem dois problemas separados: **retomar** e **ser acionado**.
+
+Retomar é nativo. Quando um Flow pausa em um ponto de feedback humano assíncrono, o CrewAI persiste o contexto pendente com `save_pending_feedback`, e `Flow.from_pending(flow_id)` seguido por `flow.resume(...)` continua o Flow. `resume()` pode ser chamado de um handler de webhook comum:
+
+```python
+def handle_feedback(flow_id: str, feedback: str):
+    flow = MyFlow.from_pending(flow_id)
+    return flow.resume(feedback)
+```
+
+Acionar é a parte que você fornece. Enquanto nenhum processo CrewAI está rodando, algo precisa observar a condição externa e entregar um webhook a um endpoint que chame `from_pending(...).resume(...)`. O observador é intercambiável: um cron job em um host sempre ativo, um timer de execução durável ou um serviço de wake/watch hospedado. O ponto de integração é o webhook — nenhuma nova API de retomada é necessária para nenhum deles.
+
+Antes de implantar, responda três perguntas:
+
+1. **Quem observa?** Nomeie o componente que observa a condição externa enquanto seu processo está parado e como ele chega ao seu endpoint de webhook.
+2. **Onde fica o estado pendente?** Persistência compartilhada é um pré-requisito, não um detalhe. O `SQLiteFlowPersistence` padrão grava em um arquivo local (`flow_states.db`), então em uma implantação scale-to-zero ou com múltiplas instâncias o webhook de wake pode chegar a uma instância que nunca viu esse arquivo; `load_pending_feedback` então retorna `None` e `from_pending` lança `ValueError`. Use um backend de persistência que todas as instâncias possam acessar.
+3. **O que acontece em um wake duplicado?** Após uma retomada bem-sucedida, `clear_pending_feedback` exclui a linha pendente, então um webhook repetido ou duplicado encontra o mesmo `ValueError` em vez de retomar duas vezes. Trate "nenhum feedback pendente para este flow_id" como já retomado — e observe que dois wakes concorrentes podem ambos carregar o contexto pendente antes que qualquer um o limpe.
+
 ## Resumo
 
 - **Comece com um Flow.**
