@@ -1452,11 +1452,23 @@ def _repin_crewai_install(run_value: str, version: str) -> str:
         extras = after[:bracket_end]
         rest = after[bracket_end + 1 :]
         if rest.startswith("=="):
+            # Keep any spaces between `==` and the version, and stop at the
+            # delimiter that ends the pin: a `;` starts the requirement's
+            # environment marker, which is not part of the version.
             ver_start = 2
+            while ver_start < len(rest) and rest[ver_start] in " \t":
+                ver_start += 1
             ver_end = ver_start
-            while ver_end < len(rest) and rest[ver_end] not in ('"', "'", " ", "\n"):
+            while ver_end < len(rest) and rest[ver_end] not in (
+                '"',
+                "'",
+                " ",
+                "\t",
+                "\n",
+                ";",
+            ):
                 ver_end += 1
-            result.append(f"crewai[{extras}]=={version}")
+            result.append(f"crewai[{extras}]=={rest[2:ver_start]}{version}")
             remainder = rest[ver_end:]
         else:
             result.append(f"crewai[{extras}]")
