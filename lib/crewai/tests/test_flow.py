@@ -207,6 +207,47 @@ def test_or_listener_fires_once_across_parallel_starts():
     assert fire_count == 1
 
 
+@pytest.mark.parametrize("first", ["research", "urgent"])
+def test_or_listener_fires_once_with_method_and_router_label(first):
+    """The first router emission must not re-arm an acyclic OR listener."""
+
+    async def run():
+        fired = asyncio.Event()
+        execution_order = []
+
+        class MixedOrFlow(Flow):
+            @start()
+            def begin(self):
+                return "begin"
+
+            @listen(begin)
+            async def research(self):
+                if first != "research":
+                    await fired.wait()
+                execution_order.append("research")
+
+            @listen(begin)
+            async def classify(self):
+                if first != "urgent":
+                    await fired.wait()
+
+            @router(classify)
+            def triage(self):
+                execution_order.append("urgent")
+                return "urgent"
+
+            @listen(or_(research, "urgent"))
+            async def share_first_findings(self):
+                execution_order.append("handler")
+                fired.set()
+
+        await asyncio.wait_for(MixedOrFlow().kickoff_async(), timeout=10)
+        other = "urgent" if first == "research" else "research"
+        assert execution_order == [first, "handler", other]
+
+    asyncio.run(run())
+
+
 def test_or_listener_re_arms_across_router_loop():
     """Regression for #5972: multi-source ``or_`` re-fires on each router emission."""
     fire_count = 0
@@ -235,6 +276,180 @@ def test_or_listener_re_arms_across_router_loop():
     CyclicOrFlow().kickoff()
 
     assert fire_count == 3
+
+
+def test_or_listener_re_arms_through_intermediate_listener():
+    fire_count = 0
+
+    class CyclicOrFlow(Flow):
+        @start()
+        def kick(self):
+            return "kick"
+
+        @router(kick)
+        def initial_router(self):
+            return "SignalA"
+
+        @listen(or_("SignalA", "SignalB"))
+        def handler(self):
+            nonlocal fire_count
+            fire_count += 1
+
+        @listen(handler)
+        def intermediate(self):
+            pass
+
+        @router(intermediate)
+        def loop_router(self):
+            return "stop" if fire_count >= 3 else "SignalB"
+
+    CyclicOrFlow().kickoff()
+
+    assert fire_count == 3
+
+
+@pytest.mark.parametrize("first", ["handler", "other"])
+def test_or_listener_re_arms_through_and_join(first):
+    """Both branches of an AND join contribute to the causal cycle."""
+
+    async def run():
+        handler_done = asyncio.Event()
+        other_done = asyncio.Event()
+        fire_count = 0
+
+        class JoinedCycleFlow(Flow):
+            @start()
+            async def begin(self):
+                if first == "other":
+                    await other_done.wait()
+
+            @start()
+            async def other(self):
+                if first == "handler":
+                    await handler_done.wait()
+
+            @router(begin)
+            def initial_router(self):
+                return "SignalA"
+
+            @listen(or_("SignalA", "SignalB"))
+            def handler(self):
+                nonlocal fire_count
+                fire_count += 1
+
+            @listen(handler)
+            async def handler_finished(self):
+                handler_done.set()
+
+            @listen(other)
+            async def other_finished(self):
+                other_done.set()
+
+            @router(and_(handler, other))
+            def loop_router(self):
+                return "SignalB"
+
+        await asyncio.wait_for(JoinedCycleFlow().kickoff_async(), timeout=10)
+        assert fire_count == 2
+
+    asyncio.run(run())
+
+
+def test_or_listener_does_not_rearm_from_unsatisfied_join_branch():
+    async def run():
+        handler_done = asyncio.Event()
+        fire_count = 0
+
+        class PartialJoinFlow(Flow):
+            @start()
+            def begin(self):
+                pass
+
+            @start()
+            async def other(self):
+                await handler_done.wait()
+
+            @router(begin)
+            def initial_router(self):
+                return "SignalA"
+
+            @listen(or_("SignalA", "SignalB"))
+            def handler(self):
+                nonlocal fire_count
+                fire_count += 1
+
+            @listen(handler)
+            async def handler_finished(self):
+                handler_done.set()
+
+            @router(or_(and_(handler, "unreachable"), other))
+            def next_signal(self):
+                return "SignalB"
+
+        await asyncio.wait_for(PartialJoinFlow().kickoff_async(), timeout=10)
+        assert fire_count == 1
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("first", ["handler", "independent"])
+def test_or_listener_preserves_ancestry_of_repeated_pending_signal(first):
+    async def run():
+        handler_ready = asyncio.Event()
+        independent_ready = asyncio.Event()
+        emitted = []
+        fire_count = 0
+
+        class RepeatedSignalFlow(Flow):
+            @start()
+            def begin(self):
+                pass
+
+            @start()
+            async def independent(self):
+                if first == "handler":
+                    await handler_ready.wait()
+
+            @start()
+            async def other(self):
+                await handler_ready.wait()
+                await independent_ready.wait()
+
+            @router(begin)
+            def initial_router(self):
+                return "SignalA"
+
+            @listen(or_("SignalA", "SignalB"))
+            async def handler(self):
+                nonlocal fire_count
+                fire_count += 1
+
+            @router(handler)
+            async def from_handler(self):
+                if fire_count > 1:
+                    return "stop"
+                if first == "independent":
+                    await independent_ready.wait()
+                emitted.append("handler")
+                handler_ready.set()
+                return "ready"
+
+            @router(independent)
+            async def from_independent(self):
+                emitted.append("independent")
+                independent_ready.set()
+                return "ready"
+
+            @router(and_("ready", other))
+            def loop_router(self):
+                return "SignalB"
+
+        await asyncio.wait_for(RepeatedSignalFlow().kickoff_async(), timeout=10)
+        assert emitted[0] == first
+        assert len(emitted) == 2
+        assert fire_count == 2
+
+    asyncio.run(run())
 
 
 def test_or_listener_does_not_double_fire_across_chained_routers():
