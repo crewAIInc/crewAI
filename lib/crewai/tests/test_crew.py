@@ -257,6 +257,26 @@ def test_context_no_future_tasks(researcher, writer):
         Crew(tasks=[task1, task2, task3, task4], agents=[researcher, writer])
 
 
+def test_crew_copy_with_external_context_task(researcher):
+    external = Task(
+        description="External task",
+        expected_output="output",
+        agent=researcher,
+    )
+    task = Task(
+        description="Main task",
+        expected_output="output",
+        agent=researcher,
+        context=[external],
+    )
+    crew = Crew(tasks=[task], agents=[researcher])
+
+    copied = crew.copy()
+
+    assert copied.tasks[0] is not task
+    assert copied.tasks[0].context == [external]
+
+
 def test_crew_config_with_wrong_keys():
     no_tasks_config = json.dumps(
         {
