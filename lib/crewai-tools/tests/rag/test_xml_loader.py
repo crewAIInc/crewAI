@@ -166,3 +166,18 @@ class TestWebPageLoader:
             mock_bs.return_value = self.setup_mock_soup("Content")
             result = WebPageLoader().load(SourceContent("https://example.com"))
             assert result.metadata["content_type"] == ctype
+
+
+def test_xml_loader_inline_non_xml_reports_parse_error() -> None:
+    """Inline non-XML content must land in parse_error, not crash.
+
+    ``source_ref`` for inline content is a content hash, so falling back
+    to ``parse(source_ref)`` raised FileNotFoundError.
+    """
+    from crewai_tools.rag.loaders.xml_loader import XMLLoader
+
+    result = XMLLoader().load(SourceContent("hello, not xml at all"))
+
+    assert result.content == "hello, not xml at all"
+    assert result.metadata["format"] == "xml"
+    assert "parse_error" in result.metadata
