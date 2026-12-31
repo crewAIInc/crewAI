@@ -45,6 +45,49 @@ except ImportError:
 STRUCTURED_OUTPUT_TOOL_NAME = "structured_output"
 
 
+_TOOL_CALL_BLOCKING_FINISH_REASONS = frozenset(
+    {
+        "max_tokens",
+        "malformed_function_call",
+        "safety",
+        "recitation",
+        "prohibited_content",
+        "spii",
+        "blocklist",
+        "schema_enforcement_failed",
+        "unexpected_tool_call",
+        "too_many_tool_calls",
+        "malformed_response",
+    }
+)
+
+
+def _tool_calls_may_run(finish_reason: str | None) -> bool:
+    """Whether Gemini's finish reason lets a reply's function calls run.
+
+    Only the reasons that spoil a reply's arguments block the call: ``MAX_TOKENS`` means the reply
+    was cut short, ``MALFORMED_FUNCTION_CALL``, ``UNEXPECTED_TOOL_CALL``, ``TOO_MANY_TOOL_CALLS``
+    and ``MALFORMED_RESPONSE`` mean Gemini rejected the call or the response itself, and
+    ``SAFETY``, ``RECITATION``, ``PROHIBITED_CONTENT``, ``SPII`` and ``BLOCKLIST`` mean the reply
+    was stopped by a filter. Running a call in any of those cases passes the tool values the model
+    never produced, with defaults for whatever never arrived.
+
+    Every other reason runs the call, as it did before: ``STOP`` for a reply that finished
+    normally, and a response that reports no finish reason at all. The set carries the Anthropic
+    spelling of the same reasons, since both providers share this guard.
+    """
+    if finish_reason is None:
+        return True
+    if str(finish_reason).strip().lower() not in _TOOL_CALL_BLOCKING_FINISH_REASONS:
+        return True
+    logging.warning(
+        "Gemini stopped with finish_reason=%r, so the reply's function calls were not run: "
+        "their arguments may be incomplete.",
+        finish_reason,
+    )
+    return False
+
+
 def _resolve_api_key(api_key: str | None) -> str | None:
     """Pick ``api_key``, then ``GOOGLE_API_KEY``, then ``GEMINI_API_KEY``.
 
@@ -985,7 +1028,11 @@ class GeminiCompletion(BaseLLM):
         """
         finish_reason, response_id = self._extract_finish_reason_and_id(response)
 
-        if response.candidates and (self.tools or available_functions):
+        if (
+            response.candidates
+            and (self.tools or available_functions)
+            and _tool_calls_may_run(finish_reason)
+        ):
             candidate = response.candidates[0]
             if candidate.content and candidate.content.parts:
                 function_call_parts = [
@@ -1211,6 +1258,10 @@ class GeminiCompletion(BaseLLM):
         """
         if usage_data:
             self._track_token_usage_internal(usage_data)
+
+        # The guard warns before it answers, so a stream cut short says why it dropped its calls.
+        if function_calls and not _tool_calls_may_run(finish_reason):
+            function_calls = {}
 
         if response_model and function_calls:
             for call_data in function_calls.values():
