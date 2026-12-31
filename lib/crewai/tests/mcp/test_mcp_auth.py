@@ -19,6 +19,7 @@ from crewai.flow.persistence.sqlite import SQLiteFlowPersistence
 from crewai.mcp import MCPServerHTTP
 from crewai.mcp.client import MCPClient
 from crewai.mcp.transports.base import BaseTransport, TransportType
+from crewai.mcp.transports.http import HTTPTransport
 from crewai.mcp.types import LATEST_PROTOCOL_VERSION, JSONRPCMessage
 from crewai.mcp.tool_resolver import MCPToolResolver
 from crewai.tools import current_state
@@ -367,6 +368,27 @@ def test_a_server_without_auth_still_serves_its_tool_list_from_the_cache(
 
     assert first.name == second.name
     assert [m for _, m, _ in requests].count("tools/list") == 1
+
+
+@pytest.mark.asyncio
+async def test_modifying_listed_tools_does_not_change_cached_results(
+    mcp_server: tuple[str, list[tuple[str, str | None, str | None]]],
+    empty_tool_list_cache: None,
+) -> None:
+    """Callers can edit a tool schema or filter the list without affecting others."""
+    url, requests = mcp_server
+    async with MCPClient(HTTPTransport(url=url), cache_tools_list=True) as client:
+        first = await client.list_tools()
+        first[0]["inputSchema"]["properties"]["local"] = {"type": "string"}
+
+    async with MCPClient(HTTPTransport(url=url), cache_tools_list=True) as client:
+        second = await client.list_tools()
+        assert "local" not in second[0]["inputSchema"]["properties"]
+        second.clear()
+        third = await client.list_tools()
+
+    assert [tool["name"] for tool in third] == ["whoami"]
+    assert [method for _, method, _ in requests].count("tools/list") == 1
 
 
 class InMemoryServer(BaseTransport):
