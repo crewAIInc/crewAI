@@ -224,7 +224,12 @@ class Settings(BaseModel):
         if config_path.is_file():
             try:
                 with config_path.open("r") as f:
-                    file_data = json.load(f)
+                    loaded = json.load(f)
+                # Valid JSON that is not an object (a list, a string, null)
+                # is as unusable as corrupt JSON: fall back to defaults
+                # instead of crashing on the merge below.
+                if isinstance(loaded, dict):
+                    file_data = loaded
             except Exception:
                 file_data = {}
 
@@ -251,7 +256,8 @@ class Settings(BaseModel):
         try:
             if self.config_path.is_file():
                 with self.config_path.open("r") as f:
-                    existing_data = json.load(f)
+                    loaded = json.load(f)
+                existing_data = loaded if isinstance(loaded, dict) else {}
             else:
                 existing_data = {}
 
