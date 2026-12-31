@@ -73,6 +73,19 @@ def format_message_for_llm(
     return {"role": role, "content": prompt.rstrip()}
 
 
+def _message_label(name: object) -> str:
+    """One-line label for a tool name, which a model or MCP server chose.
+
+    Whitespace is collapsed and brackets are replaced, so a name cannot start
+    a line of its own or close the label early and pass the rest off as a
+    message from someone else.
+    """
+    if name is None:
+        return "unknown"
+    label = re.sub(r"[\[\]()]", "_", " ".join(str(name).split()))
+    return label or "unknown"
+
+
 def messages_content_text(messages: list[LLMMessage]) -> str:
     """Render conversation messages with role labels for a text prompt.
 
@@ -87,13 +100,13 @@ def messages_content_text(messages: list[LLMMessage]) -> str:
         if role == "assistant":
             prefix = "[ASSISTANT]:"
         elif role == "tool":
-            prefix = f"[TOOL_RESULT ({message.get('name', 'unknown')})]:"
+            prefix = f"[TOOL_RESULT ({_message_label(message.get('name'))})]:"
         else:
             prefix = "[USER]:"
         body = message_content_text(message)
         if message.get("content") is None:
             names = [
-                call.get("function", {}).get("name", "unknown")
+                _message_label(call.get("function", {}).get("name"))
                 for call in message.get("tool_calls") or []
                 if isinstance(call, dict) and isinstance(call.get("function"), dict)
             ]
