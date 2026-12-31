@@ -183,7 +183,13 @@ class ScrapegraphScrapeTool(BaseTool):
             raise  # Re-raise rate limit errors
         except Exception as e:
             raise RuntimeError(f"Scraping failed: {e!s}") from e
-        finally:
-            # Always close the client
-            if self._client is not None:
-                self._client.close()
+
+    def close(self) -> None:
+        """Release the underlying client.
+
+        The client is shared across runs, so it is not closed after each
+        scrape; call this when the tool will not be used again.
+        """
+        if self._client is not None:
+            self._client.close()
+            self._client = None
