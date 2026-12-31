@@ -36,3 +36,27 @@ def test_concurrent_settings_instances_keep_configured_enterprise_url(
 
     assert [item.enterprise_base_url for item in settings] == [enterprise_url] * 2
     assert not list(config_path.parent.glob(".crewai_write_test.*"))
+
+
+def test_in_memory_settings_dump_is_noop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The in-memory fallback must never persist to disk.
+
+    ``dump`` suppresses persistence only when ``config_path`` is the null
+    device. On Windows ``str(Path("/dev/null"))`` is ``"\\\\dev\\\\null"`` rather
+    than ``"/dev/null"``, so the string guard misses and ``dump`` writes to a
+    real ``C:\\dev\\null`` path instead of staying in memory.
+    """
+    monkeypatch.setattr(settings_module, "get_writable_config_path", lambda: None)
+    writes: list[Path] = []
+    monkeypatch.setattr(
+        settings_module,
+        "_write_secure_json",
+        lambda path, data: writes.append(path),
+    )
+
+    settings = settings_module.Settings()
+    settings.dump()
+
+    assert writes == []
