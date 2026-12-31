@@ -1803,13 +1803,16 @@ class LLM(BaseLLM):
 
                 if tool_calls_list:
                     if available_functions:
-                        result = self._handle_streaming_tool_calls(
-                            tool_calls=tool_calls_list,
-                            accumulated_tool_args=accumulated_tool_args,
-                            available_functions=available_functions,
-                            from_task=from_task,
-                            from_agent=from_agent,
-                            response_id=response_id,
+                        # The stream is over and these calls already carry
+                        # their full arguments. Feeding them back through
+                        # _handle_streaming_tool_calls would append those
+                        # arguments to the accumulator a second time, so the
+                        # doubled JSON never parses and the tool never runs.
+                        result = self._handle_tool_call(
+                            tool_calls_list,
+                            available_functions,
+                            from_task,
+                            from_agent,
                         )
                         if result is not None:
                             return result
