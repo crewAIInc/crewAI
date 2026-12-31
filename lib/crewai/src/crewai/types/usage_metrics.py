@@ -29,6 +29,18 @@ def _first_int(usage_data: dict[str, Any], *keys: str) -> int:
     return 0
 
 
+def _nested_int(usage_data: dict[str, Any], container_key: str, key: str) -> int:
+    """Return ``usage_data[container_key][key]`` as an int, or ``0``.
+
+    Providers nest sub-counts under ``*_details`` objects (dicts after
+    serialization, attribute objects before it); accept both shapes.
+    """
+    container = usage_data.get(container_key)
+    if isinstance(container, dict):
+        return _coerce_int(container.get(key))
+    return _coerce_int(getattr(container, key, None))
+
+
 class UsageMetrics(BaseModel):
     """Track usage metrics for crew execution.
 
@@ -180,9 +192,19 @@ class UsageMetrics(BaseModel):
             "cacheReadInputTokens",
         )
         if not cached_prompt_tokens:
-            details = usage_data.get("prompt_tokens_details")
-            if isinstance(details, dict):
-                cached_prompt_tokens = _coerce_int(details.get("cached_tokens"))
+            # Raw OpenAI shapes nest the cached sub-count: Chat Completions
+            # under prompt_tokens_details, Responses under
+            # input_tokens_details. It is part of prompt_tokens already, so
+            # it is reported but never added to the totals.
+            cached_prompt_tokens = _nested_int(
+                usage_data, "prompt_tokens_details", "cached_tokens"
+            ) or _nested_int(usage_data, "input_tokens_details", "cached_tokens")
+
+        reasoning_tokens = (
+            _coerce_int(usage_data.get("reasoning_tokens"))
+            or _nested_int(usage_data, "completion_tokens_details", "reasoning_tokens")
+            or _nested_int(usage_data, "output_tokens_details", "reasoning_tokens")
+        )
 
         cache_creation_tokens = _coerce_int(
             usage_data.get("cache_creation_tokens")
@@ -196,7 +218,7 @@ class UsageMetrics(BaseModel):
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             cached_prompt_tokens=cached_prompt_tokens,
-            reasoning_tokens=_coerce_int(usage_data.get("reasoning_tokens")),
+            reasoning_tokens=reasoning_tokens,
             cache_creation_tokens=cache_creation_tokens,
             successful_requests=1,
         )
