@@ -5,7 +5,11 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from crewai_tools.tools.daytona_sandbox_tool.daytona_base_tool import DaytonaBaseTool
+from crewai_tools.tools.daytona_sandbox_tool.daytona_base_tool import (
+    DEFAULT_COMMAND_TIMEOUT,
+    DaytonaBaseTool,
+    outside_event_loop,
+)
 
 
 class DaytonaExecToolSchema(BaseModel):
@@ -20,7 +24,10 @@ class DaytonaExecToolSchema(BaseModel):
     )
     timeout: int | None = Field(
         default=None,
-        description="Maximum seconds to wait for the command to finish.",
+        description=(
+            "Maximum seconds the command may run before it is killed. Defaults to "
+            f"{DEFAULT_COMMAND_TIMEOUT}; 0 means no limit."
+        ),
     )
 
 
@@ -35,6 +42,7 @@ class DaytonaExecTool(DaytonaBaseTool):
     )
     args_schema: type_[BaseModel] = DaytonaExecToolSchema
 
+    @outside_event_loop
     def _run(
         self,
         command: str,
@@ -42,18 +50,4 @@ class DaytonaExecTool(DaytonaBaseTool):
         env: dict[str, str] | None = None,
         timeout: int | None = None,
     ) -> Any:
-        sandbox, should_delete = self._acquire_sandbox()
-        try:
-            response = sandbox.process.exec(
-                command,
-                cwd=cwd,
-                env=env,
-                timeout=timeout,
-            )
-            return {
-                "exit_code": getattr(response, "exit_code", None),
-                "result": getattr(response, "result", None),
-                "artifacts": getattr(response, "artifacts", None),
-            }
-        finally:
-            self._release_sandbox(sandbox, should_delete)
+        return self._run_process(command, cwd=cwd, env=env, timeout=timeout)

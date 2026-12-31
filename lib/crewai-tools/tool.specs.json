@@ -8041,12 +8041,6 @@
         },
         {
           "default": null,
-          "description": "Daytona API base URL (optional)",
-          "name": "DAYTONA_API_URL",
-          "required": false
-        },
-        {
-          "default": null,
           "description": "Daytona target region (optional)",
           "name": "DAYTONA_TARGET",
           "required": false
@@ -8125,7 +8119,7 @@
                 "type": "null"
               }
             ],
-            "description": "Daytona API URL override. Falls back to DAYTONA_API_URL env var.",
+            "description": "Not supported: Daytona v2 runs only on Daytona Cloud. A URL of another server, also in DAYTONA_API_URL, is an error.",
             "required": false,
             "title": "Api Url"
           },
@@ -8140,7 +8134,7 @@
               }
             ],
             "default": null,
-            "description": "Optional kwargs forwarded to CreateSandboxFromSnapshotParams when creating a sandbox (e.g. language, snapshot, env_vars, labels).",
+            "description": "Optional kwargs forwarded to the Daytona v2 create() call when creating a sandbox (e.g. image, env, labels, lifecycle_policy).",
             "title": "Create Params"
           },
           "persistent": {
@@ -8164,7 +8158,8 @@
           },
           "sandbox_timeout": {
             "default": 60.0,
-            "description": "Timeout in seconds for sandbox create/delete operations.",
+            "description": "Timeout in seconds for sandbox create/delete operations. A create includes the wait for free capacity.",
+            "exclusiveMinimum": 0,
             "title": "Sandbox Timeout",
             "type": "number"
           },
@@ -8177,7 +8172,7 @@
                 "type": "null"
               }
             ],
-            "description": "Daytona target region. Falls back to DAYTONA_TARGET env var.",
+            "description": "Daytona region to create sandboxes in, for example 'us' or 'eu'. Falls back to DAYTONA_TARGET env var.",
             "required": false,
             "title": "Target"
           }
@@ -8236,7 +8231,7 @@
               }
             ],
             "default": null,
-            "description": "Maximum seconds to wait for the command to finish.",
+            "description": "Maximum seconds the command may run before it is killed. Defaults to 600; 0 means no limit.",
             "title": "Timeout"
           }
         },
@@ -8254,12 +8249,6 @@
           "default": null,
           "description": "API key for Daytona sandbox service",
           "name": "DAYTONA_API_KEY",
-          "required": false
-        },
-        {
-          "default": null,
-          "description": "Daytona API base URL (optional)",
-          "name": "DAYTONA_API_URL",
           "required": false
         },
         {
@@ -8342,7 +8331,7 @@
                 "type": "null"
               }
             ],
-            "description": "Daytona API URL override. Falls back to DAYTONA_API_URL env var.",
+            "description": "Not supported: Daytona v2 runs only on Daytona Cloud. A URL of another server, also in DAYTONA_API_URL, is an error.",
             "required": false,
             "title": "Api Url"
           },
@@ -8357,7 +8346,7 @@
               }
             ],
             "default": null,
-            "description": "Optional kwargs forwarded to CreateSandboxFromSnapshotParams when creating a sandbox (e.g. language, snapshot, env_vars, labels).",
+            "description": "Optional kwargs forwarded to the Daytona v2 create() call when creating a sandbox (e.g. image, env, labels, lifecycle_policy).",
             "title": "Create Params"
           },
           "persistent": {
@@ -8381,7 +8370,8 @@
           },
           "sandbox_timeout": {
             "default": 60.0,
-            "description": "Timeout in seconds for sandbox create/delete operations.",
+            "description": "Timeout in seconds for sandbox create/delete operations. A create includes the wait for free capacity.",
+            "exclusiveMinimum": 0,
             "title": "Sandbox Timeout",
             "type": "number"
           },
@@ -8394,7 +8384,7 @@
                 "type": "null"
               }
             ],
-            "description": "Daytona target region. Falls back to DAYTONA_TARGET env var.",
+            "description": "Daytona region to create sandboxes in, for example 'us' or 'eu'. Falls back to DAYTONA_TARGET env var.",
             "required": false,
             "title": "Target"
           }
@@ -8688,18 +8678,12 @@
       }
     },
     {
-      "description": "Execute a block of Python code inside a Daytona sandbox and return the exit code, captured stdout, and any produced artifacts. Use this for data processing, quick scripts, or analysis that should run in an isolated environment.",
+      "description": "Execute a block of Python code inside a Daytona sandbox and return the exit code and everything the code printed. Use this for data processing, quick scripts, or analysis that should run in an isolated environment.",
       "env_vars": [
         {
           "default": null,
           "description": "API key for Daytona sandbox service",
           "name": "DAYTONA_API_KEY",
-          "required": false
-        },
-        {
-          "default": null,
-          "description": "Daytona API base URL (optional)",
-          "name": "DAYTONA_API_URL",
           "required": false
         },
         {
@@ -8782,7 +8766,7 @@
                 "type": "null"
               }
             ],
-            "description": "Daytona API URL override. Falls back to DAYTONA_API_URL env var.",
+            "description": "Not supported: Daytona v2 runs only on Daytona Cloud. A URL of another server, also in DAYTONA_API_URL, is an error.",
             "required": false,
             "title": "Api Url"
           },
@@ -8797,7 +8781,7 @@
               }
             ],
             "default": null,
-            "description": "Optional kwargs forwarded to CreateSandboxFromSnapshotParams when creating a sandbox (e.g. language, snapshot, env_vars, labels).",
+            "description": "Optional kwargs forwarded to the Daytona v2 create() call when creating a sandbox (e.g. image, env, labels, lifecycle_policy).",
             "title": "Create Params"
           },
           "persistent": {
@@ -8821,7 +8805,8 @@
           },
           "sandbox_timeout": {
             "default": 60.0,
-            "description": "Timeout in seconds for sandbox create/delete operations.",
+            "description": "Timeout in seconds for sandbox create/delete operations. A create includes the wait for free capacity.",
+            "exclusiveMinimum": 0,
             "title": "Sandbox Timeout",
             "type": "number"
           },
@@ -8834,7 +8819,7 @@
                 "type": "null"
               }
             ],
-            "description": "Daytona target region. Falls back to DAYTONA_TARGET env var.",
+            "description": "Daytona region to create sandboxes in, for example 'us' or 'eu'. Falls back to DAYTONA_TARGET env var.",
             "required": false,
             "title": "Target"
           }
@@ -8862,7 +8847,7 @@
               }
             ],
             "default": null,
-            "description": "Optional argv passed to the script (forwarded as params.argv).",
+            "description": "Optional arguments for the script, available in sys.argv[1:].",
             "title": "Argv"
           },
           "code": {
@@ -8883,7 +8868,7 @@
               }
             ],
             "default": null,
-            "description": "Optional environment variables for the run (forwarded as params.env).",
+            "description": "Optional environment variables for the run.",
             "title": "Env"
           },
           "timeout": {
@@ -8896,7 +8881,7 @@
               }
             ],
             "default": null,
-            "description": "Maximum seconds to wait for the code to finish.",
+            "description": "Maximum seconds the code may run before it is killed. Defaults to 600; 0 means no limit.",
             "title": "Timeout"
           }
         },

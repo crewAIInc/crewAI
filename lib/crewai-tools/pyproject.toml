@@ -199,7 +199,7 @@ contextual = [
     "nest-asyncio>=1.6.0",
 ]
 daytona = [
-    "daytona~=0.140.0",
+    "daytona>=2.20,<3",
 ]
 
 e2b = [
