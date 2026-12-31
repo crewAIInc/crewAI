@@ -130,7 +130,12 @@ class ArxivPaperTool(BaseTool):
     @staticmethod
     def _get_element_text(entry: ET.Element, element_name: str) -> str | None:
         elem = entry.find(f"{ArxivPaperTool.ATOM_NAMESPACE}{element_name}")
-        return elem.text.strip() if elem is not None and elem.text else None
+        if elem is None or not elem.text:
+            return None
+        # The Atom feed wraps long titles/summaries/names across lines with
+        # indentation; collapse whitespace runs so embedded newlines do not
+        # leak into results or title-derived filenames.
+        return " ".join(elem.text.split()) or None
 
     def _extract_pdf_url(self, entry: ET.Element) -> str | None:
         for link in entry.findall(self.ATOM_NAMESPACE + "link"):

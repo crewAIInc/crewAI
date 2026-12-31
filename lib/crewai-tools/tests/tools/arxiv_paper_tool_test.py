@@ -192,3 +192,30 @@ def test_pdf_filename_keeps_short_title_unchanged():
     assert ArxivPaperTool._pdf_filename("Sample Paper", "1234.5678") == (
         "Sample Paper.pdf"
     )
+
+
+@patch("urllib.request.urlopen")
+def test_fetch_arxiv_data_collapses_wrapped_whitespace(mock_urlopen, tool):
+    """Atom titles/summaries/names wrap across lines; newlines must not leak."""
+    mock_response = MagicMock()
+    mock_response.status = 200
+    mock_response.read.return_value = b"""<feed xmlns="http://www.w3.org/2005/Atom">
+        <entry>
+            <id>http://arxiv.org/abs/2401.00001v1</id>
+            <title>Attention Is
+  All You Need</title>
+            <summary>line one
+  line two</summary>
+            <published>2024-01-01T00:00:00Z</published>
+            <author><name>Jane
+  Doe</name></author>
+            <link title="pdf" href="http://arxiv.org/pdf/2401.00001"/>
+        </entry>
+    </feed>"""
+    mock_urlopen.return_value.__enter__.return_value = mock_response
+
+    results = tool.fetch_arxiv_data("attention", 1)
+
+    assert results[0]["title"] == "Attention Is All You Need"
+    assert results[0]["summary"] == "line one line two"
+    assert results[0]["authors"] == ["Jane Doe"]
