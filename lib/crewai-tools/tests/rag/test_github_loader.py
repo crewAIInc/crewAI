@@ -94,3 +94,32 @@ def test_github_loader_bounds_issue_listing_scan() -> None:
 
     assert issues.consumed == _MAX_ISSUE_LISTING_ITEMS
     assert "- Issue #42" not in result.content
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://github.com/example/project",
+        "https://www.github.com/example/project",
+        "https://github.com/example/project?tab=readme-ov-file",
+        "https://github.com/example/project#readme",
+        "https://GITHUB.COM/example/project",
+    ],
+)
+def test_github_loader_accepts_routed_url_forms(url: str) -> None:
+    """URL forms DataTypes routes here must resolve to owner/repo."""
+    repository = SimpleNamespace(
+        full_name="example/project",
+        description="An offline repository",
+        language="Python",
+        stargazers_count=1,
+        forks_count=0,
+    )
+    with patch("crewai_tools.rag.loaders.github_loader.Github") as github:
+        github.return_value.get_repo.return_value = repository
+        result = GithubLoader().load(
+            SourceContent(url), metadata={"content_types": ["repo"]}
+        )
+
+    github.return_value.get_repo.assert_called_once_with("example/project")
+    assert result.metadata["repo"] == "example/project"
