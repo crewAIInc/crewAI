@@ -197,9 +197,17 @@ class HTTPTransport(BaseTransport):
             if message.method == "initialize":
                 self._session_id = response.headers.get("mcp-session-id")
                 self._initialize = message
-            if request_id is None or response.status_code == 202:
+            if request_id is None:
                 await response.aread()
                 return True
+            if response.status_code == 202:
+                # 202 acknowledges a notification or a response; a request
+                # answered that way gets no answer on this exchange.
+                await response.aread()
+                raise MCPConnectionError(
+                    "The MCP server answered the request with 202 Accepted "
+                    "without answering it."
+                )
             content_type = response.headers.get("content-type", "")
             media_type = content_type.partition(";")[0].strip().lower()
             if media_type == "application/json":
@@ -210,6 +218,13 @@ class HTTPTransport(BaseTransport):
                         "The MCP server answered with JSON that is not a JSON-RPC message."
                     ) from error
                 self._deliver(answer)
+                if answer.method is not None or answer.id != request_id:
+                    # Whatever arrived (a server request, an answer to
+                    # someone else), this exchange is over and the request
+                    # it carried will not be answered on it.
+                    raise MCPConnectionError(
+                        "The MCP server's JSON answer did not answer the request."
+                    )
                 return True
             if media_type != "text/event-stream":
                 raise MCPConnectionError(

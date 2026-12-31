@@ -236,6 +236,34 @@ async def test_json_that_is_not_json_rpc_fails_instead_of_hanging():
 
 
 @pytest.mark.asyncio
+async def test_a_202_answer_to_a_request_fails_instead_of_hanging():
+    # 202 Accepted is how a server acknowledges a notification or a response;
+    # a request answered that way will never get its answer on this exchange.
+    server = answering_tool_calls_with(lambda request: Reply(status=202))
+    with serve(server) as url:
+        async with client_for(url) as client:
+            with pytest.raises(
+                MCPConnectionError, match="202 Accepted.*without answering"
+            ):
+                await client.call_tool("echo")
+
+
+@pytest.mark.asyncio
+async def test_a_json_answer_to_someone_else_fails_instead_of_hanging():
+    server = answering_tool_calls_with(
+        lambda request: json_reply(
+            {"jsonrpc": "2.0", "id": "someone-else", "result": ANSWER}
+        )
+    )
+    with serve(server) as url:
+        async with client_for(url) as client:
+            with pytest.raises(
+                MCPConnectionError, match="did not answer the request"
+            ):
+                await client.call_tool("echo")
+
+
+@pytest.mark.asyncio
 async def test_an_event_stream_answer_is_read_past_what_comes_before_it():
     progress = {"jsonrpc": "2.0", "method": "notifications/progress", "params": {}}
     server = answering_tool_calls_with(
