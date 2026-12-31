@@ -496,12 +496,24 @@ class AsyncFileStream(BaseModel):
     async def aread_chunks(self, chunk_size: int = 65536) -> AsyncIterator[bytes]:
         """Async stream content in chunks.
 
+        Chunked reads are single-pass unless aread() was called first; after
+        aread() the cached content is chunked without touching the stream.
+
         Args:
-            chunk_size: Size of each chunk in bytes.
+            chunk_size: Size of each chunk in bytes. Must be positive.
 
         Yields:
             Chunks of stream content.
+
+        Raises:
+            ValueError: If chunk_size is not positive.
         """
+        if chunk_size <= 0:
+            raise ValueError("chunk_size must be positive")
+        if self._content is not None:
+            for start in range(0, len(self._content), chunk_size):
+                yield self._content[start : start + chunk_size]
+            return
         while chunk := await self.stream.read(chunk_size):
             yield chunk
 
