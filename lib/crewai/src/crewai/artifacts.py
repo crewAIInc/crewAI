@@ -6,11 +6,13 @@ Saving with the same identifier in the same execution creates a new version.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+import hashlib
 import json
 import mimetypes
 from pathlib import Path
 import re
 from typing import Any, Literal
+import unicodedata
 import uuid
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -98,10 +100,24 @@ def resolve_artifact(
     """
     if isinstance(artifact, Artifact):
         return artifact
-    identifier = re.sub(r"[^a-z0-9.]+", "-", name.lower()).strip("-.")[:64]
+    # NFC first: decomposed cafe\u0301 must not collide with plain cafe.
+    normalized_name = unicodedata.normalize("NFC", name)
+    slug = re.sub(r"[^a-z0-9.]+", "-", normalized_name.lower()).strip("-.")
+    identifier = slug[:64].rstrip("-.") or "output"
+    if not slug or len(slug) > 64 or any(
+        char.isalnum() and not char.isascii() for char in normalized_name
+    ):
+        # The slug alone no longer tells names apart: non-ASCII letters are
+        # dropped (every purely Chinese task name became "output", so
+        # distinct artifacts versioned over each other), and truncation
+        # drops whatever followed character 64. A short digest of the full
+        # name keeps those identifiers distinct and stable across reruns,
+        # while ordinary ASCII names keep their readable slug unchanged.
+        digest = hashlib.sha256(normalized_name.encode("utf-8")).hexdigest()[:8]
+        identifier = f"{identifier[:55].rstrip('-.') or 'output'}-{digest}"
     title = re.sub(r"[_-]+", " ", name).strip()
     return Artifact(
-        identifier=identifier.rstrip("-.") or "output",
+        identifier=identifier,
         title=(title[:1].upper() + title[1:]) or "Output",
         kind=_FENCE_KINDS.get(language or "") or guess_kind(content),
     )
