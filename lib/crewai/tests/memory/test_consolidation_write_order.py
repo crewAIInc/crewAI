@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from crewai.memory.analyze import ConsolidationAction, ConsolidationPlan
+from crewai.memory.encoding_flow import EncodingFlow
 from crewai.memory.storage.lancedb_storage import LanceDBStorage
 from crewai.memory.types import MemoryRecord
 from crewai.memory.unified_memory import Memory
@@ -89,6 +90,63 @@ def test_failed_delete_is_reported_and_keeps_the_new_record(tmp_path: Path) -> N
         _remember(memory, "new address")
 
     assert _contents(storage) == ["new address", "new phone", "old address"]
+
+
+@pytest.mark.parametrize("contents", [["new address"], ["new address", "new city"]])
+def test_retry_after_failed_delete_does_not_store_duplicates(
+    tmp_path: Path, contents: list[str]
+) -> None:
+    memory, storage = _memory_with_two_records(tmp_path)
+    memory._config.batch_dedup_threshold = 2.0  # keep both items of the batch
+    flow = EncodingFlow(
+        storage=storage,
+        llm=memory._llm,
+        embedder=memory._embedder,
+        config=memory._config,
+    )
+    items = [
+        {"content": content, "scope": "/", "categories": [], "importance": 0.5}
+        for content in contents
+    ]
+
+    with (
+        patch.object(storage, "delete", side_effect=OSError("disk full")),
+        pytest.raises(OSError, match="disk full"),
+    ):
+        flow.kickoff(inputs={"items": items})
+    stored_ids = [item.result_record.id for item in flow.state.items]
+
+    flow.execute_plans()
+
+    assert _contents(storage) == sorted([*contents, "new phone"])
+    assert [item.result_record.id for item in flow.state.items] == stored_ids
+    assert flow.state.records_inserted == len(contents)
+    assert flow.state.records_deleted == 1
+
+
+@pytest.mark.parametrize("failing_write", ["update", "save"])
+def test_retry_after_failed_write_completes_the_plan(
+    tmp_path: Path, failing_write: str
+) -> None:
+    memory, storage = _memory_with_two_records(tmp_path)
+    flow = EncodingFlow(
+        storage=storage,
+        llm=memory._llm,
+        embedder=memory._embedder,
+        config=memory._config,
+    )
+    item = {"content": "new address", "scope": "/", "categories": [], "importance": 0.5}
+
+    with (
+        patch.object(storage, failing_write, side_effect=OSError("disk full")),
+        pytest.raises(OSError, match="disk full"),
+    ):
+        flow.kickoff(inputs={"items": [item]})
+
+    flow.execute_plans()
+
+    assert _contents(storage) == ["new address", "new phone"]
+    assert flow.state.records_inserted == 1
 
 
 def test_all_records_are_deleted_without_an_insert(tmp_path: Path) -> None:

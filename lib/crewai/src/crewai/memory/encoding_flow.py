@@ -446,7 +446,8 @@ class EncodingFlow(Flow[EncodingState]):
         for i, item in enumerate(items):
             if item.dropped or item.plan is None:
                 continue
-            if item.plan.insert_new:
+            # A set result_record means an earlier attempt already stored this item.
+            if item.plan.insert_new and item.result_record is None:
                 to_insert.append(
                     (
                         i,
