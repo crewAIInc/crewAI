@@ -205,8 +205,6 @@ class SQLiteFlowPersistence(FlowPersistence):
             method_name: Name of the method that just completed
             state_data: Current state data (either dict or Pydantic model)
         """
-        state_dict = self._to_state_dict(state_data)
-
         with (
             store_lock(self._lock_name),
             closing(
@@ -214,6 +212,8 @@ class SQLiteFlowPersistence(FlowPersistence):
             ) as conn,
             conn,
         ):
+            # Snapshot under the write lock so a delayed writer cannot save stale state.
+            state_dict = self._to_state_dict(state_data)
             self._save_state_sql(conn, flow_uuid, method_name, state_dict)
 
     def load_state(self, flow_uuid: str) -> dict[str, Any] | None:
@@ -404,8 +404,6 @@ class SQLiteFlowPersistence(FlowPersistence):
             context: The pending feedback context with all resume information
             state_data: Current state data
         """
-        state_dict = self._to_state_dict(state_data)
-
         with (
             store_lock(self._lock_name),
             closing(
@@ -413,6 +411,8 @@ class SQLiteFlowPersistence(FlowPersistence):
             ) as conn,
             conn,
         ):
+            # Snapshot under the write lock so a delayed writer cannot save stale state.
+            state_dict = self._to_state_dict(state_data)
             self._save_state_sql(conn, flow_uuid, context.method_name, state_dict)
 
             conn.execute(

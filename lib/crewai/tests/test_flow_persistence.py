@@ -1,13 +1,17 @@
 """Test flow state persistence functionality."""
 
-from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
+import json
 import os
 import sqlite3
+import threading
 from typing import Dict, List
 
 import pytest
+from crewai.flow.async_feedback.types import PendingFeedbackContext
 from crewai.flow.flow import Flow, FlowState, listen, start
-from crewai.flow.persistence import persist
+from crewai.flow.persistence import persist, sqlite as sqlite_persistence
 from crewai.flow.persistence.sqlite import SQLiteFlowPersistence
 from pydantic import BaseModel
 
@@ -17,6 +21,75 @@ class StateStub(FlowState):
 
     counter: int = 0
     message: str = ""
+
+
+@pytest.mark.parametrize("first_save", ["state", "pending_feedback"])
+def test_parallel_saves_snapshot_state_after_acquiring_the_lock(
+    tmp_path, monkeypatch, first_save
+):
+    """An earlier writer must not make its stale state the latest row."""
+    db_path = str(tmp_path / "parallel.db")
+    persistence = SQLiteFlowPersistence(db_path)
+    state = StateStub(id="shared-flow", counter=1, message="first")
+    earlier_waiting = threading.Event()
+    release_earlier = threading.Event()
+    real_lock = sqlite_persistence.store_lock
+
+    @contextmanager
+    def coordinated_lock(name):
+        # Schedule the earlier writer behind the later writer, while still
+        # using the real lock and real SQLite transactions for both.
+        if threading.current_thread().name.startswith("earlier"):
+            earlier_waiting.set()
+            assert release_earlier.wait(timeout=10)
+        with real_lock(name):
+            yield
+
+    monkeypatch.setattr(sqlite_persistence, "store_lock", coordinated_lock)
+
+    context = PendingFeedbackContext(
+        flow_id=state.id,
+        flow_class="TestFlow",
+        method_name="earlier",
+        method_output="review this",
+        message="Please review",
+    )
+
+    def save_earlier():
+        if first_save == "pending_feedback":
+            persistence.save_pending_feedback(state.id, context, state)
+        else:
+            persistence.save_state(state.id, "earlier", state)
+
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="earlier") as executor:
+        future = executor.submit(save_earlier)
+        try:
+            assert earlier_waiting.wait(timeout=10)
+            state.counter = 2
+            state.message = "both methods completed"
+            persistence.save_state(state.id, "later", state)
+        finally:
+            release_earlier.set()
+        future.result(timeout=10)
+
+    expected = state.model_dump(mode="json")
+    assert persistence.load_state(state.id) == expected
+    with closing(sqlite3.connect(db_path)) as conn:
+        rows = conn.execute(
+            "SELECT method_name, state_json FROM flow_states "
+            "WHERE flow_uuid = ? ORDER BY id",
+            (state.id,),
+        ).fetchall()
+    assert [(method, json.loads(snapshot)) for method, snapshot in rows] == [
+        ("later", expected),
+        ("earlier", expected),
+    ]
+    if first_save == "pending_feedback":
+        pending = persistence.load_pending_feedback(state.id)
+        assert pending is not None
+        pending_state, pending_context = pending
+        assert pending_state == expected
+        assert pending_context.method_output == context.method_output
 
 
 def test_persist_decorator_saves_state(tmp_path, caplog):
