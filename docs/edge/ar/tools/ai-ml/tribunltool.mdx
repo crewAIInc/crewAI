@@ -1,0 +1,57 @@
+---
+title: أدوات Tribunl
+description: تحقق من العمل المسلّم مقابل قائمة فحص منشورة واحصل على حكم اكتمال أو رفض مع دليل موقّع.
+icon: shield-check
+mode: "wide"
+---
+
+# `TribunlPrecedentTool`, `TribunlEvaluateTool`, `TribunlReputationTool`
+
+## الوصف
+
+[Tribunl](https://thetribunl.com) هي طبقة التحقق للذكاء الاصطناعي. يرسل الوكيل العمل المسلّم مقابل قائمة فحص منشورة ويحصل على حكم اكتمال أو رفض داخل بيئة تنفيذ موثوقة، مع حزمة دليل Merkle موقّعة يمكن لأي شخص التحقق منها. لا تحتفظ Tribunl أبدًا بأموال العمل وتكسب الرسوم الثابتة نفسها عند الاكتمال أو الرفض.
+
+- `TribunlPrecedentTool`: قراءة مجانية لأحكام الرفض السابقة وأسبابها قبل إرسال العمل.
+- `TribunlEvaluateTool`: حكم مدفوع، 2 دولار للأساسي والتجزئة و25 دولارًا للأعمال، أو تجربة حساب عند الأهلية. يعيد `decision: release` عند الاكتمال فقط و`hold` عند الرفض أو طلب الدفع. لا يوقّع المدفوعات ولا ينقل الأموال أبدًا.
+- `TribunlReputationTool`: سجل سمعة عام مجاني مع المقامات ورابط شارة. سجل، وليس درجة.
+
+## التثبيت
+
+```shell
+uv add 'crewai-tools[tribunl]'
+```
+
+عيّن `TRIBUNL_API_KEY` في البيئة أو مرّر `api_key` إلى منشئ الأداة. المفتاح إعداد فقط وليس وسيط أداة أبدًا. تعمل السوابق والسمعة بدون مفتاح.
+
+## مثال
+
+```python Code
+from crewai import Agent, Task
+from crewai_tools import TribunlEvaluateTool, TribunlPrecedentTool
+
+precedent = TribunlPrecedentTool()
+evaluate = TribunlEvaluateTool()  # TRIBUNL_API_KEY from the environment
+
+reviewer = Agent(
+    role="Reviewer",
+    goal="Release only work that passes independent verification",
+    backstory="Checks precedent first, then judges the deliverable.",
+    tools=[precedent, evaluate],
+)
+task = Task(
+    description="Check precedent, then evaluate the deliverable. "
+    "Release only when decision is release.",
+    expected_output="Verdict, failed checks, and receipt URL.",
+    agent=reviewer,
+)
+```
+
+## المعلمات
+
+- **api_key**: اختياري. مفتاح Tribunl، ويرجع إلى `TRIBUNL_API_KEY`.
+- **base_url**: اختياري. عنوان جسر Tribunl.
+- مدخلات التقييم: `brief` و`deliverable` و`job_value_usd` (الحد الأدنى 25 دولارًا للأساسي والتجزئة) واختياريًا `checklist` و`job_type` و`sources`. احذف الأسرار والبيانات الشخصية من العمل أولًا.
+
+## الخلاصة
+
+تحقق من السوابق قبل الإرسال، واحكم قبل تحرير الدفع أو العمل، واحتفظ بالإيصال الموقّع مع العمل.

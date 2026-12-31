@@ -84,6 +84,9 @@ tavily-python = [
 typesafe-sdk = [
     "typesafe-sdk>=0.7.5",
 ]
+tribunl = [
+    "tribunl>=0.4.0",
+]
 hyperbrowser = [
     "hyperbrowser>=0.18.0",
 ]

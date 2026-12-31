@@ -1,0 +1,57 @@
+---
+title: Tribunl Tools
+description: Verify delivered work against a published checklist and get a complete or reject verdict with signed evidence.
+icon: shield-check
+mode: "wide"
+---
+
+# `TribunlPrecedentTool`, `TribunlEvaluateTool`, `TribunlReputationTool`
+
+## Description
+
+[Tribunl](https://thetribunl.com) is the verification layer for AI. An agent submits delivered work against a published checklist and gets a complete or reject verdict judged in a TEE, with a signed Merkle evidence bundle anyone can verify. Tribunl never holds job funds and earns the same flat fee on complete or reject, so it has no stake in the outcome.
+
+- `TribunlPrecedentTool`: free read of past reject verdicts and reasoning before submitting work.
+- `TribunlEvaluateTool`: paid verdict, $2 core and retail, $25 B2B, or account trial where eligible. Returns `decision: release` only on complete, `hold` on reject or payment required. It never signs payments or moves funds.
+- `TribunlReputationTool`: free public reputation record with denominators, plus badge URL. A record, not a score.
+
+## Installation
+
+```shell
+uv add 'crewai-tools[tribunl]'
+```
+
+Set `TRIBUNL_API_KEY` in the environment, or pass `api_key` to the tool constructor. The key is configuration only, never a tool argument. Precedent and reputation work without a key.
+
+## Example
+
+```python Code
+from crewai import Agent, Task
+from crewai_tools import TribunlEvaluateTool, TribunlPrecedentTool
+
+precedent = TribunlPrecedentTool()
+evaluate = TribunlEvaluateTool()  # TRIBUNL_API_KEY from the environment
+
+reviewer = Agent(
+    role="Reviewer",
+    goal="Release only work that passes independent verification",
+    backstory="Checks precedent first, then judges the deliverable.",
+    tools=[precedent, evaluate],
+)
+task = Task(
+    description="Check precedent, then evaluate the deliverable. "
+    "Release only when decision is release.",
+    expected_output="Verdict, failed checks, and receipt URL.",
+    agent=reviewer,
+)
+```
+
+## Parameters
+
+- **api_key**: Optional. Tribunl API key. Falls back to `TRIBUNL_API_KEY`.
+- **base_url**: Optional. Tribunl bridge base URL.
+- Evaluate inputs: `brief`, `deliverable`, `job_value_usd` (core and retail floor $25), optional `checklist`, `job_type`, and `sources`. Redact secrets and personal data from the deliverable first.
+
+## Conclusion
+
+Check precedent before submitting, judge before releasing payment or work, and keep the signed receipt with the job.
