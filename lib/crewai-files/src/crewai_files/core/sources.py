@@ -384,12 +384,18 @@ class FileStream(BaseModel):
             if name is not None:
                 self.filename = Path(name).name
 
-        position = self.stream.tell()
-        self.stream.seek(0)
-        header = self.stream.read(MAGIC_BUFFER_SIZE)
-        self.stream.seek(position)
+        header = self._read_from_start(MAGIC_BUFFER_SIZE)
         self._content_type = detect_content_type(header, self.filename)
         return self
+
+    def _read_from_start(self, size: int | None = None) -> bytes:
+        """Restore the caller's position even if a read fails partway through."""
+        position = self.stream.tell()
+        try:
+            self.stream.seek(0)
+            return self.stream.read() if size is None else self.stream.read(size)
+        finally:
+            self.stream.seek(position)
 
     @property
     def content_type(self) -> str:
@@ -399,10 +405,7 @@ class FileStream(BaseModel):
     def read(self) -> bytes:
         """Read the stream content. Content is cached after first read."""
         if self._content is None:
-            position = self.stream.tell()
-            self.stream.seek(0)
-            self._content = self.stream.read()
-            self.stream.seek(position)
+            self._content = self._read_from_start()
         return self._content
 
     def close(self) -> None:
