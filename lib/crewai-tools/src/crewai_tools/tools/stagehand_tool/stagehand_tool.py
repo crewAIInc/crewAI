@@ -196,9 +196,10 @@ class StagehandTool(BaseTool):
         _testing: bool = False,
         **kwargs: Any,
     ) -> None:
-        # Set testing flag early so that other init logic can rely on it
-        self._testing = _testing
         super().__init__(**kwargs)
+        # BaseTool's init reapplies the private-attribute defaults, so set the
+        # testing flag after it for the rest of init to see.
+        self._testing = _testing
 
         import logging
 
