@@ -66,9 +66,14 @@ class HandlerGraph:
             in_degree[handler] = 0
 
         for handler, deps in self.handlers.items():
-            in_degree[handler] = len(deps)
-            for dep in deps:
-                dependents[dep.handler].add(handler)
+            # Deduplicate edges: declaring the same dependency twice is
+            # still one edge. Counting it twice would leave the handler's
+            # in-degree above zero forever (dependents is a set, so it is
+            # only decremented once) and misreport a circular dependency.
+            dependency_handlers = {dep.handler for dep in deps}
+            in_degree[handler] = len(dependency_handlers)
+            for dependency_handler in dependency_handlers:
+                dependents[dependency_handler].add(handler)
 
         queue: deque[Handler] = deque([h for h, deg in in_degree.items() if deg == 0])
 

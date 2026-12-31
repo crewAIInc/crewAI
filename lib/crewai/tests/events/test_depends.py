@@ -217,6 +217,50 @@ async def test_circular_dependency_detection():
 
 
 @pytest.mark.asyncio
+async def test_duplicate_dependency_is_not_a_circular_dependency():
+    """Declaring the same dependency twice is one edge, not a cycle."""
+    execution_order = []
+
+    with crewai_event_bus.scoped_handlers():
+
+        @crewai_event_bus.on(DependsTestEvent)
+        def setup(source, event: DependsTestEvent):
+            execution_order.append("setup")
+
+        @crewai_event_bus.on(
+            DependsTestEvent, depends_on=[Depends(setup), Depends(setup)]
+        )
+        def process(source, event: DependsTestEvent):
+            execution_order.append("process")
+
+        event = DependsTestEvent(value=1)
+        future = crewai_event_bus.emit("test_source", event)
+
+        if future:
+            await asyncio.wrap_future(future)
+
+        assert execution_order == ["setup", "process"]
+
+
+def test_duplicate_dependency_execution_plan():
+    """build_execution_plan deduplicates repeated Depends edges."""
+    from crewai.events.handler_graph import build_execution_plan
+
+    def setup(source, event: DependsTestEvent):
+        pass
+
+    def process(source, event: DependsTestEvent):
+        pass
+
+    plan = build_execution_plan(
+        [setup, process],
+        {process: [Depends(setup), Depends(setup), Depends(setup)]},
+    )
+
+    assert plan == [{setup}, {process}]
+
+
+@pytest.mark.asyncio
 async def test_handler_without_dependency_runs_normally():
     """Test that handlers without dependencies still work as before."""
     execution_order = []
