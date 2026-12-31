@@ -59,6 +59,7 @@ class WatsonXProvider(BaseEmbeddingsProvider[WatsonXEmbeddingFunction]):
     )
     batch_size: int = Field(
         default=100,
+        gt=0,
         description="Batch size for processing",
         validation_alias=AliasChoices(
             "EMBEDDINGS_WATSONX_BATCH_SIZE", "WATSONX_BATCH_SIZE"
@@ -66,6 +67,7 @@ class WatsonXProvider(BaseEmbeddingsProvider[WatsonXEmbeddingFunction]):
     )
     concurrency_limit: int = Field(
         default=10,
+        gt=0,
         description="Concurrency limit",
         validation_alias=AliasChoices(
             "EMBEDDINGS_WATSONX_CONCURRENCY_LIMIT", "WATSONX_CONCURRENCY_LIMIT"
@@ -73,6 +75,7 @@ class WatsonXProvider(BaseEmbeddingsProvider[WatsonXEmbeddingFunction]):
     )
     max_retries: int | None = Field(
         default=None,
+        ge=0,
         description="Maximum retries",
         validation_alias=AliasChoices(
             "EMBEDDINGS_WATSONX_MAX_RETRIES", "WATSONX_MAX_RETRIES"
@@ -80,6 +83,7 @@ class WatsonXProvider(BaseEmbeddingsProvider[WatsonXEmbeddingFunction]):
     )
     delay_time: float | None = Field(
         default=None,
+        ge=0,
         description="Delay time between retries",
         validation_alias=AliasChoices(
             "EMBEDDINGS_WATSONX_DELAY_TIME", "WATSONX_DELAY_TIME"
