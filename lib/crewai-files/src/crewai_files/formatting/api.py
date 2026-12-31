@@ -290,7 +290,9 @@ def _get_resolver_config(
     Returns:
         Configured FileResolverConfig.
     """
-    if "bedrock" in provider_lower:
+    # ``aws`` is the documented Bedrock provider alias (see the uploader
+    # factory), so it must get the same S3 upload preference.
+    if "bedrock" in provider_lower or "aws" in provider_lower:
         s3_bucket = os.environ.get("CREWAI_BEDROCK_S3_BUCKET")
         prefer_upload = (
             prefer_upload_override

@@ -279,3 +279,16 @@ class TestBedrockUploadPreference:
 
         assert config.prefer_upload is False
         assert not resolver._should_upload(image, "bedrock", BEDROCK_CONSTRAINTS, 1024)
+
+    def test_aws_alias_enables_upload(self, monkeypatch):
+        """``aws`` is a documented Bedrock alias, so its S3 bucket must count."""
+        from crewai_files.formatting.api import _get_resolver_config
+
+        monkeypatch.setenv("CREWAI_BEDROCK_S3_BUCKET", "my-bucket")
+        image = _bedrock_image(monkeypatch)
+
+        config = _get_resolver_config("aws")
+        resolver = FileResolver(config=config)
+
+        assert config.prefer_upload is True
+        assert resolver._should_upload(image, "aws", BEDROCK_CONSTRAINTS, 1024)
