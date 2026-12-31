@@ -267,3 +267,37 @@ def test_close_method():
 
     assert tool._stagehand is None
     assert tool._page is None
+
+
+def test_multi_step_act_reports_the_failed_steps(monkeypatch):
+    """A failed step must not collapse the whole run into "Error: None"."""
+    from crewai_tools.tools.stagehand_tool import stagehand_tool as stagehand_module
+
+    monkeypatch.setattr(stagehand_module, "_HAS_STAGEHAND", True)
+    tool = stagehand_module.StagehandTool(
+        api_key="test_api_key",
+        project_id="test_project_id",
+        model_api_key="test_model_api_key",
+        _testing=True,
+    )
+
+    class FailingPage:
+        async def act(self, options):
+            raise RuntimeError("element not found")
+
+    async def setup(session_id=None):
+        return object(), FailingPage()
+
+    # Run the real act path: the mock page above replaces the browser.
+    monkeypatch.setattr(tool, "_testing", False)
+    monkeypatch.setattr(tool, "_setup_stagehand", setup)
+    monkeypatch.setattr(tool, "_get_model_api_key", lambda: "test-key")
+
+    result = tool._run(
+        instruction="Click the button; Type hello", command_type="act"
+    )
+
+    assert "Error: None" not in result
+    assert "element not found" in result
+    assert "Step 1: Failed" in result
+    assert "Step 2: Failed" in result
