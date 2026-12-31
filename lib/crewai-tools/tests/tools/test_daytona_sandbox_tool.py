@@ -45,7 +45,7 @@ def process_result(output: str = "", **kwargs: Any) -> v2.ProcessResult:
 
 @pytest.fixture(autouse=True)
 def daytona_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("DAYTONA_API_URL", "DAYTONA_TARGET"):
+    for name in ("DAYTONA_API_URL", "DAYTONA_V2_API_URL", "DAYTONA_TARGET"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("DAYTONA_API_KEY", "test-key")
 
@@ -87,6 +87,37 @@ class TestSettings:
 
     def test_accepts_the_daytona_cloud_url_of_v0(self) -> None:
         DaytonaExecTool(api_url="https://app.daytona.io/api/")
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://daytona.example.com",
+            "http://api.daytona.com",
+            "https://api.daytona.com.example.com",
+            "https://api.daytona.com@example.com",
+        ],
+    )
+    @pytest.mark.parametrize("settings", [{}, {"sandbox_id": "sbx_1"}])
+    def test_refuses_another_v2_server_before_any_request(
+        self, settings: dict[str, Any], url: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        build_client = create_autospec(Daytona)
+        monkeypatch.setattr("daytona.Daytona", build_client)
+        tool = DaytonaExecTool(**settings)
+        monkeypatch.setenv("DAYTONA_V2_API_URL", url)
+
+        with pytest.raises(ValueError, match="DAYTONA_V2_API_URL names another server"):
+            tool.run(command="true")
+
+        build_client.assert_not_called()
+
+    @pytest.mark.parametrize("url", ["", v2.DEFAULT_V2_API_URL, "https://api.daytona.com/"])
+    def test_accepts_the_v2_url_of_daytona_cloud(
+        self, url: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DAYTONA_V2_API_URL", url)
+
+        assert DaytonaExecTool()._get_client()
 
     @pytest.mark.parametrize(
         "name",
@@ -393,8 +424,8 @@ class TestPersistent:
     def test_the_sdk_accepts_requests_from_the_exit_hook(self) -> None:
         """The SDK refuses requests from `atexit`, so check with a real client."""
         code = """
-import os
-os.environ["DAYTONA_V2_API_URL"] = "http://localhost:9"  # nothing listens here
+import daytona.v2.daytona as sdk
+sdk.DEFAULT_V2_API_URL = "http://localhost:9"  # nothing listens here
 from crewai_tools.tools.daytona_sandbox_tool import DaytonaExecTool
 
 class Sandbox:

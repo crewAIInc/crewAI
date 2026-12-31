@@ -38,10 +38,11 @@ DEFAULT_COMMAND_TIMEOUT = 600
 _LIFETIME = {"timeout_seconds": 86_400, "on_timeout": "delete"}
 _IDLE_TIMEOUT = {"idle_expiry_seconds": 3_600, "on_idle_timeout": "delete"}
 
-# Daytona v2 runs only on Daytona Cloud, which these two URLs name. Another URL is
-# refused, because the key of that server would be sent to Daytona Cloud. The SDK
-# reads DAYTONA_V2_API_URL itself, so a proxy or a test server can still be set there.
-_DAYTONA_CLOUD_URLS = ("https://app.daytona.io/api", "https://api.daytona.com")
+# Daytona v2 runs only on Daytona Cloud, at the first URL. The second is the one of
+# v0. Another URL is refused: the key of a self-hosted server must not go to Daytona
+# Cloud, and a Daytona key must not go to another server.
+_DAYTONA_V2_URL = "https://api.daytona.com"
+_DAYTONA_CLOUD_URLS = (_DAYTONA_V2_URL, "https://app.daytona.io/api")
 
 # Daytona v0 `create_params` that have another name in v2. The value of `snapshot`
 # must be the name of a v2 image.
@@ -223,6 +224,14 @@ class DaytonaBaseTool(BaseTool):
                     "uv add 'crewai-tools[daytona]'  (or) "
                     "pip install 'crewai-tools[daytona]'"
                 ) from exc
+            # The SDK takes the server from this variable, which a project's `.env`
+            # can set, also after this tool was created.
+            url = os.getenv("DAYTONA_V2_API_URL", "").strip().rstrip("/")
+            if url not in ("", _DAYTONA_V2_URL):
+                raise ValueError(
+                    "DAYTONA_V2_API_URL names another server, but Daytona v2 runs "
+                    "only on Daytona Cloud. Remove it to use Daytona Cloud."
+                )
             self._client = Daytona(DaytonaConfig(api_key=self.api_key)).v2
         return self._client
 
