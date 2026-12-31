@@ -13,6 +13,7 @@ import tempfile
 from typing import Any
 import uuid
 
+from packaging.requirements import InvalidRequirement, Requirement
 from rich.console import Console
 
 from crewai_core.lock_store import lock as store_lock
@@ -219,6 +220,16 @@ def _get_nested_value(data: dict[str, Any], keys: list[str]) -> Any:
     return reduce(dict.__getitem__, keys, data)
 
 
+def _is_crewai_dependency(dependency: object) -> bool:
+    """Match the distribution name, ignoring extras, versions and URL text."""
+    if not isinstance(dependency, str):
+        return False
+    try:
+        return Requirement(dependency).name.lower() == "crewai"
+    except InvalidRequirement:
+        return False
+
+
 def _get_project_attribute(
     pyproject_path: str, keys: list[str], require: bool
 ) -> Any | None:
@@ -238,7 +249,7 @@ def _get_project_attribute(
         dependencies = (
             _get_nested_value(pyproject_content, ["project", "dependencies"]) or []
         )
-        if not any(True for dep in dependencies if "crewai" in dep):
+        if not any(_is_crewai_dependency(dep) for dep in dependencies):
             raise Exception("crewai is not in the dependencies.")
 
         attribute = _get_nested_value(pyproject_content, keys)
