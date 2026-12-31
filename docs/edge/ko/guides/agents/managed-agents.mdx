@@ -152,7 +152,7 @@ POST /stop/<kickoff_id>
 Authorization: Bearer <deployment-token>
 ```
 
-실행 중인 턴을 중지합니다. 해당 턴의 스트림은 `reason`이 `"stopped"`인 `turn_failed`로 끝납니다. 그런 다음 다음 메시지를 보내세요. `session_busy`를 받으면 중지된 턴이 아직 끝나는 중이므로 다시 시도하세요.
+실행 중인 턴을 중지합니다. 해당 턴의 스트림은 `reason`이 `"stopped"`인 `turn_failed`로 끝납니다. 그 후 다음 메시지를 보내세요. `session_busy`를 받으면 중지된 턴이 아직 끝나는 중이므로 다시 시도하세요.
 
 승인을 기다리는 턴은 이 방법으로 끝나지 않습니다. 대신 `reject`로 [답변하세요](#answer-a-tool-approval).
 
