@@ -64,6 +64,26 @@ except ImportError:
 
 STRUCTURED_OUTPUT_TOOL_NAME = "structured_output"
 
+# Claude models that reject a forced toolChoice ("any" or a named "tool") on
+# Bedrock with a 400. For these, structured_output is offered without forcing.
+# Anthropic lists them under "Forcing tool use":
+# https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools#forcing-tool-use
+_FORCED_TOOL_CHOICE_UNSUPPORTED = (
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "claude-fable-5-1",
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
+    "claude-fable-5-2",
+)
+
+
+def _supports_forced_tool_choice(model: str) -> bool:
+    """Return False for models that reject a forced toolChoice on Bedrock."""
+    model_lower = model.lower()
+    return not any(m in model_lower for m in _FORCED_TOOL_CHOICE_UNSUPPORTED)
+
+
 _DEFAULT_READ_TIMEOUT: Final[float] = 300
 # botocore's ``max_attempts`` counts the first request, so 2 retries = 3 attempts.
 _DEFAULT_MAX_RETRIES: Final[int] = 2
@@ -465,7 +485,9 @@ class BedrockCompletion(BaseLLM):
             ):
                 existing_tools.append(structured_tool)
                 converse_input["toolConfig"] = {"tools": existing_tools}
-                if len(existing_tools) == 1:
+                if len(existing_tools) == 1 and _supports_forced_tool_choice(
+                    self.model
+                ):
                     converse_input["toolConfig"]["toolChoice"] = {
                         "tool": {"name": STRUCTURED_OUTPUT_TOOL_NAME}
                     }
@@ -792,7 +814,7 @@ class BedrockCompletion(BaseLLM):
                     }
                 }
 
-                if existing_tools:
+                if existing_tools or not _supports_forced_tool_choice(self.model):
                     existing_tools.append(structured_tool)
                     body["toolConfig"] = cast(
                         "ToolConfigurationTypeDef",
@@ -984,11 +1006,22 @@ class BedrockCompletion(BaseLLM):
                 response_id=response_id,
             )
 
-            return self._invoke_after_llm_call_hooks(
+            text_content = self._invoke_after_llm_call_hooks(
                 messages,
                 text_content,
                 from_agent,
             )
+
+            if response_model:
+                # Text instead of a structured_output call: parse it as the OpenAI provider does.
+                try:
+                    return self._validate_structured_output(
+                        text_content, response_model
+                    )
+                except ValueError as e:
+                    logging.warning(f"Structured output validation failed: {e}")
+
+            return text_content
 
         except ClientError as e:
             error_code = e.response.get("Error", {}).get("Code", "Unknown")
@@ -1081,7 +1114,7 @@ class BedrockCompletion(BaseLLM):
                     }
                 }
 
-                if existing_tools:
+                if existing_tools or not _supports_forced_tool_choice(self.model):
                     # Append structured_output to existing tools, don't force toolChoice
                     existing_tools.append(structured_tool)
                     body["toolConfig"] = cast(
@@ -1343,6 +1376,14 @@ class BedrockCompletion(BaseLLM):
             response_id=response_id,
         )
 
+        if response_model:
+            # Text instead of a structured_output call: parse it as the OpenAI provider does.
+            # Intentionally no after_llm_call hooks: this handler's text return never ran them.
+            try:
+                return self._validate_structured_output(full_response, response_model)  # type: ignore[return-value]
+            except ValueError as e:
+                logging.warning(f"Structured output validation failed: {e}")
+
         return full_response
 
     async def _ensure_async_client(self) -> Any:
@@ -1409,7 +1450,7 @@ class BedrockCompletion(BaseLLM):
                     }
                 }
 
-                if existing_tools:
+                if existing_tools or not _supports_forced_tool_choice(self.model):
                     # Append structured_output to existing tools, don't force toolChoice
                     existing_tools.append(structured_tool)
                     body["toolConfig"] = cast(
@@ -1600,6 +1641,16 @@ class BedrockCompletion(BaseLLM):
                 response_id=response_id,
             )
 
+            if response_model:
+                # Text instead of a structured_output call: parse it as the OpenAI provider does.
+                # Intentionally no after_llm_call hooks: this handler's text return never ran them.
+                try:
+                    return self._validate_structured_output(
+                        text_content, response_model
+                    )
+                except ValueError as e:
+                    logging.warning(f"Structured output validation failed: {e}")
+
             return text_content
 
         except ClientError as e:
@@ -1691,7 +1742,7 @@ class BedrockCompletion(BaseLLM):
                     }
                 }
 
-                if existing_tools:
+                if existing_tools or not _supports_forced_tool_choice(self.model):
                     # Append structured_output to existing tools, don't force toolChoice
                     existing_tools.append(structured_tool)
                     body["toolConfig"] = cast(
@@ -1960,11 +2011,20 @@ class BedrockCompletion(BaseLLM):
             response_id=response_id,
         )
 
-        return self._invoke_after_llm_call_hooks(
+        full_response = self._invoke_after_llm_call_hooks(
             messages,
             full_response,
             from_agent,
         )
+
+        if response_model:
+            # Text instead of a structured_output call: parse it as the OpenAI provider does.
+            try:
+                return self._validate_structured_output(full_response, response_model)  # type: ignore[return-value]
+            except ValueError as e:
+                logging.warning(f"Structured output validation failed: {e}")
+
+        return full_response
 
     def _format_messages_for_converse(
         self, messages: str | list[LLMMessage]
