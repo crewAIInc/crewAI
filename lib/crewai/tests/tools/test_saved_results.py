@@ -131,3 +131,25 @@ def test_an_outline_near_its_token_budget_is_cut_by_the_models_own_count():
     assert "this outline lists the first items in it:" in outline
     assert "m0 | Subject 0" in outline and "m149 | Subject 149" not in outline
     assert "outline cut here: later items are not shown, but the saved result has them" in outline
+
+
+def test_reread_matches_literal_ids_from_the_outline() -> None:
+    items = [{"id": r"docs\draft"}, {"id": 'note"7'}, {"id": "other"}]
+    saved: dict[str, str] = {}
+    outline = outline_older_results(exchange(json.dumps(items)), saved)[1]["content"]
+    assert all(item["id"] in outline for item in items)
+
+    result = ReadSavedResult(saved=saved).run(
+        ref="c1", matching=[r"DOCS\draft", 'note"7']
+    )
+
+    assert [json.loads(line) for line in result.splitlines()[1:]] == items[:2]
+
+
+def test_reread_does_not_match_a_json_escape_as_literal_text() -> None:
+    items = [{"id": "first\nsecond"}, {"id": r"first\nsecond"}]
+    tool = ReadSavedResult(saved={"c1": json.dumps(items)})
+
+    result = tool.run(ref="c1", matching=r"first\nsecond")
+
+    assert [json.loads(line) for line in result.splitlines()[1:]] == items[1:]

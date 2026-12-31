@@ -230,7 +230,13 @@ class ReadSavedResult(BaseTool):
 
     def _read(self, ref: str, text: str, matching: list[str] | None) -> str:
         items = [item for _, found in _item_lists(json.loads(text)) for item in found]
-        words = [word.strip().lower() for word in matching or [] if word.strip()]
+        # Outlines show literal ids, but the lines searched below are JSON.
+        # Escape each term the same way, without the surrounding string quotes.
+        words = [
+            json.dumps(word.strip(), ensure_ascii=False)[1:-1].lower()
+            for word in matching or []
+            if word.strip()
+        ]
         if matching and not words:
             return (
                 "Give ids or words to match, or leave matching out to get every item."
