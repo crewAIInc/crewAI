@@ -34,7 +34,13 @@ def sanitize_metadata_for_chromadb(metadata: dict[str, Any]) -> dict[str, Any]:
         if isinstance(value, (str, int, float, bool)):
             sanitized[key] = value
         elif isinstance(value, (list, tuple)):
-            sanitized[key] = " | ".join(str(v) for v in value)
+            # None entries are dropped like top-level None values instead
+            # of being joined in as the literal text "None"; a list left
+            # empty by that (or empty to begin with) drops the key rather
+            # than storing an empty string.
+            items = [str(v) for v in value if v is not None]
+            if items:
+                sanitized[key] = " | ".join(items)
         else:
             sanitized[key] = str(value)
     return sanitized
