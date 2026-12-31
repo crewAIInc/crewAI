@@ -1,6 +1,6 @@
-# {{crew_name}} Crew
+# {{name}} Flow
 
-Welcome to the {{crew_name}} Crew project, powered by [crewAI](https://crewai.com). This template is designed to help you set up a multi-agent AI system with ease, leveraging the powerful and flexible framework provided by crewAI. Our goal is to enable your agents to collaborate effectively on complex tasks, maximizing their collective intelligence and capabilities.
+Welcome to the {{name}} Flow project, powered by [crewAI](https://crewai.com). This template is designed to help you set up a multi-agent AI system with ease, leveraging the powerful and flexible framework provided by crewAI. Our goal is to enable your agents to collaborate effectively on complex tasks, maximizing their collective intelligence and capabilities.
 
 ## Installation
 
@@ -23,9 +23,9 @@ crewai install
 
 **Add your `OPENAI_API_KEY` into the `.env` file**
 
-- Modify `src/{{folder_name}}/config/agents.yaml` to define your agents
-- Modify `src/{{folder_name}}/config/tasks.yaml` to define your tasks
-- Modify `src/{{folder_name}}/crew.py` to add your own logic, tools and specific args
+- Modify `src/{{folder_name}}/crews/content_crew/config/agents.yaml` to define your agents
+- Modify `src/{{folder_name}}/crews/content_crew/config/tasks.yaml` to define your tasks
+- Modify `src/{{folder_name}}/crews/content_crew/content_crew.py` to add your own logic, tools and specific args
 - Modify `src/{{folder_name}}/main.py` to add custom inputs for your agents and tasks
 
 ## Running the Project
@@ -46,13 +46,13 @@ To pick another topic, pass the flow's inputs as a JSON object:
 crewai run --inputs '{"topic": "Quantum Computing"}'
 ```
 
-## Understanding Your Crew
+## Understanding Your Flow
 
-The {{name}} Crew is composed of multiple AI agents, each with unique roles, goals, and tools. These agents collaborate on a series of tasks, defined in `config/tasks.yaml`, leveraging their collective skills to achieve complex objectives. The `config/agents.yaml` file outlines the capabilities and configurations of each agent in your crew.
+The {{name}} Flow orchestrates a content crew of AI agents, each with unique roles, goals, and tools. These agents collaborate on a series of tasks, defined in `src/{{folder_name}}/crews/content_crew/config/tasks.yaml`, leveraging their collective skills to achieve complex objectives. The `src/{{folder_name}}/crews/content_crew/config/agents.yaml` file outlines the capabilities and configurations of each agent in the crew.
 
 ## Support
 
-For support, questions, or feedback regarding the {{crew_name}} Crew or crewAI.
+For support, questions, or feedback regarding the {{name}} Flow or crewAI.
 
 - Visit our [documentation](https://docs.crewai.com)
 - Reach out to us through our [GitHub repository](https://github.com/joaomdmoura/crewai)
