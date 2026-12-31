@@ -181,12 +181,20 @@ def _condition_branches(
     return "or", condition["or"]
 
 
-def _condition_satisfied(condition: FlowDefinitionCondition, events: set[str]) -> bool:
+def _condition_ancestry(
+    condition: FlowDefinitionCondition,
+    events: dict[str, frozenset[FlowMethodName]],
+) -> frozenset[FlowMethodName] | None:
     if isinstance(condition, str):
-        return condition in events
+        return events.get(condition)
     operator, branches = _condition_branches(condition)
-    combine = all if operator == "and" else any
-    return combine(_condition_satisfied(branch, events) for branch in branches)
+    matched = [_condition_ancestry(branch, events) for branch in branches]
+    if operator == "and" and any(path is None for path in matched):
+        return None
+    satisfied = [path for path in matched if path is not None]
+    if operator == "or" and not satisfied:
+        return None
+    return frozenset().union(*satisfied)
 
 
 def _build_definition_state_model(
@@ -795,8 +803,8 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
     _method_execution_counts: dict[FlowMethodName, int] = PrivateAttr(
         default_factory=dict
     )
-    _pending_events: dict[PendingListenerKey, set[str]] = PrivateAttr(
-        default_factory=dict
+    _pending_events: dict[PendingListenerKey, dict[str, frozenset[FlowMethodName]]] = (
+        PrivateAttr(default_factory=dict)
     )
     _fired_or_listeners: set[FlowMethodName] = PrivateAttr(default_factory=set)
     _racing_groups_cache: dict[frozenset[FlowMethodName], FlowMethodName] | None = (
@@ -1117,31 +1125,30 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             self._fired_or_listeners.discard(listener_name)
 
     def _start_condition_triggered_by(
-        self, method_name: FlowMethodName, trigger: FlowMethodName
-    ) -> bool:
+        self,
+        method_name: FlowMethodName,
+        trigger: FlowMethodName,
+        listener_ancestors: frozenset[FlowMethodName],
+    ) -> frozenset[FlowMethodName] | None:
         condition = self._start_condition(method_name)
         if condition is None:
-            return False
+            return None
         return self._condition_met(
-            condition, trigger, PendingListenerKey(f"start:{method_name}")
+            condition,
+            trigger,
+            PendingListenerKey(f"start:{method_name}"),
+            listener_ancestors,
         )
 
     def _rearm_or_listeners_for_trigger(
         self,
         trigger: FlowMethodName,
-        rearmable: set[FlowMethodName] | None = None,
+        rearmable: set[FlowMethodName],
+        listener_ancestors: frozenset[FlowMethodName],
     ) -> None:
-        # When a router emits a fresh signal, re-arm fired multi-event or_()
-        # listeners that reference the trigger so cyclic flows can re-fire them.
-        # A given rearmable set, when passed, bounds which listeners may re-arm.
+        # Re-arm only listeners that were already fired and caused this signal.
         with self._or_listeners_lock:
-            if not self._fired_or_listeners:
-                return
-            candidates: set[FlowMethodName] = (
-                self._fired_or_listeners & rearmable
-                if rearmable is not None
-                else set(self._fired_or_listeners)
-            )
+            candidates = self._fired_or_listeners & rearmable & listener_ancestors
             if not candidates:
                 return
             trigger_str = str(trigger)
@@ -1154,8 +1161,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                     to_discard.append(listener_name)
             for listener_name in to_discard:
                 self._fired_or_listeners.discard(listener_name)
-                if rearmable is not None:
-                    rearmable.discard(listener_name)
+                rearmable.discard(listener_name)
 
     def _build_racing_groups(self) -> dict[frozenset[FlowMethodName], FlowMethodName]:
         # Events of a multi-event or_() listener race: only the first to fire
@@ -1236,6 +1242,8 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         other_listeners: list[FlowMethodName],
         result: Any,
         triggering_event_id: str | None = None,
+        *,
+        listener_paths: dict[FlowMethodName, frozenset[FlowMethodName]],
     ) -> None:
         """Execute racing listeners with first-wins semantics.
 
@@ -1251,7 +1259,12 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         """
         racing_tasks = [
             asyncio.create_task(
-                self._execute_single_listener(name, result, triggering_event_id),
+                self._execute_single_listener(
+                    name,
+                    result,
+                    triggering_event_id,
+                    listener_ancestors=listener_paths[name],
+                ),
                 name=str(name),
             )
             for name in racing_listeners
@@ -1259,7 +1272,12 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
 
         other_tasks = [
             asyncio.create_task(
-                self._execute_single_listener(name, result, triggering_event_id),
+                self._execute_single_listener(
+                    name,
+                    result,
+                    triggering_event_id,
+                    listener_ancestors=listener_paths[name],
+                ),
                 name=str(name),
             )
             for name in other_listeners
@@ -2876,7 +2894,12 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                         exc_info=True,
                     )
 
-    async def _execute_start_method(self, start_method_name: FlowMethodName) -> None:
+    async def _execute_start_method(
+        self,
+        start_method_name: FlowMethodName,
+        *,
+        listener_ancestors: frozenset[FlowMethodName] = frozenset(),
+    ) -> None:
         """Executes a flow's start method and its triggered listeners.
 
         This internal method handles the execution of methods marked with @start
@@ -2892,12 +2915,17 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             - Skips execution if method was already completed (e.g., after reload)
             - Automatically injects crewai_trigger_payload if available in flow inputs
         """
+        listener_ancestors = listener_ancestors | {start_method_name}
         if start_method_name in self._completed_methods:
             if self._is_execution_resuming:
                 # During resumption, skip execution but continue listeners
                 method_outputs = self.method_outputs
                 last_output = method_outputs[-1] if method_outputs else None
-                await self._execute_listeners(start_method_name, last_output)
+                await self._execute_listeners(
+                    start_method_name,
+                    last_output,
+                    listener_ancestors=listener_ancestors,
+                )
                 return
             # For cyclic flows, clear from completed to allow re-execution
             self._completed_methods.discard(start_method_name)
@@ -2914,7 +2942,12 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         # If start method is a router, use its result as an additional trigger
         if self._is_router(start_method_name) and result is not None:
             # Execute listeners for the start method name first
-            await self._execute_listeners(start_method_name, result, finished_event_id)
+            await self._execute_listeners(
+                start_method_name,
+                result,
+                finished_event_id,
+                listener_ancestors=listener_ancestors,
+            )
             # Then execute listeners for the router result (e.g., "approved")
             router_result = result.value if isinstance(result, enum.Enum) else result
             router_result_trigger = FlowMethodName(str(router_result))
@@ -2924,10 +2957,18 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 else result
             )
             await self._execute_listeners(
-                router_result_trigger, listener_result, finished_event_id
+                router_result_trigger,
+                listener_result,
+                finished_event_id,
+                listener_ancestors=listener_ancestors,
             )
         else:
-            await self._execute_listeners(start_method_name, result, finished_event_id)
+            await self._execute_listeners(
+                start_method_name,
+                result,
+                finished_event_id,
+                listener_ancestors=listener_ancestors,
+            )
 
     def _inject_trigger_payload_for_start_method(
         self, original_method: Callable[..., Any]
@@ -3215,6 +3256,8 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         trigger_method: FlowMethodName,
         result: Any,
         triggering_event_id: str | None = None,
+        *,
+        listener_ancestors: frozenset[FlowMethodName] = frozenset(),
     ) -> None:
         """Executes all listeners and routers triggered by a method completion.
 
@@ -3236,11 +3279,13 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         """
         # First, handle routers repeatedly until no router triggers anymore
         router_results = []
+        router_result_paths: list[frozenset[FlowMethodName]] = []
         router_result_payloads: dict[str, Any] = {}
         router_result_to_feedback: dict[
             str, Any
         ] = {}  # Map outcome -> HumanFeedbackResult
         current_trigger = trigger_method
+        current_ancestors = listener_ancestors
         current_result = result  # Track the result to pass to each router
         current_triggering_event_id = triggering_event_id
         # Methods already run per trigger, so a conditional start that also
@@ -3249,7 +3294,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
 
         while True:
             routers_triggered = self._find_triggered_methods(
-                current_trigger, router_only=True
+                current_trigger, router_only=True, listener_ancestors=current_ancestors
             )
             if not routers_triggered:
                 break
@@ -3257,7 +3302,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 routers_triggered
             )
 
-            for router_name in routers_triggered:
+            for router_name, router_path in routers_triggered.items():
                 # For routers triggered by a router outcome, pass the HumanFeedbackResult
                 router_input = router_result_to_feedback.get(
                     str(current_trigger), current_result
@@ -3266,7 +3311,10 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                     router_result,
                     current_triggering_event_id,
                 ) = await self._execute_single_listener(
-                    router_name, router_input, current_triggering_event_id
+                    router_name,
+                    router_input,
+                    current_triggering_event_id,
+                    listener_ancestors=router_path,
                 )
                 if router_result is None:
                     current_trigger = FlowMethodName("")
@@ -3280,6 +3328,8 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 router_result_str = str(router_result)
                 router_result_event = FlowMethodName(router_result_str)
                 router_results.append(router_result_event)
+                current_ancestors = router_path | {router_name}
+                router_result_paths.append(current_ancestors)
                 router_result_payloads[router_result_str] = (
                     self.last_human_feedback
                     if self.last_human_feedback is not None
@@ -3292,17 +3342,24 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                     )
                 current_trigger = router_result_event
 
-        all_triggers = [trigger_method, *router_results]
+        all_triggers = [
+            (trigger_method, listener_ancestors),
+            *zip(router_results, router_result_paths, strict=True),
+        ]
 
         with self._or_listeners_lock:
-            rearmable: set[FlowMethodName] = set(self._fired_or_listeners)
+            rearmable = set(self._fired_or_listeners)
 
-        for idx, current_trigger in enumerate(all_triggers):
+        for idx, (current_trigger, current_ancestors) in enumerate(all_triggers):
             if current_trigger:
                 if idx > 0 and rearmable:
-                    self._rearm_or_listeners_for_trigger(current_trigger, rearmable)
+                    self._rearm_or_listeners_for_trigger(
+                        current_trigger, rearmable, current_ancestors
+                    )
                 listeners_triggered = self._find_triggered_methods(
-                    current_trigger, router_only=False
+                    current_trigger,
+                    router_only=False,
+                    listener_ancestors=current_ancestors,
                 )
                 ran_for_trigger.setdefault(str(current_trigger), set()).update(
                     listeners_triggered
@@ -3312,7 +3369,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                         str(current_trigger), result
                     )
                     racing_group = self._get_racing_group_for_listeners(
-                        listeners_triggered
+                        list(listeners_triggered)
                     )
                     if racing_group:
                         racing_members, _ = racing_group
@@ -3326,6 +3383,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                             other_listeners,
                             listener_result,
                             current_triggering_event_id,
+                            listener_paths=listeners_triggered,
                         )
                     else:
                         tasks = [
@@ -3333,44 +3391,59 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                                 listener_name,
                                 listener_result,
                                 current_triggering_event_id,
+                                listener_ancestors=listener_path,
                             )
-                            for listener_name in listeners_triggered
+                            for listener_name, listener_path in listeners_triggered.items()
                         ]
                         await asyncio.gather(*tasks)
 
                 if current_trigger in router_results:
                     for method_name in self._start_method_names():
-                        if self._start_condition_triggered_by(
-                            method_name, current_trigger
-                        ) and method_name not in ran_for_trigger.get(
-                            str(current_trigger), set()
+                        start_path = self._start_condition_triggered_by(
+                            method_name, current_trigger, current_ancestors
+                        )
+                        if (
+                            start_path is not None
+                            and method_name
+                            not in ran_for_trigger.get(str(current_trigger), set())
                         ):
                             if method_name in self._completed_methods:
                                 # Cyclic re-execution: temporarily clear resumption flag so the method actually re-runs
                                 was_resuming = self._is_execution_resuming
                                 self._is_execution_resuming = False
-                                await self._execute_start_method(method_name)
+                                await self._execute_start_method(
+                                    method_name, listener_ancestors=start_path
+                                )
                                 self._is_execution_resuming = was_resuming
                             else:
-                                await self._execute_start_method(method_name)
+                                await self._execute_start_method(
+                                    method_name, listener_ancestors=start_path
+                                )
 
     def _condition_met(
         self,
         condition: FlowDefinitionCondition,
         trigger_method: FlowMethodName,
         subscription_key: PendingListenerKey,
-    ) -> bool:
-        seen = self._pending_events.setdefault(subscription_key, set())
-        seen.add(str(trigger_method))
-        if not _condition_satisfied(condition, seen):
-            return False
-        del self._pending_events[subscription_key]
-        return True
+        listener_ancestors: frozenset[FlowMethodName],
+    ) -> frozenset[FlowMethodName] | None:
+        trigger = str(trigger_method)
+        if trigger not in _iter_condition_events(condition):
+            return None
+        seen = self._pending_events.setdefault(subscription_key, {})
+        seen[trigger] = seen.get(trigger, frozenset()) | listener_ancestors
+        ancestry = _condition_ancestry(condition, seen)
+        if ancestry is not None:
+            del self._pending_events[subscription_key]
+        return ancestry
 
     def _find_triggered_methods(
-        self, trigger_method: FlowMethodName, router_only: bool
-    ) -> list[FlowMethodName]:
-        triggered: list[FlowMethodName] = []
+        self,
+        trigger_method: FlowMethodName,
+        router_only: bool,
+        listener_ancestors: frozenset[FlowMethodName],
+    ) -> dict[FlowMethodName, frozenset[FlowMethodName]]:
+        triggered: dict[FlowMethodName, frozenset[FlowMethodName]] = {}
 
         for listener_name, method_definition, condition in self._listener_methods():
             is_router = method_definition.router
@@ -3381,10 +3454,14 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             if should_check_fired and listener_name in self._fired_or_listeners:
                 continue
 
-            if self._condition_met(
-                condition, trigger_method, PendingListenerKey(str(listener_name))
-            ):
-                triggered.append(listener_name)
+            ancestry = self._condition_met(
+                condition,
+                trigger_method,
+                PendingListenerKey(str(listener_name)),
+                listener_ancestors,
+            )
+            if ancestry is not None:
+                triggered[listener_name] = ancestry
                 if should_check_fired:
                     self._fired_or_listeners.add(listener_name)
 
@@ -3395,6 +3472,8 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         listener_name: FlowMethodName,
         result: Any,
         triggering_event_id: str | None = None,
+        *,
+        listener_ancestors: frozenset[FlowMethodName] = frozenset(),
     ) -> tuple[Any, str | None]:
         """Executes a single listener method with proper event handling.
 
@@ -3430,11 +3509,14 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 f"method's own name."
             )
         self._method_call_counts[listener_name] = count
+        listener_ancestors = listener_ancestors | {listener_name}
 
         if listener_name in self._completed_methods:
             if self._is_execution_resuming:
                 # During resumption, skip execution but continue listeners
-                await self._execute_listeners(listener_name, None)
+                await self._execute_listeners(
+                    listener_name, None, listener_ancestors=listener_ancestors
+                )
 
                 # For routers, also check if any conditional starts they triggered are completed
                 # If so, continue their chains
@@ -3445,7 +3527,9 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                             and start_method_name in self._completed_methods
                         ):
                             # This conditional start was executed, continue its chain
-                            await self._execute_start_method(start_method_name)
+                            await self._execute_start_method(
+                                start_method_name, listener_ancestors=listener_ancestors
+                            )
                 return (None, None)
             # For cyclic flows, clear from completed to allow re-execution
             self._completed_methods.discard(listener_name)
@@ -3483,7 +3567,10 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                     )
 
             await self._execute_listeners(
-                listener_name, listener_result, finished_event_id
+                listener_name,
+                listener_result,
+                finished_event_id,
+                listener_ancestors=listener_ancestors,
             )
 
             return (listener_result, finished_event_id)
