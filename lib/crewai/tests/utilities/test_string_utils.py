@@ -184,3 +184,15 @@ class TestInterpolateOnly:
             interpolate_only(template, inputs)
 
         assert "inputs dictionary cannot be empty" in str(excinfo.value).lower()
+
+    def test_values_containing_placeholders_are_not_reinterpolated(self):
+        """A value containing another variable's placeholder stays literal."""
+        template = "Hello {name}, your code is {secret}"
+        inputs: Dict[str, Union[str, int, float, Dict[str, Any], List[Any]]] = {
+            "name": "{secret}",
+            "secret": "s3cr3t-value",
+        }
+
+        result = interpolate_only(template, inputs)
+
+        assert result == "Hello {secret}, your code is s3cr3t-value"
