@@ -1,0 +1,78 @@
+---
+title: تنسيق Redis
+description: شارك الأقفال الموزعة وذاكرة التخزين المؤقت للرفع عبر عمليات CrewAI باستخدام أي خادم متوافق مع Redis.
+icon: server
+---
+
+## نظرة عامة
+
+افتراضيًا، يحتفظ CrewAI بحالة التنسيق داخل كل عملية: يستخدم `crewai_core.lock_store` ملف قفل في دليل النظام المؤقت، وتستخدم `crewai_files.UploadCache` ذاكرة تخزين مؤقت داخل الذاكرة. هذا كافٍ لعملية واحدة، لكن ليس عندما تحتاج عدة عمال أو حاويات أو مضيفين إلى الاتفاق على القفل نفسه أو إعادة استخدام معرفات الملفات المرفوعة نفسها.
+
+أي خادم يدعم بروتوكول Redis مناسب — Redis وValkey وDragonfly والخدمات المتوافقة.
+
+## الأقفال الموزعة
+
+عيّن `REDIS_URL` في كل عامل قبل بدء العملية:
+
+```bash
+export REDIS_URL="redis://:password@redis.example.com:6379/0"
+```
+
+يقرأ `crewai_core.lock_store` المتغير عند استيراده. عندما يكون `REDIS_URL` معيّنًا وحزمة `redis` مثبتة، تستخدم `lock()` الدالة `portalocker.RedisLock`؛ وإلا فإنها تعود إلى قفل ملف في دليل النظام المؤقت.
+
+```python
+from crewai_core.lock_store import lock
+
+with lock("shared-index", timeout=120):
+    ...  # only one process across the fleet runs this block
+```
+
+- `timeout` هو الحد الأقصى لعدد الثواني لانتظار القفل قبل رفع الاستثناء؛ القيمة الافتراضية `120`.
+- تُجزّأ أسماء الأقفال إلى قناة `crewai:<digest>`. استخدم الاسم نفسه في كل عملية يجب أن تستبعد الأخرى.
+- ثبّت العميل باستخدام `uv add redis` (أو `pip install redis`) إذا لم يكن موجودًا.
+
+يدعم `REDIS_URL` نفسه أيضًا ذاكرة مهام A2A المؤقتة. بدونه، تعيش أعلام الإلغاء في `SimpleMemoryCache` المحلي بالعملية ولا يمكنها الوصول إلى عامل آخر.
+
+## ذاكرة التخزين المؤقت للرفع
+
+تتتبع `crewai_files.UploadCache` معرفات الملفات المرفوعة حتى لا يُرفع الملف نفسه مرتين. الخلفية الافتراضية داخل الذاكرة. للحصول على ذاكرة مشتركة، أنشئ `UploadCache` بـ `cache_type="redis"` والوسائط المفتاحية التي يقبلها `aiocache.Cache.REDIS`:
+
+```python
+from crewai_files import UploadCache
+
+cache = UploadCache(
+    cache_type="redis",
+    endpoint="redis.example.com",
+    port=6379,
+    db=0,
+    password="...",
+    namespace="crewai_uploads",
+    ttl=86_400,
+)
+```
+
+القيمة الافتراضية لـ `namespace` هي `crewai_uploads` ولـ `ttl` هي 86400 ثانية. القيمة الافتراضية لـ `max_entries` هي 1000 وتُتتبع لكل عملية، لذا فهي ليست حدًا عالميًا بين العمال.
+
+لتثبيت النسخة المشتركة التي تستخدمها أدوات تنسيق الملفات في CrewAI، استدعِ `get_upload_cache()` قبل معالجة أول ملف:
+
+```python
+from crewai_files import get_upload_cache
+
+get_upload_cache(
+    cache_type="redis",
+    endpoint="redis.example.com",
+    port=6379,
+    db=0,
+    password="...",
+)
+```
+
+ينشئ `get_upload_cache()` ذاكرة التخزين المؤقت على مستوى العملية مرة واحدة؛ الاستدعاءات اللاحقة تعيد النسخة نفسها وتتجاهل الوسائط الجديدة.
+
+يتطلب دعم Redis في `crewai_files` إضافات Redis لحزمة `aiocache`: `uv add 'aiocache[redis]'` (حزمة `crewai` تتضمنها بالفعل).
+
+## ملاحظات تشغيلية
+
+- عيّن `REDIS_URL` واستدعِ `get_upload_cache()` قبل استيراد الوحدات التي تقرأهما؛ تُلتقط القيمتان عند الاستيراد أو أول استخدام.
+- احتفظ بقاعدة بيانات ومساحة أسماء واحدة لكل بيئة، وامنح كل عامل القيم نفسها.
+- يؤثر انقطاع Redis على كل عملية تعتمد عليه. استخدم نشرًا عالي التوفر إذا كانت الأقفال تحمي الفوترة أو أعمالًا حرجة أخرى.

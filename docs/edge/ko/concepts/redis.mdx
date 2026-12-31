@@ -1,0 +1,78 @@
+---
+title: Redis 조정
+description: Redis 호환 서버로 CrewAI 프로세스 간 분산 잠금과 업로드 캐시를 공유하세요.
+icon: server
+---
+
+## 개요
+
+기본적으로 CrewAI는 조정 상태를 각 프로세스 안에 유지합니다. `crewai_core.lock_store`는 시스템 임시 디렉터리의 잠금 파일을 사용하고, `crewai_files.UploadCache`는 메모리 내 캐시를 사용합니다. 단일 프로세스에는 충분하지만, 여러 워커·컨테이너·호스트가 같은 잠금에 합의하거나 같은 업로드 파일 ID를 재사용해야 할 때는 부족합니다.
+
+Redis 프로토콜을 지원하는 서버라면 무엇이든 사용할 수 있습니다 — Redis, Valkey, Dragonfly 및 호환 서비스.
+
+## 분산 잠금
+
+프로세스를 시작하기 전에 모든 워커에서 `REDIS_URL`을 설정하세요:
+
+```bash
+export REDIS_URL="redis://:password@redis.example.com:6379/0"
+```
+
+`crewai_core.lock_store`는 임포트될 때 이 변수를 읽습니다. `REDIS_URL`이 설정되어 있고 `redis` 패키지가 설치되어 있으면 `lock()`은 `portalocker.RedisLock`을 사용하고, 그렇지 않으면 시스템 임시 디렉터리의 파일 잠금으로 대체됩니다.
+
+```python
+from crewai_core.lock_store import lock
+
+with lock("shared-index", timeout=120):
+    ...  # only one process across the fleet runs this block
+```
+
+- `timeout`은 예외가 발생하기 전에 잠금을 기다리는 최대 시간(초)이며 기본값은 `120`입니다.
+- 잠금 이름은 `crewai:<digest>` 채널로 해시됩니다. 다른 프로세스를 배제해야 하는 모든 프로세스에서 같은 이름을 사용하세요.
+- 클라이언트가 없다면 `uv add redis`(또는 `pip install redis`)로 설치하세요.
+
+같은 `REDIS_URL`이 A2A 작업 캐시도 지원합니다. 없으면 취소 플래그가 프로세스 로컬 `SimpleMemoryCache`에 저장되어 다른 워커에 도달할 수 없습니다.
+
+## 업로드 캐시
+
+`crewai_files.UploadCache`는 업로드된 파일 ID를 추적하여 같은 파일이 두 번 업로드되지 않게 합니다. 기본 백엔드는 메모리 내 캐시입니다. 공유 캐시를 사용하려면 `cache_type="redis"`와 `aiocache.Cache.REDIS`가 받는 키워드 인수로 `UploadCache`를 생성하세요:
+
+```python
+from crewai_files import UploadCache
+
+cache = UploadCache(
+    cache_type="redis",
+    endpoint="redis.example.com",
+    port=6379,
+    db=0,
+    password="...",
+    namespace="crewai_uploads",
+    ttl=86_400,
+)
+```
+
+`namespace`의 기본값은 `crewai_uploads`, `ttl`은 86400초입니다. `max_entries`의 기본값은 1000이며 프로세스별로 추적되므로 워커 전체에 걸친 전역 상한은 아닙니다.
+
+CrewAI의 파일 포맷팅 헬퍼가 사용하는 공유 인스턴스를 설치하려면 첫 파일을 처리하기 전에 `get_upload_cache()`를 호출하세요:
+
+```python
+from crewai_files import get_upload_cache
+
+get_upload_cache(
+    cache_type="redis",
+    endpoint="redis.example.com",
+    port=6379,
+    db=0,
+    password="...",
+)
+```
+
+`get_upload_cache()`는 프로세스 전역 캐시를 한 번만 생성하며, 이후 호출은 같은 인스턴스를 반환하고 새 인수를 무시합니다.
+
+`crewai_files`의 Redis 지원에는 `aiocache`의 Redis 추가 기능이 필요합니다: `uv add 'aiocache[redis]'` (`crewai` 패키지에는 이미 포함되어 있습니다).
+
+## 운영 참고 사항
+
+- `REDIS_URL` 설정과 `get_upload_cache()` 호출은 해당 값을 읽는 모듈을 임포트하기 전에 하세요. 두 값 모두 임포트 또는 첫 사용 시점에 캡처됩니다.
+- 환경마다 하나의 데이터베이스와 네임스페이스를 유지하고 모든 워커에 같은 값을 제공하세요.
+- Redis 중단은 이를 사용하는 모든 프로세스에 영향을 줍니다. 잠금이 결제나 기타 중요한 작업을 보호한다면 고가용 배포를 사용하세요.
