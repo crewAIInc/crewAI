@@ -570,3 +570,46 @@ def test_agents_yaml_from_repository_loads_repository_agent(tmp_path):
     assert researcher.role == "repo role"
     assert researcher.goal == "Yaml Goal"
     assert researcher.backstory == "repo backstory"
+
+
+def test_crewbase_subclass_inherits_agents_tasks_and_hooks():
+    """Decorated methods inherited from a @CrewBase base must register."""
+
+    @CrewBase
+    class BaseCrew:
+        agents_config = None
+        tasks_config = None
+
+        @agent
+        def researcher(self):
+            return Agent(role="Researcher", goal="g", backstory="b")
+
+        @task
+        def research_task(self):
+            return Task(
+                description="d", expected_output="e", agent=self.researcher()
+            )
+
+        @before_kickoff
+        def prep(self, inputs):
+            return inputs
+
+        @crew
+        def crew(self):
+            return Crew(agents=self.agents, tasks=self.tasks)
+
+    @CrewBase
+    class ChildCrew(BaseCrew):
+        @agent
+        def writer(self):
+            return Agent(role="Writer", goal="g", backstory="b")
+
+        @task
+        def write_task(self):
+            return Task(description="d2", expected_output="e2", agent=self.writer())
+
+    built = ChildCrew().crew()
+
+    assert [a.role for a in built.agents] == ["Researcher", "Writer"]
+    assert len(built.tasks) == 2
+    assert len(built.before_kickoff_callbacks) == 1

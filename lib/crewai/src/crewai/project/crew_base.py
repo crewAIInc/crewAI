@@ -257,20 +257,16 @@ class CrewBaseMeta(type):
         for hook in _post_initialize_crew_hooks:
             hook(instance)
 
-        original_methods = {
-            name: method
-            for name, method in cls.__dict__.items()
-            if any(
-                hasattr(method, attr)
-                for attr in [
-                    "is_task",
-                    "is_agent",
-                    "is_before_kickoff",
-                    "is_after_kickoff",
-                    "is_kickoff",
-                ]
-            )
-        }
+        original_methods = _collect_marked_methods(
+            cls,
+            [
+                "is_task",
+                "is_agent",
+                "is_before_kickoff",
+                "is_after_kickoff",
+                "is_kickoff",
+            ],
+        )
 
         after_kickoff_callbacks = _filter_methods(original_methods, "is_after_kickoff")
         after_kickoff_callbacks["close_mcp_server"] = instance.close_mcp_server
@@ -413,6 +409,27 @@ def _get_all_methods(self: CrewInstance) -> dict[str, Callable[..., Any]]:
     }
 
 
+def _collect_marked_methods(
+    cls: type, attributes: list[str]
+) -> dict[str, Callable[..., Any]]:
+    """Collect methods carrying any of ``attributes`` across the MRO.
+
+    Scanning only ``cls.__dict__`` silently drops decorated methods a
+    subclass inherits from a ``@CrewBase`` base class. Base classes are
+    visited first so a subclass definition overrides an inherited one of
+    the same name, and an undecorated override removes the inherited
+    registration instead of resurrecting it.
+    """
+    collected: dict[str, Callable[..., Any]] = {}
+    for klass in reversed(cls.__mro__):
+        for name, method in vars(klass).items():
+            if any(hasattr(method, attr) for attr in attributes):
+                collected[name] = method
+            elif name in collected:
+                del collected[name]
+    return collected
+
+
 def _filter_methods(
     methods: dict[str, CallableT], attribute: str
 ) -> dict[str, CallableT]:
@@ -438,27 +455,19 @@ def _register_crew_hooks(instance: CrewInstance, cls: type) -> None:
         instance: Crew instance to register hooks for.
         cls: Crew class type.
     """
-    hook_methods = {
-        name: method
-        for name, method in cls.__dict__.items()
-        if any(
-            hasattr(method, attr)
-            for attr in [
-                "is_before_llm_call_hook",
-                "is_after_llm_call_hook",
-                "is_before_tool_call_hook",
-                "is_after_tool_call_hook",
-            ]
-        )
-    }
+    hook_methods = _collect_marked_methods(
+        cls,
+        [
+            "is_before_llm_call_hook",
+            "is_after_llm_call_hook",
+            "is_before_tool_call_hook",
+            "is_after_tool_call_hook",
+        ],
+    )
 
     # Methods decorated with @on(InterceptionPoint.X) carry ``_interception_point``
     # instead of the legacy markers above.
-    on_methods = {
-        name: method
-        for name, method in cls.__dict__.items()
-        if hasattr(method, "_interception_point")
-    }
+    on_methods = _collect_marked_methods(cls, ["_interception_point"])
 
     if not hook_methods and not on_methods:
         return
