@@ -1,4 +1,6 @@
+import keyword
 from pathlib import Path
+import re
 
 import click
 from crewai_core.printer import PRINTER
@@ -58,9 +60,36 @@ def _find_crews_folder(flow_folder: Path) -> Path:
 
 
 def create_embedded_crew(crew_name: str, parent_folder: Path) -> None:
-    """Create a new crew within an existing flow project."""
-    folder_name = crew_name.replace(" ", "_").replace("-", "_").lower()
-    class_name = crew_name.replace("_", " ").replace("-", " ").title().replace(" ", "")
+    """Create a new crew within an existing flow project.
+
+    Raises:
+        click.ClickException: If ``crew_name`` cannot become a Python module and
+            class name, so no syntactically invalid crew is written.
+    """
+    # The crew name becomes both a module file and the class inside it, so it
+    # gets the same cleanup and checks as a project name: strip everything a
+    # Python identifier cannot hold, then refuse names that are still unusable
+    # instead of writing a file that cannot be imported.
+    folder_name = normalize_package_name(crew_name)
+    class_name = re.sub(
+        r"[^a-zA-Z0-9_]",
+        "",
+        crew_name.replace("_", " ").replace("-", " ").title().replace(" ", ""),
+    )
+    if (
+        not folder_name
+        or not folder_name.isidentifier()
+        or folder_name[0].isdigit()
+        or keyword.iskeyword(folder_name)
+        or not class_name
+        or not class_name.isidentifier()
+        or class_name[0].isdigit()
+        or keyword.iskeyword(class_name)
+        or class_name in ("True", "False", "None")
+    ):
+        raise click.ClickException(
+            f"Crew name '{crew_name}' cannot be used as a Python module and class name."
+        )
 
     crew_folder = parent_folder / folder_name
 
