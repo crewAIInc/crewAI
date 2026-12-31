@@ -26,6 +26,7 @@ from typing_extensions import Unpack
 
 from crewai.a2a.task_helpers import (
     ACTIONABLE_STATES,
+    PENDING_STATES,
     TERMINAL_STATES,
     TaskStateResult,
     process_task_state,
@@ -261,6 +262,7 @@ class StreamingHandler:
         event_stream = client.send_message(message)
         chunk_index = 0
         current_task_id: str | None = task_id
+        last_task_state: TaskState | None = None
 
         crewai_event_bus.emit(
             agent_branch,
@@ -282,6 +284,7 @@ class StreamingHandler:
                 if isinstance(event, tuple):
                     a2a_task, _ = event
                     current_task_id = a2a_task.id
+                    last_task_state = a2a_task.status.state
 
                 if isinstance(event, Message):
                     new_messages.append(event)
@@ -637,6 +640,31 @@ class StreamingHandler:
 
         if final_result:
             return final_result
+
+        if last_task_state in PENDING_STATES and current_task_id:
+            # The stream ended while the remote task was still pending.
+            # Try to recover the real outcome (tasks/get + resubscribe)
+            # instead of reporting the partial text as a completion.
+            recovered = await StreamingHandler._try_recover_from_interruption(
+                client=client,
+                task_id=current_task_id,
+                new_messages=new_messages,
+                agent_card=agent_card,
+                result_parts=result_parts,
+                **kwargs,
+            )
+            if recovered:
+                return recovered
+            return TaskStateResult(
+                status=last_task_state,
+                error=(
+                    f"Remote task {current_task_id} was still "
+                    f"{last_task_state} when the response stream ended; "
+                    "its result is not available yet."
+                ),
+                history=new_messages,
+                agent_card=agent_card.model_dump(exclude_none=True),
+            )
 
         return TaskStateResult(
             status=TaskState.completed,
