@@ -35,8 +35,16 @@ class RWLock:
             self._readers += 1
 
     def r_release(self) -> None:
-        """Release a read lock and notify waiting writers if last reader."""
+        """Release a read lock and notify waiting writers if last reader.
+
+        Raises:
+            RuntimeError: If no reader holds the lock. An unbalanced release
+                would drive the reader count negative, after which a writer
+                could enter while a real reader is active.
+        """
         with self._cond:
+            if self._readers <= 0:
+                raise RuntimeError("r_release() called with no active readers")
             self._readers -= 1
             if self._readers == 0:
                 self._cond.notify_all()
@@ -62,8 +70,15 @@ class RWLock:
             self._writer = True
 
     def w_release(self) -> None:
-        """Release a write lock and notify all waiting threads."""
+        """Release a write lock and notify all waiting threads.
+
+        Raises:
+            RuntimeError: If no writer holds the lock. A stray release would
+                otherwise silently unlock a writer another thread holds.
+        """
         with self._cond:
+            if not self._writer:
+                raise RuntimeError("w_release() called with no active writer")
             self._writer = False
             self._cond.notify_all()
 

@@ -7,6 +7,8 @@ import threading
 import time
 from unittest.mock import patch
 
+import pytest
+
 from crewai.utilities.rw_lock import RWLock
 
 
@@ -309,3 +311,31 @@ def test_interrupted_write_acquire_does_not_clear_writer():
     finally:
         lock.r_release()
     assert lock._readers == 0
+
+
+def test_unbalanced_read_release_raises_and_keeps_state():
+    lock = RWLock()
+    with pytest.raises(RuntimeError):
+        lock.r_release()
+    assert lock._readers == 0
+
+    # A balanced pair still works, and a second release raises instead of
+    # driving the count negative (which would let a writer in mid-read).
+    lock.r_acquire()
+    lock.r_release()
+    with pytest.raises(RuntimeError):
+        lock.r_release()
+    assert lock._readers == 0
+
+
+def test_unbalanced_write_release_raises_and_keeps_state():
+    lock = RWLock()
+    with pytest.raises(RuntimeError):
+        lock.w_release()
+    assert lock._writer is False
+
+    lock.w_acquire()
+    lock.w_release()
+    with pytest.raises(RuntimeError):
+        lock.w_release()
+    assert lock._writer is False
