@@ -66,9 +66,13 @@ class HandlerGraph:
             in_degree[handler] = 0
 
         for handler, deps in self.handlers.items():
-            in_degree[handler] = len(deps)
-            for dep in deps:
-                dependents[dep.handler].add(handler)
+            # Duplicate Depends entries for the same handler are one
+            # dependency: dependents is a set, so counting duplicates here
+            # would leave the in-degree above zero and report a false cycle.
+            dep_handlers = {dep.handler for dep in deps}
+            in_degree[handler] = len(dep_handlers)
+            for dep_handler in dep_handlers:
+                dependents[dep_handler].add(handler)
 
         queue: deque[Handler] = deque([h for h, deg in in_degree.items() if deg == 0])
 

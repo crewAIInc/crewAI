@@ -216,6 +216,24 @@ async def test_circular_dependency_detection():
         build_execution_plan(handlers, dependencies)
 
 
+def test_duplicate_depends_entry_is_not_a_cycle():
+    """Listing the same dependency twice must not be reported as a cycle."""
+    from crewai.events.handler_graph import build_execution_plan
+
+    def setup(source, event: DependsTestEvent):
+        pass
+
+    def process(source, event: DependsTestEvent):
+        pass
+
+    plan = build_execution_plan(
+        [setup, process],
+        {process: [Depends(setup), Depends(setup)]},
+    )
+
+    assert plan == [{setup}, {process}]
+
+
 @pytest.mark.asyncio
 async def test_handler_without_dependency_runs_normally():
     """Test that handlers without dependencies still work as before."""
