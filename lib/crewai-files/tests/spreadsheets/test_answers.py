@@ -510,6 +510,41 @@ class TestValueCounts:
         assert lines[0] == "S: 2 rows. Values of b: 2 distinct, 1 empty; showing 1-2:"
         assert "(empty) | 1 | 50.0%" in lines
 
+    def test_values_that_display_alike_are_counted_apart(self):
+        """1.001 and 1.002 both display as ``1`` (numbers read to the cent),
+        and datetimes a second apart display alike too; counting keyed on
+        the display text merged them into one value."""
+        book = parse(
+            b"amount,when\n"
+            b"1.001,2026-01-05 10:00:01\n"
+            b"1.002,2026-01-05 10:00:02\n"
+            b"1.003,2026-01-05 10:00:02\n"
+            b"2.5,\n",
+            "x.csv",
+        )
+        assert body(
+            ask(book, "x.csv", operation="value_counts", columns=["amount"])
+        ) == (
+            "data: 4 rows. Values of amount: 4 distinct, 0 empty; showing 1-4:\n"
+            "amount | count | share\n"
+            "1.001 | 1 | 25.0%\n"
+            "1.002 | 1 | 25.0%\n"
+            "1.003 | 1 | 25.0%\n"
+            "2.5 | 1 | 25.0%"
+        )
+        lines = body(
+            ask(book, "x.csv", operation="value_counts", columns=["when"])
+        ).splitlines()
+        assert lines[0] == (
+            "data: 4 rows. Values of when: 3 distinct, 1 empty; showing 1-3:"
+        )
+        assert "2026-01-05 10:00:01 | 1 | 25.0%" in lines
+        described = body(
+            ask(book, "x.csv", operation="describe", columns=["amount", "when"])
+        ).splitlines()
+        assert described[2].startswith("amount | number | 4 | 4 |")
+        assert described[3].startswith("when | date | 3 | 2 |")
+
     def test_it_takes_exactly_one_column(self):
         with pytest.raises(QueryError, match=r"^value_counts takes exactly one column"):
             ask(operation="value_counts")
@@ -567,6 +602,28 @@ class TestGroupBy:
     def test_an_aggregation_other_than_count_needs_a_column(self):
         with pytest.raises(QueryError, match=r"^Aggregation sum needs a column\.$"):
             ask(operation="group_by", by=["Region"], aggregations=[{"fn": "sum"}])
+
+    def test_count_distinct_and_group_keys_use_exact_values(self):
+        book = parse(b"amount\n1.001\n1.002\n1.002\n", "x.csv")
+        counted = ask(
+            book,
+            "x.csv",
+            operation="group_by",
+            aggregations=[{"fn": "count_distinct", "column": "amount"}],
+        )
+        assert body(counted).splitlines()[-1] == "all rows | 2"
+        grouped = ask(
+            book,
+            "x.csv",
+            operation="group_by",
+            by=["amount"],
+            aggregations=[{"fn": "count"}],
+        )
+        assert body(grouped).splitlines()[1:] == [
+            "amount | count",
+            "1.002 | 2",
+            "1.001 | 1",
+        ]
 
     def test_without_by_it_totals_every_matching_row(self):
         result = ask(
