@@ -14,7 +14,7 @@ class CSVKnowledgeSource(BaseFileKnowledgeSource):
         """Load and preprocess CSV file content."""
         content_dict = {}
         for file_path in self.safe_file_paths:
-            with open(file_path, "r", encoding="utf-8") as csvfile:
+            with open(file_path, "r", encoding="utf-8-sig", newline="") as csvfile:
                 reader = csv.reader(csvfile)
                 content = ""
                 for row in reader:
