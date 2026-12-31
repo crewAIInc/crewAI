@@ -98,6 +98,8 @@ class JsonProvider(BaseProvider):
 
     def prune(self, location: str, max_keep: int, *, branch: str = "main") -> int:
         """Remove oldest checkpoint files beyond *max_keep* on a branch."""
+        if max_keep < 0:
+            raise ValueError(f"max_keep must be >= 0, got {max_keep}")
         _safe_branch(location, branch)
         branch_dir = os.path.join(location, branch)
         pattern = os.path.join(glob.escape(branch_dir), "*.json")

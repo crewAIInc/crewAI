@@ -203,6 +203,7 @@ class CheckpointConfig(BaseModel):
     )
     max_checkpoints: int | None = Field(
         default=None,
+        ge=0,
         description="Maximum checkpoints to keep. Oldest are pruned after "
         "each write. None means keep all.",
     )
