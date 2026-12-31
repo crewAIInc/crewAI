@@ -76,3 +76,21 @@ def test_scrapfly_keeps_its_default_name_and_description() -> None:
 
     assert tool.name == "Scrapfly web scraping API tool"
     assert "Scrape a webpage url using Scrapfly" in tool.description
+
+
+def test_scrapfly_reads_api_key_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SCRAPFLY_API_KEY", "env-key")
+
+    tool = ScrapflyScrapeWebsiteTool()
+
+    assert tool.scrapfly.kwargs == {"key": "env-key"}
+
+
+def test_scrapfly_explicit_api_key_wins_over_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("SCRAPFLY_API_KEY", "env-key")
+
+    tool = ScrapflyScrapeWebsiteTool(api_key="explicit-key")
+
+    assert tool.scrapfly.kwargs == {"key": "explicit-key"}
