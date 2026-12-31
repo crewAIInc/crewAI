@@ -102,6 +102,7 @@ class TaskExecutionData:
         agent: BaseAgent | None,
         tools: list[Any],
         should_skip: bool = False,
+        reused_output: Any | None = None,
     ) -> None:
         """Initialize task execution data.
 
@@ -109,10 +110,13 @@ class TaskExecutionData:
             agent: The agent to use for task execution (None if skipped).
             tools: Prepared tools for the task.
             should_skip: Whether the task should be skipped (replay).
+            reused_output: Output restored from a checkpoint for an async task
+                that already finished; the task is not run again.
         """
         self.agent = agent
         self.tools = tools
         self.should_skip = should_skip
+        self.reused_output = reused_output
 
 
 def prepare_task_execution(
@@ -147,6 +151,21 @@ def prepare_task_execution(
                 last_sync_output = task.output
         return (
             TaskExecutionData(agent=None, tools=[], should_skip=True),
+            task_outputs,
+            last_sync_output,
+        )
+
+    # On a checkpoint resume an async task can have finished before an earlier
+    # async task, so it sits after the start index with its output already in
+    # the checkpoint. Do not run it again; its output is kept in task order.
+    if (
+        start_index is not None
+        and crew.checkpoint_kickoff_event_id is not None
+        and task.async_execution
+        and task.output is not None
+    ):
+        return (
+            TaskExecutionData(agent=None, tools=[], reused_output=task.output),
             task_outputs,
             last_sync_output,
         )

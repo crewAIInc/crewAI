@@ -6,9 +6,11 @@ so a restored agent gets the stub back instead of a provider LLM.
 
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
 import signal
+import time
 from typing import Any
 
 from pydantic import BaseModel
@@ -34,6 +36,10 @@ class Verdict(BaseModel):
 
 # Names of the tasks the stub answered, in order.
 CALLS: list[str] = []
+# Seconds the stub sleeps per task name, to decide which async task finishes first.
+DELAY: dict[str, float] = {}
+# The prompt each task's LLM call received.
+PROMPTS: dict[str, str] = {}
 # Task names whose LLM call sends this process a SIGTERM (once each).
 SIGTERM_DURING: set[str] = set()
 
@@ -55,6 +61,9 @@ class StubLLM(BaseLLM):
     ) -> str:
         name = from_task.name if from_task is not None else "no task"
         CALLS.append(name)
+        PROMPTS[name] = str(messages)
+        if name in DELAY:
+            time.sleep(DELAY[name])
         if name in SIGTERM_DURING:
             SIGTERM_DURING.discard(name)
             os.kill(os.getpid(), signal.SIGTERM)
@@ -119,6 +128,8 @@ def _isolated(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr("crewai.state.checkpoint_listener._handlers_registered", False)
     crewai_event_bus.reset_runtime_state()
     CALLS.clear()
+    DELAY.clear()
+    PROMPTS.clear()
     SIGTERM_DURING.clear()
     yield
     crewai_event_bus.reset_runtime_state()
@@ -243,3 +254,127 @@ class TestStructuredOutputAcrossRestore:
         assert restored.tasks[1].output_pydantic is not LocalVerdict
         assert result.pydantic is not None
         assert result.pydantic.model_dump() == {"verdict": "d2"}
+
+
+def _async_crew(
+    prefix: str, location: Path, on_events: list[str], checkpoint: bool = True
+) -> Crew:
+    """Two async tasks feeding a briefing task that takes every earlier output."""
+    agent = Agent(
+        role=f"{prefix} analyst",
+        goal="g",
+        backstory="b",
+        llm=StubLLM(model="stub"),
+        max_iter=1,
+    )
+    tasks = [
+        Task(
+            name=f"{prefix}_{name}",
+            description=f"{prefix} {name}",
+            expected_output="notes",
+            agent=agent,
+            async_execution=True,
+        )
+        for name in ("research", "industry")
+    ]
+    tasks.append(
+        Task(
+            name=f"{prefix}_briefing",
+            description=f"{prefix} briefing",
+            expected_output="briefing",
+            agent=agent,
+        )
+    )
+    return Crew(
+        agents=[agent],
+        tasks=tasks,
+        verbose=False,
+        checkpoint=(
+            CheckpointConfig(location=str(location), on_events=on_events)
+            if checkpoint
+            else None
+        ),
+    )
+
+
+class TestResumedAsyncTasks:
+    @pytest.mark.parametrize(
+        ("first_done", "delays", "resumed_calls"),
+        [
+            (
+                "a_research",
+                {"a_research": 0.0, "a_industry": 0.4},
+                ["a_industry", "a_briefing"],
+            ),
+            (
+                "a_industry",
+                {"a_research": 0.4, "a_industry": 0.0},
+                ["a_research", "a_briefing"],
+            ),
+        ],
+        ids=["first async task finished first", "second async task finished first"],
+    )
+    def test_completed_async_task_is_not_run_again(
+        self,
+        tmp_path: Path,
+        first_done: str,
+        delays: dict[str, float],
+        resumed_calls: list[str],
+    ) -> None:
+        DELAY.update(delays)
+        saved = _saved_after(first_done)
+        _async_crew("a", tmp_path / "run", ["task_completed"]).kickoff()
+        crewai_event_bus.flush()
+        assert len(saved) == 1, saved
+
+        restored = Crew.from_checkpoint(CheckpointConfig(restore_from=saved[0]))
+        assert [t.name for t in restored.tasks if t.output is not None] == [first_done]
+
+        CALLS.clear()
+        PROMPTS.clear()
+        DELAY.clear()
+        result = restored.kickoff()
+
+        assert CALLS == resumed_calls
+        assert [t.description for t in result.tasks_output] == [
+            "a research",
+            "a industry",
+            "a briefing",
+        ]
+        briefing_prompt = PROMPTS["a_briefing"]
+        assert "a_research" in briefing_prompt
+        assert "a_industry" in briefing_prompt
+        assert briefing_prompt.index("a_research") < briefing_prompt.index("a_industry")
+
+    def test_completed_async_task_is_not_run_again_on_akickoff(
+        self, tmp_path: Path
+    ) -> None:
+        DELAY.update({"a_research": 0.4, "a_industry": 0.0})
+        saved = _saved_after("a_industry")
+        _async_crew("a", tmp_path / "run", ["task_completed"]).kickoff()
+        crewai_event_bus.flush()
+        assert len(saved) == 1, saved
+
+        restored = Crew.from_checkpoint(CheckpointConfig(restore_from=saved[0]))
+        CALLS.clear()
+        PROMPTS.clear()
+        DELAY.clear()
+        result = asyncio.run(restored.akickoff())
+
+        assert CALLS == ["a_research", "a_briefing"]
+        assert [t.description for t in result.tasks_output] == [
+            "a research",
+            "a industry",
+            "a briefing",
+        ]
+
+    def test_second_kickoff_without_checkpointing_runs_every_task_again(
+        self, tmp_path: Path
+    ) -> None:
+        crew = _async_crew("a", tmp_path / "run", ["task_completed"], checkpoint=False)
+        crew.kickoff()
+        CALLS.clear()
+
+        crew.kickoff()
+
+        assert all(name in CALLS for name in ("a_research", "a_industry", "a_briefing"))
