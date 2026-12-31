@@ -2,6 +2,7 @@
 
 from crewai_files.processing.constraints import (
     ANTHROPIC_CONSTRAINTS,
+    AZURE_CONSTRAINTS,
     BEDROCK_CONSTRAINTS,
     GEMINI_CONSTRAINTS,
     OPENAI_CONSTRAINTS,
@@ -232,3 +233,9 @@ class TestGetConstraintsForProvider:
 
         result = get_constraints_for_provider("gemini-pro")
         assert result == GEMINI_CONSTRAINTS
+
+    def test_composite_provider_name_matches_its_host(self):
+        """ "azure_openai" is hosted by Azure, not by OpenAI."""
+        assert get_constraints_for_provider("azure_openai") == AZURE_CONSTRAINTS
+        assert get_constraints_for_provider("azure-openai") == AZURE_CONSTRAINTS
+        assert "audio/" in get_supported_content_types("azure_openai")

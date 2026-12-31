@@ -353,9 +353,16 @@ def get_constraints_for_provider(
     if provider_lower in _PROVIDER_CONSTRAINTS_MAP:
         return _PROVIDER_CONSTRAINTS_MAP[provider_lower]
 
-    for key, constraints in _PROVIDER_CONSTRAINTS_MAP.items():
-        if key in provider_lower:
-            return constraints
+    # Composite names name their host first ("azure_openai" is Azure, not
+    # OpenAI), so the earliest match wins rather than map order; the
+    # longest key breaks ties ("openai_responses" over "openai").
+    matches = [
+        (provider_lower.find(key), -len(key), constraints)
+        for key, constraints in _PROVIDER_CONSTRAINTS_MAP.items()
+        if key in provider_lower
+    ]
+    if matches:
+        return min(matches, key=lambda match: (match[0], match[1]))[2]
 
     return None
 
