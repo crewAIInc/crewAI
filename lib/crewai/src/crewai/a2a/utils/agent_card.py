@@ -247,6 +247,10 @@ async def _afetch_agent_card_impl(
         agent_card_path = "/.well-known/agent-card.json"
     else:
         url_parts = endpoint.split("/", 3)
+        if len(url_parts) < 3 or not url_parts[2]:
+            raise ValueError(
+                f"Invalid A2A agent endpoint URL (expected scheme://host): {endpoint!r}"
+            )
         base_url = f"{url_parts[0]}//{url_parts[2]}"
         agent_card_path = (
             f"/{url_parts[3]}"
