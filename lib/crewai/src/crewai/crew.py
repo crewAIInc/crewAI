@@ -64,6 +64,7 @@ from crewai.crews.utils import (
     prepare_kickoff,
     prepare_task_execution,
     run_for_each_async,
+    setup_agents,
 )
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.event_listener import EventListener
@@ -2148,6 +2149,29 @@ class Crew(FlowTrackable, BaseModel):
 
         if self.process == Process.hierarchical:
             self._create_manager_agent()
+
+        # Mirror prepare_kickoff's agent setup: replay often runs on a fresh
+        # Crew (e.g. the `crewai replay` CLI), whose agents have no crew
+        # back-reference, knowledge/skills, step_callback, or
+        # function_calling_llm until setup_agents wires them.
+        agents_to_setup: list[BaseAgent] = list(self.agents)
+        seen_agent_ids: set[int] = {id(agent) for agent in agents_to_setup}
+        for task in self.tasks:
+            if task.agent is not None and id(task.agent) not in seen_agent_ids:
+                agents_to_setup.append(task.agent)
+                seen_agent_ids.add(id(task.agent))
+        if (
+            self.manager_agent is not None
+            and id(self.manager_agent) not in seen_agent_ids
+        ):
+            agents_to_setup.append(self.manager_agent)
+        setup_agents(
+            self,
+            agents_to_setup,
+            self.embedder,
+            self.function_calling_llm,
+            self.step_callback,
+        )
 
         for i in range(start_index):
             stored_output = stored_outputs[i][
