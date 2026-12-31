@@ -355,7 +355,6 @@ def prepare_kickoff(
         all_files = {**flow_files, **(input_files or {})}
         if all_files:
             store_files(crew.id, all_files)
-    crew._set_tasks_callbacks()
     crew._set_allow_crewai_trigger_context_for_first_task()
 
     agents_to_setup: list[BaseAgent] = list(crew.agents)
