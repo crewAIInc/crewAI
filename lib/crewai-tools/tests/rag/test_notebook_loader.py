@@ -119,6 +119,16 @@ def test_utf8_bom_file(tmp_path: Path) -> None:
     assert result == NotebookLoader().load(SourceContent(path))
 
 
+def test_utf8_bom_inline() -> None:
+    """Ignore an inline UTF-8 BOM while preserving BOM characters inside cells."""
+    text = json.dumps(
+        {"nbformat": 4, "cells": [{"cell_type": "raw", "source": "a\ufeffb"}]},
+        ensure_ascii=False,
+    )
+    result = NotebookLoader().load(SourceContent("\ufeff" + text))
+    assert result.content == "[cell 1: raw]\na\ufeffb"
+
+
 @pytest.mark.parametrize("source", ["", []])
 def test_empty_cell(
     load_notebook: Callable[[Any], LoaderResult], source: str | list[str]

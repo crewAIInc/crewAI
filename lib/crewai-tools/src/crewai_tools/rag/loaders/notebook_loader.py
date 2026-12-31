@@ -20,7 +20,7 @@ class NotebookLoader(BaseLoader):
             with open(source_ref, encoding="utf-8-sig") as file:
                 text = file.read()
 
-        notebook = json.loads(text)
+        notebook = json.loads(text.removeprefix("\ufeff"))
         if not isinstance(notebook, dict):
             raise ValueError("Expected a notebook object")
         version = notebook.get("nbformat")
