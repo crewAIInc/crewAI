@@ -23,7 +23,11 @@ from crewai.a2a.extensions.base import (
     ConversationState,
     ExtensionRegistry,
 )
-from crewai.a2a.task_helpers import TaskStateResult
+from crewai.a2a.task_helpers import (
+    ACTIONABLE_STATES,
+    PENDING_STATES,
+    TaskStateResult,
+)
 from crewai.a2a.templates import (
     AVAILABLE_AGENTS_TEMPLATE,
     CONVERSATION_TURN_INFO_TEMPLATE,
@@ -38,7 +42,9 @@ from crewai.a2a.utils.agent_card import (
     inject_a2a_server_methods,
 )
 from crewai.a2a.utils.delegation import (
+    acancel_a2a_task,
     aexecute_a2a_delegation,
+    cancel_a2a_task,
     execute_a2a_delegation,
 )
 from crewai.a2a.utils.response_model import get_a2a_agents_and_response_model
@@ -1270,6 +1276,20 @@ def _handle_agent_response_and_continue(
     )
 
 
+def _cancel_kwargs(
+    agent_config: A2AConfig | A2AClientConfig, task_id: str
+) -> dict[str, Any]:
+    """Arguments to cancel a remote task the conversation is leaving open."""
+    return {
+        "endpoint": agent_config.endpoint,
+        "auth": agent_config.auth,
+        "timeout": agent_config.timeout,
+        "task_id": task_id,
+        "transport": agent_config.transport,
+        "client_extensions": getattr(agent_config, "extensions", None),
+    }
+
+
 def _delegate_to_a2a(
     self: Agent,
     agent_response: AgentResponseProtocol,
@@ -1309,6 +1329,7 @@ def _delegate_to_a2a(
     task_id = state.task_id
     reference_task_ids = state.reference_task_ids
     conversation_history = state.conversation_history
+    open_task_id: str | None = None
 
     try:
         for turn_num in range(ctx.max_turns):
@@ -1356,6 +1377,12 @@ def _delegate_to_a2a(
                     task_id = latest_message.task_id
                 if latest_message.context_id is not None:
                     context_id = latest_message.context_id
+
+            open_task_id = (
+                task_id
+                if a2a_result["status"] in ACTIONABLE_STATES | PENDING_STATES
+                else None
+            )
 
             if a2a_result["status"] in [TaskState.completed, TaskState.input_required]:
                 trusted_result, task_id, reference_task_ids, remote_notice = (
@@ -1458,6 +1485,8 @@ def _delegate_to_a2a(
 
     finally:
         task.description = ctx.original_task_description
+        if open_task_id is not None:
+            cancel_a2a_task(**_cancel_kwargs(ctx.agent_config, open_task_id))
 
 
 async def _afetch_card_from_config(
@@ -1665,6 +1694,7 @@ async def _adelegate_to_a2a(
     task_id = state.task_id
     reference_task_ids = state.reference_task_ids
     conversation_history = state.conversation_history
+    open_task_id: str | None = None
 
     try:
         for turn_num in range(ctx.max_turns):
@@ -1712,6 +1742,12 @@ async def _adelegate_to_a2a(
                     task_id = latest_message.task_id
                 if latest_message.context_id is not None:
                     context_id = latest_message.context_id
+
+            open_task_id = (
+                task_id
+                if a2a_result["status"] in ACTIONABLE_STATES | PENDING_STATES
+                else None
+            )
 
             if a2a_result["status"] in [TaskState.completed, TaskState.input_required]:
                 trusted_result, task_id, reference_task_ids, remote_notice = (
@@ -1814,3 +1850,5 @@ async def _adelegate_to_a2a(
 
     finally:
         task.description = ctx.original_task_description
+        if open_task_id is not None:
+            await acancel_a2a_task(**_cancel_kwargs(ctx.agent_config, open_task_id))
