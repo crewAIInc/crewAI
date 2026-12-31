@@ -1,4 +1,5 @@
 import hashlib
+import math
 from typing import Any
 
 
@@ -17,9 +18,11 @@ def compute_sha256(content: str) -> str:
 def sanitize_metadata_for_chromadb(metadata: dict[str, Any]) -> dict[str, Any]:
     """Sanitize metadata to ensure ChromaDB compatibility.
 
-    ChromaDB only accepts str, int, float, or bool values in metadata.
-    This function converts other types to strings and drops ``None`` values,
-    which ChromaDB rejects.
+    ChromaDB only accepts str keys and str, int, float, or bool values in
+    metadata. This function converts other types to strings, coerces
+    non-string keys to strings, and drops ``None`` values and non-finite
+    floats (``NaN``/``Infinity``), which ChromaDB cannot store and read
+    back.
 
     Args:
         metadata: Dictionary of metadata to sanitize
@@ -31,6 +34,10 @@ def sanitize_metadata_for_chromadb(metadata: dict[str, Any]) -> dict[str, Any]:
     for key, value in metadata.items():
         if value is None:
             continue
+        if isinstance(value, float) and not math.isfinite(value):
+            continue
+        if not isinstance(key, str):
+            key = str(key)
         if isinstance(value, (str, int, float, bool)):
             sanitized[key] = value
         elif isinstance(value, (list, tuple)):
