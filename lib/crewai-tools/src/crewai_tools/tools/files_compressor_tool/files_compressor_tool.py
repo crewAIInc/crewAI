@@ -118,7 +118,19 @@ class FileCompressorTool(BaseTool):
             if os.path.isfile(input_path):
                 zipf.write(input_path, os.path.basename(input_path))
             else:
-                for root, _, files in os.walk(input_path):
+                for root, dirs, files in os.walk(input_path):
+                    if not files and not dirs:
+                        # A directory with nothing in it gets no file entries,
+                        # so without an explicit entry it would vanish from
+                        # the archive (the tar formats keep it). The empty
+                        # root itself is kept under its own name, matching
+                        # the tar path's basename entry.
+                        if root == input_path:
+                            arcname = os.path.basename(os.path.normpath(root))
+                        else:
+                            arcname = os.path.relpath(root, start=input_path)
+                        if arcname and arcname not in (".", ".."):
+                            zipf.writestr(arcname.replace(os.sep, "/") + "/", "")
                     for file in files:
                         full_path = os.path.join(root, file)
                         if os.path.realpath(full_path) == os.path.realpath(output_path):
