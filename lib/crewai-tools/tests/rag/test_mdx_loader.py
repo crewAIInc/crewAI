@@ -206,3 +206,8 @@ Final text.
             phrase not in result.content
             for phrase in ["import {", "export {", "<Component>"]
         )
+
+    def test_trailing_import_without_newline_is_stripped(self):
+        content = "# Title\n\nBody text.\n\nimport Widget from './Widget'"
+        result = MDXLoader().load(SourceContent(content))
+        assert result.content == "# Title\n\nBody text."
