@@ -1398,7 +1398,9 @@ class Crew(FlowTrackable, BaseModel):
         for task_index, task in enumerate(tasks):
             if pending_tasks and task_index in restored_outputs:
                 # Wait in line behind the async tasks still running, so that
-                # the outputs keep the order of the tasks.
+                # the outputs keep the order of the tasks. Only an async task
+                # gets here: a sync or conditional task doesn't run until the
+                # async tasks before it are done.
                 done = asyncio.get_running_loop().create_future()
                 done.set_result(restored_outputs[task_index])
                 pending_tasks.append((task, done, task_index))
@@ -1646,7 +1648,9 @@ class Crew(FlowTrackable, BaseModel):
         for task_index, task in enumerate(tasks):
             if futures and task_index in restored_outputs:
                 # Wait in line behind the async tasks still running, so that
-                # the outputs keep the order of the tasks.
+                # the outputs keep the order of the tasks. Only an async task
+                # gets here: a sync or conditional task doesn't run until the
+                # async tasks before it are done.
                 done: Future[TaskOutput] = Future()
                 done.set_result(restored_outputs[task_index])
                 futures.append((task, done, task_index))
