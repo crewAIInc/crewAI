@@ -44,10 +44,12 @@ class FileReadToolSchema(BaseModel):
         ),
     )
     start_line: int | None = Field(
-        1, description="Line number to start reading from (1-indexed)"
+        1, ge=1, description="Line number to start reading from (1-indexed)"
     )
     line_count: int | None = Field(
-        None, description="Number of lines to read. If None, reads the entire file"
+        None,
+        ge=1,
+        description="Number of lines to read. If None, reads the entire file",
     )
 
 
