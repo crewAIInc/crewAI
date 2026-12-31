@@ -46,6 +46,39 @@ def _item_lists(
             yield from _item_lists(value, f"{path}.{key}" if path else key, depth + 1)
 
 
+def _outside_lists(node: Any, depth: int = 0) -> Any:
+    """What a result holds besides the lists ``_item_lists`` finds, or None."""
+    if isinstance(node, list) and node and all(isinstance(x, dict) for x in node):
+        return None
+    if isinstance(node, dict) and depth < 3:
+        kept = {
+            key: rest
+            for key, value in node.items()
+            if (rest := _outside_lists(value, depth + 1)) is not None
+        }
+        return kept or None
+    return node
+
+
+def _shown_fields(data: Any) -> dict[str, Any]:
+    """The top-level values an outline shows in its ``fields:`` line."""
+    if not isinstance(data, dict):
+        return {}
+    short = [
+        (k, v)
+        for k, v in data.items()
+        if isinstance(v, (str, int, float, bool)) and len(str(v)) <= 90
+    ]
+    return dict(short[:10])
+
+
+def _hidden_fields(data: Any) -> dict[str, Any]:
+    """What a result holds that neither its items nor its ``fields:`` line carry."""
+    shown = _shown_fields(data)
+    rest = _outside_lists(data) or {}
+    return {k: v for k, v in rest.items() if k not in shown}
+
+
 def _short_fields(
     item: dict[str, Any], prefix: str = "", depth: int = 0
 ) -> dict[str, str]:
@@ -84,13 +117,12 @@ def _outline(text: str, llm: Any) -> str | None:
     if not lists:
         return None
     lines: list[str] = []
-    if isinstance(data, dict):
-        top = [
-            f"{k}={v}"
-            for k, v in data.items()
-            if isinstance(v, (str, int, float, bool)) and len(str(v)) <= 90
-        ]
-        lines += [f"fields: {', '.join(top[:10])}"] if top else []
+    if top := [f"{k}={v}" for k, v in _shown_fields(data).items()]:
+        lines.append(f"fields: {', '.join(top)}")
+    if hidden := list(_hidden_fields(data)):
+        lines.append(
+            f"other fields, returned by every reread: {', '.join(hidden[:20])}"
+        )
     for path, items in lists:
         rows = [_short_fields(item) for item in items]
         keys = list(dict.fromkeys(key for row in rows for key in row))
@@ -229,7 +261,8 @@ class ReadSavedResult(BaseTool):
             )
 
     def _read(self, ref: str, text: str, matching: list[str] | None) -> str:
-        items = [item for _, found in _item_lists(json.loads(text)) for item in found]
+        data = json.loads(text)
+        items = [item for _, found in _item_lists(data) for item in found]
         words = [word.strip().lower() for word in matching or [] if word.strip()]
         if matching and not words:
             return (
@@ -244,6 +277,9 @@ class ReadSavedResult(BaseTool):
         head = f"ref {ref}: {len(picked)} of {len(items)} item(s)" + (
             f" contain any of {matching}" if words else ""
         )
+        # A single record with a list in it keeps most of itself outside the items.
+        if rest := _hidden_fields(data):
+            head += f"\nother fields: {json.dumps(_readable(rest), ensure_ascii=False)}"
         body = "\n".join(lines[i] for i in picked)
         reply = f"{head}\n{body}"
         if _count_tokens(reply, self.llm, _MAX_TOKENS) <= _MAX_TOKENS:
