@@ -23,3 +23,16 @@ def test_extract_video_id_rejects_non_video_url() -> None:
         YoutubeVideoLoader._extract_video_id("https://www.youtube.com/@example")
         is None
     )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://notyoutube.com/watch?v=dQw4w9WgXcQ",
+        "https://evil.example/youtube.com/watch?v=dQw4w9WgXcQ",
+        "https://youtube.com.evil.example/watch?v=dQw4w9WgXcQ",
+        "https://notyoutu.be/dQw4w9WgXcQ",
+    ],
+)
+def test_extract_video_id_rejects_lookalike_hosts(url: str) -> None:
+    assert YoutubeVideoLoader._extract_video_id(url) is None
