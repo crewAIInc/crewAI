@@ -23,7 +23,7 @@ from crewai.a2a.extensions.base import (
     ConversationState,
     ExtensionRegistry,
 )
-from crewai.a2a.task_helpers import TaskStateResult
+from crewai.a2a.task_helpers import TERMINAL_STATES, TaskStateResult
 from crewai.a2a.templates import (
     AVAILABLE_AGENTS_TEMPLATE,
     CONVERSATION_TURN_INFO_TEMPLATE,
@@ -1408,6 +1408,9 @@ def _delegate_to_a2a(
 
             error_msg = a2a_result.get("error", "Unknown error")
 
+            if a2a_result["status"] in TERMINAL_STATES:
+                task_id = None
+
             final_result, next_request = _handle_agent_response_and_continue(
                 self=self,
                 a2a_result=a2a_result,
@@ -1763,6 +1766,9 @@ async def _adelegate_to_a2a(
                 continue
 
             error_msg = a2a_result.get("error", "Unknown error")
+
+            if a2a_result["status"] in TERMINAL_STATES:
+                task_id = None
 
             final_result, next_request = await _ahandle_agent_response_and_continue(
                 self=self,
