@@ -2214,11 +2214,18 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         try:
             try:
                 asyncio.get_running_loop()
+                has_running_loop = True
+            except RuntimeError:
+                has_running_loop = False
+
+            if has_running_loop:
+                # Single submit only; any retry must call copy_context() per attempt.
                 ctx = contextvars.copy_context()
                 with ThreadPoolExecutor(max_workers=1) as pool:
-                    return pool.submit(ctx.run, asyncio.run, _run_flow()).result()
-            except RuntimeError:
-                return asyncio.run(_run_flow())
+                    return pool.submit(
+                        ctx.run, lambda: asyncio.run(_run_flow())
+                    ).result()
+            return asyncio.run(_run_flow())
         finally:
             crewai_event_bus._exit_runtime_scope(runtime_scope)
 
