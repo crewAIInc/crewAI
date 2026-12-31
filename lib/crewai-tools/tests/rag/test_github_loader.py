@@ -2,8 +2,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from crewai_tools.rag.loaders.github_loader import (
-    GithubLoader,
     _MAX_ISSUE_LISTING_ITEMS,
+    GithubLoader,
 )
 from crewai_tools.rag.source_content import SourceContent
 import pytest
@@ -73,7 +73,7 @@ def test_github_loader_bounds_issue_listing_scan() -> None:
         consumed = 0
 
         def __iter__(self):
-            for item in pull_requests + [hidden_issue]:
+            for item in [*pull_requests, hidden_issue]:
                 self.consumed += 1
                 yield item
 
@@ -94,3 +94,28 @@ def test_github_loader_bounds_issue_listing_scan() -> None:
 
     assert issues.consumed == _MAX_ISSUE_LISTING_ITEMS
     assert "- Issue #42" not in result.content
+
+
+def test_github_loader_returns_partial_results_at_issue_scan_limit() -> None:
+    url = "https://github.com/example/project"
+    pull_request = SimpleNamespace(pull_request={"url": "https://example.test/pr/1"})
+    listing = [pull_request] * (_MAX_ISSUE_LISTING_ITEMS - 2) + [
+        SimpleNamespace(number=101, title="First issue", body="", pull_request=None),
+        SimpleNamespace(
+            number=102, title="Last issue in range", body="", pull_request=None
+        ),
+        SimpleNamespace(number=103, title="Beyond limit", body="", pull_request=None),
+    ]
+    with patch("crewai_tools.rag.loaders.github_loader.Github") as github:
+        github.return_value.get_repo.return_value.get_issues.return_value = iter(
+            listing
+        )
+        result = GithubLoader().load(
+            SourceContent(url), metadata={"content_types": ["issue"]}
+        )
+
+    assert result.content.splitlines() == [
+        "Recent Issues:",
+        "- Issue #101: First issue",
+        "- Issue #102: Last issue in range",
+    ]
