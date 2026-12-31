@@ -237,6 +237,19 @@ class TestChunkPdf:
         # With overlap, we get more chunks
         assert len(result) >= 3
 
+    @pytest.mark.parametrize(
+        ("pages", "overlap", "counts"),
+        [(7, 1, [4, 4]), (6, 3, [4, 4, 4]), (7, 2, [4, 4, 3])],
+    )
+    def test_overlap_stops_at_the_last_page(
+        self, pages: int, overlap: int, counts: list[int]
+    ) -> None:
+        pdf = PDFFile(source=FileBytes(data=create_test_pdf(pages), filename="doc.pdf"))
+
+        chunks = chunk_pdf(pdf, max_pages=4, overlap_pages=overlap)
+
+        assert [get_pdf_page_count(chunk) for chunk in chunks] == counts
+
     def test_chunk_page_counts(self) -> None:
         """Test that each chunk has correct page count."""
         pdf_bytes = create_test_pdf(num_pages=7)

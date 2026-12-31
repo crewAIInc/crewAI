@@ -236,6 +236,8 @@ def chunk_pdf(
 
         yield PDFFile(source=FileBytes(data=output_bytes, filename=chunk_filename))
 
+        if end_page == total_pages:
+            break
         start_page += step
         chunk_num += 1
 
