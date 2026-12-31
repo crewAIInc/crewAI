@@ -137,8 +137,12 @@ class DataTypes:
                 ".xml": DataType.XML,
                 ".txt": DataType.TEXT_FILE,
             }
+            # Extensions are not reliably lowercase in the wild
+            # (e.g. "Report.PDF" from Windows/macOS), and routing such a
+            # file to the text loader mangles binary formats.
+            lowered = path.lower()
             for ext, dtype in mapping.items():
-                if path.endswith(ext):
+                if lowered.endswith(ext):
                     return dtype
             return None
 
