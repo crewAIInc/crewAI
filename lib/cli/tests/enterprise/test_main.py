@@ -120,6 +120,20 @@ class TestEnterpriseConfigureCommand(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.enterprise_command.configure("https://enterprise.example.com")
 
+    def test_missing_provider_is_reported_with_the_other_missing_fields(self):
+        with self.assertRaises(ValueError) as context:
+            self.enterprise_command._validate_oauth_config({
+                'audience': 'test_audience',
+                'domain': 'test.domain.com',
+                'device_authorization_client_id': 'test_client_id',
+                'extra': {}
+            })
+
+        self.assertEqual(
+            str(context.exception),
+            "Missing required fields in OAuth2 configuration: [provider]"
+        )
+
     @patch('crewai_cli.enterprise.main.httpx.get')
     @patch('crewai_cli.enterprise.main.get_crewai_version')
     def test_settings_update_error(self, mock_get_version, mock_requests_get):
