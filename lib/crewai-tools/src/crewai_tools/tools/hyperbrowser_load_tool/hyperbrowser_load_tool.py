@@ -48,7 +48,7 @@ class HyperbrowserLoadTool(BaseTool):
     def __init__(self, api_key: str | None = None, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.api_key = api_key or os.getenv("HYPERBROWSER_API_KEY")
-        if not api_key:
+        if not self.api_key:
             raise ValueError(
                 "`api_key` is required, please set the `HYPERBROWSER_API_KEY` environment variable or pass it directly"
             )
@@ -59,11 +59,6 @@ class HyperbrowserLoadTool(BaseTool):
             raise ImportError(
                 "`hyperbrowser` package not found, please run `pip install hyperbrowser`"
             ) from e
-
-        if not self.api_key:
-            raise ValueError(
-                "HYPERBROWSER_API_KEY is not set. Please provide it either via the constructor with the `api_key` argument or by setting the HYPERBROWSER_API_KEY environment variable."
-            )
 
         self.hyperbrowser = Hyperbrowser(api_key=self.api_key)
 
