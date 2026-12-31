@@ -115,6 +115,28 @@ def test_user_data_non_utf8_returns_empty(
     assert user_data._load_user_data() == {}
 
 
+@pytest.mark.parametrize("payload", ['["trace_consent"]', '"yes"', "42", "null"])
+def test_user_data_non_object_json_returns_empty(
+    payload: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Valid JSON that is not an object is corrupt for our purposes.
+
+    Regression: ``_load_user_data`` returned the parsed list/str/int as-is,
+    so ``has_user_declined_tracing`` crashed with AttributeError on
+    ``.get`` and ``update_user_data`` on ``.update``.
+    """
+    monkeypatch.setenv("CREWAI_STORAGE_DIR", "crewai_core_test_non_object")
+    monkeypatch.setattr(
+        "crewai_core.paths.appdirs.user_data_dir",
+        lambda app, author: str(tmp_path / app),
+    )
+    user_data._user_data_file().write_text(payload)
+    assert user_data._load_user_data() == {}
+    assert user_data.has_user_declined_tracing() is False
+    user_data.update_user_data({"trace_consent": True})
+    assert user_data._load_user_data() == {"trace_consent": True}
+
+
 def test_unused_var_warning_silenced() -> None:
     # Touch os to keep the import (used by env-var fixtures above)
     assert os.environ is not None

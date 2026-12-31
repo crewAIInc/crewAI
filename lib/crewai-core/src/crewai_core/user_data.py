@@ -36,7 +36,17 @@ def _load_user_data() -> dict[str, Any]:
     p = _user_data_file()
     if p.exists():
         try:
-            return cast(dict[str, Any], json.loads(p.read_text()))
+            data = json.loads(p.read_text())
+            if not isinstance(data, dict):
+                # Valid JSON but not an object (e.g. a list left by another
+                # tool) is just as unusable as corrupt JSON: callers do
+                # ``data.get(...)`` / ``data.update(...)`` and would crash.
+                logger.warning(
+                    "Failed to load user data: expected a JSON object, got %s",
+                    type(data).__name__,
+                )
+                return {}
+            return cast(dict[str, Any], data)
         except (
             json.JSONDecodeError,
             UnicodeDecodeError,
