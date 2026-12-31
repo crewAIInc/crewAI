@@ -184,11 +184,23 @@ class CrewEvaluator:
         Args:
             task_output: The output of the task to evaluate.
         """
-        current_task = None
-        for task in self.crew.tasks:
-            if task.description == task_output.description:
-                current_task = task
-                break
+        # Templated tasks can share a description; among those, prefer the
+        # one whose name / expected output / agent also match the output,
+        # so it is not scored against a sibling task's expected output.
+        candidates = [
+            task
+            for task in self.crew.tasks
+            if task.description == task_output.description
+        ]
+        current_task = max(
+            candidates,
+            key=lambda task: (
+                bool(task_output.name) and task.name == task_output.name,
+                task.expected_output == task_output.expected_output,
+                task.agent is not None and task.agent.role == task_output.agent,
+            ),
+            default=None,
+        )
 
         if not current_task or not task_output:
             raise ValueError(
