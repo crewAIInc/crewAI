@@ -58,7 +58,7 @@ def test_uses_file_lock_when_redis_unavailable():
             pass
 
     mock_lock.assert_called_once()
-    assert "crewai:" in mock_lock.call_args.args[0]
+    assert "crewai_" in mock_lock.call_args.args[0]
 
 
 def test_uses_redis_lock_when_redis_available(monkeypatch):
