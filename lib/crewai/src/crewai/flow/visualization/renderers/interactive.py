@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import shutil
 import tempfile
 from typing import Any
 import webbrowser
@@ -322,55 +323,65 @@ def render_interactive(
     template_dir = Path(__file__).parent.parent / "assets"
 
     temp_dir = Path(tempfile.mkdtemp(prefix="crewai_flow_"))
-    output_path = temp_dir / Path(filename).name
-    css_filename = output_path.stem + "_style.css"
-    css_output_path = temp_dir / css_filename
-    js_filename = output_path.stem + "_script.js"
-    js_output_path = temp_dir / js_filename
+    try:
+        output_path = temp_dir / Path(filename).name
+        css_filename = output_path.stem + "_style.css"
+        css_output_path = temp_dir / css_filename
+        js_filename = output_path.stem + "_script.js"
+        js_output_path = temp_dir / js_filename
 
-    css_file = template_dir / "style.css"
-    css_content = css_file.read_text(encoding="utf-8")
+        css_file = template_dir / "style.css"
+        css_content = css_file.read_text(encoding="utf-8")
 
-    css_content = css_content.replace("'{{ WHITE }}'", WHITE)
-    css_content = css_content.replace("'{{ DARK_GRAY }}'", DARK_GRAY)
-    css_content = css_content.replace("'{{ GRAY }}'", GRAY)
-    css_content = css_content.replace("'{{ CREWAI_ORANGE }}'", CREWAI_ORANGE)
+        css_content = css_content.replace("'{{ WHITE }}'", WHITE)
+        css_content = css_content.replace("'{{ DARK_GRAY }}'", DARK_GRAY)
+        css_content = css_content.replace("'{{ GRAY }}'", GRAY)
+        css_content = css_content.replace("'{{ CREWAI_ORANGE }}'", CREWAI_ORANGE)
 
-    css_output_path.write_text(css_content, encoding="utf-8")
+        css_output_path.write_text(css_content, encoding="utf-8")
 
-    js_file = template_dir / "interactive.js"
-    js_content = js_file.read_text(encoding="utf-8")
+        js_file = template_dir / "interactive.js"
+        js_content = js_file.read_text(encoding="utf-8")
 
-    dag_nodes_json = json.dumps(dag["nodes"])
-    dag_full_json = json.dumps(dag)
+        dag_nodes_json = json.dumps(dag["nodes"])
+        dag_full_json = json.dumps(dag)
 
-    js_content = js_content.replace("{{ WHITE }}", WHITE)
-    js_content = js_content.replace("{{ DARK_GRAY }}", DARK_GRAY)
-    js_content = js_content.replace("{{ GRAY }}", GRAY)
-    js_content = js_content.replace("{{ CREWAI_ORANGE }}", CREWAI_ORANGE)
-    js_content = js_content.replace("'{{ nodeData }}'", dag_nodes_json)
-    js_content = js_content.replace("'{{ dagData }}'", dag_full_json)
-    js_content = js_content.replace("'{{ nodes_list_json }}'", json.dumps(nodes_list))
-    js_content = js_content.replace("'{{ edges_list_json }}'", json.dumps(edges_list))
+        js_content = js_content.replace("{{ WHITE }}", WHITE)
+        js_content = js_content.replace("{{ DARK_GRAY }}", DARK_GRAY)
+        js_content = js_content.replace("{{ GRAY }}", GRAY)
+        js_content = js_content.replace("{{ CREWAI_ORANGE }}", CREWAI_ORANGE)
+        js_content = js_content.replace("'{{ nodeData }}'", dag_nodes_json)
+        js_content = js_content.replace("'{{ dagData }}'", dag_full_json)
+        js_content = js_content.replace(
+            "'{{ nodes_list_json }}'", json.dumps(nodes_list)
+        )
+        js_content = js_content.replace(
+            "'{{ edges_list_json }}'", json.dumps(edges_list)
+        )
 
-    js_output_path.write_text(js_content, encoding="utf-8")
+        js_output_path.write_text(js_content, encoding="utf-8")
 
-    html_content = (template_dir / "interactive_flow.html.j2").read_text(
-        encoding="utf-8"
-    )
-    html_content = html_content.replace("'{{ css_path }}'", css_filename)
-    html_content = html_content.replace("'{{ js_path }}'", js_filename)
-    html_content = html_content.replace(
-        "'{{ dag_nodes_count }}'", str(len(dag["nodes"]))
-    )
-    html_content = html_content.replace(
-        "'{{ dag_edges_count }}'", str(len(dag["edges"]))
-    )
-    html_content = html_content.replace("'{{ execution_paths }}'", str(execution_paths))
+        html_content = (template_dir / "interactive_flow.html.j2").read_text(
+            encoding="utf-8"
+        )
+        html_content = html_content.replace("'{{ css_path }}'", css_filename)
+        html_content = html_content.replace("'{{ js_path }}'", js_filename)
+        html_content = html_content.replace(
+            "'{{ dag_nodes_count }}'", str(len(dag["nodes"]))
+        )
+        html_content = html_content.replace(
+            "'{{ dag_edges_count }}'", str(len(dag["edges"]))
+        )
+        html_content = html_content.replace(
+            "'{{ execution_paths }}'", str(execution_paths)
+        )
 
-    output_path.write_text(html_content, encoding="utf-8")
+        output_path.write_text(html_content, encoding="utf-8")
 
-    if show:
-        webbrowser.open(f"file://{output_path.absolute()}")
+        if show:
+            webbrowser.open(f"file://{output_path.absolute()}")
 
-    return str(output_path.absolute())
+        return str(output_path.absolute())
+    except BaseException:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise
