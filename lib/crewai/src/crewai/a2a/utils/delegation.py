@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from collections.abc import AsyncIterator, Callable, MutableMapping
+from collections.abc import AsyncIterator, Callable, Coroutine, MutableMapping
 import concurrent.futures
 from contextlib import asynccontextmanager
 import contextvars
 import logging
-from typing import TYPE_CHECKING, Any, Final, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal, TypeVar
 import uuid
 
 from a2a.client import Client, ClientConfig, ClientFactory
@@ -21,6 +21,7 @@ from a2a.types import (
     Part,
     PushNotificationConfig as A2APushNotificationConfig,
     Role,
+    TaskIdParams,
     TextPart,
 )
 import httpx
@@ -84,6 +85,8 @@ if TYPE_CHECKING:
 
 
 _DEFAULT_TRANSPORT: Final[TransportType] = "JSONRPC"
+
+_T = TypeVar("_T")
 
 
 def _create_file_parts(input_files: dict[str, Any] | None) -> list[Part]:
@@ -223,6 +226,14 @@ def execute_a2a_delegation(
         accepted_output_modes=accepted_output_modes,
         input_files=input_files,
     )
+    return _run_sync(coro)
+
+
+def _run_sync(coro: Coroutine[Any, Any, _T]) -> _T:
+    """Run a coroutine to completion from synchronous code.
+
+    Uses a separate thread when an event loop is already running here.
+    """
     try:
         asyncio.get_running_loop()
         has_running_loop = True
@@ -402,19 +413,7 @@ async def _aexecute_a2a_delegation_impl(
     """Internal async implementation of A2A delegation."""
     if transport is None:
         transport = ClientTransportConfig()
-    if auth:
-        auth_data = auth.model_dump_json(
-            exclude={
-                "_access_token",
-                "_token_expires_at",
-                "_refresh_token",
-                "_authorization_callback",
-            }
-        )
-        auth_hash = _auth_store.compute_key(type(auth).__name__, auth_data)
-    else:
-        auth_hash = _auth_store.compute_key("none", endpoint)
-    _auth_store.set(auth_hash, auth)
+    auth_hash = _store_auth(auth, endpoint)
     agent_card = await _afetch_agent_card_cached(
         endpoint=endpoint, auth_hash=auth_hash, timeout=timeout
     )
@@ -428,39 +427,9 @@ async def _aexecute_a2a_delegation_impl(
             f"Agent requires extensions not supported by client: {ext_uris}"
         )
 
-    negotiated: NegotiatedTransport | None = None
-    effective_transport: TransportType = transport.preferred or _DEFAULT_TRANSPORT
-    effective_url = endpoint
-
-    client_transports: list[str] = (
-        list(transport.supported) if transport.supported else [_DEFAULT_TRANSPORT]
+    effective_transport, effective_url = _negotiate_client_transport(
+        agent_card, transport, endpoint
     )
-
-    try:
-        negotiated = negotiate_transport(
-            agent_card=agent_card,
-            client_supported_transports=client_transports,
-            client_preferred_transport=transport.preferred,
-            endpoint=endpoint,
-            a2a_agent_name=agent_card.name,
-        )
-        effective_transport = negotiated.transport  # type: ignore[assignment]
-        effective_url = negotiated.url
-    except TransportNegotiationError as e:
-        logger.warning(
-            "Transport negotiation failed, using fallback",
-            extra={
-                "error": str(e),
-                "fallback_transport": effective_transport,
-                "fallback_url": effective_url,
-                "endpoint": endpoint,
-                "client_transports": client_transports,
-                "server_transports": [
-                    iface.transport for iface in agent_card.additional_interfaces or []
-                ]
-                + [agent_card.preferred_transport or "JSONRPC"],
-            },
-        )
 
     effective_output_modes = accepted_output_modes or DEFAULT_CLIENT_OUTPUT_MODES.copy()
 
@@ -651,6 +620,145 @@ async def _aexecute_a2a_delegation_impl(
         result["a2a_agent_name"] = a2a_agent_name
         result["agent_card"] = agent_card.model_dump(exclude_none=True)
         return result
+
+
+def _store_auth(auth: ClientAuthScheme | None, endpoint: str) -> str:
+    """Store the auth scheme for the agent card cache and return its key."""
+    if auth:
+        auth_data = auth.model_dump_json(
+            exclude={
+                "_access_token",
+                "_token_expires_at",
+                "_refresh_token",
+                "_authorization_callback",
+            }
+        )
+        auth_hash = _auth_store.compute_key(type(auth).__name__, auth_data)
+    else:
+        auth_hash = _auth_store.compute_key("none", endpoint)
+    _auth_store.set(auth_hash, auth)
+    return auth_hash
+
+
+def _negotiate_client_transport(
+    agent_card: AgentCard, transport: ClientTransportConfig, endpoint: str
+) -> tuple[TransportType, str]:
+    """Pick the transport and URL to reach the agent, falling back on failure."""
+    negotiated: NegotiatedTransport | None = None
+    effective_transport: TransportType = transport.preferred or _DEFAULT_TRANSPORT
+    effective_url = endpoint
+
+    client_transports: list[str] = (
+        list(transport.supported) if transport.supported else [_DEFAULT_TRANSPORT]
+    )
+
+    try:
+        negotiated = negotiate_transport(
+            agent_card=agent_card,
+            client_supported_transports=client_transports,
+            client_preferred_transport=transport.preferred,
+            endpoint=endpoint,
+            a2a_agent_name=agent_card.name,
+        )
+        effective_transport = negotiated.transport  # type: ignore[assignment]
+        effective_url = negotiated.url
+    except TransportNegotiationError as e:
+        logger.warning(
+            "Transport negotiation failed, using fallback",
+            extra={
+                "error": str(e),
+                "fallback_transport": effective_transport,
+                "fallback_url": effective_url,
+                "endpoint": endpoint,
+                "client_transports": client_transports,
+                "server_transports": [
+                    iface.transport for iface in agent_card.additional_interfaces or []
+                ]
+                + [agent_card.preferred_transport or "JSONRPC"],
+            },
+        )
+
+    return effective_transport, effective_url
+
+
+async def acancel_a2a_task(
+    endpoint: str,
+    auth: ClientAuthScheme | None,
+    timeout: int,
+    task_id: str,
+    transport: ClientTransportConfig | None = None,
+    client_extensions: list[str] | None = None,
+) -> bool:
+    """Ask a remote A2A agent to cancel a task that is still open.
+
+    Used when the conversation ends while the remote task is waiting, for
+    example in ``input-required``, so the remote agent stops waiting for a
+    reply that will not come. Errors are logged, not raised.
+
+    Args:
+        endpoint: A2A agent endpoint URL (AgentCard URL).
+        auth: Optional ClientAuthScheme for authentication.
+        timeout: Request timeout in seconds.
+        task_id: ID of the remote task to cancel.
+        transport: Transport configuration.
+        client_extensions: A2A protocol extension URIs the client supports.
+
+    Returns:
+        True if the remote agent accepted the cancellation.
+    """
+    if transport is None:
+        transport = ClientTransportConfig()
+    try:
+        agent_card = await _afetch_agent_card_cached(
+            endpoint=endpoint,
+            auth_hash=_store_auth(auth, endpoint),
+            timeout=timeout,
+        )
+        effective_transport, effective_url = _negotiate_client_transport(
+            agent_card, transport, endpoint
+        )
+        if effective_url != agent_card.url:
+            agent_card = agent_card.model_copy(update={"url": effective_url})
+        headers, _ = await _prepare_auth_headers(auth, timeout)
+        async with _create_a2a_client(
+            agent_card=agent_card,
+            transport_protocol=effective_transport,
+            timeout=timeout,
+            headers=headers,
+            streaming=False,
+            auth=auth,
+            client_extensions=client_extensions,
+            grpc_config=transport.grpc,
+        ) as client:
+            await client.cancel_task(TaskIdParams(id=task_id))
+    except Exception as e:
+        logger.warning(
+            "Could not cancel remote A2A task",
+            extra={"error": str(e), "endpoint": endpoint, "task_id": task_id},
+        )
+        return False
+    return True
+
+
+def cancel_a2a_task(
+    endpoint: str,
+    auth: ClientAuthScheme | None,
+    timeout: int,
+    task_id: str,
+    transport: ClientTransportConfig | None = None,
+    client_extensions: list[str] | None = None,
+) -> bool:
+    """Synchronous version of :func:`acancel_a2a_task`."""
+    return _run_sync(
+        acancel_a2a_task(
+            endpoint=endpoint,
+            auth=auth,
+            timeout=timeout,
+            task_id=task_id,
+            transport=transport,
+            client_extensions=client_extensions,
+        )
+    )
 
 
 def _normalize_grpc_metadata(
