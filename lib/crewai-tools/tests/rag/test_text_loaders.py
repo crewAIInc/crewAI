@@ -116,6 +116,15 @@ class TestTextFileLoader:
             finally:
                 cleanup_temp_file(path)
 
+    @pytest.mark.parametrize("prefix", [b"", b"\xef\xbb\xbf"])
+    def test_non_utf8_content_is_decoded_with_replacement(self, tmp_path, prefix):
+        path = tmp_path / "notes.txt"
+        path.write_bytes(prefix + b"caf\xe9 and more")
+
+        result = TextFileLoader().load(SourceContent(str(path)))
+
+        assert result.content == "caf\ufffd and more"
+
 
 class TestTextFileLoaderURLs:
     @pytest.mark.parametrize(
