@@ -69,6 +69,22 @@ def test_is_ahead_or_behind(fp, repository):
     assert repository.is_ahead_or_behind() is True
 
 
+def test_is_ahead_or_behind_ignores_branch_names(fp, repository):
+    fp.register(
+        ["git", "status", "--branch", "--porcelain"],
+        stdout="## ahead-of-schedule...origin/ahead-of-schedule\n",
+    )
+    assert repository.is_ahead_or_behind() is False
+
+
+def test_is_ahead_or_behind_reads_the_tracking_annotation(fp, repository):
+    fp.register(
+        ["git", "status", "--branch", "--porcelain"],
+        stdout="## behind-the-flag...origin/behind-the-flag [ahead 1, behind 2]\n",
+    )
+    assert repository.is_ahead_or_behind() is True
+
+
 def test_is_synced_when_synced(fp, repository):
     fp.register(
         ["git", "status", "--branch", "--porcelain"], stdout="## main...origin/main\n"
