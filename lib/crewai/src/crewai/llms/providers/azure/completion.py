@@ -132,8 +132,10 @@ class AzureCompletion(BaseLLM):
             )
 
         data["api_key"] = data.get("api_key") or os.getenv("AZURE_API_KEY")
+        # An explicit api_base (the usual Azure kwarg) wins over the env vars.
         data["endpoint"] = (
             data.get("endpoint")
+            or data.pop("api_base", None)
             or os.getenv("AZURE_ENDPOINT")
             or os.getenv("AZURE_OPENAI_ENDPOINT")
             or os.getenv("AZURE_API_BASE")
