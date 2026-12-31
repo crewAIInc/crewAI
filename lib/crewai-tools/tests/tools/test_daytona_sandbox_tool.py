@@ -582,6 +582,35 @@ class TestFiles:
     def files(self, sandbox: MagicMock) -> DaytonaFileTool:
         return DaytonaFileTool(sandbox_id="sbx_1")
 
+    def test_schema_is_accepted_for_function_calling(self) -> None:
+        # OpenAI and Anthropic refuse these keywords at the top level of a schema.
+        schema = DaytonaFileTool.model_fields["args_schema"].default.model_json_schema()
+
+        assert not {"allOf", "anyOf", "oneOf", "if"} & schema.keys()
+
+    @pytest.mark.parametrize(
+        ("arguments", "missing"),
+        [
+            ({"action": "read"}, "'path'"),
+            ({"action": "append", "path": "/a"}, "'content'"),
+            ({"action": "move", "path": "/a"}, "'destination'"),
+            ({"action": "find", "path": "/a"}, "'pattern'"),
+            ({"action": "chmod", "path": "/a"}, "'mode'"),
+            ({"action": "replace", "paths": ["/a"], "pattern": "x"}, "'replacement'"),
+        ],
+    )
+    def test_names_a_missing_argument(
+        self,
+        client: MagicMock,
+        files: DaytonaFileTool,
+        arguments: dict[str, Any],
+        missing: str,
+    ) -> None:
+        with pytest.raises(ValueError, match=f"requires.*{missing}"):
+            files.run(**arguments)
+
+        client.get.assert_not_called()
+
     def test_reads_text_and_binary(
         self, sandbox: MagicMock, files: DaytonaFileTool
     ) -> None:
