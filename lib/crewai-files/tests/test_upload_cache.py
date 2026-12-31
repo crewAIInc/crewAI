@@ -1,5 +1,6 @@
 """Tests for upload cache."""
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 from crewai_files import FileBytes, ImageFile
@@ -224,3 +225,25 @@ class TestUploadCache:
 
         assert len(gemini_uploads) == 2
         assert len(anthropic_uploads) == 1
+
+    def test_sync_wrappers_inside_running_event_loop(self):
+        """Sync wrappers must not deadlock when a loop is already running.
+
+        The sync resolver path uses these wrappers, so calling the sync
+        formatting API from async user code reaches them with a loop running
+        in the calling thread.
+        """
+        cache = UploadCache()
+        cache.set_by_hash("hash-1", "text/plain", "gemini", file_id="file-1")
+
+        async def scenario():
+            cached = cache.get_by_hash("hash-1", "gemini")
+            cache.set_by_hash("hash-2", "text/plain", "gemini", file_id="file-2")
+            return cached, cache.get_by_hash("hash-2", "gemini")
+
+        first, second = asyncio.run(scenario())
+
+        assert first is not None
+        assert first.file_id == "file-1"
+        assert second is not None
+        assert second.file_id == "file-2"
