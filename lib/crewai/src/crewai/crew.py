@@ -1391,7 +1391,7 @@ class Crew(FlowTrackable, BaseModel):
             start_index = custom_start
 
         task_outputs: list[TaskOutput] = []
-        pending_tasks: list[tuple[Task, asyncio.Task[TaskOutput], int]] = []
+        pending_tasks: list[tuple[Task, asyncio.Future[TaskOutput], int]] = []
         last_sync_output: TaskOutput | None = None
 
         for task_index, task in enumerate(tasks):
@@ -1399,6 +1399,14 @@ class Crew(FlowTrackable, BaseModel):
                 self, task, task_index, start_index, task_outputs, last_sync_output
             )
             if exec_data.should_skip:
+                continue
+
+            if exec_data.reused_output is not None:
+                done: asyncio.Future[TaskOutput] = (
+                    asyncio.get_running_loop().create_future()
+                )
+                done.set_result(exec_data.reused_output)
+                pending_tasks.append((task, done, task_index))
                 continue
 
             if isinstance(task, ConditionalTask):
@@ -1449,7 +1457,7 @@ class Crew(FlowTrackable, BaseModel):
         self,
         task: ConditionalTask,
         task_outputs: list[TaskOutput],
-        pending_tasks: list[tuple[Task, asyncio.Task[TaskOutput], int]],
+        pending_tasks: list[tuple[Task, asyncio.Future[TaskOutput], int]],
         task_index: int,
         was_replayed: bool,
     ) -> TaskOutput | None:
@@ -1466,7 +1474,7 @@ class Crew(FlowTrackable, BaseModel):
 
     async def _aprocess_async_tasks(
         self,
-        pending_tasks: list[tuple[Task, asyncio.Task[TaskOutput], int]],
+        pending_tasks: list[tuple[Task, asyncio.Future[TaskOutput], int]],
         was_replayed: bool = False,
     ) -> list[TaskOutput]:
         """Process pending async tasks and return their outputs."""
@@ -1620,6 +1628,12 @@ class Crew(FlowTrackable, BaseModel):
                 self, task, task_index, start_index, task_outputs, last_sync_output
             )
             if exec_data.should_skip:
+                continue
+
+            if exec_data.reused_output is not None:
+                done: Future[TaskOutput] = Future()
+                done.set_result(exec_data.reused_output)
+                futures.append((task, done, task_index))
                 continue
 
             if isinstance(task, ConditionalTask):
