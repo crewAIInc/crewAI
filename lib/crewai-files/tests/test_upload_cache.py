@@ -1,9 +1,11 @@
 """Tests for upload cache."""
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 from crewai_files import FileBytes, ImageFile
 from crewai_files.cache.upload_cache import CachedUpload, UploadCache
+import pytest
 
 
 # Minimal valid PNG
@@ -224,3 +226,25 @@ class TestUploadCache:
 
         assert len(gemini_uploads) == 2
         assert len(anthropic_uploads) == 1
+
+
+class TestSyncWrappersInsideARunningLoop:
+    """Sync wrappers must not block the loop that is running them."""
+
+    def test_set_by_hash_from_inside_an_event_loop_fails_fast(self):
+        cache = UploadCache()
+
+        async def call_sync_wrapper() -> object:
+            return cache.set_by_hash("hash-1", "text/plain", "openai", "file-1")
+
+        with pytest.raises(RuntimeError, match="running event loop"):
+            asyncio.run(call_sync_wrapper())
+
+    def test_get_all_for_provider_from_inside_an_event_loop_fails_fast(self):
+        cache = UploadCache()
+
+        async def call_sync_wrapper() -> object:
+            return cache.get_all_for_provider("openai")
+
+        with pytest.raises(RuntimeError, match="running event loop"):
+            asyncio.run(call_sync_wrapper())
