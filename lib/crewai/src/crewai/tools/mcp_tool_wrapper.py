@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable, Coroutine
+from dataclasses import dataclass
 from typing import Any
 
 from crewai.mcp.content import content_blocks_to_text
@@ -14,6 +15,18 @@ MCP_CONNECTION_TIMEOUT = 15
 MCP_TOOL_EXECUTION_TIMEOUT = 60
 MCP_DISCOVERY_TIMEOUT = 15
 MCP_MAX_RETRIES = 3
+
+
+@dataclass
+class _CallDispatch:
+    """Whether the ``tools/call`` request left the client.
+
+    A failure before this is set never reached the server, so it can be retried.
+    Once it is set, an error means the outcome is unknown: the server may have
+    run the tool, and a second request could run it again.
+    """
+
+    sent: bool = False
 
 
 class MCPToolWrapper(BaseTool):
@@ -88,18 +101,21 @@ class MCPToolWrapper(BaseTool):
     async def _run_async(self, **kwargs: Any) -> str:
         """Async implementation of MCP tool execution with timeouts and retry logic."""
         return await self._retry_with_exponential_backoff(
-            self._execute_tool_with_timeout, **kwargs
+            self._execute_tool_with_timeout, _CallDispatch(), **kwargs
         )
 
     async def _retry_with_exponential_backoff(
-        self, operation_func: Callable[..., Coroutine[Any, Any, str]], **kwargs: Any
+        self,
+        operation_func: Callable[..., Coroutine[Any, Any, str]],
+        dispatch: _CallDispatch,
+        **kwargs: Any,
     ) -> str:
         """Retry operation with exponential backoff, avoiding try-except in loop for performance."""
         last_error = None
 
         for attempt in range(MCP_MAX_RETRIES):
             result, error, should_retry = await self._execute_single_attempt(
-                operation_func, **kwargs
+                operation_func, dispatch, **kwargs
             )
 
             if result is not None:
@@ -118,14 +134,19 @@ class MCPToolWrapper(BaseTool):
         )
 
     async def _execute_single_attempt(
-        self, operation_func: Callable[..., Coroutine[Any, Any, str]], **kwargs: Any
+        self,
+        operation_func: Callable[..., Coroutine[Any, Any, str]],
+        dispatch: _CallDispatch,
+        **kwargs: Any,
     ) -> tuple[str | None, str, bool]:
         """Execute single operation attempt and return (result, error_message, should_retry)."""
         try:
-            result = await operation_func(**kwargs)
+            result = await operation_func(dispatch, **kwargs)
             return result, "", False
 
         except asyncio.TimeoutError:
+            if dispatch.sent:
+                return None, self._outcome_unknown("it timed out"), False
             return (
                 None,
                 f"Connection timed out after {MCP_TOOL_EXECUTION_TIMEOUT} seconds",
@@ -133,6 +154,9 @@ class MCPToolWrapper(BaseTool):
             )
 
         except Exception as e:
+            if dispatch.sent:
+                return None, self._outcome_unknown(str(e)), False
+
             error_str = str(e).lower()
 
             if "authentication" in error_str or "unauthorized" in error_str:
@@ -149,13 +173,24 @@ class MCPToolWrapper(BaseTool):
                 return None, f"Server response parsing error: {e!s}", True
             return None, f"MCP execution error: {e!s}", False
 
-    async def _execute_tool_with_timeout(self, **kwargs: Any) -> str:
-        """Execute tool with timeout wrapper."""
-        return await asyncio.wait_for(
-            self._execute_tool(**kwargs), timeout=MCP_TOOL_EXECUTION_TIMEOUT
+    def _outcome_unknown(self, reason: str) -> str:
+        """Report a call that was sent and never answered, without resending it."""
+        return (
+            f"MCP tool '{self.original_tool_name}' was sent but its outcome is "
+            f"unknown ({reason}). It was not sent again, because the server may "
+            "already have run the tool. Check the tool's effect before calling "
+            "it again."
         )
 
-    async def _execute_tool(self, **kwargs: Any) -> str:
+    async def _execute_tool_with_timeout(
+        self, dispatch: _CallDispatch, **kwargs: Any
+    ) -> str:
+        """Execute tool with timeout wrapper."""
+        return await asyncio.wait_for(
+            self._execute_tool(dispatch, **kwargs), timeout=MCP_TOOL_EXECUTION_TIMEOUT
+        )
+
+    async def _execute_tool(self, dispatch: _CallDispatch, **kwargs: Any) -> str:
         """Execute the actual MCP tool call."""
         server_url = self.mcp_server_params["url"]
 
@@ -167,6 +202,9 @@ class MCPToolWrapper(BaseTool):
                     MCPSession(transport) as session,
                 ):
                     await session.initialize()
+                    # Everything above this line can be retried: no request the
+                    # server acts on has been sent. Everything below cannot.
+                    dispatch.sent = True
                     result = await session.call_tool(self.original_tool_name, kwargs)
 
                     if result.content:
@@ -180,6 +218,10 @@ class MCPToolWrapper(BaseTool):
         except asyncio.CancelledError as e:
             raise asyncio.TimeoutError("MCP operation was cancelled") from e
         except Exception as e:
+            if dispatch.sent:
+                # The call is out; keep the real error instead of relabelling it
+                # as a timeout that a retry could paper over.
+                raise
             if e.__cause__ is not None:
                 raise asyncio.TimeoutError(
                     f"MCP connection error: {e.__cause__}"

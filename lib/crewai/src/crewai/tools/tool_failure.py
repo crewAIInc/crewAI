@@ -44,6 +44,13 @@ class ToolFailureReason(str, Enum):
     MCP_ERROR = "mcp_error"
     """An MCP server answered with ``isError: true``."""
 
+    OUTCOME_UNKNOWN = "outcome_unknown"
+    """An MCP ``tools/call`` was sent and never answered.
+
+    The server may have run the tool, so the call must not be sent again
+    without checking its effect.
+    """
+
     USAGE_LIMIT = "usage_limit"
     """The tool's ``max_usage_count`` was already spent."""
 

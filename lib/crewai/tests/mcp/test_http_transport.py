@@ -11,6 +11,7 @@ from crewai.mcp.exceptions import (
     MCPAuthenticationError,
     MCPConnectionError,
     MCPHTTPError,
+    MCPToolCallOutcomeUnknownError,
 )
 from crewai.mcp.transports.http import HTTPTransport
 from crewai.mcp.types import JSONRPCMessage
@@ -284,7 +285,11 @@ async def test_an_answer_that_is_not_json_rpc_is_named_when_the_stream_closes():
             ) as raised:
                 await client.call_tool("echo")
 
-    assert isinstance(raised.value.__cause__, ValidationError)
+    # The call is reported as an unknown outcome, and the reason it could not
+    # be answered is still the malformed message underneath.
+    assert isinstance(raised.value, MCPToolCallOutcomeUnknownError)
+    assert isinstance(raised.value.__cause__, MCPConnectionError)
+    assert isinstance(raised.value.__cause__.__cause__, ValidationError)
 
 
 @pytest.mark.asyncio
@@ -311,17 +316,15 @@ async def test_a_closed_stream_is_resumed_from_the_last_event_seen():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("status", "error", "message"),
-    [
-        (503, MCPHTTPError, "HTTP 503 Service Unavailable"),
-        (401, MCPAuthenticationError, "HTTP 401 Unauthorized"),
-        (404, MCPHTTPError, "HTTP 404 Not Found"),
-    ],
-)
-async def test_resuming_gives_up_after_two_refusals_with_the_status(
-    status, error, message
-):
+@pytest.mark.parametrize("status", [503, 401, 404])
+async def test_resuming_gives_up_after_two_refusals_with_the_status(status):
+    """The status is named, but it is not a refusal: the call was accepted.
+
+    The POST had already been answered with an event stream, so the tool may
+    have run. Reporting the resume's status as a refusal would let the caller
+    send the same ``tools/call`` again.
+    """
+
     def respond(request: Request) -> Reply:
         if request.method == "GET":
             return Reply(status=status)
@@ -332,10 +335,10 @@ async def test_resuming_gives_up_after_two_refusals_with_the_status(
     server = ScriptedServer(respond)
     with serve(server) as url:
         async with client_for(url) as client:
-            with pytest.raises(error, match=message) as raised:
+            with pytest.raises(MCPToolCallOutcomeUnknownError) as raised:
                 await client.call_tool("echo")
 
-    assert raised.value.status_code == status
+    assert f"HTTP {status}" in str(raised.value)
     assert len([r for r in server.requests if r.method == "GET"]) == 2
     # The server already had the call, so even a 404 must not send it again.
     assert len(server.calls("tools/call")) == 1

@@ -153,6 +153,7 @@ class Reply:
     body: bytes = b""
     events: list[str] | None = None
     stay_open: bool = False
+    abort: bool = False
 
 
 def json_reply(payload: Any, **kwargs: Any) -> Reply:
@@ -252,6 +253,9 @@ class ScriptedServer:
             await send(
                 {"type": "http.response.body", "body": chunk.encode(), "more_body": True}
             )
+        if reply.abort:
+            # The connection dies with the answer half-written.
+            raise RuntimeError("the server dropped the connection mid-reply")
         if reply.stay_open:
             while (await receive())["type"] != "http.disconnect":
                 pass

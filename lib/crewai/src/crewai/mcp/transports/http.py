@@ -225,13 +225,15 @@ class HTTPTransport(BaseTransport):
         refused: int | None = None
         while not exchange.answered:
             if exchange.last_event_id is None or failed == MAX_FAILED_RESUMES:
+                # The POST was accepted, so the tool may already have run: a
+                # status the resume was refused with says the answer is gone,
+                # not that the call was rejected. Raising the status here would
+                # report a refusal and let the caller send ``tools/call`` again.
+                detail = ""
                 if refused is not None:
-                    raise error_for_status(refused)
-                detail = (
-                    " A message on it was not valid JSON-RPC."
-                    if exchange.malformed
-                    else ""
-                )
+                    detail = f" Resuming it was refused with HTTP {refused}."
+                if exchange.malformed:
+                    detail = f"{detail} A message on it was not valid JSON-RPC."
                 raise MCPConnectionError(
                     f"The MCP server closed the response stream before answering.{detail}"
                 ) from exchange.malformed
