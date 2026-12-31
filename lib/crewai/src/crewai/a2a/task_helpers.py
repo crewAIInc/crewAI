@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+import json
 from typing import TYPE_CHECKING, Any
 import uuid
 
@@ -82,30 +83,36 @@ def extract_task_result_parts(a2a_task: A2ATask) -> list[str]:
     result_parts: list[str] = []
 
     if a2a_task.status and a2a_task.status.message:
-        msg = a2a_task.status.message
-        result_parts.extend(
-            part.root.text for part in msg.parts if part.root.kind == "text"
-        )
+        result_parts.extend(_extract_parts_text(a2a_task.status.message.parts))
 
     if not result_parts and a2a_task.history:
         for history_msg in reversed(a2a_task.history):
             if history_msg.role == Role.agent:
-                result_parts.extend(
-                    part.root.text
-                    for part in history_msg.parts
-                    if part.root.kind == "text"
-                )
+                result_parts.extend(_extract_parts_text(history_msg.parts))
                 break
 
     if a2a_task.artifacts:
-        result_parts.extend(
-            part.root.text
-            for artifact in a2a_task.artifacts
-            for part in artifact.parts
-            if part.root.kind == "text"
-        )
+        for artifact in a2a_task.artifacts:
+            result_parts.extend(_extract_parts_text(artifact.parts))
 
     return result_parts
+
+
+def _extract_parts_text(parts: list[Part]) -> list[str]:
+    """Text of each part; data parts are serialized as JSON.
+
+    Structured results arrive as DataParts (CrewAI's own server emits them
+    for dict/Pydantic results), so dropping non-text parts would silently
+    lose the whole payload.
+    """
+    texts: list[str] = []
+    for part in parts:
+        root = part.root
+        if root.kind == "text":
+            texts.append(root.text)
+        elif root.kind == "data":
+            texts.append(json.dumps(root.data, ensure_ascii=False, default=str))
+    return texts
 
 
 def extract_error_message(a2a_task: A2ATask, default: str) -> str:
