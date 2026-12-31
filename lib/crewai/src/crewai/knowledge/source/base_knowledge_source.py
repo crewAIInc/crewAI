@@ -1,8 +1,10 @@
 from abc import ABC, abstractmethod
+from copy import deepcopy
 from typing import TYPE_CHECKING, Annotated, Any, TypeAlias
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from pydantic_core import PydanticKnownError
+from typing_extensions import Self
 
 from crewai.knowledge.storage.base_knowledge_storage import BaseKnowledgeStorage
 from crewai.knowledge.storage.knowledge_storage import KnowledgeStorage
@@ -50,6 +52,21 @@ class BaseKnowledgeSource(BaseModel, ABC):
     @abstractmethod
     def add(self) -> None:
         """Process content, chunk it, compute embeddings, and save them."""
+
+    def copy_for_reuse(self) -> Self:
+        """Copy this source for another agent or crew, without its processed state.
+
+        Chunks and embeddings start empty because ``add()`` appends to them when
+        the copy is loaded. The storage handle and subclass fields are reused, as
+        they may hold live clients that cannot be deep-copied.
+        """
+        return self.model_copy(
+            update={
+                "chunks": [],
+                "chunk_embeddings": [],
+                "metadata": deepcopy(self.metadata),
+            }
+        )
 
     def get_embeddings(self) -> list[_Array]:
         """Return the list of embeddings for the chunks."""

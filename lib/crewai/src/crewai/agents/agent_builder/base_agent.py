@@ -839,11 +839,7 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
 
             existing_knowledge_sources = []
             for source in self.knowledge_sources:
-                copied_source = (
-                    source.model_copy()
-                    if hasattr(source, "model_copy")
-                    else shallow_copy(source)
-                )
+                copied_source = source.copy_for_reuse()
                 copied_source.storage = shared_storage
                 existing_knowledge_sources.append(copied_source)
 
