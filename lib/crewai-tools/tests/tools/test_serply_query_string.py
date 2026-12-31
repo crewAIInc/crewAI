@@ -53,6 +53,37 @@ def test_web_search_puts_query_after_question_mark(
     )
 
 
+def test_web_search_does_not_leak_query_onto_instance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    request_mock = _capture_url(
+        monkeypatch,
+        "crewai_tools.tools.serply_api_tool.serply_web_search_tool",
+    )
+    tool = SerplyWebSearchTool.model_construct(
+        headers={},
+        search_url="https://api.example.test/v1/search/",
+        query_payload={"num": 5},
+    )
+    tool._run(search_query="first query")
+
+    assert tool.query_payload == {"num": 5}
+
+    # A later run without a query must not re-send the previous search.
+    tool._run()
+    assert request_mock.call_args.args[1] == (
+        "https://api.example.test/v1/search/?num=5"
+    )
+
+
+def test_web_search_stores_hl(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SERPLY_API_KEY", "test-key")
+    tool = SerplyWebSearchTool(hl="fr")
+
+    assert tool.hl == "fr"
+    assert tool.query_payload == {"num": 10, "gl": "US", "hl": "fr"}
+
+
 def test_job_search_puts_query_after_question_mark(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
