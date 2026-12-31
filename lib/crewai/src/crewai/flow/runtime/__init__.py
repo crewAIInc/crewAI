@@ -1111,6 +1111,53 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         with self._or_listeners_lock:
             self._fired_or_listeners.clear()
 
+    def _rearm_downstream_or_listeners(self, trigger: FlowMethodName) -> None:
+        """Re-arm fired OR listeners downstream of a trigger re-starting a cycle.
+
+        A method re-running (or a router that re-ran re-emitting an outcome)
+        starts a new cycle only for the listeners reachable from that trigger.
+        Walking the flow's trigger edges discards the fired multi-event or_()
+        listeners on those branches (so a loop routing to another handler still
+        re-fires a downstream or_() merge) while or_() listeners in unrelated
+        branches stay fired and do not run again.
+        """
+        with self._or_listeners_lock:
+            if not self._fired_or_listeners:
+                return
+
+            listener_edges = [
+                (
+                    listener_name,
+                    set(_iter_condition_events(condition)),
+                    _is_multi_event_or(condition) and not method_definition.router,
+                )
+                for listener_name, method_definition, condition in self._listener_methods()
+            ]
+            start_edges = [
+                (start_name, set(_iter_condition_events(condition)))
+                for start_name in self._start_method_names()
+                if (condition := self._start_condition(start_name)) is not None
+            ]
+
+            pending = [str(trigger)]
+            visited: set[str] = set()
+            while pending:
+                current = pending.pop()
+                if current in visited:
+                    continue
+                visited.add(current)
+                for listener_name, events, tracks_fired in listener_edges:
+                    if current not in events:
+                        continue
+                    if tracks_fired:
+                        self._fired_or_listeners.discard(listener_name)
+                    next_trigger = str(listener_name)
+                    if next_trigger not in visited:
+                        pending.append(next_trigger)
+                for start_name, events in start_edges:
+                    if current in events and str(start_name) not in visited:
+                        pending.append(str(start_name))
+
     def _discard_or_listener(self, listener_name: FlowMethodName) -> None:
         """Discard a single OR listener from the fired set."""
         with self._or_listeners_lock:
@@ -2892,6 +2939,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             - Skips execution if method was already completed (e.g., after reload)
             - Automatically injects crewai_trigger_payload if available in flow inputs
         """
+        reran = False
         if start_method_name in self._completed_methods:
             if self._is_execution_resuming:
                 # During resumption, skip execution but continue listeners
@@ -2901,8 +2949,10 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 return
             # For cyclic flows, clear from completed to allow re-execution
             self._completed_methods.discard(start_method_name)
-            # Also clear fired OR listeners to allow them to fire again in new cycle
-            self._clear_or_listeners()
+            # Re-arm only the fired OR listeners that listen to this method, so
+            # OR listeners in unrelated branches stay fired.
+            self._rearm_downstream_or_listeners(start_method_name)
+            reran = True
 
         method = self._methods[start_method_name]
         enhanced_method = self._inject_trigger_payload_for_start_method(method)
@@ -2918,6 +2968,9 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             # Then execute listeners for the router result (e.g., "approved")
             router_result = result.value if isinstance(result, enum.Enum) else result
             router_result_trigger = FlowMethodName(str(router_result))
+            if reran:
+                # A re-run router start method re-emits its label in a new cycle.
+                self._rearm_downstream_or_listeners(router_result_trigger)
             listener_result = (
                 self.last_human_feedback
                 if self.last_human_feedback is not None
@@ -3262,6 +3315,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 router_input = router_result_to_feedback.get(
                     str(current_trigger), current_result
                 )
+                router_reran = router_name in self._completed_methods
                 (
                     router_result,
                     current_triggering_event_id,
@@ -3279,6 +3333,10 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 )
                 router_result_str = str(router_result)
                 router_result_event = FlowMethodName(router_result_str)
+                if router_reran:
+                    # The router started a new cycle: re-arm the or_() listeners
+                    # downstream of the outcome it just emitted.
+                    self._rearm_downstream_or_listeners(router_result_event)
                 router_results.append(router_result_event)
                 router_result_payloads[router_result_str] = (
                     self.last_human_feedback
@@ -3449,12 +3507,11 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 return (None, None)
             # For cyclic flows, clear from completed to allow re-execution
             self._completed_methods.discard(listener_name)
-            # Clear ALL fired OR listeners so they can fire again in the new cycle.
-            # This mirrors what _execute_start_method does for start-method cycles.
-            # Only discarding the individual listener is insufficient because
+            # Re-arm only the fired OR listeners that listen to this method, so
             # downstream or_() listeners (e.g., method_a listening to
-            # or_(handler_a, handler_b)) would remain suppressed across iterations.
-            self._clear_or_listeners()
+            # or_(handler_a, handler_b)) can fire again in the new cycle without
+            # re-arming OR listeners in unrelated branches.
+            self._rearm_downstream_or_listeners(listener_name)
 
         try:
             method = self._methods[listener_name]
