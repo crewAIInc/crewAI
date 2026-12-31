@@ -57,6 +57,10 @@ _DATES: Final = "datetime64[us]"
 
 _US_NUMBER: Final = re.compile(r"[-+]?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?([eE][-+]?\d+)?")
 _EU_NUMBER: Final = re.compile(r"[-+]?(\d{1,3}(\.\d{3})+|\d+)(,\d+)?")
+_GROUP_SPACE: Final = r"[ \N{NO-BREAK SPACE}\N{NARROW NO-BREAK SPACE}\N{THIN SPACE}]"
+_SPACE_GROUPED_NUMBER: Final = re.compile(
+    rf"[-+]?\d{{1,3}}(?:{_GROUP_SPACE}\d{{3}})+(?:[.,]\d+)?(?:[eE][-+]?\d+)?"
+)
 _DATE_TEXT: Final = re.compile(
     r"\d{4}-\d{1,2}-\d{1,2}([ T]\d{1,2}:\d{2}(:\d{2})?)?|\d{1,2}[./]\d{1,2}[./]\d{2,4}"
 )
@@ -689,6 +693,7 @@ def _texty(value: Cell) -> bool:
     return not (
         _US_NUMBER.fullmatch(stripped)
         or _EU_NUMBER.fullmatch(stripped)
+        or _SPACE_GROUPED_NUMBER.fullmatch(stripped)
         or _DATE_TEXT.fullmatch(stripped)
     )
 
@@ -761,8 +766,12 @@ def _build_table(sheet: Sheet, index: int, detected: bool) -> Table:
 
 def numbers(texts: Column, decimal_comma: bool) -> Column:
     """Text that reads as a number, as floats; NaN where it doesn't."""
-    cleaned = texts.str.replace("\N{NO-BREAK SPACE}", "", regex=False).str.replace(
-        " ", "", regex=False
+    cleaned = texts.str.strip()
+    # Strip grouping spaces only after checking that they separate triples of digits.
+    # Otherwise text such as "1 2" would silently become the number 12.
+    grouped = cleaned.str.fullmatch(_SPACE_GROUPED_NUMBER.pattern, na=False)
+    cleaned.loc[grouped] = cleaned.loc[grouped].str.replace(
+        _GROUP_SPACE, "", regex=True
     )
     if decimal_comma:
         matched = cleaned.str.fullmatch(_EU_NUMBER.pattern)

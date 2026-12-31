@@ -365,6 +365,27 @@ class TestFilters:
         )
         assert body(result).splitlines()[-1] == "2 | x.*y"
 
+    @pytest.mark.parametrize("value", ["1 2", "12 34", "1.2 3", "1e 2"])
+    def test_malformed_numeric_filter_is_rejected(self, value: str) -> None:
+        book = parse(b"Item,Amount\nA,12\nB,1234\n", "a.csv")
+        with pytest.raises(QueryError, match="is not a number"):
+            ask(
+                book,
+                "a.csv",
+                operation="rows",
+                where=[{"column": "Amount", "op": "eq", "values": [value]}],
+            )
+
+    def test_space_grouped_numeric_filter_matches_the_number(self) -> None:
+        book = parse(b"Item,Amount\nA,12\nB,1234\n", "a.csv")
+        result = ask(
+            book,
+            "a.csv",
+            operation="rows",
+            where=[{"column": "Amount", "op": "eq", "values": ["1 234"]}],
+        )
+        assert body(result).splitlines()[-1] == "3 | B | 1234"
+
     def test_a_value_reads_with_the_sheets_own_number_format(self):
         """In a ";" file 1.500 is fifteen hundred, as its cells read; the filter
         once read it US-style, as one and a half, and matched nothing."""
