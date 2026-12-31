@@ -98,3 +98,33 @@ def test_percent_encoded_credentials_are_decoded(
     assert captured["password"] == "p@ss:word"
     assert captured["database"] == "my db"
     assert result.metadata["database"] == "my db"
+
+
+def test_mysql_uri_query_params_reach_the_driver(monkeypatch):
+    """?connect_timeout=5&charset=latin1 must not be silently dropped."""
+    captured = {}
+    had_driver = "pymysql" in sys.modules
+    _install_fake_driver(monkeypatch, "pymysql", "cursors", "DictCursor", captured)
+    try:
+        module = importlib.reload(
+            importlib.import_module("crewai_tools.rag.loaders.mysql_loader")
+        )
+        module.MySQLLoader().load(
+            SourceContent("SELECT 1"),
+            metadata={
+                "db_uri": "mysql://user:pass@db.example.com:3306/app"
+                "?connect_timeout=5&charset=latin1"
+            },
+        )
+    finally:
+        monkeypatch.undo()
+        if had_driver:
+            importlib.reload(
+                importlib.import_module("crewai_tools.rag.loaders.mysql_loader")
+            )
+        else:
+            sys.modules.pop("crewai_tools.rag.loaders.mysql_loader", None)
+
+    assert captured["connect_timeout"] == 5
+    assert captured["charset"] == "latin1"
+    assert captured["database"] == "app"

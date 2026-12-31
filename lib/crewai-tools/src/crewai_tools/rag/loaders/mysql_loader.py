@@ -1,7 +1,7 @@
 """MySQL database loader."""
 
 from typing import Any
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qsl, unquote, urlparse
 
 from pymysql import Error, connect
 from pymysql.cursors import DictCursor
@@ -45,8 +45,23 @@ class MySQLLoader(BaseLoader):
             "password": unquote(parsed.password) if parsed.password else None,
             "database": unquote(parsed.path.lstrip("/")) if parsed.path else None,
             "charset": "utf8mb4",
-            "cursorclass": DictCursor,
         }
+
+        # URI query parameters are PyMySQL connection options
+        # (connect_timeout, charset, ssl_ca, ...); dropping them would
+        # silently fall back to driver defaults. The timeout options
+        # must reach the driver as ints.
+        for key, value in parse_qsl(parsed.query):
+            if key in ("connect_timeout", "read_timeout", "write_timeout"):
+                try:
+                    connection_params[key] = int(value)
+                    continue
+                except ValueError:
+                    pass
+            connection_params[key] = value
+
+        # Internal-only: never let the URI swap the cursor class.
+        connection_params["cursorclass"] = DictCursor
 
         if not connection_params["database"]:
             raise ValueError("Database name is required in the URI")
