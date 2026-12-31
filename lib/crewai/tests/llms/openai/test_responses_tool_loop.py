@@ -224,3 +224,60 @@ class TestPreparedParams:
         assert not any(
             "content" in item and item["content"] is None for item in params["input"]
         )
+
+
+class TestResponsesContentBlockTranslation:
+    """Chat-style multimodal blocks must become Responses blocks."""
+
+    def test_user_text_and_image_blocks_are_converted(self):
+        message = {
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "Describe this image."},
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": "data:image/png;base64,iVBORw0KGgo=",
+                        "detail": "high",
+                    },
+                },
+            ],
+        }
+
+        assert OpenAICompletion._to_responses_input(message) == [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "input_text", "text": "Describe this image."},
+                    {
+                        "type": "input_image",
+                        "image_url": "data:image/png;base64,iVBORw0KGgo=",
+                        "detail": "high",
+                    },
+                ],
+            }
+        ]
+
+    def test_responses_shaped_blocks_pass_through(self):
+        message = {
+            "role": "user",
+            "content": [
+                {"type": "input_text", "text": "hi"},
+                {"type": "input_image", "file_id": "file_1"},
+            ],
+        }
+
+        assert OpenAICompletion._to_responses_input(message) == [message]
+
+    def test_assistant_text_block_becomes_output_text(self):
+        message = {
+            "role": "assistant",
+            "content": [{"type": "text", "text": "done"}],
+        }
+
+        assert OpenAICompletion._to_responses_input(message) == [
+            {
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": "done"}],
+            }
+        ]
