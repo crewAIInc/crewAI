@@ -289,6 +289,7 @@ class OTLPSpanExporter(SpanExporter):
                 attempt == MAX_ATTEMPTS
                 or backoff > deadline - time.monotonic()
                 or self._stopped.wait(backoff)
+                or time.monotonic() >= deadline
             ):
                 self._failed(len(spans), reason)
                 return SpanExportResult.FAILURE
