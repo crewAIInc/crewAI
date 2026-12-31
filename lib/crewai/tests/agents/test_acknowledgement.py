@@ -481,6 +481,39 @@ def test_the_line_does_not_join_an_azure_runs_response_chain(monkeypatch, heard)
     assert llm.last_reasoning_items == ["reasoning of the run"]
 
 
+@pytest.mark.parametrize("provider", ["openai", "azure"])
+@pytest.mark.parametrize(
+    "tools",
+    [
+        {"builtin_tools": ["web_search"]},
+        {
+            "additional_params": {
+                "tools": [{"type": "web_search_preview"}],
+                "tool_choice": "required",
+                "service_tier": "flex",
+            }
+        },
+    ],
+)
+def test_the_line_never_runs_the_providers_own_tools(monkeypatch, provider, tools):
+    settings: dict[str, Any] = {"api": "responses", "api_key": "sk-test", **tools}
+    if provider == "azure":
+        pytest.importorskip("azure.ai.inference")
+        settings["endpoint"] = "https://test.openai.azure.com"
+    llm = LLM(model=f"{provider}/gpt-6-luna", **settings)
+
+    def sent(of: Any) -> dict[str, Any]:
+        of = getattr(of, "_responses_delegate", None) or of
+        return of._prepare_responses_params([{"role": "user", "content": "hi"}])
+
+    own = sent(_own_copy(llm))
+
+    assert "tools" not in own and "tool_choice" not in own
+    assert own.get("service_tier") == sent(llm).get("service_tier")
+    # The run's own model keeps them.
+    assert [t["type"] for t in sent(llm)["tools"]] == ["web_search_preview"]
+
+
 @pytest.mark.parametrize("model", ["openai/gpt-6-luna", "anthropic/claude-sonnet-5-6"])
 @pytest.mark.parametrize(("limit", "expected"), [(None, 15), (600, 15), (5, 5)])
 def test_a_provider_that_never_answers_is_given_up_on(

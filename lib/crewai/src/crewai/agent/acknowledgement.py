@@ -153,7 +153,8 @@ def acknowledging(agent: Agent, request: list[LLMMessage]) -> Iterator[UsageMetr
 
 
 def _own_copy(llm: BaseLLM) -> BaseLLM:
-    """``llm`` for the line alone: outside its response chain, and giving up early.
+    """``llm`` for the line alone: outside its response chain, without the tools its
+    provider runs by itself, and giving up early.
 
     A model's own limit is minutes, with retries, for a line that is of no use by then.
     """
@@ -163,6 +164,13 @@ def _own_copy(llm: BaseLLM) -> BaseLLM:
         own._responses_delegate = _own_copy(inner)
     for reset in ("reset_chain", "reset_reasoning_chain"):
         getattr(own, reset, lambda: None)()
+    if getattr(own, "builtin_tools", None):
+        own.builtin_tools = None
+    own.additional_params = {
+        name: value
+        for name, value in own.additional_params.items()
+        if name not in ("tools", "tool_choice")
+    }
     if hasattr(own, "timeout"):
         own.timeout = min(own.timeout or _TIMEOUT_SECONDS, _TIMEOUT_SECONDS)
         client: Any = getattr(own, "_client", None)
