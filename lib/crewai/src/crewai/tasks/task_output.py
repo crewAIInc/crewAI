@@ -67,13 +67,14 @@ class TaskOutput(BaseModel):
 
     @model_validator(mode="after")
     def set_summary(self) -> TaskOutput:
-        """Set the summary field based on the description.
+        """Set the summary field based on the description, unless one was provided.
 
         Returns:
             Self with updated summary field.
         """
-        excerpt = " ".join(self.description.split(" ")[:10])
-        self.summary = f"{excerpt}..."
+        if not self.summary:
+            excerpt = " ".join(self.description.split(" ")[:10])
+            self.summary = f"{excerpt}..."
         return self
 
     @property
