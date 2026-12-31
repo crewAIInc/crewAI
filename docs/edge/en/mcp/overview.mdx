@@ -383,7 +383,7 @@ All transport types support:
 
 ### Per-request authentication
 
-`headers` are fixed. When each request needs its own credential, such as a short-lived token for the user in the conversation, give `MCPServerHTTP` an `auth`: a standard [`httpx.Auth`](https://www.python-httpx.org/advanced/authentication/) object. It runs once per HTTP request to the server, for the tool-list request and for every tool call. In a [conversational Agent with a state](/edge/en/guides/agents/standalone-agent-projects#agent-state), it can read the conversation's state with `current_state()`:
+`headers` are fixed. When each request needs its own credential, such as a short-lived token for the user in the conversation, give `MCPServerHTTP` an `auth`: a standard [`httpx.Auth`](https://www.python-httpx.org/advanced/authentication/) object. It runs once per HTTP request to the server, for the tool-list request and for every tool call. In a [conversational Agent with a state](/edge/en/guides/agents/agent-state), it can read the conversation's state with `current_state()`:
 
 ```python
 # mcp_auth.py

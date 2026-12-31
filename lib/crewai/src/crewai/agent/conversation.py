@@ -752,7 +752,9 @@ def agent_flow(
                 result.usage_metrics = usage.model_dump()
             if run is not None:
                 if requested:
-                    run.told.extend(_calls_before_the_pause(messages, result.messages))
+                    run.told.extend(
+                        _calls_before_the_pause([*messages, *run.told], result.messages)
+                    )
                     run.told.extend(_steps_before_the_pause(result.todos))
                     if conversation_enabled:
                         paused = cast(

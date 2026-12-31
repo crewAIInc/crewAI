@@ -1,0 +1,196 @@
+---
+title: "Agentes conversacionais"
+description: "Converse com um agente: mantenha o histórico entre turnos, envie arquivos, transmita respostas e peça aprovação antes de uma ferramenta rodar."
+icon: comments
+mode: "wide"
+---
+
+Defina `conversational=True` e o agente mantém o histórico de um chat. Envie cada mensagem com `handle_turn()`:
+
+```python Code
+from crewai import Agent, LLM
+
+agent = Agent(
+    role="Assistant",
+    goal="Help the user accurately.",
+    backstory="A general-purpose assistant.",
+    llm=LLM(model="openai/gpt-6-luna", api="responses"),
+    conversational=True,
+)
+
+agent.handle_turn("Remember that my project is Cedar Finch.")
+reply = agent.handle_turn("What is my project's name?")
+print(reply.raw)
+```
+
+`handle_turn()` retorna a mesma saída que `kickoff()`. Para experimentar o agente em um terminal, use `chat()`:
+
+```python Code
+agent.chat()          # Plain terminal
+agent.chat(tui=True)  # Full terminal interface
+```
+
+`kickoff()` continua independente mesmo em um agente conversacional: ele não lê o chat nem acrescenta nada a ele.
+
+## Um agente, um chat
+
+Crie um `Agent` separado para cada chat. O primeiro turno vincula o agente à sua sessão:
+
+- Usar outro `session_id` no mesmo agente gera `ValueError`.
+- Iniciar um turno enquanto outro está rodando gera `RuntimeError`.
+- Uma cópia de um agente começa com o histórico vazio.
+
+O histórico fica na memória e se perde quando o processo termina, a menos que o agente tenha um [estado](/edge/pt-BR/guides/agents/agent-state) ou que você configure a persistência do Flow por meio de `agent.as_flow()`, o Flow por trás do chat. Um ID de sessão só identifica um chat. É o seu app que precisa verificar quem pode abri-lo.
+
+## Enviar arquivos {#send-files}
+
+Passe imagens e documentos junto com a mensagem a que pertencem. Isso requer `uv add 'crewai[file-processing]'`:
+
+```python Code
+from crewai_files import ImageFile
+
+reply = agent.handle_turn(
+    "What does this chart show?",
+    input_files={"chart": ImageFile(source="chart.png")},
+)
+```
+
+Um arquivo que o modelo consegue ler, como uma imagem, vai direto para o modelo. Os outros arquivos o agente lê com uma ferramenta `read_file`. [Arquivos](/pt-BR/concepts/files) lista o que cada provedor aceita.
+
+Um arquivo é enviado apenas no seu próprio turno. Os turnos seguintes veem o que foi dito sobre ele, não o arquivo, então envie-o de novo se o agente precisar olhar outra vez.
+
+## Transmitir a resposta {#stream-the-reply}
+
+`chat()` já transmite por conta própria. Para usar streaming no seu app, chame `stream_turn()` no Flow por trás do chat:
+
+```python Code
+stream = agent.as_flow().stream_turn("Which orders are late, and why?")
+
+with stream:
+    for frame in stream.llm:
+        print(frame.content, end="", flush=True)
+
+print(stream.result.raw)
+```
+
+Cada frame é um [`StreamFrame`](/pt-BR/learn/streaming-runtime-contract), então você também pode mostrar as chamadas de ferramentas conforme elas acontecem. Para desativar o streaming, use `agent.chat(stream=False)` ou `LLM(stream=False)`.
+
+### Uma primeira linha rápida {#a-quick-first-line}
+
+Quando uma resposta com streaming vai demorar, a pessoa vê primeiro uma linha curta, como "Vou ver como está o negócio com a Acme.", e depois a resposta. Não há nada para ativar.
+
+| Seu agente tem | Quem decide se a linha é necessária | Quem escreve |
+|---|---|---|
+| Um modelo | Esse modelo, em uma requisição pequena | A mesma requisição |
+| [Vários modelos](/edge/pt-BR/concepts/model-routing) | A requisição que escolhe o modelo | O modelo escolhido |
+
+- **A resposta nunca espera pela linha.** A linha é escrita em paralelo ao trabalho e é omitida se a resposta começar antes.
+- **Funciona com qualquer provedor**, desde que o modelo aceite function calling. Com os demais modelos, não há linha.
+- **Ela não fica guardada** no histórico do chat. Seus tokens contam no uso do turno quando ela termina antes dele.
+- **Só turnos com streaming têm essa linha.** `kickoff()`, crews e turnos sem streaming nunca têm.
+
+Para mostrar a linha de um jeito diferente da resposta, procure o `response_id` dela:
+
+```python Code
+for frame in stream.llm:
+    if frame.data.get("response_id") == "acknowledgement":
+        show_status(frame.content)
+    else:
+        show_answer(frame.content)
+```
+
+## Pedir aprovação antes de uma ferramenta rodar {#tool-approval}
+
+Liste em `tools_requiring_approval` as ferramentas que precisam da aprovação da pessoa. Quando o agente chama uma delas, nada roda e o turno pausa:
+
+```python Code
+from crewai import Agent
+from crewai.flow import HumanFeedbackPending
+from crewai.tools import tool
+
+
+@tool("send_invoice")
+def send_invoice(customer: str, amount: int) -> str:
+    """Send an invoice to a customer."""
+    return "Invoice sent."
+
+
+agent = Agent(
+    role="Billing assistant",
+    goal="Send invoices",
+    backstory="You are concise.",
+    conversational=True,
+    tools=[send_invoice],
+    tools_requiring_approval=["send_invoice"],
+)
+
+turn = agent.handle_turn("Send Acme an invoice for 200 dollars.")
+
+while isinstance(turn, HumanFeedbackPending):
+    print(turn.context.method_output)  # The tool and its arguments
+    answer = input("approve or reject? ")
+    paused = type(agent.as_flow()).from_pending(turn.context.flow_id)
+    turn = paused.resume(answer)
+
+print(turn.raw)
+```
+
+| Resposta | O que acontece |
+|---|---|
+| `approve` | A ferramenta roda uma vez, com os argumentos mostrados. O agente recebe o resultado e responde. |
+| `reject`, ou nenhuma resposta | Nada roda. O agente é informado de que o usuário recusou. |
+| Qualquer outro texto | Nada roda. O agente é informado de que o usuário recusou e recebe o texto como mensagem do usuário, então pode propor uma chamada alterada, que pede aprovação de novo. |
+
+O que roda é sempre a chamada salva, nunca uma enviada com a resposta. Responda à chamada pendente antes de enviar uma nova mensagem: até lá, uma nova mensagem gera um erro.
+
+Um nome corresponde a uma ferramenta com ou sem o prefixo do seu servidor MCP: `crm_log_meeting` também corresponde a `mcp_example_com_hubspot_crm_log_meeting`.
+
+### Limites da aprovação de ferramentas
+
+- **Liste toda ferramenta que altera algo.** Quando o modelo pede várias ferramentas de uma vez, as chamadas antes da primeira ferramenta listada rodam sem perguntar, e um `reject` não as desfaz.
+- **Cada chamada listada é aprovada separadamente.** Duas chamadas significam duas perguntas, uma depois da outra. O agente também pode pedir de novo uma chamada que já rodou, então mostre todas as chamadas à pessoa e nunca aprove automaticamente.
+- **Uma chamada muito longa nunca vai para aprovação.** Acima de 16.000 caracteres em JSON, o agente é informado de que precisa encurtá-la, então a pessoa sempre vê a chamada inteira.
+- **Fora de um turno de chat, uma ferramenta listada nunca roda.** Isso vale para `kickoff()`, crews, um agente dentro de um Flow comum e um agente chamado pela ferramenta de outro agente. O agente é informado de que a ferramenta precisa de aprovação.
+- **Uma chamada pendente não tem limite de tempo**, mas se perde junto com o armazenamento do Flow. No CrewAI AMP, os workers precisam de um armazenamento compartilhado que sobreviva a reinícios e redeploys.
+- **Os resultados nunca vão para o cache**, e o resultado de uma chamada aprovada chega inteiro ao agente.
+
+<Note>
+Isto não é uma revisão human-in-the-loop. Só a pessoa no chat responde. No CrewAI AMP, não cria revisão, não envia e-mail e não segue regras de aprovadores.
+</Note>
+
+## O que o agente lembra {#what-the-agent-remembers}
+
+**Mensagens.** Cada turno vê as mensagens anteriores. Para fatos que devem durar além de um chat, adicione [memória](/pt-BR/concepts/memory).
+
+**Resultados de ferramentas.** O agente também vê as chamadas de ferramentas por trás das suas 10 respostas mais recentes que usaram ferramentas, então pode reutilizar um ID ou um valor que não mencionou:
+
+- A mais recente dessas respostas envia seus resultados inteiros.
+- Nas mais antigas, uma lista de itens, como e-mails ou linhas, é encurtada para uma linha por item. O agente abre os itens de que precisa com uma ferramenta `read_saved_result`.
+- Só chamadas nativas de ferramentas são mantidas. Um modelo sem function calling não mantém nenhuma.
+
+Para deixar a saída de uma ferramenta fora dos turnos seguintes, por exemplo dados confidenciais, defina `keep_across_turns=False` nela. O agente continua vendo que a chamada foi feita:
+
+```python Code
+from crewai.tools import BaseTool
+
+
+class LookupCustomer(BaseTool):
+    name: str = "lookup_customer"
+    description: str = "Fetch a customer's record."
+    keep_across_turns: bool = False
+```
+
+**Chats longos.** Um chat que ultrapassa a janela de contexto do modelo é resumido uma vez, e os turnos seguintes reutilizam o resumo até a janela encher de novo. O que o usuário disse continua sendo enviado palavra por palavra, até um quarto da janela. O histórico que você mostra às pessoas mantém todas as mensagens.
+
+**Estado.** Para dados que o seu app ou o agente lê e altera, como uma lista de tarefas ou quem é o usuário, dê ao agente um [estado](/edge/pt-BR/guides/agents/agent-state).
+
+## Próximos passos
+
+<CardGroup cols={2}>
+  <Card title="Estado do agente" icon="database" href="/edge/pt-BR/guides/agents/agent-state">
+    Mantenha dados tipados entre os turnos.
+  </Card>
+  <Card title="Agentes gerenciados" icon="cloud" href="/edge/pt-BR/guides/agents/managed-agents">
+    Coloque o chat por trás de uma API no CrewAI AMP.
+  </Card>
+</CardGroup>

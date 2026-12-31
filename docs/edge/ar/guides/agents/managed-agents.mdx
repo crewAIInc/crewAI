@@ -1,0 +1,169 @@
+---
+title: "الوكلاء المُدارون"
+description: "انشر وكيلًا على CrewAI AMP وتحدث إليه عبر واجهة API للمحادثة أو من تطبيق ويب."
+icon: cloud
+mode: "wide"
+---
+
+الوكيل المُدار هو [مشروع Agent مستقل](/edge/ar/guides/agents/standalone-agent-projects) منشور على CrewAI AMP. تكتب أنت تعريفًا واحدًا للوكيل، ويتولى AMP تشغيله والاحتفاظ بسجل كل محادثة وتوفير واجهة API له. ولا تكتب خادمًا ولا Flow ولا `main.py`.
+
+هناك ثلاث طرق لاستخدامه:
+
+| ما تريده | ما تستخدمه |
+|---|---|
+| محادثة في تطبيق الويب الخاص بك | [AG-UI](/edge/ar/guides/frontend/ag-ui-on-amp) |
+| محادثة من خادمك الخلفي | واجهة API للمحادثة، في هذه الصفحة |
+| إجابة واحدة دون محادثة | [`POST /kickoff`](#run-it-once) |
+
+## النشر
+
+من مجلد المشروع، تحقق من المشروع ثم انشره كما هو موضح في [مرجع CLI](/edge/ar/concepts/cli):
+
+```shell Terminal
+crewai deploy validate
+```
+
+اضبط مفاتيح المزوّدين، مثل `OPENAI_API_KEY`، في بيئة النشر. فملف `.env` الخاص بالمشروع لا يُرفع.
+
+يحتاج كل طلب أدناه إلى رمز النشر في ترويسة `Authorization: Bearer <deployment-token>`.
+
+<Warning>
+باستخدام رمز النشر، يستطيع كل من يعرف `session_id` لمحادثة أن يقرأها ويواصلها. احتفظ بالرمز على خادمك، ولا ترسله أبدًا إلى متصفح، وتحقق على خادمك ممن يحق له فتح كل محادثة.
+</Warning>
+
+## المحادثة
+
+ابدأ جلسة. يعيد الطلب `session_id` تستخدمه المسارات الأخرى:
+
+```http
+POST /chat/start
+Authorization: Bearer <deployment-token>
+Content-Type: application/json
+
+{}
+```
+
+```http
+POST /chat/<session_id>/message
+Authorization: Bearer <deployment-token>
+Content-Type: application/json
+
+{"message": "Remember that my project is Cedar Finch."}
+```
+
+تعيد كل رسالة `kickoff_id` يحدد الدور. تشغّل الجلسة دورًا واحدًا في كل مرة. وأثناء تشغيل دور أو انتظاره لإجابة، تتلقى أي رسالة أخرى `409`:
+
+```json
+{"detail": {"code": "session_busy", "kickoff_id": "<kickoff_id>"}}
+```
+
+يمكن أن تحمل الرسالة أيضًا:
+
+| الحقل | ما يفعله |
+|---|---|
+| `inputFiles` | [ملفات](#send-files) لهذا الدور |
+| `state` | قيم للحقول المدرجة في `external_editable_state`. راجع [حالة الوكيل](/edge/ar/guides/agents/agent-state). |
+| `stream` | اضبطه على `false` للحصول على الإجابة المكتملة فقط |
+
+لقراءة رسائل جلسة:
+
+```http
+GET /chat/<session_id>/history
+Authorization: Bearer <deployment-token>
+```
+
+لا تتشارك الجلسات السجل. وتعتمد مدة بقاء الجلسة على تخزين النشر.
+
+### إرسال الملفات {#send-files}
+
+أعطِ كل ملف اسمًا وعنوان URL يبدأ بـ `http` أو `https`، بحد أقصى 20 ملفًا لكل رسالة:
+
+```json
+{
+  "message": "What does this chart show?",
+  "inputFiles": {
+    "chart": "https://example.com/chart.png"
+  }
+}
+```
+
+إذا لم يوضح عنوان URL نوع الملف، فأرسل `{"url": "...", "content_type": "image/png"}` بدلًا منه. وكما في أي محادثة، يُرسل الملف [لدوره فقط](/edge/ar/guides/agents/conversational-agents#send-files).
+
+## متابعة دور
+
+اقرأ الدور الجاري على شكل server-sent events. اتصل مباشرة بعد إرسال الرسالة:
+
+```http
+GET /chat/<session_id>/stream/events
+Authorization: Bearer <deployment-token>
+```
+
+قيمة `data` في كل حدث هي إطار JSON يحتوي على `type` و`kickoff_id` و`session_id` و`timestamp` و`stream_id` و`data`:
+
+| `type` | متى يُرسل | ما تحتويه `data` |
+|---|---|---|
+| `llm_stream_chunk` | أثناء كتابة الرد | `chunk`، وهو الجزء التالي من النص. تجاهل الحدث عندما يكون `tool_call` مضبوطًا. |
+| `turn_paused` | عندما تحتاج أداة إلى موافقة | راجع [الرد على موافقة أداة](#answer-a-tool-approval) |
+| `turn_completed` | عند اكتمال الدور | `result`، وهي الإجابة، و`state`، إن كانت للوكيل حالة |
+| `turn_failed` | عندما يفشل الدور أو يُوقَف | `error` أو `reason` |
+
+يرسل البث أيضًا أحداثًا للأدوات واستدعاءات النماذج وخطوات الدور. ويمكنك تجاهل ما لا تستخدمه منها.
+
+- أضف `?events=llm_stream_chunk,turn_paused` لتلقي هذه الأنواع فقط. ويُرسل `turn_completed` و`turn_failed` دائمًا.
+- أضف `?last_event_id=<stream_id>` للمتابعة بعد إطار استلمته بالفعل.
+- بعد انتهاء الدور، يرد هذا المسار بـ `409`. احصل على النتيجة من `GET /status/<kickoff_id>`.
+- أرسل الرمز في الترويسة. يرفض البث الرمز الموجود في عنوان URL، لأن عناوين URL تنتهي في السجلات.
+
+عندما يحتاج الرد إلى بعض الوقت، قد يكون أول نص يصل [سطرًا أول سريعًا](/edge/ar/guides/agents/conversational-agents#a-quick-first-line)، مثل "سأتحقق من الطلبات." قيمة `response_id` فيه هي `acknowledgement`، وهو ليس جزءًا من `result` ولا من السجل. خذ الإجابة النهائية من `turn_completed`، لا من الأجزاء المجمّعة.
+
+## الرد على موافقة أداة {#answer-a-tool-approval}
+
+عندما يستدعي الوكيل إحدى أدوات [`tools_requiring_approval`](/edge/ar/guides/agents/conversational-agents#tool-approval) الخاصة به، يتوقف الدور مؤقتًا ويرسل البث `turn_paused`. تحتوي `data` فيه على:
+
+- `review_id`: ما تعيد إرساله
+- `message`: السؤال الذي تعرضه
+- `output`: الاستدعاء كنص JSON: `{"tool": ..., "arguments": ...}`
+- `emit`: الخياران `approve` و`reject`
+- `confirmation`: القيمة `true`
+- `state`: حالة الوكيل، إن كانت له حالة
+
+يبقى البث مفتوحًا. أرسل رد الشخص:
+
+```http
+POST /chat/<session_id>/review
+Authorization: Bearer <deployment-token>
+Content-Type: application/json
+
+{"review_id": "<review_id>", "answer": "approve"}
+```
+
+يعيد المسار `204`، ويصل باقي الدور على البث نفسه. أي رد غير `approve` يرفض الاستدعاء ويمرر كلمات الشخص إلى الوكيل. أول رد هو الذي يُعتمد. ويعني `409` أن الدور لا ينتظر تلك المراجعة.
+
+لا يُجاب عن الموافقة على الأداة إلا في المحادثة، هنا أو عبر [AG-UI](/edge/ar/guides/frontend/ag-ui-on-amp). ولا تظهر أبدًا في قائمة المراجعات في AMP.
+
+<Accordion title="المراجعات من Flow محادثة">
+تتوقف خطوات `@human_feedback(..., answer_in_chat=True)` في Flow المحادثة مؤقتًا بالطريقة نفسها، دون `confirmation`، ويرسل هذا المسار الرد إلى AMP. عند استخدام رمز مستخدم في AMP، يسجّل AMP هذا المستخدم بوصفه من أجاب، ويرفض الرد بـ `403` إذا لم يكن مسموحًا له بالإجابة عن تلك المراجعة. وتبقى المراجعة عندئذ مفتوحة. وعند استخدام رمز النشر، لا يسجّل AMP أحدًا.
+</Accordion>
+
+## إيقاف دور
+
+```http
+POST /stop/<kickoff_id>
+Authorization: Bearer <deployment-token>
+```
+
+يوقف هذا الطلب دورًا قيد التشغيل. وينتهي بث ذلك الدور بـ `turn_failed` وتكون قيمة `reason` فيه `"stopped"`. بعد ذلك أرسل الرسالة التالية. وإذا تلقت `session_busy`، فالدور الموقوف لم ينتهِ بعد، فأعد المحاولة.
+
+لا يُنهي هذا الطلب دورًا ينتظر موافقة. [أجب عنه](#answer-a-tool-approval) بـ `reject` بدلًا من ذلك.
+
+## التشغيل لمرة واحدة {#run-it-once}
+
+يشغّل `POST /kickoff` الوكيل دون محادثة. ولا يُتذكَّر شيء بين الاستدعاءات:
+
+```json
+{"inputs": {"messages": "What are the support hours?"}}
+```
+
+## التتبعات
+
+يحمل كل دور في الجلسة معرّف المحادثة نفسه (`gen_ai.conversation.id`) في تتبّعه، فيجمع AMP أدوار المحادثة الواحدة معًا.
