@@ -54,14 +54,21 @@ def normalize_scope_path(path: str) -> str:
         >>> normalize_scope_path("crew/test")
         '/crew/test'
     """
-    if not path or path == "/":
-        return "/"
-    path = re.sub(r"/+", "/", path)
-    if not path.startswith("/"):
-        path = "/" + path
-    if len(path) > 1:
-        path = path.rstrip("/")
-    return path
+    return _resolve_scope_segments(path, floor=0)
+
+
+def _resolve_scope_segments(path: str, floor: int) -> str:
+    """Resolve ``.``/``..`` segments, never popping below ``floor`` segments."""
+    segments: list[str] = []
+    for segment in path.split("/"):
+        if segment in ("", "."):
+            continue
+        if segment == "..":
+            if len(segments) > floor:
+                segments.pop()
+            continue
+        segments.append(segment)
+    return "/" + "/".join(segments)
 
 
 def join_scope_paths(root: str | None, inner: str | None) -> str:
@@ -88,16 +95,11 @@ def join_scope_paths(root: str | None, inner: str | None) -> str:
         >>> join_scope_paths(None, None)
         '/'
     """
-    root = root.rstrip("/") if root else ""
-    inner = inner.strip("/") if inner else ""
+    root_path = normalize_scope_path(root) if root else "/"
+    if not inner:
+        return root_path
 
-    if root and inner:
-        result = f"{root}/{inner}"
-    elif root:
-        result = root
-    elif inner:
-        result = f"/{inner}"
-    else:
-        result = "/"
-
-    return normalize_scope_path(result)
+    # The inner scope (which can come from LLM analysis) must stay under
+    # the root: its ".." segments may not pop root segments.
+    floor = 0 if root_path == "/" else root_path.count("/")
+    return _resolve_scope_segments(f"{root_path}/{inner}", floor=floor)
