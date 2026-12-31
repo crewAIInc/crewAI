@@ -17,7 +17,6 @@ from contextvars import copy_context
 from copy import copy
 import json
 import logging
-import sys
 from types import MethodType
 from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, TypeVar, cast
 
@@ -351,23 +350,6 @@ def _pick(
         return next(iter(options)), False
 
 
-def takes_a_while(
-    agent: Agent, llm: BaseLLM, request: str | Sequence[LLMMessage]
-) -> bool:
-    """Whether ``request`` takes a while, for an agent whose only model is ``llm``.
-
-    Always False when OpenAI's Decisions API doesn't serve the model: any other way of
-    asking costs a request of its own.
-    """
-    if not _uses_decisions_api(llm):
-        return False
-    messages: list[LLMMessage] = [{"role": "user", "content": _view(agent, request)}]
-    llm._invoke_before_llm_call_hooks(messages, agent)
-    text = "\n\n".join(message_content_text(m) for m in messages)
-    questions: Questions = {"wait": (_WAIT_QUESTION, _WAIT_OPTIONS)}
-    return _ask_openai_decisions(llm, text, questions, agent)["wait"] == "yes"
-
-
 def _instructions(questions: Questions) -> str:
     """The questions as text, for a decider that is asked with a regular request."""
     parts = []
@@ -432,13 +414,9 @@ def _uses_decisions_api(llm: Any) -> bool:
     OpenAI doesn't list which models it serves, so a model is asked one fixed question
     the first time it is seen.
     """
-    # Not imported for a model of another provider: it loads the whole OpenAI SDK.
-    provider = sys.modules.get("crewai.llms.providers.openai.completion")
-    if (
-        provider is None
-        or type(llm) is not provider.OpenAICompletion
-        or llm._on_compatible_server()
-    ):
+    from crewai.llms.providers.openai.completion import OpenAICompletion
+
+    if type(llm) is not OpenAICompletion or llm._on_compatible_server():
         return False
     if llm.model not in _served_by_decisions:
         try:
@@ -496,7 +474,7 @@ def _ask_openai_decisions(
                 if answers.get(name, {}).get("choice")
             }
             unanswered = ", ".join(name for name in questions if name not in picked)
-            if next(iter(questions)) not in picked:
+            if "model" not in picked:
                 raise ValueError(f"{llm.model} declined to answer: {unanswered}")
             if unanswered:
                 _logger.warning("%s declined to answer: %s", llm.model, unanswered)
@@ -505,9 +483,7 @@ def _ask_openai_decisions(
             raise
         llm._emit_call_completed_event(
             # One answer reads as it always has.
-            response=picked["model"]
-            if len(picked) == 1 and "model" in picked
-            else json.dumps(picked),
+            response=picked["model"] if len(picked) == 1 else json.dumps(picked),
             call_type=LLMCallType.LLM_CALL,
             from_agent=agent,
             messages=text,

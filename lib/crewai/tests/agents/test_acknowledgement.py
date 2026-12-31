@@ -12,7 +12,6 @@ from typing import Any
 import pytest
 
 from crewai import LLM, Agent
-from crewai.agent import llm_routing
 from crewai.agent.acknowledgement import _own_copy, acknowledging
 from crewai.agent.conversation import agent_flow
 from crewai.events.types.llm_events import LLMStreamChunkEvent
@@ -58,7 +57,10 @@ class ChatLLM(BaseLLM):
                     raise self.line
                 if self._effective_stream():
                     self._emit_stream_chunk_event('{"line": "', from_agent=None)
-                return shape(line=self.line)
+                if "wait" not in shape.model_fields:
+                    return shape(line=self.line)
+                # A model may write a line even when it says none is needed.
+                return shape(wait=self.wait, line=self.line)
             self.runs.append(messages)
             self.before_answer()
             if self.tool and len(self.runs) == 1:
@@ -344,38 +346,52 @@ def test_the_terminal_chat_prints_the_line_and_the_answer(
 
 
 @pytest.mark.parametrize("wait", ["yes", "no"])
-def test_one_model_the_decisions_api_serves_is_asked_on_the_side(
-    monkeypatch, heard, wait
-):
+def test_one_model_decides_and_writes_the_line_in_one_request(heard, wait):
+    llm = ChatLLM("only", wait=wait)
+    llm.before_answer = (lambda: heard[1](LINE)) if wait == "yes" else join_side_call
+
+    text, result = talk(agent_flow(lambda: make_agent(llm))())
+
+    assert text == (f"{LINE}\n\nfrom only" if wait == "yes" else "from only")
+    assert "Review the lease" in str(llm.asked_for_line)
+    assert (llm.questions, len(llm.asked_for_line)) == ([], 1)
+    # The one that decides and writes, and the answer.
+    assert result.usage_metrics["successful_requests"] == 2
+
+
+def test_one_model_that_says_yes_without_a_line_shows_nothing(heard):
     llm = ChatLLM("only")
-    llm.before_answer = (lambda: heard[1](LINE)) if wait == "yes" else (lambda: None)
-    posted: list[Any] = []
+    llm.line, llm.before_answer = " ", join_side_call
 
-    def post(_: Any, text: str, questions: Any) -> Any:
-        posted.append((text, list(questions)))
-        return {"answers": [{"name": "wait", "choice": wait}], "usage": {}}
+    text, _ = talk(agent_flow(lambda: make_agent(llm))())
 
-    monkeypatch.setattr(llm_routing, "_uses_decisions_api", lambda _: True)
-    monkeypatch.setattr(llm_routing, "_post_decision", post)
+    assert (text, len(llm.asked_for_line)) == ("from only", 1)
+
+
+@pytest.mark.parametrize("how", ["handle_turn", "kickoff", "stream off"])
+def test_one_model_is_not_asked_when_nobody_follows_live(heard, how):
+    llm = ChatLLM("only")
+    agent = make_agent(llm)
+
+    if how == "handle_turn":
+        agent_flow(lambda: agent)().handle_turn("Review the lease", session_id="s1")
+    elif how == "kickoff":
+        agent.kickoff("Review the lease")
+    else:
+        talk(agent_flow(lambda: agent)(), stream=False)
+    join_side_call()
+
+    assert (len(llm.runs), llm.asked_for_line) == (1, [])
+
+
+def test_a_model_without_structured_answers_is_not_asked(heard, monkeypatch):
+    llm = ChatLLM("only")
+    monkeypatch.setattr(ChatLLM, "supports_function_calling", lambda _: False)
 
     text, _ = talk(agent_flow(lambda: make_agent(llm))())
     join_side_call()
 
-    assert text == (f"{LINE}\n\nfrom only" if wait == "yes" else "from only")
-    assert [names for _, names in posted] == [["wait"]]
-    assert "Review the lease" in posted[0][0]
-    assert len(llm.asked_for_line) == (1 if wait == "yes" else 0)
-
-
-def test_one_model_without_the_decisions_api_never_sends_a_line(heard):
-    llm = ChatLLM("only")
-
-    text, result = talk(agent_flow(lambda: make_agent(llm))())
-    join_side_call()
-
-    assert text == "from only"
-    assert (llm.questions, llm.asked_for_line) == ([], [])
-    assert result.usage_metrics["successful_requests"] == 1, "no request was added"
+    assert (text, llm.asked_for_line) == ("from only", [])
 
 
 def test_a_turn_with_another_providers_model_does_not_load_the_openai_sdk():
@@ -387,6 +403,9 @@ from crewai.llms.base_llm import BaseLLM
 class Other(BaseLLM):
     def call(self, *args, **kwargs):
         return "done"
+
+    def supports_function_calling(self):
+        return True
 
 agent = Agent(role="A", goal="G", backstory="B", llm=Other(model="other"), conversational=True)
 before = "openai" in sys.modules
