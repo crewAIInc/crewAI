@@ -36,6 +36,33 @@ class SkillParseError(ValueError):
     """Error raised when SKILL.md parsing fails."""
 
 
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """SafeLoader that refuses duplicate mapping keys.
+
+    Plain ``yaml.safe_load`` keeps the last value of a duplicated key and
+    silently drops the first, so a SKILL.md declaring ``name:`` (or
+    ``allowed-tools:``) twice would load with whichever value came last —
+    not necessarily the one a reviewer read.
+    """
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> Any:
+        seen: set[Any] = set()
+        for key_node, _ in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                continue  # `<<` merge key, expanded by the base loader
+            key = self.construct_object(key_node, deep=deep)
+            try:
+                duplicate = key in seen
+            except TypeError:
+                continue  # unhashable key: let the base loader report it
+            if duplicate:
+                raise SkillParseError(
+                    f"Duplicate key {key!r} in SKILL.md frontmatter"
+                )
+            seen.add(key)
+        return super().construct_mapping(node, deep=deep)
+
+
 def parse_frontmatter(content: str) -> tuple[dict[str, Any], str]:
     """Split SKILL.md content into frontmatter dict and body text.
 
@@ -63,7 +90,9 @@ def parse_frontmatter(content: str) -> tuple[dict[str, Any], str]:
     body = content[match.end() :].strip()
 
     try:
-        frontmatter = yaml.safe_load(yaml_content)
+        frontmatter = yaml.load(yaml_content, Loader=_UniqueKeyLoader)  # noqa: S506 - SafeLoader subclass
+    except SkillParseError:
+        raise
     except yaml.YAMLError as e:
         msg = f"Invalid YAML in frontmatter: {e}"
         raise SkillParseError(msg) from e
