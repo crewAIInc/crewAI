@@ -131,7 +131,9 @@ class SqliteProvider(BaseProvider):
             ValueError: If the checkpoint ID is not found.
         """
         db_path, checkpoint_id = location.rsplit("#", 1)
-        with closing(sqlite3.connect(db_path)) as conn, conn:
+        # A restore must not create a new database when the file is missing.
+        uri = f"{Path(db_path).resolve().as_uri()}?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as conn:
             row = conn.execute(_SELECT, (checkpoint_id,)).fetchone()
             if row is None:
                 raise ValueError(f"Checkpoint not found: {checkpoint_id}")
