@@ -40,7 +40,14 @@ class InvalidRefError(ValueError):
 
 def resolve_ref(ref: str, *, field: str) -> Any:
     """Return the Python symbol named by a project definition field."""
-    module_name, _, qualname = ref.partition(":")
+    # Refs come from YAML/JSON definitions, where the field can hold a
+    # number, bool or list instead of a string; report that the same way
+    # as any other malformed ref rather than crashing on .partition().
+    if not isinstance(ref, str):
+        raise InvalidRefError(
+            f"invalid {field} ref {ref!r}; expected 'module:qualname'"
+        )
+    module_name, _, qualname = (part.strip() for part in ref.partition(":"))
     if "<" in ref or not module_name or not qualname:
         raise InvalidRefError(
             f"invalid {field} ref {ref!r}; expected 'module:qualname'"
