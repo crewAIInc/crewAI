@@ -65,6 +65,11 @@ class RouterConfig:
     fallback_intent: str | None = "converse"
     intent_field: str = "intent"
 
+    def __post_init__(self) -> None:
+        """Treat a single route name as one label during dispatch and export."""
+        if isinstance(self.routes, str):
+            self.routes = (self.routes,) if self.routes else ()
+
 
 @dataclass
 class ConversationConfig:
