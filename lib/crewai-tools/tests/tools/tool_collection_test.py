@@ -229,3 +229,22 @@ class TestToolCollection(unittest.TestCase):
         self.assertEqual(len(filtered), 2)
         self.assertEqual(filtered[0], self.calculator_tool)
         self.assertEqual(filtered[1], self.translator_tool)
+
+    def test_remove_keeps_name_cache_for_remaining_duplicate(self):
+        first = self._create_mock_tool("dup", "First")
+        second = self._create_mock_tool("dup", "Second")
+        collection = ToolCollection([first, second])
+
+        collection.remove(first)
+
+        self.assertEqual(collection["dup"], second)
+
+    def test_pop_keeps_name_cache_for_remaining_duplicate(self):
+        first = self._create_mock_tool("dup", "First")
+        second = self._create_mock_tool("dup", "Second")
+        collection = ToolCollection([first, second])
+
+        popped = collection.pop(0)
+
+        self.assertEqual(popped, first)
+        self.assertEqual(collection["dup"], second)
