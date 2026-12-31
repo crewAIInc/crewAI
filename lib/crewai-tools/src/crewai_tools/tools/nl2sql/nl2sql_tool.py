@@ -164,6 +164,17 @@ def _has_sql_comment(sql: str, db_uri: str) -> bool:
 
 _AS_PAREN_RE = re.compile(r"\bAS\s*(?:(?:NOT\s+)?MATERIALIZED\s*)?\(", re.IGNORECASE)
 
+_NAME = r'(?:"(?:[^"]|"")+"|[\w$]+)'
+_NAMES = rf"{_NAME}(?:\s*,\s*{_NAME})*"
+_VALUE = r"(?:'(?:[^']|'')*'|[\w.+-]+)"
+# The clauses PostgreSQL allows between a recursive CTE's body and what follows it.
+_SEARCH_CYCLE_RE = re.compile(
+    rf"(?:\s*SEARCH\s+(?:BREADTH|DEPTH)\s+FIRST\s+BY\s+{_NAMES}\s+SET\s+{_NAME})?"
+    rf"(?:\s*CYCLE\s+{_NAMES}\s+SET\s+{_NAME}"
+    rf"(?:\s+TO\s+{_VALUE}\s+DEFAULT\s+{_VALUE})?\s+USING\s+{_NAME})?",
+    re.IGNORECASE,
+)
+
 
 def _iter_as_paren_matches(stmt: str) -> Iterator[re.Match[str]]:
     """Yield matches for ``AS (`` or ``AS [NOT] MATERIALIZED (`` outside of string
@@ -245,7 +256,13 @@ def _extract_main_query_after_cte(stmt: str) -> str | None:
     """
     last_cte_end = 0
     for m in _iter_as_paren_matches(stmt):
+        if m.start() < last_cte_end:
+            continue  # Inside the previous CTE's body.
+        if last_cte_end and not stmt[last_cte_end:].lstrip().startswith(","):
+            break  # In the main query, such as ``WINDOW w AS (...)``.
         last_cte_end = _find_matching_close_paren(stmt, m.end())
+        if clauses := _SEARCH_CYCLE_RE.match(stmt, last_cte_end):
+            last_cte_end = clauses.end()
 
     if last_cte_end > 0:
         remainder = stmt[last_cte_end:].strip().lstrip(",").strip()

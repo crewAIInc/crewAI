@@ -15,7 +15,10 @@ pytest.importorskip("sqlalchemy")
 from sqlalchemy import create_engine, text  # noqa: E402
 from sqlalchemy.exc import OperationalError  # noqa: E402
 
-from crewai_tools.tools.nl2sql.nl2sql_tool import NL2SQLTool  # noqa: E402
+from crewai_tools.tools.nl2sql.nl2sql_tool import (  # noqa: E402
+    NL2SQLTool,
+    _extract_main_query_after_cte,
+)
 
 
 SQLITE_URI = "sqlite://"  # in-memory
@@ -603,6 +606,93 @@ class TestCTEUnknownCommand:
 
 
 # SQL comment injection bypass tests
+
+
+class TestCTENamedWindow:
+    """``WINDOW w AS (...)`` looks like a CTE definition but is not one."""
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "WITH c AS (SELECT 1 AS a) SELECT a, SUM(a) OVER w AS t FROM c "
+            "WINDOW w AS (ORDER BY a) ORDER BY a",
+            "WITH c AS (SELECT a, SUM(a) OVER w AS t FROM (SELECT 1 AS a) "
+            "WINDOW w AS (ORDER BY a)) SELECT a, t FROM c",
+            "WITH b AS (SELECT 1 AS a), c AS (SELECT a FROM b) "
+            "SELECT a, SUM(a) OVER w AS t FROM c WINDOW w AS (ORDER BY a) LIMIT 5",
+        ],
+        ids=["main_query", "cte_body", "several_ctes"],
+    )
+    def test_read_runs_in_read_only_mode(self, query: str):
+        assert _make_tool()._run(query) == [{"a": 1, "t": 1}]
+
+    def test_write_before_window_blocked(self):
+        with pytest.raises(ValueError, match="'INSERT' statement after a CTE"):
+            _make_tool()._validate_query(
+                "WITH c AS (SELECT 1 AS a) INSERT INTO t "
+                "SELECT SUM(a) OVER w FROM c WINDOW w AS (ORDER BY a)"
+            )
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            "WITH c AS (SELECT 1 AS a) INSERT INTO t "
+            "SELECT SUM(a) OVER w FROM c WINDOW w AS (ORDER BY a)",
+            "WITH c AS (WITH b AS (SELECT 1 AS a) SELECT a FROM b) "
+            "INSERT INTO t SELECT a FROM c",
+            "WITH RECURSIVE c AS (SELECT 1 AS a UNION ALL SELECT a + 1 FROM c "
+            "WHERE a < 3) SEARCH BREADTH FIRST BY a SET ord "
+            "INSERT INTO t SELECT SUM(a) OVER w FROM c WINDOW w AS (ORDER BY a)",
+        ],
+        ids=["named_window", "nested_cte", "search_and_named_window"],
+    )
+    def test_write_is_committed(self, query: str):
+        tool = _make_tool(allow_dml=True)
+        session = MagicMock()
+        session.execute.return_value.returns_rows = False
+
+        with (
+            patch(f"{MODULE}.create_engine"),
+            patch(f"{MODULE}.sessionmaker", return_value=lambda: session),
+        ):
+            tool.execute_sql(query)
+
+        session.commit.assert_called_once()
+
+
+class TestCTESearchAndCycle:
+    """PostgreSQL allows SEARCH and CYCLE clauses after a recursive CTE's body."""
+
+    CTE = (
+        "WITH RECURSIVE c(a, b) AS "
+        "(SELECT 1, 1 UNION ALL SELECT a + 1, b FROM c WHERE a < 3) "
+    )
+    WINDOW = "SELECT SUM(a) OVER w FROM c WINDOW w AS (ORDER BY a)"
+    CLAUSES = pytest.mark.parametrize(
+        "clause",
+        [
+            "SEARCH BREADTH FIRST BY a SET ord",
+            "SEARCH DEPTH FIRST BY a, b SET ord",
+            "CYCLE a, b SET is_cycle USING path",
+            "CYCLE a SET is_cycle TO 'Y' DEFAULT 'N' USING path",
+            'SEARCH DEPTH FIRST BY "a" SET ord CYCLE a SET is_cycle USING path',
+        ],
+        ids=["search", "search_columns", "cycle", "cycle_values", "both"],
+    )
+
+    @CLAUSES
+    @pytest.mark.parametrize("next_cte", ["", ", d AS (SELECT 1)"])
+    def test_main_query_is_found(self, clause: str, next_cte: str):
+        main = f"INSERT INTO t {self.WINDOW}"
+        query = f"{self.CTE}{clause}{next_cte} {main}"
+        assert _extract_main_query_after_cte(query) == main
+
+    @CLAUSES
+    def test_read_allowed_and_write_blocked(self, clause: str):
+        tool = _make_tool()
+        tool._validate_query(f"{self.CTE}{clause} {self.WINDOW} ORDER BY 1")
+        with pytest.raises(ValueError, match="'INSERT' statement after a CTE"):
+            tool._validate_query(f"{self.CTE}{clause} INSERT INTO t {self.WINDOW}")
 
 
 class TestSQLCommentInjection:
