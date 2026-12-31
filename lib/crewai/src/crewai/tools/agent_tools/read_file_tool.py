@@ -294,13 +294,18 @@ def _read_xlsx_text(content: bytes, filename: str) -> str:
                 values = _row_text(row, writable)
                 if values is not None and not any(values):
                     continue
-                size = 0 if values is None else sum(map(len, values)) + len(values)
-                if values is None or len(values) > emittable or size > writable:
+                if values is None or len(values) > emittable:
+                    truncated = True
+                    break
+                # Count the actual CSV row, including quoting and doubled quotes.
+                start = out.tell()
+                size = writer.writerow(values)
+                if size > writable:
+                    out.truncate(start)
                     truncated = True
                     break
                 emittable -= len(values)
                 writable -= size
-                writer.writerow(values)
             rows = out.getvalue().rstrip("\n")
             sheets.append(f"Sheet: {sheet.title}\n{rows}")
             if truncated:
