@@ -8,6 +8,7 @@ from crewai.utilities.types import LLMMessage
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
 
 from crewai_tools.security.safe_path import validate_file_path
+from crewai_tools.utilities.image_media_type import detect_image_media_type
 
 
 ComplexityLevel = Literal["easy", "medium", "hard"]
@@ -149,8 +150,7 @@ class VisionTool(BaseTool):
                 image_data = image_path_url
             else:
                 try:
-                    base64_image = self._encode_image(image_path_url)
-                    image_data = f"data:image/jpeg;base64,{base64_image}"
+                    image_data = self._image_data_url(image_path_url)
                 except Exception as e:
                     return f"Error processing image: {e!s}"
 
@@ -173,15 +173,20 @@ class VisionTool(BaseTool):
             return f"An error occurred: {e!s}"
 
     @staticmethod
-    def _encode_image(image_path: str) -> str:
-        """Encode an image file as base64.
+    def _image_data_url(image_path: str) -> str:
+        """Read an image file as a base64 data URL.
+
+        The media type is detected from the file signature so PNG/GIF/WebP
+        inputs are not mislabelled as JPEG.
 
         Args:
             image_path: Path to the image file
 
         Returns:
-            Base64-encoded image data
+            A ``data:<media-type>;base64,...`` URL
         """
-        image_path = validate_file_path(image_path)
-        with open(image_path, "rb") as image_file:
-            return base64.b64encode(image_file.read()).decode()
+        validated_path = validate_file_path(image_path)
+        with open(validated_path, "rb") as image_file:
+            data = image_file.read()
+        media_type = detect_image_media_type(data, image_path)
+        return f"data:{media_type};base64,{base64.b64encode(data).decode()}"
