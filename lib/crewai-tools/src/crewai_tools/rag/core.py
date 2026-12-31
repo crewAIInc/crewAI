@@ -244,10 +244,16 @@ class RAG(Adapter):
     def _get_data_type(
         content: SourceContent, data_type: str | DataType | None = None
     ) -> DataType:
-        try:
-            if isinstance(data_type, str):
-                return DataType(data_type)
-        except Exception:  # noqa: S110
-            pass
+        if isinstance(data_type, str):
+            try:
+                return DataType(data_type.strip().lower())
+            except ValueError:
+                # A typo such as "pdf" for "pdf_file" used to fall back to
+                # inference silently, loading the content with the wrong
+                # loader instead of telling the caller what went wrong.
+                valid = ", ".join(sorted(member.value for member in DataType))
+                raise ValueError(
+                    f"Unknown data_type {data_type!r}. Expected one of: {valid}"
+                ) from None
 
         return content.data_type

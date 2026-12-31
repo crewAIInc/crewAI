@@ -168,3 +168,17 @@ def test_unsupported_loader_values_are_sanitized_for_storage(
     assert metadata["info"] == "{'k': 1}"
     assert metadata["score"] == 0.5
     assert "missing" not in metadata
+
+
+def test_unknown_data_type_string_is_rejected() -> None:
+    """A typo'd data_type raises instead of silently inferring another loader."""
+    with pytest.raises(ValueError, match="Unknown data_type 'pdf'"):
+        RAG._get_data_type(SourceContent("report.pdf"), "pdf")
+
+
+def test_data_type_string_is_case_and_space_insensitive() -> None:
+    """Known values still resolve when padded or differently cased."""
+    from crewai_tools.rag.data_types import DataType
+
+    resolved = RAG._get_data_type(SourceContent("report.pdf"), " PDF_File ")
+    assert resolved is DataType.PDF_FILE
