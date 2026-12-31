@@ -3,7 +3,7 @@ from importlib import import_module
 import os
 from pathlib import Path
 from typing import cast
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from crewai_tools.rag.base_loader import BaseLoader
 from crewai_tools.rag.chunkers.base_chunker import BaseChunker
@@ -149,6 +149,29 @@ class DataTypes:
 
             hostname = (url.hostname or "").lower()
             is_github = hostname == "github.com" or hostname.endswith(".github.com")
+
+            # YouTube URLs have dedicated loaders; without this they fall
+            # through to WEBSITE and the transcript/channel loaders are
+            # only reachable with an explicit data_type.
+            segments = [segment for segment in url.path.split("/") if segment]
+            if hostname == "youtu.be" and segments:
+                return DataType.YOUTUBE_VIDEO
+            if hostname == "youtube.com" or hostname.endswith(".youtube.com"):
+                if url.path.rstrip("/") == "/watch" and parse_qs(url.query).get("v"):
+                    return DataType.YOUTUBE_VIDEO
+                if len(segments) >= 2 and segments[0] in (
+                    "embed",
+                    "v",
+                    "shorts",
+                    "live",
+                ):
+                    return DataType.YOUTUBE_VIDEO
+                if segments and (
+                    (segments[0].startswith("@") and len(segments[0]) > 1)
+                    or (len(segments) >= 2 and segments[0] in ("channel", "c", "user"))
+                ):
+                    return DataType.YOUTUBE_CHANNEL
+
             if "docs" in url.netloc or (
                 "docs" in url.path and url.scheme != "file" and not is_github
             ):

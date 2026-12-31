@@ -154,3 +154,46 @@ class TestDataTypesNotebook:
 
     def test_inline_content_remains_text_without_explicit_type(self) -> None:
         assert DataTypes.from_content('{"nbformat": 4, "cells": []}') is DataType.TEXT
+
+
+class TestDataTypesYouTube:
+    """YouTube URLs route to the dedicated video/channel loaders."""
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://www.youtube.com/watch?list=PL123&v=dQw4w9WgXcQ",
+            "https://www.youtube.com/watch/?v=dQw4w9WgXcQ",
+            "https://youtu.be/dQw4w9WgXcQ",
+            "https://www.youtube.com/shorts/dQw4w9WgXcQ",
+            "https://www.youtube.com/live/dQw4w9WgXcQ?feature=share",
+            "https://m.youtube.com/embed/dQw4w9WgXcQ",
+        ],
+    )
+    def test_video_urls(self, url: str) -> None:
+        assert DataTypes.from_content(url) is DataType.YOUTUBE_VIDEO
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://www.youtube.com/@crewai",
+            "https://youtube.com/channel/UC123",
+            "https://www.youtube.com/c/crewai",
+            "https://www.youtube.com/user/crewai",
+        ],
+    )
+    def test_channel_urls(self, url: str) -> None:
+        assert DataTypes.from_content(url) is DataType.YOUTUBE_CHANNEL
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://notyoutube.com/watch?v=dQw4w9WgXcQ",
+            "https://youtube.com.evil.example/@crewai",
+            "https://www.youtube.com/",
+            "https://www.youtube.com/watch?list=PL123",
+        ],
+    )
+    def test_non_video_youtube_urls_are_websites(self, url: str) -> None:
+        assert DataTypes.from_content(url) is DataType.WEBSITE
