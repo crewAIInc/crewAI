@@ -45,14 +45,18 @@ def _run_sync(coro: Coroutine[None, None, T]) -> T:
     Returns:
         The result of the coroutine.
     """
+    # Detect the loop separately from running the coroutine: a RuntimeError
+    # raised by the coroutine itself must propagate, not be mistaken for
+    # "no running loop" and retried with asyncio.run() in this thread.
     try:
         asyncio.get_running_loop()
-        ctx = contextvars.copy_context()
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-            future = executor.submit(ctx.run, asyncio.run, coro)
-            return future.result()
     except RuntimeError:
         return asyncio.run(coro)
+
+    ctx = contextvars.copy_context()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(ctx.run, asyncio.run, coro)
+        return future.result()
 
 
 DEFAULT_TTL = 3600
