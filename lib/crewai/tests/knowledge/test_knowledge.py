@@ -484,6 +484,25 @@ def test_json_knowledge_source(mock_vector_db, tmpdir):
     mock_vector_db.query.assert_called_once()
 
 
+
+def test_json_knowledge_source_renders_json_scalars(tmpdir):
+    """Booleans/null keep their JSON spellings, not Python reprs."""
+    import json
+
+    json_path = Path(tmpdir.join("scalars.json"))
+    with open(json_path, "w", encoding="utf-8") as f:
+        json.dump({"active": True, "archived": False, "note": None}, f)
+
+    json_source = JSONKnowledgeSource(file_paths=[json_path])
+    content = "\n".join(json_source.content.values())
+
+    assert "active: true" in content
+    assert "archived: false" in content
+    assert "note: null" in content
+    assert "True" not in content
+    assert "False" not in content
+    assert "None" not in content
+
 def test_excel_knowledge_source(mock_vector_db, tmpdir):
     """Test ExcelKnowledgeSource with a simple Excel file."""
 

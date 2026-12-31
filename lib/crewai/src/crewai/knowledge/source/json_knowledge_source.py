@@ -30,6 +30,12 @@ class JSONKnowledgeSource(BaseFileKnowledgeSource):
         elif isinstance(data, list):
             for item in data:
                 text += f"{indent}- {self._json_to_text(item, level + 1)}\n"
+        elif data is True:
+            text += "true"
+        elif data is False:
+            text += "false"
+        elif data is None:
+            text += "null"
         else:
             text += f"{data!s}"
         return text
