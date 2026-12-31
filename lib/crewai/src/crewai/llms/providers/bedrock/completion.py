@@ -20,6 +20,7 @@ from crewai.llms.base_llm import (
     _configured_input,
     llm_call_context,
 )
+from crewai.llms.cache import CACHE_BREAKPOINT_KEY
 from crewai.llms.providers.utils.common import (
     claude_supports_vision,
     safe_tool_conversion,
@@ -250,6 +251,22 @@ _BEDROCK_VISION_MODEL: Final[re.Pattern[str]] = re.compile(
     r"openai\.gpt-6[.-]|amazon\.nova-(?:lite|pro|premier|2-lite)-v\d"
 )
 
+# Models that accept an explicit ``cachePoint`` in the Converse ``system``
+# field. Keep this list aligned with the Bedrock prompt-caching support table:
+# unsupported models reject the otherwise valid request with ValidationException.
+_BEDROCK_SYSTEM_CACHE_MODEL: Final[re.Pattern[str]] = re.compile(
+    r"^(?:(?:us|eu|apac|jp|au|in|us-gov|global|ca)\.)?(?:"
+    r"anthropic\.claude-(?:"
+    r"(?:fable|mythos)-(?:5|5-1|5-2)|"
+    r"haiku-(?:4-5-20251001-v1:0|5-5)|"
+    r"sonnet-(?:4-6|5|5-5|5-6)|"
+    r"opus-(?:4-5-20251101-v1:0|4-6-v1|4-7|4-8|5|5-5|5-6)"
+    r")|"
+    r"amazon\.nova-(?:2-lite|pro|lite|micro)-v1:0|"
+    r"amazon\.ergo-1\.0"
+    r")$"
+)
+
 
 class BedrockCompletion(BaseLLM):
     """AWS Bedrock native completion implementation using the Converse API.
@@ -416,13 +433,11 @@ class BedrockCompletion(BaseLLM):
         additional-model fields that affect input tokenization. Generation-only
         settings, such as output limits and sampling, are excluded.
         """
-        formatted_messages, system_message = self._format_messages_for_converse(
-            messages
-        )
+        formatted_messages, system_blocks = self._format_messages_for_converse(messages)
         converse_input: dict[str, Any] = {"messages": formatted_messages}
 
-        if system_message:
-            converse_input["system"] = [{"text": system_message}]
+        if system_blocks:
+            converse_input["system"] = system_blocks
 
         if tools:
             converse_input["toolConfig"] = {
@@ -522,7 +537,7 @@ class BedrockCompletion(BaseLLM):
                     from_agent=from_agent,
                 )
 
-                formatted_messages, system_message = self._format_messages_for_converse(
+                formatted_messages, system_blocks = self._format_messages_for_converse(
                     messages
                 )
 
@@ -532,11 +547,8 @@ class BedrockCompletion(BaseLLM):
                     "inferenceConfig": self._get_inference_config(),
                 }
 
-                if system_message:
-                    body["system"] = cast(
-                        "list[SystemContentBlockTypeDef]",
-                        cast(object, [{"text": system_message}]),
-                    )
+                if system_blocks:
+                    body["system"] = system_blocks
 
                 # Bedrock requires toolConfig when messages contain toolUse/toolResult
                 if tools:
@@ -665,7 +677,7 @@ class BedrockCompletion(BaseLLM):
                     from_agent=from_agent,
                 )
 
-                formatted_messages, system_message = self._format_messages_for_converse(
+                formatted_messages, system_blocks = self._format_messages_for_converse(
                     messages
                 )
 
@@ -675,11 +687,8 @@ class BedrockCompletion(BaseLLM):
                     "inferenceConfig": self._get_inference_config(),
                 }
 
-                if system_message:
-                    body["system"] = cast(
-                        "list[SystemContentBlockTypeDef]",
-                        cast(object, [{"text": system_message}]),
-                    )
+                if system_blocks:
+                    body["system"] = system_blocks
 
                 # Bedrock requires toolConfig when messages contain toolUse/toolResult
                 if tools:
@@ -1968,32 +1977,41 @@ class BedrockCompletion(BaseLLM):
 
     def _format_messages_for_converse(
         self, messages: str | list[LLMMessage]
-    ) -> tuple[list[LLMMessage], str | None]:
+    ) -> tuple[list[LLMMessage], list[SystemContentBlockTypeDef]]:
         """Format messages for Converse API following AWS documentation.
 
-        Note: Returns dict[str, Any] instead of LLMMessage because Bedrock uses
-        a different content structure: {"role": str, "content": [{"text": str}]}
-        rather than the standard {"role": str, "content": str}.
+        Return the conversation and the separate system blocks shared by
+        Converse, ConverseStream, and CountTokens.
         """
         # Use base class formatting first
         formatted_messages = self._format_messages(messages)
 
         converse_messages: list[LLMMessage] = []
         system_message: str | None = None
+        cache_end = 0
+        separator = "\n\n"
         pending_tool_results: list[dict[str, Any]] = []
 
-        for message in formatted_messages:
+        for index, message in enumerate(formatted_messages):
             role = message.get("role")
             content = message.get("content", "")
             tool_calls = message.get("tool_calls")
             tool_call_id = message.get("tool_call_id")
 
             if role == "system":
-                # Converse API handles system messages separately
                 if system_message:
-                    system_message += f"\n\n{content}"
+                    system_message += f"{separator}{content}"
                 else:
                     system_message = cast(str, content)
+                # Base formatting strips markers from its copies. Use the last
+                # marked system message as the end of the stable prefix.
+                if (
+                    isinstance(messages, list)
+                    and isinstance(content, str)
+                    and content
+                    and messages[index].get(CACHE_BREAKPOINT_KEY) is True
+                ):
+                    cache_end = len(system_message)
             elif role == "tool":
                 if not tool_call_id:
                     raise ValueError("Tool message missing required tool_call_id")
@@ -2121,7 +2139,20 @@ class BedrockCompletion(BaseLLM):
                 }
             else:
                 merged.append(message)
-        return merged, system_message
+        system_blocks: list[SystemContentBlockTypeDef] = []
+        model_id = self.model_id.lower().removeprefix("bedrock/")
+        if (
+            system_message
+            and cache_end
+            and _BEDROCK_SYSTEM_CACHE_MODEL.fullmatch(model_id)
+        ):
+            system_blocks.append({"text": system_message[:cache_end]})
+            system_blocks.append({"cachePoint": {"type": "default"}})
+            # The block boundary replaces the separator between system messages.
+            system_message = system_message[cache_end + len(separator) :]
+        if system_message:
+            system_blocks.append({"text": system_message})
+        return merged, system_blocks
 
     @staticmethod
     def _messages_contain_tool_content(messages: list[LLMMessage]) -> bool:

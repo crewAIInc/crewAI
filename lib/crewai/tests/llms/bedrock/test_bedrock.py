@@ -677,10 +677,10 @@ def test_bedrock_message_formatting():
         {"role": "user", "content": "How are you?"}
     ]
 
-    formatted_messages, system_message = llm._format_messages_for_converse(test_messages)
+    formatted_messages, system_blocks = llm._format_messages_for_converse(test_messages)
 
     # System message should be extracted
-    assert system_message == "You are a helpful assistant."
+    assert system_blocks == [{"text": "You are a helpful assistant."}]
 
     # Remaining messages should be in Converse format
     assert len(formatted_messages) >= 3
@@ -733,6 +733,175 @@ def test_bedrock_tool_conversion():
     assert bedrock_tools[0]["toolSpec"]["name"] == "test_tool"
     assert bedrock_tools[0]["toolSpec"]["description"] == "A test tool"
     assert "inputSchema" in bedrock_tools[0]["toolSpec"]
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "bedrock/us.anthropic.claude-sonnet-4-6",
+        "bedrock/global.anthropic.claude-sonnet-5-6",
+        "bedrock/us.anthropic.claude-opus-5-6",
+        "bedrock/amazon.nova-lite-v1:0",
+    ],
+)
+def test_bedrock_adds_system_cache_point_for_supported_models(
+    bedrock_mocks, model
+):
+    """A marked system prompt becomes a system-level Converse cachePoint."""
+    from crewai.events.event_bus import crewai_event_bus
+    from crewai.llms.cache import mark_cache_breakpoint
+
+    _, mock_client = bedrock_mocks
+    llm = LLM(model=model)
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "test_tool",
+                "description": "A test tool",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        }
+    ]
+    messages = [
+        mark_cache_breakpoint({"role": "system", "content": "stable system"}),
+        {"role": "user", "content": "hello"},
+    ]
+
+    with patch.object(crewai_event_bus, "emit"):
+        llm.call(messages, tools=tools)
+
+    request = mock_client.converse.call_args.kwargs
+    assert request["system"] == [
+        {"text": "stable system"},
+        {"cachePoint": {"type": "default"}},
+    ]
+    assert all("cachePoint" not in tool for tool in request["toolConfig"]["tools"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "operation", ["call", "acall", "stream", "astream", "count_tokens"]
+)
+@pytest.mark.parametrize("final_system_marked", [False, True])
+async def test_bedrock_cache_point_preserves_stable_system_prefix(
+    bedrock_mocks, operation, final_system_marked
+):
+    from crewai.events.event_bus import crewai_event_bus
+    from crewai.llms.cache import mark_cache_breakpoint
+
+    _, mock_client = bedrock_mocks
+    llm = LLM(
+        model="bedrock/us.anthropic.claude-sonnet-4-6",
+        stream=operation in ("stream", "astream"),
+    )
+    first_system = {"role": "system", "content": "stable system"}
+    if final_system_marked:
+        final_system = mark_cache_breakpoint(
+            {"role": "system", "content": "stable instructions"}
+        )
+        expected_system = [
+            {"text": "stable system\n\nstable instructions"},
+            {"cachePoint": {"type": "default"}},
+        ]
+    else:
+        first_system = mark_cache_breakpoint(first_system)
+        final_system = {"role": "system", "content": "**Step 1 result:** volatile"}
+        expected_system = [
+            {"text": "stable system"},
+            {"cachePoint": {"type": "default"}},
+            {"text": "**Step 1 result:** volatile"},
+        ]
+    messages = [first_system, {"role": "user", "content": "hello"}, final_system]
+
+    with patch.object(crewai_event_bus, "emit"):
+        if operation == "count_tokens":
+            mock_client.count_tokens.return_value = {"inputTokens": 42}
+            llm.get_input_tokens_count(messages)
+            request = mock_client.count_tokens.call_args.kwargs["input"]["converse"]
+        elif operation in ("acall", "astream"):
+            client = AsyncMock()
+            client.converse.return_value = mock_client.converse.return_value
+            client.converse_stream.return_value = {"stream": []}
+            with patch.object(llm, "_ensure_async_client", return_value=client):
+                await llm.acall(messages)
+            method = client.converse_stream if operation == "astream" else client.converse
+            request = method.await_args.kwargs
+        else:
+            llm.call(messages)
+            method = (
+                mock_client.converse_stream
+                if operation == "stream"
+                else mock_client.converse
+            )
+            request = method.call_args.kwargs
+
+    assert request["system"] == expected_system
+    assert all("cache_breakpoint" not in msg for msg in request["messages"])
+    assert (final_system if final_system_marked else first_system)["cache_breakpoint"]
+
+
+def test_bedrock_cache_point_uses_last_marked_system_message(bedrock_mocks):
+    from crewai.llms.cache import mark_cache_breakpoint
+
+    llm = LLM(model="bedrock/us.anthropic.claude-sonnet-4-6")
+    messages = [
+        mark_cache_breakpoint({"role": "system", "content": "stable"}),
+        {"role": "user", "content": "query"},
+        mark_cache_breakpoint({"role": "system", "content": "instructions"}),
+        {"role": "system", "content": "step 1"},
+        {"role": "system", "content": "step 2"},
+    ]
+    _, system_blocks = llm._format_messages_for_converse(messages)
+    assert system_blocks == [
+        {"text": "stable\n\ninstructions"},
+        {"cachePoint": {"type": "default"}},
+        {"text": "step 1\n\nstep 2"},
+    ]
+
+
+def test_bedrock_empty_system_marker_does_not_cache_later_content(bedrock_mocks):
+    from crewai.llms.cache import mark_cache_breakpoint
+
+    llm = LLM(model="bedrock/us.anthropic.claude-sonnet-4-6")
+    messages = [
+        mark_cache_breakpoint({"role": "system", "content": ""}),
+        mark_cache_breakpoint({"role": "user", "content": "query"}),
+        {"role": "system", "content": "volatile"},
+    ]
+    _, system_blocks = llm._format_messages_for_converse(messages)
+    assert system_blocks == [{"text": "volatile"}]
+
+
+@pytest.mark.parametrize(
+    ("model", "marked"),
+    [
+        ("bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0", True),
+        ("bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0", True),
+        ("bedrock/us.anthropic.claude-sonnet-4-20250514-v1:0", True),
+        ("bedrock/us.anthropic.claude-opus-4-1-20250805-v1:0", True),
+        ("bedrock/us.anthropic.claude-3-7-sonnet-20250219-v1:0", True),
+        ("bedrock/openai.gpt-oss-20b-1:0", True),
+        ("bedrock/us.anthropic.claude-sonnet-4-6", False),
+    ],
+)
+def test_bedrock_omits_system_cache_point_when_not_applicable(
+    bedrock_mocks, model, marked
+):
+    """Unsupported models and unmarked prompts retain the existing payload."""
+    from crewai.events.event_bus import crewai_event_bus
+    from crewai.llms.cache import mark_cache_breakpoint
+
+    _, mock_client = bedrock_mocks
+    llm = LLM(model=model)
+    system = {"role": "system", "content": "stable system"}
+    messages = [mark_cache_breakpoint(system) if marked else system]
+
+    with patch.object(crewai_event_bus, "emit"):
+        llm.call(messages)
+
+    request = mock_client.converse.call_args.kwargs
+    assert request["system"] == [{"text": "stable system"}]
 
 
 def test_bedrock_environment_variable_credentials(monkeypatch):
@@ -843,6 +1012,27 @@ def test_bedrock_input_token_count_forwards_converse_payload(bedrock_mocks):
             }
         },
     )
+
+
+def test_bedrock_input_token_count_includes_system_cache_point(bedrock_mocks):
+    """CountTokens receives the same marked system prefix as Converse."""
+    from crewai.llms.cache import mark_cache_breakpoint
+
+    _, client = bedrock_mocks
+    llm = LLM(model="bedrock/us.anthropic.claude-sonnet-4-6")
+    client.count_tokens.return_value = {"inputTokens": 42}
+    messages = [
+        mark_cache_breakpoint({"role": "system", "content": "stable system"}),
+        {"role": "user", "content": "hello"},
+    ]
+
+    assert llm.get_input_tokens_count(messages) == 42
+
+    converse = client.count_tokens.call_args.kwargs["input"]["converse"]
+    assert converse["system"] == [
+        {"text": "stable system"},
+        {"cachePoint": {"type": "default"}},
+    ]
 
 
 def test_bedrock_input_token_count_uses_character_fallback_for_unsupported_models(
@@ -1289,9 +1479,9 @@ def test_bedrock_groups_three_tool_results():
         {"role": "tool", "tool_call_id": "tool-3", "content": "AMZN up 1.2%"},
     ]
 
-    formatted_messages, system_message = llm._format_messages_for_converse(messages)
+    formatted_messages, system_blocks = llm._format_messages_for_converse(messages)
 
-    assert system_message is None
+    assert system_blocks == []
     assert [message["role"] for message in formatted_messages] == [
         "user",
         "assistant",
