@@ -33,7 +33,7 @@ Com o token do deployment, qualquer pessoa que saiba o `session_id` de um chat p
 
 ## Chat
 
-Inicie uma sessão e depois envie mensagens para ela:
+Inicie uma sessão. Ela retorna um `session_id`, que as outras rotas usam:
 
 ```http
 POST /chat/start
@@ -51,7 +51,11 @@ Content-Type: application/json
 {"message": "Remember that my project is Cedar Finch."}
 ```
 
-Cada mensagem retorna um `kickoff_id`, que identifica o turno. Uma sessão executa um turno por vez. Enquanto um turno roda ou aguarda uma resposta, outra mensagem recebe `409` com `"code": "session_busy"`.
+Cada mensagem retorna um `kickoff_id`, que identifica o turno. Uma sessão executa um turno por vez. Enquanto um turno roda ou aguarda uma resposta, outra mensagem recebe `409`:
+
+```json
+{"detail": {"code": "session_busy", "kickoff_id": "<kickoff_id>"}}
+```
 
 Uma mensagem também pode levar:
 
@@ -148,7 +152,9 @@ POST /stop/<kickoff_id>
 Authorization: Bearer <deployment-token>
 ```
 
-O stream termina com `turn_failed` e um `reason` igual a `"stopped"`. A sessão aceita a próxima mensagem na hora.
+Isso interrompe um turno em execução. O stream dele termina com `turn_failed` e um `reason` igual a `"stopped"`. Depois, envie a próxima mensagem. Se ela receber `session_busy`, o turno interrompido ainda está terminando, então tente de novo.
+
+Isso não encerra um turno que aguarda uma aprovação. Nesse caso, [responda](#answer-a-tool-approval) com `reject`.
 
 ## Executar uma vez {#run-it-once}
 

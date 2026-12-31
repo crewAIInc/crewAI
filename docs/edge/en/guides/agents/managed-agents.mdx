@@ -33,7 +33,7 @@ With the deployment token, anyone who knows a chat's `session_id` can read and c
 
 ## Chat
 
-Start a session, then send messages to it:
+Start a session. It returns a `session_id`, which the other routes take:
 
 ```http
 POST /chat/start
@@ -51,7 +51,11 @@ Content-Type: application/json
 {"message": "Remember that my project is Cedar Finch."}
 ```
 
-Each message returns a `kickoff_id`, which identifies the turn. A session runs one turn at a time. While a turn runs or waits for an answer, another message gets `409` with `"code": "session_busy"`.
+Each message returns a `kickoff_id`, which identifies the turn. A session runs one turn at a time. While a turn runs or waits for an answer, another message gets `409`:
+
+```json
+{"detail": {"code": "session_busy", "kickoff_id": "<kickoff_id>"}}
+```
 
 A message can also carry:
 
@@ -148,7 +152,9 @@ POST /stop/<kickoff_id>
 Authorization: Bearer <deployment-token>
 ```
 
-The stream ends with `turn_failed` and a `reason` of `"stopped"`. The session takes the next message right away.
+This stops a running turn. Its stream ends with `turn_failed` and a `reason` of `"stopped"`. Then send the next message. If it gets `session_busy`, the stopped turn is still ending, so try again.
+
+It doesn't end a turn that is waiting for an approval. [Answer it](#answer-a-tool-approval) with `reject` instead.
 
 ## Run it once {#run-it-once}
 

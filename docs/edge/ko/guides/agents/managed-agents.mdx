@@ -33,7 +33,7 @@ crewai deploy validate
 
 ## 채팅
 
-세션을 시작한 다음 메시지를 보내세요:
+세션을 시작하세요. 다른 경로에서 사용할 `session_id`가 반환됩니다:
 
 ```http
 POST /chat/start
@@ -51,7 +51,11 @@ Content-Type: application/json
 {"message": "Remember that my project is Cedar Finch."}
 ```
 
-각 메시지는 해당 턴을 식별하는 `kickoff_id`를 반환합니다. 세션은 한 번에 하나의 턴만 실행합니다. 턴이 실행 중이거나 답변을 기다리는 동안 보낸 메시지는 `"code": "session_busy"`와 함께 `409`를 받습니다.
+각 메시지는 해당 턴을 식별하는 `kickoff_id`를 반환합니다. 세션은 한 번에 하나의 턴만 실행합니다. 턴이 실행 중이거나 답변을 기다리는 동안 보낸 메시지는 `409`를 받습니다:
+
+```json
+{"detail": {"code": "session_busy", "kickoff_id": "<kickoff_id>"}}
+```
 
 메시지에는 다음 필드도 넣을 수 있습니다:
 
@@ -148,7 +152,9 @@ POST /stop/<kickoff_id>
 Authorization: Bearer <deployment-token>
 ```
 
-스트림은 `reason`이 `"stopped"`인 `turn_failed`로 끝납니다. 세션은 바로 다음 메시지를 받을 수 있습니다.
+실행 중인 턴을 중지합니다. 해당 턴의 스트림은 `reason`이 `"stopped"`인 `turn_failed`로 끝납니다. 그런 다음 다음 메시지를 보내세요. `session_busy`를 받으면 중지된 턴이 아직 끝나는 중이므로 다시 시도하세요.
+
+승인을 기다리는 턴은 이 방법으로 끝나지 않습니다. 대신 `reject`로 [답변하세요](#answer-a-tool-approval).
 
 ## 한 번만 실행하기 {#run-it-once}
 

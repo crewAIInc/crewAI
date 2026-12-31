@@ -33,7 +33,7 @@ crewai deploy validate
 
 ## المحادثة
 
-ابدأ جلسة، ثم أرسل الرسائل إليها:
+ابدأ جلسة. يعيد الطلب `session_id` تستخدمه المسارات الأخرى:
 
 ```http
 POST /chat/start
@@ -51,7 +51,11 @@ Content-Type: application/json
 {"message": "Remember that my project is Cedar Finch."}
 ```
 
-تعيد كل رسالة `kickoff_id` يحدد الدور. تشغّل الجلسة دورًا واحدًا في كل مرة. وأثناء تشغيل دور أو انتظاره لإجابة، تتلقى أي رسالة أخرى `409` مع `"code": "session_busy"`.
+تعيد كل رسالة `kickoff_id` يحدد الدور. تشغّل الجلسة دورًا واحدًا في كل مرة. وأثناء تشغيل دور أو انتظاره لإجابة، تتلقى أي رسالة أخرى `409`:
+
+```json
+{"detail": {"code": "session_busy", "kickoff_id": "<kickoff_id>"}}
+```
 
 يمكن أن تحمل الرسالة أيضًا:
 
@@ -148,7 +152,9 @@ POST /stop/<kickoff_id>
 Authorization: Bearer <deployment-token>
 ```
 
-ينتهي البث بـ `turn_failed` وتكون قيمة `reason` فيه `"stopped"`. وتقبل الجلسة الرسالة التالية فورًا.
+يوقف هذا الطلب دورًا قيد التشغيل. وينتهي بث ذلك الدور بـ `turn_failed` وتكون قيمة `reason` فيه `"stopped"`. بعد ذلك أرسل الرسالة التالية. وإذا تلقت `session_busy`، فالدور الموقوف لم ينتهِ بعد، فأعد المحاولة.
+
+لا يُنهي هذا الطلب دورًا ينتظر موافقة. [أجب عنه](#answer-a-tool-approval) بـ `reject` بدلًا من ذلك.
 
 ## التشغيل لمرة واحدة {#run-it-once}
 
