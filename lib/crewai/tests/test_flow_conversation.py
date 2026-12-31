@@ -398,6 +398,40 @@ class TestConversationalFlow:
         assert llm.call.call_args.kwargs["response_format"] is ResearchRoute
         assert flow.state.messages[-1].content == "researched"
 
+    @pytest.mark.parametrize(
+        ("reply", "expected"),
+        [
+            ('"research"', "researched"),
+            ("research", "researched"),
+            ('{"intent": "research"}', "researched"),
+            ('"unknown"', "clarify"),
+            ('["research"]', "clarify"),
+            ("null", "clarify"),
+        ],
+    )
+    def test_router_handles_text_and_json_replies(
+        self, reply: str, expected: str
+    ) -> None:
+        """A JSON string names the same route as a plain text label."""
+        llm = MagicMock()
+        llm.call.return_value = reply
+
+        @ConversationConfig(
+            router=RouterConfig(
+                llm=llm, routes=["research", "clarify"], fallback_intent="clarify"
+            )
+        )
+        class RoutedFlow(ConversationalFlow):
+            @listen("research")
+            def run_research(self) -> str:
+                return "researched"
+
+            @listen("clarify")
+            def ask_clarification(self) -> str:
+                return "clarify"
+
+        assert RoutedFlow().handle_turn("Research CrewAI") == expected
+
     def test_router_config_falls_back_for_invalid_intent(self) -> None:
         class ResearchRoute(BaseModel):
             intent: str
