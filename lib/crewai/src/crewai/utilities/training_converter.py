@@ -103,9 +103,17 @@ Respond with ONLY the requested information, nothing else.
         return response
 
     def _parse_list(self, response: str) -> list[Any]:
+        candidate = response
+        if response.startswith("```"):
+            from crewai.artifacts import unwrap_fence
+
+            body, language = unwrap_fence(response)
+            if language in (None, "json"):
+                candidate = body.strip()
+
         try:
-            if response.startswith("["):
-                parsed: list[Any] = json.loads(response)
+            if candidate.startswith("["):
+                parsed: list[Any] = json.loads(candidate)
                 return parsed
 
             items: list[str] = [
