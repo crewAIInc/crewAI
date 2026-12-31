@@ -139,7 +139,10 @@ class UsageMetrics(BaseModel):
             # Bedrock Converse: ``inputTokens`` excludes cache reads/writes.
             return (
                 _coerce_int(usage_data.get("inputTokens"))
-                + _coerce_int(usage_data.get("cacheReadInputTokens"))
+                + _coerce_int(
+                    usage_data.get("cacheReadInputTokens")
+                    or usage_data.get("cacheReadInputTokenCount")
+                )
                 + _coerce_int(usage_data.get("cacheWriteInputTokens"))
             )
 
@@ -153,7 +156,8 @@ class UsageMetrics(BaseModel):
 
         Accepts the full set of key aliases CrewAI providers emit:
         ``prompt_tokens`` / ``prompt_token_count`` (Gemini) / ``input_tokens``
-        (Anthropic), and the equivalent completion / cached-prompt aliases.
+        (Anthropic) / ``inputTokens`` (Bedrock), and the equivalent
+        completion / cached-prompt aliases.
         Mirrors ``BaseLLM._track_token_usage_internal`` so per-LLM totals,
         flow-level aggregation, and OTel spans agree on every provider.
 
@@ -178,6 +182,7 @@ class UsageMetrics(BaseModel):
             "cached_prompt_tokens",
             "cache_read_input_tokens",
             "cacheReadInputTokens",
+            "cacheReadInputTokenCount",
         )
         if not cached_prompt_tokens:
             details = usage_data.get("prompt_tokens_details")
