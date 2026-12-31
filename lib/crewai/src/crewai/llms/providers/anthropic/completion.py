@@ -950,16 +950,17 @@ class AnthropicCompletion(BaseLLM):
         from crewai.llms.cache import CACHE_BREAKPOINT_KEY
 
         # Read cache_breakpoint flags from raw input BEFORE super strips them.
-        # We track the CONTENT of marked user/assistant messages so we can
-        # locate the corresponding block in formatted_messages — Anthropic
-        # rewrites tool results into user messages, so positional indices
-        # do not survive the conversion. We must stamp the original stable
-        # message (typically the initial task prompt), not whatever happens
-        # to be the trailing user-role block after tool_result expansion.
+        # We track the INPUT index of marked user messages and stamp the
+        # formatted message built from that input — Anthropic rewrites tool
+        # results into user messages, so output indices do not line up with
+        # input indices. We must stamp the original stable message (typically
+        # the initial task prompt), not whatever happens to be the trailing
+        # user-role block after tool_result expansion. Repeated text is stamped
+        # once, at its first marked message.
         cache_system = False
-        cache_match_contents: list[str] = []
+        cache_user_indices: dict[str, int] = {}
         if not isinstance(messages, str):
-            for m in messages:
+            for i, m in enumerate(messages):
                 if not (isinstance(m, dict) and m.get(CACHE_BREAKPOINT_KEY)):
                     continue
                 role = m.get("role")
@@ -974,7 +975,7 @@ class AnthropicCompletion(BaseLLM):
                     continue
                 raw_content = m.get("content")
                 if isinstance(raw_content, str) and raw_content:
-                    cache_match_contents.append(raw_content)
+                    cache_user_indices.setdefault(raw_content, i)
                     continue
                 if isinstance(raw_content, list):
                     # Pull text from a single-text-block list so callers that
@@ -985,7 +986,7 @@ class AnthropicCompletion(BaseLLM):
                         if isinstance(b, dict) and b.get("type") == "text"
                     ]
                     if len(text_blocks) == 1 and isinstance(text_blocks[0], str):
-                        cache_match_contents.append(text_blocks[0])
+                        cache_user_indices.setdefault(text_blocks[0], i)
 
         base_formatted = super()._format_messages(messages)
 
@@ -993,7 +994,7 @@ class AnthropicCompletion(BaseLLM):
         system_message: str | None = None
         pending_tool_results: list[dict[str, Any]] = []
 
-        for message in base_formatted:
+        for i, message in enumerate(base_formatted):
             role = message.get("role")
             content = message.get("content", "")
 
@@ -1077,6 +1078,8 @@ class AnthropicCompletion(BaseLLM):
                     formatted_messages.append(
                         LLMMessage(role=role_str, content=content_str)
                     )
+                if i in cache_user_indices.values():
+                    self._stamp_cache_control_on_message(formatted_messages[-1])
 
         if pending_tool_results:
             formatted_messages.append({"role": "user", "content": pending_tool_results})
@@ -1086,31 +1089,6 @@ class AnthropicCompletion(BaseLLM):
             formatted_messages.append({"role": "user", "content": "Hello"})
         elif formatted_messages[0]["role"] != "user":
             formatted_messages.insert(0, {"role": "user", "content": "Hello"})
-
-        # Stamp cache_control on the message(s) whose original content was
-        # marked. We scan formatted_messages in order and stamp the first
-        # match per marked content — Anthropic permits up to 4 cache
-        # breakpoints per request, which is more than enough for our usage.
-        # Matching by content (rather than position) handles the ReAct
-        # case where tool_result blocks get expanded into trailing user
-        # messages: the stable initial-task prompt still maps cleanly.
-        for needle in cache_match_contents:
-            for fm in formatted_messages:
-                if fm.get("role") != "user":
-                    continue
-                content = fm.get("content")
-                if isinstance(content, str) and content == needle:
-                    self._stamp_cache_control_on_message(fm)
-                    break
-                if isinstance(content, list):
-                    fm_texts: list[str] = [
-                        b.get("text", "")
-                        for b in content
-                        if isinstance(b, dict) and b.get("type") == "text"
-                    ]
-                    if len(fm_texts) == 1 and fm_texts[0] == needle:
-                        self._stamp_cache_control_on_message(fm)
-                        break
 
         # And the end of the request. A turn only appends to it, the model's
         # tool calls and then their results, so the next call reads all of
@@ -1128,7 +1106,7 @@ class AnthropicCompletion(BaseLLM):
                     for block in content
                 )
         if (
-            cache_match_contents
+            cache_user_indices
             and last.get("role") == "user"
             and last.get("content")
             and stamped + cache_system < 4
