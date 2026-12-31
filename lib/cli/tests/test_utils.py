@@ -66,6 +66,29 @@ def test_tree_find_and_replace_no_matches(temp_tree):
     }
 
 
+def test_tree_find_and_replace_leaves_binary_files_untouched(temp_tree):
+    binary_path = os.path.join(temp_tree, "logo.png")
+    payload = b"\x89PNG\r\n\x1a\n\xff\xfe\x00\x01binary\x80\x81"
+    with open(binary_path, "wb") as f:
+        f.write(payload)
+
+    utils.tree_find_and_replace(temp_tree, "world", "universe")
+
+    with open(binary_path, "rb") as f:
+        assert f.read() == payload
+    with open(os.path.join(temp_tree, "file1.txt")) as f:
+        assert f.read() == "Hello, universe!"
+
+
+def test_tree_find_and_replace_does_not_rewrite_unmatched_files(temp_tree):
+    unmatched = os.path.join(temp_tree, "file2.txt")
+    os.utime(unmatched, (1_000_000, 1_000_000))
+
+    utils.tree_find_and_replace(temp_tree, "world", "universe")
+
+    assert os.path.getmtime(unmatched) == 1_000_000
+
+
 def test_tree_copy_full_structure(temp_tree):
     dest_dir = tempfile.mkdtemp()
     try:
