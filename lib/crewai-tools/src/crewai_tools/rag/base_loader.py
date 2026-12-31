@@ -37,4 +37,7 @@ class BaseLoader(ABC):
         source_ref = source_ref or ""
         content = content or ""
 
-        return compute_sha256(source_ref + content)
+        # Length-prefix the source reference: plain concatenation makes
+        # ("ab", "c") and ("a", "bc") hash identically, so different
+        # documents could share a doc_id and be deduplicated away.
+        return compute_sha256(f"{len(source_ref)}:{source_ref}{content}")
