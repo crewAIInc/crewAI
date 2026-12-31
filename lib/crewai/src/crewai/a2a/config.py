@@ -683,7 +683,7 @@ class A2AServerConfig(BaseModel):
     )
     auth: ServerAuthScheme | None = Field(
         default=None,
-        description="Authentication scheme for A2A endpoints. Defaults to SimpleTokenAuth using AUTH_TOKEN env var.",
+        description="Authentication scheme for A2A endpoints. Defaults to None; the server hosting the agent must enforce it.",
     )
 
     @model_validator(mode="after")
