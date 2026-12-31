@@ -71,6 +71,8 @@ Uma execução restaurada tem as chaves de API e as credenciais da AWS com que o
 
 Um checkpoint salva um callback como o caminho pontuado de uma função de nível de módulo, como `"my_project.hooks.on_task_done"`, e o importa novamente na restauração. Um checkpoint é dado, então o CrewAI só importa esses caminhos quando a variável de ambiente `CREWAI_DESERIALIZE_CALLBACKS=1` está definida. Sem ela, restaurar um checkpoint que nomeia um callback lança um `ValueError`. Defina-a apenas para arquivos de checkpoint em que você confia.
 
+Um `MCPServerStdio` no `mcps` de um agente inicia o programa indicado pelo seu `command`. Um checkpoint é dado, então uma restauração só aceita um quando `CREWAI_DESERIALIZE_CALLBACKS=1` está definido. Sem ela, restaurar um checkpoint que contém um `MCPServerStdio` lança um `ValueError`. Defina-a apenas para arquivos de checkpoint em que você confia, ou atribua `agent.mcps` novamente depois de `from_checkpoint()`. Servidores MCP acessados por HTTP ou SSE, e referências em string, são restaurados como antes.
+
 Estes itens não são salvos e não rodam após uma restauração:
 
 - Lambdas, closures, métodos vinculados como `notifier.on_task_done`, objetos `functools.partial` e instâncias chamáveis. O CrewAI emite o aviso `A ... callback cannot be saved in a checkpoint` quando você passa um deles para uma `Task`, um `Agent`, uma `Crew` ou uma ferramenta; definir o atributo depois não emite aviso. Uma `cache_function` de ferramenta desse tipo é restaurada como uma função que nunca guarda em cache.

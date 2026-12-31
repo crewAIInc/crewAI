@@ -160,7 +160,9 @@ def test_key_written_in_code_is_left_out_and(
     assert "token" in data["args_schema"]["properties"]
 
 
-def test_key_that_no_variable_holds_is_restored_as_it_was(tmp_path: Path) -> None:
+def test_key_that_no_variable_holds_is_restored_as_it_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     agent = _agent(
         tools=[
             SearchTool(api_key="planted-key", login=Login(password="planted-word")),
@@ -180,6 +182,7 @@ def test_key_that_no_variable_holds_is_restored_as_it_was(tmp_path: Path) -> Non
     )
     _, config = _save(_crew(agent), tmp_path)
 
+    monkeypatch.setenv("CREWAI_DESERIALIZE_CALLBACKS", "1")
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         restored = Crew.from_checkpoint(config).agents[0]
@@ -411,6 +414,7 @@ def test_mcp_credentials_from_the_environment_are_read_back(
     ]
     text, config = _save(_crew(_agent(mcps=mcps)), tmp_path)
 
+    monkeypatch.setenv("CREWAI_DESERIALIZE_CALLBACKS", "1")
     assert "planted" not in text
     restored = Crew.from_checkpoint(config).agents[0].mcps
     assert [m if isinstance(m, str) else m.model_dump() for m in restored] == [
@@ -443,6 +447,7 @@ def test_mcp_credentials_whose_variable_is_gone_are_left_out(
     assert "planted" not in text
     monkeypatch.delenv("LOST_KEY")
 
+    monkeypatch.setenv("CREWAI_DESERIALIZE_CALLBACKS", "1")
     with pytest.warns(UserWarning, match="headers.Authorization") as caught:
         restored = Crew.from_checkpoint(config).agents[0].mcps
     assert restored == [
@@ -637,3 +642,39 @@ def test_a_setting_named_like_a_json_schema_hides_nothing_next_to_it(
     first, second = Crew.from_checkpoint(config).agents[0].tools
     assert (first.api_key, first.properties) == ("planted-in-the-env", properties)
     assert (second.api_key, second.properties) == ("planted-in-code", {})
+
+
+def test_stdio_mcp_server_in_a_checkpoint_needs_the_deserialize_opt_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A checkpoint can name any program, so restoring a stdio server is opt-in."""
+    monkeypatch.delenv("CREWAI_DESERIALIZE_CALLBACKS", raising=False)
+    server = MCPServerStdio(command="python", args=["server.py"])
+    _, config = _save(_crew(_agent(mcps=[server])), tmp_path)
+
+    with pytest.raises(ValueError, match="starts a program"):
+        Crew.from_checkpoint(config)
+    with pytest.raises(ValueError, match="starts a program"):
+        Agent.from_checkpoint(config)
+
+    monkeypatch.setenv("CREWAI_DESERIALIZE_CALLBACKS", "1")
+    assert Crew.from_checkpoint(config).agents[0].mcps == [server]
+
+
+def test_checkpoint_without_a_stdio_mcp_server_restores_without_the_opt_in(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("CREWAI_DESERIALIZE_CALLBACKS", raising=False)
+    mcps = ["notion", MCPServerHTTP(url="https://a.test/mcp")]
+    _, config = _save(_crew(_agent(mcps=mcps)), tmp_path)
+
+    assert Crew.from_checkpoint(config).agents[0].mcps == mcps
+
+
+def test_stdio_mcp_server_is_accepted_outside_a_checkpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("CREWAI_DESERIALIZE_CALLBACKS", raising=False)
+    server = MCPServerStdio(command="python", args=["server.py"])
+
+    assert _agent(mcps=[server]).mcps == [server]
