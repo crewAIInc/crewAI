@@ -306,7 +306,12 @@ def _since_request_block(trailing: list[LLMMessage]) -> str:
     for message in trailing[-_PLANNING_HISTORY_MESSAGES:]:
         role = message.get("role")
         text = message_content_text(message).strip()
-        if role in ("user", "assistant") and text:
+        # The messages can be a caller's own, with fields left out.
+        for call in message.get("tool_calls") or []:
+            function = call.get("function") or {}
+            made = f"You called {function.get('name')} with {function.get('arguments')}"
+            text = f"{text}\n{made}".strip()
+        if role in ("user", "assistant", "tool") and text:
             text = _both_ends(text, _PLANNING_HISTORY_MESSAGE_CHARS)
             quoted = "\n".join(
                 f"> {line}" for line in text.replace("<", "&lt;").splitlines()

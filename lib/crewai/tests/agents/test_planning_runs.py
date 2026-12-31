@@ -559,6 +559,47 @@ def test_planning_and_the_steps_see_what_followed_the_request(
     assert "Offsite moved to 3pm." not in step_request
 
 
+def test_the_planner_is_told_the_tool_calls_made_since_the_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    descriptions: list[str] = []
+
+    def plan(self: AgentReasoning) -> AgentReasoningOutput:
+        descriptions.append(self.description)
+        return _plan("Say what happened")
+
+    monkeypatch.setattr(AgentReasoning, "handle_agent_reasoning", plan)
+    agent = _agent(planning_config=PlanningConfig(reasoning_effort="low"))
+
+    agent.kickoff(
+        messages=[
+            {"role": "user", "content": "Post it to the team."},
+            {
+                "role": "assistant",
+                "content": "Posting it now.",
+                "tool_calls": [
+                    {
+                        "id": "c1",
+                        "type": "function",
+                        "function": {"name": "post", "arguments": '{"to": "team"}'},
+                    },
+                    {"id": "c2", "type": "function", "function": {"name": "ping"}},
+                ],
+            },
+            {"role": "tool", "tool_call_id": "c1", "content": "Posted."},
+            {"role": "tool", "tool_call_id": "c2", "content": "Pinged."},
+        ]
+    )
+
+    since = descriptions[0].split("<since_the_request>", 1)[1]
+    assert (
+        "Assistant:\n> Posting it now.\n"
+        '> You called post with {"to": "team"}\n'
+        "> You called ping with None\n\n"
+        "Tool:\n> Posted.\n\nTool:\n> Pinged."
+    ) in since
+
+
 def test_a_request_with_nothing_after_it_plans_as_before(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
