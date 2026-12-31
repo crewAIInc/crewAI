@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from functools import reduce
 import keyword
 import os
@@ -472,10 +473,23 @@ def _get_or_create_project_id_locked(path: Path) -> str | None:
         return None
 
     # Verify before writing: never leave a project with unparsable TOML because
-    # of this feature.
+    # of this feature. Parsing alone is not enough: the line-based edit in
+    # _set_project_id does not understand multiline strings, so it can insert
+    # the id inside one (e.g. a description containing a "[...]" line). That
+    # still parses, but the id never lands in [tool.crewai], the string is
+    # polluted, and every call mints a fresh id. Require the parsed result to
+    # differ from the original only by the new project_id.
     try:
-        parse_toml(updated)
+        updated_data = parse_toml(updated)
     except (tomllib.TOMLDecodeError, ValueError):
+        return None
+    if get_crewai_project_config(updated_data).get(_PROJECT_ID_KEY) != project_id:
+        return None
+    before = copy.deepcopy(pyproject_data)
+    after = copy.deepcopy(updated_data)
+    get_crewai_project_config(before).pop(_PROJECT_ID_KEY, None)
+    get_crewai_project_config(after).pop(_PROJECT_ID_KEY, None)
+    if before != after:
         return None
 
     # Checked explicitly: os.replace only needs a writable *directory*, so an
