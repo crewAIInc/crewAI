@@ -432,3 +432,28 @@ def test_encoding_is_configurable(temp_env):
 
     with open(temp_env["test_file"], "rb") as f:
         assert f.read() == content.encode("latin-1")
+
+
+@pytest.mark.parametrize("overwrite", [1, " true ", "YES", "on"])
+def test_overwrite_accepts_llm_spellings(tool, temp_env, overwrite):
+    """overwrite=1 / padded spellings overwrite instead of crashing."""
+    tool._run(filename=temp_env["test_file"], content="first")
+    result = tool._run(
+        filename=temp_env["test_file"], content="second", overwrite=overwrite
+    )
+
+    assert "successfully" in result
+    with open(temp_env["test_file"]) as f:
+        assert f.read() == "second"
+
+
+@pytest.mark.parametrize("overwrite", [0, " false ", "no", "off"])
+def test_overwrite_false_spellings_keep_existing(tool, temp_env, overwrite):
+    tool._run(filename=temp_env["test_file"], content="first")
+    result = tool._run(
+        filename=temp_env["test_file"], content="second", overwrite=overwrite
+    )
+
+    assert "already exists" in result
+    with open(temp_env["test_file"]) as f:
+        assert f.read() == "first"
