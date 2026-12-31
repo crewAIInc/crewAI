@@ -607,11 +607,18 @@ def _is_crewai_dep(spec: str) -> bool:
     return len(rest) > 0 and rest[0] in ("[", "=", ">", "<", "~", "!")
 
 
+_CREWAI_DEP_PIN_PATTERN: Final[re.Pattern[str]] = re.compile(
+    r"^(?P<name>crewai(?:\[[^\]]*\])?)\s*(?:==|>=)\s*(?P<version>[^\s;\"']+)",
+    re.IGNORECASE,
+)
+
+
 def _pin_crewai_deps(content: str, version: str) -> str:
     """Replace crewai dependency version pins in a pyproject.toml string.
 
     Handles both pinned (==) and minimum (>=) version specifiers,
-    as well as extras like [tools].
+    as well as extras like [tools]. Whitespace around the operator and
+    trailing environment markers are preserved.
 
     Args:
         content: File content to transform.
@@ -628,11 +635,12 @@ def _pin_crewai_deps(content: str, version: str) -> str:
         dep_lists = deps.values() if isinstance(deps, Mapping) else [deps]
         for dep_list in dep_lists:
             for i, dep in enumerate(dep_list):
-                s = str(dep)
-                if not _is_crewai_dep(s) or ("==" not in s and ">=" not in s):
+                spec = str(dep).strip()
+                match = _CREWAI_DEP_PIN_PATTERN.match(spec)
+                if match is None:
                     continue
-                extras = s[6 : s.index("]") + 1] if "[" in s[6:7] else ""
-                dep_list[i] = f"crewai{extras}=={version}"
+                marker = spec[match.end() :]
+                dep_list[i] = f"{match.group('name')}=={version}{marker}"
     return tomlkit.dumps(doc)
 
 
