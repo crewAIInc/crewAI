@@ -709,14 +709,26 @@ def _detect_header(grid: list[list[Cell]]) -> int:
 
 
 def _header_names(row: list[Cell], width: int) -> list[str]:
-    names: list[str] = []
-    seen: dict[str, int] = {}
+    base_names: list[str] = []
     for i in range(width):
         cell = row[i] if i < len(row) else None
         name = "" if _blank(cell) else text_of(cell)[:80]
-        name = name or f"column_{i + 1}"
-        seen[name] = seen.get(name, 0) + 1
-        names.append(name if seen[name] == 1 else f"{name} ({seen[name]})")
+        base_names.append(name or f"column_{i + 1}")
+    # A generated "name (2)" must not steal a name a later column actually
+    # carries, and no two columns may share a name: the frame is built from a
+    # dict keyed by name, so a duplicate would silently drop a column.
+    reserved = set(base_names)
+    used: set[str] = set()
+    names: list[str] = []
+    for name in base_names:
+        candidate = name
+        if candidate in used:
+            suffix = 2
+            while f"{name} ({suffix})" in used or f"{name} ({suffix})" in reserved:
+                suffix += 1
+            candidate = f"{name} ({suffix})"
+        used.add(candidate)
+        names.append(candidate)
     return names
 
 
