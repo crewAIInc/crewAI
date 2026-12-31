@@ -10,8 +10,11 @@ import textwrap
 
 import pytest
 
+from crewai.agent.core import Agent
 from crewai.mcp.client import MCPClient
+from crewai.mcp.config import MCPServerStdio
 from crewai.mcp.exceptions import MCPConnectionError
+from crewai.mcp.tool_resolver import MCPToolResolver
 import crewai.mcp.transports.stdio as stdio_transport_module
 from crewai.mcp.transports.stdio import StdioTransport
 from crewai.mcp.types import JSONRPCMessage
@@ -22,8 +25,9 @@ from crewai.mcp.types import JSONRPCMessage
 pytestmark = pytest.mark.block_network(allowed_hosts=[r"^127\.0\.0\.1$"])
 
 # A complete MCP server on the standard library alone. `environment` answers
-# with the variables the process was started with; `quit` exits without
-# answering; `echo` answers with its arguments.
+# with the variables the process was started with; `pid` with its process id;
+# `quit` exits without answering; `close_output` stops answering but keeps
+# running; `echo` answers with its arguments.
 SERVER = '''
 import json, os, sys
 
@@ -39,8 +43,16 @@ for line in sys.stdin:
         result = {"tools": [{"name": "echo", "inputSchema": {"type": "object"}}]}
     elif params.get("name") == "environment":
         result = {"content": [{"type": "text", "text": json.dumps(dict(os.environ))}]}
+    elif params.get("name") == "pid":
+        result = {"content": [{"type": "text", "text": str(os.getpid())}]}
     elif params.get("name") == "quit":
+        if "record" in params["arguments"]:
+            with open(params["arguments"]["record"], "a") as record:
+                record.write("quit\\n")
         sys.exit(0)
+    elif params.get("name") == "close_output":
+        os.close(1)
+        continue
     else:
         text = json.dumps(params.get("arguments"))
         result = {"content": [{"type": "text", "text": text}]}
@@ -151,6 +163,91 @@ async def test_a_server_that_exits_fails_the_waiting_call_at_once(server_script)
             MCPConnectionError, match="The MCP server process closed its output"
         ):
             await asyncio.wait_for(client.call_tool("quit"), timeout=5)
+
+
+async def server_pid(client: MCPClient) -> int:
+    return json.loads(await client.call_tool("pid"))
+
+
+@pytest.mark.asyncio
+async def test_calls_after_a_server_exits_share_one_new_server(server_script):
+    async with client_for(server_script) as client:
+        first = await server_pid(client)
+        with pytest.raises(MCPConnectionError):
+            await client.call_tool("quit")
+        assert client.connected is False
+
+        second, third = await asyncio.gather(server_pid(client), server_pid(client))
+
+        assert client.connected is True
+        assert second == third != first
+        assert not is_running(first)
+
+
+@pytest.mark.asyncio
+async def test_a_call_in_flight_when_the_server_exits_is_not_sent_again(
+    server_script, tmp_path
+):
+    calls = tmp_path / "calls"
+    async with client_for(server_script) as client:
+        client.max_retries = 3
+        with pytest.raises(MCPConnectionError):
+            await client.call_tool("quit", {"record": str(calls)})
+        await client.call_tool("echo")
+
+    assert calls.read_text() == "quit\n"
+
+
+@pytest.mark.asyncio
+async def test_disconnect_releases_a_server_that_closed_its_output(server_script):
+    client = client_for(server_script)
+    await client.connect()
+    pid = await server_pid(client)
+    with pytest.raises(MCPConnectionError):
+        await client.call_tool("close_output")
+    assert client.connected is False
+    assert is_running(pid)
+
+    await client.disconnect()
+
+    assert not is_running(pid)
+
+
+@pytest.mark.asyncio
+async def test_disconnect_during_a_reconnect_closes_the_new_connection(server_script):
+    client = client_for(server_script)
+    await client.connect()
+    with pytest.raises(MCPConnectionError):
+        await client.call_tool("quit")
+
+    call = asyncio.create_task(client.call_tool("echo"))
+    await asyncio.sleep(0)
+    await client.disconnect()
+    await asyncio.gather(call, return_exceptions=True)
+
+    assert client.transport.connected is False
+
+
+def test_a_server_that_breaks_while_listing_its_tools_is_stopped(tmp_path):
+    pid_file = tmp_path / "pid"
+    script = tmp_path / "broken.py"
+    script.write_text(
+        SERVER.replace(
+            'result = {"tools": [',
+            f"""open({str(pid_file)!r}, "w").write(str(os.getpid()))
+        os.close(1)
+        import time
+        time.sleep(60)
+        result = {{"tools": [""",
+        )
+    )
+    agent = Agent(role="Tester", goal="Test", backstory="Tests")
+    resolver = MCPToolResolver(agent=agent, logger=agent._logger)
+
+    with pytest.raises(MCPConnectionError):
+        resolver.resolve([MCPServerStdio(command=sys.executable, args=[str(script)])])
+
+    assert not is_running(int(pid_file.read_text()))
 
 
 @pytest.mark.asyncio

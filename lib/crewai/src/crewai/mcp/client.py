@@ -110,11 +110,16 @@ class MCPClient:
         self._initialized = False
         self._exit_stack = AsyncExitStack()
         self._was_connected = False
+        self._connecting = asyncio.Lock()
 
     @property
     def connected(self) -> bool:
         """Check if client is connected to server."""
-        return self.transport.connected and self._initialized
+        return (
+            self.transport.connected
+            and self._initialized
+            and (self._session is None or not self._session.ended)
+        )
 
     @property
     def session(self) -> MCPSession:
@@ -151,6 +156,9 @@ class MCPClient:
     async def connect(self) -> Self:
         """Connect to MCP server and initialize session.
 
+        A connection the server ended, such as a stdio server that exited, is
+        released and replaced by a new one.
+
         Returns:
             Self for method chaining.
 
@@ -161,9 +169,15 @@ class MCPClient:
                 HTTP status.
             MCPConnectionError: If the connection failed for any other reason.
         """
-        if self.connected:
-            return self
+        # Calls that find the same connection ended share one new connection.
+        async with self._connecting:
+            if self.connected:
+                return self
+            if self._initialized:
+                await self._cleanup_on_error()
+            return await self._connect()
 
+    async def _connect(self) -> Self:
         server_info = self._get_server_info()
         server_name, server_url, transport_type = server_info
         is_reconnect = self._was_connected
@@ -314,7 +328,7 @@ class MCPClient:
         )
 
     async def _cleanup_on_error(self) -> None:
-        """Release the transport and session after a failed connection."""
+        """Release the transport and session of a failed or ended connection."""
         try:
             await self._exit_stack.aclose()
         except Exception as e:
@@ -327,21 +341,24 @@ class MCPClient:
 
     async def disconnect(self) -> None:
         """Disconnect from MCP server and cleanup resources."""
-        if not self.connected:
-            return
+        # Waits for a reconnect in progress, which would otherwise outlive this.
+        async with self._connecting:
+            # Not `connected`: a connection the server ended still needs releasing.
+            if not self._initialized:
+                return
 
-        try:
-            await self._exit_stack.aclose()
-        except asyncio.CancelledError:
-            raise
-        except MCPConnectionError:
-            raise
-        except Exception as e:
-            raise RuntimeError(f"Error during MCP client disconnect: {e}") from e
-        finally:
-            self._session = None
-            self._initialized = False
-            self._exit_stack = AsyncExitStack()
+            try:
+                await self._exit_stack.aclose()
+            except asyncio.CancelledError:
+                raise
+            except MCPConnectionError:
+                raise
+            except Exception as e:
+                raise RuntimeError(f"Error during MCP client disconnect: {e}") from e
+            finally:
+                self._session = None
+                self._initialized = False
+                self._exit_stack = AsyncExitStack()
 
     async def list_tools(self, use_cache: bool | None = None) -> list[dict[str, Any]]:
         """List available tools from MCP server.
