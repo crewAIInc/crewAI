@@ -110,7 +110,7 @@ from crewai.tools import BaseTool, tool
 
 `@tool` 데코레이터와 `BaseTool` 서브클래스는 모두 `crewai.tools`에 있습니다. `AgentFinish` 등 내부 에이전트 심볼들은 더 이상 공개 API가 아닙니다. import하고 있었다면 event listener나 `Task` 콜백으로 전환하세요.
 
-### `Agent` 파라미터 변경
+### `Agent` 파라미터 변경 {#agent-parameters}
 
 ```python
 from crewai import Agent
@@ -130,7 +130,7 @@ agent = Agent(
 - `reasoning`과 `max_reasoning_attempts`는 지원 중단되었습니다. [`planning_config`](/ko/concepts/planning)를 사용하세요.
 - `multimodal`은 지원 중단되었습니다. [파일](/ko/concepts/files)을 직접 전달하세요.
 - `allow_code_execution`과 `code_execution_mode`는 더 이상 아무 효과가 없습니다. 에이전트에 [E2B 도구](/en/tools/ai-ml/e2bsandboxtools) 같은 샌드박스 도구를 제공하세요.
-- `function_calling_llm`은 지원 중단되었습니다. 에이전트의 `llm`이 도구를 호출합니다.
+- `function_calling_llm`은 지원 중단되었지만 아직 동작합니다. 도구는 에이전트의 `llm`이 호출합니다. 이 모델은 텍스트로 작성된 잘못된 형식의 도구 호출을 바로잡고, 답변이 형식에 맞지 않을 때 구조화된 출력으로 변환하는 일만 합니다. 이 설정을 제거하면 구조화된 출력 변환을 `llm`이 맡으며, 비용도 해당 모델의 가격으로 청구됩니다.
 - `verbose`는 일반 `bool`입니다. 정수를 전달해도 더 이상 로그 레벨이 바뀌지 않습니다.
 - `max_iter`의 기본값은 25이며, 이전 릴리스에서는 다른 값을 사용했습니다. 첫 도구 호출 후 에이전트가 조용히 반복을 멈춘다면 `max_iter`를 명시적으로 지정하세요.
 

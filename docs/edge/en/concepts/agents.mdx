@@ -115,7 +115,7 @@ These still load. Replace them when you next edit the agent.
 |---|---|
 | `reasoning`, `max_reasoning_attempts` | [`planning_config`](/en/concepts/planning) |
 | `multimodal` | Pass [files](/en/concepts/files) directly, to a model that can read them |
-| `function_calling_llm` | `llm` |
+| `function_calling_llm` | `llm`, which already calls the tools. Until it is removed, this setting still works for [a few conversions](/edge/en/guides/migration/upgrading-crewai#agent-parameters). |
 | `allow_code_execution`, `code_execution_mode` | They no longer do anything. Give the agent a sandbox tool, such as the [E2B](/en/tools/ai-ml/e2bsandboxtools) or [Daytona](/en/tools/ai-ml/daytona) tools. |
 
 ## Creating Agents

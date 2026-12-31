@@ -115,7 +115,7 @@ Elas ainda são aceitas. Substitua-as na próxima vez que editar o agente.
 |---|---|
 | `reasoning`, `max_reasoning_attempts` | [`planning_config`](/pt-BR/concepts/planning) |
 | `multimodal` | Passe [arquivos](/pt-BR/concepts/files) diretamente, para um modelo que consiga lê-los |
-| `function_calling_llm` | `llm` |
+| `function_calling_llm` | `llm`, que já chama as ferramentas. Até ser removida, esta configuração ainda funciona para [algumas conversões](/edge/pt-BR/guides/migration/upgrading-crewai#agent-parameters). |
 | `allow_code_execution`, `code_execution_mode` | Não fazem mais nada. Dê ao agente uma ferramenta de sandbox, como as do [E2B](/en/tools/ai-ml/e2bsandboxtools) ou do [Daytona](/pt-BR/tools/ai-ml/daytona). |
 
 ## Criando agentes

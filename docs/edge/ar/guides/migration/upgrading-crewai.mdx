@@ -110,7 +110,7 @@ from crewai.tools import BaseTool, tool
 
 كلٌ من المُزخرف `@tool` والفئة الفرعية `BaseTool` يقعان في `crewai.tools`. `AgentFinish` والرموز الأخرى الداخلية للوكيل لم تعد جزءًا من السطح العام — إذا كنت تستوردها، فانتقل إلى event listeners أو callbacks الـ `Task` بدلًا منها.
 
-### تغييرات معاملات `Agent`
+### تغييرات معاملات `Agent` {#agent-parameters}
 
 ```python
 from crewai import Agent
@@ -130,7 +130,7 @@ agent = Agent(
 - `reasoning` و`max_reasoning_attempts` مهجوران. استخدم [`planning_config`](/ar/concepts/planning).
 - `multimodal` مهجور. مرّر [الملفات](/ar/concepts/files) مباشرة.
 - لم يعد لـ `allow_code_execution` و`code_execution_mode` أي تأثير. أعطِ الوكيل أداة بيئة معزولة، مثل [أدوات E2B](/en/tools/ai-ml/e2bsandboxtools).
-- `function_calling_llm` مهجور. يتولى `llm` الخاص بالوكيل استدعاء الأدوات.
+- `function_calling_llm` مهجور لكنه لا يزال يعمل. يتولى `llm` الخاص بالوكيل استدعاء الأدوات. أما هذا النموذج فيقتصر دوره على إصلاح استدعاء أداة مكتوب كنص بصيغة غير صحيحة، وتحويل الإجابة إلى مخرجات منظمة عندما لا تكون بالشكل المطلوب. إذا أزلت هذا الإعداد، يتولى `llm` إنتاج المخرجات المنظمة بسعر ذلك النموذج.
 - `verbose` هو `bool` بسيط. تمرير عدد صحيح لم يعد يبدّل مستويات السجل.
 - قيمة `max_iter` الافتراضية 25، واستخدمت الإصدارات السابقة قيمًا أخرى. إذا توقف وكيلك بصمت عن التكرار بعد أول استدعاء أداة، فحدّد `max_iter` صراحةً.
 

@@ -110,7 +110,7 @@ from crewai.tools import BaseTool, tool
 
 O decorador `@tool` e a subclasse `BaseTool` ambos vivem em `crewai.tools`. `AgentFinish` e outros símbolos internos do agente não fazem mais parte da superfície pública — se você os estava importando, mude para event listeners ou callbacks de `Task`.
 
-### Mudanças de parâmetros em `Agent`
+### Mudanças de parâmetros em `Agent` {#agent-parameters}
 
 ```python
 from crewai import Agent
@@ -130,7 +130,7 @@ agent = Agent(
 - `reasoning` e `max_reasoning_attempts` estão depreciados. Use [`planning_config`](/pt-BR/concepts/planning).
 - `multimodal` está depreciado. Passe [arquivos](/pt-BR/concepts/files) diretamente.
 - `allow_code_execution` e `code_execution_mode` não fazem mais nada. Dê ao agente uma ferramenta de sandbox, como as [ferramentas do E2B](/en/tools/ai-ml/e2bsandboxtools).
-- `function_calling_llm` está depreciado. O `llm` do agente chama as ferramentas.
+- `function_calling_llm` está depreciado, mas ainda funciona. Quem chama as ferramentas é o `llm` do agente. Este modelo só corrige uma chamada de ferramenta malformada escrita como texto e converte uma resposta em saída estruturada quando ela ainda não está no formato certo. Se você remover a configuração, o `llm` passa a gerar a saída estruturada, pelo preço desse modelo.
 - `verbose` é um `bool` puro. Passar um inteiro não alterna mais níveis de log.
 - `max_iter` é 25 por padrão, e versões anteriores usavam outros valores. Se seu agente para silenciosamente de iterar após a primeira chamada de ferramenta, defina `max_iter` explicitamente.
 

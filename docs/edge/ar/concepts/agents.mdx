@@ -115,7 +115,7 @@ print(result.raw)
 |---|---|
 | `reasoning`، `max_reasoning_attempts` | [`planning_config`](/ar/concepts/planning) |
 | `multimodal` | مرّر [الملفات](/ar/concepts/files) مباشرة إلى نموذج يستطيع قراءتها |
-| `function_calling_llm` | `llm` |
+| `function_calling_llm` | `llm`، وهو الذي يستدعي الأدوات بالفعل. ويظل هذا الإعداد يعمل حتى إزالته في [بعض التحويلات](/edge/ar/guides/migration/upgrading-crewai#agent-parameters). |
 | `allow_code_execution`، `code_execution_mode` | لم يعد لهما أي تأثير. أعطِ الوكيل أداة بيئة معزولة، مثل أدوات [E2B](/en/tools/ai-ml/e2bsandboxtools) أو [Daytona](/ar/tools/ai-ml/daytona). |
 
 ## إنشاء الوكلاء

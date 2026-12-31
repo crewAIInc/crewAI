@@ -115,7 +115,7 @@ CrewAI AMP에서 API로 에이전트를 실행하려면 [관리형 에이전트]
 |---|---|
 | `reasoning`, `max_reasoning_attempts` | [`planning_config`](/ko/concepts/planning) |
 | `multimodal` | 파일을 읽을 수 있는 모델에 [파일](/ko/concepts/files)을 직접 전달하세요 |
-| `function_calling_llm` | `llm` |
+| `function_calling_llm` | `llm`. 도구는 이미 이 모델이 호출합니다. 이 설정은 제거되기 전까지 [일부 변환](/edge/ko/guides/migration/upgrading-crewai#agent-parameters)에 계속 사용됩니다. |
 | `allow_code_execution`, `code_execution_mode` | 더 이상 아무 효과가 없습니다. 에이전트에 [E2B](/en/tools/ai-ml/e2bsandboxtools)나 [Daytona](/ko/tools/ai-ml/daytona) 도구 같은 샌드박스 도구를 제공하세요. |
 
 ## 에이전트 생성

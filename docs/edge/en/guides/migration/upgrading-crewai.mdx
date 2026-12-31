@@ -110,7 +110,7 @@ from crewai.tools import BaseTool, tool
 
 The `@tool` decorator and `BaseTool` subclass both live in `crewai.tools`. `AgentFinish` and other internal-agent symbols are no longer part of the public surface — if you were importing them, switch to event listeners or `Task` callbacks instead.
 
-### `Agent` parameter changes
+### `Agent` parameter changes {#agent-parameters}
 
 ```python
 from crewai import Agent
@@ -130,7 +130,7 @@ agent = Agent(
 - `reasoning` and `max_reasoning_attempts` are deprecated. Use [`planning_config`](/en/concepts/planning).
 - `multimodal` is deprecated. Pass [files](/en/concepts/files) directly.
 - `allow_code_execution` and `code_execution_mode` no longer do anything. Give the agent a sandbox tool, such as the [E2B tools](/en/tools/ai-ml/e2bsandboxtools).
-- `function_calling_llm` is deprecated. The agent's `llm` calls the tools.
+- `function_calling_llm` is deprecated but still works. The agent's `llm` calls the tools. This model only repairs a badly formed tool call written as text, and turns an answer into structured output when it doesn't already fit. If you remove the setting, `llm` does the structured output, at that model's price.
 - `verbose` is a plain `bool`. Passing an integer no longer toggles log levels.
 - `max_iter` is 25 by default, and earlier releases used other values. If your agent silently stops looping after the first tool call, set `max_iter` explicitly.
 
