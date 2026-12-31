@@ -7,6 +7,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from crewai_files.cache.upload_cache import CachedUpload, UploadCache
+from crewai_files.core.concurrency import batch_semaphore
 from crewai_files.uploaders import get_uploader
 from crewai_files.uploaders.factory import ProviderType
 
@@ -257,11 +258,12 @@ async def acleanup_uploaded_files(
         cache: The upload cache to clean up.
         delete_from_provider: If True, delete files from the provider as well.
         providers: Optional list of providers to clean up. If None, cleans all.
-        max_concurrency: Maximum number of concurrent delete operations.
+        max_concurrency: Positive maximum number of concurrent delete operations.
 
     Returns:
         Number of files cleaned up.
     """
+    semaphore = batch_semaphore(max_concurrency)
     cleaned = 0
 
     provider_uploads: dict[ProviderType, list[CachedUpload]] = {}
@@ -272,7 +274,6 @@ async def acleanup_uploaded_files(
         provider_uploads[provider] = await cache.aget_all_for_provider(provider)
 
     if delete_from_provider:
-        semaphore = asyncio.Semaphore(max_concurrency)
 
         async def delete_one(file_uploader: FileUploader, cached: CachedUpload) -> bool:
             """Delete a single file with semaphore limiting."""
@@ -320,11 +321,12 @@ async def acleanup_expired_files(
     Args:
         cache: The upload cache to clean up.
         delete_from_provider: If True, attempt to delete from provider as well.
-        max_concurrency: Maximum number of concurrent delete operations.
+        max_concurrency: Positive maximum number of concurrent delete operations.
 
     Returns:
         Number of expired entries removed from cache.
     """
+    semaphore = batch_semaphore(max_concurrency)
     expired_entries: list[CachedUpload] = []
 
     if delete_from_provider:
@@ -335,7 +337,6 @@ async def acleanup_expired_files(
     removed = await cache.aclear_expired()
 
     if delete_from_provider and expired_entries:
-        semaphore = asyncio.Semaphore(max_concurrency)
 
         async def delete_expired(cached: CachedUpload) -> None:
             """Delete an expired file with semaphore limiting."""
@@ -370,19 +371,18 @@ async def acleanup_provider_files(
         provider: Provider name to clean up.
         cache: Optional upload cache to clear entries from.
         delete_all_from_provider: If True, delete all files from the provider.
-        max_concurrency: Maximum number of concurrent delete operations.
+        max_concurrency: Positive maximum number of concurrent delete operations.
 
     Returns:
         Number of files deleted.
     """
+    semaphore = batch_semaphore(max_concurrency)
     deleted = 0
     uploader = _uploader_or_none(provider)
 
     if uploader is None:
         logger.warning(f"No uploader available for {provider}")
         return 0
-
-    semaphore = asyncio.Semaphore(max_concurrency)
 
     async def delete_single(target_file_id: str) -> bool:
         """Delete a single file with semaphore limiting."""

@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Sequence
 import logging
 
+from crewai_files.core.concurrency import batch_semaphore
 from crewai_files.core.types import (
     AudioFile,
     File,
@@ -200,13 +201,13 @@ class FileProcessor:
 
         Args:
             files: Dictionary mapping names to file inputs.
-            max_concurrency: Maximum number of concurrent processing tasks.
+            max_concurrency: Positive maximum number of concurrent processing tasks.
 
         Returns:
             Dictionary mapping names to processed files. If a file is chunked,
             multiple entries are created with indexed names.
         """
-        semaphore = asyncio.Semaphore(max_concurrency)
+        semaphore = batch_semaphore(max_concurrency)
 
         async def process_single(
             key: str, input_file: FileInput

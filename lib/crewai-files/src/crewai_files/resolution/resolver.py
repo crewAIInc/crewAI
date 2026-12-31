@@ -8,6 +8,7 @@ import logging
 
 from crewai_files.cache.metrics import measure_operation
 from crewai_files.cache.upload_cache import CachedUpload, UploadCache
+from crewai_files.core.concurrency import batch_semaphore
 from crewai_files.core.constants import UPLOAD_MAX_RETRIES, UPLOAD_RETRY_DELAY_BASE
 from crewai_files.core.resolved import (
     FileReference,
@@ -462,12 +463,12 @@ class FileResolver:
         Args:
             files: Dictionary mapping names to file inputs.
             provider: Provider name.
-            max_concurrency: Maximum number of concurrent resolutions.
+            max_concurrency: Positive maximum number of concurrent resolutions.
 
         Returns:
             Dictionary mapping names to resolved files.
         """
-        semaphore = asyncio.Semaphore(max_concurrency)
+        semaphore = batch_semaphore(max_concurrency)
 
         async def resolve_single(
             entry_key: str, input_file: FileInput
