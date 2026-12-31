@@ -2332,7 +2332,15 @@ class Crew(FlowTrackable, BaseModel):
                     token_sum = agent._token_process.get_summary()
                     total_usage_metrics.add_usage_metrics(token_sum)
 
-        if self.manager_agent and hasattr(self.manager_agent, "_token_process"):
+        # Same either/or as regular agents: with a BaseLLM the manager's
+        # calls are already counted by the LLM counters below (the same
+        # call also feeds _token_process via TokenCalcHandler), so adding
+        # both would double-count every manager token.
+        if (
+            self.manager_agent
+            and not isinstance(self.manager_agent.llm, BaseLLM)
+            and hasattr(self.manager_agent, "_token_process")
+        ):
             token_sum = self.manager_agent._token_process.get_summary()
             total_usage_metrics.add_usage_metrics(token_sum)
 
