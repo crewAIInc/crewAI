@@ -349,6 +349,8 @@ class Agent(BaseAgent):
     # A2A's, is already running around the call.
     _routed_to: str | None = PrivateAttr(default=None)
     _routing_usage: UsageMetrics | None = PrivateAttr(default=None)
+    # Whether the request takes a while; None when no decider has been asked.
+    _takes_a_while: bool | None = PrivateAttr(default=None)
     # Set while this agent runs a task, and until the worker of one that timed out is
     # done. A task that starts meanwhile runs on a copy.
     _current_run: object | None = PrivateAttr(default=None)
