@@ -46,14 +46,52 @@ FILE_KINDS = frozenset({"image", "file"})
 
 def guess_kind(content: str) -> ArtifactKind:
     """Pick a text kind from what the output looks like. Defaults to markdown."""
-    head = content.lstrip()[:200].lower()
+    # A BOM is not whitespace, so lstrip() alone leaves it in front of the
+    # first token and every check below misses.
+    text = content.lstrip("\ufeff").lstrip()
+    # HTML/SVG output often opens with a comment (or an XML prolog followed
+    # by one); skip those before sniffing the root element. JSON gets no
+    # such pass: a comment in front of it is not valid JSON to save.
+    sniff = text
+    while True:
+        lowered = sniff.lower()
+        if lowered.startswith("<!--") and "-->" in sniff:
+            sniff = sniff[sniff.index("-->") + 3 :].lstrip()
+        elif lowered.startswith("<?xml") and "?>" in sniff:
+            sniff = sniff[sniff.index("?>") + 2 :].lstrip()
+        elif re.match(r"<!doctype\s+svg(?=[\s>])", lowered):
+            # An SVG doctype (often with an internal subset holding entity
+            # declarations) precedes the root element; skip to its closing
+            # bracket, ignoring ">" inside quotes or the subset.
+            depth = 0
+            quote = ""
+            end = -1
+            for index, char in enumerate(sniff):
+                if quote:
+                    if char == quote:
+                        quote = ""
+                elif char in "\"'":
+                    quote = char
+                elif char == "[":
+                    depth += 1
+                elif char == "]":
+                    depth = max(depth - 1, 0)
+                elif char == ">" and depth == 0:
+                    end = index
+                    break
+            if end < 0:
+                break
+            sniff = sniff[end + 1 :].lstrip()
+        else:
+            break
+    head = sniff[:200].lower()
     if head.startswith(("<!doctype html", "<html")):
         return "html"
-    if head.startswith("<svg") or (head.startswith("<?xml") and "<svg" in head):
+    if head.startswith("<svg"):
         return "svg"
-    if head.startswith(("{", "[")):
+    if text.startswith(("{", "[")):
         try:
-            json.loads(content)
+            json.loads(text)
             return "json"
         except ValueError:
             pass
