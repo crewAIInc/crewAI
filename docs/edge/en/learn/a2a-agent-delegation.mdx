@@ -466,7 +466,7 @@ agent = Agent(
 </ParamField>
 
 <ParamField path="auth" type="ServerAuthScheme" default="None">
-  Authentication scheme for incoming A2A requests. Defaults to `SimpleTokenAuth` using the `AUTH_TOKEN` environment variable.
+  Authentication scheme for incoming A2A requests. No scheme is applied by default, and the `crewai` package does not enforce this setting itself: the server hosting your agent must call `auth.authenticate()` with the credential from each incoming request. `SimpleTokenAuth()` reads its expected token from the `AUTH_TOKEN` environment variable.
 </ParamField>
 
 <ParamField path="preferred_transport" type="Literal['JSONRPC', 'GRPC', 'HTTP+JSON']" default="None">

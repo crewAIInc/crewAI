@@ -683,7 +683,11 @@ class A2AServerConfig(BaseModel):
     )
     auth: ServerAuthScheme | None = Field(
         default=None,
-        description="Authentication scheme for A2A endpoints. Defaults to SimpleTokenAuth using AUTH_TOKEN env var.",
+        description=(
+            "Authentication scheme for A2A endpoints. No scheme is applied by "
+            "default, and crewai does not enforce this setting itself: the server "
+            "hosting the agent must call `auth.authenticate()` on incoming requests."
+        ),
     )
 
     @model_validator(mode="after")
