@@ -472,5 +472,115 @@ def test_tool_run_method_passes_parameters(mock_post, mock_tool_pack_response):
     assert result["id"] == "issue-123"
 
 
+@patch("requests.post")
+def test_tool_execution_keeps_all_text_content_blocks(mock_post):
+    """Every text block in an MCP result reaches the agent, not just the first."""
+    mock_response = Mock()
+    mock_response.status_code = 200
+    mock_response.json.return_value = {
+        "jsonrpc": "2.0",
+        "id": "test-id",
+        "result": {
+            "content": [
+                {"type": "text", "text": "first block"},
+                {"type": "text", "text": "second block"},
+            ]
+        },
+    }
+    mock_post.return_value = mock_response
+
+    tool = MergeAgentHandlerTool(
+        name="test_tool",
+        description="Test tool",
+        tool_pack_id="test-pack-id",
+        registered_user_id="test-user-id",
+        tool_name="linear__create_issue",
+    )
+
+    assert tool._run(title="Test") == "first block\nsecond block"
+
+
+@patch("requests.post")
+def test_tool_execution_is_error_raises(mock_post):
+    """An MCP result flagged isError raises instead of looking like success."""
+    from crewai_tools.tools.merge_agent_handler_tool.merge_agent_handler_tool import (
+        MergeAgentHandlerToolError,
+    )
+
+    mock_response = Mock()
+    mock_response.status_code = 200
+    mock_response.json.return_value = {
+        "jsonrpc": "2.0",
+        "id": "test-id",
+        "result": {
+            "isError": True,
+            "content": [{"type": "text", "text": "tool blew up"}],
+        },
+    }
+    mock_post.return_value = mock_response
+
+    tool = MergeAgentHandlerTool(
+        name="test_tool",
+        description="Test tool",
+        tool_pack_id="test-pack-id",
+        registered_user_id="test-user-id",
+        tool_name="linear__create_issue",
+    )
+
+    with pytest.raises(MergeAgentHandlerToolError, match="tool blew up"):
+        tool._run(title="Test")
+
+
+@patch("requests.post")
+def test_tool_execution_multi_block_text_not_json_decoded(mock_post):
+    """Text blocks that only form JSON when joined stay plain text."""
+    mock_response = Mock()
+    mock_response.status_code = 200
+    mock_response.json.return_value = {
+        "jsonrpc": "2.0",
+        "id": "test-id",
+        "result": {
+            "content": [
+                {"type": "text", "text": "[1,"},
+                {"type": "text", "text": "2]"},
+            ]
+        },
+    }
+    mock_post.return_value = mock_response
+
+    tool = MergeAgentHandlerTool(
+        name="test_tool",
+        description="Test tool",
+        tool_pack_id="test-pack-id",
+        registered_user_id="test-user-id",
+        tool_name="linear__create_issue",
+    )
+
+    assert tool._run(title="Test") == "[1,\n2]"
+
+
+@patch("requests.post")
+def test_tool_execution_single_block_json_still_decoded(mock_post):
+    """A single text block holding the same string is still JSON-decoded."""
+    mock_response = Mock()
+    mock_response.status_code = 200
+    mock_response.json.return_value = {
+        "jsonrpc": "2.0",
+        "id": "test-id",
+        "result": {"content": [{"type": "text", "text": "[1,\n2]"}]},
+    }
+    mock_post.return_value = mock_response
+
+    tool = MergeAgentHandlerTool(
+        name="test_tool",
+        description="Test tool",
+        tool_pack_id="test-pack-id",
+        registered_user_id="test-user-id",
+        tool_name="linear__create_issue",
+    )
+
+    assert tool._run(title="Test") == [1, 2]
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
