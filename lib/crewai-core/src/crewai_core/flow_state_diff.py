@@ -50,8 +50,16 @@ class FlowStateChange:
 
     @property
     def dotted_path(self) -> str:
-        """The path joined with dots, for text output."""
-        return ".".join(self.path)
+        """Use dotted names and quote ambiguous keys in JSON brackets."""
+        parts: list[str] = []
+        for key in self.path:
+            if not key or not key.isprintable() or any(c in key for c in ".[]"):
+                parts.append(f"[{json.dumps(key)}]")
+            else:
+                if parts:
+                    parts.append(".")
+                parts.append(key)
+        return "".join(parts)
 
     def to_dict(self) -> dict[str, Any]:
         """JSON-ready form of the change.
