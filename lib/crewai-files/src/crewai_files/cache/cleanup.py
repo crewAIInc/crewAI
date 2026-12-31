@@ -17,6 +17,17 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _validate_max_concurrency(max_concurrency: int) -> None:
+    """Reject a concurrency bound that can never make progress.
+
+    ``asyncio.Semaphore(0)`` blocks every acquirer forever, so a zero bound
+    would hang cleanup instead of deleting anything; a negative bound raises
+    from ``Semaphore`` only after provider work has started. Fail fast here.
+    """
+    if max_concurrency < 1:
+        raise ValueError(f"max_concurrency must be at least 1, got {max_concurrency}")
+
+
 def _uploader_or_none(provider: ProviderType) -> FileUploader | None:
     """Return the provider's uploader, or None when it is unavailable.
 
@@ -262,6 +273,7 @@ async def acleanup_uploaded_files(
     Returns:
         Number of files cleaned up.
     """
+    _validate_max_concurrency(max_concurrency)
     cleaned = 0
 
     provider_uploads: dict[ProviderType, list[CachedUpload]] = {}
@@ -325,6 +337,7 @@ async def acleanup_expired_files(
     Returns:
         Number of expired entries removed from cache.
     """
+    _validate_max_concurrency(max_concurrency)
     expired_entries: list[CachedUpload] = []
 
     if delete_from_provider:
@@ -375,6 +388,7 @@ async def acleanup_provider_files(
     Returns:
         Number of files deleted.
     """
+    _validate_max_concurrency(max_concurrency)
     deleted = 0
     uploader = _uploader_or_none(provider)
 

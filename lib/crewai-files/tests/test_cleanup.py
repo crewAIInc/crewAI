@@ -5,6 +5,8 @@ from datetime import datetime, timedelta, timezone
 
 import crewai_files.cache.cleanup as cleanup_module
 from crewai_files.cache.cleanup import (
+    acleanup_expired_files,
+    acleanup_provider_files,
     acleanup_uploaded_files,
     cleanup_uploaded_files,
 )
@@ -144,3 +146,28 @@ def test_cleanup_removes_expired_uploads(
         )
 
     assert len(cache) == 0
+
+
+@pytest.mark.parametrize("max_concurrency", [0, -1])
+def test_acleanup_uploaded_files_rejects_non_positive_concurrency(
+    cache, max_concurrency
+):
+    """Semaphore(0) would hang cleanup forever; fail fast instead."""
+    with pytest.raises(ValueError, match="max_concurrency must be at least 1"):
+        asyncio.run(acleanup_uploaded_files(cache, max_concurrency=max_concurrency))
+
+
+@pytest.mark.parametrize("max_concurrency", [0, -1])
+def test_acleanup_expired_files_rejects_non_positive_concurrency(
+    cache, max_concurrency
+):
+    with pytest.raises(ValueError, match="max_concurrency must be at least 1"):
+        asyncio.run(acleanup_expired_files(cache, max_concurrency=max_concurrency))
+
+
+@pytest.mark.parametrize("max_concurrency", [0, -1])
+def test_acleanup_provider_files_rejects_non_positive_concurrency(
+    max_concurrency,
+):
+    with pytest.raises(ValueError, match="max_concurrency must be at least 1"):
+        asyncio.run(acleanup_provider_files("gemini", max_concurrency=max_concurrency))
