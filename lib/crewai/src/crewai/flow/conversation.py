@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
+from crewai.utilities.message_utils import message_content_text
 from crewai.utilities.types import LLMMessage
 
 
@@ -65,7 +66,9 @@ def _coerce_user_message_text(user_message: str | dict[str, Any] | Any) -> str:
     if isinstance(user_message, dict):
         content = user_message.get("content")
         if content is not None:
-            return str(content)
+            # A parts list collapses to its text; str() would put the
+            # list's repr (base64 image data included) in front of the model.
+            return message_content_text(cast(LLMMessage, user_message))
     return str(user_message)
 
 

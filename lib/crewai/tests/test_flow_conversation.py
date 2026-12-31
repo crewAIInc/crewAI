@@ -4235,3 +4235,24 @@ class TestExternalEditableState:
                     conversational={"external_editable_state": ["messages"]}
                 )
             )
+
+
+def test_multimodal_user_content_coerces_to_text_not_repr() -> None:
+    from crewai.flow.conversation import _coerce_user_message_text
+    from crewai.flow.conversational_mixin import _ConversationalMixin
+
+    message = {
+        "role": "user",
+        "content": [
+            {"type": "text", "text": "book a flight"},
+            {
+                "type": "image_url",
+                "image_url": {"url": "data:image/png;base64,SECRET"},
+            },
+        ],
+    }
+    assert _coerce_user_message_text(message) == "book a flight"
+    assert _ConversationalMixin._coerce_user_message_text(message) == "book a flight"
+    formatted = _ConversationalMixin._format_messages([message])
+    assert formatted == "user: book a flight"
+    assert "SECRET" not in formatted
