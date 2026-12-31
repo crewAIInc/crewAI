@@ -178,6 +178,8 @@ text_source = TextFileKnowledgeSource(
 ```
 
 ### مصدر معرفة PDF
+تتطلب قراءة ملفات PDF الإضافة `pdfplumber`: `pip install 'crewai[pdfplumber]'`.
+
 ```python
 from crewai.knowledge.source.pdf_knowledge_source import PDFKnowledgeSource
 
@@ -780,7 +782,7 @@ knowledge_monitor = KnowledgeMonitorListener()
 ```python Code
 from crewai import Agent, Task, Crew, Process, LLM
 from crewai.knowledge.source.base_knowledge_source import BaseKnowledgeSource
-import requests
+import requests  # uv add requests
 from datetime import datetime
 from typing import Dict, Any
 from pydantic import BaseModel, Field

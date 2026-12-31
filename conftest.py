@@ -235,6 +235,24 @@ def reset_tracing_state() -> Generator[None, Any, None]:
 
 
 @pytest.fixture(autouse=True, scope="function")
+def restore_event_listener_singleton() -> Generator[None, Any, None]:
+    """Put the module-level `EventListener` back as the singleton after each test.
+
+    Some tests set `EventListener._instance = None` to get a fresh listener. Left
+    that way, the next `Crew()` builds a second listener (`crew.py`
+    `set_private_attrs`) whose handlers run beside the module-level one's. Both
+    share a flow's `_telemetry_started_at` stamp, so whichever finish handler the
+    thread pool runs first reports the duration, and tests that patch the
+    module-level listener's telemetry intermittently see nothing.
+    """
+    yield
+
+    from crewai.events import event_listener as listener_module
+
+    listener_module.EventListener._instance = listener_module.event_listener
+
+
+@pytest.fixture(autouse=True, scope="function")
 def reset_event_state() -> None:
     """Reset event system state before each test for isolation."""
     from crewai.events.base_events import reset_emission_counter
