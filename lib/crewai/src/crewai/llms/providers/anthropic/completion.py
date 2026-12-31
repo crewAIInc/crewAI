@@ -1023,6 +1023,17 @@ class AnthropicCompletion(BaseLLM):
                 tool_calls = message.get("tool_calls", [])
                 if tool_calls:
                     assistant_content: list[dict[str, Any]] = []
+                    # Keep what the assistant said before calling the tool:
+                    # a text block (or the content blocks it already carries)
+                    # precedes the tool_use blocks, as Anthropic allows.
+                    if isinstance(content, str) and content:
+                        assistant_content.append({"type": "text", "text": content})
+                    elif isinstance(content, list):
+                        assistant_content.extend(
+                            block
+                            for block in self._convert_image_blocks(content)
+                            if isinstance(block, dict)
+                        )
                     for tc in tool_calls:
                         if isinstance(tc, dict):
                             func = tc.get("function", {})
