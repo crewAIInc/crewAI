@@ -118,7 +118,10 @@ class RAG(Adapter):
             doc_metadata = {**base_metadata, "chunk_index": i}
             documents.append(
                 Document(
-                    id=compute_sha256(chunk),
+                    # Identical chunk text (repeated boilerplate, or the
+                    # same chunk in another document) must not collide on
+                    # one ChromaDB id; scope the id to document + position.
+                    id=compute_sha256(f"{doc_id}:{i}:{chunk}"),
                     content=chunk,
                     metadata=doc_metadata,
                     data_type=data_type,
