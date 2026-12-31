@@ -123,8 +123,10 @@ couchbase = [
     "couchbase>=4.6.0",
 ]
 mcp = [
+    "jsonschema>=4.20.0",
     "mcp>=1.30.0,<2",
     "mcpadapt>=0.1.9",
+    "referencing>=0.28.4",
 ]
 stagehand = [
     "stagehand>=0.4.1",

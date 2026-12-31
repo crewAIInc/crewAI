@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import suppress
 import logging
 from typing import TYPE_CHECKING, Any
 
 from crewai.tools import BaseTool
-from crewai.utilities.pydantic_schema_utils import create_model_from_schema
+from crewai.utilities.pydantic_schema_utils import (
+    _replace_local_refs,
+    create_model_from_schema,
+)
 from crewai.utilities.string_utils import sanitize_tool_name
 from pydantic import BaseModel
 
@@ -23,10 +27,44 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+def _omit_invalid_nulls(value: Any, schema: dict[str, Any]) -> Any:
+    """Omit nulls only for declared optional MCP arguments that reject them.
+
+    Map entries (``additionalProperties``) are data, so their nulls are kept.
+    """
+    # An optional object is usually ``anyOf: [{...}, {"type": "null"}]``.
+    branches = [
+        branch
+        for branch in schema.get("anyOf") or schema.get("oneOf") or ()
+        if not isinstance(branch, dict) or branch.get("type") != "null"
+    ]
+    if len(branches) == 1 and isinstance(branches[0], dict):
+        value = _omit_invalid_nulls(value, branches[0])
+    if isinstance(value, list) and "items" in schema:
+        return [_omit_invalid_nulls(item, schema["items"]) for item in value]
+    if not isinstance(value, dict):
+        return value
+
+    result = value.copy()
+    required = schema.get("required", ())
+    for name, field in schema.get("properties", {}).items():
+        if name not in value:
+            continue
+        if value[name] is not None:
+            result[name] = _omit_invalid_nulls(value[name], field)
+        elif name not in required and not Draft202012Validator(
+            field, registry=Registry()
+        ).is_valid(None):
+            del result[name]
+    return result
+
+
 try:
+    from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
     from mcp import StdioServerParameters
     from mcp.types import CallToolResult, TextContent, Tool
     from mcpadapt.core import MCPAdapt, ToolAdapter
+    from referencing import Registry
 
     class CrewAIToolAdapter(ToolAdapter):
         """Adapter that creates CrewAI tools with properly normalized JSON schemas.
@@ -52,6 +90,9 @@ try:
             tool_name = sanitize_tool_name(mcp_tool.name)
             tool_description = mcp_tool.description or ""
             args_model = create_model_from_schema(mcp_tool.inputSchema)
+            schema: dict[str, Any] = {}
+            with suppress(Exception):
+                schema = _replace_local_refs(mcp_tool.inputSchema)
 
             class CrewAIMCPTool(BaseTool):
                 name: str = tool_name
@@ -59,6 +100,9 @@ try:
                 args_schema: type[BaseModel] = args_model
 
                 def _run(self, **kwargs: Any) -> Any:
+                    # Leave the original arguments intact if the schema is unsupported.
+                    with suppress(Exception):
+                        kwargs = _omit_invalid_nulls(kwargs, schema)
                     result = func(kwargs)
                     if len(result.content) == 1:
                         first_content = result.content[0]
