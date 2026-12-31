@@ -800,6 +800,26 @@ def _parse_agent_response(
     return raw_result
 
 
+def _last_remote_message(conversation_history: list[Message]) -> str | None:
+    """Text of the last message the remote agent sent, or None if there is none.
+
+    Shared logic for both sync and async delegation.
+    """
+    for msg in reversed(conversation_history):
+        if msg.role == Role.agent:
+            return " ".join(
+                part.root.text for part in msg.parts if part.root.kind == "text"
+            )
+    return None
+
+
+def _task_state_name(state: TaskState | str | None) -> str | None:
+    """Remote task state as its protocol string, for example "input-required"."""
+    if state is None:
+        return None
+    return state.value if isinstance(state, TaskState) else str(state)
+
+
 def _handle_max_turns_exceeded(
     conversation_history: list[Message],
     max_turns: int,
@@ -808,6 +828,7 @@ def _handle_max_turns_exceeded(
     endpoint: str | None = None,
     a2a_agent_name: str | None = None,
     agent_card: dict[str, Any] | None = None,
+    last_task_state: TaskState | None = None,
 ) -> str:
     """Handle the case when max turns is exceeded.
 
@@ -819,30 +840,27 @@ def _handle_max_turns_exceeded(
     Raises:
         Exception: If no final message found and max turns exceeded.
     """
-    if conversation_history:
-        for msg in reversed(conversation_history):
-            if msg.role == Role.agent:
-                text_parts = [
-                    part.root.text for part in msg.parts if part.root.kind == "text"
-                ]
-                final_message = (
-                    " ".join(text_parts) if text_parts else "Conversation completed"
-                )
-                crewai_event_bus.emit(
-                    None,
-                    A2AConversationCompletedEvent(
-                        status="completed",
-                        final_result=final_message,
-                        error=None,
-                        total_turns=max_turns,
-                        from_task=from_task,
-                        from_agent=from_agent,
-                        endpoint=endpoint,
-                        a2a_agent_name=a2a_agent_name,
-                        agent_card=agent_card,
-                    ),
-                )
-                return final_message
+    last_remote_message = _last_remote_message(conversation_history)
+    if last_remote_message is not None:
+        final_message = last_remote_message or "Conversation completed"
+        crewai_event_bus.emit(
+            None,
+            A2AConversationCompletedEvent(
+                status="completed",
+                final_result=final_message,
+                error=None,
+                last_task_state=_task_state_name(last_task_state),
+                stop_reason="max_turns",
+                last_remote_message=last_remote_message,
+                total_turns=max_turns,
+                from_task=from_task,
+                from_agent=from_agent,
+                endpoint=endpoint,
+                a2a_agent_name=a2a_agent_name,
+                agent_card=agent_card,
+            ),
+        )
+        return final_message
 
     crewai_event_bus.emit(
         None,
@@ -850,6 +868,8 @@ def _handle_max_turns_exceeded(
             status="failed",
             final_result=None,
             error=f"Conversation exceeded maximum turns ({max_turns})",
+            last_task_state=_task_state_name(last_task_state),
+            stop_reason="max_turns",
             total_turns=max_turns,
             from_task=from_task,
             from_agent=from_agent,
@@ -869,6 +889,8 @@ def _emit_delegation_failed(
     endpoint: str | None,
     a2a_agent_name: str | None,
     agent_card: dict[str, Any] | None,
+    last_task_state: TaskState | None = None,
+    last_remote_message: str | None = None,
 ) -> str:
     """Emit failure event and return formatted error message."""
     crewai_event_bus.emit(
@@ -877,6 +899,9 @@ def _emit_delegation_failed(
             status="failed",
             final_result=None,
             error=error_msg,
+            last_task_state=_task_state_name(last_task_state),
+            stop_reason="error",
+            last_remote_message=last_remote_message,
             total_turns=turn_num + 1,
             from_task=from_task,
             from_agent=from_agent,
@@ -901,6 +926,8 @@ def _process_response_result(
     endpoint: str | None = None,
     a2a_agent_name: str | None = None,
     agent_card: dict[str, Any] | None = None,
+    last_task_state: TaskState | None = None,
+    last_remote_message: str | None = None,
 ) -> tuple[str | None, str | None]:
     """Process LLM response and determine next action.
 
@@ -931,6 +958,9 @@ def _process_response_result(
                 status="completed",
                 final_result=result_text,
                 error=None,
+                last_task_state=_task_state_name(last_task_state),
+                stop_reason="model_finished",
+                last_remote_message=last_remote_message,
                 total_turns=final_turn_number,
                 from_task=from_task,
                 from_agent=from_agent,
@@ -974,6 +1004,9 @@ def _process_response_result(
                     status="completed",
                     final_result=str(llm_response.message),
                     error=None,
+                    last_task_state=_task_state_name(last_task_state),
+                    stop_reason="model_finished",
+                    last_remote_message=last_remote_message,
                     total_turns=final_turn_number,
                     from_task=from_task,
                     from_agent=from_agent,
@@ -1172,6 +1205,9 @@ def _handle_task_completion(
                     status="completed",
                     final_result=result_text,
                     error=None,
+                    last_task_state=_task_state_name(TaskState.completed),
+                    stop_reason="remote_completed",
+                    last_remote_message=result_text or None,
                     total_turns=final_turn_number,
                     from_task=from_task,
                     from_agent=from_agent,
@@ -1267,6 +1303,8 @@ def _handle_agent_response_and_continue(
         endpoint=endpoint,
         a2a_agent_name=a2a_agent_name,
         agent_card=agent_card,
+        last_task_state=a2a_result["status"],
+        last_remote_message=_last_remote_message(conversation_history),
     )
 
 
@@ -1309,6 +1347,7 @@ def _delegate_to_a2a(
     task_id = state.task_id
     reference_task_ids = state.reference_task_ids
     conversation_history = state.conversation_history
+    last_task_state: TaskState | None = None
 
     try:
         for turn_num in range(ctx.max_turns):
@@ -1349,6 +1388,7 @@ def _delegate_to_a2a(
             )
 
             conversation_history = a2a_result.get("history", [])
+            last_task_state = a2a_result["status"]
 
             if conversation_history:
                 latest_message = conversation_history[-1]
@@ -1444,6 +1484,8 @@ def _delegate_to_a2a(
                 ctx.agent_config.endpoint,
                 state.agent_name,
                 state.agent_card_dict,
+                last_task_state=a2a_result["status"],
+                last_remote_message=_last_remote_message(conversation_history),
             )
 
         return _handle_max_turns_exceeded(
@@ -1454,6 +1496,7 @@ def _delegate_to_a2a(
             endpoint=ctx.agent_config.endpoint,
             a2a_agent_name=state.agent_name,
             agent_card=state.agent_card_dict,
+            last_task_state=last_task_state,
         )
 
     finally:
@@ -1641,6 +1684,8 @@ async def _ahandle_agent_response_and_continue(
         endpoint=endpoint,
         a2a_agent_name=a2a_agent_name,
         agent_card=agent_card,
+        last_task_state=a2a_result["status"],
+        last_remote_message=_last_remote_message(conversation_history),
     )
 
 
@@ -1665,6 +1710,7 @@ async def _adelegate_to_a2a(
     task_id = state.task_id
     reference_task_ids = state.reference_task_ids
     conversation_history = state.conversation_history
+    last_task_state: TaskState | None = None
 
     try:
         for turn_num in range(ctx.max_turns):
@@ -1705,6 +1751,7 @@ async def _adelegate_to_a2a(
             )
 
             conversation_history = a2a_result.get("history", [])
+            last_task_state = a2a_result["status"]
 
             if conversation_history:
                 latest_message = conversation_history[-1]
@@ -1800,6 +1847,8 @@ async def _adelegate_to_a2a(
                 ctx.agent_config.endpoint,
                 state.agent_name,
                 state.agent_card_dict,
+                last_task_state=a2a_result["status"],
+                last_remote_message=_last_remote_message(conversation_history),
             )
 
         return _handle_max_turns_exceeded(
@@ -1810,6 +1859,7 @@ async def _adelegate_to_a2a(
             endpoint=ctx.agent_config.endpoint,
             a2a_agent_name=state.agent_name,
             agent_card=state.agent_card_dict,
+            last_task_state=last_task_state,
         )
 
     finally:

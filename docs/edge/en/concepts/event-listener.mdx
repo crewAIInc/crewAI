@@ -326,7 +326,7 @@ The observation events open and close an event scope the same way, so the observ
 - **A2AConversationStartedEvent**: Emitted once at the beginning of a multiturn A2A conversation, before the first message exchange. Contains the agent ID, endpoint, context ID, agent card metadata, protocol version, and provider info.
 - **A2AMessageSentEvent**: Emitted when a message is sent to the A2A agent. Contains the message content, turn number, context ID, message ID, and whether it's multiturn.
 - **A2AResponseReceivedEvent**: Emitted when a response is received from the A2A agent. Contains the response content, turn number, context ID, message ID, status, and whether it's the final response.
-- **A2AConversationCompletedEvent**: Emitted once at the end of a multiturn A2A conversation. Contains the final status (`completed` or `failed`), final result, error message, context ID, and total number of turns.
+- **A2AConversationCompletedEvent**: Emitted once at the end of a multiturn A2A conversation. Contains the final status (`completed` or `failed`), final result, error message, context ID, and total number of turns. It also says why the conversation ended (`stop_reason`: `remote_completed`, `model_finished`, `max_turns`, or `error`), the last task state reported by the remote agent (`last_task_state`, for example `input-required`), and the text of the last message the remote agent sent (`last_remote_message`), so a conversation that stopped while the remote task still needs input can be told apart from one that finished.
 
 #### Streaming Events
 

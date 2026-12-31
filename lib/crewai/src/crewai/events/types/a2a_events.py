@@ -227,6 +227,14 @@ class A2AConversationCompletedEvent(A2AEventBase):
         status: Final status (completed, failed, etc.).
         final_result: Final result if completed successfully.
         error: Error message if failed.
+        last_task_state: Last task state reported by the remote agent (for example
+            "input-required" or "completed"); None when no reply was received.
+        stop_reason: Why the conversation ended: "remote_completed" when the remote task
+            completed and its result is trusted, "model_finished" when the model ended the
+            conversation, "max_turns" when the turn limit was reached, "error" when
+            delegation failed.
+        last_remote_message: Text of the last message the remote agent sent, kept separate
+            from any summary written by the model.
         context_id: A2A context ID grouping related tasks.
         total_turns: Total number of turns in the conversation.
         endpoint: A2A agent endpoint URL.
@@ -241,6 +249,11 @@ class A2AConversationCompletedEvent(A2AEventBase):
     status: Literal["completed", "failed"]
     final_result: str | None = None
     error: str | None = None
+    last_task_state: str | None = None
+    stop_reason: (
+        Literal["remote_completed", "model_finished", "max_turns", "error"] | None
+    ) = None
+    last_remote_message: str | None = None
     context_id: str | None = None
     total_turns: int
     endpoint: str | None = None
