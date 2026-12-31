@@ -325,3 +325,58 @@ class TestA2APushNotificationHandler:
 
         assert result["status"] == TaskState.failed
         assert "config" in result.get("error", "").lower()
+
+
+class TestStreamingHandlerPendingTask:
+    """A stream ending while the task is still working is not a completion."""
+
+    @pytest.mark.asyncio
+    async def test_stream_ending_while_working_reports_pending(self) -> None:
+        from unittest.mock import AsyncMock, MagicMock
+
+        from a2a.types import AgentCapabilities, Task, TaskStatus
+
+        working_task = Task(
+            id="task-pending",
+            context_id="ctx-pending",
+            status=TaskStatus(state=TaskState.working),
+        )
+
+        async def mock_send_message(*args, **kwargs):
+            yield (working_task, None)
+
+        async def mock_resubscribe(*args, **kwargs):
+            if False:
+                yield None
+
+        mock_client = MagicMock()
+        mock_client.send_message = mock_send_message
+        mock_client.get_task = AsyncMock(return_value=working_task)
+        mock_client.resubscribe = mock_resubscribe
+
+        agent_card = AgentCard(
+            name="Test Agent",
+            description="Test agent",
+            url="http://localhost:9999",
+            version="1.0.0",
+            capabilities=AgentCapabilities(streaming=True),
+            default_input_modes=["text"],
+            default_output_modes=["text"],
+            skills=[],
+        )
+        message = Message(
+            role=Role.user,
+            parts=[Part(root=TextPart(text="long job"))],
+            message_id="msg-pending",
+        )
+
+        result = await StreamingHandler.execute(
+            client=mock_client,
+            message=message,
+            new_messages=[],
+            agent_card=agent_card,
+            endpoint=agent_card.url,
+        )
+
+        assert result["status"] == TaskState.working
+        assert "still" in result.get("error", "")
