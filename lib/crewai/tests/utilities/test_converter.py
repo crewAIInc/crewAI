@@ -14,6 +14,7 @@ from crewai.utilities.converter import (
     Converter,
     ConverterError,
     async_convert_to_model,
+    async_handle_partial_json,
     convert_to_model,
     convert_with_instructions,
     create_converter,
@@ -230,6 +231,32 @@ def test_handle_partial_json_falls_through_for_non_json_curly_blocks(
         output = handle_partial_json(result, SimpleModel, False, mock_agent)
         assert output == "Converted result"
         mock_convert.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        'Result: {"name": "Charlie", "age": 35} (see {appendix})',
+        'Note {draft} then {"name": "Charlie", "age": 35}',
+        '{"name": "Charlie", "age": 35} {"name": "Bob", "age": 40}',
+    ],
+)
+def test_handle_partial_json_ignores_surrounding_braces(result: str) -> None:
+    """Braces in surrounding prose must not swallow the embedded JSON object."""
+    with patch("crewai.utilities.converter.convert_with_instructions") as mock_convert:
+        output = handle_partial_json(result, SimpleModel, False, None)
+    mock_convert.assert_not_called()
+    assert isinstance(output, SimpleModel)
+    assert output.name == "Charlie"
+    assert output.age == 35
+
+
+def test_async_handle_partial_json_ignores_surrounding_braces() -> None:
+    result = 'Result: {"name": "Charlie", "age": 35} (see {appendix})'
+    output = asyncio.run(async_handle_partial_json(result, SimpleModel, False, None))
+    assert isinstance(output, SimpleModel)
+    assert output.name == "Charlie"
+    assert output.age == 35
 
 
 @patch("crewai.utilities.converter.create_converter")
