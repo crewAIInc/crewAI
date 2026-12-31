@@ -6,7 +6,6 @@ values, never a pandas expression, and nothing a model writes is executed.
 
 from __future__ import annotations
 
-import datetime
 import difflib
 import math
 import re
@@ -456,8 +455,6 @@ def _value(table: Table, column: str, raw: str) -> object:
                 f'Filter on {column}: "{text_of(raw, 40)}" is not a date; use '
                 "YYYY-MM-DD."
             )
-        if late.tzinfo is not None:
-            late = late.astimezone(datetime.timezone.utc).replace(tzinfo=None)
         return np.datetime64(late, "us")
     if kind == "boolean":
         folded = text.casefold()
