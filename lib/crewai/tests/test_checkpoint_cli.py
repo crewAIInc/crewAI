@@ -73,6 +73,10 @@ def _make_checkpoint_data(
     return json.dumps(data)
 
 
+async def _completed(value: str) -> str:
+    return value
+
+
 def _write_json_checkpoint(
     base_dir: str,
     branch: str = "main",
@@ -457,6 +461,43 @@ class TestResumeCheckpoint:
             resume_checkpoint(d, None)
             out = capsys.readouterr().out
             assert "No checkpoints" in out
+
+    def test_flow_without_flow_class_stops_instead_of_faking_completion(
+        self,
+    ) -> None:
+        import click
+
+        with tempfile.TemporaryDirectory() as d:
+            _write_json_checkpoint(
+                d, data=_make_checkpoint_data(entity_type="flow", name="my_flow")
+            )
+            with (
+                patch(
+                    "crewai_cli.kickoff_flow._find_flow_class_in_kickoff_script",
+                    return_value=None,
+                ),
+                pytest.raises(click.ClickException, match="not stored"),
+            ):
+                resume_checkpoint(d, None)
+
+    def test_flow_resumes_onto_kickoff_script_class(
+        self, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        flow_cls = MagicMock()
+        flow_cls.from_checkpoint.return_value.kickoff_async = MagicMock(
+            return_value=_completed("done")
+        )
+        with tempfile.TemporaryDirectory() as d:
+            _write_json_checkpoint(
+                d, data=_make_checkpoint_data(entity_type="flow", name="my_flow")
+            )
+            with patch(
+                "crewai_cli.kickoff_flow._find_flow_class_in_kickoff_script",
+                return_value=flow_cls,
+            ):
+                resume_checkpoint(d, None)
+        flow_cls.from_checkpoint.assert_called_once()
+        assert "Result: done" in capsys.readouterr().out
 
 
 class TestDiscoverabilityMessage:
