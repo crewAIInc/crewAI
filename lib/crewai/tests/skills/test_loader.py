@@ -68,6 +68,19 @@ class TestDiscoverSkills:
         skills = discover_skills(tmp_path)
         assert [s.name for s in skills] == ["alpha", "zebra"]
 
+    def test_finds_skill_at_search_path_itself(self, tmp_path: Path) -> None:
+        skill_dir = _create_skill_dir(tmp_path, "solo")
+        skills = discover_skills(skill_dir)
+        assert [s.name for s in skills] == ["solo"]
+        assert skills[0].path == skill_dir
+
+    def test_load_skill_accepts_single_skill_dir(self, tmp_path: Path) -> None:
+        skill_dir = _create_skill_dir(tmp_path, "solo", body="Solo body.")
+        for path in (skill_dir, str(skill_dir)):
+            skills = load_skill(path)
+            assert [s.name for s in skills] == ["solo"]
+            assert skills[0].instructions == "Solo body."
+
 
 class TestActivateSkill:
     """Tests for activate_skill."""

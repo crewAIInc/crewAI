@@ -52,10 +52,14 @@ def discover_skills(
 ) -> list[Skill]:
     """Scan a directory for skill directories containing SKILL.md.
 
-    Loads each discovered skill at METADATA disclosure level.
+    Loads each discovered skill at METADATA disclosure level. The search
+    path may also be a single skill directory itself (the documented
+    ``skills=["./skills/<name>"]`` form): when it contains a SKILL.md,
+    that skill is discovered too, not just its children.
 
     Args:
-        search_path: Directory to scan for skill subdirectories.
+        search_path: Directory to scan for skill subdirectories, or a
+            single skill directory.
         source: Optional event source (agent or crew) for event emission.
 
     Returns:
@@ -76,12 +80,15 @@ def discover_skills(
             ),
         )
 
-    for child in sorted(search_path.iterdir()):
-        if not child.is_dir():
-            continue
-        skill_md = child / SKILL_FILENAME
-        if not skill_md.is_file():
-            continue
+    candidates = [
+        child
+        for child in sorted(search_path.iterdir())
+        if child.is_dir() and (child / SKILL_FILENAME).is_file()
+    ]
+    if (search_path / SKILL_FILENAME).is_file():
+        candidates.insert(0, search_path)
+
+    for child in candidates:
         try:
             skill = load_skill_metadata(child)
             skills.append(skill)
