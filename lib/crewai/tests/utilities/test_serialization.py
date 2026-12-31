@@ -227,6 +227,32 @@ def test_exclude_keys():
     }
 
 
+def test_exclude_keys_reach_nested_models():
+    """`exclude` applies at every depth for dicts/dataclasses; a nested
+    model must not leak a key the caller asked to leave out."""
+
+    class Inner(BaseModel):
+        password: str
+        name: str
+
+    class Outer(BaseModel):
+        password: str
+        inner: Inner
+        inners: list[Inner]
+
+    result = to_serializable(
+        Outer(
+            password="outer",
+            inner=Inner(password="inner", name="a"),
+            inners=[Inner(password="listed", name="b")],
+        ),
+        exclude={"password"},
+    )
+
+    assert result == {"inner": {"name": "a"}, "inners": [{"name": "b"}]}
+    assert "password" not in str(result)
+
+
 def test_a_model_that_cannot_be_dumped_still_leaves_out_its_excluded_fields():
     def callback() -> None:
         pass
