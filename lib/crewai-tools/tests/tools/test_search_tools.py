@@ -374,3 +374,28 @@ def test_github_search_tool(mock_adapter):
     mock_adapter.query.assert_called_once_with(
         "tell me about crewai repo", similarity_threshold=0.6, limit=5
     )
+
+
+def test_github_search_tool_repo_only_init_uses_default_content_types(mock_adapter):
+    mock_adapter.query.return_value = "repo description"
+
+    tool = GithubSearchTool(
+        gh_token="test_token",
+        github_repo="crewai/crewai",
+        adapter=mock_adapter,
+    )
+
+    # The repo given at construction must be indexed with the default
+    # content types, exactly as when it is passed to _run() instead.
+    mock_adapter.add.assert_called_once_with(
+        "https://github.com/crewai/crewai",
+        data_type=DataType.GITHUB,
+        metadata={
+            "content_types": ["code", "repo", "pr", "issue"],
+            "gh_token": "test_token",
+        },
+    )
+    result = tool._run(search_query="tell me about crewai repo")
+    assert "repo description" in result
+    # _run() without a repo must not index anything a second time.
+    mock_adapter.add.assert_called_once()
