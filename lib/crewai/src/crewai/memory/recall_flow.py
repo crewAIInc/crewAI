@@ -17,7 +17,7 @@ import logging
 from typing import Any, ClassVar
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from crewai.flow.flow import Flow, listen, router, start
 from crewai.memory.analyze import QueryAnalysis, analyze_query
@@ -28,6 +28,7 @@ from crewai.memory.types import (
     MemoryRecord,
     compute_composite_score,
     embed_texts,
+    to_naive_utc,
 )
 
 
@@ -42,6 +43,12 @@ class RecallState(BaseModel):
     scope: str | None = None
     categories: list[str] | None = None
     time_cutoff: datetime | None = None
+
+    @field_validator("time_cutoff")
+    @classmethod
+    def _normalize_time_cutoff(cls, value: datetime | None) -> datetime | None:
+        return to_naive_utc(value) if value is not None else None
+
     source: str | None = None
     include_private: bool = False
     limit: int = 10
