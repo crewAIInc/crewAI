@@ -224,6 +224,27 @@ def test_one_model_is_not_a_choice(llm):
     assert "when" not in str(agent.llm.model_dump())  # a note is never a setting
 
 
+def test_kickoff_with_empty_llm_choices_uses_the_configured_model(
+    light: StubLLM,
+) -> None:
+    """An empty list of alternatives leaves the agent on its primary model."""
+    agent = make_agent(light, llm_choices=[])
+
+    assert agent.kickoff("Hi").raw == "from light"
+    assert light.asked == []
+
+
+@pytest.mark.asyncio
+async def test_kickoff_async_with_empty_llm_choices_uses_the_configured_model(
+    light: StubLLM,
+) -> None:
+    """Async kickoff also skips model selection without alternatives."""
+    agent = make_agent(light, llm_choices=[])
+
+    assert (await agent.kickoff_async("Hi")).raw == "from light"
+    assert light.asked == []
+
+
 @pytest.mark.parametrize(
     ("llm", "message"),
     [
