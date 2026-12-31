@@ -42,12 +42,16 @@ class DirectoryReadTool(BaseTool):
             raise ValueError("Directory must be provided.")
 
         directory = validate_directory_path(directory)
-        if directory[-1] == "/":
+        # Trim a trailing slash, but keep the filesystem root intact:
+        # "/"[:-1] is "", and os.walk("") yields nothing.
+        if len(directory) > 1 and directory.endswith("/"):
             directory = directory[:-1]
         files_list = [
             os.path.join(root, filename)
             for root, _, files in os.walk(directory)
             for filename in files
         ]
+        if not files_list:
+            return "File paths: \n(no files found)"
         files = "\n- ".join(files_list)
         return f"File paths: \n-{files}"
