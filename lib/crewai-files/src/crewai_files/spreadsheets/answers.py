@@ -735,6 +735,9 @@ def _group_by(table: Table, frame: pd.DataFrame, q: Query, head: str) -> list[st
         columns[label] = values
         notes += [note] if note else []
     result = pd.DataFrame(columns)
+    # Group labels are rendered from ``by``. Keep them off the index so a
+    # column like "count" is unambiguous when sorting by the aggregate.
+    result.index.names = [None] * result.index.nlevels
     first = next(iter(columns))
     result = result.sort_values(first, ascending=q.sort == "asc", kind="stable")
     offset, limit, note = _limits(q)
