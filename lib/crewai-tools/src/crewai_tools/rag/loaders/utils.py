@@ -13,7 +13,8 @@ def load_from_url(
 
     Args:
         url: The URL to fetch content from
-        kwargs: Additional keyword arguments (can include 'headers' override)
+        kwargs: Additional keyword arguments (can include 'headers' and
+            'timeout' overrides)
         accept_header: The Accept header value for the request
         loader_name: The name of the loader for the User-Agent header
 
@@ -34,7 +35,7 @@ def load_from_url(
     )
 
     try:
-        response = safe_get(url, headers=headers, timeout=30)
+        response = safe_get(url, headers=headers, timeout=kwargs.get("timeout", 30))
         response.raise_for_status()
         return response.text
     except Exception as e:
