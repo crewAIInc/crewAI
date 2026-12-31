@@ -214,6 +214,21 @@ class LocalArtifactStore(ArtifactStore):
     def __init__(self, root: str | Path = "artifacts") -> None:
         self.root = Path(root)
 
+    def _directory(self, execution_id: str, identifier: str) -> Path:
+        """The artifact directory, refusing anything outside the store root.
+
+        ``execution_id`` and ``identifier`` are joined into a path, so a
+        value carrying ``..`` segments (or an absolute path) must not be
+        able to read or write outside ``root``.
+        """
+        root = self.root.resolve()
+        directory = (root / execution_id / identifier).resolve()
+        if not directory.is_relative_to(root):
+            raise ValueError(
+                f"artifact path escapes the store root: {execution_id!r}/{identifier!r}"
+            )
+        return directory
+
     def save(
         self,
         artifact_id: str,
@@ -223,7 +238,9 @@ class LocalArtifactStore(ArtifactStore):
         extension: str,
         content_type: str,
     ) -> SavedArtifact:
-        directory = self.root / execution_id / artifact.identifier
+        if not extension or "/" in extension or "\\" in extension:
+            raise ValueError(f"invalid artifact extension: {extension!r}")
+        directory = self._directory(execution_id, artifact.identifier)
         directory.mkdir(parents=True, exist_ok=True)
         version = len(list(directory.glob("v*.*"))) + 1
         while True:
@@ -246,7 +263,7 @@ class LocalArtifactStore(ArtifactStore):
     def load(
         self, execution_id: str, identifier: str, version: int | None = None
     ) -> bytes:
-        directory = self.root / execution_id / identifier
+        directory = self._directory(execution_id, identifier)
         versions = {
             int(path.stem[1:]): path
             for path in directory.glob("v*.*")
@@ -405,7 +422,9 @@ def save_artifact(
 
 def load_artifact(identifier: str, version: int | None = None) -> bytes:
     """Read back an artifact this run saved: ``version``, or the latest one."""
-    if re.match(IDENTIFIER_PATTERN, identifier) is None:
+    # fullmatch, not match: the pattern's `$` would let a trailing
+    # newline through ("abc\n" matches ^...$ under re.match).
+    if re.fullmatch(IDENTIFIER_PATTERN, identifier) is None:
         raise ValueError(f"invalid artifact identifier: {identifier!r}")
     return get_artifact_store().load(
         get_execution_uuid() or "local", identifier, version

@@ -156,6 +156,34 @@ def test_rejects_bad_identifier():
         Artifact(identifier="Bad Id", title="x", kind="text")
 
 
+def test_local_store_refuses_paths_outside_root(store, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "v1.txt").write_text("secret")
+    (store.root / "exec-1").mkdir(parents=True)
+
+    with pytest.raises(ValueError, match="escapes the store root"):
+        store.load("exec-1", "../../outside")
+    with pytest.raises(ValueError, match="escapes the store root"):
+        store.load("../outside", ".")
+    with pytest.raises(ValueError, match="invalid artifact extension"):
+        store.save(
+            "id-1",
+            "exec-1",
+            Artifact(identifier="r", title="R", kind="text"),
+            b"data",
+            "../escape",
+            "text/plain",
+        )
+
+
+def test_load_artifact_rejects_trailing_newline_identifier(store):
+    from crewai.artifacts import load_artifact
+
+    with pytest.raises(ValueError, match="invalid artifact identifier"):
+        load_artifact("abc\n")
+
+
 def test_task_artifact_saves_final_output(store, tmp_path):
     agent = _agent()
     task = Task(
