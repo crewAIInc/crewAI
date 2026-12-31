@@ -1067,6 +1067,7 @@ class Crew(FlowTrackable, BaseModel):
         execution_token = None
 
         runtime_scope = crewai_event_bus._enter_runtime_scope()
+        crew_scope = crewai_event_bus._enter_crew_scope(self)
         try:
             execution_token = begin_execution(tracing=self.tracing)
             inputs = prepare_kickoff(self, inputs, input_files)
@@ -1110,6 +1111,7 @@ class Crew(FlowTrackable, BaseModel):
             clear_files(self.id)
             detach(token)
             end_execution(execution_token)
+            crewai_event_bus._exit_crew_scope(crew_scope)
             crewai_event_bus._exit_runtime_scope(runtime_scope)
 
     def _post_kickoff(self, result: CrewOutput) -> CrewOutput:
@@ -1289,6 +1291,7 @@ class Crew(FlowTrackable, BaseModel):
         execution_token = None
 
         runtime_scope = crewai_event_bus._enter_runtime_scope()
+        crew_scope = crewai_event_bus._enter_crew_scope(self)
         try:
             execution_token = begin_execution(tracing=self.tracing)
             inputs = prepare_kickoff(self, inputs, input_files)
@@ -1332,6 +1335,7 @@ class Crew(FlowTrackable, BaseModel):
             clear_files(self.id)
             detach(token)
             end_execution(execution_token)
+            crewai_event_bus._exit_crew_scope(crew_scope)
             crewai_event_bus._exit_runtime_scope(runtime_scope)
 
     async def akickoff_for_each(
@@ -2135,51 +2139,55 @@ class Crew(FlowTrackable, BaseModel):
         # so a start event must scope it — otherwise the bus warns about an
         # unpaired ending event and the completion points at the original
         # kickoff's start id.
-        started_event = CrewKickoffStartedEvent(
-            crew_name=self.name, inputs=replay_inputs
-        )
-        self._kickoff_event_id = started_event.event_id
-        future = crewai_event_bus.emit(self, started_event)
-        if future is not None:
-            try:
-                future.result()
-            except Exception:  # noqa: S110
-                pass
-
-        if self.process == Process.hierarchical:
-            self._create_manager_agent()
-
-        for i in range(start_index):
-            stored_output = stored_outputs[i][
-                "output"
-            ]  # for adding context to the task
-            task_output = TaskOutput(
-                description=stored_output["description"],
-                agent=stored_output["agent"],
-                raw=stored_output["raw"],
-                pydantic=stored_output["pydantic"],
-                json_dict=stored_output["json_dict"],
-                output_format=stored_output["output_format"],
-                messages=stored_output.get("messages", []),
-            )
-            self.tasks[i].output = task_output
-
-        self._logging_color = "bold_blue"
+        crew_scope = crewai_event_bus._enter_crew_scope(self)
         try:
-            return self._execute_tasks(self.tasks, start_index, True)
-        except Exception as e:
-            # Mirror kickoff()'s failure terminal: the start event above is
-            # scope-starting, so a failed replay must close its own scope or
-            # the leaked frame parents every later event in this context.
-            crewai_event_bus.emit(
-                self,
-                CrewKickoffFailedEvent(
-                    error=str(e),
-                    crew_name=self.name,
-                    started_event_id=self._kickoff_event_id,
-                ),
+            started_event = CrewKickoffStartedEvent(
+                crew_name=self.name, inputs=replay_inputs
             )
-            raise
+            self._kickoff_event_id = started_event.event_id
+            future = crewai_event_bus.emit(self, started_event)
+            if future is not None:
+                try:
+                    future.result()
+                except Exception:  # noqa: S110
+                    pass
+
+            if self.process == Process.hierarchical:
+                self._create_manager_agent()
+
+            for i in range(start_index):
+                stored_output = stored_outputs[i][
+                    "output"
+                ]  # for adding context to the task
+                task_output = TaskOutput(
+                    description=stored_output["description"],
+                    agent=stored_output["agent"],
+                    raw=stored_output["raw"],
+                    pydantic=stored_output["pydantic"],
+                    json_dict=stored_output["json_dict"],
+                    output_format=stored_output["output_format"],
+                    messages=stored_output.get("messages", []),
+                )
+                self.tasks[i].output = task_output
+
+            self._logging_color = "bold_blue"
+            try:
+                return self._execute_tasks(self.tasks, start_index, True)
+            except Exception as e:
+                # Mirror kickoff()'s failure terminal: the start event above is
+                # scope-starting, so a failed replay must close its own scope or
+                # the leaked frame parents every later event in this context.
+                crewai_event_bus.emit(
+                    self,
+                    CrewKickoffFailedEvent(
+                        error=str(e),
+                        crew_name=self.name,
+                        started_event_id=self._kickoff_event_id,
+                    ),
+                )
+                raise
+        finally:
+            crewai_event_bus._exit_crew_scope(crew_scope)
 
     def query_knowledge(
         self, query: list[str], results_limit: int = 3, score_threshold: float = 0.35

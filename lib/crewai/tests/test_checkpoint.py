@@ -2245,3 +2245,460 @@ class TestRestoreContinuity:
         entities = json.loads(resumed_final.read_text())["entities"]
         assert [e["entity_type"] for e in entities] == ["flow"]
         assert _PIPELINE_RUNS == []
+
+
+class _BarrierStubLLM(BaseLLM):
+    """Stub LLM that synchronizes two concurrent calls before returning.
+
+    Ensures both crews have run ``setup_agents`` (overwriting ``agent.crew``)
+    before either task completes and emits checkpoint events.
+    """
+
+    def __init__(
+        self,
+        *,
+        async_arrivals: int = 2,
+        thread_barrier: threading.Barrier | None = None,
+    ) -> None:
+        super().__init__(model="stub")
+        self._async_expected = async_arrivals
+        self._async_count = 0
+        self._async_gate: asyncio.Event | None = None
+        self._thread_barrier = thread_barrier
+
+    def call(
+        self,
+        messages: Any,
+        tools: Any = None,
+        callbacks: Any = None,
+        available_functions: Any = None,
+        from_task: Any = None,
+        from_agent: Any = None,
+        response_model: Any = None,
+    ) -> str:
+        from crewai.events.types.llm_events import LLMCallType
+        from crewai.llms.base_llm import llm_call_context
+
+        with llm_call_context():
+            self._emit_call_started_event(
+                messages=messages,
+                from_task=from_task,
+                from_agent=from_agent,
+            )
+            if self._thread_barrier is not None:
+                self._thread_barrier.wait(timeout=10)
+            name = from_task.name if from_task is not None else "done"
+            reply = f"Final Answer: {name}"
+            self._emit_call_completed_event(
+                response=reply,
+                call_type=LLMCallType.LLM_CALL,
+                from_task=from_task,
+                from_agent=from_agent,
+                messages=messages,
+            )
+            return reply
+
+    async def acall(
+        self,
+        messages: Any,
+        tools: Any = None,
+        callbacks: Any = None,
+        available_functions: Any = None,
+        from_task: Any = None,
+        from_agent: Any = None,
+        response_model: Any = None,
+    ) -> str:
+        from crewai.events.types.llm_events import LLMCallType
+        from crewai.llms.base_llm import llm_call_context
+
+        with llm_call_context():
+            self._emit_call_started_event(
+                messages=messages,
+                from_task=from_task,
+                from_agent=from_agent,
+            )
+            if self._async_expected > 1:
+                if self._async_gate is None:
+                    self._async_gate = asyncio.Event()
+                self._async_count += 1
+                if self._async_count >= self._async_expected:
+                    self._async_gate.set()
+                await asyncio.wait_for(self._async_gate.wait(), timeout=10)
+            name = from_task.name if from_task is not None else "done"
+            reply = f"Final Answer: {name}"
+            self._emit_call_completed_event(
+                response=reply,
+                call_type=LLMCallType.LLM_CALL,
+                from_task=from_task,
+                from_agent=from_agent,
+                messages=messages,
+            )
+            return reply
+
+    def supports_function_calling(self) -> bool:
+        return False
+
+    def supports_stop_words(self) -> bool:
+        return False
+
+    def get_context_window_size(self) -> int:
+        return 4096
+
+
+class TestConcurrentCrewsSharedAgentCheckpoints:
+    """Two crews sharing an Agent must isolate their checkpoints when run concurrently."""
+
+    @pytest.fixture(autouse=True)
+    def _reset_bus(self, monkeypatch: pytest.MonkeyPatch) -> Any:
+        from crewai.events.event_bus import crewai_event_bus
+
+        monkeypatch.setattr(
+            "crewai.state.checkpoint_listener._handlers_registered", False
+        )
+        crewai_event_bus.reset_runtime_state()
+        yield
+        crewai_event_bus.reset_runtime_state()
+
+    @staticmethod
+    def _read_checkpoints(directory: Path) -> list[tuple[Path, dict[str, Any]]]:
+        paths = sorted(directory.rglob("*.json"), key=lambda p: p.stat().st_mtime_ns)
+        return [(path, json.loads(path.read_text())) for path in paths]
+
+    @pytest.mark.asyncio
+    async def test_concurrent_async_crews_write_to_own_locations_with_valid_source_index(
+        self, tmp_path: Path
+    ) -> None:
+        d1, d2 = tmp_path / "crew_1", tmp_path / "crew_2"
+        shared_agent = Agent(
+            role="shared",
+            goal="g",
+            backstory="b",
+            llm=_BarrierStubLLM(async_arrivals=2),
+        )
+        t1 = Task(
+            name="task_1",
+            description="same description",
+            expected_output="e",
+            agent=shared_agent,
+        )
+        t2 = Task(
+            name="task_2",
+            description="same description",
+            expected_output="e",
+            agent=shared_agent,
+        )
+        crew_1 = Crew(
+            agents=[shared_agent],
+            tasks=[t1],
+            verbose=False,
+            checkpoint=CheckpointConfig(
+                location=str(d1), on_events=["task_completed"]
+            ),
+        )
+        crew_2 = Crew(
+            agents=[shared_agent],
+            tasks=[t2],
+            verbose=False,
+            checkpoint=CheckpointConfig(
+                location=str(d2), on_events=["task_completed"]
+            ),
+        )
+
+        await asyncio.gather(crew_1.akickoff(), crew_2.akickoff())
+
+        cp1 = self._read_checkpoints(d1)
+        cp2 = self._read_checkpoints(d2)
+        assert len(cp1) == 1
+        assert len(cp2) == 1
+
+        data1 = cp1[0][1]
+        data2 = cp2[0][1]
+        assert data1["source_entity_index"] == 0
+        assert data2["source_entity_index"] == 0
+        assert [t["name"] for t in data1["entities"][0]["tasks"]] == ["task_1"]
+        assert [t["name"] for t in data2["entities"][0]["tasks"]] == ["task_2"]
+        # Shared agent must not leak as a duplicate standalone root entity.
+        assert "agent" not in [e["entity_type"] for e in data1["entities"]]
+        assert "agent" not in [e["entity_type"] for e in data2["entities"]]
+
+    def test_concurrent_threaded_crews_write_to_own_locations(
+        self, tmp_path: Path
+    ) -> None:
+        d1, d2 = tmp_path / "crew_1", tmp_path / "crew_2"
+        barrier = threading.Barrier(2)
+        shared_agent = Agent(
+            role="shared",
+            goal="g",
+            backstory="b",
+            llm=_BarrierStubLLM(thread_barrier=barrier),
+        )
+        crew_1 = Crew(
+            agents=[shared_agent],
+            tasks=[
+                Task(
+                    name="thread_t1",
+                    description="d1",
+                    expected_output="e",
+                    agent=shared_agent,
+                )
+            ],
+            verbose=False,
+            checkpoint=CheckpointConfig(
+                location=str(d1), on_events=["task_completed"]
+            ),
+        )
+        crew_2 = Crew(
+            agents=[shared_agent],
+            tasks=[
+                Task(
+                    name="thread_t2",
+                    description="d2",
+                    expected_output="e",
+                    agent=shared_agent,
+                )
+            ],
+            verbose=False,
+            checkpoint=CheckpointConfig(
+                location=str(d2), on_events=["task_completed"]
+            ),
+        )
+
+        errors: list[BaseException] = []
+
+        def _run(crew: Crew) -> None:
+            try:
+                crew.kickoff()
+            except BaseException as exc:
+                errors.append(exc)
+
+        th1 = threading.Thread(target=_run, args=(crew_1,))
+        th2 = threading.Thread(target=_run, args=(crew_2,))
+        th1.start()
+        th2.start()
+        th1.join(timeout=15)
+        th2.join(timeout=15)
+        assert not errors
+
+        cp1 = self._read_checkpoints(d1)
+        cp2 = self._read_checkpoints(d2)
+        assert len(cp1) == 1
+        assert len(cp2) == 1
+        assert cp1[0][1]["source_entity_index"] == 0
+        assert cp2[0][1]["source_entity_index"] == 0
+        assert [t["name"] for t in cp1[0][1]["entities"][0]["tasks"]] == ["thread_t1"]
+        assert [t["name"] for t in cp2[0][1]["entities"][0]["tasks"]] == ["thread_t2"]
+
+    @pytest.mark.asyncio
+    async def test_only_first_crew_configured_still_writes_checkpoint(
+        self, tmp_path: Path
+    ) -> None:
+        d1 = tmp_path / "crew_1"
+        shared_agent = Agent(
+            role="shared",
+            goal="g",
+            backstory="b",
+            llm=_BarrierStubLLM(async_arrivals=2),
+        )
+        crew_1 = Crew(
+            agents=[shared_agent],
+            tasks=[
+                Task(name="t1", description="d1", expected_output="e", agent=shared_agent)
+            ],
+            verbose=False,
+            checkpoint=CheckpointConfig(
+                location=str(d1), on_events=["task_completed"]
+            ),
+        )
+        crew_2 = Crew(
+            agents=[shared_agent],
+            tasks=[
+                Task(name="t2", description="d2", expected_output="e", agent=shared_agent)
+            ],
+            verbose=False,
+        )
+
+        await asyncio.gather(crew_1.akickoff(), crew_2.akickoff())
+
+        cp1 = self._read_checkpoints(d1)
+        assert len(cp1) == 1
+        assert cp1[0][1]["source_entity_index"] == 0
+        assert [t["name"] for t in cp1[0][1]["entities"][0]["tasks"]] == ["t1"]
+
+    @pytest.mark.asyncio
+    async def test_only_second_crew_configured_does_not_leak_first_crew_checkpoint(
+        self, tmp_path: Path
+    ) -> None:
+        d2 = tmp_path / "crew_2"
+        shared_agent = Agent(
+            role="shared",
+            goal="g",
+            backstory="b",
+            llm=_BarrierStubLLM(async_arrivals=2),
+        )
+        crew_1 = Crew(
+            agents=[shared_agent],
+            tasks=[
+                Task(name="t1", description="d1", expected_output="e", agent=shared_agent)
+            ],
+            verbose=False,
+        )
+        crew_2 = Crew(
+            agents=[shared_agent],
+            tasks=[
+                Task(name="t2", description="d2", expected_output="e", agent=shared_agent)
+            ],
+            verbose=False,
+            checkpoint=CheckpointConfig(
+                location=str(d2), on_events=["task_completed"]
+            ),
+        )
+
+        await asyncio.gather(crew_1.akickoff(), crew_2.akickoff())
+
+        cp2 = self._read_checkpoints(d2)
+        assert len(cp2) == 1
+        assert cp2[0][1]["source_entity_index"] == 0
+        assert [t["name"] for t in cp2[0][1]["entities"][0]["tasks"]] == ["t2"]
+
+    @pytest.mark.asyncio
+    async def test_concurrent_crews_inside_shared_flow_isolate_events_and_restore(
+        self, tmp_path: Path
+    ) -> None:
+        d1, d2 = tmp_path / "flow_crew_1", tmp_path / "flow_crew_2"
+        shared_agent = Agent(
+            role="shared",
+            goal="g",
+            backstory="b",
+            llm=_BarrierStubLLM(async_arrivals=2),
+        )
+        events = [
+            "task_completed",
+            "llm_call_completed",
+            "agent_execution_completed",
+        ]
+        crew_1 = Crew(
+            agents=[shared_agent],
+            tasks=[
+                Task(name="a1", description="da1", expected_output="e", agent=shared_agent),
+                Task(name="a2", description="da2", expected_output="e", agent=shared_agent),
+            ],
+            verbose=False,
+            checkpoint=CheckpointConfig(location=str(d1), on_events=events),
+        )
+        crew_2 = Crew(
+            agents=[shared_agent],
+            tasks=[
+                Task(name="b1", description="db1", expected_output="e", agent=shared_agent),
+                Task(name="b2", description="db2", expected_output="e", agent=shared_agent),
+            ],
+            verbose=False,
+            checkpoint=CheckpointConfig(location=str(d2), on_events=events),
+        )
+
+        class _ParallelCrewsFlow(Flow):
+            @start()
+            async def run_both(self) -> None:
+                await asyncio.gather(crew_1.akickoff(), crew_2.akickoff())
+
+        await _ParallelCrewsFlow().akickoff()
+
+        cp1 = self._read_checkpoints(d1)
+        cp2 = self._read_checkpoints(d2)
+        assert sorted(data["trigger"] for _, data in cp1) == sorted(events * 2)
+        assert sorted(data["trigger"] for _, data in cp2) == sorted(events * 2)
+
+        for _, data in cp1:
+            idx = data["source_entity_index"]
+            assert idx is not None
+            assert [t["name"] for t in data["entities"][idx]["tasks"]] == ["a1", "a2"]
+        for _, data in cp2:
+            idx = data["source_entity_index"]
+            assert idx is not None
+            assert [t["name"] for t in data["entities"][idx]["tasks"]] == ["b1", "b2"]
+
+        first_task_cp1 = next(
+            path for path, data in cp1 if data["trigger"] == "task_completed"
+        )
+        first_task_cp2 = next(
+            path for path, data in cp2 if data["trigger"] == "task_completed"
+        )
+        restored_1 = Crew.from_checkpoint(
+            CheckpointConfig(restore_from=str(first_task_cp1))
+        )
+        restored_2 = Crew.from_checkpoint(
+            CheckpointConfig(restore_from=str(first_task_cp2))
+        )
+        assert [t.name for t in restored_1.tasks] == ["a1", "a2"]
+        assert restored_1.tasks[0].output is not None
+        assert restored_1.tasks[1].output is None
+        assert [t.name for t in restored_2.tasks] == ["b1", "b2"]
+        assert restored_2.tasks[0].output is not None
+        assert restored_2.tasks[1].output is None
+
+    @pytest.mark.asyncio
+    async def test_concurrent_crews_preserve_agent_opt_out(
+        self, tmp_path: Path
+    ) -> None:
+        d1, d2 = tmp_path / "crew_1", tmp_path / "crew_2"
+        shared_agent = Agent(
+            role="shared",
+            goal="g",
+            backstory="b",
+            llm=_BarrierStubLLM(async_arrivals=2),
+            checkpoint=False,
+        )
+        crew_1 = Crew(
+            agents=[shared_agent],
+            tasks=[
+                Task(name="t1", description="d1", expected_output="e", agent=shared_agent)
+            ],
+            verbose=False,
+            checkpoint=CheckpointConfig(
+                location=str(d1), on_events=["task_completed"]
+            ),
+        )
+        crew_2 = Crew(
+            agents=[shared_agent],
+            tasks=[
+                Task(name="t2", description="d2", expected_output="e", agent=shared_agent)
+            ],
+            verbose=False,
+            checkpoint=CheckpointConfig(
+                location=str(d2), on_events=["task_completed"]
+            ),
+        )
+
+        await asyncio.gather(crew_1.akickoff(), crew_2.akickoff())
+
+        assert self._read_checkpoints(d1) == []
+        assert self._read_checkpoints(d2) == []
+
+    def test_find_checkpoint_and_owning_entity_resolve_via_state_after_crew_clobber(
+        self, tmp_path: Path
+    ) -> None:
+        from crewai.state.checkpoint_listener import _owning_entity
+
+        shared_agent = Agent(role="shared", goal="g", backstory="b")
+        t1 = Task(name="t1", description="d", expected_output="e", agent=shared_agent)
+        t2 = Task(name="t2", description="d", expected_output="e", agent=shared_agent)
+        crew_1 = Crew(agents=[shared_agent], tasks=[t1], checkpoint=None)
+        crew_2 = Crew(
+            agents=[shared_agent],
+            tasks=[t2],
+            checkpoint=CheckpointConfig(location=str(tmp_path / "crew_2")),
+        )
+        # Simulate crew_2 clobbering shared_agent.crew while crew_1 owns state_1.
+        shared_agent.crew = crew_2
+        state_1 = RuntimeState(root=[crew_1])
+
+        assert _owning_entity(t1, state_1) is crew_1
+        assert _owning_entity(shared_agent, state_1) is crew_1
+        # Must NOT fall back to shared_agent.crew (crew_2) when crew_1 has no checkpoint.
+        assert _find_checkpoint(t1, state_1) is None
+        assert _find_checkpoint(shared_agent, state_1) is None
+
+        # And when crew_1 DOES have a checkpoint config, it resolves to crew_1's config.
+        cfg_1 = CheckpointConfig(location=str(tmp_path / "crew_1"))
+        crew_1.checkpoint = cfg_1
+        assert _find_checkpoint(t1, state_1) is cfg_1
+        assert _find_checkpoint(shared_agent, state_1) is cfg_1

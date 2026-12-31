@@ -21,6 +21,7 @@ from typing_extensions import Self
 
 
 if TYPE_CHECKING:
+    from crewai.crew import Crew
     from crewai.state.runtime import RuntimeState
 
 from crewai.events.base_events import BaseEvent, get_next_emission_sequence
@@ -90,6 +91,40 @@ _registered_entity_ids_var: contextvars.ContextVar[set[int] | None] = (
 _runtime_scope_depth: contextvars.ContextVar[int] = contextvars.ContextVar(
     "crewai_runtime_scope_depth", default=0
 )
+_active_crew_var: contextvars.ContextVar[Crew | None] = contextvars.ContextVar(
+    "crewai_active_crew", default=None
+)
+
+
+def get_active_crew() -> Crew | None:
+    """Return the Crew currently executing in this context, if any."""
+    return _active_crew_var.get()
+
+
+def _crew_owns_agent(crew: Any, agent: Any) -> bool:
+    """Return whether *agent* (or a run-copy with its id) belongs to *crew*."""
+    agent_id = getattr(agent, "id", None)
+    manager = getattr(crew, "manager_agent", None)
+    if manager is agent or (
+        manager is not None
+        and agent_id is not None
+        and getattr(manager, "id", None) == agent_id
+    ):
+        return True
+    for member in getattr(crew, "agents", ()) or ():
+        if member is agent or (
+            agent_id is not None and getattr(member, "id", None) == agent_id
+        ):
+            return True
+    for task in getattr(crew, "tasks", ()) or ():
+        task_agent = getattr(task, "agent", None)
+        if task_agent is agent or (
+            task_agent is not None
+            and agent_id is not None
+            and getattr(task_agent, "id", None) == agent_id
+        ):
+            return True
+    return False
 
 
 class CrewAIEventsBus:
@@ -333,6 +368,15 @@ class CrewAIEventsBus:
         """Detach the RuntimeState and clear the entity registry."""
         self._runtime_state = None
         self._registered_entity_ids = set()
+        _active_crew_var.set(None)
+
+    def _enter_crew_scope(self, crew: Crew) -> contextvars.Token[Crew | None]:
+        """Bind *crew* as the active crew for the current execution context."""
+        return _active_crew_var.set(crew)
+
+    def _exit_crew_scope(self, token: contextvars.Token[Crew | None]) -> None:
+        """Restore the previous active crew for the current execution context."""
+        _active_crew_var.reset(token)
 
     def _enter_runtime_scope(self, *, fresh: bool = False) -> bool:
         """Enter a runtime scope, creating its RuntimeState if outermost.
@@ -379,8 +423,21 @@ class CrewAIEventsBus:
                 return
             self._registered_entity_ids.add(eid)
             if getattr(entity, "entity_type", None) == "agent":
+                active_crew = _active_crew_var.get()
+                if (
+                    active_crew is not None
+                    and id(active_crew) in self._registered_entity_ids
+                    and _crew_owns_agent(active_crew, entity)
+                ):
+                    return
                 crew = getattr(entity, "crew", None)
                 if crew is not None and id(crew) in self._registered_entity_ids:
+                    return
+                if self._runtime_state is not None and any(
+                    getattr(root_entity, "entity_type", None) == "crew"
+                    and _crew_owns_agent(root_entity, entity)
+                    for root_entity in tuple(self._runtime_state.root)
+                ):
                     return
             if self._runtime_state is None:
                 from crewai import RuntimeState
