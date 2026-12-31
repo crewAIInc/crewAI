@@ -783,6 +783,29 @@ def test_azure_environment_variable_endpoint():
         assert llm.endpoint == "https://test.openai.azure.com/openai/deployments/gpt-4"
 
 
+def test_azure_api_base_used_as_endpoint():
+    """An explicit api_base is used as the endpoint and wins over the env vars."""
+    with patch.dict(os.environ, {
+        "AZURE_API_KEY": "test-key",
+        "AZURE_ENDPOINT": "https://env.openai.azure.com"
+    }):
+        llm = LLM(model="azure/gpt-4", api_base="https://kwarg.openai.azure.com")
+
+        assert llm.endpoint == "https://kwarg.openai.azure.com/openai/deployments/gpt-4"
+
+
+def test_azure_explicit_endpoint_wins_over_api_base():
+    """endpoint keeps precedence over api_base."""
+    with patch.dict(os.environ, {"AZURE_API_KEY": "test-key"}):
+        llm = LLM(
+            model="azure/gpt-4",
+            endpoint="https://explicit.openai.azure.com",
+            api_base="https://kwarg.openai.azure.com",
+        )
+
+        assert llm.endpoint == "https://explicit.openai.azure.com/openai/deployments/gpt-4"
+
+
 def test_azure_token_usage_tracking():
     """
     Test that token usage is properly tracked for Azure responses

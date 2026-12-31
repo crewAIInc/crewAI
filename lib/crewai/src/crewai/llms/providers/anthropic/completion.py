@@ -301,6 +301,10 @@ class AnthropicCompletion(BaseLLM):
     def _normalize_anthropic_fields(cls, data: Any) -> Any:
         if not isinstance(data, dict):
             return data
+        # Like the OpenAI providers, accept api_base as the fallback for base_url;
+        # otherwise it is ignored and requests go to api.anthropic.com.
+        if not data.get("base_url") and data.get("api_base"):
+            data["base_url"] = data.pop("api_base")
         # Anthropic uses stop_sequences; normalize from stop kwarg
         popped = data.pop("stop_sequences", None)
         seqs = popped if popped is not None else (data.get("stop") or [])
