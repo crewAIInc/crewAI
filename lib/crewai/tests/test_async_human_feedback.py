@@ -11,6 +11,7 @@ This module tests the async/non-blocking human feedback flow, including:
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import tempfile
@@ -20,6 +21,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from pydantic import BaseModel
+from rich.console import Console
 
 from crewai.flow import Flow, HumanFeedbackResult, start, listen, human_feedback
 from crewai.flow.async_feedback import (
@@ -256,6 +258,13 @@ class TestHumanFeedbackProvider:
 # ConsoleProvider Tests
 
 
+_MARKUP_LIKE_TEXT = "[also send to bob@example.com] [todo] [/done] :smile:"
+
+
+class _ReviewDraft(BaseModel):
+    note: str
+
+
 class TestConsoleProvider:
     """Tests for ConsoleProvider."""
 
@@ -266,6 +275,46 @@ class TestConsoleProvider:
 
         quiet_provider = ConsoleProvider(verbose=False)
         assert quiet_provider.verbose is False
+
+    @pytest.mark.parametrize("via", ["console_provider", "runtime"])
+    @pytest.mark.parametrize(
+        "output",
+        [
+            _MARKUP_LIKE_TEXT,
+            {"note": _MARKUP_LIKE_TEXT},
+            _ReviewDraft(note=_MARKUP_LIKE_TEXT),
+        ],
+        ids=["str", "dict", "model"],
+    )
+    def test_review_output_is_printed_as_written(
+        self, via: str, output: object
+    ) -> None:
+        """Text that looks like rich markup or emoji codes stays visible."""
+        flow = Flow()
+        context = PendingFeedbackContext(
+            flow_id="test-flow",
+            flow_class="Flow",
+            method_name="draft",
+            method_output=output,
+            message="Send this?",
+        )
+        screen = io.StringIO()
+        formatter = MagicMock()
+        formatter.console = Console(file=screen, width=200)
+
+        with (
+            patch(
+                "crewai.events.event_listener.event_listener.formatter", formatter
+            ),
+            patch("builtins.input", return_value="ok"),
+        ):
+            if via == "console_provider":
+                feedback = ConsoleProvider().request_feedback(context, flow)
+            else:
+                feedback = flow._request_human_feedback("Send this?", output)
+
+        assert feedback == "ok"
+        assert _MARKUP_LIKE_TEXT in screen.getvalue()
 
 
 

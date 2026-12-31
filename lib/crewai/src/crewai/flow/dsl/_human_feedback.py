@@ -38,6 +38,9 @@ def human_feedback(
     configuration on the method, and the Flow engine collects and routes
     feedback after the method completes, driven by the flow's definition.
 
+    The terminal review reads ``message`` as rich markup, so do not build it
+    from model output or user input. The method output is printed as written.
+
     ``answer_in_chat`` lets a chat client answer this review (AG-UI chat on
     CrewAI AMP). By default the review is answered only in AMP's review queue.
     crewAI itself does not act on it; it is carried to the paused flow's

@@ -111,7 +111,9 @@ class ConsoleProvider:
                 console.print("\n" + "═" * 50, style="bold cyan")
                 console.print("  OUTPUT FOR REVIEW", style="bold cyan")
                 console.print("═" * 50 + "\n", style="bold cyan")
-                console.print(context.method_output)
+                # The output is data to be reviewed, not rich markup: printing
+                # it as markup hides bracketed text from the reviewer.
+                console.print(context.method_output, markup=False, emoji=False)
                 console.print("\n" + "═" * 50 + "\n", style="bold cyan")
 
             console.print(context.message, style="yellow")
