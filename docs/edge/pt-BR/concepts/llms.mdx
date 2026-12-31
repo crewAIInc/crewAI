@@ -768,6 +768,38 @@ Nesta seção, você encontrará exemplos detalhados que ajudam a selecionar, co
     [catálogo de modelos selecionado para o CrewAI](https://api.deepinfra.com/v1/openai/models?filter=with_meta&sort_by=crewai),
     que é público e não exige autenticação, para obter os IDs atuais, tamanhos de contexto e preços.
   </Accordion>
+
+  <Accordion title="BetterToken">
+    O CrewAI se conecta ao [BetterToken](https://bettertoken.ai/en/) pelo cliente OpenAI nativo com `custom_openai=True`, então não é necessário instalar o LiteLLM.
+
+    Defina sua chave de API no arquivo `.env`:
+    ```toml Code
+    BETTERTOKEN_API_KEY=<your-api-key>
+    ```
+
+    Exemplo de uso em seu projeto CrewAI:
+    ```python Code
+    import os
+    from crewai import LLM
+
+    llm = LLM(
+        model="deepseek-pro",
+        custom_openai=True,
+        base_url="https://bettertoken.ai/v1",
+        api_key=os.environ["BETTERTOKEN_API_KEY"],
+        temperature=0.7
+    )
+    ```
+
+    <Info>
+      Recursos do BetterToken:
+      - Gateway de API de IA pago (saldo pré-pago ou planos mensais) para modelos de texto, imagem e vídeo com uma única chave de API
+      - Endpoint compatível com OpenAI em `https://bettertoken.ai/v1` (`custom_openai=True`) e endpoint nativo compatível com Anthropic em `https://bettertoken.ai` (sem `/v1`)
+      - IDs de modelos atuais e preços por uso no [catálogo de preços do BetterToken](https://bettertoken.ai/api/pricing)
+    </Info>
+
+    Consulte a [documentação do BetterToken](https://docs.bettertoken.ai/) para configuração de endpoints e IDs de modelos suportados.
+  </Accordion>
 </AccordionGroup>
 
 ## Respostas em streaming

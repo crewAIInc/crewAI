@@ -795,6 +795,38 @@ CrewAI는 고유한 기능, 인증 방법, 모델 역량을 제공하는 다양�
     인증 없이 공개된 [CrewAI용으로 선별된 모델 카탈로그](https://api.deepinfra.com/v1/openai/models?filter=with_meta&sort_by=crewai)를
     참조하세요.
   </Accordion>
+
+  <Accordion title="BetterToken">
+    CrewAI는 `custom_openai=True` 옵션과 네이티브 OpenAI 클라이언트로 [BetterToken](https://bettertoken.ai/en/)에 연결하므로 LiteLLM 설치가 필요하지 않습니다.
+
+    `.env` 파일에 API 키를 설정하십시오:
+    ```toml Code
+    BETTERTOKEN_API_KEY=<your-api-key>
+    ```
+
+    CrewAI 프로젝트에서의 예시 사용법:
+    ```python Code
+    import os
+    from crewai import LLM
+
+    llm = LLM(
+        model="deepseek-pro",
+        custom_openai=True,
+        base_url="https://bettertoken.ai/v1",
+        api_key=os.environ["BETTERTOKEN_API_KEY"],
+        temperature=0.7
+    )
+    ```
+
+    <Info>
+      BetterToken 특징:
+      - 하나의 API 키로 텍스트, 이미지, 비디오 모델을 호출하는 유료(선불 충전 또는 월간 요금제) AI API 게이트웨이
+      - OpenAI 호환 엔드포인트 `https://bettertoken.ai/v1` (`custom_openai=True`) 및 네이티브 Anthropic 호환 엔드포인트 `https://bettertoken.ai` (`/v1` 제외) 지원
+      - 최신 모델 ID 및 사용량 기반 요금은 [BetterToken 요금 카탈로그](https://bettertoken.ai/api/pricing)에서 확인 가능
+    </Info>
+
+    엔드포인트 설정 및 지원 모델 ID는 [BetterToken 문서](https://docs.bettertoken.ai/)를 참조하세요.
+  </Accordion>
 </AccordionGroup>
 
 ## 스트리밍 응답

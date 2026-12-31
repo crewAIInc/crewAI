@@ -1197,6 +1197,38 @@ In this section, you'll find detailed examples that help you select, configure, 
     [model catalog curated for CrewAI](https://api.deepinfra.com/v1/openai/models?filter=with_meta&sort_by=crewai),
     which is public and needs no authentication, for current ids, context lengths and pricing.
   </Accordion>
+
+  <Accordion title="BetterToken">
+    CrewAI connects to [BetterToken](https://bettertoken.ai/en/) through its native OpenAI client with `custom_openai=True`, so no LiteLLM install is needed.
+
+    Set your API key in your `.env` file:
+    ```toml Code
+    BETTERTOKEN_API_KEY=<your-api-key>
+    ```
+
+    Example usage in your CrewAI project:
+    ```python Code
+    import os
+    from crewai import LLM
+
+    llm = LLM(
+        model="deepseek-pro",
+        custom_openai=True,
+        base_url="https://bettertoken.ai/v1",
+        api_key=os.environ["BETTERTOKEN_API_KEY"],
+        temperature=0.7
+    )
+    ```
+
+    <Info>
+      BetterToken features:
+      - Paid prepaid or monthly AI API gateway covering text, image, and video models with one API key
+      - OpenAI-compatible endpoint at `https://bettertoken.ai/v1` (`custom_openai=True`) and native Anthropic-compatible endpoint at `https://bettertoken.ai` (without `/v1`)
+      - Current model IDs and usage-based pricing in the [BetterToken pricing catalog](https://bettertoken.ai/api/pricing)
+    </Info>
+
+    See the [BetterToken documentation](https://docs.bettertoken.ai/) for endpoint configuration and supported model IDs.
+  </Accordion>
 </AccordionGroup>
 
 ## Streaming Responses
