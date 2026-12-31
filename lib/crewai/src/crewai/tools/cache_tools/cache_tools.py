@@ -22,7 +22,12 @@ class CacheTools(BaseModel):
         )
 
     def hit_cache(self, key: str) -> str | None:
-        split = key.split("tool:")
-        tool = split[1].split("|input:")[0].strip()
-        tool_input = split[1].split("|input:")[1].strip()
-        return self.cache_handler.read(tool, tool_input)
+        # The key is agent-supplied: anything that is not
+        # "tool:<name>|input:<input>" is a cache miss, not an error.
+        # partition (not split) so an input containing "|input:" itself
+        # is looked up whole instead of truncated at the delimiter.
+        _, tool_marker, rest = key.partition("tool:")
+        tool, input_marker, tool_input = rest.partition("|input:")
+        if not tool_marker or not input_marker or not tool.strip():
+            return None
+        return self.cache_handler.read(tool.strip(), tool_input.strip())
