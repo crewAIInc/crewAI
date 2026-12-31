@@ -355,6 +355,30 @@ class TestFilters:
             result = ask(book, "w", operation="rows", where=[{"column": "b", "op": op}])
             assert body(result).split(".")[0] == expected
 
+    @pytest.mark.parametrize("needle", ["urgent", ""])
+    def test_contains_skips_an_entirely_empty_column(self, needle: str) -> None:
+        book = parse(b"id,notes\n1,\n2,\n", "items.csv")
+        result = ask(
+            book,
+            "items.csv",
+            operation="rows",
+            where=[{"column": "notes", "op": "contains", "values": [needle]}],
+        )
+
+        assert body(result).startswith("data: 0 of 2 rows match")
+
+    def test_contains_keeps_blank_cells_out_of_partial_matches(self) -> None:
+        book = parse(b"id,notes\n1,\n2,Urgent order\n3,\n", "items.csv")
+        result = ask(
+            book,
+            "items.csv",
+            operation="rows",
+            where=[{"column": "notes", "op": "contains", "values": ["urgent"]}],
+        )
+
+        assert body(result).startswith("data: 1 of 3 rows match")
+        assert body(result).endswith("3 | 2 | Urgent order")
+
     def test_contains_takes_text_literally(self):
         book = parse(xlsx(("S", [["a"], ["x.*y"], ["xzzy"]])), "w.xlsx")
         result = ask(
