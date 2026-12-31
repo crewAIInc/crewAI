@@ -33,8 +33,28 @@ class DirectoryLoader(BaseLoader):
 
         return self._process_directory(source_ref, kwargs)
 
+    @staticmethod
+    def _normalize_recursive(value: Any) -> bool:
+        """Coerce the ``recursive`` kwarg to a bool.
+
+        Callers (often LLMs) pass spellings like ``"false"``; a non-empty
+        string is truthy, so it used to recurse anyway. Accept the usual
+        boolean spellings and reject anything else instead of guessing.
+        """
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, int) and value in (0, 1):
+            return bool(value)
+        if isinstance(value, str):
+            lowered = value.strip().lower()
+            if lowered in ("true", "yes", "on", "1"):
+                return True
+            if lowered in ("false", "no", "off", "0"):
+                return False
+        raise ValueError(f"recursive must be a boolean, got {value!r}")
+
     def _process_directory(self, dir_path: str, kwargs: dict[str, Any]) -> LoaderResult:
-        recursive: bool = kwargs.get("recursive", True)
+        recursive = self._normalize_recursive(kwargs.get("recursive", True))
         include_extensions: list[str] | None = kwargs.get("include_extensions", None)
         exclude_extensions: list[str] | None = kwargs.get("exclude_extensions", None)
         max_files: int | None = kwargs.get("max_files", None)
