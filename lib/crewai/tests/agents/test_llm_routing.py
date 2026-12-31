@@ -646,6 +646,32 @@ def test_luna_declining_to_pick_runs_the_first_model(caplog):
     assert run._routing_usage.total_tokens == 40
 
 
+@pytest.mark.parametrize(
+    ("wait", "takes_a_while", "warned"),
+    [
+        ({"name": "wait", "type": "choice", "choice": "yes"}, True, False),
+        ({"name": "wait", "type": "refusal"}, False, True),
+        (None, False, True),
+    ],
+)
+def test_each_answer_is_read_by_its_name_and_the_pick_stands_alone(
+    monkeypatch, caplog, wait, takes_a_while, warned
+):
+    pick = {"name": "model", "type": "choice", "choice": "gpt-6.1-sol"}
+    client = FakeOpenAI("")
+    # Out of the order they were asked in.
+    answers = [wait, pick] if wait else [pick]
+    monkeypatch.setattr(client, "post", lambda *_, **__: {"answers": answers})
+    agent = make_agent({"gpt-6-luna": "Quick", "gpt-6.1-sol": "Hard"})
+    agent.llm._client = client
+    monkeypatch.setitem(llm_routing._served_by_decisions, "gpt-6-luna", True)
+
+    run = routed(agent, "Review the lease", ask_wait=True)
+
+    assert (run.llm.model, run._takes_a_while) == ("gpt-6.1-sol", takes_a_while)
+    assert ("gpt-6-luna declined to answer: wait" in caplog.text) is warned
+
+
 class Refused(Exception):
     def __init__(self, status_code: int):
         self.status_code = status_code
@@ -691,9 +717,9 @@ def test_a_model_without_the_decisions_api_picks_with_a_regular_call(
     respond(Refused(status))
     asked: list[Any] = []
 
-    def ask_llm(decider: Any, *_: Any) -> str:
+    def ask_llm(decider: Any, *_: Any) -> dict[str, str]:
         asked.append(decider)
-        return "heavy"
+        return {"model": "heavy"}
 
     monkeypatch.setattr(llm_routing, "_ask_llm", ask_llm)
     agent = make_agent([light, heavy], router_llm=llm)
@@ -745,3 +771,40 @@ def test_jev_decides_through_its_own_client(
     assert seen["model"] == version
     assert set(seen["question"].criteria) == {"light", "heavy"}
     assert "Review the [redacted]" in seen["state"]
+
+
+@pytest.mark.parametrize(
+    ("wait", "takes_a_while"), [("yes", True), ("no", False), (None, False)]
+)
+def test_jev_is_asked_about_the_wait_and_its_pick_stands_alone(
+    monkeypatch, light, heavy, wait, takes_a_while
+):
+    typesafe_sdk = pytest.importorskip("typesafe_sdk")
+    asked: list[Any] = []
+
+    class Answers:
+        choices = {
+            name: type("Choice", (), {"choice": choice})
+            for name, choice in (("wait", wait), ("model", "heavy"))
+            if choice
+        }
+
+    class Client:
+        def __enter__(self) -> Client:
+            return self
+
+        def __exit__(self, *_: Any) -> None:
+            pass
+
+        def system_one(self, state: Any, questions: Any, **_: Any) -> Answers:
+            asked.append({name: set(q.criteria) for name, q in questions.items()})
+            return Answers()
+
+    monkeypatch.setattr(typesafe_sdk, "TypeSafeClient", Client)
+    agent = make_agent([light, heavy], router_llm="typesafe-ai/jev")
+
+    run = routed(agent, "Review the lease", ask_wait=True)
+
+    assert asked == [{"model": {"light", "heavy"}, "wait": {"yes", "no"}}]
+    assert run.llm is heavy
+    assert run._takes_a_while is takes_a_while

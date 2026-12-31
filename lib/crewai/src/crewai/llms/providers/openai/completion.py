@@ -27,6 +27,12 @@ from openai import (
     UnprocessableEntityError,
 )
 from openai.lib.streaming.chat import ChatCompletionStream
+
+# The client loads these on first use. When a structured call and a plain one are both
+# the first, at once, Python stops one of them as an import deadlock, so load them here.
+import openai.resources.beta
+import openai.resources.chat
+import openai.resources.responses  # noqa: F401
 from openai.types.chat import (
     ChatCompletion,
     ChatCompletionChunk,
