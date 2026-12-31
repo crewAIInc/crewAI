@@ -154,3 +154,40 @@ class TestDataTypesNotebook:
 
     def test_inline_content_remains_text_without_explicit_type(self) -> None:
         assert DataTypes.from_content('{"nbformat": 4, "cells": []}') is DataType.TEXT
+
+
+class TestDataTypesUppercaseExtensions:
+    """Extensions are matched case-insensitively, as Windows tools write them."""
+
+    @pytest.mark.parametrize(
+        ("extension", "expected"),
+        [
+            (".PDF", DataType.PDF_FILE),
+            (".Csv", DataType.CSV),
+            (".JSONL", DataType.JSONL),
+            (".XLSX", DataType.XLSX),
+            (".MD", DataType.MDX),
+        ],
+    )
+    def test_file_extension(
+        self, tmp_path: Path, extension: str, expected: DataType
+    ) -> None:
+        path = tmp_path / f"records{extension}"
+        path.write_bytes(b"content")
+        assert DataTypes.from_content(path) is expected
+        assert DataTypes.from_content(str(path)) is expected
+
+    @pytest.mark.parametrize(
+        ("extension", "expected"),
+        [
+            (".PDF", DataType.PDF_FILE),
+            (".CSV", DataType.CSV),
+            (".JSONL", DataType.JSONL),
+            (".XLSM", DataType.XLSX),
+        ],
+    )
+    def test_url_extension(self, extension: str, expected: DataType) -> None:
+        assert (
+            DataTypes.from_content(f"https://example.com/records{extension}")
+            is expected
+        )

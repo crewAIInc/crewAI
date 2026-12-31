@@ -53,7 +53,9 @@ class XLSXLoader(BaseLoader):
             response.raise_for_status()
 
             # openpyxl picks the format from the file extension.
-            suffix = ".xlsm" if urlparse(url).path.endswith(".xlsm") else ".xlsx"
+            suffix = (
+                ".xlsm" if urlparse(url).path.lower().endswith(".xlsm") else ".xlsx"
+            )
             with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as temp_file:
                 temp_file.write(response.content)
                 return temp_file.name
