@@ -75,14 +75,21 @@ DEFAULT_STATE_TOKEN_BUDGET = 25_000
 def _count_tokens(text: str, llm: Any, budget: int) -> int:
     """How many tokens a text is, for the agent's own model.
 
-    A text well under its budget by a quick estimate (one token per four
-    characters, under half the budget) is not counted further. Nearer the
-    budget, the agent's model counts it with its own tokenizer
-    (``get_input_tokens_count``, which most providers answer exactly), so the
-    budget holds for the model the agent runs on, with no tokenizer to install.
+    A text no longer in UTF-8 bytes than its budget is not counted further:
+    a byte-level tokenizer cannot make more tokens than there are bytes, so
+    it is within budget whatever the script. Anything longer is counted by
+    the agent's model with its own tokenizer (``get_input_tokens_count``,
+    which most providers answer exactly), so the budget holds for the model
+    the agent runs on, with no tokenizer to install. Estimating one token
+    per four characters instead let CJK text through at roughly four times
+    its estimated size -- a 6,000-token outline of Chinese subjects was
+    estimated at under half its budget and never counted, then sent whole
+    at well over 6,000 tokens.
     """
     estimate = (len(text) + 3) // 4
-    if estimate * 2 < budget or not hasattr(llm, "get_input_tokens_count"):
+    if len(text.encode("utf-8")) <= budget or not hasattr(
+        llm, "get_input_tokens_count"
+    ):
         return estimate
     try:
         return int(llm.get_input_tokens_count(text))
