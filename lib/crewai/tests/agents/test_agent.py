@@ -30,6 +30,18 @@ from crewai.tools import tool
 from crewai.utilities import RPMController
 
 
+def test_agent_key_distinguishes_pipe_across_role_goal_boundary():
+    """A '|' inside a field must not blur the role/goal/backstory boundary."""
+    first = Agent(
+        role="Analyst|Senior", goal="find facts", backstory="veteran"
+    )
+    second = Agent(
+        role="Analyst", goal="Senior|find facts", backstory="veteran"
+    )
+
+    assert first.key != second.key
+
+
 def test_agent_memory_true_uses_agent_llm_model():
     agent = Agent(
         role="test role",

@@ -1161,6 +1161,18 @@ def test_key():
     )
 
 
+def test_key_distinguishes_pipe_in_description_from_pipe_in_expected_output():
+    """A '|' inside a field must not blur the description/expected boundary.
+
+    Crew.copy() resolves cloned task context through a mapping keyed by
+    task.key, so colliding keys would wire context to the wrong task.
+    """
+    first = Task(description="Summarize A|B", expected_output="table")
+    second = Task(description="Summarize A", expected_output="B|table")
+
+    assert first.key != second.key
+
+
 def test_output_file_validation(tmp_path):
     """Test output file path validation."""
     assert (
