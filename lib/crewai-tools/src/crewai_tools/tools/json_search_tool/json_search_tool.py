@@ -2,6 +2,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from crewai_tools.rag.data_types import DataType
 from crewai_tools.tools.rag.rag_tool import RagTool
 
 
@@ -36,6 +37,9 @@ class JSONSearchTool(RagTool):
             self.description = f"A tool that can be used to semantic search a query the {json_path} JSON's content."
             self.args_schema = FixedJSONSearchToolSchema
             self._generate_description()
+
+    def add(self, json_path: str) -> None:  # type: ignore[override]
+        super().add(json_path, data_type=DataType.JSON)
 
     def _run(  # type: ignore[override]
         self,
