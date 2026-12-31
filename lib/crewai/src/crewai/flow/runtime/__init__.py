@@ -2876,6 +2876,23 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                         exc_info=True,
                     )
 
+    def _recorded_output(self, method_name: FlowMethodName) -> Any:
+        """Return the latest output recorded for a completed method.
+
+        Older checkpoints recorded outputs without their method name, so the
+        last of those is returned when the method has no output of its own.
+        """
+        recorded = [
+            (entry.get("method") if isinstance(entry, dict) else None, output)
+            for entry, output in zip(
+                self._method_outputs, self.method_outputs, strict=True
+            )
+        ]
+        for name, output in reversed(recorded):
+            if name == str(method_name):
+                return output
+        return next((output for name, output in reversed(recorded) if not name), None)
+
     async def _execute_start_method(self, start_method_name: FlowMethodName) -> None:
         """Executes a flow's start method and its triggered listeners.
 
@@ -2895,9 +2912,9 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         if start_method_name in self._completed_methods:
             if self._is_execution_resuming:
                 # During resumption, skip execution but continue listeners
-                method_outputs = self.method_outputs
-                last_output = method_outputs[-1] if method_outputs else None
-                await self._execute_listeners(start_method_name, last_output)
+                await self._execute_listeners(
+                    start_method_name, self._recorded_output(start_method_name)
+                )
                 return
             # For cyclic flows, clear from completed to allow re-execution
             self._completed_methods.discard(start_method_name)
