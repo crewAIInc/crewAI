@@ -5,12 +5,19 @@ from builtins import type as type_
 import logging
 import posixpath
 import shlex
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 import uuid
 
 from pydantic import BaseModel, Field, model_validator
 
-from crewai_tools.tools.daytona_sandbox_tool.daytona_base_tool import DaytonaBaseTool
+from crewai_tools.tools.daytona_sandbox_tool.daytona_base_tool import (
+    DaytonaBaseTool,
+    outside_event_loop,
+)
+
+
+if TYPE_CHECKING:
+    from daytona.v2 import FileInfo, Sandbox
 
 
 logger = logging.getLogger(__name__)
@@ -33,63 +40,7 @@ FileAction = Literal[
 ]
 
 
-def _daytona_file_schema_extra(schema: dict[str, Any]) -> None:
-    schema["allOf"] = [
-        {
-            "if": {
-                "properties": {
-                    "action": {
-                        "enum": [
-                            "read",
-                            "write",
-                            "append",
-                            "list",
-                            "delete",
-                            "mkdir",
-                            "info",
-                            "exists",
-                            "move",
-                            "find",
-                            "search",
-                            "chmod",
-                        ]
-                    }
-                }
-            },
-            "then": {"required": ["path"]},
-        },
-        {
-            "if": {"properties": {"action": {"const": "append"}}},
-            "then": {"required": ["content"]},
-        },
-        {
-            "if": {"properties": {"action": {"const": "move"}}},
-            "then": {"required": ["destination"]},
-        },
-        {
-            "if": {"properties": {"action": {"enum": ["find", "search"]}}},
-            "then": {"required": ["pattern"]},
-        },
-        {
-            "if": {"properties": {"action": {"const": "replace"}}},
-            "then": {"required": ["paths", "pattern", "replacement"]},
-        },
-        {
-            "if": {"properties": {"action": {"const": "chmod"}}},
-            "then": {
-                "anyOf": [
-                    {"required": ["mode"]},
-                    {"required": ["owner"]},
-                    {"required": ["group"]},
-                ]
-            },
-        },
-    ]
-
-
 class DaytonaFileToolSchema(BaseModel):
-    model_config = {"json_schema_extra": _daytona_file_schema_extra}
-
     action: FileAction = Field(
         ...,
         description=(
@@ -235,6 +186,7 @@ class DaytonaFileTool(DaytonaBaseTool):
     )
     args_schema: type_[BaseModel] = DaytonaFileToolSchema
 
+    @outside_event_loop
     def _run(
         self,
         action: FileAction,
@@ -252,6 +204,14 @@ class DaytonaFileTool(DaytonaBaseTool):
     ) -> Any:
         sandbox, should_delete = self._acquire_sandbox()
         try:
+            if any(p and p[0] != "/" for p in (path, destination, *(paths or []))):
+                # The file API takes only absolute paths. Resolve relative ones as
+                # the shell does, so that DaytonaExecTool finds the same files.
+                cwd = sandbox.process.run("pwd").stdout.strip()
+                path = posixpath.join(cwd, path) if path else path
+                destination = destination and posixpath.join(cwd, destination)
+                paths = paths and [posixpath.join(cwd, p) for p in paths]
+
             if action == "read":
                 if path is None:
                     raise ValueError("action='read' requires 'path'")
@@ -271,13 +231,13 @@ class DaytonaFileTool(DaytonaBaseTool):
             if action == "delete":
                 if path is None:
                     raise ValueError("action='delete' requires 'path'")
-                sandbox.fs.delete_file(path, recursive=recursive)
+                sandbox.fs.remove(path, recursive=recursive)
                 return {"status": "deleted", "path": path}
             if action == "mkdir":
                 if path is None:
                     raise ValueError("action='mkdir' requires 'path'")
                 mkdir_mode = mode or "0755"
-                sandbox.fs.create_folder(path, mkdir_mode)
+                sandbox.fs.mkdir(path, mode=mkdir_mode)
                 return {"status": "created", "path": path, "mode": mkdir_mode}
             if action == "info":
                 if path is None:
@@ -290,7 +250,7 @@ class DaytonaFileTool(DaytonaBaseTool):
             if action == "move":
                 if path is None or destination is None:
                     raise ValueError("action='move' requires 'path' and 'destination'")
-                sandbox.fs.move_files(path, destination)
+                sandbox.fs.move(path, destination)
                 return {"status": "moved", "from": path, "to": destination}
             if action == "find":
                 if path is None or pattern is None:
@@ -315,8 +275,8 @@ class DaytonaFileTool(DaytonaBaseTool):
         finally:
             self._release_sandbox(sandbox, should_delete)
 
-    def _read(self, sandbox: Any, path: str, *, binary: bool) -> dict[str, Any]:
-        data: bytes = sandbox.fs.download_file(path)
+    def _read(self, sandbox: Sandbox, path: str, *, binary: bool) -> dict[str, Any]:
+        data = sandbox.fs.read_bytes(path)
         if binary:
             return {
                 "path": path,
@@ -334,36 +294,35 @@ class DaytonaFileTool(DaytonaBaseTool):
             }
 
     def _write(
-        self, sandbox: Any, path: str, content: str, *, binary: bool
+        self, sandbox: Sandbox, path: str, content: str, *, binary: bool
     ) -> dict[str, Any]:
         payload = base64.b64decode(content) if binary else content.encode("utf-8")
-        self._ensure_parent_dir(sandbox, path)
-        sandbox.fs.upload_file(payload, path)
+        # Creates missing parent directories too.
+        sandbox.fs.write_bytes(path, payload)
         return {"status": "written", "path": path, "bytes": len(payload)}
 
     def _append(
-        self, sandbox: Any, path: str, content: str, *, binary: bool
+        self, sandbox: Sandbox, path: str, content: str, *, binary: bool
     ) -> dict[str, Any]:
         chunk = base64.b64decode(content) if binary else content.encode("utf-8")
-        self._ensure_parent_dir(sandbox, path)
 
         # Server-side `cat >>` keeps this O(chunk_size) per call. The naive
         # download-concat-reupload alternative is O(N^2) in total transfer.
         # /tmp/ is on the sandbox's ephemeral filesystem, not the host.
         temp_path = f"/tmp/.crewai-append-{uuid.uuid4().hex}"  # noqa: S108
-        sandbox.fs.upload_file(chunk, temp_path)
+        sandbox.fs.write_bytes(temp_path, chunk)
 
         quoted_temp = shlex.quote(temp_path)
         quoted_target = shlex.quote(path)
-        response = sandbox.process.exec(
-            f"cat {quoted_temp} >> {quoted_target}; "
+        quoted_parent = shlex.quote(posixpath.dirname(path))
+        response = sandbox.process.run(
+            f"mkdir -p {quoted_parent} && cat {quoted_temp} >> {quoted_target}; "
             f"rc=$?; rm -f {quoted_temp}; exit $rc"
         )
 
-        exit_code = getattr(response, "exit_code", 0)
-        if exit_code != 0:
+        if response.exit_code != 0:
             try:
-                sandbox.fs.delete_file(temp_path)
+                sandbox.fs.remove(temp_path)
             except Exception:
                 logger.debug(
                     "Best-effort temp-file cleanup failed after append "
@@ -371,13 +330,13 @@ class DaytonaFileTool(DaytonaBaseTool):
                     exc_info=True,
                 )
             raise RuntimeError(
-                f"append failed: exit_code={exit_code}, "
-                f"output={getattr(response, 'result', '')!r}"
+                f"append failed: exit_code={response.exit_code}, "
+                f"output={response.output!r}"
             )
 
+        total_bytes: int | None
         try:
-            info = sandbox.fs.get_file_info(path)
-            total_bytes = getattr(info, "size", None)
+            total_bytes = sandbox.fs.stat(path).size
         except Exception:
             total_bytes = None
 
@@ -388,71 +347,47 @@ class DaytonaFileTool(DaytonaBaseTool):
             "total_bytes": total_bytes,
         }
 
-    @staticmethod
-    def _ensure_parent_dir(sandbox: Any, path: str) -> None:
-        """Make sure the parent directory of `path` exists.
-
-        Daytona's upload returns 400 if the parent directory is missing. We
-        best-effort mkdir the parent; any error (e.g. already exists) is
-        swallowed because `create_folder` is not idempotent on the server.
-        """
-        parent = posixpath.dirname(path)
-        if not parent or parent in ("/", "."):
-            return
-        try:
-            sandbox.fs.create_folder(parent, "0755")
-        except Exception:
-            logger.debug(
-                "Best-effort parent-directory create failed for %s; "
-                "assuming it already exists and proceeding with the write.",
-                parent,
-                exc_info=True,
-            )
-
-    def _list(self, sandbox: Any, path: str) -> dict[str, Any]:
-        entries = sandbox.fs.list_files(path)
+    def _list(self, sandbox: Sandbox, path: str) -> dict[str, Any]:
         return {
             "path": path,
-            "entries": [self._file_info_to_dict(entry) for entry in entries],
+            "entries": [
+                self._file_info_to_dict(entry) for entry in sandbox.fs.list(path).items
+            ],
         }
 
-    def _info(self, sandbox: Any, path: str) -> dict[str, Any]:
-        return self._file_info_to_dict(sandbox.fs.get_file_info(path))
+    def _info(self, sandbox: Sandbox, path: str) -> dict[str, Any]:
+        return self._file_info_to_dict(sandbox.fs.stat(path))
 
-    def _exists(self, sandbox: Any, path: str) -> dict[str, Any]:
+    def _exists(self, sandbox: Sandbox, path: str) -> dict[str, Any]:
+        from daytona.v2 import (
+            BadRequestError,
+            FileNotFoundError as SandboxFileNotFoundError,
+        )
+
         try:
-            info = sandbox.fs.get_file_info(path)
-        except Exception:
+            info = sandbox.fs.stat(path)
+        except (SandboxFileNotFoundError, BadRequestError):
+            # BadRequestError: a parent of the path is a file, not a directory.
             return {"path": path, "exists": False}
-        return {
-            "path": path,
-            "exists": True,
-            "is_dir": getattr(info, "is_dir", False),
-        }
+        return {"path": path, "exists": True, "is_dir": info.is_dir}
 
-    def _find(self, sandbox: Any, path: str, pattern: str) -> dict[str, Any]:
-        matches = sandbox.fs.find_files(path, pattern)
+    def _find(self, sandbox: Sandbox, path: str, pattern: str) -> dict[str, Any]:
         return {
             "path": path,
             "pattern": pattern,
             "matches": [
-                {
-                    "file": getattr(m, "file", None),
-                    "line": getattr(m, "line", None),
-                    "content": getattr(m, "content", None),
-                }
-                for m in matches
+                {"file": m.file, "line": m.line, "content": m.content}
+                for m in sandbox.fs.grep(path, pattern).items
             ],
         }
 
-    def _search(self, sandbox: Any, path: str, pattern: str) -> dict[str, Any]:
-        response = sandbox.fs.search_files(path, pattern)
-        files = getattr(response, "files", None) or []
-        return {"path": path, "pattern": pattern, "files": list(files)}
+    def _search(self, sandbox: Sandbox, path: str, pattern: str) -> dict[str, Any]:
+        files = list(sandbox.fs.glob(path, pattern).items)
+        return {"path": path, "pattern": pattern, "files": files}
 
     def _chmod(
         self,
-        sandbox: Any,
+        sandbox: Sandbox,
         path: str,
         *,
         mode: str | None,
@@ -466,32 +401,27 @@ class DaytonaFileTool(DaytonaBaseTool):
             kwargs["owner"] = owner
         if group is not None:
             kwargs["group"] = group
-        sandbox.fs.set_file_permissions(path, **kwargs)
+        sandbox.fs.chmod(path, mode=mode, owner=owner, group=group)
         return {"status": "permissions_set", "path": path, **kwargs}
 
     def _replace(
         self,
-        sandbox: Any,
+        sandbox: Sandbox,
         paths: list[str],
         pattern: str,
         replacement: str,
     ) -> dict[str, Any]:
-        results = sandbox.fs.replace_in_files(paths, pattern, replacement)
         return {
             "pattern": pattern,
             "replacement": replacement,
             "results": [
-                {
-                    "file": getattr(r, "file", None),
-                    "success": getattr(r, "success", None),
-                    "error": getattr(r, "error", None),
-                }
-                for r in (results or [])
+                {"file": r.file, "success": r.success, "error": r.error}
+                for r in sandbox.fs.replace(paths, pattern, replacement).items
             ],
         }
 
     @staticmethod
-    def _file_info_to_dict(info: Any) -> dict[str, Any]:
+    def _file_info_to_dict(info: FileInfo) -> dict[str, Any]:
         fields = (
             "name",
             "size",
@@ -502,4 +432,4 @@ class DaytonaFileTool(DaytonaBaseTool):
             "owner",
             "group",
         )
-        return {field: getattr(info, field, None) for field in fields}
+        return {field: getattr(info, field) for field in fields}
