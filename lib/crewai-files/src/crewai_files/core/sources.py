@@ -462,7 +462,9 @@ class AsyncFileStream(BaseModel):
     def content_type(self) -> str:
         """Get the content type from stream content (cached). Requires aread() first."""
         if self._content is None:
-            raise RuntimeError("Call aread() first to load content")
+            # Guess from the filename like FileUrl does, so wrappers that
+            # only need the type (normalize_input_files) work before aread().
+            return _fallback_content_type(self.filename)
         if self._content_type is None:
             self._content_type = detect_content_type(self._content, self.filename)
         return self._content_type
@@ -502,8 +504,16 @@ class AsyncFileStream(BaseModel):
         Yields:
             Chunks of stream content.
         """
+        if self._content is not None:
+            for i in range(0, len(self._content), chunk_size):
+                yield self._content[i : i + chunk_size]
+            return
+        chunks: list[bytes] = []
         while chunk := await self.stream.read(chunk_size):
+            chunks.append(chunk)
             yield chunk
+        # Cache like aread() does, so a later aread() is not empty.
+        self._content = b"".join(chunks)
 
 
 class FileUrl(BaseModel):
@@ -576,7 +586,7 @@ FileSource = FilePath | FileBytes | FileStream | AsyncFileStream | FileUrl
 
 def is_file_source(v: object) -> TypeIs[FileSource]:
     """Type guard to narrow input to FileSource."""
-    return isinstance(v, (FilePath, FileBytes, FileStream, FileUrl))
+    return isinstance(v, (FilePath, FileBytes, FileStream, AsyncFileStream, FileUrl))
 
 
 def _normalize_source(value: Any) -> FileSource:

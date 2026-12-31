@@ -58,7 +58,13 @@ def normalize_input_files(
     Returns:
         Dictionary mapping names to FileInput wrappers.
     """
-    from crewai_files.core.sources import FileBytes, FilePath, FileStream, FileUrl
+    from crewai_files.core.sources import (
+        AsyncFileStream,
+        FileBytes,
+        FilePath,
+        FileStream,
+        FileUrl,
+    )
     from crewai_files.core.types import BaseFile
 
     result: dict[str, FileInput] = {}
@@ -71,8 +77,10 @@ def normalize_input_files(
             result[name] = item
             continue
 
-        file_source: FilePath | FileBytes | FileStream | FileUrl
-        if isinstance(item, (FilePath, FileBytes, FileStream, FileUrl)):
+        file_source: FilePath | FileBytes | FileStream | AsyncFileStream | FileUrl
+        if isinstance(
+            item, (FilePath, FileBytes, FileStream, AsyncFileStream, FileUrl)
+        ):
             file_source = item
         elif isinstance(item, Path):
             file_source = FilePath(path=item)
