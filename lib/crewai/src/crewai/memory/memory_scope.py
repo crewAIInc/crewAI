@@ -15,6 +15,7 @@ from crewai.memory.types import (
     ScopeInfo,
 )
 from crewai.memory.unified_memory import Memory
+from crewai.memory.utils import join_scope_paths
 
 
 def _ensure_memory_kind(value: Any) -> Any:
@@ -302,13 +303,19 @@ class MemorySlice(BaseModel):
         source: str | None = None,
         include_private: bool = False,
     ) -> list[MemoryMatch]:
-        """Recall across all slice scopes; results merged and re-ranked."""
+        """Recall across all slice scopes; results merged and re-ranked.
+
+        ``scope`` is relative to each slice root (like the other
+        ``MemorySlice`` path methods): ``scope="/sub"`` over roots
+        ``["/a", "/b"]`` searches ``/a/sub`` and ``/b/sub``. ``None``
+        and ``"/"`` search each full root.
+        """
         cats = categories or self.categories
         all_matches: list[MemoryMatch] = []
         for sc in self.scopes:
             matches = self._require_memory().recall(
                 query,
-                scope=sc,
+                scope=join_scope_paths(sc, scope),
                 categories=cats,
                 limit=limit * _RECALL_OVERSAMPLE_FACTOR,
                 depth=depth,
