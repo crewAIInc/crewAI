@@ -174,6 +174,15 @@ def test_file_read_tool_zero_or_negative_start_line():
         assert result == expected
 
 
+def test_file_read_tool_rejects_non_positive_line_count():
+    """line_count=0 must not fall back to reading the entire file."""
+    tool = FileReadTool()
+
+    for line_count in (0, -1):
+        result = tool._run(file_path="lines.txt", line_count=line_count)
+        assert result == "Error: line_count must be a positive integer."
+
+
 def test_file_read_tool_error_messages_do_not_disclose_absolute_paths(
     tmp_path, monkeypatch
 ):
