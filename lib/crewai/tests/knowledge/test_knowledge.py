@@ -452,6 +452,25 @@ def test_csv_knowledge_source(mock_vector_db, tmpdir):
     mock_vector_db.query.assert_called_once()
 
 
+@pytest.mark.parametrize("record_end", ["\r\n", "\n", "\r"])
+@pytest.mark.parametrize("field_end", ["\r\n", "\n", "\r"])
+def test_csv_knowledge_source_preserves_quoted_field_newlines(
+    tmp_path: Path, record_end: str, field_end: str
+) -> None:
+    csv_path = tmp_path / "notes.csv"
+    csv_path.write_bytes(
+        record_end.join(
+            ["Name,Note", f'Alice,"first{field_end}second"', "Bob,done", ""]
+        ).encode()
+    )
+
+    source = CSVKnowledgeSource(file_paths=[csv_path])
+
+    assert source.content[csv_path] == (
+        f"Name Note\nAlice first{field_end}second\nBob done\n"
+    )
+
+
 def test_json_knowledge_source(mock_vector_db, tmpdir):
     """Test JSONKnowledgeSource with a simple JSON file."""
 
