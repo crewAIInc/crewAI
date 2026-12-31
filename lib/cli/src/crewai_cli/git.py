@@ -185,9 +185,33 @@ class Repository:
         )
         return True
 
+    def _git_common_dir(self) -> Path:
+        """Return the repository's common git directory.
+
+        ``self.path`` may be a subdirectory of the work tree, or a linked
+        worktree/submodule where ``.git`` is a file, so the exclude file
+        cannot be assumed to live at ``<path>/.git/info/exclude``.
+        """
+        try:
+            result = subprocess.run(
+                ["git", "rev-parse", "--git-common-dir"],  # noqa: S607
+                cwd=self.path,
+                capture_output=True,
+                check=False,
+                text=True,
+            )
+        except OSError:
+            result = None
+        if result is not None and result.returncode == 0 and result.stdout.strip():
+            common_dir = Path(result.stdout.strip())
+            if not common_dir.is_absolute():
+                common_dir = Path(self.path) / common_dir
+            return common_dir
+        return Path(self.path) / ".git"
+
     def _ensure_initial_commit_excludes(self) -> None:
         """Add local-only ignore patterns before auto-staging an initial commit."""
-        exclude_file = Path(self.path) / ".git" / "info" / "exclude"
+        exclude_file = self._git_common_dir() / "info" / "exclude"
         exclude_file.parent.mkdir(parents=True, exist_ok=True)
         existing = exclude_file.read_text() if exclude_file.exists() else ""
         existing_lines = set(existing.splitlines())

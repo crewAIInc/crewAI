@@ -121,6 +121,7 @@ def test_initialize_creates_initial_commit(fp, tmp_path):
     fp.register(["git", "--version"], stdout="git version 2.30.0\n")
     fp.register(["git", "rev-parse", "--is-inside-work-tree"], stdout="true\n")
     fp.register(["git", "rev-parse", "--verify", "HEAD"], returncode=1)
+    fp.register(["git", "rev-parse", "--git-common-dir"], stdout=".git\n")
     fp.register(["git", "add", "."], stdout="")
     fp.register(
         [
@@ -165,6 +166,24 @@ def _git(cwd, *args: str) -> str:
         text=True,
         check=True,
     ).stdout.strip()
+
+
+def test_initial_commit_from_subdirectory_excludes_env(tmp_path):
+    _git(tmp_path, "init", "-q")
+    project = tmp_path / "proj"
+    project.mkdir()
+    (project / ".env").write_text("SECRET=1\n")
+    (project / "main.py").write_text("print('hi')\n")
+
+    created = Repository(
+        path=str(project), fetch=False
+    ).create_initial_commit_if_needed()
+
+    assert created is True
+    assert _git(tmp_path, "ls-files", "--cached").splitlines() == ["proj/main.py"]
+    assert not (project / ".git").exists()
+    exclude_text = (tmp_path / ".git" / "info" / "exclude").read_text()
+    assert ".env" in exclude_text.splitlines()
 
 
 def test_head_commit_is_none_before_the_first_commit(tmp_path):
