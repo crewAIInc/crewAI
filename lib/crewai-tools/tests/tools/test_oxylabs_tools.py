@@ -433,3 +433,19 @@ def test_concurrent_scrapes_do_not_share_diagnoses():
     assert outcomes["timeout"].retryable is True
     assert outcomes["bad_request"].code == "400"
     assert outcomes["bad_request"].retryable is False
+
+
+def test_explicit_username_is_not_replaced_by_the_env_username(monkeypatch):
+    captured: dict[str, tuple[str, str]] = {}
+
+    def fake_build(cls, username, password):
+        captured["credentials"] = (username, password)
+        return MagicMock()
+
+    monkeypatch.setattr(OxylabsBaseTool, "_build_client", classmethod(fake_build))
+    monkeypatch.setenv("OXYLABS_USERNAME", "envuser")
+    monkeypatch.setenv("OXYLABS_PASSWORD", "envpass")
+
+    OxylabsUniversalScraperTool(username="explicituser")
+
+    assert captured["credentials"] == ("explicituser", "envpass")

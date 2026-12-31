@@ -168,17 +168,19 @@ class OxylabsBaseTool(BaseTool):
         if config is None:
             config = config_model()
 
-        if username is None or password is None:
-            username, password = self._get_credentials_from_env()
+        username, password = self._resolve_credentials(username, password)
 
         kwargs["oxylabs_api"] = self._build_client(username, password)
 
         super().__init__(config=config, **kwargs)
 
     @staticmethod
-    def _get_credentials_from_env() -> tuple[str, str]:
-        username = os.environ.get("OXYLABS_USERNAME")
-        password = os.environ.get("OXYLABS_PASSWORD")
+    def _resolve_credentials(
+        username: str | None, password: str | None
+    ) -> tuple[str, str]:
+        """Fill in whichever credential was not passed from its env var."""
+        username = username or os.environ.get("OXYLABS_USERNAME")
+        password = password or os.environ.get("OXYLABS_PASSWORD")
         if not username or not password:
             raise ValueError(
                 "You must pass oxylabs username and password when instantiating the tool "
