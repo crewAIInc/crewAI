@@ -36,6 +36,20 @@ def test_paths_creates_storage_dir(
     assert Path(out).exists()
 
 
+@pytest.mark.parametrize("blank", ["", "   ", "\t\n"])
+def test_paths_blank_storage_dir_env_falls_back_to_cwd_name(
+    blank: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A blank CREWAI_STORAGE_DIR must not collapse storage into the data root."""
+    monkeypatch.setenv("CREWAI_STORAGE_DIR", blank)
+    assert paths.get_project_directory_name() == Path.cwd().name
+
+
+def test_paths_storage_dir_env_is_stripped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CREWAI_STORAGE_DIR", "  my_project  ")
+    assert paths.get_project_directory_name() == "my_project"
+
+
 def test_constants_exposes_env_keys() -> None:
     assert constants.CREWAI_TRAINED_AGENTS_FILE_ENV == "CREWAI_TRAINED_AGENTS_FILE"
 
