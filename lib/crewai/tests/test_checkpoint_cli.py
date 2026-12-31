@@ -8,6 +8,7 @@ import sqlite3
 import tempfile
 import time
 from collections.abc import Iterator
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -109,7 +110,7 @@ def _create_sqlite_checkpoint(
         data = _make_checkpoint_data(
             tasks_completed=tasks_completed, branch=branch, inputs=inputs
         )
-    with sqlite3.connect(db_path) as conn:
+    with closing(sqlite3.connect(db_path)) as conn, conn:
         conn.execute(
             """CREATE TABLE IF NOT EXISTS checkpoints (
                 id TEXT PRIMARY KEY,
@@ -409,7 +410,7 @@ class TestPruneSqlite:
                 )
             deleted = _prune_sqlite(db_path, keep=2, older_than=None)
             assert deleted == 3
-            with sqlite3.connect(db_path) as conn:
+            with closing(sqlite3.connect(db_path)) as conn:
                 count = conn.execute("SELECT COUNT(*) FROM checkpoints").fetchone()[0]
             assert count == 2
 
@@ -420,7 +421,7 @@ class TestPruneSqlite:
             _create_sqlite_checkpoint(db_path, "20990101T000000_new01111")
             deleted = _prune_sqlite(db_path, keep=None, older_than=timedelta(days=1))
             assert deleted >= 1
-            with sqlite3.connect(db_path) as conn:
+            with closing(sqlite3.connect(db_path)) as conn:
                 count = conn.execute("SELECT COUNT(*) FROM checkpoints").fetchone()[0]
             assert count >= 1
 
