@@ -459,14 +459,18 @@ def _flow_state_defaults(flow: Any) -> dict[str, Any]:
 
 
 def _missing_required(state_model: Any, values: dict[str, Any]) -> list[str]:
-    """Required state fields not satisfied by ``values`` (defaults + inputs)."""
+    """Prompt only for absent top-level fields.
+
+    Leave missing nested fields to _validate_flow_inputs so it can report
+    their full paths without prompting again for the supplied parent.
+    """
     try:
         state_model.model_validate(values)
     except ValidationError as exc:
         return [
             str(error["loc"][0])
             for error in exc.errors()
-            if error.get("type") == "missing" and error.get("loc")
+            if error["type"] == "missing" and len(error["loc"]) == 1
         ]
     return []
 

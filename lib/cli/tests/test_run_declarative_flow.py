@@ -353,6 +353,41 @@ def test_validates_input_types_before_kickoff(
     assert "Invalid input 'count'" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("interactive", [False, True])
+def test_missing_nested_fields_report_paths_without_prompting_for_supplied_input(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    interactive: bool,
+) -> None:
+    """A partial object is invalid, not an absent top-level input."""
+    definition = TYPED_FLOW_YAML.replace("count", "contact").replace(
+        "{type: integer}",
+        "{type: object, properties: {name: {type: string}, email: {type: string}, "
+        "phone: {type: string}}, required: [name, email, phone]}",
+    )
+    path = _write(tmp_path, definition)
+    monkeypatch.setattr(
+        run_declarative_flow_module, "_is_interactive", lambda: interactive
+    )
+    monkeypatch.setattr(
+        run_declarative_flow_module,
+        "prompt_for_inputs",
+        lambda *args, **kwargs: pytest.fail("contact was already supplied"),
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        run_declarative_flow_module.run_declarative_flow(
+            str(path), '{"contact":{"name":"Ada"}}'
+        )
+
+    assert exc.value.code == 1
+    err = capsys.readouterr().err
+    assert "Invalid input 'contact.email'" in err
+    assert "Invalid input 'contact.phone'" in err
+    assert "Missing required input 'contact'" not in err
+
+
 def test_reserved_id_input_is_forwarded_not_dropped(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
