@@ -17,6 +17,7 @@ class FakeLoader(BaseLoader):
 
     def __init__(self, metadata: dict[str, Any]) -> None:
         super().__init__()
+        self.seen_kwargs: dict[str, Any] = {}
         self.result = LoaderResult(
             content="first\n\nsecond",
             source="loader-source",
@@ -25,6 +26,7 @@ class FakeLoader(BaseLoader):
         )
 
     def load(self, content: SourceContent, **kwargs: Any) -> LoaderResult:
+        self.seen_kwargs = kwargs
         return self.result
 
 
@@ -168,3 +170,24 @@ def test_unsupported_loader_values_are_sanitized_for_storage(
     assert metadata["info"] == "{'k': 1}"
     assert metadata["score"] == 0.5
     assert "missing" not in metadata
+
+
+def test_add_forwards_loader_kwargs(
+    rag: tuple[RAG, FakeCollection],
+) -> None:
+    """Loader options passed to RAG.add reach the loader unchanged."""
+    instance, _ = rag
+    loader = FakeLoader({})
+
+    instance.add(
+        "ignored",
+        loader=loader,
+        chunker=FakeChunker(),
+        headers={"Authorization": "Bearer token"},
+        max_files=3,
+    )
+
+    assert loader.seen_kwargs == {
+        "headers": {"Authorization": "Bearer token"},
+        "max_files": 3,
+    }
