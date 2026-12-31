@@ -1,0 +1,42 @@
+---
+title: SerpWiz Google 검색
+description: SerpWizSearchTool은(는) SerpWiz API로 Google을 검색하여 자연 검색 결과를 반환합니다.
+icon: google
+mode: "wide"
+---
+
+# `SerpWizSearchTool`
+
+## 설명
+
+`SerpWizSearchTool`은(는) [SerpWiz](https://serpwiz.com) API로 Google을 검색하고 자연 검색 결과(제목, 링크, 스니펫, 순위, 제공되는 경우 날짜)를 반환하며, Google에 표시될 경우 지식 패널과 관련 검색어도 함께 반환합니다.
+SerpWiz는 1,000회 쿼리당 $0.1125이며 매월 1,000회의 무료 쿼리를 제공합니다.
+
+## 설치
+
+1. **패키지 설치**: Python 환경에 `crewai[tools]` 패키지가 설치되어 있는지 확인하세요.
+2. **API 키 발급**: https://serpwiz.com/dashboard/keys 에서 SerpWiz API 키를 생성하세요.
+3. **환경 설정**: 키를 `SERPWIZ_API_KEY` 환경 변수에 저장하세요. `https://api.serpwiz.com` 대신 프록시를 통해 요청을 보내려면 `SERPWIZ_BASE_URL`을 설정하세요.
+
+```shell
+pip install 'crewai[tools]'
+```
+
+## 예시
+
+```python Code
+from crewai_tools import SerpWizSearchTool
+
+tool = SerpWizSearchTool(n_results=5, country="us", locale="en")
+
+print(tool.run(search_query="CrewAI agents"))
+```
+
+## 매개변수
+
+- **n_results**: 반환할 검색 결과 수. 기본값은 `10`입니다. SerpWiz는 페이지당 10개의 결과를 반환하므로 더 큰 값은 추가 페이지를 가져옵니다(페이지당 쿼리 1회).
+- **country**: 선택 사항. 결과의 두 글자 국가 코드(`gl`), 예: `us`.
+- **locale**: 선택 사항. 결과의 인터페이스 언어(`hl`), 예: `en`.
+- **timeout**: 요청 제한 시간(초). 기본값은 `30`입니다.
+
+전체 응답 형식은 [SerpWiz Google Search 문서](https://serpwiz.com/docs/google-search)를 참고하세요.

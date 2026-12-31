@@ -1,0 +1,42 @@
+---
+title: SerpWiz Google Search
+description: The `SerpWizSearchTool` searches Google through the SerpWiz API and returns organic results.
+icon: google
+mode: "wide"
+---
+
+# `SerpWizSearchTool`
+
+## Description
+
+The `SerpWizSearchTool` searches Google with the [SerpWiz](https://serpwiz.com) API and returns organic results (title, link, snippet, position and date when available), plus the knowledge panel and related searches when Google shows them.
+SerpWiz costs $0.1125 per 1,000 queries and includes 1,000 free queries every month.
+
+## Installation
+
+1. **Package Installation**: Confirm that the `crewai[tools]` package is installed in your Python environment.
+2. **API Key Acquisition**: Create a SerpWiz API key at https://serpwiz.com/dashboard/keys.
+3. **Environment Configuration**: Store the key in an environment variable named `SERPWIZ_API_KEY`. To send requests through a proxy instead of `https://api.serpwiz.com`, set `SERPWIZ_BASE_URL`.
+
+```shell
+pip install 'crewai[tools]'
+```
+
+## Example
+
+```python Code
+from crewai_tools import SerpWizSearchTool
+
+tool = SerpWizSearchTool(n_results=5, country="us", locale="en")
+
+print(tool.run(search_query="CrewAI agents"))
+```
+
+## Parameters
+
+- **n_results**: Number of search results to return. Default is `10`. SerpWiz returns 10 results per page, so higher values fetch additional pages (one query each).
+- **country**: Optional. Two-letter country code for the results (`gl`), e.g. `us`.
+- **locale**: Optional. Interface language for the results (`hl`), e.g. `en`.
+- **timeout**: Request timeout in seconds. Default is `30`.
+
+See the [SerpWiz Google Search docs](https://serpwiz.com/docs/google-search) for the full response format.

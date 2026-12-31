@@ -1,0 +1,42 @@
+---
+title: بحث Google عبر SerpWiz
+description: أداة `SerpWizSearchTool` تبحث في Google عبر SerpWiz API وتُرجع النتائج العضوية.
+icon: google
+mode: "wide"
+---
+
+# `SerpWizSearchTool`
+
+## الوصف
+
+تبحث أداة `SerpWizSearchTool` في Google باستخدام [SerpWiz](https://serpwiz.com) API وتُرجع النتائج العضوية (العنوان والرابط والمقتطف والترتيب والتاريخ عند توفره)، بالإضافة إلى لوحة المعرفة وعمليات البحث ذات الصلة عندما يعرضها Google.
+تبلغ تكلفة SerpWiz ‏0.1125 دولار لكل 1,000 استعلام، وتتضمن 1,000 استعلام مجاني كل شهر.
+
+## التثبيت
+
+1. **تثبيت الحزمة**: تأكد من تثبيت حزمة `crewai[tools]` في بيئة Python الخاصة بك.
+2. **الحصول على مفتاح API**: أنشئ مفتاح SerpWiz API من https://serpwiz.com/dashboard/keys.
+3. **إعداد البيئة**: خزّن المفتاح في متغير بيئة باسم `SERPWIZ_API_KEY`. لإرسال الطلبات عبر وكيل بدلًا من `https://api.serpwiz.com`، عيّن `SERPWIZ_BASE_URL`.
+
+```shell
+pip install 'crewai[tools]'
+```
+
+## مثال
+
+```python Code
+from crewai_tools import SerpWizSearchTool
+
+tool = SerpWizSearchTool(n_results=5, country="us", locale="en")
+
+print(tool.run(search_query="CrewAI agents"))
+```
+
+## المعاملات
+
+- **n_results**: عدد نتائج البحث المطلوب إرجاعها. القيمة الافتراضية `10`. تُرجع SerpWiz عشر نتائج لكل صفحة، لذا تجلب القيم الأكبر صفحات إضافية (استعلام واحد لكل صفحة).
+- **country**: اختياري. رمز الدولة المكوّن من حرفين للنتائج (`gl`)، مثل `us`.
+- **locale**: اختياري. لغة الواجهة للنتائج (`hl`)، مثل `en`.
+- **timeout**: مهلة الطلب بالثواني. القيمة الافتراضية `30`.
+
+راجع [توثيق SerpWiz لبحث Google](https://serpwiz.com/docs/google-search) للاطلاع على تنسيق الاستجابة الكامل.
