@@ -86,6 +86,13 @@ class RecallFlow(Flow[RecallState]):
         """Return caller-supplied categories, or None if empty."""
         return self.state.categories or None
 
+    def _top_composite(self, results: list[tuple[MemoryRecord, float]]) -> float:
+        """Return the highest composite score among a finding's results."""
+        return max(
+            compute_composite_score(record, score, self._config)[0]
+            for record, score in results
+        )
+
     def _do_search(self) -> list[dict[str, Any]]:
         """Run parallel search across (embeddings x scopes) with filters.
 
@@ -137,9 +144,7 @@ class RecallFlow(Flow[RecallState]):
                     )
                     continue
                 if results:
-                    top_composite, _ = compute_composite_score(
-                        results[0][0], results[0][1], self._config
-                    )
+                    top_composite = self._top_composite(results)
                     findings.append(
                         {
                             "scope": scope,
@@ -166,9 +171,7 @@ class RecallFlow(Flow[RecallState]):
                         )
                         continue
                     if results:
-                        top_composite, _ = compute_composite_score(
-                            results[0][0], results[0][1], self._config
-                        )
+                        top_composite = self._top_composite(results)
                         findings.append(
                             {
                                 "scope": scope,
