@@ -499,6 +499,89 @@ def test_presigned_octet_stream_docx_is_read_from_its_bytes():
     assert result == "Countersigned on Tuesday"
 
 
+def test_docx_table_cell_text_is_extracted():
+    """Table cells are not paragraphs; their text must still be returned."""
+    from docx import Document
+
+    document = Document()
+    document.add_paragraph("Intro")
+    table = document.add_table(rows=2, cols=2)
+    table.rows[0].cells[0].text = "Name"
+    table.rows[0].cells[1].text = "Score"
+    table.rows[1].cells[0].text = "alpha"
+    table.rows[1].cells[1].text = "42"
+    buffer = BytesIO()
+    document.save(buffer)
+
+    tool = URLReadTool()
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(
+            buffer.getvalue(),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "https://example.com/report.docx",
+        )
+        result = tool.run(url="https://example.com/report.docx")
+
+    assert result == "Intro\nName | Score\nalpha | 42"
+
+
+def test_docx_merged_header_cell_is_extracted_once():
+    """A merged cell repeats per grid position in row.cells; emit it once.
+
+    Distinct cells holding the same text must still both appear, so the
+    deduplication is by physical cell, not by value.
+    """
+    from docx import Document
+
+    document = Document()
+    table = document.add_table(rows=2, cols=3)
+    table.rows[0].cells[0].merge(table.rows[0].cells[2])
+    table.rows[0].cells[0].text = "Quarterly total"
+    for index, value in enumerate(["same", "same", "other"]):
+        table.rows[1].cells[index].text = value
+    # A forged gridSpan must not expand into that many cell strings. Set
+    # it last: touching row.cells afterwards would build the layout grid.
+    table.rows[0]._tr.tc_lst[0].tcPr.gridSpan.val = 1_000_000_000
+    buffer = BytesIO()
+    document.save(buffer)
+
+    tool = URLReadTool()
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(
+            buffer.getvalue(),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "https://example.com/report.docx",
+        )
+        result = tool.run(url="https://example.com/report.docx")
+
+    assert result == "Quarterly total\nsame | same | other"
+
+
+def test_docx_table_extraction_is_bounded_by_cell_budget(monkeypatch):
+    """Table extraction stops at the emitted-cell budget, with a marker."""
+    from docx import Document
+
+    monkeypatch.setattr(f"{TOOL_MODULE}._DOCX_MAX_CELLS", 2)
+    document = Document()
+    table = document.add_table(rows=2, cols=2)
+    for row, values in zip(table.rows, [["a", "b"], ["c", "d"]], strict=True):
+        for cell, value in zip(row.cells, values, strict=True):
+            cell.text = value
+    buffer = BytesIO()
+    document.save(buffer)
+
+    tool = URLReadTool()
+    with patch(f"{TOOL_MODULE}.safe_get_bounded") as fetch:
+        fetch.return_value = fetch_result(
+            buffer.getvalue(),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "https://example.com/report.docx",
+        )
+        result = tool.run(url="https://example.com/report.docx")
+
+    assert result == "a | b\n[Truncated: document is too large to read in full]"
+
+
 def test_octet_stream_html_is_sniffed_and_stripped():
     """HTML bytes behind an unhelpful header still lose their markup."""
     tool = URLReadTool()
