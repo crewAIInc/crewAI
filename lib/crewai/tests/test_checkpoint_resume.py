@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import signal
+import threading
 from typing import Any
 
 from pydantic import BaseModel
@@ -243,3 +244,59 @@ class TestStructuredOutputAcrossRestore:
         assert restored.tasks[1].output_pydantic is not LocalVerdict
         assert result.pydantic is not None
         assert result.pydantic.model_dump() == {"verdict": "d2"}
+
+
+class TestFlowOutputsAcrossRestore:
+    def test_listener_gets_the_output_of_the_start_method_it_listens_to(
+        self, tmp_path: Path
+    ) -> None:
+        summarizing = threading.Event()
+        customers_recorded = threading.Event()
+        received: list[str] = []
+        failures = [RuntimeError("provider unavailable")]
+
+        class ReportFlow(Flow):
+            @start()
+            def load_orders(self) -> str:
+                return "orders"
+
+            @start()
+            def load_customers(self) -> str:
+                # Finishes last: summarize_orders runs once orders are recorded.
+                assert summarizing.wait(10)
+                return "customers"
+
+            @listen(load_customers)
+            def note_customers(self) -> None:
+                customers_recorded.set()
+
+            @listen(load_orders)
+            def summarize_orders(self, orders: str) -> str:
+                received.append(orders)
+                summarizing.set()
+                assert customers_recorded.wait(10)
+                if failures:
+                    raise failures.pop()
+                return f"summary of {orders}"
+
+        saved: list[str] = []
+
+        @crewai_event_bus.on(CheckpointCompletedEvent)
+        def _record(source: Any, event: CheckpointCompletedEvent) -> None:
+            saved.append(event.location)
+
+        flow = ReportFlow(
+            checkpoint=CheckpointConfig(
+                location=str(tmp_path), on_events=["method_execution_failed"]
+            )
+        )
+        with pytest.raises(RuntimeError, match="provider unavailable"):
+            flow.kickoff()
+        crewai_event_bus.flush()
+        assert received == ["orders"]
+        assert len(saved) == 1
+
+        restored = ReportFlow.from_checkpoint(CheckpointConfig(restore_from=saved[0]))
+        restored.kickoff()
+
+        assert received == ["orders", "orders"]
