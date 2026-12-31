@@ -13,6 +13,8 @@ from crewai.tools import BaseTool, EnvVar
 from pydantic import BaseModel, Field
 import requests
 
+from crewai_tools.utilities.search_results import save_search_results
+
 
 logger = logging.getLogger(__name__)
 
@@ -22,9 +24,7 @@ _QUOTA_CODES = frozenset({"QUOTA_LIMITED", "USAGE_LIMIT_EXCEEDED"})
 
 def _save_results_to_file(content: str) -> None:
     """Saves the search results to a file."""
-    filename = f"search_results_{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}.txt"
-    with open(filename, "w") as file:
-        file.write(content)
+    save_search_results(content, datetime.now())
 
 
 def _parse_error_body(resp: requests.Response) -> dict[str, Any] | None:
