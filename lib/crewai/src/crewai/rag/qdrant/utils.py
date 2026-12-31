@@ -274,8 +274,10 @@ def _create_point_from_document(
 
     doc_id = doc.get("doc_id") or _default_doc_id(doc["content"], metadata)
 
+    # ``content`` is reserved for the document text; a metadata key of the
+    # same name must not replace it in the payload search results read back.
     return PointStruct(
         id=doc_id,
         vector=vector,
-        payload={"content": doc["content"], **metadata},
+        payload={**metadata, "content": doc["content"]},
     )
