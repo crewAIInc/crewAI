@@ -109,3 +109,127 @@ def test_missing_connector_installs_the_extra(mock_config):
         SnowflakeSearchTool(config=mock_config)
 
     run.assert_called_once_with(["uv", "add", "crewai-tools[snowflake]"], check=True)
+
+
+class _FakeCursor:
+    """Cursor that tracks the session database/schema its connection selected."""
+
+    def __init__(self, conn):
+        self.conn = conn
+        self.description = [("db",), ("schema",)]
+
+    def execute(self, query, timeout=None):
+        self.conn.executed.append(query)
+        if query.startswith("USE DATABASE "):
+            self.conn.database = query.removeprefix("USE DATABASE ")
+        elif query.startswith("USE SCHEMA "):
+            self.conn.schema = query.removeprefix("USE SCHEMA ")
+
+    def fetchall(self):
+        return [(self.conn.database, self.conn.schema)]
+
+    def close(self):
+        pass
+
+
+class _FakeConnection:
+    def __init__(self, database="default_db", schema="default_schema"):
+        self.database = database
+        self.schema = schema
+        self.executed = []
+        self.closed = False
+
+    def cursor(self):
+        return _FakeCursor(self)
+
+    def close(self):
+        self.closed = True
+
+
+def _tool_with_fake_connections(monkeypatch, **config_kwargs):
+    from crewai_tools.tools.snowflake_search_tool import (
+        snowflake_search_tool as module,
+    )
+
+    monkeypatch.setattr(module, "SNOWFLAKE_AVAILABLE", True)
+    module._query_cache.clear()
+    config = SnowflakeConfig(
+        account="test_account",
+        user="test_user",
+        password="test_password",  # noqa: S106
+        **config_kwargs,
+    )
+    tool = SnowflakeSearchTool(config=config)
+    connections = []
+
+    def create_connection():
+        conn = _FakeConnection(
+            database=config.database or "default_db",
+            schema=config.snowflake_schema or "default_schema",
+        )
+        connections.append(conn)
+        return conn
+
+    tool._create_connection = create_connection
+    return tool, connections
+
+
+@pytest.mark.asyncio
+async def test_same_query_against_different_databases_is_not_cached_together(
+    monkeypatch,
+):
+    tool, _ = _tool_with_fake_connections(
+        monkeypatch, database="default_db", snowflake_schema="default_schema"
+    )
+    query = "SELECT current_database() AS db, current_schema() AS schema"
+
+    first = await tool._run(query, database="db_a")
+    second = await tool._run(query, database="db_b")
+    third = await tool._run(query, snowflake_schema="schema_b")
+
+    assert first == [{"db": "db_a", "schema": "default_schema"}]
+    assert second == [{"db": "db_b", "schema": "default_schema"}]
+    assert third == [{"db": "default_db", "schema": "schema_b"}]
+
+
+@pytest.mark.asyncio
+async def test_use_statements_execute_on_every_call(monkeypatch):
+    tool, connections = _tool_with_fake_connections(
+        monkeypatch, database="default_db", snowflake_schema="default_schema"
+    )
+    query = "SELECT current_database() AS db, current_schema() AS schema"
+
+    await tool._run(query, database="db_a", snowflake_schema="schema_a")
+    await tool._run(query, database="db_a", snowflake_schema="schema_a")
+
+    executed = [statement for conn in connections for statement in conn.executed]
+    assert executed.count("USE DATABASE db_a") == 2
+    assert executed.count("USE SCHEMA schema_a") == 2
+
+
+@pytest.mark.asyncio
+async def test_call_without_override_selects_configured_database(monkeypatch):
+    tool, _ = _tool_with_fake_connections(
+        monkeypatch, database="default_db", snowflake_schema="default_schema"
+    )
+    query = "SELECT current_database() AS db, current_schema() AS schema"
+
+    await tool._run(query, database="db_a", snowflake_schema="schema_a")
+    result = await tool._run(query)
+
+    assert result == [{"db": "default_db", "schema": "default_schema"}]
+
+
+@pytest.mark.asyncio
+async def test_override_without_configured_default_does_not_leak(monkeypatch):
+    # With no configured database there is no USE statement that resets the
+    # session, so the pooled connection an override ran on must not be reused
+    # for a later call that asked for no override.
+    tool, connections = _tool_with_fake_connections(monkeypatch)
+    query = "SELECT current_database() AS db, current_schema() AS schema"
+
+    await tool._run(query, database="db_a")
+    result = await tool._run(query)
+
+    assert result == [{"db": "default_db", "schema": "default_schema"}]
+    assert connections[0].closed
