@@ -1170,3 +1170,64 @@ def test_trained_agents_file_rejects_pickle(runner, args):
 
     assert result.exit_code != 0
     assert "pickle format" in result.output
+
+
+def _memory_embedder_command():
+    """The ``crewai memory`` command, imported lazily to match the CLI module."""
+    from crewai_cli.cli import memory
+
+    return memory
+
+
+def _patch_memory_tui(monkeypatch, captured: dict[str, object]) -> None:
+    import crewai_cli.memory_tui as memory_tui_module
+
+    class _FakeTUI:
+        def __init__(self, *, storage_path=None, embedder_config=None) -> None:
+            captured["storage_path"] = storage_path
+            captured["embedder_config"] = embedder_config
+
+        def run(self) -> None:
+            captured["ran"] = True
+
+    monkeypatch.setattr(memory_tui_module, "MemoryTUI", _FakeTUI)
+
+
+def test_memory_embedder_model_requires_a_provider(runner, monkeypatch):
+    """``--embedder-model`` alone used to be silently ignored."""
+    captured: dict[str, object] = {}
+    _patch_memory_tui(monkeypatch, captured)
+
+    result = runner.invoke(
+        _memory_embedder_command(), ["--embedder-model", "text-embedding-3-large"]
+    )
+
+    assert result.exit_code == 2, result.output
+    assert "--embedder-provider" in result.output
+    assert "ran" not in captured
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [("--embedder-provider", "openai"), ("--embedder-model", "text-embedding-3-large")],
+)
+def test_memory_embedder_config_cannot_be_combined_with_provider_or_model(
+    runner, monkeypatch, option, value
+):
+    """A full ``--embedder-config`` used to discard the other embedder flags."""
+    captured: dict[str, object] = {}
+    _patch_memory_tui(monkeypatch, captured)
+
+    result = runner.invoke(
+        _memory_embedder_command(),
+        [
+            "--embedder-config",
+            '{"provider": "cohere", "config": {}}',
+            option,
+            value,
+        ],
+    )
+
+    assert result.exit_code == 2, result.output
+    assert "--embedder-config" in result.output
+    assert "ran" not in captured
