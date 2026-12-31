@@ -133,6 +133,7 @@ class CrewDoclingSource(BaseKnowledgeSource):
     def add(self) -> None:
         if self.content is None:
             return
+        self.chunks = []
         for doc in self.content:
             new_chunks_iterable = self._chunk_doc(doc)
             self.chunks.extend(list(new_chunks_iterable))
@@ -142,6 +143,7 @@ class CrewDoclingSource(BaseKnowledgeSource):
         """Add docling content asynchronously."""
         if self.content is None:
             return
+        self.chunks = []
         for doc in self.content:
             new_chunks_iterable = self._chunk_doc(doc)
             self.chunks.extend(list(new_chunks_iterable))

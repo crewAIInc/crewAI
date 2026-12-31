@@ -1,8 +1,14 @@
 """Chunking shared by the built-in knowledge sources."""
 
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
 
 from crewai.knowledge.source.string_knowledge_source import StringKnowledgeSource
+from crewai.knowledge.source.text_file_knowledge_source import (
+    TextFileKnowledgeSource,
+)
 
 
 def _chunks(text: str, chunk_size: int, chunk_overlap: int) -> list[str]:
@@ -47,3 +53,61 @@ def test_chunks_cover_the_text_and_only_the_last_reaches_its_end(
         assert all(
             i * step + len(chunk) < length for i, chunk in enumerate(chunks[:-1])
         )
+
+
+def _recording_storage() -> tuple[MagicMock, list[list[str]]]:
+    """Storage mock that snapshots each save, since sources pass their live list."""
+    saved: list[list[str]] = []
+    storage = MagicMock()
+    storage.save.side_effect = lambda docs: saved.append(list(docs))
+
+    async def _asave(docs: list[str]) -> None:
+        saved.append(list(docs))
+
+    storage.asave = AsyncMock(side_effect=_asave)
+    return storage, saved
+
+
+def test_repeated_add_does_not_accumulate_chunks() -> None:
+    """Every kickoff re-adds the same source objects; chunks must not pile up."""
+    storage, saved = _recording_storage()
+    source = StringKnowledgeSource(content="alpha beta gamma")
+    source.storage = storage
+
+    source.add()
+    source.add()
+    source.add()
+
+    assert source.chunks == ["alpha beta gamma"]
+    assert saved == [["alpha beta gamma"]] * 3
+
+
+@pytest.mark.asyncio
+async def test_repeated_aadd_does_not_accumulate_chunks() -> None:
+    storage, saved = _recording_storage()
+    source = StringKnowledgeSource(content="alpha beta gamma")
+    source.storage = storage
+
+    await source.aadd()
+    await source.aadd()
+
+    assert source.chunks == ["alpha beta gamma"]
+    assert saved == [["alpha beta gamma"]] * 2
+
+
+def test_repeated_add_keeps_every_file_once(tmp_path: Path) -> None:
+    """Multi-file sources accumulate within one add(), never across calls."""
+    first = tmp_path / "first.txt"
+    first.write_text("first file content")
+    second = tmp_path / "second.txt"
+    second.write_text("second file content")
+
+    storage, saved = _recording_storage()
+    source = TextFileKnowledgeSource(file_paths=[first, second])
+    source.storage = storage
+
+    source.add()
+    source.add()
+
+    assert source.chunks == ["first file content", "second file content"]
+    assert saved == [["first file content", "second file content"]] * 2
