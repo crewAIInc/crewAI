@@ -3324,6 +3324,73 @@ class TestTodoResultHandling:
 # Dependency Resolution with Failed Steps
 
 
+class TestMultimodalMessageText:
+    """Multimodal message content is read as text, never as a Python repr."""
+
+    TEXT_AND_IMAGE = [
+        {"type": "text", "text": "chart shows growth"},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,replan"}},
+    ]
+    IMAGE_ONLY = TEXT_AND_IMAGE[1:]
+
+    @staticmethod
+    def _executor(messages: list[dict[str, Any]], answer: Any = None) -> AgentExecutor:
+        from crewai.utilities.planning_types import TodoItem, TodoList
+
+        executor = _build_executor(
+            agent=Mock(verbose=False, planning_config=None), llm=Mock()
+        )
+        executor.state.messages = messages
+        executor.state.current_answer = answer
+        executor.state.todos = TodoList(
+            items=[TodoItem(step_number=1, description="Read chart", status="running")]
+        )
+        return executor
+
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            (TEXT_AND_IMAGE, "chart shows growth"),
+            (IMAGE_ONLY, "[multimodal content]"),
+            ("plain text", "plain text"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            None,
+            AgentAction(thought="", tool="read_chart", tool_input="{}", text=""),
+        ],
+        ids=["native_tools", "agent_action"],
+    )
+    def test_todo_result_is_the_tool_message_text(
+        self, answer: Any, content: Any, expected: str
+    ) -> None:
+        executor = self._executor(
+            [{"role": "tool", "tool_call_id": "call_1", "content": content}], answer
+        )
+
+        executor.mark_todo_complete()
+
+        assert executor.state.todos.items[0].result == expected
+
+    def test_image_data_does_not_trigger_replan(self) -> None:
+        executor = self._executor([{"role": "user", "content": self.TEXT_AND_IMAGE}])
+
+        assert executor._should_replan() == (False, "")
+
+    def test_replan_request_in_multimodal_text_is_detected(self) -> None:
+        content = [
+            {"type": "text", "text": "We need to"},
+            {"type": "text", "text": "reconsider"},
+        ]
+        executor = self._executor([{"role": "assistant", "content": content}])
+
+        should_replan, _ = executor._should_replan()
+
+        assert should_replan
+
+
 class TestDependencyResolutionWithFailures:
     """Failed dependencies must be treated as terminal so downstream
     todos are not permanently blocked."""
