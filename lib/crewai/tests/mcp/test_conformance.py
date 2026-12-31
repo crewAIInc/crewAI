@@ -88,6 +88,7 @@ async def test_lists_tools_with_their_schemas(client):
 
     assert set(tools) == {
         "add",
+        "book",
         "fail",
         "chatty",
         "big",

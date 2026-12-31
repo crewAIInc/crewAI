@@ -41,9 +41,9 @@ class JSONRPCMessage(BaseModel):
 
     def to_wire(self) -> dict[str, Any]:
         """Return the JSON object to send: the members this message uses."""
-        return {
-            key: value for key, value in self.model_dump().items() if value is not None
-        }
+        # A tool's arguments can hold dates, URLs and UUIDs, which json.dumps refuses.
+        message = self.model_dump(mode="json")
+        return {key: value for key, value in message.items() if value is not None}
 
 
 class _ProtocolModel(BaseModel):
