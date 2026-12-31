@@ -16,7 +16,12 @@ from typing import Any
 from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.crew import Crew
 from crewai.events.base_events import BaseEvent
-from crewai.events.event_bus import CrewAIEventsBus, crewai_event_bus, is_replaying
+from crewai.events.event_bus import (
+    CrewAIEventsBus,
+    crewai_event_bus,
+    get_active_crew,
+    is_replaying,
+)
 from crewai.events.types.checkpoint_events import (
     CheckpointBaseEvent,
     CheckpointCompletedEvent,
@@ -91,21 +96,102 @@ def _resolve(value: CheckpointConfig | bool | None) -> CheckpointConfig | None |
     return None
 
 
-def _resolve_from_agent(agent: BaseAgent) -> CheckpointConfig | None:
+def _crew_has_task(crew: Crew, task: Task) -> bool:
+    """Return whether *task* belongs to *crew* by object identity."""
+    return any(t is task for t in crew.tasks)
+
+
+def _crew_has_task_id(crew: Crew, task_id: str) -> bool:
+    """Return whether *crew* has a task whose id matches *task_id*."""
+    return any(str(t.id) == task_id for t in crew.tasks)
+
+
+def _crew_agents(crew: Crew) -> list[BaseAgent]:
+    """Return every agent associated with *crew* (agents, manager, task agents)."""
+    agents: list[BaseAgent] = list(crew.agents)
+    if crew.manager_agent is not None:
+        agents.append(crew.manager_agent)
+    agents.extend(
+        task.agent for task in crew.tasks if isinstance(task.agent, BaseAgent)
+    )
+    return agents
+
+
+def _crew_has_agent(crew: Crew, agent: BaseAgent) -> bool:
+    """Return whether *agent* (or a run-copy with its id) belongs to *crew*."""
+    return any(a is agent or a.id == agent.id for a in _crew_agents(crew))
+
+
+def _crew_for_agent(agent: BaseAgent, state: RuntimeState | None = None) -> Crew | None:
+    """Find the Crew owning *agent* without relying solely on mutable ``agent.crew``.
+
+    Concurrent crews sharing an agent overwrite ``agent.crew`` on each other,
+    so prefer the crew active in this execution context, then a matching crew
+    in *state*, and only fall back to ``agent.crew`` when neither matches.
+    """
+    active = get_active_crew()
+    if isinstance(active, Crew) and _crew_has_agent(active, agent):
+        return active
+    if state is not None:
+        for entity in reversed(tuple(state.root)):
+            if isinstance(entity, Crew) and _crew_has_agent(entity, agent):
+                return entity
+    crew = agent.crew
+    return crew if isinstance(crew, Crew) else None
+
+
+def _crew_for_task(task: Task, state: RuntimeState | None = None) -> Crew | None:
+    """Find the Crew owning *task* by identity, falling back to ``task.agent``."""
+    active = get_active_crew()
+    if isinstance(active, Crew) and _crew_has_task(active, task):
+        return active
+    if state is not None:
+        for entity in reversed(tuple(state.root)):
+            if isinstance(entity, Crew) and _crew_has_task(entity, task):
+                return entity
+    if isinstance(task.agent, BaseAgent):
+        return _crew_for_agent(task.agent, state)
+    return None
+
+
+def _crew_for_task_id(
+    task_id: str | None, state: RuntimeState | None = None
+) -> Crew | None:
+    """Find the Crew containing a task with id *task_id*."""
+    if task_id is None:
+        return None
+    active = get_active_crew()
+    if isinstance(active, Crew) and _crew_has_task_id(active, task_id):
+        return active
+    if state is not None:
+        for entity in reversed(tuple(state.root)):
+            if isinstance(entity, Crew) and _crew_has_task_id(entity, task_id):
+                return entity
+    return None
+
+
+def _resolve_from_agent(
+    agent: BaseAgent,
+    state: RuntimeState | None = None,
+    *,
+    crew: Crew | None = None,
+) -> CheckpointConfig | None:
     """Resolve a checkpoint config starting from an agent, walking to its crew."""
     result = _resolve(agent.checkpoint)
     if isinstance(result, CheckpointConfig):
         return result
     if result is _SENTINEL:
         return None
-    crew = agent.crew
-    if isinstance(crew, Crew):
-        crew_result = _resolve(crew.checkpoint)
+    resolved_crew = crew if crew is not None else _crew_for_agent(agent, state)
+    if isinstance(resolved_crew, Crew):
+        crew_result = _resolve(resolved_crew.checkpoint)
         return crew_result if isinstance(crew_result, CheckpointConfig) else None
     return None
 
 
-def _find_checkpoint(source: Any) -> CheckpointConfig | None:
+def _find_checkpoint(
+    source: Any, state: RuntimeState | None = None
+) -> CheckpointConfig | None:
     """Find the CheckpointConfig for an event source.
 
     Walks known relationships: Task -> Agent -> Crew. Flow and Agent
@@ -121,22 +207,46 @@ def _find_checkpoint(source: Any) -> CheckpointConfig | None:
         result = _resolve(source.checkpoint)
         return result if isinstance(result, CheckpointConfig) else None
     if isinstance(source, BaseAgent):
-        return _resolve_from_agent(source)
+        return _resolve_from_agent(source, state)
     if isinstance(source, Task):
+        crew = _crew_for_task(source, state)
         agent = source.agent
         if isinstance(agent, BaseAgent):
-            return _resolve_from_agent(agent)
+            return _resolve_from_agent(agent, state, crew=crew)
+        if isinstance(crew, Crew):
+            crew_result = _resolve(crew.checkpoint)
+            return crew_result if isinstance(crew_result, CheckpointConfig) else None
         return None
     return None
 
 
-def _owning_entity(source: Any) -> Any:
+def _owning_entity(
+    source: Any,
+    state: RuntimeState | None = None,
+    event: BaseEvent | None = None,
+) -> Any:
     """Return the Flow, Crew or standalone Agent an event source belongs to."""
     if isinstance(source, Task):
-        source = source.agent
-    if isinstance(source, BaseAgent) and isinstance(source.crew, Crew):
-        return source.crew
-    return source
+        crew = _crew_for_task(source, state)
+        if crew is not None:
+            return crew
+        return source.agent if isinstance(source.agent, BaseAgent) else source
+    if isinstance(source, BaseAgent):
+        crew = _crew_for_agent(source, state)
+        if crew is not None:
+            return crew
+        return source
+    if _is_checkpoint_owner(source):
+        return source
+    crew = _crew_for_task_id(event.task_id if event is not None else None, state)
+    agent = getattr(source, "agent", None)
+    if not isinstance(agent, BaseAgent):
+        agent = _agent_by_id(state, event.agent_id if event is not None else None)
+    if crew is None and agent is not None:
+        crew = _crew_for_agent(agent, state)
+    if crew is not None:
+        return crew
+    return agent if agent is not None else source
 
 
 def _do_checkpoint(
@@ -181,8 +291,8 @@ def _do_checkpoint(
         payload = state.model_dump(mode="json")
         if event is not None:
             payload["trigger"] = event.type
-        owner = _owning_entity(source)
-        for index, entity in enumerate(state.root):
+        owner = _owning_entity(source, state, event)
+        for index, entity in enumerate(tuple(state.root)):
             if entity is owner:
                 payload["source_entity_index"] = index
                 break
@@ -271,12 +381,19 @@ def _is_checkpoint_owner(source: Any) -> bool:
 
 def _agent_by_id(state: RuntimeState | None, agent_id: str | None) -> BaseAgent | None:
     """Find an agent in *state* by id, including agents inside crews."""
-    if state is None or agent_id is None:
+    if agent_id is None:
         return None
-    for entity in state.root:
+    active = get_active_crew()
+    if isinstance(active, Crew):
+        for agent in _crew_agents(active):
+            if str(agent.id) == agent_id:
+                return agent
+    if state is None:
+        return None
+    for entity in tuple(state.root):
         agents: list[Any] = [entity]
         if isinstance(entity, Crew):
-            agents = list(entity.agents)
+            agents = _crew_agents(entity)
         for agent in agents:
             if isinstance(agent, BaseAgent) and str(agent.id) == agent_id:
                 return agent
@@ -293,11 +410,19 @@ def _find_event_checkpoint(
     were emitted for: the source's ``agent`` or the event's ``agent_id``.
     """
     if _is_checkpoint_owner(source):
-        return _find_checkpoint(source)
+        return _find_checkpoint(source, state)
     agent = getattr(source, "agent", None)
     if not isinstance(agent, BaseAgent):
         agent = _agent_by_id(state, event.agent_id)
-    return _resolve_from_agent(agent) if agent is not None else None
+    crew = _crew_for_task_id(event.task_id, state)
+    if crew is None and agent is not None:
+        crew = _crew_for_agent(agent, state)
+    if agent is not None:
+        return _resolve_from_agent(agent, state, crew=crew)
+    if crew is not None:
+        crew_result = _resolve(crew.checkpoint)
+        return crew_result if isinstance(crew_result, CheckpointConfig) else None
+    return None
 
 
 def _should_checkpoint(
@@ -325,8 +450,8 @@ def _signal_checkpoint(
     """
     if state is None:
         return None
-    for entity in reversed(state.root):
-        cfg = _should_checkpoint(entity, event)
+    for entity in reversed(tuple(state.root)):
+        cfg = _should_checkpoint(entity, event, state)
         if cfg is not None:
             return entity, cfg
     return None
