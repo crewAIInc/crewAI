@@ -1,7 +1,9 @@
 import base64
 from json import JSONDecodeError
+import keyword
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 from typing import Any
@@ -69,7 +71,23 @@ class ToolCommand(BaseCommand, PlusAPIMixin):
         self._ensure_not_in_project()
 
         folder_name = handle.replace(" ", "_").replace("-", "_").lower()
+        folder_name = re.sub(r"[^a-z0-9_]", "", folder_name)
         class_name = handle.replace("_", " ").replace("-", " ").title().replace(" ", "")
+        class_name = re.sub(r"[^A-Za-z0-9_]", "", class_name)
+
+        # The scaffold writes ``src/<folder>/tool.py`` with ``class <class>:``,
+        # so both names have to be valid Python identifiers. Cleaning the
+        # separators out also keeps a name like ``../evil`` inside the cwd.
+        if not folder_name.isidentifier() or keyword.iskeyword(folder_name):
+            raise click.ClickException(
+                f"Tool name {handle!r} cannot be used as a Python package name "
+                f"(got {folder_name!r})."
+            )
+        if not class_name.isidentifier() or class_name in {"True", "False", "None"}:
+            raise click.ClickException(
+                f"Tool name {handle!r} cannot be used as a Python class name "
+                f"(got {class_name!r})."
+            )
 
         project_root = Path(folder_name)
         if project_root.exists():
