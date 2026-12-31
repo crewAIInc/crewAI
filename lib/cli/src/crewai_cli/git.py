@@ -207,12 +207,15 @@ class Repository:
 
     def deployable_files(self) -> list[str]:
         """Return files tracked by Git or untracked and not ignored."""
+        # -z: NUL-separated, unquoted paths. Without it git C-quotes
+        # non-ASCII / quote / newline names ("caf\303\251.py"), which then
+        # match no file on disk and silently drop out of the deploy ZIP.
         output = subprocess.check_output(
-            ["git", "ls-files", "--cached", "--others", "--exclude-standard"],  # noqa: S607
+            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],  # noqa: S607
             cwd=self.path,
             encoding="utf-8",
         )
-        return [line for line in output.splitlines() if line]
+        return [path for path in output.split("\0") if path]
 
     def origin_url(self) -> str | None:
         """Get the Git repository's remote URL."""
