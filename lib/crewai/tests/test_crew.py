@@ -2343,6 +2343,70 @@ def test_conditional_task_uses_last_output(researcher, writer):
             )
 
 
+def test_skipped_conditional_task_clears_stale_output(researcher):
+    """A skipped conditional task must not keep a previous run's output.
+
+    Skipped tasks expose ``task.output is None``; without clearing, a task
+    that executed in an earlier run and is skipped in a later one leaks its
+    stale output to downstream tasks listing it in their explicit context.
+    """
+    from crewai.utilities.formatter import aggregate_raw_outputs_from_tasks
+
+    task1 = Task(
+        description="First task",
+        expected_output="First output",
+        agent=researcher,
+    )
+    conditional_task = ConditionalTask(
+        description="Conditional task that is skipped",
+        expected_output="Conditional output",
+        agent=researcher,
+        condition=lambda task_output: False,
+    )
+    # Simulate a previous run where the conditional task did execute.
+    conditional_task.output = TaskOutput(
+        description="Conditional task that is skipped",
+        raw="stale output from previous run",
+        agent=researcher.role,
+        messages=[],
+    )
+    task3 = Task(
+        description="Third task",
+        expected_output="Third output",
+        agent=researcher,
+        context=[conditional_task],
+    )
+    crew = Crew(
+        agents=[researcher],
+        tasks=[task1, conditional_task, task3],
+    )
+
+    mock_first = TaskOutput(
+        description="First task output",
+        raw="First output",
+        agent=researcher.role,
+        messages=[],
+    )
+    mock_third = TaskOutput(
+        description="Third task output",
+        raw="Third output",
+        agent=researcher.role,
+        messages=[],
+    )
+
+    with patch.object(Task, "execute_sync") as mock_execute:
+        mock_execute.side_effect = [mock_first, mock_third]
+        result = crew.kickoff()
+
+    assert [output.raw for output in result.tasks_output] == [
+        "First output",
+        "",
+        "Third output",
+    ]
+    assert conditional_task.output is None
+    assert aggregate_raw_outputs_from_tasks([conditional_task]) == ""
+
+
 @pytest.mark.vcr()
 def test_conditional_tasks_result_collection(researcher, writer):
     """Test that task outputs are properly collected based on execution status."""
