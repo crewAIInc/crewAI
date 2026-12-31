@@ -406,13 +406,23 @@ def _resolve_flow_inputs(flow: Any, provided: dict[str, Any]) -> dict[str, Any]:
 
     missing = _missing_required(state_model, {**defaults, **collected})
     if missing and _is_interactive():
+        definitions = schema.get("$defs", {})
+
+        def coerce(name: str, raw: str) -> Any:
+            spec = properties.get(name) or {}
+            # Pydantic puts nested object schemas in local definitions.
+            ref = spec.get("$ref", "")
+            if ref.startswith("#/$defs/"):
+                spec = definitions.get(ref.removeprefix("#/$defs/"), spec)
+            return _coerce_input(raw, spec)
+
         collected.update(
             prompt_for_inputs(
                 missing,
                 title="Flow inputs",
                 subtitle="This flow needs the following to run.",
                 describe=lambda name: (properties.get(name) or {}).get("description"),
-                coerce=lambda name, raw: _coerce_input(raw, properties.get(name) or {}),
+                coerce=coerce,
             )
         )
         missing = _missing_required(state_model, {**defaults, **collected})
@@ -488,6 +498,11 @@ def _validate_flow_inputs(state_model: Any, values: dict[str, Any]) -> None:
 def _coerce_input(raw: str, spec: dict[str, Any]) -> Any:
     """Best-effort coerce a prompted string to the field's JSON-schema type."""
     field_type = spec.get("type")
+    if field_type in ("array", "object"):
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            return raw
     if field_type == "integer":
         try:
             return int(raw)
