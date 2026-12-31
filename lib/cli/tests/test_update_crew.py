@@ -6,7 +6,7 @@ from click.testing import CliRunner, Result
 import pytest
 
 from crewai_cli.cli import crewai
-from crewai_cli.update_crew import migrate_pyproject
+from crewai_cli.update_crew import migrate_pyproject, parse_version
 from crewai_cli.utils import read_toml
 
 
@@ -176,7 +176,7 @@ def test_update_converts_poetry_project(
     assert "uv tool upgrade crewai" not in result.output
     converted = read_toml(tmp_path / "pyproject.toml")
     assert converted["project"]["name"] == "demo"
-    assert converted["project"]["dependencies"] == ["crewai>=1.0.0"]
+    assert converted["project"]["dependencies"] == ["crewai>=1.0.0,<2.0.0"]
     assert "poetry" not in converted.get("tool", {})
     assert (tmp_path / "pyproject-old.toml").read_text(encoding="utf-8") == (
         _POETRY_PYPROJECT
@@ -201,3 +201,66 @@ def test_update_help_says_it_converts_poetry_projects() -> None:
         if line.strip().startswith("update ")
     )
     assert "Convert a Poetry project to uv." in update_line
+
+
+@pytest.mark.parametrize(
+    ("poetry_constraint", "pep508"),
+    [
+        ("^1.2.3", ">=1.2.3,<2.0.0"),
+        ("^0.2.3", ">=0.2.3,<0.3.0"),
+        ("^0.0.3", ">=0.0.3,<0.0.4"),
+        ("^1.2", ">=1.2,<2.0.0"),
+        ("~1.2.3", ">=1.2.3,<1.3.0"),
+        ("~1.2", ">=1.2,<1.3.0"),
+        ("~1", ">=1,<2.0.0"),
+        ("1.2.*", "==1.2.*"),
+        ("*", ""),
+        ("1.2.3", "==1.2.3"),
+        (">=3.10,<3.14", ">=3.10,<3.14"),
+        ("^1.0.0,!=1.5.0", ">=1.0.0,<2.0.0,!=1.5.0"),
+    ],
+)
+def test_parse_version_converts_poetry_constraints(
+    poetry_constraint: str, pep508: str
+) -> None:
+    """Poetry caret/tilde/wildcard/bare syntax is not valid PEP 508."""
+    assert parse_version(poetry_constraint) == pep508
+
+
+def test_migrate_pyproject_writes_valid_pep508_dependencies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tilde/wildcard/star/bare/dict constraints must survive conversion."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pyproject.toml").write_text(
+        """\
+[tool.poetry]
+name = "demo"
+version = "0.1.0"
+description = "demo crew"
+authors = ["Demo Author <demo@example.com>"]
+
+[tool.poetry.dependencies]
+python = "^3.10"
+requests = "~2.31.0"
+click = "8.1.*"
+rich = "*"
+pydantic = "2.11.0"
+httpx = {version = "^0.28.0"}
+tomli = {version = "~2.0", extras = ["toml"]}
+""",
+        encoding="utf-8",
+    )
+
+    migrate_pyproject("pyproject.toml", "pyproject.toml")
+
+    converted = read_toml(tmp_path / "pyproject.toml")
+    assert converted["project"]["requires-python"] == ">=3.10,<4.0.0"
+    assert converted["project"]["dependencies"] == [
+        "requests>=2.31.0,<2.32.0",
+        "click==8.1.*",
+        "rich",
+        "pydantic==2.11.0",
+        "httpx>=0.28.0,<0.29.0",
+        "tomli[toml]>=2.0,<2.1.0",
+    ]

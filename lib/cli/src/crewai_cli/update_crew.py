@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import re
 import shutil
 from typing import Any
 
@@ -64,7 +65,11 @@ def migrate_pyproject(input_file: str, output_file: str) -> None:
             }
             for author in poetry_data.get("authors", [])
         ]
-        new_pyproject["project"]["requires-python"] = poetry_data.get("python")
+        python_constraint = poetry_data.get("python")
+        if isinstance(python_constraint, str) and python_constraint.strip():
+            requires_python = parse_version(python_constraint)
+            if requires_python:
+                new_pyproject["project"]["requires-python"] = requires_python
     else:
         new_pyproject["project"] = pyproject_data.get("project", {})
         new_pyproject["tool"] = pyproject_data.get("tool", {})
@@ -74,14 +79,23 @@ def migrate_pyproject(input_file: str, output_file: str) -> None:
     elif poetry_data and "dependencies" in poetry_data:
         new_pyproject["project"]["dependencies"] = []
         for dep, version in poetry_data["dependencies"].items():
+            if dep == "python":
+                constraint = (
+                    version.get("version") if isinstance(version, dict) else version
+                )
+                if isinstance(constraint, str):
+                    requires_python = parse_version(constraint)
+                    if requires_python:
+                        new_pyproject["project"]["requires-python"] = requires_python
+                continue
             if isinstance(version, dict):
                 extras = ",".join(version.get("extras", []))
-                new_dep = f"{dep}[{extras}]"
+                new_dep = f"{dep}[{extras}]" if extras else dep
                 if "version" in version:
                     new_dep += parse_version(version["version"])
-            elif dep == "python":
-                new_pyproject["project"]["requires-python"] = version
-                continue
+                markers = version.get("markers")
+                if markers:
+                    new_dep += f"; {markers}"
             else:
                 new_dep = f"{dep}{parse_version(version)}"
             new_pyproject["project"]["dependencies"].append(new_dep)
@@ -121,15 +135,71 @@ def migrate_pyproject(input_file: str, output_file: str) -> None:
         tomli_w.dump(new_pyproject, f)
 
 
-def parse_version(version: str) -> str:
-    """Parse and convert version specifiers."""
-    if version.startswith("^"):
-        main_lib_version = version[1:].split(",")[0]
-        addtional_lib_version = None
-        if len(version[1:].split(",")) > 1:
-            addtional_lib_version = version[1:].split(",")[1]
+def _numeric_components(version: str) -> list[int]:
+    """Leading dotted-numeric components of ``version`` (``1.2.3rc1`` -> [1, 2, 3])."""
+    match = re.match(r"\d+(?:\.\d+)*", version)
+    if not match:
+        return []
+    return [int(part) for part in match.group(0).split(".")]
 
-        return f">={main_lib_version}" + (
-            f",{addtional_lib_version}" if addtional_lib_version else ""
-        )
-    return version
+
+def _upper_bound(components: list[int], index: int) -> str:
+    """``components`` with ``index`` bumped and the rest zeroed, padded to 3 parts."""
+    bound = components[: index + 1]
+    bound[index] += 1
+    bound.extend([0] * (3 - len(bound)))
+    return ".".join(str(part) for part in bound)
+
+
+def _caret_specifier(version: str) -> str:
+    """Poetry ``^`` constraint as a PEP 508 specifier set, keeping the upper bound."""
+    components = _numeric_components(version)
+    if not components:
+        return f">={version}"
+    # Poetry bumps the leftmost non-zero component; an all-zero constraint
+    # bumps its last specified component (^0.0 -> <0.1.0, ^0 -> <1.0.0).
+    index = next(
+        (i for i, part in enumerate(components) if part != 0),
+        len(components) - 1,
+    )
+    return f">={version},<{_upper_bound(components, index)}"
+
+
+def _tilde_specifier(version: str) -> str:
+    """Poetry ``~`` constraint as a PEP 508 specifier set, keeping the upper bound."""
+    components = _numeric_components(version)
+    if not components:
+        return f">={version}"
+    # ~1.2.3 and ~1.2 allow patch-level changes; ~1 allows minor-level ones.
+    index = 1 if len(components) > 1 else 0
+    return f">={version},<{_upper_bound(components, index)}"
+
+
+def parse_version(version: str) -> str:
+    """Convert a Poetry version constraint to a PEP 508 specifier set.
+
+    Poetry's caret, tilde, wildcard, star, and bare-version forms are not
+    valid PEP 508 (``requests~2.31.0``, ``click8.1.*``, ``rich*``), and a bare
+    version glued to the package name (``pydantic2.11.0``) even parses as a
+    different package, so each comma-separated part is translated. Already
+    PEP 508 parts (``>=``, ``!=``, ``~=``, ...) pass through unchanged, and
+    ``*`` becomes no specifier at all.
+    """
+    specifiers = []
+    for part in version.split(","):
+        part = part.strip()
+        if not part or part == "*":
+            continue
+        if part.startswith("^"):
+            specifiers.append(_caret_specifier(part[1:].strip()))
+        elif part.startswith("~") and not part.startswith("~="):
+            specifiers.append(_tilde_specifier(part[1:].strip()))
+        elif part.endswith(".*"):
+            specifiers.append(f"=={part}")
+        elif re.match(r"^(===|==|!=|<=|>=|<|>|~=)", part):
+            specifiers.append(part)
+        elif re.match(r"^\d", part):
+            specifiers.append(f"=={part}")
+        else:
+            specifiers.append(part)
+    return ",".join(specifiers)
