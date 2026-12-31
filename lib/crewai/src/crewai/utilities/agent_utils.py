@@ -336,10 +336,13 @@ def extract_task_section(text: str) -> str:
         idx = text.find(marker)
         if idx >= 0:
             start = idx + len(marker)
-            for end_marker in ("\n---\n", "\n## "):
-                end = text.find(end_marker, start)
-                if end > 0:
-                    return text[start:end].strip()
+            end_positions = [
+                pos
+                for end_marker in ("\n---\n", "\n## "):
+                if (pos := text.find(end_marker, start)) >= 0
+            ]
+                if end_positions:
+                    return text[start : min(end_positions)].strip()
             return text[start : start + 2000].strip()
     if len(text) > 2000:
         return text[:2000] + "\n... [truncated]"
