@@ -47,7 +47,9 @@ class FileReadToolSchema(BaseModel):
         1, description="Line number to start reading from (1-indexed)"
     )
     line_count: int | None = Field(
-        None, description="Number of lines to read. If None, reads the entire file"
+        None,
+        ge=1,
+        description="Number of lines to read. If None, reads the entire file",
     )
 
 
@@ -178,8 +180,16 @@ class FileReadTool(BaseTool):
         line_count: int | None = None,
     ) -> str:
         """Read a file, or a window of its lines, as text."""
+        if line_count is not None and line_count < 1:
+            # Refuse rather than fall through: 0 used to become None (read
+            # the entire file) and a negative count reached islice, which
+            # raised. The schema rejects these on the run() path, but direct
+            # _run calls bypass schema validation.
+            return (
+                "Error: line_count must be at least 1, or omitted to read "
+                f"the entire file. Got {line_count}."
+            )
         start_line = start_line or 1
-        line_count = line_count or None
 
         if file_path is None:
             if self._declared_realpath is None:

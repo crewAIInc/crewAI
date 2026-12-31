@@ -445,3 +445,36 @@ def test_decode_error_names_the_encoding(tmp_path, monkeypatch):
     assert "Failed to decode" in result
     assert "utf-8" in result
     assert str(tmp_path) not in result
+
+
+def test_non_positive_line_count_is_refused(tmp_path, monkeypatch):
+    """line_count < 1 must not read the whole file or leak an islice error.
+
+    0 used to be coerced to None (entire file) and a negative count raised
+    inside islice. URLReadTool already refuses these at validation time.
+    """
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "f.txt").write_text("one\ntwo\nthree\n", encoding="utf-8")
+    tool = FileReadTool()
+
+    for line_count in (0, -1, -5):
+        result = tool._run(file_path="f.txt", start_line=1, line_count=line_count)
+        assert result.startswith("Error: line_count must be at least 1")
+        assert "one" not in result
+
+    # Positive counts and the omitted-count whole-file read are unchanged.
+    assert tool._run(file_path="f.txt", start_line=2, line_count=1) == "two\n"
+    assert tool._run(file_path="f.txt") == "one\ntwo\nthree\n"
+
+
+def test_non_positive_line_count_rejected_by_schema(tmp_path, monkeypatch):
+    """The run() path rejects line_count < 1 before touching the file."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "f.txt").write_text("one\ntwo\n", encoding="utf-8")
+
+    try:
+        FileReadTool().run(file_path="f.txt", line_count=0)
+    except ValueError as e:
+        assert "greater than or equal to 1" in str(e)
+    else:
+        raise AssertionError("line_count=0 should fail schema validation")
