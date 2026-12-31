@@ -5,6 +5,7 @@ from crewai_tools.tools.vision_tool.vision_tool import (
     COMPLEXITY_MODEL_MAP,
     DEFAULT_MODEL,
     ComplexityLevel,
+    ImagePromptSchema,
     VisionTool,
 )
 import pytest
@@ -204,3 +205,15 @@ def test_model_setter_switches_cached_model(mock_llm_cls: MagicMock) -> None:
     assert tool._run(image_path_url=IMAGE_URL) == "default answer"
     assert tool.llm is default_llm
     assert mock_llm_cls.call_count == 2
+
+
+def test_uppercase_http_url_is_accepted_as_url() -> None:
+    """URL schemes are case-insensitive; HTTPS:// must not be read as a path."""
+    schema = ImagePromptSchema(image_path_url="HTTPS://example.com/image.png")
+    assert schema.image_path_url == "HTTPS://example.com/image.png"
+
+
+def test_local_path_starting_with_http_is_not_treated_as_url(tmp_path) -> None:
+    """A missing local file named http-*.png must fail existence validation."""
+    with pytest.raises(ValueError, match="does not exist"):
+        ImagePromptSchema(image_path_url=str(tmp_path / "http-diagram.png"))

@@ -1,6 +1,7 @@
 import base64
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 from crewai import LLM
 from crewai.tools import BaseTool, EnvVar
@@ -23,6 +24,12 @@ COMPLEXITY_MODEL_MAP: dict[ComplexityLevel, str] = {
 DEFAULT_MODEL: str = COMPLEXITY_MODEL_MAP["medium"]
 
 
+def _is_http_url(value: str) -> bool:
+    """Return True only for http(s) URLs, not local paths starting 'http'."""
+    parsed = urlparse(value)
+    return parsed.scheme.lower() in ("http", "https") and bool(parsed.netloc)
+
+
 class ImagePromptSchema(BaseModel):
     """Input for Vision Tool."""
 
@@ -42,7 +49,7 @@ class ImagePromptSchema(BaseModel):
     @field_validator("image_path_url")
     @classmethod
     def validate_image_path_url(cls, v: str) -> str:
-        if v.startswith("http"):
+        if _is_http_url(v):
             return v
 
         path = Path(v)
@@ -145,7 +152,7 @@ class VisionTool(BaseTool):
             inputs = ImagePromptSchema(**kwargs)
             image_path_url = inputs.image_path_url
 
-            if image_path_url.startswith("http"):
+            if _is_http_url(image_path_url):
                 image_data = image_path_url
             else:
                 try:
