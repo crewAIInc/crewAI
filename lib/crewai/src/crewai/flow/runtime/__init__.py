@@ -293,9 +293,15 @@ def _resolve_persistence(value: Any) -> Any:
     if isinstance(value, dict):
         from crewai.flow.persistence.base import _persistence_registry
 
-        cls = _persistence_registry.get(value.get("persistence_type", ""))
-        if cls is not None:
-            return cls.model_validate(value)
+        persistence_type = value.get("persistence_type", "")
+        cls = _persistence_registry.get(persistence_type)
+        if cls is None:
+            raise ValueError(
+                f"Cannot restore Flow.persistence of type {persistence_type!r}: "
+                "no FlowPersistence subclass with that name is registered. "
+                "Import the module that defines the subclass before restoring."
+            )
+        return cls.model_validate(value)
     return value
 
 
@@ -315,7 +321,11 @@ def _serialize_persistence(value: Any) -> dict[str, Any] | None:
     if value is None:
         return None
     if isinstance(value, FlowPersistence):
-        return value.model_dump(mode="json")
+        data = value.model_dump(mode="json")
+        # The registry is keyed by class name; persistence_type defaults to
+        # "base" for custom subclasses, which cannot be resolved on restore.
+        data["persistence_type"] = type(value).__name__
+        return data
     raise TypeError(
         f"Cannot serialize Flow.persistence of type {type(value).__name__}: "
         "expected FlowPersistence or None."
