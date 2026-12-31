@@ -186,3 +186,16 @@ class TestReasoningEfficiencyEvaluator(BaseEvaluationMetricsTest):
         assert isinstance(result, EvaluationScore)
         assert result.score == 4.2
         assert "• Loop Avoidance: 2.0/10" in result.feedback
+
+
+def test_loop_detection_includes_the_final_pair():
+    evaluator = ReasoningEfficiencyEvaluator.__new__(ReasoningEfficiencyEvaluator)
+    calls = [
+        {"response": "alpha beta gamma delta"},
+        {"response": "completely different words here now"},
+        {"response": "alpha beta gamma delta"},
+    ]
+    has_loop, details = evaluator._detect_loops(calls)
+    assert has_loop
+    assert details[0]["first_occurrence"] == 0
+    assert details[0]["second_occurrence"] == 2
