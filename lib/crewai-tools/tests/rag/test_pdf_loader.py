@@ -154,3 +154,21 @@ class TestPDFLoader:
             loader = PDFLoader()
             source = SourceContent(f.name)
             assert loader.load(source).doc_id == loader.load(source).doc_id
+
+    def test_password_protected_pdf_is_reported_as_such(self):
+        """A locked PDF must not masquerade as one with no extractable text."""
+        document = pymupdf.open()
+        document.new_page().insert_text((72, 72), "secret")
+        locked = document.tobytes(
+            encryption=pymupdf.PDF_ENCRYPT_AES_256,
+            owner_pw="owner-secret",
+            user_pw="user-secret",
+        )
+        document.close()
+
+        with tempfile.NamedTemporaryFile(suffix=".pdf") as f:
+            f.write(locked)
+            f.flush()
+
+            with pytest.raises(ValueError, match="password-protected"):
+                PDFLoader().load(SourceContent(f.name))
