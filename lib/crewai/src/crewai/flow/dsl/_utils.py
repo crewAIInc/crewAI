@@ -440,9 +440,10 @@ def _build_method_definition(
 
 def _iter_flow_methods(flow_class: type) -> dict[str, Any]:
     methods: dict[str, Any] = {}
+    # Underscore names are not skipped: an explicitly decorated method
+    # registers whatever its name, and undecorated private helpers carry
+    # no flow metadata for is_flow_method() to match.
     for attr_name in flow_class.__dict__:
-        if attr_name.startswith("_"):
-            continue
         try:
             attr_value = getattr(flow_class, attr_name)
         except AttributeError:
@@ -464,7 +465,7 @@ def _iter_flow_methods(flow_class: type) -> dict[str, Any]:
     # resolves the most-derived override; an undecorated override opts out.
     for base in reversed(flow_class.__mro__[1:]):
         for attr_name, raw_value in base.__dict__.items():
-            if attr_name.startswith("_") or attr_name in methods:
+            if attr_name in methods:
                 continue
             if not is_flow_method(raw_value):
                 continue
@@ -482,7 +483,7 @@ def _iter_flow_methods(flow_class: type) -> dict[str, Any]:
     # function is preserved as the field default. Recover those so the
     # definition still reflects every method once the class is built.
     for field_name, field in getattr(flow_class, "model_fields", {}).items():
-        if field_name in methods or field_name.startswith("_"):
+        if field_name in methods:
             continue
         default = getattr(field, "default", None)
         if is_flow_method(default) and _should_include_flow_method(flow_class, default):
