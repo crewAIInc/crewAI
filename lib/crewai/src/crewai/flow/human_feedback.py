@@ -346,7 +346,13 @@ def _pre_review_with_lessons(
         if mem is None:
             return method_output
         query = f"human feedback lessons for {method_name}: {rendered}"
-        matches = mem.recall(query, source=learn_source)
+        # `recall(source=...)` only gates private records, while learned
+        # lessons are public, so filter the matches down to this source here.
+        matches = [
+            match
+            for match in mem.recall(query, source=learn_source)
+            if match.record.source == learn_source
+        ]
         if not matches:
             return method_output
 
