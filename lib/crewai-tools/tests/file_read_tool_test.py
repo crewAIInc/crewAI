@@ -1,5 +1,7 @@
 from unittest.mock import mock_open, patch
 
+import pytest
+
 from crewai_tools import FileReadTool
 
 
@@ -445,3 +447,24 @@ def test_decode_error_names_the_encoding(tmp_path, monkeypatch):
     assert "Failed to decode" in result
     assert "utf-8" in result
     assert str(tmp_path) not in result
+
+
+@pytest.mark.parametrize(
+    "line_args",
+    [{"line_count": -5}, {"line_count": 0}, {"start_line": 0}, {"start_line": -5}],
+)
+def test_line_arguments_below_one_are_refused(tmp_path, line_args):
+    """Out-of-range line arguments are rejected before the file is opened.
+
+    line_count=0 used to fall through the ``line_count or None`` fallback and
+    return the whole file, and a negative line_count surfaced an internal
+    islice() error instead of an argument error.
+    """
+    (tmp_path / "f.txt").write_text("one\ntwo\nthree\n")
+    tool = FileReadTool(base_dir=str(tmp_path))
+
+    with patch("builtins.open") as mock_file:
+        with pytest.raises(ValueError, match="greater than or equal to 1"):
+            tool.run(file_path="f.txt", **line_args)
+
+    mock_file.assert_not_called()
