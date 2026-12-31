@@ -1540,6 +1540,13 @@ def test_json_provider_default_model_helper():
     assert json_crew._default_model_for_provider("unknown") is None
 
 
+def test_json_provider_preserves_explicit_model_identifier_case():
+    assert json_crew._default_model_for_provider(
+        " huggingface/zai-org/GLM-5.3-Flash "
+    ) == "huggingface/zai-org/GLM-5.3-Flash"
+    assert json_crew._default_model_for_provider("OPENAI") == "openai/gpt-6-luna"
+
+
 def test_json_wizard_task_reprompts_on_cancelled_agent_pick(monkeypatch):
     """Esc on the agent picker must reprompt, not silently assign agent 0."""
     prompts = iter(["Do the research", "A report"])

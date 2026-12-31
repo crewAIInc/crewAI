@@ -1015,11 +1015,12 @@ def _default_model_for_provider(provider: str | None) -> str | None:
     """Return the default provider/model string for a ``--provider`` value."""
     if not provider:
         return None
-    normalized = provider.strip().lower()
-    if not normalized:
+    value = provider.strip()
+    if not value:
         return None
-    if "/" in normalized:
-        return normalized
+    if "/" in value:
+        return value
+    normalized = value.lower()
     provider = _ENV_PROVIDERS.get(normalized, normalized)
     models = _PROVIDER_MODELS.get(provider)
     if not models:
