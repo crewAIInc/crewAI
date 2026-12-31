@@ -7,7 +7,7 @@ unrelated or_() listener) is deterministic.
 
 import asyncio
 
-from crewai.flow.flow import Flow, listen, or_, router, start
+from crewai.flow.flow import Flow, and_, listen, or_, router, start
 
 
 def test_loop_elsewhere_does_not_rearm_unrelated_or_listener():
@@ -115,3 +115,90 @@ def test_or_listener_fires_once_no_matching_cycle():
 
     asyncio.run(PrepFlow().kickoff_async())
     assert runs == ["share"]
+
+
+def test_rearm_stops_at_an_and_gate():
+    """An and_() gate also needs its other events, so the walk stops there.
+
+    The or_() listener downstream of the gate is only reachable through a
+    listener that may not run in the new cycle, so it stays fired.
+    """
+
+    class GateFlow(Flow):
+        @start()
+        def begin(self):
+            return "begin"
+
+        @router(or_(begin, "again"))
+        def loop(self):
+            return "again"
+
+        @listen(and_(loop, "never_happens"))
+        def gate(self):
+            return "gate"
+
+        @listen(or_(gate, begin))
+        def merge(self):
+            return "merge"
+
+    flow = GateFlow()
+    flow._fired_or_listeners.add("merge")
+
+    flow._rearm_downstream_or_listeners("loop")
+
+    assert "merge" in flow._fired_or_listeners
+
+
+def test_rearm_passes_through_a_listener_the_trigger_runs():
+    """The same chain without the and_() gate still re-arms what listens past it."""
+
+    class ChainFlow(Flow):
+        @start()
+        def begin(self):
+            return "begin"
+
+        @listen(begin)
+        def loop(self):
+            return "loop"
+
+        @listen(loop)
+        def gate(self):
+            return "gate"
+
+        @listen(or_(gate, begin))
+        def merge(self):
+            return "merge"
+
+    flow = ChainFlow()
+    flow._fired_or_listeners.add("merge")
+
+    flow._rearm_downstream_or_listeners("loop")
+
+    assert "merge" not in flow._fired_or_listeners
+
+
+def test_rearm_follows_a_declared_human_feedback_outcome():
+    """A method that declares feedback outcomes emits them, so what listens on
+    one of them is downstream and gets re-armed."""
+    from crewai.flow import human_feedback
+
+    class AnswerFlow(Flow):
+        @start()
+        def begin(self):
+            return "begin"
+
+        @listen(begin)
+        @human_feedback(message="Approve?", emit=["approved", "rejected"])
+        def ask(self):
+            return "ask"
+
+        @listen(or_("approved", "rejected"))
+        def after_any_answer(self):
+            return "after"
+
+    flow = AnswerFlow()
+    flow._fired_or_listeners.add("after_any_answer")
+
+    flow._rearm_downstream_or_listeners("ask")
+
+    assert "after_any_answer" not in flow._fired_or_listeners

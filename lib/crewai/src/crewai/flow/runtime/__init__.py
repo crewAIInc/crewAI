@@ -1120,6 +1120,13 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         listeners on those branches (so a loop routing to another handler still
         re-fires a downstream or_() merge) while or_() listeners in unrelated
         branches stay fired and do not run again.
+
+        What a method publishes counts as part of its edges: its own name plus
+        the outcomes it declares (router ``emit`` labels and human feedback
+        ``emit`` outcomes), so an or_() listener waiting on an answer outcome is
+        downstream of the method that asks. The walk only passes a listener the
+        trigger alone runs -- an and_() gate also needs its other events, so the
+        branch beyond it may not run in this cycle.
         """
         with self._or_listeners_lock:
             if not self._fired_or_listeners:
@@ -1128,35 +1135,71 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             listener_edges = [
                 (
                     listener_name,
+                    method_definition,
+                    condition,
                     set(_iter_condition_events(condition)),
                     _is_multi_event_or(condition) and not method_definition.router,
                 )
                 for listener_name, method_definition, condition in self._listener_methods()
             ]
             start_edges = [
-                (start_name, set(_iter_condition_events(condition)))
+                (start_name, condition, set(_iter_condition_events(condition)))
                 for start_name in self._start_method_names()
                 if (condition := self._start_condition(start_name)) is not None
             ]
 
             pending = [str(trigger)]
+            starting = self._definition.methods.get(str(trigger))
+            if starting is not None:
+                # The trigger may name the method that just ran: its declared
+                # outcomes are downstream of it too.
+                pending.extend(self._emitted_events(trigger, starting))
             visited: set[str] = set()
             while pending:
                 current = pending.pop()
                 if current in visited:
                     continue
                 visited.add(current)
-                for listener_name, events, tracks_fired in listener_edges:
+                for (
+                    listener_name,
+                    method_definition,
+                    condition,
+                    events,
+                    tracks_fired,
+                ) in listener_edges:
                     if current not in events:
                         continue
                     if tracks_fired:
                         self._fired_or_listeners.discard(listener_name)
-                    next_trigger = str(listener_name)
-                    if next_trigger not in visited:
-                        pending.append(next_trigger)
-                for start_name, events in start_edges:
-                    if current in events and str(start_name) not in visited:
-                        pending.append(str(start_name))
+                    # Walk past a listener only when this trigger alone runs it:
+                    # an and_() gate also needs its other events, so what listens
+                    # beyond it is not guaranteed to fire in this cycle.
+                    if not _condition_satisfied(condition, {current}):
+                        continue
+                    emitted = self._emitted_events(listener_name, method_definition)
+                    pending.extend(e for e in emitted if e not in visited)
+                for start_name, condition, events in start_edges:
+                    if current not in events or not _condition_satisfied(
+                        condition, {current}
+                    ):
+                        continue
+                    emitted = self._emitted_events(
+                        start_name, self._definition.methods[str(start_name)]
+                    )
+                    pending.extend(e for e in emitted if e not in visited)
+
+    def _emitted_events(
+        self,
+        method_name: FlowMethodName,
+        method_definition: FlowMethodDefinition,
+    ) -> set[str]:
+        """Events a method publishes when it runs: its name and declared outcomes."""
+        emitted = {str(method_name)}
+        emitted.update(str(label) for label in method_definition.emit or ())
+        feedback = method_definition.human_feedback
+        if feedback is not None:
+            emitted.update(str(outcome) for outcome in feedback.emit or ())
+        return emitted
 
     def _discard_or_listener(self, listener_name: FlowMethodName) -> None:
         """Discard a single OR listener from the fired set."""
@@ -1661,6 +1704,12 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
 
         try:
             if emit and collapsed_outcome:
+                # The answered method (re)emits this outcome: that starts a new
+                # cycle for the listeners waiting on it, the same way a router
+                # re-emitting an outcome does. Re-arm the fired or_() listeners
+                # downstream of the outcome so they can fire again (a second
+                # tool call answered in the same flow, for instance).
+                self._rearm_downstream_or_listeners(FlowMethodName(collapsed_outcome))
                 await self._execute_listeners(
                     FlowMethodName(collapsed_outcome),
                     result,
