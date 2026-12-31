@@ -613,3 +613,22 @@ def test_dynamic_cache_expires_after_catalog_ttl(monkeypatch):
     )
 
     assert mc._read_catalog_cache("anthropic") is None
+
+
+@pytest.mark.parametrize(
+    "bad_row",
+    [{"id": "broken"}, "gpt-4o", [None, "missing"], ["extra", "fields", "here"]],
+)
+def test_malformed_catalog_row_triggers_refresh(
+    monkeypatch: pytest.MonkeyPatch, bad_row: object
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    key = mc._cache_key("openai")
+    entry = {"ts": time.time(), "models": [["old", "Old"], bad_row]}
+    mc._catalog_cache_file().write_text(json.dumps({key: entry}), encoding="utf-8")
+    monkeypatch.setattr(
+        mc, "_http_get_json", lambda *a, **k: {"data": [{"id": "gpt-4o"}]}
+    )
+
+    assert mc.get_provider_models("openai", []) == [("gpt-4o", "GPT 4o")]
+    assert mc._read_catalog_cache("openai") == [("gpt-4o", "GPT 4o")]

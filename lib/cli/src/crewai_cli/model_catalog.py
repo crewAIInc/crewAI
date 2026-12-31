@@ -649,10 +649,15 @@ def _read_catalog_cache(provider_key: str) -> list[tuple[str, str]] | None:
     models = entry.get("models")
     if not isinstance(models, list) or not models:
         return None
-    try:
-        return [(str(m[0]), str(m[1])) for m in models]
-    except (IndexError, TypeError):
-        return None
+    pairs: list[tuple[str, str]] = []
+    for row in models:
+        if not isinstance(row, list) or len(row) != 2:
+            return None
+        model_id, label = row
+        if not isinstance(model_id, str) or not isinstance(label, str):
+            return None
+        pairs.append((model_id, label))
+    return pairs
 
 
 def _write_catalog_cache(
