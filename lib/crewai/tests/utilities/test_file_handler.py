@@ -132,3 +132,19 @@ def test_json_log_appends_serializable_metadata(tmp_path: Path) -> None:
     assert records[0]["metadata"] == {"count": 1}
     assert records[1]["metadata"] == {"labels": ["a", "b"]}
     assert path.read_text(encoding="utf-8").endswith("\n")
+
+
+@pytest.mark.parametrize(
+    "existing",
+    ['[{"message": "old"}, CORRUPT', '{"message": "old"}', '"old"', "42"],
+)
+def test_json_log_refuses_to_overwrite_unusable_existing_file(
+    tmp_path: Path, existing: str
+) -> None:
+    path = tmp_path / "logs.json"
+    path.write_text(existing, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="Failed to log message"):
+        FileHandler(str(path)).log(message="new record")
+
+    assert path.read_text(encoding="utf-8") == existing
