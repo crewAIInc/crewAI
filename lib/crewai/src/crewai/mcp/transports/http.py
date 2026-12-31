@@ -251,15 +251,27 @@ class HTTPTransport(BaseTransport):
                         refused = response.status_code
                         failed += 1
                         continue
-                    await self._read_events(response, exchange)
-                    failed, refused = 0, None
+                    resume_content_type = response.headers.get("content-type", "")
+                    resume_media_type = (
+                        resume_content_type.partition(";")[0].strip().lower()
+                    )
+                    if resume_media_type != "text/event-stream":
+                        raise MCPConnectionError(
+                            f"The MCP server answered with content type {resume_content_type!r}, "
+                            "which is not an event stream."
+                        )
+                    if await self._read_events(response, exchange):
+                        failed, refused = 0, None
+                    else:
+                        failed, refused = failed + 1, None
             except httpx.TransportError as error:
                 logger.debug("Could not resume the MCP response stream: %s", error)
                 failed, refused = failed + 1, None
         return True
 
-    async def _read_events(self, response: httpx.Response, exchange: _Exchange) -> None:
+    async def _read_events(self, response: httpx.Response, exchange: _Exchange) -> bool:
         """Deliver a stream's messages until it ends or carries the answer."""
+        previous_event_id = exchange.last_event_id
         try:
             async for event in iter_events(response):
                 if event.id is not None:
@@ -277,6 +289,7 @@ class HTTPTransport(BaseTransport):
                 self._deliver(incoming)
                 if incoming.method is None and incoming.id == exchange.request_id:
                     exchange.answered = True
-                    return
+                    return True
         except httpx.TransportError as error:
             logger.debug("The MCP response stream broke: %s", error)
+        return exchange.answered or exchange.last_event_id != previous_event_id
