@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from crewai.skills.cache import SkillCacheManager
-from crewai.skills.validation import versions_match
+from crewai.skills.validation import is_single_path_segment, versions_match
 
 
 _logger = logging.getLogger(__name__)
@@ -69,13 +69,14 @@ def parse_skill_ref(ref: str) -> SkillRef:
     # Skill names cannot contain '@', so the first one starts the version pin.
     name, separator, version = remainder.partition("@")
     version = version.strip()
+    # Same single-segment rule the cache enforces, so a Windows
+    # drive-relative segment ("@C:../C:..", "@D:name/skill") is rejected
+    # here instead of reaching the cache API.
     if (
-        not org
-        or not name
+        not is_single_path_segment(org)
+        or not is_single_path_segment(name)
         or org.startswith(".")
         or name.startswith(".")
-        or "/" in org
-        or "/" in name
     ):
         raise ValueError(
             f"Registry reference org and name must be single, non-empty path "

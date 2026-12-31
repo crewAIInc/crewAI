@@ -176,6 +176,20 @@ class TestParseSkillRef:
     def test_strips_surrounding_whitespace_from_the_version(self) -> None:
         assert parse_skill_ref("@acme/my-skill@ 1.2.0 ").version == "1.2.0"
 
+    @pytest.mark.parametrize(
+        "ref",
+        [
+            # Windows drive-relative segments must not reach the cache API:
+            # joining "C:.." or "D:name" onto the cache root escapes it.
+            "@C:../C:..",
+            "@D:name/my-skill",
+            "@acme/ab:c",
+        ],
+    )
+    def test_rejects_windows_drive_relative_segments(self, ref: str) -> None:
+        with pytest.raises(ValueError, match="single, non-empty path segments"):
+            parse_skill_ref(ref)
+
     def test_round_trips_through_str(self) -> None:
         assert str(parse_skill_ref("@acme/my-skill@1.2.0")) == "@acme/my-skill@1.2.0"
         assert str(parse_skill_ref("@acme/my-skill")) == "@acme/my-skill"
