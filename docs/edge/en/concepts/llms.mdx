@@ -36,6 +36,10 @@ Large Language Models (LLMs) are the core intelligence behind CrewAI agents. The
 
 There are different places in CrewAI code where you can specify the model to use. Once you specify the model you are using, you will need to provide the configuration (like an API key) for each of the model providers you use. See the [provider configuration examples](#provider-configuration-examples) section for your provider.
 
+<Tip>
+  An agent can also be given several models, with one picked for each run. See [Choosing a Model for Each Run](/edge/en/concepts/agents#choosing-a-model-for-each-run).
+</Tip>
+
 <Tabs>
   <Tab title="1. Environment Variables">
     The simplest way to get started. Set the model in your environment directly, through an `.env` file or in your app code. If you used `crewai create` to bootstrap your project, it will be set already.
@@ -239,6 +243,8 @@ In this section, you'll find detailed examples that help you select, configure, 
     - `parse_tool_outputs`: Return structured `ResponsesAPIResult` with parsed built-in tool outputs
     - `auto_chain`: Automatically track and use response IDs for multi-turn conversations
     - `auto_chain_reasoning`: Track encrypted reasoning items for ZDR (Zero Data Retention) compliance
+
+    **Reasoning with tools:** GPT-6 Luna does not reason while it uses function tools unless you ask for it. Set `reasoning_effort`, for example `LLM(model="gpt-6-luna", reasoning_effort="medium")`, and CrewAI sends those calls to the Responses API, where the model can do both. Answers take longer and cost more.
 
     <Tip>
       Use the Responses API for new projects, especially when working with reasoning models (o1, o3, o4) or when you need native multimodal support for [files](/en/concepts/files).

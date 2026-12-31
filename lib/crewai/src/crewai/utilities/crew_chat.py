@@ -19,6 +19,7 @@ from crewai.llm import LLM
 from crewai.llms.base_llm import BaseLLM
 from crewai.project.crew_loader import load_crew
 from crewai.types.crew_chat import ChatInputField, ChatInputs
+from crewai.utilities.import_utils import preload_numpy
 from crewai.utilities.llm_utils import create_llm
 from crewai.utilities.project_utils import read_toml
 from crewai.utilities.types import LLMMessage
@@ -338,6 +339,7 @@ def load_crew_and_name() -> tuple[Crew, str]:
         crew, _ = load_crew(definition)
         return crew, crew_class_name
 
+    preload_numpy()
     src_path = cwd / "src"
     if str(src_path) not in sys.path:
         sys.path.insert(0, str(src_path))

@@ -32,7 +32,6 @@ repos:
         # TODO: drop --ignore-vuln GHSA-4j2p-28q2-5m79 when bumping accelerate past 1.14.0.
         # TODO: drop the PYSEC-2026-440x orjson ignores when bumping orjson past 3.13.0.
         # TODO: drop --ignore-vuln GHSA-rr9w-vmjp-9cg9 when bumping pillow past 13.0.0.
-        # TODO: drop --ignore-vuln GHSA-p9cj-vqc4-6qf6 with the huggingface-hub 2.x move (transformers>=5.25.0).
         entry: >-
           bash -c 'case "$OSTYPE" in msys*|cygwin*|win32*) source .venv/Scripts/activate ;; *) source .venv/bin/activate ;; esac && uv run pip-audit --skip-editable
           --ignore-vuln PYSEC-2024-277
@@ -68,8 +67,7 @@ repos:
           --ignore-vuln PYSEC-2026-4403
           --ignore-vuln PYSEC-2026-4405
           --ignore-vuln PYSEC-2026-4406
-          --ignore-vuln GHSA-rr9w-vmjp-9cg9
-          --ignore-vuln GHSA-p9cj-vqc4-6qf6' --
+          --ignore-vuln GHSA-rr9w-vmjp-9cg9' --
         language: system
         pass_filenames: false
         stages: [pre-push, manual]

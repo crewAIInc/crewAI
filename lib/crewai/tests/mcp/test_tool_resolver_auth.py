@@ -44,7 +44,7 @@ class TestResolveNativeAuthErrors:
         mock_asyncio_run.side_effect = cancelled
 
         with pytest.raises(MCPAuthenticationError) as exc_info:
-            resolver._resolve_native(http_config)
+            resolver.resolve([http_config])
 
         assert exc_info.value.status_code == 401
         assert "401 Unauthorized" in str(exc_info.value)
@@ -57,15 +57,14 @@ class TestResolveNativeAuthErrors:
         mock_asyncio_run.side_effect = MCPAuthenticationError(401)
 
         with pytest.raises(MCPAuthenticationError) as exc_info:
-            resolver._resolve_native(http_config)
+            resolver.resolve([http_config])
 
         assert exc_info.value.status_code == 401
         assert "may indicate" not in str(exc_info.value).lower()
 
-    @patch("crewai.mcp.tool_resolver.asyncio.sleep", new_callable=AsyncMock)
     @patch("crewai.mcp.tool_resolver.MCPClient")
     def test_disconnect_runs_when_cancellation_occurs_after_connect(
-        self, mock_client_class, _mock_sleep, resolver, http_config
+        self, mock_client_class, resolver, http_config
     ):
         mock_client = AsyncMock()
         mock_client.connected = False
@@ -82,16 +81,15 @@ class TestResolveNativeAuthErrors:
         mock_client_class.return_value = mock_client
 
         with pytest.raises(MCPAuthenticationError) as exc_info:
-            resolver._resolve_native(http_config)
+            resolver.resolve([http_config])
 
         mock_client.disconnect.assert_awaited_once()
         assert exc_info.value.status_code == 401
         assert exc_info.value.__cause__ is cancelled
 
-    @patch("crewai.mcp.tool_resolver.asyncio.sleep", new_callable=AsyncMock)
     @patch("crewai.mcp.tool_resolver.MCPClient")
     def test_disconnect_auth_error_preserved_after_cancellation_without_http_context(
-        self, mock_client_class, _mock_sleep, resolver, http_config
+        self, mock_client_class, resolver, http_config
     ):
         mock_client = AsyncMock()
         mock_client.connected = False
@@ -108,7 +106,7 @@ class TestResolveNativeAuthErrors:
         mock_client_class.return_value = mock_client
 
         with pytest.raises(MCPAuthenticationError) as exc_info:
-            resolver._resolve_native(http_config)
+            resolver.resolve([http_config])
 
         mock_client.disconnect.assert_awaited_once()
         assert exc_info.value is auth_error

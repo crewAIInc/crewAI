@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from contextvars import ContextVar
 import importlib
 import inspect
 from pathlib import Path
@@ -143,6 +144,14 @@ def _exit_without_chat_terminal() -> NoReturn:
     raise SystemExit(1)
 
 
+# Called once the chat TUI has closed while a turn is still waiting on its
+# provider, before the process would wait for that turn. Only a process that
+# runs nothing but this chat (`crewai run`) sets one, to end itself at once.
+on_abandoned_turn: ContextVar[Callable[[], None] | None] = ContextVar(
+    "crewai_on_abandoned_turn", default=None
+)
+
+
 def _run_conversational_flow_tui(
     flow: Any,
     definition: str | Path | None = None,
@@ -170,6 +179,7 @@ def _run_conversational_flow_tui(
         app._conversation_turn_kwargs["session_id"] = session_id
     app._conversation_exit_commands = {command.lower() for command in exit_commands}
     app._conversation_defer_trace_finalization = defer_trace_finalization
+    app._on_abandoned_turn = on_abandoned_turn.get()
     app.run()
 
     if getattr(app, "_want_traced_rerun", False):

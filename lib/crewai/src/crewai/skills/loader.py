@@ -8,9 +8,10 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable
+from itertools import accumulate
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from crewai.events.event_bus import crewai_event_bus
 from crewai.events.types.skill_events import (
@@ -39,6 +40,10 @@ if TYPE_CHECKING:
     from crewai.agents.agent_builder.base_agent import BaseAgent
 
 _logger = logging.getLogger(__name__)
+
+# File names listed per resource directory. An always-on skill's list is in every
+# prompt, so a bundled dependency tree must not flood it.
+_MAX_LISTED_CHARS: Final[int] = 4_000
 
 
 def discover_skills(
@@ -243,20 +248,28 @@ def load_skills(
 
 
 def build_skill_catalog(skills: Iterable[Skill]) -> dict[str, Skill]:
-    """Label the metadata-only skills an execution can still load.
+    """Label the skills an execution can still load something from.
+
+    These are the metadata-only skills, whose instructions are not in the
+    prompt, and the always-on skills with files the model can read.
 
     Skills resolved from different orgs or search paths can share a frontmatter
     name. Colliding names are qualified by their parent directory — the org for
     registry skills — so the catalog can address each of them individually.
 
     Args:
-        skills: Skills to catalog. Skills already at INSTRUCTIONS level are
-            skipped because their instructions are rendered on every execution.
+        skills: Skills to catalog. Always-on skills with no files are skipped:
+            their instructions, rendered on every execution, are all they have.
 
     Returns:
         Catalog labels mapped to their skill, in first-seen order.
     """
-    pending = [skill for skill in skills if skill.disclosure_level < INSTRUCTIONS]
+    pending = [
+        skill
+        for skill in skills
+        if skill.disclosure_level < INSTRUCTIONS
+        or any((skill.resource_files or {}).values())
+    ]
     ambiguous = {
         name
         for name, count in Counter(skill.name for skill in pending).items()
@@ -278,6 +291,41 @@ def build_skill_catalog(skills: Iterable[Skill]) -> dict[str, Skill]:
     return catalog
 
 
+def list_always_on_files(skill: Skill, source: BaseAgent | None = None) -> Skill:
+    """Promote an always-on skill that has files, so the agent can read them.
+
+    Args:
+        skill: Skill at any level.
+        source: Optional event source for event emission.
+
+    Returns:
+        Skill at RESOURCES level, or the skill unchanged when it is
+        metadata-only, has no instructions, or has no readable files. A
+        folder that can't be read is logged and emits a SkillLoadFailedEvent;
+        the skill's instructions still work without it.
+    """
+    if skill.disclosure_level != INSTRUCTIONS or not skill.instructions:
+        return skill
+    try:
+        listed = load_resources(skill)
+    except OSError as e:
+        _logger.warning(
+            "Can't list the files of skill '%s' at %s: %s", skill.name, skill.path, e
+        )
+        if source is not None:
+            crewai_event_bus.emit(
+                source,
+                event=SkillLoadFailedEvent(
+                    from_agent=source,
+                    skill_name=skill.name,
+                    skill_path=skill.path,
+                    error=f"Can't list the skill's files: {e}",
+                ),
+            )
+        return skill
+    return listed if any((listed.resource_files or {}).values()) else skill
+
+
 def load_resources(skill: Skill) -> Skill:
     """Promote a skill to RESOURCES disclosure level.
 
@@ -288,6 +336,15 @@ def load_resources(skill: Skill) -> Skill:
         Skill at RESOURCES level.
     """
     return load_skill_resources(skill)
+
+
+def _format_file_list(files: list[str]) -> str:
+    """Join file names up to the listing cap, saying how many were left out."""
+    ends = accumulate(len(file) + 2 for file in files)
+    shown = [f for f, end in zip(files, ends, strict=True) if end <= _MAX_LISTED_CHARS]
+    if len(shown) == len(files):
+        return ", ".join(files)
+    return f"{', '.join(shown)} ({len(files) - len(shown)} more files not listed)"
 
 
 def format_skill_context(skill: Skill, *, label: str | None = None) -> str:
@@ -320,7 +377,7 @@ def format_skill_context(skill: Skill, *, label: str | None = None) -> str:
             parts.append("### Available Resources")
             for dir_name, files in sorted(skill.resource_files.items()):
                 if files:
-                    parts.append(f"- **{dir_name}/**: {', '.join(files)}")
+                    parts.append(f"- **{dir_name}/**: {_format_file_list(files)}")
         parts.append("</skill>")
         return "\n".join(parts)
     return f'<skill name="{name}">\n{skill.description}\n</skill>'

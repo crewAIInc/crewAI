@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 from pathlib import Path
 import subprocess
+import sys
 from typing import Any
 
 import click
@@ -16,6 +18,7 @@ from crewai_cli.api_keys import (
 )
 from crewai_cli.constants import ENV_VARS, required_key_names
 from crewai_cli.input_prompt import is_interactive, parse_inputs_json
+from crewai_cli.kickoff_flow import on_abandoned_turn
 from crewai_cli.run_crew import (
     _CREWAI_CLI_RUNNER_PACKAGE_DIR_ENV,
     _CREWAI_RUNNER_SOURCE_DIR_ENV,
@@ -154,6 +157,21 @@ def _drop_blank_api_keys() -> None:
                 del os.environ[name]
 
 
+def _exit_abandoning_turn() -> None:
+    """End this ``crewai run`` process now that its chat has closed mid-turn.
+
+    The turn still waiting on its provider cannot be cancelled, and Python
+    joins its worker threads, then gives telemetry a final flush, before it
+    exits: the terminal would hang for as long as the provider stalls. The
+    turn's trace is already discarded; only buffered telemetry is dropped. The
+    exit code says the run was aborted, as when a crew's run is quit.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        with contextlib.suppress(Exception):
+            stream.flush()
+    os._exit(_ABORTED_EXIT_CODE)
+
+
 def run_agent(inputs: str | None = None) -> None:
     """Load and execute a standalone Agent in the current interpreter."""
     if inputs is None and not is_interactive():
@@ -170,7 +188,12 @@ def run_agent(inputs: str | None = None) -> None:
         agent = load_agent_project()
         _ask_for_missing_api_key(agent)
         if inputs is None:
-            agent.chat(tui=True)
+            # This process runs only the chat, so it may end without waiting.
+            token = on_abandoned_turn.set(_exit_abandoning_turn)
+            try:
+                agent.chat(tui=True)
+            finally:
+                on_abandoned_turn.reset(token)
             return
         result = asyncio.run(agent.kickoff_async(messages=messages))
     except (click.ClickException, click.Abort):
