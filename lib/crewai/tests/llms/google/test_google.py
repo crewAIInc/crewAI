@@ -25,6 +25,7 @@ def mock_google_api_key():
     [
         ("google/gemini-2.0-flash-001", "gemini-2.0-flash-001"),
         ("google/gemini-3.8-flash", "gemini-3.8-flash"),
+        ("google/gemini-helium", "gemini-helium"),
     ],
 )
 def test_gemini_completion_is_used_when_google_provider(model, expected_model):
@@ -44,6 +45,7 @@ def test_gemini_completion_is_used_when_google_provider(model, expected_model):
     [
         ("gemini/gemini-2.0-flash-001", "gemini-2.0-flash-001"),
         ("gemini/gemini-3.8-flash", "gemini-3.8-flash"),
+        ("gemini/gemini-helium", "gemini-helium"),
     ],
 )
 def test_gemini_completion_is_used_when_gemini_provider(model, expected_model):
@@ -1501,3 +1503,104 @@ def test_gemini_no_thinking_tokens_defaults_to_zero():
     usage = llm._extract_token_usage(mock_response)
     assert usage["reasoning_tokens"] == 0
     assert usage["cached_prompt_tokens"] == 0
+
+
+@pytest.mark.parametrize(
+    "model, expected_tools, expected_is_2_0, expected_auto_thinking",
+    [
+        ("gemini/gemini-helium", True, True, True),
+        ("google/gemini-helium", True, True, True),
+        ("gemini/gemini-flash-latest", True, True, True),
+        ("gemini/gemini-pro-latest", True, True, True),
+        ("gemini/gemini-future-codename", True, True, True),
+        ("gemini/gemini-4-neon", True, True, True),
+        ("gemini/gemini-3.8-flash", True, True, True),
+        ("gemini/gemini-2.5-flash", True, True, True),
+        ("gemini/gemini-live-2.5-flash-preview", True, True, True),
+        ("gemini/gemini-2.0-flash-001", True, True, False),
+        ("gemini/gemini-exp-1206", True, True, False),
+        ("gemini/gemini-1.5-pro", True, False, False),
+        ("gemini/gemini-robotics-er-1.5-preview", True, False, False),
+        ("gemini/gemini-1.0-pro", False, False, False),
+        ("gemini/gemini-pro", False, False, False),
+        ("gemini/gemini-pro-vision", False, False, False),
+        ("gemini/gemini-gemma-2-27b-it", False, False, False),
+        ("gemini/gemma-3-27b-it", False, False, False),
+        ("gemini/learnlm-2.0-flash-experimental", False, False, False),
+    ],
+)
+def test_gemini_versionless_and_legacy_capabilities(
+    model: str,
+    expected_tools: bool,
+    expected_is_2_0: bool,
+    expected_auto_thinking: bool,
+) -> None:
+    """Versionless modern Gemini IDs get modern capabilities while legacy/Gemma models stay conservative."""
+    from google.genai import types as genai_types
+
+    from crewai.llms.providers.gemini.completion import GeminiCompletion
+
+    llm = LLM(model=model)
+    assert isinstance(llm, GeminiCompletion)
+    assert llm.supports_tools is expected_tools
+    assert llm.supports_function_calling() is expected_tools
+    assert llm.is_gemini_2_0 is expected_is_2_0
+    if expected_auto_thinking:
+        assert llm.thinking_config == genai_types.ThinkingConfig(include_thoughts=True)
+    else:
+        assert llm.thinking_config is None
+
+
+def test_gemini_helium_preserves_explicit_thinking_config() -> None:
+    """Explicit thinking_config is not overwritten by auto-thinking on versionless Gemini models."""
+    from google.genai import types as genai_types
+
+    from crewai.llms.providers.gemini.completion import GeminiCompletion
+
+    custom_cfg = genai_types.ThinkingConfig(thinking_level=genai_types.ThinkingLevel.MINIMAL)
+    llm = LLM(model="gemini/gemini-helium", thinking_config=custom_cfg)
+    assert isinstance(llm, GeminiCompletion)
+    assert llm.thinking_config == custom_cfg
+
+
+def test_gemini_helium_includes_tools_and_uses_response_json_schema() -> None:
+    """Versionless Gemini models emit native tools and response_json_schema (not legacy response_schema)."""
+    from pydantic import BaseModel, ConfigDict, Field
+
+    from crewai.llms.constants import GEMINI_MODELS
+    from crewai.llms.providers.gemini.completion import GeminiCompletion
+
+    assert "gemini-helium" in GEMINI_MODELS
+
+    class WeatherReport(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        city: str = Field(..., description="City name")
+        tags: dict[str, str] = Field(..., description="Metadata tags")
+
+    weather_tool = [
+        {
+            "type": "function",
+            "function": {
+                "name": "get_weather",
+                "description": "Get weather for a city",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"city": {"type": "string"}},
+                    "required": ["city"],
+                },
+            },
+        }
+    ]
+
+    llm = LLM(model="gemini/gemini-helium")
+    assert isinstance(llm, GeminiCompletion)
+
+    tool_config = llm._prepare_generation_config(tools=weather_tool)
+    assert tool_config.tools is not None
+    assert len(tool_config.tools) == 1
+
+    struct_config = llm._prepare_generation_config(response_model=WeatherReport)
+    assert struct_config.response_json_schema is not None
+    assert struct_config.response_schema is None
+    assert struct_config.response_json_schema.get("propertyOrdering") == ["city", "tags"]
+
