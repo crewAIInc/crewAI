@@ -2,6 +2,7 @@ from unittest.mock import Mock, patch
 
 from crewai_tools.rag.base_loader import LoaderResult
 from crewai_tools.rag.loaders.webpage_loader import WebPageLoader
+from crewai_tools.rag.loaders.xml_loader import XMLLoader
 from crewai_tools.rag.source_content import SourceContent
 import pytest
 
@@ -166,3 +167,17 @@ class TestWebPageLoader:
             mock_bs.return_value = self.setup_mock_soup("Content")
             result = WebPageLoader().load(SourceContent("https://example.com"))
             assert result.metadata["content_type"] == ctype
+
+
+class TestXMLLoaderAttributes:
+    def test_attribute_values_are_included_in_content(self):
+        xml = (
+            '<catalog><product sku="A-1" price="42">'
+            "<name>Widget</name></product></catalog>"
+        )
+        result = XMLLoader().load(SourceContent(xml))
+
+        assert "sku: A-1" in result.content
+        assert "price: 42" in result.content
+        assert "Widget" in result.content
+        assert result.metadata == {"format": "xml", "root_tag": "catalog"}
