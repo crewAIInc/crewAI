@@ -642,3 +642,34 @@ class TestNotebookIngestion:
             if line.strip()
         ] == self.LINES
         assert all(doc["metadata"]["cell_count"] == 2 for doc in documents)
+
+
+class TestAutoDetectPerItem:
+    """Auto-detection must run for every item, not just the first."""
+
+    def test_mixed_file_types_are_detected_individually(
+        self, rag_tool: RagTool, mock_rag_client: MagicMock
+    ) -> None:
+        """add(txt, csv) must not ingest the CSV as plain text.
+
+        The detected type used to be stored in a variable outside the item
+        loop, so every item after the first inherited the first item's type:
+        the CSV was stored unformatted with data_type TEXT_FILE.
+        """
+        with TemporaryDirectory() as tmpdir:
+            txt_file = Path(tmpdir) / "a.txt"
+            txt_file.write_text("hello text")
+            csv_file = Path(tmpdir) / "b.csv"
+            csv_file.write_text("name,age\nalice,30\nbob,25\n")
+
+            rag_tool.add(str(txt_file), str(csv_file))
+
+            documents = mock_rag_client.add_documents.call_args.kwargs["documents"]
+            by_source = {
+                Path(doc["metadata"]["source"]).name: doc for doc in documents
+            }
+            assert by_source["a.txt"]["metadata"]["data_type"] == str(
+                DataType.TEXT_FILE
+            )
+            assert by_source["b.csv"]["metadata"]["data_type"] == str(DataType.CSV)
+            assert by_source["b.csv"]["content"].startswith("Headers: name | age")
