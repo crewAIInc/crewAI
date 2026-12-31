@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 import contextvars
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+import math
 import random
 import time
 from typing import Any, Final, TypeVar, cast
@@ -205,21 +208,58 @@ async def arun_with_rate_limit_retry(
     raise RuntimeError("rate-limit retry loop completed without a result")
 
 
+def _parse_retry_after(value: Any) -> float | None:
+    """Parse one ``Retry-After`` value: delay-seconds or an HTTP-date.
+
+    Non-finite numbers (``inf``/``nan``) are rejected so a malformed hint
+    cannot sleep forever or retry immediately; unparseable values return
+    ``None`` and the caller falls back to calculated backoff.
+    """
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        seconds = None
+    if seconds is not None:
+        return max(0.0, seconds) if math.isfinite(seconds) else None
+    try:
+        retry_at = parsedate_to_datetime(str(value))
+    except (TypeError, ValueError):
+        return None
+    if retry_at is None:
+        return None
+    if retry_at.tzinfo is None:
+        retry_at = retry_at.replace(tzinfo=timezone.utc)
+    return max(0.0, (retry_at - datetime.now(timezone.utc)).total_seconds())
+
+
 def _retry_after_seconds(error: BaseException) -> float | None:
-    """Read a numeric ``Retry-After`` hint from common SDK response shapes."""
+    """Read a ``Retry-After`` hint from common SDK response shapes.
+
+    Headers may sit on the error itself or on its ``response`` (the
+    OpenAI/Anthropic ``APIStatusError`` shape), and SDK header containers
+    such as ``httpx.Headers`` are mappings rather than dicts, with
+    case-insensitive names. Both the delay-seconds and HTTP-date forms
+    of the header are honored.
+    """
     for candidate in _ThrottlingErrorClassifier.iter_error_chain(error):
-        headers = getattr(candidate, "headers", None)
         response = getattr(candidate, "response", None)
-        if headers is None and isinstance(response, dict):
-            metadata = response.get("ResponseMetadata") or {}
-            headers = metadata.get("HTTPHeaders") or response.get("headers")
-        if not isinstance(headers, dict):
-            continue
-        retry_after = headers.get("retry-after") or headers.get("Retry-After")
-        if retry_after is None:
-            continue
-        try:
-            return max(0.0, float(retry_after))
-        except (TypeError, ValueError):
-            continue
+        header_containers: list[Any] = [getattr(candidate, "headers", None)]
+        if isinstance(response, dict):
+            metadata = response.get("ResponseMetadata")
+            if not isinstance(metadata, dict):
+                metadata = {}
+            header_containers.append(
+                metadata.get("HTTPHeaders") or response.get("headers")
+            )
+        else:
+            header_containers.append(getattr(response, "headers", None))
+        for headers in header_containers:
+            if not isinstance(headers, Mapping):
+                continue
+            for name, value in headers.items():
+                if not isinstance(name, str) or name.lower() != "retry-after":
+                    continue
+                parsed = _parse_retry_after(value)
+                if parsed is not None:
+                    return parsed
     return None
