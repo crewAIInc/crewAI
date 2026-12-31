@@ -98,3 +98,33 @@ def test_percent_encoded_credentials_are_decoded(
     assert captured["password"] == "p@ss:word"
     assert captured["database"] == "my db"
     assert result.metadata["database"] == "my db"
+
+
+def test_postgres_uri_query_params_reach_the_driver(monkeypatch):
+    """?sslmode=require must not be silently dropped from the db_uri."""
+    captured = {}
+    had_driver = "psycopg2" in sys.modules
+    _install_fake_driver(monkeypatch, "psycopg2", "extras", "RealDictCursor", captured)
+    try:
+        module = importlib.reload(
+            importlib.import_module("crewai_tools.rag.loaders.postgres_loader")
+        )
+        module.PostgresLoader().load(
+            SourceContent("SELECT 1"),
+            metadata={
+                "db_uri": "postgresql://user:pass@db.example.com:5432/app"
+                "?sslmode=require&connect_timeout=5"
+            },
+        )
+    finally:
+        monkeypatch.undo()
+        if had_driver:
+            importlib.reload(
+                importlib.import_module("crewai_tools.rag.loaders.postgres_loader")
+            )
+        else:
+            sys.modules.pop("crewai_tools.rag.loaders.postgres_loader", None)
+
+    assert captured["sslmode"] == "require"
+    assert captured["connect_timeout"] == "5"
+    assert captured["database"] == "app"
