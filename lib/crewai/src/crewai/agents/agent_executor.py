@@ -205,8 +205,9 @@ def _earlier_turns_block(history: list[LLMMessage]) -> str:
     Without the earlier turns a plan for "yes, send it" or "make it shorter"
     has nothing to act on. The turns are data, not instructions: each line is
     quoted ("> ") and ``<`` escaped inside a labelled fence, so no turn can
-    form a ``## Task`` section or close the fence. Steps and the observer
-    never get this block; they work from the request and the plan.
+    form a ``## Task`` section or close the fence. Tool results are among them,
+    so a plan can use what an earlier turn read. The observer never gets this
+    block, and the steps get the turns as messages instead.
     """
     turns = []
     # The application's data has its own block: see _application_data_block.
@@ -214,7 +215,7 @@ def _earlier_turns_block(history: list[LLMMessage]) -> str:
     for message in history[-_PLANNING_HISTORY_MESSAGES:]:
         role = message.get("role")
         text = message_content_text(message).strip()
-        if role in ("user", "assistant") and text:
+        if role in ("user", "assistant", "tool") and text:
             if len(text) > _PLANNING_HISTORY_MESSAGE_CHARS:
                 text = text[:_PLANNING_HISTORY_MESSAGE_CHARS] + " [...]"
             quoted = "\n".join(
@@ -310,7 +311,12 @@ def _since_request_block(trailing: list[LLMMessage]) -> str:
     for message in trailing[-_PLANNING_HISTORY_MESSAGES:]:
         role = message.get("role")
         text = message_content_text(message).strip()
-        if role in ("user", "assistant") and text:
+        # The messages can be a caller's own, with fields left out.
+        for call in message.get("tool_calls") or []:
+            function = call.get("function") or {}
+            made = f"You called {function.get('name')} with {function.get('arguments')}"
+            text = f"{text}\n{made}".strip()
+        if role in ("user", "assistant", "tool") and text:
             text = _both_ends(text, _PLANNING_HISTORY_MESSAGE_CHARS)
             quoted = "\n".join(
                 f"> {line}" for line in text.replace("<", "&lt;").splitlines()
@@ -450,6 +456,10 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
     # The data message the conversation attached to this run's request, if any.
     _kickoff_attached: _AttachedData | None = PrivateAttr(default=None)
     _kickoff_since: str = PrivateAttr(default="")
+    # The turns before the request, for the steps.
+    _kickoff_earlier: list[LLMMessage] = PrivateAttr(default_factory=list)
+    # The steps' tool calls and results: a conversation keeps them for later turns.
+    _step_tool_messages: list[LLMMessage] = PrivateAttr(default_factory=list)
     _steps_dispatched: int = PrivateAttr(default=0)
     _is_feedback_iteration: bool = PrivateAttr(default=False)
     _resume_pending: bool = PrivateAttr(default=False)
@@ -988,6 +998,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                 event=PlanStepExecutionFailedEvent(**step_fields, error=str(e)),
             )
             raise
+        self._step_tool_messages.extend(result.tool_messages)
         crewai_event_bus.emit(
             self.agent,
             event=PlanStepExecutionCompletedEvent(
@@ -1213,6 +1224,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             dependency_results=dependency_results,
             application_data="" if self.task else self._application_data(),
             since_request="" if self.task else self._kickoff_since,
+            earlier_messages=[] if self.task else list(self._kickoff_earlier),
         )
 
     @router("step_executed")
@@ -3611,9 +3623,12 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             self.tools_handler.last_used_tool = None
         self._kickoff_input = inputs.get("input", "")
         self._kickoff_history = _earlier_turns_block(inputs.get("history", []))
-        self._kickoff_attached = _split_attached_data(inputs.get("history", []))[1]
+        self._kickoff_earlier, self._kickoff_attached = _split_attached_data(
+            inputs.get("history", [])
+        )
         self._kickoff_since = _since_request_block(inputs.get("trailing", []))
         self._steps_dispatched = 0
+        self._step_tool_messages = []
         # The observer reads the request when it is made: make it for this run.
         self._planner_observer = None
         if self.llm is None or self.prompt is None:

@@ -1,0 +1,169 @@
+---
+title: "Managed Agents"
+description: "Deploy an agent to CrewAI AMP and talk to it through its chat API or a web app."
+icon: cloud
+mode: "wide"
+---
+
+A managed agent is a [standalone agent project](/edge/en/guides/agents/standalone-agent-projects) deployed to CrewAI AMP. You write one agent definition. AMP runs it, keeps each chat's history, and gives it an API. You don't write a server, a Flow or a `main.py`.
+
+There are three ways to use one:
+
+| You want | Use |
+|---|---|
+| A chat in your web app | [AG-UI](/edge/en/guides/frontend/ag-ui-on-amp) |
+| A chat from your own backend | The chat API, on this page |
+| One answer, with no chat | [`POST /kickoff`](#run-it-once) |
+
+## Deploy
+
+From the project folder, check the project and then deploy it as described in the [CLI reference](/edge/en/concepts/cli):
+
+```shell Terminal
+crewai deploy validate
+```
+
+Set provider keys, such as `OPENAI_API_KEY`, in the deployment's environment. The project's `.env` is not uploaded.
+
+Every request below needs the deployment's token in an `Authorization: Bearer <deployment-token>` header.
+
+<Warning>
+With the deployment token, anyone who knows a chat's `session_id` can read and continue it. Keep the token on your server, never send it to a browser, and check on your server who may open each chat.
+</Warning>
+
+## Chat
+
+Start a session. It returns a `session_id`, which the other routes take:
+
+```http
+POST /chat/start
+Authorization: Bearer <deployment-token>
+Content-Type: application/json
+
+{}
+```
+
+```http
+POST /chat/<session_id>/message
+Authorization: Bearer <deployment-token>
+Content-Type: application/json
+
+{"message": "Remember that my project is Cedar Finch."}
+```
+
+Each message returns a `kickoff_id`, which identifies the turn. A session runs one turn at a time. While a turn runs or waits for an answer, another message gets `409`:
+
+```json
+{"detail": {"code": "session_busy", "kickoff_id": "<kickoff_id>"}}
+```
+
+A message can also carry:
+
+| Field | What it does |
+|---|---|
+| `inputFiles` | [Files](#send-files) for this turn |
+| `state` | Values for the fields in `external_editable_state`. See [Agent State](/edge/en/guides/agents/agent-state). |
+| `stream` | Set to `false` to get only the finished answer |
+
+To read a session's messages:
+
+```http
+GET /chat/<session_id>/history
+Authorization: Bearer <deployment-token>
+```
+
+Sessions don't share history. How long one lasts depends on the deployment's storage.
+
+### Send files {#send-files}
+
+Give each file a name and an `http` or `https` URL, up to 20 per message:
+
+```json
+{
+  "message": "What does this chart show?",
+  "inputFiles": {
+    "chart": "https://example.com/chart.png"
+  }
+}
+```
+
+If the URL doesn't make the file type clear, send `{"url": "...", "content_type": "image/png"}` instead. As in any chat, a file is sent for [its own turn only](/edge/en/guides/agents/conversational-agents#send-files).
+
+## Follow a turn
+
+Read the running turn as server-sent events. Connect right after sending the message:
+
+```http
+GET /chat/<session_id>/stream/events
+Authorization: Bearer <deployment-token>
+```
+
+Each event's `data` is a JSON frame with `type`, `kickoff_id`, `session_id`, `timestamp`, `stream_id` and `data`:
+
+| `type` | When | What `data` holds |
+|---|---|---|
+| `llm_stream_chunk` | As the reply is written | `chunk`, the next piece of text. Skip the event when `tool_call` is set. |
+| `turn_paused` | A tool needs approval | See [Answer a tool approval](#answer-a-tool-approval) |
+| `turn_completed` | The turn is done | `result`, the answer, and `state`, if the agent has one |
+| `turn_failed` | The turn failed or was stopped | `error` or `reason` |
+
+The stream also sends events for tools, model calls and the steps of the turn. You can ignore the ones you don't use.
+
+- Add `?events=llm_stream_chunk,turn_paused` to get only those types. `turn_completed` and `turn_failed` are always sent.
+- Add `?last_event_id=<stream_id>` to continue after a frame you already have.
+- After the turn has ended, this route answers `409`. Get the result from `GET /status/<kickoff_id>`.
+- Send the token in the header. The stream refuses one in the URL, because URLs end up in logs.
+
+When a reply will take a while, the first text may be [a quick first line](/edge/en/guides/agents/conversational-agents#a-quick-first-line), such as "Let me check the orders." Its `response_id` is `acknowledgement`, and it is not part of `result` or of the history. Take the final answer from `turn_completed`, not from the joined pieces.
+
+## Answer a tool approval {#answer-a-tool-approval}
+
+When the agent calls one of its [`tools_requiring_approval`](/edge/en/guides/agents/conversational-agents#tool-approval), the turn pauses and the stream sends `turn_paused`. Its `data` holds:
+
+- `review_id`: what to send back
+- `message`: the question to show
+- `output`: the call, as JSON text: `{"tool": ..., "arguments": ...}`
+- `emit`: the options, `approve` and `reject`
+- `confirmation`: `true`
+- `state`: the agent's state, if it has one
+
+The stream stays open. Send the person's answer:
+
+```http
+POST /chat/<session_id>/review
+Authorization: Bearer <deployment-token>
+Content-Type: application/json
+
+{"review_id": "<review_id>", "answer": "approve"}
+```
+
+It returns `204`, and the rest of the turn arrives on the same stream. Any answer but `approve` declines the call and passes the person's words to the agent. The first answer wins. `409` means the turn isn't waiting for that review.
+
+A tool approval is answered only in the chat, here or over [AG-UI](/edge/en/guides/frontend/ag-ui-on-amp). It never appears in AMP's review queue.
+
+<Accordion title="Reviews from a conversational Flow">
+A conversational Flow's `@human_feedback(..., answer_in_chat=True)` steps pause the same way, without `confirmation`, and this route sends the answer to AMP. With an AMP user's token, AMP records them as the person who answered, and refuses the answer with `403` if they may not answer that review. The review then stays open. With the deployment token, AMP records no one.
+</Accordion>
+
+## Stop a turn
+
+```http
+POST /stop/<kickoff_id>
+Authorization: Bearer <deployment-token>
+```
+
+This stops a running turn. Its stream ends with `turn_failed` and a `reason` of `"stopped"`. Then send the next message. If it gets `session_busy`, the stopped turn is still ending, so try again.
+
+It doesn't end a turn that is waiting for an approval. [Answer it](#answer-a-tool-approval) with `reject` instead.
+
+## Run it once {#run-it-once}
+
+`POST /kickoff` runs the agent without a chat. Nothing is remembered between calls:
+
+```json
+{"inputs": {"messages": "What are the support hours?"}}
+```
+
+## Traces
+
+Every turn of a session carries the same conversation ID (`gen_ai.conversation.id`) in its trace, so AMP groups a chat's turns together.

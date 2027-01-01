@@ -18,17 +18,17 @@ mode: "wide"
 ```python
 from crewai.types.streaming import StreamFrame
 
-frame.id           # معرف إطار فريد
-frame.seq          # ترتيب محلي للتنفيذ، عند توفره
-frame.type         # نوع الحدث المصدر، مثل "flow_started"
+frame.id           # unique frame id
+frame.seq          # execution-local order, when available
+frame.type         # source event type, such as "flow_started"
 frame.channel      # "llm", "flow", "tools", "messages", "lifecycle", or "custom"
-frame.namespace    # نطاق المصدر/وقت التشغيل
-frame.timestamp    # طابع وقت الحدث
-frame.parent_id    # معرف الحدث الأب، عند توفره
-frame.previous_id  # معرف الحدث السابق، عند توفره
-frame.data         # حمولة الحدث
-frame.event        # اسم بديل لـ frame.data
-frame.content      # نص قابل للطباعة لإطارات التوكن، وإلا ""
+frame.namespace    # source/runtime namespace
+frame.timestamp    # event timestamp
+frame.parent_id    # parent event id, when available
+frame.previous_id  # previous event id, when available
+frame.data         # event payload
+frame.event        # alias for frame.data
+frame.content      # printable text for token-like frames, otherwise ""
 ```
 
 حقل `channel` هو أسرع طريقة لتوجيه الإطارات في المستهلكين:
@@ -171,6 +171,8 @@ reply = stream.result
 ```
 
 أثناء `stream_turn()`، يفعّل مسار الإجابة المحادثية المدمج بث توكنات LLM لذلك الدور ثم يستعيد إعداد `stream` السابق في LLM بعد ذلك. يجب على معالجات المسارات المخصصة التي تنشئ Agents أو مثيلات LLM خاصة بها تهيئة تلك النماذج للبث إذا احتاجت إلى إخراج على مستوى التوكن.
+
+يبث [وكيل المحادثة](/edge/ar/guides/agents/conversational-agents#stream-the-reply) الدور بالطريقة نفسها، عبر الـ Flow الذي يعمل عليه: `agent.as_flow().stream_turn(...)`. وعندما يحتاج الرد إلى بعض الوقت، يحمل البث أولًا [سطرًا أول سريعًا](/edge/ar/guides/agents/conversational-agents#a-quick-first-line). وهو `llm_stream_chunk` عادي، فيه `frame.data["response_id"] == "acknowledgement"`، وليس جزءًا من `stream.result`. والمستهلك الذي يجمع كل الأجزاء يتلقاه قبل الإجابة.
 
 ## التنظيف
 

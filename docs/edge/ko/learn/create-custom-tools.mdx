@@ -92,7 +92,7 @@ async def fetch_webpage(url: str) -> str:
 더 많은 제어를 위해 `BaseTool`을 상속하고 `_run`(동기) 및 `_arun`(비동기) 메서드를 모두 구현할 수 있습니다:
 
 ```python Code
-import requests
+import requests  # uv add requests
 import httpx
 from crewai.tools import BaseTool
 from pydantic import BaseModel, Field

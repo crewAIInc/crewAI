@@ -1,0 +1,196 @@
+---
+title: "Conversational Agents"
+description: "Chat with an agent: keep history between turns, send files, stream replies and ask before a tool runs."
+icon: comments
+mode: "wide"
+---
+
+Set `conversational=True` and an agent keeps the history of a chat. Send each message with `handle_turn()`:
+
+```python Code
+from crewai import Agent, LLM
+
+agent = Agent(
+    role="Assistant",
+    goal="Help the user accurately.",
+    backstory="A general-purpose assistant.",
+    llm=LLM(model="openai/gpt-6-luna", api="responses"),
+    conversational=True,
+)
+
+agent.handle_turn("Remember that my project is Cedar Finch.")
+reply = agent.handle_turn("What is my project's name?")
+print(reply.raw)
+```
+
+`handle_turn()` returns the same output as `kickoff()`. To try the agent in a terminal, use `chat()`:
+
+```python Code
+agent.chat()          # Plain terminal
+agent.chat(tui=True)  # Full terminal interface
+```
+
+`kickoff()` stays independent even on a conversational agent: it doesn't read or add to the chat.
+
+## One agent, one chat
+
+Create a separate `Agent` for each chat. The first turn ties the agent to its session:
+
+- Using another `session_id` on the same agent raises `ValueError`.
+- Starting a turn while another one runs raises `RuntimeError`.
+- A copy of an agent starts with an empty history.
+
+History is kept in memory and is lost when the process ends, unless the agent has a [state](/edge/en/guides/agents/agent-state) or you set up Flow persistence through `agent.as_flow()`, the Flow behind the chat. A session ID only names a chat. Your app must check who may open it.
+
+## Send files {#send-files}
+
+Pass pictures and documents with the message they belong to. This needs `uv add 'crewai[file-processing]'`:
+
+```python Code
+from crewai_files import ImageFile
+
+reply = agent.handle_turn(
+    "What does this chart show?",
+    input_files={"chart": ImageFile(source="chart.png")},
+)
+```
+
+A file the model can read, such as a picture, goes to the model directly. The agent reads other files with a `read_file` tool. [Files](/en/concepts/files) lists what each provider takes.
+
+A file is sent for its own turn only. Later turns see what was said about it, not the file, so send it again if the agent needs another look.
+
+## Stream the reply {#stream-the-reply}
+
+`chat()` streams on its own. To stream in your own app, use `stream_turn()` on the Flow behind the chat:
+
+```python Code
+stream = agent.as_flow().stream_turn("Which orders are late, and why?")
+
+with stream:
+    for frame in stream.llm:
+        print(frame.content, end="", flush=True)
+
+print(stream.result.raw)
+```
+
+Each frame is a [`StreamFrame`](/en/learn/streaming-runtime-contract), so you can also show tool calls as they happen. To turn streaming off, use `agent.chat(stream=False)` or `LLM(stream=False)`.
+
+### A quick first line {#a-quick-first-line}
+
+When a streamed reply will take a while, the person first sees one short line, such as "Let me look into where the Acme deal stands.", and then the answer. There is nothing to turn on.
+
+| Your agent has | Who decides if a line is needed | Who writes it |
+|---|---|---|
+| One model | That model, in one small request | The same request |
+| [Several models](/edge/en/concepts/model-routing) | The request that picks the model | The model that was picked |
+
+- **The answer never waits for the line.** The line is written beside the work, and left out if the answer starts first.
+- **It works with any provider**, as long as the model supports function calling. Other models show no line.
+- **It is not kept** in the chat's history. Its tokens count in the turn's usage when it finishes before the turn does.
+- **Only streamed turns have it.** `kickoff()`, crews and turns that don't stream never do.
+
+To show the line differently from the answer, look for its `response_id`:
+
+```python Code
+for frame in stream.llm:
+    if frame.data.get("response_id") == "acknowledgement":
+        show_status(frame.content)
+    else:
+        show_answer(frame.content)
+```
+
+## Ask before a tool runs {#tool-approval}
+
+List the tools that need the person's approval in `tools_requiring_approval`. When the agent calls one, nothing runs and the turn pauses:
+
+```python Code
+from crewai import Agent
+from crewai.flow import HumanFeedbackPending
+from crewai.tools import tool
+
+
+@tool("send_invoice")
+def send_invoice(customer: str, amount: int) -> str:
+    """Send an invoice to a customer."""
+    return "Invoice sent."
+
+
+agent = Agent(
+    role="Billing assistant",
+    goal="Send invoices",
+    backstory="You are concise.",
+    conversational=True,
+    tools=[send_invoice],
+    tools_requiring_approval=["send_invoice"],
+)
+
+turn = agent.handle_turn("Send Acme an invoice for 200 dollars.")
+
+while isinstance(turn, HumanFeedbackPending):
+    print(turn.context.method_output)  # The tool and its arguments
+    answer = input("approve or reject? ")
+    paused = type(agent.as_flow()).from_pending(turn.context.flow_id)
+    turn = paused.resume(answer)
+
+print(turn.raw)
+```
+
+| Answer | What happens |
+|---|---|
+| `approve` | The tool runs once, with the arguments shown. The agent gets the result and replies. |
+| `reject`, or no answer | Nothing runs. The agent is told the user declined. |
+| Any other text | Nothing runs. The agent is told the user declined and gets the text as the user's message, so it can propose a changed call, which asks again. |
+
+What runs is always the saved call, never one sent with the answer. Answer a waiting call before sending a new message, which raises an error until then.
+
+A name matches a tool with or without its MCP server prefix: `crm_log_meeting` also matches `mcp_example_com_hubspot_crm_log_meeting`.
+
+### Limits of tool approval
+
+- **List every tool that changes something.** When the model asks for several tools at once, the calls before the first listed tool run without asking, and a `reject` doesn't undo them.
+- **Each listed call is approved on its own.** Two calls mean two questions, one after the other. An agent can also ask again for a call that already ran, so show the person every call and never approve automatically.
+- **A very long call is never put up for approval.** Over 16,000 characters as JSON, the agent is told to shorten it, so the person always sees the whole call.
+- **Outside a chat turn, a listed tool never runs.** This covers `kickoff()`, crews, an agent inside a regular Flow, and an agent called by another agent's tool. The agent is told that the tool needs approval.
+- **A waiting call has no time limit**, but it is lost if the Flow's storage is. On CrewAI AMP, the workers need shared storage that survives restarts and redeploys.
+- **Results are never cached**, and an approved call's result reaches the agent whole.
+
+<Note>
+This is not a human-in-the-loop review. Only the person in the chat answers it. On CrewAI AMP it creates no review, sends no email and follows no approver rules.
+</Note>
+
+## What the agent remembers {#what-the-agent-remembers}
+
+**Messages.** Every turn sees the messages before it. For facts that should last beyond one chat, add [memory](/en/concepts/memory).
+
+**Tool results.** The agent also sees the tool calls behind its 10 most recent replies that used tools, so it can reuse an ID or a figure it didn't mention:
+
+- The latest of those replies sends its results whole.
+- In older ones, a list of items, such as emails or rows, is shortened to one line per item. The agent opens the items it needs with a `read_saved_result` tool.
+- Only native tool calls are kept. A model without function calling keeps none.
+
+To keep a tool's output out of later turns, for example confidential data, set `keep_across_turns=False` on it. The agent still sees that the call was made:
+
+```python Code
+from crewai.tools import BaseTool
+
+
+class LookupCustomer(BaseTool):
+    name: str = "lookup_customer"
+    description: str = "Fetch a customer's record."
+    keep_across_turns: bool = False
+```
+
+**Long chats.** A chat that outgrows the model's context window is summarized once, and later turns reuse the summary until the window fills again. What the user said is still sent word for word, up to a quarter of the window. The history you show people keeps every message.
+
+**State.** For data your app or the agent reads and changes, such as a to-do list or who the user is, give the agent a [state](/edge/en/guides/agents/agent-state).
+
+## Next steps
+
+<CardGroup cols={2}>
+  <Card title="Agent State" icon="database" href="/edge/en/guides/agents/agent-state">
+    Keep typed data between turns.
+  </Card>
+  <Card title="Managed Agents" icon="cloud" href="/edge/en/guides/agents/managed-agents">
+    Put the chat behind an API on CrewAI AMP.
+  </Card>
+</CardGroup>

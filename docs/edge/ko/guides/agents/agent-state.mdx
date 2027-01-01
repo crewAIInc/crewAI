@@ -1,0 +1,120 @@
+---
+title: "에이전트 상태"
+description: "대화형 에이전트의 턴 사이에 타입이 지정된 데이터를 유지하고, 각 필드를 누가 보고 바꿀 수 있는지 정합니다."
+icon: database
+mode: "wide"
+---
+
+[대화형 에이전트](/edge/ko/guides/agents/conversational-agents)에 `state`를 지정하면 할 일 목록, 사용자가 누구인지, 어떤 요금제를 쓰는지 같은 데이터를 턴 사이에 유지할 수 있습니다. 상태는 Pydantic 모델이며, 각 필드를 누가 보고 바꿀 수 있는지 직접 정합니다.
+
+```python
+from pydantic import BaseModel
+
+from crewai import Agent
+
+
+class Todo(BaseModel):
+    text: str
+    done: bool = False
+
+
+class DeskState(BaseModel):
+    user_id: str | None = None
+    groups: list[str] = []
+    plan_tier: str = "free"
+    todos: list[Todo] = []
+
+
+agent = Agent(
+    role="Desk assistant",
+    goal="Keep track of what the user needs to do",
+    backstory="You are concise and accurate.",
+    conversational=True,
+    state=DeskState,
+    external_editable_state=["user_id", "groups", "plan_tier"],
+    agent_hidden_state=["user_id", "groups"],
+    agent_readonly_state=["plan_tier"],
+)
+agent.handle_turn(
+    "Add 'call Acme' to my todos.",
+    state={"user_id": "u-123", "groups": ["sales"], "plan_tier": "pro"},
+)
+print(agent.as_flow().state.todos)
+```
+
+에이전트는 매 턴 사용자의 최신 메시지 바로 앞에 놓이는 데이터로 상태를 봅니다. 상태는 두 가지 도구로 바꿉니다:
+
+- `update_state`는 필드 전체를 교체합니다.
+- `patch_state`는 `/todos/0/done` 같은 항목 하나를 추가, 교체 또는 제거합니다. 끝에 추가하려면 `/todos/-`를 사용합니다.
+
+모든 변경은 저장되기 전에 정의한 모델로 검증됩니다. 변경이 거부되면 에이전트는 그 이유를 안내받습니다. 바꿀 수 있는 필드가 하나도 없는 에이전트는 두 도구를 모두 받지 않습니다.
+
+## 각 필드를 보고 바꿀 수 있는 주체
+
+| 설정 | 에이전트 | 턴의 호출자 |
+|---|---|---|
+| 없음 | 보고 바꿀 수 있음 | 설정할 수 없음 |
+| `agent_hidden_state` | 보거나 바꿀 수 없음 | 설정할 수 없음 |
+| `agent_readonly_state` | 볼 수 있지만 바꿀 수 없음 | 설정할 수 없음 |
+| `external_editable_state` | 영향 없음 | 매 턴이 시작될 때 `handle_turn(..., state=...)`로 설정할 수 있음 |
+
+설정은 조합할 수 있습니다. 예제에서는 앱이 `user_id`를 설정하고, 에이전트는 이를 절대 보지 못합니다. 모든 이름은 상태의 필드여야 하며, 상태는 `messages`와 `id`처럼 대화 자체가 쓰는 필드 이름을 사용할 수 없습니다. 위반하면 에이전트를 생성할 때 `ValueError`가 발생합니다.
+
+<Warning>
+- **에이전트가 바꿀 수 있는 필드를 신뢰하지 마세요.** 사용자는 에이전트를 설득해 그 필드에 무엇이든 쓰게 할 수 있습니다. 사용자가 누구인지처럼 도구가 의존하는 값은 서버가 설정하는 숨김 필드나 읽기 전용 필드에 두세요.
+- **비밀 정보를 저장하지 마세요.** 상태는 저장되고 트레이스에 나타납니다. 숨김 필드는 에이전트에게만 숨겨지며, 호출자는 여전히 그 필드를 받습니다.
+- **`external_editable_state`에 있는 필드는 토큰을 가진 누구나 쓸 수 있습니다.**
+- **AG-UI에서는 상태가 브라우저에서 옵니다.** 서버는 전달하는 모든 요청에서 신원 필드를 직접 설정해야 합니다. 그러지 않으면 브라우저가 다른 사람의 신원을 보낼 수 있습니다. 브라우저가 AMP 사용자 토큰으로 AMP를 직접 호출하면 상태를 설정하는 서버가 없으므로, 그런 방식으로 신원을 전달하지 마세요.
+- **에이전트는 볼 수 없는 것을 바로잡을 수 없습니다.** 영업 사용자가 "내 재무 계정"을 요청하자, 에이전트는 사용자의 실제 계정을 나열하면서 그것을 재무 계정이라고 불렀습니다.
+</Warning>
+
+## 도구에서 상태 읽기
+
+도구는 `current_state()`를 호출해 자신이 실행 중인 대화의 상태 사본을 얻습니다. 사본은 호출 시점에 읽히므로 같은 턴에서 에이전트가 앞서 한 변경과 숨김 필드가 포함됩니다. 사본을 바꿔도 아무것도 바뀌지 않습니다. 턴 밖에서 호출하면 `RuntimeError`가 발생합니다.
+
+```python
+from crewai.tools import BaseTool, current_state
+
+ACCOUNTS = {"sales": ["Acme Corp", "Globex"], "finance": ["Initech payroll"]}
+
+
+class ListMyAccounts(BaseTool):
+    name: str = "list_my_accounts"
+    description: str = "List the accounts the current user may see."
+
+    def _run(self) -> str:
+        state = current_state()
+        return ", ".join(a for group in state.groups for a in ACCOUNTS.get(group, []))
+```
+
+## JSON 및 YAML 에이전트
+
+`state`를 JSON Schema로 지정하세요. 세 목록은 같은 필드 이름을 사용합니다.
+
+```json agent.json
+{
+  "role": "Desk assistant",
+  "goal": "Keep track of what the user needs to do",
+  "backstory": "You are concise and accurate.",
+  "conversational": true,
+  "state": {
+    "type": "object",
+    "properties": {
+      "user_id": {"type": "string", "default": ""},
+      "todos": {"type": "array", "items": {"type": "string"}, "default": []}
+    }
+  },
+  "external_editable_state": ["user_id"],
+  "agent_hidden_state": ["user_id"]
+}
+```
+
+## 크기
+
+`state_token_budget`은 상태가 커질 수 있는 한도를 에이전트 모델의 토큰 수로 정합니다. 기본값은 25,000입니다. CrewAI는 상태를 절대 자르지 않습니다. 한도를 넘으면 에이전트가 이를 안내받고, 끝난 내용을 제거하거나 요약합니다. 계획을 켠 경우, 계획을 세우는 요청, 각 단계, 단계를 검토하는 요청은 한도를 넘은 상태의 앞부분과 끝부분만 받습니다.
+
+## 저장 위치
+
+상태는 채팅 메시지와 함께 세션 ID로 저장되며, 기본 저장소는 SQLite 파일입니다. 두 에이전트가 같은 저장소에서 같은 세션 ID를 쓰면 하나의 채팅을 공유하므로, 채팅마다 고유한 ID를 사용하세요.
+
+`kickoff()`와 crew 안의 에이전트는 상태를 사용하지 않습니다.

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 import json
 import logging
@@ -22,6 +22,7 @@ from pydantic import (
     field_validator,
 )
 
+from crewai.agent.acknowledgement import acknowledging
 from crewai.agent.core import Agent
 from crewai.agent.llm_routing import routed
 from crewai.flow import (
@@ -68,6 +69,7 @@ from crewai.tools.saved_results import (
     ReadSavedResult,
     outline_older_results,
 )
+from crewai.types.usage_metrics import UsageMetrics
 from crewai.utilities.i18n import I18N_DEFAULT
 from crewai.utilities.message_utils import message_content_text
 from crewai.utilities.string_utils import sanitize_tool_name
@@ -635,17 +637,21 @@ def agent_flow(
             # On the agent itself: a turn runs a copy of it, and an index built
             # on the copy would be built again on the next turn.
             await agent._abuild_knowledge()
+            request = cast(
+                "list[LLMMessage]",
+                [{"role": m.role, "content": m.content} for m in self.state.messages],
+            )
+            # A turn that nobody follows live has no use for an acknowledgement, and
+            # one that goes on after an approval was acknowledged when it began.
+            live = answered is None and getattr(
+                self, "_streaming_conversation_turn", False
+            )
             agent = await asyncio.to_thread(
                 routed,
                 agent,
-                cast(
-                    "list[LLMMessage]",
-                    [
-                        {"role": m.role, "content": m.content}
-                        for m in self.state.messages
-                    ],
-                ),
+                request,
                 self.state.routed_to if answered else None,
+                live,
             )
             self.state.routed_to = agent._routed_to
             # Outlines name the reader: an agent with its own tool of that name
@@ -727,7 +733,12 @@ def agent_flow(
                 told = cast("list[LLMMessage]", list(self.state.answered_tool_calls))
                 run = _ApprovalRun(agent, requested, told, answered)
                 _approval_run.set(run)
-            with self._conversation_streaming_enabled(agent.llm):
+            with (
+                self._conversation_streaming_enabled(agent.llm),
+                acknowledging(agent, request)
+                if live
+                else nullcontext(UsageMetrics()) as acknowledged,
+            ):
                 result = await agent.kickoff_async(
                     messages=messages,
                     input_files=cast(
@@ -735,9 +746,15 @@ def agent_flow(
                         baggage.get_baggage("flow_input_files") or None,
                     ),
                 )
+            if acknowledged.successful_requests and result.usage_metrics:
+                usage = UsageMetrics(**result.usage_metrics)
+                usage.add_usage_metrics(acknowledged)
+                result.usage_metrics = usage.model_dump()
             if run is not None:
                 if requested:
-                    run.told.extend(_calls_before_the_pause(messages, result.messages))
+                    run.told.extend(
+                        _calls_before_the_pause([*messages, *run.told], result.messages)
+                    )
                     run.told.extend(_steps_before_the_pause(result.todos))
                     if conversation_enabled:
                         paused = cast(
@@ -746,7 +763,10 @@ def agent_flow(
                         self.state.paused_tool_messages = [
                             *self.state.paused_tool_messages,
                             *_turn_tool_messages(
-                                _ran_before_the_pause(result.messages),
+                                [
+                                    *_ran_before_the_pause(result.messages),
+                                    *result._step_tool_messages,
+                                ],
                                 [*history, *paused],
                                 result._withheld_call_ids,
                             ),
@@ -767,7 +787,9 @@ def agent_flow(
                 tool_messages = [
                     *paused,
                     *_turn_tool_messages(
-                        result.messages, [*history, *paused], result._withheld_call_ids
+                        [*result.messages, *result._step_tool_messages],
+                        [*history, *paused],
+                        result._withheld_call_ids,
                     ),
                 ]
                 self.state.paused_tool_messages = []

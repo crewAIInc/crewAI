@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 from typing import TYPE_CHECKING, Annotated, Any, Final, Literal
 import uuid
+import warnings
 
 from crewai_core.platform_apps import PlatformApp
 from pydantic import (
@@ -19,7 +20,9 @@ from pydantic import (
     SerializeAsAny,
     SerializerFunctionWrapHandler,
     TypeAdapter,
+    ValidationInfo,
     WrapSerializer,
+    field_serializer,
     field_validator,
     model_validator,
 )
@@ -58,6 +61,12 @@ from crewai.utilities.config import process_config
 from crewai.utilities.i18n import I18N, get_i18n
 from crewai.utilities.logger import Logger
 from crewai.utilities.rpm_controller import RPMController
+from crewai.utilities.saved_credentials import (
+    RESTORE_HINT,
+    in_checkpoint,
+    restore_credentials,
+    save_credentials,
+)
 from crewai.utilities.string_utils import interpolate_only
 
 
@@ -88,11 +97,21 @@ _LLM_TYPE_REGISTRY: dict[str, str] = {
 }
 
 
-def _validate_llm_ref(value: Any) -> Any:
+def _validate_llm_ref(value: Any, info: ValidationInfo) -> Any:
     if isinstance(value, dict):
         import importlib
         import inspect
 
+        if (info.context or {}).get("from_checkpoint"):
+            missing: list[str] = []
+            value = restore_credentials(value, missing)
+            if missing:
+                warnings.warn(
+                    f"Model {value.get('model')!r} was restored without "
+                    f"{', '.join(missing)}, which a checkpoint does not hold. "
+                    f"{RESTORE_HINT}.",
+                    stacklevel=2,
+                )
         llm_type = value.get("llm_type")
         if not llm_type:
             model = (
@@ -183,12 +202,27 @@ def _serialize_executor_ref(value: Any) -> dict[str, Any] | None:
     return result
 
 
+def _llm_for_checkpoint(llm: Any, saved: Any) -> Any:
+    """Return a dump of ``llm`` with the credentials it leaves out, when a checkpoint is written.
+
+    A checkpoint is read back to resume a run. Any other dump stays without them.
+    """
+    if not in_checkpoint() or not isinstance(saved, dict):
+        return saved
+    left_out = {
+        name: save_credentials(held, credential=True)
+        for name, field in type(llm).model_fields.items()
+        if field.exclude and isinstance(held := getattr(llm, name, None), str)
+    }
+    return {**save_credentials(saved), **left_out}
+
+
 def _serialize_llm_ref(value: Any) -> dict[str, Any] | None:
     if value is None:
         return None
     if isinstance(value, str):
         return {"model": value}
-    result: dict[str, Any] = value.model_dump()
+    result: dict[str, Any] = _llm_for_checkpoint(value, value.model_dump())
     return result
 
 
@@ -587,6 +621,39 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
             validated_apps.append(app)
 
         return list(set(validated_apps))
+
+    @field_serializer("mcps", when_used="json")
+    def _serialize_mcps(
+        self, mcps: list[str | MCPServerConfig] | None
+    ) -> list[str | dict[str, Any]] | None:
+        if mcps is None:
+            return None
+        return [
+            save_credentials(
+                mcp if isinstance(mcp, str) else mcp.model_dump(mode="json")
+            )
+            for mcp in mcps
+        ]
+
+    @field_validator("mcps", mode="before")
+    @classmethod
+    def _restore_mcp_credentials(cls, mcps: Any, info: ValidationInfo) -> Any:
+        if not (info.context or {}).get("from_checkpoint") or not isinstance(
+            mcps, list
+        ):
+            return mcps
+        missing: list[str] = []
+        restored = [
+            restore_credentials(mcp, missing, "" if isinstance(mcp, dict) else "url")
+            for mcp in mcps
+        ]
+        if missing:
+            warnings.warn(
+                f"MCP servers were restored without {', '.join(missing)}, which a "
+                f"checkpoint does not hold. {RESTORE_HINT}.",
+                stacklevel=2,
+            )
+        return restored
 
     @field_validator("mcps")
     @classmethod
