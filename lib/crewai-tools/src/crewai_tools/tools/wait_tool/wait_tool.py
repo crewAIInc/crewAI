@@ -124,6 +124,7 @@ class WaitTool(BaseTool):
     max_seconds: float = Field(
         default=DEFAULT_MAX_SECONDS,
         gt=0,
+        allow_inf_nan=False,
         description="Upper bound, in seconds, for a single wait. Longer requests are capped to this value.",
     )
     cache_function: SerializableCallable = Field(
