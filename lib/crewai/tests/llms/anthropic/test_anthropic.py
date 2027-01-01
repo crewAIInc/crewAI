@@ -454,6 +454,7 @@ def test_anthropic_explicit_base_url_wins_over_api_base():
     )
 
     assert str(llm._client.base_url).rstrip("/") == "https://explicit.example.com"
+    assert "api_base" not in llm.additional_params
 
 
 def test_anthropic_client_params_override_defaults():

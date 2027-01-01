@@ -804,6 +804,7 @@ def test_azure_explicit_endpoint_wins_over_api_base():
         )
 
         assert llm.endpoint == "https://explicit.openai.azure.com/openai/deployments/gpt-4"
+        assert "api_base" not in llm.additional_params
 
 
 def test_azure_token_usage_tracking():
