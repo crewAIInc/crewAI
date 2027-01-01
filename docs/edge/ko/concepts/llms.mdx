@@ -763,6 +763,28 @@ CrewAI는 고유한 기능, 인증 방법, 모델 역량을 제공하는 다양�
     ```
   </Accordion>
 
+  <Accordion title="Protoface">
+    CrewAI의 기본 OpenAI 클라이언트로 Protoface를 사용하세요. `PROTOFACE_API_KEY`에 Protoface API 키를 설정하세요:
+
+    ```toml Code
+    PROTOFACE_API_KEY=<your-api-key>
+    ```
+
+    ```python Code
+    import os
+    from crewai import LLM
+
+    llm = LLM(
+        model="deepseek/deepseek-v4.1-flash-1214",
+        custom_openai=True,
+        base_url="https://llm.protoface.com/v1",
+        api_key=os.environ["PROTOFACE_API_KEY"],
+    )
+    ```
+
+    현재 가격이 포함된 [공개 모델 목록](https://llm.protoface.com/v1/models)의 모델 ID를 사용하세요. API 세부 사항은 [Protoface LLM API 가이드](https://docs.protoface.com/guides/llm-inference)를 참고하세요.
+  </Accordion>
+
   <Accordion title="DeepInfra">
     CrewAI는 네이티브 OpenAI 클라이언트로 DeepInfra에 연결하므로 LiteLLM 설치가 필요하지 않습니다.
 
