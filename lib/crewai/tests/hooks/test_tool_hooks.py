@@ -13,6 +13,7 @@ from crewai.hooks.tool_hooks import (
     get_before_tool_call_hooks,
     register_after_tool_call_hook,
     register_before_tool_call_hook,
+    run_before_tool_call_hooks,
 )
 import pytest
 
@@ -186,6 +187,19 @@ class TestBeforeToolCallHooks:
 
         result = allow_hook(context)
         assert result is None
+
+    def test_async_before_hook_is_rejected_and_blocks_execution(self, mock_tool):
+        async def deny_hook(context):
+            return False
+
+        register_before_tool_call_hook(deny_hook)
+        context = ToolCallHookContext(
+            tool_name="dangerous_tool",
+            tool_input={},
+            tool=mock_tool,
+        )
+
+        assert run_before_tool_call_hooks(context) is True
 
     def test_before_hook_can_modify_input(self, mock_tool):
         """Test that before hooks can modify tool input in-place."""
