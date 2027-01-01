@@ -336,7 +336,7 @@ def prepare_kickoff(
             except Exception:  # noqa: S110
                 pass
 
-    crew._task_output_handler.reset()
+    crew._task_output_handler.start_kickoff(len(crew.tasks))
     crew._logging_color = "bold_purple"
 
     _flow_files = baggage.get_baggage("flow_input_files")

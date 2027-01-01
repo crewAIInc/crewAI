@@ -31,12 +31,27 @@ def load_task_outputs(db_path: str | None = None) -> list[dict[str, Any]]:
         with sqlite3.connect(db_path) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
-            cursor.execute("""
+            columns = {
+                row[1]
+                for row in cursor.execute(
+                    "PRAGMA table_info(latest_kickoff_task_outputs)"
+                )
+            }
+            query = """
                 SELECT task_id, expected_output, output, task_index,
                        inputs, was_replayed, timestamp
                 FROM latest_kickoff_task_outputs
-                ORDER BY task_index
-            """)
+            """
+            if "kickoff_id" in columns:
+                # Rows are tagged per kickoff; show the run written last.
+                query += """
+                WHERE kickoff_id IS (
+                    SELECT kickoff_id FROM latest_kickoff_task_outputs
+                    ORDER BY rowid DESC LIMIT 1
+                )
+                """
+            query += " ORDER BY task_index"
+            cursor.execute(query)
             rows = cursor.fetchall()
     except sqlite3.Error as e:
         logger.error("Failed to load task outputs: %s", e)
