@@ -533,7 +533,10 @@ def test_openai_client_setup_with_extra_arguments():
     assert llm.max_tokens == 1000
     assert llm.top_p == 0.5
 
-    assert llm._client.max_retries == 3
+    assert llm.max_retries == 3
+    # The shared rate-limit loop owns the retry budget; the SDK must not
+    # retry the same call on top of it.
+    assert llm._client.max_retries == 0
     assert llm._client.timeout == 30
 
     with patch.object(
