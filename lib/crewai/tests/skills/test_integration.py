@@ -106,13 +106,14 @@ class TestSkillDiscoveryAndActivation:
         # METADATA-level skills must not leak full instructions into the prompt
         assert "Use this skill for travel planning." not in system
 
-    def test_agent_accepts_inline_skill_string(self) -> None:
+    @pytest.mark.parametrize("prefix", ["", "\ufeff"])
+    def test_agent_accepts_inline_skill_string(self, prefix: str) -> None:
         agent = Agent(
             role="Reviewer",
             goal="Review changes.",
             backstory="An experienced reviewer.",
             skills=[
-                "---\n"
+                f"{prefix}---\n"
                 "name: inline-review\n"
                 "description: Inline review guidance\n"
                 "---\n"

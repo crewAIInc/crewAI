@@ -135,9 +135,10 @@ class TestLoadSkill:
             "Follow these instructions."
         ]
 
-    def test_loads_inline_skill_with_crlf(self) -> None:
+    @pytest.mark.parametrize("prefix", ["", "\ufeff"])
+    def test_loads_inline_skill_with_crlf(self, prefix: str) -> None:
         inline_skill = (
-            "---\r\n"
+            f"{prefix}---\r\n"
             "name: inline-skill\r\n"
             "description: Inline guidance\r\n"
             "---\r\n"
