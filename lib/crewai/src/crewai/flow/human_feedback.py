@@ -61,7 +61,9 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+import json
 import logging
+import re
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from pydantic import BaseModel, Field, Secret, SecretBytes, SecretStr
@@ -391,6 +393,39 @@ def _pre_review_with_lessons(
         return method_output
 
 
+# A "-" bullet may have no space after it, but "-1" and "--flag" are not bullets.
+_LESSON_MARKER = re.compile(r"^(?:-(?![\d-])\s*|[*\u2022]\s+|\d+[.)]\s+)")
+
+
+def _parse_text_lessons(response: str) -> list[str]:
+    """Read lessons from a reply made without structured output.
+
+    The distill prompt asks for a list, so a JSON array (or an object with a
+    ``lessons`` array) is read as data and ``[]`` means no lessons. Otherwise
+    each line is a lesson, with one leading bullet or number marker removed.
+    """
+    from crewai.artifacts import unwrap_fence
+
+    text = unwrap_fence(response.strip())[0].strip()
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, dict):
+        parsed = parsed.get("lessons")
+    if isinstance(parsed, list):
+        return [
+            item.strip() for item in parsed if isinstance(item, str) and item.strip()
+        ]
+
+    lessons: list[str] = []
+    for line in text.split("\n"):
+        lesson = _LESSON_MARKER.sub("", line.strip(), count=1).strip()
+        if lesson and lesson != "NONE":
+            lessons.append(lesson)
+    return lessons
+
+
 def _distill_and_store_lessons(
     flow_instance: Flow[Any],
     method_name: str,
@@ -428,11 +463,7 @@ def _distill_and_store_lessons(
         else:
             response = llm_inst.call(messages)
             if isinstance(response, str):
-                lessons = [
-                    line.strip("- ").strip()
-                    for line in response.strip().split("\n")
-                    if line.strip() and line.strip() != "NONE"
-                ]
+                lessons = _parse_text_lessons(response)
 
         if lessons:
             mem.remember_many(lessons, source=learn_source)  # type: ignore[union-attr]
