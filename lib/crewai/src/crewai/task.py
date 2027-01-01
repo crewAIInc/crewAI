@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import Sequence
 from concurrent.futures import Future
 import contextvars
-from copy import copy as shallow_copy
+from copy import copy as shallow_copy, deepcopy
 import datetime
 from hashlib import md5
 import inspect
@@ -847,7 +847,7 @@ class Task(BaseModel):
                 pydantic_output, json_output = await self._aexport_output(result)
             else:
                 raw = result
-                pydantic_output, json_output = None, None
+                pydantic_output, json_output = self._export_output_locally(result)
 
             task_output = TaskOutput(
                 name=self.name or self.description,
@@ -1005,7 +1005,7 @@ class Task(BaseModel):
                 pydantic_output, json_output = self._export_output(result)
             else:
                 raw = result
-                pydantic_output, json_output = None, None
+                pydantic_output, json_output = self._export_output_locally(result)
 
             task_output = TaskOutput(
                 name=self.name or self.description,
@@ -1370,6 +1370,103 @@ Follow these guidelines:
 
         return pydantic_output, json_output
 
+    def _export_output_locally(
+        self, result: str | BaseModel
+    ) -> tuple[BaseModel | None, dict[str, Any] | None]:
+        """Validate structured output locally without invoking any LLM converter."""
+        model = self.output_pydantic or self.output_json
+        if not model:
+            return None, None
+
+        is_json_output = self.output_json is not None
+        if isinstance(result, BaseModel):
+            if isinstance(result, model):
+                return (
+                    (None, result.model_dump(mode="json"))
+                    if is_json_output
+                    else (result, None)
+                )
+            result = result.model_dump_json()
+
+        if not isinstance(result, str):
+            return None, None
+
+        try:
+            escaped_result = json.dumps(json.loads(result, strict=False))
+            model_output = validate_model(
+                result=escaped_result, model=model, is_json_output=is_json_output
+            )
+        except (json.JSONDecodeError, ValidationError, TypeError, ValueError):
+            return None, None
+
+        return self._unpack_model_output(
+            model_output, model, is_json_output=is_json_output
+        )
+
+    def _reconcile_guardrail_output(
+        self,
+        task_output: TaskOutput,
+        *,
+        pre_raw: str,
+        pre_pydantic: BaseModel | None,
+        pre_pydantic_snapshot: BaseModel | None,
+        pre_json_dict: dict[str, Any] | None,
+        pre_json_snapshot: dict[str, Any] | None,
+    ) -> bool:
+        """Keep guardrail-modified structured fields; refresh stale ones locally if raw changed.
+
+        Returns True when the guardrail explicitly changed structured fields or
+        when raw changed and fields were reconciled locally (no LLM export needed).
+        """
+        if not (self.output_pydantic or self.output_json):
+            return False
+
+        pydantic_changed = (
+            task_output.pydantic is not pre_pydantic
+            or task_output.pydantic != pre_pydantic_snapshot
+        )
+        json_changed = (
+            task_output.json_dict is not pre_json_dict
+            or task_output.json_dict != pre_json_snapshot
+        )
+        if pydantic_changed or json_changed:
+            return True
+
+        if task_output.raw != pre_raw:
+            pydantic_output, json_output = self._export_output_locally(task_output.raw)
+            task_output.pydantic = pydantic_output
+            task_output.json_dict = json_output
+            return True
+
+        return False
+
+    def _snapshot_structured_output(
+        self, task_output: TaskOutput
+    ) -> tuple[
+        str,
+        BaseModel | None,
+        BaseModel | None,
+        dict[str, Any] | None,
+        dict[str, Any] | None,
+    ]:
+        pre_pydantic = task_output.pydantic
+        pre_pydantic_snapshot = (
+            pre_pydantic.model_copy(deep=True)
+            if isinstance(pre_pydantic, BaseModel)
+            else pre_pydantic
+        )
+        pre_json_dict = task_output.json_dict
+        pre_json_snapshot = (
+            deepcopy(pre_json_dict) if pre_json_dict is not None else None
+        )
+        return (
+            task_output.raw,
+            pre_pydantic,
+            pre_pydantic_snapshot,
+            pre_json_dict,
+            pre_json_snapshot,
+        )
+
     @staticmethod
     def _unpack_model_output(
         model_output: dict[str, Any] | BaseModel | str,
@@ -1386,7 +1483,9 @@ Follow these guidelines:
                 return None, None
         if isinstance(model_output, BaseModel):
             return model_output, None
-        return None, model_output
+        if isinstance(model_output, dict):
+            return None, model_output
+        return None, None
 
     def _get_output_format(self) -> OutputFormat:
         if self.output_json:
@@ -1549,6 +1648,13 @@ Follow these guidelines:
         accumulated_failures: list[ToolFailureRecord] = list(task_output.tool_failures)
 
         for attempt in range(max_attempts):
+            (
+                pre_raw,
+                pre_pydantic,
+                pre_pydantic_snapshot,
+                pre_json_dict,
+                pre_json_snapshot,
+            ) = self._snapshot_structured_output(task_output)
             guardrail_result = process_guardrail(
                 output=task_output,
                 guardrail=guardrail,
@@ -1567,6 +1673,17 @@ Follow these guidelines:
                 task_output, to_export = self._apply_guardrail_result(
                     task_output, guardrail_result.result, accumulated_failures
                 )
+                if isinstance(guardrail_result.result, TaskOutput):
+                    reconciled = self._reconcile_guardrail_output(
+                        task_output,
+                        pre_raw=pre_raw,
+                        pre_pydantic=pre_pydantic,
+                        pre_pydantic_snapshot=pre_pydantic_snapshot,
+                        pre_json_dict=pre_json_dict,
+                        pre_json_snapshot=pre_json_snapshot,
+                    )
+                    if reconciled:
+                        to_export = None
                 if to_export is not None:
                     pydantic_output, json_output = self._export_output(to_export)
                     task_output.pydantic = pydantic_output
@@ -1624,7 +1741,7 @@ Follow these guidelines:
                     json_output = None
             else:
                 raw = result
-                pydantic_output, json_output = self._export_output(result)
+                pydantic_output, json_output = self._export_output_locally(result)
 
             task_output = TaskOutput(
                 name=self.name or self.description,
@@ -1666,6 +1783,13 @@ Follow these guidelines:
         accumulated_failures: list[ToolFailureRecord] = list(task_output.tool_failures)
 
         for attempt in range(max_attempts):
+            (
+                pre_raw,
+                pre_pydantic,
+                pre_pydantic_snapshot,
+                pre_json_dict,
+                pre_json_snapshot,
+            ) = self._snapshot_structured_output(task_output)
             guardrail_result = process_guardrail(
                 output=task_output,
                 guardrail=guardrail,
@@ -1684,6 +1808,17 @@ Follow these guidelines:
                 task_output, to_export = self._apply_guardrail_result(
                     task_output, guardrail_result.result, accumulated_failures
                 )
+                if isinstance(guardrail_result.result, TaskOutput):
+                    reconciled = self._reconcile_guardrail_output(
+                        task_output,
+                        pre_raw=pre_raw,
+                        pre_pydantic=pre_pydantic,
+                        pre_pydantic_snapshot=pre_pydantic_snapshot,
+                        pre_json_dict=pre_json_dict,
+                        pre_json_snapshot=pre_json_snapshot,
+                    )
+                    if reconciled:
+                        to_export = None
                 if to_export is not None:
                     pydantic_output, json_output = await self._aexport_output(to_export)
                     task_output.pydantic = pydantic_output
@@ -1741,7 +1876,7 @@ Follow these guidelines:
                     json_output = None
             else:
                 raw = result
-                pydantic_output, json_output = await self._aexport_output(result)
+                pydantic_output, json_output = self._export_output_locally(result)
 
             task_output = TaskOutput(
                 name=self.name or self.description,

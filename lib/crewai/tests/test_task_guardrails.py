@@ -892,3 +892,524 @@ def test_passing_guardrail_result_replaces_native_structured_output(guardrail_re
 
     assert result.pydantic == Score(name="y", score=9)
     assert json.loads(result.raw) == {"name": "y", "score": 9}
+
+
+def test_guardrail_receives_populated_output_pydantic():
+    """Verify that task_output.pydantic is populated and accessible inside guardrails."""
+    from pydantic import BaseModel
+
+    class EvaluationResult(BaseModel):
+        score: int
+        summary: str
+
+    captured_pydantic = []
+
+    def guardrail_func(output: TaskOutput):
+        assert output.pydantic is not None, "output.pydantic was None inside guardrail"
+        assert isinstance(output.pydantic, EvaluationResult)
+        assert output.pydantic.score == 95
+        captured_pydantic.append(output.pydantic)
+        return (True, output)
+
+    agent = Mock()
+    agent.role = "eval_agent"
+    agent.execute_task.return_value = '{"score": 95, "summary": "Great job"}'
+    agent.crew = None
+    agent.last_messages = []
+
+    task = create_smart_task(
+        description="Evaluate performance",
+        expected_output="EvaluationResult JSON",
+        output_pydantic=EvaluationResult,
+        guardrail=guardrail_func,
+    )
+
+    result = task.execute_sync(agent=agent)
+    assert len(captured_pydantic) == 1
+    assert result.pydantic is not None
+    assert result.pydantic.score == 95
+    assert result.pydantic.summary == "Great job"
+
+
+def _make_mock_agent(*, role: str, execute_return=None, async_return=None):
+    """Build a minimal Mock agent compatible with sync and async Task execution."""
+    from unittest.mock import AsyncMock
+
+    agent = Mock()
+    agent.role = role
+    agent.crew = None
+    agent.last_messages = []
+    agent.verbose = False
+    if execute_return is not None:
+        if isinstance(execute_return, list):
+            agent.execute_task.side_effect = execute_return
+        else:
+            agent.execute_task.return_value = execute_return
+    if async_return is not None:
+        if isinstance(async_return, list):
+            agent.aexecute_task = AsyncMock(side_effect=async_return)
+        else:
+            agent.aexecute_task = AsyncMock(return_value=async_return)
+    return agent
+
+
+def test_guardrail_blocks_llm_conversion_before_approval_sync():
+    """Unapproved non-JSON raw output must not be sent to convert_with_instructions."""
+    from pydantic import BaseModel
+
+    class EvaluationResult(BaseModel):
+        score: int
+        summary: str
+
+    def reject_secret(output: TaskOutput):
+        if "SECRET-TOKEN-123" in output.raw:
+            return (False, "Contains secret")
+        return (True, output)
+
+    agent = _make_mock_agent(
+        role="eval_agent",
+        execute_return="Unstructured output containing SECRET-TOKEN-123",
+    )
+    task = create_smart_task(
+        description="Evaluate performance",
+        expected_output="EvaluationResult JSON",
+        output_pydantic=EvaluationResult,
+        guardrail=reject_secret,
+        guardrail_max_retries=0,
+    )
+
+    with patch(
+        "crewai.utilities.converter.convert_with_instructions",
+        return_value=EvaluationResult(score=50, summary="rewritten"),
+    ) as mock_convert:
+        with pytest.raises(Exception, match="Contains secret"):
+            task.execute_sync(agent=agent)
+
+    mock_convert.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_guardrail_blocks_llm_conversion_before_approval_async():
+    """Async: unapproved non-JSON raw output must not hit async_convert_with_instructions."""
+    from pydantic import BaseModel
+
+    class EvaluationResult(BaseModel):
+        score: int
+        summary: str
+
+    def reject_secret(output: TaskOutput):
+        if "SECRET-TOKEN-123" in output.raw:
+            return (False, "Contains secret")
+        return (True, output)
+
+    agent = _make_mock_agent(
+        role="eval_agent",
+        async_return="Unstructured output containing SECRET-TOKEN-123",
+    )
+    task = create_smart_task(
+        description="Evaluate performance",
+        expected_output="EvaluationResult JSON",
+        output_pydantic=EvaluationResult,
+        guardrail=reject_secret,
+        guardrail_max_retries=0,
+    )
+
+    with patch(
+        "crewai.utilities.converter.async_convert_with_instructions",
+        return_value=EvaluationResult(score=50, summary="rewritten"),
+    ) as mock_aconvert:
+        with pytest.raises(Exception, match="Contains secret"):
+            await task.aexecute_sync(agent=agent)
+
+    mock_aconvert.assert_not_called()
+
+
+def test_guardrail_retry_blocks_llm_conversion_before_approval_sync():
+    """Retry loop must not send unapproved non-JSON output to convert_with_instructions."""
+    from pydantic import BaseModel
+
+    class EvaluationResult(BaseModel):
+        score: int
+        summary: str
+
+    def reject_all(output: TaskOutput):
+        return (False, "Blocked by policy")
+
+    agent = _make_mock_agent(
+        role="eval_agent",
+        execute_return=[
+            '{"score": 10, "summary": "first attempt"}',
+            "Unstructured retry containing RETRY-SECRET-456",
+        ],
+    )
+    task = create_smart_task(
+        description="Evaluate performance",
+        expected_output="EvaluationResult JSON",
+        output_pydantic=EvaluationResult,
+        guardrail=reject_all,
+        guardrail_max_retries=1,
+    )
+
+    with patch(
+        "crewai.utilities.converter.convert_with_instructions",
+        return_value=EvaluationResult(score=0, summary="rewritten"),
+    ) as mock_convert:
+        with pytest.raises(Exception, match="Blocked by policy"):
+            task.execute_sync(agent=agent)
+
+    mock_convert.assert_not_called()
+
+
+def test_guardrail_approved_pydantic_output_is_preserved_sync():
+    """A guardrail-approved TaskOutput.pydantic must not be overwritten by reparsing raw."""
+    from pydantic import BaseModel
+
+    class EvaluationResult(BaseModel):
+        score: int
+        summary: str
+
+    def approve_and_override(output: TaskOutput):
+        assert output.pydantic is not None
+        assert output.pydantic.score == 10
+        output.pydantic = EvaluationResult(score=99, summary="approved")
+        return (True, output)
+
+    agent = _make_mock_agent(
+        role="eval_agent",
+        execute_return='{"score": 10, "summary": "original"}',
+    )
+    task = create_smart_task(
+        description="Evaluate performance",
+        expected_output="EvaluationResult JSON",
+        output_pydantic=EvaluationResult,
+        guardrail=approve_and_override,
+    )
+
+    result = task.execute_sync(agent=agent)
+    assert result.pydantic is not None
+    assert result.pydantic.score == 99
+    assert result.pydantic.summary == "approved"
+
+
+@pytest.mark.asyncio
+async def test_guardrail_approved_pydantic_output_is_preserved_async():
+    """Async: a guardrail-approved TaskOutput.pydantic must not be overwritten by reparsing raw."""
+    from pydantic import BaseModel
+
+    class EvaluationResult(BaseModel):
+        score: int
+        summary: str
+
+    def approve_and_override(output: TaskOutput):
+        assert output.pydantic is not None
+        assert output.pydantic.score == 10
+        output.pydantic = EvaluationResult(score=99, summary="approved")
+        return (True, output)
+
+    agent = _make_mock_agent(
+        role="eval_agent",
+        async_return='{"score": 10, "summary": "original"}',
+    )
+    task = create_smart_task(
+        description="Evaluate performance",
+        expected_output="EvaluationResult JSON",
+        output_pydantic=EvaluationResult,
+        guardrail=approve_and_override,
+    )
+
+    result = await task.aexecute_sync(agent=agent)
+    assert result.pydantic is not None
+    assert result.pydantic.score == 99
+    assert result.pydantic.summary == "approved"
+
+
+def test_guardrail_approved_json_dict_is_preserved_sync():
+    """A guardrail-approved TaskOutput.json_dict must not be overwritten by reparsing raw."""
+    from pydantic import BaseModel
+
+    class EvaluationResult(BaseModel):
+        score: int
+        summary: str
+
+    def approve_and_override(output: TaskOutput):
+        assert output.json_dict == {"score": 10, "summary": "original"}
+        output.json_dict = {"score": 99, "summary": "approved"}
+        return (True, output)
+
+    agent = _make_mock_agent(
+        role="eval_agent",
+        execute_return='{"score": 10, "summary": "original"}',
+    )
+    task = create_smart_task(
+        description="Evaluate performance",
+        expected_output="EvaluationResult JSON",
+        output_json=EvaluationResult,
+        guardrail=approve_and_override,
+    )
+
+    result = task.execute_sync(agent=agent)
+    assert result.json_dict == {"score": 99, "summary": "approved"}
+
+
+@pytest.mark.asyncio
+async def test_guardrail_approved_json_dict_is_preserved_async():
+    """Async: a guardrail-approved TaskOutput.json_dict must not be overwritten by reparsing raw."""
+    from pydantic import BaseModel
+
+    class EvaluationResult(BaseModel):
+        score: int
+        summary: str
+
+    def approve_and_override(output: TaskOutput):
+        assert output.json_dict == {"score": 10, "summary": "original"}
+        output.json_dict = {"score": 99, "summary": "approved"}
+        return (True, output)
+
+    agent = _make_mock_agent(
+        role="eval_agent",
+        async_return='{"score": 10, "summary": "original"}',
+    )
+    task = create_smart_task(
+        description="Evaluate performance",
+        expected_output="EvaluationResult JSON",
+        output_json=EvaluationResult,
+        guardrail=approve_and_override,
+    )
+
+    result = await task.aexecute_sync(agent=agent)
+    assert result.json_dict == {"score": 99, "summary": "approved"}
+
+
+def test_guardrail_raw_redaction_clears_stale_structured_output_sync():
+    """Redacting raw to non-JSON must clear stale pre-guardrail pydantic without LLM conversion."""
+    from pydantic import BaseModel
+
+    class EvaluationResult(BaseModel):
+        score: int
+        summary: str
+
+    def redact_raw(output: TaskOutput):
+        output.raw = "REDACTED"
+        return (True, output)
+
+    agent = _make_mock_agent(
+        role="eval_agent",
+        execute_return='{"score": 95, "summary": "secret=sk-live-123"}',
+    )
+    task = create_smart_task(
+        description="Evaluate performance",
+        expected_output="EvaluationResult JSON",
+        output_pydantic=EvaluationResult,
+        guardrail=redact_raw,
+    )
+
+    with patch(
+        "crewai.utilities.converter.convert_with_instructions",
+        return_value=EvaluationResult(score=95, summary="secret=sk-live-123"),
+    ) as mock_convert:
+        result = task.execute_sync(agent=agent)
+
+    mock_convert.assert_not_called()
+    assert result.raw == "REDACTED"
+    assert result.pydantic is None
+    assert "sk-live-123" not in str(result)
+
+
+@pytest.mark.asyncio
+async def test_guardrail_raw_redaction_clears_stale_structured_output_async():
+    """Async: redacting raw to non-JSON must clear stale pre-guardrail pydantic without LLM conversion."""
+    from pydantic import BaseModel
+
+    class EvaluationResult(BaseModel):
+        score: int
+        summary: str
+
+    def redact_raw(output: TaskOutput):
+        output.raw = "REDACTED"
+        return (True, output)
+
+    agent = _make_mock_agent(
+        role="eval_agent",
+        async_return='{"score": 95, "summary": "secret=sk-live-123"}',
+    )
+    task = create_smart_task(
+        description="Evaluate performance",
+        expected_output="EvaluationResult JSON",
+        output_pydantic=EvaluationResult,
+        guardrail=redact_raw,
+    )
+
+    with patch(
+        "crewai.utilities.converter.async_convert_with_instructions",
+        return_value=EvaluationResult(score=95, summary="secret=sk-live-123"),
+    ) as mock_aconvert:
+        result = await task.aexecute_sync(agent=agent)
+
+    mock_aconvert.assert_not_called()
+    assert result.raw == "REDACTED"
+    assert result.pydantic is None
+    assert "sk-live-123" not in str(result)
+
+
+def test_guardrail_raw_redaction_updates_structured_output_when_valid_json_sync():
+    """Redacting raw to valid JSON must refresh structured output from the redacted raw."""
+    from pydantic import BaseModel
+
+    class EvaluationResult(BaseModel):
+        score: int
+        summary: str
+
+    def redact_json_raw(output: TaskOutput):
+        output.raw = '{"score": 95, "summary": "[REDACTED]"}'
+        return (True, output)
+
+    agent = _make_mock_agent(
+        role="eval_agent",
+        execute_return='{"score": 95, "summary": "secret=sk-live-123"}',
+    )
+    task = create_smart_task(
+        description="Evaluate performance",
+        expected_output="EvaluationResult JSON",
+        output_pydantic=EvaluationResult,
+        guardrail=redact_json_raw,
+    )
+
+    result = task.execute_sync(agent=agent)
+    assert result.pydantic is not None
+    assert result.pydantic.summary == "[REDACTED]"
+    assert "sk-live-123" not in str(result)
+
+
+@pytest.mark.asyncio
+async def test_guardrail_receives_populated_output_pydantic_async():
+    """Async positive case: valid JSON populates output.pydantic locally without LLM conversion."""
+    from pydantic import BaseModel
+
+    class EvaluationResult(BaseModel):
+        score: int
+        summary: str
+
+    captured = []
+
+    def guardrail_func(output: TaskOutput):
+        assert output.pydantic is not None
+        assert isinstance(output.pydantic, EvaluationResult)
+        assert output.pydantic.score == 95
+        captured.append(output.pydantic)
+        return (True, output)
+
+    agent = _make_mock_agent(
+        role="eval_agent",
+        async_return='{"score": 95, "summary": "Great job"}',
+    )
+    task = create_smart_task(
+        description="Evaluate performance",
+        expected_output="EvaluationResult JSON",
+        output_pydantic=EvaluationResult,
+        guardrail=guardrail_func,
+    )
+
+    with patch(
+        "crewai.utilities.converter.async_convert_with_instructions"
+    ) as mock_aconvert:
+        result = await task.aexecute_sync(agent=agent)
+
+    mock_aconvert.assert_not_called()
+    assert len(captured) == 1
+    assert result.pydantic is not None
+    assert result.pydantic.score == 95
+    assert result.pydantic.summary == "Great job"
+
+
+@pytest.mark.asyncio
+async def test_guardrail_retry_blocks_llm_conversion_before_approval_async():
+    """Async retry loop must not send unapproved non-JSON output to async_convert_with_instructions."""
+    from pydantic import BaseModel
+
+    class EvaluationResult(BaseModel):
+        score: int
+        summary: str
+
+    def reject_all(output: TaskOutput):
+        return (False, "Blocked by policy")
+
+    agent = _make_mock_agent(
+        role="eval_agent",
+        async_return=[
+            '{"score": 10, "summary": "first attempt"}',
+            "Unstructured retry containing RETRY-SECRET-456",
+        ],
+    )
+    task = create_smart_task(
+        description="Evaluate performance",
+        expected_output="EvaluationResult JSON",
+        output_pydantic=EvaluationResult,
+        guardrail=reject_all,
+        guardrail_max_retries=1,
+    )
+
+    with patch(
+        "crewai.utilities.converter.async_convert_with_instructions",
+        return_value=EvaluationResult(score=0, summary="rewritten"),
+    ) as mock_aconvert:
+        with pytest.raises(Exception, match="Blocked by policy"):
+            await task.aexecute_sync(agent=agent)
+
+    mock_aconvert.assert_not_called()
+
+
+def test_guardrail_in_place_pydantic_mutation_is_preserved():
+    """In-place mutation of output.pydantic (same object identity) must not be overwritten."""
+    from pydantic import BaseModel
+
+    class EvaluationResult(BaseModel):
+        score: int
+        summary: str
+
+    def mutate_in_place(output: TaskOutput):
+        assert output.pydantic is not None
+        output.pydantic.summary = "redacted-in-place"
+        return (True, output)
+
+    agent = _make_mock_agent(
+        role="eval_agent",
+        execute_return='{"score": 10, "summary": "secret-value"}',
+    )
+    task = create_smart_task(
+        description="Evaluate performance",
+        expected_output="EvaluationResult JSON",
+        output_pydantic=EvaluationResult,
+        guardrail=mutate_in_place,
+    )
+
+    result = task.execute_sync(agent=agent)
+    assert result.pydantic is not None
+    assert result.pydantic.summary == "redacted-in-place"
+
+
+def test_guardrail_explicit_empty_json_dict_is_preserved():
+    """Explicitly setting json_dict={} while sanitizing raw must not refill from raw."""
+    from pydantic import BaseModel
+
+    class EvaluationResult(BaseModel):
+        score: int
+        summary: str
+
+    def clear_json_dict(output: TaskOutput):
+        output.json_dict = {}
+        output.raw = '{"score": 10, "summary": "secret-value"}'
+        return (True, output)
+
+    agent = _make_mock_agent(
+        role="eval_agent",
+        execute_return='{"score": 10, "summary": "secret-value"}',
+    )
+    task = create_smart_task(
+        description="Evaluate performance",
+        expected_output="EvaluationResult JSON",
+        output_json=EvaluationResult,
+        guardrail=clear_json_dict,
+    )
+
+    result = task.execute_sync(agent=agent)
+    assert result.json_dict == {}
