@@ -2,8 +2,9 @@ import os
 from typing import Annotated, Any
 
 from crewai.tools import BaseTool, EnvVar
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 import requests
+from typing_extensions import Self
 
 
 class ParallelSearchInput(BaseModel):
@@ -43,6 +44,24 @@ class ParallelSearchInput(BaseModel):
         default=None, description="Optional source policy configuration"
     )
 
+    @model_validator(mode="after")
+    def _require_non_blank_query(self) -> Self:
+        """Refuse a request with nothing searchable in it.
+
+        A whitespace objective or a list of blank queries is truthy, so a
+        plain presence check lets it through to the API, where it fails
+        opaquely after a wasted call.
+        """
+        if self.search_queries is not None and any(
+            not query.strip() for query in self.search_queries
+        ):
+            raise ValueError("search_queries must not contain blank queries")
+        if not (self.objective and self.objective.strip()) and not (
+            self.search_queries
+        ):
+            raise ValueError("Provide at least one of 'objective' or 'search_queries'")
+        return self
+
 
 class ParallelSearchTool(BaseTool):
     name: str = "Parallel Web Search Tool"
@@ -79,7 +98,13 @@ class ParallelSearchTool(BaseTool):
         if not api_key:
             return "Error: PARALLEL_API_KEY environment variable is required"
 
-        if not objective and not search_queries:
+        # Direct _run calls bypass args_schema validation, so the
+        # non-blank requirement is enforced here too.
+        if search_queries is not None and any(
+            not query.strip() for query in search_queries
+        ):
+            return "Error: search_queries must not contain blank queries"
+        if not (objective and objective.strip()) and not search_queries:
             return "Error: Provide at least one of 'objective' or 'search_queries'"
 
         headers = {
