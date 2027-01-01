@@ -433,6 +433,30 @@ def test_anthropic_client_params_setup():
         assert merged_params["default_headers"] == {"X-Custom-Header": "test-value"}
 
 
+def test_anthropic_api_base_used_as_base_url():
+    """api_base routes requests to that endpoint when base_url is not set."""
+    llm = LLM(
+        model="anthropic/claude-3-5-sonnet-20241022",
+        api_key="test-key",
+        api_base="https://proxy.example.com/v1",
+    )
+
+    assert str(llm._client.base_url).rstrip("/") == "https://proxy.example.com/v1"
+
+
+def test_anthropic_explicit_base_url_wins_over_api_base():
+    """base_url keeps precedence over api_base."""
+    llm = LLM(
+        model="anthropic/claude-3-5-sonnet-20241022",
+        api_key="test-key",
+        base_url="https://explicit.example.com",
+        api_base="https://proxy.example.com/v1",
+    )
+
+    assert str(llm._client.base_url).rstrip("/") == "https://explicit.example.com"
+    assert "api_base" not in llm.additional_params
+
+
 def test_anthropic_client_params_override_defaults():
     """
     Test that client_params can override default client parameters
