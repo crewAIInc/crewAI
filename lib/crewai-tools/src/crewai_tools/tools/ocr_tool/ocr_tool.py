@@ -4,6 +4,7 @@ This tool provides functionality for extracting text from images using supported
 """
 
 import base64
+from pathlib import Path
 from typing import Any
 
 from crewai.llm import LLM
@@ -12,6 +13,24 @@ from crewai.utilities.types import LLMMessage
 from pydantic import BaseModel, Field
 
 from crewai_tools.security.safe_path import validate_file_path
+
+
+# Data-URI media type per local image extension. Labeling every local
+# file image/jpeg mislabels PNG/GIF/WebP payloads, which providers that
+# validate the declared type against the bytes can reject. Unrecognized
+# extensions keep the historical JPEG fallback.
+_IMAGE_MEDIA_TYPES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+}
+
+
+def _image_media_type(image_path: str) -> str:
+    """Return the data-URI media type for a local image path."""
+    return _IMAGE_MEDIA_TYPES.get(Path(image_path).suffix.lower(), "image/jpeg")
 
 
 class OCRToolSchema(BaseModel):
@@ -71,7 +90,8 @@ class OCRTool(BaseTool):
             image_data = image_path_url
         else:
             base64_image = self._encode_image(image_path_url)
-            image_data = f"data:image/jpeg;base64,{base64_image}"
+            media_type = _image_media_type(image_path_url)
+            image_data = f"data:{media_type};base64,{base64_image}"
 
         messages: list[LLMMessage] = [
             {

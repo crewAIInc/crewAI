@@ -22,6 +22,22 @@ COMPLEXITY_MODEL_MAP: dict[ComplexityLevel, str] = {
 # Model used when no complexity level or explicit model/LLM is provided.
 DEFAULT_MODEL: str = COMPLEXITY_MODEL_MAP["medium"]
 
+# Data-URI media type per supported local image extension. Labeling every
+# local file image/jpeg mislabels PNG/GIF/WebP payloads, which providers
+# that validate the declared type against the bytes can reject.
+_IMAGE_MEDIA_TYPES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+}
+
+
+def _image_media_type(image_path: str) -> str:
+    """Return the data-URI media type for a local image path."""
+    return _IMAGE_MEDIA_TYPES.get(Path(image_path).suffix.lower(), "image/jpeg")
+
 
 class ImagePromptSchema(BaseModel):
     """Input for Vision Tool."""
@@ -150,7 +166,8 @@ class VisionTool(BaseTool):
             else:
                 try:
                     base64_image = self._encode_image(image_path_url)
-                    image_data = f"data:image/jpeg;base64,{base64_image}"
+                    media_type = _image_media_type(image_path_url)
+                    image_data = f"data:{media_type};base64,{base64_image}"
                 except Exception as e:
                     return f"Error processing image: {e!s}"
 

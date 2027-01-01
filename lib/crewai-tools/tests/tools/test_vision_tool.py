@@ -204,3 +204,28 @@ def test_model_setter_switches_cached_model(mock_llm_cls: MagicMock) -> None:
     assert tool._run(image_path_url=IMAGE_URL) == "default answer"
     assert tool.llm is default_llm
     assert mock_llm_cls.call_count == 2
+
+
+@pytest.mark.parametrize(
+    ("filename", "media_type"),
+    [
+        ("image.png", "image/png"),
+        ("image.gif", "image/gif"),
+        ("image.webp", "image/webp"),
+        ("image.jpg", "image/jpeg"),
+    ],
+)
+def test_local_image_data_uri_uses_the_files_media_type(
+    filename: str, media_type: str, tmp_path, monkeypatch
+) -> None:
+    """A local PNG/GIF/WebP must not be labeled image/jpeg in the data URI."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / filename).write_bytes(b"fake-image-bytes")
+    llm = _llm_mock()
+
+    result = VisionTool(llm=llm)._run(image_path_url=filename)
+
+    assert result == "described"
+    messages = llm.call.call_args.kwargs["messages"]
+    url = messages[0]["content"][1]["image_url"]["url"]
+    assert url.startswith(f"data:{media_type};base64,")
