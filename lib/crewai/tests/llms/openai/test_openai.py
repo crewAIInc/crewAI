@@ -6,6 +6,7 @@ from typing import Any
 from unittest.mock import patch, MagicMock
 import openai
 import pytest
+from pydantic import BaseModel
 
 from crewai.llm import LLM
 from crewai.llms.context_window import CONTEXT_WINDOW_USAGE_RATIO
@@ -715,6 +716,64 @@ def test_openai_streaming_with_response_model():
 
         assert "input" not in call_kwargs
         assert "text_format" not in call_kwargs
+
+
+class _EmptyCollection(BaseModel):
+    """A valid model that is falsy because it defines ``__len__``."""
+
+    items: list[str]
+
+    def __len__(self) -> int:
+        return len(self.items)
+
+
+def test_openai_streaming_with_falsy_response_model():
+    """A parsed model that evaluates to False must still be returned."""
+    llm = LLM(model="openai/gpt-4o", stream=True)
+    parsed = _EmptyCollection(items=[])
+
+    with patch.object(llm._client.beta.chat.completions, "stream") as mock_stream:
+        stream_obj = MagicMock()
+        stream_obj.__enter__ = MagicMock(return_value=stream_obj)
+        stream_obj.__exit__ = MagicMock(return_value=None)
+        stream_obj.__iter__ = MagicMock(return_value=iter([]))
+        stream_obj.get_final_completion = MagicMock(
+            return_value=MagicMock(choices=[MagicMock(message=MagicMock(parsed=parsed))])
+        )
+        mock_stream.return_value = stream_obj
+
+        result = llm.call("Test question", response_model=_EmptyCollection)
+
+    assert result is parsed
+
+
+def test_openai_non_streaming_with_falsy_response_model():
+    """A falsy parsed model is returned without a second, unstructured request."""
+    llm = LLM(model="openai/gpt-4o")
+    parsed = _EmptyCollection(items=[])
+    raw = MagicMock(
+        text=json.dumps({"choices": [{"index": 0}]}),
+        **{
+            "parse.return_value": MagicMock(
+                choices=[MagicMock(message=MagicMock(parsed=parsed, refusal=None))]
+            )
+        },
+    )
+
+    with (
+        patch.object(
+            llm._client.beta.chat.completions.with_raw_response,
+            "parse",
+            return_value=raw,
+        ),
+        patch.object(
+            llm._client.chat.completions.with_raw_response, "create"
+        ) as mock_create,
+    ):
+        result = llm.call("Test question", response_model=_EmptyCollection)
+
+    assert result is parsed
+    mock_create.assert_not_called()
 
 
 @pytest.mark.vcr()
