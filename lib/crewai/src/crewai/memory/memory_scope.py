@@ -15,6 +15,7 @@ from crewai.memory.types import (
     ScopeInfo,
 )
 from crewai.memory.unified_memory import Memory
+from crewai.memory.utils import join_scope_paths
 
 
 def _ensure_memory_kind(value: Any) -> Any:
@@ -279,7 +280,11 @@ class MemorySlice(BaseModel):
         source: str | None = None,
         private: bool = False,
     ) -> MemoryRecord | None:
-        """Remember into an explicit scope. No-op when read_only=True."""
+        """Remember into an explicit scope. No-op when read_only=True.
+
+        ``scope`` is used as given and is not joined with the slice's roots: a
+        slice spans several scopes, so a write must name the full scope path.
+        """
         if self.read_only:
             return None
         return self._require_memory().remember(
@@ -308,7 +313,7 @@ class MemorySlice(BaseModel):
         for sc in self.scopes:
             matches = self._require_memory().recall(
                 query,
-                scope=sc,
+                scope=join_scope_paths(sc, scope),
                 categories=cats,
                 limit=limit * _RECALL_OVERSAMPLE_FACTOR,
                 depth=depth,
@@ -334,7 +339,7 @@ class MemorySlice(BaseModel):
         """List scopes across all slice roots."""
         out: list[str] = []
         for sc in self.scopes:
-            full = f"{sc.rstrip('/')}{path}" if sc != "/" else path
+            full = join_scope_paths(sc, path)
             out.extend(self._require_memory().list_scopes(full))
         return sorted(set(out))
 
@@ -346,7 +351,7 @@ class MemorySlice(BaseModel):
         newest: datetime | None = None
         children: list[str] = []
         for sc in self.scopes:
-            full = f"{sc.rstrip('/')}{path}" if sc != "/" else path
+            full = join_scope_paths(sc, path)
             inf = self._require_memory().info(full)
             total_records += inf.record_count
             all_categories.update(inf.categories)
@@ -376,7 +381,7 @@ class MemorySlice(BaseModel):
         """Categories and counts across slice scopes."""
         counts: dict[str, int] = {}
         for sc in self.scopes:
-            full = (f"{sc.rstrip('/')}{path}" if sc != "/" else path) if path else sc
+            full = join_scope_paths(sc, path) if path else sc
             for k, v in self._require_memory().list_categories(full).items():
                 counts[k] = counts.get(k, 0) + v
         return counts
