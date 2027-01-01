@@ -42,3 +42,31 @@ def test_happy_path(mock_post, monkeypatch):
     # Validate host against allowed set instead of substring matching
     allowed_hosts = {"www.un.org", "un.org"}
     assert any(urlparse(u).netloc in allowed_hosts for u in urls)
+
+
+def test_blank_objective_and_queries_are_refused(monkeypatch):
+    """Whitespace-only input has nothing searchable; refuse before the API."""
+    import pytest
+    from pydantic import ValidationError
+
+    from crewai_tools.tools.parallel_tools.parallel_search_tool import (
+        ParallelSearchInput,
+    )
+
+    for kwargs in (
+        {},
+        {"objective": "   "},
+        {"search_queries": [""]},
+        {"search_queries": ["valid", "  "]},
+    ):
+        with pytest.raises(ValidationError):
+            ParallelSearchInput(**kwargs)
+
+    monkeypatch.setenv("PARALLEL_API_KEY", "test")
+    tool = ParallelSearchTool()
+    with patch(
+        "crewai_tools.tools.parallel_tools.parallel_search_tool.requests.post"
+    ) as mock_post:
+        assert "at least one" in tool._run(objective="   ")
+        assert "blank" in tool._run(search_queries=[""])
+        mock_post.assert_not_called()
