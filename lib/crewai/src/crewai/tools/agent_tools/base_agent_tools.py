@@ -16,6 +16,13 @@ class BaseAgentTool(BaseTool):
     """Base class for agent-related tools"""
 
     agents: list[BaseAgent] = Field(description="List of available agents")
+    allowed_tools: list[BaseTool] | None = Field(
+        default=None,
+        description=(
+            "Tools the task being delegated may use, taken from the delegating "
+            "task's own tools. None leaves the coworker's tools untouched."
+        ),
+    )
 
     def sanitize_agent_name(self, name: str) -> str:
         """
@@ -109,15 +116,32 @@ class BaseAgentTool(BaseTool):
 
         selected_agent = agent[0]
         try:
+            # The delegating task may limit which tools it is allowed to use;
+            # the coworker doing the delegated work runs under that same limit
+            # instead of reaching for every tool it owns. Delegation tools are
+            # left out: they belong to the delegating agent, and handing them
+            # on would let the coworker re-delegate around the limit.
+            allowed_tools = (
+                None
+                if self.allowed_tools is None
+                else [
+                    tool
+                    for tool in self.allowed_tools
+                    if not isinstance(tool, BaseAgentTool)
+                ]
+            )
             task_with_assigned_agent = Task(
                 description=task,
                 agent=selected_agent,
                 expected_output=I18N_DEFAULT.slice("manager_request"),
+                tools=allowed_tools or [],
             )
             logger.debug(
                 f"Created task for agent '{self.sanitize_agent_name(selected_agent.role)}': {task}"
             )
-            return selected_agent.execute_task(task_with_assigned_agent, context)
+            return selected_agent.execute_task(
+                task_with_assigned_agent, context, tools=allowed_tools
+            )
         except Exception as e:
             return I18N_DEFAULT.errors("agent_tool_execution_error").format(
                 agent_role=self.sanitize_agent_name(selected_agent.role), error=str(e)
