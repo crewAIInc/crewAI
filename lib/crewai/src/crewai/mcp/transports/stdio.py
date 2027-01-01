@@ -5,6 +5,7 @@ from collections.abc import Callable
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -81,6 +82,22 @@ def _signal_process_tree(process: subprocess.Popen[bytes], force: bool) -> None:
         return
 
 
+def _batch_command_line(command: str, args: list[str]) -> str:
+    """Quote a batch file's arguments for ``cmd.exe``, which runs it.
+
+    ``subprocess`` quotes only arguments with spaces, so ``cmd.exe`` would end
+    the command at the ``&`` of a URL and expand ``%NAME%``.
+    """
+    quoted = [f'"{command}"']
+    for arg in args:
+        # The server's own parser halves backslashes that precede a quote.
+        arg = re.sub(r'(\\*)"', r'\1\1""', arg)
+        arg = re.sub(r"(\\+)\Z", r"\1\1", arg)
+        # `%cd:~,%` expands to nothing, so the `%` before it stays literal.
+        quoted.append('"' + arg.replace("%", "%%cd:~,%") + '"')
+    return " ".join(quoted)
+
+
 def _start_process(
     command: str, args: list[str], env: dict[str, str]
 ) -> subprocess.Popen[bytes]:
@@ -89,9 +106,12 @@ def _start_process(
         # CreateProcess does not look up `npx.cmd` for `npx`.
         command = shutil.which(command, path=env.get("PATH")) or command
         creationflags = subprocess.CREATE_NO_WINDOW
+    command_line: list[str] | str = [command, *args]
+    if sys.platform == "win32" and command.lower().endswith((".cmd", ".bat")):
+        command_line = _batch_command_line(command, args)
     # The command is the server the application configured, not model input.
     return subprocess.Popen(  # noqa: S603
-        [command, *args],
+        command_line,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         env=env,
