@@ -194,6 +194,8 @@ def _write(agent: Agent, llm: BaseLLM, request: list[LLMMessage]) -> str:
         response = llm.call(messages, response_model=shape, from_agent=agent)
     if isinstance(response, str):
         response = shape.model_validate_json(response)
+    elif isinstance(response, dict):
+        response = shape.model_validate(response)
     if isinstance(response, _DecidedAcknowledgement) and response.wait == "no":
         return ""
     # A structured answer doesn't reach the hooks that check and redact what is said.

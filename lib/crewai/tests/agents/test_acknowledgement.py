@@ -359,6 +359,25 @@ def test_one_model_decides_and_writes_the_line_in_one_request(heard, wait):
     assert result.usage_metrics["successful_requests"] == 2
 
 
+@pytest.mark.parametrize("wait", ["yes", "no", "invalid"])
+def test_dictionary_acknowledgement_respects_the_wait_decision(wait: str) -> None:
+    """A structured dictionary can supply the line without changing the answer."""
+
+    class DictLLM(ChatLLM):
+        def call(self, messages: Any, *args: Any, **kwargs: Any) -> Any:
+            if kwargs.get("response_model") is not None:
+                return {"wait": wait, "line": LINE}
+            return super().call(messages, *args, **kwargs)
+
+    llm = DictLLM("only")
+    llm.before_answer = join_side_call
+
+    text, result = talk(agent_flow(lambda: make_agent(llm))())
+
+    assert text == (f"{LINE}\n\nfrom only" if wait == "yes" else "from only")
+    assert result.raw == "from only"
+
+
 def test_one_model_that_says_yes_without_a_line_shows_nothing(heard):
     llm = ChatLLM("only")
     llm.line, llm.before_answer = " ", join_side_call
