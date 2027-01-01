@@ -1574,7 +1574,24 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             self._pending_feedback_context = None
 
             if self.persistence is not None:
-                self.persistence.clear_pending_feedback(context.flow_id)
+                clear_params = inspect.signature(
+                    self.persistence.clear_pending_feedback
+                ).parameters
+                accepts_expected = "expected_requested_at" in clear_params or any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD
+                    for p in clear_params.values()
+                )
+                if accepts_expected:
+                    cleared = self.persistence.clear_pending_feedback(
+                        context.flow_id,
+                        expected_requested_at=context.requested_at,
+                    )
+                    if cleared == 0:
+                        raise ValueError(
+                            f"No pending feedback found for flow_id: {context.flow_id}"
+                        )
+                else:
+                    self.persistence.clear_pending_feedback(context.flow_id)
         except Exception as e:
             if not self.suppress_flow_events:
                 crewai_event_bus.emit(

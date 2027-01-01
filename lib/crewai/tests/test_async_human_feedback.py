@@ -1987,3 +1987,80 @@ class TestExactOptionOnResume:
                 flow.resume("Approved")
 
         assert routed == []
+
+    @pytest.mark.asyncio
+    async def test_concurrent_resume_from_pending_runs_listeners_once(self) -> None:
+        import asyncio
+
+        sent: list[str] = []
+
+        class WebhookProvider:
+            def request_feedback(self, context: Any, flow: Any) -> None:
+                raise HumanFeedbackPending(context=context)
+
+        class EmailFlow(Flow):
+            suppress_flow_events = True
+
+            @start()
+            @human_feedback(message="Send this email?", provider=WebhookProvider())
+            def draft(self) -> str:
+                return "Hello"
+
+            @listen(draft)
+            def send(self, review: Any) -> str:
+                sent.append(review.output)
+                return "email sent"
+
+        async def handle_feedback_webhook(
+            flow_id: str, persistence: SQLiteFlowPersistence, feedback: str
+        ) -> str:
+            restored = EmailFlow.from_pending(flow_id, persistence)
+            return await restored.resume_async(feedback)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            persistence = SQLiteFlowPersistence(os.path.join(tmpdir, "flows.db"))
+            paused = await EmailFlow(persistence=persistence).kickoff_async()
+            flow_id = paused.context.flow_id
+
+            results = await asyncio.gather(
+                handle_feedback_webhook(flow_id, persistence, "yes"),
+                handle_feedback_webhook(flow_id, persistence, "yes"),
+                return_exceptions=True,
+            )
+
+        successes = [r for r in results if r == "email sent"]
+        errors = [r for r in results if isinstance(r, ValueError)]
+        assert successes == ["email sent"]
+        assert len(errors) == 1
+        assert f"No pending feedback found for flow_id: {flow_id}" in str(errors[0])
+        assert sent == ["Hello"]
+
+    def test_clear_pending_feedback_checks_expected_requested_at(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            persistence = SQLiteFlowPersistence(os.path.join(tmpdir, "flows.db"))
+            first_ts = datetime(2026, 1, 1, 12, 0, 0)
+            second_ts = datetime(2026, 1, 1, 12, 5, 0)
+            ctx = PendingFeedbackContext(
+                flow_id="race-check",
+                flow_class="test.Flow",
+                method_name="method",
+                method_output="out",
+                message="msg",
+                requested_at=second_ts,
+            )
+            persistence.save_pending_feedback("race-check", ctx, {"v": 1})
+
+            assert (
+                persistence.clear_pending_feedback(
+                    "race-check", expected_requested_at=first_ts
+                )
+                == 0
+            )
+            assert persistence.load_pending_feedback("race-check") is not None
+            assert (
+                persistence.clear_pending_feedback(
+                    "race-check", expected_requested_at=second_ts
+                )
+                == 1
+            )
+            assert persistence.load_pending_feedback("race-check") is None
