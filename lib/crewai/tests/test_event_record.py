@@ -183,6 +183,23 @@ class TestEdgeWiring:
         node = g.get(e.event_id)
         assert node.neighbors("parent") == []
 
+    def test_re_adding_event_id_does_not_corrupt_edges(self):
+        g = EventRecord()
+        parent = _event("parent")
+        child = _event("child", parent_event_id=parent.event_id)
+        g.add(parent)
+        g.add(child)
+
+        g.add(child)
+        assert g.get(parent.event_id).neighbors("child") == [child.event_id]
+        assert g.get(child.event_id).neighbors("parent") == [parent.event_id]
+
+        conflicting = _event("child")
+        conflicting.event_id = child.event_id
+        g.add(conflicting)
+        assert g.get(parent.event_id).neighbors("child") == [child.event_id]
+        assert g.get(child.event_id).neighbors("parent") == [parent.event_id]
+
 
 
 

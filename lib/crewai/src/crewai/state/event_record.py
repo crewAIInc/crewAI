@@ -117,6 +117,8 @@ class EventRecord(BaseModel):
             The created node.
         """
         with self._lock.w_locked():
+            if event.event_id in self.nodes:
+                return self.nodes[event.event_id]
             node = EventNode(event=event)
             self.nodes[event.event_id] = node
 
