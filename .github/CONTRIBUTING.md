@@ -145,8 +145,8 @@ Docs use [Mintlify](https://mintlify.com/) and live in `docs/`. The site is conf
 Supported languages: English (`en`), Arabic (`ar`), Korean (`ko`), Brazilian Portuguese (`pt-BR`).
 
 When adding or modifying documentation:
-- Edit the English version in `docs/en/` first
-- Update translations in `docs/{ar,ko,pt-BR}/` to maintain parity
+- Edit the English version in `docs/edge/en/` first
+- Update translations in `docs/edge/{ar,ko,pt-BR}/` to maintain parity
 - Keep all MDX/JSX syntax, code blocks, and URLs unchanged in translations
 - Update `docs/docs.json` navigation if adding new pages
 
