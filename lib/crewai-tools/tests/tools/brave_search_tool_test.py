@@ -838,3 +838,56 @@ class TestLegacyBraveSearchToolApiKey:
             tool._run(q="test")
 
         assert captured["X-Subscription-Token"] == "explicit-key"
+
+
+def test_web_refine_response_tolerates_null_web_and_results(web_tool):
+    """Explicit JSON nulls are not missing keys: .get(key, default) keeps them."""
+    assert web_tool._refine_response({"web": None}) == []
+    assert web_tool._refine_response({"web": {"results": None}}) == []
+
+
+@pytest.mark.parametrize("tool_fixture", ["image_tool", "news_tool", "video_tool"])
+def test_refine_response_tolerates_null_results(tool_fixture, request):
+    tool = request.getfixturevalue(tool_fixture)
+    assert tool._refine_response({"results": None}) == []
+
+
+def test_image_refine_response_tolerates_null_properties(image_tool):
+    result = image_tool._refine_response(
+        {"results": [{"title": "Pic", "properties": None}]}
+    )
+    assert result == [{"title": "Pic", "url": None, "dimensions": None}]
+
+
+@patch("crewai_tools.tools.brave_search_tool.base.time.sleep")
+@patch("crewai_tools.tools.brave_search_tool.base.requests.get")
+def test_429_with_non_object_error_body_still_retries(mock_get, mock_sleep, web_tool):
+    """A proxy can answer 429 with a JSON array; that must not crash the
+    retry decision with AttributeError instead of retrying."""
+    resp_429 = _mock_response(status_code=429, json_data=[{"error": "slow down"}])
+    resp_200 = _mock_response(status_code=200, json_data={"web": {"results": []}})
+    mock_get.side_effect = [resp_429, resp_200]
+
+    assert web_tool._run(query="test") == []
+    assert mock_get.call_count == 2
+
+
+@patch("crewai_tools.tools.brave_search_tool.base.requests.get")
+def test_non_object_success_body_raises_runtime_error(mock_get, web_tool):
+    mock_get.return_value = _mock_response(status_code=200, json_data=[{"title": "x"}])
+
+    with pytest.raises(RuntimeError, match="invalid JSON"):
+        web_tool._run(query="test")
+
+
+def test_legacy_tool_tolerates_null_web():
+    from crewai_tools.tools.brave_search_tool.brave_search_tool import BraveSearchTool
+
+    tool = BraveSearchTool(api_key="<redacted>")
+    response = MagicMock()
+    response.json.return_value = {"web": None}
+    with patch(
+        "crewai_tools.tools.brave_search_tool.brave_search_tool.requests.get",
+        return_value=response,
+    ):
+        assert tool._run(q="test") == "[]"

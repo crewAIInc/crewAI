@@ -32,7 +32,8 @@ class BraveNewsSearchTool(BraveSearchToolBase):
         return params
 
     def _refine_response(self, response: dict[str, Any]) -> list[dict[str, Any]]:
-        results = response.get("results", [])
+        # {"results": null} is not a missing key; read it as no results.
+        results = response.get("results") or []
         return [
             {
                 "url": result.get("url"),

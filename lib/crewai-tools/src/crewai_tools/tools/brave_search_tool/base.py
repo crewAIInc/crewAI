@@ -31,6 +31,8 @@ def _parse_error_body(resp: requests.Response) -> dict[str, Any] | None:
     """Extract the structured "error" object from a Brave API error response."""
     try:
         body = resp.json()
+        if not isinstance(body, dict):
+            return None
         error = body.get("error")
         return error if isinstance(error, dict) else None
     except (ValueError, KeyError):
@@ -218,6 +220,10 @@ class BraveSearchToolBase(BaseTool, ABC):
             if resp.ok:
                 try:
                     result: dict[str, Any] = resp.json()
+                    if not isinstance(result, dict):
+                        raise ValueError(
+                            f"expected a JSON object, got {type(result).__name__}"
+                        )
                     return result
                 except ValueError as exc:
                     raise RuntimeError(

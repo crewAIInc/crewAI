@@ -32,15 +32,20 @@ class BraveImageSearchTool(BraveSearchToolBase):
         return params
 
     def _refine_response(self, response: dict[str, Any]) -> list[dict[str, Any]]:
-        results = response.get("results", [])
-        return [
-            {
-                "title": result.get("title"),
-                "url": result.get("properties", {}).get("url"),
-                "dimensions": f"{w}x{h}"
-                if (w := result.get("properties", {}).get("width"))
-                and (h := result.get("properties", {}).get("height"))
-                else None,
-            }
-            for result in results
-        ]
+        # Explicit JSON nulls are not missing keys, so `or` rather than a
+        # .get() default: {"results": null} / {"properties": null} must
+        # read as absent, not crash.
+        results = response.get("results") or []
+        refined = []
+        for result in results:
+            properties = result.get("properties") or {}
+            width = properties.get("width")
+            height = properties.get("height")
+            refined.append(
+                {
+                    "title": result.get("title"),
+                    "url": properties.get("url"),
+                    "dimensions": f"{width}x{height}" if width and height else None,
+                }
+            )
+        return refined
