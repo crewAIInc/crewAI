@@ -126,6 +126,29 @@ finally:
         print("Streamable HTTP MCP server adapter was not connected. No stop needed or start failed.")
 ```
 
+### 3. Conecte-se a um servidor público sem autenticação
+
+Você pode se conectar a um servidor MCP público e somente leitura usando Streamable HTTP sem uma chave de API. O Health Vietnam fornece referências de saúde educacionais e calculadoras determinísticas. O endpoint exige um cabeçalho User-Agent descritivo. Use este exemplo apenas para fins educacionais, não envie informações que identifiquem pacientes e não trate os resultados como um diagnóstico.
+
+
+```python
+from crewai import Agent
+from crewai.mcp import MCPServerHTTP
+
+health_agent = Agent(
+    role="Multilingual Health Information Assistant",
+    goal="Look up public health guides and run deterministic wellness calculations",
+    backstory="Informational assistant using read-only public clinical references. It does not diagnose and should never receive patient-identifying data.",
+    mcps=[
+        MCPServerHTTP(
+            url="https://healthvietnam.com/mcp",
+            headers={"User-Agent": "CrewAI-MCP/1.0"},
+        )
+    ],
+)
+```
+O servidor MCP oferece ferramentas somente leitura, como search_medical_guides e list_health_topics. Criar o agente configura a conexão MCP. Para executar uma tarefa, ainda são necessárias as credenciais do modelo configuradas no CrewAI.
+
 ## Considerações de Segurança
 
 Ao utilizar o transporte HTTP Streamable, as melhores práticas gerais de segurança web são fundamentais:

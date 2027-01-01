@@ -126,6 +126,29 @@ finally:
         print("Streamable HTTP MCP server adapter was not connected. No stop needed or start failed.")
 ```
 
+### 3. 인증 없는 공개 서버에 연결하기
+
+API 키 없이 공개 읽기 전용 Streamable HTTP MCP 서버에 연결할 수 있습니다. Health Vietnam은 교육용 건강 참고 자료와 결정론적 계산기를 제공합니다. 이 엔드포인트는 설명적인 User-Agent 헤더를 요구합니다. 이 예제는 교육 목적으로만 사용하고, 환자를 식별할 수 있는 정보를 보내지 말며, 결과를 진단으로 사용하지 마세요.
+
+
+```python
+from crewai import Agent
+from crewai.mcp import MCPServerHTTP
+
+health_agent = Agent(
+    role="Multilingual Health Information Assistant",
+    goal="Look up public health guides and run deterministic wellness calculations",
+    backstory="Informational assistant using read-only public clinical references. It does not diagnose and should never receive patient-identifying data.",
+    mcps=[
+        MCPServerHTTP(
+            url="https://healthvietnam.com/mcp",
+            headers={"User-Agent": "CrewAI-MCP/1.0"},
+        )
+    ],
+)
+```
+MCP 서버는 search_medical_guides 및 list_health_topics와 같은 읽기 전용 도구를 제공합니다. 에이전트를 생성하면 MCP 연결이 설정됩니다. 작업을 실행하려면 CrewAI에 설정된 모델 자격 증명이 여전히 필요합니다.
+
 ## 보안 고려사항
 
 Streamable HTTP 전송을 사용할 때는 일반적인 웹 보안 모범 사례가 매우 중요합니다:
