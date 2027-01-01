@@ -79,8 +79,8 @@ qdrant = [
     "qdrant-client[fastembed]~=1.14.3",
 ]
 aws = [
-    "boto3~=1.43.46",
-    "aiobotocore~=3.8.0",
+    "boto3~=1.43.117",
+    "aiobotocore~=3.10.0",
 ]
 watson = [
     "ibm-watsonx-ai~=1.3.39",
@@ -89,14 +89,14 @@ voyageai = [
     "voyageai~=0.3.5",
 ]
 litellm = [
-    "litellm>=1.105.3,<1.105.4",
+    "litellm>=1.115.0,<1.115.1",
     # instructor>=1.16 drops OpenAI Mode.TOOLS; remove this cap after
     # InternalInstructor negotiates a supported mode via mode_registry.
     "instructor>=1.3.3,<1.16",
 ]
 bedrock = [
-    "boto3~=1.43.46",
-    "aiobotocore~=3.8.0",
+    "boto3~=1.43.117",
+    "aiobotocore~=3.10.0",
 ]
 google-genai = [
     "google-genai~=1.65.0",

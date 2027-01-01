@@ -331,9 +331,10 @@ exclude-newer-package = { msgpack = "2026-10-26T00:00:00Z", pydantic-settings = 
 # litellm is pinned to ONE reviewed release (crewai[litellm] in lib/crewai/pyproject.toml), never a range:
 # a user's install resolves to the newest release a range allows, which we have not reviewed, and litellm
 # has shipped compromised releases before (GHSA-5mg7-485q-xm76, 1.82.7-1.82.8). Moving it is a crewAI release.
-# 1.105.3 has no known advisory (GitHub, OSV) and is patched for GHSA-3cv6-jpf6-8222, GHSA-g5ff-637f-6q2m and
-# GHSA-7hp6-4w63-5g45. The previous pin, 1.100.4, imports typing.NotRequired, so it fails on Python 3.10.
-# 1.106.x imports mcp.types.CacheableResult, which no released mcp 1.x has, so its tool calls fail.
+# 1.115.0 allows filelock 4.x and requires boto3>=1.43.117. aiobotocore 3.10.0
+# lets the AWS and Bedrock extras use the matching botocore 1.43.117.
+# LiteLLM's own MCP extra requires MCP 2.x. CrewAI resolves its MCP tools and
+# sends their function schemas through LiteLLM's completion API.
 # oauthlib <4.0.0 has GHSA-xpv3-w29h-x7cv / PYSEC-2026-4114 (PKCE code_verifier timing side channel)
 # and GHSA-hj66-6f7g-4r5v (JSONP callback injection on RevocationEndpoint). Fixed in 4.0.0.
 # 3.3.0-4.0.0 has GHSA-3jp2-3mrg-2vxc / CVE-2026-49272 (device-flow bearer token for any known
