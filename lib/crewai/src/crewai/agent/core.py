@@ -1331,6 +1331,19 @@ class Agent(BaseAgent):
 
         return self._finalize_task_execution(task, result)
 
+    def _task_deadline_expired(self) -> bool:
+        """Whether the agent executor's task deadline has passed.
+
+        The executor raises its own TimeoutError when this deadline passes. A
+        TimeoutError raised while the task still has time left came from user
+        code, such as a tool or an LLM client timing out on its own.
+        """
+        executor = self.agent_executor
+        if not isinstance(executor, AgentExecutor):
+            return False
+        time_left = executor.time_left()
+        return time_left is not None and time_left <= 0
+
     def _execute_with_timeout(self, task_prompt: str, task: Task, timeout: int) -> Any:
         """Execute a task with a timeout.
 
@@ -1356,21 +1369,32 @@ class Agent(BaseAgent):
                 task=task,
             )
 
-            try:
-                return future.result(timeout=timeout)
-            except (concurrent.futures.TimeoutError, TimeoutError) as e:
+            done, _ = concurrent.futures.wait([future], timeout=timeout)
+            if not done:
                 if not future.cancel():
                     # The worker runs on, so the agent stays taken until it is done.
                     self._current_run = future
                     future.add_done_callback(self._end_run)
                 raise TimeoutError(
                     f"Task '{task.description}' execution timed out after {timeout} seconds. Consider increasing max_execution_time or optimizing the task."
-                ) from e
+                )
+            try:
+                return future.result()
             except _passthrough_exceptions:
                 # Wrapping a deliberate stop in RuntimeError would hide it from
                 # _check_execution_error and trigger the retry loop instead.
                 future.cancel()
                 raise
+            except TimeoutError as e:
+                if not self._task_deadline_expired():
+                    # Raised inside the task by user code (a tool or an LLM client
+                    # timing out on its own) before the task's deadline: keep the
+                    # original error and let the normal retry handling see it.
+                    future.cancel()
+                    raise RuntimeError(f"Task execution failed: {e!s}") from e
+                raise TimeoutError(
+                    f"Task '{task.description}' execution timed out after {timeout} seconds. Consider increasing max_execution_time or optimizing the task."
+                ) from e
             except Exception as e:
                 future.cancel()
                 raise RuntimeError(f"Task execution failed: {e!s}") from e
@@ -1528,12 +1552,21 @@ class Agent(BaseAgent):
             TimeoutError: If execution exceeds the timeout.
             RuntimeError: If execution fails for other reasons.
         """
+        started_at = time.monotonic()
         try:
             return await asyncio.wait_for(
                 self._aexecute_without_timeout(task_prompt, task),
                 timeout=timeout,
             )
         except (asyncio.TimeoutError, TimeoutError) as e:
+            if (
+                not self._task_deadline_expired()
+                and time.monotonic() - started_at < timeout
+            ):
+                # Raised inside the task by user code (a tool or an LLM client
+                # timing out on its own) before the task's deadline: keep the
+                # original error and let the normal retry handling see it.
+                raise RuntimeError(f"Task execution failed: {e!s}") from e
             raise TimeoutError(
                 f"Task '{task.description}' execution timed out after {timeout} seconds. "
                 "Consider increasing max_execution_time or optimizing the task."

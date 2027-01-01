@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
 from typing import Any
@@ -145,3 +146,50 @@ def test_a_new_executor_for_a_task_gets_the_agents_limit():
     assert agent.agent_executor is not None
     time_left = agent.agent_executor.time_left()
     assert time_left is not None and time_left > 0
+
+class TimeoutLLM(ScriptedLLM):
+    """An LLM client whose own request times out before the task's deadline."""
+
+    def call(self, messages: Any, **kwargs: Any) -> str:
+        self.calls.append([dict(m) for m in messages])
+        raise TimeoutError("upstream read timed out")
+
+
+def test_a_user_timeout_error_before_the_deadline_keeps_its_own_error():
+    llm = TimeoutLLM()
+    agent = Agent(
+        role="r",
+        goal="g",
+        backstory="b",
+        llm=llm,
+        max_execution_time=30,
+    )
+    task = Task(description="Email Bob.", expected_output="ok", agent=agent)
+    crew = Crew(agents=[agent], tasks=[task])
+
+    with pytest.raises(RuntimeError, match="upstream read timed out") as exc_info:
+        crew.kickoff()
+
+    assert "execution timed out after 30 seconds" not in str(exc_info.value)
+    # It went through the normal error handling, which retried before raising.
+    assert len(llm.calls) == agent.max_retry_limit + 1
+
+
+def test_a_user_timeout_error_before_the_deadline_keeps_its_own_error_async():
+    llm = TimeoutLLM()
+    agent = Agent(
+        role="r",
+        goal="g",
+        backstory="b",
+        llm=llm,
+        max_execution_time=30,
+    )
+    task = Task(description="Email Bob.", expected_output="ok", agent=agent)
+    crew = Crew(agents=[agent], tasks=[task])
+
+    with pytest.raises(RuntimeError, match="upstream read timed out") as exc_info:
+        asyncio.run(crew.akickoff())
+
+    assert "execution timed out after 30 seconds" not in str(exc_info.value)
+    assert len(llm.calls) == agent.max_retry_limit + 1
+
