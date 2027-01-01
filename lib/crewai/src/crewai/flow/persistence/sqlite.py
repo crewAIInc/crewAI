@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Callable
 from contextlib import closing
 from datetime import date, datetime, timezone
 import json
@@ -491,3 +493,89 @@ class SQLiteFlowPersistence(FlowPersistence):
             """,
                 (flow_uuid,),
             )
+
+    async def claim_pending_feedback(
+        self,
+        flow_uuid: str,
+        context: PendingFeedbackContext,
+        save: Callable[[], None],
+    ) -> bool:
+        """Save the resumed method while its feedback is pending, then delete it once.
+
+        The claims of a database share a lock, so that no caller saves its state
+        after another one has deleted the feedback and run the listeners. ``save``
+        runs under that lock and must not wait for the event loop.
+
+        A subclass that overrides a pending feedback method can store the feedback in
+        another form, so it gets the default claim until it overrides this one too.
+
+        Args:
+            flow_uuid: Unique identifier for the flow instance
+            context: The pending feedback context that the caller loaded
+            save: Saves the flow state after the resumed method
+
+        Returns:
+            True if this call deleted the feedback, False if it is no longer pending.
+        """
+        if any(
+            getattr(type(self), name) is not getattr(SQLiteFlowPersistence, name)
+            for name in (
+                "save_pending_feedback",
+                "load_pending_feedback",
+                "clear_pending_feedback",
+            )
+        ):
+            return await super().claim_pending_feedback(flow_uuid, context, save)
+
+        claim_lock = f"{self._lock_name}:claim"
+
+        def save_while_pending() -> int | None:
+            with store_lock(claim_lock):
+                row_id = self._pending_row_id(flow_uuid, context)
+                if row_id is not None:
+                    save()
+                return row_id
+
+        row_id = await asyncio.to_thread(save_while_pending)
+        if row_id is None:
+            return False
+
+        # The worker thread outlives a cancelled call, so the delete stays out of it.
+        with (
+            store_lock(claim_lock),
+            store_lock(self._lock_name),
+            closing(
+                sqlite3.connect(self.db_path, timeout=_SQLITE_BUSY_TIMEOUT_SECONDS)
+            ) as conn,
+            conn,
+        ):
+            # Row IDs are never reused, so one of the callers that read this row
+            # deletes it, and a later review of the flow stays pending.
+            cursor = conn.execute(
+                "DELETE FROM pending_feedback WHERE id = ?", (row_id,)
+            )
+            return cursor.rowcount == 1
+
+    def _pending_row_id(
+        self, flow_uuid: str, context: PendingFeedbackContext
+    ) -> int | None:
+        """Return the ID of the row that holds ``context``, or None without one."""
+        with (
+            closing(
+                sqlite3.connect(self.db_path, timeout=_SQLITE_BUSY_TIMEOUT_SECONDS)
+            ) as conn,
+            conn,
+        ):
+            row = conn.execute(
+                "SELECT id, context_json FROM pending_feedback WHERE flow_uuid = ?",
+                (flow_uuid,),
+            ).fetchone()
+
+        if row is None:
+            return None
+        requested_at = json.loads(row[1]).get("requested_at")
+        still_pending = (
+            requested_at is None
+            or datetime.fromisoformat(requested_at) == context.requested_at
+        )
+        return row[0] if still_pending else None

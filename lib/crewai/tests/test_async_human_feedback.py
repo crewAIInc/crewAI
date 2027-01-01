@@ -11,10 +11,19 @@ This module tests the async/non-blocking human feedback flow, including:
 
 from __future__ import annotations
 
+import asyncio
+import itertools
 import json
 import os
+import sqlite3
 import tempfile
+import threading
+from collections import defaultdict
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -29,7 +38,7 @@ from crewai.flow.async_feedback import (
     PendingFeedbackContext,
 )
 from crewai.flow.human_feedback import HumanFeedbackCollapseError
-from crewai.flow.persistence import SQLiteFlowPersistence
+from crewai.flow.persistence import FlowPersistence, SQLiteFlowPersistence, persist
 
 
 # PendingFeedbackContext Tests
@@ -1467,6 +1476,337 @@ class TestResumeLLMFromSerializedContext:
             assert captured_llm[0].model == "gpt-4o-mini"
 
 
+# Several resumes of one review
+
+
+class _PauseProvider:
+    def request_feedback(self, context: PendingFeedbackContext, flow: Flow) -> str:
+        raise HumanFeedbackPending(context=context)
+
+
+class _DefaultClaimPersistence(SQLiteFlowPersistence):
+    claim_pending_feedback = FlowPersistence.claim_pending_feedback
+
+
+class TestOneResumePerReview:
+    """Several resumes can load the same review, and one of them continues the flow."""
+
+    @pytest.fixture
+    def persistence(
+        self, tmp_path: Path, request: pytest.FixtureRequest
+    ) -> SQLiteFlowPersistence:
+        backend = getattr(request, "param", SQLiteFlowPersistence)
+        return backend(str(tmp_path / "flows.db"))
+
+    @pytest.fixture
+    def sent(self) -> list[str]:
+        return []
+
+    @pytest.fixture
+    def load(
+        self, persistence: SQLiteFlowPersistence, sent: list[str]
+    ) -> Callable[[], Flow]:
+        """Pause a flow on its first review, and return a loader of that review."""
+
+        @persist()
+        class MailFlow(Flow):
+            @start()
+            @human_feedback(message="Send it?", provider=_PauseProvider())
+            def draft(self):
+                return "mail"
+
+            @listen(draft)
+            @human_feedback(message="Archive it?", provider=_PauseProvider())
+            def send(self, review):
+                sent.append(review.feedback)
+                return "sent"
+
+        pending = MailFlow(persistence=persistence).kickoff()
+        return lambda: MailFlow.from_pending(pending.context.flow_id, persistence)
+
+    @pytest.mark.asyncio
+    async def test_two_resumes_in_one_event_loop(self, load, sent) -> None:
+        outcomes = await asyncio.gather(
+            load().resume_async("yes"),
+            load().resume_async("yes"),
+            return_exceptions=True,
+        )
+
+        assert sent == ["yes"]
+        assert {type(o) for o in outcomes} == {HumanFeedbackPending, ValueError}
+
+    def test_two_resumes_in_threads(self, load, sent) -> None:
+        flows = [load(), load()]
+        together = threading.Barrier(len(flows))
+
+        def resume(flow: Flow) -> Any:
+            together.wait()
+            return flow.resume("yes")
+
+        with ThreadPoolExecutor(len(flows)) as pool:
+            errors = [f.exception() for f in [pool.submit(resume, f) for f in flows]]
+
+        assert sent == ["yes"]
+        assert {type(e) for e in errors} == {type(None), ValueError}
+
+    @pytest.mark.asyncio
+    async def test_two_resumes_of_one_instance(self, persistence, monkeypatch) -> None:
+        """The step that runs reads the accepted reply, never the refused one."""
+        ran: list[tuple[str, str]] = []
+        step_ran = asyncio.Event()
+
+        class RouteFlow(Flow):
+            @start()
+            @human_feedback(
+                message="Send it?",
+                emit=["approved", "rejected"],
+                provider=_PauseProvider(),
+            )
+            def draft(self):
+                return "mail"
+
+            @listen("approved")
+            async def send(self, review):
+                ran.append(("send", self.last_human_feedback.feedback))
+                step_ran.set()
+
+            @listen("rejected")
+            async def drop(self, review):
+                ran.append(("drop", self.last_human_feedback.feedback))
+                step_ran.set()
+
+        claim = SQLiteFlowPersistence.claim_pending_feedback
+
+        async def refuse_after_the_step(*args: Any) -> bool:
+            accepted = await claim(*args)
+            if not accepted:
+                await asyncio.wait_for(step_ran.wait(), 10)
+            return accepted
+
+        monkeypatch.setattr(
+            SQLiteFlowPersistence, "claim_pending_feedback", refuse_after_the_step
+        )
+        pending = await RouteFlow(persistence=persistence).kickoff_async()
+        flow = RouteFlow.from_pending(pending.context.flow_id, persistence)
+
+        outcomes = await asyncio.gather(
+            flow.resume_async("approved"),
+            flow.resume_async("rejected"),
+            return_exceptions=True,
+        )
+
+        assert ran in ([("send", "approved")], [("drop", "rejected")])
+        assert [type(o) for o in outcomes].count(ValueError) == 1
+        assert [r.feedback for r in flow.human_feedback_history] == [ran[0][1]]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "persistence", [SQLiteFlowPersistence, _DefaultClaimPersistence], indirect=True
+    )
+    async def test_late_reply_does_not_answer_the_next_review(
+        self, load, sent, persistence, monkeypatch
+    ) -> None:
+        """The second call of one instance is held until the first is at the next pause."""
+        flow = load()
+        paused_again = asyncio.Event()
+        calls = itertools.count(1)
+        open_scope = Flow._open_flow_scope
+
+        async def hold_the_second_call(self: Flow, *args: Any) -> None:
+            if next(calls) == 2:
+                await asyncio.wait_for(paused_again.wait(), 10)
+            await open_scope(self, *args)
+
+        monkeypatch.setattr(Flow, "_open_flow_scope", hold_the_second_call)
+        first = asyncio.create_task(flow.resume_async("yes"))
+        second = asyncio.create_task(flow.resume_async("yes"))
+        pending = await first
+        paused_again.set()
+
+        with pytest.raises(ValueError, match="no longer pending"):
+            await second
+        assert sent == ["yes"]
+        _, context = persistence.load_pending_feedback(pending.context.flow_id)
+        assert context.method_name == "send"
+
+    def test_refused_resume_leaves_the_next_review_and_the_state(
+        self, load, sent, persistence
+    ) -> None:
+        first, second = load(), load()
+        pending = first.resume("yes")
+        flow_id = pending.context.flow_id
+        saved = persistence.list_state_history(flow_id)
+
+        with pytest.raises(ValueError, match="no longer pending"):
+            second.resume("yes")
+
+        assert sent == ["yes"]
+        assert persistence.load_pending_feedback(flow_id)[1].method_name == "send"
+        assert persistence.list_state_history(flow_id) == saved
+
+    def test_refused_resume_saves_no_state_after_the_listeners(
+        self, load, persistence, monkeypatch
+    ) -> None:
+        """The call that deletes the review waits for a save that already started."""
+        flows = [load(), load()]
+        second_save, go_on = threading.Event(), threading.Event()
+        locks: dict[str, threading.Lock] = defaultdict(threading.Lock)
+        saves = itertools.count(1)
+        save_state = SQLiteFlowPersistence.save_state
+
+        @contextmanager
+        def lock(name: str) -> Iterator[None]:
+            if not locks[name].acquire(blocking=False):
+                if second_save.is_set():
+                    go_on.set()
+                locks[name].acquire()
+            try:
+                yield
+            finally:
+                locks[name].release()
+            if name.endswith(":claim"):
+                second_save.wait(10)
+
+        def hold_the_second_save(*args: Any, **kwargs: Any) -> None:
+            if next(saves) == 2:
+                second_save.set()
+                go_on.wait(10)
+            save_state(*args, **kwargs)
+
+        monkeypatch.setattr("crewai.flow.persistence.sqlite.store_lock", lock)
+        monkeypatch.setattr(SQLiteFlowPersistence, "save_state", hold_the_second_save)
+
+        with ThreadPoolExecutor(len(flows)) as pool:
+            resumes = [pool.submit(flow.resume, "yes") for flow in flows]
+            for resume in resumes:
+                resume.add_done_callback(lambda _: go_on.set())
+
+        assert {type(r.exception()) for r in resumes} == {type(None), ValueError}
+        history = persistence.list_state_history(flows[0].flow_id)
+        assert history[-1].method_name == "send"
+
+    def test_failed_save_leaves_the_review_pending(self, load, sent) -> None:
+        flow = load()
+        with (
+            patch.object(
+                SQLiteFlowPersistence,
+                "_save_state_sql",
+                side_effect=sqlite3.OperationalError("database is locked"),
+            ),
+            pytest.raises(RuntimeError, match="database is locked"),
+        ):
+            flow.resume("yes")
+
+        assert sent == []
+        assert "draft" not in flow._completed_methods
+        flow.resume("yes")
+        assert sent == ["yes"]
+        assert "draft" in flow._completed_methods
+        assert [r.feedback for r in flow.human_feedback_history] == ["yes"]
+
+    @pytest.mark.asyncio
+    async def test_resume_cancelled_during_the_save_leaves_the_review_pending(
+        self, load, sent, monkeypatch
+    ) -> None:
+        saving, go_on = threading.Event(), threading.Event()
+        save_state = SQLiteFlowPersistence.save_state
+
+        def slow_save(*args: Any, **kwargs: Any) -> None:
+            saving.set()
+            go_on.wait(10)
+            save_state(*args, **kwargs)
+
+        monkeypatch.setattr(SQLiteFlowPersistence, "save_state", slow_save)
+        call = asyncio.create_task(load().resume_async("yes"))
+        await asyncio.to_thread(saving.wait, 10)
+        call.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await call
+        go_on.set()
+        await asyncio.get_running_loop().shutdown_default_executor()
+
+        assert sent == []
+        assert load().pending_feedback.method_name == "draft"
+
+    @pytest.mark.parametrize("requested_at", [None, "2026-12-01 10:00:00"])
+    def test_review_with_another_date_format_resumes(
+        self, load, sent, persistence, requested_at
+    ) -> None:
+        """`from_dict()` reads a row without a date, and a date with a space."""
+        with sqlite3.connect(persistence.db_path) as conn:
+            conn.execute(
+                "UPDATE pending_feedback"
+                " SET context_json = json_set(context_json, '$.requested_at', ?)",
+                (requested_at,),
+            )
+
+        load().resume("yes")
+
+        assert sent == ["yes"]
+
+    def test_sqlite_subclass_with_its_own_pending_store_resumes(
+        self, tmp_path, load, sent, persistence
+    ) -> None:
+        class OwnStore(SQLiteFlowPersistence):
+            pending: dict[str, Any] = {}
+
+            def load_pending_feedback(self, flow_uuid) -> Any:
+                return self.pending.get(flow_uuid)
+
+            def clear_pending_feedback(self, flow_uuid) -> None:
+                del self.pending[flow_uuid]
+
+        flow_id = load().flow_id
+        own = OwnStore(str(tmp_path / "own.db"))
+        own.pending[flow_id] = persistence.load_pending_feedback(flow_id)
+
+        type(load()).from_pending(flow_id, own).resume("yes")
+
+        assert sent == ["yes"]
+        assert own.pending == {}
+
+    def test_backend_without_a_claim_saves_and_then_clears(self) -> None:
+        class DictPersistence(FlowPersistence):
+            pending: dict[str, Any] = {}
+            calls: list[str] = []
+
+            def init_db(self) -> None: ...
+
+            def save_state(self, flow_uuid, method_name, state_data) -> None:
+                self.calls.append(f"save {method_name}")
+
+            def load_state(self, flow_uuid) -> None: ...
+
+            def save_pending_feedback(self, flow_uuid, context, state_data) -> None:
+                self.pending[flow_uuid] = (state_data, context)
+
+            def load_pending_feedback(self, flow_uuid) -> Any:
+                return self.pending.get(flow_uuid)
+
+            def clear_pending_feedback(self, flow_uuid) -> None:
+                self.calls.append("clear")
+                del self.pending[flow_uuid]
+
+        @persist()
+        class ReviewFlow(Flow):
+            @start()
+            @human_feedback(message="Send it?", provider=_PauseProvider())
+            def draft(self):
+                return "mail"
+
+            @listen(draft)
+            def send(self, review):
+                return f"sent after {review.feedback}"
+
+        persistence = DictPersistence()
+        flow_id = ReviewFlow(persistence=persistence).kickoff().context.flow_id
+
+        flow = ReviewFlow.from_pending(flow_id, persistence)
+
+        assert flow.resume("yes") == "sent after yes"
+        assert persistence.calls == ["save draft", "clear", "save send"]
+
+
 # learn=True on resumed feedback
 
 
@@ -1715,7 +2055,7 @@ class TestLearnOnResume:
                 ),
                 patch.object(
                     SQLiteFlowPersistence,
-                    "clear_pending_feedback",
+                    "claim_pending_feedback",
                     side_effect=RuntimeError("database is locked"),
                 ),
                 pytest.raises(RuntimeError, match="database is locked"),
