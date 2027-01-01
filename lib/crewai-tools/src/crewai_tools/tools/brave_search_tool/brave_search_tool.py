@@ -158,8 +158,9 @@ class BraveSearchTool(BaseTool):
 
             # TODO: Handle other result types like "discussions", "faq", etc.
             web_results_items = []
-            if "web" in results:
-                web_results = results["web"]["results"]
+            if isinstance(results, dict) and results.get("web"):
+                # {"web": {"results": null}} reads as no results, not a crash.
+                web_results = results["web"].get("results") or []
 
                 for result in web_results:
                     url = result.get("url")

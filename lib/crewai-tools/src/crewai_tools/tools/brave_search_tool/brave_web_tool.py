@@ -32,7 +32,9 @@ class BraveWebSearchTool(BraveSearchToolBase):
         return params
 
     def _refine_response(self, response: dict[str, Any]) -> list[dict[str, Any]]:
-        results = response.get("web", {}).get("results", [])
+        # Explicit JSON nulls are not missing keys, so `or` rather than a
+        # .get() default: {"web": null} must read as no results, not crash.
+        results = (response.get("web") or {}).get("results") or []
         refined = []
         for result in results:
             snippets = result.get("extra_snippets") or []
