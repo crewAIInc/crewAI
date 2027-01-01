@@ -29,7 +29,7 @@ from crewai.flow.async_feedback import (
     PendingFeedbackContext,
 )
 from crewai.flow.human_feedback import HumanFeedbackCollapseError
-from crewai.flow.persistence import SQLiteFlowPersistence
+from crewai.flow.persistence import SQLiteFlowPersistence, persist
 
 
 # PendingFeedbackContext Tests
@@ -1691,6 +1691,49 @@ class TestLearnOnResume:
         flow.memory.remember_many.assert_called_once_with(
             ["Cite a source for every claim"], source="hitl"
         )
+
+    @pytest.mark.parametrize("operation", ["save_state", "clear_pending_feedback"])
+    def test_resume_can_retry_on_the_same_flow_after_persistence_fails(
+        self, operation: str
+    ) -> None:
+        replies: list[str] = []
+
+        @persist()
+        class ReviewFlow(Flow):
+            @start()
+            @human_feedback(message="Review:")
+            def draft(self) -> str:
+                return "draft"
+
+            @listen(draft)
+            def publish(self, result: HumanFeedbackResult) -> None:
+                replies.append(result.feedback)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            flow = _pause(tmpdir, ReviewFlow, "resume-retry")
+            persistence = flow.persistence
+            assert persistence is not None
+            with (
+                patch.object(
+                    SQLiteFlowPersistence, operation, side_effect=RuntimeError("database is locked")
+                ),
+                pytest.raises(RuntimeError, match="database is locked"),
+            ):
+                flow.resume("Approved")
+
+            assert persistence.load_pending_feedback("resume-retry") is not None
+            assert flow.pending_feedback is not None
+            assert flow.human_feedback_history == []
+            assert flow.last_human_feedback is None
+            assert replies == []
+
+            flow.resume("Approved")
+
+            assert persistence.load_pending_feedback("resume-retry") is None
+            assert flow.pending_feedback is None
+            assert [r.feedback for r in flow.human_feedback_history] == ["Approved"]
+            assert flow.last_human_feedback == flow.human_feedback_history[0]
+            assert replies == ["Approved"]
 
     def test_retry_after_a_failed_completion_offers_the_lessons_again(self) -> None:
         # Lessons are stored before the review is durably completed, which strict

@@ -1527,7 +1527,6 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             # The serialized context carries the full LLM config (a dict, or a
             # legacy model string) — the single source for cross- and
             # same-process resume.
-            previous_feedback = self.last_human_feedback
             result = await self._finalize_human_feedback(
                 method_name=context.method_name,
                 method_output=context.method_output,
@@ -1550,31 +1549,25 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             if feedback_definition is not None:
                 # A reply that resumes a paused flow (e.g. email review on AMP)
                 # teaches the same lessons as one that arrives during the run.
-                try:
-                    await self._store_feedback_lessons(
-                        feedback_definition,
-                        context.method_name,
-                        context.method_output,
-                        feedback,
-                        context.llm,
-                    )
-                except Exception:
-                    # learn_strict re-raised and the review stays pending: undo the
-                    # recorded reply so a retry on this instance records it once.
-                    self.human_feedback_history.pop()
-                    self.last_human_feedback = previous_feedback
-                    raise
-
-            self._completed_methods.add(FlowMethodName(context.method_name))
+                await self._store_feedback_lessons(
+                    feedback_definition,
+                    context.method_name,
+                    context.method_output,
+                    feedback,
+                    context.llm,
+                )
 
             await asyncio.to_thread(
                 self._persist_method_completion, FlowMethodName(context.method_name)
             )
 
-            self._pending_feedback_context = None
-
             if self.persistence is not None:
                 self.persistence.clear_pending_feedback(context.flow_id)
+
+            # Keep the review retryable on this instance until persistence succeeds.
+            self._record_human_feedback(result)
+            self._completed_methods.add(FlowMethodName(context.method_name))
+            self._pending_feedback_context = None
         except Exception as e:
             if not self.suppress_flow_events:
                 crewai_event_bus.emit(
@@ -3757,6 +3750,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             llm=llm_instance,
             metadata=metadata or {},
         )
+        self._record_human_feedback(result)
 
         await self._store_feedback_lessons(
             feedback_definition, method_name, method_output, raw_feedback, llm_instance
@@ -3835,16 +3829,17 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 f"Could not classify human feedback into one of {list(emit)}."
             )
 
-        result = HumanFeedbackResult(
+        return HumanFeedbackResult(
             output=method_output,
             feedback=raw_feedback,
             outcome=collapsed_outcome,
             method_name=method_name,
             metadata=metadata,
         )
+
+    def _record_human_feedback(self, result: HumanFeedbackResult) -> None:
         self.human_feedback_history.append(result)
         self.last_human_feedback = result
-        return result
 
     def _resolve_feedback_provider(
         self, feedback_definition: FlowHumanFeedbackDefinition
