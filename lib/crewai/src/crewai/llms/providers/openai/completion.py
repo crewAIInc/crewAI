@@ -6,7 +6,7 @@ import json
 import logging
 import os
 import re
-from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal, TypedDict, cast
 from urllib.parse import urlsplit
 
 import httpx
@@ -27,6 +27,12 @@ from openai import (
     UnprocessableEntityError,
 )
 from openai.lib.streaming.chat import ChatCompletionStream
+
+# The client loads these on first use. When a structured call and a plain one are both
+# the first, at once, Python stops one of them as an import deadlock, so load them here.
+import openai.resources.beta
+import openai.resources.chat
+import openai.resources.responses  # noqa: F401
 from openai.types.chat import (
     ChatCompletion,
     ChatCompletionChunk,
@@ -53,6 +59,7 @@ from crewai.llms.base_llm import (
     JsonResponseFormat,
     LLMCallBlockedError,
     MissingAPIKeyError,
+    _configured_input,
     _without_placeholder,
     llm_call_context,
 )
@@ -420,6 +427,8 @@ class OpenAICompletion(BaseLLM):
     _client: Any = PrivateAttr(default=None)
     _async_client: Any = PrivateAttr(default=None)
     _last_response_id: str | None = PrivateAttr(default=None)
+    # Set once chat completions refused this instance's tools with its reasoning_effort.
+    _keeps_effort_on_responses: bool = PrivateAttr(default=False)
     _last_reasoning_items: list[Any] | None = PrivateAttr(default=None)
 
     @model_validator(mode="before")
@@ -596,6 +605,21 @@ class OpenAICompletion(BaseLLM):
 
         return client_params
 
+    def _counts_tokens_remotely(self) -> bool:
+        return not self._on_compatible_server()
+
+    def _preflight_extra_input(self) -> str | None:
+        """Instructions, response format, built-in tools and additional params,
+        which every request carries; None when a response chain holds history."""
+        if self.previous_response_id or self.auto_chain or self.auto_chain_reasoning:
+            return None
+        return _configured_input(
+            self.instructions,
+            self.response_format,
+            self.builtin_tools,
+            self.additional_params,
+        )
+
     def get_input_tokens_count(
         self,
         messages: str | list[LLMMessage],
@@ -750,7 +774,11 @@ class OpenAICompletion(BaseLLM):
 
             if self._rejects_reasoning_effort_with_tools(cause):
                 retry_params = self._reasoning_effort_none_params(completion_params)
-                if retry_params is not None and self._offers_reasoning_effort_none(
+                if self._asks_for_reasoning():
+                    # "none" would drop the effort that was asked for. Only this
+                    # instance moves: others may not have asked.
+                    self._keeps_effort_on_responses = True
+                elif retry_params is not None and self._offers_reasoning_effort_none(
                     cause
                 ):
                     logging.debug(
@@ -771,7 +799,8 @@ class OpenAICompletion(BaseLLM):
                             self._reasoning_effort_key()
                         )
                         return result
-                self._remember_tools_need_responses()
+                if not self._keeps_effort_on_responses:
+                    self._remember_tools_need_responses()
                 return self._call_responses(
                     messages=messages,
                     tools=tools,
@@ -916,7 +945,11 @@ class OpenAICompletion(BaseLLM):
 
             if self._rejects_reasoning_effort_with_tools(cause):
                 retry_params = self._reasoning_effort_none_params(completion_params)
-                if retry_params is not None and self._offers_reasoning_effort_none(
+                if self._asks_for_reasoning():
+                    # "none" would drop the effort that was asked for. Only this
+                    # instance moves: others may not have asked.
+                    self._keeps_effort_on_responses = True
+                elif retry_params is not None and self._offers_reasoning_effort_none(
                     cause
                 ):
                     try:
@@ -931,7 +964,8 @@ class OpenAICompletion(BaseLLM):
                             self._reasoning_effort_key()
                         )
                         return result
-                self._remember_tools_need_responses()
+                if not self._keeps_effort_on_responses:
+                    self._remember_tools_need_responses()
                 return await self._acall_responses(
                     messages=messages,
                     tools=tools,
@@ -1036,7 +1070,17 @@ class OpenAICompletion(BaseLLM):
             Invalid type for 'input[1].content': expected one of an array of
             objects or string, but got null instead.
 
-        Anything without tool calls is already valid and passes through unchanged.
+        Content given as parts differs too: chat parts (``text``, ``image_url``,
+        ``file``) become ``input_text`` (``output_text`` for the assistant),
+        ``input_image`` and ``input_file``. A chat part is rejected:
+
+            Invalid value: 'text'. Supported values are: 'input_text',
+            'input_image', ... 'param': 'input[5].content[0].type'
+
+        The error names the first part even when a later one, such as
+        ``image_url``, is what was refused.
+
+        Anything else is already valid and passes through unchanged.
         """
         role = message.get("role")
 
@@ -1044,7 +1088,14 @@ class OpenAICompletion(BaseLLM):
             items: list[dict[str, Any] | LLMMessage] = []
             content = message.get("content")
             if content:
-                items.append({"role": "assistant", "content": content})
+                items.append(
+                    {
+                        "role": "assistant",
+                        "content": OpenAICompletion._to_responses_content(
+                            content, "assistant"
+                        ),
+                    }
+                )
             for call in message["tool_calls"]:
                 function = call.get("function", {})
                 args = function.get("arguments")
@@ -1071,7 +1122,64 @@ class OpenAICompletion(BaseLLM):
                 }
             ]
 
+        content = message.get("content")
+        if isinstance(content, list):
+            return [
+                cast(
+                    LLMMessage,
+                    {
+                        **message,
+                        "content": OpenAICompletion._to_responses_content(
+                            content, role
+                        ),
+                    },
+                )
+            ]
         return [message]
+
+    @staticmethod
+    def _to_responses_content(content: Any, role: str | None) -> Any:
+        """Chat-format content parts as Responses parts; a string stays a string.
+
+        Parts already in the Responses shape, and any this doesn't know, pass
+        through unchanged.
+        """
+        if not isinstance(content, list):
+            return content
+        parts: list[Any] = []
+        for part in content:
+            kind = part.get("type") if isinstance(part, dict) else None
+            if kind == "text":
+                parts.append(
+                    {
+                        "type": "output_text" if role == "assistant" else "input_text",
+                        "text": part.get("text", ""),
+                    }
+                )
+            elif kind == "image_url":
+                image = part.get("image_url")
+                block: dict[str, Any] = {
+                    "type": "input_image",
+                    "image_url": image.get("url") if isinstance(image, dict) else image,
+                }
+                if isinstance(image, dict) and image.get("detail"):
+                    block["detail"] = image["detail"]
+                parts.append(block)
+            elif kind == "file":
+                file = part.get("file") or {}
+                parts.append(
+                    {
+                        "type": "input_file",
+                        **{
+                            key: file[key]
+                            for key in ("file_id", "file_data", "filename")
+                            if file.get(key)
+                        },
+                    }
+                )
+            else:
+                parts.append(part)
+        return parts
 
     def _prepare_responses_params(
         self,
@@ -2372,6 +2480,16 @@ class OpenAICompletion(BaseLLM):
             return None
         return {**params, "reasoning_effort": "none"}
 
+    def _asks_for_reasoning(self) -> bool:
+        """Whether a reasoning effort was set that OpenAI's Responses API can keep.
+
+        A compatible server may not have that endpoint.
+        """
+        return (
+            self.reasoning_effort not in (None, "none")
+            and not self._on_compatible_server()
+        )
+
     def _effective_api(self) -> str:
         """Which OpenAI API to actually use for this model.
 
@@ -2387,7 +2505,10 @@ class OpenAICompletion(BaseLLM):
         if (
             self.api == "completions"
             and not self.custom_openai
-            and self._reasoning_effort_key() in _LEARNED_RESPONSES_ONLY_MODELS
+            and (
+                self._keeps_effort_on_responses
+                or self._reasoning_effort_key() in _LEARNED_RESPONSES_ONLY_MODELS
+            )
         ):
             return "responses"
         return self.api
@@ -2448,7 +2569,10 @@ class OpenAICompletion(BaseLLM):
         if tools:
             params["tools"] = self._convert_tools_for_interference(tools)
             params["tool_choice"] = "auto"
-            if self._reasoning_effort_key() in _LEARNED_TOOLS_WITHOUT_REASONING_MODELS:
+            if (
+                self._reasoning_effort_key() in _LEARNED_TOOLS_WITHOUT_REASONING_MODELS
+                and not self._asks_for_reasoning()
+            ):
                 params["reasoning_effort"] = "none"
 
         crewai_specific_params = {

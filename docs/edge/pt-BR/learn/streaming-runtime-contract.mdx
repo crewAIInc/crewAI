@@ -18,17 +18,17 @@ Todo frame tem o mesmo envelope:
 ```python
 from crewai.types.streaming import StreamFrame
 
-frame.id           # id único do frame
-frame.seq          # ordem local da execução, quando disponível
-frame.type         # tipo do evento de origem, como "flow_started"
-frame.channel      # "llm", "flow", "tools", "messages", "lifecycle" ou "custom"
-frame.namespace    # namespace de origem/runtime
-frame.timestamp    # timestamp do evento
-frame.parent_id    # id do evento pai, quando disponível
-frame.previous_id  # id do evento anterior, quando disponível
-frame.data         # payload do evento
-frame.event        # alias para frame.data
-frame.content      # texto imprimível para frames de token, caso contrário ""
+frame.id           # unique frame id
+frame.seq          # execution-local order, when available
+frame.type         # source event type, such as "flow_started"
+frame.channel      # "llm", "flow", "tools", "messages", "lifecycle", or "custom"
+frame.namespace    # source/runtime namespace
+frame.timestamp    # event timestamp
+frame.parent_id    # parent event id, when available
+frame.previous_id  # previous event id, when available
+frame.data         # event payload
+frame.event        # alias for frame.data
+frame.content      # printable text for token-like frames, otherwise ""
 ```
 
 O campo `channel` é a forma mais rápida de rotear frames em consumidores:
@@ -171,6 +171,8 @@ reply = stream.result
 ```
 
 Durante `stream_turn()`, o caminho de resposta conversacional integrado ativa o streaming de tokens de LLM para esse turno e restaura a configuração anterior de `stream` do LLM depois. Handlers de rota personalizados que criam seus próprios agentes ou instâncias de LLM devem configurar esses LLMs para streaming se precisarem de saída em nível de token.
+
+Um [agente conversacional](/edge/pt-BR/guides/agents/conversational-agents#stream-the-reply) transmite um turno da mesma forma, pelo Flow por trás dele: `agent.as_flow().stream_turn(...)`. Quando a resposta vai demorar, o stream traz antes [uma primeira linha rápida](/edge/pt-BR/guides/agents/conversational-agents#a-quick-first-line). Ela é um `llm_stream_chunk` comum, com `frame.data["response_id"] == "acknowledgement"`, e não faz parte de `stream.result`. Um consumidor que junta todos os chunks a recebe antes da resposta.
 
 ## Limpeza
 

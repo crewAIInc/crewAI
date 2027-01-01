@@ -199,6 +199,95 @@ def test_a_failed_task_still_says_what_it_declared(pipeline) -> None:
     assert "crewai.task.output_json_produced" not in span.attributes
 
 
+def _templated_task(topic: str) -> Task:
+    """A crewed task with placeholders, filled in as a kickoff fills them."""
+    agent = Agent(role="Researcher", goal="g", backstory="b")
+    task = Task(
+        description="Research {topic} in {current_year}",
+        expected_output="A list with 10 bullet points about {topic}",
+        agent=agent,
+    )
+    crew = Crew(agents=[agent], tasks=[task])
+    agent.crew = crew
+    task.interpolate_inputs_and_add_conversation_history(
+        {"topic": topic, "current_year": "2026"}
+    )
+    return task
+
+
+@pytest.mark.parametrize("topic", ["AI LLMs", "AI agents in retail"])
+def test_execute_task_span_carries_the_declared_templates(pipeline, topic) -> None:
+    """The filled-in text changes with every input; the declared one does not,
+    so a reader can group runs of one task whatever their inputs were."""
+    providers, ctx, exporter = pipeline
+    task = _templated_task(topic)
+
+    started = TaskStartedEvent(context=None, task=task)
+    handlers.handle_task_started(providers, ctx, task, started)
+    handlers.handle_task_completed(
+        providers,
+        ctx,
+        task,
+        TaskCompletedEvent(
+            output=TaskOutput(description=task.description, raw="r", agent="Researcher"),
+            task=task,
+            started_event_id=started.event_id,
+        ),
+    )
+
+    span = _only_span(exporter, "execute task")
+    assert span.attributes["crewai.task.expected_output"] == (
+        f"A list with 10 bullet points about {topic}"
+    )
+    assert span.attributes["crewai.task.expected_output_template"] == (
+        "A list with 10 bullet points about {topic}"
+    )
+    assert span.attributes["crewai.task.description"] == f"Research {topic} in 2026"
+    assert span.attributes["crewai.task.description_template"] == (
+        "Research {topic} in {current_year}"
+    )
+
+
+def test_a_task_without_placeholders_carries_no_template(pipeline) -> None:
+    """Nothing was filled in, so the text it ran with is the declared one."""
+    providers, ctx, exporter = pipeline
+    task = _crewed_task()
+    task.interpolate_inputs_and_add_conversation_history({"topic": "AI LLMs"})
+
+    started = TaskStartedEvent(context=None, task=task)
+    handlers.handle_task_started(providers, ctx, task, started)
+    handlers.handle_task_failed(
+        providers,
+        ctx,
+        task,
+        TaskFailedEvent(error="boom", task=task, started_event_id=started.event_id),
+    )
+
+    span = _only_span(exporter, "execute task")
+    assert span.attributes["crewai.task.expected_output"] == "e"
+    assert "crewai.task.expected_output_template" not in span.attributes
+    assert "crewai.task.description_template" not in span.attributes
+
+
+def test_a_failed_task_still_carries_its_templates(pipeline) -> None:
+    providers, ctx, exporter = pipeline
+    task = _templated_task("AI LLMs")
+
+    started = TaskStartedEvent(context=None, task=task)
+    handlers.handle_task_started(providers, ctx, task, started)
+    handlers.handle_task_failed(
+        providers,
+        ctx,
+        task,
+        TaskFailedEvent(error="boom", task=task, started_event_id=started.event_id),
+    )
+
+    span = _only_span(exporter, "execute task")
+    assert span.attributes["crewai.task.expected_output_template"] == (
+        "A list with 10 bullet points about {topic}"
+    )
+
+
 def _agent_span(pipeline, *, prompt: str, output: str):
     providers, ctx, exporter = pipeline
     agent = Agent(role="Researcher", goal="g", backstory="b")

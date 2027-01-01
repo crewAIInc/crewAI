@@ -18,17 +18,17 @@ UI, 서비스 브리지, 터미널 앱, 배포 런타임을 만들 때 Flow, 채
 ```python
 from crewai.types.streaming import StreamFrame
 
-frame.id           # 고유 프레임 id
-frame.seq          # 사용 가능한 경우 실행 로컬 순서
-frame.type         # "flow_started" 같은 원본 이벤트 타입
-frame.channel      # "llm", "flow", "tools", "messages", "lifecycle", "custom"
-frame.namespace    # 소스/런타임 namespace
-frame.timestamp    # 이벤트 timestamp
-frame.parent_id    # 사용 가능한 경우 부모 이벤트 id
-frame.previous_id  # 사용 가능한 경우 이전 이벤트 id
-frame.data         # 이벤트 payload
-frame.event        # frame.data의 alias
-frame.content      # 토큰류 프레임의 출력 가능한 텍스트, 그 외에는 ""
+frame.id           # unique frame id
+frame.seq          # execution-local order, when available
+frame.type         # source event type, such as "flow_started"
+frame.channel      # "llm", "flow", "tools", "messages", "lifecycle", or "custom"
+frame.namespace    # source/runtime namespace
+frame.timestamp    # event timestamp
+frame.parent_id    # parent event id, when available
+frame.previous_id  # previous event id, when available
+frame.data         # event payload
+frame.event        # alias for frame.data
+frame.content      # printable text for token-like frames, otherwise ""
 ```
 
 `channel` 필드는 소비자에서 프레임을 라우팅하는 가장 빠른 방법입니다:
@@ -171,6 +171,8 @@ reply = stream.result
 ```
 
 `stream_turn()` 중에는 내장 대화 응답 경로가 해당 턴에 대해 LLM 토큰 스트리밍을 활성화하고 이후 LLM의 이전 `stream` 설정을 복원합니다. 자체 agent 또는 LLM 인스턴스를 만드는 사용자 지정 route handler는 토큰 단위 출력이 필요하다면 해당 LLM을 streaming으로 구성해야 합니다.
+
+[대화형 에이전트](/edge/ko/guides/agents/conversational-agents#stream-the-reply)도 뒤에서 동작하는 Flow를 통해 같은 방식으로 턴을 스트리밍합니다: `agent.as_flow().stream_turn(...)`. 답변이 오래 걸릴 것 같으면 스트림이 [빠른 첫 줄](/edge/ko/guides/agents/conversational-agents#a-quick-first-line)을 먼저 전달합니다. 이 줄은 `frame.data["response_id"] == "acknowledgement"`인 일반 `llm_stream_chunk`이며, `stream.result`에는 포함되지 않습니다. 모든 청크를 이어 붙이는 소비자는 답변 앞에 이 줄을 받게 됩니다.
 
 ## 정리
 
