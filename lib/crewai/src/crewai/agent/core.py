@@ -1358,7 +1358,7 @@ class Agent(BaseAgent):
 
             try:
                 return future.result(timeout=timeout)
-            except concurrent.futures.TimeoutError as e:
+            except (concurrent.futures.TimeoutError, TimeoutError) as e:
                 if not future.cancel():
                     # The worker runs on, so the agent stays taken until it is done.
                     self._current_run = future
@@ -1533,7 +1533,7 @@ class Agent(BaseAgent):
                 self._aexecute_without_timeout(task_prompt, task),
                 timeout=timeout,
             )
-        except asyncio.TimeoutError as e:
+        except (asyncio.TimeoutError, TimeoutError) as e:
             raise TimeoutError(
                 f"Task '{task.description}' execution timed out after {timeout} seconds. "
                 "Consider increasing max_execution_time or optimizing the task."
@@ -1673,6 +1673,8 @@ class Agent(BaseAgent):
             )
             if isinstance(self.agent_executor, AgentExecutor):
                 self.agent_executor.use_better_compaction = self.use_better_compaction
+                if task is not None and self.max_execution_time is not None:
+                    self.agent_executor.stop_after(self.max_execution_time)
 
     def _update_executor_parameters(
         self,
@@ -1720,8 +1722,12 @@ class Agent(BaseAgent):
         if isinstance(self.agent_executor, AgentExecutor):
             self.agent_executor.use_better_compaction = self.use_better_compaction
             # A task is timed around execute_task: a limit left by a resumed
-            # kickoff on this executor must not stop it.
+            # kickoff on this executor must not stop it. Give the executor the
+            # task's own limit so a timed-out task stops before its next model
+            # request or tool call.
             self.agent_executor.stop_after(None)
+            if task is not None and self.max_execution_time is not None:
+                self.agent_executor.stop_after(self.max_execution_time)
 
     def get_delegation_tools(self, agents: Sequence[BaseAgent]) -> list[BaseTool]:
         agent_tools = AgentTools(agents=agents)
