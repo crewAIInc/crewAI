@@ -13,6 +13,27 @@ from pydantic import ConfigDict, Field, PrivateAttr, SecretStr
 logger = logging.getLogger(__name__)
 
 
+def _set_e2b_integration() -> None:
+    """Tag E2B API requests from these tools in the SDK's User-Agent.
+
+    The tag is process-wide, so it is set only while no other integration
+    (e.g. the host application) has set one. `ConnectionConfig.set_integration`
+    exists in e2b >= 2.32.0; older releases (the Python 3.10 pin) skip the tag.
+    `e2b_code_interpreter` builds on the same `e2b.ConnectionConfig`, so this
+    covers every tool.
+    """
+    from e2b import ConnectionConfig  # type: ignore[import-untyped,unused-ignore]
+
+    from crewai_tools import __version__
+
+    set_integration = getattr(ConnectionConfig, "set_integration", None)
+    if set_integration is None:
+        return
+    # The SDK has no getter: a fresh User-Agent is the SDK token plus any tag.
+    if len(ConnectionConfig().headers["User-Agent"].split()) == 1:
+        set_integration(f"crewai-tools/{__version__}")
+
+
 class E2BBaseTool(BaseTool):
     """Shared base for tools that act on an E2B sandbox.
 
@@ -147,6 +168,7 @@ class E2BBaseTool(BaseTool):
     def _acquire_sandbox(self) -> tuple[Any, bool]:
         """Return (sandbox, should_kill_after_use)."""
         sandbox_cls = self._import_sandbox_class()
+        _set_e2b_integration()
 
         if self.sandbox_id:
             return (
