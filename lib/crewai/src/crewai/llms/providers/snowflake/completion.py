@@ -7,6 +7,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, model_validator
 
 from crewai.llms.providers.openai.completion import OpenAICompletion
+from crewai.utilities.message_utils import message_content_text
 from crewai.utilities.types import LLMMessage
 
 
@@ -262,7 +263,9 @@ class SnowflakeCompletion(OpenAICompletion):
                 summaries.append(f"{name}: {content}")
             elif isinstance(content, list):
                 extracted_text = SnowflakeCompletion._extract_tool_result_text(content)
-                summaries.append(f"{name}: {extracted_text or content}")
+                summaries.append(
+                    f"{name}: {extracted_text or message_content_text(message)}"
+                )
 
         if not summaries:
             return ""
