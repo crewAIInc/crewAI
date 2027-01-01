@@ -761,6 +761,7 @@ memory = Memory(
 - **첫 사용 시 생성**: 스토리지 백엔드는 `Memory()`, Crew, Flow를 생성할 때가 아니라 메모리를 처음 읽거나 쓸 때 만들어집니다. 저장 위치는 여전히 생성 시점에 정해집니다. 따라서 스토리지 설정 오류는 첫 사용 시 드러납니다. `memory.recall()`이나 `memory.remember()`를 직접 호출하면 예외가 발생하고, `remember_many()`와 crew의 에이전트는 이를 `MemorySaveFailedEvent` 또는 `MemoryRetrievalFailedEvent`로 보고한 뒤 메모리 없이 계속 진행합니다.
 - **문자열 사양**: `storage`로 전달된 문자열은 먼저 등록된 스토리지 팩토리에 전달됩니다. 처리하는 팩토리가 없으면 `"qdrant-edge"`는 `QdrantEdgeStorage`를 선택하고, `"lancedb"`는 기본 LanceDB 스토리지를 선택하며, 그 밖의 문자열은 LanceDB 경로로 사용됩니다.
 - **사용자 정의 백엔드**: `StorageBackend` 프로토콜을 구현하고(`crewai.memory.storage.backend` 참조) `Memory(storage=your_backend)`에 인스턴스를 전달합니다. 프로덕션 배포의 경우 `crewai-mongodb-memory` 패키지의 `MongoDBStorageBackend`를 사용할 수 있습니다. 자세한 내용은 [MongoDB 구현 튜토리얼](https://www.mongodb.com/docs/atlas/ai-integrations/crewai/agent-memory/)을 참고하세요.
+- **호스팅 메모리 API**: 로컬 저장소 대신 [past dev](https://past.dev)에 메모리를 보관하려면 `crewai-pastdotdev` 패키지의 `PastDevMemory`를 `memory=`로 전달합니다. past dev는 추출, 임베딩, 순위 지정을 자체적으로 수행합니다. [past dev 페이지](/ko/tools/ai-ml/pastdev)를 참조하세요.
 
 
 ## 탐색(Discovery)
