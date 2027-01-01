@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from crewai.flow.async_feedback.types import PendingFeedbackContext
+from crewai.flow.human_feedback import _prompt_for_feedback
 
 
 if TYPE_CHECKING:
@@ -73,7 +74,9 @@ class ConsoleProvider:
         """Request feedback via console input (blocking).
 
         Displays the method output with formatting and waits for the user
-        to type their feedback. Press Enter to skip (returns empty string).
+        to type their feedback. Press Enter to skip (returns empty string),
+        unless ``emit`` is set without ``default_outcome``: then an empty
+        answer names no outcome, so the question is asked again.
 
         Args:
             context: The pending feedback context with output and message.
@@ -115,11 +118,9 @@ class ConsoleProvider:
                 console.print("\n" + "═" * 50 + "\n", style="bold cyan")
 
             console.print(context.message, style="yellow")
-            console.print(
-                "(Press Enter to skip, or type your feedback)\n", style="cyan"
+            feedback = _prompt_for_feedback(
+                console, context.emit, context.default_outcome
             )
-
-            feedback = input("Your feedback: ").strip()
 
             crewai_event_bus.emit(
                 flow,

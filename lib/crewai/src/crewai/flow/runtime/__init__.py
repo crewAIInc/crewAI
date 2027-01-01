@@ -115,6 +115,7 @@ from crewai.flow.human_feedback import (
     HumanFeedbackResult,
     _distill_and_store_lessons,
     _pre_review_with_lessons,
+    _prompt_for_feedback,
     _require_collapse_outcome,
     _resolve_llm_instance,
     _serialize_llm_for_context,
@@ -1385,7 +1386,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
 
         Args:
             feedback: The human's feedback as a string. If empty, uses
-                default_outcome or the first emit option.
+                default_outcome.
 
         Returns:
             The final output from the flow execution, or HumanFeedbackPending
@@ -1393,6 +1394,8 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
 
         Raises:
             ValueError: If no pending feedback context exists (flow wasn't paused)
+            HumanFeedbackCollapseError: If feedback is empty and the review has
+                emit options but no default_outcome. The review stays pending.
             RuntimeError: If called from within a running event loop (use resume_async instead)
 
         Example:
@@ -1431,7 +1434,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
 
         Args:
             feedback: The human's feedback as a string. If empty, uses
-                default_outcome or the first emit option.
+                default_outcome.
 
         Returns:
             The final output from the flow execution, or HumanFeedbackPending
@@ -1439,6 +1442,8 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
 
         Raises:
             ValueError: If no pending feedback context exists
+            HumanFeedbackCollapseError: If feedback is empty and the review has
+                emit options but no default_outcome. The review stays pending.
         """
         if self._pending_feedback_context is None:
             raise ValueError(
@@ -3746,6 +3751,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
                 metadata=metadata,
                 emit=emit,
                 method_name=method_name,
+                default_outcome=default_outcome,
             )
 
         result = await self._finalize_human_feedback(
@@ -3812,7 +3818,11 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             if default_outcome:
                 collapsed_outcome = default_outcome
             elif emit:
-                collapsed_outcome = emit[0]
+                # Nobody chose an option, so do not pick one for them.
+                raise HumanFeedbackCollapseError(
+                    f"Empty human feedback: answer one of {list(emit)}, "
+                    "or set default_outcome= on @human_feedback."
+                )
         elif emit and answer in emit:
             # An exact option (a chat button) needs no model, so it works with none configured.
             collapsed_outcome = answer
@@ -3871,6 +3881,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         metadata: dict[str, Any] | None = None,
         emit: Sequence[str] | None = None,
         method_name: str = "",
+        default_outcome: str | None = None,
     ) -> str:
         """Request feedback from a human.
         Args:
@@ -3879,6 +3890,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             metadata: Optional metadata for enterprise integrations.
             emit: Optional list of possible outcomes for routing.
             method_name: The flow method whose output is under review.
+            default_outcome: The outcome an empty answer stands for, if any.
 
         Returns:
             The human's feedback as a string. Empty string if no feedback provided.
@@ -3912,11 +3924,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             formatter.console.print("\n" + "═" * 50 + "\n", style="bold cyan")
 
             formatter.console.print(message, style="yellow")
-            formatter.console.print(
-                "(Press Enter to skip, or type your feedback)\n", style="cyan"
-            )
-
-            feedback = input("Your feedback: ").strip()
+            feedback = _prompt_for_feedback(formatter.console, emit, default_outcome)
 
             crewai_event_bus.emit(
                 self,

@@ -716,7 +716,9 @@ class TestHumanFeedbackLearn:
 
         captured_output = {}
 
-        def capture_feedback(message, output, metadata=None, emit=None, method_name=""):
+        def capture_feedback(
+            message, output, metadata=None, emit=None, method_name="", default_outcome=None
+        ):
             captured_output["shown_to_human"] = output
             return "approved"
 
@@ -795,7 +797,9 @@ class TestHumanFeedbackLearn:
 
         captured: dict[str, Any] = {}
 
-        def capture_feedback(message, output, metadata=None, emit=None, method_name=""):
+        def capture_feedback(
+            message, output, metadata=None, emit=None, method_name="", default_outcome=None
+        ):
             captured["shown_to_human"] = output
             return ""
 
@@ -942,7 +946,9 @@ def _run_learning_flow(
     flow.memory.recall.return_value = [_lesson("Titles use sentence case")]
     seen: dict[str, Any] = {}
 
-    def show(message, output, metadata=None, emit=None, method_name=""):
+    def show(
+        message, output, metadata=None, emit=None, method_name="", default_outcome=None
+    ):
         seen["shown"] = output
         return feedback
 
@@ -1315,7 +1321,7 @@ class TestHumanFeedbackFinalOutputPreservation:
         flow = NoneReturnFlow()
 
         with (
-            patch.object(flow, "_request_human_feedback", return_value=""),
+            patch.object(flow, "_request_human_feedback", return_value="ship it"),
             patch.object(flow, "_collapse_to_outcome", return_value="approved"),
         ):
             result = flow.kickoff()
@@ -1436,10 +1442,87 @@ class TestExactOptionInline:
 
         assert routed == []
 
-    def test_empty_answer_still_takes_the_first_option(self):
-        flow, routed = _exact_option_flow()
+    @pytest.mark.parametrize(
+        "emit", [["approved", "rejected"], ["rejected", "approved"]]
+    )
+    def test_empty_answer_never_takes_an_emit_option(self, emit: list[str]):
+        routed: list[str] = []
 
-        with patch.object(flow, "_request_human_feedback", return_value="   "):
+        class NoDefaultFlow(Flow):
+            @start()
+            @human_feedback(message="Approve?", emit=emit)
+            def review(self):
+                return "draft"
+
+            @listen("approved")
+            def on_approved(self):
+                routed.append("approved")
+
+            @listen("rejected")
+            def on_rejected(self):
+                routed.append("rejected")
+
+        flow = NoDefaultFlow()
+
+        with patch.object(flow, "_request_human_feedback", return_value="  \n"):
+            with pytest.raises(
+                HumanFeedbackCollapseError, match="default_outcome"
+            ):
+                flow.kickoff()
+
+        assert routed == []
+
+    def test_empty_answer_from_a_provider_never_takes_an_emit_option(self):
+        class SilentProvider:
+            def request_feedback(self, context, flow):
+                return ""
+
+        routed: list[str] = []
+
+        class ProviderFlow(Flow):
+            @start()
+            @human_feedback(
+                message="Approve?",
+                emit=["approved", "rejected"],
+                provider=SilentProvider(),
+            )
+            def review(self):
+                return "draft"
+
+            @listen("approved")
+            def on_approved(self):
+                routed.append("approved")
+
+        with pytest.raises(HumanFeedbackCollapseError, match="default_outcome"):
+            ProviderFlow().kickoff()
+
+        assert routed == []
+
+    def test_empty_answer_routes_the_default_outcome_not_the_first_option(self):
+        routed: list[str] = []
+
+        class DefaultFlow(Flow):
+            @start()
+            @human_feedback(
+                message="Approve?",
+                emit=["approved", "rejected"],
+                default_outcome="rejected",
+            )
+            def review(self):
+                return "draft"
+
+            @listen("approved")
+            def on_approved(self):
+                routed.append("approved")
+
+            @listen("rejected")
+            def on_rejected(self):
+                routed.append("rejected")
+
+        flow = DefaultFlow()
+
+        with patch.object(flow, "_request_human_feedback", return_value=""):
             flow.kickoff()
 
-        assert routed == ["approved"]
+        assert routed == ["rejected"]
+        assert flow.last_human_feedback.outcome == "rejected"
