@@ -149,6 +149,113 @@ def test_retry_after_failed_write_completes_the_plan(
     assert flow.state.records_inserted == 1
 
 
+@pytest.mark.parametrize("landed", [0, 1, 2])
+def test_retry_after_lost_save_acknowledgement_does_not_store_duplicates(
+    tmp_path: Path, landed: int
+) -> None:
+    """save() can raise after none, some or all of its records were written."""
+    memory, storage = _memory_with_two_records(tmp_path)
+    memory._config.batch_dedup_threshold = 2.0  # keep both items of the batch
+    flow = EncodingFlow(
+        storage=storage,
+        llm=memory._llm,
+        embedder=memory._embedder,
+        config=memory._config,
+    )
+    contents = ["new address", "new city"]
+    items = [
+        {"content": content, "scope": "/", "categories": [], "importance": 0.5}
+        for content in contents
+    ]
+    save = storage.save
+
+    def save_then_raise(records: list[MemoryRecord]) -> None:
+        save(records[:landed])
+        raise OSError("disk full")
+
+    with (
+        patch.object(storage, "save", side_effect=save_then_raise),
+        pytest.raises(OSError, match="disk full"),
+    ):
+        flow.kickoff(inputs={"items": items})
+
+    # The outcome is unknown, so nothing is reported as stored or deleted yet.
+    assert flow.state.records_inserted == 0
+    assert "old address" in _contents(storage)
+
+    flow.execute_plans()
+
+    assert _contents(storage) == ["new address", "new city", "new phone"]
+    stored_ids = {record.id for record in storage.list_records()} - {"kept"}
+    assert {item.result_record.id for item in flow.state.items} == stored_ids
+    assert flow.state.records_inserted == 2
+    assert flow.state.records_deleted == 1
+
+
+def test_retry_keeps_the_record_id_over_several_failed_saves(tmp_path: Path) -> None:
+    memory, storage = _memory_with_two_records(tmp_path)
+    flow = EncodingFlow(
+        storage=storage,
+        llm=memory._llm,
+        embedder=memory._embedder,
+        config=memory._config,
+    )
+    item = {"content": "new address", "scope": "/", "categories": [], "importance": 0.5}
+    save = storage.save
+
+    def save_then_raise(records: list[MemoryRecord]) -> None:
+        save(records)
+        raise OSError("disk full")
+
+    with patch.object(storage, "save", side_effect=OSError("disk full")):
+        with pytest.raises(OSError, match="disk full"):
+            flow.kickoff(inputs={"items": [item]})
+    with patch.object(storage, "save", side_effect=save_then_raise):
+        with pytest.raises(OSError, match="disk full"):
+            flow.execute_plans()
+
+    flow.execute_plans()
+
+    assert _contents(storage) == ["new address", "new phone"]
+    assert flow.state.records_inserted == 1
+
+
+@pytest.mark.parametrize("failing_write", ["save", "delete"])
+def test_new_run_does_not_reuse_the_outcome_of_a_failed_run(
+    tmp_path: Path, failing_write: str
+) -> None:
+    """The new plan may replace the record that the failed run left behind."""
+    memory, storage = _memory_with_two_records(tmp_path)
+    flow = EncodingFlow(
+        storage=storage,
+        llm=memory._llm,
+        embedder=memory._embedder,
+        config=memory._config,
+    )
+    item = {"content": "new address", "scope": "/", "categories": [], "importance": 0.5}
+    write = getattr(storage, failing_write)
+
+    def write_then_raise(*args: object, **kwargs: object) -> None:
+        write(*args, **kwargs)
+        raise OSError("disk full")
+
+    with (
+        patch.object(storage, failing_write, side_effect=write_then_raise),
+        pytest.raises(OSError, match="disk full"),
+    ):
+        flow.kickoff(inputs={"items": [item]})
+    left_behind = [r.id for r in storage.list_records() if r.content == "new address"]
+    assert len(left_behind) == 1
+    memory._llm.call.return_value = ConsolidationPlan(
+        actions=[ConsolidationAction(action="delete", record_id=left_behind[0])],
+        insert_new=True,
+    )
+
+    flow.kickoff()
+
+    assert _contents(storage).count("new address") == 1
+
+
 def test_all_records_are_deleted_without_an_insert(tmp_path: Path) -> None:
     memory, storage = _memory_with_two_records(tmp_path)
     memory._llm.call.return_value = ConsolidationPlan(

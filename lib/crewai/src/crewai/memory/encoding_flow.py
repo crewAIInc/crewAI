@@ -59,6 +59,8 @@ class ItemState(BaseModel):
     top_similarity: float = 0.0
     plan: ConsolidationPlan | None = None
     result_record: MemoryRecord | None = None
+    # ID of the record handed to storage.save(), so a retry reuses it.
+    pending_record_id: str | None = None
 
 
 class EncodingState(BaseModel):
@@ -117,6 +119,9 @@ class EncodingFlow(Flow[EncodingState]):
         embeddings = embed_texts(self._embedder, texts)
         for item, emb in zip(items, embeddings, strict=False):
             item.embedding = emb
+            # A new run makes a new plan, so the outcome of an earlier run is void.
+            item.result_record = None
+            item.pending_record_id = None
 
     @listen(batch_embed)
     def intra_batch_dedup(self) -> None:
@@ -447,22 +452,29 @@ class EncodingFlow(Flow[EncodingState]):
             if item.dropped or item.plan is None:
                 continue
             # A set result_record means an earlier attempt already stored this item.
-            if item.plan.insert_new and item.result_record is None:
-                to_insert.append(
-                    (
-                        i,
-                        MemoryRecord(
-                            content=item.content,
-                            scope=item.resolved_scope,
-                            categories=item.resolved_categories,
-                            metadata=item.resolved_metadata,
-                            importance=item.resolved_importance,
-                            embedding=item.embedding if item.embedding else None,
-                            source=item.resolved_source,
-                            private=item.resolved_private,
-                        ),
-                    )
-                )
+            if not item.plan.insert_new or item.result_record is not None:
+                continue
+            record = MemoryRecord(
+                content=item.content,
+                scope=item.resolved_scope,
+                categories=item.resolved_categories,
+                metadata=item.resolved_metadata,
+                importance=item.resolved_importance,
+                embedding=item.embedding if item.embedding else None,
+                source=item.resolved_source,
+                private=item.resolved_private,
+            )
+            if item.pending_record_id is None:
+                item.pending_record_id = record.id
+            else:
+                record.id = item.pending_record_id
+                stored = self._storage.get_record(record.id)
+                if stored is not None:
+                    # The earlier save() raised, but its write had already landed.
+                    item.result_record = stored
+                    self.state.records_inserted += 1
+                    continue
+            to_insert.append((i, record))
 
         updated_records: dict[str, MemoryRecord] = {}
         for rid, (_item_idx, new_content) in dedup_updates.items():
