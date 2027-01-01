@@ -51,6 +51,14 @@ class TestIsSpreadsheet:
     def test_an_unnamed_workbook_is_found_inside_its_archive(self):
         assert spreadsheets.is_spreadsheet(File(source=FileBytes(data=xlsx_bytes())))
 
+    def test_cached_workbook_is_recognised_after_file_changes(self, tmp_path):
+        path = tmp_path / "archive.zip"
+        path.write_bytes(xlsx_bytes())
+        file = File(source=path)
+        file.read()
+        path.write_bytes(b"changed")
+        assert spreadsheets.is_spreadsheet(file)
+
     @pytest.mark.parametrize(
         "file",
         [
@@ -146,6 +154,16 @@ class TestLoad:
             FileBytes, "content_type", property(lambda self: "text/csv")
         )
         assert spreadsheets.load_spreadsheet(file).kind == "csv"
+
+    def test_cached_csv_is_read_with_its_original_size(self, tmp_path):
+        path = tmp_path / "sales.csv"
+        path.write_bytes(CSV)
+        file = File(source=path)
+        assert file.read() == CSV
+        path.write_bytes(CSV * 10)
+
+        book = spreadsheets.load_spreadsheet(file, max_bytes=len(CSV))
+        assert len(book.sheets[0].table().frame) == 2
 
     def test_a_local_file_over_the_limit_is_refused_unread(self, tmp_path, monkeypatch):
         path = tmp_path / "big.csv"

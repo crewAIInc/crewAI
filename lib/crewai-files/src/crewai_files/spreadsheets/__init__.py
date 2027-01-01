@@ -90,6 +90,11 @@ def is_spreadsheet(file: FileInput) -> bool:
     if isinstance(source, FileUrl):
         return _query_value(source.url, _TYPE_PARAMS) in _CONTENT_TYPES
     if isinstance(source, FilePath) and content_type in _ARCHIVE_TYPES:
+        content = source.cached_content
+        if content is not None:
+            return content.startswith(b"PK\x03\x04") and _holds_a_workbook(
+                io.BytesIO(content)
+            )
         return _holds_a_workbook(source.path)
     if isinstance(source, FileBytes) and content_type in _ARCHIVE_TYPES:
         data = file.read()
@@ -219,7 +224,7 @@ def _read_capped(file: FileInput, limit: int) -> bytes:
     )
     if isinstance(source, FileUrl):
         return _download(source.url, limit, too_large)
-    if isinstance(source, FilePath) and source.path.stat().st_size > limit:
+    if isinstance(source, FilePath) and source.size_bytes > limit:
         raise too_large
     data = file.read()
     if len(data) > limit:

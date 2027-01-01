@@ -50,7 +50,7 @@ def _classify_s3_error(e: Exception, filename: str | None) -> Exception:
 
 
 def _get_file_path(file: FileInput) -> Path | None:
-    """Get the filesystem path if file source is FilePath.
+    """Get the filesystem path for an uncached FilePath source.
 
     Args:
         file: The file input to check.
@@ -59,7 +59,7 @@ def _get_file_path(file: FileInput) -> Path | None:
         Path if source is FilePath, None otherwise.
     """
     source = file._file_source
-    if isinstance(source, FilePath):
+    if isinstance(source, FilePath) and source.cached_content is None:
         return source.path
     return None
 
@@ -75,7 +75,7 @@ def _get_file_size(file: FileInput) -> int | None:
     """
     source = file._file_source
     if isinstance(source, FilePath):
-        return source.path.stat().st_size
+        return source.size_bytes
     if isinstance(source, FileBytes):
         return len(source.data)
     return None

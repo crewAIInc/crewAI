@@ -94,6 +94,32 @@ class TestFilePath:
 
         assert first_read == second_read == b"original"
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("content", [b"original", b""])
+    async def test_cached_content_is_used_by_all_read_methods(
+        self, tmp_path: Path, content: bytes
+    ) -> None:
+        path = tmp_path / "notes.txt"
+        path.write_bytes(content)
+        source = FilePath(path=path)
+        assert source.read() == content
+        path.write_bytes(b"changed content")
+
+        assert source.size_bytes == len(content)
+        assert b"".join(source.read_chunks(3)) == content
+        assert b"".join([chunk async for chunk in source.aread_chunks(3)]) == content
+        assert await source.aread() == content
+
+    @pytest.mark.asyncio
+    async def test_uncached_chunk_reads_do_not_cache_the_file(self, tmp_path: Path) -> None:
+        path = tmp_path / "notes.txt"
+        path.write_bytes(b"original")
+        source = FilePath(path=path)
+        assert b"".join(source.read_chunks(3)) == b"original"
+        path.write_bytes(b"changed")
+        assert b"".join([chunk async for chunk in source.aread_chunks(3)]) == b"changed"
+        assert source.read() == b"changed"
+
     def test_raises_for_missing_file(self, tmp_path: Path) -> None:
         """Test that FilePath raises for non-existent files."""
         with pytest.raises(ValueError, match="File not found"):

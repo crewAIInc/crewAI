@@ -54,7 +54,7 @@ def _get_file_size(file: FileInput) -> int | None:
     """
     source = file._file_source
     if isinstance(source, FilePath):
-        return source.path.stat().st_size
+        return source.size_bytes
     if isinstance(source, FileBytes):
         return len(source.data)
     return None
