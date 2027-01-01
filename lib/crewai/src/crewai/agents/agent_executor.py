@@ -2705,6 +2705,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             crew=self.crew,
         )
         hook_blocked = run_before_tool_call_hooks(before_hook_context)
+        raise_if_run_stopped("tool call")
 
         input_str = json.dumps(args_dict) if args_dict else ""
         if (

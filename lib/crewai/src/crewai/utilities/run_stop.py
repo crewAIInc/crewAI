@@ -34,9 +34,6 @@ def stop_run_on(*errors: type[BaseException]) -> Generator[None, None, None]:
     """Stop what this block started when it ends with one of ``errors``.
 
     Threads and tasks started in the block must get a copy of its context.
-
-    Args:
-        errors: The exceptions that mean the caller has given up.
     """
     run = _Run(parent=_current_run.get())
     token = _current_run.set(run)
@@ -50,14 +47,7 @@ def stop_run_on(*errors: type[BaseException]) -> Generator[None, None, None]:
 
 
 def raise_if_run_stopped(before: str) -> None:
-    """Raise TimeoutError when the caller of the current run has given up.
-
-    Args:
-        before: The step that is about to start, for the error message.
-
-    Raises:
-        TimeoutError: If the run, or one it was started from, is stopped.
-    """
+    """Raise TimeoutError if nobody waits for this run; ``before`` is the next step."""
     run = _current_run.get()
     if run is not None and run.is_stopped():
         stopped = TimeoutError(

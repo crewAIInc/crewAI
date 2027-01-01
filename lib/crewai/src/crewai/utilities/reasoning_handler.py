@@ -432,6 +432,7 @@ class AgentReasoning:
             self.logger.warning(
                 f"Error during function calling: {e!s}. Falling back to text parsing."
             )
+            raise_if_run_stopped("plan fallback")
 
             try:
                 system_prompt = self._get_system_prompt()

@@ -160,7 +160,7 @@ from crewai.utilities.llm_utils import create_llm, overlay_llm_for
 from crewai.utilities.message_utils import message_content_text, record_run_messages
 from crewai.utilities.prompts import Prompts, StandardPromptResult, SystemPromptResult
 from crewai.utilities.pydantic_schema_utils import generate_model_description
-from crewai.utilities.run_stop import stop_run_on
+from crewai.utilities.run_stop import raise_if_run_stopped, stop_run_on
 from crewai.utilities.string_utils import sanitize_tool_name
 from crewai.utilities.token_counter_callback import TokenCalcHandler
 from crewai.utilities.training_handler import CrewTrainingHandler
@@ -1236,6 +1236,7 @@ class Agent(BaseAgent):
             ValueError: If the max execution time is not a positive integer.
             RuntimeError: If the agent execution fails for other reasons.
         """
+        raise_if_run_stopped("task")
         run = routed(self, _task_request(task, context), task._routed_to)
         this_run = self._start_run() if run is self else None
         if run is self and this_run is None:

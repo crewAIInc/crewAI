@@ -151,6 +151,7 @@ class ToolUsage:
     def use(
         self, calling: ToolCalling | InstructorToolCalling, tool_string: str
     ) -> str:
+        raise_if_run_stopped("tool call")
         if isinstance(calling, ToolUsageError):
             error = calling.message
             if self.agent and self.agent.verbose:
@@ -199,6 +200,7 @@ class ToolUsage:
         Returns:
             The result of the tool execution as a string.
         """
+        raise_if_run_stopped("tool call")
         if isinstance(calling, ToolUsageError):
             error = calling.message
             if self.agent and self.agent.verbose:
@@ -487,7 +489,6 @@ class ToolUsage:
 
         # Handle retry after finally block ensures finished event was emitted
         if should_retry:
-            raise_if_run_stopped("tool retry")
             return await self.ause(calling=calling, tool_string=tool_string)
 
         return result
@@ -733,7 +734,6 @@ class ToolUsage:
 
         # Handle retry after finally block ensures finished event was emitted
         if should_retry:
-            raise_if_run_stopped("tool retry")
             return self.use(calling=calling, tool_string=tool_string)
 
         return result

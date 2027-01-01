@@ -12,6 +12,7 @@ from typing_extensions import Unpack
 from crewai.agents.agent_builder.utilities.base_output_converter import OutputConverter
 from crewai.utilities.i18n import I18N_DEFAULT
 from crewai.utilities.pydantic_schema_utils import generate_model_description
+from crewai.utilities.run_stop import raise_if_run_stopped
 
 
 if TYPE_CHECKING:
@@ -98,6 +99,7 @@ class Converter(OutputConverter):
         """
         from crewai.hooks.dispatch import HookAborted
 
+        raise_if_run_stopped("output conversion")
         try:
             if self.llm.supports_function_calling():
                 response = self.llm.call(
@@ -165,6 +167,7 @@ class Converter(OutputConverter):
         """
         from crewai.hooks.dispatch import HookAborted
 
+        raise_if_run_stopped("output conversion")
         try:
             if self.llm.supports_function_calling():
                 response = self.llm.call(
