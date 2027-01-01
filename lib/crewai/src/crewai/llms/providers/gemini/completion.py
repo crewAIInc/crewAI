@@ -401,13 +401,13 @@ class GeminiCompletion(BaseLLM):
                 self.tools = tools
                 effective_response_model = response_model or self.response_format
 
+                formatted_messages = super()._format_messages(messages)
+
+                self._invoke_before_llm_call_hooks(formatted_messages, from_agent)
+
                 formatted_content, system_instruction = (
-                    self._format_messages_for_gemini(messages)
+                    self._format_messages_for_gemini(formatted_messages)
                 )
-
-                messages_for_hooks = self._convert_contents_to_dict(formatted_content)
-
-                self._invoke_before_llm_call_hooks(messages_for_hooks, from_agent)
 
                 config = self._prepare_generation_config(
                     system_instruction, tools, effective_response_model
@@ -487,13 +487,13 @@ class GeminiCompletion(BaseLLM):
                 self.tools = tools
                 effective_response_model = response_model or self.response_format
 
+                formatted_messages = super()._format_messages(messages)
+
+                self._invoke_before_llm_call_hooks(formatted_messages, from_agent)
+
                 formatted_content, system_instruction = (
-                    self._format_messages_for_gemini(messages)
+                    self._format_messages_for_gemini(formatted_messages)
                 )
-
-                messages_for_hooks = self._convert_contents_to_dict(formatted_content)
-
-                self._invoke_before_llm_call_hooks(messages_for_hooks, from_agent)
 
                 config = self._prepare_generation_config(
                     system_instruction, tools, effective_response_model
