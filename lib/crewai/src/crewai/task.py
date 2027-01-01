@@ -106,10 +106,16 @@ from crewai.utilities.guardrail_types import (
 )
 from crewai.utilities.i18n import I18N_DEFAULT
 from crewai.utilities.input_files import describe_input_files, split_files_for_llm
+from crewai.utilities.run_inputs import MISSING, run_value, set_run_value
 from crewai.utilities.string_utils import interpolate_only
 
 
 _MODEL_CLASS_KEY = "x-crewai-class"
+
+# Task fields an overlapping run fills in for itself (see run_inputs).
+_RUN_FIELDS: frozenset[str] = frozenset(
+    {"description", "expected_output", "output_file", "artifact", "output"}
+)
 
 
 def _serialize_model_class(v: type[BaseModel] | None) -> dict[str, Any] | None:
@@ -398,6 +404,18 @@ class Task(BaseModel):
     # Which of the agent's models this execution runs on, kept for guardrail retries.
     _routed_to: str | None = PrivateAttr(default=None)
     model_config = {"arbitrary_types_allowed": True}
+
+    def __getattribute__(self, name: str) -> Any:
+        if name in _RUN_FIELDS:
+            value = run_value(self, name)
+            if value is not MISSING:
+                return value
+        return super().__getattribute__(name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name in _RUN_FIELDS and set_run_value(self, name, value):
+            return
+        super().__setattr__(name, value)
 
     @field_validator("guardrail")
     @classmethod
@@ -858,7 +876,7 @@ class Task(BaseModel):
                 json_dict=json_output,
                 agent=agent.role,
                 output_format=self._get_output_format(),
-                messages=conversations[-1] if conversations else agent.last_messages,  # type: ignore[attr-defined]
+                messages=conversations[-1] if conversations else agent.last_messages,
                 tool_failures=list(execution_failures),
             )
 
@@ -1016,7 +1034,7 @@ class Task(BaseModel):
                 json_dict=json_output,
                 agent=agent.role,
                 output_format=self._get_output_format(),
-                messages=conversations[-1] if conversations else agent.last_messages,  # type: ignore[attr-defined]
+                messages=conversations[-1] if conversations else agent.last_messages,
                 tool_failures=list(execution_failures),
             )
 
@@ -1155,19 +1173,8 @@ Follow these guidelines:
 
         return validate_interpolated_path(path, template, label)
 
-    def interpolate_inputs_and_add_conversation_history(
-        self, inputs: dict[str, str | int | float | dict[str, Any] | list[Any]]
-    ) -> None:
-        """Interpolate inputs into the task description, expected output, and output file path.
-           Add conversation history if present.
-
-        Args:
-            inputs: Dictionary mapping template variables to their values.
-                   Supported value types are strings, integers, and floats.
-
-        Raises:
-            ValueError: If a required template variable is missing from inputs.
-        """
+    def _remember_templates(self) -> None:
+        """Keep the text a caller wrote, the templates inputs fill in."""
         if self._original_description is None:
             # Without the plan a run before this one appended.
             self._original_description = self._input_description or self.description
@@ -1182,15 +1189,20 @@ Follow these guidelines:
         ):
             self._original_artifact_path = self.artifact.file_path
 
-        if not inputs:
-            # The description stays as the last inputs filled it in, and so
-            # does the text of it a caller wrote.
-            self._record_input_description()
-            return
+    def interpolated_fields(
+        self, inputs: dict[str, str | int | float | dict[str, Any] | list[Any]]
+    ) -> dict[str, Any]:
+        """The description, expected output, output file and artifact ``inputs`` fill in.
+
+        Computed from the task's templates without writing them onto it, for a
+        run that overlaps another on the same crew and keeps its values to
+        itself. Crew chat history is added separately by ``conversation_history``.
+        """
+        self._remember_templates()
 
         try:
-            self.description = interpolate_only(
-                input_string=self._original_description, inputs=inputs
+            description = interpolate_only(
+                input_string=cast(str, self._original_description), inputs=inputs
             )
         except KeyError as e:
             raise ValueError(
@@ -1199,29 +1211,28 @@ Follow these guidelines:
         except ValueError as e:
             raise ValueError(f"Error interpolating description: {e!s}") from e
 
-        self.description = process_content(self.description, {"task": self})
-        # "" marks a task restored from a checkpoint that didn't record its
-        # caller's text (before 1.15.38), so its description may hold a plan: it
-        # stays unknown, and no spreadsheet URL is read from it.
-        if self._input_description != "":
-            self._input_description = self.description
+        description = process_content(description, {"task": self})
         self._original_expected_output = process_content(
-            self._original_expected_output, {"task": self}
+            cast(str, self._original_expected_output), {"task": self}
         )
-
         try:
-            self.expected_output = interpolate_only(
+            expected_output = interpolate_only(
                 input_string=self._original_expected_output, inputs=inputs
             )
         except (KeyError, ValueError) as e:
             raise ValueError(f"Error interpolating expected_output: {e!s}") from e
 
+        fields: dict[str, Any] = {
+            "description": description,
+            "expected_output": expected_output,
+        }
+
         if self.output_file is not None:
-            self.output_file = self._interpolate_path(
+            fields["output_file"] = self._interpolate_path(
                 cast(str, self._original_output_file), inputs, "output_file"
             )
         if isinstance(self.artifact, Artifact) and self._original_artifact_path:
-            self.artifact = self.artifact.model_copy(
+            fields["artifact"] = self.artifact.model_copy(
                 update={
                     "file_path": self._interpolate_path(
                         self._original_artifact_path, inputs, "artifact.file_path"
@@ -1229,32 +1240,74 @@ Follow these guidelines:
                 }
             )
 
-        if inputs.get("crew_chat_messages"):
-            conversation_instruction = I18N_DEFAULT.slice(
-                "conversation_history_instruction"
-            )
+        return fields
 
-            crew_chat_messages_json = str(inputs["crew_chat_messages"])
+    def conversation_history(
+        self, inputs: dict[str, str | int | float | dict[str, Any] | list[Any]]
+    ) -> str:
+        """The crew chat history in ``inputs``, as appended to the description.
 
-            try:
-                crew_chat_messages = json.loads(crew_chat_messages_json)
-            except json.JSONDecodeError as e:
-                if self.agent and self.agent.verbose:
-                    PRINTER.print(
-                        f"An error occurred while parsing crew chat messages: {e}",
-                        color="red",
-                    )
-                raise
+        Empty when ``inputs`` carry none.
+        """
+        if not inputs.get("crew_chat_messages"):
+            return ""
 
-            conversation_history = "\n".join(
-                f"{msg['role'].capitalize()}: {msg['content']}"
-                for msg in crew_chat_messages
-                if isinstance(msg, dict) and "role" in msg and "content" in msg
-            )
+        conversation_instruction = I18N_DEFAULT.slice(
+            "conversation_history_instruction"
+        )
+        crew_chat_messages_json = str(inputs["crew_chat_messages"])
 
-            self.description += (
-                f"\n\n{conversation_instruction}\n\n{conversation_history}"
-            )
+        try:
+            crew_chat_messages = json.loads(crew_chat_messages_json)
+        except json.JSONDecodeError as e:
+            if self.agent and self.agent.verbose:
+                PRINTER.print(
+                    f"An error occurred while parsing crew chat messages: {e}",
+                    color="red",
+                )
+            raise
+
+        conversation_history = "\n".join(
+            f"{msg['role'].capitalize()}: {msg['content']}"
+            for msg in crew_chat_messages
+            if isinstance(msg, dict) and "role" in msg and "content" in msg
+        )
+
+        return f"\n\n{conversation_instruction}\n\n{conversation_history}"
+
+    def interpolate_inputs_and_add_conversation_history(
+        self, inputs: dict[str, str | int | float | dict[str, Any] | list[Any]]
+    ) -> None:
+        """Interpolate inputs into the task description, expected output, and output file path.
+           Add conversation history if present.
+
+        Args:
+            inputs: Dictionary mapping template variables to their values.
+                   Supported value types are strings, integers, and floats.
+
+        Raises:
+            ValueError: If a required template variable is missing from inputs.
+        """
+        if not inputs:
+            self._remember_templates()
+            # The description stays as the last inputs filled it in, and so
+            # does the text of it a caller wrote.
+            self._record_input_description()
+            return
+
+        fields = self.interpolated_fields(inputs)
+        self.description = fields["description"]
+        # "" marks a task restored from a checkpoint that didn't record its
+        # caller's text (before 1.15.38), so its description may hold a plan: it
+        # stays unknown, and no spreadsheet URL is read from it.
+        if self._input_description != "":
+            self._input_description = self.description
+        self.expected_output = fields["expected_output"]
+        if "output_file" in fields:
+            self.output_file = fields["output_file"]
+        if "artifact" in fields:
+            self.artifact = fields["artifact"]
+        self.description += self.conversation_history(inputs)
 
     def _record_input_description(self) -> None:
         """Keep the description as the caller wrote it, before crewAI adds text a
@@ -1465,13 +1518,12 @@ Follow these guidelines:
                     json.dump(result, file, ensure_ascii=False, indent=2)
                 else:
                     file.write(str(result))
-        except (OSError, IOError) as e:
+        except OSError as e:
             raise RuntimeError(
                 "\n".join(
                     [f"Failed to save output file: {e}", filewriter_recommendation]
                 )
             ) from e
-        return
 
     def _store_input_files(self) -> None:
         """Store task input files in the file store."""
@@ -1635,7 +1687,7 @@ Follow these guidelines:
                 json_dict=json_output,
                 agent=agent.role,
                 output_format=self._get_output_format(),
-                messages=conversations[-1] if conversations else agent.last_messages,  # type: ignore[attr-defined]
+                messages=conversations[-1] if conversations else agent.last_messages,
                 tool_failures=merge_tool_failures(accumulated_failures, retry_failures),
             )
             accumulated_failures = list(task_output.tool_failures)
@@ -1752,7 +1804,7 @@ Follow these guidelines:
                 json_dict=json_output,
                 agent=agent.role,
                 output_format=self._get_output_format(),
-                messages=conversations[-1] if conversations else agent.last_messages,  # type: ignore[attr-defined]
+                messages=conversations[-1] if conversations else agent.last_messages,
                 tool_failures=merge_tool_failures(accumulated_failures, retry_failures),
             )
             accumulated_failures = list(task_output.tool_failures)

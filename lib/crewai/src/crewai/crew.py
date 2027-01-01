@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
 from concurrent.futures import Future
+from contextlib import contextmanager
 from copy import copy as shallow_copy
 from hashlib import md5
 import json
 import logging
 from pathlib import Path
 import re
+import threading
 from typing import (
     TYPE_CHECKING,
     Annotated,
@@ -135,6 +137,7 @@ from crewai.utilities.llm_utils import create_llm
 from crewai.utilities.logger import Logger
 from crewai.utilities.planning_handler import CrewPlanner
 from crewai.utilities.rpm_controller import RPMController
+from crewai.utilities.run_inputs import KickoffRun, run_values
 from crewai.utilities.streaming import (
     create_async_chunk_generator,
     create_chunk_generator,
@@ -216,6 +219,8 @@ class Crew(FlowTrackable, BaseModel):
     _train: bool | None = PrivateAttr(default=False)
     _train_iteration: int | None = PrivateAttr()
     _inputs: dict[str, Any] | None = PrivateAttr(default=None)
+    _active_runs: int = PrivateAttr(default=0)
+    _run_lock: threading.Lock = PrivateAttr(default_factory=threading.Lock)
     _logging_color: PrinterColor = PrivateAttr(
         default="bold_purple",
     )
@@ -1068,26 +1073,27 @@ class Crew(FlowTrackable, BaseModel):
 
         runtime_scope = crewai_event_bus._enter_runtime_scope()
         try:
-            execution_token = begin_execution(tracing=self.tracing)
-            inputs = prepare_kickoff(self, inputs, input_files)
+            with self._run_scope() as run:
+                execution_token = begin_execution(tracing=self.tracing)
+                inputs = prepare_kickoff(self, inputs, input_files, run)
 
-            if self.process == Process.sequential:
-                result = self._run_sequential_process()
-            elif self.process == Process.hierarchical:
-                result = self._run_hierarchical_process()
-            else:
-                raise NotImplementedError(
-                    f"The process '{self.process}' is not implemented yet."
-                )
+                if self.process == Process.sequential:
+                    result = self._run_sequential_process()
+                elif self.process == Process.hierarchical:
+                    result = self._run_hierarchical_process()
+                else:
+                    raise NotImplementedError(
+                        f"The process '{self.process}' is not implemented yet."
+                    )
 
-            for after_callback in self.after_kickoff_callbacks:
-                result = after_callback(result)
+                for after_callback in self.after_kickoff_callbacks:
+                    result = after_callback(result)
 
-            result = self._post_kickoff(result)
+                result = self._post_kickoff(result)
 
-            self.usage_metrics = self.calculate_usage_metrics()
+                self.usage_metrics = self.calculate_usage_metrics()
 
-            return result
+                return result
         except Exception as e:
             from crewai.telemetry.tracing.grants import TraceGrantError
 
@@ -1290,26 +1296,27 @@ class Crew(FlowTrackable, BaseModel):
 
         runtime_scope = crewai_event_bus._enter_runtime_scope()
         try:
-            execution_token = begin_execution(tracing=self.tracing)
-            inputs = prepare_kickoff(self, inputs, input_files)
+            with self._run_scope() as run:
+                execution_token = begin_execution(tracing=self.tracing)
+                inputs = prepare_kickoff(self, inputs, input_files, run)
 
-            if self.process == Process.sequential:
-                result = await self._arun_sequential_process()
-            elif self.process == Process.hierarchical:
-                result = await self._arun_hierarchical_process()
-            else:
-                raise NotImplementedError(
-                    f"The process '{self.process}' is not implemented yet."
-                )
+                if self.process == Process.sequential:
+                    result = await self._arun_sequential_process()
+                elif self.process == Process.hierarchical:
+                    result = await self._arun_hierarchical_process()
+                else:
+                    raise NotImplementedError(
+                        f"The process '{self.process}' is not implemented yet."
+                    )
 
-            for after_callback in self.after_kickoff_callbacks:
-                result = after_callback(result)
+                for after_callback in self.after_kickoff_callbacks:
+                    result = after_callback(result)
 
-            result = self._post_kickoff(result)
+                result = self._post_kickoff(result)
 
-            self.usage_metrics = self.calculate_usage_metrics()
+                self.usage_metrics = self.calculate_usage_metrics()
 
-            return result
+                return result
         except Exception as e:
             from crewai.telemetry.tracing.grants import TraceGrantError
 
@@ -2302,17 +2309,54 @@ class Crew(FlowTrackable, BaseModel):
             if not task.callback:
                 task.callback = self.task_callback
 
-    def _interpolate_inputs(self, inputs: dict[str, Any]) -> None:
-        """Interpolates the inputs in the tasks and agents."""
-        [
-            task.interpolate_inputs_and_add_conversation_history(
-                # type: ignore # "interpolate_inputs" of "Task" does not return a value (it only ever returns None)
-                inputs
-            )
-            for task in self.tasks
-        ]
-        for agent in self.agents:
-            agent.interpolate_inputs(inputs)
+    @contextmanager
+    def _run_scope(self) -> Generator[KickoffRun, None, None]:
+        """Marks one kickoff of this crew as running and holds its own values.
+
+        The run that starts first fills the shared tasks and agents in as
+        before. A run that starts while another is still going fills in its own
+        view of them instead (see ``run_inputs``), so neither run reads the
+        other's inputs.
+        """
+        with self._run_lock:
+            overlaps = self._active_runs > 0
+            self._active_runs += 1
+        run = KickoffRun(overlaps=overlaps)
+        try:
+            with run_values(run.values):
+                yield run
+        finally:
+            with self._run_lock:
+                self._active_runs -= 1
+            run.values.clear()
+
+    def _interpolate_inputs(
+        self, inputs: dict[str, Any], run: KickoffRun | None = None
+    ) -> None:
+        """Interpolates the inputs in the tasks and agents.
+
+        A run that overlaps another on this crew computes its own values into
+        ``run`` and leaves the shared tasks and agents to the other run.
+        """
+        with self._run_lock:
+            if run is not None and run.overlaps:
+                for task in self.tasks:
+                    fields = task.interpolated_fields(inputs)
+                    fields["description"] += task.conversation_history(inputs)
+                    run.values[id(task)] = fields
+                for agent in self.agents:
+                    run.values[id(agent)] = agent.interpolated_fields(inputs)
+                return
+
+            [
+                task.interpolate_inputs_and_add_conversation_history(
+                    # type: ignore # "interpolate_inputs" of "Task" does not return a value (it only ever returns None)
+                    inputs
+                )
+                for task in self.tasks
+            ]
+            for agent in self.agents:
+                agent.interpolate_inputs(inputs)
 
     def _finish_execution(self, final_string_output: str) -> None:
         if self.max_rpm:

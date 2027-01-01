@@ -16,6 +16,7 @@ from crewai.skills.loader import load_skills
 from crewai.skills.models import Skill as SkillModel
 from crewai.types.streaming import CrewStreamingOutput, FlowStreamingOutput
 from crewai.utilities.file_store import store_files
+from crewai.utilities.run_inputs import KickoffRun
 from crewai.utilities.streaming import (
     StreamingState,
     TaskInfo,
@@ -84,10 +85,10 @@ def setup_agents(
         agent.crew = crew
         agent.set_knowledge(crew_embedder=embedder)
         agent.set_skills(resolved_crew_skills=resolved_crew_skills)
-        if not agent.function_calling_llm:  # type: ignore[attr-defined]
-            agent.function_calling_llm = function_calling_llm  # type: ignore[attr-defined]
-        if not agent.step_callback:  # type: ignore[attr-defined]
-            agent.step_callback = step_callback  # type: ignore[attr-defined]
+        if not agent.function_calling_llm:
+            agent.function_calling_llm = function_calling_llm
+        if not agent.step_callback:
+            agent.step_callback = step_callback
         executor = getattr(agent, "agent_executor", None)
         if executor and getattr(executor, "_resuming", False):
             continue
@@ -244,6 +245,7 @@ def prepare_kickoff(
     crew: Crew,
     inputs: dict[str, Any] | None,
     input_files: dict[str, FileInput] | None = None,
+    run: KickoffRun | None = None,
 ) -> dict[str, Any] | None:
     """Prepare crew for kickoff execution.
 
@@ -254,6 +256,7 @@ def prepare_kickoff(
         crew: The crew instance to prepare.
         inputs: Optional input dictionary to pass to the crew.
         input_files: Optional dict of named file inputs for the crew.
+        run: The kickoff this preparation belongs to, when it has one.
 
     Returns:
         The potentially modified inputs dictionary after before callbacks.
@@ -350,7 +353,7 @@ def prepare_kickoff(
             store_files(crew.id, all_files)
 
         crew._inputs = normalized
-        crew._interpolate_inputs(normalized)
+        crew._interpolate_inputs(normalized, run)
     else:
         all_files = {**flow_files, **(input_files or {})}
         if all_files:

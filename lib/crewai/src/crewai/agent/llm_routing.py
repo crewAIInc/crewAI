@@ -44,6 +44,7 @@ from crewai.llms.base_llm import (
 from crewai.types.usage_metrics import UsageMetrics
 from crewai.utilities.llm_utils import create_llm
 from crewai.utilities.message_utils import message_content_text
+from crewai.utilities.run_inputs import inherit_run_values
 from crewai.utilities.types import LLMMessage
 
 
@@ -237,6 +238,9 @@ def copy_for_run(agent: AgentT, **update: Any) -> AgentT:
         # A2A wraps methods on the instance; the copy's still run the original agent.
         if isinstance(method, MethodType):
             run.__dict__[name] = MethodType(method.__func__, run)
+    # An overlapping run's values for the shared agent are keyed on it, not on
+    # this copy; the copy reads them from here.
+    inherit_run_values(agent, run)
     return run
 
 
