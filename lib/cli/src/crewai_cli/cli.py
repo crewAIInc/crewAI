@@ -23,6 +23,7 @@ from crewai_core.token_manager import TokenManager
 
 from crewai_cli.api_keys import PASTED_KEYS_ENV
 from crewai_cli.config import Settings
+from crewai_cli.doctor import run_doctor
 from crewai_cli.flow_state_cli import (
     MAX_HISTORY_OFFSET,
     show_flow_states,
@@ -400,6 +401,14 @@ def version(tools: bool) -> None:
             click.echo(f"crewai tools version: {tools_version}")
         except Exception:
             click.echo("crewai tools not installed")
+
+
+@crewai.command()
+@click.option("--json", "as_json", is_flag=True, help="Print the results as JSON.")
+@click.pass_context
+def doctor(ctx: click.Context, as_json: bool) -> None:
+    """Check the local environment for problems that can stop `crewai run`."""
+    ctx.exit(run_doctor(Path.cwd(), as_json=as_json))
 
 
 @crewai.command()
