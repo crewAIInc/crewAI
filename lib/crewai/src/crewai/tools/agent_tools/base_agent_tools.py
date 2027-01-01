@@ -7,6 +7,7 @@ from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.task import Task
 from crewai.tools.base_tool import BaseTool
 from crewai.utilities.i18n import I18N_DEFAULT
+from crewai.utilities.run_guard import RunAbandonedError
 
 
 logger = logging.getLogger(__name__)
@@ -118,6 +119,8 @@ class BaseAgentTool(BaseTool):
                 f"Created task for agent '{self.sanitize_agent_name(selected_agent.role)}': {task}"
             )
             return selected_agent.execute_task(task_with_assigned_agent, context)
+        except RunAbandonedError:
+            raise
         except Exception as e:
             return I18N_DEFAULT.errors("agent_tool_execution_error").format(
                 agent_role=self.sanitize_agent_name(selected_agent.role), error=str(e)

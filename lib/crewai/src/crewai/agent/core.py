@@ -160,6 +160,7 @@ from crewai.utilities.llm_utils import create_llm, overlay_llm_for
 from crewai.utilities.message_utils import message_content_text, record_run_messages
 from crewai.utilities.prompts import Prompts, StandardPromptResult, SystemPromptResult
 from crewai.utilities.pydantic_schema_utils import generate_model_description
+from crewai.utilities.run_guard import RunAbandonedError, run_scope
 from crewai.utilities.string_utils import sanitize_tool_name
 from crewai.utilities.token_counter_callback import TokenCalcHandler
 from crewai.utilities.training_handler import CrewTrainingHandler
@@ -190,6 +191,7 @@ if TYPE_CHECKING:
 _passthrough_exceptions: tuple[type[Exception], ...] = (
     ToolExecutionFailedError,
     HookAborted,
+    RunAbandonedError,
 )
 
 _EXECUTOR_CLASS_MAP: dict[str, type] = {
@@ -1331,6 +1333,19 @@ class Agent(BaseAgent):
 
         return self._finalize_task_execution(task, result)
 
+    def _task_deadline_expired(self) -> bool:
+        """Whether the agent executor's task deadline has passed.
+
+        The executor raises its own TimeoutError when this deadline passes. A
+        TimeoutError raised while the task still has time left came from user
+        code, such as a tool or an LLM client timing out on its own.
+        """
+        executor = self.agent_executor
+        if not isinstance(executor, AgentExecutor):
+            return False
+        time_left = executor.time_left()
+        return time_left is not None and time_left <= 0
+
     def _execute_with_timeout(self, task_prompt: str, task: Task, timeout: int) -> Any:
         """Execute a task with a timeout.
 
@@ -1346,39 +1361,51 @@ class Agent(BaseAgent):
             TimeoutError: If execution exceeds the timeout.
             RuntimeError: If execution fails for other reasons.
         """
-        ctx = contextvars.copy_context()
-        executor = concurrent.futures.ThreadPoolExecutor()
-        try:
-            future = executor.submit(
-                ctx.run,
-                self._execute_without_timeout,
-                task_prompt=task_prompt,
-                task=task,
-            )
-
+        with run_scope((TimeoutError,)):
+            ctx = contextvars.copy_context()
+            executor = concurrent.futures.ThreadPoolExecutor()
             try:
-                return future.result(timeout=timeout)
-            except concurrent.futures.TimeoutError as e:
-                if not future.cancel():
-                    # The worker runs on, so the agent stays taken until it is done.
-                    self._current_run = future
-                    future.add_done_callback(self._end_run)
-                raise TimeoutError(
-                    f"Task '{task.description}' execution timed out after {timeout} seconds. Consider increasing max_execution_time or optimizing the task."
-                ) from e
-            except _passthrough_exceptions:
-                # Wrapping a deliberate stop in RuntimeError would hide it from
-                # _check_execution_error and trigger the retry loop instead.
-                future.cancel()
-                raise
-            except Exception as e:
-                future.cancel()
-                raise RuntimeError(f"Task execution failed: {e!s}") from e
-        finally:
-            # A context manager would call shutdown(wait=True), which blocks
-            # until a timed-out worker returns and makes max_execution_time
-            # report the timeout only after the work has already finished.
-            executor.shutdown(wait=False, cancel_futures=True)
+                future = executor.submit(
+                    ctx.run,
+                    self._execute_without_timeout,
+                    task_prompt=task_prompt,
+                    task=task,
+                )
+
+                done, _ = concurrent.futures.wait([future], timeout=timeout)
+                if not done:
+                    if not future.cancel():
+                        # The worker runs on, so the agent stays taken until it is done.
+                        self._current_run = future
+                        future.add_done_callback(self._end_run)
+                    raise TimeoutError(
+                        f"Task '{task.description}' execution timed out after {timeout} seconds. Consider increasing max_execution_time or optimizing the task."
+                    )
+                try:
+                    return future.result()
+                except _passthrough_exceptions:
+                    # Wrapping a deliberate stop in RuntimeError would hide it from
+                    # _check_execution_error and trigger the retry loop instead.
+                    future.cancel()
+                    raise
+                except TimeoutError as e:
+                    if not self._task_deadline_expired():
+                        # Raised inside the task by user code (a tool or an LLM client
+                        # timing out on its own) before the task's deadline: keep the
+                        # original error and let the normal retry handling see it.
+                        future.cancel()
+                        raise RuntimeError(f"Task execution failed: {e!s}") from e
+                    raise TimeoutError(
+                        f"Task '{task.description}' execution timed out after {timeout} seconds. Consider increasing max_execution_time or optimizing the task."
+                    ) from e
+                except Exception as e:
+                    future.cancel()
+                    raise RuntimeError(f"Task execution failed: {e!s}") from e
+            finally:
+                # A context manager would call shutdown(wait=True), which blocks
+                # until a timed-out worker returns and makes max_execution_time
+                # report the timeout only after the work has already finished.
+                executor.shutdown(wait=False, cancel_futures=True)
 
     def _execute_without_timeout(self, task_prompt: str, task: Task) -> Any:
         """Execute a task without a timeout.
@@ -1528,16 +1555,28 @@ class Agent(BaseAgent):
             TimeoutError: If execution exceeds the timeout.
             RuntimeError: If execution fails for other reasons.
         """
-        try:
-            return await asyncio.wait_for(
-                self._aexecute_without_timeout(task_prompt, task),
-                timeout=timeout,
-            )
-        except asyncio.TimeoutError as e:
-            raise TimeoutError(
-                f"Task '{task.description}' execution timed out after {timeout} seconds. "
-                "Consider increasing max_execution_time or optimizing the task."
-            ) from e
+        started_at = time.monotonic()
+        with run_scope((TimeoutError, asyncio.CancelledError)):
+            try:
+                return await asyncio.wait_for(
+                    self._aexecute_without_timeout(task_prompt, task),
+                    timeout=timeout,
+                )
+            except RunAbandonedError:
+                raise
+            except (asyncio.TimeoutError, TimeoutError) as e:
+                if (
+                    not self._task_deadline_expired()
+                    and time.monotonic() - started_at < timeout
+                ):
+                    # Raised inside the task by user code (a tool or an LLM client
+                    # timing out on its own) before the task's deadline: keep the
+                    # original error and let the normal retry handling see it.
+                    raise RuntimeError(f"Task execution failed: {e!s}") from e
+                raise TimeoutError(
+                    f"Task '{task.description}' execution timed out after {timeout} seconds. "
+                    "Consider increasing max_execution_time or optimizing the task."
+                ) from e
 
     async def _aexecute_without_timeout(self, task_prompt: str, task: Task) -> Any:
         """Execute a task without a timeout asynchronously.
@@ -1673,6 +1712,8 @@ class Agent(BaseAgent):
             )
             if isinstance(self.agent_executor, AgentExecutor):
                 self.agent_executor.use_better_compaction = self.use_better_compaction
+                if task is not None and self.max_execution_time is not None:
+                    self.agent_executor.stop_after(self.max_execution_time)
 
     def _update_executor_parameters(
         self,
@@ -1720,8 +1761,12 @@ class Agent(BaseAgent):
         if isinstance(self.agent_executor, AgentExecutor):
             self.agent_executor.use_better_compaction = self.use_better_compaction
             # A task is timed around execute_task: a limit left by a resumed
-            # kickoff on this executor must not stop it.
+            # kickoff on this executor must not stop it. Give the executor the
+            # task's own limit so a timed-out task stops before its next model
+            # request or tool call.
             self.agent_executor.stop_after(None)
+            if task is not None and self.max_execution_time is not None:
+                self.agent_executor.stop_after(self.max_execution_time)
 
     def get_delegation_tools(self, agents: Sequence[BaseAgent]) -> list[BaseTool]:
         agent_tools = AgentTools(agents=agents)
@@ -2808,12 +2853,15 @@ class Agent(BaseAgent):
     ) -> LiteAgentOutput:
         """Execute the agent asynchronously and build the output object."""
         with tool_failure_collector() as kickoff_failures:
-            try:
-                result = await asyncio.wait_for(
-                    executor.invoke_async(inputs), timeout=executor.time_left()
-                )
-            except (asyncio.TimeoutError, TimeoutError) as e:
-                raise self._kickoff_timeout_error() from e
+            with run_scope((TimeoutError, asyncio.CancelledError)):
+                try:
+                    result = await asyncio.wait_for(
+                        executor.invoke_async(inputs), timeout=executor.time_left()
+                    )
+                except RunAbandonedError:
+                    raise
+                except (asyncio.TimeoutError, TimeoutError) as e:
+                    raise self._kickoff_timeout_error() from e
         return self._build_output_from_result(
             result, executor, response_format, usage_baseline, kickoff_failures
         )
@@ -2831,20 +2879,21 @@ class Agent(BaseAgent):
             return cast(dict[str, Any], executor.invoke(inputs))
         if time_left <= 0:
             raise self._kickoff_timeout_error()
-        ctx = contextvars.copy_context()
-        pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-        try:
-            future = pool.submit(ctx.run, executor.invoke, inputs)
+        with run_scope((TimeoutError, asyncio.CancelledError)):
+            ctx = contextvars.copy_context()
+            pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
             try:
-                return cast(dict[str, Any], future.result(timeout=time_left))
-            except (concurrent.futures.TimeoutError, TimeoutError) as e:
-                # The worker cannot be stopped from here: the executor ends the
-                # run itself before its next step.
-                future.cancel()
-                raise self._kickoff_timeout_error() from e
-        finally:
-            # shutdown(wait=True) would block until the timed-out run returns.
-            pool.shutdown(wait=False, cancel_futures=True)
+                future = pool.submit(ctx.run, executor.invoke, inputs)
+                try:
+                    return cast(dict[str, Any], future.result(timeout=time_left))
+                except (concurrent.futures.TimeoutError, TimeoutError) as e:
+                    # The worker cannot be stopped from here: the executor ends the
+                    # run itself before its next step.
+                    future.cancel()
+                    raise self._kickoff_timeout_error() from e
+            finally:
+                # shutdown(wait=True) would block until the timed-out run returns.
+                pool.shutdown(wait=False, cancel_futures=True)
 
     async def _abuild_knowledge(self) -> None:
         """Index ``knowledge_sources`` once, off the event loop.
