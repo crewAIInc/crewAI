@@ -31,6 +31,12 @@ class RecursiveCharacterTextSplitter:
         self._separators = separators or [
             "\n\n",
             "\n",
+            "\u3002",  # ideographic full stop: Chinese and Japanese put no space after
+            "\uff01",  # full-width exclamation mark
+            "\uff1f",  # full-width question mark
+            "\uff1b",  # full-width semicolon
+            "\uff0c",  # full-width comma
+            "\u3001",  # ideographic comma
             " ",
             "",
         ]
@@ -80,21 +86,14 @@ class RecursiveCharacterTextSplitter:
             return list(text)
 
         if self._keep_separator and separator in text:
-            parts = text.split(separator)
-            splits = []
+            parts = iter(text.split(separator))
+            splits = [next(parts)]
 
-            for i, part in enumerate(parts):
-                if i == 0:
-                    splits.append(part)
-                elif i == len(parts) - 1:
-                    if part:
-                        splits.append(separator + part)
+            for part in parts:
+                if part:
+                    splits.append(separator + part)
                 else:
-                    if part:
-                        splits.append(separator + part)
-                    else:
-                        if splits:
-                            splits[-1] += separator
+                    splits[-1] += separator
 
             return [s for s in splits if s]
         return text.split(separator)
