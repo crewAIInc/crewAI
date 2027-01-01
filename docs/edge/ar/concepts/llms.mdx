@@ -1022,6 +1022,28 @@ mode: "wide"
     ```
   </Accordion>
 
+  <Accordion title="Protoface">
+    استخدم Protoface مع عميل OpenAI الأصلي في CrewAI. اضبط `PROTOFACE_API_KEY` على مفتاح API الخاص بك في Protoface:
+
+    ```toml Code
+    PROTOFACE_API_KEY=<your-api-key>
+    ```
+
+    ```python Code
+    import os
+    from crewai import LLM
+
+    llm = LLM(
+        model="deepseek/deepseek-v4.1-flash-1214",
+        custom_openai=True,
+        base_url="https://llm.protoface.com/v1",
+        api_key=os.environ["PROTOFACE_API_KEY"],
+    )
+    ```
+
+    استخدم معرّف نموذج من [كتالوج النماذج العام](https://llm.protoface.com/v1/models)، الذي يتضمن الأسعار الحالية. راجع [دليل Protoface LLM API](https://docs.protoface.com/guides/llm-inference) للحصول على تفاصيل API.
+  </Accordion>
+
   <Accordion title="DeepInfra">
     يتصل CrewAI بـ DeepInfra عبر عميل OpenAI الأصلي، لذا لا حاجة لتثبيت LiteLLM.
 
