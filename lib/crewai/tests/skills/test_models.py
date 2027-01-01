@@ -50,6 +50,22 @@ class TestSkillFrontmatter:
         assert fm.metadata == {"author": "test"}
         assert fm.allowed_tools == ["browser"]
 
+    @pytest.mark.parametrize("key", ["allowed-tools", "allowed_tools"])
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [("", []), ("   ", []), ("web-search file-read", ["web-search", "file-read"])],
+    )
+    def test_allowed_tools_strings(
+        self, key: str, raw: str, expected: list[str]
+    ) -> None:
+        """Parse both spellings without rewriting the caller's frontmatter."""
+        data = {"name": "my-skill", "description": "A test skill", key: raw}
+
+        frontmatter = SkillFrontmatter.model_validate(data)
+
+        assert frontmatter.allowed_tools == expected
+        assert data == {"name": "my-skill", "description": "A test skill", key: raw}
+
     def test_frozen(self) -> None:
         fm = SkillFrontmatter(name="my-skill", description="desc")
         with pytest.raises(Exception):

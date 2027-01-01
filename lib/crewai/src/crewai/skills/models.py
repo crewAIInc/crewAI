@@ -85,11 +85,10 @@ class SkillFrontmatter(BaseModel):
     @classmethod
     def parse_allowed_tools(cls, values: dict[str, Any]) -> dict[str, Any]:
         """Parse space-delimited allowed-tools string into a list."""
-        key = "allowed-tools"
-        alt_key = "allowed_tools"
-        raw = values.get(key) or values.get(alt_key)
+        key = "allowed-tools" if "allowed-tools" in values else "allowed_tools"
+        raw = values.get(key)
         if isinstance(raw, str):
-            values[key] = raw.split()
+            return {**values, key: raw.split()}
         return values
 
 
