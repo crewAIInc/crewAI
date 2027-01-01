@@ -1266,15 +1266,40 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
         ]
 
         if racing_tasks:
-            for coro in asyncio.as_completed(racing_tasks):
-                try:
-                    await coro
-                except Exception as e:
-                    logger.debug(f"Racing listener failed: {e}")
-                    continue
-                break
+            racing_names = {
+                task: FlowMethodName(task.get_name()) for task in racing_tasks
+            }
+            pending = set(racing_tasks)
+            while pending:
+                done, pending = await asyncio.wait(
+                    pending, return_when=asyncio.FIRST_COMPLETED
+                )
+                failure: BaseException | None = None
+                won = False
+                for task in done:
+                    if task.cancelled():
+                        for other in pending:
+                            other.cancel()
+                        raise asyncio.CancelledError
+                    exc = task.exception()
+                    if exc is None:
+                        won = True
+                    elif racing_names[task] in self._completed_methods:
+                        # The racing method itself succeeded, so this failure
+                        # came from a listener it triggered (e.g. the or_()
+                        # handler). That must fail the flow, not read as a
+                        # lost race.
+                        failure = exc
+                    else:
+                        logger.debug(f"Racing listener failed: {exc}")
+                if failure is not None:
+                    for task in pending:
+                        task.cancel()
+                    raise failure
+                if won:
+                    break
 
-            for task in racing_tasks:
+            for task in pending:
                 if not task.done():
                     task.cancel()
 
