@@ -1446,6 +1446,25 @@ def test_openai_responses_api_sends_system_content_parts_as_text():
     assert params["instructions"] == "Be brief."
 
 
+def test_openai_responses_api_ignores_system_content_without_text():
+    llm = OpenAICompletion(model="gpt-4o-mini", api="responses")
+    image_only = {
+        "role": "system",
+        "content": [
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,x"}}
+        ],
+    }
+    user = {"role": "user", "content": "hi"}
+
+    alone = llm._prepare_responses_params([image_only, user])
+    before_text = llm._prepare_responses_params(
+        [image_only, {"role": "system", "content": "Be brief."}, user]
+    )
+
+    assert "instructions" not in alone
+    assert before_text["instructions"] == "Be brief."
+
+
 def test_openai_responses_api_multi_turn_tool_conversation_shape():
     """Regression: a full multi-turn tool-calling conversation (user ->
     assistant tool_calls -> tool result) must convert entirely into valid

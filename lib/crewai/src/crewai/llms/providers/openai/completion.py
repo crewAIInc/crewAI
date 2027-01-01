@@ -1203,7 +1203,9 @@ class OpenAICompletion(BaseLLM):
 
         for message in messages:
             if message.get("role") == "system":
-                content_str = message_content_text(message)
+                content_str = message_content_text(message, no_text="")
+                if not content_str:
+                    continue
                 if instructions:
                     instructions = f"{instructions}\n\n{content_str}"
                 else:
