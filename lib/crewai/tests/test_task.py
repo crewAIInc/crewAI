@@ -1064,6 +1064,53 @@ def test_interpolate_only_with_dict_inside_expected_output():
     assert result == no_placeholders
 
 
+def test_output_accessors_preserve_false_valued_models() -> None:
+    from crewai.crews.crew_output import CrewOutput
+    from crewai.lite_agent_output import LiteAgentOutput
+
+    class SearchResult(BaseModel):
+        matches: list[str]
+
+        def __bool__(self) -> bool:
+            return bool(self.matches)
+
+    model = SearchResult(matches=[])
+    task = TaskOutput(description="Search", agent="Searcher", raw="raw", pydantic=model)
+    crew = CrewOutput(raw="raw", pydantic=model, tasks_output=[task])
+    agent = LiteAgentOutput(raw="raw", agent_role="Searcher", pydantic=model)
+
+    assert task.to_dict() == {"matches": []}
+    assert crew.to_dict() == {"matches": []}
+    assert agent.to_dict() == {"matches": []}
+    assert str(task) == str(model)
+    assert str(crew) == str(model)
+    assert crew["matches"] == []
+
+
+@pytest.mark.parametrize("with_pydantic", [False, True])
+def test_output_accessors_preserve_empty_json(with_pydantic: bool) -> None:
+    from crewai.crews.crew_output import CrewOutput
+    from crewai.tasks.output_format import OutputFormat
+
+    class SearchResult(BaseModel):
+        matches: list[str]
+
+    model = SearchResult(matches=["one"]) if with_pydantic else None
+    task = TaskOutput(
+        description="Search",
+        agent="Searcher",
+        raw="raw",
+        output_format=OutputFormat.JSON,
+        json_dict={},
+        pydantic=model,
+    )
+    crew = CrewOutput(raw="raw", json_dict={}, pydantic=model, tasks_output=[task])
+
+    expected_text = str(model) if model is not None else "{}"
+    assert (task.to_dict(), str(task)) == ({}, expected_text)
+    assert (crew.to_dict(), str(crew)) == ({}, expected_text)
+
+
 def test_task_output_str_with_pydantic():
     from crewai.tasks.output_format import OutputFormat
 

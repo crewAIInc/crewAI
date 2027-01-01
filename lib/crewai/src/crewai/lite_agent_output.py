@@ -114,7 +114,7 @@ class LiteAgentOutput(BaseModel):
 
     def to_dict(self) -> dict[str, Any]:
         """Convert pydantic_output to a dictionary."""
-        if self.pydantic:
+        if self.pydantic is not None:
             return self.pydantic.model_dump()
         return {}
 
