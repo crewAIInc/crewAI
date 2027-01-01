@@ -39,18 +39,12 @@ class JSONKnowledgeSource(BaseFileKnowledgeSource):
         Add JSON file content to the knowledge source, chunk it, compute embeddings,
         and save the embeddings.
         """
-        content_str = (
-            str(self.content) if isinstance(self.content, dict) else self.content
-        )
-        new_chunks = self._chunk_text(content_str)
-        self.chunks.extend(new_chunks)
+        for content in self.content.values():
+            self.chunks.extend(self._chunk_text(content))
         self._save_documents()
 
     async def aadd(self) -> None:
         """Add JSON file content asynchronously."""
-        content_str = (
-            str(self.content) if isinstance(self.content, dict) else self.content
-        )
-        new_chunks = self._chunk_text(content_str)
-        self.chunks.extend(new_chunks)
+        for content in self.content.values():
+            self.chunks.extend(self._chunk_text(content))
         await self._asave_documents()
