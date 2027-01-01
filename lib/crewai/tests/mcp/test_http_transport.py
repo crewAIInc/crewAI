@@ -227,6 +227,74 @@ async def test_an_answer_that_is_not_json_or_events_fails_instead_of_hanging():
 
 
 @pytest.mark.asyncio
+async def test_202_accepted_to_a_request_fails_instead_of_hanging():
+    server = answering_tool_calls_with(lambda request: Reply(status=202))
+    with serve(server) as url:
+        async with client_for(url) as client:
+            with pytest.raises(
+                MCPConnectionError,
+                match="HTTP 202 Accepted",
+            ):
+                await client.call_tool("echo")
+
+
+@pytest.mark.asyncio
+async def test_202_accepted_to_initialize_fails_instead_of_hanging():
+    def respond(request: Request) -> Reply:
+        if request.json and request.json.get("method") == "initialize":
+            return Reply(status=202, headers={"mcp-session-id": "session-1"})
+        return minimal_mcp(request)
+
+    server = ScriptedServer(respond)
+    with serve(server) as url:
+        transport = HTTPTransport(url=f"{url}/mcp")
+        client = MCPClient(
+            transport, connect_timeout=5, execution_timeout=5, max_retries=1
+        )
+        with pytest.raises(MCPConnectionError, match="HTTP 202 Accepted"):
+            await client.connect()
+
+        assert transport._session_id is None
+        assert transport._initialize is None
+
+
+@pytest.mark.asyncio
+async def test_202_accepted_to_notifications_initialized_still_succeeds():
+    def respond(request: Request) -> Reply:
+        if request.json and request.json.get("method") == "notifications/initialized":
+            return Reply(status=202)
+        return minimal_mcp(request)
+
+    with serve(ScriptedServer(respond)) as url:
+        async with client_for(url) as client:
+            assert await client.call_tool("echo", {"q": "hi"}) == '{"q": "hi"}'
+
+
+@pytest.mark.asyncio
+async def test_202_accepted_to_a_client_reply_still_succeeds():
+    def respond(request: Request) -> Reply:
+        call = request.json or {}
+        if "method" not in call and call.get("id") == "srv-1":
+            return Reply(status=202)
+        if call.get("method") == "tools/call":
+            return Reply(
+                events=[
+                    event({"jsonrpc": "2.0", "id": "srv-1", "method": "ping"}),
+                    event(result(request, ANSWER)),
+                ]
+            )
+        return minimal_mcp(request)
+
+    server = ScriptedServer(respond)
+    with serve(server) as url:
+        async with client_for(url) as client:
+            assert await client.call_tool("echo") == "the answer"
+
+    (reply,) = [r for r in server.requests if r.json and r.json.get("id") == "srv-1"]
+    assert reply.json == {"jsonrpc": "2.0", "id": "srv-1", "result": {}}
+
+
+@pytest.mark.asyncio
 async def test_json_that_is_not_json_rpc_fails_instead_of_hanging():
     server = answering_tool_calls_with(lambda request: json_reply(["not", "json-rpc"]))
     with serve(server) as url:
