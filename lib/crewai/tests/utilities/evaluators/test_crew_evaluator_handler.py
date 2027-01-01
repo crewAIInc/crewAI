@@ -275,10 +275,27 @@ class TestCrewEvaluatorSkippedConditionalTasks:
 
     @mock.patch("crewai.utilities.evaluators.crew_evaluator_handler.Console")
     @mock.patch("crewai.utilities.evaluators.crew_evaluator_handler.Table")
+    def test_run_without_callbacks_keeps_its_column(self, table, console, evaluator):
+        """An empty first run must not shift the next run's scores or times."""
+        evaluator.set_iteration(1)
+        evaluator.set_iteration(2)
+        evaluator.tasks_scores[2].append(8.0)
+        evaluator.run_execution_times[2].append(4.0)
+        self._set_mock_tasks(evaluator)
+
+        evaluator.print_crew_evaluation_result()
+
+        rows = table.return_value.add_row
+        rows.assert_any_call("Task 1", "-", "8.0", "8.0", "- Agent 1")
+        rows.assert_any_call("Crew", "-", "8.00", "8.0", "")
+        rows.assert_any_call("Execution Time (s)", "-", "4", "4", "")
+
+    @mock.patch("crewai.utilities.evaluators.crew_evaluator_handler.Console")
+    @mock.patch("crewai.utilities.evaluators.crew_evaluator_handler.Table")
     def test_print_result_with_no_scores_at_all(self, table, console, evaluator):
         """Every task skipped in every run must not crash on empty averages."""
-        evaluator.tasks_scores = {1: [], 2: []}
-        evaluator.run_execution_times = {1: [], 2: []}
+        evaluator.set_iteration(1)
+        evaluator.set_iteration(2)
         self._set_mock_tasks(evaluator)
 
         evaluator.print_crew_evaluation_result()
@@ -291,7 +308,7 @@ class TestCrewEvaluatorSkippedConditionalTasks:
                 mock.call().add_row("", "", "", "", ""),
                 mock.call().add_row("Task 3", "-", "-", "-", "- Agent 3"),
                 mock.call().add_row("Crew", "-", "-", "-", ""),
-                mock.call().add_row("Execution Time (s)", "0", "0", "0", ""),
+                mock.call().add_row("Execution Time (s)", "-", "-", "-", ""),
             ]
         )
 

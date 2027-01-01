@@ -95,6 +95,8 @@ class CrewEvaluator:
             iteration: The current iteration number.
         """
         self.iteration = iteration
+        # Reserve the column even if no task calls evaluate() in this run.
+        self.tasks_scores.setdefault(iteration, [])
 
     def print_crew_evaluation_result(
         self, token_usage: list[dict[str, Any]] | None = None
@@ -193,14 +195,15 @@ class CrewEvaluator:
         )
 
         run_exec_times = [
-            int(sum(tasks_exec_times))
-            for _, tasks_exec_times in self.run_execution_times.items()
+            int(sum(times)) if (times := self.run_execution_times.get(run)) else None
+            for run in runs
         ]
-        execution_time_avg = (
-            int(sum(run_exec_times) / len(run_exec_times)) if run_exec_times else 0
-        )
+        measured = [time for time in run_exec_times if time is not None]
         table.add_row(
-            "Execution Time (s)", *map(str, run_exec_times), f"{execution_time_avg}", ""
+            "Execution Time (s)",
+            *[str(time) if time is not None else "-" for time in run_exec_times],
+            str(int(sum(measured) / len(measured))) if measured else "-",
+            "",
         )
 
         console = Console()
