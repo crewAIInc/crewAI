@@ -1,0 +1,120 @@
+---
+title: "حالة الوكيل"
+description: "احتفظ ببيانات محددة الأنواع بين أدوار وكيل المحادثة، وحدّد من يرى كل حقل ومن يغيّره."
+icon: database
+mode: "wide"
+---
+
+أعطِ [وكيل المحادثة](/edge/ar/guides/agents/conversational-agents) حالة عبر `state` ليحتفظ بالبيانات بين الأدوار: قائمة مهام، أو هوية المستخدم، أو نوع اشتراكه. الحالة نموذج Pydantic، وأنت تختار من يرى كل حقل ومن يغيّره.
+
+```python
+from pydantic import BaseModel
+
+from crewai import Agent
+
+
+class Todo(BaseModel):
+    text: str
+    done: bool = False
+
+
+class DeskState(BaseModel):
+    user_id: str | None = None
+    groups: list[str] = []
+    plan_tier: str = "free"
+    todos: list[Todo] = []
+
+
+agent = Agent(
+    role="Desk assistant",
+    goal="Keep track of what the user needs to do",
+    backstory="You are concise and accurate.",
+    conversational=True,
+    state=DeskState,
+    external_editable_state=["user_id", "groups", "plan_tier"],
+    agent_hidden_state=["user_id", "groups"],
+    agent_readonly_state=["plan_tier"],
+)
+agent.handle_turn(
+    "Add 'call Acme' to my todos.",
+    state={"user_id": "u-123", "groups": ["sales"], "plan_tier": "pro"},
+)
+print(agent.as_flow().state.todos)
+```
+
+يرى الوكيل حالته في كل دور، كبيانات توضع مباشرة قبل أحدث رسالة من المستخدم. ويغيّرها بأداتين:
+
+- `update_state` تستبدل حقولًا كاملة.
+- `patch_state` تضيف عناصر مفردة أو تستبدلها أو تزيلها، مثل `/todos/0/done`، أو `/todos/-` للإضافة في النهاية.
+
+يُتحقق من كل تغيير باستخدام نموذجك قبل حفظه. وإذا رُفض تغيير، يُخبَر الوكيل بالسبب. والوكيل الذي لا يُسمح له بتغيير أي حقل لا يحصل على أي من الأداتين.
+
+## من يرى كل حقل ومن يغيّره
+
+| الإعداد | الوكيل | مستدعي الدور |
+|---|---|---|
+| لا شيء | يرى الحقل ويغيّره | لا يستطيع تعيينه |
+| `agent_hidden_state` | لا يستطيع رؤيته ولا تغييره | لا يستطيع تعيينه |
+| `agent_readonly_state` | يراه ولا يستطيع تغييره | لا يستطيع تعيينه |
+| `external_editable_state` | لا أثر له | يعيّنه عبر `handle_turn(..., state=...)`، في بداية كل دور |
+
+اجمع بينها: في المثال، يعيّن التطبيق `user_id`، ولا يراه الوكيل أبدًا. يجب أن يكون كل اسم حقلًا في الحالة، ولا يمكن للحالة أن تستخدم أسماء حقول المحادثة نفسها، مثل `messages` و`id`. وإلا فإن إنشاء الوكيل يرفع `ValueError`.
+
+<Warning>
+- **لا تثق بالحقول التي يستطيع الوكيل تغييرها.** يستطيع المستخدم أن يدفع الوكيل إلى كتابة أي شيء فيها. احفظ ما تعتمد عليه أدواتك، مثل هوية المستخدم، في حقول مخفية أو للقراءة فقط يعيّنها خادمك.
+- **لا تخزّن الأسرار.** تُحفظ الحالة وتظهر في التتبعات. والحقل المخفي مخفي عن الوكيل فقط، ويظل المستدعون يحصلون عليه.
+- **كل من يملك الرمز المميز (token) يستطيع الكتابة في الحقول المدرجة في `external_editable_state`.**
+- **مع AG-UI، تأتي الحالة من المتصفح.** يجب أن يعيّن خادمك حقول الهوية في كل طلب يمرّره، وإلا فقد يرسل متصفح هوية شخص آخر. وعندما يستدعي المتصفح AMP مباشرةً برمز مستخدم AMP، لا يوجد خادم يعيّن الحالة، فلا تمرّر الهوية بهذه الطريقة.
+- **لا يستطيع الوكيل تصحيح ما لا يراه.** عندما طلب مستخدم من فريق المبيعات "حساباتي المالية"، سرد الوكيل حسابات المستخدم الحقيقية لكنه سمّاها حسابات مالية.
+</Warning>
+
+## قراءة الحالة من أدواتك
+
+تستدعي الأداة `current_state()` لتحصل على نسخة من حالة المحادثة التي تعمل فيها. تُقرأ النسخة لحظة الاستدعاء، لذا تتضمن التغييرات التي أجراها الوكيل في وقت سابق من الدور، وتتضمن الحقول المخفية. تغيير النسخة لا يغيّر شيئًا. وخارج الدور يرفع الاستدعاء `RuntimeError`.
+
+```python
+from crewai.tools import BaseTool, current_state
+
+ACCOUNTS = {"sales": ["Acme Corp", "Globex"], "finance": ["Initech payroll"]}
+
+
+class ListMyAccounts(BaseTool):
+    name: str = "list_my_accounts"
+    description: str = "List the accounts the current user may see."
+
+    def _run(self) -> str:
+        state = current_state()
+        return ", ".join(a for group in state.groups for a in ACCOUNTS.get(group, []))
+```
+
+## الوكلاء بصيغة JSON وYAML
+
+مرّر `state` على شكل JSON Schema. وتأخذ القوائم الثلاث أسماء الحقول نفسها.
+
+```json agent.json
+{
+  "role": "Desk assistant",
+  "goal": "Keep track of what the user needs to do",
+  "backstory": "You are concise and accurate.",
+  "conversational": true,
+  "state": {
+    "type": "object",
+    "properties": {
+      "user_id": {"type": "string", "default": ""},
+      "todos": {"type": "array", "items": {"type": "string"}, "default": []}
+    }
+  },
+  "external_editable_state": ["user_id"],
+  "agent_hidden_state": ["user_id"]
+}
+```
+
+## الحجم
+
+يحدد `state_token_budget` الحجم الذي يمكن أن تبلغه الحالة، برموز نموذج الوكيل. القيمة الافتراضية 25,000. ولا يقتطع CrewAI من الحالة أبدًا. عند تجاوز الحد، يُخبَر الوكيل بذلك فيزيل ما انتهى أو يلخّصه. وعند تفعيل التخطيط، لا يتلقى المخطِّط وكل خطوة ومراجع الخطوات إلا بداية الحالة التي تجاوزت الحد ونهايتها.
+
+## أين تُحفظ
+
+تُحفظ الحالة مع رسائل المحادثة، افتراضيًا في ملف SQLite، تحت معرّف الجلسة. والوكيلان اللذان يستخدمان معرّف الجلسة نفسه والتخزين نفسه يتشاركان محادثة واحدة، لذا امنح كل محادثة معرّفًا خاصًا بها.
+
+لا يستخدم `kickoff()` ولا الوكلاء داخل طاقم هذه الحالة.

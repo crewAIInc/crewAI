@@ -40,13 +40,13 @@ icon: "arrow-up-circle"
 ## كيفية ترقية مشروعك
 
 ```bash
-# يرفع القيد ويعيد القفل في أمر واحد
+# Bump the constraint and re-lock in one command
 uv add "crewai[tools]>=1.14.4"
 
-# يزامن venv (crewai install يستدعي uv sync تحت الغطاء)
+# Sync the venv (crewai install calls uv sync under the hood)
 crewai install
 
-# تحقّق
+# Verify
 uv pip show crewai
 # → Version: 1.14.4
 ```
@@ -76,10 +76,10 @@ uv tool update-shell
 ## التحقق من تزامن الاثنين
 
 ```bash
-# إصدار سطر الأوامر العام
+# Global CLI version
 crewai --version
 
-# إصدار venv للمشروع
+# Project venv version
 uv pip show crewai | grep Version
 ```
 
@@ -100,17 +100,17 @@ uv pip show crewai | grep Version
 الموقع الرسمي لاستيراد الـ tools هو `crewai.tools`. لا تزال المسارات القديمة تظهر في الدروس لكن يجب تحديثها.
 
 ```python
-# قبل
+# Before
 from crewai_tools import BaseTool
 from crewai.agents.tools import tool
 
-# بعد
+# After
 from crewai.tools import BaseTool, tool
 ```
 
 كلٌ من المُزخرف `@tool` والفئة الفرعية `BaseTool` يقعان في `crewai.tools`. `AgentFinish` والرموز الأخرى الداخلية للوكيل لم تعد جزءًا من السطح العام — إذا كنت تستوردها، فانتقل إلى event listeners أو callbacks الـ `Task` بدلًا منها.
 
-### تغييرات معاملات `Agent`
+### تغييرات معاملات `Agent` {#agent-parameters}
 
 ```python
 from crewai import Agent
@@ -119,16 +119,82 @@ agent = Agent(
     role="Researcher",
     goal="Find authoritative sources on {topic}",
     backstory="You are a careful, source-driven researcher.",
-    llm="gpt-4o-mini",   # اسم نموذج كسلسلة نصية أو كائن LLM
-    verbose=True,        # bool وليس مستوى عددي صحيح
-    max_iter=15,         # تغيّر الافتراضي بين الإصدارات — حدّده بشكل صريح
+    llm="gpt-6-luna",    # a model name, an LLM object, or several models
+    verbose=True,        # bool, not an int level
+    max_iter=15,         # default has changed across versions — set explicitly
     allow_delegation=False,
 )
 ```
 
-- يقبل `llm` إما اسم نموذج كسلسلة نصية (يُحلَّ عبر المزوّد المهيّأ) أو كائن `LLM` للتحكم الدقيق.
+- يقبل `llm` اسم نموذج، أو كائن `LLM` للتحكم الدقيق، أو [عدة نماذج](/edge/ar/concepts/model-routing) يُختار واحد منها لكل تشغيل.
+- `reasoning` و`max_reasoning_attempts` مهجوران. استخدم [`planning_config`](/ar/concepts/planning).
+- `multimodal` مهجور. مرّر [الملفات](/ar/concepts/files) مباشرة.
+- لم يعد لـ `allow_code_execution` و`code_execution_mode` أي تأثير. أعطِ الوكيل أداة بيئة معزولة، مثل [أدوات E2B](/en/tools/ai-ml/e2bsandboxtools).
+- `function_calling_llm` مهجور لكنه لا يزال يعمل. يتولى `llm` الخاص بالوكيل استدعاء الأدوات. أما هذا النموذج فيقتصر دوره على إصلاح استدعاء أداة مكتوب كنص بصيغة غير صحيحة، وتحويل الإجابة إلى مخرجات منظمة عندما لا تكون بالشكل المطلوب. إذا أزلت هذا الإعداد، يتولى `llm` إنتاج المخرجات المنظمة بسعر ذلك النموذج.
 - `verbose` هو `bool` بسيط. تمرير عدد صحيح لم يعد يبدّل مستويات السجل.
-- تغيّرت افتراضات `max_iter` بين الإصدارات. إذا توقف وكيلك بصمت عن التكرار بعد أول استدعاء tool، فحدّد `max_iter` صراحةً.
+- قيمة `max_iter` الافتراضية 25، واستخدمت الإصدارات السابقة قيمًا أخرى. إذا توقف وكيلك بصمت عن التكرار بعد أول استدعاء أداة، فحدّد `max_iter` صراحةً.
+
+### الوكلاء من 1.15.28 أو أقدم {#upgrading-agents}
+
+أزال الإصدار 1.15.29 `CrewAgentExecutor` وغيّر طريقة تعامل كل وكيل مع نتائج الأدوات الكبيرة والمحادثات الطويلة واستدعاءات الأدوات المتكررة. تنطبق هذه التغييرات على الوكلاء داخل crew وداخل Flow وعند استدعائهم عبر `kickoff()`. والاستثناء هو خطوات الخطة لدى الوكيل الذي [يخطّط](/ar/concepts/planning): فلا تُؤجَّل نتائج أدواتها، ولا تُلخَّص محادثتها، ويبدأ عدّ الاستدعاءات المتكررة من جديد في كل خطوة. إذا كنت تنتقل من 1.15.28 أو أقدم، فراجع كل تغيير أدناه.
+
+#### إزالة `CrewAgentExecutor`
+
+`AgentExecutor` هو منفّذ الوكلاء الوحيد. وهو الافتراضي منذ 1.14.5، لذا فإن الوكيل الذي لم يضبط `executor_class` قط كان يعمل عليه بالفعل.
+
+- يفشل التحقق من `executor_class=CrewAgentExecutor`، أو من السلسلة `"CrewAgentExecutor"` في ملف إعداد، بالرسالة `CrewAgentExecutor has been removed. Use crewai.agents.agent_executor.AgentExecutor.` احذف هذا الإعداد.
+- لم تعد مسارات الاستيراد هذه موجودة: `crewai.agents.crew_agent_executor`، و`crewai.agents.CrewAgentExecutor`، والوحدة `crewai.experimental.agent_executor`، و`crewai.experimental.AgentExecutor`، و`crewai.experimental.CrewAgentExecutorFlow`. استورد المنفّذ من `crewai.agents`:
+
+```python Code
+from crewai.agents import AgentExecutor
+```
+
+لا يوجد إعداد يعيد المنفّذ القديم.
+
+#### تأجيل نتائج الأدوات الكبيرة جدًا
+
+عندما يعيد استدعاء أداة أصلي نتيجة أكبر من 25% من نافذة سياق النموذج، لم يعد الوكيل يتلقى النتيجة كاملة. بل يتلقى معاينة قصيرة ومرجعًا إلى ملف مؤقت، ويقرأ الباقي على أجزاء باستخدام الأداة `Read a deferred tool result` (يراها النموذج باسم `read_a_deferred_tool_result`)، والتي يضيفها CrewAI إلى الوكيل عند الحاجة.
+
+- لا تُؤجَّل أبدًا استدعاءات الأدوات الفاشلة، ولا الأدوات التي تحمل `result_as_answer=True`، ولا استدعاءات الأدوات النصية (ReAct).
+- يُحفظ الملف في مجلد خاص داخل مجلد الملفات المؤقتة للنظام. ولا يمكن قراءته إلا أثناء التشغيل الذي أنتجه، ويُحذف عند انتهاء تلك المهمة أو استدعاء `kickoff()`.
+
+للإبقاء على نتائج الأدوات كاملة في المحادثة، عطّل التأجيل للوكيل:
+
+```python Code
+from crewai import Agent
+
+agent = Agent(
+    role="Source Reviewer",
+    goal="Quote sources exactly",
+    backstory="Checks every quote against the original text",
+    use_better_compaction=False,  # Keep whole tool results in the conversation
+)
+```
+
+#### تلخيص السياق قبل أن يتجاوز الحد
+
+مع `respect_context_window=True` (الافتراضي)، أصبح الوكيل يقيس كل طلب قبل إرساله. وعندما يكون الطلب أكبر من نافذة سياق النموذج، يلخّص CrewAI المحادثة السابقة أولًا بدلًا من انتظار رفض المزوّد للطلب. وقد يفقد الملخص تفاصيل مثل الاقتباسات الحرفية.
+
+اضبط `respect_context_window=False` لتعطيل التلخيص. عندها يوقف الطلب الطويل جدًا التشغيل بـ `SystemExit("Context length exceeded and user opted not to summarize...")`. و`SystemExit` ليس صنفًا فرعيًا من `Exception`، لذا لا تلتقطه الكتلة `except Exception`.
+
+#### الاستدعاءات المتكررة للأدوات توقف المهمة
+
+عندما يستدعي الوكيل الأداة نفسها بالوسائط نفسها ويحصل على النتيجة نفسها خمس مرات في تشغيل واحد، يوقف CrewAI المهمة بالخطأ `ToolExecutionFailedError` مع رسالة تفيد بأن الوكيل `called '<tool>' with the same arguments 5 times and got the same result each time`.
+
+- يشمل العدّ المهمة كلها أو استدعاء `kickoff()` كله، لا الاستدعاءات المتتالية فقط، ويشمل النتائج التي أجاب عنها التخزين المؤقت للأدوات.
+- يحدث الإيقاف أيًا كانت قيمة `tool_failure_policy`، ولا يعيد `max_retry_limit` المحاولة.
+- حد الخمس مرات ثابت. لا يوجد إعداد لتغييره أو تعطيله.
+
+#### كيف يُحدَّد حجم نافذة السياق {#context-window-size}
+
+يُقاس كل من التأجيل والتلخيص مقابل نافذة السياق التي يستخدمها CrewAI للنموذج: 85% من النافذة المدرجة في كتالوج نماذج LiteLLM المضمّن في الحزمة. ويستخدم النموذج غير الموجود في الكتالوج قيمة افتراضية من المزوّد. وبالنسبة لنماذج OpenAI وAzure وBedrock والنماذج المتوافقة مع OpenAI (مثل OpenRouter) والنماذج الموجّهة عبر LiteLLM، تبلغ هذه القيمة 8,192 رمزًا، فيستخدم CrewAI القيمة 6,963 بعد تطبيق نسبة 85%، وتبدأ الميزتان أبكر بكثير مما تستدعيه النافذة الحقيقية للنموذج. ويستخدم الصنف الفرعي المخصص من `BaseLLM` الذي لا يعيد تعريف `get_context_window_size()` نسبة 85% من حقل `context_window_size` فيه إذا كان مضبوطًا، والقيمة 4,096 فيما عدا ذلك. لمعرفة الحجم الذي يستخدمه CrewAI، استدعِ `get_context_window_size()` على الـ LLM. يُنشأ الـ LLM كما يُنشأ عند التشغيل، لذا يجب ضبط مفتاح API الخاص بالمزوّد:
+
+```python Code
+from crewai import LLM
+
+llm = LLM(model="openrouter/your-provider/your-model")
+print(llm.get_context_window_size())
+```
 
 ### معاملات `Crew`
 
@@ -138,10 +204,10 @@ from crewai import Crew, Process
 crew = Crew(
     agents=[...],
     tasks=[...],
-    process=Process.sequential,   # أو Process.hierarchical
+    process=Process.sequential,   # or Process.hierarchical
     memory=True,
     cache=True,
-    embedder={"provider": "openai", "config": {"model": "text-embedding-3-small"}},
+    embedder={"provider": "openai", "config": {"model": "text-embedding-3-large"}},
 )
 ```
 
@@ -164,7 +230,7 @@ write = Task(
     description="Write an article about {topic}",
     expected_output="A short article with a title and body",
     agent=writer,
-    output_pydantic=Article,        # الفئة، وليس مثيلًا منها
+    output_pydantic=Article,        # the class, NOT an instance
     output_file="output/article.md",
 )
 ```
@@ -173,7 +239,7 @@ write = Task(
 
 ### إعداد الذاكرة وembedder {#memory-embedder-config}
 
-إذا كان `memory=True` وأنت لا تستخدم embeddings الافتراضية الخاصة بـ OpenAI، فيجب أن تمرّر `embedder`:
+إذا كان `memory=True` وأنت لا تستخدم embeddings الافتراضية `text-embedding-3-large` من OpenAI، فيجب أن تمرّر `embedder`:
 
 ```python
 crew = Crew(
@@ -187,4 +253,4 @@ crew = Crew(
 )
 ```
 
-ضع بيانات اعتماد المزوّد المعنيّة (`OPENAI_API_KEY`, `OLLAMA_HOST`, إلخ) في ملف `.env`. مسارات تخزين الذاكرة محلية بالنسبة للمشروع افتراضيًا — احذف مجلد ذاكرة المشروع إذا غيّرت embedders، لأن الأبعاد لا تختلط.
+ضع بيانات اعتماد المزوّد المعنيّة (`OPENAI_API_KEY`, `OLLAMA_HOST`, إلخ) في ملف `.env`. مسارات تخزين الذاكرة محلية بالنسبة للمشروع افتراضيًا. قد لا تتوافق مخازن الذاكرة المحلية الحالية التي أُنشئت بـ embeddings ذات 1536 بُعدًا مع الـ embedder الافتراضي `text-embedding-3-large` من OpenAI، الذي يستخدم 3072 بُعدًا. إذا واجهت عدم تطابق في الأبعاد، فاحذف مجلد ذاكرة المشروع، أو شغّل `crewai reset-memories -m`، أو اضبط نموذج الـ embedder الأقدم صراحةً إلى أن تنتقل.

@@ -21,7 +21,7 @@ The file processing API is currently in early access.
 </Note>
 
 <Tip>
-To have an agent work on a spreadsheet it gets as a URL, see [Spreadsheets](/en/concepts/agents#spreadsheets).
+To have an agent work on a spreadsheet it gets as a URL, see [Spreadsheets](#spreadsheets).
 </Tip>
 
 ## File Types
@@ -68,6 +68,8 @@ from crewai_files import ImageFile
 
 image = ImageFile(source="https://example.com/image.png")
 ```
+
+When crewAI downloads the file itself, it refuses private and internal addresses, including `localhost`. To allow an internal host, list its hostname in [`CREWAI_TOOLS_ALLOWED_PRIVATE_HOSTS`](/en/tools/file-document/urlreadtool#allowing-an-internal-host).
 
 ### From Bytes
 
@@ -150,7 +152,7 @@ agent = Agent(
     role="Image Analyst",
     goal="Analyze images",
     backstory="Expert at visual analysis",
-    llm="gpt-4o",
+    llm="gpt-6-luna",
 )
 
 result = agent.kickoff(
@@ -158,6 +160,29 @@ result = agent.kickoff(
     input_files={"photo": ImageFile(source="photo.jpg")},
 )
 ```
+
+### In a Chat
+
+Pass files with the message they belong to:
+
+```python
+agent = Agent(
+    role="Image Analyst",
+    goal="Analyze images",
+    backstory="Expert at visual analysis",
+    llm="gpt-6-luna",
+    conversational=True,
+)
+
+reply = agent.handle_turn(
+    "What's in this image?",
+    input_files={"photo": ImageFile(source="photo.jpg")},
+)
+```
+
+A conversational Flow takes them the same way, with `flow.handle_turn(...)` or `flow.stream_turn(...)`. A file is sent for its own turn only, so send it again if a later turn needs another look.
+
+On CrewAI AMP, send file URLs [with a chat message](/edge/en/guides/agents/managed-agents#send-files), or let your web app send them over [AG-UI](/edge/en/guides/frontend/ag-ui-on-amp).
 
 ## File Precedence
 
@@ -177,18 +202,20 @@ Different providers support different file types. CrewAI automatically formats f
 |:---------|:-----:|:---:|:-----:|:-----:|:----:|
 | **OpenAI** (completions API) | ✓ | | | | |
 | **OpenAI** (responses API) | ✓ | ✓ | ✓ | | |
-| **Anthropic** (claude-3 and later) | ✓ | ✓ | | | |
-| **Google Gemini** (gemini-1.5, 2.0, 2.5) | ✓ | ✓ | ✓ | ✓ | ✓ |
-| **AWS Bedrock** (claude-3 and later, nova) | ✓ | ✓ | | | |
-| **Azure OpenAI** (gpt-4o) | ✓ | | ✓ | | |
+| **Anthropic** | ✓ | ✓ | | | |
+| **Google Gemini** | ✓ | ✓ | ✓ | ✓ | ✓ |
+| **AWS Bedrock** | ✓ | ✓ | | | ✓ |
+| **Azure OpenAI** | ✓ | | ✓ | | |
 
 <Note type="info" title="Gemini for Maximum File Support">
 Google Gemini models support all file types including video (up to 1 hour, 2GB). Use Gemini when you need to process video content.
 </Note>
 
-<Note type="warning" title="Unsupported File Types">
-If you pass a file type that the provider doesn't support (e.g., video to OpenAI), you'll receive an `UnsupportedFileTypeError`. Choose your provider based on the file types you need to process.
-</Note>
+The model itself must also be able to read the file: a text-only model takes no images, whatever its provider supports.
+
+### Files the Model Can't Take
+
+An agent reads the other files with a `read_file` tool, which CrewAI adds when it is needed. The tool returns the text of text, CSV, PDF, Word (`.docx`) and Excel (`.xlsx`) files. It can't describe an image, audio or video, so choose a model that takes those directly.
 
 ## How Files Are Sent
 
@@ -212,6 +239,41 @@ CrewAI automatically chooses the optimal method to send files to each provider:
 
 <Note type="info" title="Automatic Optimization">
 You don't need to manage this yourself. CrewAI automatically uses the most efficient method based on file size and provider capabilities. Providers without file upload APIs use inline base64 for all files.
+</Note>
+
+## Spreadsheets {#spreadsheets}
+
+With the `spreadsheets` extra installed, an agent that receives the URL of a CSV, TSV or Excel (`.xlsx`) file in its input works on it with tools, instead of reading the whole file into its context:
+
+```bash
+uv add 'crewai[spreadsheets]'
+```
+
+When the agent's input (a `kickoff()` message, or the description of a task it runs) holds a spreadsheet URL, the agent:
+
+- downloads the file once and adds an overview of each sheet (columns, types and sample values) to its prompt
+- gets `inspect_spreadsheet`, to list every sheet and its columns, or see one sheet's columns in full
+- gets `query_spreadsheet`, to page through rows, describe columns, count values, group and aggregate, or correlate numeric columns, after up to five filters
+
+Answers are computed over every row, so totals and counts are exact however large the file is. A URL is recognized by its file name, including presigned URLs that name the file only in their query string, like the ones CrewAI AMP gives uploaded files.
+
+```python
+from crewai import Agent
+
+analyst = Agent(
+    role="Sales Analyst",
+    goal="Answer questions from sales data",
+    backstory="You work from the numbers, not impressions.",
+)
+
+result = analyst.kickoff(
+    "Which region sold the most? The data is at https://example.com/exports/sales.csv"
+)
+print(result.raw)
+```
+
+<Note>
+The agent opens only URLs that appear in its own input, never one a model or a tool produces. Its input is whatever your code passes it, so model output you put there, such as an earlier flow step's result, counts as input and its spreadsheet URLs are read. Downloads refuse private and internal network addresses, and a file can be up to 50 MB and 10 million cells. The agent reads up to 10 spreadsheets per run, and their downloads share a 60-second limit that isn't part of `max_execution_time`. Legacy `.xls`, OpenDocument `.ods` and password-protected workbooks can't be read, and the agent is told so. Without the extra, a spreadsheet URL is just text in the input.
 </Note>
 
 ## Formatting Files Yourself

@@ -1,0 +1,120 @@
+---
+title: "Estado do agente"
+description: "Mantenha dados tipados entre os turnos de um agente conversacional e decida quem pode ver e alterar cada campo."
+icon: database
+mode: "wide"
+---
+
+Dê um `state` a um [agente conversacional](/edge/pt-BR/guides/agents/conversational-agents) para manter dados entre os turnos: uma lista de tarefas, quem é o usuário, qual assinatura ele tem. O estado é um modelo Pydantic, e você escolhe quem pode ver e alterar cada campo.
+
+```python
+from pydantic import BaseModel
+
+from crewai import Agent
+
+
+class Todo(BaseModel):
+    text: str
+    done: bool = False
+
+
+class DeskState(BaseModel):
+    user_id: str | None = None
+    groups: list[str] = []
+    plan_tier: str = "free"
+    todos: list[Todo] = []
+
+
+agent = Agent(
+    role="Desk assistant",
+    goal="Keep track of what the user needs to do",
+    backstory="You are concise and accurate.",
+    conversational=True,
+    state=DeskState,
+    external_editable_state=["user_id", "groups", "plan_tier"],
+    agent_hidden_state=["user_id", "groups"],
+    agent_readonly_state=["plan_tier"],
+)
+agent.handle_turn(
+    "Add 'call Acme' to my todos.",
+    state={"user_id": "u-123", "groups": ["sales"], "plan_tier": "pro"},
+)
+print(agent.as_flow().state.todos)
+```
+
+O agente vê o estado a cada turno, como dados colocados logo antes da mensagem mais recente do usuário. Ele o altera com duas ferramentas:
+
+- `update_state` substitui campos inteiros.
+- `patch_state` adiciona, substitui ou remove itens individuais, como `/todos/0/done`, ou `/todos/-` para acrescentar ao fim.
+
+Toda alteração é validada com o seu modelo antes de ser salva. Se uma for recusada, o agente é informado do motivo. Um agente que não pode alterar nenhum campo não recebe nenhuma das duas ferramentas.
+
+## Quem vê e altera cada campo
+
+| Configuração | O agente | Quem chama o turno |
+|---|---|---|
+| Nenhuma | Vê e altera o campo | Não pode defini-lo |
+| `agent_hidden_state` | Não pode vê-lo nem alterá-lo | Não pode defini-lo |
+| `agent_readonly_state` | Vê, mas não pode alterá-lo | Não pode defini-lo |
+| `external_editable_state` | Nenhum efeito | Define o campo com `handle_turn(..., state=...)`, no início de cada turno |
+
+Combine as configurações: no exemplo, o app define `user_id`, e o agente nunca o vê. Todo nome precisa ser um campo do estado, e o estado não pode usar os nomes dos campos da própria conversa, como `messages` e `id`. Caso contrário, criar o agente gera `ValueError`.
+
+<Warning>
+- **Não confie em campos que o agente pode alterar.** Um usuário pode convencer o agente a escrever qualquer coisa neles. Mantenha aquilo de que suas ferramentas dependem, como quem é o usuário, em campos ocultos ou somente leitura definidos pelo seu servidor.
+- **Não guarde segredos.** O estado é salvo e aparece nos traces. Um campo oculto fica oculto apenas para o agente, e quem chama continua recebendo esse campo.
+- **Quem tiver o token pode escrever nos campos de `external_editable_state`.**
+- **Com AG-UI, o estado vem do navegador.** O seu servidor precisa definir os campos de identidade em toda requisição que repassa; caso contrário, um navegador poderia enviar a identidade de outra pessoa. Quando um navegador chama o AMP diretamente com um token de usuário do AMP, nenhum servidor define o estado, então não passe identidade dessa forma.
+- **Um agente não consegue corrigir o que não vê.** Quando um usuário de vendas pediu "minhas contas de finanças", um agente listou as contas reais do usuário, mas as chamou de contas de finanças.
+</Warning>
+
+## Ler o estado nas suas ferramentas
+
+Uma ferramenta chama `current_state()` para obter uma cópia do estado da conversa em que está rodando. A cópia é lida no momento da chamada, então inclui as alterações que o agente fez antes no mesmo turno, e inclui os campos ocultos. Alterar a cópia não altera nada. Fora de um turno, a chamada gera `RuntimeError`.
+
+```python
+from crewai.tools import BaseTool, current_state
+
+ACCOUNTS = {"sales": ["Acme Corp", "Globex"], "finance": ["Initech payroll"]}
+
+
+class ListMyAccounts(BaseTool):
+    name: str = "list_my_accounts"
+    description: str = "List the accounts the current user may see."
+
+    def _run(self) -> str:
+        state = current_state()
+        return ", ".join(a for group in state.groups for a in ACCOUNTS.get(group, []))
+```
+
+## Agentes em JSON e YAML
+
+Passe `state` como um JSON Schema. As três listas usam os mesmos nomes de campo.
+
+```json agent.json
+{
+  "role": "Desk assistant",
+  "goal": "Keep track of what the user needs to do",
+  "backstory": "You are concise and accurate.",
+  "conversational": true,
+  "state": {
+    "type": "object",
+    "properties": {
+      "user_id": {"type": "string", "default": ""},
+      "todos": {"type": "array", "items": {"type": "string"}, "default": []}
+    }
+  },
+  "external_editable_state": ["user_id"],
+  "agent_hidden_state": ["user_id"]
+}
+```
+
+## Tamanho
+
+`state_token_budget` define até que tamanho o estado pode crescer, em tokens do modelo do agente. O padrão é 25.000. O CrewAI nunca corta o estado. Acima do limite, o agente é avisado e remove ou resume o que já foi concluído. Com o planejamento ativado, o planejador, cada etapa e o revisor das etapas recebem só o começo e o fim de um estado acima do limite.
+
+## Onde é salvo
+
+O estado é salvo com as mensagens do chat, por padrão em um arquivo SQLite, sob o ID da sessão. Dois agentes que usam o mesmo ID de sessão e o mesmo armazenamento compartilham um chat, então dê a cada chat o seu próprio ID.
+
+`kickoff()` e os agentes de uma crew não usam o estado.
