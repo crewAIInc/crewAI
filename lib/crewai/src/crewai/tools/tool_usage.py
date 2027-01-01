@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import ast
 import datetime
-from difflib import SequenceMatcher
 import json
 from json import JSONDecodeError
 from textwrap import dedent
@@ -785,20 +784,27 @@ class ToolUsage:
 
     def _select_tool(self, tool_name: str) -> Any:
         sanitized_input = sanitize_tool_name(tool_name)
-        order_tools = sorted(
-            self.tools,
-            key=lambda tool: SequenceMatcher(
-                None, sanitize_tool_name(tool.name), sanitized_input
-            ).ratio(),
-            reverse=True,
-        )
-        for tool in order_tools:
-            sanitized_tool = sanitize_tool_name(tool.name)
-            if (
-                sanitized_tool == sanitized_input
-                or SequenceMatcher(None, sanitized_tool, sanitized_input).ratio() > 0.85
-            ):
-                return tool
+        # Every name without ASCII letters or digits is "" here, so "" is not exact.
+        if sanitized_input:
+            for tool in self.tools:
+                if sanitize_tool_name(tool.name) == sanitized_input:
+                    return tool
+        # Forgive only a misplaced separator ("setbalance" for "set_balance"), and only
+        # if a single tool fits. A name that is merely similar can be another tool:
+        # "lock_account", "unlock_account".
+        compact_input = sanitized_input.replace("_", "")
+        matches = [
+            tool
+            for tool in self.tools
+            if sanitize_tool_name(tool.name).replace("_", "") == compact_input
+        ]
+        # Different names can both be "" here, so those must match as written. A request
+        # for "" itself is fine: it is the name the prompt shows for such a tool, and
+        # the one _original_tool_calling passes on.
+        if len(matches) == 1 and (
+            sanitized_input or tool_name in ("", matches[0].name)
+        ):
+            return matches[0]
         if self.task:
             self.task.increment_tools_errors()
         tool_selection_data: dict[str, Any] = {
