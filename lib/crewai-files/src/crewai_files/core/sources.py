@@ -423,7 +423,7 @@ class FileStream(BaseModel):
         self.close()
 
     def read_chunks(self, chunk_size: int = 65536) -> Iterator[bytes]:
-        """Stream from underlying stream in chunks.
+        """Stream content in chunks, using cached bytes if already read.
 
         Args:
             chunk_size: Size of each chunk in bytes.
@@ -431,6 +431,15 @@ class FileStream(BaseModel):
         Yields:
             Chunks of stream content.
         """
+        content = self._content
+        if content is not None:
+            if chunk_size > 0:
+                for start in range(0, len(content), chunk_size):
+                    yield content[start : start + chunk_size]
+            elif chunk_size < 0 and content:
+                yield content
+            return
+
         position = self.stream.tell()
         self.stream.seek(0)
         try:
