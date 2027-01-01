@@ -32,6 +32,10 @@ Modelos de Linguagem de Grande Escala (LLMs) são a inteligência central por tr
 
 Existem diferentes locais no código do CrewAI onde você pode especificar o modelo a ser utilizado. Após definir o modelo usado, será necessário fornecer a configuração (como uma chave de API) para cada provedor de modelo. Veja a seção de [exemplos de configuração de provedores](#provider-configuration-examples) para seu provedor.
 
+<Tip>
+  Um agente também pode receber vários modelos, com um escolhido a cada execução. Veja [Roteamento de modelos](/edge/pt-BR/concepts/model-routing).
+</Tip>
+
 <Tabs>
   <Tab title="1. Variáveis de Ambiente">
     A maneira mais simples de começar. Defina o modelo diretamente em seu ambiente, usando um arquivo `.env` ou no código do seu aplicativo. Se você utilizou `crewai create` para iniciar seu projeto, já estará configurado.
@@ -168,6 +172,8 @@ Nesta seção, você encontrará exemplos detalhados que ajudam a selecionar, co
     - `parse_tool_outputs`: Retornar `ResponsesAPIResult` estruturado com saídas de ferramentas integradas parseadas
     - `auto_chain`: Rastrear e usar automaticamente IDs de resposta para conversas multi-turno
     - `auto_chain_reasoning`: Rastrear itens de raciocínio criptografados para conformidade ZDR (Zero Data Retention)
+
+    **Raciocínio com ferramentas:** o GPT-6 Luna não raciocina enquanto usa ferramentas de função, a menos que você peça. Defina `reasoning_effort`, por exemplo `LLM(model="gpt-6-luna", reasoning_effort="medium")`, e o CrewAI envia essas chamadas para a Responses API, onde o modelo faz as duas coisas. As respostas demoram mais e custam mais.
 
     <Tip>
       Use a Responses API para novos projetos, especialmente ao trabalhar com modelos de raciocínio (o1, o3, o4) ou quando precisar de suporte multimodal nativo para [arquivos](/pt-BR/concepts/files).

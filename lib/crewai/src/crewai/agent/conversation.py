@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 import json
-from threading import Lock
+import logging
+from threading import Lock, Thread
 from typing import Any, ClassVar, Literal, NoReturn, cast
 from uuid import uuid4
 
@@ -20,7 +22,9 @@ from pydantic import (
     field_validator,
 )
 
+from crewai.agent.acknowledgement import acknowledging
 from crewai.agent.core import Agent
+from crewai.agent.llm_routing import routed
 from crewai.flow import (
     ConversationConfig,
     ConversationState,
@@ -44,22 +48,40 @@ from crewai.flow.conversational import (
 from crewai.flow.persistence import persist
 from crewai.flow.types import FlowMethodName
 from crewai.lite_agent_output import LiteAgentOutput
+from crewai.llms.base_llm import BaseLLM, call_stream_override
 from crewai.tools.agent_state import (
     _DATA_TAG,
     _ApprovalRun,
     _AttachedData,
     _approval_run,
     _attached_data,
+    _both_ends,
     _calls_before_the_pause,
-    _count_state_tokens,
+    _count_tokens,
     _data_message,
     _over_budget,
     _state_reader,
     _steps_before_the_pause,
 )
 from crewai.tools.base_tool import BaseTool, Tool, _never_cache_function
+from crewai.tools.saved_results import (
+    READ_TOOL,
+    ReadSavedResult,
+    outline_older_results,
+)
+from crewai.types.usage_metrics import UsageMetrics
+from crewai.utilities.i18n import I18N_DEFAULT
 from crewai.utilities.message_utils import message_content_text
+from crewai.utilities.string_utils import sanitize_tool_name
 from crewai.utilities.types import LLMMessage
+
+
+logger = logging.getLogger(__name__)
+
+# Once a conversation outgrows the model's context window, the last message a
+# summary covers keeps it here, and later turns send it in place of everything up
+# to that message, so the conversation is not summarized again on every turn.
+_HISTORY_SUMMARY = "history_summary"
 
 
 def _ran_before_the_pause(messages: list[LLMMessage]) -> list[LLMMessage]:
@@ -88,6 +110,8 @@ class AgentConversationState(ConversationState):
     # approval. The turn's reply keeps them with its own, so later turns see what was
     # read before the pause.
     paused_tool_messages: list[dict[str, Any]] = Field(default_factory=list)
+    # Which of the agent's models this turn runs on, kept for its later runs.
+    routed_to: str | None = None
 
     @field_validator("messages", mode="before")
     @classmethod
@@ -218,11 +242,79 @@ def _with_data_message(messages: list[LLMMessage], body: str) -> list[LLMMessage
     return [*messages[:newest], data, *messages[newest:]]
 
 
-def _llm_history(messages: list[ConversationMessage]) -> list[LLMMessage]:
-    """The conversation as the agent sees it, each reply after its tool calls."""
+_SUMMARIZED = (
+    "The application summarized the earlier turns of this conversation, which are "
+    "no longer sent in full."
+)
+_USER_SAID = (
+    "Earlier in this conversation the user said the following, word for word and "
+    "oldest first. Those messages were already answered, so do not answer them "
+    "again, but the rules and limits in them still apply."
+)
+
+
+def _covered_user_messages(
+    messages: list[ConversationMessage], llm: Any
+) -> list[LLMMessage]:
+    """What the user said in the turns a summary covers, in the user's own words.
+
+    A model wrote the summary from tool results too, so it can't be what later
+    turns go by for the user's rules. Within a quarter of the context window:
+    past that, each message is cut to its share, then the whole to the budget.
+    """
+    said = [
+        message_content_text(message_to_llm_dict(message))
+        for message in messages
+        if message.role == "user"
+    ]
+    if not said:
+        return []
+    budget = llm.get_context_window_size() // 4
+    text = "\n".join(f"- {words}" for words in said)
+    size = _count_tokens(text, llm, budget)
+    if size > budget:
+        chars = len(text) * budget // size
+        share = max(chars // len(said), 200)
+        text = "\n".join(f"- {_both_ends(words, share)}" for words in said)
+        text = _both_ends(text, chars)
+    return [{"role": "user", "content": f"{_USER_SAID}\n\n{text}"}]
+
+
+def _llm_history(
+    messages: list[ConversationMessage], saved: dict[str, str] | None, llm: Any = None
+) -> list[LLMMessage]:
+    """The conversation as the agent sees it, each reply after its tool calls.
+
+    Only the latest reply that called tools keeps its results whole. Older
+    results that list items become outlines, saved whole in ``saved``; with
+    no ``saved``, every result is sent whole. Messages covered by a summary
+    are left out: what the user said in them comes first, then the summary.
+    """
     history: list[LLMMessage] = []
-    for message in messages:
-        history.extend(message.metadata.get(_TOOL_MESSAGES, []))
+    covered = max(
+        (
+            i
+            for i, message in enumerate(messages)
+            if _HISTORY_SUMMARY in message.metadata
+        ),
+        default=None,
+    )
+    if covered is not None:
+        if llm is not None:
+            history.extend(_covered_user_messages(messages[: covered + 1], llm))
+        history.extend(m.copy() for m in messages[covered].metadata[_HISTORY_SUMMARY])
+        messages = messages[covered + 1 :]
+    latest = max(
+        (i for i, message in enumerate(messages) if _TOOL_MESSAGES in message.metadata),
+        default=None,
+    )
+    for i, message in enumerate(messages):
+        tool_messages = message.metadata.get(_TOOL_MESSAGES, [])
+        history.extend(
+            tool_messages
+            if i == latest or saved is None
+            else outline_older_results(tool_messages, saved, llm)
+        )
         # Restored messages carry every unset field as None; keep content,
         # which an assistant tool-call message sends as None.
         history.append(
@@ -231,6 +323,37 @@ def _llm_history(messages: list[ConversationMessage]) -> list[LLMMessage]:
             )
         )
     return history
+
+
+async def _summarize_earlier_turns(
+    messages: list[ConversationMessage], llm: BaseLLM
+) -> None:
+    """Replace the turns before the newest request with a summary, for later turns.
+
+    Made from the stored messages, not from the run that outgrew the window: that
+    run also held results of ``keep_across_turns=False`` tools and the turn's
+    application data, which no later turn may see. Kept on the last message it
+    covers, so it goes away with that message if the application edits the history.
+    """
+    earlier = messages[:-1]
+    if not earlier:
+        return
+    summary = _llm_history(earlier, None)
+    try:
+        # Not the user's answer, so it must not reach the stream of the turn.
+        with call_stream_override(llm, False):
+            await asyncio.to_thread(llm.summarize_messages, summary, [], False)
+    except Exception as exc:
+        # The turn is already answered. The next one sends these turns whole.
+        logger.warning("Could not summarize the conversation's earlier turns: %s", exc)
+        return
+    # The run's own summary tells the model to continue the task. Later turns get
+    # it as data: the user's requests reach them in the user's own words.
+    before, after = I18N_DEFAULT.slice("summary").split("{merged_summary}")
+    for message in summary:
+        text = message_content_text(message).removeprefix(before).removesuffix(after)
+        message["content"] = _data_message(_SUMMARIZED, text)["content"]
+    earlier[-1].metadata[_HISTORY_SUMMARY] = summary
 
 
 class _AgentTurnState:
@@ -266,7 +389,7 @@ class _AgentTurnState:
 
     def listing(self) -> str:
         lines = self._lines()
-        size = _count_state_tokens("\n".join(lines), self._llm, self._budget)
+        size = _count_tokens("\n".join(lines), self._llm, self._budget)
         if size > self._budget:
             # Told every turn it stays over, not only when a write takes it there.
             lines.insert(0, _over_budget(size, self._budget))
@@ -381,10 +504,30 @@ class _AgentTurnState:
         }
         # Told when it writes, so it can choose what to drop: the state is kept
         # whole, never cut by the framework.
-        size = _count_state_tokens("\n".join(self._lines()), self._llm, self._budget)
+        size = _count_tokens("\n".join(self._lines()), self._llm, self._budget)
         if size > self._budget:
             result["warning"] = _over_budget(size, self._budget)
         return json.dumps(result, ensure_ascii=False)
+
+
+def _warm_up(llm: Any) -> None:
+    """Open the model's connection while the user writes the first message.
+
+    A provider that counts tokens remotely does it over the client the model
+    call then uses, so one count now moves the connection setup (DNS, TLS) and
+    the client's lazy setup out of the first turn. Best effort: a failure here
+    only means the first turn connects as it would have.
+    """
+    if not (isinstance(llm, BaseLLM) and llm._counts_tokens_remotely()):
+        return
+
+    def run() -> None:
+        try:
+            llm.get_input_tokens_count("Hello")
+        except Exception:
+            logger.debug("Could not warm up the model connection", exc_info=True)
+
+    Thread(target=run, name="crewai-chat-warm-up", daemon=True).start()
 
 
 def agent_flow(
@@ -475,6 +618,9 @@ def agent_flow(
                 pass
             super().chat(session_id=session_id, **kwargs)
 
+        def _chat_opening(self) -> None:
+            _warm_up(load_agent().llm)
+
         def route_turn(self, context: dict[str, Any]) -> str:
             return "converse"
 
@@ -487,11 +633,47 @@ def agent_flow(
         async def _run_agent(
             self, answered: tuple[dict[str, Any], bool, str] | None = None
         ) -> LiteAgentOutput:
-            history = _llm_history(self.state.messages)
+            agent = load_agent()
+            # On the agent itself: a turn runs a copy of it, and an index built
+            # on the copy would be built again on the next turn.
+            await agent._abuild_knowledge()
+            request = cast(
+                "list[LLMMessage]",
+                [{"role": m.role, "content": m.content} for m in self.state.messages],
+            )
+            # A turn that nobody follows live has no use for an acknowledgement, and
+            # one that goes on after an approval was acknowledged when it began.
+            live = answered is None and getattr(
+                self, "_streaming_conversation_turn", False
+            )
+            agent = await asyncio.to_thread(
+                routed,
+                agent,
+                request,
+                self.state.routed_to if answered else None,
+                live,
+            )
+            self.state.routed_to = agent._routed_to
+            # Outlines name the reader: an agent with its own tool of that name
+            # gets every result whole.
+            taken = any(
+                sanitize_tool_name(t.name) == READ_TOOL for t in agent.tools or []
+            )
+            saved: dict[str, str] | None = None if taken else {}
+            sent = len(self.state.messages)
+            history = _llm_history(self.state.messages, saved, agent.llm)
             messages = history
             if not messages:
                 raise ValueError("messages must be a non-empty string or message list")
-            agent = load_agent()
+            if saved:
+                agent = agent.model_copy(
+                    update={
+                        "tools": [
+                            *(agent.tools or []),
+                            ReadSavedResult(saved=saved, llm=agent.llm),
+                        ]
+                    }
+                )
             data: list[str] = []
             turn: _AgentTurnState | None = None
             if state is not None:
@@ -551,7 +733,12 @@ def agent_flow(
                 told = cast("list[LLMMessage]", list(self.state.answered_tool_calls))
                 run = _ApprovalRun(agent, requested, told, answered)
                 _approval_run.set(run)
-            with self._conversation_streaming_enabled(agent.llm):
+            with (
+                self._conversation_streaming_enabled(agent.llm),
+                acknowledging(agent, request)
+                if live
+                else nullcontext(UsageMetrics()) as acknowledged,
+            ):
                 result = await agent.kickoff_async(
                     messages=messages,
                     input_files=cast(
@@ -559,9 +746,15 @@ def agent_flow(
                         baggage.get_baggage("flow_input_files") or None,
                     ),
                 )
+            if acknowledged.successful_requests and result.usage_metrics:
+                usage = UsageMetrics(**result.usage_metrics)
+                usage.add_usage_metrics(acknowledged)
+                result.usage_metrics = usage.model_dump()
             if run is not None:
                 if requested:
-                    run.told.extend(_calls_before_the_pause(messages, result.messages))
+                    run.told.extend(
+                        _calls_before_the_pause([*messages, *run.told], result.messages)
+                    )
                     run.told.extend(_steps_before_the_pause(result.todos))
                     if conversation_enabled:
                         paused = cast(
@@ -570,7 +763,10 @@ def agent_flow(
                         self.state.paused_tool_messages = [
                             *self.state.paused_tool_messages,
                             *_turn_tool_messages(
-                                _ran_before_the_pause(result.messages),
+                                [
+                                    *_ran_before_the_pause(result.messages),
+                                    *result._step_tool_messages,
+                                ],
                                 [*history, *paused],
                                 result._withheld_call_ids,
                             ),
@@ -591,7 +787,9 @@ def agent_flow(
                 tool_messages = [
                     *paused,
                     *_turn_tool_messages(
-                        result.messages, [*history, *paused], result._withheld_call_ids
+                        [*result.messages, *result._step_tool_messages],
+                        [*history, *paused],
+                        result._withheld_call_ids,
                     ),
                 ]
                 self.state.paused_tool_messages = []
@@ -600,6 +798,10 @@ def agent_flow(
                     metadata={_TOOL_MESSAGES: tool_messages} if tool_messages else None,
                 )
                 _forget_old_tool_messages(self.state.messages)
+                if result._context_compacted and isinstance(agent.llm, BaseLLM):
+                    await _summarize_earlier_turns(
+                        self.state.messages[:sent], agent.llm
+                    )
             return result
 
         if approvals:

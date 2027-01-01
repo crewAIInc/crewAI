@@ -7,6 +7,7 @@ import json
 import logging
 from threading import Lock
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 from pydantic import BaseModel
 from pydantic_core import to_jsonable_python
@@ -72,10 +73,10 @@ _attached_data: ContextVar[_AttachedData | None] = ContextVar(
 DEFAULT_STATE_TOKEN_BUDGET = 25_000
 
 
-def _count_state_tokens(text: str, llm: Any, budget: int) -> int:
-    """How many tokens this text of the state is, for the agent's own model.
+def _count_tokens(text: str, llm: Any, budget: int) -> int:
+    """How many tokens a text is, for the agent's own model.
 
-    A state well under its budget by a quick estimate (one token per four
+    A text well under its budget by a quick estimate (one token per four
     characters, under half the budget) is not counted further. Nearer the
     budget, the agent's model counts it with its own tokenizer
     (``get_input_tokens_count``, which most providers answer exactly), so the
@@ -88,8 +89,8 @@ def _count_state_tokens(text: str, llm: Any, budget: int) -> int:
         return int(llm.get_input_tokens_count(text))
     except Exception as exc:
         logger.warning(
-            "Estimating the state's tokens as one per four characters: the model "
-            "could not count them (%s).",
+            "Estimating tokens as one per four characters: the model could not "
+            "count them (%s).",
             exc,
         )
         return estimate
@@ -228,6 +229,8 @@ def _with_approval_stand_ins(agent: Any, tools: list[BaseTool]) -> list[BaseTool
             result_as_answer=_approval_run_of(agent) is not None,
             # The loop answers a cached call without running the tool.
             cache_function=_never_cache_function,
+            # The answered call stays in the chat, and its result only if the tool's may.
+            keep_across_turns=tool.keep_across_turns,
         )
         if listed
         & {
@@ -355,10 +358,12 @@ def _steps_before_the_pause(todos: list[Any]) -> list[LLMMessage]:
 def _answered_call_messages(
     executor: AgentExecutor, call: dict[str, Any], approved: bool, answer: str
 ) -> list[LLMMessage]:
-    """Run an approved call through the loop's own tool call; say how it went as data.
+    """Run an approved call through the loop's own tool call; say how it went.
 
-    Not a tool call and result: the model never made that call in this run, and
-    providers that sign their calls (Gemini, Anthropic thinking) reject an unsigned one.
+    As a tool call and its result: told only in a user message, models often make
+    the call again, and a second approval runs it twice. The call is unsigned, which
+    Gemini rejects unless a user message follows it, as one does here. A model
+    without native tool calling is told as data.
     """
     name = sanitize_tool_name(call["tool"])
     # The review's outcome decides; words other than an option reach the agent.
@@ -384,13 +389,38 @@ def _answered_call_messages(
                 {"name": keys[0], "arguments": call["arguments"]}
             )["result"]
             outcome = stand_in.approved(result)  # type: ignore[union-attr]
+            name = keys[0]
     else:
         outcome = "The user declined this call, so it did not run."
         if said:
             outcome += " The user's answer follows."
-    data = _data_message(
-        "The answer to your tool call.",
-        f"You called {name} with "
-        f"{json.dumps(call['arguments'], ensure_ascii=False)}\n{outcome}",
-    )
-    return [data, {"role": "user", "content": answer}] if said else [data]
+    arguments = json.dumps(call["arguments"], ensure_ascii=False)
+    words: LLMMessage = {"role": "user", "content": answer}
+    if not executor._check_native_tool_support():
+        data = _data_message(
+            "The answer to your tool call.",
+            f"You called {name} with {arguments}\n{outcome}",
+        )
+        return [data, words] if said else [data]
+    # Nine letters and digits: Mistral takes no other id.
+    call_id = uuid4().hex[:9]
+    return [
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": call_id,
+                    "type": "function",
+                    "function": {"name": name, "arguments": arguments},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": call_id, "name": name, "content": outcome},
+        words
+        if said
+        else _data_message(
+            "The answer to your tool call.",
+            f"Your call to {name} was answered. Its result is above.",
+        ),
+    ]

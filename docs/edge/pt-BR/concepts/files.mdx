@@ -21,7 +21,7 @@ A API de processamento de arquivos está atualmente em acesso antecipado.
 </Note>
 
 <Tip>
-Para um agente trabalhar numa planilha que recebe como URL, veja [Planilhas](/pt-BR/concepts/agents).
+Para um agente trabalhar numa planilha que recebe como URL, veja [Planilhas](#spreadsheets).
 </Tip>
 
 ## Tipos de Arquivo
@@ -69,6 +69,8 @@ from crewai_files import ImageFile
 image = ImageFile(source="https://example.com/image.png")
 ```
 
+Quando o próprio crewAI baixa o arquivo, ele recusa endereços privados e internos, incluindo `localhost`. Para permitir um host interno, liste o hostname em [`CREWAI_TOOLS_ALLOWED_PRIVATE_HOSTS`](/pt-BR/tools/file-document/urlreadtool#permitir-um-host-interno).
+
 ### De Bytes
 
 ```python
@@ -111,8 +113,8 @@ from crewai import Task
 from crewai_files import ImageFile
 
 task = Task(
-    description="Analise o gráfico de vendas e identifique tendências em {chart}",
-    expected_output="Um resumo das principais tendências",
+    description="Analyze the sales chart and identify trends in {chart}",
+    expected_output="A summary of key trends",
     input_files={
         "chart": ImageFile(source="sales_chart.png"),
     }
@@ -150,7 +152,7 @@ agent = Agent(
     role="Image Analyst",
     goal="Analyze images",
     backstory="Expert at visual analysis",
-    llm="gpt-4o",
+    llm="gpt-6-luna",
 )
 
 result = agent.kickoff(
@@ -158,6 +160,29 @@ result = agent.kickoff(
     input_files={"photo": ImageFile(source="photo.jpg")},
 )
 ```
+
+### Em um Chat
+
+Passe arquivos junto com a mensagem a que pertencem:
+
+```python
+agent = Agent(
+    role="Image Analyst",
+    goal="Analyze images",
+    backstory="Expert at visual analysis",
+    llm="gpt-6-luna",
+    conversational=True,
+)
+
+reply = agent.handle_turn(
+    "What's in this image?",
+    input_files={"photo": ImageFile(source="photo.jpg")},
+)
+```
+
+Um Flow conversacional os recebe da mesma forma, com `flow.handle_turn(...)` ou `flow.stream_turn(...)`. Um arquivo é enviado apenas no seu próprio turno, então envie-o de novo se um turno seguinte precisar olhar outra vez.
+
+No CrewAI AMP, envie URLs de arquivos [com uma mensagem de chat](/edge/pt-BR/guides/agents/managed-agents#send-files), ou deixe que o seu app web os envie via [AG-UI](/edge/pt-BR/guides/frontend/ag-ui-on-amp).
 
 ## Precedência de Arquivos
 
@@ -177,18 +202,20 @@ Diferentes provedores suportam diferentes tipos de arquivo. O CrewAI formata aut
 |:---------|:-----:|:---:|:-----:|:-----:|:----:|
 | **OpenAI** (API completions) | ✓ | | | | |
 | **OpenAI** (API responses) | ✓ | ✓ | ✓ | | |
-| **Anthropic** (claude-3 e posteriores) | ✓ | ✓ | | | |
-| **Google Gemini** (gemini-1.5, 2.0, 2.5) | ✓ | ✓ | ✓ | ✓ | ✓ |
-| **AWS Bedrock** (claude-3 e posteriores, nova) | ✓ | ✓ | | | |
-| **Azure OpenAI** (gpt-4o) | ✓ | | ✓ | | |
+| **Anthropic** | ✓ | ✓ | | | |
+| **Google Gemini** | ✓ | ✓ | ✓ | ✓ | ✓ |
+| **AWS Bedrock** | ✓ | ✓ | | | ✓ |
+| **Azure OpenAI** | ✓ | | ✓ | | |
 
 <Note type="info" title="Gemini para Máximo Suporte de Arquivos">
 Os modelos Google Gemini suportam todos os tipos de arquivo incluindo vídeo (até 1 hora, 2GB). Use Gemini quando precisar processar conteúdo de vídeo.
 </Note>
 
-<Note type="warning" title="Tipos de Arquivo Não Suportados">
-Se você passar um tipo de arquivo que o provedor não suporta (ex: vídeo para OpenAI), você receberá um `UnsupportedFileTypeError`. Escolha seu provedor baseado nos tipos de arquivo que você precisa processar.
-</Note>
+O próprio modelo também precisa conseguir ler o arquivo: um modelo só de texto não aceita imagens, seja qual for o suporte do provedor.
+
+### Arquivos que o Modelo Não Aceita
+
+O agente lê os outros arquivos com uma ferramenta `read_file`, que o CrewAI adiciona quando necessário. A ferramenta retorna o texto de arquivos de texto, CSV, PDF, Word (`.docx`) e Excel (`.xlsx`). Ela não consegue descrever imagens, áudio ou vídeo, então escolha um modelo que os aceite diretamente.
 
 ## Como os Arquivos São Enviados
 
@@ -212,6 +239,41 @@ O CrewAI escolhe automaticamente o método ideal para enviar arquivos para cada 
 
 <Note type="info" title="Otimização Automática">
 Você não precisa gerenciar isso. O CrewAI usa automaticamente o método mais eficiente baseado no tamanho do arquivo e nas capacidades do provedor. Provedores sem APIs de upload de arquivo usam base64 inline para todos os arquivos.
+</Note>
+
+## Planilhas {#spreadsheets}
+
+Com o extra `spreadsheets` instalado, um agente que recebe na entrada a URL de um arquivo CSV, TSV ou Excel (`.xlsx`) trabalha nele com ferramentas, em vez de ler o arquivo inteiro para o seu contexto:
+
+```bash
+uv add 'crewai[spreadsheets]'
+```
+
+Quando a entrada do agente (uma mensagem de `kickoff()`, ou a descrição de uma tarefa que ele executa) contém a URL de uma planilha, o agente:
+
+- baixa o arquivo uma vez e adiciona ao prompt uma visão geral de cada aba (colunas, tipos e valores de exemplo)
+- recebe `inspect_spreadsheet`, para listar todas as abas e suas colunas, ou ver as colunas de uma aba em detalhe
+- recebe `query_spreadsheet`, para paginar linhas, descrever colunas, contar valores, agrupar e agregar, ou correlacionar colunas numéricas, depois de até cinco filtros
+
+As respostas são calculadas sobre todas as linhas, então totais e contagens são exatos qualquer que seja o tamanho do arquivo. Uma URL é reconhecida pelo nome do arquivo, incluindo URLs pré-assinadas que só nomeiam o arquivo na query string, como as que o CrewAI AMP dá aos arquivos enviados.
+
+```python
+from crewai import Agent
+
+analyst = Agent(
+    role="Sales Analyst",
+    goal="Answer questions from sales data",
+    backstory="You work from the numbers, not impressions.",
+)
+
+result = analyst.kickoff(
+    "Which region sold the most? The data is at https://example.com/exports/sales.csv"
+)
+print(result.raw)
+```
+
+<Note>
+O agente só abre URLs que aparecem na sua própria entrada, nunca uma que um modelo ou uma ferramenta produza. A entrada é o que o seu código passa ao agente, então a saída de um modelo que você coloca nela, como o resultado de uma etapa anterior do flow, conta como entrada e as URLs de planilhas nela são lidas. Os downloads recusam endereços de redes privadas e internas, e um arquivo pode ter até 50 MB e 10 milhões de células. O agente lê até 10 planilhas por execução, e os downloads delas compartilham um limite de 60 segundos que não faz parte de `max_execution_time`. Arquivos `.xls` legados, OpenDocument `.ods` e pastas de trabalho protegidas por senha não podem ser lidos, e o agente é avisado disso. Sem o extra, a URL de uma planilha é só texto na entrada.
 </Note>
 
 ## Formatando Arquivos Você Mesmo
@@ -279,12 +341,12 @@ Use o nome da chave do arquivo nas descrições das suas tasks para referenciar 
 ```python
 task = Task(
     description="""
-    Analise os materiais fornecidos:
-    1. Revise o gráfico em {sales_chart}
-    2. Faça referência cruzada com dados em {quarterly_report}
-    3. Resuma as principais descobertas
+    Analyze the provided materials:
+    1. Review the chart in {sales_chart}
+    2. Cross-reference with data in {quarterly_report}
+    3. Summarize key findings
     """,
-    expected_output="Resumo da análise com insights principais",
+    expected_output="Analysis summary with key insights",
     input_files={
         "sales_chart": ImageFile(source="chart.png"),
         "quarterly_report": PDFFile(source="report.pdf"),

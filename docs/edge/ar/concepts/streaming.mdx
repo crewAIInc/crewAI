@@ -1,0 +1,142 @@
+---
+title: البث
+description: تعرّف على نموذج البث في CrewAI لـ Flows واستدعاءات LLM المباشرة والأدوات وأدوار المحادثة.
+icon: radio
+mode: "wide"
+---
+
+## نظرة عامة
+
+يتيح البث لتطبيقك تلقي تحديثات التنفيذ بينما لا يزال العمل جاريًا. فبدلًا من انتظار النتيجة النهائية، يمكنك عرض رموز LLM ونشاط الأدوات وأحداث دورة حياة Flow ورسائل المحادثة لحظة حدوثها.
+
+في CrewAI واجهتان للبث:
+
+| الواجهة | يستخدمها | المخرجات |
+|---------|---------|--------|
+| بث الإطارات | Flows واستدعاءات LLM المباشرة وأدوار المحادثة | كائنات `StreamFrame` مرتبة |
+| بث أجزاء الطاقم | الأطقم مع `stream=True` | أجزاء `CrewStreamingOutput` |
+
+استخدم بث الإطارات عند بناء تكاملات جديدة مع وقت التشغيل، أو واجهات مستخدم، أو تطبيقات طرفية، أو جسور خدمات، أو واجهات محادثة. فهو يوفر غلافًا واحدًا ثابتًا للأحداث في وقت التشغيل كله.
+
+## StreamFrame
+
+الـ `StreamFrame` هو الكائن المشترك الذي تصدره كل أوقات التشغيل القابلة للبث:
+
+```python
+frame.id           # unique frame id
+frame.seq          # execution-local order, when available
+frame.type         # source event type, such as "llm_stream_chunk"
+frame.channel      # "llm", "flow", "tools", "messages", "lifecycle", or "custom"
+frame.namespace    # source/runtime namespace
+frame.timestamp    # event timestamp
+frame.parent_id    # parent event id, when available
+frame.previous_id  # previous event id, when available
+frame.data         # structured event payload
+frame.event        # alias for frame.data
+frame.content      # printable text for token-like frames, otherwise ""
+```
+
+الحقول المهمة لمعظم المستهلكين هي:
+
+| الحقل | فيمَ تستخدمه |
+|-------|------------|
+| `channel` | توجيه الإطارات إلى المنطقة المناسبة من الواجهة |
+| `type` | معالجة حدث محدد داخل قناة |
+| `content` | طباعة النص الذي يصل رمزًا برمز |
+| `event` | قراءة البيانات الوصفية المنظمة، مثل أسماء الأدوات أو أدوار الرسائل |
+| `seq` | الحفاظ على ترتيب التنفيذ |
+
+## القنوات
+
+تُجمَّع الإطارات في قنوات عامة:
+
+| القناة | تحتوي على |
+|---------|----------|
+| `llm` | دورة حياة استدعاء LLM وأجزاء النص وأجزاء التفكير |
+| `flow` | دورة حياة Flow وتنفيذ الدوال والتوجيه وأحداث الإيقاف المؤقت والاستئناف |
+| `tools` | أحداث بدء استخدام الأدوات وانتهائه وأخطائه |
+| `messages` | أحداث سجل المحادثة |
+| `lifecycle` | أحداث دورة حياة وقت التشغيل التي لا تنتمي إلى قناة أخرى |
+| `custom` | الأحداث التي لا تقابل قناة مدمجة |
+
+يبقى البث نفسه خطًا زمنيًا واحدًا مرتبًا. وتتيح إسقاطات القنوات للمستهلك أن يركّز على جزء منه فقط.
+
+```mermaid
+flowchart LR
+    A["flow<br/>flow_started"] --> B["llm<br/>llm_call_started"]
+    B --> C["llm<br/>llm_stream_chunk"]
+    C --> D["tools<br/>tool_usage_started"]
+    D --> E["tools<br/>tool_usage_finished"]
+    E --> F["llm<br/>llm_stream_chunk"]
+    F --> G["flow<br/>flow_finished"]
+```
+
+## جلسات البث
+
+يعيد بث الإطارات جلسة بث:
+
+```python
+stream = flow.stream_events(inputs={"topic": "AI agents"})
+```
+
+الجلسة مكرِّر تمر به على الإطارات، وهي أيضًا التي تحمل النتيجة النهائية:
+
+```python
+with stream:
+    for frame in stream:
+        print(frame.content, end="", flush=True)
+
+result = stream.result
+```
+
+استهلك البث قبل قراءة `stream.result`. فقراءة النتيجة قبل ذلك ترفع خطأً، لأن وقت التشغيل قد يكون ما زال يصدر إطارات.
+
+## إسقاطات القنوات
+
+استخدم إسقاطات القنوات عندما تحتاج إلى نوع واحد فقط من الإطارات:
+
+```python
+with flow.stream_events(inputs={"topic": "AI agents"}) as stream:
+    for frame in stream.llm:
+        print(frame.content, end="", flush=True)
+
+result = stream.result
+```
+
+الإسقاطات المتاحة:
+
+| الإسقاط | الإطارات |
+|------------|--------|
+| `stream.events` | كل الإطارات |
+| `stream.llm` | إطارات LLM |
+| `stream.flow` | إطارات Flow |
+| `stream.tools` | إطارات الأدوات |
+| `stream.messages` | إطارات رسائل المحادثة |
+| `stream.interleave([...])` | قنوات محددة بترتيبها النسبي |
+
+## نقاط الدخول
+
+استخدم نقطة الدخول المناسبة لما تبثّه:
+
+| وقت التشغيل | نقطة دخول البث |
+|---------|----------------------|
+| Flow | `flow.stream_events(...)` |
+| Flow مع `stream=True` | يعيد `flow.kickoff(...)` جلسة بث |
+| Flow غير متزامن | `flow.astream(...)`، أو `await flow.kickoff_async(...)` عندما `stream=True` |
+| استدعاء LLM مباشر | `llm.stream_events(...)` |
+| دور في Flow محادثة | `flow.stream_turn(...)` |
+| دور مع [وكيل محادثة](/edge/ar/guides/agents/conversational-agents#stream-the-reply) | `agent.as_flow().stream_turn(...)` |
+| طاقم | يعيد `Crew(..., stream=True).kickoff(...)` كائن `CrewStreamingOutput` |
+
+لا يعيد `agent.kickoff(...)` إلا نتيجته.
+
+عندما يحتاج رد وكيل المحادثة إلى بعض الوقت، يحمل البث أيضًا [سطرًا أول سريعًا](/edge/ar/guides/agents/conversational-agents#a-quick-first-line): وهو `llm_stream_chunk` قيمة `response_id` فيه هي `acknowledgement`.
+
+ما زال `llm.call(...)` المباشر يعيد نتيجة LLM النهائية المجمّعة. استخدم `llm.stream_events(...)` عندما تريد المرور على أجزاء LLM فور وصولها.
+
+## أدلة ذات صلة
+
+- [استهلاك البث](/edge/en/learn/consuming-streams)
+- [عقد بث وقت التشغيل](/edge/ar/learn/streaming-runtime-contract)
+- [بث تنفيذ التدفق](/edge/ar/learn/streaming-flow-execution)
+- [بث تنفيذ الطاقم](/edge/ar/learn/streaming-crew-execution)

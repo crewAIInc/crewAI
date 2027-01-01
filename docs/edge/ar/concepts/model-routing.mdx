@@ -1,0 +1,114 @@
+---
+title: التوجيه بين النماذج
+description: أعطِ الوكيل عدة نماذج ليُختار الأنسب منها لكل تشغيل.
+icon: shuffle
+mode: "wide"
+---
+
+معظم الطلبات لا تحتاج إلى أقوى نماذجك. أعطِ الوكيل عدة نماذج ليُختار واحد منها لكل تشغيل: استدعاء `kickoff()` أو مهمة في طاقم أو دور في محادثة. تذهب الطلبات البسيطة إلى نموذج سريع وقليل التكلفة، وتذهب الصعبة إلى نموذج قوي.
+
+## أعطِ الوكيل عدة نماذج
+
+سمِّ كل نموذج واذكر متى يُستخدم:
+
+```python Code
+from crewai import Agent
+
+assistant = Agent(
+    role="Chief of staff",
+    goal="Keep the week under control",
+    backstory="Precise and brief.",
+    llm={
+        "gpt-6-luna": "Everyday requests: lookups, short replies, scheduling",
+        "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing",
+    },
+)
+```
+
+يُبنى الاختيار على هذه الملاحظات، لذا اكتبها عن العمل المطلوب لا عن النموذج.
+
+طرق أخرى لتحديد النماذج:
+
+<Tabs>
+  <Tab title="إعدادات لكل نموذج">
+    عندما يحتاج نموذج إلى إعدادات خاصة، أعطه كائنًا وضع الملاحظة تحت `when`:
+
+    ```python Code
+    llm={
+        "gpt-6-luna": {"when": "Everyday requests", "reasoning_effort": "low"},
+        "anthropic/claude-sonnet-5-6": "Long documents, contracts and careful writing",
+    }
+    ```
+  </Tab>
+  <Tab title="قائمة دون ملاحظات">
+    اذكر النماذج في قائمة، الأخف أولًا. لا يُستخدم أي نموذج بعد الأول إلا للأعمال التي يُرجَّح أن تخطئ فيها النماذج التي قبله. تقبل القائمة أيضًا كائنات `LLM`:
+
+    ```python Code
+    llm=["gpt-6-luna", "anthropic/claude-sonnet-5-6"]
+    ```
+  </Tab>
+  <Tab title="agent.json">
+    اذكر النماذج في قائمة، الأخف أولًا. أعطِ كل نموذج الحقل `model`، وملاحظة تحت `when`، وأي إعدادات يحتاجها:
+
+    ```json agent.json
+    {
+      "llm": [
+        {
+          "model": "gpt-6-luna",
+          "when": "Everyday requests: lookups, short replies, scheduling",
+          "reasoning_effort": "low"
+        },
+        {
+          "model": "anthropic/claude-sonnet-5-6",
+          "when": "Long documents, contracts and careful writing"
+        }
+      ]
+    }
+    ```
+
+    كائن `llm` الذي فيه المفتاح `model` هو نموذج واحد. أما القائمة فتذكر عدة نماذج.
+  </Tab>
+</Tabs>
+
+## حدّد من يختار {#choose-what-picks}
+
+يختار النموذج الأول في `llm`، ما لم تضبط `router_llm`:
+
+```python Code
+assistant = Agent(
+    role="Contract assistant",
+    goal="Help the legal team",
+    backstory="Precise and brief.",
+    llm={
+        "anthropic/claude-haiku-5-5": "Quick lookups and short replies",
+        "anthropic/claude-opus-5-6": "Contract review and anything with legal risk",
+    },
+    router_llm="gpt-6-luna",  # only picks; the models above do the work
+)
+```
+
+يحدث الاختيار قبل أن يبدأ العمل، لذا ينتظره الشخص. ويُبقي **نموذج القرار** هذا الانتظار قصيرًا: فهو يجيب عن سؤال واحد، "أيها الأنسب؟"، بدلًا من كتابة نص.
+
+| `router_llm` | كيف يختار | ما يحتاجه |
+|---|---|---|
+| `"gpt-6-luna"` | عبر Decisions API من OpenAI | `OPENAI_API_KEY` |
+| `"typesafe-ai/jev-latest"` | عبر Jev من TypeSafe | `uv add typesafe-sdk` و`TYPESAFE_API_KEY` |
+| أي نموذج آخر | بطلب عادي، أبطأ في الغالب | مفتاح ذلك المزوّد |
+
+يتحقق CrewAI مرة واحدة مما إذا كانت Decisions API من OpenAI تدعم نموذج OpenAI المحدد، ويستخدمها إن كانت تدعمه. ينطبق ذلك أيضًا عندما يكون النموذج الأول في `llm` هو الذي يختار.
+
+<Note>
+يقرأ النموذج الذي يختار دور الوكيل وهدفه، إضافةً إلى المهمة أو آخر بضع رسائل. وإذا كان `router_llm` من مزوّد آخر، فإن ذلك المزوّد يستلمها أيضًا.
+</Note>
+
+## ما الذي تتوقعه {#what-to-expect}
+
+- **يبقى النموذج نفسه طوال التشغيل**، حتى عندما يستمر التشغيل بعد موافقة. ويُجرى الاختيار من جديد في التشغيل التالي.
+- **لا يوقف فشل الاختيار التشغيل.** إذا فشل الاختيار أو استغرق أكثر من 15 ثانية، يعمل النموذج الأول ويُسجَّل تحذير.
+- **كل نموذج يحتاج إلى مفتاحه.** غياب مفتاح API لأي منها يُفشل أول تشغيل.
+- **يبقى `agent.llm` هو النموذج الأول.** وتعيين نموذج آخر له يوقف الاختيار.
+- **يشمل استخدام الرموز كل النماذج** والطلب الذي يختار أحدها. ولا يُحسب استخدام Jev نفسه.
+- **خطافات `before_llm_call`** تنطبق على طلب الاختيار أيضًا.
+- **نقاط الحفظ:** نقطة حفظ الطاقم المأخوذة أثناء تشغيل مهمة كهذه تعيد المهمة من بدايتها، بدلًا من متابعتها من منتصفها.
+
+في المحادثة التي تُبَث ردودها، يقرر الطلب نفسه أيضًا ما إذا كان الشخص سيرى أولًا [سطرًا أول سريعًا](/edge/ar/guides/agents/conversational-agents#a-quick-first-line).

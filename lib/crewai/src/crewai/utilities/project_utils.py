@@ -29,6 +29,7 @@ from rich.console import Console
 
 from crewai.crew import Crew
 from crewai.flow import Flow
+from crewai.utilities.import_utils import preload_numpy
 
 
 __all__ = [
@@ -56,6 +57,7 @@ console = Console()
 def get_crews(crew_path: str = "crew.py", require: bool = False) -> list[Crew]:
     """Get the crew instances from a file."""
     crew_instances = []
+    preload_numpy()
     try:
         current_dir = os.getcwd()
         if current_dir not in sys.path:
@@ -206,6 +208,7 @@ def get_flows(flow_path: str = "main.py") -> list[Flow[Any]]:
         A list of discovered Flow instances.
     """
     flow_instances: list[Flow[Any]] = []
+    preload_numpy()
     try:
         current_dir = os.getcwd()
         if current_dir not in sys.path:
