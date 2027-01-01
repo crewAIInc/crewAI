@@ -2,6 +2,7 @@
 
 from contextlib import closing
 import os
+from pathlib import Path
 import sqlite3
 from typing import Dict, List
 
@@ -17,6 +18,44 @@ class StateStub(FlowState):
 
     counter: int = 0
     message: str = ""
+
+
+@pytest.mark.parametrize("db_path", ["", ":memory:"])
+def test_sqlite_persistence_rejects_nonpersistent_paths(db_path: str) -> None:
+    with pytest.raises(ValueError, match="requires a file path"):
+        SQLiteFlowPersistence(db_path)
+
+
+@pytest.mark.parametrize("db_path", ["", ":memory:"])
+def test_sqlite_model_validation_rejects_nonpersistent_paths(db_path: str) -> None:
+    with pytest.raises(ValueError, match="requires a file path"):
+        SQLiteFlowPersistence.model_validate({"db_path": db_path})
+
+
+@pytest.mark.parametrize("relative", [False, True])
+def test_sqlite_file_paths_restore_state_in_another_instance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, relative: bool
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    db_path = "flows.db" if relative else str(tmp_path / "flows.db")
+    state = {"id": "file-flow", "counter": 1, "nested": {"items": [1, 2]}}
+    writer = SQLiteFlowPersistence(db_path)
+    writer.save_state("file-flow", "start", state)
+
+    assert SQLiteFlowPersistence(db_path).load_state("file-flow") == state
+
+
+@pytest.mark.parametrize("explicit_none", [False, True])
+def test_sqlite_default_path_restores_state_in_another_instance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, explicit_none: bool
+) -> None:
+    monkeypatch.setenv("CREWAI_STORAGE_DIR", str(tmp_path))
+    state = {"id": "default-flow", "counter": 1}
+    writer = SQLiteFlowPersistence(None) if explicit_none else SQLiteFlowPersistence()
+    writer.save_state("default-flow", "start", state)
+
+    assert Path(writer.db_path).name == "flow_states.db"
+    assert SQLiteFlowPersistence().load_state("default-flow") == state
 
 
 def test_persist_decorator_saves_state(tmp_path, caplog):
