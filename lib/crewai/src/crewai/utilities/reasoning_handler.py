@@ -19,6 +19,7 @@ from crewai.llm import LLM
 from crewai.utilities.i18n import I18N_DEFAULT
 from crewai.utilities.llm_utils import create_llm
 from crewai.utilities.planning_types import PlanStep
+from crewai.utilities.run_stop import raise_if_run_stopped
 from crewai.utilities.string_utils import sanitize_tool_name
 
 
@@ -304,6 +305,7 @@ class AgentReasoning:
         task_id = str(self.task.id) if self.task else "kickoff"
 
         while not ready and (max_attempts is None or attempt < max_attempts):
+            raise_if_run_stopped("plan refinement")
             attempt += 1
 
             try:
@@ -430,6 +432,7 @@ class AgentReasoning:
             self.logger.warning(
                 f"Error during function calling: {e!s}. Falling back to text parsing."
             )
+            raise_if_run_stopped("plan fallback")
 
             try:
                 system_prompt = self._get_system_prompt()

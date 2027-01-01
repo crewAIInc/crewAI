@@ -53,6 +53,7 @@ from crewai.utilities.agent_utils import (
 from crewai.utilities.i18n import I18N_DEFAULT
 from crewai.utilities.message_utils import format_message_for_llm
 from crewai.utilities.planning_types import TodoItem
+from crewai.utilities.run_stop import raise_if_run_stopped
 from crewai.utilities.step_execution_context import StepExecutionContext, StepResult
 from crewai.utilities.string_utils import sanitize_tool_name
 from crewai.utilities.tool_utils import execute_tool_and_check_finality
@@ -422,6 +423,7 @@ class StepExecutor:
                 elapsed = time.monotonic() - start_time
                 if elapsed >= step_timeout:
                     return last_tool_result or f"Step timed out after {elapsed:.0f}s"
+            raise_if_run_stopped("model call")
             answer = self.llm.call(
                 messages,
                 callbacks=self.callbacks,
@@ -486,6 +488,7 @@ class StepExecutor:
         self, formatted: AgentAction, todo: TodoItem
     ) -> ToolResult:
         """Execute text-parsed tool calls with tool usage events."""
+        raise_if_run_stopped("tool call")
         args_dict = self._parse_tool_args(formatted.tool_input)
         agent_key = getattr(self.agent, "key", "unknown") if self.agent else "unknown"
         started_at = datetime.now()
@@ -672,6 +675,7 @@ class StepExecutor:
                         if accumulated_results
                         else f"Step timed out after {elapsed:.0f}s"
                     )
+            raise_if_run_stopped("model call")
             answer = self.llm.call(
                 messages,
                 tools=self._openai_tools,

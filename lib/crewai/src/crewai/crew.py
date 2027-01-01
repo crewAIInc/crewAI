@@ -135,6 +135,7 @@ from crewai.utilities.llm_utils import create_llm
 from crewai.utilities.logger import Logger
 from crewai.utilities.planning_handler import CrewPlanner
 from crewai.utilities.rpm_controller import RPMController
+from crewai.utilities.run_stop import stop_run_on
 from crewai.utilities.streaming import (
     create_async_chunk_generator,
     create_chunk_generator,
@@ -1184,7 +1185,7 @@ class Crew(FlowTrackable, BaseModel):
             async def run_crew() -> None:
                 try:
                     self.stream = False
-                    result = await asyncio.to_thread(self.kickoff, inputs, input_files)
+                    result = await self._kickoff_in_thread(inputs, input_files)
                     if isinstance(result, CrewOutput):
                         ctx.result_holder.append(result)
                 except Exception as e:
@@ -1203,7 +1204,16 @@ class Crew(FlowTrackable, BaseModel):
 
             return streaming_output
 
-        return await asyncio.to_thread(self.kickoff, inputs, input_files)
+        return await self._kickoff_in_thread(inputs, input_files)
+
+    async def _kickoff_in_thread(
+        self,
+        inputs: dict[str, Any] | None,
+        input_files: dict[str, FileInput] | None,
+    ) -> CrewOutput | CrewStreamingOutput:
+        """Run kickoff in a worker thread, stopped when the caller is cancelled."""
+        with stop_run_on(asyncio.CancelledError):
+            return await asyncio.to_thread(self.kickoff, inputs, input_files)
 
     async def kickoff_for_each_async(
         self,

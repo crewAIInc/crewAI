@@ -32,6 +32,7 @@ from crewai.utilities.message_utils import (
     format_message_for_llm,
     message_content_text,
 )
+from crewai.utilities.run_stop import raise_if_run_stopped
 
 
 if TYPE_CHECKING:
@@ -339,6 +340,7 @@ def _summarize_chunks(
 
     async def summarize_chunk(chunk: list[LLMMessage]) -> str:
         async with semaphore:
+            raise_if_run_stopped("context summary")
             response = str(
                 await llm.acall(build_summary_prompt(chunk), callbacks=callbacks)
             )

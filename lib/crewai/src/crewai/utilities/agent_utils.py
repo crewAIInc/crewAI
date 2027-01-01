@@ -70,6 +70,7 @@ from crewai.utilities.message_utils import (
     message_content_text as message_content_text,
 )
 from crewai.utilities.pydantic_schema_utils import generate_model_description
+from crewai.utilities.run_stop import raise_if_run_stopped
 from crewai.utilities.string_utils import sanitize_tool_name
 from crewai.utilities.token_counter_callback import TokenCalcHandler
 from crewai.utilities.types import LLMMessage
@@ -550,11 +551,13 @@ def _call_llm_retrying_empty(
     Raises:
         EmptyLLMResponseError: If the retry was empty too.
     """
+    raise_if_run_stopped("model call")
     with contextlib.suppress(EmptyLLMResponseError):
         if answer := call():
             return answer
     _report_empty_llm_answer(printer, verbose, retrying=True)
     enforce_rpm_limit(request_within_rpm_limit)
+    raise_if_run_stopped("model call")
     with contextlib.suppress(EmptyLLMResponseError):
         if answer := call():
             return answer
@@ -1690,6 +1693,7 @@ def execute_single_native_tool_call(
         run_before_tool_call_hooks,
     )
 
+    raise_if_run_stopped("tool call")
     info = extract_tool_call_info(tool_call)
     if not info:
         return NativeToolCallResult(
@@ -1769,6 +1773,7 @@ def execute_single_native_tool_call(
         crew=crew,
     )
     hook_blocked = run_before_tool_call_hooks(before_hook_context)
+    raise_if_run_stopped("tool call")
 
     input_str = json.dumps(args_dict) if args_dict else ""
     if (
