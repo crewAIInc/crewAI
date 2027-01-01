@@ -317,6 +317,8 @@ async def create_async_frame_generator(
         while True:
             item = await state.async_queue.get()
             if item is None:
+                # Cancellation also sends the end marker.
+                await task
                 break
             if isinstance(item, Exception):
                 raise item
@@ -553,6 +555,8 @@ async def create_async_chunk_generator(
         while True:
             item = await state.async_queue.get()
             if item is None:
+                # Cancellation also sends the end marker.
+                await task
                 break
             if isinstance(item, Exception):
                 raise item

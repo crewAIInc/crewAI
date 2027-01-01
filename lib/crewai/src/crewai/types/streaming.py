@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from datetime import datetime
 from enum import Enum
@@ -255,6 +256,9 @@ class AsyncStreamSession(StreamSessionBase[T]):
                 if selected is None or frame.channel in selected:
                     yield frame
             self._exhausted = True
+        except asyncio.CancelledError:
+            self._cancelled = True
+            raise
         except Exception as e:
             self._error = e
             raise
@@ -487,6 +491,9 @@ class StreamingOutputBase(Generic[T]):
                 self._chunks.append(chunk)
                 yield chunk
             self._exhausted = True
+        except asyncio.CancelledError:
+            self._cancelled = True
+            raise
         except Exception as e:
             self._error = e
             raise
