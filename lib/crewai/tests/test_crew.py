@@ -1045,6 +1045,23 @@ def test_user_provided_manager_follows_crew_max_rpm():
     assert manager._rpm_controller is crew._rpm_controller
 
 
+def test_user_provided_manager_keeps_its_own_max_rpm():
+    manager = Agent(
+        role="manager",
+        goal="Manage.",
+        backstory="Test manager.",
+        allow_delegation=True,
+        max_rpm=1,
+    )
+    own_controller = manager._rpm_controller
+    crew = _hierarchical_crew(manager_agent=manager, max_rpm=5)
+
+    crew._create_manager_agent()
+
+    assert manager._rpm_controller is own_controller
+    assert manager._rpm_controller.max_rpm == 1
+
+
 def test_hierarchical_manager_rpm_is_not_set_if_crew_max_rpm_is_not_set():
     crew = _hierarchical_crew(manager_llm="gpt-4o")
 
