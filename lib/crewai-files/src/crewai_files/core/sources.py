@@ -225,7 +225,11 @@ def _has_parent_segment(path: str) -> bool:
 
 
 class FilePath(BaseModel):
-    """File loaded from a filesystem path."""
+    """File loaded from a filesystem path.
+
+    A full read caches the bytes for subsequent reads and uploads. Chunked
+    reads before a full read stream directly from disk.
+    """
 
     path: Path = Field(description="Path to the file on the filesystem.")
     max_size_bytes: int = Field(
@@ -277,6 +281,17 @@ class FilePath(BaseModel):
         """Get the content type."""
         return self._content_type
 
+    @property
+    def cached_content(self) -> bytes | None:
+        """The bytes retained by a full read, or None if not yet cached."""
+        return self._content
+
+    @property
+    def size_bytes(self) -> int:
+        """Size of the cached content, or of the file on disk before a full read."""
+        content = self._content
+        return len(content) if content is not None else self.path.stat().st_size
+
     def read(self) -> bytes:
         """Read the file content from disk."""
         if self._content is None:
@@ -299,6 +314,14 @@ class FilePath(BaseModel):
         Yields:
             Chunks of file content.
         """
+        content = self._content
+        if content is not None:
+            if chunk_size > 0:
+                for start in range(0, len(content), chunk_size):
+                    yield content[start : start + chunk_size]
+            elif chunk_size < 0 and content:
+                yield content
+            return
         with open(self.path, "rb") as f:
             while chunk := f.read(chunk_size):
                 yield chunk
@@ -312,6 +335,10 @@ class FilePath(BaseModel):
         Yields:
             Chunks of file content.
         """
+        if self._content is not None:
+            for chunk in self.read_chunks(chunk_size):
+                yield chunk
+            return
         async with aiofiles.open(self.path, "rb") as f:
             while chunk := await f.read(chunk_size):
                 yield chunk
