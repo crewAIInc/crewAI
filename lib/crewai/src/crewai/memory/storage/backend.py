@@ -8,6 +8,10 @@ from typing import Any, Protocol, runtime_checkable
 from crewai.memory.types import MemoryRecord, ScopeInfo
 
 
+class LanceDBNotInstalledError(ImportError):
+    """The optional default memory backend is missing."""
+
+
 class EmbeddingDimensionMismatchError(ValueError):
     """Raised when an embedding's dimensionality doesn't match the existing store.
 

@@ -14,12 +14,24 @@ import time
 from typing import Any
 
 from crewai_core.lock_store import lock as store_lock
-import lancedb
-from lancedb.query import ColumnOrdering
 
-from crewai.memory.storage.backend import EmbeddingDimensionMismatchError
+from crewai.memory.storage.backend import (
+    EmbeddingDimensionMismatchError,
+    LanceDBNotInstalledError,
+)
 from crewai.memory.types import MemoryRecord, ScopeInfo
 
+
+try:
+    import lancedb
+    from lancedb.query import ColumnOrdering
+except ModuleNotFoundError as exc:
+    if exc.name != "lancedb":
+        raise
+    raise LanceDBNotInstalledError(
+        "Default memory storage requires LanceDB. Install it with "
+        'pip install "crewai[lancedb]" or supply a custom storage backend.'
+    ) from exc
 
 _logger = logging.getLogger(__name__)
 
