@@ -53,6 +53,7 @@ from crewai.utilities.agent_utils import (
 from crewai.utilities.i18n import I18N_DEFAULT
 from crewai.utilities.message_utils import format_message_for_llm
 from crewai.utilities.planning_types import TodoItem
+from crewai.utilities.run_guard import RunAbandonedError, check_run_active
 from crewai.utilities.step_execution_context import StepExecutionContext, StepResult
 from crewai.utilities.string_utils import sanitize_tool_name
 from crewai.utilities.tool_utils import execute_tool_and_check_finality
@@ -212,7 +213,7 @@ class StepExecutor:
                 tool_messages=_tool_messages(messages, context),
                 execution_time=elapsed,
             )
-        except (ToolExecutionFailedError, HookAborted):
+        except (ToolExecutionFailedError, HookAborted, RunAbandonedError):
             # A deliberate stop: StepResult(success=False) would let the plan
             # carry on.
             raise
@@ -276,7 +277,7 @@ class StepExecutor:
                         tool_messages=_tool_messages(messages, context),
                         execution_time=elapsed,
                     )
-                except (ToolExecutionFailedError, HookAborted):
+                except (ToolExecutionFailedError, HookAborted, RunAbandonedError):
                     # Same as the outer handler, reached via the text-tooling
                     # fallback.
                     raise
@@ -422,6 +423,7 @@ class StepExecutor:
                 elapsed = time.monotonic() - start_time
                 if elapsed >= step_timeout:
                     return last_tool_result or f"Step timed out after {elapsed:.0f}s"
+            check_run_active("model call")
             answer = self.llm.call(
                 messages,
                 callbacks=self.callbacks,
@@ -486,6 +488,7 @@ class StepExecutor:
         self, formatted: AgentAction, todo: TodoItem
     ) -> ToolResult:
         """Execute text-parsed tool calls with tool usage events."""
+        check_run_active("tool call")
         args_dict = self._parse_tool_args(formatted.tool_input)
         agent_key = getattr(self.agent, "key", "unknown") if self.agent else "unknown"
         started_at = datetime.now()
@@ -672,6 +675,7 @@ class StepExecutor:
                         if accumulated_results
                         else f"Step timed out after {elapsed:.0f}s"
                     )
+            check_run_active("model call")
             answer = self.llm.call(
                 messages,
                 tools=self._openai_tools,
@@ -728,6 +732,7 @@ class StepExecutor:
         as a ``_StepAnswer``: it ends the step. Otherwise returns all tool
         results concatenated.
         """
+        check_run_active("tool call")
         assistant_message, _reports = build_tool_calls_assistant_message(tool_calls)
         if assistant_message:
             messages.append(assistant_message)

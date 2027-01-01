@@ -70,6 +70,7 @@ from crewai.utilities.message_utils import (
     message_content_text as message_content_text,
 )
 from crewai.utilities.pydantic_schema_utils import generate_model_description
+from crewai.utilities.run_guard import check_run_active
 from crewai.utilities.string_utils import sanitize_tool_name
 from crewai.utilities.token_counter_callback import TokenCalcHandler
 from crewai.utilities.types import LLMMessage
@@ -416,6 +417,7 @@ def handle_max_iterations_exceeded(
     Raises:
         EmptyLLMResponseError: If the answer and its single retry were empty.
     """
+    check_run_active("final answer request")
     if verbose:
         printer.print(
             content="Maximum iterations reached. Requesting final answer.",
@@ -550,10 +552,12 @@ def _call_llm_retrying_empty(
     Raises:
         EmptyLLMResponseError: If the retry was empty too.
     """
+    check_run_active("model call")
     with contextlib.suppress(EmptyLLMResponseError):
         if answer := call():
             return answer
     _report_empty_llm_answer(printer, verbose, retrying=True)
+    check_run_active("model call retry")
     enforce_rpm_limit(request_within_rpm_limit)
     with contextlib.suppress(EmptyLLMResponseError):
         if answer := call():
@@ -570,10 +574,12 @@ async def _acall_llm_retrying_empty(
     request_within_rpm_limit: Callable[[], bool] | None,
 ) -> Any:
     """Async counterpart of :func:`_call_llm_retrying_empty`."""
+    check_run_active("model call")
     with contextlib.suppress(EmptyLLMResponseError):
         if answer := await call():
             return answer
     _report_empty_llm_answer(printer, verbose, retrying=True)
+    check_run_active("model call retry")
     enforce_rpm_limit(request_within_rpm_limit)
     with contextlib.suppress(EmptyLLMResponseError):
         if answer := await call():
@@ -758,6 +764,7 @@ def get_llm_response(
         Exception: If an error occurs.
         EmptyLLMResponseError: If the answer and its single retry were empty.
     """
+    check_run_active("model call")
     with _prepare_llm_call(
         executor_context, messages, printer, verbose=verbose
     ) as prepared_messages:
@@ -838,6 +845,7 @@ async def aget_llm_response(
         Exception: If an error occurs.
         EmptyLLMResponseError: If the answer and its single retry were empty.
     """
+    check_run_active("model call")
     with _prepare_llm_call(
         executor_context, messages, printer, verbose=verbose
     ) as prepared_messages:
@@ -1690,6 +1698,7 @@ def execute_single_native_tool_call(
         run_before_tool_call_hooks,
     )
 
+    check_run_active("tool call")
     info = extract_tool_call_info(tool_call)
     if not info:
         return NativeToolCallResult(

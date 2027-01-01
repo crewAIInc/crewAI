@@ -19,6 +19,7 @@ from crewai.llm import LLM
 from crewai.utilities.i18n import I18N_DEFAULT
 from crewai.utilities.llm_utils import create_llm
 from crewai.utilities.planning_types import PlanStep
+from crewai.utilities.run_guard import RunAbandonedError, check_run_active
 from crewai.utilities.string_utils import sanitize_tool_name
 
 
@@ -257,6 +258,7 @@ class AgentReasoning:
         Returns:
             The output of the agent planning process.
         """
+        check_run_active("planning")
         plan, steps, ready = self._create_initial_plan()
         plan, steps, ready = self._refine_plan_if_needed(plan, steps, ready)
 
@@ -269,6 +271,7 @@ class AgentReasoning:
         Returns:
             A tuple of the plan summary, list of steps, and whether the agent is ready.
         """
+        check_run_active("initial plan")
         planning_prompt = self._create_planning_prompt()
 
         if self.llm.supports_function_calling():
@@ -304,6 +307,7 @@ class AgentReasoning:
         task_id = str(self.task.id) if self.task else "kickoff"
 
         while not ready and (max_attempts is None or attempt < max_attempts):
+            check_run_active("plan refinement")
             attempt += 1
 
             try:
@@ -370,6 +374,7 @@ class AgentReasoning:
         Returns:
             A tuple containing the plan summary, list of steps, and whether the agent is ready.
         """
+        check_run_active("planning model call")
         self.logger.debug(f"Using function calling for {plan_type} planning")
 
         from crewai.hooks.dispatch import HookAborted
@@ -424,7 +429,7 @@ class AgentReasoning:
                 "READY: I am ready to execute the task." in response_str,
             )
 
-        except HookAborted:
+        except (HookAborted, RunAbandonedError):
             raise
         except Exception as e:
             self.logger.warning(
@@ -434,6 +439,7 @@ class AgentReasoning:
             try:
                 system_prompt = self._get_system_prompt()
 
+                check_run_active("planning fallback model call")
                 fallback_response = self.llm.call(
                     [
                         {"role": "system", "content": system_prompt},
@@ -449,7 +455,7 @@ class AgentReasoning:
                     [],
                     "READY: I am ready to execute the task." in fallback_str,
                 )
-            except HookAborted:
+            except (HookAborted, RunAbandonedError):
                 raise
             except Exception as inner_e:
                 self.logger.error(f"Error during fallback text parsing: {inner_e!s}")
@@ -473,6 +479,7 @@ class AgentReasoning:
         Returns:
             The LLM response.
         """
+        check_run_active("planning model call")
         system_prompt = self._get_system_prompt()
 
         response = self.llm.call(

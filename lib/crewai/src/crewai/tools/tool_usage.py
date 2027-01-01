@@ -39,6 +39,7 @@ from crewai.utilities.agent_utils import (
 )
 from crewai.utilities.converter import Converter
 from crewai.utilities.i18n import I18N_DEFAULT
+from crewai.utilities.run_guard import RunAbandonedError, check_run_active
 from crewai.utilities.string_utils import sanitize_tool_name
 
 
@@ -150,6 +151,7 @@ class ToolUsage:
     def use(
         self, calling: ToolCalling | InstructorToolCalling, tool_string: str
     ) -> str:
+        check_run_active("tool call")
         if isinstance(calling, ToolUsageError):
             error = calling.message
             if self.agent and self.agent.verbose:
@@ -176,6 +178,8 @@ class ToolUsage:
             try:
                 return self._use(tool_string=tool_string, tool=tool, calling=calling)
 
+            except RunAbandonedError:
+                raise
             except Exception as e:
                 error = getattr(e, "message", str(e))
                 if self.task:
@@ -198,6 +202,7 @@ class ToolUsage:
         Returns:
             The result of the tool execution as a string.
         """
+        check_run_active("tool call")
         if isinstance(calling, ToolUsageError):
             error = calling.message
             if self.agent and self.agent.verbose:
@@ -225,6 +230,8 @@ class ToolUsage:
                 return await self._ause(
                     tool_string=tool_string, tool=tool, calling=calling
                 )
+            except RunAbandonedError:
+                raise
             except Exception as e:
                 error = getattr(e, "message", str(e))
                 if self.task:
@@ -253,6 +260,7 @@ class ToolUsage:
         Returns:
             The result of the tool execution as a string.
         """
+        check_run_active("tool call")
         if self._check_tool_repeated_usage(calling=calling):
             try:
                 result = I18N_DEFAULT.errors("task_repeated_usage").format(
@@ -371,7 +379,10 @@ class ToolUsage:
                             result = await tool.ainvoke(
                                 input=arguments, config=fingerprint_config
                             )
+                        except RunAbandonedError:
+                            raise
                         except Exception:
+                            check_run_active("tool retry")
                             arguments = calling.arguments
                             result = await tool.ainvoke(
                                 input=arguments, config=fingerprint_config
@@ -437,6 +448,8 @@ class ToolUsage:
                             color="blue",
                         )
 
+                except RunAbandonedError:
+                    raise
                 except Exception as e:
                     self.on_tool_error(tool=tool, tool_calling=calling, e=e)
                     error_event_emitted = True
@@ -485,6 +498,7 @@ class ToolUsage:
 
         # Handle retry after finally block ensures finished event was emitted
         if should_retry:
+            check_run_active("tool retry")
             return await self.ause(calling=calling, tool_string=tool_string)
 
         return result
@@ -615,7 +629,10 @@ class ToolUsage:
                             result = tool.invoke(
                                 input=arguments, config=fingerprint_config
                             )
+                        except RunAbandonedError:
+                            raise
                         except Exception:
+                            check_run_active("tool retry")
                             arguments = calling.arguments
                             result = tool.invoke(
                                 input=arguments, config=fingerprint_config
@@ -681,6 +698,8 @@ class ToolUsage:
                             color="blue",
                         )
 
+                except RunAbandonedError:
+                    raise
                 except Exception as e:
                     self.on_tool_error(tool=tool, tool_calling=calling, e=e)
                     error_event_emitted = True
@@ -729,6 +748,7 @@ class ToolUsage:
 
         # Handle retry after finally block ensures finished event was emitted
         if should_retry:
+            check_run_active("tool retry")
             return self.use(calling=calling, tool_string=tool_string)
 
         return result

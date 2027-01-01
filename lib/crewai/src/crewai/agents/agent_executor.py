@@ -147,6 +147,11 @@ from crewai.utilities.planning_types import (
     TodoList,
 )
 from crewai.utilities.prompts import StandardPromptResult, SystemPromptResult
+from crewai.utilities.run_guard import (
+    RunAbandonedError,
+    check_run_active,
+    run_scope,
+)
 from crewai.utilities.step_execution_context import StepExecutionContext, StepResult
 from crewai.utilities.string_utils import sanitize_tool_name
 from crewai.utilities.tool_result_artifacts import (
@@ -789,6 +794,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             # Resumed from a checkpoint: keep the plan and its todo statuses.
             return
 
+        check_run_active("planning")
         try:
             output = self._planning_handler().handle_agent_reasoning()
 
@@ -802,7 +808,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             # Do NOT mutate task.description — it's a shared object that
             # accumulates plan text on re-invoke.
 
-        except HookAborted:
+        except (HookAborted, RunAbandonedError):
             raise
         except Exception as e:
             if hasattr(self.agent, "_logger"):
@@ -1997,6 +2003,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         if self.state.is_finished:
             return "agent_finished"
 
+        check_run_active("final answer request")
         formatted_answer = handle_max_iterations_exceeded(
             printer=PRINTER,
             messages=list(self.state.messages),
@@ -2020,6 +2027,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         if self.state.is_finished:
             return "parsed"
 
+        check_run_active("model call")
         try:
             enforce_rpm_limit(self.request_within_rpm_limit)
 
@@ -2122,6 +2130,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             # 2. Return tool calls (possibly same ones, or different ones)
             self.state.pending_tool_calls.clear()
 
+            check_run_active("model call")
             enforce_rpm_limit(self.request_within_rpm_limit)
 
             # Call LLM with native tools
@@ -2241,6 +2250,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         ):
             return answer
 
+        check_run_active("structured final answer request")
         enforce_rpm_limit(self.request_within_rpm_limit)
         try:
             structured = get_llm_response(
@@ -2293,6 +2303,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         """Execute the tool action and handle the result."""
 
         action = cast(AgentAction, self.state.current_answer)
+        check_run_active("tool call")
 
         fingerprint_context = {}
         if (
@@ -2394,6 +2405,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         if not self.state.pending_tool_calls:
             return "native_tool_completed"
 
+        check_run_active("tool call")
         pending_tool_calls = list(self.state.pending_tool_calls)
         self.state.pending_tool_calls.clear()
         self.state.finished_tool_results.clear()
@@ -2457,7 +2469,11 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                     idx = future_to_idx[future]
                     try:
                         ordered_results[idx] = future.result()
-                    except (HookAborted, ToolExecutionFailedError):
+                    except (
+                        HookAborted,
+                        ToolExecutionFailedError,
+                        RunAbandonedError,
+                    ):
                         # A deliberate stop: folding it into a tool result would
                         # let the remaining parallel calls carry on. Cancel the
                         # siblings that have not started so they never run.
@@ -2485,6 +2501,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             # Execute sequentially so result_as_answer tools can short-circuit
             # immediately without running remaining calls.
             for tool_call in runnable_tool_calls:
+                check_run_active("tool call")
                 execution_result = self._execute_single_native_tool_call(tool_call)
                 call_id = cast(str, execution_result["call_id"])
                 func_name = cast(str, execution_result["func_name"])
@@ -2603,6 +2620,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
     def _execute_single_native_tool_call(self, tool_call: Any) -> dict[str, Any]:
         """Execute a single native tool call and return metadata/result."""
+        check_run_active("tool call")
         info = extract_tool_call_info(tool_call)
         if not info:
             call_id = (
@@ -3218,6 +3236,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             combined_steps=combined_steps,
         )
 
+        check_run_active("synthesis model call")
         try:
             synthesis = self.llm.call(
                 [
@@ -3340,6 +3359,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                 color="yellow",
             )
 
+        check_run_active("replan")
         # Build context from previous execution attempts
         previous_context = self._build_replan_context()
 
@@ -3385,7 +3405,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             self.state.plan = output.plan.plan
             self.state.plan_ready = output.plan.ready
 
-        except HookAborted:
+        except (HookAborted, RunAbandonedError):
             raise
         except Exception as e:
             if hasattr(self.agent, "_logger"):
@@ -3749,7 +3769,8 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                 await self._ainject_files_from_inputs(inputs)
 
             with _llm_stop_words_applied(self.llm, self):
-                await self.kickoff_async()
+                with run_scope((asyncio.CancelledError,)):
+                    await self.kickoff_async()
 
                 formatted_answer = self.state.current_answer
 
@@ -4102,6 +4123,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         cannot be stopped from outside, so the run ends itself here before it
         calls the model or a tool again. A call already under way finishes.
         """
+        check_run_active(f"flow step '{method_name}'")
         time_left = self.time_left()
         if time_left is not None and time_left <= 0:
             stopped = TimeoutError(
