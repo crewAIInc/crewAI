@@ -14,8 +14,8 @@ def _coerce_int(value: Any) -> int:
     if value is None:
         return 0
     try:
-        return int(value)
-    except (TypeError, ValueError):
+        return max(0, int(value))
+    except (TypeError, ValueError, OverflowError):
         return 0
 
 
@@ -191,8 +191,12 @@ class UsageMetrics(BaseModel):
             or usage_data.get("cacheWriteInputTokens")
         )
 
+        # Some providers report only total_tokens; others fold extra
+        # counters (e.g. reasoning) into it. Never report less than either
+        # the provider total or prompt + completion.
+        provider_total = _first_int(usage_data, "total_tokens", "total_token_count")
         return cls(
-            total_tokens=prompt_tokens + completion_tokens,
+            total_tokens=max(prompt_tokens + completion_tokens, provider_total),
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             cached_prompt_tokens=cached_prompt_tokens,

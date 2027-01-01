@@ -472,3 +472,37 @@ class TestFromProviderDictBedrock:
         assert metrics.cache_creation_tokens == 20
         assert metrics.prompt_tokens == 30
         assert metrics.total_tokens == 35
+
+
+class TestFromProviderDictTotalTokens:
+    def test_total_tokens_only_payload_is_not_dropped(self):
+        from crewai.types.usage_metrics import UsageMetrics
+
+        metrics = UsageMetrics.from_provider_dict({"total_tokens": 100})
+
+        assert metrics is not None
+        assert metrics.total_tokens == 100
+        assert metrics.prompt_tokens == 0
+        assert metrics.completion_tokens == 0
+
+    def test_provider_total_above_prompt_plus_completion_wins(self):
+        from crewai.types.usage_metrics import UsageMetrics
+
+        metrics = UsageMetrics.from_provider_dict(
+            {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 20}
+        )
+
+        assert metrics is not None
+        assert metrics.total_tokens == 20
+
+    def test_non_finite_and_negative_counts_do_not_crash_or_go_negative(self):
+        from crewai.types.usage_metrics import UsageMetrics
+
+        metrics = UsageMetrics.from_provider_dict(
+            {"prompt_tokens": float("inf"), "completion_tokens": -3}
+        )
+
+        assert metrics is not None
+        assert metrics.prompt_tokens == 0
+        assert metrics.completion_tokens == 0
+        assert metrics.total_tokens == 0
