@@ -285,6 +285,34 @@ def test_the_next_crew_of_the_agent_does_not_let_the_old_run_go_on(workers):
     assert calls.started[at_timeout:] == []
 
 
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_cancelled_kickoff_async_starts_no_new_call(stream, workers):
+    calls = Calls("tool")
+    crew = _crew(_mailer(calls, max_execution_time=None), stream=stream)
+
+    async def consume() -> None:
+        output = await crew.kickoff_async()
+        if stream:
+            async for _ in output:
+                pass
+
+    async def cancel_it() -> int:
+        run = asyncio.create_task(consume())
+        while "tool" not in calls.started:
+            await asyncio.sleep(0.01)
+        run.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await run
+        at_cancel = len(calls.started)
+        calls.release.set()
+        return at_cancel
+
+    at_cancel = asyncio.run(cancel_it())
+    workers()
+
+    assert calls.started[at_cancel:] == []
+
+
 def test_work_left_by_a_run_that_ended_in_time_goes_on():
     with stop_run_on(TimeoutError):
         left = contextvars.copy_context()
