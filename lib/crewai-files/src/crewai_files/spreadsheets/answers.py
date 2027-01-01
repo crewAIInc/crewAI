@@ -716,9 +716,14 @@ def _aggregated(
     elif kind != "date":
         series = series.map(text_of, na_action="ignore")
     grouped = series.groupby(keys, sort=True)
-    values: Column = (
-        grouped.nunique() if agg.fn == "count_distinct" else grouped.agg(agg.fn)
-    )
+    if agg.fn == "count_distinct":
+        values: Column = grouped.nunique()
+    elif agg.fn == "sum":
+        # pandas sums a group with nothing to add to 0, which reads as a real total
+        # of zero; one valid number, a real zero included, is what makes a total.
+        values = grouped.sum(min_count=1)
+    else:
+        values = grouped.agg(agg.fn)
     return label, values, note
 
 
