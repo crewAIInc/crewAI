@@ -103,7 +103,7 @@ class OpenAIEmbeddingFunction(EmbeddingFunction[rag_types.Documents]):
             One float32 vector per document.
 
         Raises:
-            ValueError: If no documents are given.
+            ValueError: If no documents are given or response indices are invalid.
         """
         import numpy as np
 
@@ -115,4 +115,17 @@ class OpenAIEmbeddingFunction(EmbeddingFunction[rag_types.Documents]):
             params["dimensions"] = self.dimensions
 
         response = self.client.embeddings.create(**params)
-        return [np.array(item.embedding, dtype=np.float32) for item in response.data]
+
+        indices = [item.index for item in response.data]
+        expected_indices = list(range(len(input)))
+
+        if sorted(indices) != expected_indices:
+            raise ValueError(
+                "OpenAI embeddings response contains invalid indices: "
+                f"expected {expected_indices}, got {sorted(indices)}."
+            )
+
+        return [
+            np.array(item.embedding, dtype=np.float32)
+            for item in sorted(response.data, key=lambda item: item.index)
+        ]
