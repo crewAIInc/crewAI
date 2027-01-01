@@ -70,6 +70,7 @@ from crewai.utilities.message_utils import (
     message_content_text as message_content_text,
 )
 from crewai.utilities.pydantic_schema_utils import generate_model_description
+from crewai.utilities.run_stop import raise_if_run_stopped
 from crewai.utilities.string_utils import sanitize_tool_name
 from crewai.utilities.token_counter_callback import TokenCalcHandler
 from crewai.utilities.types import LLMMessage
@@ -1690,6 +1691,7 @@ def execute_single_native_tool_call(
         run_before_tool_call_hooks,
     )
 
+    raise_if_run_stopped("tool call")
     info = extract_tool_call_info(tool_call)
     if not info:
         return NativeToolCallResult(

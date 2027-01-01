@@ -39,6 +39,7 @@ from crewai.utilities.agent_utils import (
 )
 from crewai.utilities.converter import Converter
 from crewai.utilities.i18n import I18N_DEFAULT
+from crewai.utilities.run_stop import raise_if_run_stopped
 from crewai.utilities.string_utils import sanitize_tool_name
 
 
@@ -372,6 +373,7 @@ class ToolUsage:
                                 input=arguments, config=fingerprint_config
                             )
                         except Exception:
+                            raise_if_run_stopped("tool retry")
                             arguments = calling.arguments
                             result = await tool.ainvoke(
                                 input=arguments, config=fingerprint_config
@@ -485,6 +487,7 @@ class ToolUsage:
 
         # Handle retry after finally block ensures finished event was emitted
         if should_retry:
+            raise_if_run_stopped("tool retry")
             return await self.ause(calling=calling, tool_string=tool_string)
 
         return result
@@ -616,6 +619,7 @@ class ToolUsage:
                                 input=arguments, config=fingerprint_config
                             )
                         except Exception:
+                            raise_if_run_stopped("tool retry")
                             arguments = calling.arguments
                             result = tool.invoke(
                                 input=arguments, config=fingerprint_config
@@ -729,6 +733,7 @@ class ToolUsage:
 
         # Handle retry after finally block ensures finished event was emitted
         if should_retry:
+            raise_if_run_stopped("tool retry")
             return self.use(calling=calling, tool_string=tool_string)
 
         return result

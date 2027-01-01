@@ -147,6 +147,7 @@ from crewai.utilities.planning_types import (
     TodoList,
 )
 from crewai.utilities.prompts import StandardPromptResult, SystemPromptResult
+from crewai.utilities.run_stop import raise_if_run_stopped, stop_run_on
 from crewai.utilities.step_execution_context import StepExecutionContext, StepResult
 from crewai.utilities.string_utils import sanitize_tool_name
 from crewai.utilities.tool_result_artifacts import (
@@ -1903,6 +1904,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                     self._mark_todo_failed(todo.step_number, result=todo.result)
                 continue
 
+            raise_if_run_stopped("step observation")
             all_completed = self.state.todos.get_completed_todos()
             remaining = self.state.todos.get_pending_todos()
 
@@ -2603,6 +2605,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
     def _execute_single_native_tool_call(self, tool_call: Any) -> dict[str, Any]:
         """Execute a single native tool call and return metadata/result."""
+        raise_if_run_stopped("tool call")
         info = extract_tool_call_info(tool_call)
         if not info:
             call_id = (
@@ -3748,7 +3751,10 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             if self._begin_invocation(inputs):
                 await self._ainject_files_from_inputs(inputs)
 
-            with _llm_stop_words_applied(self.llm, self):
+            with (
+                _llm_stop_words_applied(self.llm, self),
+                stop_run_on(asyncio.CancelledError),
+            ):
                 await self.kickoff_async()
 
                 formatted_answer = self.state.current_answer
@@ -4111,6 +4117,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             # not log this stop as a second error.
             stopped._flow_listener_logged = True  # type: ignore[attr-defined]
             raise stopped
+        raise_if_run_stopped(method_name)
         return await super()._execute_method(method_name, method, *args, **kwargs)
 
     def stage_feedback_retry(self, feedback: str) -> None:

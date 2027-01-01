@@ -160,6 +160,7 @@ from crewai.utilities.llm_utils import create_llm, overlay_llm_for
 from crewai.utilities.message_utils import message_content_text, record_run_messages
 from crewai.utilities.prompts import Prompts, StandardPromptResult, SystemPromptResult
 from crewai.utilities.pydantic_schema_utils import generate_model_description
+from crewai.utilities.run_stop import stop_run_on
 from crewai.utilities.string_utils import sanitize_tool_name
 from crewai.utilities.token_counter_callback import TokenCalcHandler
 from crewai.utilities.training_handler import CrewTrainingHandler
@@ -1331,6 +1332,7 @@ class Agent(BaseAgent):
 
         return self._finalize_task_execution(task, result)
 
+    @stop_run_on(TimeoutError)
     def _execute_with_timeout(self, task_prompt: str, task: Task, timeout: int) -> Any:
         """Execute a task with a timeout.
 
@@ -2818,6 +2820,7 @@ class Agent(BaseAgent):
             result, executor, response_format, usage_baseline, kickoff_failures
         )
 
+    @stop_run_on(TimeoutError)
     def _invoke_within_time_limit(
         self, executor: AgentExecutor, inputs: dict[str, str]
     ) -> dict[str, Any]:
