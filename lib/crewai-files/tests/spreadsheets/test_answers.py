@@ -411,6 +411,30 @@ class TestFilters:
             )
         assert str(raised.value) == message
 
+    @pytest.mark.parametrize(("op", "fraction"), [("eq", "975000"), ("gte", "500")])
+    def test_fractional_timestamp_filters_compare_as_dates(
+        self, op: str, fraction: str
+    ) -> None:
+        book = parse(
+            b"Stamp,Event\n2026-06-01T10:30:10.125,one\n2026-06-01T10:30:10.975,two\n",
+            "events.csv",
+        )
+        result = ask(
+            book,
+            "events.csv",
+            operation="rows",
+            columns=["Event"],
+            where=[
+                {
+                    "column": "Stamp",
+                    "op": op,
+                    "values": [f"2026-06-01 10:30:10.{fraction}"],
+                }
+            ],
+        )
+
+        assert body(result).splitlines()[2:] == ["3 | two"]
+
     def test_a_date_with_a_zone_compares_as_utc(self):
         result = ask(
             operation="rows",

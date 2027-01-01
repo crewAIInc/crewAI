@@ -535,6 +535,22 @@ class TestText:
         book = parse(b'Amount\n"1,234.50"\n12\n', "a.csv")
         assert book.sheets[0].table().frame["Amount"].tolist() == [1234.5, 12.0]
 
+    def test_fractional_timestamps_are_inferred_as_dates(self) -> None:
+        csv = (
+            b"Stamp,Event\n"
+            b"2026-06-01T10:30:10.125,one\n"
+            b"2026-06-01 10:30:10.987654,two\n"
+            b"2500-06-01T00:00:00.000001,three\n"
+        )
+        table = parse(csv, "events.csv").sheets[0].table()
+
+        assert (table.kinds["Stamp"], table.skipped["Stamp"]) == ("date", 0)
+        assert [stamp.isoformat() for stamp in table.frame["Stamp"]] == [
+            "2026-06-01T10:30:10.125000",
+            "2026-06-01T10:30:10.987654",
+            "2500-06-01T00:00:00.000001",
+        ]
+
     def test_text_dates_become_dates_when_nine_in_ten_parse(self):
         rows = "\n".join(f"0{d}.03.2026;x" for d in range(1, 10))
         table = (
