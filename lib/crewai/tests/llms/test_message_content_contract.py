@@ -262,14 +262,6 @@ def test_gemini_inline_data_part_keeps_its_bytes() -> None:
 
 
 @requires_gemini
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Known defect (#8434): _format_messages_for_gemini silently drops "
-        "OpenAI-style image_url parts, which step_executor emits for vision "
-        "observations"
-    ),
-)
 def test_gemini_image_url_part_keeps_its_bytes() -> None:
     _assert_image_part_keeps_its_bytes(_IMAGE_URL_PART)
 

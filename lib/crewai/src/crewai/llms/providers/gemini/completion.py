@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import json
 import logging
 import os
 import re
 from typing import Any, Literal, cast
+from urllib.parse import unquote
 
 from pydantic import BaseModel, Field, PrivateAttr, model_validator
 
@@ -652,6 +654,63 @@ class GeminiCompletion(BaseLLM):
 
         return gemini_tools
 
+    @staticmethod
+    def _image_url_part(item: dict[str, Any]) -> types.Part | None:
+        """Convert an OpenAI-style ``image_url`` part into a Gemini image part.
+
+        CrewAI's own vision observations (``StepExecutor``) carry images as
+        ``{"type": "image_url", "image_url": {"url": "data:image/png;base64,..."}}``.
+        Gemini takes the bytes instead, so a base64 data URI is decoded into an
+        inline-data part. A part Gemini cannot use without fetching or decoding
+        it - an external URL, a malformed or non-base64 data URI - is logged and
+        skipped, as every part this provider does not recognise has been.
+        """
+        image_url = item.get("image_url")
+        url = image_url.get("url") if isinstance(image_url, dict) else image_url
+        if not isinstance(url, str):
+            logging.warning(
+                "Skipping a Gemini image_url part with no url: %r", image_url
+            )
+            return None
+
+        header, separator, payload = url.partition(",")
+        metadata = header[5:].split(";") if header[:5].lower() == "data:" else []
+        if (
+            not separator
+            or not metadata
+            or metadata[-1].strip().lower() != "base64"
+            or not metadata[0].strip()
+        ):
+            logging.warning(
+                "Skipping a Gemini image_url part that is not a base64 data URI: "
+                "Gemini does not fetch external image URLs"
+            )
+            return None
+
+        mime_type = metadata[0].strip().lower()
+        if not mime_type.startswith("image/"):
+            logging.warning(
+                "Skipping a Gemini image_url part with a non-image media type: %s",
+                mime_type,
+            )
+            return None
+
+        try:
+            # Data URIs may percent-escape base64 characters (+, /, =) and may
+            # carry line breaks; neither changes the bytes they stand for.
+            data = base64.b64decode("".join(unquote(payload).split()), validate=True)
+        except (binascii.Error, ValueError):
+            logging.warning(
+                "Skipping a Gemini image_url part whose base64 data could not be decoded"
+            )
+            return None
+
+        if not data:
+            logging.warning("Skipping a Gemini image_url part with no image data")
+            return None
+
+        return types.Part.from_bytes(data=data, mime_type=mime_type)
+
     def _format_messages_for_gemini(
         self, messages: str | list[LLMMessage]
     ) -> tuple[list[types.Content], str | None]:
@@ -706,6 +765,10 @@ class GeminiCompletion(BaseLLM):
                                     mime_type=file_data["mimeType"],
                                 )
                             )
+                        elif item.get("type") == "image_url":
+                            image_part = self._image_url_part(item)
+                            if image_part is not None:
+                                parts.append(image_part)
                     else:
                         parts.append(types.Part.from_text(text=str(item)))
             else:
