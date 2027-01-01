@@ -1407,6 +1407,64 @@ def test_openai_responses_api_converts_tool_result_message():
     ]
 
 
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        (
+            [
+                {"type": "text", "text": "chart shows growth"},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": "data:image/png;base64,x"},
+                },
+            ],
+            "chart shows growth",
+        ),
+        (None, ""),
+    ],
+)
+def test_openai_responses_api_sends_tool_result_content_as_text(content, expected):
+    llm = OpenAICompletion(model="gpt-4o-mini", api="responses")
+
+    params = llm._prepare_responses_params(
+        [{"role": "tool", "tool_call_id": "call_1", "content": content}]
+    )
+
+    assert params["input"][0]["output"] == expected
+
+
+def test_openai_responses_api_sends_system_content_parts_as_text():
+    llm = OpenAICompletion(model="gpt-4o-mini", api="responses")
+
+    params = llm._prepare_responses_params(
+        [
+            {"role": "system", "content": [{"type": "text", "text": "Be brief."}]},
+            {"role": "user", "content": "hi"},
+        ]
+    )
+
+    assert params["instructions"] == "Be brief."
+
+
+def test_openai_responses_api_ignores_system_content_without_text():
+    llm = OpenAICompletion(model="gpt-4o-mini", api="responses")
+    image_only = {
+        "role": "system",
+        "content": [
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,x"}}
+        ],
+    }
+    user = {"role": "user", "content": "hi"}
+
+    alone = llm._prepare_responses_params([image_only, user])
+    before_text = llm._prepare_responses_params(
+        [image_only, {"role": "system", "content": "Be brief."}, user]
+    )
+
+    assert "instructions" not in alone
+    assert before_text["instructions"] == "Be brief."
+
+
 def test_openai_responses_api_multi_turn_tool_conversation_shape():
     """Regression: a full multi-turn tool-calling conversation (user ->
     assistant tool_calls -> tool result) must convert entirely into valid

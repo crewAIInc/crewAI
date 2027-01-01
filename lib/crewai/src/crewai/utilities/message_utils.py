@@ -48,8 +48,11 @@ def record_run_messages(task: object, messages: list[LLMMessage]) -> None:
         active[1].append(messages)
 
 
-def message_content_text(msg: LLMMessage) -> str:
-    """Return text content without rendering multimodal parts as Python reprs."""
+def message_content_text(msg: LLMMessage, no_text: str = "[multimodal content]") -> str:
+    """Return text content without rendering multimodal parts as Python reprs.
+
+    ``no_text`` is returned for a list of parts that has no usable text.
+    """
     content = msg.get("content")
     if content is None:
         return ""
@@ -63,7 +66,7 @@ def message_content_text(msg: LLMMessage) -> str:
         and block.get("type") == "text"
         and isinstance(block.get("text"), str)
     ]
-    return " ".join(text_parts) if text_parts else "[multimodal content]"
+    return " ".join(text_parts) if text_parts else no_text
 
 
 def format_message_for_llm(
