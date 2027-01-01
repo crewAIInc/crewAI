@@ -39,7 +39,7 @@ from openai.types.chat import (
     ChatCompletionMessageFunctionToolCall,
 )
 from openai.types.chat.chat_completion import Choice
-from openai.types.chat.chat_completion_chunk import ChoiceDelta
+from openai.types.chat.chat_completion_chunk import ChoiceDelta, ChoiceDeltaToolCall
 from openai.types.responses import (
     Response,
     ResponseCodeInterpreterToolCall,
@@ -2816,6 +2816,41 @@ class OpenAICompletion(BaseLLM):
 
         return content
 
+    @staticmethod
+    def _merge_tool_delta(
+        calls: dict[int, dict[str, Any]],
+        by_index: dict[int | None, int],
+        by_id: dict[str, int],
+        delta: ChoiceDeltaToolCall,
+    ) -> int:
+        """Match by ID, falling back to the wire index for anonymous fragments."""
+        index = delta.index
+        slot = by_index.get(index)
+        # Some providers reuse index 0 or omit the index for parallel calls.
+        # Only attach a new ID to an existing slot if it has no ID yet.
+        if delta.id and (delta.id in by_id or slot is None or calls[slot]["id"]):
+            slot = by_id.get(delta.id)
+
+        if slot is None:
+            slot = (
+                index
+                if index is not None and index not in calls
+                else max(calls, default=-1) + 1
+            )
+            calls[slot] = {"id": None, "name": "", "arguments": "", "index": slot}
+
+        by_index[index] = slot
+        call = calls[slot]
+        if delta.id:
+            by_id[delta.id] = slot
+            call["id"] = delta.id
+        if delta.function:
+            if delta.function.name:
+                call["name"] = delta.function.name
+            if delta.function.arguments:
+                call["arguments"] += delta.function.arguments
+        return slot
+
     def _finalize_streaming_response(
         self,
         full_response: str,
@@ -2932,6 +2967,8 @@ class OpenAICompletion(BaseLLM):
         """Handle streaming chat completion."""
         full_response = ""
         tool_calls: dict[int, dict[str, Any]] = {}
+        by_index: dict[int | None, int] = {}
+        by_id: dict[str, int] = {}
 
         if response_model:
             parse_params = {
@@ -3022,23 +3059,9 @@ class OpenAICompletion(BaseLLM):
 
             if chunk_delta.tool_calls:
                 for tool_call in chunk_delta.tool_calls:
-                    tool_index = tool_call.index if tool_call.index is not None else 0
-                    if tool_index not in tool_calls:
-                        tool_calls[tool_index] = {
-                            "id": tool_call.id,
-                            "name": "",
-                            "arguments": "",
-                            "index": tool_index,
-                        }
-                    elif tool_call.id and not tool_calls[tool_index]["id"]:
-                        tool_calls[tool_index]["id"] = tool_call.id
-
-                    if tool_call.function and tool_call.function.name:
-                        tool_calls[tool_index]["name"] = tool_call.function.name
-                    if tool_call.function and tool_call.function.arguments:
-                        tool_calls[tool_index]["arguments"] += (
-                            tool_call.function.arguments
-                        )
+                    tool_index = self._merge_tool_delta(
+                        tool_calls, by_index, by_id, tool_call
+                    )
 
                     self._emit_stream_chunk_event(
                         chunk=tool_call.function.arguments
@@ -3270,6 +3293,8 @@ class OpenAICompletion(BaseLLM):
         """Handle async streaming chat completion."""
         full_response = ""
         tool_calls: dict[int, dict[str, Any]] = {}
+        by_index: dict[int | None, int] = {}
+        by_id: dict[str, int] = {}
 
         if response_model:
             completion_stream: AsyncIterator[
@@ -3376,23 +3401,9 @@ class OpenAICompletion(BaseLLM):
 
             if chunk_delta.tool_calls:
                 for tool_call in chunk_delta.tool_calls:
-                    tool_index = tool_call.index if tool_call.index is not None else 0
-                    if tool_index not in tool_calls:
-                        tool_calls[tool_index] = {
-                            "id": tool_call.id,
-                            "name": "",
-                            "arguments": "",
-                            "index": tool_index,
-                        }
-                    elif tool_call.id and not tool_calls[tool_index]["id"]:
-                        tool_calls[tool_index]["id"] = tool_call.id
-
-                    if tool_call.function and tool_call.function.name:
-                        tool_calls[tool_index]["name"] = tool_call.function.name
-                    if tool_call.function and tool_call.function.arguments:
-                        tool_calls[tool_index]["arguments"] += (
-                            tool_call.function.arguments
-                        )
+                    tool_index = self._merge_tool_delta(
+                        tool_calls, by_index, by_id, tool_call
+                    )
 
                     self._emit_stream_chunk_event(
                         chunk=tool_call.function.arguments
