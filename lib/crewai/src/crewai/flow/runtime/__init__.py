@@ -1385,7 +1385,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
 
         Args:
             feedback: The human's feedback as a string. If empty, uses
-                default_outcome or the first emit option.
+                default_outcome when set.
 
         Returns:
             The final output from the flow execution, or HumanFeedbackPending
@@ -1431,7 +1431,7 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
 
         Args:
             feedback: The human's feedback as a string. If empty, uses
-                default_outcome or the first emit option.
+                default_outcome when set.
 
         Returns:
             The final output from the flow execution, or HumanFeedbackPending
@@ -3812,7 +3812,10 @@ class Flow(BaseModel, Generic[T], metaclass=FlowMeta):
             if default_outcome:
                 collapsed_outcome = default_outcome
             elif emit:
-                collapsed_outcome = emit[0]
+                raise ValueError(
+                    "Empty feedback is not allowed when `emit` is set without `default_outcome`. "
+                    "Provide feedback or specify `default_outcome`."
+                )
         elif emit and answer in emit:
             # An exact option (a chat button) needs no model, so it works with none configured.
             collapsed_outcome = answer

@@ -703,8 +703,8 @@ class TestEdgeCases:
 
     @patch("builtins.input", return_value="")
     @patch("builtins.print")
-    def test_empty_feedback_first_outcome_fallback(self, mock_print, mock_input):
-        """Test that empty feedback without default uses first outcome for routing, but returns method output."""
+    def test_empty_feedback_without_default_raises_value_error(self, mock_print, mock_input):
+        """Test that empty feedback with emit and no default_outcome raises ValueError."""
 
         class FallbackFlow(Flow):
             @start()
@@ -720,12 +720,8 @@ class TestEdgeCases:
         flow = FallbackFlow()
 
         with patch.object(flow, "_request_human_feedback", return_value=""):
-            result = flow.kickoff()
-
-        # Flow result is the method's return value, NOT the collapsed outcome
-        assert result == "content"
-        # But outcome is still set to first for routing purposes
-        assert flow.last_human_feedback.outcome == "first"
+            with pytest.raises(ValueError, match="default_outcome"):
+                flow.kickoff()
 
     @patch("builtins.input", return_value="whitespace only   ")
     @patch("builtins.print")

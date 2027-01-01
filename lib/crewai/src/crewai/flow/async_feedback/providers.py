@@ -115,9 +115,13 @@ class ConsoleProvider:
                 console.print("\n" + "═" * 50 + "\n", style="bold cyan")
 
             console.print(context.message, style="yellow")
-            console.print(
-                "(Press Enter to skip, or type your feedback)\n", style="cyan"
-            )
+            if context.default_outcome:
+                hint = f"(Press Enter for '{context.default_outcome}', or type your feedback)\n"
+            elif context.emit:
+                hint = "(Type your feedback and press Enter)\n"
+            else:
+                hint = "(Press Enter to skip, or type your feedback)\n"
+            console.print(hint, style="cyan")
 
             feedback = input("Your feedback: ").strip()
 
