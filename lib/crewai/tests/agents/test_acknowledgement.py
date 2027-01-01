@@ -482,6 +482,45 @@ def test_the_line_does_not_join_an_azure_runs_response_chain(monkeypatch, heard)
 
 
 @pytest.mark.parametrize("provider", ["openai", "azure"])
+@pytest.mark.parametrize("location", ["field", "additional_params"])
+def test_the_line_does_not_link_to_an_explicit_response_id(
+    monkeypatch, heard, provider, location
+):
+    settings: dict[str, Any] = {
+        "api": "responses",
+        "api_key": "sk-test",
+        "stream": True,
+        "additional_params": {"service_tier": "flex"},
+    }
+    if location == "field":
+        settings["previous_response_id"] = "resp_main"
+    else:
+        settings["additional_params"]["previous_response_id"] = "resp_main"
+    if provider == "azure":
+        pytest.importorskip("azure.ai.inference")
+        settings["endpoint"] = "https://test.openai.azure.com"
+    llm = LLM(model=f"{provider}/gpt-6-luna", **settings)
+    inner = getattr(llm, "_responses_delegate", None) or llm
+    agent = make_agent(llm)
+    agent._takes_a_while = True
+    request = [{"role": "user", "content": "Review the lease"}]
+    seen = []
+
+    def call(self, messages, **kwargs):
+        seen.append(self._prepare_responses_params(messages))
+        return kwargs["response_model"](line=LINE)
+
+    monkeypatch.setattr(type(inner), "call", call)
+    with acknowledging(agent, request):
+        heard[1](LINE)
+
+    assert len(seen) == 1
+    assert "previous_response_id" not in seen[0]
+    assert seen[0]["service_tier"] == "flex"
+    assert inner._prepare_responses_params(request)["previous_response_id"] == "resp_main"
+
+
+@pytest.mark.parametrize("provider", ["openai", "azure"])
 @pytest.mark.parametrize(
     "tools",
     [

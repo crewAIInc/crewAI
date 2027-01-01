@@ -164,12 +164,15 @@ def _own_copy(llm: BaseLLM) -> BaseLLM:
         own._responses_delegate = _own_copy(inner)
     for reset in ("reset_chain", "reset_reasoning_chain"):
         getattr(own, reset, lambda: None)()
+    # reset_chain clears automatic chaining, not an explicitly supplied ID.
+    if hasattr(own, "previous_response_id"):
+        own.previous_response_id = None
     if getattr(own, "builtin_tools", None):
         own.builtin_tools = None
     own.additional_params = {
         name: value
         for name, value in own.additional_params.items()
-        if name not in ("tools", "tool_choice")
+        if name not in ("tools", "tool_choice", "previous_response_id")
     }
     if hasattr(own, "timeout"):
         own.timeout = min(own.timeout or _TIMEOUT_SECONDS, _TIMEOUT_SECONDS)
