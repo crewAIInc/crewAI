@@ -224,6 +224,13 @@ from crewai_tools.tools.youtube_video_search_tool.youtube_video_search_tool impo
 from crewai_tools.tools.zapier_action_tool.zapier_action_tool import ZapierActionTools
 
 
+from crewai_tools.tools.lusor_tool import (
+    LusorAgentTool,
+    LusorInteractTool,
+    LusorScrapeTool,
+    LusorSearchTool,
+)
+
 __all__ = [
     "AIMindTool",
     "ApifyActorsTool",
@@ -282,6 +289,10 @@ __all__ = [
     "JinaScrapeWebsiteTool",
     "LinkupSearchTool",
     "LlamaIndexTool",
+    "LusorAgentTool",
+    "LusorInteractTool",
+    "LusorScrapeTool",
+    "LusorSearchTool",
     "MDXSearchTool",
     "MergeAgentHandlerTool",
     "MongoDBToolSchema",
