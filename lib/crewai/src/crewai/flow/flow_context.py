@@ -26,3 +26,10 @@ current_flow_method_name: contextvars.ContextVar[str] = contextvars.ContextVar(
 current_flow_name: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "flow_name", default=None
 )
+
+# The Flow instance whose kickoff is running in this context. A kickoff that
+# finds its own flow here is a nested (reentrant) kickoff started from a
+# running method of the same instance, not a concurrent run.
+current_flow_kickoff: contextvars.ContextVar[object | None] = contextvars.ContextVar(
+    "flow_kickoff", default=None
+)
