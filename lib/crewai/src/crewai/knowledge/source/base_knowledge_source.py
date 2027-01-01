@@ -4,8 +4,10 @@ from typing import TYPE_CHECKING, Annotated, Any, TypeAlias
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from pydantic_core import PydanticKnownError
 
-from crewai.knowledge.storage.base_knowledge_storage import BaseKnowledgeStorage
-from crewai.knowledge.storage.knowledge_storage import KnowledgeStorage
+from crewai.knowledge.storage.knowledge_storage import (
+    KnowledgeStorage,
+    KnowledgeStorageField,
+)
 
 
 # ``KnowledgeStorage`` is re-exported for backwards compatibility; the ``storage``
@@ -39,7 +41,7 @@ class BaseKnowledgeSource(BaseModel, ABC):
     chunk_embeddings: list[_Array] = Field(default_factory=list, exclude=True)
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
-    storage: BaseKnowledgeStorage | None = Field(default=None)
+    storage: KnowledgeStorageField = Field(default=None)
     metadata: dict[str, Any] = Field(default_factory=dict)  # Currently unused
     collection_name: str | None = Field(default=None)
 
