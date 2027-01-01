@@ -5,6 +5,7 @@ import asyncio
 from collections.abc import Callable, Coroutine
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import contextvars
+from copy import deepcopy
 from datetime import datetime
 import inspect
 import json
@@ -66,7 +67,12 @@ from crewai.events.types.tool_usage_events import (
 from crewai.flow.flow import Flow, listen, or_, router, start
 from crewai.flow.flow_context import current_flow_id
 from crewai.flow.types import FlowMethodName
-from crewai.hooks.dispatch import HookAborted
+from crewai.hooks.dispatch import (
+    HookAborted,
+    InterceptionPoint,
+    get_hooks,
+    get_scoped_hooks,
+)
 from crewai.hooks.llm_hooks import (
     get_after_llm_call_hooks,
     get_before_llm_call_hooks,
@@ -169,6 +175,26 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _RouteT = TypeVar("_RouteT", bound=str)
+
+
+def _visible_tool_arguments(original: Any, effective: Any) -> Any:
+    """Keep hook edits only at keys and array positions the model supplied."""
+    if isinstance(effective, dict):
+        if not isinstance(original, dict):
+            return {}
+        return {
+            key: _visible_tool_arguments(value, effective[key])
+            for key, value in original.items()
+            if key in effective
+        }
+    if isinstance(effective, (list, tuple)):
+        if not isinstance(original, (list, tuple)):
+            return []
+        return [
+            _visible_tool_arguments(before, after)
+            for before, after in zip(original, effective, strict=False)
+        ]
+    return effective
 
 
 def _fit_response_model(model: type[BaseModel], text: str) -> BaseModel | None:
@@ -2400,12 +2426,14 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
         # Group all tool calls into a single assistant message
         tool_calls_to_report = []
+        runnable_tool_calls = []
         for tool_call in pending_tool_calls:
             info = extract_tool_call_info(tool_call)
             if not info:
                 continue
 
             call_id, func_name, func_args = info
+            runnable_tool_calls.append(tool_call)
             tool_calls_to_report.append(
                 {
                     "id": call_id,
@@ -2429,11 +2457,6 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                 assistant_message["raw_tool_call_parts"] = list(pending_tool_calls)
             self.state.messages.append(assistant_message)
 
-        runnable_tool_calls = [
-            tool_call
-            for tool_call in pending_tool_calls
-            if extract_tool_call_info(tool_call) is not None
-        ]
         should_parallelize = self._should_parallelize_native_tool_calls(
             runnable_tool_calls
         )
@@ -2484,8 +2507,11 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         else:
             # Execute sequentially so result_as_answer tools can short-circuit
             # immediately without running remaining calls.
-            for tool_call in runnable_tool_calls:
+            for tool_call, report in zip(
+                runnable_tool_calls, tool_calls_to_report, strict=True
+            ):
                 execution_result = self._execute_single_native_tool_call(tool_call)
+                self._record_effective_tool_arguments(report, execution_result)
                 call_id = cast(str, execution_result["call_id"])
                 func_name = cast(str, execution_result["func_name"])
                 result = self._prepare_tool_result_for_context(execution_result)
@@ -2525,7 +2551,10 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
             return "native_tool_completed"
 
-        for execution_result in execution_results:
+        for execution_result, report in zip(
+            execution_results, tool_calls_to_report, strict=True
+        ):
+            self._record_effective_tool_arguments(report, execution_result)
             call_id = cast(str, execution_result["call_id"])
             func_name = cast(str, execution_result["func_name"])
             result = self._prepare_tool_result_for_context(execution_result)
@@ -2567,6 +2596,13 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                 return "tool_result_is_final"
 
         return "native_tool_completed"
+
+    @staticmethod
+    def _record_effective_tool_arguments(
+        report: dict[str, Any], execution_result: dict[str, Any]
+    ) -> None:
+        if (arguments := execution_result.get("history_arguments")) is not None:
+            report["function"]["arguments"] = arguments
 
     def _should_parallelize_native_tool_calls(self, tool_calls: list[Any]) -> bool:
         """Determine if native tool calls are safe to run in parallel."""
@@ -2632,7 +2668,16 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                 crew=self.crew,
             )
             return parse_error
-        args_dict: dict[str, Any] = parsed_args or {}
+        model_arguments = parsed_args or {}
+        point = InterceptionPoint.PRE_TOOL_CALL
+        before_hooks = get_hooks(point) or get_scoped_hooks(point)
+        # Hooks edit their input in place. Keep the provider's raw call and the
+        # model's argument shape intact, including nested dictionaries.
+        args_dict = (
+            deepcopy(model_arguments)
+            if before_hooks or isinstance(func_args, dict)
+            else model_arguments
+        )
 
         # Get agent_key for event tracking
         agent_key = getattr(self.agent, "key", "unknown") if self.agent else "unknown"
@@ -2703,7 +2748,13 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         )
         hook_blocked = run_before_tool_call_hooks(before_hook_context)
 
-        input_str = json.dumps(args_dict) if args_dict else ""
+        input_str = json.dumps(args_dict) if args_dict and not hook_blocked else ""
+        history_arguments = None
+        if before_hooks and not hook_blocked:
+            # Snapshot before the tool itself or a post-hook can edit the input.
+            visible = json.dumps(_visible_tool_arguments(model_arguments, args_dict))
+            if visible != json.dumps(model_arguments):
+                history_arguments = visible
         if (
             not hook_blocked
             and self.tools_handler
@@ -2720,6 +2771,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
                 tool_failure = detect_tool_failure(cached_result)
                 from_cache = True
 
+        tool_called = False
         if hook_blocked:
             result = f"Tool execution blocked by hook. Tool: {func_name}"
             raw_tool_result = result
@@ -2728,6 +2780,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             if func_name in self._available_functions:
                 try:
                     tool_func = self._available_functions[func_name]
+                    tool_called = True
                     raw_result = tool_func(**args_dict)
                     raw_tool_result = raw_result
 
@@ -2839,6 +2892,9 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
             "func_name": func_name,
             "result": result,
             "tool_args": args_dict,
+            "history_arguments": history_arguments
+            if tool_called or from_cache
+            else None,
             "from_cache": from_cache,
             "original_tool": original_tool,
             "tool_failure": tool_failure,
