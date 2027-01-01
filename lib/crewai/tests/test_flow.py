@@ -39,6 +39,98 @@ def test_simple_sequential_flow():
     assert execution_order == ["step_1", "step_2"]
 
 
+@pytest.mark.asyncio
+async def test_flow_rejects_independent_overlapping_async_kickoff():
+    """An independent run cannot clear an active run's state and outputs."""
+    method_started = asyncio.Event()
+    finish_method = asyncio.Event()
+
+    class BlockingFlow(Flow):
+        @start()
+        async def begin(self):
+            self.state["value"] = "async result"
+            method_started.set()
+            await finish_method.wait()
+            return "begin"
+
+        @listen(begin)
+        async def end(self, _):
+            return self.state["value"]
+
+    flow = BlockingFlow()
+    first_run = asyncio.create_task(flow.kickoff_async())
+    try:
+        await asyncio.wait_for(method_started.wait(), timeout=1)
+        with pytest.raises(RuntimeError, match="already has a kickoff in progress"):
+            await flow.kickoff_async()
+        finish_method.set()
+        assert await first_run == "async result"
+        assert await flow.kickoff_async() == "async result"
+    finally:
+        finish_method.set()
+        await first_run
+
+
+def test_flow_rejects_independent_overlapping_sync_kickoff():
+    """The public synchronous API has the same instance-level protection."""
+    method_started = threading.Event()
+    finish_method = threading.Event()
+    results = []
+    errors = []
+
+    class BlockingFlow(Flow):
+        @start()
+        def begin(self):
+            self.state["value"] = "sync result"
+            method_started.set()
+            assert finish_method.wait(timeout=5)
+            return "begin"
+
+        @listen(begin)
+        def end(self, _):
+            return self.state["value"]
+
+    flow = BlockingFlow()
+
+    def run_first():
+        try:
+            results.append(flow.kickoff())
+        except Exception as exc:  # pragma: no cover - assertion reports the error
+            errors.append(exc)
+
+    first_run = threading.Thread(target=run_first)
+    first_run.start()
+    try:
+        assert method_started.wait(timeout=1)
+        with pytest.raises(RuntimeError, match="already has a kickoff in progress"):
+            flow.kickoff()
+    finally:
+        finish_method.set()
+        first_run.join(timeout=5)
+
+    assert not first_run.is_alive()
+    assert errors == []
+    assert results == ["sync result"]
+
+
+@pytest.mark.asyncio
+async def test_flow_allows_reentrant_kickoff_from_active_run():
+    """Context-propagated reentry keeps its documented execution behavior."""
+
+    class ReentrantFlow(Flow):
+        @start()
+        async def begin(self):
+            if self.state.get("nested"):
+                return "inner result"
+            self.state["nested"] = True
+            self.state["inner_result"] = await self.kickoff_async()
+            return "outer result"
+
+    flow = ReentrantFlow()
+    assert await flow.kickoff_async() == "outer result"
+    assert flow.state["inner_result"] == "inner result"
+
+
 def test_flow_with_multiple_starts():
     """Test a flow with multiple start methods."""
     execution_order = []
