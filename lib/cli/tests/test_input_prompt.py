@@ -33,6 +33,31 @@ def test_parse_inputs_json_rejects_invalid_json(capsys):
     assert "Invalid --inputs JSON" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '{"score": NaN}',
+        '{"limit": Infinity}',
+        '{"floor": -Infinity}',
+        '{"nested": {"score": NaN}}',
+    ],
+)
+def test_parse_inputs_json_rejects_non_finite_constants(raw, capsys):
+    """NaN/Infinity are not valid JSON, however deeply nested."""
+    with pytest.raises(SystemExit) as exc_info:
+        parse_inputs_json(raw)
+
+    assert exc_info.value.code == 1
+    assert "Invalid --inputs JSON" in capsys.readouterr().err
+
+
+def test_parse_inputs_json_keeps_constant_names_as_strings():
+    assert parse_inputs_json('{"label": "NaN", "score": 1.5}') == {
+        "label": "NaN",
+        "score": 1.5,
+    }
+
+
 def test_parse_inputs_json_rejects_non_object(capsys):
     with pytest.raises(SystemExit) as exc_info:
         parse_inputs_json("[1, 2, 3]")

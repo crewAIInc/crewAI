@@ -15,11 +15,16 @@ from contextlib import redirect_stdout
 import difflib
 import json
 import sys
-from typing import Any
+from typing import Any, NoReturn
 
 import click
 
 from crewai_cli.utils import enable_prompt_line_editing, is_dmn_mode_enabled
+
+
+def _reject_constant(value: str) -> NoReturn:
+    """Reject NaN and infinity tokens, which are not valid JSON values."""
+    raise ValueError(f"invalid JSON constant: {value}")
 
 
 def parse_inputs_json(inputs: str | None) -> dict[str, Any] | None:
@@ -28,8 +33,11 @@ def parse_inputs_json(inputs: str | None) -> dict[str, Any] | None:
         return None
 
     try:
-        parsed = json.loads(inputs)
-    except json.JSONDecodeError as exc:
+        # json.loads accepts NaN/Infinity by default; they are not valid
+        # JSON, and non-finite floats would serialize back out as the same
+        # non-standard tokens downstream.
+        parsed = json.loads(inputs, parse_constant=_reject_constant)
+    except ValueError as exc:
         click.echo(f"Invalid --inputs JSON: {exc}", err=True)
         raise SystemExit(1) from exc
 
