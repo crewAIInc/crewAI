@@ -59,6 +59,8 @@ class ItemState(BaseModel):
     top_similarity: float = 0.0
     plan: ConsolidationPlan | None = None
     result_record: MemoryRecord | None = None
+    # ID of the record handed to storage.save(), so a retry reuses it.
+    pending_record_id: str | None = None
 
 
 class EncodingState(BaseModel):
@@ -117,6 +119,9 @@ class EncodingFlow(Flow[EncodingState]):
         embeddings = embed_texts(self._embedder, texts)
         for item, emb in zip(items, embeddings, strict=False):
             item.embedding = emb
+            # A new run makes a new plan, so the outcome of an earlier run is void.
+            item.result_record = None
+            item.pending_record_id = None
 
     @listen(batch_embed)
     def intra_batch_dedup(self) -> None:
@@ -439,37 +444,39 @@ class EncodingFlow(Flow[EncodingState]):
         for (rid, _), emb in zip(update_list, update_embeddings, strict=False):
             update_emb_map[rid] = emb
 
-        # Hold the write lock for the entire delete + update + insert sequence
-        # so no other pipeline can interleave and cause version conflicts.
-        # The lock is reentrant (RLock), so the individual storage methods
-        # can re-acquire it without deadlocking.
-        # Collect records to insert (outside lock -- pure data assembly)
+        # Each storage call below locks on its own, so the update + insert + delete
+        # sequence is not atomic.
+        # Collect records to insert (pure data assembly)
         to_insert: list[tuple[int, MemoryRecord]] = []
         for i, item in enumerate(items):
             if item.dropped or item.plan is None:
                 continue
-            if item.plan.insert_new:
-                to_insert.append(
-                    (
-                        i,
-                        MemoryRecord(
-                            content=item.content,
-                            scope=item.resolved_scope,
-                            categories=item.resolved_categories,
-                            metadata=item.resolved_metadata,
-                            importance=item.resolved_importance,
-                            embedding=item.embedding if item.embedding else None,
-                            source=item.resolved_source,
-                            private=item.resolved_private,
-                        ),
-                    )
-                )
+            # A set result_record means an earlier attempt already stored this item.
+            if not item.plan.insert_new or item.result_record is not None:
+                continue
+            record = MemoryRecord(
+                content=item.content,
+                scope=item.resolved_scope,
+                categories=item.resolved_categories,
+                metadata=item.resolved_metadata,
+                importance=item.resolved_importance,
+                embedding=item.embedding if item.embedding else None,
+                source=item.resolved_source,
+                private=item.resolved_private,
+            )
+            if item.pending_record_id is None:
+                item.pending_record_id = record.id
+            else:
+                record.id = item.pending_record_id
+                stored = self._storage.get_record(record.id)
+                if stored is not None:
+                    # The earlier save() raised, but its write had already landed.
+                    item.result_record = stored
+                    self.state.records_inserted += 1
+                    continue
+            to_insert.append((i, record))
 
         updated_records: dict[str, MemoryRecord] = {}
-        if dedup_deletes:
-            self._storage.delete(record_ids=list(dedup_deletes))
-            self.state.records_deleted += len(dedup_deletes)
-
         for rid, (_item_idx, new_content) in dedup_updates.items():
             existing = all_similar.get(rid)
             if existing is not None:
@@ -495,6 +502,11 @@ class EncodingFlow(Flow[EncodingState]):
             self.state.records_inserted += len(records)
             for idx, record in to_insert:
                 items[idx].result_record = record
+
+        # Delete last, so a failed update or insert cannot lose the old records.
+        if dedup_deletes:
+            self._storage.delete(record_ids=list(dedup_deletes))
+            self.state.records_deleted += len(dedup_deletes)
 
         # Set result_record for non-insert items (after lock, using updated_records)
         for _i, item in enumerate(items):
