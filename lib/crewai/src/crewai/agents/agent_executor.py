@@ -183,6 +183,11 @@ def _fit_response_model(model: type[BaseModel], text: str) -> BaseModel | None:
         return model.model_validate(json.loads(candidate, strict=False))
     except (json.JSONDecodeError, ValidationError):
         return None
+    except HookAborted:
+        raise
+    except Exception:
+        # A validator of the model can raise errors other than ValidationError.
+        return None
 
 
 # The planner and the final synthesis see the request as text, not the message
