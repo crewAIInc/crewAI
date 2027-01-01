@@ -234,6 +234,47 @@ def _tool_use_input(block: _AnthropicToolUseBlock) -> dict[str, Any]:
     )
 
 
+_TOOL_CALL_BLOCKING_STOP_REASONS = frozenset(
+    {
+        "max_tokens",
+        "schema_enforcement_failed",
+        "malformed_function_call",
+        "safety",
+        "recitation",
+        "prohibited_content",
+        "spii",
+        "blocklist",
+        "refusal",
+        "model_context_window_exceeded",
+    }
+)
+
+
+def _tool_calls_may_run(message: Any) -> bool:
+    """Whether Anthropic's stop reason lets a reply's tool calls run.
+
+    Only the reasons that make a reply's input unusable block the call: a reply cut short by
+    ``max_tokens``, ``model_context_window_exceeded`` or ``schema_enforcement_failed`` still carries
+    its ``tool_use`` blocks, but their input is incomplete, so running them calls the tool with
+    arguments that never arrived and defaults for the rest; a reply stopped by a safety or content
+    filter, or one that is a ``refusal``, is not usable either. The same set carries Gemini's
+    spelling of those reasons, since both providers share this guard.
+
+    Every other reason runs the call, including ``tool_use``, ``end_turn``, and a reply that reports
+    no stop reason at all, so a reply that finished normally keeps behaving as it did before.
+    """
+    stop_reason = getattr(message, "stop_reason", None)
+    if stop_reason is None:
+        return True
+    if str(stop_reason).strip().lower() not in _TOOL_CALL_BLOCKING_STOP_REASONS:
+        return True
+    logging.warning(
+        "Anthropic stopped with stop_reason=%r, so the reply's tool calls were not run: their input may be incomplete.",
+        stop_reason,
+    )
+    return False
+
+
 def _tools_named_in_history(messages: list[LLMMessage]) -> list[dict[str, Any]]:
     """Return an open-schema definition for each tool the history's tool_use blocks name."""
     names: dict[str, None] = {}
@@ -1267,7 +1308,7 @@ class AnthropicCompletion(BaseLLM):
         if response.content:
             tool_uses = _tool_use_blocks(list(response.content))
 
-            if tool_uses:
+            if tool_uses and _tool_calls_may_run(response):
                 # Without available_functions, return tool calls so the executor can
                 # manage execution with proper message history and post-tool reasoning prompts
                 if not available_functions:
@@ -1378,7 +1419,11 @@ class AnthropicCompletion(BaseLLM):
         )
         with stream_context as stream:
             response_id = None
+            saw_message_stop = False
             for event in stream:
+                if event.type == "message_stop":
+                    saw_message_stop = True
+
                 if hasattr(event, "message") and hasattr(event.message, "id"):
                     response_id = event.message.id
 
@@ -1501,7 +1546,12 @@ class AnthropicCompletion(BaseLLM):
         if final_message.content:
             tool_uses = _tool_use_blocks(list(final_message.content))
 
-            if tool_uses:
+            if tool_uses and not saw_message_stop:
+                logging.warning(
+                    "Anthropic's stream ended without a message_stop event, so the reply's tool calls were not run: the reply may be incomplete.",
+                )
+
+            if tool_uses and saw_message_stop and _tool_calls_may_run(final_message):
                 if not available_functions:
                     self._emit_call_completed_event(
                         response=list(tool_uses),
@@ -1829,7 +1879,7 @@ class AnthropicCompletion(BaseLLM):
         if response.content:
             tool_uses = _tool_use_blocks(list(response.content))
 
-            if tool_uses:
+            if tool_uses and _tool_calls_may_run(response):
                 if not available_functions:
                     self._emit_call_completed_event(
                         response=list(tool_uses),
@@ -1926,7 +1976,11 @@ class AnthropicCompletion(BaseLLM):
         )
         async with stream_context as stream:
             response_id = None
+            saw_message_stop = False
             async for event in stream:
+                if event.type == "message_stop":
+                    saw_message_stop = True
+
                 if hasattr(event, "message") and hasattr(event.message, "id"):
                     response_id = event.message.id
 
@@ -2039,7 +2093,12 @@ class AnthropicCompletion(BaseLLM):
         if final_message.content:
             tool_uses = _tool_use_blocks(list(final_message.content))
 
-            if tool_uses:
+            if tool_uses and not saw_message_stop:
+                logging.warning(
+                    "Anthropic's stream ended without a message_stop event, so the reply's tool calls were not run: the reply may be incomplete.",
+                )
+
+            if tool_uses and saw_message_stop and _tool_calls_may_run(final_message):
                 if not available_functions:
                     self._emit_call_completed_event(
                         response=list(tool_uses),
