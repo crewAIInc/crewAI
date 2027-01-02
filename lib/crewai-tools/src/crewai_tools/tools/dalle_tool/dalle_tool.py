@@ -49,12 +49,16 @@ class DallETool(BaseTool):
     )
 
     def _run(self, **kwargs: Any) -> str:
-        client = OpenAI()
-
         image_description = kwargs.get("image_description")
 
-        if not image_description:
+        # Validate before constructing the client: OpenAI() raises a
+        # credentials error when no API key is configured, which would mask
+        # the real problem, and a whitespace-only description would
+        # otherwise be sent to the API as the prompt.
+        if not isinstance(image_description, str) or not image_description.strip():
             return "Image description is required."
+
+        client = OpenAI()
 
         response = client.images.generate(
             model=self.model,
