@@ -1,8 +1,11 @@
-"""The local file tools run on every call, also when tool caching is on."""
+"""The file tools run on every call, also when tool caching is on."""
 
 from collections.abc import Callable
+from io import BytesIO
 import json
 from pathlib import Path
+import sys
+from types import ModuleType
 from typing import Any
 import zipfile
 
@@ -18,6 +21,8 @@ from crewai_tools import (
     FileCompressorTool,
     FileReadTool,
     FileWriterTool,
+    S3ReaderTool,
+    S3WriterTool,
 )
 
 
@@ -97,3 +102,30 @@ def test_archive_is_rebuilt_after_the_input_changed(call_tool: CallTool) -> None
 
     with zipfile.ZipFile("report.zip") as archive:
         assert archive.read("report.md") == b"final"
+
+
+def test_s3_read_returns_the_object_written_since_the_last_read(
+    call_tool: CallTool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    objects: dict[str, bytes] = {}
+
+    class S3Client:
+        def put_object(self, Bucket: str, Key: str, Body: bytes) -> None:
+            objects[Key] = Body
+
+        def get_object(self, Bucket: str, Key: str) -> dict[str, BytesIO]:
+            return {"Body": BytesIO(objects[Key])}
+
+    boto3, botocore, exceptions = map(
+        ModuleType, ("boto3", "botocore", "botocore.exceptions")
+    )
+    monkeypatch.setattr(boto3, "client", lambda *_, **__: S3Client(), raising=False)
+    monkeypatch.setattr(exceptions, "ClientError", OSError, raising=False)
+    for module in (boto3, botocore, exceptions):
+        monkeypatch.setitem(sys.modules, module.__name__, module)
+    reader, writer = S3ReaderTool(), S3WriterTool()
+
+    for content in ("A", "B", "A"):
+        call_tool(writer, file_path="s3://bucket/notes.md", content=content)
+
+        assert call_tool(reader, file_path="s3://bucket/notes.md") == content

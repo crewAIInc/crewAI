@@ -1,6 +1,7 @@
 import os
 
-from crewai.tools import BaseTool
+from crewai.tools.base_tool import BaseTool, _never_cache_function
+from crewai.types.callback import SerializableCallable
 from pydantic import BaseModel, Field
 
 
@@ -17,6 +18,8 @@ class S3WriterTool(BaseTool):
     name: str = "S3 Writer Tool"
     description: str = "Writes content to a file in Amazon S3 given an S3 file path"
     args_schema: type[BaseModel] = S3WriterToolInput
+    # Never cached: a cached answer would report a write that did not happen.
+    cache_function: SerializableCallable = Field(default=_never_cache_function)
     package_dependencies: list[str] = Field(default_factory=lambda: ["boto3"])
 
     def _run(self, file_path: str, content: str) -> str:

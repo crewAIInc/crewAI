@@ -1,7 +1,8 @@
 from contextlib import suppress
 import os
 
-from crewai.tools import BaseTool
+from crewai.tools.base_tool import BaseTool, _never_cache_function
+from crewai.types.callback import SerializableCallable
 from pydantic import BaseModel, Field
 
 
@@ -17,6 +18,8 @@ class S3ReaderTool(BaseTool):
     name: str = "S3 Reader Tool"
     description: str = "Reads a file from Amazon S3 given an S3 file path"
     args_schema: type[BaseModel] = S3ReaderToolInput
+    # Never cached: the file may have changed since the last identical call.
+    cache_function: SerializableCallable = Field(default=_never_cache_function)
     package_dependencies: list[str] = Field(default_factory=lambda: ["boto3"])
 
     def _run(self, file_path: str) -> str:
