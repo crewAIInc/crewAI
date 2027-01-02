@@ -19,7 +19,6 @@ from pathlib import Path
 import ssl
 import time
 from typing import TYPE_CHECKING, ClassVar, Literal
-import urllib.parse
 
 import httpx
 from httpx import DigestAuth
@@ -493,7 +492,7 @@ class OAuth2AuthorizationCode(ClientAuthScheme):
             "redirect_uri": self.redirect_uri,
             "scope": " ".join(self.scopes),
         }
-        auth_url = f"{self.authorization_url}?{urllib.parse.urlencode(params)}"
+        auth_url = str(httpx.URL(self.authorization_url).copy_merge_params(params))
 
         if self._authorization_callback is None:
             msg = "Authorization callback not set"
