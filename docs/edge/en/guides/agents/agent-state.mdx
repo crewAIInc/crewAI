@@ -1,0 +1,120 @@
+---
+title: "Agent State"
+description: "Keep typed data between a conversational agent's turns, and decide who may see and change each field."
+icon: database
+mode: "wide"
+---
+
+Give a [conversational agent](/edge/en/guides/agents/conversational-agents) a `state` to keep data between turns: a to-do list, who the user is, which subscription they have. It is a Pydantic model, and you choose who may see and change each field.
+
+```python
+from pydantic import BaseModel
+
+from crewai import Agent
+
+
+class Todo(BaseModel):
+    text: str
+    done: bool = False
+
+
+class DeskState(BaseModel):
+    user_id: str | None = None
+    groups: list[str] = []
+    plan_tier: str = "free"
+    todos: list[Todo] = []
+
+
+agent = Agent(
+    role="Desk assistant",
+    goal="Keep track of what the user needs to do",
+    backstory="You are concise and accurate.",
+    conversational=True,
+    state=DeskState,
+    external_editable_state=["user_id", "groups", "plan_tier"],
+    agent_hidden_state=["user_id", "groups"],
+    agent_readonly_state=["plan_tier"],
+)
+agent.handle_turn(
+    "Add 'call Acme' to my todos.",
+    state={"user_id": "u-123", "groups": ["sales"], "plan_tier": "pro"},
+)
+print(agent.as_flow().state.todos)
+```
+
+The agent sees its state on every turn, as data placed just before the user's newest message. It changes it with two tools:
+
+- `update_state` replaces whole fields.
+- `patch_state` adds, replaces or removes single items, such as `/todos/0/done`, or `/todos/-` to append.
+
+Every change is checked against your model before it is saved. If one is refused, the agent is told why. An agent that may change no field gets neither tool.
+
+## Who sees and changes each field
+
+| Setting | The agent | A caller of the turn |
+|---|---|---|
+| None | Sees and changes the field | Can't set it |
+| `agent_hidden_state` | Can't see or change it | Can't set it |
+| `agent_readonly_state` | Sees it, can't change it | Can't set it |
+| `external_editable_state` | No effect | Sets it with `handle_turn(..., state=...)`, at the start of every turn |
+
+Combine them: in the example, the app sets `user_id`, and the agent never sees it. Every name must be a field of the state, and the state can't use the conversation's own field names, such as `messages` and `id`. Otherwise creating the agent raises `ValueError`.
+
+<Warning>
+- **Don't trust fields the agent can change.** A user can talk the agent into writing anything into them. Keep what your tools rely on, such as who the user is, in hidden or read-only fields that your server sets.
+- **Don't store secrets.** The state is saved and appears in traces. A hidden field is hidden from the agent only, and callers still get it.
+- **Whoever holds the token can write the fields in `external_editable_state`.**
+- **With AG-UI, the state comes from the browser.** Your server must set identity fields on every request it forwards, or a browser could send someone else's identity. When a browser calls AMP directly with an AMP user token, no server sets the state, so don't pass identity that way.
+- **An agent can't correct what it can't see.** Asked by a sales user for "my finance accounts", an agent listed the user's real accounts but called them finance accounts.
+</Warning>
+
+## Read the state from your tools
+
+A tool calls `current_state()` to get a copy of the state of the conversation it runs in. The copy is read when it is called, so it includes changes the agent made earlier in the turn, and it includes hidden fields. Changing the copy changes nothing. Outside a turn it raises `RuntimeError`.
+
+```python
+from crewai.tools import BaseTool, current_state
+
+ACCOUNTS = {"sales": ["Acme Corp", "Globex"], "finance": ["Initech payroll"]}
+
+
+class ListMyAccounts(BaseTool):
+    name: str = "list_my_accounts"
+    description: str = "List the accounts the current user may see."
+
+    def _run(self) -> str:
+        state = current_state()
+        return ", ".join(a for group in state.groups for a in ACCOUNTS.get(group, []))
+```
+
+## JSON and YAML agents
+
+Give `state` as a JSON Schema. The three lists take the same field names.
+
+```json agent.json
+{
+  "role": "Desk assistant",
+  "goal": "Keep track of what the user needs to do",
+  "backstory": "You are concise and accurate.",
+  "conversational": true,
+  "state": {
+    "type": "object",
+    "properties": {
+      "user_id": {"type": "string", "default": ""},
+      "todos": {"type": "array", "items": {"type": "string"}, "default": []}
+    }
+  },
+  "external_editable_state": ["user_id"],
+  "agent_hidden_state": ["user_id"]
+}
+```
+
+## Size
+
+`state_token_budget` sets how large the state may grow, in tokens of the agent's model. The default is 25,000. CrewAI never cuts the state. Over the budget, the agent is told so and removes or summarizes what is finished. With planning on, the planner, each step and the step reviewer get only the start and the end of a state over the budget.
+
+## Where it is saved
+
+The state is saved with the chat's messages, by default in a SQLite file, under the session ID. Two agents that use the same session ID and the same storage share one chat, so give each chat its own ID.
+
+`kickoff()` and agents in a crew don't use the state.

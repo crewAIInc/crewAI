@@ -40,13 +40,13 @@ Para realmente atualizar, você precisa:
 ## Como Atualizar Seu Projeto
 
 ```bash
-# Aumenta a restrição e re-resolve o lock em um único comando
+# Bump the constraint and re-lock in one command
 uv add "crewai[tools]>=1.14.4"
 
-# Sincroniza o venv (crewai install chama uv sync por baixo dos panos)
+# Sync the venv (crewai install calls uv sync under the hood)
 crewai install
 
-# Verifica
+# Verify
 uv pip show crewai
 # → Version: 1.14.4
 ```
@@ -76,10 +76,10 @@ Isso **não** mexe no venv do seu projeto — você ainda precisa de `uv add` + 
 ## Verifique Se Ambos Estão em Sincronia
 
 ```bash
-# Versão da CLI global
+# Global CLI version
 crewai --version
 
-# Versão do venv do projeto
+# Project venv version
 uv pip show crewai | grep Version
 ```
 
@@ -100,17 +100,17 @@ A maioria das atualizações requer apenas pequenos ajustes. As áreas abaixo s�
 O caminho canônico para tools é `crewai.tools`. Caminhos antigos ainda aparecem em tutoriais, mas devem ser atualizados.
 
 ```python
-# Antes
+# Before
 from crewai_tools import BaseTool
 from crewai.agents.tools import tool
 
-# Depois
+# After
 from crewai.tools import BaseTool, tool
 ```
 
 O decorador `@tool` e a subclasse `BaseTool` ambos vivem em `crewai.tools`. `AgentFinish` e outros símbolos internos do agente não fazem mais parte da superfície pública — se você os estava importando, mude para event listeners ou callbacks de `Task`.
 
-### Mudanças de parâmetros em `Agent`
+### Mudanças de parâmetros em `Agent` {#agent-parameters}
 
 ```python
 from crewai import Agent
@@ -119,16 +119,82 @@ agent = Agent(
     role="Researcher",
     goal="Find authoritative sources on {topic}",
     backstory="You are a careful, source-driven researcher.",
-    llm="gpt-4o-mini",   # nome do modelo como string OU um objeto LLM
-    verbose=True,        # bool, não um nível inteiro
-    max_iter=15,         # default mudou entre versões — defina explicitamente
+    llm="gpt-6-luna",    # a model name, an LLM object, or several models
+    verbose=True,        # bool, not an int level
+    max_iter=15,         # default has changed across versions — set explicitly
     allow_delegation=False,
 )
 ```
 
-- `llm` aceita tanto um nome de modelo como string (resolvido pelo provedor configurado) quanto um objeto `LLM` para controle granular.
+- `llm` aceita um nome de modelo, um objeto `LLM` para controle granular ou [vários modelos](/edge/pt-BR/concepts/model-routing), com um escolhido a cada execução.
+- `reasoning` e `max_reasoning_attempts` estão depreciados. Use [`planning_config`](/pt-BR/concepts/planning).
+- `multimodal` está depreciado. Passe [arquivos](/pt-BR/concepts/files) diretamente.
+- `allow_code_execution` e `code_execution_mode` não fazem mais nada. Dê ao agente uma ferramenta de sandbox, como as [ferramentas do E2B](/en/tools/ai-ml/e2bsandboxtools).
+- `function_calling_llm` está depreciado, mas ainda funciona. Quem chama as ferramentas é o `llm` do agente. Este modelo só corrige uma chamada de ferramenta malformada escrita como texto e converte uma resposta em saída estruturada quando ela ainda não está no formato certo. Se você remover a configuração, o `llm` passa a gerar a saída estruturada, pelo preço desse modelo.
 - `verbose` é um `bool` puro. Passar um inteiro não alterna mais níveis de log.
-- Os defaults de `max_iter` mudaram entre releases. Se seu agente para silenciosamente de iterar após a primeira chamada de tool, defina `max_iter` explicitamente.
+- `max_iter` é 25 por padrão, e versões anteriores usavam outros valores. Se seu agente para silenciosamente de iterar após a primeira chamada de ferramenta, defina `max_iter` explicitamente.
+
+### Agentes da 1.15.28 ou anterior {#upgrading-agents}
+
+A versão 1.15.29 removeu o `CrewAgentExecutor` e mudou a forma como todo agente lida com resultados grandes de ferramentas, conversas longas e chamadas repetidas de ferramentas. Essas mudanças valem para agentes em uma crew, em um Flow e chamados com `kickoff()`. A exceção são as etapas do plano de um agente que [planeja](/pt-BR/concepts/planning): seus resultados de ferramentas não são adiados, sua conversa não é resumida e a contagem de chamadas repetidas recomeça a cada etapa. Se você está migrando da 1.15.28 ou anterior, confira cada uma abaixo.
+
+#### `CrewAgentExecutor` Foi Removido
+
+`AgentExecutor` é o único executor de agentes. Ele é o padrão desde a 1.14.5, então um agente que nunca definiu `executor_class` já rodava nele.
+
+- `executor_class=CrewAgentExecutor`, ou a string `"CrewAgentExecutor"` em um arquivo de configuração, falha na validação com `CrewAgentExecutor has been removed. Use crewai.agents.agent_executor.AgentExecutor.` Remova essa configuração.
+- Estes caminhos de importação deixaram de existir: `crewai.agents.crew_agent_executor`, `crewai.agents.CrewAgentExecutor`, o módulo `crewai.experimental.agent_executor`, `crewai.experimental.AgentExecutor` e `crewai.experimental.CrewAgentExecutorFlow`. Importe o executor de `crewai.agents`:
+
+```python Code
+from crewai.agents import AgentExecutor
+```
+
+Não existe configuração que restaure o executor antigo.
+
+#### Resultados de Ferramentas Grandes Demais São Adiados
+
+Quando uma chamada nativa de ferramenta retorna um resultado maior que 25% da janela de contexto do modelo, o agente não recebe mais o resultado inteiro. Ele recebe uma prévia curta e uma referência a um arquivo temporário, e lê o restante em partes com a ferramenta `Read a deferred tool result` (o modelo a vê como `read_a_deferred_tool_result`), que o CrewAI adiciona ao agente quando necessário.
+
+- Chamadas de ferramenta que falharam, ferramentas com `result_as_answer=True` e chamadas de ferramenta em texto (ReAct) nunca são adiadas.
+- O arquivo fica em um diretório privado dentro do diretório temporário do sistema. Ele só pode ser lido durante a execução que o produziu e é removido quando essa tarefa ou chamada de `kickoff()` termina.
+
+Para manter os resultados completos das ferramentas na conversa, desative o adiamento no agente:
+
+```python Code
+from crewai import Agent
+
+agent = Agent(
+    role="Source Reviewer",
+    goal="Quote sources exactly",
+    backstory="Checks every quote against the original text",
+    use_better_compaction=False,  # Keep whole tool results in the conversation
+)
+```
+
+#### O Contexto É Resumido Antes de Estourar
+
+Com `respect_context_window=True` (o padrão), o agente agora mede cada requisição antes de enviá-la. Quando a requisição é maior que a janela de contexto do modelo, o CrewAI resume primeiro a conversa anterior, em vez de esperar o provedor rejeitar a requisição. Um resumo pode perder detalhes como citações exatas.
+
+Defina `respect_context_window=False` para desativar o resumo. Uma requisição longa demais passa então a interromper a execução com `SystemExit("Context length exceeded and user opted not to summarize...")`. `SystemExit` não é subclasse de `Exception`, então um bloco `except Exception` não o captura.
+
+#### Chamadas Repetidas de Ferramentas Interrompem a Tarefa
+
+Quando um agente chama a mesma ferramenta com os mesmos argumentos e recebe o mesmo resultado cinco vezes em uma execução, o CrewAI interrompe a tarefa com `ToolExecutionFailedError` e uma mensagem de que o agente `called '<tool>' with the same arguments 5 times and got the same result each time`.
+
+- A contagem cobre a tarefa ou a chamada de `kickoff()` inteira, não só chamadas consecutivas, e inclui resultados respondidos pelo cache de ferramentas.
+- A interrupção acontece qualquer que seja o `tool_failure_policy` definido, e `max_retry_limit` não faz a tarefa ser tentada de novo.
+- O limite de cinco é fixo. Não há configuração para alterá-lo ou desativá-lo.
+
+#### Como o Tamanho da Janela de Contexto É Escolhido {#context-window-size}
+
+O adiamento e o resumo são medidos em relação à janela de contexto que o CrewAI usa para o modelo: 85% da janela listada no catálogo de modelos LiteLLM incluído no pacote. Um modelo ausente do catálogo usa um padrão do provedor. Para modelos OpenAI, Azure, Bedrock, compatíveis com OpenAI (como OpenRouter) e roteados pelo LiteLLM, esse padrão é de 8.192 tokens, então o CrewAI usa 6.963 após a proporção de 85%, e os dois recursos começam muito antes do que a janela real do modelo justificaria. Uma subclasse personalizada de `BaseLLM` que não sobrescreve `get_context_window_size()` usa 85% do seu campo `context_window_size` quando ele está definido, e 4.096 caso contrário. Para ver o tamanho que o CrewAI usa, chame `get_context_window_size()` no LLM. O LLM é criado como seria em uma execução, então a chave de API do provedor precisa estar definida:
+
+```python Code
+from crewai import LLM
+
+llm = LLM(model="openrouter/your-provider/your-model")
+print(llm.get_context_window_size())
+```
 
 ### Parâmetros de `Crew`
 
@@ -138,10 +204,10 @@ from crewai import Crew, Process
 crew = Crew(
     agents=[...],
     tasks=[...],
-    process=Process.sequential,   # ou Process.hierarchical
+    process=Process.sequential,   # or Process.hierarchical
     memory=True,
     cache=True,
-    embedder={"provider": "openai", "config": {"model": "text-embedding-3-small"}},
+    embedder={"provider": "openai", "config": {"model": "text-embedding-3-large"}},
 )
 ```
 
@@ -164,7 +230,7 @@ write = Task(
     description="Write an article about {topic}",
     expected_output="A short article with a title and body",
     agent=writer,
-    output_pydantic=Article,        # a classe, NÃO uma instância
+    output_pydantic=Article,        # the class, NOT an instance
     output_file="output/article.md",
 )
 ```
@@ -173,7 +239,7 @@ write = Task(
 
 ### Configuração de memória e embedder {#memory-embedder-config}
 
-Se `memory=True` e você não está usando os embeddings padrão da OpenAI, é preciso passar um `embedder`:
+Se `memory=True` e você não está usando os embeddings padrão `text-embedding-3-large` da OpenAI, é preciso passar um `embedder`:
 
 ```python
 crew = Crew(
@@ -187,4 +253,4 @@ crew = Crew(
 )
 ```
 
-Defina as credenciais do provedor relevante (`OPENAI_API_KEY`, `OLLAMA_HOST`, etc.) no seu arquivo `.env`. Os caminhos de armazenamento de memória são locais ao projeto por default — apague o diretório de memória do projeto se trocar de embedder, já que dimensões diferentes não se misturam.
+Defina as credenciais do provedor relevante (`OPENAI_API_KEY`, `OLLAMA_HOST`, etc.) no seu arquivo `.env`. Os caminhos de armazenamento de memória são locais ao projeto por padrão. Memórias locais já existentes, criadas com embeddings de 1536 dimensões, podem não ser compatíveis com o embedder padrão `text-embedding-3-large` da OpenAI, que usa 3072 dimensões. Se houver incompatibilidade de dimensões, apague o diretório de memória do projeto, execute `crewai reset-memories -m` ou configure explicitamente o modelo de embedder antigo até migrar.

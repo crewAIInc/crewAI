@@ -172,6 +172,8 @@ reply = stream.result
 
 During `stream_turn()`, the built-in conversational answer path enables LLM token streaming for that turn and restores the LLM's previous `stream` setting afterward. Custom route handlers that create their own agents or LLM instances should configure those LLMs for streaming if they need token-level output.
 
+A [conversational Agent](/edge/en/guides/agents/conversational-agents#stream-the-reply) streams a turn the same way, through the Flow behind it: `agent.as_flow().stream_turn(...)`. When the reply will take a while, the stream first carries [a quick first line](/edge/en/guides/agents/conversational-agents#a-quick-first-line). It is an ordinary `llm_stream_chunk`, with `frame.data["response_id"] == "acknowledgement"`, and is not part of `stream.result`. A consumer that joins every chunk gets it before the answer.
+
 ## Cleanup
 
 Use the session as a context manager when possible. If a client disconnects before the stream is exhausted, close the session explicitly:

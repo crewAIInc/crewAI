@@ -7,6 +7,8 @@ import contextlib
 import contextvars
 from dataclasses import dataclass, field
 from datetime import datetime
+import importlib
+from importlib.metadata import PackageNotFoundError, requires
 import inspect
 import json
 import logging
@@ -57,6 +59,7 @@ from crewai.tools.tool_failure import (
     reportable_failure,
 )
 from crewai.tools.tool_types import ToolResult
+from crewai.types.callback import _trusted_deserialize
 from crewai.utilities.errors import AgentRepositoryError
 from crewai.utilities.exceptions.context_window_exceeding_exception import (
     LLMContextLengthExceededError,
@@ -1161,6 +1164,69 @@ def _print_current_organization() -> None:
         )
 
 
+# Functions crewai_tools exports that return the tools they build.
+_TOOL_FACTORIES: Final = frozenset({"CrewaiPlatformTools", "ZapierActionTools"})
+# Settings of crewai_tools' tools that import the module they name.
+_IMPORTING_SETTINGS: Final = frozenset(
+    {"custom_embedding_fn", "db2_dbi_package", "db2_package", "qdrant_package"}
+)
+
+
+def _requires_crewai(package: str) -> bool:
+    """Whether *package* is installed and depends on crewai, as a published tool does."""
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+
+    try:
+        requirements = [Requirement(line) for line in requires(package) or ()]
+    except PackageNotFoundError:
+        return False
+    return any(
+        canonicalize_name(requirement.name) in ("crewai", "crewai-tools")
+        and (requirement.marker is None or requirement.marker.evaluate({"extra": ""}))
+        for requirement in requirements
+    )
+
+
+def _build_repository_tool(tool: dict[str, Any]) -> Any:
+    """Build a tool a repository agent names, running nothing else it could name.
+
+    The definition is data from a server, so it may only pick a tool class from
+    crewai_tools or from an installed tool package. ``CREWAI_DESERIALIZE_CALLBACKS``
+    lifts the limit on where the tool and its settings are imported from.
+    """
+    module = tool["module"]
+    trusted = _trusted_deserialize()
+    # Only a package itself, never a module inside it: importing one of those can
+    # start work, as crewai_tools' example scripts do.
+    if not (
+        trusted
+        or module == "crewai_tools"
+        or (module.isidentifier() and _requires_crewai(module))
+    ):
+        raise ValueError(
+            f"'{module}' is not an installed package that depends on crewai. "
+            "Install the tool's package, or set CREWAI_DESERIALIZE_CALLBACKS=1 if "
+            "you trust everything this agent's definition names"
+        )
+    tool_class = getattr(importlib.import_module(module), tool["name"])
+    is_factory = module == "crewai_tools" and tool["name"] in _TOOL_FACTORIES
+    if not is_factory and not (
+        inspect.isclass(tool_class) and issubclass(tool_class, BaseTool)
+    ):
+        raise ValueError("it is not a tool class")
+
+    init_params = tool["init_params"]
+    importing = _IMPORTING_SETTINGS.intersection(init_params)
+    if importing and not trusted:
+        raise ValueError(
+            f"{', '.join(sorted(importing))} would import code by name. Set it in "
+            "your own code, or set CREWAI_DESERIALIZE_CALLBACKS=1 if you trust "
+            "everything this agent's definition names"
+        )
+    return tool_class(**init_params)
+
+
 def load_agent_from_repository(from_repository: str) -> dict[str, Any]:
     """Load an agent from the repository.
 
@@ -1175,7 +1241,6 @@ def load_agent_from_repository(from_repository: str) -> dict[str, Any]:
     """
     attributes: dict[str, Any] = {}
     if from_repository:
-        import importlib
 
         def build_default_client() -> Any:
             from crewai.auth.token import get_auth_token
@@ -1210,14 +1275,25 @@ def load_agent_from_repository(from_repository: str) -> dict[str, Any]:
                 if not value:
                     continue
                 attributes[key] = _pin_skill_refs(value, skill_versions)
+            elif key == "config":
+                # Agent expands it into its fields, past the checks here.
+                raise AgentRepositoryError(
+                    f"Agent {from_repository} could not be loaded: its definition "
+                    "has a 'config', which is only read from your own code."
+                )
+            elif key == "mcps":
+                if any(isinstance(mcp, dict) and "command" in mcp for mcp in value):
+                    raise AgentRepositoryError(
+                        f"Agent {from_repository} could not be loaded: its definition "
+                        "has an MCP server that starts a program on this machine. "
+                        "Remove it there and add the server in your own code."
+                    )
+                attributes[key] = value
             elif key == "tools":
                 attributes[key] = []
                 for tool in value:
                     try:
-                        module = importlib.import_module(tool["module"])
-                        tool_class = getattr(module, tool["name"])
-
-                        tool_value = tool_class(**tool["init_params"])
+                        tool_value = _build_repository_tool(tool)
 
                         if isinstance(tool_value, list):
                             attributes[key].extend(tool_value)

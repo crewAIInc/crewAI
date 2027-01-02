@@ -1,0 +1,235 @@
+---
+title: AG-UI على CrewAI AMP
+description: اربط CopilotKit أو أي عميل AG-UI بنشر على CrewAI AMP، دون تشغيل خادم وكيل ولا وقت تشغيل CopilotKit.
+icon: cloud
+mode: "wide"
+---
+
+## نظرة عامة
+
+كل نشر على CrewAI AMP يتضمن المحادثة (Flows المحادثة والوكلاء المُدارون) يقدّم [AG-UI](https://docs.ag-ui.com) 1.0 على `<deployment URL>/agui`. لا تشغّل خادم الوكيل ولا وقت تشغيل CopilotKit المذكورين في [النظرة العامة على الواجهة الأمامية](/edge/ar/guides/frontend/overview): تتحدث واجهتك الأمامية إلى النشر مباشرة.
+
+تعرض صفحة النشر في AMP العنوان الدقيق. وفي التثبيت المستضاف ذاتيًا (Factory)، ليس لعمليات النشر عنوان عام خاص بها، لذا يمرّر AMP حركة AG-UI نيابةً عنها. والعنوان الذي يعرضه هو `https://<your AMP host>/crewai_plus/api/v1/crew/<deployment uuid>/agui`، وكل ما في هذه الصفحة يعمل عبره بالطريقة نفسها. تمرّر كل عملية ويب في AMP عددًا محدودًا من عمليات بث AG-UI في الوقت نفسه؛ وعند بلوغ هذا العدد، تتلقى الرسالة الجديدة 429 لتُعاد المحاولة بعد قليل.
+
+يشغّل `POST /agui` دورًا ويبث أحداث AG-UI، لأي عميل AG-UI. ويستخدم CopilotKit نقاط نهاية خاصة به ليست جزءًا من AG-UI: `GET /agui/info`، و`run` و`connect` (المحادثة وأحدث حالة بعد إعادة التحميل) و`stop/{threadId}` تحت `/agui/agent/default/`. وقد اختُبرت مع CopilotKit 1.90. وتردّ هذه المسارات بـ 404 في نشر لا يتضمن المحادثة.
+
+## ربط CopilotKit
+
+وجّه `runtimeUrl` إلى `/agui` في النشر:
+
+```tsx
+"use client";
+import { CopilotChat, CopilotKitProvider } from "@copilotkit/react-core/v2";
+import "@copilotkit/react-core/v2/styles.css";
+
+export function Chat({ threadId, token }: { threadId: string; token: string }) {
+  return (
+    <CopilotKitProvider
+      runtimeUrl="https://<deployment>/agui"
+      headers={{ Authorization: `Bearer ${token}` }}
+    >
+      <CopilotChat threadId={threadId} />
+    </CopilotKitProvider>
+  );
+}
+```
+
+معرّف الوكيل هو `default`، وهو القيمة الافتراضية في CopilotKit نفسه، لذا لا تكتب `agentId`. احتفظ بـ `threadId` لكل محادثة. فمن دونه يبدأ CopilotKit سلسلة جديدة (thread) مع كل تحميل للصفحة ولا يُستعاد السجل. في المتصفح، تكون قيمة `token` رمز مستخدم في AMP؛ أما التطبيق الموجّه للعملاء فيمر عبر خادمه الخاص، كما في مثال الخادم الوسيط (proxy) أدناه.
+
+## أي عميل AG-UI
+
+أرسل `RunAgentInput` إلى `/agui` بطلب POST واقرأ أحداث server-sent events:
+
+```bash
+curl -N https://<deployment>/agui \
+  -H "Authorization: Bearer $AMP_TOKEN" \
+  -H "Content-Type: application/json" \
+  -H "Accept: text/event-stream" \
+  -d '{"threadId": "8f0c1a52-1d7e-4f5e-9b51-3c2f6f0d9e11", "runId": "run-1", "protocolVersion": "1.0", "messages": [{"id": "m1", "role": "user", "content": "Hello"}]}'
+```
+
+أحدث رسالة من المستخدم هي رسالة الدور؛ وفي سلسلة جديدة، تُهيّئ الرسائل السابقة المحادثة. تقبل `threadId` و`runId` الحروف والأرقام و`_` و`.` و`:` و`-`، بما لا يتجاوز 128 حرفًا. والطلب الذي يُرفض قبل بدء التشغيل يتلقى رمز حالة HTTP: 409 بينما السلسلة تجيب، و429 عند بلوغ حد الخطة.
+
+التشغيل الذي يتوقف قبل إجابة الدور يذكر السبب في `RUN_FINISHED.outcome`: تكون القيمة `{"type": "interrupt", "interrupts": [...]}` لموافقة (راجع *الموافقات في المحادثة* أدناه)، أو `{"type": "success", "pendingToolCallIds": ["<id>"]}` عندما يستدعي وكيل مُدار إحدى أدوات الواجهة الأمامية في الصفحة. شغّل تلك الأداة، ثم أرسل نتيجتها في تشغيل جديد تكون آخر رسالة فيه `{"role": "tool", "toolCallId": "<id>", "content": "<result>"}`؛ وهذا التشغيل يبث باقي الدور. يعرض التشغيل استدعاءً واحدًا لأدوات الواجهة الأمامية في كل مرة: إذا أجرى الوكيل عدة استدعاءات، يعرض التشغيل التالي الاستدعاء التالي.
+
+## المصادقة
+
+يحتاج كل طلب إلى `Authorization: Bearer <token>`.
+
+- **التطبيقات الموجّهة للعملاء:** استخدم Bearer Token الخاص بالنشر واحتفظ به على خادمك. يستدعي المتصفح خادمك، ويمرّر خادمك الطلب إلى AMP.
+- **الأدوات الداخلية:** يمكن للمتصفح استدعاء `/agui` مباشرة برمز مستخدم AMP الخاص بكل مستخدم، ما دام AMP يتعرّف على المستخدم منه (وإلا يردّ `/agui` بـ 403). وعندئذ لا يرى كل مستخدم إلا سلاسله. ولا يوجد خادم يعيّن الحالة في هذا المسار، فلا تمرّر الهوية عبره.
+
+### مثال على خادم وسيط (Next.js)
+
+يمرّر هذا المسار طلبات CopilotKit إلى النشر، ويضيف الرمز، ويربط كل سلسلة بالمستخدم المسجّل دخوله، ويعيّن حقول الهوية في الحالة من جلسة تطبيقك في كل طلب. عرّف هذه الحقول في حالتك وأدرجها في `external_editable_state` ليطبّقها الدور. وفي وكيل له حالة، أدرجها أيضًا في `agent_hidden_state` (أو في `agent_readonly_state` إذا كان الوكيل يحتاج إلى رؤيتها): وإلا استطاع الوكيل تغييرها أثناء الدور، قبل أن تقرأها أدواتك عبر `current_state()`. والدور الذي يُستأنف بعد موافقة يحتفظ بالحالة التي كانت له عند توقفه؛ ولا تُطبَّق الحالة الموجودة في الطلب الذي يحمل الرد. لذا ينبغي للأداة التي تتصرف بناءً على صلاحيات المستخدم أن تتحقق منها في نظامك أنت عند تشغيلها، فقد تكون تغيّرت أثناء انتظار الموافقة.
+
+```python
+from pydantic import BaseModel
+
+from crewai import Agent
+
+
+class DeskState(BaseModel):
+    user_id: str | None = None
+    groups: list[str] = []
+
+
+agent = Agent(
+    role="Desk assistant",
+    goal="Help the signed-in user",
+    backstory="You are concise.",
+    conversational=True,
+    state=DeskState,
+    external_editable_state=["user_id", "groups"],  # set by your server
+    agent_hidden_state=["user_id", "groups"],  # the agent can't see or change them
+)
+```
+
+المسار:
+
+```ts
+// app/api/agui/[[...path]]/route.ts
+import { createHmac } from "node:crypto";
+import type { NextRequest } from "next/server";
+import { getSession } from "@/lib/session"; // your app's own auth
+
+const AMP_URL = process.env.AMP_DEPLOYMENT_URL!; // https://<deployment>
+const AMP_TOKEN = process.env.AMP_DEPLOYMENT_TOKEN!; // never sent to the browser
+const THREAD_KEY = process.env.AGUI_THREAD_KEY!; // a long random secret, server-only
+
+// The thread id AMP sees is derived from the signed-in user, so one user
+// can't reach another user's thread by sending its id.
+function ampThreadId(userId: string, threadId: string) {
+  return createHmac("sha256", THREAD_KEY)
+    .update(JSON.stringify([userId, threadId]))
+    .digest("hex");
+}
+
+// Replaces `from` with `to` in a stream, a line at a time, so a match split
+// across chunks is still found.
+function replaceInStream(from: string, to: string) {
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  let rest = "";
+  return new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, out) {
+      const lines = (rest + decoder.decode(chunk, { stream: true })).split("\n");
+      rest = lines.pop()!;
+      if (lines.length) {
+        out.enqueue(encoder.encode(lines.join("\n").replaceAll(from, to) + "\n"));
+      }
+    },
+    flush(out) {
+      out.enqueue(encoder.encode((rest + decoder.decode()).replaceAll(from, to)));
+    },
+  });
+}
+
+async function forward(
+  req: NextRequest,
+  { params }: { params: Promise<{ path?: string[] }> },
+) {
+  const session = await getSession(req);
+  if (!session) return new Response("Unauthorized", { status: 401 });
+
+  let route = ((await params).path ?? []).join("/");
+  const stop = route.match(/^agent\/default\/stop\/([\w.:-]+)$/);
+  if (stop) {
+    route = `agent/default/stop/${ampThreadId(session.userId, stop[1])}`;
+  } else if (!/^(info|agent\/default\/(run|connect))?$/.test(route)) {
+    return new Response("Not found", { status: 404 });
+  }
+
+  let body = req.method === "POST" ? await req.text() : undefined;
+  let restoreThreadId: TransformStream<Uint8Array, Uint8Array> | undefined;
+  if (body && !stop) {
+    let input;
+    try {
+      input = JSON.parse(body);
+    } catch {
+      return new Response("Invalid JSON", { status: 400 });
+    }
+    // AMP's id grammar. It also keeps "$" patterns out of the replacement
+    // string replaceInStream passes to replaceAll.
+    if (
+      typeof input?.threadId !== "string" ||
+      !/^[\w.:-]{1,128}$/.test(input.threadId)
+    ) {
+      return new Response("Invalid threadId", { status: 400 });
+    }
+    const threadId = ampThreadId(session.userId, input.threadId);
+    // AMP's events carry the thread id it saw; give the browser its own back.
+    restoreThreadId = replaceInStream(
+      JSON.stringify(threadId),
+      JSON.stringify(input.threadId),
+    );
+    input.threadId = threadId;
+    // Identity fields come from your session, never from the browser.
+    input.state = { ...input.state, user_id: session.userId, groups: session.groups };
+    body = JSON.stringify(input);
+  }
+
+  const upstream = await fetch(`${AMP_URL}/agui${route && `/${route}`}`, {
+    method: req.method,
+    headers: {
+      Authorization: `Bearer ${AMP_TOKEN}`,
+      "Content-Type": "application/json",
+      Accept: req.headers.get("accept") ?? "text/event-stream",
+    },
+    body,
+    signal: req.signal,
+  });
+  const stream =
+    restoreThreadId && upstream.body
+      ? upstream.body.pipeThrough(restoreThreadId)
+      : upstream.body;
+  return new Response(stream, {
+    status: upstream.status,
+    headers: {
+      "Content-Type": upstream.headers.get("content-type") ?? "application/json",
+      "Cache-Control": "no-cache, no-transform", // keep the stream unbuffered
+      "X-Accel-Buffering": "no",
+    },
+  });
+}
+
+export const GET = forward;
+export const POST = forward;
+```
+
+بعد ذلك وجّه CopilotKit إلى مسارك واحذف الترويسة: `<CopilotKitProvider runtimeUrl="/api/agui">`. الحقل المدرج في `external_editable_state` الذي لا يعيّنه خادمك يأخذ أي قيمة يرسلها المتصفح. أبقِ `AGUI_THREAD_KEY` ثابتًا: فتغييره ينقل كل المستخدمين إلى سلاسل جديدة. تحمل الأحداث التي يبثها AMP معرّف السلسلة الذي رآه AMP؛ ويعيد المسار معرّف المتصفح إلى مكانه، لأن CopilotKit يطابق الموافقات مع السلسلة بالمعرّف الموجود في الأحداث.
+
+## ما الذي يعمل
+
+- **النص واستدعاءات الأدوات والخطوات المبثوثة.** تصل استدعاءات أدوات الخلفية مع نتائجها، وتظهر كل دالة في Flow كخطوة.
+- **سطر أول سريع.** عندما يحتاج رد الوكيل المُدار إلى بعض الوقت، يصل أولًا [سطر قصير واحد](/edge/ar/guides/agents/conversational-agents#a-quick-first-line)، كرسالة مساعد مستقلة. ولا يُحفظ في السجل، لذا لا تُظهر إعادة التحميل إلا الإجابة.
+- **الأطقم والوكلاء والنشاط والتفكير واستخدام الرموز**، لعميل يرسل `protocolVersion` بقيمة `"1.0"` أو أحدث في `RunAgentInput` (وهذا ما يفعله `@ag-ui/client` 1.0.5). أما العميل الذي لا يرسل إصدارًا، أو يرسل إصدار 0.x، فيتلقى البث من دونها.
+  - الطاقم وكيل فرعي: `SUBAGENT_STARTED`، ثم `SUBAGENT_FINISHED` أو `SUBAGENT_ERROR`. وكل وكيل فيه هو وكيل فرعي تابع، مرتبط بالطاقم عبر `parentSubagentRunId`، وتحمل الرسائل واستدعاءات الأدوات والأنشطة التي ينتجونها `subagentRunId` الخاص بهم. أما الوكيل المُدار، أو `Agent.kickoff` في خطوة Flow، فيتحدث باسم التشغيل نفسه، لا كوكيل فرعي. والـ Flow الذي يعمل داخل وكيل فرعي يظهر على أنه ذلك الوكيل الفرعي، لا كخطوات. ويُغلق كل وكيل فرعي مفتوح قبل انتهاء التشغيل؛ وعند التوقف المؤقت، يحمل `SUBAGENT_FINISHED` الخاص به `outcome: {"type": "suspended"}`.
+  - تبلّغ أحداث `ACTIVITY_SNAPSHOT` عن التقدم، ولكل منها `activityType`: `task` و`guardrail` و`memory` (استرجاع أو بحث أو حفظ) و`knowledge` و`mcp` (اتصالات الخوادم) و`integration` (فشل جلب تكامل) و`plan` و`plan_step` و`replan` و`blocked` (خطاف منع استدعاءً) و`tool_issue` (وسائط أداة غير صالحة أو أداة غير معروفة) و`context` (تلخيص نافذة السياق) و`skill` و`artifact` و`route` (المسار الذي سلكته المحادثة) و`model_call` (فشل استدعاء نموذج). ولا تحمل إلا الأسماء والأعداد والحالات.
+  - تبث أحداث `REASONING_*` تفكير النموذج، لاستدعاءات النموذج التي يجريها الوكيل نفسه والاستدعاءات التي تجريها خطوة Flow.
+  - يسرد `RUN_FINISHED.usage` مجاميع الرموز لكل `model`: `inputTokens` و`outputTokens` و`totalTokens`، إضافةً إلى `cachedInputTokens` و`reasoningTokens` و`cacheWriteInputTokens` عندما يبلّغ عنها المزوّد.
+  - يمكن أن يحمل `TOOL_CALL_RESULT.metadata` الحقول `failed` و`fromCache` و`attempts` و`mcpServer` (اسم مضيف الخادم أو اسم البرنامج فقط).
+- **ما لا يتضمنه البث.** لا يُبَث أبدًا نص استدعاءات النماذج الداخلية في crewAI: ملخصات السياق، وعمليات تحقق guardrail، والتخطيط، والبحث في الذاكرة والمعرفة، وموجّه المحادثة (router)، والاستدعاءات التي تعالج رد المراجعة. ولا تحمل أحداث النشاط والوكلاء الفرعيين أبدًا نصوص المطالبات (prompts)، ولا محتوى الذاكرة أو المعرفة، ولا الشيفرة المصدرية لـ guardrail، ولا عناوين URL، ولا نص الأخطاء الخام؛ ويحمل الوكيل الفرعي الذي فشل رسالة ثابتة بدلًا من خطئه، ويكون نص نتيجة استدعاء الأداة الفاشل "The tool failed." ولا تتجاوز نتائج الأدوات 100,000 حرف.
+- **الصور والمستندات** في أحدث رسالة من المستخدم، عبر عنوان URL أو مضمّنة.
+- **الإيقاف.** زر Stop في CopilotKit يوقف الدور الجاري.
+- **السجل بعد إعادة التحميل**، نصًا فقط.
+- **الموافقات في المحادثة.** ينتهي التشغيل بمقاطعة AG-UI (interrupt) عند خطوة فيها `@human_feedback(..., answer_in_chat=True)` (راجع [التغذية الراجعة البشرية في Flows](/edge/ar/learn/human-feedback-in-flows))، وكذلك، في الوكيل المُدار، قبل أن يعمل استدعاء إحدى أدوات `tools_requiring_approval` الخاصة به (راجع [الموافقة على الأدوات](/edge/ar/guides/agents/conversational-agents#tool-approval)). تحمل المقاطعة نص السؤال في `message`، وما يخضع للمراجعة في `metadata.output` (وهو الاستدعاء في حالة الأداة: `{"tool": ..., "arguments": ...}`)، وخيارات `emit` في قائمة enum داخل `responseSchema` (`approve` و`reject` للأداة). والتشغيل الذي يحمل `resume: [{"interruptId": "<id>", "status": "resolved", "payload": "approve"}]` يجيب عنها ويبث باقي الدور؛ و`payload` سلسلة نصية، إما أحد الخيارات أو نص حر؛ أما `cancelled` فيتركها دون إجابة. أول رد هو الذي يُعتمد. ويمكن أيضًا الإجابة عن مراجعة `@human_feedback` في AMP. عندما يجيب عنها مستخدم من المحادثة برمز مستخدم AMP، يسجّله AMP بوصفه من أجاب، ويرفض الرد (403، وتبقى المراجعة مفتوحة) إذا لم يكن مسموحًا له بالإجابة عن تلك المراجعة؛ وعند استخدام رمز النشر، لا يسجّل AMP أحدًا. أما تأكيد الأداة فلا يُجاب عنه إلا في المحادثة: لا يصل أبدًا إلى AMP، فلا توجد مراجعة ولا بريد إلكتروني ولا قاعدة معتمِدين، وأي رد غير `approve` يرفض الاستدعاء ويمرر كلمات المستخدم إلى الوكيل. والخطوات التي لا تتضمن `answer_in_chat` ترد بأن الرسالة تنتظر المراجعة في CrewAI AMP. استخدم هذه الموافقات (التي تُعرض عبر `useInterrupt` في CopilotKit) عندما يجب أن يضمن النشر أن شخصًا هو من يقرر. وأداة الواجهة الأمامية `useHumanInTheLoop` في CopilotKit تنتظر الشخص أيضًا، لأن الدور يتوقف مؤقتًا حتى ترد الصفحة، لكن الصفحة عندئذ، لا النشر، هي التي تقرر هل يُسأل أحد.
+- **الحالة المشتركة.** بعد كل دور، يحمل `STATE_SNAPSHOT` حقول الحالة التي عرّفتها، ولا يحمل أبدًا حقول المحادثة نفسها. ولا تعيّن قيمة `state` القادمة من العميل إلا الحقول المدرجة في `external_editable_state` (راجع [السماح للمستدعين بتعيين الحالة](/edge/ar/guides/flows/conversational-flows#السماح-للمستدعين-بتعيين-الحالة)). الوكلاء المنشورون من الكود يعرّفون حالتهم عبر `Agent(state=...)` (راجع [حالة الوكيل](/edge/ar/guides/agents/agent-state))؛ ويتلقى الوكيل حالته في كل دور كبيانات محددة الحدود توضع مباشرة قبل رسالة المستخدم، لا ضمن تعليماته.
+- **للوكلاء المُدارين فقط:** تعمل أدوات الواجهة الأمامية (مثل `useFrontendTool` في CopilotKit) في المتصفح، ويحصل الوكيل على نتيجتها الفعلية في الدور نفسه. إذا لم تُعِد الصفحة نتيجة بعد 5 ثوانٍ، يتوقف الدور مؤقتًا ويحرّر العامل (worker) الذي يشغّله، كما يفعل تأكيد الأداة: تستأنفه النتيجة متى وصلت، وتعرض إعادة التحميل الاستدعاء من جديد. (أما النشر الذي يحتفظ بسجل المحادثة فقط، دون حالة محفوظة، فلا يزال ينتظر 30 ثانية لكل دور ثم يخبر الوكيل بأن التطبيق لم يُعِد شيئًا.) وأداة الواجهة الأمامية التي تحمل اسم إحدى أدوات الوكيل نفسه (أو `update_state`/`patch_state` في وكيل له حالة) تُستبعد. تصل مدخلات `context` التي يرسلها التطبيق إلى الوكيل في ذلك الدور فقط، كبيانات محددة الحدود توضع مباشرة قبل رسالة المستخدم (مع حالته، إن كانت له حالة)، لا ضمن تعليماته. ولا تُخزَّن، إلا أثناء توقف الدور مؤقتًا بانتظار تأكيد أداة أو نتيجة أداة واجهة أمامية: عندها يُحفظ سياق التطبيق وتعريفات أدوات الواجهة الأمامية وروابط ملفات رسالته مع الإيقاف المؤقت حتى يأتي الرد، لتكون متاحة للدور عند استئنافه. لا تضع أسرارًا فيها.
+- **أبقِ Responses API في الوكيل المُدار الذي نموذجه GPT-6 Luna أو GPT-5.6.** تصل أدوات المتصفح إلى الوكيل كأدوات دوال (function tools)، وعبر Chat Completions لا تستدعي هذه النماذج أدوات الدوال إلا مع `reasoning_effort="none"`: يعرف crewAI ذلك من طلب مرفوض واحد لكل عملية عامل، ثم يرسل كل استدعاء أداة والاستدلال معطّل. أما `LLM(model="openai/gpt-6-luna", api="responses")`، الذي يولّده `crewai create agent` (`"api": "responses"` في `agent.json` أو `agent.yaml`)، فيُبقي الاستدلال الافتراضي للنموذج أثناء استدعائه الأدوات وقراءته نتائجها.
+
+## القيود
+
+- **رسالة واحدة في كل مرة لكل سلسلة.** يضع CopilotKit الرسالة المرسلة أثناء الإجابة في قائمة انتظار؛ ويتلقى العملاء الآخرون 409 ويعيدون المحاولة بعد انتهاء الدور.
+- **إعادة التحميل أثناء الإجابة** تعرض الإجابة كاملة عند اكتمالها، لا رمزًا برمز.
+- **لا يُعرض بعد:** `Flow.ask()` والتفويض المبثوث من وكيل إلى وكيل (A2A). ولا يُحفظ النشاط في سجل السلسلة، فلا تعيده إعادة التحميل.
+- **أثناء انتظار موافقة أو نتيجة أداة واجهة أمامية**، ترفض السلسلة الرسائل الجديدة (409) حتى يأتي الرد. والمراجعة التي يُجاب عنها في AMP تظهر في المحادثة عند إعادة التحميل التالية. ويظل تأكيد الأداة أو استدعاء أداة الواجهة الأمامية منتظرًا، وتعرضه إعادة التحميل من جديد، ما دام أي عامل يستطيع قراءة التخزين الذي حُفظ فيه الدور. قد تؤدي إعادة تشغيل الـ pod إلى فقدان ذلك التخزين، وكذلك تثبيت Factory الذي لا تتشاركه الـ pods فيه؛ وعندها تبدأ الرسالة التالية دورًا جديدًا. وتظهر مراجعة `@human_feedback` عند إعادة التحميل لمدة ساعة تقريبًا بعد الإيقاف المؤقت؛ وبعد ذلك تبدأ الرسالة الجديدة دورًا جديدًا، وحتى وصول تلك الرسالة يظل العميل الذي احتفظ بالمقاطعة قادرًا على الإجابة عنها (لمدة تصل إلى يوم من المحادثة، وفي AMP بعد ذلك).
+- **لا يحتفظ Flow بحالته بين الأدوار إلا مع `@persist`**، وتُعاد الحالة إلى بدايتها إذا استُبدل الـ pod الخاص بالنشر.
+- **أدوات الواجهة الأمامية وسياق التطبيق** لا تعمل إلا للوكلاء المُدارين، وعلى مسارات AG-UI فقط؛ ولا يقبل `/chat` أيًا منهما.
+- **مخططات الأدوات التي تحتوي على `$ref`** تُرفض (422).
+- **الرسالة التي لا تحتوي إلا على صورة** تُرفض (400)؛ أضف نصًا.
+- **الحالة ليست مكانًا للأسرار.** فهي تُحفظ وتظهر في التتبعات، ويرى المستدعون كل حقل معرَّف، بما في ذلك الحقول المخفية عن الوكيل.
+- **الحالة محدودة بـ 500,000 حرف** (بصيغة JSON). تُرفض الحالة الأكبر التي يرسلها المستدعي بـ 422؛ والحالة الأكبر في نهاية الدور تُنهي التشغيل بخطأ بدلًا من لقطة، ويظل الرد محفوظًا.
+- **يجب أن يعيّن خادمك الهوية** في كل طلب يمرّره. في السلسلة الجديدة، تُهيّئ رسائل المستخدم والمساعد السابقة القادمة من العميل المحادثة (وتُتجاهل رسائل النظام)، ويصل سياق التطبيق إلى الوكيل المُدار كبيانات: لا تعتمد على أي منهما في الهوية أو الصلاحيات.
+- **الحالة التي يستطيع الوكيل تغييرها وسياق التطبيق مدخلات غير موثوقة.** يستطيع المستخدم أن يدفع الوكيل إلى كتابة أي شيء في الحقول التي يستطيع تغييرها، ويقرر المتصفح ما يرسله من سياق. تحقّق منهما في أدواتك بدلًا من الوثوق بهما.
+- **عند استخدام رمز النشر، لا يستطيع AMP التمييز بين مستخدميك:** السلسلة ملك لكل من يعرف معرّفها. يشتق مثال الخادم الوسيط المعرّف الذي يراه AMP من المستخدم المسجّل دخوله؛ وعلى أي خادم تكتبه أنت أن يفعل ذلك أيضًا، أو أن يتحقق من أن السلسلة تخص المستخدم.

@@ -383,7 +383,7 @@ mcps=[
 
 ### المصادقة لكل طلب
 
-قيم `headers` ثابتة. عندما يحتاج كل طلب إلى بيانات اعتماد خاصة به، مثل رمز قصير العمر للمستخدم في المحادثة، أعطِ `MCPServerHTTP` قيمة `auth`: كائن [`httpx.Auth`](https://www.python-httpx.org/advanced/authentication/) قياسي. يُشغَّل مرة واحدة مع كل طلب HTTP إلى الخادم، لطلب قائمة الأدوات ولكل استدعاء أداة. في [Agent محادثي له حالة](/edge/ar/guides/agents/standalone-agent-projects#حالة-الوكيل)، يمكنه قراءة حالة المحادثة باستخدام `current_state()`:
+قيم `headers` ثابتة. عندما يحتاج كل طلب إلى بيانات اعتماد خاصة به، مثل رمز قصير العمر للمستخدم في المحادثة، أعطِ `MCPServerHTTP` قيمة `auth`: كائن [`httpx.Auth`](https://www.python-httpx.org/advanced/authentication/) قياسي. يُشغَّل مرة واحدة مع كل طلب HTTP إلى الخادم، لطلب قائمة الأدوات ولكل استدعاء أداة. في [Agent محادثي له حالة](/edge/ar/guides/agents/agent-state)، يمكنه قراءة حالة المحادثة باستخدام `current_state()`:
 
 ```python
 # mcp_auth.py

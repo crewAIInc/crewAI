@@ -66,6 +66,8 @@ class LiteAgentOutput(BaseModel):
     # turns: calls to a ``keep_across_turns=False`` tool and reads of its
     # deferred result.
     _withheld_call_ids: frozenset[str] = PrivateAttr(default_factory=frozenset)
+    # Tool calls and results of the run's plan steps, which are not in ``messages``.
+    _step_tool_messages: list[LLMMessage] = PrivateAttr(default_factory=list)
     # Whether the run outgrew the context window and summarized its messages.
     _context_compacted: bool = PrivateAttr(default=False)
 

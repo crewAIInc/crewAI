@@ -321,7 +321,7 @@ CrewAI와의 MCP 통합에 대한 전체 데모와 예제를 보려면 이 저�
 
 ## 요청별 인증
 
-`MCPServerHTTP`의 `headers`는 고정되어 있습니다. 대화 중인 사용자를 위한 짧은 수명의 토큰처럼 요청마다 자체 자격 증명이 필요하다면, `MCPServerHTTP`에 `auth`를 지정하세요. `auth`는 표준 [`httpx.Auth`](https://www.python-httpx.org/advanced/authentication/) 객체입니다. 서버로 가는 HTTP 요청마다 한 번씩 실행되며, 도구 목록 요청과 모든 도구 호출에 적용됩니다. [state가 있는 대화형 Agent](/edge/ko/guides/agents/standalone-agent-projects#에이전트-상태)에서는 `current_state()`로 대화의 state를 읽을 수 있습니다:
+`MCPServerHTTP`의 `headers`는 고정되어 있습니다. 대화 중인 사용자를 위한 짧은 수명의 토큰처럼 요청마다 자체 자격 증명이 필요하다면, `MCPServerHTTP`에 `auth`를 지정하세요. `auth`는 표준 [`httpx.Auth`](https://www.python-httpx.org/advanced/authentication/) 객체입니다. 서버로 가는 HTTP 요청마다 한 번씩 실행되며, 도구 목록 요청과 모든 도구 호출에 적용됩니다. [state가 있는 대화형 Agent](/edge/ko/guides/agents/agent-state)에서는 `current_state()`로 대화의 state를 읽을 수 있습니다:
 
 ```python
 # mcp_auth.py

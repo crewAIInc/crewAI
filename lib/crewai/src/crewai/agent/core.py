@@ -349,6 +349,8 @@ class Agent(BaseAgent):
     # A2A's, is already running around the call.
     _routed_to: str | None = PrivateAttr(default=None)
     _routing_usage: UsageMetrics | None = PrivateAttr(default=None)
+    # Whether the request takes a while; None when no decider has been asked.
+    _takes_a_while: bool | None = PrivateAttr(default=None)
     # Set while this agent runs a task, and until the worker of one that timed out is
     # done. A task that starts meanwhile runs on a copy.
     _current_run: object | None = PrivateAttr(default=None)
@@ -2768,8 +2770,11 @@ class Agent(BaseAgent):
         registered = getattr(executor, "_tool_name_mapping", None) or {
             sanitize_tool_name(tool.name): tool for tool in executor.original_tools
         }
+        agent_output._step_tool_messages = list(
+            getattr(executor, "_step_tool_messages", [])
+        )
         agent_output._withheld_call_ids = _withheld_tool_call_ids(
-            agent_output.messages,
+            [*agent_output.messages, *agent_output._step_tool_messages],
             {
                 name
                 for name, tool in registered.items()

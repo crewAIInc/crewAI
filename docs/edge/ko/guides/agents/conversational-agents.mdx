@@ -1,0 +1,196 @@
+---
+title: "대화형 에이전트"
+description: "에이전트와 채팅하세요. 턴 사이에 기록을 유지하고, 파일을 보내고, 답변을 스트리밍하고, 도구를 실행하기 전에 승인을 요청합니다."
+icon: comments
+mode: "wide"
+---
+
+`conversational=True`를 설정하면 에이전트가 채팅 기록을 유지합니다. 각 메시지는 `handle_turn()`으로 보내세요:
+
+```python Code
+from crewai import Agent, LLM
+
+agent = Agent(
+    role="Assistant",
+    goal="Help the user accurately.",
+    backstory="A general-purpose assistant.",
+    llm=LLM(model="openai/gpt-6-luna", api="responses"),
+    conversational=True,
+)
+
+agent.handle_turn("Remember that my project is Cedar Finch.")
+reply = agent.handle_turn("What is my project's name?")
+print(reply.raw)
+```
+
+`handle_turn()`은 `kickoff()`와 같은 출력을 반환합니다. 터미널에서 에이전트를 사용해 보려면 `chat()`을 사용하세요:
+
+```python Code
+agent.chat()          # Plain terminal
+agent.chat(tui=True)  # Full terminal interface
+```
+
+대화형 에이전트에서도 `kickoff()`는 독립적으로 실행됩니다. 채팅을 읽지도, 채팅에 추가하지도 않습니다.
+
+## 에이전트 하나에 채팅 하나
+
+채팅마다 별도의 `Agent`를 생성하세요. 첫 번째 턴이 에이전트를 해당 세션에 묶습니다:
+
+- 같은 에이전트에서 다른 `session_id`를 사용하면 `ValueError`가 발생합니다.
+- 턴이 실행되는 동안 다른 턴을 시작하면 `RuntimeError`가 발생합니다.
+- 에이전트의 복사본은 빈 기록으로 시작합니다.
+
+기록은 메모리에 유지되며 프로세스가 끝나면 사라집니다. 단, 에이전트에 [상태](/edge/ko/guides/agents/agent-state)가 있거나, 채팅 뒤에서 동작하는 Flow인 `agent.as_flow()`로 Flow 영속성을 설정한 경우는 예외입니다. 세션 ID는 채팅을 식별할 뿐입니다. 누가 채팅을 열 수 있는지는 애플리케이션이 확인해야 합니다.
+
+## 파일 보내기 {#send-files}
+
+이미지와 문서는 관련된 메시지와 함께 전달하세요. `uv add 'crewai[file-processing]'`이 필요합니다:
+
+```python Code
+from crewai_files import ImageFile
+
+reply = agent.handle_turn(
+    "What does this chart show?",
+    input_files={"chart": ImageFile(source="chart.png")},
+)
+```
+
+이미지처럼 모델이 읽을 수 있는 파일은 모델에 직접 전달됩니다. 다른 파일은 에이전트가 `read_file` 도구로 읽습니다. 제공자별로 지원하는 파일은 [파일](/ko/concepts/files)에서 확인하세요.
+
+파일은 해당 턴에만 전송됩니다. 이후 턴에서는 파일 자체가 아니라 파일에 대해 나눈 대화만 볼 수 있으므로, 에이전트가 파일을 다시 봐야 하면 다시 보내세요.
+
+## 답변 스트리밍하기 {#stream-the-reply}
+
+`chat()`은 자동으로 스트리밍합니다. 직접 만든 앱에서 스트리밍하려면 채팅 뒤에서 동작하는 Flow의 `stream_turn()`을 사용하세요:
+
+```python Code
+stream = agent.as_flow().stream_turn("Which orders are late, and why?")
+
+with stream:
+    for frame in stream.llm:
+        print(frame.content, end="", flush=True)
+
+print(stream.result.raw)
+```
+
+각 프레임은 [`StreamFrame`](/ko/learn/streaming-runtime-contract)이므로 도구 호출도 일어나는 대로 보여 줄 수 있습니다. 스트리밍을 끄려면 `agent.chat(stream=False)` 또는 `LLM(stream=False)`를 사용하세요.
+
+### 빠른 첫 줄 {#a-quick-first-line}
+
+스트리밍되는 답변이 오래 걸릴 것 같으면 사용자는 먼저 "Acme 거래가 어떤 상황인지 살펴볼게요." 같은 짧은 한 줄을 보고, 그다음에 답변을 봅니다. 따로 켤 설정은 없습니다.
+
+| 에이전트의 모델 | 이 줄이 필요한지 결정하는 주체 | 이 줄을 작성하는 주체 |
+|---|---|---|
+| 모델 하나 | 그 모델이 작은 요청 하나로 결정 | 같은 요청 |
+| [여러 모델](/edge/ko/concepts/model-routing) | 모델을 고르는 요청 | 선택된 모델 |
+
+- **답변은 이 줄을 기다리지 않습니다.** 이 줄은 작업과 나란히 작성되며, 답변이 먼저 시작되면 생략됩니다.
+- **어느 제공자에서나 동작합니다.** 단, 모델이 함수 호출을 지원해야 합니다. 그렇지 않은 모델에서는 이 줄이 나오지 않습니다.
+- **채팅 기록에 저장되지 않습니다.** 이 줄이 턴보다 먼저 끝나면 그 토큰은 턴의 사용량에 포함됩니다.
+- **스트리밍되는 턴에만 나옵니다.** `kickoff()`, crew, 스트리밍하지 않는 턴에는 나오지 않습니다.
+
+이 줄을 답변과 다르게 표시하려면 `response_id`를 확인하세요:
+
+```python Code
+for frame in stream.llm:
+    if frame.data.get("response_id") == "acknowledgement":
+        show_status(frame.content)
+    else:
+        show_answer(frame.content)
+```
+
+## 도구 실행 전에 승인받기 {#tool-approval}
+
+사용자의 승인이 필요한 도구를 `tools_requiring_approval`에 나열하세요. 에이전트가 그 도구를 호출하면 아무것도 실행되지 않고 턴이 일시 중지됩니다:
+
+```python Code
+from crewai import Agent
+from crewai.flow import HumanFeedbackPending
+from crewai.tools import tool
+
+
+@tool("send_invoice")
+def send_invoice(customer: str, amount: int) -> str:
+    """Send an invoice to a customer."""
+    return "Invoice sent."
+
+
+agent = Agent(
+    role="Billing assistant",
+    goal="Send invoices",
+    backstory="You are concise.",
+    conversational=True,
+    tools=[send_invoice],
+    tools_requiring_approval=["send_invoice"],
+)
+
+turn = agent.handle_turn("Send Acme an invoice for 200 dollars.")
+
+while isinstance(turn, HumanFeedbackPending):
+    print(turn.context.method_output)  # The tool and its arguments
+    answer = input("approve or reject? ")
+    paused = type(agent.as_flow()).from_pending(turn.context.flow_id)
+    turn = paused.resume(answer)
+
+print(turn.raw)
+```
+
+| 답변 | 결과 |
+|---|---|
+| `approve` | 도구가 표시된 인수로 한 번 실행됩니다. 에이전트는 결과를 받고 답변합니다. |
+| `reject` 또는 답변 없음 | 아무것도 실행되지 않습니다. 에이전트는 사용자가 거절했다는 안내를 받습니다. |
+| 그 밖의 텍스트 | 아무것도 실행되지 않습니다. 에이전트는 사용자가 거절했다는 안내와 함께 그 텍스트를 사용자의 메시지로 받습니다. 그래서 호출을 바꿔 제안할 수 있으며, 그 호출도 다시 승인을 요청합니다. |
+
+실행되는 것은 항상 저장된 호출이며, 답변과 함께 보낸 호출은 절대 실행되지 않습니다. 새 메시지를 보내기 전에 기다리는 호출에 먼저 답하세요. 그 전에 새 메시지를 보내면 오류가 발생합니다.
+
+이름은 MCP 서버 접두사가 있든 없든 도구와 일치합니다. `crm_log_meeting`은 `mcp_example_com_hubspot_crm_log_meeting`과도 일치합니다.
+
+### 도구 승인의 제한 사항
+
+- **무언가를 바꾸는 도구는 모두 나열하세요.** 모델이 여러 도구를 한 번에 요청하면, 처음 나오는 나열된 도구보다 앞에 있는 호출은 묻지 않고 실행되며 `reject`로 되돌려지지 않습니다.
+- **나열된 도구의 호출은 하나씩 승인받습니다.** 호출이 두 개면 질문도 차례로 두 번 합니다. 에이전트는 이미 실행된 호출을 다시 요청할 수도 있으므로, 모든 호출을 사용자에게 보여 주고 절대 자동으로 승인하지 마세요.
+- **매우 긴 호출은 승인 요청에 올라가지 않습니다.** JSON으로 16,000자가 넘으면 에이전트는 호출을 줄이라는 안내를 받습니다. 그래서 사용자는 항상 호출 전체를 봅니다.
+- **채팅 턴 밖에서는 나열된 도구가 절대 실행되지 않습니다.** `kickoff()`, crew, 일반 Flow 안의 에이전트, 다른 에이전트의 도구가 호출한 에이전트가 여기에 해당합니다. 에이전트는 그 도구에 승인이 필요하다는 안내를 받습니다.
+- **기다리는 호출에는 시간 제한이 없습니다.** 하지만 Flow의 저장소가 사라지면 호출도 사라집니다. CrewAI AMP에서는 재시작과 재배포 후에도 남는 공유 저장소가 워커에 필요합니다.
+- **결과는 캐시되지 않습니다.** 승인된 호출의 결과는 에이전트에 통째로 전달됩니다.
+
+<Note>
+이것은 human-in-the-loop 검토가 아닙니다. 채팅 중인 사용자만 답합니다. CrewAI AMP에서 검토를 만들거나 이메일을 보내지 않으며, 승인자 규칙도 적용되지 않습니다.
+</Note>
+
+## 에이전트가 기억하는 것 {#what-the-agent-remembers}
+
+**메시지.** 모든 턴은 이전 메시지를 볼 수 있습니다. 채팅 하나를 넘어 유지해야 하는 사실에는 [메모리](/ko/concepts/memory)를 추가하세요.
+
+**도구 결과.** 에이전트는 도구를 사용한 가장 최근 답변 10개의 도구 호출도 볼 수 있습니다. 그래서 답변에 언급하지 않은 ID나 수치를 다시 사용할 수 있습니다:
+
+- 그중 가장 최근 답변의 결과는 통째로 전송됩니다.
+- 그보다 이전 답변에서 이메일이나 행 같은 항목 목록은 항목마다 한 줄로 줄어듭니다. 에이전트는 필요한 항목을 `read_saved_result` 도구로 엽니다.
+- 네이티브 도구 호출만 유지됩니다. 함수 호출을 지원하지 않는 모델에서는 아무것도 유지되지 않습니다.
+
+기밀 데이터처럼 도구의 출력을 이후 턴에서 제외하려면 도구에 `keep_across_turns=False`를 설정하세요. 에이전트는 호출했다는 사실은 계속 볼 수 있습니다:
+
+```python Code
+from crewai.tools import BaseTool
+
+
+class LookupCustomer(BaseTool):
+    name: str = "lookup_customer"
+    description: str = "Fetch a customer's record."
+    keep_across_turns: bool = False
+```
+
+**긴 채팅.** 모델의 컨텍스트 윈도우를 넘어선 채팅은 한 번 요약되며, 이후 턴은 윈도우가 다시 찰 때까지 그 요약을 재사용합니다. 사용자가 한 말은 윈도우의 4분의 1까지 계속 원문 그대로 전송됩니다. 사용자에게 보여 주는 기록에는 모든 메시지가 유지됩니다.
+
+**상태.** 할 일 목록이나 사용자가 누구인지처럼 앱이나 에이전트가 읽고 바꾸는 데이터에는 에이전트에 [상태](/edge/ko/guides/agents/agent-state)를 지정하세요.
+
+## 다음 단계
+
+<CardGroup cols={2}>
+  <Card title="에이전트 상태" icon="database" href="/edge/ko/guides/agents/agent-state">
+    타입이 지정된 데이터를 턴 사이에 유지하세요.
+  </Card>
+  <Card title="관리형 에이전트" icon="cloud" href="/edge/ko/guides/agents/managed-agents">
+    CrewAI AMP에서 채팅을 API로 제공하세요.
+  </Card>
+</CardGroup>

@@ -4,6 +4,7 @@ import pytest
 
 from crewai import Agent, BaseLLM
 from crewai.agent.conversation import agent_flow
+from crewai.agent.planning_config import PlanningConfig
 
 
 class RecordingLLM(BaseLLM):
@@ -717,6 +718,124 @@ def test_older_results_that_list_items_become_an_outline_the_agent_can_reread(mo
     assert reread.startswith("ref call_1: 1 of 2 item(s) contain any of ['acme']")
     assert json.loads(reread.split("\n", 1)[1]) == INBOX["messages"][0]
     assert agent.as_flow().state.messages[1].metadata["tool_messages"][1]["content"] == json.dumps(INBOX)
+
+
+def planned(monkeypatch, *steps):
+    """Plans every turn as these steps, one after another; returns what the planner was given."""
+    from crewai.utilities.planning_types import PlanStep
+    from crewai.utilities.reasoning_handler import AgentReasoning, AgentReasoningOutput, ReasoningPlan
+
+    given = []
+
+    def plan(self):
+        given.append(self.description)
+        return AgentReasoningOutput(plan=ReasoningPlan(plan="Do it.", ready=True, steps=[
+            PlanStep(step_number=n, description=step, depends_on=[n - 1] if n > 1 else [])
+            for n, step in enumerate(steps, start=1)
+        ]))
+
+    monkeypatch.setenv("CREWAI_TRACING_ENABLED", "false")
+    monkeypatch.setattr(AgentReasoning, "handle_agent_reasoning", plan)
+    return given
+
+
+# Long enough to be a step's answer as it is, so a plan of one step asks nothing more.
+ANSWER = "I went through everything that was asked and this is the whole answer to it. " * 4
+
+
+def planning_agent(llm, *tools):
+    return Agent(role="Assistant", goal="Help", backstory="Helpful", llm=llm, tools=list(tools),
+                 conversational=True, planning_config=PlanningConfig(reasoning_effort="low"))
+
+
+def test_a_planned_turn_keeps_its_tool_results_and_later_steps_can_reread_them(monkeypatch):
+    import json
+
+    given = planned(monkeypatch, "Answer the request")
+    read = [{"id": "call_3", "type": "function",
+             "function": {"name": "read_saved_result", "arguments": json.dumps({"ref": "call_1", "matching": "acme"})}}]
+    llm = ToolNamesLLM(
+        tool_call("call_1", "list_emails"), f"Two emails. {ANSWER}",
+        tool_call("call_2"), f"Same account. {ANSWER}",
+        read, f"Dana wants the credit. {ANSWER}",
+    )
+    agent = planning_agent(llm, inbox_tool(), lookup_tool())
+
+    agent.handle_turn("What's in my inbox?")
+    agent.handle_turn("Look up the account")
+    agent.handle_turn("What did Dana ask for?")
+
+    def result(request, call_id):
+        return next(m["content"] for m in request if m.get("tool_call_id") == call_id)
+
+    # The step gets the turns before the request as an unplanned turn does.
+    assert [m["role"] for m in llm.received[2]] == ["system", "user", "assistant", "tool", "assistant", "user"]
+    assert result(llm.received[2], "call_1") == json.dumps(INBOX)
+    assert "Answer the request" in llm.received[2][-1]["content"]
+    # Once older, the result is an outline, for the steps and for the planner.
+    outline = result(llm.received[4], "call_1")
+    assert "m1 | dana@acme.com | Credit for the outage" in outline
+    assert "> [Earlier tool result saved as ref call_1: list_emails({}) returned" in given[2]
+    assert "read_saved_result" in llm.tool_names[4]
+    assert result(llm.received[5], "call_3").startswith("ref call_1: 1 of 2 item(s) contain any of ['acme']")
+    # Each turn stores its own calls only.
+    stored = [m.metadata["tool_messages"] for m in agent.as_flow().state.messages if m.role == "assistant"]
+    assert [[m["tool_call_id"] for m in turn if m["role"] == "tool"] for turn in stored] == [
+        ["call_1"], ["call_2"], ["call_3"]
+    ]
+
+
+def test_every_step_of_a_plan_is_kept(monkeypatch):
+    planned(monkeypatch, "Read the inbox", "Find the account")
+    llm = NativeLLM(
+        tool_call("call_1", "list_emails"), ANSWER, tool_call("call_2"), ANSWER, "All done.",
+    )
+    agent = planning_agent(llm, inbox_tool(), lookup_tool())
+
+    agent.handle_turn("Prepare me for Acme")
+
+    kept = agent.as_flow().state.messages[-1].metadata["tool_messages"]
+    assert [m["tool_call_id"] for m in kept if m["role"] == "tool"] == ["call_1", "call_2"]
+
+
+def test_a_planned_turn_keeps_out_what_a_tool_withholds(monkeypatch):
+    from crewai.flow.conversational import _WITHHELD_RESULT
+
+    given = planned(monkeypatch, "Answer the request")
+    llm = NativeLLM(tool_call("call_1"), f"Found it. {ANSWER}", f"I can't repeat it. {ANSWER}")
+    agent = planning_agent(llm, lookup_tool(keep_across_turns=False))
+
+    agent.handle_turn("Look up Acme")
+    agent.handle_turn("What was the ID?")
+
+    assert tool_exchange(llm.received[2])[-1]["content"] == _WITHHELD_RESULT
+    assert "ACC-998877" not in str(llm.received[2]) + given[1]
+    assert "ACC-998877" not in agent.as_flow().state.model_dump_json()
+
+
+def test_a_step_that_outgrows_the_window_is_told_the_earlier_turns_are_left_out(
+    monkeypatch, caplog
+):
+    planned(monkeypatch, "Answer the request")
+
+    class SmallWindowLLM(NativeLLM):
+        def call(self, messages, **kwargs):
+            if "Hello" in str(messages[:-1]):
+                self.received.append(deepcopy(messages))
+                raise ValueError("maximum context length exceeded")
+            return super().call(messages, **kwargs)
+
+    llm = SmallWindowLLM(f"Hi. {ANSWER}", f"Here it is. {ANSWER}")
+    agent = planning_agent(llm)
+
+    agent.handle_turn("Hello")
+    reply = agent.handle_turn("What now?")
+
+    assert reply.raw.startswith("Here it is.")
+    assert [len(request) for request in llm.received] == [2, 4, 2]
+    told = ["Earlier Turns Left Out" in r[-1]["content"] for r in llm.received]
+    assert told == [False, False, True]
+    assert "Running it without them" in caplog.text
 
 
 def support_flow(agent):

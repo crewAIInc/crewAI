@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from concurrent.futures import ThreadPoolExecutor
 import threading
 from typing import Any
@@ -110,6 +111,34 @@ def test_a_dictionary_names_each_model_and_when_to_use_it():
     ]
 
 
+def test_a_model_in_a_dictionary_can_have_its_own_settings():
+    llm = {
+        "gpt-6-luna": {"when": "Quick questions", "reasoning_effort": "low"},
+        "openai/gpt-6.1-sol": {"max_tokens": 9},
+        "anthropic/claude-sonnet-5-6": "Long work",
+    }
+
+    luna, sol, sonnet = make_agent(llm).llm_choices
+
+    assert (luna.llm.reasoning_effort, luna.use_when) == ("low", "Quick questions")
+    assert (sol.llm.model, sol.llm.max_tokens, sol.use_when) == ("gpt-6.1-sol", 9, "")
+    assert sonnet.use_when == "Long work"
+    assert CrewAgentDefinition(llm=llm).model_dump(exclude_none=True)["llm"] == llm
+    # The caller's dictionary is read, not changed.
+    assert llm["gpt-6-luna"] == {"when": "Quick questions", "reasoning_effort": "low"}
+
+
+def test_the_decider_reads_the_note_next_to_a_models_settings(light):
+    luna = {"when": "Quick questions", "reasoning_effort": "low"}
+    agent = make_agent({"gpt-6-luna": luna, "gpt-6-sol": "Hard work"}, router_llm=light)
+    light.pick = "gpt-6-sol"
+
+    assert routed(agent, "hi").llm.model == "gpt-6-sol"
+    system = light.asked[0][0]["content"]
+    assert "- gpt-6-luna: Quick questions" in system
+    assert "- gpt-6-sol: Hard work" in system
+
+
 def test_a_list_takes_names_settings_and_llm_objects(heavy):
     agent = make_agent(["gpt-6-luna", {"model": "gpt-6-luna", "max_tokens": 9}, heavy])
 
@@ -118,8 +147,73 @@ def test_a_list_takes_names_settings_and_llm_objects(heavy):
     assert agent.llm_choices[2].llm is heavy
 
 
+def test_a_model_in_a_list_can_say_when_to_use_it():
+    llm = [
+        {"model": "gpt-6-luna", "when": "Quick questions", "reasoning_effort": "low"},
+        {"model": "anthropic/claude-sonnet-5-6", "when": "Long work"},
+        "openai/gpt-6.1-sol",
+    ]
+
+    luna, sonnet, sol = make_agent(llm).llm_choices
+
+    assert (luna.llm.model, luna.llm.reasoning_effort, luna.use_when) == (
+        "gpt-6-luna",
+        "low",
+        "Quick questions",
+    )
+    assert (sonnet.llm.model, sonnet.use_when) == ("claude-sonnet-5-6", "Long work")
+    assert (sol.llm.model, sol.use_when) == ("gpt-6.1-sol", "")
+    # The note is the choice's, never a setting sent to the model.
+    assert "when" not in luna.llm.model_dump()
+    assert llm[0]["when"] == "Quick questions"  # the caller's list is read, not changed
+
+
+def test_the_decider_reads_the_notes_in_a_list(light):
+    agent = make_agent(
+        [
+            {"model": "gpt-6-luna", "when": "Quick questions"},
+            {"model": "gpt-6-sol", "when": "Hard work"},
+        ],
+        router_llm=light,
+    )
+    light.pick = "gpt-6-sol"
+
+    assert routed(agent, "hi").llm.model == "gpt-6-sol"
+    system = light.asked[0][0]["content"]
+    assert "- gpt-6-luna: Quick questions" in system
+    assert "- gpt-6-sol: Hard work" in system
+
+
+def test_an_agent_json_list_of_models_with_notes_loads(tmp_path):
+    from crewai.project.json_loader import load_agent
+
+    llm = [
+        {"model": "gpt-6-luna", "when": "Everyday requests", "reasoning_effort": "low"},
+        {"model": "openai/gpt-6.1-sol", "when": "Hard requests"},
+    ]
+    path = tmp_path / "agent.json"
+    path.write_text(
+        json.dumps({"role": "Assistant", "goal": "Help", "backstory": "Kind.", "llm": llm})
+    )
+
+    agent = load_agent(path, project_root=tmp_path)
+
+    assert agent.llm.model == "gpt-6-luna"
+    assert agent.llm.reasoning_effort == "low"
+    assert [(c.llm.model, c.use_when) for c in agent.llm_choices] == [
+        ("gpt-6-luna", "Everyday requests"),
+        ("gpt-6.1-sol", "Hard requests"),
+    ]
+
+
 @pytest.mark.parametrize(
-    "llm", ["gpt-6-luna", ["gpt-6-luna"], {"model": "gpt-6-luna", "max_tokens": 9}]
+    "llm",
+    [
+        "gpt-6-luna",
+        ["gpt-6-luna"],
+        {"model": "gpt-6-luna", "max_tokens": 9},
+        {"model": "gpt-6-luna", "when": "Anything", "max_tokens": 9},
+    ],
 )
 def test_one_model_is_not_a_choice(llm):
     agent = make_agent(llm)
@@ -127,13 +221,17 @@ def test_one_model_is_not_a_choice(llm):
     assert agent.llm.model == "gpt-6-luna"
     assert agent.llm_choices is None
     assert routed(agent, "hi") is agent
+    assert "when" not in str(agent.llm.model_dump())  # a note is never a setting
 
 
 @pytest.mark.parametrize(
     ("llm", "message"),
     [
         ({"gpt-6-luna": "Quick", "gtp-6-sol": "Hard"}, "'gtp-6-sol' is not a model"),
-        ({"gpt-6-luna": {"max_tokens": 9}}, "must be text"),
+        ({"gpt-6-luna": 9}, "must be text"),
+        ({"gpt-6-luna": {"when": 9}}, "must be text"),
+        ({"gpt-6-luna": {"model": "gpt-6-sol"}}, "already names the model"),
+        ([{"model": "gpt-6-luna", "when": 9}, "gpt-6-sol"], "must be text"),
         ([], "empty list"),
     ],
 )
@@ -150,6 +248,11 @@ def test_a_json_agent_definition_takes_a_choice_of_models():
     assert definition.model_dump(exclude_none=True)["llm"] == notes
     assert CrewAgentDefinition(llm=list(notes)).llm == list(notes)
     assert CrewAgentDefinition(llm={"model": "gpt-6-luna"}).llm.model == "gpt-6-luna"
+    listed = [
+        {"model": "gpt-6-luna", "when": "Quick questions"},
+        {"model": "openai/gpt-6.1-sol", "when": "Hard work"},
+    ]
+    assert CrewAgentDefinition(llm=listed).model_dump(exclude_none=True)["llm"] == listed
 
 
 # Which model runs
@@ -184,6 +287,24 @@ def test_a_router_can_return_a_structured_choice_as_a_dict(
 
     assert result.raw == "from heavy"
     assert (light.ran, heavy.ran) == (0, 1)
+
+
+@pytest.mark.parametrize(
+    ("wait", "model", "expected_wait"),
+    [("yes", "heavy", True), ("no", "heavy", False), ("invalid", "light", False)],
+)
+def test_a_dictionary_choice_validates_the_wait_decision(
+    light: StubLLM, heavy: StubLLM, wait: str, model: str, expected_wait: bool
+) -> None:
+    """Validate both fields when the router also decides whether to wait."""
+    router = StubLLM("router")
+    agent = make_agent([light, heavy], router_llm=router)
+
+    with patch.object(router, "call", return_value={"model": "heavy", "wait": wait}):
+        run = routed(agent, "Review the lease", ask_wait=True)
+
+    assert run.llm.model == model
+    assert run._takes_a_while is expected_wait
 
 
 def test_an_unknown_choice_in_a_dict_falls_back_to_the_first_model(
@@ -566,6 +687,32 @@ def test_luna_declining_to_pick_runs_the_first_model(caplog):
     assert run._routing_usage.total_tokens == 40
 
 
+@pytest.mark.parametrize(
+    ("wait", "takes_a_while", "warned"),
+    [
+        ({"name": "wait", "type": "choice", "choice": "yes"}, True, False),
+        ({"name": "wait", "type": "refusal"}, False, True),
+        (None, False, True),
+    ],
+)
+def test_each_answer_is_read_by_its_name_and_the_pick_stands_alone(
+    monkeypatch, caplog, wait, takes_a_while, warned
+):
+    pick = {"name": "model", "type": "choice", "choice": "gpt-6.1-sol"}
+    client = FakeOpenAI("")
+    # Out of the order they were asked in.
+    answers = [wait, pick] if wait else [pick]
+    monkeypatch.setattr(client, "post", lambda *_, **__: {"answers": answers})
+    agent = make_agent({"gpt-6-luna": "Quick", "gpt-6.1-sol": "Hard"})
+    agent.llm._client = client
+    monkeypatch.setitem(llm_routing._served_by_decisions, "gpt-6-luna", True)
+
+    run = routed(agent, "Review the lease", ask_wait=True)
+
+    assert (run.llm.model, run._takes_a_while) == ("gpt-6.1-sol", takes_a_while)
+    assert ("gpt-6-luna declined to answer: wait" in caplog.text) is warned
+
+
 class Refused(Exception):
     def __init__(self, status_code: int):
         self.status_code = status_code
@@ -611,9 +758,9 @@ def test_a_model_without_the_decisions_api_picks_with_a_regular_call(
     respond(Refused(status))
     asked: list[Any] = []
 
-    def ask_llm(decider: Any, *_: Any) -> str:
+    def ask_llm(decider: Any, *_: Any) -> dict[str, str]:
         asked.append(decider)
-        return "heavy"
+        return {"model": "heavy"}
 
     monkeypatch.setattr(llm_routing, "_ask_llm", ask_llm)
     agent = make_agent([light, heavy], router_llm=llm)
@@ -665,3 +812,40 @@ def test_jev_decides_through_its_own_client(
     assert seen["model"] == version
     assert set(seen["question"].criteria) == {"light", "heavy"}
     assert "Review the [redacted]" in seen["state"]
+
+
+@pytest.mark.parametrize(
+    ("wait", "takes_a_while"), [("yes", True), ("no", False), (None, False)]
+)
+def test_jev_is_asked_about_the_wait_and_its_pick_stands_alone(
+    monkeypatch, light, heavy, wait, takes_a_while
+):
+    typesafe_sdk = pytest.importorskip("typesafe_sdk")
+    asked: list[Any] = []
+
+    class Answers:
+        choices = {
+            name: type("Choice", (), {"choice": choice})
+            for name, choice in (("wait", wait), ("model", "heavy"))
+            if choice
+        }
+
+    class Client:
+        def __enter__(self) -> Client:
+            return self
+
+        def __exit__(self, *_: Any) -> None:
+            pass
+
+        def system_one(self, state: Any, questions: Any, **_: Any) -> Answers:
+            asked.append({name: set(q.criteria) for name, q in questions.items()})
+            return Answers()
+
+    monkeypatch.setattr(typesafe_sdk, "TypeSafeClient", Client)
+    agent = make_agent([light, heavy], router_llm="typesafe-ai/jev")
+
+    run = routed(agent, "Review the lease", ask_wait=True)
+
+    assert asked == [{"model": {"light", "heavy"}, "wait": {"yes", "no"}}]
+    assert run.llm is heavy
+    assert run._takes_a_while is takes_a_while
