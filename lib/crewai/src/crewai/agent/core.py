@@ -2176,8 +2176,11 @@ class Agent(BaseAgent):
             )
 
         if self._resume_executor_state is not None:
-            executor.resume_from_state(self._resume_executor_state)
+            executor.resume_from_state(
+                self._resume_executor_state, forked=self._fork_pending
+            )
             self._resume_executor_state = None
+        self._fork_pending = False
         self._kickoff_executor = executor
         # One limit for the whole kickoff, guardrail retries included.
         validate_max_execution_time(self.max_execution_time)

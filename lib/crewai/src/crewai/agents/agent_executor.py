@@ -458,6 +458,7 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
     _steps_dispatched: int = PrivateAttr(default=0)
     _is_feedback_iteration: bool = PrivateAttr(default=False)
     _resume_pending: bool = PrivateAttr(default=False)
+    _fork_pending: bool = PrivateAttr(default=False)
     _tool_result_artifact_store: ToolResultArtifactStore | None = PrivateAttr(
         default=None
     )
@@ -3520,15 +3521,18 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
         return "initialized"
 
-    def resume_from_state(self, stored_state: dict[str, Any]) -> None:
+    def resume_from_state(
+        self, stored_state: dict[str, Any], *, forked: bool = False
+    ) -> None:
         """Load a checkpointed run's state so the next invocation continues it.
 
-        The next ``invoke`` keeps these messages and iterations instead of
-        starting over, and the loop picks up after the last step that
-        completed before the checkpoint was written.
+        The next ``invoke`` keeps these messages and, unless starting a forked
+        branch, preserves the parent iteration count so crash recovery resumes
+        after the last completed step.
 
         Args:
             stored_state: The executor state recorded in the checkpoint.
+            forked: Whether the next invocation starts a forked branch.
         """
         self._restore_state(stored_state)
         self._settle_interrupted_work()
@@ -3539,6 +3543,14 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
         self.state.current_answer = None
         self.state.pending_tool_calls = []
         self._resume_pending = True
+        self._fork_pending = forked
+
+    def _append_fork_messages(self, inputs: dict[str, Any]) -> None:
+        """Append new kickoff messages when continuing on a forked branch."""
+        self._append_history(inputs)
+        if self._kickoff_input:
+            self._append_message_to_state(self._kickoff_input, role="user")
+        self._append_trailing(inputs)
 
     def _settle_interrupted_work(self) -> None:
         """Settle the work a checkpoint caught in flight.
@@ -3635,9 +3647,16 @@ class AgentExecutor(Flow[AgentExecutorState], BaseAgentExecutor):
 
         if self._resume_pending:
             self._resume_pending = False
+            is_fork = self._fork_pending
+            self._fork_pending = False
+            if is_fork:
+                self.state.iterations = 0
+                self._append_fork_messages(inputs)
             if self.state.use_native_tools:
                 self._setup_native_tools()
-            return False
+            return bool(is_fork and self._kickoff_input and inputs.get("files"))
+
+        self._fork_pending = False
 
         self.state.messages.clear()
         self.state.iterations = 0
