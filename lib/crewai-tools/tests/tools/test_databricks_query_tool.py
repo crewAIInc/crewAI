@@ -6,9 +6,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from crewai_tools.tools.databricks_query_tool.databricks_query_tool import (
     DatabricksQueryTool,
+    DatabricksQueryToolSchema,
 )
 
 
@@ -73,3 +75,30 @@ def test_extra_values_are_appended_after_schema_columns(
     output = tool._run(query="SELECT * FROM my_table")
 
     assert _header_columns(output) == [*SCHEMA_COLUMNS, "Column_5"]
+
+
+def test_negative_row_limit_is_rejected() -> None:
+    """A negative row_limit must fail validation, not become LIMIT -5."""
+    with pytest.raises(ValidationError):
+        DatabricksQueryToolSchema(query="SELECT * FROM my_table", row_limit=-5)
+
+
+def test_zero_row_limit_appends_limit_zero() -> None:
+    """row_limit=0 means no rows, not an unbounded query."""
+    schema = DatabricksQueryToolSchema(query="SELECT * FROM my_table", row_limit=0)
+
+    assert schema.query == "SELECT * FROM my_table LIMIT 0;"
+
+
+def test_none_row_limit_leaves_query_unbounded() -> None:
+    """row_limit=None is the explicit opt-out from the limit."""
+    schema = DatabricksQueryToolSchema(query="SELECT * FROM my_table", row_limit=None)
+
+    assert schema.query == "SELECT * FROM my_table"
+
+
+def test_trailing_semicolon_and_space_stays_one_statement() -> None:
+    """A query ending in '; ' must not gain a second statement."""
+    schema = DatabricksQueryToolSchema(query="SELECT * FROM my_table; ", row_limit=10)
+
+    assert schema.query == "SELECT * FROM my_table LIMIT 10;"
