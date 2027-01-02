@@ -16,8 +16,12 @@ Design notes:
   ``events/event_bus.py``'s ``_runtime_state_var`` scoping pattern.
 - ``dispatch`` has a no-op fast path (a single dict lookup) when no hooks are
   registered for a point.
-- Hooks are synchronous. They may be invoked from async seams, so they must not
-  block on heavy I/O (same restriction as the legacy hooks).
+- Hooks are documented as synchronous. They may be invoked from async seams,
+  so they must not block on heavy I/O (same restriction as the legacy hooks).
+  An ``async def`` hook is an easy mistake, though, so dispatch resolves its
+  coroutine synchronously and honours the awaited result: left un-awaited, the
+  coroutine is never ``False``, so an async deny would silently read as an
+  allow (fail-open) and a payload hook would store the coroutine itself.
 - ``HookAborted`` propagates by design. Any other exception raised by a hook is
   swallowed (fail-open) to preserve the framework's protection against a buggy
   user hook.
@@ -262,6 +266,21 @@ def _default_reducer(ctx: Any, result: Any) -> bool:
     return False
 
 
+def _resolve_hook_result(result: Any) -> Any:
+    """Resolve an ``async def`` hook's awaitable to its return value.
+
+    The un-awaited coroutine must not reach the reducer: it is never
+    ``False``, so a deny would read as an allow (fail-open), and the payload
+    reducer would store the coroutine object itself. Resolution reuses the
+    synchronous bridge the AMP client uses for async responses, which runs
+    the coroutine on a worker thread when an event loop is already running.
+    Imported lazily: ``agent_utils`` imports this module at module level.
+    """
+    from crewai.utilities.agent_utils import resolve_plus_response
+
+    return resolve_plus_response(result)
+
+
 def _invoke_hook(
     point: InterceptionPoint,
     hook: HookFn,
@@ -273,9 +292,13 @@ def _invoke_hook(
 
     Returns whether the context was modified. Raises :class:`HookAborted` (with
     ``source`` populated) to abort; any other exception is swallowed (fail-open).
+    An awaitable result (an ``async def`` hook) is resolved first, so the
+    reducer sees the hook's actual return value.
     """
     try:
         result = hook(ctx)
+        if inspect.isawaitable(result):
+            result = _resolve_hook_result(result)
         return reducer(ctx, result)
     except HookAborted as aborted:
         if aborted.source is None:
