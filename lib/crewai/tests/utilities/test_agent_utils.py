@@ -1502,3 +1502,11 @@ class TestExtractTaskSection:
     def test_stops_at_next_heading_without_divider(self) -> None:
         text = "## Task\nDo step 1.\n\n## Instructions\nUse tool A."
         assert extract_task_section(text) == "Do step 1."
+
+    def test_empty_task_section_before_next_heading(self) -> None:
+        text = "## Task\n\n## Instructions\nUse tool A."
+        assert extract_task_section(text) == ""
+
+    def test_empty_task_section_before_divider(self) -> None:
+        text = "## Task\n\n---\nFooter"
+        assert extract_task_section(text) == ""
