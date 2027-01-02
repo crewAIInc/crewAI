@@ -1,7 +1,8 @@
 import os
 from pathlib import Path
 
-from crewai.tools import BaseTool
+from crewai.tools.base_tool import BaseTool, _never_cache_function
+from crewai.types.callback import SerializableCallable
 from pydantic import BaseModel, Field, field_validator
 
 from crewai_tools.security.safe_path import (
@@ -85,6 +86,8 @@ class FileWriterTool(BaseTool):
     name: str = "File Writer Tool"
     description: str = "A tool to write content to a specified file. Accepts filename, content, and optionally a directory path and overwrite flag as input. Writes are confined to the tool's allowed directory; a filename or directory that resolves outside it is rejected."
     args_schema: type[BaseModel] = FileWriterToolInput
+    # Never cached: a cached answer would report a write that did not happen.
+    cache_function: SerializableCallable = Field(default=_never_cache_function)
     base_dir: str | None = None
     encoding: str = "utf-8"
 

@@ -2,7 +2,8 @@ import os
 import tarfile
 import zipfile
 
-from crewai.tools import BaseTool
+from crewai.tools.base_tool import BaseTool, _never_cache_function
+from crewai.types.callback import SerializableCallable
 from pydantic import BaseModel, Field
 
 from crewai_tools.security.safe_path import validate_file_path
@@ -34,6 +35,8 @@ class FileCompressorTool(BaseTool):
         "Useful for archiving logs, documents, or backups."
     )
     args_schema: type[BaseModel] = FileCompressorToolInput
+    # Never cached: a cached answer would report an archive that was not written.
+    cache_function: SerializableCallable = Field(default=_never_cache_function)
 
     def _run(
         self,
