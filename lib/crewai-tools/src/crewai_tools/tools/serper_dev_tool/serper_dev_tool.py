@@ -119,7 +119,11 @@ class SerperDevTool(BaseTool):
     base_url: str = Field(
         default_factory=lambda: api_url("SERPER_BASE_URL", "https://google.serper.dev")
     )
-    n_results: int = 10
+    n_results: int = Field(
+        default=10,
+        ge=1,
+        description="Maximum number of results to return per section.",
+    )
     save_file: bool = False
     search_type: str = "search"
     country: str | None = ""
