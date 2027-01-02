@@ -9,7 +9,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 from crewai.tools import BaseTool, EnvVar
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 logger = logging.getLogger(__file__)
@@ -22,6 +22,14 @@ class ArxivToolInput(BaseModel):
     max_results: int = Field(
         5, ge=1, le=100, description="Max results to fetch; must be between 1 and 100"
     )
+
+    @field_validator("search_query")
+    @classmethod
+    def _strip_search_query(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("search_query must not be blank")
+        return value
 
 
 class ArxivPaperTool(BaseTool):

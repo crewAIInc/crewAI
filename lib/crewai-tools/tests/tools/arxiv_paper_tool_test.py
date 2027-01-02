@@ -192,3 +192,21 @@ def test_pdf_filename_keeps_short_title_unchanged():
     assert ArxivPaperTool._pdf_filename("Sample Paper", "1234.5678") == (
         "Sample Paper.pdf"
     )
+
+
+@pytest.mark.parametrize("search_query", ["", "   ", "\t\n"])
+@patch.object(ArxivPaperTool, "fetch_arxiv_data")
+def test_run_rejects_blank_search_query_without_fetching(
+    mock_fetch, tool, search_query
+):
+    result = tool._run(search_query=search_query)
+
+    assert "search_query must not be blank" in result
+    mock_fetch.assert_not_called()
+
+
+@patch.object(ArxivPaperTool, "fetch_arxiv_data", return_value=[])
+def test_run_strips_padded_search_query_before_fetching(mock_fetch, tool):
+    tool._run(search_query="  transformer  ")
+
+    mock_fetch.assert_called_once_with("transformer", 5)
