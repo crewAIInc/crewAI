@@ -306,6 +306,7 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
     # agent at every checkpoint, so reading them would resume stale runs.
     _resume_kickoff: bool = PrivateAttr(default=False)
     _resume_executor_state: dict[str, Any] | None = PrivateAttr(default=None)
+    _fork_pending: bool = PrivateAttr(default=False)
     _tool_failures: list[ToolFailureRecord] = PrivateAttr(default_factory=list)
     id: UUID4 = Field(default_factory=uuid.uuid4, frozen=True)
     role: str = Field(description="Role of the agent")
@@ -508,6 +509,7 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
         if state is None:
             raise RuntimeError("Cannot fork: no runtime state on the event bus.")
         state.fork(branch)
+        agent._fork_pending = True
         return agent
 
     def _restore_runtime(self, state: RuntimeState) -> None:

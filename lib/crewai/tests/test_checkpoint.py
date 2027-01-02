@@ -21,12 +21,13 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pydantic import BaseModel, Field
 
-from crewai.agent.core import Agent
+from crewai.agent.core import Agent, LiteAgentOutput
 from crewai.agent.planning_config import PlanningConfig
 from crewai.agents.agent_builder.base_agent import BaseAgent
 from crewai.crew import Crew
 from crewai.llm import LLM
 from crewai.llms.base_llm import BaseLLM
+from crewai.utilities.types import LLMMessage
 from crewai.flow.flow import _INITIAL_STATE_CLASS_MARKER, Flow, listen, start
 from crewai.state.checkpoint_config import DEFAULT_CHECKPOINT_EVENTS, CheckpointConfig
 from crewai.state.checkpoint_listener import (
@@ -2245,3 +2246,212 @@ class TestRestoreContinuity:
         entities = json.loads(resumed_final.read_text())["entities"]
         assert [e["entity_type"] for e in entities] == ["flow"]
         assert _PIPELINE_RUNS == []
+
+
+class _ForkToolCall:
+    """Minimal tool-call payload matching BaseLLM native tool expectations."""
+
+    def __init__(self, call_id: str, name: str, arguments: str) -> None:
+        self.id = call_id
+        self.type = "function"
+        self.function = type(
+            "_Fn", (), {"name": name, "arguments": arguments}
+        )()
+
+
+class _ScriptedToolLLM(BaseLLM):
+    """Deterministic BaseLLM stub supporting native tool calling."""
+
+    def __init__(self, responses: list[Any]) -> None:
+        super().__init__(model="stub-tool")
+        self._responses = list(responses)
+        self.calls: list[dict[str, Any]] = []
+
+    def supports_function_calling(self) -> bool:
+        return True
+
+    def supports_stop_words(self) -> bool:
+        return False
+
+    def get_context_window_size(self) -> int:
+        return 4096
+
+    def call(
+        self,
+        messages: str | list[LLMMessage],
+        tools: list[dict[str, Any]] | None = None,
+        callbacks: Any = None,
+        available_functions: dict[str, Any] | None = None,
+        from_task: Any = None,
+        from_agent: Any = None,
+        response_model: Any = None,
+    ) -> Any:
+        recorded = (
+            [{"role": "user", "content": messages}]
+            if isinstance(messages, str)
+            else [dict(m) for m in messages]
+        )
+        self.calls.append({"messages": recorded, "has_tools": bool(tools)})
+        return self._responses.pop(0)
+
+    async def acall(self, *args: Any, **kwargs: Any) -> Any:
+        return self.call(*args, **kwargs)
+
+
+class TestAgentForkExecution:
+    """Verify Agent.fork() forwards new kickoff prompts and resets branch iterations."""
+
+    @staticmethod
+    def _run_parent_and_latest_checkpoint(tmp_path: Path) -> str:
+        from crewai.events.event_bus import crewai_event_bus
+
+        crewai_event_bus._runtime_state = None
+
+        @tool("echo_tool")
+        def echo_tool(text: str = "hi") -> str:
+            """Echo text."""
+            return f"echo:{text}"
+
+        db_path = tmp_path / "checkpoints.db"
+        ckpt_cfg = CheckpointConfig(
+            provider=SqliteProvider(),
+            location=str(db_path),
+            on_events=["tool_usage_finished"],
+        )
+        parent_llm = _ScriptedToolLLM(
+            [
+                [_ForkToolCall("c1", "echo_tool", '{"text": "1"}')],
+                [_ForkToolCall("c2", "echo_tool", '{"text": "2"}')],
+                [_ForkToolCall("c3", "echo_tool", '{"text": "3"}')],
+                "PARENT_FINAL",
+            ]
+        )
+        agent = Agent(
+            role="Worker",
+            goal="Run steps",
+            backstory="Test worker",
+            llm=parent_llm,
+            tools=[echo_tool],
+            max_iter=5,
+            checkpoint=ckpt_cfg,
+        )
+        agent.kickoff("Initial parent prompt")
+
+        with closing(sqlite3.connect(db_path)) as conn:
+            row = conn.execute(
+                "SELECT id FROM checkpoints ORDER BY rowid DESC LIMIT 1"
+            ).fetchone()
+        assert row is not None
+        return f"{db_path}#{row[0]}"
+
+    def test_agent_fork_kickoff_appends_prompt_and_resets_iterations(
+        self, tmp_path: Path
+    ) -> None:
+        @tool("echo_tool")
+        def echo_tool(text: str = "hi") -> str:
+            """Echo text."""
+            return f"echo:{text}"
+
+        location = self._run_parent_and_latest_checkpoint(tmp_path)
+        forked = Agent.fork(
+            CheckpointConfig(restore_from=location, provider=SqliteProvider()),
+            branch="alt-branch",
+        )
+        assert forked._resume_executor_state is not None
+        assert forked._resume_executor_state["iterations"] >= 2
+
+        fork_llm = _ScriptedToolLLM(
+            [
+                [_ForkToolCall("f1", "echo_tool", '{"text": "fork1"}')],
+                [_ForkToolCall("f2", "echo_tool", '{"text": "fork2"}')],
+                "FORKED_FINAL",
+            ]
+        )
+        forked.llm = fork_llm
+        forked.tools = [echo_tool]
+        forked.max_iter = 3
+        forked.checkpoint = None
+
+        result = forked.kickoff(
+            [{"role": "user", "content": "NEW_BRANCH_INSTRUCTION"}]
+        )
+
+        assert isinstance(result, LiteAgentOutput)
+        assert result.raw == "FORKED_FINAL"
+        first_call_msgs = fork_llm.calls[0]["messages"]
+        assert first_call_msgs[-1] == {
+            "role": "user",
+            "content": "NEW_BRANCH_INSTRUCTION",
+        }
+        assert all(call["has_tools"] for call in fork_llm.calls[:3])
+
+    def test_agent_from_checkpoint_preserves_iterations_and_messages(
+        self, tmp_path: Path
+    ) -> None:
+        @tool("echo_tool")
+        def echo_tool(text: str = "hi") -> str:
+            """Echo text."""
+            return f"echo:{text}"
+
+        location = self._run_parent_and_latest_checkpoint(tmp_path)
+        restored = Agent.from_checkpoint(
+            CheckpointConfig(restore_from=location, provider=SqliteProvider())
+        )
+        assert restored._resume_executor_state is not None
+        assert restored._resume_executor_state["iterations"] >= 2
+        expected_msg_count = len(restored._resume_executor_state["messages"])
+
+        resume_llm = _ScriptedToolLLM(
+            [
+                [_ForkToolCall("r1", "echo_tool", '{"text": "resumed"}')],
+                "RESUMED_FINAL",
+            ]
+        )
+        restored.llm = resume_llm
+        restored.tools = [echo_tool]
+        restored.max_iter = 3
+        restored.checkpoint = None
+
+        result = restored.kickoff("Initial parent prompt")
+
+        assert isinstance(result, LiteAgentOutput)
+        assert result.raw == "RESUMED_FINAL"
+        first_call_msgs = resume_llm.calls[0]["messages"]
+        assert len(first_call_msgs) == expected_msg_count + 1
+        assert first_call_msgs[-1]["role"] == "tool"
+        # Parent iterations carried over: 2nd call hits max_iter=3 (no tools).
+        assert resume_llm.calls[0]["has_tools"] is True
+        assert resume_llm.calls[1]["has_tools"] is False
+
+    def test_agent_fork_kickoff_async_string_prompt(self, tmp_path: Path) -> None:
+        @tool("echo_tool")
+        def echo_tool(text: str = "hi") -> str:
+            """Echo text."""
+            return f"echo:{text}"
+
+        location = self._run_parent_and_latest_checkpoint(tmp_path)
+        forked = Agent.fork(
+            CheckpointConfig(restore_from=location, provider=SqliteProvider()),
+            branch="async-branch",
+        )
+        fork_llm = _ScriptedToolLLM(
+            [
+                [_ForkToolCall("af1", "echo_tool", '{"text": "a1"}')],
+                [_ForkToolCall("af2", "echo_tool", '{"text": "a2"}')],
+                "ASYNC_FORKED_FINAL",
+            ]
+        )
+        forked.llm = fork_llm
+        forked.tools = [echo_tool]
+        forked.max_iter = 3
+        forked.checkpoint = None
+
+        result = asyncio.run(forked.kickoff_async("NEW_ASYNC_INSTRUCTION"))
+
+        assert isinstance(result, LiteAgentOutput)
+        assert result.raw == "ASYNC_FORKED_FINAL"
+        assert fork_llm.calls[0]["messages"][-1] == {
+            "role": "user",
+            "content": "NEW_ASYNC_INSTRUCTION",
+        }
+        assert all(call["has_tools"] for call in fork_llm.calls[:3])
