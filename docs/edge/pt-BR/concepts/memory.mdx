@@ -103,7 +103,7 @@ crew = Crew(
 
 Quando `memory=True`, a crew cria um `Memory()` padrão e repassa a configuração de `embedder` da crew automaticamente. Todos os agentes compartilham a memória da crew, a menos que um agente tenha sua própria.
 
-Após cada tarefa, a crew extrai automaticamente fatos discretos da saída da tarefa e os armazena. Antes de cada tarefa, o agente recupera contexto relevante da memória e o injeta no prompt da tarefa.
+Após cada tarefa, a crew extrai automaticamente lições e fatos da tarefa e da sua saída e os armazena. Antes de cada tarefa, o agente recupera contexto relevante da memória e o injeta no prompt da tarefa.
 
 ### Com Agentes
 
@@ -132,6 +132,8 @@ writer = Agent(
 ```
 
 Esse padrão dá ao pesquisador descobertas privadas enquanto o escritor lê da memória compartilhada da crew.
+
+Um agente com memória também aprende com cada `kickoff()`: com a sua solicitação, as chamadas de ferramentas que fez com seus resultados e a sua resposta. Turnos anteriores de uma conversa passada ao `kickoff()` foram aprendidos quando aconteceram, e o resultado de uma ferramenta com `keep_across_turns=False` não é usado para aprender.
 
 ### Com Flows
 
@@ -375,7 +377,7 @@ A memória usa o LLM de três formas:
 
 1. **Ao salvar** -- Quando você omite escopo, categorias ou importância, o LLM analisa o conteúdo e sugere escopo, categorias, importância e metadados (entidades, datas, tópicos).
 2. **Ao fazer recall** -- Para recall profundo/automático, o LLM analisa a consulta (palavras-chave, dicas temporais, escopos sugeridos, complexidade) para guiar a recuperação.
-3. **Extrair memórias** -- `extract_memories(content)` quebra texto bruto (ex.: saída de tarefa) em afirmações de memória discretas. Os agentes usam isso antes de chamar `remember()` em cada afirmação para que fatos atômicos sejam armazenados em vez de um bloco grande.
+3. **Extrair memórias** -- `extract_memories(content)` transforma texto bruto em afirmações de memória curtas: de um registro de trabalho (ex.: uma tarefa e sua saída, ou uma conversa com chamadas de ferramentas), lições reutilizáveis no formato "Quando ..., faça ..., porque ..." e fatos sobre o usuário; de notas ou de um documento, as decisões e os fatos que ele declara. Os agentes usam isso antes de chamar `remember()` em cada afirmação para que memórias atômicas sejam armazenadas em vez de um bloco grande.
 
 Toda análise degrada graciosamente em caso de falha do LLM -- veja [Comportamento em Caso de Falha](#comportamento-em-caso-de-falha).
 

@@ -103,7 +103,7 @@ crew = Crew(
 
 When `memory=True`, the crew creates a default `Memory()` and passes the crew's `embedder` configuration through automatically. All agents in the crew share the crew's memory unless an agent has its own. Without a custom `embedder`, memory uses OpenAI `text-embedding-3-large` embeddings.
 
-After each task, the crew automatically extracts discrete facts from the task output and stores them. Before each task, the agent recalls relevant context from memory and injects it into the task prompt.
+After each task, the crew automatically extracts lessons and facts from the task and its output and stores them. Before each task, the agent recalls relevant context from memory and injects it into the task prompt.
 
 ### With Agents
 
@@ -132,6 +132,8 @@ writer = Agent(
 ```
 
 This pattern gives the researcher private findings while the writer reads from the shared crew memory.
+
+An agent with memory also learns from each `kickoff()`: from its request, the tool calls it made with their results, and its answer. Earlier turns of a conversation passed to `kickoff()` were learned from when they happened, and the result of a tool with `keep_across_turns=False` is not learned from.
 
 ### With Flows
 
@@ -375,7 +377,7 @@ Memory uses the LLM in three ways:
 
 1. **On save** -- When you omit scope, categories, or importance, the LLM analyzes the content and suggests scope, categories, importance, and metadata (entities, dates, topics).
 2. **On recall** -- For deep/auto recall, the LLM analyzes the query (keywords, time hints, suggested scopes, complexity) to guide retrieval.
-3. **Extract memories** -- `extract_memories(content)` breaks raw text (e.g. task output) into discrete memory statements. Agents use this before calling `remember()` on each statement so that atomic facts are stored instead of one large blob.
+3. **Extract memories** -- `extract_memories(content)` turns raw text into short memory statements: from a record of work (e.g. a task and its output, or a conversation with tool calls), reusable lessons of the form "When ..., do ..., because ..." and facts about the user; from notes or a document, the decisions and facts it states. Agents use this before calling `remember()` on each statement so that atomic memories are stored instead of one large blob.
 
 All analysis degrades gracefully on LLM failure -- see [Failure Behavior](#failure-behavior).
 

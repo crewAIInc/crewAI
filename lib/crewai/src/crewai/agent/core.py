@@ -104,6 +104,7 @@ from crewai.events.types.memory_events import (
 )
 from crewai.events.types.skill_events import SkillUsedEvent
 from crewai.execution import begin_execution, end_execution
+from crewai.flow.conversational import _turn_tool_messages
 from crewai.hooks.dispatch import HookAborted
 from crewai.knowledge.knowledge import Knowledge
 from crewai.knowledge.source.base_knowledge_source import BaseKnowledgeSource
@@ -121,6 +122,7 @@ from crewai.tools.agent_state import (
     DEFAULT_STATE_TOKEN_BUDGET,
     _answered_call_messages,
     _approval_run_of,
+    _both_ends,
     _with_approval_stand_ins,
 )
 from crewai.tools.agent_tools.agent_tools import AgentTools
@@ -258,6 +260,34 @@ def _request_index(carried: list[LLMMessage]) -> int:
         if carried[index].get("role") == "user":
             return index
     return len(carried) - 1
+
+
+# A tool result is cut to this many characters in what memory learns from.
+_MEMORY_TOOL_RESULT_CHARS = 4000
+
+
+def _memory_tool_lines(tool_messages: list[LLMMessage]) -> list[str]:
+    """A kickoff's tool calls, each with its result, for memory to learn from.
+
+    Results are paired with their calls by id: a model can make several calls,
+    even to one tool, before any result comes back.
+    """
+    results = {
+        message.get("tool_call_id"): _both_ends(
+            message_content_text(message), _MEMORY_TOOL_RESULT_CHARS
+        )
+        for message in tool_messages
+        if message.get("role") == "tool"
+    }
+    lines = []
+    for message in tool_messages:
+        for call in message.get("tool_calls") or []:
+            function = call.get("function") or {}
+            result = results.get(call.get("id"))
+            lines.append(
+                f"{function.get('name')}({function.get('arguments')}) -> {result}"
+            )
+    return lines
 
 
 def _withheld_tool_call_ids(
@@ -2605,7 +2635,7 @@ class Agent(BaseAgent):
         messages: str | list[LLMMessage],
         agent_info: dict[str, Any],
     ) -> LiteAgentOutput:
-        self._save_kickoff_to_memory(messages, output.raw)
+        self._save_kickoff_to_memory(messages, output)
         crewai_event_bus.emit(
             self,
             event=LiteAgentExecutionCompletedEvent(
@@ -2627,25 +2657,42 @@ class Agent(BaseAgent):
         raise e
 
     def _save_kickoff_to_memory(
-        self, messages: str | list[LLMMessage], output_text: str
+        self,
+        messages: str | list[LLMMessage],
+        output: LiteAgentOutput,
     ) -> None:
-        """Save kickoff result to memory. No-op if agent has no memory."""
+        """Save what this kickoff did to memory. No-op if agent has no memory.
+
+        Memory learns from what is new in this kickoff: the request and what
+        followed it, the tool calls it made with their results, and its
+        answer. Earlier turns were learned from when they happened, and a
+        withheld tool result (``keep_across_turns=False``) stays withheld.
+        """
         agent_memory = getattr(self, "memory", None)
         if agent_memory is None:
             return
         try:
+            history = [] if isinstance(messages, str) else messages
+            tool_lines = _memory_tool_lines(
+                _turn_tool_messages(
+                    [*output.messages, *output._step_tool_messages],
+                    history,
+                    output._withheld_call_ids,
+                )
+            )
             if isinstance(messages, str):
                 input_str = messages
             else:
                 input_str = (
                     "\n".join(
                         message_content_text(msg)
-                        for msg in messages
+                        for msg in messages[_request_index(messages) :]
                         if msg.get("content")
                     )
                     or "User request"
                 )
-            raw = f"Input: {input_str}\nAgent: {self.role}\nResult: {output_text}"
+            tools = "Tool calls:\n" + "\n".join(tool_lines) + "\n" if tool_lines else ""
+            raw = f"Input: {input_str}\nAgent: {self.role}\n{tools}Result: {output.raw}"
             extracted = agent_memory.extract_memories(raw)
             if extracted:
                 agent_memory.remember_many(extracted)

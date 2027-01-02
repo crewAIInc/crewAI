@@ -50,6 +50,7 @@ from crewai.hooks.dispatch import (
     on,
 )
 from crewai.hooks.llm_hooks import register_before_llm_call_hook
+from crewai.lite_agent_output import LiteAgentOutput
 from crewai.llm import LLM
 from crewai.memory.analyze import (
     analyze_for_consolidation,
@@ -360,14 +361,14 @@ def test_a_denied_memory_save_does_not_report_a_clean_kickoff():
     agent.memory = _DenyingMemory(HookAborted(reason="no", source="policy"))
 
     with pytest.raises(HookAborted):
-        agent._save_kickoff_to_memory("the input", "the output")
+        agent._save_kickoff_to_memory("the input", LiteAgentOutput(raw="the output", agent_role="Doer"))
 
 
 def test_an_ordinary_memory_save_failure_still_degrades():
     agent = Agent(role="Doer", goal="Do", backstory="You do.")
     agent.memory = _DenyingMemory(ValueError("vector store is down"))
 
-    agent._save_kickoff_to_memory("the input", "the output")
+    agent._save_kickoff_to_memory("the input", LiteAgentOutput(raw="the output", agent_role="Doer"))
 
 
 def test_a_denied_guardrail_does_not_read_as_a_failed_validation(denying_llm):
