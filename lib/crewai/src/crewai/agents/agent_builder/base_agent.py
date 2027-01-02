@@ -620,7 +620,7 @@ class BaseAgent(BaseModel, ABC, metaclass=AgentMeta):
                 )
             validated_apps.append(app)
 
-        return list(set(validated_apps))
+        return list(dict.fromkeys(validated_apps))
 
     @field_serializer("mcps", when_used="json")
     def _serialize_mcps(
